@@ -196,6 +196,12 @@ unit:
     KUBERNETES_EPHEMERAL_STORAGE_REQUEST: 11Gi
     # the race detector's build outgrew the template's 16Gi; 20Gi is the runner's maximum
     KUBERNETES_EPHEMERAL_STORAGE_LIMIT: 20Gi
+  cache:
+    key: go-$CI_JOB_NAME-$CI_DEFAULT_BRANCH
+    # the modules only: archiving the race detector's build cache beside the build itself outgrew the runner's 20Gi
+    # and evicted the job while it saved the cache, with every test passed
+    paths: [.cache/go-mod]
+    policy: $GO_CACHE_POLICY
   script:
     - go test -race -count=1 ./...
 

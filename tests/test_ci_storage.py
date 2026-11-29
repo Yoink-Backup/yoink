@@ -39,3 +39,10 @@ def test_unit_may_hold_the_race_detectors_build() -> None:
 
 def test_staticcheck_caches_no_go_build_cache() -> None:
     assert ".cache/go-build" not in job("staticcheck").split("cache:")[1].split("script:")[0]
+
+
+def test_unit_caches_no_go_build_cache() -> None:
+    """The race detector's build cache (about 62,000 files) made unit's cache archive outgrow the runner's 20Gi, and
+    the job was evicted while saving it, with every test passed."""
+    assert "cache:" in job("unit")
+    assert ".cache/go-build" not in job("unit").split("cache:")[1].split("script:")[0]
