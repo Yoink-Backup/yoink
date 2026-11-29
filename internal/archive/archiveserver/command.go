@@ -56,7 +56,7 @@ func Run(ctx context.Context, args []string) error {
 	cluster := fs.String("cluster", "", "the cluster's name, the first part of its points' keys in the repositories")
 	pointRepos := fs.StringArray("points", nil, "a repository of the cluster's points, <site>=<bucket>; once per site")
 	objectRepos := fs.StringArray("objects", nil, "the objects repository of a site of --points, <site>=<bucket>: where the objects that points reference lie; without it such a point's copy there is Unverified")
-	siteRegions := fs.StringArray("site", nil, "<site>=<region>: the region of a site of --points, whose --s3-endpoint serves its repositories (repeatable)")
+	siteRegions := fs.StringArray("site", nil, "<site>=<region>: the region of a site of --points, whose --s3-endpoint serves its repositories (repeatable; default: the region named like the site)")
 	catalogKeyDir := fs.String("catalog-key-dir", "", "the catalog identity's keys, which may only list and read the repositories: per site of --points a directory <site> with the files access_key and secret_key")
 	selfSigned := fs.StringSlice("self-signed-for", nil, "a lab's: serve a self-signed certificate for these names instead of --tls-cert-file")
 	parsed := flagset.New("api", flag.ContinueOnError)
@@ -189,7 +189,8 @@ func keyStores(addresses s3.Addresses, regionOf map[string]string, dir string) f
 	}
 }
 
-// parseSites reads --site <site>=<region>, one for each site of the repositories and no other.
+// parseSites reads --site <site>=<region>; a site of the repositories that no --site names lies in the region named
+// like it.
 func parseSites(values []string, repos []archive.Repository) (map[string]string, error) {
 	out := map[string]string{}
 	for _, v := range values {
@@ -204,7 +205,7 @@ func parseSites(values []string, repos []archive.Repository) (map[string]string,
 	}
 	for _, r := range repos {
 		if out[r.Site] == "" {
-			return nil, fmt.Errorf("no --site %s=<region>: the region of the repositories of site %s", r.Site, r.Site)
+			out[r.Site] = r.Site
 		}
 	}
 	return out, nil

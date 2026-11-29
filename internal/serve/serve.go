@@ -178,13 +178,14 @@ func inCluster() (kubernetes.Interface, dynamic.Interface, error) {
 	return core, dyn, err
 }
 
-func runBroker(ctx context.Context, args []string, log *slog.Logger) error {
+// brokerFlags reads the broker's flags: its configuration, how it opens its repositories, its tokens' audience and its
+// address.
+func brokerFlags(args []string) (c broker.Config, open func(string, store.Credentials) (store.Store, error), audience, listen string, err error) {
 	fs := flagset.New("broker", flag.ContinueOnError)
 	var escrow list
-	c := broker.Config{}
 	fs.StringVar(&c.Cluster, "cluster", "", "the cluster's name, the repository's first path element")
 	fs.StringVar(&c.Region, "region", "", "the in-region repository's region")
-	fs.StringVar(&c.Site, "site", "", "the capture site, whose directory of --key-dir holds the writer's key")
+	fs.StringVar(&c.Site, "site", "", "the capture site, whose directory of --key-dir holds the writer's key (default: --region, for a site named like its region)")
 	fs.StringVar(&c.BackupBucket, "backup-bucket", "", "the backups' repository")
 	fs.StringVar(&c.RecordBucket, "record-bucket", "", "the records' repository")
 	fs.StringVar(&c.ObjectBucket, "object-bucket", "", "the objects repository: the stored objects that runs reference")
@@ -193,41 +194,52 @@ func runBroker(ctx context.Context, args []string, log *slog.Logger) error {
 	fs.StringVar(&c.MasterFile, "master-file", "/etc/yoink/master/master", "the cluster's restore master: its bytes, at least 32")
 	fs.DurationVar(&c.UploadFor, "upload-grant", 15*time.Minute, "how long an upload grant lasts")
 	fs.DurationVar(&c.ReadFor, "read-grant", time.Hour, "how long a read grant lasts")
-	listen := fs.String("listen", ":8080", "the API's address")
+	listenFlag := fs.String("listen", ":8080", "the API's address")
 	fs.StringVar(&c.Coordinator, "coordinator", "", "the coordinator's ServiceAccount, <namespace>/<name>: the one reader of points' catalogs")
 	fs.StringVar(&c.Copier, "copier", "", "the copier's ServiceAccount, <namespace>/<name>: the one reader of namespaces' recipients")
 	fs.StringVar(&c.Drill, "drill", "", "the archive buckets' drill's ServiceAccount, <namespace>/<name>")
 	var drillDataSets list
 	fs.Var(&drillDataSets, "drill-data-set", "<namespace>/<name>: an archive bucket's data set whose key and record the drill gets (repeatable)")
-	audience := fs.String("audience", "backup-broker", "the audience of the workers' tokens")
+	audienceFlag := fs.String("audience", "backup-broker", "the audience of the workers' tokens")
 	addresses := s3.AddressFlags(fs)
 	if err := fs.Parse(args); err != nil {
-		return err
+		return c, nil, "", "", err
 	}
 	c.DrillDataSets = drillDataSets
-	if c.Cluster == "" || c.Region == "" || c.Site == "" || c.BackupBucket == "" || c.RecordBucket == "" || c.ObjectBucket == "" || len(escrow) == 0 {
-		return errors.New("--cluster, --region, --site, --backup-bucket, --record-bucket, --object-bucket and --escrow are required")
+	if c.Site == "" {
+		c.Site = c.Region
+	}
+	if c.Cluster == "" || c.Region == "" || c.BackupBucket == "" || c.RecordBucket == "" || c.ObjectBucket == "" || len(escrow) == 0 {
+		return c, nil, "", "", errors.New("--cluster, --region, --backup-bucket, --record-bucket, --object-bucket and --escrow are required")
 	}
 	stores, err := addresses()
 	if err != nil {
-		return err
+		return c, nil, "", "", err
 	}
 	if err := stores.Require(c.Region); err != nil {
-		return err
+		return c, nil, "", "", err
 	}
-	open := func(bucket string, key store.Credentials) (store.Store, error) {
+	open = func(bucket string, key store.Credentials) (store.Store, error) {
 		return s3.New(c.Region, stores[c.Region].Bucket, key).Bucket(bucket), nil
 	}
 	if _, err := repository.ParseRecipients(escrow); err != nil {
-		return err
+		return c, nil, "", "", err
 	}
 	c.Escrow, c.PartSize = escrow, repository.PartSize
+	return c, open, *audienceFlag, *listenFlag, nil
+}
+
+func runBroker(ctx context.Context, args []string, log *slog.Logger) error {
+	c, open, audience, listen, err := brokerFlags(args)
+	if err != nil {
+		return err
+	}
 	core, dyn, err := inCluster()
 	if err != nil {
 		return err
 	}
 	s := &broker.Server{
-		Config: c, Reviewer: broker.KubeReviewer{Core: core, Audience: *audience},
+		Config: c, Reviewer: broker.KubeReviewer{Core: core, Audience: audience},
 		// the captured procedure runs the coordinator's seal Jobs write
 		Sealable: broker.KubeSealable{Dyn: dyn},
 		// the procedure points an open Restore asks for, which the coordinator's fetch Jobs read
@@ -236,11 +248,11 @@ func runBroker(ctx context.Context, args []string, log *slog.Logger) error {
 	}
 	reg := &metrics.Registry{}
 	s.Register(reg)
-	ln, err := net.Listen("tcp", *listen)
+	ln, err := net.Listen("tcp", listen)
 	if err != nil {
 		return err
 	}
-	log.Info("broker listening", "address", *listen, "cluster", c.Cluster, "repository", c.BackupBucket)
+	log.Info("broker listening", "address", listen, "cluster", c.Cluster, "repository", c.BackupBucket)
 	return Serve(ctx, &http.Server{Handler: s.Handler(reg), ReadHeaderTimeout: 10 * time.Second}, ln, 10*time.Second)
 }
 

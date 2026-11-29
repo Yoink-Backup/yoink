@@ -97,7 +97,6 @@ func TestTheProgramNeedsItsStoreAndIdentity(t *testing.T) {
 		{append(logs, "--cluster", "inner", "--points", "site-a"), "--points"},
 		{append(logs, "--cluster", "inner", "--points", "site-a=a", "--points", "site-a=b", "--catalog-key-dir", catalog), "site-a"},
 		{append(logs, "--cluster", "inner", "--points", "site-a=a", "--site", "site-a=region-a"), "--catalog-key-dir"},
-		{append(logs, "--cluster", "inner", "--points", "site-a=a", "--catalog-key-dir", catalog), "--site site-a"},
 		{append([]string{"--bucket", "b", "--region", "region-a", "--identity-seed", file, "--log-key-dir", logKey, "--s3-endpoint", "region-a=https://s3.region-a.example.com"}, points...), "region-b"},
 		{append(logs, "--cluster", "inner", "--points", "site-a=a", "--site", "site-a=region-a", "--catalog-key-dir", filepath.Join(dir, "none")), "catalog identity's key"},
 		{append(append(logs, points...), "--catalog-key-dir", oneSite), "site site-b"},
@@ -215,5 +214,14 @@ func TestTheServerAsksTheClusterWhetherADataSetExists(t *testing.T) {
 	})
 	if _, _, err := lookup.DataSet(context.Background(), "shop", "orders"); err == nil {
 		t.Fatal("a refused get says nothing about the DataSet")
+	}
+}
+
+// A site of --points that no --site names, as of a deployment that predates the flag, lies in the region named like it.
+func TestASiteDefaultsToTheRegionOfItsName(t *testing.T) {
+	repos := []archive.Repository{{Site: "region-a"}, {Site: "site-b"}}
+	got, err := parseSites([]string{"site-b=region-b"}, repos)
+	if err != nil || got["region-a"] != "region-a" || got["site-b"] != "region-b" {
+		t.Fatalf("regions %v, %v", got, err)
 	}
 }

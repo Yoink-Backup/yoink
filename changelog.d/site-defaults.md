@@ -1,0 +1,1 @@
+- The broker's `--site` defaults to its `--region`, and a site of the archive API's `--points` that no `--site` names lies in the region named like it, so a deployment whose sites are named like their regions starts without the new flags.
