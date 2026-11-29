@@ -1,0 +1,1 @@
+- The PostgreSQL procedure's bootstrap grants the database's privileges in an order that has each grantor hold the grant option before it grants, so a restore no longer fails on a chain of grant options that runs against name order (the owner gives zed, zed gives amy).

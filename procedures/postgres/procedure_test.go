@@ -397,6 +397,16 @@ CREATE ROLE :"auditor" NOLOGIN;
 GRANT pg_read_all_data TO :"reader";
 CREATE DATABASE shop OWNER :"owner";
 GRANT CONNECT ON DATABASE shop TO :"reader";
+-- a chain of grant options against name order: the owner gives zed, zed amy, amy the auditor
+CREATE ROLE zed NOLOGIN;
+CREATE ROLE amy NOLOGIN;
+SET ROLE :"owner";
+GRANT CONNECT ON DATABASE shop TO zed WITH GRANT OPTION;
+SET ROLE zed;
+GRANT CONNECT ON DATABASE shop TO amy WITH GRANT OPTION;
+SET ROLE amy;
+GRANT CONNECT ON DATABASE shop TO :"auditor";
+RESET ROLE;
 CREATE ROLE "web owner" LOGIN PASSWORD :'password';
 CREATE DATABASE web OWNER "web owner";
 REVOKE ALL ON DATABASE web FROM PUBLIC;

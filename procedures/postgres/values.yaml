@@ -331,6 +331,28 @@ procedureCatalog:
                 return create, skipped
 
 
+            def grant_order(owner: str, privileges: tuple[tuple[str, str | None, str, bool], ...]) -> list[tuple[str, str | None, str, bool]]:
+                """The database privileges in an order that has each grantor grant only once it holds the privilege's grant option:
+                the owner holds every one, and a grantee receives one with a grant WITH GRANT OPTION. Each pass takes, in captured
+                order, every privilege whose grantor holds its grant option by then, until a pass takes none; a privilege whose
+                grantor never receives it comes last, in captured order, and the server grants nothing for it."""
+                holders = {(owner, privilege) for privilege in DATABASE_PRIVILEGES}
+                pending = list(privileges)
+                ordered: list[tuple[str, str | None, str, bool]] = []
+                while True:
+                    ready = []
+                    for entry in pending:
+                        grantor, grantee, privilege, grantable = entry
+                        if (grantor, privilege) in holders:
+                            ready.append(entry)
+                            if grantable and grantee is not None:
+                                holders.add((grantee, privilege))
+                    if not ready:
+                        return ordered + pending
+                    ordered.extend(ready)
+                    pending = [entry for entry in pending if entry not in ready]
+
+
             # Each statement selects the statements to run (\gexec) from the captured values, :'doc' below, which literal() replaces
             # by one dollar-quoted JSON literal; every captured name is quoted by format(): %I for identifiers, %L for the version.
             CREATE_ROLES = """SELECT format('CREATE ROLE %I NOLOGIN', wanted.name)
@@ -341,8 +363,8 @@ procedureCatalog:
             """
             # The database's own privileges (datacl), which the archive of its contents does not hold and pg_restore does not set: the
             # provider grants each login of a store CONNECT on its database. The target's database keeps exactly the captured ones:
-            # PUBLIC's defaults are revoked, and each captured privilege is granted again as its captured grantor, the owner's first,
-            # since another grantor holds its grant option from one of them. The privilege's name is one of a database's, which
+            # PUBLIC's defaults are revoked, and each captured privilege is granted again as its captured grantor, in grant_order's
+            # order, so that each grantor holds the grant option before it grants. The privilege's name is one of a database's, which
             # parse_metadata checked and the query checks again.
             GRANT_DATABASE = """SELECT format('REVOKE ALL ON DATABASE %I FROM PUBLIC', current_database()) \\gexec
             SELECT format('SET ROLE %I; GRANT %s ON DATABASE %I TO %s%s; RESET ROLE', p.entry->>0, p.entry->>2, current_database(),
@@ -350,7 +372,7 @@ procedureCatalog:
                           CASE WHEN (p.entry->>3)::boolean THEN ' WITH GRANT OPTION' ELSE '' END)
               FROM jsonb_array_elements(:'doc'::jsonb -> 'privileges') WITH ORDINALITY AS p(entry, position)
               WHERE p.entry->>2 IN ('CONNECT', 'CREATE', 'TEMPORARY')
-              ORDER BY p.entry->>0 <> :'doc'::jsonb ->> 'owner', p.position \\gexec
+              ORDER BY p.position \\gexec
             """
             # An extension is created as its captured owner when that role may create it here (a trusted extension, CREATE on the
             # database and the schema), so that it owns it as at capture, else, and for the bootstrap superuser's, as the session's
@@ -386,7 +408,7 @@ procedureCatalog:
                     {
                         "roles": captured.roles(),
                         "owner": captured.owner,
-                        "privileges": [list(p) for p in captured.privileges],
+                        "privileges": [list(p) for p in grant_order(captured.owner, captured.privileges)],
                         "extensions": [[e.name, e.version, e.schema, e.owner] for e in create],
                     }
                 )

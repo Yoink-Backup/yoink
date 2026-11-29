@@ -236,6 +236,34 @@ def test_the_script_hands_every_captured_value_to_the_server_as_one_literal(
     assert capsys.readouterr().err == "skipped extension earthdistance 1.2 in schema my schema: no such schema yet\n"
 
 
+def test_each_grantor_grants_after_it_received_the_grant_option() -> None:
+    # owner -> zed (WITH GRANT OPTION) -> amy (WITH GRANT OPTION) -> bob: captured sorted by grantor, amy's grant first
+    chain = CAPTURED | {
+        "privileges": [
+            ["amy", "bob", "CONNECT", False],
+            ["app", "app", "CONNECT", False],
+            ["zed", "amy", "CONNECT", True],
+            ["amy", "bob", "CREATE", False],
+            ["app", "zed", "CONNECT", True],
+            ["app", "amy", "CREATE", True],
+            ["nobody", "bob", "TEMPORARY", False],
+        ]
+    }
+    script, _ = bootstrap.script(bootstrap.parse_metadata(chain), bootstrap.parse_offer(OFFER))
+    _, document = literal_of(script)
+    assert document["privileges"] == [
+        ["app", "app", "CONNECT", False],
+        ["app", "zed", "CONNECT", True],
+        ["app", "amy", "CREATE", True],
+        ["zed", "amy", "CONNECT", True],
+        ["amy", "bob", "CREATE", False],
+        ["amy", "bob", "CONNECT", False],
+        # a grantor nobody gave the grant option comes last, as captured, and the server grants nothing for it
+        ["nobody", "bob", "TEMPORARY", False],
+    ]
+    assert "ORDER BY p.position" in script
+
+
 def test_the_script_creates_roles_without_login_and_quotes_every_identifier() -> None:
     script, _ = bootstrap.script(bootstrap.parse_metadata(CAPTURED), bootstrap.parse_offer(OFFER))
     sql, _ = literal_of(script)
