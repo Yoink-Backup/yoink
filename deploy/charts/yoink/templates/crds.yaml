@@ -2,7 +2,6 @@
 # subject to its procedure, registered by the enrollment or rendered by an app's chart. A Restore is one person's or the
 # coordinator's request to restore a recovery point, created with their own token; nobody changes its spec once it is
 # made, and its status shows the restore's steps and its record. Deleting a CRD deletes every object of its kind.
-{{- $kinds := fromJson (include "yoink.kinds" $) }}
 {{- if and true (not true) }}
 {{- fail "procedureCatalog.serveDataSets requires procedureCatalog.enabled" }}
 {{- end }}
@@ -10,16 +9,6 @@
 {{- fail "procedureCatalog.serveRestores requires procedure-bound DataSets and restore admission" }}
 {{- end }}
 {{- $group := first (fromJsonArray (include "yoink.apiGroups" $)) }}
-{{- $declared := list }}{{ $external := list }}{{ $restorable := list }}{{ $modes := dict }}{{ $limited := false }}
-{{- range $kind, $row := $kinds }}
-{{- if not $row.external }}
-{{- $restorable = append $restorable $kind }}
-{{- $_ := set $modes $kind $row.modes }}
-{{- if lt (len $row.modes) 2 }}{{ $limited = true }}{{ end }}
-{{- end }}
-{{- if $row.dataSet }}{{ $declared = append $declared $kind }}{{ end }}
-{{- if $row.external }}{{ $external = append $external $kind }}{{ end }}
-{{- end }}
 ---
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
@@ -77,18 +66,8 @@ spec:
                 - rule: "has(self.subjectRef) == has(self.procedureRef) && (!has(self.inputs) || has(self.subjectRef))"
                   message: Bind a subject and procedure together before declaring inputs.
                 - rule: >-
-                    !has(self.subjectRef) || !(has(self.interval) || has(self.restoreTest)
-                    {{- if $declared }} || has(self.kind) || has(self.source){{- end }})
+                    !has(self.subjectRef) || !(has(self.interval) || has(self.restoreTest))
                   message: A procedure-bound DataSet uses platform policy and procedure inputs.
-                {{- if $declared }}
-                # the kind decides the data set's store, its jobs and who may restore it
-                - rule: "(has(self.kind) ? self.kind : '') == (has(oldSelf.kind) ? oldSelf.kind : '')"
-                  message: a DataSet's kind does not change once it is made
-                - rule: "(has(self.kind) && !(self.kind in {{ $external | sortAlpha | toJson | replace "\"" "'" }})) == has(self.source)"
-                  message: a declared DataSet names its source unless capture is external
-                - rule: "!has(self.source) || (has(self.source.url) && has(self.source.project))"
-                  message: a declared data set's source names the URL of its engine's API and the project it reads
-                {{- end }}
               properties:
                 subjectRef: &localSubject{{ $version }}
                   type: object
@@ -107,35 +86,6 @@ spec:
                   type: object
                   maxProperties: 64
                   additionalProperties: *localSubject{{ $version }}
-                {{- if $declared }}
-                kind:
-                  type: string
-                  description: >-
-                    The data set's kind, for a data set this DataSet declares, which is then also its store (whoever may
-                    update it may restore the data set); unset for one the platform found by its store's tier label.
-                  enum: {{ $declared | sortAlpha | toJson }}
-                source:
-                  type: object
-                  description: >-
-                    Where a declared data set's worker reads it. tofu-state: the GitLab API it reaches through its
-                    namespace's network policy, and the project whose states it reads with the token of the data set's
-                    contract Secret (named as the DataSet, key token).
-                  properties:
-                    url:
-                      type: string
-                      maxLength: 253
-                      pattern: '^https?://[a-z0-9]([-a-z0-9.]*[a-z0-9])?(:[0-9]{1,5})?$'
-                    project:
-                      type: string
-                      maxLength: 255
-                      pattern: '^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+$'
-                    exclude:
-                      type: string
-                      description: >-
-                        The states another data set keeps, which this one leaves out: an RE2 expression a whole state
-                        name matches (yoink reports one that does not compile).
-                      maxLength: 256
-                {{- end }}
                 interval:
                   type: string
                   description: Between two backups, whole hours that divide a day; the tier's when unset.
@@ -348,20 +298,14 @@ spec:
                 - rule: "!has(self.schedule) || (has(self.dataSetRef) && self.mode == 'drill')"
                   message: only a procedure restore test names the tier rule that scheduled it
                 - rule: >-
-                    (!has(self.authorization) || has(self.dataSetRef)) &&
-                    (has(self.dataSetRef) ?
-                      (!has(self.kind) && !has(self.dataSet) && !has(self.at) && !has(self.from)
-                       && self.mode in ['drill', 'beside', 'into'] && !has(self.requestedBy)
-                       && has(self.recoveryPointRef) != (self.mode == 'into') && has(self.target) == (self.mode == 'into')) :
-                      (has(self.kind) && has(self.dataSet) && !has(self.recoveryPointRef) && !has(self.target)))
-                  message: Use either a legacy store request or an isolated restore of a named DataSet and recovery point.
+                    !has(self.kind) && !has(self.dataSet) && !has(self.at) && !has(self.from) && !has(self.requestedBy)
+                    && has(self.recoveryPointRef) != (self.mode == 'into') && has(self.target) == (self.mode == 'into')
+                  message: >-
+                    A Restore names a DataSet and either its recovery point (drill, beside) or its target (into); the
+                    earlier engine's fields stay on its retained Restores only.
                 - rule: "has(self.authorization) || oldSelf.hasValue()"
                   optionalOldSelf: true
                   message: New procedure restores require the source identities and requester recorded during admission.
-                {{- if $limited }}
-                - rule: 'has(self.dataSetRef) || (self.kind in {{ $restorable | sortAlpha | toJson }} && self.mode in {{ include "yoink.cel" $modes }}[self.kind])'
-                  message: a Restore names one of the modes its kind offers online (admission.kinds modes)
-                {{- end }}
               properties:
                 dataSetRef:
                   type: object
@@ -410,15 +354,14 @@ spec:
                     id: {type: string, minLength: 1, maxLength: 256, pattern: '^[^[:space:][:cntrl:]]+$'}
                 dataSet:
                   type: string
-                  description: A data set of the Restore's namespace (its DataSet's name).
+                  description: The earlier engine's data set, kept on its retained Restores only.
                   maxLength: 63
                   pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
                 kind:
                   type: string
                   description: >-
-                    The data set's kind. Whoever may update the data set's store of this kind may restore it (the
-                    admission, admission.kinds); the broker refuses a kind that is not the data set's.
-                  enum: {{ $restorable | sortAlpha | toJson }}
+                    The earlier engine's data set kind, kept on its retained Restores only.
+                  maxLength: 63
                 mode:
                   type: string
                   description: >-

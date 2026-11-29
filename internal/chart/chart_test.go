@@ -213,6 +213,32 @@ func TestAnEmptyIsolationListFails(t *testing.T) {
 	}
 }
 
+// TestTheCRDsAdvertiseOnlyWhatARequestCanUse: a DataSet binds a subject and a procedure and a Restore names a DataSet,
+// so the earlier engine's declared kinds (kind, source) are no DataSet field, a Restore's kind lists no kinds to choose,
+// and no value brings them back.
+func TestTheCRDsAdvertiseOnlyWhatARequestCanUse(t *testing.T) {
+	values := filepath.Join(t.TempDir(), "values.yaml")
+	legacy := "admission: {kinds: {tofu-state: {dataSet: true, external: true}, postgres: {store: {group: example.com, resource: databases}, modes: [drill]}}}"
+	if err := os.WriteFile(values, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	objects := render(t, "-f", values)
+	spec := func(crd string) map[string]any {
+		o := named(t, objects, "CustomResourceDefinition", crd+"."+api.Group)
+		s, _ := dig(o, "spec", "versions", 0, "schema", "openAPIV3Schema", "properties", "spec").(map[string]any)
+		return s
+	}
+	dataSet := spec("datasets")
+	for _, field := range []string{"kind", "source"} {
+		if dig(dataSet, "properties", field) != nil {
+			t.Errorf("the DataSet schema offers %s, which no procedure-bound DataSet may set", field)
+		}
+	}
+	if enum := dig(spec("restores"), "properties", "kind", "enum"); enum != nil {
+		t.Errorf("the Restore schema offers the kinds %v, which no Restore of a DataSet may name", enum)
+	}
+}
+
 // TestTheCRDsServeTheProgramsAPI: every CRD is in the program's API group, and each resource the program reads and
 // writes has its CRD there, serving the program's version.
 func TestTheCRDsServeTheProgramsAPI(t *testing.T) {

@@ -1,0 +1,1 @@
+- The chart's DataSet and Restore CRDs no longer carry the earlier engine's declared kinds (`admission.kinds`, the DataSet's `kind` and `source`, a Restore's kind list), which their required `subjectRef` and `dataSetRef` made unreachable; a retained Restore keeps its earlier fields.

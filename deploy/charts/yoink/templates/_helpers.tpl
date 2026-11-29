@@ -30,35 +30,6 @@ literal whose values differ in type (a string beside a list) */ -}}
 ["backup.yoink-backup.org"]
 {{- end -}}
 
-{{- /* The kinds of data set of the earlier v1alpha1 schemas (admission.kinds) as JSON, one row per kind, each
-completed: store, the object whose update right lets a person restore a data set of the kind, or, for a kind declared
-with a DataSet (dataSet: true), that DataSet; runtime, how its jobs run the program; modes, the restore modes it offers;
-secret and literal, the variables a job may read; secretSuffix, what follows the data set's name in its contract
-Secret's name. Empty by default: procedure-bound DataSets (v1alpha2) need none of it. */ -}}
-{{- define "yoink.kinds" -}}
-{{- $declaring := first (fromJsonArray (include "yoink.apiGroups" .)) }}
-{{- $out := dict }}
-{{- range $kind, $row := .Values.admission.kinds }}
-{{- if eq (empty $row.store) (not $row.dataSet) }}{{ fail (printf "admission.kinds.%s: either a store or dataSet: true" $kind) }}{{ end }}
-{{- if and $row.external (or (not $row.dataSet) $row.runtime $row.modes) }}
-{{- fail (printf "admission.kinds.%s.external requires a declared DataSet without managed Jobs or Restore modes" $kind) }}
-{{- end }}
-{{- if and $row.runtime (not (has $row.runtime (list "postgres" "platform"))) }}{{ fail (printf "admission.kinds.%s.runtime: postgres or platform, not %s" $kind $row.runtime) }}{{ end }}
-{{- if and $row.secretSuffix (not (regexMatch "^-[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $row.secretSuffix)) }}{{ fail (printf "admission.kinds.%s.secretSuffix: a dash and the rest of a DNS label, not %s" $kind $row.secretSuffix) }}{{ end }}
-{{- $env := $row.env | default dict }}
-{{- $_ := set $out $kind (dict
-  "store" ($row.store | default (dict "group" $declaring "resource" "datasets"))
-  "dataSet" ($row.dataSet | default false)
-  "external" ($row.external | default false)
-  "runtime" ($row.runtime | default "")
-  "modes" ($row.modes | default (list "drill" "beside"))
-  "secret" ($env.secret | default dict)
-  "literal" ($env.literal | default dict)
-  "secretSuffix" ($row.secretSuffix | default "")) }}
-{{- end }}
-{{- toJson $out }}
-{{- end -}}
-
 {{/* Exact resources used for metadata discovery by enrollment and restore admission. */}}
 {{- define "yoink.enrollmentSubjectReads" -}}
 {{- range .Values.enrollment.clusterSubjectReads }}

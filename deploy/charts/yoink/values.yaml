@@ -248,8 +248,3 @@ networkPolicy:
   apiServer:
     cidrs: []
     port: 6443
-
-# The kinds of data set of the v1alpha1 DataSet and Restore schemas, which the CRDs keep as their storage version
-# (templates/crds.yaml); procedure-bound DataSets need none
-admission:
-  kinds: {}
