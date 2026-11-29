@@ -110,6 +110,7 @@ rewrites this file. */ -}}
   verbs:
   - get
   - list
+  - watch
   - create
   - delete
   - patch
@@ -126,6 +127,7 @@ rewrites this file. */ -}}
   verbs:
   - get
   - list
+  - watch
   - create
   - delete
 - apiGroups:
@@ -216,6 +218,7 @@ rewrites this file. */ -}}
   verbs:
   - get
   - list
+  - watch
   - create
   - delete
   - deletecollection
@@ -246,6 +249,8 @@ rewrites this file. */ -}}
   - jobs
   verbs:
   - get
+  - list
+  - watch
   - create
   - update
   - delete

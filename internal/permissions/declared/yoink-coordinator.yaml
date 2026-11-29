@@ -5,9 +5,9 @@ cluster:
   - {apiGroups: [backup.yoink-backup.org], resources: [backuptiers], verbs: [get, list]}
   - {apiGroups: [backup.yoink-backup.org], resources: [datasets], verbs: [get, list]}
   - {apiGroups: [backup.yoink-backup.org], resources: [datasets/status], verbs: [patch]}
-  - {apiGroups: [backup.yoink-backup.org], resources: [backups], verbs: [get, list, create, delete, patch]}
+  - {apiGroups: [backup.yoink-backup.org], resources: [backups], verbs: [get, list, watch, create, delete, patch]}
   - {apiGroups: [backup.yoink-backup.org], resources: [backups/status], verbs: [update]}
-  - {apiGroups: [backup.yoink-backup.org], resources: [restores], verbs: [get, list, create, delete]}
+  - {apiGroups: [backup.yoink-backup.org], resources: [restores], verbs: [get, list, watch, create, delete]}
   - {apiGroups: [backup.yoink-backup.org], resources: [restores/status], verbs: [update]}
   - {apiGroups: [backup.yoink-backup.org], resources: [backupenrollmentpolicies], verbs: [list]}
   - apiGroups: [backup.yoink-backup.org]
@@ -20,11 +20,11 @@ cluster:
   - {apiGroups: [""], resources: [persistentvolumeclaims], verbs: [get, create, delete]}
   - {apiGroups: [""], resources: [configmaps], verbs: [get, create, delete]}
   - {apiGroups: [""], resources: [secrets], verbs: [get, create, delete, deletecollection]}
-  - {apiGroups: [""], resources: [pods], verbs: [get, list, create, delete, deletecollection]}
+  - {apiGroups: [""], resources: [pods], verbs: [get, list, watch, create, delete, deletecollection]}
   - {apiGroups: [""], resources: [pods/log], verbs: [get]}
   - {apiGroups: [""], resources: [services], verbs: [get, create, delete]}
   - {apiGroups: [""], resources: [events], verbs: [create, patch]}
-  - {apiGroups: [batch], resources: [jobs], verbs: [get, create, update, delete]}
+  - {apiGroups: [batch], resources: [jobs], verbs: [get, list, watch, create, update, delete]}
   - {apiGroups: [snapshot.storage.k8s.io], resources: [volumesnapshots], verbs: [get, create, delete]}
   - {apiGroups: [rbac.authorization.k8s.io], resources: [rolebindings], verbs: [create]}
   - {apiGroups: [rbac.authorization.k8s.io], resources: [rolebindings], verbs: [get], resourceNames: [yoink-step, yoink-prepare]}

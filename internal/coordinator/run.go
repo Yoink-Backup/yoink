@@ -865,12 +865,7 @@ func (r *Runner) ensureJob(ctx context.Context, spec StepJob) (*batch.Job, error
 	if err != nil {
 		return nil, err
 	}
-	job, existed, err := getOrCreate(ctx, r.Kube.BatchV1().Jobs(spec.Namespace), want)
-	if err == nil && existed {
-		if len(job.OwnerReferences) != 1 || job.OwnerReferences[0].UID != spec.Owner.UID {
-			return nil, errors.New("step Job belongs to another run")
-		}
-	}
+	job, err := r.createOrGetJob(ctx, want, spec.Owner.UID)
 	if err != nil {
 		return nil, err
 	}
@@ -1280,7 +1275,7 @@ func (r *Runner) seal(ctx context.Context, backup *unstructured.Unstructured, da
 	if err != nil {
 		return err
 	}
-	job, _, err := getOrCreate(ctx, r.Kube.BatchV1().Jobs(ns), want)
+	job, err := r.createOrGetJob(ctx, want, backup.GetUID())
 	if err != nil {
 		return err
 	}

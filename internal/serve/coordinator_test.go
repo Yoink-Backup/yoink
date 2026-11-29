@@ -8,9 +8,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/coordinator"
 	"github.com/Yoink-Backup/yoink/internal/metrics"
 
+	batch "k8s.io/api/batch/v1"
+	core "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	kruntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynfake "k8s.io/client-go/dynamic/fake"
@@ -50,11 +55,76 @@ func TestTheCoordinatorRecordsOnlyCompletePasses(t *testing.T) {
 			passed := (&metrics.Registry{}).New("yoink_coordinator_pass_timestamp_seconds", "gauge", "")
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
-			coordinate(ctx, scheduler, runner, time.Hour, passed, log)
+			coordinate(ctx, scheduler, runner, time.Hour, passed, log, nil)
 			v, ok := passed.Value(nil)
 			if ok != tc.complete || (ok && v != float64(now.Unix())) {
 				t.Fatalf("pass time = %v (set %v), want set %v at %d", v, ok, tc.complete, now.Unix())
 			}
 		})
 	}
+}
+
+// A wake runs the next pass at once, not after the interval: a run whose Job or Pod changed moves on without waiting
+// for the next tick.
+func TestAWakeRunsAPassAtOnce(t *testing.T) {
+	passes := make(chan struct{}, 8)
+	wake := make(chan struct{}, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go coordinateEvery(ctx, func() { passes <- struct{}{} }, time.Hour, wake)
+	select {
+	case <-passes:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no first pass")
+	}
+	wake <- struct{}{}
+	select {
+	case <-passes:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a wake ran no pass before the interval")
+	}
+}
+
+// The watch wakes the coordinator when a run's Job or Pod changes, and when a Backup or a Restore does.
+func TestTheWatchWakesTheCoordinatorOnARunsChange(t *testing.T) {
+	kube := fake.NewClientset()
+	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
+		coordinator.Backups: "BackupList", coordinator.Restores: "RestoreList",
+	})
+	wake := make(chan struct{}, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := watchRuns(ctx, kube, platform, wake); err != nil {
+		t.Fatal(err)
+	}
+	drain := func() {
+		select {
+		case <-wake:
+		default:
+		}
+	}
+	expectWake := func(what string) {
+		t.Helper()
+		select {
+		case <-wake:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s woke nothing", what)
+		}
+	}
+	drain()
+	job := &batch.Job{ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: "step", Labels: map[string]string{api.Key("run"): "uid"}}}
+	if _, err := kube.BatchV1().Jobs("shop").Create(ctx, job, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	expectWake("a run's Job")
+	pod := &core.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: "step-x", Labels: map[string]string{api.Key("run"): "uid"}}}
+	if _, err := kube.CoreV1().Pods("shop").Create(ctx, pod, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	expectWake("a run's Pod")
+	backup := &unstructured.Unstructured{Object: map[string]any{"apiVersion": api.Group + "/v1alpha2", "kind": "Backup", "metadata": map[string]any{"namespace": "shop", "name": "b"}}}
+	if _, err := platform.Resource(coordinator.Backups).Namespace("shop").Create(ctx, backup, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	expectWake("a Backup")
 }

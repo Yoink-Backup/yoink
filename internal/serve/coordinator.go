@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/coordinator"
 	"github.com/Yoink-Backup/yoink/internal/flagset"
 	"github.com/Yoink-Backup/yoink/internal/isolation"
@@ -26,8 +27,11 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/dynamic/dynamicinformer"
+	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/leaderelection"
 	"k8s.io/client-go/tools/leaderelection/resourcelock"
 )
@@ -116,7 +120,14 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	leaderelection.RunOrDie(ctx, leaderelection.LeaderElectionConfig{
 		Lock: lock, ReleaseOnCancel: true, LeaseDuration: 30 * time.Second, RenewDeadline: 20 * time.Second, RetryPeriod: 5 * time.Second,
 		Callbacks: leaderelection.LeaderCallbacks{
-			OnStartedLeading: func(ctx context.Context) { coordinate(ctx, scheduler, runner, *every, passed, log) },
+			OnStartedLeading: func(ctx context.Context) {
+				wake := make(chan struct{}, 1)
+				if err := watchRuns(ctx, kube, platform, wake); err != nil {
+					// the interval's passes carry on alone
+					log.Error("the watch of the runs did not start", "error", err)
+				}
+				coordinate(ctx, scheduler, runner, *every, passed, log, wake)
+			},
 			OnStoppedLeading: func() { log.Info("coordinator stopped leading") },
 		},
 	})
@@ -169,18 +180,74 @@ func targetIsolation(apiServer string, probes []coordinator.Endpoint) coordinato
 	return t
 }
 
-// coordinate runs a pass every interval until ctx ends, and records the end of every complete one in passed.
-func coordinate(ctx context.Context, scheduler *coordinator.Scheduler, runner *coordinator.Runner, every time.Duration, passed *metrics.Family, log *slog.Logger) {
-	for {
+// coordinate runs a pass every interval, and at once on a wake, until ctx ends, and records the end of every complete
+// one in passed.
+func coordinate(ctx context.Context, scheduler *coordinator.Scheduler, runner *coordinator.Runner, every time.Duration, passed *metrics.Family, log *slog.Logger, wake <-chan struct{}) {
+	coordinateEvery(ctx, func() {
 		if coordinatorPass(ctx, scheduler, runner, log) {
 			passed.Set(nil, float64(runner.Now().Unix()))
 		}
+	}, every, wake)
+}
+
+// passGap is the shortest time between two passes that wakes start: a burst of changes runs one pass, not one each.
+const passGap = time.Second
+
+// coordinateEvery runs pass at once, then every interval and after each wake, at most once per passGap, until ctx
+// ends. A wake that comes during a pass runs the next one right after it.
+func coordinateEvery(ctx context.Context, pass func(), every time.Duration, wake <-chan struct{}) {
+	for {
+		pass()
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(every):
+		case <-wake:
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(passGap):
+			}
 		}
 	}
+}
+
+// watchRuns wakes the coordinator whenever a run's Job or Pod (labelled with the run's UID), a Backup or a Restore
+// changes, so a finished step moves on at once instead of at the next interval. The interval's passes stay: a change
+// the watch misses waits for one. It returns once the watch's caches are filled.
+func watchRuns(ctx context.Context, kube kubernetes.Interface, platform dynamic.Interface, wake chan<- struct{}) error {
+	nudge := func(any) {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	}
+	handler := cache.ResourceEventHandlerFuncs{AddFunc: nudge, UpdateFunc: func(_, o any) { nudge(o) }, DeleteFunc: nudge}
+	runs := informers.NewSharedInformerFactoryWithOptions(kube, 0, informers.WithTweakListOptions(func(o *metav1.ListOptions) {
+		o.LabelSelector = api.Key("run")
+	}))
+	records := dynamicinformer.NewDynamicSharedInformerFactory(platform, 0)
+	for _, informer := range []cache.SharedIndexInformer{
+		runs.Batch().V1().Jobs().Informer(), runs.Core().V1().Pods().Informer(),
+		records.ForResource(coordinator.Backups).Informer(), records.ForResource(coordinator.Restores).Informer(),
+	} {
+		if _, err := informer.AddEventHandler(handler); err != nil {
+			return err
+		}
+	}
+	runs.Start(ctx.Done())
+	records.Start(ctx.Done())
+	for typ, synced := range runs.WaitForCacheSync(ctx.Done()) {
+		if !synced {
+			return fmt.Errorf("the watch of %v did not start", typ)
+		}
+	}
+	for gvr, synced := range records.WaitForCacheSync(ctx.Done()) {
+		if !synced {
+			return fmt.Errorf("the watch of %v did not start", gvr)
+		}
+	}
+	return nil
 }
 
 // coordinatorPass schedules the due runs, collects the journal and advances every procedure Restore and every Backup

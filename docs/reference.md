@@ -553,7 +553,9 @@ a rollout's health check can require a recent pass.
   materialize, and when it reads what a step of its group produces (a capture step's stdin from an earlier step's
   stdout, or an earlier step's output): its document is frozen before the group starts. The seal, the fetch and the
   target always run in Pods of their own. Each step's status, attempts, exit code, result and kept log come from its
-  own container.
+  own container. A new Job of a run that mounts its run volume prefers the node of the run's newest Pod that
+  mounted it, where the volume is still attached. The coordinator watches its runs' Jobs and Pods, the Backups and the
+  Restores, and makes its next pass as soon as one changes; its interval (`--every`) only catches what a watch misses.
 - **Seal.** Once every capture step succeeded (`Captured`), a seal Job runs the platform's program alone in the
   DataSet's namespace as `yoink-seal`, the only account the broker lets write procedure points, and only for a Backup
   that finished its capture. It checks every reported file against its step's length and SHA-256, then writes one

@@ -38,7 +38,7 @@ func endGroup(t *testing.T, e *env, job string, states map[string]core.Container
 	if err != nil {
 		t.Fatal(err)
 	}
-	pod := core.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: job + "-x1", Labels: podLabels(j)}, Spec: core.PodSpec{NodeName: "node-a"}}
+	pod := core.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: job + "-x1", Labels: podLabels(j)}, Spec: core.PodSpec{NodeName: "node-a", Volumes: j.Spec.Template.Spec.Volumes}}
 	for _, c := range j.Spec.Template.Spec.InitContainers {
 		state, ok := states[c.Name]
 		if !ok {
@@ -112,6 +112,14 @@ func TestCaptureStepsOfOneBindingShareAPod(t *testing.T) {
 	s = e.status()
 	if len(s.Steps) != 3 || s.Steps[0].State != StepSucceeded || s.Steps[1].State != StepSucceeded || s.Steps[2].State != StepReleased || s.Steps[2].Job == job.Name {
 		t.Fatalf("the third step runs in a Pod of its own after the group: %+v", s.Steps)
+	}
+	// the next group prefers the node that holds the run volume, which then needs no new attach
+	next, err := e.kube.BatchV1().Jobs("shop").Get(t.Context(), s.Steps[2].Job, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := preferredNode(next.Spec.Template.Spec.Affinity); got != "node-a" {
+		t.Fatalf("the next group prefers node %q, want node-a", got)
 	}
 	if a := s.Steps[1].Attempts; len(a) != 1 || a[0].Container != "capture-2" || a[0].ExitCode == nil || *a[0].ExitCode != 0 {
 		t.Fatalf("a step's attempt is its own container's: %+v", a)
@@ -226,4 +234,19 @@ func TestADrillsVerifyStepsShareAPod(t *testing.T) {
 	if s.Phase != api.Succeeded || stepState(s, "verify-1") != api.Succeeded || stepState(s, "verify-2") != api.Succeeded || stepState(s, "verify-3") != api.Succeeded {
 		t.Fatalf("drill did not succeed with each verify step: %+v", s)
 	}
+}
+
+// preferredNode is the node an affinity prefers by name, if any.
+func preferredNode(a *core.Affinity) string {
+	if a == nil || a.NodeAffinity == nil {
+		return ""
+	}
+	for _, p := range a.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution {
+		for _, f := range p.Preference.MatchFields {
+			if f.Key == "metadata.name" && f.Operator == core.NodeSelectorOpIn && len(f.Values) == 1 {
+				return f.Values[0]
+			}
+		}
+	}
+	return ""
 }

@@ -1,0 +1,1 @@
+- The coordinator moves a run on as soon as its Job, Pod, Backup or Restore changes, instead of at its next interval, and a run's next Pod prefers the node that holds its run volume; its role adds list and watch on Jobs and watch on Pods, Backups and Restores.

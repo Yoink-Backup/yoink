@@ -466,14 +466,6 @@ func jobDone(job *batch.Job) (finished, failed bool) {
 	return finished, failed
 }
 
-func (r *Runner) createOrGetJob(ctx context.Context, want *batch.Job, ownerUID any) (*batch.Job, error) {
-	job, existed, err := getOrCreate(ctx, r.Kube.BatchV1().Jobs(want.Namespace), want)
-	if err == nil && existed && (len(job.OwnerReferences) != 1 || fmt.Sprint(job.OwnerReferences[0].UID) != fmt.Sprint(ownerUID)) {
-		return nil, errors.New("job belongs to another run")
-	}
-	return job, err
-}
-
 func (r *Runner) ensureAccount(ctx context.Context, ns, name string) error {
 	no := false
 	_, _, err := getOrCreate(ctx, r.Kube.CoreV1().ServiceAccounts(ns), &core.ServiceAccount{
