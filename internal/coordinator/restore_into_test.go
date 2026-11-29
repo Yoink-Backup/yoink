@@ -1,0 +1,222 @@
+package coordinator
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+
+	batch "k8s.io/api/batch/v1"
+	core "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
+	"github.com/Yoink-Backup/yoink/internal/api"
+)
+
+var finalPointID = "sha256:" + strings.Repeat("9", 64)
+
+// intoEnv is restoreEnv with a procedure that restores into a Database, its target orders-new and a Restore into it.
+func intoEnv(t *testing.T) (*env, *unstructured.Unstructured, catalogs) {
+	t.Helper()
+	e, _, _ := restoreEnv(t)
+	c := e.reg.catalog
+	proc := c.Procedure.DeepCopy()
+	_ = unstructured.SetNestedField(proc.Object, map[string]any{"targetTypes": []any{map[string]any{"apiVersion": "platform.example/v1", "kind": "Database"}}}, "spec", "into")
+	_ = unstructured.SetNestedField(proc.Object, map[string]any{"writer": map[string]any{"from": "target", "grantRef": "database-owner-writer", "configRef": "libpq-environment"}}, "spec", "intoBindings")
+	_ = unstructured.SetNestedSlice(proc.Object, []any{
+		map[string]any{"bind": "writer", "stdin": map[string]any{"artifact": "dump"}, "exec": []any{"pg_restore", "--no-owner", "--no-acl"}},
+	}, "spec", "actions", "into")
+	c.Procedure = proc
+	e.reg.catalog = c
+	raw, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := object("platform.example/v1", "Database", "shop", "orders-new", map[string]any{})
+	e.reg.target = target
+	if _, err := e.kube.CoreV1().Secrets("shop").Create(t.Context(), &core.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: "orders-new-postgres-credentials"},
+		Data: map[string][]byte{"host": []byte("orders-new"), "password": []byte("owner")}}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	grant := object(g, "ClusterBackupGrant", "", "database-owner-writer", map[string]any{"subjects": []any{map[string]any{
+		"apiVersion": "platform.example/v1", "kind": "Database", "secret": map[string]any{"nameFrom": "metadata.name", "suffix": "-postgres-credentials"}, "keys": []any{"host", "password"},
+	}}})
+	if _, err := e.platform.Resource(Grants).Create(t.Context(), grant, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	restore := object(g, "Restore", "shop", "orders-move", map[string]any{
+		"mode": "into", "dataSetRef": map[string]any{"name": "orders"}, "reason": "the app's own instance",
+		"target": map[string]any{"apiVersion": "platform.example/v1", "kind": "Database", "name": "orders-new"},
+		"authorization": map[string]any{"cluster": "east", "dataSetUID": string(c.DataSet.GetUID()), "requestedBy": "requester",
+			"store":  map[string]any{"apiVersion": "platform.example/v1", "kind": "Database", "name": "orders"},
+			"target": map[string]any{"apiVersion": "platform.example/v1", "kind": "Database", "name": "orders-new"}, "targetUID": string(target.GetUID())},
+	})
+	if _, err := e.platform.Resource(Restores).Namespace("shop").Create(t.Context(), restore, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	return e, restore, catalogs{raw: raw, point: finalPointID}
+}
+
+type intoRun struct {
+	t       *testing.T
+	e       *env
+	restore *unstructured.Unstructured
+	cat     catalogs
+}
+
+func (r intoRun) reconcile() {
+	r.t.Helper()
+	b, err := r.e.platform.Resource(Restores).Namespace("shop").Get(r.t.Context(), r.restore.GetName(), metav1.GetOptions{})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	runner := r.e.runner()
+	runner.Catalogs = r.cat
+	if err := runner.ReconcileRestore(r.t.Context(), b); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func (r intoRun) status() restoreStatus { return readRestoreStatus(r.t, r.e, r.restore) }
+
+// finalBackup ends the into's final Backup in phase, sealing the point when it succeeded.
+func (r intoRun) finalBackup(phase string) *unstructured.Unstructured {
+	r.t.Helper()
+	backups := r.e.platform.Resource(Backups).Namespace("shop")
+	b, err := backups.Get(r.t.Context(), finalBackupName(string(r.restore.GetUID())), metav1.GetOptions{})
+	if err != nil {
+		r.t.Fatalf("the final Backup: %v", err)
+	}
+	status := map[string]any{"phase": phase, "message": "the dump failed", "reason": "SourceUnavailable"}
+	if phase == api.RunSucceeded {
+		status = map[string]any{"phase": phase, "point": map[string]any{"id": finalPointID, "run": "20261129t080000z"}}
+	}
+	_ = unstructured.SetNestedMap(b.Object, status, "status")
+	if _, err := backups.UpdateStatus(r.t.Context(), b, metav1.UpdateOptions{}); err != nil {
+		r.t.Fatal(err)
+	}
+	return b
+}
+
+func (r intoRun) finish(job, container string, result any) {
+	r.t.Helper()
+	ns := "shop"
+	j, err := r.e.kube.BatchV1().Jobs(ns).Get(r.t.Context(), job, metav1.GetOptions{})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	raw, _ := json.Marshal(map[string]any{"result": result})
+	if _, err := r.e.kube.CoreV1().Pods(ns).Create(r.t.Context(), &core.Pod{
+		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: job + "-pod", Labels: podLabels(j)},
+		Status:     core.PodStatus{ContainerStatuses: []core.ContainerStatus{{Name: container, State: core.ContainerState{Terminated: &core.ContainerStateTerminated{Message: string(raw)}}}}},
+	}, metav1.CreateOptions{}); err != nil {
+		r.t.Fatal(err)
+	}
+	j.Status.Conditions = []batch.JobCondition{{Type: batch.JobComplete, Status: core.ConditionTrue}}
+	if _, err := r.e.kube.BatchV1().Jobs(ns).UpdateStatus(r.t.Context(), j, metav1.UpdateOptions{}); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// An into takes the data set's final point with a Backup of its own, which the DataSet owns and the Restore's reason
+// explains, then fetches that point and writes it into the target through a grant on the target, starting no private
+// target; it ends with the target restored and the granted credential gone.
+func TestAnIntoTakesTheFinalPointAndRestoresItIntoTheTarget(t *testing.T) {
+	e, restore, cat := intoEnv(t)
+	run := intoRun{t: t, e: e, restore: restore, cat: cat}
+	uid := string(restore.GetUID())
+	run.reconcile()
+	backup, err := e.platform.Resource(Backups).Namespace("shop").Get(t.Context(), finalBackupName(uid), metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("an into starts with its final Backup: %v", err)
+	}
+	reason, _, _ := unstructured.NestedString(backup.Object, "spec", "reason")
+	trigger, _, _ := unstructured.NestedString(backup.Object, "spec", "trigger")
+	owners := backup.GetOwnerReferences()
+	if trigger != "request" || !strings.Contains(reason, "orders-move") || !strings.Contains(reason, "the app's own instance") || len(owners) != 1 || owners[0].Kind != "DataSet" {
+		t.Fatalf("the final Backup is a request the DataSet owns, with the Restore's reason: %v %q %v", trigger, reason, owners)
+	}
+	if s := run.status(); s.FinalBackup != finalBackupName(uid) || stepState(s, FinalBackupStep) != api.Running {
+		t.Fatalf("the Restore records its final Backup: %+v", s)
+	}
+	run.reconcile()
+	if _, err := e.kube.BatchV1().Jobs("shop").Get(t.Context(), shortName(uid, "fetch"), metav1.GetOptions{}); err == nil {
+		t.Fatal("an into fetched before its final point was sealed")
+	}
+	run.finalBackup(api.RunSucceeded)
+	run.reconcile()
+	if s := run.status(); s.FinalPoint != finalPointID || stepState(s, FinalBackupStep) != api.Succeeded {
+		t.Fatalf("the Restore records the final point: %+v", s)
+	}
+	fetch := shortName(uid, "fetch")
+	job, err := e.kube.BatchV1().Jobs("shop").Get(t.Context(), fetch, metav1.GetOptions{})
+	if err != nil || !strings.Contains(strings.Join(job.Spec.Template.Spec.Containers[0].Args, " "), finalPointID) {
+		t.Fatalf("the fetch takes the final point: %v", err)
+	}
+	run.finish(fetch, "fetch", map[string]any{"point": finalPointID, "run": "20261129t080000z", "files": 1})
+	run.reconcile()
+	if pods, _ := e.kube.CoreV1().Pods("shop").List(t.Context(), metav1.ListOptions{LabelSelector: api.Key("target")}); len(pods.Items) != 0 {
+		t.Fatal("an into starts no private target")
+	}
+	into := shortName(uid, "i1")
+	plan, err := e.kube.CoreV1().ConfigMaps("shop").Get(t.Context(), into, metav1.GetOptions{})
+	if err != nil || !strings.Contains(plan.Data[planFile], `"phase":"into"`) || !strings.Contains(plan.Data[planFile], finalPointID) {
+		t.Fatalf("the into step's plan pins its phase and the final point: %v", err)
+	}
+	grant, err := e.kube.CoreV1().Secrets("shop").Get(t.Context(), into+"-grant", metav1.GetOptions{})
+	if err != nil || string(grant.Data["host"]) != "orders-new" || grant.Annotations[api.Key("grant-source-uid")] != string(e.reg.target.GetUID()) {
+		t.Fatalf("the into step writes through a grant on the target: %v", err)
+	}
+	released, _ := e.kube.BatchV1().Jobs("shop").Get(t.Context(), into, metav1.GetOptions{})
+	if *released.Spec.Suspend {
+		t.Fatal("the into step was not released")
+	}
+	cm, _ := e.kube.CoreV1().ConfigMaps("shop").Get(t.Context(), into, metav1.GetOptions{})
+	run.finish(into, "step", map[string]any{"stepDigest": fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(cm.Data[planFile])))})
+	run.reconcile()
+	s := run.status()
+	c := meta.FindStatusCondition(s.Conditions, Succeeded)
+	if s.Phase != api.Succeeded || c == nil || c.Status != metav1.ConditionTrue || c.Reason != "Restored" || !strings.Contains(c.Message, "orders-new") {
+		t.Fatalf("the into succeeded: %+v", s)
+	}
+	if _, err := e.kube.CoreV1().Secrets("shop").Get(t.Context(), into+"-grant", metav1.GetOptions{}); err == nil {
+		t.Fatal("the granted copy of the target's credential must go with the step")
+	}
+}
+
+// A final Backup that fails fails the into before it writes anything into the target.
+func TestAnIntoWhoseFinalBackupFailsWritesNothing(t *testing.T) {
+	e, restore, cat := intoEnv(t)
+	run := intoRun{t: t, e: e, restore: restore, cat: cat}
+	run.reconcile()
+	run.finalBackup(api.RunFailed)
+	run.reconcile()
+	s := run.status()
+	if s.Phase != api.Failed || stepState(s, FinalBackupStep) != api.Failed || !strings.Contains(s.cause(), "the dump failed") {
+		t.Fatalf("a failed final Backup fails the into: %+v", s)
+	}
+	jobs, _ := e.kube.BatchV1().Jobs("shop").List(t.Context(), metav1.ListOptions{})
+	if len(jobs.Items) != 0 {
+		t.Fatalf("a failed into ran %d Jobs", len(jobs.Items))
+	}
+}
+
+// An into of a target whose kind the point's frozen procedure does not restore into fails before it fetches.
+func TestAnIntoOfAKindItsFrozenProcedureDoesNotRestoreIntoFails(t *testing.T) {
+	e, restore, cat := intoEnv(t)
+	c := e.reg.catalog
+	proc := c.Procedure.DeepCopy()
+	_ = unstructured.SetNestedField(proc.Object, map[string]any{"targetTypes": []any{map[string]any{"apiVersion": "v1", "kind": "ConfigMap"}}}, "spec", "into")
+	c.Procedure = proc
+	cat.raw, _ = json.Marshal(c)
+	run := intoRun{t: t, e: e, restore: restore, cat: cat}
+	run.reconcile()
+	run.finalBackup(api.RunSucceeded)
+	run.reconcile()
+	if s := run.status(); s.Phase != api.Failed || !strings.Contains(s.cause(), "does not restore into") {
+		t.Fatalf("an into of an undeclared kind fails: %+v", s)
+	}
+}

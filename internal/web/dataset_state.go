@@ -1,0 +1,197 @@
+package web
+
+import (
+	"strings"
+	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/Yoink-Backup/yoink/internal/api"
+)
+
+// dataSetState is a data set's health in the console's words (Label: Protected, Backup failed, Restore test failed,
+// Overdue, Registration problem, No backup yet, Not readable), the sentence that says why, and the run that
+// decided it (RunName, "" for none). A run in progress is activity, never a state of its own.
+type dataSetState struct {
+	Tone, Label, Sentence, RunName string
+}
+
+// State is the data set's health in the console's words, the first that applies: a registration that is not complete,
+// Backups the person may not read, a failed backup, a failed restore test, no backup within the interval and a half, no
+// complete backup yet, and otherwise protected.
+func (r dataSetRecord) State() dataSetState {
+	now := time.Now()
+	h := r.Health
+	switch {
+	case r.Binding.State != "Registered":
+		return dataSetState{"warn", "Registration problem", "Its enrollment is " + r.Binding.State + ": the platform backs it up only once it is Registered.", ""}
+	case h.Unreadable:
+		return dataSetState{"off", "Not readable", "Your sign-in may not read this cluster's Backups, so whether its backups succeed is not known here.", ""}
+	}
+	if s, failed := r.backupFailure(); failed {
+		return s.withOverdue(r, now)
+	}
+	if s, failed := r.testFailure(); failed {
+		return s
+	}
+	switch {
+	case h.Overdue:
+		return dataSetState{"warn", "Overdue", r.lastGoodWords(now) + " " + r.cadenceWords() + ".", ""}
+	case h.LastGood == nil && h.Running:
+		return dataSetState{"off", "No backup yet", "Its first backup runs now.", ""}
+	case h.LastGood == nil:
+		return dataSetState{"off", "No backup yet", "Registered " + age(&r.Created, now) + "; its first backup starts at its tier's next slot.", ""}
+	}
+	sentence := r.lastGoodWords(now)
+	if words := r.cadenceWords(); words != "" {
+		sentence = words + "; " + strings.ToLower(sentence[:1]) + sentence[1:]
+	}
+	return dataSetState{"ok", "Protected", sentence, ""}
+}
+
+// backupFailure is the state of a data set whose newest backup failed.
+func (r dataSetRecord) backupFailure() (dataSetState, bool) {
+	b := r.Procedure.Backup
+	if b == nil || b.Phase != api.RunFailed {
+		return dataSetState{}, false
+	}
+	words := b.Message
+	if b.Explanation != nil {
+		words = b.Explanation.Summary
+	}
+	if words == "" {
+		words = "The platform recorded no message for this failure."
+	}
+	return dataSetState{"fail", "Backup failed", words, b.Name}, true
+}
+
+// withOverdue adds to a failure that the data set is overdue as well.
+func (s dataSetState) withOverdue(r dataSetRecord, now time.Time) dataSetState {
+	if r.Health.Overdue {
+		s.Sentence += " " + r.lastGoodWords(now) + " " + r.cadenceWords() + "."
+	}
+	return s
+}
+
+// testFailure is the state of a data set whose newest restore test failed.
+func (r dataSetRecord) testFailure() (dataSetState, bool) {
+	d := r.Procedure.Drill
+	if d == nil || d.Outcome.Status != metav1.ConditionFalse {
+		return dataSetState{}, false
+	}
+	words := d.Outcome.Message
+	if d.Explanation != nil {
+		words = d.Explanation.Summary
+	}
+	if words == "" {
+		words = "The platform recorded no message for this failure."
+	}
+	return dataSetState{"fail", "Restore test failed", words, d.Name}, true
+}
+
+// lastGoodWords says how old the newest complete backup is.
+func (r dataSetRecord) lastGoodWords(now time.Time) string {
+	if r.Health.LastGood == nil {
+		return "No backup has completed since it was registered " + age(&r.Created, now) + "."
+	}
+	return "Its newest complete backup is " + strings.TrimSuffix(age(r.Health.LastGood, now), " ago") + " old."
+}
+
+// cadenceWords says how often the data set is backed up, as far as the console knows: "Tier T2 backs up every hour".
+func (r dataSetRecord) cadenceWords() string {
+	if r.Procedure.Cadence > 0 {
+		return "Tier " + strings.ToUpper(r.Tier) + " backs up " + every(r.Procedure.Cadence)
+	}
+	return ""
+}
+
+// KindWords is what the data set is, in plain words: "PostgreSQL database", "OpenTofu states".
+func (r dataSetRecord) KindWords() string {
+	switch kind := r.Binding.Subject.Kind; kind {
+	case "PostgreSQLDatabase":
+		return "PostgreSQL database"
+	case "":
+		return "Data set"
+	default:
+		return kind
+	}
+}
+
+func firstOf(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// StatusKey is the state's key in the list's filter (?status=): fail, late, ok, or off for a data set that is not
+// backed up or whose state is not known.
+func (s dataSetState) StatusKey() string {
+	switch s.Label {
+	case "Backup failed", "Restore test failed":
+		return "fail"
+	case "Overdue":
+		return "late"
+	case "Protected":
+		return "ok"
+	}
+	return "off"
+}
+
+// Statuses are the record's keys in the list's state filter: its state's, and "running" while a run of it runs.
+func (r dataSetRecord) Statuses() string {
+	keys := r.State().StatusKey()
+	if r.Health.Running {
+		keys += " running"
+	}
+	return keys
+}
+
+// LastBackupRun is the data set's newest backup as a run, the one that runs included; nil when it has none the console
+// can read.
+func (r dataSetRecord) LastBackupRun() *runView {
+	if b := r.Procedure.Backup; b != nil {
+		return &runView{*b, r.Place}
+	}
+	return nil
+}
+
+// LastTestRun is the data set's newest restore test as a run.
+func (r dataSetRecord) LastTestRun() *runView {
+	if d := r.Procedure.Drill; d != nil {
+		return &runView{d.Run(r.Cluster), r.Place}
+	}
+	return nil
+}
+
+// NextBackupAt is when the schedule starts the data set's next backup: as its scheduler recorded it, or counted from its
+// tier's cadence; nil for a data set that is not registered and an unknown cadence.
+func (r dataSetRecord) NextBackupAt() *metav1.Time {
+	// the scheduler serves a registered data set only
+	if r.Binding.State != "Registered" {
+		return nil
+	}
+	if next := r.Schedule.NextBackup; next != nil {
+		return &next.At
+	}
+	if r.Procedure.Cadence > 0 {
+		return nextSlot(time.Now(), r.Procedure.Cadence)
+	}
+	return nil
+}
+
+// NewestPoint is when the data set's newest complete backup ended, and its size where the platform reports it.
+func (r dataSetRecord) NewestPoint() (*metav1.Time, string) {
+	if s := r.Procedure.Sealed; s != nil && s.Point != nil {
+		return s.Finished, byteSize(s.Point.Bytes)
+	}
+	return nil, ""
+}
+
+// NewestAt is when the data set's newest complete backup ended.
+func (r dataSetRecord) NewestAt() *metav1.Time { at, _ := r.NewestPoint(); return at }
+
+// NewestSize is the size of the data set's newest complete backup, "" when the platform reports none.
+func (r dataSetRecord) NewestSize() string { _, size := r.NewestPoint(); return size }

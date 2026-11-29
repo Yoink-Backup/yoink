@@ -1,0 +1,8 @@
+# tests, style and types
+pytest==9.2.0
+pytest-xdist==3.8.0
+ruff==0.17.5
+mypy==2.4.1
+# the types of the console's browser tests (tests/browser), which run with requirements-browser.in's pins
+playwright==1.65.2
+trustme==1.2.1

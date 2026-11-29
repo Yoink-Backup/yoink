@@ -1,0 +1,11 @@
+# The enrollment runner (internal/enrollment's Reconcile, `yoink enrollment`): it reads the admin policies, the
+# tiers and the subjects they select and creates, adopts and reports the DataSets. internal/enrollment's tests of
+# Reconcile record its requests.
+cluster:
+  - {apiGroups: [backup.yoink-backup.org], resources: [backupenrollmentpolicies], verbs: [list]}
+  - {apiGroups: [backup.yoink-backup.org], resources: [backuptiers], verbs: [list]}
+  - {apiGroups: [backup.yoink-backup.org], resources: [backupprocedures, clusterbackupprocedures], verbs: [get]}
+  - {apiGroups: [backup.yoink-backup.org], resources: [datasets], verbs: [list, create, update]}
+  - {apiGroups: [backup.yoink-backup.org], resources: [datasets/status], verbs: [update]}
+  - {apiGroups: [""], resources: [namespaces], verbs: [get]}
+subjects: [list]

@@ -1,0 +1,484 @@
+package web
+
+import (
+	"cmp"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/statusview"
+)
+
+// dataSetHealth is what an operator must look at first on a data set: a failed backup or restore test, no backup within
+// its tier's cadence and a half, and a run in progress. A data set that reported nothing yet is no problem but not
+// healthy either. Rank orders data sets problems first: failed, overdue, running, no results yet, then the healthy ones.
+type dataSetHealth struct {
+	Failed, Overdue, Running, NoResults bool
+	// Unreadable is a data set whose Backups the caller may not read: its health is unknown.
+	Unreadable bool
+	// LastGood is the newest backup known complete: the data set's sealed point.
+	LastGood *metav1.Time
+}
+
+// procedureEvidence is what a procedure-bound data set's runs report: its newest Backup, its newest sealed one, its
+// newest scheduled restore test, and its tier's cadence.
+type procedureEvidence struct {
+	Backup, Sealed *statusview.Run
+	Drill          *statusview.Restore
+	Cadence        time.Duration
+	Unreadable     bool
+}
+
+// procedureEvidences collects every procedure-bound data set's evidence of a status, by namespace/name.
+func procedureEvidences(s Status) map[string]procedureEvidence {
+	found := map[string]procedureEvidence{}
+	for _, set := range s.DataSets {
+		found[set.Namespace+"/"+set.Name] = procedureEvidence{Cadence: s.Tiers[set.Tier].CaptureEvery, Unreadable: s.BackupsUnreadable}
+	}
+	for i := range s.Backups {
+		b := &s.Backups[i]
+		key := b.Namespace + "/" + b.DataSet
+		e, ok := found[key]
+		if !ok {
+			continue
+		}
+		if e.Backup == nil || b.When().After(e.Backup.When().Time) {
+			e.Backup = b
+		}
+		if b.Phase == api.RunSucceeded && b.Finished != nil && (e.Sealed == nil || b.Finished.After(e.Sealed.Finished.Time)) {
+			e.Sealed = b
+		}
+		found[key] = e
+	}
+	// Status lists the Restores newest first: the first scheduled one is the newest restore test
+	for i := range s.Restores {
+		r := &s.Restores[i]
+		key := r.Namespace + "/" + r.DataSet
+		if e, ok := found[key]; ok && r.Schedule != nil && e.Drill == nil {
+			e.Drill = r
+			found[key] = e
+		}
+	}
+	return found
+}
+
+// Rank is the data set's place in the problems-first order.
+func (h dataSetHealth) Rank() int {
+	switch {
+	case h.Failed:
+		return 0
+	case h.Overdue:
+		return 1
+	case h.Running:
+		return 2
+	case h.NoResults, h.Unreadable:
+		return 3
+	}
+	return 4
+}
+
+// Keys names the data set's problems for the health tiles' filters.
+func (h dataSetHealth) Keys() string {
+	var keys []string
+	for key, set := range map[string]bool{"failed": h.Failed, "overdue": h.Overdue, "running": h.Running, "none": h.NoResults} {
+		if set {
+			keys = append(keys, key)
+		}
+	}
+	slices.Sort(keys)
+	return strings.Join(keys, " ")
+}
+
+// assessHealth judges a data set by its newest Backup and its newest scheduled restore test.
+func assessHealth(d statusview.DataSet, e procedureEvidence, now time.Time) dataSetHealth {
+	var h dataSetHealth
+	if b := e.Backup; b != nil {
+		h.Failed = b.Phase == api.RunFailed
+		h.Running = b.Phase == api.RunRunning || b.Phase == api.RunCaptured || b.Phase == ""
+	}
+	if r := e.Drill; r != nil {
+		h.Failed = h.Failed || r.Outcome.Status == metav1.ConditionFalse
+		h.Running = h.Running || (r.Outcome.Status == metav1.ConditionUnknown && !api.RestoreFinished(r.Phase))
+	}
+	if e.Sealed != nil {
+		h.LastGood = e.Sealed.Finished
+	}
+	h.Unreadable = e.Unreadable
+	h.NoResults = e.Backup == nil && e.Drill == nil && !e.Unreadable
+	if !e.Unreadable {
+		h.Overdue = overdue(e.Cadence, h.LastGood, d.Created, now)
+	}
+	return h
+}
+
+// overdue says whether no backup completed within the interval and a half, counted from the data set's creation when
+// none ever did. An unknown interval is never overdue.
+func overdue(interval time.Duration, lastGood *metav1.Time, created metav1.Time, now time.Time) bool {
+	if interval <= 0 {
+		return false
+	}
+	since := created.Time
+	if lastGood != nil {
+		since = lastGood.Time
+	}
+	return !since.IsZero() && now.Sub(since) > interval+interval/2
+}
+
+// healthCounts are the health tiles: how many data sets have each problem. Controls is the id of the list they filter.
+// RunningHref is the overview's: its running tile counts runs, not data sets, and opens them.
+type healthCounts struct {
+	Failed, Overdue, Running, Total int
+	Controls, RunningHref           string
+}
+
+// dataSetRecord is one data set of a page, on a cluster's page (with its actions) or on the fleet's (Fleet). Place is where
+// its cluster's pages are, which its links open.
+type dataSetRecord struct {
+	statusview.DataSet
+	Cluster       string
+	Fleet         bool
+	Place         place
+	Health        dataSetHealth
+	Controls      browserControls
+	LatestRequest recordLink
+	// Procedure is a procedure-bound data set's evidence: its runs, restore tests and tier cadence.
+	Procedure procedureEvidence
+	// Events are the Events on the data set, newest first; EventsNote says why there are none to show.
+	Events     []statusview.Event
+	EventsNote string
+	// Scope is the namespace the page is limited to, which a job form returns to.
+	Scope string
+}
+
+// dataSetRecords are a page's data set table and its health tiles.
+type dataSetRecords []dataSetRecord
+
+// NeedAttention are the records with a problem: failed or overdue. A run that runs is activity, no problem.
+func (r dataSetRecords) NeedAttention() dataSetRecords {
+	return slices.DeleteFunc(slices.Clone(r), func(record dataSetRecord) bool { return record.Health.Rank() >= 2 })
+}
+
+// tiles are the health tiles of a view's records: on the overview they filter its attention list, on the data sets the table.
+// On the overview the running tile counts the runs that run now and opens them in the Runs (running).
+func tiles(records dataSetRecords, view string, running int, runs string) healthCounts {
+	counts := countHealth(records)
+	counts.Controls = view
+	if view == "overview" {
+		counts.Controls = "attention"
+		counts.Running, counts.RunningHref = running, runs
+	}
+	return counts
+}
+
+// runningNow counts the operations of the live activity that run now.
+func runningNow(activity []operation) int {
+	n := 0
+	for _, op := range activity {
+		if statusTone(op.Phase) == "run" {
+			n++
+		}
+	}
+	return n
+}
+
+// heading is a view's heading: its name and how many records it lists, which the overview does not count.
+type heading struct{ Label, Count string }
+
+func viewHeading(view string, sets int) heading {
+	h := heading{Label: viewLabel(view)}
+	if view == "datasets" {
+		h.Count = strconv.Itoa(sets) + " data sets"
+	}
+	return h
+}
+
+// stateChip is one state the Data sets list filters by (?status=), with how many data sets are in it.
+type stateChip struct {
+	Key, Label string
+	Count      int
+}
+
+// listFilters are the Data sets list's filters: its state chips, and the tiers and kinds its data sets have.
+type listFilters struct {
+	Chips        []stateChip
+	Tiers, Kinds []string
+}
+
+// filtersOf are the filters of a list of data sets.
+func filtersOf(records dataSetRecords) listFilters {
+	f := listFilters{Chips: []stateChip{{"fail", "Failing", 0}, {"late", "Overdue", 0},
+		{"ok", "Protected", 0}, {"off", "Not backed up", 0}, {"running", "Running now", 0}}}
+	for _, r := range records {
+		for i := range f.Chips {
+			if slices.Contains(strings.Fields(r.Statuses()), f.Chips[i].Key) {
+				f.Chips[i].Count++
+			}
+		}
+		if tier := strings.ToUpper(r.Tier); tier != "" && !slices.Contains(f.Tiers, tier) {
+			f.Tiers = append(f.Tiers, tier)
+		}
+		if kind := r.KindWords(); !slices.Contains(f.Kinds, kind) {
+			f.Kinds = append(f.Kinds, kind)
+		}
+	}
+	slices.Sort(f.Tiers)
+	slices.Sort(f.Kinds)
+	return f
+}
+
+// Filters are the cluster's Data sets list's filters.
+func (d dashboard) Filters() listFilters { return filtersOf(d.Records()) }
+
+// Filters are the fleet's Data sets list's filters.
+func (v fleetView) Filters() listFilters { return filtersOf(v.Records()) }
+
+// Heading is the cluster's view's heading.
+func (d dashboard) Heading() heading { return viewHeading(d.View, len(d.DataSets)) }
+
+// Heading is the fleet's view's heading.
+func (v fleetView) Heading() heading { return viewHeading(v.View, len(v.Records())) }
+
+// attention is what an overview lists below its live activity: the data sets with a problem and the restores that failed or
+// are in progress.
+type attention struct {
+	Sets     dataSetRecords
+	Restores []linkedRestore
+}
+
+// needAttention are the restores that failed.
+func needAttention(restores []linkedRestore) []linkedRestore {
+	return slices.DeleteFunc(restores, func(r linkedRestore) bool { return statusTone(r.State()) != "fail" })
+}
+
+// Records are the cluster page's data sets, problems first, with each one's actions.
+func (d dashboard) Records() dataSetRecords {
+	now := time.Now()
+	evidence := procedureEvidences(d.Status)
+	records := make(dataSetRecords, 0, len(d.DataSets))
+	for _, set := range d.DataSets {
+		key := set.Namespace + "/" + set.Name
+		records = append(records, dataSetRecord{DataSet: set, Cluster: d.Cluster, Health: assessHealth(set, evidence[key], now), Procedure: evidence[key],
+			Place:    d.Place,
+			Controls: d.JobControls[key], LatestRequest: d.LatestRequest[key], Scope: d.Namespace,
+			Events: d.DataSetEvents[key], EventsNote: d.EventsNote})
+	}
+	sortRecords(records)
+	return records
+}
+
+// Tiles are the health tiles of the cluster's view.
+func (d dashboard) Tiles() healthCounts {
+	return tiles(d.Records(), d.View, runningNow(d.Activity), d.Place.listHref("runs", d.Cluster, d.Namespace, url.Values{"outcome": {"running"}}, ""))
+}
+
+// Attention is what the cluster's overview lists.
+func (d dashboard) Attention() attention {
+	restores := make([]linkedRestore, 0, len(d.Restores))
+	for _, r := range d.Restores {
+		restores = append(restores, linkedRestore{r, d.Cluster, d.Place.runHref(d.Cluster, r.Namespace, r.Name), false})
+	}
+	return attention{d.Records().NeedAttention(), needAttention(restores)}
+}
+
+// Records are the data sets of every available cluster in the fleet's scope, problems first, each linked to its row on
+// its cluster's page.
+func (v fleetView) Records() dataSetRecords {
+	now := time.Now()
+	var records dataSetRecords
+	for _, result := range v.Results {
+		if result.Status == nil {
+			continue
+		}
+		evidence := procedureEvidences(*result.Status)
+		for _, set := range result.Status.DataSets {
+			key := set.Namespace + "/" + set.Name
+			records = append(records, dataSetRecord{DataSet: set, Cluster: result.Cluster, Fleet: true, Place: v.place(result.Cluster),
+				Events: result.Status.DataSetEvents[key], EventsNote: result.Status.EventsNote,
+				Health: assessHealth(set, evidence[key], now), Procedure: evidence[key]})
+		}
+	}
+	sortRecords(records)
+	return records
+}
+
+// linkedRestore is a restore request of a page, linked to its run's page. Fleet marks one of the
+// fleet's pages, which name its cluster.
+type linkedRestore struct {
+	statusview.Restore
+	Cluster, Link string
+	Fleet         bool
+}
+
+// State is the phase the restore shows.
+func (r linkedRestore) State() string { return restorePhase(r.Restore) }
+
+// restores are the retained restore requests of every available cluster in the fleet's scope, newest first.
+func (v fleetView) restores() []linkedRestore {
+	var restores []linkedRestore
+	for _, result := range v.Results {
+		if result.Status == nil {
+			continue
+		}
+		for _, r := range result.Status.Restores {
+			link := v.place(result.Cluster).runHref(result.Cluster, r.Namespace, r.Name)
+			restores = append(restores, linkedRestore{r, result.Cluster, link, true})
+		}
+	}
+	slices.SortStableFunc(restores, func(a, b linkedRestore) int { return b.Created.Compare(a.Created.Time) })
+	return restores
+}
+
+// Tiles are the health tiles of the fleet's view.
+func (v fleetView) Tiles() healthCounts {
+	running := 0
+	for _, r := range v.Results {
+		running += runningNow(r.Activity)
+	}
+	return tiles(v.Records(), v.View, running, place{Fleet: true}.listHref("runs", v.Selected, v.Namespace, url.Values{"outcome": {"running"}}, ""))
+}
+
+// Attention is what the fleet's overview lists.
+func (v fleetView) Attention() attention {
+	return attention{v.Records().NeedAttention(), needAttention(v.restores())}
+}
+
+// stepProgress is "n of m" steps of a restore that succeeded, or empty before it reports any.
+func stepProgress(steps []statusview.Step) string {
+	if len(steps) == 0 {
+		return ""
+	}
+	done := 0
+	for _, step := range steps {
+		if step.State == api.Succeeded {
+			done++
+		}
+	}
+	return strconv.Itoa(done) + " of " + strconv.Itoa(len(steps))
+}
+
+// place is where a cluster's pages of the fleet are.
+func (v fleetView) place(cluster string) place {
+	return place{Fleet: true, Clusters: v.Clusters, Cluster: cluster}
+}
+
+// RunHref is the page of one of the data set's runs.
+func (r dataSetRecord) RunHref(name string) string {
+	return r.Place.runHref(r.Cluster, r.Namespace, name)
+}
+
+// sortRecords puts problems first, then orders by cluster, namespace and name.
+func sortRecords(records dataSetRecords) {
+	slices.SortStableFunc(records, func(a, b dataSetRecord) int {
+		return cmp.Or(cmp.Compare(a.Health.Rank(), b.Health.Rank()), cmp.Compare(a.Cluster, b.Cluster),
+			cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name))
+	})
+}
+
+func countHealth(records []dataSetRecord) healthCounts {
+	c := healthCounts{Total: len(records)}
+	for _, r := range records {
+		for _, tally := range []struct {
+			set   bool
+			count *int
+		}{{r.Health.Failed, &c.Failed}, {r.Health.Overdue, &c.Overdue}, {r.Health.Running, &c.Running}} {
+			if tally.set {
+				*tally.count++
+			}
+		}
+	}
+	return c
+}
+
+// age is how long ago t was, or how long until it, in the console's words: "24 min ago", "3 h 5 min ago", "in 2 d 8 h".
+// live.js counts it on with the same words.
+func age(t *metav1.Time, now time.Time) string {
+	if t == nil || t.IsZero() {
+		return ""
+	}
+	d := now.Sub(t.Time)
+	if d < 0 {
+		return "in " + duration(-d)
+	}
+	return duration(d) + " ago"
+}
+
+// duration is a span in the console's words: "45 s", "3 min 20 s" (under ten minutes), "24 min", "5 h 10 min", "2 d 8 h".
+func duration(d time.Duration) string {
+	s := int((d + time.Second/2) / time.Second)
+	m, h := s/60, s/3600
+	switch {
+	case s < 60:
+		return strconv.Itoa(s) + " s"
+	case m < 10 && s%60 != 0:
+		return strconv.Itoa(m) + " min " + strconv.Itoa(s%60) + " s"
+	case m < 60:
+		return strconv.Itoa(m) + " min"
+	case h < 48 && m%60 != 0:
+		return strconv.Itoa(h) + " h " + strconv.Itoa(m%60) + " min"
+	case h < 48:
+		return strconv.Itoa(h) + " h"
+	case h%24 != 0:
+		return strconv.Itoa(h/24) + " d " + strconv.Itoa(h%24) + " h"
+	}
+	return strconv.Itoa(h/24) + " d"
+}
+
+// byteSize is a size in the console's words: "993 kB", "1.2 GB", one decimal below 10 of a unit, none above. The unit is
+// chosen after rounding, so 999 950 bytes are "1.0 MB", not "1000 kB".
+func byteSize(n int64) string {
+	if n < 1000 {
+		return strconv.FormatInt(n, 10) + " bytes"
+	}
+	units := []string{"kB", "MB", "GB", "TB", "PB"}
+	value, i := float64(n)/1000, 0
+	shown := func() string {
+		digits := 0
+		if value < 9.95 {
+			digits = 1
+		}
+		return strconv.FormatFloat(value, 'f', digits, 64)
+	}
+	for i < len(units)-1 {
+		if rounded, _ := strconv.ParseFloat(shown(), 64); rounded < 1000 {
+			break
+		}
+		value, i = value/1000, i+1
+	}
+	return shown() + " " + units[i]
+}
+
+// every is how often something happens, in the console's words: "every hour", "every 4 hours", "every 30 minutes",
+// "every day". A Go duration ("4h0m0s") is no word people read.
+func every(d time.Duration) string {
+	for _, unit := range []struct {
+		size        time.Duration
+		one, plural string
+	}{{24 * time.Hour, "day", "days"}, {time.Hour, "hour", "hours"}, {time.Minute, "minute", "minutes"}} {
+		if d >= unit.size && d%unit.size == 0 {
+			if n := d / unit.size; n > 1 {
+				return "every " + strconv.Itoa(int(n)) + " " + unit.plural
+			}
+			return "every " + unit.one
+		}
+	}
+	return "every " + duration(d)
+}
+
+// everyOf is every for a Go duration's or a tier cadence's text, as a status reports it; text that is neither stays as it
+// is.
+func everyOf(text string) string {
+	d, err := time.ParseDuration(text)
+	if err != nil {
+		// a tier's cadence may count in days ("7d")
+		d, err = api.ParseCadence(text)
+	}
+	if err != nil || d <= 0 {
+		return text
+	}
+	return every(d)
+}

@@ -1,0 +1,122 @@
+{{- if true }}
+{{- range $kind, $scope := dict "RecoveryTargetProfile" "Namespaced" "ClusterRecoveryTargetProfile" "Cluster" }}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: {{ lower $kind }}s.backup.yoink-backup.org
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  group: backup.yoink-backup.org
+  scope: {{ $scope }}
+  names: {kind: {{ $kind }}, plural: {{ lower $kind }}s, singular: {{ lower $kind }}}
+  versions:
+    - name: v1alpha2
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [isolation, storage, services, bindings]
+              x-kubernetes-validations:
+                - rule: >-
+                    self.services.all(k, !has(self.services[k].initializeFrom) ||
+                    (has(self.requires) && self.services[k].initializeFrom in self.requires))
+                  message: Each service initializer must name a required recovery point.
+                # a service that lists no outputs takes them from its ClusterRecoveryService (imageRef), which the
+                # coordinator resolves when it starts the service
+                - rule: >-
+                    self.bindings.all(k, !has(self.bindings[k].from) ||
+                    (self.bindings[k].from.split('.')[0] in self.services &&
+                    (!self.bindings[k].from.contains('.') ||
+                    !has(self.services[self.bindings[k].from.split('.')[0]].outputs) ||
+                    self.bindings[k].from.split('.')[1] in self.services[self.bindings[k].from.split('.')[0]].outputs)))
+                  message: A binding source must name a declared service or one of its declared outputs.
+              properties:
+                isolation: {type: string, enum: [private]}
+                storage:
+                  type: object
+                  required: [encryption, lifetime]
+                  properties:
+                    encryption: {type: string, enum: [required]}
+                    lifetime: {type: string, enum: [request]}
+                requires:
+                  type: object
+                  maxProperties: 16
+                  additionalProperties:
+                    type: object
+                    required: [from, dataSetRef, match]
+                    properties:
+                      from: {type: string, enum: [recoveryPointSet]}
+                      dataSetRef:
+                        type: object
+                        required: [name]
+                        properties:
+                          name: &assetName {type: string, maxLength: 253, pattern: '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$'}
+                      match: {type: string, enum: [recordedCompatiblePoint]}
+                # no service: the procedure's restore and verify steps work on the run volume alone
+                services:
+                  type: object
+                  maxProperties: 32
+                  additionalProperties:
+                    type: object
+                    required: [imageRef]
+                    properties:
+                      # the recovery service that starts the service; configRef, inputs and outputs only for a
+                      # service whose configuration and outputs the profile declares itself
+                      imageRef: *assetName
+                      {{- if eq $scope "Namespaced" }}
+                      # imageRef's kind: a ClusterRecoveryService, or a RecoveryService of the profile's namespace
+                      kind: {type: string, enum: [ClusterRecoveryService, RecoveryService], default: ClusterRecoveryService}
+                      {{- end }}
+                      configRef: *assetName
+                      initializeFrom: &symbol {type: string, maxLength: 100, pattern: '^[A-Za-z][A-Za-z0-9_-]*$'}
+                      inputs: &inputs
+                        type: array
+                        maxItems: 32
+                        x-kubernetes-list-type: set
+                        items: {type: string, maxLength: 253, pattern: '^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z][A-Za-z0-9_-]*){0,2}$'}
+                      outputs:
+                        type: array
+                        maxItems: 32
+                        x-kubernetes-list-type: set
+                        items: *symbol
+                      volumes: &volumes
+                        type: array
+                        maxItems: 16
+                        x-kubernetes-list-type: map
+                        x-kubernetes-list-map-keys: [name]
+                        items:
+                          type: object
+                          required: [name, access]
+                          properties:
+                            name: *assetName
+                            access: {type: string, enum: [readOnly, readWrite]}
+                bindings:
+                  type: object
+                  maxProperties: 64
+                  additionalProperties:
+                    type: object
+                    x-kubernetes-validations:
+                      - rule: has(self.from) || has(self.configRef)
+                        message: A binding requires a service source or a retained configuration asset.
+                    properties:
+                      from: {type: string, maxLength: 201, pattern: '^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z][A-Za-z0-9_-]*)?$'}
+                      configRef: *assetName
+                      inputs: *inputs
+                      grant:
+                        type: array
+                        minItems: 1
+                        maxItems: 32
+                        x-kubernetes-list-type: set
+                        items: *symbol
+                      volumes: *volumes
+{{- end }}
+{{- end }}

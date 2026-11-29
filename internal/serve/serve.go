@@ -1,0 +1,318 @@
+// Package serve holds the commands the backup platform runs inside a cluster: the broker, the coordinator and
+// its steps (the seal, fetch and materialize workers among them), and install, which copies the program into a tool
+// image. They read their
+// configuration from options and mounted files, never from a person's kubeconfig.
+package serve
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+
+	"github.com/Yoink-Backup/yoink/internal/broker"
+	"github.com/Yoink-Backup/yoink/internal/config"
+	"github.com/Yoink-Backup/yoink/internal/copier"
+	"github.com/Yoink-Backup/yoink/internal/flagset"
+	"github.com/Yoink-Backup/yoink/internal/metrics"
+	"github.com/Yoink-Backup/yoink/internal/repository"
+	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/web"
+	"github.com/Yoink-Backup/yoink/internal/worker"
+)
+
+// Commands are the in-cluster commands' names.
+var Commands = []string{"broker", "worker", "install", "copier", "reader", "web", "restore-admission", "enrollment", "coordinator", "procedure-step", "tofu-state", "procedure-claim", "procedure-dispatch", "freeze-capture", "prepare-step", "materialize-runtime", "isolation-check", "archive-drill", "point-files", "point-record"}
+
+// Subcommands are the commands whose first argument names what they do, each with its own flags.
+var Subcommands = map[string][]string{
+	"worker":     {"seal", "fetch", "materialize"},
+	"tofu-state": {"capture", "load-sql", "verify-sql"},
+}
+
+// Flagless are the commands that take no flags but arguments alone; `yoink check-deployment` never runs them.
+var Flagless = []string{"install"}
+
+// DeploymentFiles are, per in-cluster command, the flags that name a file the deployment gives it, each with the check
+// the command runs on that file when it starts. `yoink check-deployment` runs it on the file the deployment renders,
+// with the path of the whole render, for a check that also reads what else the deployment declares.
+var DeploymentFiles = map[string]map[string]func(path, render string) error{
+	"copier":        {"config": followsPlacement},
+	"reader":        {"config": followsPlacement},
+	"archive-drill": {"config": followsPlacement},
+	"point-files":   {"config": followsPlacement},
+	"point-record":  {"config": followsPlacement},
+	"web": {
+		"fleet":         func(path, _ string) error { _, err := web.LoadFleet(path, web.Jobs{}); return err },
+		"right-holders": func(path, _ string) error { _, err := web.ReadRightHolders(path); return err },
+	},
+}
+
+// followsPlacement loads the cluster's part of the placement and resolves the whole placement from the render, as the
+// copier's dry run does (copier --check-placement): every plan and source the render declares must be one it can follow.
+func followsPlacement(path, render string) error {
+	p, err := config.Load(path)
+	if err != nil {
+		return err
+	}
+	pl, err := renderedPlacement(render, p)
+	if err != nil {
+		return err
+	}
+	return copier.Check(p, pl, io.Discard)
+}
+
+// Usage lists them.
+const Usage = `  broker     [options]                      the broker: grants for the coordinator's seal and fetch Jobs
+  worker     seal|fetch|materialize [options]  a seal, fetch or materialize Job of the coordinator in the data's namespace
+  freeze-capture [options]                  save the registered source and capture and recovery declarations
+  prepare-step [options]                    prepare a native step from a pinned catalog and request
+  coordinator --cluster <name> --journal <ns> --image <ref> --isolation-probe <name>=<host>:<port>   schedule and run registered capture procedures
+  procedure-dispatch [options]              issue one ticket and release its approved suspended native Job
+  procedure-claim [options]                 claim one authorized Kubernetes step from its trusted init container
+  materialize-runtime [options]             stage the approved runtime from its ordered registry and retained sources
+  procedure-step --digest <sha256>          run a frozen native step inside its isolated tool container
+  isolation-check --endpoint <name>=<host:port> [options]   prove from inside a restore test's target that it reaches nothing
+  tofu-state capture|load-sql|verify-sql     a step of the tofu-state procedure: capture a project's OpenTofu states, or the psql scripts of its drill
+  install    <path>                         copy this program to <path>, for an engine's image
+  restore-admission [options]               validate isolated procedure restore requests as the API caller
+  enrollment --cluster <name>               register subjects selected by backup enrollment policies
+  copier     --config <file>                write every copy of each point that its tier's plan names
+  reader     --config <file>                serve each data set's newest backup per site and each object's lock check
+  archive-drill --config <file> --broker <url>   restore each archive bucket's newest copy in memory and check it against its source
+  point-files --data-set <ns>/<name> --to <dir> [--top <prefix>] [--smallest <prefix>]   write a selection of a data set's newest point's files for an engine's drill
+  point-record --data-set <ns>/<name> --state <file> --result <file>   record that drill with the engine's checks
+  web        --cluster <name> --region <r> --remote-region <r>   show this cluster's backup status`
+
+type list []string
+
+func (l *list) String() string     { return strings.Join(*l, ",") }
+func (l *list) Set(v string) error { *l = append(*l, v); return nil }
+
+// Main runs one in-cluster command and returns its exit code.
+func Main(ctx context.Context, args []string, stderr io.Writer, version string) int {
+	log := slog.New(slog.NewJSONHandler(stderr, nil))
+	var err error
+	switch args[0] {
+	case "broker":
+		err = runBroker(ctx, args[1:], log)
+	case "worker":
+		err = runWorker(ctx, args[1:], log, version)
+	case "install":
+		err = install(args[1:])
+	case "freeze-capture":
+		err = runFreezeCapture(ctx, args[1:], os.Stdout)
+	case "prepare-step":
+		err = runPrepareStep(args[1:], os.Stdout)
+	case "coordinator":
+		err = runCoordinator(ctx, args[1:], log)
+	case "procedure-dispatch":
+		err = runProcedureDispatch(ctx, args[1:])
+	case "procedure-claim":
+		err = runProcedureClaim(ctx, args[1:])
+	case "materialize-runtime":
+		err = materializeRuntime(ctx, args[1:], os.Stdout, stderr)
+	case "procedure-step":
+		err = runProcedureStep(ctx, args[1:])
+	case "isolation-check":
+		err = runIsolationCheck(ctx, args[1:], os.Stdout, os.Getenv, nil)
+	case "tofu-state":
+		err = tofuState(ctx, args[1:])
+	case "restore-admission":
+		err = runRestoreAdmission(ctx, args[1:])
+	case "enrollment":
+		err = runEnrollment(ctx, args[1:], log)
+	case "copier":
+		err = runCopier(ctx, args[1:], os.Stdout, log, version)
+	case "reader":
+		err = runReader(ctx, args[1:], log)
+	case "archive-drill":
+		err = runArchiveDrill(ctx, args[1:], os.Stdout, version)
+	case "point-files", "point-record":
+		err = runPointDrill(ctx, args[0], args[1:], os.Stdout, version)
+	case "web":
+		err = runWeb(ctx, args[1:])
+	}
+	if errors.Is(err, flag.ErrHelp) {
+		return 2
+	}
+	if err != nil {
+		log.Error(args[0]+" failed", "error", err.Error())
+		return 1
+	}
+	return 0
+}
+
+func inCluster() (kubernetes.Interface, dynamic.Interface, error) {
+	config, err := rest.InClusterConfig()
+	if err != nil {
+		return nil, nil, err
+	}
+	config.UserAgent = "yoink"
+	core, err := kubernetes.NewForConfig(config)
+	if err != nil {
+		return nil, nil, err
+	}
+	dyn, err := dynamic.NewForConfig(config)
+	return core, dyn, err
+}
+
+func runBroker(ctx context.Context, args []string, log *slog.Logger) error {
+	fs := flagset.New("broker", flag.ContinueOnError)
+	var escrow list
+	c := broker.Config{}
+	fs.StringVar(&c.Cluster, "cluster", "", "the cluster's name, the repository's first path element")
+	fs.StringVar(&c.Region, "region", "", "the in-region repository's region")
+	fs.StringVar(&c.BackupBucket, "backup-bucket", "", "the backups' repository")
+	fs.StringVar(&c.RecordBucket, "record-bucket", "", "the records' repository")
+	fs.StringVar(&c.ObjectBucket, "object-bucket", "", "the objects repository: the stored objects that runs reference")
+	fs.Var(&escrow, "escrow", "the trust zone's escrow recipient, age1… (repeatable)")
+	fs.StringVar(&c.KeyDir, "key-dir", "/etc/yoink/writer", "the writer's keys: the directory <region> of its --region with the files access_key and secret_key")
+	fs.StringVar(&c.MasterFile, "master-file", "/etc/yoink/master/master", "the cluster's restore master: its bytes, at least 32")
+	fs.DurationVar(&c.UploadFor, "upload-grant", 15*time.Minute, "how long an upload grant lasts")
+	fs.DurationVar(&c.ReadFor, "read-grant", time.Hour, "how long a read grant lasts")
+	listen := fs.String("listen", ":8080", "the API's address")
+	fs.StringVar(&c.Coordinator, "coordinator", "", "the coordinator's ServiceAccount, <namespace>/<name>: the one reader of points' catalogs")
+	fs.StringVar(&c.Copier, "copier", "", "the copier's ServiceAccount, <namespace>/<name>: the one reader of namespaces' recipients")
+	fs.StringVar(&c.Drill, "drill", "", "the archive buckets' drill's ServiceAccount, <namespace>/<name>")
+	var drillDataSets list
+	fs.Var(&drillDataSets, "drill-data-set", "<namespace>/<name>: an archive bucket's data set whose key and record the drill gets (repeatable)")
+	audience := fs.String("audience", "backup-broker", "the audience of the workers' tokens")
+	addresses := s3.AddressFlags(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	c.DrillDataSets = drillDataSets
+	if c.Cluster == "" || c.Region == "" || c.BackupBucket == "" || c.RecordBucket == "" || c.ObjectBucket == "" || len(escrow) == 0 {
+		return errors.New("--cluster, --region, --backup-bucket, --record-bucket, --object-bucket and --escrow are required")
+	}
+	stores, err := addresses()
+	if err != nil {
+		return err
+	}
+	if err := stores.Require(c.Region); err != nil {
+		return err
+	}
+	client := func(region string, creds s3.Credentials) *s3.Client {
+		return s3.New(region, stores[region].Bucket, creds)
+	}
+	if _, err := repository.ParseRecipients(escrow); err != nil {
+		return err
+	}
+	c.Escrow, c.PartSize = escrow, repository.PartSize
+	core, dyn, err := inCluster()
+	if err != nil {
+		return err
+	}
+	s := &broker.Server{
+		Config: c, Reviewer: broker.KubeReviewer{Core: core, Audience: *audience},
+		// the captured procedure runs the coordinator's seal Jobs write
+		Sealable: broker.KubeSealable{Dyn: dyn},
+		// the procedure points an open Restore asks for, which the coordinator's fetch Jobs read
+		Fetchable: broker.KubeFetchable{Dyn: dyn},
+		Now:       time.Now, Client: client, Log: log,
+	}
+	reg := &metrics.Registry{}
+	s.Register(reg)
+	ln, err := net.Listen("tcp", *listen)
+	if err != nil {
+		return err
+	}
+	log.Info("broker listening", "address", *listen, "cluster", c.Cluster, "repository", c.BackupBucket)
+	return Serve(ctx, &http.Server{Handler: s.Handler(reg), ReadHeaderTimeout: 10 * time.Second}, ln, 10*time.Second)
+}
+
+// Serve serves until ctx ends, then stops taking requests and lets the ones in flight finish for up to drain before it
+// returns, so a rollout cuts off no worker's grant.
+func Serve(ctx context.Context, server *http.Server, ln net.Listener, drain time.Duration) error {
+	done := make(chan error, 1)
+	go func() {
+		<-ctx.Done()
+		shutdown, cancel := context.WithTimeout(context.Background(), drain)
+		defer cancel()
+		done <- server.Shutdown(shutdown)
+	}()
+	if err := server.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return <-done
+}
+
+func runWorker(ctx context.Context, args []string, log *slog.Logger, version string) error {
+	if len(args) == 0 || !slices.Contains(Subcommands["worker"], args[0]) {
+		return errors.New("worker " + strings.Join(Subcommands["worker"], "|"))
+	}
+	fs := flagset.New("worker", flag.ContinueOnError)
+	brokerURL := fs.String("broker", "http://backup-broker.backup.svc:8080", "the broker's address")
+	tokenFile := fs.String("token-file", "/var/run/secrets/backup-broker/token", "the projected ServiceAccount token")
+	dataSet := fs.String("data-set", "", "the data set: its DataSet's name in this namespace")
+	tier := fs.String("tier", "", "a seal's tier")
+	interval := fs.Duration("interval", 0, "a seal's interval")
+	backup := fs.String("backup", "", "a seal's Backup, whose capture finished")
+	point := fs.String("point", "/point", "a seal's captured point directory")
+	sealDir := fs.String("seal", "/yoink/seal", "a seal's directory with catalog.json and evidence.json from the coordinator")
+	recoveryPoint := fs.String("recovery-point", "", "a fetch's point, by its manifest's sha256:<hex>")
+	fetchOut := fs.String("fetch-out", "/yoink/fetch", "a fetch's directory for the point's catalog.json, evidence.json and object indexes")
+	artifact := fs.String("artifact", "", "a materialize step's object set")
+	materializeDir := fs.String("materialize-dir", "", "a materialize step's directory of the run volume")
+	target := fs.String("target", "", "a materialize step's target bucket credential directory (endpoint, region, bucket, access-key-id, secret-access-key)")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	if *dataSet == "" {
+		return errors.New("--data-set is required")
+	}
+	job := &worker.Job{
+		Broker: &worker.Client{URL: *brokerURL, TokenFile: *tokenFile, HTTP: &http.Client{Timeout: 2 * time.Minute}},
+		HTTP:   &http.Client{Timeout: 30 * time.Minute}, DataSet: *dataSet, Tier: *tier,
+		Interval: *interval, Version: version, Now: time.Now, Log: log,
+	}
+	switch args[0] {
+	case "seal":
+		return sealPoint(ctx, job, *backup, *point, *sealDir)
+	case "fetch":
+		return fetchPoint(ctx, job, *recoveryPoint, *point, *fetchOut)
+	}
+	return materializePoint(ctx, job, *recoveryPoint, *artifact, *fetchOut, *materializeDir, *target)
+}
+
+// install copies the running program to a path, so that an engine's image (PostgreSQL's) runs it from a shared volume.
+func install(args []string) error {
+	if len(args) != 1 {
+		return errors.New("install <path>")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	in, err := os.Open(self)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(args[0], os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o755)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	fmt.Fprintln(os.Stderr, "installed", args[0])
+	return nil
+}

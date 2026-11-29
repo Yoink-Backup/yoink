@@ -1,0 +1,355 @@
+# The program's pipeline (docs/releasing.md):
+#
+# - every merge request: style, static analysis, the lock files, the release's consistency, the unit tests with the race
+#   detector, the tests of the pipeline's scripts, a scan for secrets, a build of the binaries of every platform (which
+#   publishes nothing), the web console's browser tests on the linux/amd64 one and a build of the images that pushes nothing;
+# - main: the same, so main is always releasable;
+# - a protected release tag vX.Y.Z: the same checks, then the binaries and their checksums as the release's assets, the images
+#   $CONTAINER_REGISTRY_RELEASE/<name>:vX.Y.Z and the GitLab release. Nothing is published twice: a release is immutable.
+#
+# The hosting runs this file inside a CI configuration of its own (docs/releasing.md "The hosting's part"), which includes it
+# and provides what is the hosting's: its package and image mirrors (DOCKER_HUB_MIRROR, MCR_MIRROR and the package proxies'
+# settings), the template .container-image that builds and pushes an image, the names no binary may carry
+# (BINARY_FORBIDDEN_NAMES, BINARY_ALLOWED_NAMES), the forbidden terms (FORBIDDEN_TERMS) and whatever else it publishes a
+# release to.
+
+# Merge requests only read the Go caches that main writes: uploading a job's build cache took up to three minutes at the
+# end of every merge request job (staticcheck's: 171 s), on the pipeline's critical path, and kept a cache per branch
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      variables:
+        GO_CACHE_POLICY: pull
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      variables:
+        GO_CACHE_POLICY: pull-push
+    - if: $CI_COMMIT_TAG && $CI_COMMIT_REF_PROTECTED == "true"
+      variables:
+        GO_CACHE_POLICY: pull
+
+stages: [validate, test, build, publish]
+
+default:
+  tags: [ci]
+  interruptible: true
+
+variables:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_ROOT_USER_ACTION: ignore
+  PIP_NO_CACHE_DIR: "1"
+  # Go: the modules (the program's few, yoink-api's k8s.io/apiserver, AGENTS.md) and the pinned staticcheck and openapi-gen
+  # tools come through the hosting's module proxy (its GOPROXY), go.sum pins them, and nothing is downloaded behind its back
+  GOFLAGS: -mod=readonly
+  GOTOOLCHAIN: local
+  CGO_ENABLED: "0"
+
+# the image's Go, which also carries the Python 3 that the repository's scripts use: standard library only. One
+# build cache per job: a shared one gathered the race detector's build, every platform's binaries and the analysers' results
+# until the build job, which downloads and zips it next to its binaries, outgrew the runner's 10 GiB of ephemeral storage
+# Main's cache serves every merge request (workflow: GO_CACHE_POLICY). The compiler and the analysers use every CPU they
+# get: a Go job may use up to four, above the runner's default limit of two, while it requests no more than the default.
+# Disk: a Go job requests the ephemeral storage its restored cache, the cache's archive and its build take at their peak
+# (measured 2026-11-28: unit 10.6 GB, staticcheck 9.1, vet 6.2, a build 2.4, format 1.0), so that the scheduler spreads
+# them over the nodes. With the runner's default request of 1 GiB four of them shared one node's root disk, which
+# containerd's images share too, and their cache downloads failed with "no space left on device". The limit leaves room
+# for main's caches to grow until Go trims them; the runner must allow it.
+.go:
+  image: $DOCKER_HUB_MIRROR/library/golang:1.27.4@sha256:5f1b98fa02fe396ebce2a0227a0e08309e11792915b9dd2e1f71053d7e7e6666
+  variables:
+    GOCACHE: $CI_PROJECT_DIR/.cache/go-build
+    GOMODCACHE: $CI_PROJECT_DIR/.cache/go-mod
+    KUBERNETES_CPU_LIMIT: "4"
+    KUBERNETES_EPHEMERAL_STORAGE_REQUEST: 3Gi
+    KUBERNETES_EPHEMERAL_STORAGE_LIMIT: 16Gi
+  cache:
+    key: go-$CI_JOB_NAME-$CI_DEFAULT_BRANCH
+    paths: [.cache/go-mod, .cache/go-build]
+    policy: $GO_CACHE_POLICY
+
+# the image's Python with the development lock installed by hash through the hosting's package proxy (its PIP_INDEX_URL)
+.python:
+  image: $DOCKER_HUB_MIRROR/library/python:3.15.2@sha256:e4bc83a3314d078d651f06c8440e9a03ba892ee2f6577437f174abd8731fb343
+  before_script:
+    - 'pip install --only-binary=:all: --require-hashes --no-deps --requirement requirements-dev.txt'
+
+# gitleaks' own image; its entrypoint is the program, so the job's shell needs none
+.gitleaks:
+  image:
+    name: $DOCKER_HUB_MIRROR/zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+    entrypoint: [""]
+
+format:
+  extends: .go
+  stage: validate
+  script:
+    - python3 scripts/check_format.py
+
+vet:
+  extends: .go
+  stage: validate
+  variables:
+    KUBERNETES_EPHEMERAL_STORAGE_REQUEST: 7Gi
+  script:
+    - go vet ./...
+
+# staticcheck keeps its analyses in a cache of its own, outside GOCACHE: without it every run analysed every package again
+staticcheck:
+  extends: .go
+  stage: validate
+  variables:
+    STATICCHECK_CACHE: $CI_PROJECT_DIR/.cache/staticcheck
+    KUBERNETES_EPHEMERAL_STORAGE_REQUEST: 10Gi
+    # its three caches together outgrew the template's 16Gi while the runner archived them; 20Gi is the runner's maximum
+    KUBERNETES_EPHEMERAL_STORAGE_LIMIT: 20Gi
+  cache:
+    key: go-$CI_JOB_NAME-$CI_DEFAULT_BRANCH
+    # staticcheck's own analysis cache and the modules: Go's build cache made the archive outgrow the runner's 20Gi
+    paths: [.cache/go-mod, .cache/staticcheck]
+    policy: $GO_CACHE_POLICY
+  script:
+    - go tool staticcheck ./...
+
+lint:
+  extends: .python
+  stage: validate
+  script:
+    - ruff format --check .
+    - ruff check --output-format concise .
+
+typecheck:
+  extends: .python
+  stage: validate
+  script:
+    - mypy scripts tests
+
+# the hosting's forbidden terms (scripts/check_terms.py, CI variable FORBIDDEN_TERMS) in every tracked file's content and
+# path, which fail the pipeline, and its reported terms (REPORTED_TERMS), which the repository still names and are only listed
+terms:
+  extends: .python
+  stage: validate
+  before_script: []
+  script:
+    - python3 scripts/check_terms.py
+
+# the project's own neutrality check (scripts/check_public_tree.py): no ticket or decision numbers, no addresses or hosts
+# outside the example names and the public references, and none of the names the project came from; it needs no variable
+public-tree:
+  extends: .python
+  stage: validate
+  before_script: []
+  script:
+    - python3 scripts/check_public_tree.py --skip-history
+
+# every Go module the programs are built from carries a licence that allows distributing them under Apache-2.0
+# (scripts/check_licenses.py); the notices of all of them go with the binaries
+licenses:
+  extends: .go
+  stage: validate
+  script:
+    - python3 scripts/check_licenses.py --notices dist/THIRD_PARTY_NOTICES
+  artifacts:
+    paths: [dist/THIRD_PARTY_NOTICES]
+    expire_in: 1 week
+
+check-lock:
+  extends: .python
+  stage: validate
+  before_script: []
+  script:
+    - python3 scripts/check_lock.py
+
+check-release:
+  extends: .python
+  stage: validate
+  before_script: []
+  rules:
+    - if: $CI_COMMIT_TAG
+      variables:
+        RELEASE_ARGUMENTS: --tag $CI_COMMIT_TAG
+    # a release merge request (scripts/changelog.py's branch release/X.Y.Z) leaves no fragment either
+    - if: $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^release\//
+      variables:
+        RELEASE_ARGUMENTS: --release
+    - when: on_success
+  script:
+    - python3 scripts/check_release.py $RELEASE_ARGUMENTS
+
+secrets:
+  extends: .gitleaks
+  stage: validate
+  variables:
+    # the whole history: a shallow clone may lack the merge request's base, and gitleaks would scan less than the range
+    GIT_DEPTH: "0"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  script:
+    - gitleaks git --redact --no-banner --log-opts=$CI_MERGE_REQUEST_DIFF_BASE_SHA..$CI_COMMIT_SHA .
+
+# the unit tests, with the race detector (which needs cgo and the image's C compiler), from the pipeline's start: they
+# need no other job, and waiting for the checks put them behind staticcheck on the critical path
+unit:
+  extends: .go
+  stage: test
+  needs: []
+  variables:
+    CGO_ENABLED: "1"
+    KUBERNETES_EPHEMERAL_STORAGE_REQUEST: 11Gi
+    # the race detector's build outgrew the template's 16Gi; 20Gi is the runner's maximum
+    KUBERNETES_EPHEMERAL_STORAGE_LIMIT: 20Gi
+  script:
+    - go test -race -count=1 ./...
+
+# the Python of the scripts and their tests; the browser tests need the binaries (job browser)
+python-tests:
+  extends: .python
+  stage: test
+  script:
+    - pytest -n 4 --ignore=tests/browser
+
+# The binaries of every platform (scripts/build_release.py). The binaries are public (docs/releasing.md "What is public"):
+# every build job fails on a name of BINARY_FORBIDDEN_NAMES or a private key in one, and the linux/amd64 build must start.
+.build:
+  extends: .go
+  stage: build
+  interruptible: false
+
+# A release tag builds all six in one job as the release's assets, which never expire, so that a release's link keeps
+# working; it publishes, so it waits for every check. Cross-platform compilation fits on the runner; packing its build
+# cache beside the binaries does not.
+build-release:
+  extends: .build
+  needs: [format, vet, staticcheck, lint, typecheck, public-tree, licenses, check-lock, check-release, python-tests, unit]
+  cache:
+    key: go-build-modules-$CI_COMMIT_REF_SLUG
+    fallback_keys: [go-build-modules-$CI_DEFAULT_BRANCH]
+    paths: [.cache/go-mod]
+  rules:
+    - if: $CI_COMMIT_TAG
+  script:
+    - python3 scripts/build_release.py
+    - python3 scripts/check_public_binary.py
+    - ./dist/yoink_*_linux_amd64 version
+    - python3 scripts/sbom.py dist/yoink_*_linux_amd64 --name yoink --version ${CI_COMMIT_TAG#v} --output dist/yoink.cdx.json
+    - python3 scripts/check_licenses.py --packages . --notices dist/THIRD_PARTY_NOTICES
+  artifacts:
+    paths: [dist/]
+    expire_in: never
+
+# A merge request and main build each platform in a job of its own with that platform's build cache, from the pipeline's
+# start, so that the browser tests, which need only linux/amd64, keep the pipeline within ten minutes. Nothing is published
+# from them; the merge gate waits for every job.
+build:
+  extends: .build
+  needs: []
+  cache:
+    key: go-build-linux-amd64-$CI_DEFAULT_BRANCH
+    paths: [.cache/go-mod, .cache/go-build]
+    policy: $GO_CACHE_POLICY
+  rules:
+    - if: $CI_COMMIT_TAG
+      when: never
+    - when: on_success
+  script:
+    - python3 scripts/build_release.py --only linux/amd64
+    - python3 scripts/check_public_binary.py
+    - ./dist/yoink_*_linux_amd64 version
+    - python3 scripts/sbom.py dist/yoink_*_linux_amd64 --name yoink --output dist/yoink.cdx.json
+  artifacts:
+    paths: [dist/]
+    expire_in: 1 week
+
+build-platforms:
+  extends: .build
+  needs: []
+  parallel:
+    matrix:
+      - {TARGET_OS: linux, TARGET_ARCH: arm64}
+      - {TARGET_OS: [darwin, windows], TARGET_ARCH: [amd64, arm64]}
+  cache:
+    key: go-build-$TARGET_OS-$TARGET_ARCH-$CI_DEFAULT_BRANCH
+    paths: [.cache/go-mod, .cache/go-build]
+    policy: $GO_CACHE_POLICY
+  rules:
+    - if: $CI_COMMIT_TAG
+      when: never
+    - when: on_success
+  script:
+    - python3 scripts/build_release.py --only "$TARGET_OS/$TARGET_ARCH"
+    - python3 scripts/check_public_binary.py
+
+# The web console's browser tests (tests/browser): this pipeline's linux/amd64 binary as a fleet console of fake Kubernetes
+# APIs, which serve the tests' fixtures, driven by Playwright in a headless Chromium. The job runs in the Playwright image,
+# through the hosting's mirror of mcr, which carries the Chromium of its Playwright release and its system libraries; its
+# Python installs requirements-browser.txt, locked for it (scripts/lock.py), whose playwright is the image's release
+# (tests/test_browser_pins.py). Renovate moves the image and the pins together (renovate.json, group Playwright).
+browser:
+  stage: build
+  image: $MCR_MIRROR/playwright/python:v1.65.2-noble@sha256:38dd67fc654b56b3cba611e4c8eb71cd33750e1cd29eea2a5dc00b484817a75f
+  needs: [build]
+  rules:
+    - if: $CI_COMMIT_TAG
+      when: never
+    - when: on_success
+  variables:
+    YOINK_DIST: dist
+  before_script:
+    - 'pip install --only-binary=:all: --require-hashes --no-deps --requirement requirements-browser.txt'
+  script:
+    - pytest -n 2 tests/browser
+
+# Merge requests and main build the images from the pipeline's start and push nothing: they need no check, and waiting
+# for every check made them the end of the critical path; the merge gate waits for every job anyway. A release tag pushes
+# $CONTAINER_REGISTRY_RELEASE/<project name>:vX.Y.Z (build-image-release) only after every check, as a pushed release is
+# immutable. (GitLab here ignores needs set in rules, so the two cases are jobs of their own.) The hosting's template
+# .container-image builds with BuildKit (BUILD_IMAGE, BUILD_DOCKERFILE_DIR, BUILD_ARGS, BUILD_CACHE) and keeps the caches
+# below BUILD_CACHE_PREFIX.
+.image:
+  extends: .container-image
+  stage: build
+  interruptible: false
+  variables:
+    BUILD_ARGS: >-
+      --opt build-arg:SOURCE_COMMIT=$CI_COMMIT_SHA --opt build-arg:SOURCE_URL=$CI_PROJECT_URL --opt build-arg:VERSION=$CI_COMMIT_TAG
+      --opt build-arg:DOCKER_HUB_MIRROR=$DOCKER_HUB_MIRROR --opt platform=linux/amd64
+    # one BuildKit cache per image, whichever of its jobs builds it
+    BUILD_CACHE: $BUILD_CACHE_PREFIX/build-image
+
+build-image:
+  extends: .image
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  needs: []
+
+build-image-release:
+  extends: .image
+  rules:
+    - if: $CI_COMMIT_TAG
+  needs: [format, vet, staticcheck, lint, typecheck, public-tree, licenses, check-lock, check-release, python-tests, unit]
+
+# the archive API server's image of its own (images/yoink-api), from the same source, so the public binary carries none of
+# it; a release tag pushes $CONTAINER_REGISTRY_RELEASE/yoink-api:vX.Y.Z
+.yoink-api:
+  variables:
+    BUILD_IMAGE: $CONTAINER_REGISTRY_RELEASE/yoink-api
+    BUILD_DOCKERFILE_DIR: $CI_PROJECT_DIR/images/yoink-api
+    BUILD_CACHE: $BUILD_CACHE_PREFIX/build-image-yoink-api
+
+build-image-yoink-api:
+  extends: [build-image, .yoink-api]
+
+build-image-yoink-api-release:
+  extends: [build-image-release, .yoink-api]
+
+# The GitLab release of the tag: its changelog entry, the image with its digest (read from the registry when the hosting gives
+# the job an ID token for it, RELEASE_ID_TOKEN, and the URL that exchanges it, REGISTRY_TOKEN_URL) and the binaries as assets.
+# The hosting may add jobs that publish the release elsewhere and make this one wait for them.
+release:
+  extends: .go
+  stage: publish
+  interruptible: false
+  needs: [build-release, build-image-release, build-image-yoink-api-release]
+  rules:
+    - if: $CI_COMMIT_TAG
+  script:
+    - python3 scripts/gitlab_release.py

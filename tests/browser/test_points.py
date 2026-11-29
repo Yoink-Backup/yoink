@@ -1,0 +1,226 @@
+"""Recovery points, as the archive API (yoink-api) reads them from the repositories: a data set's points on its page, every
+point of a scope in Recovery points with the points of data sets that no longer exist apart, and a point's own page with
+what it holds, where its copies lie and until when they are locked, how it was made, and its restore test and restore, or
+why it cannot be restored now."""
+
+from __future__ import annotations
+
+import re
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
+
+from conftest import BACKUP_OPERATOR, OPERATOR, open_context, submitting
+from playwright.sync_api import Browser, Page, expect
+
+if TYPE_CHECKING:
+    from conftest import Console
+
+PAYMENTS = "/clusters/east/namespaces/shop/datasets/payments"
+NEWEST = PAYMENTS + "/points/20261127t080130z"
+NEWEST_ID = "sha256:4f1d0c2a9b8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a392817065f4e"
+OLDER = PAYMENTS + "/points/20261120t080110z"
+INVOICES = "/clusters/east/namespaces/shop/datasets/invoices/points/20261101t020050z"
+CARTS = "/clusters/east/namespaces/shop/datasets/carts/points/20261020t030015z"
+ORDERS_UNREGISTERED = "/clusters/east/namespaces/shop/datasets/orders/points/20261126t110030z"
+
+
+def shown(stamp: str, layout: str = "%-d %b %Y %H:%M") -> str:
+    """A fixture's time, as the fake API serves it, the way the page shows it: "27 Nov 2026 08:01"."""
+    return datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).strftime(layout)
+
+
+def spec(console: Console, name: str) -> dict[str, Any]:
+    """A RecoveryPoint's spec as the fake API serves it, its times moved to the test's day."""
+    found: dict[str, Any] = console.clusters["east"].find("RecoveryPoint", "shop", name)["spec"]
+    return found
+
+
+def test_a_data_sets_points_are_a_tab_of_its_page(page: Page, console: Console) -> None:
+    newest_point = spec(console, "payments.20261127t080130z")
+    page.goto(PAYMENTS)
+    page.get_by_role("navigation", name="payments").get_by_role("link", name="Recovery points").click()
+    page.wait_for_url(re.compile(re.escape(PAYMENTS) + r"\?tab=points$"))
+    rows = page.locator("#points tbody tr")
+    expect(rows).to_have_count(2)
+    newest = rows.first
+    expect(newest.locator("th a")).to_have_attribute("href", NEWEST)
+    expect(newest.locator("td[data-label=Size]")).to_have_text("5.2 MB")
+    expect(newest.locator("td[data-label=Copies]")).to_contain_text("region-a")
+    locked = shown(newest_point["copies"][0]["lockedUntil"], "%-d %b %Y")
+    expect(newest.locator("td[data-label=Copies]")).to_contain_text("locked until " + locked)
+    expect(newest.locator("td[data-label='Made by'] a")).to_have_attribute(
+        "href", "/clusters/east/namespaces/shop/runs/payments-20261127t0800z"
+    )
+    expect(rows.last.locator("td[data-label=Copies]")).to_contain_text("Parts missing")
+    # the summary's newest point leads to the same list
+    page.goto(PAYMENTS)
+    expect(page.get_by_role("link", name="Its recovery points")).to_have_attribute("href", PAYMENTS + "?tab=points")
+
+
+def test_recovery_points_list_every_point_and_the_ones_of_data_sets_that_no_longer_exist(page: Page, console: Console) -> None:
+    page.goto("/datasets?cluster=east&namespace=shop")
+    page.get_by_role("navigation", name="Main").get_by_role("link", name="Recovery points").click()
+    page.wait_for_url(re.compile(r"/points\?cluster=east&namespace=shop$"))
+    expect(page.get_by_role("heading", level=1)).to_have_text("Recovery points")
+    expect(page.get_by_role("navigation", name="Main").get_by_role("link", name="Recovery points")).to_have_attribute(
+        "aria-current", "page"
+    )
+    current = page.locator("#current")
+    expect(current.get_by_role("heading", name="payments")).to_be_visible()
+    expect(current.get_by_role("link", name="payments", exact=True)).to_have_attribute("href", PAYMENTS)
+    gone = page.locator("#gone")
+    expect(gone.get_by_role("heading", level=2)).to_have_text("Data sets that no longer exist")
+    expect(gone).to_contain_text("invoices")
+    invoices = shown(spec(console, "invoices.20261101t020050z")["finished"])
+    expect(gone.get_by_role("link", name=invoices)).to_have_attribute("href", INVOICES)
+    expect(current).not_to_contain_text("invoices")
+    # a data set's filter keeps its scope in the URL
+    page.goto("/points?cluster=east&namespace=shop&dataset=orders")
+    expect(page.locator("#current tbody tr")).to_have_count(2)
+    expect(page.locator("#gone")).to_have_count(0)
+
+
+def test_a_points_page_says_what_it_holds_where_it_lies_and_how_it_was_made(page: Page, console: Console) -> None:
+    point = spec(console, "payments.20261127t080130z")
+    page.goto(NEWEST)
+    expect(page.get_by_role("heading", level=1)).to_have_text(f"Point of {shown(point['finished'])} UTC")
+    expect(page).to_have_title(f"Point of {shown(point['finished'])} UTC · payments · Yoink!")
+    crumbs = page.get_by_role("navigation", name="Breadcrumb")
+    expect(crumbs.get_by_role("link", name="Recovery points")).to_have_attribute("href", "/points")
+    expect(crumbs.get_by_role("link", name="payments")).to_have_attribute("href", PAYMENTS)
+    holds = page.locator("#holds")
+    expect(holds).to_contain_text(NEWEST_ID)
+    expect(holds).to_contain_text("PostgreSQLDatabase payments")
+    files = page.locator("#files tbody tr")
+    expect(files).to_have_count(2)
+    expect(files.first).to_contain_text("database.dump")
+    expect(files.first).to_contain_text("sha256:" + "1f" * 32)
+    copies = page.locator("#copies tbody tr")
+    expect(copies).to_have_count(2)
+    expect(copies.first).to_contain_text("region-a")
+    expect(copies.first).to_contain_text("Complete")
+    expect(copies.first).to_contain_text(shown(point["copies"][0]["lockedUntil"]) + " UTC")
+    made = page.locator("#made")
+    expect(made.get_by_role("link", name="payments-20261127t0800z")).to_have_attribute(
+        "href", "/clusters/east/namespaces/shop/runs/payments-20261127t0800z"
+    )
+    expect(made).to_contain_text("0.24.0")
+    expect(made).to_contain_text("pg_dump 17.6")
+    restore = page.locator("#restore")
+    expect(restore.get_by_role("link", name="Test this point")).to_have_attribute(
+        "href", PAYMENTS + "?do=test&point=" + NEWEST_ID.replace(":", "%3A")
+    )
+    expect(restore.get_by_role("link", name="Restore beside the live data")).to_have_attribute(
+        "href", PAYMENTS + "?do=beside&point=" + NEWEST_ID.replace(":", "%3A")
+    )
+
+
+def test_a_copy_with_missing_parts_or_an_unread_lock_says_so(page: Page) -> None:
+    page.goto(OLDER)
+    expect(page.locator("#copies tbody tr").last).to_contain_text("Parts missing")
+    page.goto("/clusters/east/namespaces/shop/datasets/orders/points/20261127t110108z")
+    unverified = page.locator("#copies tbody tr").last
+    expect(unverified).to_contain_text("Not checked")
+    expect(unverified).to_contain_text("Lock not read")
+    # a list carries no files: the point's page reads them
+    expect(page.locator("#files")).to_contain_text("The point's file list could not be read.")
+
+
+def test_a_point_says_why_it_cannot_be_restored_now(page: Page, console: Console) -> None:
+    page.goto(INVOICES)
+    restore = page.locator("#restore")
+    expect(restore).to_contain_text(
+        "No DataSet invoices exists in shop now. Recreate the store PostgreSQLDatabase invoices; its DataSet comes back"
+        " with it, and this point restores into it."
+    )
+    expect(restore.get_by_role("link")).to_have_count(0)
+    page.goto(CARTS)
+    expect(page.locator("#restore")).to_contain_text(
+        "The DataSet carts now protects another store, PostgreSQLDatabase carts; this point is of PostgreSQLDatabase"
+        " carts-legacy."
+    )
+    page.goto(ORDERS_UNREGISTERED)
+    expect(page.locator("#restore")).to_contain_text(
+        "The point records no store, so the console cannot tell whether the DataSet orders protects the one it was taken of."
+    )
+    dataset = console.clusters["east"].find("DataSet", "shop", "payments")
+    status = dict(dataset["status"])
+    status["enrollment"] = {**status["enrollment"], "state": "Pending"}
+    console.clusters["east"].update("DataSet", "shop", "payments", {"status": status})
+    page.goto(NEWEST)
+    expect(page.locator("#restore")).to_contain_text("The DataSet payments is not registered now (Pending)")
+    expect(page.locator("#restore").get_by_role("link", name="Restore beside the live data")).to_have_count(0)
+
+
+def test_restore_beside_from_a_point_asks_for_a_reason_and_opens_the_run(browser: Browser, console: Console) -> None:
+    page = open_context(browser, console, BACKUP_OPERATOR).new_page()
+    submitting(page)
+    page.goto(OLDER)
+    older_id = "sha256:" + "3c" * 32
+    page.locator("#restore").get_by_role("link", name="Restore beside the live data").click()
+    page.wait_for_url(re.compile(re.escape(PAYMENTS) + r"\?do=beside&point=sha256%3A3c"))
+    form = page.get_by_role("dialog", name="Restore payments beside the live data")
+    expect(form.get_by_role("combobox", name="Recovery point")).to_have_value(older_id)
+    expect(form).to_contain_text("into a new database beside the live one")
+    expect(form.locator(".rights")).to_have_text("You may do this. It needs: create restores in namespace shop.")
+    expect(form.locator(".equivalent")).to_contain_text(
+        f"yoink restore shop/payments --cluster east --mode beside --point {older_id} --request-name payments-beside-"
+    )
+    reason = form.get_by_role("textbox", name="Why? (required, shown on the run)")
+    expect(reason).to_have_attribute("required", "")
+    reason.fill("check last week's ledger")
+    form.get_by_role("button", name="Start restore beside").click()
+    page.wait_for_url(re.compile(r"/clusters/east/namespaces/shop/runs/payments-beside-\w+$"))
+    created = [o for o in console.clusters["east"].objects if o["metadata"]["name"].startswith("payments-beside-")]
+    assert [(o["spec"]["mode"], o["spec"]["recoveryPointRef"]["id"], o["spec"]["reason"]) for o in created] == [
+        ("beside", older_id, "check last week's ledger")
+    ]
+    page.context.close()
+
+
+def test_a_restore_test_offers_the_points_the_archive_api_reads(page: Page) -> None:
+    older_id = "sha256:" + "3c" * 32
+    page.goto(PAYMENTS + "?do=test&point=" + older_id)
+    form = page.get_by_role("dialog", name="Test a restore of payments")
+    expect(form.get_by_role("combobox", name="Recovery point")).to_have_value(older_id)
+    expect(form).not_to_contain_text("not among this data set's sealed points")
+
+
+def test_points_need_the_right_to_read_them_and_an_archive_api_that_answers(browser: Browser, console: Console) -> None:
+    console.clusters["east"].denied[OPERATOR] = frozenset({"recoverypoints"})
+    page = open_context(browser, console, OPERATOR).new_page()
+    page.goto(PAYMENTS + "?tab=points")
+    expect(page.locator("#points")).to_contain_text("Recovery points need the right to list recoverypoints in shop.")
+    page.goto("/points?cluster=east&namespace=shop")
+    expect(page.locator("main")).to_contain_text("Recovery points need the right to list recoverypoints in shop.")
+    del console.clusters["east"].denied[OPERATOR]
+    console.clusters["east"].unavailable.add("recoverypoints")
+    page.goto(PAYMENTS + "?tab=points")
+    expect(page.locator("#points")).to_contain_text("The archive API does not answer, so the points cannot be shown now.")
+    response = page.goto(NEWEST)
+    assert response is not None
+    assert response.status == 503
+    expect(page.locator("main")).to_contain_text("The archive API does not answer, so the point cannot be shown now.")
+    page.context.close()
+
+
+def test_a_point_the_repositories_do_not_hold_is_not_found(page: Page) -> None:
+    response = page.goto(PAYMENTS + "/points/20261101t000000z")
+    assert response is not None
+    assert response.status == 404
+    expect(page.locator("main")).to_contain_text("The repositories hold no point 20261101t000000z of payments.")
+    response = page.goto(PAYMENTS + "/points/not-a-run")
+    assert response is not None
+    assert response.status == 400
+
+
+def test_a_data_set_the_console_cannot_read_is_never_called_missing(browser: Browser, console: Console) -> None:
+    console.clusters["east"].denied[OPERATOR] = frozenset({"datasets"})
+    page = open_context(browser, console, OPERATOR).new_page()
+    page.goto(NEWEST)
+    restore = page.locator("#restore")
+    expect(restore).to_contain_text(
+        "The DataSet payments could not be read now, so the console cannot tell whether this point restores into it."
+    )
+    expect(restore).not_to_contain_text("Recreate")
+    page.context.close()

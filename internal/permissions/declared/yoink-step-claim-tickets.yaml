@@ -1,0 +1,6 @@
+# A step's claim of its ticket (`yoink procedure-claim`, internal/serve/claim.go), the part bound in the journal:
+# the coordinator binds this ClusterRole there to each namespace's step account with a RoleBinding, so `namespace` is
+# the journal's namespace. The claim's other part is yoink-step-claim-pods. internal/serve's claim tests record the
+# claim's requests for the account holding both.
+namespace:
+  - {apiGroups: [coordination.k8s.io], resources: [leases], verbs: [get, update]}

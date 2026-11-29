@@ -1,0 +1,135 @@
+# Operations
+
+## Overview
+
+This page covers the day-to-day tasks of running Yoink!: install and upgrade it, enroll data, watch runs, stop them,
+restore, and recover without the cluster. It assumes the terms of [Concepts](concepts.md) and a platform that meets the
+[hosting contract](hosting-contract.md). Commands that act on a cluster use your own kubeconfig, so the cluster's RBAC
+decides what you may do and its audit log names you.
+
+## Install and upgrade
+
+Install the chart from a snapshot build of `main`, pinned by version:
+
+```shell
+helm upgrade --install yoink oci://ghcr.io/yoink-backup/charts/yoink --version 0.0.0-main.g<commit> \
+  --namespace yoink-system --create-namespace --values <your-values.yaml>
+```
+
+The values name your stores, sites, tiers and keys, the store kinds, the network isolation provider and the images; see
+`deploy/charts/yoink/values.yaml` for every key. Before you deploy a new build, check your rendered manifests against
+its binary:
+
+```shell
+helm template yoink oci://ghcr.io/yoink-backup/charts/yoink --version 0.0.0-main.g<commit> --values <your-values.yaml> > rendered.yaml
+yoink check-deployment --image ghcr.io/yoink-backup/yoink@sha256:<digest> rendered.yaml
+```
+
+`check-deployment` fails on a container whose command, flags or mounted files the build does not accept, so a chart and
+an image that do not fit are caught before they run. Each image carries the roles its build needs at
+`/permissions.yaml` (`yoink permissions` prints the same).
+
+!!! note
+    Upgrades keep every existing point restorable: a newer program reads every older backup format, and a backup in a
+    newer format only gets a warning.
+
+## Enroll data
+
+As a platform admin, define the tiers (`BackupTier` with its `BackupPlan` and `RetentionStrategy`) and a
+`BackupEnrollmentPolicy` per store kind. As an app operator, choose a tier:
+
+```shell
+kubectl annotate namespace <namespace> yoink-backup.org/tier=<tier>              # every store of the namespace
+kubectl -n <namespace> annotate <kind>/<name> yoink-backup.org/tier=<tier>       # one store, wins over the namespace
+```
+
+Preview what a policy would register, without changing anything:
+
+```shell
+yoink preview-enrollment --cluster <cluster> --policy <policy.yaml>
+```
+
+A DataSet's `status.enrollment` says whether it is registered and why not. `InvalidAnnotation` means the annotation names
+no tier.
+
+## Watch runs
+
+| Where | What |
+| --- | --- |
+| `yoink status --cluster <cluster> [--namespace <ns>]` | JSON inventory of DataSets and retained Restores |
+| `kubectl get backups,restores -n <namespace>` | Runs with their phase |
+| The console (`yoink web`), **Runs** | Every backup, restore test and restore, why it started, its steps and their logs |
+| `kubectl get steplogs -n <namespace>` | Kept step logs, if you may read the namespace's Pod logs |
+| The reader's metrics | Age of the newest point per site, copies against the plan, lock findings, restore test results |
+
+Alert on `yoink_newest_timestamp_seconds` against the tier's interval, on `yoink_point_domains` below
+`yoink_required_domains`, on `yoink_object_lock_wrong`, and on `yoink_restore_passed` of the newest restore test.
+
+A failed run names a class of the failure catalog in `reason` (for example `OutOfMemory`, `QuotaExceeded`,
+`AuthenticationFailed`, `TargetNotIsolated`), which the console explains in plain words.
+
+## Back up and test now
+
+```shell
+yoink backup <namespace>/<data set> --cluster <cluster> --reason <why>
+yoink test <namespace>/<data set> --cluster <cluster> --reason <why>
+```
+
+## Stop a run
+
+```shell
+yoink stop <namespace>/<run> --cluster <cluster> --reason <why>
+```
+
+The run's page then says who stopped it and why. A stopped Backup leaves no point.
+
+## Restore
+
+| Mode | Use it to |
+| --- | --- |
+| `drill` | Prove a point restores, without touching anything |
+| `beside` | Get a copy of the data next to the live data, for kinds whose procedure allows it |
+| `into` | Move an app's data into another, empty store of its namespace: a `Restore` with `mode: into`, its `spec.target` and your reason, made with `kubectl` |
+
+```shell
+yoink restore <namespace>/<data set> --cluster <cluster> --mode drill --request-name <name> [--point <id>]
+yoink restore <namespace>/<data set> --cluster <cluster> --mode beside --request-name <name> --point <id> --reason <why>
+```
+
+Choose a point from the console's **Recovery points** or `kubectl get recoverypoints -n <namespace>`. Reuse
+`--request-name` when you retry. Switching the app to the restored data is your change, never the platform's.
+
+!!! warning
+    A restore beside puts restored data where the namespace's apps can reach it. It is refused for kinds whose restore
+    runs the restored service itself (a secrets store, an identity provider); restore those as a drill.
+
+## Restore without the cluster
+
+When the cluster is gone, restore from object storage on a notebook with the escrowed key and a short-lived reading key:
+
+```shell
+export AWS_ACCESS_KEY_ID=<key> AWS_SECRET_ACCESS_KEY=<secret>
+stores="--s3-endpoint region-a=https://s3.region-a.example.com --s3-endpoint region-b=https://s3.region-b.example.com"
+yoink --offline status $stores --bucket region-a/<bucket> --bucket region-b/<bucket>
+<print the escrowed key> | yoink --offline restore <namespace>/<data set> $stores --bucket region-b/<bucket> \
+  --to <dir on an encrypted disk> --identity /dev/stdin
+```
+
+Add `--verify-only` instead of `--to` to check a copy without writing decrypted files. Keep a signed site inventory with
+your recovery material so that you know every site that may hold a point
+([reference](reference.md#generic-s3-recovery-stores)).
+
+!!! note
+    Practise this regularly from a machine that has never seen the cluster. It is the one path that must work when
+    everything else is down.
+
+## Logs
+
+Each step's error output is kept as a `StepLog` for as long as its run is kept, encrypted in the log bucket. Read it in
+the console or with `kubectl get steplog -n <namespace> <name> -o yaml`. Exclude the step and target containers from your
+log shipper: their output may quote data.
+
+## Further reading
+
+- [Reference](reference.md): every command and component.
+- [Security model](security-model.md)

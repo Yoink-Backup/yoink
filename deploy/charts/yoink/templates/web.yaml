@@ -1,0 +1,122 @@
+{{- /*
+The web console (`yoink web`): one cluster's DataSets, runs, points and restores, and the actions a person may take on
+them. It holds no identity of its own: every request it makes to the API server carries the bearer token of the person
+using it, which an authenticating proxy in front of it adds (web.ingress: the hosting's ingress with its OIDC sign-in, or
+kubectl port-forward and a token the person pastes). So the console shows and does only what Kubernetes lets that person.
+*/ -}}
+{{- with .Values.web }}
+{{- if .enabled }}
+---
+# Who holds each right an action of the console needs (web.rightHolders), which its forms name to a person who lacks it
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backup-web-right-holders
+  labels: {{- include "yoink.labels" $ | nindent 4 }}
+data:
+  holders.json: {{ .rightHolders | toJson | quote }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: backup-web
+  labels: {{- include "yoink.labels" $ | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backup-web
+  labels: {app.kubernetes.io/name: backup-web}
+spec:
+  replicas: {{ .replicas }}
+  selector:
+    matchLabels: {app.kubernetes.io/name: backup-web}
+  template:
+    metadata:
+      annotations:
+        checksum/right-holders: {{ .rightHolders | toJson | sha256sum | trunc 16 }}
+        checksum/store-kinds: {{ include "yoink.storeKindsJson" $ | sha256sum | trunc 16 }}
+      labels: {app.kubernetes.io/name: backup-web}
+    spec:
+      serviceAccountName: backup-web
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {{- include "yoink.podSecurity" $ | nindent 8 }}
+      containers:
+        - name: web
+          image: {{ include "yoink.image" $ | quote }}
+          args:
+            - web
+            - {{ printf "--cluster=%s" (required "cluster.name" $.Values.cluster.name) | quote }}
+            {{- if .enableJobs }}
+            - --enable-jobs
+            {{- with .jobOrigin }}
+            - {{ printf "--job-origin=%s" . | quote }}
+            {{- end }}
+            {{- end }}
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe: {tcpSocket: {port: http}}
+          resources: {{- toYaml .resources | nindent 12 }}
+          securityContext: {{- include "yoink.containerSecurity" $ | nindent 12 }}
+          env: {{- include "yoink.storeKindsEnv" $ | nindent 12 }}
+          volumeMounts:
+            - {name: right-holders, mountPath: /etc/yoink-rights, readOnly: true}
+            {{- include "yoink.storeKindsMount" $ | nindent 12 }}
+            - {name: kube-ca, mountPath: /etc/yoink/kubernetes, readOnly: true}
+      volumes:
+        {{- include "yoink.storeKindsVolume" $ | nindent 8 }}
+        - {name: right-holders, configMap: {name: backup-web-right-holders}}
+        - name: kube-ca
+          configMap:
+            name: kube-root-ca.crt
+            items: [{key: ca.crt, path: ca.crt}]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: backup-web
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: backup-web}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backup-web
+  labels: {app.kubernetes.io/name: backup-web}
+spec:
+  selector: {app.kubernetes.io/name: backup-web}
+  ports: [{name: http, port: 8080, targetPort: http}]
+{{- with .ingress }}
+{{- if .enabled }}
+---
+# the console behind the hosting's ingress, whose annotations (web.ingress.annotations) put the sign-in in front of it:
+# the proxy must pass each person's token for the Kubernetes API as Authorization: Bearer
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: backup-web
+  labels: {{- include "yoink.labels" $ | nindent 4 }}
+  {{- with .annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .className }}
+  ingressClassName: {{ . | quote }}
+  {{- end }}
+  {{- with .tls }}
+  tls: {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - host: {{ required "web.ingress.host" .host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: {service: {name: backup-web, port: {name: http}}}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

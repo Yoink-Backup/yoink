@@ -1,0 +1,67 @@
+# The object-set definitions for the Yoink! chart (README.md): the grant and binding format by which an object-set
+# procedure's capture step inventories the exact object versions of a versioned bucket, and the seal copies those
+# versions into the repository, read through the bucket's read-only key (list, read and read versions, never write or
+# delete); and a restore target's private object store. Replace stores.example.com/v1 Bucket and the Secret suffix with
+# your hosting's bucket kind and its read-only key's Secret.
+procedureCatalog:
+  sharedRuntimes:
+    # versitygw's POSIX gateway (github.com/versity/versitygw, Apache-2.0); pin the digest of the release you run
+    object-store-server:
+      image:
+        platform: linux/amd64
+        digest: ""
+        sources:
+          - registry: ghcr.io/versity/versitygw
+          # the copy of the image an offline restore takes from the retained recovery bundle
+          - recoveryBundle: true
+  sharedGrants:
+    read-object-versions:
+      description: A versioned bucket's read-only key. Cannot change or delete objects.
+      subjects:
+        - apiVersion: stores.example.com/v1
+          kind: Bucket
+          secret: {nameFrom: metadata.name, suffix: -readonly}
+          keys: [endpoint, region, bucket, access-key-id, secret-access-key]
+  sharedBindingFormats:
+    s3-reader:
+      description: The AWS SDK's variables (botocore, the AWS CLI) and the bucket's name, from a Bucket's contract keys.
+      env:
+        AWS_ACCESS_KEY_ID: access-key-id
+        AWS_SECRET_ACCESS_KEY: secret-access-key
+        AWS_REGION: region
+        AWS_ENDPOINT_URL_S3: endpoint
+        S3_BUCKET: bucket
+  # A restore target's private object store (ClusterRecoveryService private-s3): versitygw's POSIX gateway, one per
+  # Restore on the target's request-scoped volume, which a procedure's materialize step fills with the point's exact object
+  # versions under their keys and whose restore and verify steps read it through the binding `bucket`. Each top-level
+  # directory of the data path is a bucket; the materialize step creates the binding's bucket before its first object.
+  # It runs the image's own entrypoint, configured by environment alone (docker-entrypoint.sh: VGW_BACKEND, its argument,
+  # VGW_PORT), answers GET /health for the readiness check with busybox's wget, keeps object metadata in the files'
+  # extended attributes and sends nothing anywhere (no telemetry, no update check; the target's network policy admits
+  # no egress). Its key pair is generated per Restore.
+  sharedRecoveryServices:
+    private-s3:
+      runtimeRef: {kind: ClusterBackupRuntime, name: object-store-server}
+      port: 7070
+      dataPath: /data
+      writablePaths: [/tmp]
+      credentials: [accessKey, secretKey]
+      # the gateway streams object bodies through fixed buffers; 512 MiB bounds a materialize of parallel large uploads
+      resources:
+        requests: {cpu: 100m, memory: 128Mi}
+        limits: {cpu: "1", memory: 512Mi}
+      env:
+        VGW_BACKEND: posix
+        VGW_BACKEND_ARG: /data
+        VGW_PORT: ":7070"
+        VGW_REGION: local
+        VGW_HEALTH: /health
+        ROOT_ACCESS_KEY: $(credentials.accessKey)
+        ROOT_SECRET_KEY: $(credentials.secretKey)
+      readiness:
+        exec: [wget, -q, -O, /dev/null, "http://127.0.0.1:7070/health"]
+        timeout: 2m
+      outputs:
+        bucket:
+          binding:
+            {endpoint: "http://$(service.host):7070", region: local, bucket: restore, access-key-id: $(credentials.accessKey), secret-access-key: $(credentials.secretKey)}

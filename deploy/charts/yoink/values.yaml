@@ -1,0 +1,252 @@
+# The Yoink! chart: one cluster's backup platform. Everything a hosting must provide is a value here: the cluster's name,
+# the sites and their buckets, the keys as Secrets, the escrow recipient and the store kinds. See docs/hosting-contract.md
+# for what each must be, and docs/quickstart.md for a complete example on kind.
+
+# the cluster's name: the first path element of its points in every repository
+cluster:
+  name: ""
+
+# the program's image and the archive API's, each by digest; a snapshot build of the chart names its own
+image:
+  repository: ghcr.io/yoink-backup/yoink
+  digest: ""
+apiImage:
+  repository: ghcr.io/yoink-backup/yoink-api
+  digest: ""
+
+# the escrow's age recipients (age1…): every point is encrypted to them and to its namespace's key. Their private halves
+# stay outside the cluster, in the hosting's escrow (docs/security-model.md)
+escrow:
+  recipients: []
+
+# The keys, each a Secret of the release's namespace that the hosting provides (docs/hosting-contract.md "Keys"). A
+# site key Secret holds <region>_access_key and <region>_secret_key per region of the sites it reaches; the writer's
+# only the capture site's region. master holds the key `master` (32 bytes or more); archiveSeed the key `seed`; archive
+# access_key and secret_key of the log bucket's region.
+keys:
+  writer: yoink-writer-key        # the broker's: adds and reads in the capture site's stores, never deletes
+  copier: yoink-copier-key        # reads every site's stores, writes copies, never deletes
+  reader: yoink-reader-key        # lists and reads objects and their locks, writes nothing
+  master: yoink-restore-master    # the cluster's restore master, from which each namespace's key derives
+  archive: yoink-archive-key      # the archive API's log bucket
+  archiveSeed: yoink-archive-seed # the seed of the archive API's identity
+  catalog: yoink-catalog-key      # the archive API's: lists and reads the repositories of every site
+
+# The store kinds the hosting's databases and buckets are (internal/api "Store kinds"): the custom resources an app's
+# operators request their stores as, and the annotations by which the platform asks a database store for a restore copy.
+# The broker and the console read them; there is no default, since every hosting names its own.
+storeKinds: {}
+#  database: {group: stores.example.com, version: v1, resource: postgresqldatabases, kind: PostgreSQLDatabase}
+#  instance: {group: stores.example.com, version: v1, resource: postgresqlinstances, kind: PostgreSQLInstance}
+#  bucket: {group: stores.example.com, version: v1, resource: buckets, kind: Bucket}
+#  annotations:
+#    restoreDatabases: stores.example.com/restore-databases
+#    restoreDatabase: stores.example.com/restore-database
+#    releaseDatabase: stores.example.com/release-database
+#    serveDatabase: stores.example.com/serve-database
+#    database: stores.example.com/database
+
+# The administrator's placement: where copies lie and for how long. Sites are failure domains, each with its stores, one
+# bucket per store class, locked in compliance mode for the class's days; plans list a tier's copies by site and class;
+# retention strategies say how long each copy is kept; tiers bundle the interval, plan, retention and restore tests.
+storageCatalog:
+  # address buckets by path (<endpoint>/<bucket>) instead of by host name (<bucket>.<endpoint host>)
+  pathStyle: false
+  # the site the broker writes captured points to, a name of sites
+  captureSite: ""
+  # the tier of a point whose own tier is gone, and the store class of the objects that object-set points share
+  defaultTier: standard
+  objectsClass: objects
+  # the binding names the stores' access names (internal/api BackupStore.access): the identity that reads the
+  # repositories for a restore, and the one that verifies every object's lock (the reader's)
+  restoreBinding: yoink-restore
+  verifierBinding: yoink-reader
+  sites: []
+  #  - name: site-a
+  #    failureDomain: region-a
+  #    region: region-a
+  #    endpoint: https://s3.region-a.example.com
+  #    writerBindingRef: yoink-writer
+  #    stores:
+  #      - {class: points, days: 30, bucket: yoink-points-site-a}
+  #      - {class: objects, days: 60, bucket: yoink-objects-site-a}
+  #      - {class: records, days: 730, bucket: yoink-records-site-a}
+  plans: {}
+  #  two-sites:
+  #    copies:
+  #      - {name: primary, siteRef: site-a, storeClass: points, from: [capture]}
+  #      - {name: remote, siteRef: site-b, storeClass: points, from: [primary]}
+  #    recordCopies:
+  #      - {siteRef: site-a, storeClass: records}
+  #      - {siteRef: site-b, storeClass: records}
+  #    requiredIndependentDomains: 2
+  retentionStrategies: {}
+  #  rolling-30d:
+  #    engine: calendar/v1
+  #    windows:
+  #      - {select: {everySealedPoint: true}, keepFor: 30d, copies: [primary, remote]}
+  # each tier, a BackupTier of that name: the interval between two backups, its plan and retention strategy, and how often
+  # and which point its restore test restores
+  tiers: {}
+  #  standard: {interval: 24h, planRef: two-sites, retentionRef: rolling-30d, restoreTest: {interval: 168h, select: [latest]}}
+
+broker:
+  replicas: 2
+  port: 8080
+  uploadGrant: 15m
+  readGrant: 1h
+  # the store classes of the capture site the broker writes points and restore records to
+  pointsClass: points
+  recordsClass: records
+  resources:
+    requests: {cpu: 20m, memory: 48Mi}
+    limits: {memory: 128Mi}
+
+# The coordinator: schedules a Backup per registered DataSet and tier slot and runs each frozen step as a Job in the
+# DataSet's namespace, released only through a one-use ticket in the journal namespace.
+coordinator:
+  replicas: 2
+  # the platform's namespace for frozen catalogs, approvals and step tickets; this chart creates it
+  journalNamespace: yoink-journal
+  # namespaces besides the system's and the platform's own where no DataSet's Jobs may run (such as a GitOps controller's)
+  jobFreeNamespaces: []
+  storageClass: ""  # StorageClass of the runs' volumes; empty: the cluster default
+  runVolume: 10Gi
+  stepDeadline: 3h
+  every: 15s
+  # what a restore test's target must not reach besides the cluster's DNS and API server, <name>=<host>:<port> each,
+  # such as the object storage and the infrastructure's API: the target's isolation check proves it from inside before
+  # any restore step runs, and fails the run when one answers
+  isolationProbes: []
+  #  - object-storage=s3.region-a.example.com:443
+  resources:
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {memory: 256Mi}
+
+# The enrollment: registers a DataSet for every subject an enrollment policy selects, with the tier its annotation names.
+enrollment:
+  enabled: true
+  schedule: "*/5 * * * *"
+  activeDeadlineSeconds: 240
+  # API group/plural pairs of subject kinds (the store kinds) the enrollment and the restore reviewer list cluster-wide
+  clusterSubjectReads: []
+  #  - {group: stores.example.com, resource: postgresqldatabases}
+  resources:
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {memory: 256Mi}
+
+# The restore reviewer: decides each Restore as its requester, so a person restores only what they may change. Its
+# serving certificate comes from a CA of the release's namespace through cert-manager.
+restoreAdmission:
+  replicas: 2
+  resources:
+    requests: {cpu: 25m, memory: 64Mi}
+    limits: {memory: 128Mi}
+
+# The archive API (yoink-api): keeps the runs' step logs in the log bucket and serves them and the recovery points as an
+# aggregated API. Its serving certificate comes from cert-manager, as the reviewer's.
+archive:
+  enabled: true
+  # the log bucket, at the capture site's region
+  bucket: ""
+  replicas: 2
+  resources:
+    requests: {cpu: 25m, memory: 96Mi}
+    limits: {memory: 256Mi}
+
+# The copier: copies every new object of the capture site's stores to the other copies of each plan, with the lock of
+# the copy's store, from its own write.
+copier:
+  enabled: true
+  schedule: "*/15 * * * *"
+  # how much later than its source a copy may arrive, which the reader adds per copier write after capture
+  copyBudgetSeconds: 9000
+  resources:
+    requests: {cpu: 50m, memory: 96Mi}
+    limits: {memory: 256Mi}
+
+# The age reader: each data set's newest point per site, and the lock of every new object, as metrics.
+reader:
+  enabled: true
+  every: 5m
+  tolerance: 15m
+  resources:
+    requests: {cpu: 10m, memory: 48Mi}
+    limits: {memory: 128Mi}
+
+# The web console: each person's own view and actions, with their own token (templates/web.yaml)
+web:
+  enabled: true
+  replicas: 2
+  # offer the actions that start Backups and restore tests and stop runs, not only the views
+  enableJobs: false
+  # the console's external origin, which the actions' forms check requests against
+  jobOrigin: ""
+  # the group that holds each right an action needs, as `<verb> <resource>.<group>`: a form names it to a person who
+  # lacks the right
+  rightHolders: {}
+  #  create backups.backup.yoink-backup.org: backup-operators
+  #  create restores.backup.yoink-backup.org: backup-operators
+  # the hosting's ingress, whose annotations put its sign-in in front of the console; the proxy passes each person's
+  # token for the Kubernetes API as Authorization: Bearer
+  ingress:
+    enabled: false
+    className: ""
+    host: ""
+    annotations: {}
+    tls: []
+  resources:
+    requests: {cpu: 25m, memory: 64Mi}
+    limits: {memory: 128Mi}
+
+# Prometheus Operator PodMonitors for the components' metrics
+metrics:
+  podMonitors: false
+
+# The procedure catalog: the administrator's runtimes, procedures, grants, binding formats, recovery services, target
+# profiles and enrollment policies, each a map from name to its complete spec (internal/api).
+procedureCatalog:
+  sharedRuntimes: {}
+  sharedProcedures: {}
+  sharedTargetProfiles: {}
+  sharedGrants: {}
+  sharedBindingFormats: {}
+  sharedRecoveryServices: {}
+  enrollmentPolicies: {}
+  # the annotation by which an app's operators choose the tier of a namespace or of one target: the target's over its
+  # namespace's over the policy's tierAssignment
+  tierAnnotation: yoink-backup.org/tier
+
+# The network isolation of restore targets and of the coordinator's Jobs (docs/security-model.md):
+#   admin       AdminNetworkPolicy (policy.networking.k8s.io/v1alpha1): Deny rules that no namespace's policy can open
+#   cilium      CiliumClusterwideNetworkPolicy, with deny rules of the same strength
+#   kubernetes  NetworkPolicy in each namespace listed in networkPolicy.namespaces; allow rules of other policies that
+#               select the same Pods add up, so a namespace's own policy can open a target. Use it only where no other
+#               policy selects the targets, and rely on the isolation check, which fails a restore test whose target
+#               reaches anything
+#   none        no policy: the isolation check alone, which fails every restore test whose target reaches anything
+networkPolicy:
+  provider: admin
+  # the priority of the AdminNetworkPolicies (lower wins; 0-99)
+  priority: 10
+  # the kubernetes provider's namespaces (NetworkPolicy is namespaced)
+  namespaces: []
+  # the cluster's DNS, which the seal and fetch Jobs reach (the targets reach nothing)
+  dns:
+    namespace: kube-system
+    podLabels: {k8s-app: kube-dns}
+  # the object storage the seal and fetch Jobs reach through the broker's presigned requests: CIDRs, since portable
+  # policies know no host names (the cilium provider takes host names instead)
+  objectStorage:
+    cidrs: []
+    hosts: []
+    port: 443
+  # the API server, which step and prepare Jobs reach to claim their tickets: CIDRs of its endpoints
+  apiServer:
+    cidrs: []
+    port: 6443
+
+# The kinds of data set of the v1alpha1 DataSet and Restore schemas, which the CRDs keep as their storage version
+# (templates/crds.yaml); procedure-bound DataSets need none
+admission:
+  kinds: {}

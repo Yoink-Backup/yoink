@@ -1,0 +1,388 @@
+package web
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"html/template"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+
+	"github.com/Yoink-Backup/yoink/internal/archive"
+	"github.com/Yoink-Backup/yoink/internal/placement"
+	"github.com/Yoink-Backup/yoink/internal/repository"
+	"github.com/Yoink-Backup/yoink/internal/statusview"
+)
+
+// pointView is a recovery point as the console shows it, in the cluster whose archive API read it, with the copies the
+// plan of its tier names now (nil when they cannot be read: then no copy is called missing or unplanned).
+type pointView struct {
+	archive.RecoveryPoint
+	Place   place
+	Cluster string
+	Planned []placement.PlannedCopy
+}
+
+// Href is the point's page, below its data set's: /clusters/<cluster>/namespaces/<namespace>/datasets/<data set>/points/<run>.
+func (p pointView) Href() string {
+	return p.Place.dataSetHref(p.Cluster, p.Namespace, p.Spec.DataSet.Name) + "/points/" + p.Spec.Run
+}
+
+// DataSetHref is the page of the point's data set, which only a data set that exists has.
+func (p pointView) DataSetHref() string {
+	return p.Place.dataSetHref(p.Cluster, p.Namespace, p.Spec.DataSet.Name)
+}
+
+// SetHref is where the point's data set's name leads: its page while it exists, else the list of its points.
+func (p pointView) SetHref() string {
+	if p.Spec.DataSet.Exists {
+		return p.DataSetHref()
+	}
+	return place{Fleet: true}.listHref("points", p.Cluster, p.Namespace, url.Values{"dataset": {p.Spec.DataSet.Name}}, "")
+}
+
+// When is when the backup finished, the point's time; its run's time when the manifest gave none.
+func (p pointView) When() time.Time {
+	if p.Spec.Finished != nil {
+		return p.Spec.Finished.Time
+	}
+	t, _ := repository.RunTime(p.Spec.Run)
+	return t
+}
+
+// Label names the point by its time: "27 Nov 2026 08:01 UTC".
+func (p pointView) Label() string { return p.When().UTC().Format("2 Jan 2006 15:04") + " UTC" }
+
+// Size is the payload's plain size in words.
+func (p pointView) Size() string { return byteSize(p.Spec.Size) }
+
+// MadeByHref is the page of the run that made the point; "" when the manifest names none.
+func (p pointView) MadeByHref() string {
+	if p.Spec.MadeBy == nil {
+		return ""
+	}
+	return p.Place.runHref(p.Cluster, p.Namespace, p.Spec.MadeBy.Name)
+}
+
+// copyView is one copy of a point: its site, the plan's copies there and the site's failure domain, its state in words
+// and tone, and until when its manifest is locked.
+type copyView struct {
+	Site, Copy, FailureDomain, Bucket, State, Tone string
+	LockedUntil                                    *metav1.Time
+	// Unplanned says that no copy of the plan lies at the site: the copy stays restorable until its lock ends
+	Unplanned bool
+}
+
+// Copies are the point's copies by site, in words: each copy found, and each site the plan names where none is, as
+// missing.
+func (p pointView) Copies() []copyView {
+	at := map[string][]placement.PlannedCopy{}
+	for _, c := range p.Planned {
+		at[c.Site] = append(at[c.Site], c)
+	}
+	names := func(site string) (string, string) {
+		var n []string
+		domain := ""
+		for _, c := range at[site] {
+			n, domain = append(n, c.Name), c.FailureDomain
+		}
+		return strings.Join(n, ", "), domain
+	}
+	found := map[string]bool{}
+	copies := make([]copyView, 0, len(p.Spec.Copies))
+	for _, c := range p.Spec.Copies {
+		v := copyView{Site: c.Site, Bucket: c.Bucket, LockedUntil: c.LockedUntil}
+		v.Copy, v.FailureDomain = names(c.Site)
+		v.Unplanned = p.Planned != nil && len(at[c.Site]) == 0
+		found[c.Site] = true
+		switch c.State {
+		case repository.CopyVisible:
+			v.State, v.Tone = "Complete", "ok"
+		case repository.CopyMissingParts:
+			v.State, v.Tone = "Parts missing", "fail"
+		default:
+			v.State, v.Tone = "Not checked", "warn"
+		}
+		copies = append(copies, v)
+	}
+	for _, c := range p.Planned {
+		if found[c.Site] {
+			continue
+		}
+		found[c.Site] = true
+		v := copyView{Site: c.Site, State: "Missing", Tone: "fail"}
+		v.Copy, v.FailureDomain = names(c.Site)
+		copies = append(copies, v)
+	}
+	return copies
+}
+
+// withPlans adds to each point the copies the plan of its tier names, read once per tier with the person's client.
+func withPlans(ctx context.Context, dyn dynamic.Interface, points []pointView) {
+	plans := map[string][]placement.PlannedCopy{}
+	for i := range points {
+		tier := strings.ToLower(points[i].Spec.Tier)
+		if tier == "" {
+			continue
+		}
+		copies, ok := plans[tier]
+		if !ok {
+			copies, _ = placement.CopiesOf(ctx, dyn, tier) // unreadable: no copy is called missing or unplanned
+			plans[tier] = copies
+		}
+		points[i].Planned = copies
+	}
+}
+
+// Engine is the source's engine and the tool that read it, in the manifest's order of keys.
+func (p pointView) Engine() []string {
+	keys := make([]string, 0, len(p.Spec.Engine))
+	for k := range p.Spec.Engine {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	words := make([]string, 0, len(keys))
+	for _, k := range keys {
+		words = append(words, k+" "+p.Spec.Engine[k])
+	}
+	return words
+}
+
+// pointIndex is the points of a scope, newest first, or why they cannot be shown.
+type pointIndex struct {
+	Points []pointView
+	Notice string
+}
+
+// pointsNotice says why the archive API gave no points: the person's right, or an API that does not answer.
+func pointsNotice(err error, namespace, what string) string {
+	switch {
+	case apierrors.IsForbidden(err):
+		if namespace == "" {
+			return "Recovery points need the right to list recoverypoints in every namespace."
+		}
+		return "Recovery points need the right to list recoverypoints in " + namespace + "."
+	default:
+		return "The archive API does not answer, so the " + what + " cannot be shown now."
+	}
+}
+
+// readPoints reads the recovery points of a namespace ("" every one), of one data set when it names one.
+func readPoints(ctx context.Context, dyn dynamic.Interface, here place, cluster, namespace, dataSet string) pointIndex {
+	points, err := statusview.ReadRecoveryPoints(ctx, dyn, namespace, dataSet)
+	if err != nil {
+		return pointIndex{Notice: pointsNotice(err, namespace, "points")}
+	}
+	index := pointIndex{Points: make([]pointView, len(points))}
+	for i, p := range points {
+		index.Points[i] = pointView{RecoveryPoint: p, Place: here, Cluster: cluster}
+	}
+	withPlans(ctx, dyn, index.Points)
+	return index
+}
+
+// whyNoRestore says why a point cannot be restored into the DataSet of its name now (set, nil when none exists): a point
+// restores only into a registered procedure-bound DataSet that protects the store it was taken of. "" when it can.
+func whyNoRestore(p archive.RecoveryPoint, set *statusview.DataSet) string {
+	name, ns, reg := p.Spec.DataSet.Name, p.Namespace, p.Spec.Registration
+	switch {
+	case p.Spec.ID == "":
+		return "No copy's manifest could be read, so the point has no ID to restore by."
+	case set == nil && reg == nil:
+		return fmt.Sprintf("No DataSet %s exists in %s now, and the point records no store: the console cannot tell which store to recreate.", name, ns)
+	case set == nil:
+		return fmt.Sprintf("No DataSet %s exists in %s now. Recreate the store %s %s; its DataSet comes back with it, and this point restores into it.",
+			name, ns, reg.Subject.Kind, reg.Subject.Name)
+	case reg == nil:
+		return fmt.Sprintf("The point records no store, so the console cannot tell whether the DataSet %s protects the one it was taken of.", name)
+	}
+	now, was := set.Binding.Subject, reg.Subject
+	if now.APIVersion != was.APIVersion || now.Kind != was.Kind || now.Name != was.Name {
+		return fmt.Sprintf("The DataSet %s now protects another store, %s %s; this point is of %s %s.", name, now.Kind, now.Name, was.Kind, was.Name)
+	}
+	if set.Binding.State != "Registered" {
+		return fmt.Sprintf("The DataSet %s is not registered now (%s): its store may be missing or not ready. This point restores once the DataSet is registered again.",
+			name, set.Binding.State)
+	}
+	return ""
+}
+
+// pointPage is a recovery point's page: what it holds, where its copies lie and until when, how it was made, and its
+// restore test and restore, or why it cannot be restored now.
+type pointPage struct {
+	Viewer viewer
+	Point  pointView
+	// FilesNote says why the point's files are not listed.
+	FilesNote string
+	// NoRestore says why the point cannot be restored now; TestHref and BesideHref open the forms when it can.
+	NoRestore            string
+	TestHref, BesideHref string
+}
+
+// Title is the page's title: the point's name, then its data set's.
+func (v pointPage) Title() string {
+	return "Point of " + v.Point.Label() + " · " + v.Point.Spec.DataSet.Name + " · Yoink!"
+}
+
+// pointMissing is a point page that shows no point: the cluster has none of that name, the person may not read it, or
+// the archive API does not answer.
+type pointMissing struct {
+	Viewer                        viewer
+	Cluster, Namespace, Name, Run string
+	Heading, Message, List        string
+}
+
+// showPoint serves a recovery point's page: /namespaces/<namespace>/datasets/<name>/points/<run> below its cluster.
+func showPoint(page *template.Template, clients func(string) (kubernetes.Interface, dynamic.Interface, error),
+	read func(context.Context, string, string) (Status, error), here place, who func(context.Context, string) viewer) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		htmlHeaders(w)
+		token := bearer(r.Header)
+		if token == "" {
+			writeError(w, http.StatusUnauthorized)
+			return
+		}
+		namespace, name, run := r.PathValue("namespace"), r.PathValue("name"), r.PathValue("run")
+		if _, err := repository.RunTime(run); err != nil || r.URL.RawQuery != "" || !statusview.ValidNamespace(namespace) || len(validation.IsDNS1123Subdomain(name)) != 0 {
+			writeError(w, http.StatusBadRequest)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		viewerRead := make(chan viewer, 1)
+		go func() { viewerRead <- who(ctx, token) }()
+		_, dyn, err := clients(token)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError)
+			return
+		}
+		point, err := statusview.ReadRecoveryPoint(ctx, dyn, namespace, archive.PointName(name, run))
+		missing := pointMissing{Cluster: here.Cluster, Namespace: namespace, Name: name, Run: run,
+			List: place{Fleet: true}.listHref("points", here.Cluster, namespace, url.Values{"dataset": {name}}, "")}
+		var out bytes.Buffer
+		code := http.StatusOK
+		switch {
+		case apierrors.IsUnauthorized(err):
+			writeError(w, http.StatusUnauthorized)
+			return
+		case errors.Is(err, context.DeadlineExceeded):
+			writeError(w, http.StatusGatewayTimeout)
+			return
+		case isPointNotFound(err):
+			code = http.StatusNotFound
+			missing.Heading, missing.Message = "No such point", fmt.Sprintf("The repositories hold no point %s of %s.", run, name)
+		case apierrors.IsForbidden(err):
+			code = http.StatusForbidden
+			missing.Heading, missing.Message = "You may not read this point", pointsNotice(err, namespace, "point")
+		case err != nil:
+			code = http.StatusServiceUnavailable
+			missing.Heading, missing.Message = "The point cannot be shown now", pointsNotice(err, namespace, "point")
+		}
+		if err != nil {
+			missing.Viewer = <-viewerRead
+			err = page.ExecuteTemplate(&out, "point-missing", missing)
+		} else {
+			points := []pointView{{RecoveryPoint: point, Place: here, Cluster: here.Cluster}}
+			withPlans(r.Context(), dyn, points)
+			v := pointPage{Point: points[0]}
+			if point.Files == nil {
+				v.FilesNote = "The point's file list could not be read."
+			}
+			var set *statusview.DataSet
+			if point.Spec.DataSet.Exists {
+				// a DataSet the archive API saw that the console cannot read is never called missing
+				if s, err := read(ctx, token, namespace); err == nil {
+					if i := slices.IndexFunc(s.DataSets, func(d statusview.DataSet) bool { return d.Name == name }); i >= 0 {
+						set = &s.DataSets[i]
+					}
+				}
+				if set == nil {
+					v.NoRestore = "The DataSet " + name + " could not be read now, so the console cannot tell whether this point restores into it."
+				}
+			}
+			if v.NoRestore == "" {
+				v.NoRestore = whyNoRestore(point, set)
+			}
+			if v.NoRestore == "" {
+				page := here.dataSetHref(here.Cluster, namespace, name)
+				v.TestHref = withQuery(page, url.Values{"do": {doTest}, "point": {point.Spec.ID}})
+				v.BesideHref = withQuery(page, url.Values{"do": {doBeside}, "point": {point.Spec.ID}})
+			}
+			v.Viewer = <-viewerRead
+			err = page.ExecuteTemplate(&out, "point", v)
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(code)
+		_, _ = out.WriteTo(w)
+	}
+}
+
+// isPointNotFound tells a point the repositories do not hold from an archive API the cluster does not serve, which
+// answers NotFound too: the API server names the missing resource's kind in its details.
+func isPointNotFound(err error) bool {
+	var status apierrors.APIStatus
+	if !errors.As(err, &status) {
+		return false
+	}
+	details := status.Status().Details
+	return details != nil && details.Name != "" && details.Kind == archive.RecoveryPointResource
+}
+
+// pointGroup is the points of one data set in a list, newest first: one that exists links its page, one that no longer
+// exists the list of its points.
+type pointGroup struct {
+	Cluster, Namespace, Name, Href string
+	Points                         []pointView
+}
+
+// PointGroups are the listed points by data set, of the data sets that exist or of those that no longer do, by cluster,
+// namespace and name.
+func (v fleetView) PointGroups(exist bool) []pointGroup {
+	var groups []pointGroup
+	for _, r := range v.Results {
+		for _, p := range r.Points.Points {
+			if p.Spec.DataSet.Exists != exist {
+				continue
+			}
+			i := slices.IndexFunc(groups, func(g pointGroup) bool {
+				return g.Cluster == p.Cluster && g.Namespace == p.Namespace && g.Name == p.Spec.DataSet.Name
+			})
+			if i < 0 {
+				g := pointGroup{Cluster: p.Cluster, Namespace: p.Namespace, Name: p.Spec.DataSet.Name, Href: p.SetHref()}
+				groups, i = append(groups, g), len(groups)
+			}
+			groups[i].Points = append(groups[i].Points, p)
+		}
+	}
+	slices.SortStableFunc(groups, func(a, b pointGroup) int {
+		return cmp.Or(cmp.Compare(a.Cluster, b.Cluster), cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name))
+	})
+	return groups
+}
+
+// PointCount says how many points the list shows.
+func (v fleetView) PointCount() string {
+	n := 0
+	for _, r := range v.Results {
+		n += len(r.Points.Points)
+	}
+	if n == 1 {
+		return "1 recovery point"
+	}
+	return fmt.Sprintf("%d recovery points", n)
+}

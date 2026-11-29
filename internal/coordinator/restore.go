@@ -1,0 +1,1184 @@
+package coordinator
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/enrollment"
+	"github.com/Yoink-Backup/yoink/internal/failure"
+	"github.com/Yoink-Backup/yoink/internal/procedure"
+
+	batch "k8s.io/api/batch/v1"
+	core "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/apimachinery/pkg/util/validation"
+)
+
+// Resources of procedure Restores.
+var (
+	Restores         = api.DataSets.GroupVersion().WithResource("restores")
+	RecoveryServices = api.DataSets.GroupVersion().WithResource("clusterrecoveryservices")
+	Runtimes         = api.DataSets.GroupVersion().WithResource("clusterbackupruntimes")
+	// NamespacedRecoveryServices and NamespacedRuntimes are an application namespace's own.
+	NamespacedRecoveryServices = api.DataSets.GroupVersion().WithResource("recoveryservices")
+	NamespacedRuntimes         = api.DataSets.GroupVersion().WithResource("backupruntimes")
+)
+
+// Accounts of a Restore's Jobs and target Pods in the DataSet's namespace.
+const (
+	FetchAccount  = "yoink-fetch"
+	TargetAccount = "yoink-target"
+)
+
+// Catalogs reads what a point declares in clear from the repository, through the broker.
+type Catalogs interface {
+	PointCatalog(ctx context.Context, namespace, dataSet, point string) (PointDeclarations, error)
+}
+
+// PointDeclarations are what a point holds in clear beside its manifest, which vouches for both: the repository run, the
+// frozen catalog its restore steps run from and the length and SHA-256 of each of its files.
+type PointDeclarations struct {
+	Run      string
+	Catalog  []byte
+	Evidence []procedure.Input
+}
+
+type restoreSpec struct {
+	Mode       string `json:"mode"`
+	DataSetRef struct {
+		Name string `json:"name"`
+	} `json:"dataSetRef"`
+	RecoveryPointRef struct {
+		ID string `json:"id"`
+	} `json:"recoveryPointRef"`
+	Authorization api.RestoreAuthorization `json:"authorization"`
+	Reason        string                   `json:"reason"`
+	Stop          *api.RunStop             `json:"stop"`
+}
+
+// identity is the data set identity the restore reviewer stamped: the Restore's namespace and the cluster and store
+// it found.
+func (s restoreSpec) identity(namespace string) enrollment.Identity {
+	a := s.Authorization
+	return enrollment.Identity{Cluster: a.Cluster, Namespace: namespace, APIVersion: a.Store.APIVersion, Kind: a.Store.Kind, Name: a.Store.Name}
+}
+
+type restoreStatus struct {
+	Phase  string `json:"phase,omitempty"`
+	Run    string `json:"run,omitempty"`
+	Backup string `json:"backup,omitempty"`
+	// PointDataSetUID is the registration the point came from: the UID of the DataSet that took it, which is an
+	// earlier one than the Restore's when the store and its DataSet were deleted and recreated.
+	PointDataSetUID string `json:"pointDataSetUID,omitempty"`
+	// FinalBackup and FinalPoint are an into's: the Backup it took of its data set and the point it sealed.
+	FinalBackup string             `json:"finalBackup,omitempty"`
+	FinalPoint  string             `json:"finalPoint,omitempty"`
+	Steps       []api.Step         `json:"steps,omitempty"`
+	Conditions  []metav1.Condition `json:"conditions,omitempty"`
+	// Isolation is what the target's isolation checks showed, before any restore step ran.
+	Isolation *RestoreIsolation `json:"isolation,omitempty"`
+}
+
+// Succeeded is a procedure Restore's outcome condition: Unknown while it runs, False with the cause as soon as it is
+// known (before the target is removed), True once a passing drill's target is gone.
+const Succeeded = "Succeeded"
+
+func (s *restoreStatus) outcome(state metav1.ConditionStatus, reason, message string, generation int64, now time.Time) {
+	meta.SetStatusCondition(&s.Conditions, metav1.Condition{
+		Type: Succeeded, Status: state, Reason: reason, Message: message, ObservedGeneration: generation, LastTransitionTime: metav1.NewTime(now),
+	})
+}
+
+func (s restoreStatus) cause() string {
+	if c := meta.FindStatusCondition(s.Conditions, Succeeded); c != nil && c.Status == metav1.ConditionFalse {
+		return c.Message
+	}
+	return ""
+}
+
+// profileSpec is a frozen target profile: its private services and the bindings restore and verify steps use.
+type profileSpec struct {
+	Services map[string]struct {
+		ImageRef string `json:"imageRef"`
+		// Kind is imageRef's: ClusterRecoveryService unless a namespaced profile says RecoveryService.
+		Kind string `json:"kind"`
+	} `json:"services"`
+	Bindings map[string]struct {
+		From      string `json:"from"`
+		ConfigRef string `json:"configRef"`
+	} `json:"bindings"`
+}
+
+// ServiceSpec is a ClusterRecoveryService or a RecoveryService: a private server of a recovery target.
+type ServiceSpec struct {
+	RuntimeRef struct {
+		Kind string `json:"kind"`
+		Name string `json:"name"`
+	} `json:"runtimeRef"`
+	Port     int32  `json:"port"`
+	DataPath string `json:"dataPath"`
+	// WritablePaths are the directories besides DataPath that the server writes (a socket, its temporary files): each
+	// gets an empty directory of its own, and the rest of its file system stays read-only.
+	WritablePaths []string          `json:"writablePaths"`
+	Credentials   []string          `json:"credentials"`
+	Env           map[string]string `json:"env"`
+	Readiness     struct {
+		Exec    []string `json:"exec"`
+		Timeout string   `json:"timeout"`
+	} `json:"readiness"`
+	Outputs map[string]struct {
+		Value   *string           `json:"value"`
+		Binding map[string]string `json:"binding"`
+	} `json:"outputs"`
+	// Resources bound the service's container; unset, ServiceResources apply.
+	Resources *api.Resources `json:"resources"`
+	// Storage is the size of the service's request-scoped volume; unset, the run volume's size applies.
+	Storage string `json:"storage"`
+	// Args and Files are a RecoveryService's alone: the arguments of its image's entrypoint, and directories of
+	// read-only files from a ConfigMap or Secret of its namespace, which the kubelet mounts into the Pod.
+	Args  []string      `json:"args"`
+	Files []ServiceFile `json:"files"`
+}
+
+// ServiceFile is a directory of a RecoveryService's files: each key of one ConfigMap or Secret of its namespace is a
+// file of Path.
+type ServiceFile struct {
+	Path      string      `json:"path"`
+	ConfigMap *FileSource `json:"configMap"`
+	Secret    *FileSource `json:"secret"`
+	// Prepared names secret outputs of the procedure's prepare steps, which exist only while the Restore's target does.
+	Prepared *struct {
+		Keys []string `json:"keys"`
+	} `json:"prepared"`
+}
+
+// FileSource names a ConfigMap or Secret and the keys a service mounts from it, never their contents.
+type FileSource struct {
+	Name string   `json:"name"`
+	Keys []string `json:"keys"`
+}
+
+type restoreActions struct {
+	Artifacts map[string]struct {
+		Type string `json:"type"`
+		Path string `json:"path"`
+	} `json:"artifacts"`
+	Actions struct {
+		Restore []stepAction `json:"restore"`
+		Verify  []stepAction `json:"verify"`
+	} `json:"actions"`
+}
+
+type stepAction struct {
+	Bind  string `json:"bind"`
+	Stdin *struct {
+		Artifact string `json:"artifact"`
+	} `json:"stdin"`
+	// Materialize puts an object set back instead of running a command (materialize.go).
+	Materialize *materializeAction `json:"materialize"`
+}
+
+func shortName(uid string, suffix string) string { return fmt.Sprintf("yk-%.12s-%s", uid, suffix) }
+
+// ReconcileRestore makes the next move of one procedure Restore: fetch its point onto a run volume, start the target
+// profile's private services, run the procedure's restore and verify steps through the dispatcher, then remove the
+// target. Only drills run: they restore beside nothing, into a target that ends with the Restore.
+func (r *Runner) ReconcileRestore(ctx context.Context, restore *unstructured.Unstructured) error {
+	var spec restoreSpec
+	var status restoreStatus
+	if err := api.Decode(restore.Object, &spec, "spec"); err != nil {
+		return err
+	}
+	if err := api.Decode(restore.Object, &status, "status"); err != nil {
+		return err
+	}
+	if spec.DataSetRef.Name == "" || (spec.RecoveryPointRef.ID == "") != (spec.Mode == api.ModeInto) || api.RestoreFinished(status.Phase) || restore.GetDeletionTimestamp() != nil {
+		return nil
+	}
+	// a stop ends a restore that has no outcome yet; one whose outcome is recorded only finishes its removal below, so a
+	// late stop never hides why it failed
+	if c := meta.FindStatusCondition(status.Conditions, Succeeded); spec.Stop != nil && (c == nil || c.Status == metav1.ConditionUnknown) {
+		return r.stopRestore(ctx, restore, status, *spec.Stop)
+	}
+	if c := meta.FindStatusCondition(status.Conditions, Succeeded); c != nil && c.Status == metav1.ConditionFalse {
+		// a recorded failure is final: a pass after a removal that failed only removes the target, it runs no step again
+		cause := errors.New(c.Message)
+		if failure.Known(c.Reason) {
+			cause = failure.Classed(failure.Class(c.Reason), cause)
+		}
+		return r.finishRestore(ctx, restore, status, cause)
+	}
+	if spec.Mode == api.ModeInto {
+		return r.reconcileInto(ctx, restore, spec, status)
+	}
+	if spec.Mode != api.ModeDrill && spec.Mode != api.ModeBeside {
+		return r.finishRestore(ctx, restore, status, failure.Classed(failure.InvalidDeclaration, fmt.Errorf("mode %s of a procedure point is not available yet", spec.Mode)))
+	}
+	if status.Phase == "" {
+		status.Phase = api.Running
+		status.outcome(metav1.ConditionUnknown, "Running", "fetching the point", restore.GetGeneration(), r.Now())
+		if err := r.writeRestore(ctx, restore, status); err != nil {
+			return err
+		}
+	}
+	declared, err := r.Catalogs.PointCatalog(ctx, restore.GetNamespace(), spec.DataSetRef.Name, spec.RecoveryPointRef.ID)
+	run, catalog := declared.Run, declared.Catalog
+	if err != nil {
+		return r.restoreError(ctx, restore, status, fmt.Errorf("read the point's catalog: %w", err))
+	}
+	// a point restores into the data set of its identity, whichever registration of it took the point
+	c, err := pointCatalog(catalog, spec.identity(restore.GetNamespace()))
+	if err != nil {
+		return r.finishRestore(ctx, restore, status, err)
+	}
+	if spec.Mode == api.ModeBeside {
+		// the reviewer admits beside only for a kind whose procedure allows it; the point's frozen procedure decides
+		allowed, err := enrollment.AllowsBeside(c.Procedure)
+		if err == nil && !allowed {
+			err = enrollment.BesideRefusedError{Procedure: enrollment.Procedure{Kind: c.Procedure.GetKind(), Name: c.Procedure.GetName()}}
+		}
+		if err == nil {
+			err = fmt.Errorf("mode %s of a procedure point is not available yet", spec.Mode)
+		}
+		return r.finishRestore(ctx, restore, status, failure.Classed(failure.InvalidDeclaration, err))
+	}
+	status.Backup, status.PointDataSetUID = run, string(c.DataSet.GetUID())
+	if err := r.ensureRunVolume(ctx, restore); err != nil {
+		return err
+	}
+	if err := r.ensureClaimAccount(ctx, restore.GetNamespace(), StepServiceAccount); err != nil {
+		return err
+	}
+	// fetch, then the target, then each restore and verify step in order; a move that is not finished ends the pass
+	done, err := r.fetchPoint(ctx, restore, spec.DataSetRef.Name, spec.RecoveryPointRef.ID, len(declared.Evidence), &status)
+	if err != nil || !done {
+		return r.restoreError(ctx, restore, status, err)
+	}
+	// the target's key material, made outside it before it starts, which its services mount
+	prepared, done, err := r.prepareTarget(ctx, restore, c, catalog, spec, &status)
+	if err != nil || !done {
+		return r.restoreError(ctx, restore, status, err)
+	}
+	outputs, done, err := r.startTarget(ctx, restore, c, prepared, &status)
+	if err != nil || !done {
+		return r.restoreError(ctx, restore, status, err)
+	}
+	var proc restoreActions
+	if err := api.Decode(c.Procedure.Object, &proc, "spec"); err != nil {
+		return err
+	}
+	for _, phase := range []struct {
+		name    string
+		actions []stepAction
+	}{{"restore", proc.Actions.Restore}, {"verify", proc.Actions.Verify}} {
+		for i, action := range phase.actions {
+			if action.Materialize != nil && phase.name == "restore" {
+				done, err := r.materializeStep(ctx, restore, c, proc, spec, outputs, i+1, *action.Materialize, &status)
+				if err != nil || !done {
+					return r.restoreError(ctx, restore, status, err)
+				}
+				continue
+			}
+			done, err := r.restoreStep(ctx, restore, c, catalog, proc, spec, declared.Evidence, outputs, phase.name, i+1, action, &status)
+			if err != nil || !done {
+				return r.restoreError(ctx, restore, status, err)
+			}
+		}
+	}
+	return r.finishRestore(ctx, restore, status, nil)
+}
+
+// restoreError ends the pass: a transient error or an unfinished move is retried, anything else fails the Restore.
+func (r *Runner) restoreError(ctx context.Context, restore *unstructured.Unstructured, status restoreStatus, err error) error {
+	if err == nil {
+		return r.writeRestore(ctx, restore, status)
+	}
+	if transient(err) {
+		return err
+	}
+	return r.finishRestore(ctx, restore, status, err)
+}
+
+// setStepRuntime records on a step the runtime it runs in place of its frozen one; nil leaves the step as it is.
+func setStepRuntime(status *restoreStatus, name string, ran *api.StepRuntime) {
+	if ran == nil {
+		return
+	}
+	for i := range status.Steps {
+		if status.Steps[i].Name == name {
+			status.Steps[i].Runtime = ran
+		}
+	}
+}
+
+func setStep(status *restoreStatus, name, state, message string, now time.Time) {
+	t := metav1.NewTime(now)
+	i := slices.IndexFunc(status.Steps, func(s api.Step) bool { return s.Name == name })
+	if i < 0 {
+		status.Steps = append(status.Steps, api.Step{Name: name, State: state, Started: &t, Message: message})
+		return
+	}
+	s := &status.Steps[i]
+	s.State, s.Message = state, message
+	if state != api.Running && s.Finished == nil {
+		s.Finished = &t
+	}
+}
+
+func stepState(status restoreStatus, name string) string {
+	if i := slices.IndexFunc(status.Steps, func(s api.Step) bool { return s.Name == name }); i >= 0 {
+		return status.Steps[i].State
+	}
+	return ""
+}
+
+// failStep ends a step as failed with the class of its failure, and returns its failure classed.
+func failStep(status *restoreStatus, name string, class failure.Class, cause error, now time.Time) error {
+	setStep(status, name, api.Failed, cause.Error(), now)
+	if i := slices.IndexFunc(status.Steps, func(s api.Step) bool { return s.Name == name }); i >= 0 {
+		status.Steps[i].Reason = string(class)
+	}
+	return failure.Classed(class, fmt.Errorf("%s: %w", name, cause))
+}
+
+// stepReasonOf is a step's recorded class.
+func stepReasonOf(status restoreStatus, name string) string {
+	if i := slices.IndexFunc(status.Steps, func(s api.Step) bool { return s.Name == name }); i >= 0 {
+		return status.Steps[i].Reason
+	}
+	return ""
+}
+
+// stepAttempts are a step's recorded attempts.
+func stepAttempts(status restoreStatus, name string) []api.Attempt {
+	if i := slices.IndexFunc(status.Steps, func(s api.Step) bool { return s.Name == name }); i >= 0 {
+		return status.Steps[i].Attempts
+	}
+	return nil
+}
+
+// setAttempts records a step's attempts; the step exists.
+func setAttempts(status *restoreStatus, name string, attempts []api.Attempt) {
+	if i := slices.IndexFunc(status.Steps, func(s api.Step) bool { return s.Name == name }); i >= 0 {
+		status.Steps[i].Attempts = attempts
+	}
+}
+
+// fetchPoint runs the fetch Job, which restores the point onto the run volume and checks every file against the
+// point's file list; its report must name the point and as many files as the list.
+func (r *Runner) fetchPoint(ctx context.Context, restore *unstructured.Unstructured, dataSet, point string, files int, status *restoreStatus) (bool, error) {
+	ns := restore.GetNamespace()
+	name := shortName(string(restore.GetUID()), "fetch")
+	if err := r.ensureAccount(ctx, ns, FetchAccount); err != nil {
+		return false, err
+	}
+	want, err := FetchJob{
+		Namespace: ns, Name: name, Owner: owner(restore), PlatformImage: r.PlatformImage, Broker: r.Broker,
+		DataSet: dataSet, Point: point, RunVolumeClaim: runVolumeName(restore), Deadline: r.StepDeadline,
+		Labels: map[string]string{api.Key("run"): string(restore.GetUID()), api.Key("step"): "fetch", "app.kubernetes.io/name": FetchAccount},
+	}.Build()
+	if err != nil {
+		return false, err
+	}
+	job, err := r.createOrGetJob(ctx, want, restore.GetUID())
+	if err != nil {
+		return false, err
+	}
+	if stepState(*status, "fetch") == "" {
+		setStep(status, "fetch", api.Running, "", r.Now())
+	}
+	pods, attempts, err := r.jobAttempts(ctx, job, stepAttempts(*status, "fetch"))
+	if err != nil {
+		return false, err
+	}
+	setAttempts(status, "fetch", attempts)
+	finished, failed := jobDone(job)
+	if !finished {
+		return false, nil
+	}
+	report, err := reportOf(pods, "fetch")
+	var fetched struct {
+		Point string `json:"point"`
+		Files int    `json:"files"`
+	}
+	if err != nil || failed || report.Error != "" || json.Unmarshal(report.Result, &fetched) != nil {
+		class := stepClass(job, attempts, report.Class, failure.PlatformError)
+		return false, failStep(status, "fetch", class, errors.New(cmpOrError(report.Error, err, "the fetch Job failed")), r.Now())
+	}
+	if fetched.Point != point || fetched.Files != files {
+		cause := fmt.Errorf("the fetch restored point %s with %d files, not point %s with %d", fetched.Point, fetched.Files, point, files)
+		return false, failStep(status, "fetch", failure.VerifyMismatch, cause, r.Now())
+	}
+	if stepState(*status, "fetch") != api.Succeeded {
+		setStep(status, "fetch", api.Succeeded, fmt.Sprintf("%d files checked", fetched.Files), r.Now())
+	}
+	return true, nil
+}
+
+func cmpOrError(message string, err error, fallback string) string {
+	switch {
+	case message != "":
+		return message
+	case err != nil:
+		return err.Error()
+	}
+	return fallback
+}
+
+func jobDone(job *batch.Job) (finished, failed bool) {
+	for _, c := range job.Status.Conditions {
+		if c.Status == core.ConditionTrue && (c.Type == batch.JobComplete || c.Type == batch.JobFailed) {
+			finished, failed = true, c.Type == batch.JobFailed
+		}
+	}
+	return finished, failed
+}
+
+func (r *Runner) createOrGetJob(ctx context.Context, want *batch.Job, ownerUID any) (*batch.Job, error) {
+	job, existed, err := getOrCreate(ctx, r.Kube.BatchV1().Jobs(want.Namespace), want)
+	if err == nil && existed && (len(job.OwnerReferences) != 1 || fmt.Sprint(job.OwnerReferences[0].UID) != fmt.Sprint(ownerUID)) {
+		return nil, errors.New("job belongs to another run")
+	}
+	return job, err
+}
+
+func (r *Runner) ensureAccount(ctx context.Context, ns, name string) error {
+	no := false
+	_, _, err := getOrCreate(ctx, r.Kube.CoreV1().ServiceAccounts(ns), &core.ServiceAccount{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, Labels: map[string]string{api.Key("component"): name}}, AutomountServiceAccountToken: &no,
+	})
+	return err
+}
+
+// targetOutputs are a started target's outputs: scalar values by "<service>.<output>" and the Secrets that hold the
+// binding outputs, by the same key.
+type targetOutputs struct {
+	Values  map[string]string
+	Secrets map[string]targetSecret
+}
+
+type targetSecret struct {
+	Name string
+	Keys []string
+}
+
+// startTarget starts every private service of the frozen target profile and waits until each is ready.
+func (r *Runner) startTarget(ctx context.Context, restore *unstructured.Unstructured, c enrollment.CaptureCatalog, prepared map[string]PreparedSecret, status *restoreStatus) (targetOutputs, bool, error) {
+	var profile profileSpec
+	out := targetOutputs{Values: map[string]string{}, Secrets: map[string]targetSecret{}}
+	if err := api.Decode(c.Profile.Object, &profile, "spec"); err != nil {
+		return out, false, err
+	}
+	if len(profile.Services) == 0 {
+		// a procedure whose restore and verify steps work on the run volume alone starts no target
+		return out, true, nil
+	}
+	if stepState(*status, "target") == "" {
+		setStep(status, "target", api.Running, "", r.Now())
+	}
+	if err := r.ensureAccount(ctx, restore.GetNamespace(), TargetAccount); err != nil {
+		return out, false, err
+	}
+	ready := true
+	for _, name := range slices.Sorted(maps.Keys(profile.Services)) {
+		declared := profile.Services[name]
+		ref := enrollment.ServiceRef{Kind: enrollment.ServiceKind(declared.Kind), Name: declared.ImageRef}
+		up, err := r.startService(ctx, restore, c, name, ref, prepared, &out, status)
+		if err != nil {
+			if transient(err) {
+				return out, false, err // the next pass starts the service again
+			}
+			// the service's own failure decides; only a list that may succeed on the next pass holds it back
+			if listErr := r.targetAttempts(ctx, restore, status); listErr != nil && transient(listErr) {
+				return out, false, listErr
+			}
+			class := targetClass(err, stepAttempts(*status, "target"), shortName(string(restore.GetUID()), "target-"+name))
+			return out, false, failStep(status, "target", class, err, r.Now())
+		}
+		ready = ready && up
+	}
+	if err := r.targetAttempts(ctx, restore, status); err != nil {
+		return out, false, err
+	}
+	if ready && stepState(*status, "target") != api.Succeeded {
+		// every service is ready, so every one's check passed
+		isolated(status)
+		setStep(status, "target", api.Succeeded, fmt.Sprintf("%d services ready; %s", len(profile.Services), status.Isolation.Message), r.Now())
+	}
+	return out, ready, nil
+}
+
+// targetAttempts records the target's service Pods as the attempts of its step.
+func (r *Runner) targetAttempts(ctx context.Context, restore *unstructured.Unstructured, status *restoreStatus) error {
+	selector := metav1.ListOptions{LabelSelector: api.Key("run") + "=" + string(restore.GetUID()) + "," + api.Key("target")}
+	pods, err := r.Kube.CoreV1().Pods(restore.GetNamespace()).List(ctx, selector)
+	if err != nil {
+		return err
+	}
+	setAttempts(status, "target", mergeAttempts(stepAttempts(*status, "target"), pods.Items))
+	return nil
+}
+
+func expandTemplate(s string, values map[string]string) (string, error) {
+	var b strings.Builder
+	for {
+		before, after, found := strings.Cut(s, "$(")
+		b.WriteString(before)
+		if !found {
+			return b.String(), nil
+		}
+		key, rest, closed := strings.Cut(after, ")")
+		v, ok := values[key]
+		if !closed || !ok {
+			return "", fmt.Errorf("unknown value $(%s)", key)
+		}
+		b.WriteString(v)
+		s = rest
+	}
+}
+
+// startService starts one private service: its generated credentials, its request-scoped volume, its Pod and its
+// Service, and once the Pod is ready, its outputs.
+func (r *Runner) startService(ctx context.Context, restore *unstructured.Unstructured, c enrollment.CaptureCatalog, name string, ref enrollment.ServiceRef,
+	prepared map[string]PreparedSecret, out *targetOutputs, status *restoreStatus) (bool, error) {
+	ns, uid := restore.GetNamespace(), string(restore.GetUID())
+	obj, err := r.recoveryService(ctx, c, ns, ref)
+	if err != nil {
+		return false, declaration(err)
+	}
+	var svc ServiceSpec
+	if err := api.Decode(obj.Object, &svc, "spec"); err != nil {
+		return false, declaration(err)
+	}
+	if ref.Kind != "RecoveryService" && (len(svc.Args) > 0 || len(svc.Files) > 0) {
+		return false, declaration(fmt.Errorf("the %s %s declares arguments or files, which only a RecoveryService of the namespace may", ref.Kind, ref.Name))
+	}
+	image, err := r.serviceImage(ctx, c, ns, ref.Kind, svc)
+	if err != nil {
+		return false, declaration(err)
+	}
+	size, err := r.serviceVolume(svc)
+	if err != nil {
+		return false, declaration(err)
+	}
+	base := shortName(uid, "target-"+name)
+	labels := map[string]string{api.Key("run"): uid, api.Key("target"): name, "app.kubernetes.io/name": TargetAccount}
+	ownedBy := []metav1.OwnerReference{owner(restore)}
+	credentials, err := r.ensureCredentials(ctx, ns, base+"-credentials", svc.Credentials, labels, ownedBy)
+	if err != nil {
+		return false, err
+	}
+	values := map[string]string{"service.host": base + "." + ns + ".svc"}
+	for k, v := range credentials {
+		values["credentials."+k] = v
+	}
+	pvc := &core.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: base, Namespace: ns, Labels: labels, OwnerReferences: ownedBy},
+		Spec: core.PersistentVolumeClaimSpec{
+			AccessModes: []core.PersistentVolumeAccessMode{core.ReadWriteOnce},
+			Resources:   core.VolumeResourceRequirements{Requests: core.ResourceList{core.ResourceStorage: size}},
+		},
+	}
+	if r.StorageClass != "" {
+		pvc.Spec.StorageClassName = &r.StorageClass
+	}
+	if _, _, err := getOrCreate(ctx, r.Kube.CoreV1().PersistentVolumeClaims(ns), pvc); err != nil {
+		return false, err
+	}
+	pods := r.Kube.CoreV1().Pods(ns)
+	live, err := pods.Get(ctx, base, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		// the check's addresses are resolved for the Pod that is created, never on a later pass
+		check, checkErr := r.isolationContainer(ctx)
+		if checkErr != nil {
+			return false, checkErr
+		}
+		pod, podErr := servicePod(svc, base, ns, image, check, prepared, labels, ownedBy)
+		if podErr != nil {
+			return false, declaration(podErr)
+		}
+		live, _, err = getOrCreate(ctx, pods, pod)
+	}
+	if err != nil {
+		return false, err
+	}
+	service := &core.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: base, Namespace: ns, Labels: labels, OwnerReferences: ownedBy},
+		Spec:       core.ServiceSpec{Selector: labels, Ports: []core.ServicePort{{Name: "service", Port: svc.Port, TargetPort: intstr.FromInt32(svc.Port)}}},
+	}
+	if _, _, err := getOrCreate(ctx, r.Kube.CoreV1().Services(ns), service); err != nil {
+		return false, err
+	}
+	// the target must show its isolation before anything else of it counts
+	if err := checkIsolation(live, name, status); err != nil {
+		return false, err
+	}
+	if live.Status.Phase == core.PodFailed || live.Status.Phase == core.PodSucceeded {
+		return false, failure.Classed(failure.ToolFailed, fmt.Errorf("recovery service %s stopped", name))
+	}
+	ready := slices.ContainsFunc(live.Status.Conditions, func(c core.PodCondition) bool { return c.Type == core.PodReady && c.Status == core.ConditionTrue })
+	if !ready {
+		timeout, err := time.ParseDuration(svc.Readiness.Timeout)
+		if err == nil && r.Now().Sub(live.CreationTimestamp.Time) > timeout {
+			return false, failure.Classed(failure.Timeout, fmt.Errorf("recovery service %s was not ready within %s", name, timeout))
+		}
+		return false, nil
+	}
+	for _, o := range slices.Sorted(maps.Keys(svc.Outputs)) {
+		output := svc.Outputs[o]
+		key := name + "." + o
+		switch {
+		case output.Value != nil:
+			v, err := expandTemplate(*output.Value, values)
+			if err != nil {
+				return false, declaration(err)
+			}
+			out.Values[key] = v
+		case output.Binding != nil:
+			data := map[string][]byte{}
+			for k, t := range output.Binding {
+				v, err := expandTemplate(t, values)
+				if err != nil {
+					return false, declaration(err)
+				}
+				data[k] = []byte(v)
+			}
+			secret := base + "-" + strings.ToLower(o)
+			if err := r.ensureSecret(ctx, ns, secret, data, labels, ownedBy); err != nil {
+				return false, err
+			}
+			out.Secrets[key] = targetSecret{Name: secret, Keys: slices.Sorted(maps.Keys(data))}
+		}
+	}
+	return true, nil
+}
+
+// recoveryService is the recovery service a target names, as the point's catalog froze it: a ClusterRecoveryService or
+// a RecoveryService of the Restore's namespace. A catalog frozen before recovery services were frozen has none, and the
+// live declaration serves.
+func (r *Runner) recoveryService(ctx context.Context, c enrollment.CaptureCatalog, ns string, ref enrollment.ServiceRef) (*unstructured.Unstructured, error) {
+	if c.RecoveryServices == nil {
+		var obj *unstructured.Unstructured
+		var err error
+		switch ref.Kind {
+		case "ClusterRecoveryService":
+			obj, err = r.Platform.Resource(RecoveryServices).Get(ctx, ref.Name, metav1.GetOptions{})
+		case "RecoveryService":
+			obj, err = r.Platform.Resource(NamespacedRecoveryServices).Namespace(ns).Get(ctx, ref.Name, metav1.GetOptions{})
+		default:
+			err = fmt.Errorf("unknown kind %q", ref.Kind)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("recovery service %s: %w", ref.Name, err)
+		}
+		return obj, nil
+	}
+	for _, obj := range c.RecoveryServices {
+		if obj != nil && obj.GetKind() == ref.Kind && obj.GetName() == ref.Name && (ref.Kind != "RecoveryService" || obj.GetNamespace() == ns) {
+			return obj, nil
+		}
+	}
+	return nil, fmt.Errorf("the point's catalog froze no %s %s", ref.Kind, ref.Name)
+}
+
+// serviceImage is the image of the runtime a recovery service of kind runs: as the point's catalog froze it, else (a
+// point frozen before services' runtimes were) the live ClusterBackupRuntime, or BackupRuntime of the namespace.
+func (r *Runner) serviceImage(ctx context.Context, c enrollment.CaptureCatalog, ns, kind string, svc ServiceSpec) (string, error) {
+	ref := svc.RuntimeRef
+	if ref.Name == "" {
+		return "", errors.New("a recovery service names its runtime")
+	}
+	if err := enrollment.ServiceRuntimeAllowed(kind, ref.Kind); err != nil {
+		return "", err
+	}
+	runtimeNS := ns
+	if ref.Kind == "ClusterBackupRuntime" {
+		runtimeNS = ""
+	}
+	var rt *unstructured.Unstructured
+	for _, frozen := range c.Runtimes {
+		if frozen != nil && frozen.GetKind() == ref.Kind && frozen.GetName() == ref.Name && frozen.GetNamespace() == runtimeNS {
+			rt = frozen
+		}
+	}
+	if rt == nil {
+		var err error
+		if ref.Kind == "ClusterBackupRuntime" {
+			rt, err = r.Platform.Resource(Runtimes).Get(ctx, ref.Name, metav1.GetOptions{})
+		} else {
+			rt, err = r.Platform.Resource(NamespacedRuntimes).Namespace(ns).Get(ctx, ref.Name, metav1.GetOptions{})
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	var spec struct {
+		Image struct {
+			Digest  string `json:"digest"`
+			Sources []struct {
+				Registry string `json:"registry"`
+			} `json:"sources"`
+		} `json:"image"`
+	}
+	if err := api.Decode(rt.Object, &spec, "spec"); err != nil {
+		return "", err
+	}
+	for _, s := range spec.Image.Sources {
+		if s.Registry != "" && digestPattern.MatchString(spec.Image.Digest) {
+			return s.Registry + "@" + spec.Image.Digest, nil
+		}
+	}
+	return "", errors.New("the recovery service's runtime names no registry source")
+}
+
+// servicePod is a private service's Pod: no API token, no privilege, credentials from its Secret, data on its volume,
+// and the platform's isolation check as its first init container, so the service starts only in a target that showed
+// it reaches nothing.
+func servicePod(svc ServiceSpec, name, ns, image string, check core.Container, prepared map[string]PreparedSecret, labels map[string]string, ownedBy []metav1.OwnerReference) (*core.Pod, error) {
+	if svc.Port < 1 || !strings.HasPrefix(svc.DataPath, "/") || len(svc.Readiness.Exec) == 0 {
+		return nil, errors.New("a recovery service needs a port, an absolute data path and a readiness command")
+	}
+	bounds := ServiceResources
+	if svc.Resources != nil {
+		var err error
+		if bounds, err = svc.Resources.Requirements(); err != nil {
+			return nil, fmt.Errorf("the recovery service's resources: %w", err)
+		}
+	}
+	mounts := []core.VolumeMount{{Name: "data", MountPath: svc.DataPath}}
+	volumes := []core.Volume{{Name: "data", VolumeSource: core.VolumeSource{PersistentVolumeClaim: &core.PersistentVolumeClaimVolumeSource{ClaimName: name}}}}
+	taken := map[string]bool{svc.DataPath: true}
+	distinct := func(p string) bool {
+		ok := strings.HasPrefix(p, "/") && path.Clean(p) == p && p != "/" && !taken[p]
+		taken[p] = true
+		return ok
+	}
+	for i, p := range svc.WritablePaths {
+		if !distinct(p) || i >= 8 {
+			return nil, fmt.Errorf("writable path %q is no distinct absolute directory", p)
+		}
+		volume := fmt.Sprintf("writable-%d", i)
+		mounts = append(mounts, core.VolumeMount{Name: volume, MountPath: p})
+		volumes = append(volumes, core.Volume{Name: volume, VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{}}})
+	}
+	if len(svc.Files) > 8 {
+		return nil, errors.New("a recovery service mounts at most 8 file directories")
+	}
+	for i, f := range svc.Files {
+		if !distinct(f.Path) {
+			return nil, fmt.Errorf("file directory %q is no distinct absolute directory", f.Path)
+		}
+		source, err := fileSource(f, prepared)
+		if err != nil {
+			return nil, fmt.Errorf("file directory %s: %w", f.Path, err)
+		}
+		volume := fmt.Sprintf("files-%d", i)
+		mounts = append(mounts, core.VolumeMount{Name: volume, MountPath: f.Path, ReadOnly: true})
+		volumes = append(volumes, core.Volume{Name: volume, VolumeSource: source})
+	}
+	for _, a := range svc.Args {
+		if strings.Contains(a, "$(") {
+			return nil, fmt.Errorf("argument %q is not literal", a)
+		}
+	}
+	var env []core.EnvVar
+	for _, k := range slices.Sorted(maps.Keys(svc.Env)) {
+		v := svc.Env[k]
+		if cred, ok := strings.CutPrefix(v, "$(credentials."); ok && strings.HasSuffix(cred, ")") && !strings.Contains(cred[:len(cred)-1], "$(") {
+			env = append(env, core.EnvVar{Name: k, ValueFrom: &core.EnvVarSource{SecretKeyRef: &core.SecretKeySelector{
+				LocalObjectReference: core.LocalObjectReference{Name: name + "-credentials"}, Key: strings.TrimSuffix(cred, ")"),
+			}}})
+			continue
+		}
+		if strings.Contains(v, "$(") {
+			return nil, fmt.Errorf("environment %s may name one credential or none", k)
+		}
+		env = append(env, core.EnvVar{Name: k, Value: v})
+	}
+	yes, no := true, false
+	user := StepUser
+	return &core.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, Labels: maps.Clone(labels), OwnerReferences: ownedBy},
+		Spec: core.PodSpec{
+			ServiceAccountName: TargetAccount, AutomountServiceAccountToken: &no, EnableServiceLinks: &no, RestartPolicy: core.RestartPolicyNever,
+			SecurityContext: &core.PodSecurityContext{
+				RunAsNonRoot: &yes, RunAsUser: &user, RunAsGroup: &user, FSGroup: &user,
+				SeccompProfile: &core.SeccompProfile{Type: core.SeccompProfileTypeRuntimeDefault},
+			},
+			InitContainers: []core.Container{check},
+			Containers: []core.Container{{
+				Name: "service", Image: image, Args: slices.Clone(svc.Args), Env: env,
+				Ports:           []core.ContainerPort{{Name: "service", ContainerPort: svc.Port}},
+				ReadinessProbe:  &core.Probe{ProbeHandler: core.ProbeHandler{Exec: &core.ExecAction{Command: svc.Readiness.Exec}}, PeriodSeconds: 3, FailureThreshold: 3},
+				SecurityContext: restrictedContainer(),
+				Resources:       bounds,
+				VolumeMounts:    mounts,
+			}},
+			Volumes: volumes,
+		},
+	}, nil
+}
+
+// fileSource is the volume of a file directory: exactly the named keys of one ConfigMap or Secret of the namespace, or of
+// the Restore's prepared secrets, each a file of its own, readable by the service's group only. A missing object or key
+// keeps the Pod from starting.
+func fileSource(f ServiceFile, prepared map[string]PreparedSecret) (core.VolumeSource, error) {
+	sources := 0
+	for _, set := range []bool{f.ConfigMap != nil, f.Secret != nil, f.Prepared != nil} {
+		if set {
+			sources++
+		}
+	}
+	if sources != 1 {
+		return core.VolumeSource{}, errors.New("names one ConfigMap, one Secret or the prepared secrets")
+	}
+	if f.Prepared != nil {
+		return preparedSource(f.Prepared.Keys, prepared)
+	}
+	src := f.ConfigMap
+	if src == nil {
+		src = f.Secret
+	}
+	if len(validation.IsDNS1123Subdomain(src.Name)) != 0 || len(src.Keys) == 0 || len(src.Keys) > 16 {
+		return core.VolumeSource{}, errors.New("names an object and between 1 and 16 keys")
+	}
+	items := make([]core.KeyToPath, 0, len(src.Keys))
+	for _, k := range slices.Sorted(slices.Values(src.Keys)) {
+		if len(validation.IsConfigMapKey(k)) != 0 || k == "." || k == ".." {
+			return core.VolumeSource{}, fmt.Errorf("key %q names no file", k)
+		}
+		items = append(items, core.KeyToPath{Key: k, Path: k})
+	}
+	mode, no := int32(0o440), false
+	if f.Secret != nil {
+		return core.VolumeSource{Secret: &core.SecretVolumeSource{SecretName: src.Name, Items: items, DefaultMode: &mode, Optional: &no}}, nil
+	}
+	return core.VolumeSource{ConfigMap: &core.ConfigMapVolumeSource{LocalObjectReference: core.LocalObjectReference{Name: src.Name}, Items: items, DefaultMode: &mode, Optional: &no}}, nil
+}
+
+// preparedSource projects the named prepared secrets, each from the Secret of the prepare step that wrote it.
+func preparedSource(keys []string, prepared map[string]PreparedSecret) (core.VolumeSource, error) {
+	if len(keys) == 0 || len(keys) > 16 {
+		return core.VolumeSource{}, errors.New("names between 1 and 16 prepared secrets")
+	}
+	bySecret := map[string][]core.KeyToPath{}
+	for _, k := range slices.Sorted(slices.Values(keys)) {
+		p, ok := prepared[k]
+		if !ok {
+			return core.VolumeSource{}, fmt.Errorf("no prepare step writes the secret %q", k)
+		}
+		bySecret[p.Name] = append(bySecret[p.Name], core.KeyToPath{Key: k, Path: k})
+	}
+	mode, no := int32(0o440), false
+	projected := &core.ProjectedVolumeSource{DefaultMode: &mode}
+	for _, name := range slices.Sorted(maps.Keys(bySecret)) {
+		projected.Sources = append(projected.Sources, core.VolumeProjection{Secret: &core.SecretProjection{
+			LocalObjectReference: core.LocalObjectReference{Name: name}, Items: bySecret[name], Optional: &no,
+		}})
+	}
+	return core.VolumeSource{Projected: projected}, nil
+}
+
+// ensureCredentials generates a service's credentials once per Restore and reads them back on every later pass.
+func (r *Runner) ensureCredentials(ctx context.Context, ns, name string, keys []string, labels map[string]string, ownedBy []metav1.OwnerReference) (map[string]string, error) {
+	secrets := r.Kube.CoreV1().Secrets(ns)
+	existing, err := secrets.Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		data := map[string][]byte{}
+		for _, k := range keys {
+			data[k] = []byte(rand.Text())
+		}
+		yes := true
+		existing, err = secrets.Create(ctx, &core.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, Labels: labels, OwnerReferences: ownedBy},
+			Immutable:  &yes, Type: core.SecretTypeOpaque, Data: data,
+		}, metav1.CreateOptions{})
+		if apierrors.IsAlreadyExists(err) {
+			existing, err = secrets.Get(ctx, name, metav1.GetOptions{})
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, k := range keys {
+		v, ok := existing.Data[k]
+		if !ok {
+			return nil, fmt.Errorf("credentials %s lack %s", name, k)
+		}
+		out[k] = string(v)
+	}
+	return out, nil
+}
+
+func (r *Runner) ensureSecret(ctx context.Context, ns, name string, data map[string][]byte, labels map[string]string, ownedBy []metav1.OwnerReference) error {
+	yes := true
+	_, _, err := getOrCreate(ctx, r.Kube.CoreV1().Secrets(ns), &core.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, Labels: labels, OwnerReferences: ownedBy},
+		Immutable:  &yes, Type: core.SecretTypeOpaque, Data: data,
+	})
+	return err
+}
+
+// restoreStep releases and observes one restore or verify step, bound to the target through its profile.
+func (r *Runner) restoreStep(ctx context.Context, restore *unstructured.Unstructured, c enrollment.CaptureCatalog, catalog []byte, proc restoreActions,
+	spec restoreSpec, evidence []procedure.Input, outputs targetOutputs, phase string, index int, action stepAction, status *restoreStatus) (bool, error) {
+	label := fmt.Sprintf("%s-%d", phase, index)
+	switch stepState(*status, label) {
+	case api.Succeeded:
+		return true, nil
+	case api.Failed:
+		return false, failure.Classed(failure.Class(stepReasonOf(*status, label)), fmt.Errorf("%s failed", label))
+	}
+	var profile profileSpec
+	if err := api.Decode(c.Profile.Object, &profile, "spec"); err != nil {
+		return false, err
+	}
+	scalars := map[string]string{}
+	for b, binding := range profile.Bindings {
+		if v, ok := outputs.Values[binding.From]; ok {
+			scalars["target."+b] = v
+		}
+	}
+	request := map[string]any{"phase": phase, "stepIndex": index, "runID": string(restore.GetUID()), "timeout": r.StepDeadline.String(), "recoveryPointID": spec.RecoveryPointRef.ID}
+	if len(scalars) > 0 {
+		request["scalars"] = scalars
+	}
+	if action.Stdin != nil {
+		artifact := proc.Artifacts[action.Stdin.Artifact]
+		i := slices.IndexFunc(evidence, func(e procedure.Input) bool { return e.Path == artifact.Path })
+		if i < 0 {
+			return false, failure.Classed(failure.InvalidDeclaration, fmt.Errorf("the point holds no evidence of %s", artifact.Path))
+		}
+		request["fileEvidence"] = map[string]any{action.Stdin.Artifact: map[string]any{"bytes": evidence[i].Bytes, "digest": evidence[i].Digest}}
+	}
+	var binding *Binding
+	if action.Bind != "" {
+		b, ok := profile.Bindings[action.Bind]
+		secret, found := outputs.Secrets[b.From]
+		if !ok || !found || b.ConfigRef == "" {
+			return false, failure.Classed(failure.InvalidDeclaration, fmt.Errorf("binding %s names no target connection", action.Bind))
+		}
+		obj, err := r.Platform.Resource(Formats).Get(ctx, b.ConfigRef, metav1.GetOptions{})
+		if err != nil {
+			return false, declaration(fmt.Errorf("binding format %s: %w", b.ConfigRef, err))
+		}
+		var format Format
+		if err := api.Decode(obj.Object, &format, "spec"); err != nil {
+			return false, err
+		}
+		binding = &Binding{Name: action.Bind, Secret: secret.Name, Keys: secret.Keys, Env: format.Env}
+		if len(format.Env) > 0 {
+			request["inheritEnv"] = slices.Sorted(maps.Keys(format.Env))
+		}
+	}
+	name := shortName(string(restore.GetUID()), fmt.Sprintf("%s%d", phase[:1], index))
+	// releasing is idempotent and the step's document deterministic: every pass gets the same digest back
+	released, err := r.release(ctx, c, catalog, stepRelease{
+		Owner: restore, Name: name, Label: label, Attempt: label, RunVolume: runVolumeName(restore), Request: request, Binding: binding,
+	})
+	if err != nil {
+		return false, err
+	}
+	if stepState(*status, label) == "" {
+		setStep(status, label, api.Running, "", r.Now())
+	}
+	setStepRuntime(status, label, released.Runtime)
+	step := StepStatus{Job: name, Digest: released.Digest, Attempts: stepAttempts(*status, label)}
+	done, err := r.observe(ctx, restore, label, &step)
+	setAttempts(status, label, step.Attempts)
+	if err != nil || !done {
+		return false, err
+	}
+	if step.State == StepFailed {
+		return false, failStep(status, label, failure.Class(step.Reason), errors.New(step.Message), r.Now())
+	}
+	setStep(status, label, api.Succeeded, "", r.Now())
+	return true, nil
+}
+
+// stopRestore honours a person's stop of a running procedure Restore: it removes the Jobs its steps run in, ends the
+// running steps as stopped and records the Restore as Stopped by the person before it removes the target and the run
+// volume as a failed restore's are. A pass after a removal that failed only removes again.
+func (r *Runner) stopRestore(ctx context.Context, restore *unstructured.Unstructured, status restoreStatus, stop api.RunStop) error {
+	ns := restore.GetNamespace()
+	background := metav1.DeletePropagationBackground
+	// the running steps' logs are kept before their Jobs go, and their Pods with them
+	r.keepEndingRestoreLogs(ctx, restore, status.Steps)
+	for _, job := range stepJobs(string(restore.GetUID()), status.Steps) {
+		if err := ignoreGone(r.Kube.BatchV1().Jobs(ns).Delete(ctx, job, metav1.DeleteOptions{PropagationPolicy: &background})); err != nil {
+			return err
+		}
+	}
+	for _, s := range status.Steps {
+		if s.State == api.Running {
+			setStep(&status, s.Name, api.RunStopped, "stopped by "+stop.RequestedBy, r.Now())
+		}
+	}
+	cause := failure.Classed(failure.Stopped, errors.New(stop.Said()))
+	r.Log.Info("restore stopped; removing its target", "namespace", ns, "restore", restore.GetName(), "by", stop.RequestedBy)
+	return r.finishRestore(ctx, restore, status, cause)
+}
+
+// stepJobs are the Jobs a procedure Restore's steps may run in: the fetch, and each prepare, restore and verify step
+// it recorded and the one after, whose Job a pass may have released before it recorded the step. The target's services
+// are Pods, which the removal of the target takes.
+func stepJobs(uid string, steps []api.Step) []string {
+	jobs := []string{shortName(uid, "fetch")}
+	next := map[string]int{"prepare": 1, "restore": 1, "verify": 1, "into": 1}
+	for _, s := range steps {
+		kind, n, numbered := strings.Cut(s.Name, "-")
+		if _, known := next[kind]; known && numbered {
+			if i, err := strconv.Atoi(n); err == nil && i >= next[kind] {
+				next[kind] = i + 1
+			}
+		}
+	}
+	for _, kind := range []string{"prepare", "restore", "verify", "into"} {
+		for i := 1; i <= next[kind]; i++ {
+			jobs = append(jobs, shortName(uid, fmt.Sprintf("%s%d", kind[:1], i)))
+		}
+	}
+	return jobs
+}
+
+// finishRestore removes the private target and the run volume and writes the Restore's outcome.
+func (r *Runner) finishRestore(ctx context.Context, restore *unstructured.Unstructured, status restoreStatus, cause error) error {
+	ns, uid := restore.GetNamespace(), string(restore.GetUID())
+	if cause != nil && status.cause() != cause.Error() {
+		// the cause is recorded before the target is removed, so a removal that fails cannot hide it
+		status.outcome(metav1.ConditionFalse, string(classOf(cause, failure.PlatformError)), cause.Error(), restore.GetGeneration(), r.Now())
+		if err := r.writeRestore(ctx, restore, status); err != nil {
+			return err
+		}
+		r.Log.Warn("restore failed; removing its target", "namespace", ns, "restore", restore.GetName(), "reason", cause)
+	}
+	r.keepEndingRestoreLogs(ctx, restore, status.Steps)
+	selector := metav1.ListOptions{LabelSelector: api.Key("run") + "=" + uid + "," + api.Key("target")}
+	var errs []error
+	pods, err := r.Kube.CoreV1().Pods(ns).List(ctx, selector)
+	errs = append(errs, err)
+	if err == nil {
+		for _, p := range pods.Items {
+			errs = append(errs, ignoreGone(r.Kube.CoreV1().Pods(ns).Delete(ctx, p.Name, metav1.DeleteOptions{})))
+			errs = append(errs, ignoreGone(r.Kube.CoreV1().Services(ns).Delete(ctx, p.Name, metav1.DeleteOptions{})))
+			errs = append(errs, ignoreGone(r.Kube.CoreV1().PersistentVolumeClaims(ns).Delete(ctx, p.Name, metav1.DeleteOptions{})))
+		}
+	}
+	// the target's credentials and prepared key material go by label without being read: the coordinator never lists a
+	// namespace's Secrets; so does the run's prepare identity, and the granted copies of prepare and into steps' credentials
+	errs = append(errs, r.Kube.CoreV1().Secrets(ns).DeleteCollection(ctx, metav1.DeleteOptions{}, selector))
+	errs = append(errs, ignoreGone(r.Kube.CoreV1().Secrets(r.Journal).Delete(ctx, prepareIdentityName(uid), metav1.DeleteOptions{})))
+	for _, s := range status.Steps {
+		for kind, short := range map[string]string{"prepare-": "p", "into-": "i"} {
+			if n, ok := strings.CutPrefix(s.Name, kind); ok {
+				if i, err := strconv.Atoi(n); err == nil {
+					errs = append(errs, r.releaseGranted(ctx, ns, shortName(uid, fmt.Sprintf("%s%d", short, i))))
+				}
+			}
+		}
+	}
+	errs = append(errs, r.releaseRun(ctx, restore))
+	if err := errors.Join(errs...); err != nil {
+		// the target must go before the Restore reports an outcome; the next pass retries the removal
+		return err
+	}
+	switch {
+	case failure.ClassOf(cause) == failure.Stopped:
+		status.Phase = api.RunStopped
+	case cause != nil:
+		status.Phase = api.Failed
+		stopRunningSteps(&status, cause, r.Now())
+	case requestOf(restore).Mode == api.ModeInto:
+		status.Phase = api.Succeeded
+		t := requestOf(restore).Authorization.Target
+		status.outcome(metav1.ConditionTrue, "Restored", fmt.Sprintf("restored the final point %s into %s %s and checked it there", status.FinalPoint, t.Kind, t.Name), restore.GetGeneration(), r.Now())
+	default:
+		status.Phase = api.Succeeded
+		status.outcome(metav1.ConditionTrue, "Verified", "restored and verified in a private target, which was removed", restore.GetGeneration(), r.Now())
+	}
+	return r.writeRestore(ctx, restore, status)
+}
+
+// stopRunningSteps ends the steps a failed restore left running, once its target is gone. The running step failed with
+// the restore's cause unless another step already failed; then it was stopped with it.
+func stopRunningSteps(status *restoreStatus, cause error, now time.Time) {
+	stopped := slices.ContainsFunc(status.Steps, func(s api.Step) bool { return s.State == api.Failed })
+	for _, s := range status.Steps {
+		switch {
+		case s.State != api.Running:
+		case stopped:
+			// the failing step and the Restore's condition carry the class
+			setStep(status, s.Name, api.Failed, "stopped: the restore failed", now)
+		default:
+			_ = failStep(status, s.Name, classOf(cause, failure.PlatformError), cause, now)
+		}
+	}
+}
+
+// writeRestore stores the Restore's status and reports what changed in it as Events.
+func (r *Runner) writeRestore(ctx context.Context, restore *unstructured.Unstructured, status restoreStatus) error {
+	var spec restoreSpec
+	var before restoreStatus
+	if err := errors.Join(api.Decode(restore.Object, &spec, "spec"), api.Decode(restore.Object, &before, "status")); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(status)
+	if err != nil {
+		return err
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return err
+	}
+	if old, ok := restore.Object["status"].(map[string]any); ok {
+		for k, v := range old {
+			if _, mine := m[k]; !mine && k != "steps" && k != "phase" && k != "conditions" && k != "backup" && k != "run" && k != "pointDataSetUID" {
+				m[k] = v
+			}
+		}
+	}
+	obj := restore.DeepCopy()
+	obj.Object["status"] = m
+	updated, err := r.Platform.Resource(Restores).Namespace(obj.GetNamespace()).UpdateStatus(ctx, obj, metav1.UpdateOptions{})
+	if err != nil {
+		return err
+	}
+	restore.Object = updated.Object
+	r.restoreEvents(ctx, restore, spec, before, status)
+	return nil
+}
+
+// serviceVolume is the size of a service's request-scoped volume: its declared storage, else the run volume's.
+func (r *Runner) serviceVolume(svc ServiceSpec) (resource.Quantity, error) {
+	if svc.Storage == "" {
+		return r.RunVolume, nil
+	}
+	q, err := resource.ParseQuantity(svc.Storage)
+	if err != nil || q.Sign() <= 0 {
+		return resource.Quantity{}, fmt.Errorf("the recovery service's storage %q is no positive quantity", svc.Storage)
+	}
+	return q, nil
+}
+
+// requestOf reads a Restore's request; one that cannot be read is none.
+func requestOf(restore *unstructured.Unstructured) restoreSpec {
+	var s restoreSpec
+	_ = api.Decode(restore.Object, &s, "spec")
+	return s
+}

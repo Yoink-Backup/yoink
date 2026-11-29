@@ -1,0 +1,434 @@
+package coordinator
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/failure"
+	"github.com/Yoink-Backup/yoink/internal/metrics"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	kruntime "k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	dynfake "k8s.io/client-go/dynamic/fake"
+	kt "k8s.io/client-go/testing"
+	"k8s.io/client-go/tools/record"
+)
+
+func registered(name, tier, state string) *unstructured.Unstructured {
+	ds := object(g, "DataSet", "shop", name, map[string]any{"procedureRef": map[string]any{"kind": "ClusterBackupProcedure", "name": "postgres"}})
+	ds.Object["status"] = map[string]any{"enrollment": map[string]any{"state": state, "tier": tier}}
+	ds.SetUID(types.UID("ds-" + name))
+	return ds
+}
+
+// ownedByDataSet reports whether a run is its DataSet's child, as Argo CD's resource tree shows it.
+func ownedByDataSet(o *unstructured.Unstructured, dataSet string) bool {
+	refs := o.GetOwnerReferences()
+	return len(refs) == 1 && refs[0].Kind == "DataSet" && refs[0].APIVersion == g && refs[0].Name == dataSet &&
+		refs[0].UID == types.UID("ds-"+dataSet) && refs[0].Controller != nil && *refs[0].Controller
+}
+
+func TestSchedulerCreatesOneBackupPerSlotAndNeverOverlapsRuns(t *testing.T) {
+	tier := object(g, "BackupTier", "", "t1", map[string]any{"captureEvery": "6h"})
+	legacy := object(g, "DataSet", "shop", "legacy", map[string]any{})
+	legacy.Object["status"] = map[string]any{"enrollment": map[string]any{"state": "Registered", "tier": "t1"}}
+	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
+		Backups: "BackupList", Tiers: "BackupTierList", BoundSets: "DataSetList", Restores: "RestoreList",
+	}, tier, registered("orders", "t1", "Registered"), registered("held", "t1", "Held"), registered("untiered", "t9", "Registered"), legacy)
+	now := time.Date(2026, 11, 27, 13, 47, 0, 0, time.UTC)
+	s := &Scheduler{Platform: coordinatorAPI.Dynamic(platform), Now: func() time.Time { return now }}
+	list := func() []unstructured.Unstructured {
+		l, err := platform.Resource(Backups).Namespace("shop").List(t.Context(), metav1.ListOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l.Items
+	}
+	for range 2 {
+		if err := s.Pass(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runs := list()
+	if len(runs) != 1 || runs[0].GetName() != "orders-20261127t1200z" {
+		t.Fatalf("want exactly the 12:00 slot of the registered DataSet, got %d runs", len(runs))
+	}
+	now = now.Add(6 * time.Hour) // next slot while the first run still runs
+	if err := s.Pass(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(list()) != 1 {
+		t.Fatal("a new run must not start while the DataSet's previous run is unfinished")
+	}
+	first := runs[0]
+	first.Object["status"] = map[string]any{"phase": PhaseSucceeded}
+	if _, err := platform.Resource(Backups).Namespace("shop").UpdateStatus(t.Context(), &first, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Pass(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(list()) != 2 {
+		t.Fatal("the next slot must run once the previous run ended")
+	}
+}
+
+func TestCadences(t *testing.T) {
+	for in, want := range map[string]time.Duration{"30m": 30 * time.Minute, "6h": 6 * time.Hour, "1d": 24 * time.Hour} {
+		if got, err := api.ParseCadence(in); err != nil || got != want {
+			t.Fatal(in, got, err)
+		}
+	}
+	for _, bad := range []string{"", "h", "0h", "5s", "-1d", "999999999999d", "367d"} {
+		if _, err := api.ParseCadence(bad); err == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+}
+
+func TestAFailedPruneDoesNotStopScheduling(t *testing.T) {
+	tier := object(g, "BackupTier", "", "t1", map[string]any{"captureEvery": "6h"})
+	var objs []kruntime.Object
+	objs = append(objs, tier, registered("orders", "t1", "Registered"))
+	for i := range 5 {
+		objs = append(objs, run(fmt.Sprintf("old-%d", i), PhaseSucceeded, time.Now().Add(-time.Duration(i+1)*24*time.Hour)))
+	}
+	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
+		Backups: "BackupList", Tiers: "BackupTierList", BoundSets: "DataSetList", Restores: "RestoreList",
+	}, objs...)
+	platform.PrependReactor("delete", "backups", func(kt.Action) (bool, kruntime.Object, error) {
+		return true, nil, errors.New("admission webhook unavailable")
+	})
+	s := &Scheduler{Platform: coordinatorAPI.Dynamic(platform), Now: time.Now}
+	if err := s.Pass(t.Context()); err == nil {
+		t.Fatal("the failed prune must be reported")
+	}
+	list, _ := platform.Resource(Backups).Namespace("shop").List(t.Context(), metav1.ListOptions{})
+	if len(list.Items) != 6 {
+		t.Fatalf("the current slot must still be scheduled, found %d Backups", len(list.Items))
+	}
+}
+
+func TestTheSchedulerDrillsTheNewestPointOnTheTiersCadence(t *testing.T) {
+	tier := object(g, "BackupTier", "", "t1", map[string]any{"captureEvery": "6h", "restoreTests": []any{map[string]any{"every": "168h", "select": []any{"latest"}, "copies": "onlineOnly"}}})
+	older := run("orders-old", PhaseSucceeded, time.Now().Add(-12*time.Hour))
+	older.Object["status"] = map[string]any{"phase": PhaseSucceeded, "point": map[string]any{"id": "sha256:" + strings.Repeat("1", 64), "run": "a"}}
+	newer := run("orders-new", PhaseSucceeded, time.Now().Add(-1*time.Hour))
+	newer.Object["status"] = map[string]any{"phase": PhaseSucceeded, "point": map[string]any{"id": "sha256:" + strings.Repeat("2", 64), "run": "b"}}
+	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
+		Backups: "BackupList", Tiers: "BackupTierList", BoundSets: "DataSetList", Restores: "RestoreList",
+	}, tier, registered("orders", "t1", "Registered"), older, newer)
+	now := time.Date(2026, 11, 27, 13, 0, 0, 0, time.UTC)
+	s := &Scheduler{Platform: coordinatorAPI.Dynamic(platform), Now: func() time.Time { return now }}
+	for range 2 {
+		if err := s.Pass(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, _ := platform.Resource(Restores).Namespace("shop").List(t.Context(), metav1.ListOptions{})
+	if len(list.Items) != 1 {
+		t.Fatalf("want one drill per slot, got %d", len(list.Items))
+	}
+	var spec restoreSpec
+	_ = api.Decode(list.Items[0].Object, &spec, "spec")
+	if spec.Mode != api.ModeDrill || spec.DataSetRef.Name != "orders" || spec.RecoveryPointRef.ID != "sha256:"+strings.Repeat("2", 64) || list.Items[0].GetLabels()[api.Key("scheduled")] != "restore-test" {
+		t.Fatalf("the drill must restore the newest point: %+v", list.Items[0].Object)
+	}
+}
+
+// schedule is the part of a DataSet's status the scheduler writes.
+func schedule(t *testing.T, platform *dynfake.FakeDynamicClient, name string) api.ScheduleStatus {
+	t.Helper()
+	ds, err := platform.Resource(BoundSets).Namespace("shop").Get(t.Context(), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st api.ScheduleStatus
+	if err := api.Decode(ds.Object, &st, "status"); err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+func TestTheSchedulerRecordsTheNextBackupAndRestoreTestWithTheirTierRule(t *testing.T) {
+	tier := object(g, "BackupTier", "", "t1", map[string]any{"captureEvery": "6h", "restoreTests": []any{
+		map[string]any{"every": "168h", "select": []any{"oldest"}},
+		map[string]any{"every": "24h", "select": []any{"latest"}},
+	}})
+	sealed := run("orders-old", PhaseSucceeded, time.Now().Add(-1*time.Hour))
+	sealed.Object["status"] = map[string]any{"phase": PhaseSucceeded, "point": map[string]any{"id": "sha256:" + strings.Repeat("2", 64), "run": "b"}}
+	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
+		Backups: "BackupList", Tiers: "BackupTierList", BoundSets: "DataSetList", Restores: "RestoreList",
+	}, tier, registered("orders", "t1", "Registered"), registered("held", "t1", "Held"), sealed)
+	now := time.Date(2026, 11, 27, 13, 47, 0, 0, time.UTC)
+	s := &Scheduler{Platform: coordinatorAPI.Dynamic(platform), Now: func() time.Time { return now }}
+	if err := s.Pass(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	st := schedule(t, platform, "orders")
+	if st.NextBackup == nil || !st.NextBackup.At.Time.Equal(time.Date(2026, 11, 27, 18, 0, 0, 0, time.UTC)) || st.NextBackup.Tier != "t1" || st.NextBackup.Every != "6h" {
+		t.Fatalf("the next backup is the next 6h slot of tier t1: %+v", st.NextBackup)
+	}
+	want := api.NextRun{At: metav1.NewTime(time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)), Tier: "t1", Every: "24h", Rule: 2, Select: "latest"}
+	if st.NextRestoreTest == nil || !st.NextRestoreTest.At.Time.Equal(want.At.Time) || st.NextRestoreTest.Rule != 2 || st.NextRestoreTest.Select != "latest" || st.NextRestoreTest.Every != "24h" {
+		t.Fatalf("the next restore test is rule 2's next slot (the oldest selection is not available): %+v", st.NextRestoreTest)
+	}
+	if held := schedule(t, platform, "held"); held.NextBackup != nil || held.NextRestoreTest != nil {
+		t.Fatalf("a data set the scheduler does not serve has no next run: %+v", held)
+	}
+}
+
+func TestTheSchedulerForgetsTheNextRunOfADataSetItNoLongerServes(t *testing.T) {
+	tier := object(g, "BackupTier", "", "t1", map[string]any{"captureEvery": "6h"})
+	ds := registered("orders", "t1", "Registered")
+	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
+		Backups: "BackupList", Tiers: "BackupTierList", BoundSets: "DataSetList", Restores: "RestoreList",
+	}, tier, ds)
+	s := &Scheduler{Platform: coordinatorAPI.Dynamic(platform), Now: time.Now}
+	if err := s.Pass(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	live, _ := platform.Resource(BoundSets).Namespace("shop").Get(t.Context(), "orders", metav1.GetOptions{})
+	_ = unstructured.SetNestedField(live.Object, "Held", "status", "enrollment", "state")
+	if _, err := platform.Resource(BoundSets).Namespace("shop").UpdateStatus(t.Context(), live, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Pass(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if st := schedule(t, platform, "orders"); st.NextBackup != nil {
+		t.Fatalf("a held data set has no next backup: %+v", st.NextBackup)
+	}
+	if state, _, _ := unstructured.NestedString(statusOf(t, platform, "orders"), "enrollment", "state"); state != "Held" {
+		t.Fatal("the scheduler must keep what the enrollment wrote")
+	}
+}
+
+func statusOf(t *testing.T, platform *dynfake.FakeDynamicClient, name string) map[string]any {
+	t.Helper()
+	ds, _ := platform.Resource(BoundSets).Namespace("shop").Get(t.Context(), name, metav1.GetOptions{})
+	st, _, _ := unstructured.NestedMap(ds.Object, "status")
+	return st
+}
+
+func TestASlotBlockedByAnUnfinishedRunWaitsAndIsRecordedSkippedWhenItPasses(t *testing.T) {
+	tier := object(g, "BackupTier", "", "t1", map[string]any{"captureEvery": "6h"})
+	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
+		Backups: "BackupList", Tiers: "BackupTierList", BoundSets: "DataSetList", Restores: "RestoreList",
+	}, tier, registered("orders", "t1", "Registered"))
+	events := record.NewFakeRecorder(16)
+	now := time.Date(2026, 11, 27, 13, 0, 0, 0, time.UTC)
+	s := &Scheduler{Platform: coordinatorAPI.Dynamic(platform), Now: func() time.Time { return now }, Events: events}
+	pass := func() {
+		t.Helper()
+		if err := s.Pass(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pass() // the 12:00 run starts and keeps running
+	if st := schedule(t, platform, "orders"); st.WaitingSlot != nil || st.SkippedSlot != nil {
+		t.Fatalf("a slot whose own run runs waits for nothing: %+v", st)
+	}
+	now = time.Date(2026, 11, 27, 18, 5, 0, 0, time.UTC)
+	pass()
+	pass() // a second pass in the same slot reports nothing new
+	st := schedule(t, platform, "orders")
+	if st.WaitingSlot == nil || !st.WaitingSlot.Slot.Time.Equal(time.Date(2026, 11, 27, 18, 0, 0, 0, time.UTC)) || st.WaitingSlot.BlockedBy != "orders-20261127t1200z" {
+		t.Fatalf("the 18:00 slot waits for the 12:00 run: %+v", st.WaitingSlot)
+	}
+	now = time.Date(2026, 11, 28, 0, 5, 0, 0, time.UTC)
+	pass()
+	st = schedule(t, platform, "orders")
+	if st.SkippedSlot == nil || !st.SkippedSlot.Slot.Time.Equal(time.Date(2026, 11, 27, 18, 0, 0, 0, time.UTC)) || st.SkippedSlot.BlockedBy != "orders-20261127t1200z" {
+		t.Fatalf("the 18:00 slot passed without its backup: %+v", st.SkippedSlot)
+	}
+	if st.WaitingSlot == nil || !st.WaitingSlot.Slot.Time.Equal(time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("the 00:00 slot waits now: %+v", st.WaitingSlot)
+	}
+	close(events.Events)
+	var got []string
+	for e := range events.Events {
+		got = append(got, e)
+	}
+	if len(got) != 3 || !strings.HasPrefix(got[0], "Normal BackupSlotWaiting") || !strings.Contains(got[0], "orders-20261127t1200z") ||
+		!strings.HasPrefix(got[1], "Warning BackupSlotSkipped") || !strings.Contains(got[1], "2026-11-27T18:00:00Z") || !strings.Contains(got[1], "orders-20261127t1200z") ||
+		!strings.HasPrefix(got[2], "Normal BackupSlotWaiting") {
+		t.Fatalf("want one Event per waiting and per skipped slot, naming the blocking run: %q", got)
+	}
+}
+
+func TestASlotWhoseRunStartsLateIsNotSkipped(t *testing.T) {
+	tier := object(g, "BackupTier", "", "t1", map[string]any{"captureEvery": "6h"})
+	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
+		Backups: "BackupList", Tiers: "BackupTierList", BoundSets: "DataSetList", Restores: "RestoreList",
+	}, tier, registered("orders", "t1", "Registered"))
+	now := time.Date(2026, 11, 27, 13, 0, 0, 0, time.UTC)
+	s := &Scheduler{Platform: coordinatorAPI.Dynamic(platform), Now: func() time.Time { return now }}
+	_ = s.Pass(t.Context())
+	now = time.Date(2026, 11, 27, 18, 5, 0, 0, time.UTC)
+	_ = s.Pass(t.Context())
+	first, _ := platform.Resource(Backups).Namespace("shop").Get(t.Context(), "orders-20261127t1200z", metav1.GetOptions{})
+	first.Object["status"] = map[string]any{"phase": PhaseSucceeded}
+	if _, err := platform.Resource(Backups).Namespace("shop").UpdateStatus(t.Context(), first, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	now = time.Date(2026, 11, 27, 19, 0, 0, 0, time.UTC)
+	_ = s.Pass(t.Context()) // the 18:00 run starts late
+	if st := schedule(t, platform, "orders"); st.WaitingSlot != nil {
+		t.Fatalf("a slot whose run started waits no longer: %+v", st.WaitingSlot)
+	}
+	now = time.Date(2026, 11, 28, 0, 5, 0, 0, time.UTC)
+	_ = s.Pass(t.Context())
+	if st := schedule(t, platform, "orders"); st.SkippedSlot != nil {
+		t.Fatalf("a slot that got its run late was not skipped: %+v", st.SkippedSlot)
+	}
+}
+
+func TestAnUnchangedScheduleIsNotWrittenAgain(t *testing.T) {
+	tier := object(g, "BackupTier", "", "t1", map[string]any{"captureEvery": "6h"})
+	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
+		Backups: "BackupList", Tiers: "BackupTierList", BoundSets: "DataSetList", Restores: "RestoreList",
+	}, tier, registered("orders", "t1", "Registered"))
+	now := time.Date(2026, 11, 27, 13, 0, 0, 0, time.UTC)
+	s := &Scheduler{Platform: coordinatorAPI.Dynamic(platform), Now: func() time.Time { return now }}
+	for range 3 {
+		if err := s.Pass(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(time.Minute)
+	}
+	patches := 0
+	for _, a := range platform.Actions() {
+		if a.GetVerb() == "patch" && a.GetResource().Resource == "datasets" {
+			patches++
+		}
+	}
+	if patches != 1 {
+		t.Fatalf("the schedule is written once while it stays the same, not %d times", patches)
+	}
+}
+
+func TestAScheduledRunRecordsTheTierRuleThatStartedIt(t *testing.T) {
+	tier := object(g, "BackupTier", "", "t1", map[string]any{"captureEvery": "6h", "restoreTests": []any{
+		map[string]any{"every": "168h", "select": []any{"oldest"}},
+		map[string]any{"every": "24h", "select": []any{"latest"}},
+	}})
+	sealed := run("orders-old", PhaseSucceeded, time.Now().Add(-1*time.Hour))
+	sealed.Object["status"] = map[string]any{"phase": PhaseSucceeded, "point": map[string]any{"id": "sha256:" + strings.Repeat("2", 64), "run": "b"}}
+	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
+		Backups: "BackupList", Tiers: "BackupTierList", BoundSets: "DataSetList", Restores: "RestoreList",
+	}, tier, registered("orders", "t1", "Registered"), sealed)
+	now := time.Date(2026, 11, 27, 13, 47, 0, 0, time.UTC)
+	s := &Scheduler{Platform: coordinatorAPI.Dynamic(platform), Now: func() time.Time { return now }}
+	if err := s.Pass(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	b, err := platform.Resource(Backups).Namespace("shop").Get(t.Context(), "orders-20261127t1200z", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var backup struct {
+		Schedule api.RunSchedule `json:"schedule"`
+	}
+	_ = api.Decode(b.Object, &backup, "spec")
+	if !backup.Schedule.Slot.Time.Equal(time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)) || backup.Schedule.Tier != "t1" || backup.Schedule.Every != "6h" || backup.Schedule.Rule != 0 {
+		t.Fatalf("a scheduled Backup records its tier's slot: %+v", backup.Schedule)
+	}
+	if !ownedByDataSet(b, "orders") {
+		t.Fatalf("a scheduled Backup is its DataSet's child: %+v", b.GetOwnerReferences())
+	}
+	list, _ := platform.Resource(Restores).Namespace("shop").List(t.Context(), metav1.ListOptions{})
+	if len(list.Items) != 1 {
+		t.Fatalf("want the latest rule's drill, got %d", len(list.Items))
+	}
+	var drill struct {
+		Schedule api.RunSchedule `json:"schedule"`
+	}
+	_ = api.Decode(list.Items[0].Object, &drill, "spec")
+	if !drill.Schedule.Slot.Time.Equal(time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC)) || drill.Schedule.Tier != "t1" || drill.Schedule.Rule != 2 ||
+		drill.Schedule.Every != "24h" || drill.Schedule.Select != "latest" {
+		t.Fatalf("a scheduled drill records its tier rule: %+v", drill.Schedule)
+	}
+	if !ownedByDataSet(&list.Items[0], "orders") {
+		t.Fatalf("a scheduled drill is its DataSet's child: %+v", list.Items[0].GetOwnerReferences())
+	}
+}
+
+// A restore test the admission refuses (its reviewer, a policy) is that DataSet's problem, not the pass's: the scheduler
+// records the refusal on the DataSet with its class and the reviewer's message, reports it as a Warning and a series of
+// yoink_restore_test_refused, and goes on, so every other DataSet's Backups run and the pass completes. Once the cluster
+// admits the test again, the refusal and its series go.
+func TestARefusedRestoreTestIsTheDataSetsAndThePassCompletes(t *testing.T) {
+	tier := object(g, "BackupTier", "", "t1", map[string]any{"captureEvery": "6h", "restoreTests": []any{map[string]any{"every": "24h", "select": []any{"latest"}}}})
+	sealed := run("orders-old", PhaseSucceeded, time.Now().Add(-1*time.Hour))
+	sealed.Object["status"] = map[string]any{"phase": PhaseSucceeded, "point": map[string]any{"id": "sha256:" + strings.Repeat("2", 64), "run": "b"}}
+	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
+		Backups: "BackupList", Tiers: "BackupTierList", BoundSets: "DataSetList", Restores: "RestoreList",
+	}, tier, registered("orders", "t1", "Registered"), registered("cart", "t1", "Registered"), sealed)
+	refuse := true
+	const message = `admission webhook "bind-restore.example.org" denied the request: Restore requires a current, unambiguous DataSet`
+	platform.PrependReactor("create", "restores", func(kt.Action) (bool, kruntime.Object, error) {
+		if !refuse {
+			return false, nil, nil
+		}
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Group: g, Resource: "restores"}, "orders-test-latest", errors.New(message))
+	})
+	now := time.Date(2026, 11, 27, 13, 47, 0, 0, time.UTC)
+	events := record.NewFakeRecorder(10)
+	refused := (&metrics.Registry{}).New("yoink_restore_test_refused", "gauge", "")
+	s := &Scheduler{Platform: coordinatorAPI.Dynamic(platform), Now: func() time.Time { return now }, Events: events, Refused: refused}
+	if err := s.Pass(t.Context()); err != nil {
+		t.Fatalf("a refused restore test must not fail the pass: %v", err)
+	}
+	for _, name := range []string{"orders-20261127t1200z", "cart-20261127t1200z"} {
+		if _, err := platform.Resource(Backups).Namespace("shop").Get(t.Context(), name, metav1.GetOptions{}); err != nil {
+			t.Fatalf("every DataSet's Backup still runs: %v", err)
+		}
+	}
+	got := schedule(t, platform, "orders").RefusedRestoreTest
+	if got == nil || got.Class != failure.AdmissionRefused || !strings.Contains(got.Message, "unambiguous DataSet") || got.Rule != 1 ||
+		!got.Slot.Time.Equal(time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("the refusal is recorded on the DataSet with its class and message: %+v", got)
+	}
+	if v, ok := refused.Value(map[string]string{"namespace": "shop", "data_set": "orders"}); !ok || v != 1 {
+		t.Fatal("the refusal is served for its alert")
+	}
+	select {
+	case e := <-events.Events:
+		if !strings.Contains(e, "Warning RestoreTestRefused") {
+			t.Fatalf("the refusal is a Warning on the DataSet: %s", e)
+		}
+	default:
+		t.Fatal("the refusal is reported as an Event")
+	}
+	refuse = false
+	now = now.Add(time.Minute)
+	if err := s.Pass(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := schedule(t, platform, "orders").RefusedRestoreTest; got != nil {
+		t.Fatalf("an admitted test clears the refusal: %+v", got)
+	}
+	if _, ok := refused.Value(map[string]string{"namespace": "shop", "data_set": "orders"}); ok {
+		t.Fatal("an admitted test drops the refusal's series")
+	}
+}
+
+// A long refusal is cut to what the status keeps on a character's boundary, so the message the status holds is the one
+// the next pass makes again and the unchanged refusal is not written, nor reported, twice.
+func TestALongRefusalIsCutOnACharacterBoundary(t *testing.T) {
+	long := strings.Repeat("a", maxRefusal-1) + "é and more"
+	got := refusalMessage(errors.New(long))
+	if !utf8.ValidString(got) || got != strings.Repeat("a", maxRefusal-1) {
+		t.Fatalf("cut within a character: %q", got[len(got)-4:])
+	}
+}

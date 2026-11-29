@@ -1,0 +1,179 @@
+{{- $cfg := .Values.restoreAdmission }}
+{{- $ns := .Release.Namespace }}
+{{- /*
+The reviewer's serving certificate, from a CA of this namespace: a self-signed root whose key stays in Secret yoink-restore-admission-ca here,
+and a CA Issuer that only Certificates of this namespace can use (namespaced, no ClusterIssuer). The API server trusts
+that root because cert-manager's cainjector writes it into both webhook configurations (cert-manager.io/inject-ca-from),
+so no CA is a value and a renewed root reaches the API server without a change in Git. The reviewer reads the key pair
+at every handshake, so a renewed serving certificate needs no restart. Sync wave -3, for Argo CD: before the webhook
+configurations (-2) and the Deployment.
+*/}}
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: yoink-restore-admission-selfsigned
+  annotations: {argocd.argoproj.io/sync-wave: "-3"}
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: yoink-restore-admission-ca
+  annotations: {argocd.argoproj.io/sync-wave: "-3"}
+spec:
+  isCA: true
+  commonName: {{ printf "yoink %s restore admission CA" (required "cluster.name is required" .Values.cluster.name) | quote }}
+  secretName: yoink-restore-admission-ca
+  duration: 87600h      # 10 years; the cainjector carries a renewed root to the API server
+  renewBefore: 8760h
+  privateKey: {algorithm: ECDSA, size: 384, rotationPolicy: Never}
+  issuerRef: {name: yoink-restore-admission-selfsigned, kind: Issuer}
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: yoink-restore-admission-ca
+  annotations: {argocd.argoproj.io/sync-wave: "-3"}
+spec:
+  ca: {secretName: yoink-restore-admission-ca}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: yoink-restore-admission
+  annotations: {argocd.argoproj.io/sync-wave: "-3"}
+spec:
+  secretName: yoink-restore-admission-tls
+  issuerRef: {name: yoink-restore-admission-ca, kind: Issuer}
+  dnsNames:
+    - {{ printf "yoink-restore-admission.%s.svc" $ns | quote }}
+    - {{ printf "yoink-restore-admission.%s.svc.cluster.local" $ns | quote }}
+  usages: [server auth, digital signature]
+  duration: 2160h
+  renewBefore: 720h
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: yoink-restore-admission}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: yoink-restore-admission}
+rules:
+  {{- include "yoink.rules.yoink-restore-admission.cluster" . | nindent 2 }}
+  {{- /* the subjects, listed to find a DataSet's store and read by name to check it still exists, an into's target too */}}
+  {{- range fromYamlArray (include "yoink.enrollmentSubjectReads" $ | default "[]") }}
+  - {apiGroups: {{ toJson .apiGroups }}, resources: {{ toJson .resources }}, verbs: {{ include "yoink.rules.yoink-restore-admission.subjects" $ }}}
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: yoink-restore-admission}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: yoink-restore-admission}
+subjects:
+  - {kind: ServiceAccount, name: yoink-restore-admission, namespace: {{ .Release.Namespace | quote }}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: yoink-restore-admission}
+spec:
+  selector: {app.kubernetes.io/name: yoink-restore-admission}
+  ports: [{name: https, port: 443, targetPort: https}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: yoink-restore-admission}
+spec:
+  replicas: {{ $cfg.replicas }}
+  selector: {matchLabels: {app.kubernetes.io/name: yoink-restore-admission}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: yoink-restore-admission}}
+    spec:
+      serviceAccountName: yoink-restore-admission
+      automountServiceAccountToken: true
+      securityContext: {{- include "yoink.podSecurity" . | nindent 8 }}
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app.kubernetes.io/name: yoink-restore-admission}}}
+      containers:
+        - name: reviewer
+          image: {{ include "yoink.image" . | quote }}
+          args:
+            - restore-admission
+            - --bind-requests
+            - {{ printf "--cluster=%s" (required "cluster.name is required" .Values.cluster.name) | quote }}
+            - --cert=/tls/tls.crt
+            - --key=/tls/tls.key
+            # restore tests the coordinator schedules, which the reviewer accepts from this identity without an access
+            # review (templates/coordinator.yaml)
+            - {{ printf "--scheduler=system:serviceaccount:%s:yoink-coordinator" .Release.Namespace | quote }}
+          ports: [{name: https, containerPort: 8443}]
+          readinessProbe: {tcpSocket: {port: https}}
+          securityContext: {{- include "yoink.containerSecurity" . | nindent 12 }}
+          resources: {{- toYaml $cfg.resources | nindent 12 }}
+          volumeMounts: [{name: serving, mountPath: /tls, readOnly: true}]
+      volumes:
+        - name: serving
+          secret: {secretName: yoink-restore-admission-tls}
+---
+# the API server asks a reviewer of every v1alpha2 Restore it admits and fails closed: one stays while a node drains
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: yoink-restore-admission
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: yoink-restore-admission}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: yoink-restore-admission
+  # Register fail-closed admission before any later sync serves this API version.
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    cert-manager.io/inject-ca-from: {{ printf "%s/yoink-restore-admission" $ns | quote }}
+webhooks:
+  - name: restore.backup.yoink-backup.org
+    admissionReviewVersions: [v1]
+    matchPolicy: Exact
+    failurePolicy: Fail
+    timeoutSeconds: 8
+    sideEffects: None
+    clientConfig: {{- include "yoink.restoreReviewerClient" (dict "root" $ "path" "/validate-restore") | nindent 6 }}
+    matchConditions:
+      - name: procedure-request
+        expression: {{ include "yoink.procedureRestoreMatch" . | quote }}
+    rules:
+      - apiGroups: [backup.yoink-backup.org]
+        apiVersions: [v1alpha2]
+        operations: [CREATE, UPDATE]
+        resources: [restores]
+        scope: Namespaced
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingWebhookConfiguration
+metadata:
+  name: yoink-restore-admission
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    cert-manager.io/inject-ca-from: {{ printf "%s/yoink-restore-admission" $ns | quote }}
+webhooks:
+  - name: bind-restore.backup.yoink-backup.org
+    admissionReviewVersions: [v1]
+    matchPolicy: Exact
+    failurePolicy: Fail
+    reinvocationPolicy: IfNeeded
+    timeoutSeconds: 8
+    sideEffects: None
+    clientConfig: {{- include "yoink.restoreReviewerClient" (dict "root" $ "path" "/bind-restore") | nindent 6 }}
+    rules:
+      - apiGroups: [backup.yoink-backup.org]
+        apiVersions: [v1alpha2]
+        operations: [CREATE]
+        resources: [restores]
+        scope: Namespaced

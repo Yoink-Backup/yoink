@@ -1,0 +1,199 @@
+{{- /* A Backup is one capture run of a procedure-bound DataSet in its namespace (yoink internal/coordinator run.go):
+the coordinator creates one per DataSet and tier slot (trigger schedule), or a person asks for one (trigger request),
+whose name admission records (requestedBy) beside the reason they give. Its request never changes; its status, which only the coordinator writes, records the frozen catalog's digest, each
+frozen step with its Job, result and output, the seal and the sealed point. */ -}}
+{{- if true }}
+{{- if not (and true true) }}
+{{- fail "procedureCatalog.serveBackups requires the procedure catalog and procedure-bound DataSets" }}
+{{- end }}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: backups.backup.yoink-backup.org
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  group: backup.yoink-backup.org
+  scope: Namespaced
+  names: {kind: Backup, plural: backups, singular: backup, listKind: BackupList}
+  versions:
+    - name: v1alpha2
+      served: true
+      storage: true
+      subresources: {status: {}}
+      additionalPrinterColumns:
+        - {name: Data set, type: string, jsonPath: .spec.dataSetRef.name}
+        - {name: Trigger, type: string, jsonPath: .spec.trigger}
+        - {name: Phase, type: string, jsonPath: .status.phase}
+        - {name: Age, type: date, jsonPath: .metadata.creationTimestamp}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [dataSetRef, trigger]
+              x-kubernetes-validations:
+                - rule: {{ include "yoink.celRequestUnchanged" (list "dataSetRef" "trigger" "requestedBy" "reason" "schedule") | quote }}
+                  message: A Backup's request does not change once it is made; a stop is added once.
+                - {rule: "!has(self.schedule) || self.trigger == 'schedule'", message: Only a scheduled Backup names its tier's slot.}
+                - rule: "!has(self.stop) || oldSelf.hasValue()"
+                  optionalOldSelf: true
+                  message: A Backup is stopped once it runs, never made stopped.
+              properties:
+                dataSetRef:
+                  type: object
+                  required: [name]
+                  description: The DataSet of this namespace whose registered procedure the run captures.
+                  properties:
+                    name: &resourceName {type: string, minLength: 1, maxLength: 253}
+                trigger: {type: string, enum: [schedule, request]}
+                requestedBy:
+                  type: string
+                  minLength: 1
+                  maxLength: 256
+                  description: >-
+                    A request's: the Kubernetes username of the person who asked for it, as the API server authenticated
+                    them; admission stamps it (yoink-run-requester) and refuses another (yoink-run-requests).
+                reason: {type: string, maxLength: 1024, description: "Why the person asked for this backup, in their words."}
+                schedule:
+                  type: object
+                  description: >-
+                    A scheduled Backup's: the tier's slot it captures, the tier and its cadence as the tier names it,
+                    which the coordinator's scheduler records.
+                  required: [slot, tier, every]
+                  properties:
+                    slot: &time {type: string, format: date-time}
+                    tier: {type: string, minLength: 1, maxLength: 253}
+                    every: {type: string, minLength: 2, maxLength: 16}
+                {{- include "yoink.runStop" . | nindent 16 }}
+            status:
+              type: object
+              properties:
+                phase:
+                  type: string
+                  enum: [Running, Captured, Succeeded, Failed, Stopped]
+                  description: >-
+                    Captured once every capture step succeeded; Succeeded once the point is sealed; Stopped once a
+                    person's stop ended it.
+                message: &message {type: string, maxLength: 32768}
+                reason: {{ include "yoink.failureReason" $ }}
+                catalog: &digest {type: string, pattern: '^sha256:[0-9a-f]{64}$'}
+                startedAt: *time
+                finishedAt: *time
+                point:
+                  type: object
+                  required: [run, bytes]
+                  description: >-
+                    The sealed point: its ID (its manifest's SHA-256, which a Restore's recoveryPointRef names), the
+                    repository run that holds it and its plaintext size.
+                  properties:
+                    id: {type: string, pattern: '^sha256:[0-9a-f]{64}$'}
+                    run: {type: string, minLength: 1, maxLength: 253}
+                    bytes: {type: integer, minimum: 0}
+                steps:
+                  type: array
+                  maxItems: 512
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: [phase, index, attempt]
+                  items:
+                    type: object
+                    required: [phase, index, attempt, job, state]
+                    properties:
+                      phase: {type: string, enum: [capture, seal, restore, verify]}
+                      index: {type: integer, minimum: 1}
+                      attempt: {type: integer, minimum: 1}
+                      job: *resourceName
+                      digest: *digest
+                      state: {type: string, enum: [Prepared, Released, Succeeded, Failed, Stopped]}
+                      stdout:
+                        type: object
+                        required: [path, bytes, digest]
+                        properties:
+                          path: {type: string, maxLength: 512}
+                          bytes: {type: integer, minimum: 0}
+                          digest: *digest
+                      outputs:
+                        type: object
+                        maxProperties: 64
+                        additionalProperties: {type: string, maxLength: 8192}
+                      message: *message
+                      reason: {{ include "yoink.failureReason" $ }}
+                      startedAt: *time
+                      finishedAt: *time
+                      {{- include "yoink.stepAttempts" $ | nindent 22 }}
+{{- $coordinator := ternary (printf "system:serviceaccount:%s:yoink-coordinator" .Release.Namespace) "" true }}
+---
+# yoink-run-requester: a person's Backup (trigger request) gets the requester's name as the API server authenticated
+# them, so the console, the command line and the MCP server, which act with the person's own token, send none.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: yoink-run-requester
+  annotations: {argocd.argoproj.io/sync-wave: "0"}
+spec:
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [backup.yoink-backup.org], apiVersions: [v1alpha2], operations: [CREATE], resources: [backups]}
+  matchConditions:
+    - {name: request, expression: "object.spec.trigger == 'request'"}
+    - {name: unnamed, expression: "!has(object.spec.requestedBy)"}
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: "Object{spec: Object.spec{requestedBy: request.userInfo.username}}"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: yoink-run-requester
+  annotations: {argocd.argoproj.io/sync-wave: "0"}
+spec:
+  policyName: yoink-run-requester
+---
+# yoink-run-requests: who started a Backup is a fact, never a claim. A request records the authenticated requester
+# (after yoink-run-requester, whoever wrote the field); a tier's slot (trigger schedule) comes only from the
+# coordinator's scheduler and names no requester. It guards a new right (people may create Backups), so it denies from
+# the start.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: yoink-run-requests
+  annotations: {argocd.argoproj.io/sync-wave: "0"}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [backup.yoink-backup.org], apiVersions: [v1alpha2], operations: [CREATE], resources: [backups]}
+  validations:
+    - expression: >-
+        object.spec.trigger != 'request' ||
+        (has(object.spec.requestedBy) && object.spec.requestedBy == request.userInfo.username)
+      messageExpression: >-
+        'a requested Backup records who requested it, ' + request.userInfo.username + ', as the API server authenticated
+        them (the yoink chart)'
+      reason: Forbidden
+    - expression: object.spec.trigger != 'schedule' || request.userInfo.username == {{ $coordinator | quote }}
+      messageExpression: >-
+        'only the coordinator schedules a Backup for a tier\'s slot, not ' + request.userInfo.username + '; ask for one
+        with trigger request (the yoink chart)'
+      reason: Forbidden
+    - expression: object.spec.trigger != 'schedule' || !has(object.spec.requestedBy)
+      message: a scheduled Backup names no requester
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: yoink-run-requests
+  annotations: {argocd.argoproj.io/sync-wave: "0"}
+spec:
+  policyName: yoink-run-requests
+  validationActions: [Deny]
+{{- end }}

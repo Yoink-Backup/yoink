@@ -1,0 +1,310 @@
+package procedure
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"filippo.io/age"
+
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Yoink-Backup/yoink/internal/failure"
+)
+
+func TestFrozenStepCaptureAndRestore(t *testing.T) {
+	point, work, attempt := t.TempDir(), t.TempDir(), t.TempDir()
+	tool, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("YOINK_TEST_SECRET", "must not reach command")
+	plan := Step{RunID: "test-run", Index: 1, DataSetGeneration: 1, ProcedureGeneration: 1, Version: 1, DataSetUID: "data", ProcedureUID: "proc", RuntimeDigest: digest([]byte("runtime")), Phase: "capture", Timeout: "10s", Argv: []string{tool, "-test.run=^TestFixtureTool$", "--", "output", "literal $(hello); >x"}, Env: map[string]string{"YOINK_FIXTURE": "yes"}, Stdout: "/point/dump"}
+	run := func(s Step, a string) error {
+		return runStep(t.Context(), s, digest([]byte("test-step")), point, work, a)
+	}
+	if err := run(plan, attempt); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(point, "dump"))
+	if err != nil || string(b) != "literal $(hello); >x" {
+		t.Fatalf("%q %v", b, err)
+	}
+	if err := run(plan, attempt); err == nil {
+		t.Fatal("ran the same attempt twice")
+	}
+	plan.Phase = "restore"
+	plan.Stdout = ""
+	plan.Stdin = &Input{Path: "/point/dump", Bytes: int64(len(b)), Digest: digest(b)}
+	plan.Argv = append(plan.Argv[:3], "input")
+	if err := run(plan, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	plan.Stdin.Digest = digest([]byte("other"))
+	if err := run(plan, t.TempDir()); err == nil {
+		t.Fatal("accepted changed input")
+	}
+}
+
+func TestFixtureTool(t *testing.T) {
+	if os.Getenv("YOINK_FIXTURE") != "yes" {
+		return
+	}
+	if os.Getenv("YOINK_TEST_SECRET") != "" {
+		os.Exit(15)
+	}
+	switch os.Args[3] {
+	case "output":
+		fmt.Print(os.Args[4])
+	case "input":
+		b, _ := os.ReadFile("/dev/stdin")
+		if string(b) != "literal $(hello); >x" {
+			os.Exit(14)
+		}
+	case "scalar":
+		if err := os.WriteFile("native-id", []byte("native-123\n"), 0600); err != nil {
+			os.Exit(16)
+		}
+	case "seal-key":
+		if err := os.WriteFile("seal-key", []byte("0123456789abcdef0123456789abcdef0123456789ab"), 0600); err != nil {
+			os.Exit(16)
+		}
+	case "slow":
+		time.Sleep(30 * time.Second)
+	case "fail":
+		fmt.Print("partial")
+		os.Exit(12)
+	case "refused":
+		fmt.Fprintln(os.Stderr, "connecting to the server")
+		fmt.Fprintln(os.Stderr, `psql: error: FATAL:  password authentication failed for user "backup"`)
+		os.Exit(2)
+	default:
+		os.Exit(13)
+	}
+	os.Exit(0)
+}
+
+func TestInvalidAndFailedStepsDoNotPublish(t *testing.T) {
+	point, work := t.TempDir(), t.TempDir()
+	exe, _ := os.Executable()
+	plan := Step{RunID: "test-run", Index: 1, DataSetGeneration: 1, ProcedureGeneration: 1, Version: 1, DataSetUID: "data", ProcedureUID: "proc", RuntimeDigest: digest([]byte("rt")), Phase: "capture", Timeout: "5s", Argv: []string{exe, "-test.run=^TestFixtureTool$", "--", "fail"}, Env: map[string]string{"YOINK_FIXTURE": "yes"}, Stdout: "/point/dump"}
+	run := func(p Step, attempt string) error {
+		return runStep(t.Context(), p, digest([]byte("fixture")), point, work, attempt)
+	}
+	for _, change := range []func(*Step){func(p *Step) { p.DataSetUID = "" }, func(p *Step) { p.Phase = "verify" }, func(p *Step) { p.Stdout = "/point/../other" }, func(p *Step) { p.RuntimeDigest = "tag" }} {
+		bad := plan
+		change(&bad)
+		a := t.TempDir()
+		if err := run(bad, a); err == nil {
+			t.Fatal("invalid step accepted")
+		}
+		if files, _ := os.ReadDir(a); len(files) != 0 {
+			t.Fatal("invalid step acquired attempt")
+		}
+	}
+	a := t.TempDir()
+	if err := Execute(t.Context(), []byte("{}"), digest(nil), point, work, a); err == nil {
+		t.Fatal("accepted wrong plan pin")
+	}
+	if err := run(plan, a); err == nil || strings.Contains(err.Error(), "partial") {
+		t.Fatalf("native failure: %v", err)
+	}
+	if files, _ := os.ReadDir(point); len(files) != 0 {
+		t.Fatal("failed output was published")
+	}
+	if _, err := os.Stat(filepath.Join(a, "result.json")); !os.IsNotExist(err) {
+		t.Fatal("failed step produced a successful result")
+	}
+}
+
+func TestCaptureOutputsAndTimedOutAttempt(t *testing.T) {
+	tool, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	point, work, attempt := t.TempDir(), t.TempDir(), t.TempDir()
+	s := Step{
+		Version: 1, RunID: "run", Index: 1, DataSetUID: "ds", DataSetGeneration: 1,
+		ProcedureUID: "proc", ProcedureGeneration: 1, RuntimeDigest: digest(nil),
+		Phase: "capture", Timeout: "10s", Argv: []string{tool, "-test.run=^TestFixtureTool$", "--", "scalar"},
+		Env: map[string]string{"YOINK_FIXTURE": "yes"}, Outputs: map[string]string{"id": "/work/native-id"},
+	}
+	if err := runStep(t.Context(), s, digest(nil), point, work, attempt); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(attempt, "result.json"))
+	if err != nil || !strings.Contains(string(b), `"outputs":{"id":"native-123"}`) {
+		t.Fatalf("capture result: %q, %v", b, err)
+	}
+	s.Argv[3], s.Timeout = "slow", "100ms"
+	a := t.TempDir()
+	if err := runStep(t.Context(), s, digest(nil), point, work, a); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("timeout: %v", err)
+	}
+	if err := runStep(t.Context(), s, digest(nil), point, work, a); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("replay: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(a, "result.json")); !os.IsNotExist(err) {
+		t.Fatal("timed out attempt reported success")
+	}
+}
+
+// A failed step says what kind of failure it was: its program's error, its deadline, or data that is not what its
+// record says.
+func TestAFailedStepIsClassed(t *testing.T) {
+	exe, _ := os.Executable()
+	base := Step{RunID: "run", Index: 1, DataSetGeneration: 1, ProcedureGeneration: 1, Version: 1, DataSetUID: "data", ProcedureUID: "proc",
+		RuntimeDigest: digest([]byte("rt")), Phase: "restore", Timeout: "5s", Env: map[string]string{"YOINK_FIXTURE": "yes"}}
+	run := func(s Step) error {
+		point := t.TempDir()
+		if err := os.WriteFile(filepath.Join(point, "dump"), []byte("literal $(hello); >x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return runStep(t.Context(), s, digest([]byte("fixture")), point, t.TempDir(), t.TempDir())
+	}
+	tool := base
+	tool.Argv = []string{exe, "-test.run=^TestFixtureTool$", "--", "fail"}
+	slow := tool
+	slow.Argv, slow.Timeout = []string{exe, "-test.run=^TestFixtureTool$", "--", "slow"}, "100ms"
+	changed := tool
+	changed.Argv = []string{exe, "-test.run=^TestFixtureTool$", "--", "input"}
+	changed.Stdin = &Input{Path: "/point/dump", Bytes: 20, Digest: digest([]byte("other"))}
+	invalid := tool
+	invalid.DataSetUID = ""
+	// a program that never started did not fail: the platform could not run it
+	missing := tool
+	missing.Argv = []string{"/nonexistent/tool"}
+	for name, c := range map[string]struct {
+		step Step
+		want failure.Class
+	}{
+		"exit": {tool, failure.ToolFailed}, "deadline": {slow, failure.Timeout}, "changed input": {changed, failure.VerifyMismatch},
+		"invalid": {invalid, failure.PlatformError}, "not started": {missing, failure.PlatformError},
+	} {
+		if err := run(c.step); failure.ClassOf(err) != c.want {
+			t.Errorf("%s: %v (%q, want %s)", name, err, failure.ClassOf(err), c.want)
+		}
+	}
+}
+
+// A program that exits without reading all of its input failed itself: the input matched its record before it started.
+func TestAProgramThatLeavesItsInputUnreadFailedItself(t *testing.T) {
+	exe, _ := os.Executable()
+	point := t.TempDir()
+	input := []byte(strings.Repeat("x", 4<<20)) // more than a pipe holds, so the unread rest cannot be written ahead
+	if err := os.WriteFile(filepath.Join(point, "dump"), input, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := Step{RunID: "run", Index: 1, DataSetGeneration: 1, ProcedureGeneration: 1, Version: 1, DataSetUID: "data", ProcedureUID: "proc",
+		RuntimeDigest: digest([]byte("rt")), Phase: "restore", Timeout: "5s", Env: map[string]string{"YOINK_FIXTURE": "yes"},
+		Argv:  []string{exe, "-test.run=^TestFixtureTool$", "--", "output", "ignores its input"},
+		Stdin: &Input{Path: "/point/dump", Bytes: int64(len(input)), Digest: digest(input)}}
+	err := runStep(t.Context(), s, digest([]byte("fixture")), point, t.TempDir(), t.TempDir())
+	if failure.ClassOf(err) != failure.ToolFailed {
+		t.Fatalf("%v (%q)", err, failure.ClassOf(err))
+	}
+}
+
+// A failed program's standard error decides its class where its procedure declared the line; any other failure of the
+// program is ToolFailed.
+func TestAProgramsDeclaredMessageClassesItsFailure(t *testing.T) {
+	exe, _ := os.Executable()
+	s := Step{RunID: "run", Index: 1, DataSetGeneration: 1, ProcedureGeneration: 1, Version: 1, DataSetUID: "data", ProcedureUID: "proc",
+		RuntimeDigest: digest([]byte("rt")), Phase: "restore", Timeout: "5s", Env: map[string]string{"YOINK_FIXTURE": "yes"},
+		Argv:     []string{exe, "-test.run=^TestFixtureTool$", "--", "refused"},
+		Failures: []failure.Declared{{Class: "SourceUnreachable", Pattern: "could not connect"}, {Class: "AuthenticationFailed", Pattern: `password authentication failed`}}}
+	run := func(s Step) error {
+		return runStep(t.Context(), s, digest([]byte("fixture")), t.TempDir(), t.TempDir(), t.TempDir())
+	}
+	if err := run(s); failure.ClassOf(err) != failure.AuthenticationFailed {
+		t.Fatalf("%v (%q)", err, failure.ClassOf(err))
+	}
+	s.Failures = s.Failures[:1]
+	if err := run(s); failure.ClassOf(err) != failure.ToolFailed {
+		t.Fatalf("an undeclared message: %v (%q)", err, failure.ClassOf(err))
+	}
+}
+
+// A program's standard error goes to the step container's own, where those who may read the namespace's Pod logs read
+// it and the coordinator keeps a copy in the archive API; its standard output never does.
+func TestAProgramsStandardErrorReachesTheContainersAndItsOutputDoesNot(t *testing.T) {
+	var stderr bytes.Buffer
+	toolStderr = &stderr
+	t.Cleanup(func() { toolStderr = os.Stderr })
+	exe, _ := os.Executable()
+	s := Step{RunID: "run", Index: 1, DataSetGeneration: 1, ProcedureGeneration: 1, Version: 1, DataSetUID: "data", ProcedureUID: "proc",
+		RuntimeDigest: digest([]byte("rt")), Phase: "capture", Timeout: "5s", Env: map[string]string{"YOINK_FIXTURE": "yes"},
+		Argv: []string{exe, "-test.run=^TestFixtureTool$", "--", "refused"}}
+	_ = runStep(t.Context(), s, digest([]byte("fixture")), t.TempDir(), t.TempDir(), t.TempDir())
+	if !strings.Contains(stderr.String(), "password authentication failed") {
+		t.Fatalf("the program's standard error did not reach the container's: %q", stderr.String())
+	}
+	stderr.Reset()
+	s.Argv, s.Stdout = []string{exe, "-test.run=^TestFixtureTool$", "--", "output", "backup-bytes"}, "/point/dump"
+	if err := runStep(t.Context(), s, digest([]byte("fixture")), t.TempDir(), t.TempDir(), t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(stderr.String(), "backup-bytes") {
+		t.Fatal("a program's standard output reached the container's log")
+	}
+}
+
+// A prepare step's secret output never leaves its container in clear: the runner encrypts each output file to the
+// run's recipient, which only the coordinator can open, and the result holds the ciphertext alone.
+func TestAPrepareStepsSecretOutputLeavesEncryptedToTheCoordinator(t *testing.T) {
+	tool, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := Step{
+		Version: 2, RunID: "run", Index: 1, DataSetUID: "ds", DataSetGeneration: 1,
+		ProcedureUID: "proc", ProcedureGeneration: 1, RuntimeDigest: digest(nil),
+		Phase: "prepare", Timeout: "10s", Argv: []string{tool, "-test.run=^TestFixtureTool$", "--", "seal-key"},
+		Env: map[string]string{"YOINK_FIXTURE": "yes"}, SecretOutputs: map[string]string{"sealKey": "/work/seal-key"},
+		SecretRecipient: identity.Recipient().String(),
+	}
+	attempt := t.TempDir()
+	if err := runStep(t.Context(), s, digest(nil), t.TempDir(), t.TempDir(), attempt); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(attempt, "result.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, []byte("0123456789abcdef")) {
+		t.Fatal("the result holds the secret in clear")
+	}
+	var r result
+	if err := json.Unmarshal(raw, &r); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := OpenSecret(r.Secrets["sealKey"], identity)
+	if err != nil || string(plain) != "0123456789abcdef0123456789abcdef0123456789ab" {
+		t.Fatalf("the coordinator opened %q, %v", plain, err)
+	}
+	// without a recipient, or with streams of the point, a prepare step does not run
+	for name, change := range map[string]func(*Step){
+		"no recipient":               func(s *Step) { s.SecretRecipient = "" },
+		"a bad recipient":            func(s *Step) { s.SecretRecipient = "age1nope" },
+		"stdin":                      func(s *Step) { s.Stdin = &Input{Path: "/point/x", Bytes: 1, Digest: digest([]byte("x"))} },
+		"stdout":                     func(s *Step) { s.Stdout = "/point/x" },
+		"a string output":            func(s *Step) { s.Outputs = map[string]string{"id": "/work/id"} },
+		"a secret output of capture": func(s *Step) { s.Phase = "capture" },
+	} {
+		bad := s
+		change(&bad)
+		if err := runStep(t.Context(), bad, digest(nil), t.TempDir(), t.TempDir(), t.TempDir()); err == nil {
+			t.Fatalf("%s: ran", name)
+		}
+	}
+}

@@ -1,0 +1,12 @@
+# The archive API server (`yoink-api`, internal/archive/archiveserver), with its own ServiceAccount. It asks whether a
+# recovery point's DataSet still exists, which its package's tests record. The rest is the API server library's
+# delegated authentication and authorization, declared by hand: it reviews each caller's token and access with the
+# cluster's API server (the chart binds the built-in role system:auth-delegator), and reads the front proxy's CA and
+# header names from ConfigMap extension-apiserver-authentication, for which `namespace` is kube-system (the built-in
+# Role extension-apiserver-authentication-reader there).
+cluster:
+  - {apiGroups: [backup.yoink-backup.org], resources: [datasets], verbs: [get]}
+  - {apiGroups: [authentication.k8s.io], resources: [tokenreviews], verbs: [create]}
+  - {apiGroups: [authorization.k8s.io], resources: [subjectaccessreviews], verbs: [create]}
+namespace:
+  - {apiGroups: [""], resources: [configmaps], verbs: [get, list, watch], resourceNames: [extension-apiserver-authentication]}

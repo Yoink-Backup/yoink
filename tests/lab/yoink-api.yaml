@@ -1,0 +1,204 @@
+# The kind lab of yoink-api (tests/test_lab_yoink_api.py): the archive API server behind an APIService, delegating its
+# authentication and authorization to the lab's API server, over the lab's object storage (fakes3): its log bucket and
+# the points' repositories, one per region. The lab only: in a real installation the Helm chart (deploy/charts/yoink)
+# installs yoink-api with its serving certificate and the DataSet CRD, and the object storage is the hosting's.
+apiVersion: v1
+kind: Namespace
+metadata: {name: yoink-lab}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: shop}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: fakes3, namespace: yoink-lab}
+spec:
+  selector: {matchLabels: {app: fakes3}}
+  template:
+    metadata: {labels: {app: fakes3}}
+    spec:
+      containers:
+        - name: fakes3
+          image: localhost/yoink-lab/fakes3:lab
+          imagePullPolicy: Never
+          env:
+            - {name: FAKES3_ACCESS_KEY, value: lab}
+            - {name: FAKES3_SECRET_KEY, value: lab-secret}
+            - {name: FAKES3_BUCKET, value: logs}
+            - {name: FAKES3_CATALOG_ACCESS_KEY, value: catalog}
+            - {name: FAKES3_CATALOG_SECRET_KEY, value: catalog-secret}
+            - {name: FAKES3_POINTS, value: "region-a=points-a,region-b=points-b"}
+            - {name: FAKES3_SEED, value: /seed/seed.json}
+          ports: [{containerPort: 9000}]
+          readinessProbe: {tcpSocket: {port: 9000}}
+          volumeMounts: [{name: seed, mountPath: /seed, readOnly: true}]
+      # the repositories' points, which a test writes and then restarts fakes3 with
+      volumes: [{name: seed, configMap: {name: fakes3-seed, optional: true}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: fakes3, namespace: yoink-lab}
+spec:
+  selector: {app: fakes3}
+  ports: [{port: 9000}]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: yoink-api, namespace: yoink-lab}
+---
+# the log bucket's key
+apiVersion: v1
+kind: Secret
+metadata: {name: yoink-api-log-key, namespace: yoink-lab}
+stringData: {access_key: lab, secret_key: lab-secret}
+---
+# the catalog identity, which may only list and read the points' repositories
+apiVersion: v1
+kind: Secret
+metadata: {name: yoink-api-catalog-key, namespace: yoink-lab}
+stringData: {access_key: catalog, secret_key: catalog-secret}
+---
+# whether a point's DataSet exists now, which yoink-api asks with its own ServiceAccount
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: yoink-api-datasets}
+rules: [{apiGroups: [backup.yoink-backup.org], resources: [datasets], verbs: [get]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: yoink-api-datasets}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: yoink-api-datasets}
+subjects: [{kind: ServiceAccount, name: yoink-api, namespace: yoink-lab}]
+---
+# the DataSet CRD, as far as the lab needs it
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: datasets.backup.yoink-backup.org}
+spec:
+  group: backup.yoink-backup.org
+  scope: Namespaced
+  names: {kind: DataSet, plural: datasets, singular: dataset, listKind: DataSetList}
+  versions:
+    - name: v1alpha2
+      served: true
+      storage: true
+      schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}
+---
+# delegation: TokenReview and SubjectAccessReview, and the front proxy's CA from kube-system
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: yoink-api-auth-delegator}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "system:auth-delegator"}
+subjects: [{kind: ServiceAccount, name: yoink-api, namespace: yoink-lab}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: yoink-api-authentication-reader, namespace: kube-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: extension-apiserver-authentication-reader}
+subjects: [{kind: ServiceAccount, name: yoink-api, namespace: yoink-lab}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: yoink-api, namespace: yoink-lab}
+spec:
+  selector: {matchLabels: {app: yoink-api}}
+  template:
+    metadata: {labels: {app: yoink-api}}
+    spec:
+      serviceAccountName: yoink-api
+      containers:
+        - name: yoink-api
+          image: localhost/yoink-lab/yoink-api:lab
+          imagePullPolicy: Never
+          args: [--bucket=logs, --region=region-a, --identity-seed=/identity/seed,
+                 --cluster=lab, --points=region-a=points-a, --points=region-b=points-b,
+                 --s3-endpoint=region-a=http://fakes3.yoink-lab.svc:9000, --s3-endpoint=region-b=http://fakes3.yoink-lab.svc:9000,
+                 --s3-path-style, --log-key-dir=/log-key, --catalog-key-dir=/catalog-key,
+                 --secure-port=8443, --self-signed-for=yoink-api.yoink-lab.svc]
+          ports: [{containerPort: 8443}]
+          readinessProbe: {httpGet: {path: /readyz, port: 8443, scheme: HTTPS}}
+          securityContext: {readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, runAsNonRoot: true}
+          volumeMounts:
+            - {name: identity, mountPath: /identity, readOnly: true}
+            - {name: log-key, mountPath: /log-key, readOnly: true}
+            - {name: catalog-key, mountPath: /catalog-key, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: identity, secret: {secretName: yoink-api-identity}}
+        # the log bucket's region's directory, as the hosting composes it
+        - name: log-key
+          secret:
+            secretName: yoink-api-log-key
+            items:
+              - {key: access_key, path: region-a/access_key}
+              - {key: secret_key, path: region-a/secret_key}
+        # one directory per repository's region, each with that region's key (here the same)
+        - name: catalog-key
+          secret:
+            secretName: yoink-api-catalog-key
+            items:
+              - {key: access_key, path: region-a/access_key}
+              - {key: secret_key, path: region-a/secret_key}
+              - {key: access_key, path: region-b/access_key}
+              - {key: secret_key, path: region-b/secret_key}
+        - {name: tmp, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: yoink-api, namespace: yoink-lab}
+spec:
+  selector: {app: yoink-api}
+  ports: [{port: 443, targetPort: 8443}]
+---
+apiVersion: apiregistration.k8s.io/v1
+kind: APIService
+metadata: {name: v1alpha1.archive.yoink-backup.org}
+spec:
+  group: archive.yoink-backup.org
+  version: v1alpha1
+  service: {name: yoink-api, namespace: yoink-lab, port: 443}
+  insecureSkipTLSVerify: true   # the lab's self-signed certificate; the chart's APIService carries its CA
+  groupPriorityMinimum: 1000
+  versionPriority: 15
+---
+# the coordinator writes, alice reads where she may read the Pods' logs, carol reads the recovery points, bob may read
+# none of them
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: yoink-coordinator, namespace: yoink-lab}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: yoink-steplog-writer}
+rules: [{apiGroups: [archive.yoink-backup.org], resources: [steplogs], verbs: [create]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: yoink-steplog-writer}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: yoink-steplog-writer}
+subjects: [{kind: ServiceAccount, name: yoink-coordinator, namespace: yoink-lab}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: log-reader, namespace: shop}
+rules:
+  - {apiGroups: [""], resources: [pods/log], verbs: [get]}
+  - {apiGroups: [archive.yoink-backup.org], resources: [steplogs], verbs: [get, list]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: log-reader, namespace: shop}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: log-reader}
+subjects: [{kind: User, name: alice, apiGroup: rbac.authorization.k8s.io}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: point-reader, namespace: shop}
+rules: [{apiGroups: [archive.yoink-backup.org], resources: [recoverypoints], verbs: [get, list]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: point-reader, namespace: shop}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: point-reader}
+subjects: [{kind: User, name: carol, apiGroup: rbac.authorization.k8s.io}]

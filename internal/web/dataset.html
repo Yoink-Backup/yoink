@@ -1,0 +1,101 @@
+{{/* A data set's page: its state, then the tab the URL names (the summary, its runs, or its conditions and Events). */}}
+{{define "dataset"}}{{$d := .Record}}<!doctype html><html lang="en"><head>{{template "head" .Title}}</head><body>
+{{template "frame" (frame "datasets" $d.Cluster $d.Namespace nil .Viewer)}}
+<main id="main" class="page dataset-page" tabindex="-1" data-stream="{{.Stream}}">
+{{template "breadcrumbs" (crumbs "datasets" $d.Cluster $d.Namespace (crumb $d.Name ""))}}
+<div class="heading"><div><h1>{{$d.Name}}</h1><p class="sub">{{$d.KindWords}} <code>{{$d.Binding.Subject.Name}}</code> · {{$d.Namespace}} · {{$d.Cluster}} · {{with $d.Tier}}tier {{upper .}}{{else}}<span class="gap-inline">no tier reported yet</span>{{end}}</p></div>
+{{with .Actions}}<div class="actions">{{range .}}{{template "action-button" .}}{{end}}</div>{{end}}</div>
+{{with .UnknownDo}}<p class="banner warn">This link names the action “{{.}}”, which this page does not have yet; it shows no form.</p>{{end}}
+{{with .Action}}{{template "action-form" (dict "Form" . "Viewer" $.Viewer)}}{{end}}
+{{template "dataset-state" .}}
+<nav class="tabs" aria-label="{{$d.Name}}"><ul>{{range .Tabs}}<li><a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a></li>{{end}}</ul></nav>
+{{with .UnknownTab}}<p class="banner warn">This link names the tab “{{.}}”, which this page does not have; it shows the summary.</p>{{end}}
+{{if eq .Tab "runs"}}{{template "dataset-runs" .}}{{else if eq .Tab "points"}}{{template "dataset-points" .}}{{else if eq .Tab "events"}}{{template "dataset-events" .}}{{else}}{{template "dataset-summary" .}}{{end}}
+</main></body></html>{{end}}
+
+{{/* The state banner: the health in the console's words, why, the run that decided it, and the run in progress. */}}
+{{define "dataset-state"}}{{$s := .Record.State}}<div class="banner {{$s.Tone}}" id="state" role="status"><h2><span class="badge {{$s.Tone}}">{{$s.Label}}</span></h2>
+<p>{{$s.Sentence}}{{with $s.RunName}} <a href="{{$.RunHref .}}">The run and its log</a>{{end}}</p>
+{{with .Running}}<p class="running"><span class="badge run">{{.State}}</span> {{.KindLabel}} <a href="{{.Href}}">{{.Name}}</a>, started {{template "ago" .StartedAt}}.</p>{{end}}</div>{{end}}
+
+{{/* The summary: backups, restore tests, copies, and the tasks the page supports. */}}
+{{define "dataset-summary"}}{{$d := .Record}}<div class="grid two">
+<section class="card" id="backups" aria-labelledby="backups-title"><h2 id="backups-title">Backups</h2><dl class="kv">
+<dt>Last</dt><dd>{{with .LastBackup}}{{template "dataset-run" (dict "Run" . "Tier" $.TierWords)}}{{else}}{{if $d.Procedure.Unreadable}}<span class="gap-inline">Your sign-in may not read this cluster's Backups.</span>{{else}}No backup has run yet.{{end}}{{end}}</dd>
+<dt>Next</dt><dd>{{with $d.Schedule.NextBackup}}{{template "when" (ref .At)}}<p class="why"><b>Why then:</b> tier {{upper .Tier}} backs up {{everyOf .Every}}, at fixed slots counted from midnight UTC.</p>
+{{else}}{{if .RunningBackup}}The slot after the running backup gets its backup once that one has finished: the schedule starts none while one runs.
+{{else}}{{with .NextBackup}}{{template "when" .}}<p class="why"><b>Why then:</b> tier {{$.TierWords}} backs up {{$.Every}}, at fixed slots counted from midnight UTC.</p>{{else}}<span class="gap-inline">{{if ne $d.Binding.State "Registered"}}None: the platform schedules no backup of a data set that is not registered.{{else}}Tier {{$.TierWords}} cannot be read with your sign-in, so when the next backup is due is not shown.{{end}}</span>{{end}}{{end}}{{end}}
+{{with $d.Schedule.WaitingSlot}}<p class="waiting">The backup of the slot of {{.Slot.UTC.Format "2 Jan 15:04"}} UTC waits for <a href="{{$.RunHref .BlockedBy}}">{{.BlockedBy}}</a>, which has not finished; it starts once that one ends.</p>{{end}}
+{{with $d.Schedule.SkippedSlot}}<p class="skipped">The slot of {{.Slot.UTC.Format "2 Jan 15:04"}} UTC passed without a backup: <a href="{{$.RunHref .BlockedBy}}">{{.BlockedBy}}</a> had not finished.</p>{{end}}</dd>
+<dt>Newest point</dt><dd>{{with $d.Procedure.Sealed}}{{with .Point}}<code>{{.ID}}</code>{{end}}<small class="reason">made by <a href="{{$.RunHref .Name}}">{{.Name}}</a>{{with .Point}}, {{bytes .Bytes}}{{end}}, sealed {{template "ago" .Finished}}</small><small class="reason"><a href="{{$.TabHref "points"}}">Its recovery points</a></small>{{else}}None yet.{{end}}</dd>
+</dl></section>
+<section class="card" id="restore-tests" aria-labelledby="tests-title"><h2 id="tests-title">Restore tests</h2><dl class="kv">
+<dt>Last</dt><dd>{{with .LastTest}}{{template "dataset-run" (dict "Run" . "Tier" $.TierWords)}}{{else}}No restore test has run yet.{{end}}</dd>
+<dt>Next</dt><dd>{{with $d.Schedule.NextRestoreTest}}{{template "when" (ref .At)}}<p class="why"><b>Why then:</b> {{with .Rule}}rule {{.}} of {{end}}tier {{upper .Tier}} tests a restore of {{selection .Select}} {{everyOf .Every}}, at fixed slots counted from midnight UTC.</p>
+{{else}}{{with .NextTest}}{{template "when" .}}<p class="why"><b>Why then:</b> tier {{$.TierWords}} tests a restore of {{range $i, $r := $.RunRules}}{{if $i}} and {{end}}{{$r.Points}} {{$r.Every}}{{end}}, at fixed slots counted from midnight UTC.</p>
+{{else}}{{if ne $d.Binding.State "Registered"}}None: the platform schedules no restore test of a data set that is not registered.{{else if not .Tier}}<span class="gap-inline">Tier {{.TierWords}} cannot be read with your sign-in, so when the next restore test is due is not shown.</span>{{else if not .TestRules}}None: tier {{.TierWords}} has no restore-test rule.{{else if not $d.Procedure.Sealed}}None is due yet: the tier tests the newest point, and the data set has none.{{else}}None is due: the platform tests only the newest point yet, which no rule of tier {{.TierWords}} selects.{{end}}{{end}}
+{{end}}
+{{with $d.Schedule.RefusedRestoreTest}}<p class="refused">The restore test of the slot of {{.Slot.UTC.Format "2 Jan 15:04"}} UTC did not start: the cluster refused to create it ({{.Class}}){{with .Rule}}, rule {{.}} of its tier{{end}}. The refusal said: {{.Message}} {{with explain .Class}}{{.Action}}{{end}}</p>{{end}}</dd>
+</dl></section>
+</div>
+<section class="card" id="copies" aria-labelledby="copies-title"><h2 id="copies-title">Copies</h2>
+<p class="gap">Where the copies of a data set lie is not reported yet.</p>
+</section>
+{{with $d.Controls}}{{if .PointRestore}}<section class="card" id="restore" aria-labelledby="restore-title"><h2 id="restore-title">Restore</h2>{{template "dataset-actions" $d}}</section>{{end}}{{end}}
+<aside class="how card" aria-labelledby="how-title"><h2 id="how-title">How do I …</h2><ul>
+{{with $d.State}}{{if .RunName}}<li><b>find out why {{if eq .Label "Backup failed"}}a backup{{else}}a restore test{{end}} failed?</b> <a href="{{$.RunHref .RunName}}">The run and its log</a> say what happened and what to do.</li>{{end}}{{end}}
+<li><b>see every backup and restore test of it?</b> <a href="{{.TabHref "runs"}}">Its runs</a> list them, newest first.</li>
+<li><b>read what the platform reports about it, word for word?</b> <a href="{{.TabHref "events"}}">Its conditions and Events</a>.</li>
+<li><b>back it up now or check that a restore works?</b> <a href="{{.TabHref ""}}?do=backup">Back up now</a> and <a href="{{.TabHref ""}}?do=test">Test a restore</a> say what happens and which right each needs.</li>
+{{with $d.Controls}}{{if .PointRestore}}<li><b>restore it?</b> <a href="#restore">Restore</a> above requests a drill or a copy beside the live data of a recovery point.</li>{{end}}{{end}}
+</ul></aside>{{end}}
+
+{{/* One run on the summary: its outcome, when it started and why. */}}
+{{define "dataset-run"}}{{$r := .Run}}<a href="{{$r.Href}}"><span class="badge {{$r.Tone}}">{{$r.State}}</span></a> {{template "when" $r.StartedAt}}
+<small class="reason">{{if eq $r.Trigger.By "schedule"}}The schedule started it{{else if eq $r.Trigger.By "rule"}}{{with $r.Trigger.Rule}}Rule {{.Rule}} of tier {{upper .Tier}} started it{{else}}{{with $.Tier}}Tier {{.}}'s{{else}}Its tier's{{end}} restore-test rule started it{{end}}{{else if $r.Trigger.Person}}{{$r.Trigger.Person}} requested it{{with $r.Trigger.Reason}}: “{{.}}”{{end}}{{else if eq $r.Trigger.By "person"}}A person requested it; who is not recorded{{else}}Whether a schedule or a person started it is not recorded{{end}}{{if or (eq $r.Trigger.By "schedule") (eq $r.Trigger.By "rule")}}{{with $r.Trigger.Slot}}, for the slot of {{.UTC.Format "2 Jan 15:04"}} UTC{{end}}{{end}}.</small>{{end}}
+
+{{/* The data set's runs, newest first. */}}
+{{define "dataset-runs"}}<section aria-label="Runs of {{.Record.Name}}">{{with .RunsNotice}}<p class="note">{{.}}</p>{{end}}
+{{if .Runs}}{{template "run-table" (dict "Runs" .Runs "DataSet" false)}}<p class="note">Runs are listed while their objects or Jobs are in the cluster.</p>
+{{else}}<p class="empty-state">No runs of this data set are in the cluster: none is going, and the cluster keeps no finished one.</p>{{end}}</section>{{end}}
+
+{{/* The data set's conditions and Events, verbatim. */}}
+{{define "dataset-events"}}{{$d := .Record}}<section id="conditions" aria-labelledby="conditions-title"><h2 id="conditions-title">Conditions</h2>
+{{with $d.Binding}}<p>Enrollment <span class="badge {{tone .State}}">{{.State}}</span>{{with .Policy}} by policy <code>{{.}}</code>{{end}}, procedure {{.Procedure.Kind}} <code>{{.Procedure.Name}}</code>, subject {{.Subject.Kind}} <code>{{.Subject.Name}}</code>{{with .Inputs}}, inputs {{range $name, $ref := .}}<code>{{$name}}</code> ({{$ref.Kind}} <code>{{$ref.Name}}</code>) {{end}}{{end}}.</p>{{end}}
+{{if $d.Conditions}}<div class="table-wrap"><table class="records"><thead><tr><th scope="col">Condition</th><th scope="col">Status</th><th scope="col">Reason</th><th scope="col">Message</th><th scope="col">Since</th></tr></thead><tbody>
+{{range $d.Conditions}}<tr class="record-row"><th scope="row"><code>{{.Type}}</code></th><td data-label="Status"><span class="badge {{if eq .Status "True"}}ok{{else if eq .Status "False"}}fail{{else}}off{{end}}">{{.Status}}</span></td><td data-label="Reason">{{with .Reason}}<code>{{.}}</code>{{else}}<span class="gap-inline">None given</span>{{end}}</td><td data-label="Message">{{with .Message}}<span class="verbatim">{{.}}</span>{{else}}<span class="gap-inline">None given</span>{{end}}</td><td data-label="Since">{{with .Changed}}{{template "when" .}}{{else}}<span class="gap-inline">Not recorded</span>{{end}}</td></tr>{{end}}
+</tbody></table></div>{{else}}<p class="gap">The platform reports no conditions on this data set.</p>{{end}}</section>
+<section id="events" aria-labelledby="events-title"><h2 id="events-title">Events</h2>
+{{if $d.Events}}<div class="table-wrap"><table class="records events"><thead><tr><th scope="col">When</th><th scope="col">Type</th><th scope="col">Reason</th><th scope="col">Message</th><th scope="col">From</th></tr></thead><tbody>
+{{range $d.Events}}<tr class="record-row"><th scope="row">{{template "ago" (ref .Last)}}{{if gt .Count 1}} <small>· {{.Count}} times</small>{{end}}</th><td data-label="Type"><span class="badge {{.Tone}}">{{.Type}}</span></td><td data-label="Reason"><code>{{.Reason}}</code></td><td data-label="Message" class="verbatim">{{.Message}}</td><td data-label="From">{{with .Source}}{{.}}{{else}}Not recorded{{end}}</td></tr>{{end}}
+</tbody></table></div><p class="note">Each run's own Events are on its page.</p>
+{{else}}<p class="gap">{{with .EventsNote}}{{.}}{{else}}No Events are on this data set: the cluster keeps Events for an hour. Each run's own Events are on its page.{{end}}</p>{{end}}</section>{{end}}
+
+{{/* A data set the cluster does not have: the page keeps its name. */}}
+{{define "dataset-missing"}}<!doctype html><html lang="en"><head>{{template "head" (printf "%s · Yoink!" .Name)}}</head><body>
+{{template "frame" (frame "datasets" .Cluster .Namespace nil .Viewer)}}<main id="main" class="page" tabindex="-1">{{template "breadcrumbs" (crumbs "datasets" .Cluster .Namespace (crumb .Name ""))}}
+<div class="heading"><h1>{{.Name}}</h1></div><div class="banner off"><h2>This data set is not here</h2><p>Cluster {{.Cluster}} has no data set {{.Name}} in namespace {{.Namespace}}. It may have been renamed or removed; its recovery points stay in the repository until their lock ends.</p>
+<p><a href="{{points .Cluster .Namespace .Name}}">Its recovery points</a> · <a href="{{.List}}">The data sets of {{.Namespace}}</a></p></div></main></body></html>{{end}}
+
+{{/* A data set the person may not read: the page keeps its name and says what the cluster answered. */}}
+{{define "dataset-denied"}}<!doctype html><html lang="en"><head>{{template "head" (printf "%s · Yoink!" .Name)}}</head><body>
+{{template "frame" (frame "datasets" .Cluster .Namespace nil .Viewer)}}<main id="main" class="page" tabindex="-1">{{template "breadcrumbs" (crumbs "datasets" .Cluster .Namespace (crumb .Name ""))}}
+<div class="heading"><h1>{{.Name}}</h1></div><div class="banner off"><h2>You may not read this data set</h2><p>Cluster <strong>{{.Cluster}}</strong> answered <code>forbidden</code> when the console asked, with your sign-in{{if .Viewer.Known}} <strong>{{.Viewer.User}}</strong>{{end}}, for the data sets in namespace <strong>{{.Namespace}}</strong>.</p></div></main></body></html>{{end}}
+
+{{/* An action of a page's header: a link that opens its form, locked when the person may not do it, which the form
+     explains. */}}
+{{define "action-button"}}<a class="action-button" href="{{.Href}}"{{if not .May}} aria-disabled="true"{{end}}>{{if not .May}}<svg class="lock" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4.5 7V5a3.5 3.5 0 0 1 7 0v2h.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zm1.5 0h4V5a2 2 0 0 0-4 0z" fill="currentColor"/></svg>{{end}}{{.Label}}</a>{{end}}
+
+{{/* An action's form, open because the URL names it: what will happen, the right it needs, what the platform does not
+     take yet, the same from elsewhere and its one named button. A live update keeps it as it is. */}}
+{{define "action-form"}}{{$f := .Form}}{{$r := $f.Right}}<dialog class="action-form" id="action" open aria-labelledby="action-title" data-live="keep" data-modal data-cancel="{{$f.Cancel}}">
+<form method="post" action="{{$f.Post}}"><h2 id="action-title">{{$f.Title}}</h2>
+<p>{{$f.What}}</p>
+{{with $f.Points}}<label class="field">Recovery point <select name="point">{{range .}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>{{end}}
+{{with $f.PointNote}}<p class="banner warn">{{.}}</p>{{end}}
+{{if $f.Gap}}<p class="banner off">{{$f.Gap}}</p>{{else if not $r.Needs}}<p class="rights denied">{{$r.Blocked}}</p>{{else}}<p class="rights {{if $r.May}}ok{{else}}denied{{end}}">{{if $r.Allowed}}You may do this. It needs: {{$r.Needs}}.{{else}}You may not do this. It needs: {{$r.Needs}}. Your sign-in{{if .Viewer.Known}} {{.Viewer.User}}{{with .Viewer.Groups}} (groups {{join . ", "}}){{end}}{{end}} does not have it. {{with $r.Holder}}The group {{.}} has it: ask to join it, or send this link to someone in it; the form opens as you see it.{{else}}The console is not told which group holds this right.{{end}}{{end}}{{with $r.Blocked}} {{.}}{{end}}</p>{{end}}
+{{if $f.Reason}}<label class="field"><span>Why? <span class="muted">({{if $f.ReasonRequired}}required{{else}}optional{{end}}, shown on the run)</span></span> <input name="reason" maxlength="1024" autocomplete="off"{{if $f.ReasonRequired}} required{{end}}></label>{{end}}
+{{with $f.Equivalents}}<section class="equivalent" aria-label="The same from elsewhere"><h3>The same from elsewhere</h3>{{range .}}<h4>{{.Tool}}</h4>{{with .Gap}}<p class="gap">{{.}}</p>{{else}}<pre class="terminal">{{.Text}}</pre>{{end}}{{end}}</section>{{end}}
+{{range $f.Fields}}<input type="hidden" name="{{index . 0}}" value="{{index . 1}}">{{end}}
+<div class="form-foot"><a class="action-button secondary" href="{{$f.Cancel}}">Cancel</a><button type="submit"{{if $f.Disabled}} disabled{{end}}>{{$f.Button}}</button></div>
+</form></dialog>{{end}}

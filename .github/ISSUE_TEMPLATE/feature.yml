@@ -1,0 +1,15 @@
+name: Feature request
+description: A new capability, procedure or resource kind
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you cannot do today, and why it matters
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: The proposed design
+      description: Larger changes are decided here before they are built (GOVERNANCE.md)

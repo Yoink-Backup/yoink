@@ -1,0 +1,156 @@
+{{- /*
+yoink-coordinator-identities reserves the coordinator's identities in the DataSets' namespaces: the broker lets the
+ServiceAccount yoink-seal write a DataSet's procedure points and yoink-fetch read them, yoink-step claims step tickets in
+the journal and alone reaches the target services of a Restore, which run as yoink-target. So:
+- the ServiceAccounts yoink-step, yoink-prepare (a Restore's prepare steps), yoink-seal, yoink-fetch and yoink-target,
+  the RoleBindings that bind a step account (named yoink-step or yoink-prepare, in the journal yoink-step-<namespace>
+  or yoink-prepare-<namespace>, any that binds a yoink-step-claim-* role or names one of the
+  accounts) are created, changed or deleted only by the coordinator's ServiceAccount; a namespace's deletion and the
+  garbage collector may delete them;
+- a Job that runs as one of the accounts is created or changed only by the coordinator (the job and garbage collector
+  controllers may update it), and a Pod that does only by the job controller, for a Job it owns; a target service's Pod
+  (yoink-target) has no Job: only the coordinator creates it, and it mounts no ServiceAccount token.
+It renders with the Backup API, before any coordinator runs, and denies from the start (it guards new rights).
+Its validations read request.operation and object only through the variables operation and new.
+*/ -}}
+{{- $coordinator := printf "system:serviceaccount:%s:yoink-coordinator" .Release.Namespace }}
+{{- $system := "system:serviceaccount:kube-system:" }}
+{{- $journal := required "coordinator.journalNamespace" .Values.coordinator.journalNamespace }}
+{{- $accounts := "['yoink-step', 'yoink-prepare', 'yoink-seal', 'yoink-fetch', 'yoink-target']" }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: yoink-coordinator-identities
+  annotations: {argocd.argoproj.io/sync-wave: "-2"}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE, DELETE], resources: [serviceaccounts]}
+      - {apiGroups: [rbac.authorization.k8s.io], apiVersions: [v1], operations: [CREATE, UPDATE, DELETE], resources: [rolebindings]}
+      - {apiGroups: [batch], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [jobs]}
+      - {apiGroups: [""], apiVersions: [v1], operations: [CREATE], resources: [pods]}
+  matchConditions:
+    - name: the-coordinators
+      expression: >-
+        [object, oldObject].exists(o, o != null && (
+          o.kind == 'ServiceAccount' ? o.metadata.name in {{ $accounts }} :
+          o.kind == 'RoleBinding' ? (o.metadata.name in ['yoink-step', 'yoink-prepare'] ||
+            (request.namespace == {{ $journal | quote }} && (o.metadata.name.startsWith('yoink-step-') || o.metadata.name.startsWith('yoink-prepare-'))) ||
+            o.roleRef.name in ['yoink-step-claim-pods', 'yoink-step-claim-tickets'] ||
+            (has(o.subjects) && o.subjects.exists(s, s.kind == 'ServiceAccount' && s.name in {{ $accounts }}))) :
+          o.kind == 'Pod' ? has(o.spec.serviceAccountName) && o.spec.serviceAccountName in {{ $accounts }} :
+          has(dyn(o.spec).template.spec.serviceAccountName) &&
+            dyn(o.spec).template.spec.serviceAccountName in {{ $accounts }}))
+  variables:
+    - {name: operation, expression: request.operation}
+    - {name: new, expression: object}
+    - name: owners
+      expression: >-
+        variables.new != null && has(variables.new.metadata.ownerReferences)
+          ? variables.new.metadata.ownerReferences.filter(r, has(r.controller) && r.controller).map(r, r.kind)
+          : []
+    - name: kind
+      expression: "variables.new != null ? variables.new.kind : 'deleted'"
+    # a target service's Pod, which the coordinator starts itself
+    - name: target
+      expression: "variables.kind == 'Pod' && variables.new.spec.serviceAccountName == 'yoink-target'"
+  validations:
+    - expression: >-
+        variables.kind != 'Pod' || variables.target ||
+        (request.userInfo.username == {{ printf "%sjob-controller" $system | quote }} && 'Job' in variables.owners)
+      messageExpression: >-
+        'a Pod that runs as yoink-step, yoink-prepare, yoink-seal or yoink-fetch comes only from the job controller, for a Job of the
+        Yoink! coordinator, not from ' + request.userInfo.username + ' in ' + request.namespace + ' (the yoink chart)'
+      reason: Forbidden
+    - expression: >-
+        !variables.target || (has(variables.new.spec.automountServiceAccountToken) &&
+          !variables.new.spec.automountServiceAccountToken &&
+          (!has(variables.new.spec.volumes) || !variables.new.spec.volumes.exists(v, has(v.projected) &&
+            has(v.projected.sources) && v.projected.sources.exists(src, has(src.serviceAccountToken)))))
+      messageExpression: >-
+        'a Pod that runs as yoink-target, the target service of a Restore, mounts no ServiceAccount token
+        (automountServiceAccountToken false and no projected serviceAccountToken), so a restored copy acts as no one
+        in the cluster: ' + request.namespace + '/' + variables.new.metadata.name + ' (the yoink chart)'
+      reason: Forbidden
+    - expression: >-
+        !variables.target || request.userInfo.username == {{ $coordinator | quote }}
+      messageExpression: >-
+        'a Pod that runs as yoink-target is the target service of a Restore and comes only from the Yoink! coordinator
+        ({{ $coordinator }}), not from ' + request.userInfo.username + ' in ' + request.namespace + ' (the yoink chart)'
+      reason: Forbidden
+    - expression: >-
+        variables.kind == 'Pod' || request.userInfo.username == {{ $coordinator | quote }} ||
+        (variables.kind == 'Job' && variables.operation == 'UPDATE' &&
+          request.userInfo.username in [{{ printf "%sjob-controller" $system | quote }}, {{ printf "%sgeneric-garbage-collector" $system | quote }}]) ||
+        (variables.operation == 'DELETE' &&
+          request.userInfo.username in [{{ printf "%snamespace-controller" $system | quote }}, {{ printf "%sgeneric-garbage-collector" $system | quote }}])
+      messageExpression: >-
+        'only the Yoink! coordinator ({{ $coordinator }}) writes ' + request.kind.kind + ' ' + request.namespace + '/' +
+        request.name + ': the accounts yoink-step, yoink-prepare, yoink-seal, yoink-fetch and yoink-target, their bindings, Jobs and
+        target Pods (the yoink chart)'
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: yoink-coordinator-identities
+  annotations: {argocd.argoproj.io/sync-wave: "-2"}
+spec:
+  policyName: yoink-coordinator-identities
+  # it guards new rights, the seal account's writes
+  # through the broker and the step accounts' claims, which nothing else limits
+  validationActions: [Deny]
+---
+{{- /* The reserved accounts' Pod label: the coordinator labels each Pod it starts with its account as
+app.kubernetes.io/name, which the network policies of the admin and kubernetes providers select by, since they cannot
+select a ServiceAccount (templates/isolation.yaml). This policy holds that label to the account: a Pod labelled with one
+of the accounts runs as it, so no other Pod takes a step's way to a target or a target's isolation off. */}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: yoink-account-labels
+  annotations: {argocd.argoproj.io/sync-wave: "-2"}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [""], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [pods]}
+  matchConditions:
+    # a Pod that carries one of the labels, or carried one before the update
+    - name: labelled-as-an-account
+      expression: >-
+        [object, oldObject].exists(o, o != null && has(o.metadata.labels) &&
+          'app.kubernetes.io/name' in o.metadata.labels &&
+          o.metadata.labels['app.kubernetes.io/name'] in {{ $accounts }})
+  variables:
+    - name: label
+      expression: >-
+        has(object.metadata.labels) && 'app.kubernetes.io/name' in object.metadata.labels
+          ? object.metadata.labels['app.kubernetes.io/name'] : ''
+    - name: oldLabel
+      expression: >-
+        oldObject != null && has(oldObject.metadata.labels) && 'app.kubernetes.io/name' in oldObject.metadata.labels
+          ? oldObject.metadata.labels['app.kubernetes.io/name'] : ''
+  validations:
+    - expression: "oldObject == null || variables.oldLabel == variables.label"
+      messageExpression: >-
+        'the label app.kubernetes.io/name of a Pod of the Yoink! coordinator does not change, and no Pod takes one of its
+        accounts: ' + request.namespace + '/' + object.metadata.name + ' (the yoink chart)'
+      reason: Forbidden
+    - expression: >-
+        !(variables.label in {{ $accounts }}) ||
+        (has(object.spec.serviceAccountName) && object.spec.serviceAccountName == variables.label)
+      messageExpression: >-
+        'the label app.kubernetes.io/name=' + variables.label + ' is reserved for Pods that run as that account of the
+        Yoink! coordinator: ' + request.namespace + '/' + object.metadata.name + ' (the yoink chart)'
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: yoink-account-labels
+  annotations: {argocd.argoproj.io/sync-wave: "-2"}
+spec:
+  policyName: yoink-account-labels
+  validationActions: [Deny]

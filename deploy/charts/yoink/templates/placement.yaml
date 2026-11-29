@@ -1,0 +1,143 @@
+{{- /*
+The administrator's placement (storageCatalog; the kinds of templates/placement-crds.yaml and templates/tier-crds.yaml):
+where and how long each tier's points lie.
+- a BackupSite per site, named after it, in its failure domain with its store of each class;
+- a BackupStore per store of a site, named after its bucket: the class's COMPLIANCE lock in days, written by the site's
+  writerBindingRef (or the store's own), verified by storageCatalog.verifierBinding and read for a restore by
+  storageCatalog.restoreBinding;
+- the plans and retention strategies, as written;
+- a BackupTier per tier: it captures every interval, places and keeps its points by its planRef and retentionRef, and
+  tests the restore of its restoreTest.select every restoreTest.interval.
+A plan's copy must name a site and store class rendered here, its copies' sites must span requiredIndependentDomains
+failure domains, and a tier's strategy must keep a copy of its plan no longer than that copy's store's lock, after which
+the storage's lifecycle deletes it.
+*/ -}}
+{{- with .Values.storageCatalog }}
+{{- $reader := required "storageCatalog.verifierBinding: the identity that verifies every object's lock" .verifierBinding }}
+{{- $restore := required "storageCatalog.restoreBinding: the identity that reads the repositories for a restore" .restoreBinding }}
+{{- /* site => store class => lock in days, and site => failure domain, for the checks of the plans and tiers below */ -}}
+{{- $sites := dict }}
+{{- $domains := dict }}
+{{- range $site := required "storageCatalog.sites: the sites the plans place copies at" .sites }}
+{{- $siteName := required "storageCatalog.sites: a site's name" $site.name }}
+{{- if hasKey $sites $siteName }}
+{{- fail (printf "storageCatalog.sites: two sites named %s" $siteName) }}
+{{- end }}
+{{- $region := required (printf "storageCatalog.sites.%s.region" $siteName) $site.region }}
+{{- $endpoint := trimSuffix "/" (required (printf "storageCatalog.sites.%s.endpoint" $siteName) $site.endpoint) }}
+{{- $writer := required (printf "storageCatalog.sites.%s.writerBindingRef" $siteName) $site.writerBindingRef }}
+{{- $stores := dict }}
+{{- $locks := dict }}
+{{- range required (printf "storageCatalog.sites.%s.stores" $siteName) $site.stores }}
+{{- $bucket := required (printf "storageCatalog.sites.%s.stores: the bucket of class %s" $siteName .class) .bucket }}
+{{- $_ := set $stores .class $bucket }}
+{{- $_ := set $locks .class (int .days) }}
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: BackupStore
+metadata:
+  name: {{ $bucket }}
+spec:
+  backend:
+    driver: s3
+    endpoint: {{ $endpoint }}
+    region: {{ $region }}
+    addressing: {{ ternary "path" "virtualHosted" $.Values.storageCatalog.pathStyle }}
+    provisionedBucketRef: {{ $bucket }}
+  access:
+    writerBindingRef: {{ .writerBindingRef | default $writer }}
+    verifierBindingRef: {{ $reader }}
+    restoreBindingRef: {{ $restore }}
+  immutability:
+    mechanism: s3ObjectLock
+    versioning: Enabled
+    mode: COMPLIANCE
+    bucketDefault: {days: {{ int .days }}}
+    legalHold: 'OFF'
+    verify: EveryObjectVersion
+  disposal: {authority: providerLifecycle, afterLockExpiry: true}
+{{- end }}
+{{- $_ := set $sites $siteName $locks }}
+{{- $_ := set $domains $siteName (required (printf "storageCatalog.sites.%s.failureDomain" $siteName) $site.failureDomain) }}
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: BackupSite
+metadata:
+  name: {{ $siteName }}
+spec:
+  failureDomain: {{ get $domains $siteName }}
+  access: online
+  stores: {{ toJson $stores }}
+{{- end }}
+{{- range $name, $plan := .plans }}
+{{- range concat $plan.copies $plan.recordCopies }}
+{{- if not (hasKey (get $sites .siteRef | default dict) .storeClass) }}
+{{- fail (printf "storageCatalog.plans.%s: no site %s with a store of class %s (storageCatalog.sites)" $name .siteRef .storeClass) }}
+{{- end }}
+{{- end }}
+{{- $planDomains := dict }}
+{{- range $plan.copies }}{{ $_ := set $planDomains (get $domains .siteRef) true }}{{ end }}
+{{- if lt (len $planDomains) (int $plan.requiredIndependentDomains) }}
+{{- fail (printf "storageCatalog.plans.%s: its copies lie in %d failure domains, fewer than its requiredIndependentDomains %v" $name (len $planDomains) $plan.requiredIndependentDomains) }}
+{{- end }}
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: BackupPlan
+metadata:
+  name: {{ $name }}
+spec: {{ toJson $plan }}
+{{- end }}
+{{- range $name, $strategy := .retentionStrategies }}
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: RetentionStrategy
+metadata:
+  name: {{ $name }}
+spec: {{ toJson $strategy }}
+{{- end }}
+{{- $catalog := . }}
+{{- $tiers := dict }}
+{{- range $key, $spec := .tiers }}
+{{- $_ := set $tiers $key (dict "key" (printf "storageCatalog.tiers.%s" $key) "spec" $spec) }}
+{{- end }}
+{{- range $name, $entry := $tiers }}
+{{- $tier := $entry.key }}
+{{- $spec := $entry.spec }}
+{{- $planRef := required (printf "%s.planRef" $tier) $spec.planRef }}
+{{- $retentionRef := required (printf "%s.retentionRef" $tier) $spec.retentionRef }}
+{{- $plan := required (printf "%s.planRef: storageCatalog.plans has no plan %s" $tier $planRef) (get $catalog.plans $planRef) }}
+{{- $strategy := required (printf "%s.retentionRef: storageCatalog.retentionStrategies has no strategy %s" $tier $retentionRef) (get $catalog.retentionStrategies $retentionRef) }}
+{{- range $window := $strategy.windows }}
+{{- $keep := regexFind "^[0-9]+" .keepFor | int }}
+{{- $days := get (dict "h" (divf $keep 24) "d" $keep "y" (mul $keep 366)) (regexFind "[hdy]$" .keepFor) }}
+{{- range $copy := .copies }}
+{{- $found := false }}
+{{- range $plan.copies }}
+{{- if eq .name $copy }}
+{{- $found = true }}
+{{- $lock := get (get $sites .siteRef) .storeClass }}
+{{- if gt (float64 $days) (float64 $lock) }}
+{{- fail (printf "%s: storageCatalog.retentionStrategies.%s keeps copy %s for %s, longer than its store's lock of %v days, after which the storage deletes it" $tier $retentionRef $copy $window.keepFor $lock) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if not $found }}
+{{- fail (printf "%s: storageCatalog.retentionStrategies.%s keeps copy %s, which plan %s has not" $tier $retentionRef $copy $planRef) }}
+{{- end }}
+{{- end }}
+{{- end }}
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: BackupTier
+metadata:
+  name: {{ $name }}
+spec:
+  captureEvery: {{ required (printf "%s.interval" $tier) $spec.interval }}
+  planRef: {{ $planRef }}
+  retentionRef: {{ $retentionRef }}
+  restoreTests:
+    - every: {{ required (printf "%s.restoreTest.interval" $tier) $spec.restoreTest.interval }}
+      select: {{ toJson (required (printf "%s.restoreTest.select" $tier) $spec.restoreTest.select) }}
+      copies: onlineOnly
+{{- end }}
+{{- end }}

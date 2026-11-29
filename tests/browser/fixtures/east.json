@@ -1,0 +1,1731 @@
+{
+ "objects": [
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "DataSet",
+   "metadata": {
+    "name": "postgresql",
+    "namespace": "artifact-keeper",
+    "uid": "ds-ak-pg",
+    "creationTimestamp": "2026-11-01T09:00:00Z",
+    "generation": 1
+   },
+   "spec": {
+    "subjectRef": {
+     "apiVersion": "stores.example.com/v1alpha1",
+     "kind": "PostgreSQLDatabase",
+     "name": "postgresql"
+    },
+    "procedureRef": {
+     "kind": "ClusterBackupProcedure",
+     "name": "postgres-logical-v2"
+    }
+   },
+   "status": {
+    "enrollment": {
+     "observedGeneration": 1,
+     "state": "Registered",
+     "policy": "default",
+     "tier": "t0"
+    }
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "Backup",
+   "metadata": {
+    "name": "postgresql-backup-29929426",
+    "namespace": "artifact-keeper",
+    "uid": "b-postgresql-backup-29929426",
+    "creationTimestamp": "2026-11-27T10:46:00Z"
+   },
+   "spec": {
+    "dataSetRef": {
+     "name": "postgresql"
+    },
+    "trigger": "schedule"
+   },
+   "status": {
+    "phase": "Succeeded",
+    "finishedAt": "2026-11-27T10:46:41Z",
+    "startedAt": "2026-11-27T10:46:00Z",
+    "point": {
+     "id": "sha256:a6f0f6b16828e03c6af322feaf898193c8bd9e559c5a2877752b2e46065f547b",
+     "run": "20261127t104603z",
+     "bytes": 48211337
+    }
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "Restore",
+   "metadata": {
+    "name": "postgresql-restore-test-29928503",
+    "namespace": "artifact-keeper",
+    "uid": "t-postgresql-restore-test-29928503",
+    "creationTimestamp": "2026-11-26T16:04:00Z"
+   },
+   "spec": {
+    "dataSetRef": {
+     "name": "postgresql"
+    },
+    "recoveryPointRef": {
+     "id": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "mode": "drill",
+    "schedule": {
+     "slot": "2026-11-26T16:04:00Z",
+     "tier": "t0",
+     "rule": 1,
+     "every": "168h",
+     "select": "latest"
+    },
+    "authorization": {
+     "cluster": "x",
+     "requestedBy": "system:serviceaccount:backup:yoink-coordinator"
+    }
+   },
+   "status": {
+    "phase": "Succeeded",
+    "conditions": [
+     {
+      "type": "Succeeded",
+      "status": "True",
+      "reason": "Verified",
+      "message": "",
+      "lastTransitionTime": "2026-11-26T16:23:03Z"
+     }
+    ]
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "DataSet",
+   "metadata": {
+    "name": "tofu-state",
+    "namespace": "gitlab",
+    "uid": "ds-gl-tofu",
+    "creationTimestamp": "2026-11-01T09:00:00Z",
+    "generation": 1
+   },
+   "spec": {
+    "subjectRef": {
+     "apiVersion": "external-secrets.io/v1",
+     "kind": "ExternalSecret",
+     "name": "tofu-state"
+    },
+    "procedureRef": {
+     "kind": "ClusterBackupProcedure",
+     "name": "tofu-state-v1"
+    }
+   },
+   "status": {
+    "enrollment": {
+     "observedGeneration": 1,
+     "state": "Registered",
+     "policy": "default",
+     "tier": "t0"
+    }
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "Backup",
+   "metadata": {
+    "name": "tofu-state-backup-29929480",
+    "namespace": "gitlab",
+    "uid": "b-tofu-state-backup-29929480",
+    "creationTimestamp": "2026-11-27T11:40:00Z"
+   },
+   "spec": {
+    "dataSetRef": {
+     "name": "tofu-state"
+    },
+    "trigger": "schedule"
+   },
+   "status": {
+    "phase": "Succeeded",
+    "finishedAt": "2026-11-27T11:40:12Z",
+    "startedAt": "2026-11-27T11:40:00Z",
+    "point": {
+     "id": "sha256:8a41d2b28747d659da3f73749178a07ea72f5d6e1e8db86d7a2a5274158414c4",
+     "run": "20261127t114002z",
+     "bytes": 1203344
+    }
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "Restore",
+   "metadata": {
+    "name": "tofu-state-restore-test-1795643210852",
+    "namespace": "gitlab",
+    "uid": "t-tofu-state-restore-test-1795643210852",
+    "creationTimestamp": "2026-11-25T21:40:00Z"
+   },
+   "spec": {
+    "dataSetRef": {
+     "name": "tofu-state"
+    },
+    "recoveryPointRef": {
+     "id": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "mode": "drill",
+    "schedule": {
+     "slot": "2026-11-25T21:40:00Z",
+     "tier": "t0",
+     "rule": 1,
+     "every": "168h",
+     "select": "latest"
+    },
+    "authorization": {
+     "cluster": "x",
+     "requestedBy": "system:serviceaccount:backup:yoink-coordinator"
+    }
+   },
+   "status": {
+    "phase": "Succeeded",
+    "conditions": [
+     {
+      "type": "Succeeded",
+      "status": "True",
+      "reason": "Verified",
+      "message": "",
+      "lastTransitionTime": "2026-11-25T21:46:51Z"
+     }
+    ]
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "DataSet",
+   "metadata": {
+    "name": "postgresql",
+    "namespace": "signin",
+    "uid": "ds-kc-pg",
+    "creationTimestamp": "2026-11-01T09:00:00Z",
+    "generation": 1
+   },
+   "spec": {
+    "subjectRef": {
+     "apiVersion": "stores.example.com/v1alpha1",
+     "kind": "PostgreSQLDatabase",
+     "name": "postgresql"
+    },
+    "procedureRef": {
+     "kind": "ClusterBackupProcedure",
+     "name": "postgres-logical-v2"
+    }
+   },
+   "status": {
+    "enrollment": {
+     "observedGeneration": 1,
+     "state": "Registered",
+     "policy": "default",
+     "tier": "t0"
+    }
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "Backup",
+   "metadata": {
+    "name": "postgresql-backup-29929436",
+    "namespace": "signin",
+    "uid": "b-postgresql-backup-29929436",
+    "creationTimestamp": "2026-11-27T11:56:00Z"
+   },
+   "spec": {
+    "dataSetRef": {
+     "name": "postgresql"
+    },
+    "trigger": "schedule"
+   },
+   "status": {
+    "phase": "Failed",
+    "finishedAt": "2026-11-27T11:57:10Z",
+    "startedAt": "2026-11-27T11:56:00Z",
+    "message": "the step upload failed"
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "Backup",
+   "metadata": {
+    "name": "postgresql-earlier",
+    "namespace": "signin",
+    "uid": "b-signin-earlier",
+    "creationTimestamp": "2026-11-27T07:56:30Z"
+   },
+   "spec": {
+    "dataSetRef": {
+     "name": "postgresql"
+    },
+    "trigger": "schedule"
+   },
+   "status": {
+    "phase": "Succeeded",
+    "startedAt": "2026-11-27T07:56:30Z",
+    "finishedAt": "2026-11-27T07:56:30Z",
+    "point": {
+     "id": "sha256:920220c31f9cbbe46ea3019a17a5fac99c39e09b797e8a413bae119befdbd135",
+     "run": "earlier",
+     "bytes": 1000
+    }
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "Restore",
+   "metadata": {
+    "name": "postgresql-restore-test-29928611",
+    "namespace": "signin",
+    "uid": "t-postgresql-restore-test-29928611",
+    "creationTimestamp": "2026-11-26T16:23:00Z"
+   },
+   "spec": {
+    "dataSetRef": {
+     "name": "postgresql"
+    },
+    "recoveryPointRef": {
+     "id": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "mode": "drill",
+    "schedule": {
+     "slot": "2026-11-26T16:23:00Z",
+     "tier": "t0",
+     "rule": 1,
+     "every": "168h",
+     "select": "latest"
+    },
+    "authorization": {
+     "cluster": "x",
+     "requestedBy": "system:serviceaccount:backup:yoink-coordinator"
+    }
+   },
+   "status": {
+    "phase": "Succeeded",
+    "conditions": [
+     {
+      "type": "Succeeded",
+      "status": "True",
+      "reason": "Verified",
+      "message": "",
+      "lastTransitionTime": "2026-11-26T16:40:00Z"
+     }
+    ]
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "DataSet",
+   "metadata": {
+    "name": "relay",
+    "namespace": "relay-engine",
+    "uid": "ds-re-relay",
+    "creationTimestamp": "2026-11-01T09:00:00Z",
+    "generation": 1
+   },
+   "spec": {
+    "subjectRef": {
+     "apiVersion": "stores.example.com/v1alpha1",
+     "kind": "PostgreSQLDatabase",
+     "name": "relay"
+    },
+    "procedureRef": {
+     "kind": "ClusterBackupProcedure",
+     "name": "postgres-logical-v2"
+    }
+   },
+   "status": {
+    "enrollment": {
+     "observedGeneration": 1,
+     "state": "Registered",
+     "policy": "default",
+     "tier": "t0"
+    }
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "Backup",
+   "metadata": {
+    "name": "relay-backup-29929558",
+    "namespace": "relay-engine",
+    "uid": "b-relay-backup-29929558",
+    "creationTimestamp": "2026-11-27T11:58:00Z"
+   },
+   "spec": {
+    "dataSetRef": {
+     "name": "relay"
+    },
+    "trigger": "schedule"
+   },
+   "status": {
+    "phase": "Running",
+    "startedAt": "2026-11-27T11:58:00Z"
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "Backup",
+   "metadata": {
+    "name": "relay-earlier",
+    "namespace": "relay-engine",
+    "uid": "b-relay-engine-earlier",
+    "creationTimestamp": "2026-11-27T08:24:04Z"
+   },
+   "spec": {
+    "dataSetRef": {
+     "name": "relay"
+    },
+    "trigger": "schedule"
+   },
+   "status": {
+    "phase": "Succeeded",
+    "startedAt": "2026-11-27T08:24:04Z",
+    "finishedAt": "2026-11-27T08:24:04Z",
+    "point": {
+     "id": "sha256:cf01702be937a54a74be5426b3e3219dff747228fea1490c094e911b5bf1c840",
+     "run": "earlier",
+     "bytes": 1000
+    }
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "Restore",
+   "metadata": {
+    "name": "relay-restore-test-29928733",
+    "namespace": "relay-engine",
+    "uid": "t-relay-restore-test-29928733",
+    "creationTimestamp": "2026-11-26T20:00:00Z"
+   },
+   "spec": {
+    "dataSetRef": {
+     "name": "relay"
+    },
+    "recoveryPointRef": {
+     "id": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "mode": "drill",
+    "schedule": {
+     "slot": "2026-11-26T20:00:00Z",
+     "tier": "t0",
+     "rule": 1,
+     "every": "168h",
+     "select": "latest"
+    },
+    "authorization": {
+     "cluster": "x",
+     "requestedBy": "system:serviceaccount:backup:yoink-coordinator"
+    }
+   },
+   "status": {
+    "phase": "Succeeded",
+    "conditions": [
+     {
+      "type": "Succeeded",
+      "status": "True",
+      "reason": "Verified",
+      "message": "",
+      "lastTransitionTime": "2026-11-26T20:13:04Z"
+     }
+    ]
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "DataSet",
+   "metadata": {
+    "name": "postgresql",
+    "namespace": "wiki",
+    "uid": "ds-vw-pg",
+    "creationTimestamp": "2026-11-01T09:00:00Z",
+    "generation": 1
+   },
+   "spec": {
+    "subjectRef": {
+     "apiVersion": "stores.example.com/v1alpha1",
+     "kind": "PostgreSQLDatabase",
+     "name": "postgresql"
+    },
+    "procedureRef": {
+     "kind": "ClusterBackupProcedure",
+     "name": "postgres-logical-v2"
+    }
+   },
+   "status": {
+    "enrollment": {
+     "observedGeneration": 1,
+     "state": "Registered",
+     "policy": "default",
+     "tier": "t1"
+    }
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "Backup",
+   "metadata": {
+    "name": "postgresql-backup-29928308",
+    "namespace": "wiki",
+    "uid": "b-postgresql-backup-29928308",
+    "creationTimestamp": "2026-11-26T06:08:00Z"
+   },
+   "spec": {
+    "dataSetRef": {
+     "name": "postgresql"
+    },
+    "trigger": "schedule"
+   },
+   "status": {
+    "phase": "Succeeded",
+    "finishedAt": "2026-11-26T06:08:40Z",
+    "startedAt": "2026-11-26T06:08:00Z",
+    "point": {
+     "id": "sha256:cf5c607fe465cfa3904661264f82b0fd495829b398990d7663831ef5c152aecb",
+     "run": "20261126t060803z",
+     "bytes": 9120331
+    }
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "DataSet",
+   "metadata": {
+    "name": "orders",
+    "namespace": "shop",
+    "uid": "ds-shop-orders",
+    "creationTimestamp": "2026-11-27T09:44:00Z",
+    "generation": 1
+   },
+   "spec": {
+    "procedureRef": {
+     "kind": "ClusterBackupProcedure",
+     "name": "postgres-logical-v2"
+    },
+    "subjectRef": {
+     "apiVersion": "stores.example.com/v1alpha1",
+     "kind": "PostgreSQLDatabase",
+     "name": "orders"
+    }
+   },
+   "status": {
+    "enrollment": {
+     "bindingRef": "postgres-connection",
+     "observedGeneration": 1,
+     "policy": "postgres",
+     "state": "Registered",
+     "subjectUID": "subject-shop-orders",
+     "tier": "t2"
+    },
+    "nextBackup": {
+     "at": "2026-11-27T13:00:00Z",
+     "tier": "t2",
+     "every": "1h"
+    },
+    "nextRestoreTest": {
+     "at": "2026-11-28T00:00:00Z",
+     "tier": "t2",
+     "every": "24h",
+     "rule": 1,
+     "select": "latest"
+    }
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "Restore",
+   "metadata": {
+    "name": "orders-test-latest-20261127t1000z",
+    "namespace": "shop",
+    "uid": "rs-shop-orders-test",
+    "creationTimestamp": "2026-11-27T10:26:27Z",
+    "labels": {
+     "yoink-backup.org/scheduled": "restore-test"
+    }
+   },
+   "spec": {
+    "authorization": {
+     "cluster": "east",
+     "dataSetGeneration": 1,
+     "dataSetUID": "ds-shop-orders",
+     "requestedBy": "system:serviceaccount:backup:yoink-coordinator",
+     "requesterUID": "requester-coordinator",
+     "subjectUID": "subject-shop-orders"
+    },
+    "dataSetRef": {
+     "name": "orders"
+    },
+    "mode": "drill",
+    "recoveryPointRef": {
+     "id": "sha256:e8f897ba3a1bd93cd59dc2b4d3c17d444703c91716d3968d6887d809ab9ec67a"
+    },
+    "schedule": {
+     "slot": "2026-11-27T00:00:00Z",
+     "tier": "t2",
+     "rule": 1,
+     "every": "24h",
+     "select": "latest"
+    }
+   },
+   "status": {
+    "backup": "20261127t102611z",
+    "phase": "Succeeded",
+    "steps": [
+     {
+      "name": "fetch",
+      "state": "Succeeded",
+      "started": "2026-11-27T10:26:27Z",
+      "finished": "2026-11-27T10:26:38Z",
+      "message": "2 files checked"
+     },
+     {
+      "name": "target",
+      "state": "Succeeded",
+      "started": "2026-11-27T10:26:38Z",
+      "finished": "2026-11-27T10:26:51Z"
+     },
+     {
+      "name": "restore-1",
+      "state": "Succeeded",
+      "started": "2026-11-27T10:26:52Z",
+      "finished": "2026-11-27T10:27:04Z"
+     },
+     {
+      "name": "verify-1",
+      "state": "Succeeded",
+      "started": "2026-11-27T10:27:15Z",
+      "finished": "2026-11-27T10:27:25Z"
+     }
+    ],
+    "conditions": [
+     {
+      "type": "Succeeded",
+      "status": "True",
+      "reason": "Verified",
+      "message": "restored and verified in a private target, which was removed",
+      "lastTransitionTime": "2026-11-27T10:27:49Z",
+      "observedGeneration": 1
+     }
+    ]
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "Restore",
+   "metadata": {
+    "name": "postgresql-beside-20261127",
+    "namespace": "signin",
+    "uid": "rs-kc-beside",
+    "creationTimestamp": "2026-11-27T11:50:00Z"
+   },
+   "spec": {
+    "dataSetRef": {
+     "name": "postgresql"
+    },
+    "recoveryPointRef": {
+     "id": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    },
+    "mode": "beside",
+    "authorization": {
+     "cluster": "x",
+     "requestedBy": "oidc:anna"
+    },
+    "reason": "check the migration of 26 Nov"
+   },
+   "status": {
+    "phase": "Restoring",
+    "steps": [
+     {
+      "name": "fetch",
+      "state": "Succeeded",
+      "started": "2026-11-27T11:50:05Z",
+      "finished": "2026-11-27T11:51:10Z"
+     },
+     {
+      "name": "restore-1",
+      "state": "Running",
+      "started": "2026-11-27T11:51:10Z"
+     },
+     {
+      "name": "verify-1",
+      "state": "Pending"
+     }
+    ]
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "Restore",
+   "metadata": {
+    "name": "postgresql-drill-20261126",
+    "namespace": "wiki",
+    "uid": "rs-vw-drill",
+    "creationTimestamp": "2026-11-26T05:10:00Z"
+   },
+   "spec": {
+    "dataSetRef": {
+     "name": "postgresql"
+    },
+    "recoveryPointRef": {
+     "id": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    },
+    "mode": "drill",
+    "authorization": {
+     "cluster": "x",
+     "requestedBy": ""
+    },
+    "schedule": {
+     "slot": "2026-11-26T05:10:00Z",
+     "tier": "t1",
+     "rule": 1,
+     "every": "168h",
+     "select": "latest"
+    }
+   },
+   "status": {
+    "phase": "Failed",
+    "steps": [
+     {
+      "name": "fetch",
+      "state": "Succeeded",
+      "started": "2026-11-26T05:10:05Z",
+      "finished": "2026-11-26T05:11:00Z"
+     },
+     {
+      "name": "restore-1",
+      "state": "Succeeded",
+      "started": "2026-11-26T05:11:00Z",
+      "finished": "2026-11-26T05:18:00Z"
+     },
+     {
+      "name": "verify-1",
+      "state": "Failed",
+      "started": "2026-11-26T05:18:00Z",
+      "finished": "2026-11-26T05:20:18Z"
+     }
+    ],
+    "conditions": [
+     {
+      "type": "Succeeded",
+      "status": "False",
+      "reason": "VerifyFailed",
+      "message": "",
+      "lastTransitionTime": "2026-11-26T05:20:18Z"
+     }
+    ]
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "Pod",
+   "metadata": {
+    "name": "postgresql-backup-29929426-x7k2p",
+    "namespace": "artifact-keeper",
+    "uid": "pod-ak-backup",
+    "creationTimestamp": "2026-11-27T10:46:00Z",
+    "labels": {
+     "batch.kubernetes.io/controller-uid": "job-ak-backup",
+     "batch.kubernetes.io/job-name": "postgresql-backup-29929426"
+    },
+    "ownerReferences": [
+     {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "name": "postgresql-backup-29929426",
+      "uid": "job-ak-backup",
+      "controller": true
+     }
+    ]
+   },
+   "spec": {
+    "containers": [
+     {
+      "name": "worker",
+      "image": "registry.example/yoink:v0.20.0"
+     }
+    ]
+   },
+   "status": {
+    "phase": "Succeeded",
+    "startTime": "2026-11-27T10:46:00Z",
+    "containerStatuses": [
+     {
+      "name": "worker",
+      "state": {
+       "terminated": {
+        "exitCode": 0,
+        "reason": "Completed",
+        "startedAt": "2026-11-27T10:46:01Z",
+        "finishedAt": "2026-11-27T10:46:41Z"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "Pod",
+   "metadata": {
+    "name": "postgresql-backup-29929436-q9w4m",
+    "namespace": "signin",
+    "uid": "pod-kc-backup",
+    "creationTimestamp": "2026-11-27T11:56:00Z",
+    "labels": {
+     "batch.kubernetes.io/controller-uid": "job-kc-backup",
+     "batch.kubernetes.io/job-name": "postgresql-backup-29929436"
+    },
+    "ownerReferences": [
+     {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "name": "postgresql-backup-29929436",
+      "uid": "job-kc-backup",
+      "controller": true
+     }
+    ]
+   },
+   "spec": {
+    "containers": [
+     {
+      "name": "worker",
+      "image": "registry.example/yoink:v0.20.0"
+     }
+    ]
+   },
+   "status": {
+    "phase": "Failed",
+    "startTime": "2026-11-27T11:56:01Z",
+    "containerStatuses": [
+     {
+      "name": "worker",
+      "state": {
+       "terminated": {
+        "exitCode": 1,
+        "reason": "Error",
+        "startedAt": "2026-11-27T11:56:02Z",
+        "finishedAt": "2026-11-27T11:57:10Z"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "Pod",
+   "metadata": {
+    "name": "relay-backup-29929558-m2n8d",
+    "namespace": "relay-engine",
+    "uid": "pod-re-backup",
+    "creationTimestamp": "2026-11-27T11:58:00Z",
+    "labels": {
+     "batch.kubernetes.io/controller-uid": "job-re-backup",
+     "batch.kubernetes.io/job-name": "relay-backup-29929558"
+    },
+    "ownerReferences": [
+     {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "name": "relay-backup-29929558",
+      "uid": "job-re-backup",
+      "controller": true
+     }
+    ]
+   },
+   "spec": {
+    "containers": [
+     {
+      "name": "worker",
+      "image": "registry.example/yoink:v0.20.0"
+     }
+    ]
+   },
+   "status": {
+    "phase": "Running",
+    "startTime": "2026-11-27T11:58:00Z",
+    "containerStatuses": [
+     {
+      "name": "worker",
+      "state": {
+       "running": {
+        "startedAt": "2026-11-27T11:58:01Z"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "DataSet",
+   "metadata": {
+    "name": "payments",
+    "namespace": "shop",
+    "uid": "ds-shop-payments",
+    "creationTimestamp": "2026-11-20T09:00:00Z",
+    "generation": 1
+   },
+   "spec": {
+    "procedureRef": {
+     "kind": "ClusterBackupProcedure",
+     "name": "postgres-logical-v2"
+    },
+    "subjectRef": {
+     "apiVersion": "stores.example.com/v1alpha1",
+     "kind": "PostgreSQLDatabase",
+     "name": "payments"
+    }
+   },
+   "status": {
+    "enrollment": {
+     "bindingRef": "postgres-connection",
+     "observedGeneration": 1,
+     "policy": "postgres",
+     "state": "Registered",
+     "subjectUID": "subject-shop-payments",
+     "tier": "t2"
+    },
+    "nextBackup": {
+     "at": "2026-11-27T13:00:00Z",
+     "tier": "t2",
+     "every": "1h"
+    },
+    "skippedSlot": {
+     "slot": "2026-11-27T10:00:00Z",
+     "blockedBy": "payments-20261127t0800z"
+    }
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "DataSet",
+   "metadata": {
+    "name": "carts",
+    "namespace": "shop",
+    "uid": "ds-shop-carts",
+    "creationTimestamp": "2026-11-27T11:30:00Z",
+    "generation": 1
+   },
+   "spec": {
+    "procedureRef": {
+     "kind": "ClusterBackupProcedure",
+     "name": "postgres-logical-v2"
+    },
+    "subjectRef": {
+     "apiVersion": "stores.example.com/v1alpha1",
+     "kind": "PostgreSQLDatabase",
+     "name": "carts"
+    }
+   },
+   "status": {
+    "enrollment": {
+     "bindingRef": "postgres-connection",
+     "observedGeneration": 1,
+     "policy": "postgres",
+     "state": "Registered",
+     "subjectUID": "subject-shop-carts",
+     "tier": "t2"
+    }
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "Backup",
+   "metadata": {
+    "name": "orders-20261127t1100z",
+    "namespace": "shop",
+    "uid": "backup-orders-1100",
+    "creationTimestamp": "2026-11-27T11:00:04Z"
+   },
+   "spec": {
+    "dataSetRef": {
+     "name": "orders"
+    },
+    "trigger": "schedule",
+    "schedule": {
+     "slot": "2026-11-27T11:00:00Z",
+     "tier": "t2",
+     "every": "1h"
+    }
+   },
+   "status": {
+    "phase": "Succeeded",
+    "message": "point sealed in the repository",
+    "startedAt": "2026-11-27T11:00:04Z",
+    "steps": [
+     {
+      "index": 1,
+      "phase": "capture",
+      "state": "Succeeded",
+      "job": "yk-backup-o-c1-a1",
+      "attempt": 1
+     },
+     {
+      "index": 1,
+      "phase": "seal",
+      "state": "Succeeded",
+      "job": "yk-backup-o-seal",
+      "attempt": 1
+     }
+    ],
+    "finishedAt": "2026-11-27T11:01:18Z",
+    "point": {
+     "id": "sha256:82769ab69273feed51af01f6072ccace6a6598804f966c5a94d84aeb04dc122b",
+     "run": "20261127t110108z",
+     "bytes": 993280
+    }
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "Backup",
+   "metadata": {
+    "name": "payments-20261127t0800z",
+    "namespace": "shop",
+    "uid": "backup-payments-0800",
+    "creationTimestamp": "2026-11-27T08:00:03Z"
+   },
+   "spec": {
+    "dataSetRef": {
+     "name": "payments"
+    },
+    "trigger": "schedule",
+    "schedule": {
+     "slot": "2026-11-27T08:00:00Z",
+     "tier": "t2",
+     "every": "1h"
+    }
+   },
+   "status": {
+    "phase": "Succeeded",
+    "message": "point sealed in the repository",
+    "startedAt": "2026-11-27T08:00:03Z",
+    "steps": [
+     {
+      "index": 1,
+      "phase": "capture",
+      "state": "Succeeded",
+      "job": "yk-backup-p08-c1-a1",
+      "attempt": 1
+     },
+     {
+      "index": 1,
+      "phase": "seal",
+      "state": "Succeeded",
+      "job": "yk-backup-p08-seal",
+      "attempt": 1
+     }
+    ],
+    "finishedAt": "2026-11-27T08:01:40Z",
+    "point": {
+     "id": "sha256:4f1d0c2a9b8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a392817065f4e",
+     "run": "20261127t080130z",
+     "bytes": 5242880
+    }
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "Backup",
+   "metadata": {
+    "name": "payments-20261127t1100z",
+    "namespace": "shop",
+    "uid": "backup-payments-1100",
+    "creationTimestamp": "2026-11-27T11:00:05Z"
+   },
+   "spec": {
+    "dataSetRef": {
+     "name": "payments"
+    },
+    "trigger": "schedule",
+    "schedule": {
+     "slot": "2026-11-27T11:00:00Z",
+     "tier": "t2",
+     "every": "1h"
+    }
+   },
+   "status": {
+    "phase": "Failed",
+    "message": "capture step 1 failed: pg_dump: error: connection to server failed: FATAL: password authentication failed",
+    "startedAt": "2026-11-27T11:00:05Z",
+    "steps": [
+     {
+      "index": 1,
+      "phase": "capture",
+      "state": "Failed",
+      "job": "yk-backup-p11-c1-a1",
+      "attempt": 1,
+      "startedAt": "2026-11-27T11:00:06Z",
+      "finishedAt": "2026-11-27T11:00:10Z",
+      "attempts": [
+       {
+        "pod": "yk-backup-p11-c1-a1-7xq2z",
+        "node": "node-a",
+        "startedAt": "2026-11-27T11:00:07Z",
+        "finishedAt": "2026-11-27T11:00:09Z",
+        "container": "capture",
+        "exitCode": 1,
+        "reason": "Error"
+       }
+      ],
+      "reason": "AuthenticationFailed",
+      "message": "pg_dump: error: connection to server failed: FATAL: password authentication failed"
+     }
+    ],
+    "finishedAt": "2026-11-27T11:02:30Z",
+    "reason": "AuthenticationFailed"
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "BackupTier",
+   "metadata": {
+    "name": "t2",
+    "uid": "tier-t2",
+    "creationTimestamp": "2026-11-01T09:00:00Z"
+   },
+   "spec": {
+    "captureEvery": "1h",
+    "planRef": "e2e",
+    "retentionRef": "e2e-rolling",
+    "restoreTests": [
+     {
+      "copies": "onlineOnly",
+      "every": "24h",
+      "select": [
+       "latest"
+      ]
+     },
+     {
+      "copies": "onlineOnly",
+      "every": "168h",
+      "select": [
+       "oldest"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "apiVersion": "batch/v1",
+   "kind": "Job",
+   "metadata": {
+    "name": "yk-backup-p11-c1-a1",
+    "namespace": "shop",
+    "uid": "job-pay-1100",
+    "creationTimestamp": "2026-11-27T11:00:06Z",
+    "labels": {
+     "yoink-backup.org/run": "backup-payments-1100",
+     "yoink-backup.org/step": "capture-1"
+    },
+    "ownerReferences": [
+     {
+      "apiVersion": "backup.yoink-backup.org/v1alpha2",
+      "kind": "Backup",
+      "name": "payments-20261127t1100z",
+      "uid": "backup-payments-1100",
+      "controller": true
+     }
+    ]
+   },
+   "spec": {
+    "template": {
+     "spec": {
+      "containers": [
+       {
+        "name": "capture",
+        "image": "registry.example/postgres-tools:17",
+        "command": [
+         "pg_dump"
+        ],
+        "args": [
+         "--format=custom",
+         "--file=/point/database.dump"
+        ]
+       }
+      ],
+      "initContainers": [
+       {
+        "name": "claim",
+        "image": "registry.example/yoink:v0.23.0",
+        "command": [
+         "/yoink"
+        ],
+        "args": [
+         "procedure-claim",
+         "--ticket",
+         "yk-backup-p11-c1-a1"
+        ]
+       },
+       {
+        "name": "install",
+        "image": "registry.example/yoink:v0.23.0",
+        "command": [
+         "/yoink"
+        ],
+        "args": [
+         "install",
+         "/tools/yoink"
+        ]
+       }
+      ]
+     }
+    }
+   },
+   "status": {
+    "startTime": "2026-11-27T11:00:06Z",
+    "failed": 1,
+    "conditions": [
+     {
+      "type": "Failed",
+      "status": "True",
+      "reason": "BackoffLimitExceeded",
+      "lastTransitionTime": "2026-11-27T11:02:30Z"
+     }
+    ]
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "Pod",
+   "metadata": {
+    "name": "yk-backup-p11-c1-a1-7xq2z",
+    "namespace": "shop",
+    "uid": "pod-pay-1100",
+    "creationTimestamp": "2026-11-27T11:00:06Z",
+    "labels": {
+     "batch.kubernetes.io/controller-uid": "job-pay-1100",
+     "batch.kubernetes.io/job-name": "yk-backup-p11-c1-a1"
+    },
+    "ownerReferences": [
+     {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "name": "yk-backup-p11-c1-a1",
+      "uid": "job-pay-1100",
+      "controller": true
+     }
+    ]
+   },
+   "spec": {
+    "containers": [
+     {
+      "name": "capture",
+      "image": "registry.example/postgres-tools:17"
+     }
+    ]
+   },
+   "status": {
+    "phase": "Failed",
+    "startTime": "2026-11-27T11:00:06Z",
+    "containerStatuses": [
+     {
+      "name": "capture",
+      "state": {
+       "terminated": {
+        "exitCode": 1,
+        "reason": "Error",
+        "startedAt": "2026-11-27T11:00:07Z",
+        "finishedAt": "2026-11-27T11:00:09Z"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "Event",
+   "metadata": {
+    "name": "payments-1100.1",
+    "namespace": "shop",
+    "creationTimestamp": "2026-11-27T11:00:05Z"
+   },
+   "involvedObject": {
+    "apiVersion": "backup.yoink-backup.org/v1alpha2",
+    "kind": "Backup",
+    "name": "payments-20261127t1100z",
+    "namespace": "shop",
+    "uid": "backup-payments-1100"
+   },
+   "type": "Normal",
+   "reason": "BackupStarted",
+   "message": "backup payments-20261127t1100z of payments started",
+   "firstTimestamp": "2026-11-27T11:00:05Z",
+   "lastTimestamp": "2026-11-27T11:00:05Z",
+   "count": 1,
+   "source": {
+    "component": "yoink-coordinator"
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "Event",
+   "metadata": {
+    "name": "payments-1100.2",
+    "namespace": "shop",
+    "creationTimestamp": "2026-11-27T11:00:06Z"
+   },
+   "involvedObject": {
+    "apiVersion": "backup.yoink-backup.org/v1alpha2",
+    "kind": "Backup",
+    "name": "payments-20261127t1100z",
+    "namespace": "shop",
+    "uid": "backup-payments-1100"
+   },
+   "type": "Normal",
+   "reason": "CaptureStarted",
+   "message": "capture step 1 (Job yk-backup-p11-c1-a1) started",
+   "firstTimestamp": "2026-11-27T11:00:06Z",
+   "lastTimestamp": "2026-11-27T11:00:06Z",
+   "count": 1,
+   "source": {
+    "component": "yoink-coordinator"
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "Event",
+   "metadata": {
+    "name": "payments-1100.3",
+    "namespace": "shop",
+    "creationTimestamp": "2026-11-27T11:02:30Z"
+   },
+   "involvedObject": {
+    "apiVersion": "backup.yoink-backup.org/v1alpha2",
+    "kind": "Backup",
+    "name": "payments-20261127t1100z",
+    "namespace": "shop",
+    "uid": "backup-payments-1100"
+   },
+   "type": "Warning",
+   "reason": "CaptureFailed",
+   "message": "capture step 1 (Job yk-backup-p11-c1-a1) failed: AuthenticationFailed: pg_dump: error: connection to server failed: FATAL: password authentication failed",
+   "firstTimestamp": "2026-11-27T11:02:30Z",
+   "lastTimestamp": "2026-11-27T11:02:30Z",
+   "count": 1,
+   "source": {
+    "component": "yoink-coordinator"
+   }
+  },
+  {
+   "apiVersion": "v1",
+   "kind": "Event",
+   "metadata": {
+    "name": "payments-1100.4",
+    "namespace": "shop",
+    "creationTimestamp": "2026-11-27T11:02:30Z"
+   },
+   "involvedObject": {
+    "apiVersion": "backup.yoink-backup.org/v1alpha2",
+    "kind": "DataSet",
+    "name": "payments",
+    "namespace": "shop",
+    "uid": "ds-shop-payments"
+   },
+   "type": "Warning",
+   "reason": "BackupFailed",
+   "message": "backup payments-20261127t1100z failed: AuthenticationFailed",
+   "firstTimestamp": "2026-11-27T11:02:30Z",
+   "lastTimestamp": "2026-11-27T11:02:30Z",
+   "count": 1,
+   "source": {
+    "component": "yoink-coordinator"
+   }
+  },
+  {
+   "apiVersion": "archive.yoink-backup.org/v1alpha1",
+   "kind": "StepLog",
+   "metadata": {
+    "name": "backup-payments-0800.capture-1.yk-backup-p08-c1-a1-k2m4p",
+    "namespace": "shop",
+    "creationTimestamp": "2026-11-27T08:01:10Z",
+    "labels": {
+     "yoink-backup.org/run": "backup-payments-0800",
+     "yoink-backup.org/step": "capture-1",
+     "yoink-backup.org/attempt": "yk-backup-p08-c1-a1-k2m4p"
+    }
+   },
+   "spec": {
+    "run": {
+     "kind": "Backup",
+     "name": "payments-20261127t0800z",
+     "uid": "backup-payments-0800"
+    },
+    "step": "capture-1",
+    "pod": "yk-backup-p08-c1-a1-k2m4p",
+    "node": "node-b",
+    "container": "step",
+    "bytes": 61,
+    "original": 61
+   },
+   "log": "2026-11-27T08:00:40Z pg_dump: dumped 12 tables of payments\n"
+  },
+  {
+   "apiVersion": "archive.yoink-backup.org/v1alpha1",
+   "kind": "RecoveryPoint",
+   "metadata": {
+    "name": "payments.20261127t080130z",
+    "namespace": "shop",
+    "creationTimestamp": "2026-11-27T08:01:30Z",
+    "labels": {
+     "yoink-backup.org/data-set": "payments",
+     "yoink-backup.org/kind": "postgres"
+    }
+   },
+   "spec": {
+    "dataSet": {
+     "name": "payments",
+     "exists": true,
+     "uid": "ds-shop-payments"
+    },
+    "id": "sha256:4f1d0c2a9b8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a392817065f4e",
+    "run": "20261127t080130z",
+    "started": "2026-11-27T08:00:30Z",
+    "finished": "2026-11-27T08:01:30Z",
+    "kind": "postgres",
+    "tier": "t2",
+    "program": "0.24.0",
+    "engine": {
+     "postgres": "17.6",
+     "tool": "pg_dump 17.6"
+    },
+    "size": 5242880,
+    "digest": "sha256:abababababababababababababababababababababababababababababababab",
+    "copies": [
+     {
+      "site": "region-a",
+      "bucket": "points-region-a",
+      "state": "Visible",
+      "lockedUntil": "2026-12-27T08:01:30Z"
+     },
+     {
+      "site": "region-b",
+      "bucket": "points-region-b",
+      "state": "Visible",
+      "lockedUntil": "2026-12-27T08:01:30Z"
+     }
+    ],
+    "registration": {
+     "dataSetUID": "ds-shop-payments",
+     "subject": {
+      "apiVersion": "stores.example.com/v1alpha1",
+      "kind": "PostgreSQLDatabase",
+      "name": "payments"
+     }
+    },
+    "madeBy": {
+     "kind": "Backup",
+     "name": "payments-20261127t0800z"
+    }
+   },
+   "files": [
+    {
+     "path": "database.dump",
+     "bytes": 5242000,
+     "sha256": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
+    },
+    {
+     "path": "globals.sql",
+     "bytes": 880,
+     "sha256": "sha256:2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e"
+    }
+   ]
+  },
+  {
+   "apiVersion": "archive.yoink-backup.org/v1alpha1",
+   "kind": "RecoveryPoint",
+   "metadata": {
+    "name": "payments.20261120t080110z",
+    "namespace": "shop",
+    "creationTimestamp": "2026-11-20T08:01:10Z",
+    "labels": {
+     "yoink-backup.org/data-set": "payments",
+     "yoink-backup.org/kind": "postgres"
+    }
+   },
+   "spec": {
+    "dataSet": {
+     "name": "payments",
+     "exists": true,
+     "uid": "ds-shop-payments"
+    },
+    "id": "sha256:3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c",
+    "run": "20261120t080110z",
+    "started": "2026-11-20T08:00:20Z",
+    "finished": "2026-11-20T08:01:10Z",
+    "kind": "postgres",
+    "tier": "t2",
+    "program": "0.24.0",
+    "engine": {
+     "postgres": "17.6",
+     "tool": "pg_dump 17.6"
+    },
+    "size": 5100000,
+    "digest": "sha256:abababababababababababababababababababababababababababababababab",
+    "copies": [
+     {
+      "site": "region-a",
+      "bucket": "points-region-a",
+      "state": "Visible",
+      "lockedUntil": "2026-12-20T08:01:10Z"
+     },
+     {
+      "site": "region-b",
+      "bucket": "points-region-b",
+      "state": "MissingParts",
+      "lockedUntil": "2026-12-20T08:01:10Z"
+     }
+    ],
+    "registration": {
+     "dataSetUID": "ds-shop-payments",
+     "subject": {
+      "apiVersion": "stores.example.com/v1alpha1",
+      "kind": "PostgreSQLDatabase",
+      "name": "payments"
+     }
+    },
+    "madeBy": {
+     "kind": "Backup",
+     "name": "payments-20261120t0800z"
+    }
+   }
+  },
+  {
+   "apiVersion": "archive.yoink-backup.org/v1alpha1",
+   "kind": "RecoveryPoint",
+   "metadata": {
+    "name": "orders.20261127t110108z",
+    "namespace": "shop",
+    "creationTimestamp": "2026-11-27T11:00:40Z",
+    "labels": {
+     "yoink-backup.org/data-set": "orders",
+     "yoink-backup.org/kind": "postgres"
+    }
+   },
+   "spec": {
+    "dataSet": {
+     "name": "orders",
+     "exists": true,
+     "uid": "ds-shop-orders"
+    },
+    "id": "sha256:82769ab69273feed51af01f6072ccace6a6598804f966c5a94d84aeb04dc122b",
+    "run": "20261127t110108z",
+    "started": "2026-11-27T11:00:10Z",
+    "finished": "2026-11-27T11:00:40Z",
+    "kind": "postgres",
+    "tier": "t2",
+    "program": "0.24.0",
+    "engine": {
+     "postgres": "17.6",
+     "tool": "pg_dump 17.6"
+    },
+    "size": 993000,
+    "digest": "sha256:abababababababababababababababababababababababababababababababab",
+    "copies": [
+     {
+      "site": "region-a",
+      "bucket": "points-region-a",
+      "state": "Visible",
+      "lockedUntil": "2026-12-27T11:00:40Z"
+     },
+     {
+      "site": "region-b",
+      "bucket": "points-region-b",
+      "state": "Unverified"
+     }
+    ],
+    "registration": {
+     "dataSetUID": "ds-shop-orders",
+     "subject": {
+      "apiVersion": "stores.example.com/v1alpha1",
+      "kind": "PostgreSQLDatabase",
+      "name": "orders"
+     }
+    },
+    "madeBy": {
+     "kind": "Backup",
+     "name": "orders-20261127t1100z"
+    }
+   }
+  },
+  {
+   "apiVersion": "archive.yoink-backup.org/v1alpha1",
+   "kind": "RecoveryPoint",
+   "metadata": {
+    "name": "orders.20261126t110030z",
+    "namespace": "shop",
+    "creationTimestamp": "2026-11-26T11:00:30Z",
+    "labels": {
+     "yoink-backup.org/data-set": "orders",
+     "yoink-backup.org/kind": "postgres"
+    }
+   },
+   "spec": {
+    "dataSet": {
+     "name": "orders",
+     "exists": true,
+     "uid": "ds-shop-orders"
+    },
+    "id": "sha256:4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d",
+    "run": "20261126t110030z",
+    "started": "2026-11-26T11:00:05Z",
+    "finished": "2026-11-26T11:00:30Z",
+    "kind": "postgres",
+    "tier": "t2",
+    "program": "0.24.0",
+    "engine": {
+     "postgres": "17.6",
+     "tool": "pg_dump 17.6"
+    },
+    "size": 990000,
+    "digest": "sha256:abababababababababababababababababababababababababababababababab",
+    "copies": [
+     {
+      "site": "region-a",
+      "bucket": "points-region-a",
+      "state": "Visible",
+      "lockedUntil": "2026-12-26T11:00:30Z"
+     }
+    ]
+   }
+  },
+  {
+   "apiVersion": "archive.yoink-backup.org/v1alpha1",
+   "kind": "RecoveryPoint",
+   "metadata": {
+    "name": "carts.20261020t030015z",
+    "namespace": "shop",
+    "creationTimestamp": "2026-10-20T03:00:15Z",
+    "labels": {
+     "yoink-backup.org/data-set": "carts",
+     "yoink-backup.org/kind": "postgres"
+    }
+   },
+   "spec": {
+    "dataSet": {
+     "name": "carts",
+     "exists": true,
+     "uid": "ds-shop-carts"
+    },
+    "id": "sha256:5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+    "run": "20261020t030015z",
+    "started": "2026-10-20T03:00:05Z",
+    "finished": "2026-10-20T03:00:15Z",
+    "kind": "postgres",
+    "tier": "t2",
+    "program": "0.24.0",
+    "engine": {
+     "postgres": "17.6",
+     "tool": "pg_dump 17.6"
+    },
+    "size": 12000,
+    "digest": "sha256:abababababababababababababababababababababababababababababababab",
+    "copies": [
+     {
+      "site": "region-a",
+      "bucket": "points-region-a",
+      "state": "Visible",
+      "lockedUntil": "2026-11-30T03:00:15Z"
+     }
+    ],
+    "registration": {
+     "dataSetUID": "ds-carts-earlier",
+     "subject": {
+      "apiVersion": "stores.example.com/v1alpha1",
+      "kind": "PostgreSQLDatabase",
+      "name": "carts-legacy"
+     }
+    }
+   }
+  },
+  {
+   "apiVersion": "archive.yoink-backup.org/v1alpha1",
+   "kind": "RecoveryPoint",
+   "metadata": {
+    "name": "invoices.20261101t020050z",
+    "namespace": "shop",
+    "creationTimestamp": "2026-11-01T02:00:50Z",
+    "labels": {
+     "yoink-backup.org/data-set": "invoices",
+     "yoink-backup.org/kind": "postgres"
+    }
+   },
+   "spec": {
+    "dataSet": {
+     "name": "invoices",
+     "exists": false
+    },
+    "id": "sha256:6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f",
+    "run": "20261101t020050z",
+    "started": "2026-11-01T02:00:10Z",
+    "finished": "2026-11-01T02:00:50Z",
+    "kind": "postgres",
+    "tier": "t2",
+    "program": "0.24.0",
+    "engine": {
+     "postgres": "17.6",
+     "tool": "pg_dump 17.6"
+    },
+    "size": 2048000,
+    "digest": "sha256:abababababababababababababababababababababababababababababababab",
+    "copies": [
+     {
+      "site": "region-a",
+      "bucket": "points-region-a",
+      "state": "Visible",
+      "lockedUntil": "2026-12-01T02:00:50Z"
+     },
+     {
+      "site": "region-b",
+      "bucket": "points-region-b",
+      "state": "Visible",
+      "lockedUntil": "2026-12-01T02:00:50Z"
+     }
+    ],
+    "registration": {
+     "dataSetUID": "ds-shop-invoices",
+     "subject": {
+      "apiVersion": "stores.example.com/v1alpha1",
+      "kind": "PostgreSQLDatabase",
+      "name": "invoices"
+     }
+    },
+    "madeBy": {
+     "kind": "Backup",
+     "name": "invoices-20261101t0200z"
+    }
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "BackupTier",
+   "metadata": {
+    "name": "t0"
+   },
+   "spec": {
+    "captureEvery": "4h"
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "BackupTier",
+   "metadata": {
+    "name": "t1"
+   },
+   "spec": {
+    "captureEvery": "4h"
+   }
+  }
+ ],
+ "logs": {
+  "artifact-keeper/postgresql-backup-29929426-x7k2p/worker": "2026-11-27T10:46:01Z dump started\n2026-11-27T10:46:39Z 48211337 bytes written to region-a\n2026-11-27T10:46:41Z backup 20261127t104603z complete\n",
+  "signin/postgresql-backup-29929436-q9w4m/worker": "2026-11-27T11:56:02Z dump started\n2026-11-27T11:57:09Z upload to region-a failed: connection reset by peer\n2026-11-27T11:57:10Z backup failed in step upload\n",
+  "relay-engine/relay-backup-29929558-m2n8d/worker": "2026-11-27T11:58:01Z dump started\n",
+  "shop/yk-backup-p11-c1-a1-7xq2z/capture": "2026-11-27T11:00:07Z pg_dump: error: connection to server failed: FATAL: password authentication failed\n"
+ }
+}

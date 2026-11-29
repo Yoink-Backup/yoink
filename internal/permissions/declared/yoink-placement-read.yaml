@@ -1,0 +1,5 @@
+# The administrator's placement as the copier, the age reader and the drills read it on every pass (internal/placement's
+# Read, `yoink copier`, `reader`, `archive-drill`, `point-files`, `point-record`): a list of each of its five
+# cluster-scoped kinds. The hosting binds it to their accounts. internal/placement's tests of Read record its requests.
+cluster:
+  - {apiGroups: [backup.yoink-backup.org], resources: [backuptiers, backupplans, backupsites, backupstores, retentionstrategies], verbs: [list]}

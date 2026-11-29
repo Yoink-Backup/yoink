@@ -1,0 +1,38 @@
+# The coordinator (internal/coordinator, `yoink coordinator`): `namespace` is its journal's namespace. Its
+# package's tests record every request of its Runner and Scheduler (never the tests' own fixtures and checks);
+# requests of the process around them (leader election, Events) are declared by hand.
+cluster:
+  - {apiGroups: [backup.yoink-backup.org], resources: [backuptiers], verbs: [get, list]}
+  - {apiGroups: [backup.yoink-backup.org], resources: [datasets], verbs: [get, list]}
+  - {apiGroups: [backup.yoink-backup.org], resources: [datasets/status], verbs: [patch]}
+  - {apiGroups: [backup.yoink-backup.org], resources: [backups], verbs: [get, list, create, delete, patch]}
+  - {apiGroups: [backup.yoink-backup.org], resources: [backups/status], verbs: [update]}
+  - {apiGroups: [backup.yoink-backup.org], resources: [restores], verbs: [get, list, create, delete]}
+  - {apiGroups: [backup.yoink-backup.org], resources: [restores/status], verbs: [update]}
+  - {apiGroups: [backup.yoink-backup.org], resources: [backupenrollmentpolicies], verbs: [list]}
+  - apiGroups: [backup.yoink-backup.org]
+    resources: [backupprocedures, clusterbackupprocedures, backupruntimes, clusterbackupruntimes, recoverytargetprofiles, clusterrecoverytargetprofiles]
+    verbs: [get]
+  - {apiGroups: [backup.yoink-backup.org], resources: [clusterbackupgrants, clusterbindingformats, clusterrecoveryservices, recoveryservices], verbs: [get]}
+  - {apiGroups: [""], resources: [namespaces], verbs: [get]}
+  - {apiGroups: [""], resources: [serviceaccounts], verbs: [create]}
+  - {apiGroups: [""], resources: [serviceaccounts], verbs: [get], resourceNames: [yoink-step, yoink-prepare, yoink-seal, yoink-fetch, yoink-target]}
+  - {apiGroups: [""], resources: [persistentvolumeclaims], verbs: [get, create, delete]}
+  - {apiGroups: [""], resources: [configmaps], verbs: [get, create, delete]}
+  - {apiGroups: [""], resources: [secrets], verbs: [get, create, delete, deletecollection]}
+  - {apiGroups: [""], resources: [pods], verbs: [get, list, create, delete, deletecollection]}
+  - {apiGroups: [""], resources: [pods/log], verbs: [get]}
+  - {apiGroups: [""], resources: [services], verbs: [get, create, delete]}
+  - {apiGroups: [""], resources: [events], verbs: [create, patch]}
+  - {apiGroups: [batch], resources: [jobs], verbs: [get, create, update, delete]}
+  - {apiGroups: [snapshot.storage.k8s.io], resources: [volumesnapshots], verbs: [get, create, delete]}
+  - {apiGroups: [rbac.authorization.k8s.io], resources: [rolebindings], verbs: [create]}
+  - {apiGroups: [rbac.authorization.k8s.io], resources: [rolebindings], verbs: [get], resourceNames: [yoink-step, yoink-prepare]}
+  - {apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles], verbs: [bind], resourceNames: [yoink-step-claim-pods]}
+  - {apiGroups: [archive.yoink-backup.org], resources: [steplogs], verbs: [create, deletecollection]}
+namespace:
+  - {apiGroups: [coordination.k8s.io], resources: [leases], verbs: [get, list, create, update, delete]}
+  - {apiGroups: [""], resources: [secrets], verbs: [list]}
+  - {apiGroups: [rbac.authorization.k8s.io], resources: [rolebindings], verbs: [get]}
+  - {apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles], verbs: [bind], resourceNames: [yoink-step-claim-tickets]}
+subjects: [get, list]

@@ -1,0 +1,32 @@
+# The Python of this repository: the scripts of its pipeline (scripts/) and their tests (tests/), standard
+# library only, and the console's browser tests (tests/browser), which drive it with Playwright. The program itself is Go.
+[project]
+name = "yoink-tools"
+version = "0"
+description = "The scripts and checks of the yoink program's pipeline"
+requires-python = ">=3.15"
+dependencies = []
+
+[tool.ruff]
+target-version = "py313"
+line-length = 130
+src = ["scripts", "tests"]
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = ["D", "CPY", "COM812", "ISC001", "T201", "EM101", "EM102", "TRY003", "ANN401"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["PT009", "PT027", "FBT001", "FBT003", "E501", "S101", "PLR2004", "S603", "S607", "S105", "INP001", "PLR0913", "PLR0917"]
+"scripts/**" = ["S603", "S310", "INP001", "E501", "S104"]
+
+[tool.mypy]
+strict = true
+python_version = "3.13"
+mypy_path = "scripts:tests/browser"
+
+[tool.pytest.ini_options]
+minversion = "9.0"
+testpaths = ["tests"]
+pythonpath = ["scripts", "tests", "tests/browser"]
+addopts = ["--import-mode=importlib", "-p", "no:cacheprovider", "-ra"]

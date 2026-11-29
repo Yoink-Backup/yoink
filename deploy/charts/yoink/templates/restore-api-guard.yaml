@@ -1,0 +1,54 @@
+# Preserve subject authorization when the procedure API or its reviewer is withdrawn.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: yoink-procedure-restore-access
+  annotations: {argocd.argoproj.io/sync-wave: "-2"}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    matchPolicy: Exact
+    resourceRules:
+      - {apiGroups: [backup.yoink-backup.org], apiVersions: [v1alpha2], operations: [CREATE, UPDATE], resources: [restores]}
+  matchConditions:
+    - name: procedure-request
+      expression: {{ include "yoink.procedureRestoreMatch" . | quote }}
+  validations:
+    - expression: {{ true | toString | quote }}
+      message: The procedure restore reviewer must be enabled to create or update this request.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: yoink-procedure-restore-access
+  annotations: {argocd.argoproj.io/sync-wave: "-2"}
+spec:
+  policyName: yoink-procedure-restore-access
+  validationActions: [Deny]
+---
+# The earlier engine's store requests (a Restore that names no DataSet by dataSetRef) are gone with its controller:
+# nothing would act on one, so nobody makes one, in any version and whatever their rights. Retained ones stay readable
+# and may be deleted.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: yoink-store-requests-retired
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: {{ include "yoink.apiGroups" $ }}, apiVersions: ["*"], operations: [CREATE], resources: [restores]}
+  validations:
+    - expression: has(dyn(object.spec).dataSetRef)
+      messageExpression: >-
+        'Restore ' + request.namespace + '/' + request.name + ' is a store request of the earlier engine, which is gone:
+        restore a DataSet (spec.dataSetRef) instead (the yoink chart)'
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: yoink-store-requests-retired
+spec:
+  policyName: yoink-store-requests-retired
+  validationActions: [Deny]

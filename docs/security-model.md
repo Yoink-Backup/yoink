@@ -1,0 +1,86 @@
+# Security model
+
+## Overview
+
+A backup platform holds every application's data and the means to bring it back, so a weakness in it is a weakness in
+all of them. This page states the boundaries Yoink! keeps, what enforces each one and how you can check it. The
+[hosting contract](hosting-contract.md) lists what your platform must provide for them to hold. Report a way across
+one of them privately ([SECURITY.md](../SECURITY.md)).
+
+## Boundaries
+
+| Boundary | Enforced by |
+| --- | --- |
+| No key in a cluster can delete a backup | Compliance locks on every bucket; writers only add objects (`If-None-Match: *`); the copier never deletes or replaces an object and sends no lock headers |
+| Data is encrypted before it leaves its namespace | The seal Job encrypts each part with age in the data's namespace; the broker hands out presigned PUTs, never a key |
+| A namespace reaches only its own backups | The broker reads the namespace from the caller's ServiceAccount token (TokenReview) and grants only that namespace's objects, for one run |
+| A cluster reads and writes only its own backups | Each cluster's broker key writes only its own prefix and site; the copier and reader keys are per site |
+| Restore targets change nothing | Zero-egress network policy, no ServiceAccount token, and a fail-closed isolation check from inside the target |
+| Only the coordinator runs the platform's Jobs | Admission policies reserve the step, seal, fetch, prepare and target accounts, their bindings, Jobs and Pods |
+| A person acts as themselves | The command line, the console and the MCP server act only with the person's own token; the cluster's RBAC and audit log decide and record |
+| No call-home | The program contacts only the stores and APIs you configure: no telemetry, no update check |
+
+## Keys and encryption
+
+Every part of a point is an age file encrypted to two recipients: the trust zone's escrow key, whose private half is
+never in a cluster, and the namespace's key, which the broker derives (HKDF-SHA-256) from the cluster's restore master
+for the scheduled restore tests. The manifest holds no data and no secret, only sizes and SHA-256 digests. A disaster
+restore needs the escrow key, a reading key for the buckets and the binary: no cluster, no secret store, no sign-in.
+
+Steps hold no storage key. The broker holds the cluster's writer key and signs requests for one object at a time:
+uploads only for a seal of a `Backup` that finished its capture, reads only while an unfinished `Restore` names the
+point.
+
+## Restore targets
+
+A restore test runs restored data, which may contain anything the app ever stored, including its credentials. The
+target must not be able to use them. Three layers hold it:
+
+1. **Network policy.** The chart's isolation policy (AdminNetworkPolicy, Cilium or NetworkPolicy, see the
+   [hosting contract](hosting-contract.md#network-isolation)) admits only the step Pods on the services' ports and lets
+   targets reach nothing, not even DNS.
+2. **No identity.** A target Pod mounts no ServiceAccount token.
+3. **Proof.** Before a service starts, `yoink isolation-check` (`internal/isolation`) runs as its first init container.
+   It sends DNS queries over UDP and TCP to the cluster's DNS servers, connects to the API server and to every endpoint
+   of the coordinator's `--isolation-probe` flags, each within 2 s, and looks for a mounted token. Only checks that
+   reached nothing count as passed: a check that reached a host, found a token, could not tell or left no readable
+   report fails the Restore as `TargetNotIsolated` before any restore step runs. `status.isolation` records the outcome
+   and every check.
+
+!!! note
+    The check is what makes the network policy verifiable: if your network plugin does not enforce the chosen
+    provider's policies, every drill fails with `TargetNotIsolated` instead of restoring into a reachable target.
+
+## Admission and authorization
+
+- **Restore admission** lets a person create a `Restore` only if Kubernetes allows that same person to update the store
+  the DataSet protects. It stamps the data set's identity onto the request; the coordinator restores only points of that
+  identity, and the dispatcher releases a step only while the current DataSet is of it.
+- **Step tickets.** A step's Job starts only after the coordinator issues a one-use ticket (a Lease in the journal
+  namespace). An admission policy lets a step account claim only a ticket issued to it, once, for its own Pod.
+- **Reserved accounts.** Admission policies reserve `yoink-step`, `yoink-seal`, `yoink-fetch`, `yoink-prepare` and
+  `yoink-target`, their bindings, Jobs and Pods to the coordinator.
+- **Tiers.** Only platform admins may write tiers, plans, sites, stores and retention strategies; app operators choose a
+  tier by annotation.
+- **Switching an app to restored data** is always a person's act under their own identity. The platform's identities
+  never stop an app or change what it serves.
+
+## Roles
+
+Every Kubernetes request a component makes is declared in `internal/permissions/declared`, and every package's tests
+fail on a request their roles do not grant. The chart's roles are generated from those declarations, so they grant
+exactly what the code uses. Review the coordinator's role in particular: it reads Secrets and creates Jobs, Pods,
+Services, RoleBindings and Secrets in the namespaces it protects.
+
+## Logs
+
+A step's tool writes its error output to the step's container; its standard output carries data and goes only where
+the procedure says. The coordinator keeps each attempt's log as a `StepLog` of the archive API, encrypted in a log bucket
+outside the cluster's state, readable only by a person who may read the namespace's Pod logs. Exclude the step and
+target containers from your cluster's log shipping: their output may quote data.
+
+## Further reading
+
+- [Concepts](concepts.md)
+- [Hosting contract](hosting-contract.md)
+- [Reference](reference.md)

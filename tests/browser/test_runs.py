@@ -1,0 +1,413 @@
+"""The Runs list and a run's page: every backup, restore test and restore in scope, filtered by the URL, and one layout for
+a run of either engine with its outcome, why it started, what it backs up or restores, its steps with their Jobs,
+attempts and logs, the same from a terminal and its object. Where the platform lacks a fact the page says so."""
+
+from __future__ import annotations
+
+import re
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+from conftest import KEYCLOAK_ONLY, OPERATOR, following, open_context, pick
+from playwright.sync_api import Browser, Page, expect
+
+if TYPE_CHECKING:
+    from conftest import Console
+
+FAILED_BACKUP = "/clusters/east/namespaces/shop/runs/payments-20261127t1100z"
+PASSED_TEST = "/clusters/east/namespaces/shop/runs/orders-test-latest-20261127t1000z"
+FAILED_DRILL = "/clusters/east/namespaces/wiki/runs/postgresql-drill-20261126"
+RUNNING_RESTORE = "/clusters/east/namespaces/signin/runs/postgresql-beside-20261127"
+EARLIER_BACKUP = "/clusters/east/namespaces/signin/runs/postgresql-backup-29929436"
+
+
+def runs(page: Page) -> list[str]:
+    names = page.locator("#runs tbody th .run-name").all_text_contents()
+    return [name.strip() for name in names]
+
+
+def query(page: Page) -> dict[str, list[str]]:
+    return parse_qs(urlsplit(page.url).query)
+
+
+def test_the_runs_list_every_kind_with_its_outcome_and_why(page: Page) -> None:
+    page.goto("/runs?cluster=east")
+    names = runs(page)
+    for name in (
+        "payments-20261127t1100z",
+        "orders-test-latest-20261127t1000z",
+        "postgresql-drill-20261126",
+        "postgresql-beside-20261127",
+        "postgresql-backup-29929436",
+    ):
+        assert name in names
+    failed = page.locator("#runs tr", has=page.locator(".run-name", has_text="payments-20261127t1100z"))
+    expect(failed.get_by_role("link", name="Backup")).to_have_attribute("href", FAILED_BACKUP)
+    expect(failed.locator("td[data-label=Outcome]")).to_contain_text("The step could not sign in to the data store.")
+    expect(failed.locator("td[data-label=Why]")).to_contain_text("Schedule, slot")
+    expect(failed).to_have_class(re.compile(r"\bproblem\b"))
+    test = page.locator("#runs tr", has=page.locator(".run-name", has_text="orders-test-latest"))
+    expect(test.get_by_role("link")).to_contain_text(["Restore test"])
+    expect(test.locator(".badge")).to_have_text("Passed")
+    running = page.locator("#runs tr", has=page.locator(".run-name", has_text="postgresql-beside-20261127"))
+    expect(running.locator(".badge")).to_have_text("Running · step 2 of 3")
+    expect(running.locator("td[data-label=Why]")).to_have_text("oidc:anna: check the migration of 26 Nov")
+
+
+def test_the_runs_filters_live_in_the_url_and_apply_at_once(page: Page, browser: Browser, console: Console) -> None:
+    page.goto("/runs?cluster=east")
+    pick(page.get_by_role("combobox", name="Kind"), "backup")
+    page.wait_for_url(re.compile(r"kind=backup"))
+    pick(page.get_by_role("combobox", name="Outcome"), "failed")
+    page.wait_for_url(re.compile(r"outcome=failed"))
+    assert query(page) == {"cluster": ["east"], "kind": ["backup"], "outcome": ["failed"]}
+    assert sorted(runs(page)) == ["payments-20261127t1100z", "postgresql-backup-29929436"]
+    other = open_context(browser, console, OPERATOR).new_page()
+    other.goto(page.url)
+    expect(other.get_by_role("combobox", name="Kind")).to_have_value("backup")
+    assert sorted(runs(other)) == sorted(runs(page))
+    other.context.close()
+
+
+def test_runs_filter_by_starter_and_date(page: Page) -> None:
+    page.goto("/runs?cluster=east&by=person")
+    names = runs(page)
+    assert "postgresql-beside-20261127" in names
+    assert "payments-20261127t1100z" not in names
+    page.goto("/runs?cluster=east&from=2099-01-01")
+    expect(page.locator("#runs")).to_have_count(0)
+    expect(page.locator(".empty-state")).to_contain_text("No run matches the filters")
+
+
+def test_an_unknown_filter_value_is_shown_not_replaced(page: Page) -> None:
+    page.goto("/runs?cluster=east&kind=nightly&from=yesterday")
+    expect(page.get_by_role("combobox", name="Kind")).to_have_value("nightly")
+    expect(page.get_by_role("combobox", name="Kind").locator("option:checked")).to_have_text("nightly (unknown)")
+    expect(page.locator("main")).to_contain_text("“nightly”, which this page does not know")
+    expect(page.locator("main")).to_contain_text("“yesterday”")
+
+
+def test_the_runs_of_a_data_set_name_it_and_widen_again(page: Page) -> None:
+    page.goto("/runs?cluster=east&namespace=shop&dataset=payments")
+    assert sorted(runs(page)) == ["payments-20261127t0800z", "payments-20261127t1100z"]
+    page.get_by_role("link", name=re.compile("Data set: payments")).click()
+    expect(page).to_have_url(re.compile(r"/runs\?cluster=east&namespace=shop$"))
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("/restores?cluster=east", r"/runs\?cluster=east$"),
+        ("/clusters/east/restores?namespace=signin", r"/runs\?cluster=east&namespace=signin$"),
+        ("/restores?cluster=east#restore-wiki/postgresql-drill-20261126", re.escape(FAILED_DRILL) + "$"),
+        ("/restores#restore-east/signin/postgresql-beside-20261127", re.escape(RUNNING_RESTORE) + "$"),
+        (
+            "/clusters/east/runs/detail?namespace=shop&dataset=payments&backup=payments-20261127t1100z",
+            re.escape(FAILED_BACKUP) + "$",
+        ),
+        (
+            "/clusters/east/runs/detail?namespace=signin&dataset=postgresql&job=postgresql-backup-29929436&uid=job-kc-backup",
+            re.escape(EARLIER_BACKUP) + "$",
+        ),
+    ],
+)
+def test_links_from_before_open_the_runs(page: Page, old: str, new: str) -> None:
+    page.goto(old)
+    expect(page).to_have_url(re.compile(new))
+
+
+def test_a_failed_procedure_backup_says_where_and_why(page: Page) -> None:
+    page.goto(FAILED_BACKUP)
+    expect(page).to_have_title("Failed · payments-20261127t1100z · Yoink!")
+    expect(page.get_by_role("heading", level=1)).to_have_text("payments-20261127t1100z")
+    expect(page.locator(".breadcrumbs li")).to_have_text(["Runs", "east", "shop", "payments-20261127t1100z"])
+    expect(page.locator("#main-menu [aria-current=page]")).to_have_text("Runs")
+    banner = page.locator(".banner.fail")
+    expect(banner).to_contain_text("at step 1, “Capture step 1”")
+    expect(banner.locator("pre")).to_contain_text("capture step 1 failed: pg_dump: error: connection to server failed")
+    step = page.locator("#step-1")
+    expect(step).to_have_attribute("open", "")
+    expect(step).to_contain_text('"pg_dump" "--format=custom" "--file=/point/database.dump"')
+    expect(step.locator("table.attempts")).to_contain_text("yk-backup-p11-c1-a1-7xq2z")
+    expect(step.locator("td[data-label=Exit]")).to_contain_text("1 from capture")
+    expect(step.locator("td[data-label=Node]")).to_have_text("node-a")
+    expect(step.locator("summary").first).to_contain_text("4 s")
+    expect(step.locator("pre.log")).to_contain_text("password authentication failed")
+    # the tier rule the scheduler recorded on the run
+    expect(page.locator("#why-title + p")).to_contain_text("The schedule started it, for the slot of")
+    expect(page.locator("#why-title + p")).to_contain_text("of tier T2, which backs up every hour.")
+    expect(page.locator("main")).to_contain_text("The copy to the second region happens after the backup")
+
+
+def test_a_run_page_ends_with_the_terminal_and_its_object(page: Page) -> None:
+    page.goto(FAILED_BACKUP)
+    terminal = page.locator("details", has_text="The same from a terminal")
+    expect(terminal).not_to_have_attribute("open", "")
+    terminal.locator("summary").click()
+    expect(terminal).to_contain_text("kubectl --context east-admin -n shop get backup payments-20261127t1100z -o yaml")
+    raw = page.locator("details", has_text="Raw object")
+    raw.locator("summary").click()
+    expect(raw.locator("pre")).to_contain_text("kind: Backup")
+    expect(raw.locator("pre")).not_to_contain_text("managedFields")
+
+
+def test_a_passed_restore_test_groups_its_steps_by_phase(page: Page) -> None:
+    page.goto(PASSED_TEST)
+    expect(page).to_have_title("Passed · orders-test-latest-20261127t1000z · Yoink!")
+    expect(page.locator(".banner.ok")).to_contain_text("passed its checks")
+    expect(page.locator("h3.phase")).to_have_text(["Fetch", "Target", "Restore", "Verify"])
+    expect(page.locator("details.step summary .step-title")).to_have_text(
+        ["Fetch and check the point", "Start the target", "Restore step 1", "Verify step 1"]
+    )
+    expect(page.locator("details.step[open]")).to_have_count(0)
+    expect(page.locator("#why-title + p")).to_contain_text("Rule 1 of tier T2 started it, for the slot of")
+    expect(page.locator("#why-title + p")).to_contain_text(": it tests a restore of the newest point every day.")
+
+
+def test_a_running_restore_opens_its_running_step(page: Page) -> None:
+    page.goto(RUNNING_RESTORE)
+    expect(page).to_have_title(re.compile(r"^Running · step 2 of 3 · postgresql-beside-20261127"))
+    expect(page.locator(".banner.run")).to_contain_text("Running · step 2 of 3")
+    expect(page.locator("#step-2")).to_have_attribute("open", "")
+    expect(page.locator("#step-3 .badge")).to_have_text("Waiting")
+    expect(page.locator("#why-title + p")).to_contain_text("oidc:anna requested it")
+    expect(page.locator(".card .reason-given")).to_have_text("Their reason: “check the migration of 26 Nov”")
+
+
+def test_a_link_to_a_step_opens_it(page: Page) -> None:
+    page.goto(PASSED_TEST + "#step-2")
+    expect(page.locator("#step-2")).to_have_attribute("open", "")
+    expect(page.locator("#step-2")).to_be_in_viewport()
+
+
+def test_a_run_that_is_gone_keeps_its_name(page: Page) -> None:
+    response = page.goto("/clusters/east/namespaces/shop/runs/long-gone")
+    assert response is not None
+    assert response.status == 404
+    expect(page.get_by_role("heading", level=1)).to_have_text("long-gone")
+    expect(page.locator(".banner")).to_contain_text("This run is not here")
+    expect(page.locator("#main-menu [aria-current=page]")).to_have_text("Runs")
+
+
+def test_a_change_patches_the_run_in_place_and_keeps_a_step_the_person_opened(page: Page, console: Console) -> None:
+    page.goto(RUNNING_RESTORE)
+    following(page)
+    first = page.locator("#step-1")
+    first.locator("summary").click()
+    expect(first).to_have_attribute("open", "")
+    restore = console.clusters["east"].find("Restore", "signin", "postgresql-beside-20261127")
+    steps = restore["status"]["steps"]
+    steps[1] = {**steps[1], "state": "Succeeded", "finished": steps[1]["started"]}
+    steps[2] = {**steps[2], "state": "Running", "started": steps[1]["started"]}
+    console.clusters["east"].update(
+        "Restore", "signin", "postgresql-beside-20261127", {"status": {**restore["status"], "steps": steps}}
+    )
+    expect(page.locator("#step-2 .badge")).to_have_text("Done")
+    expect(page.locator("#step-3")).to_have_attribute("open", "")
+    expect(first).to_have_attribute("open", "")
+    expect(page).to_have_title(re.compile(r"^Running · step 3"))
+
+
+def test_a_namespace_only_operator_reads_the_runs_of_their_namespace(browser: Browser, console: Console) -> None:
+    context = open_context(browser, console, KEYCLOAK_ONLY)
+    page = context.new_page()
+    page.goto(RUNNING_RESTORE)
+    expect(page.get_by_role("heading", level=1)).to_have_text("postgresql-beside-20261127")
+    response = page.goto(FAILED_BACKUP)
+    assert response is not None
+    assert response.status == 403
+    expect(page.locator(".banner")).to_contain_text("You may not read this run")
+    context.close()
+
+
+@pytest.mark.parametrize("path", ["/runs?cluster=east", FAILED_BACKUP, RUNNING_RESTORE])
+def test_the_runs_fit_a_phone(phone: Page, path: str) -> None:
+    phone.goto(path)
+    assert phone.evaluate("document.documentElement.scrollWidth") <= 390
+
+
+def test_a_classified_failure_says_it_in_plain_words_and_what_to_do(page: Page) -> None:
+    page.goto(FAILED_BACKUP)
+    banner = page.locator(".banner.fail")
+    expect(banner).to_contain_text("In plain words: The step could not sign in to the data store.")
+    expect(banner).to_contain_text(
+        "What to do: Check the credential the step's grant provides and whether the data store accepts it."
+    )
+    expect(banner.locator("pre")).to_contain_text("password authentication failed")
+    expect(banner).not_to_contain_text("no classification")
+    said = banner.locator("pre").text_content() or ""
+    assert said.count("password authentication failed") == 1, "the tool's line once"
+    step = page.locator("#step-1")
+    expect(step).to_contain_text("The step could not sign in to the data store.")
+    expect(step).to_contain_text("AuthenticationFailed")
+    page.goto("/runs?cluster=east&kind=backup&outcome=failed")
+    row = page.locator("#runs tr", has=page.locator(".run-name", has_text="payments-20261127t1100z"))
+    expect(row.locator("td[data-label=Outcome]")).to_contain_text("The step could not sign in to the data store.")
+
+
+def test_an_unclassified_failure_says_so_once(page: Page) -> None:
+    page.goto(FAILED_DRILL)
+    expect(page.locator(".banner.fail")).to_contain_text("The platform gave no classification")
+    expect(page.locator("#step-3")).not_to_contain_text("In plain words")
+
+
+def test_a_runs_events_are_listed_newest_first_and_verbatim(page: Page, console: Console) -> None:
+    page.goto(FAILED_BACKUP)
+    following(page)
+    events = page.locator("#events tbody tr")
+    expect(events).to_have_count(3)
+    expect(events.first).to_contain_text("CaptureFailed")
+    expect(events.first).to_contain_text("failed: AuthenticationFailed: pg_dump: error: connection to server failed")
+    expect(events.last).to_contain_text("BackupStarted")
+    expect(page.locator("#events")).not_to_contain_text("BackupFailed")  # the data set's Events belong to the data set
+    now = page.evaluate("new Date().toISOString().slice(0, 19) + 'Z'")
+    console.clusters["east"].add(
+        {
+            "apiVersion": "v1",
+            "kind": "Event",
+            "metadata": {"name": "payments-1100.9", "namespace": "shop", "creationTimestamp": now},
+            "involvedObject": {
+                "apiVersion": "backup.yoink-backup.org/v1alpha2",
+                "kind": "Backup",
+                "name": "payments-20261127t1100z",
+                "namespace": "shop",
+            },
+            "type": "Normal",
+            "reason": "Noted",
+            "message": "a later word",
+            "firstTimestamp": now,
+            "lastTimestamp": now,
+            "count": 1,
+        }
+    )
+    expect(events).to_have_count(4)
+    expect(events.first).to_contain_text("a later word")
+
+
+def test_a_run_shows_events_only_to_who_may_list_them(browser: Browser, console: Console) -> None:
+    # the person's right to list Events decides, asked before any Event is read: no table, no error
+    console.clusters["east"].denied[OPERATOR] = frozenset({"events"})
+    context = open_context(browser, console, OPERATOR)
+    page = context.new_page()
+    events: list[str] = []
+    page.on("request", lambda request: events.append(request.url) if "events=" in request.url else None)
+    page.goto(FAILED_BACKUP)
+    expect(page.locator("#events .gap")).to_have_text(
+        "Events need the right to list Events in shop; the steps above carry the same facts from the run's status."
+    )
+    expect(page.locator("#events table")).to_have_count(0)
+    following(page)
+    assert not [url for url in events if "events=Backup" in url], "the page follows no Events it may not read"
+    page.goto("/clusters/east/namespaces/shop/datasets/payments?tab=events")
+    expect(page.locator("#events .gap")).to_have_text(
+        "Events need the right to list Events in shop; the conditions above carry the same facts."
+    )
+    context.close()
+
+
+def test_a_steps_preparation_is_folded_below_its_command(page: Page) -> None:
+    page.goto(FAILED_BACKUP)
+    step = page.locator("#step-1")
+    expect(step.locator(".step-body > dl.kv > dt", has_text="Command")).to_have_count(1)
+    expect(step.locator(".step-body > dl.kv > dd").filter(has_text='"pg_dump"')).to_have_count(1)
+    preparation = step.locator("details.preparation")
+    expect(preparation.locator("summary")).to_have_text("2 containers run before it: claim, install")
+    expect(preparation).not_to_have_attribute("open", "")
+    expect(preparation).to_contain_text('"/yoink" "install" "/tools/yoink"')
+
+
+def test_the_next_slot_is_never_in_the_past(page: Page) -> None:
+    page.goto(FAILED_BACKUP)
+    stamp = page.locator(".why", has_text="Next:").locator("time").get_attribute("datetime")
+    assert stamp is not None
+    assert datetime.fromisoformat(stamp) > datetime.now(UTC)
+
+
+def test_a_run_without_events_says_why_without_naming_an_engine(page: Page) -> None:
+    page.goto(PASSED_TEST)
+    expect(page.locator("#events .gap")).to_have_text("No Events are on this run: the cluster keeps Events for an hour.")
+
+
+SEALED_BACKUP = "/clusters/east/namespaces/shop/runs/payments-20261127t0800z"
+
+
+def test_a_steps_kept_log_shows_once_its_pod_is_gone(page: Page) -> None:
+    page.goto(SEALED_BACKUP)
+    step = page.locator("#step-1")
+    expect(step.locator("h4", has_text="Log")).to_have_text("Kept log of yk-backup-p08-c1-a1-k2m4p / step")
+    expect(step.locator("pre.log")).to_have_text("2026-11-27T08:00:40Z pg_dump: dumped 12 tables of payments")
+    expect(step).to_contain_text("The platform kept this log when the attempt ended; it stays as long as the run.")
+    expect(step).to_contain_text(
+        "This Job is no longer in the cluster, so its command and attempts are not shown; the platform kept its log, below."
+    )
+
+
+def test_a_kept_log_needs_the_right_to_read_pod_logs(browser: Browser, console: Console) -> None:
+    console.clusters["east"].denied[OPERATOR] = frozenset({"steplogs"})
+    page = open_context(browser, console, OPERATOR).new_page()
+    page.goto(SEALED_BACKUP)
+    expect(page.locator("#step-1 .gap").last).to_have_text("Kept logs need the right to read pod logs in shop.")
+    page.context.close()
+
+
+def test_a_kept_log_says_when_the_archive_does_not_answer(page: Page, console: Console) -> None:
+    console.clusters["east"].unavailable.add("steplogs")
+    page.goto(SEALED_BACKUP)
+    expect(page.locator("#step-1 .gap").last).to_have_text(
+        "The archive of step logs does not answer, so this step's kept log is not shown."
+    )
+
+
+def test_a_running_step_never_shows_an_earlier_attempts_kept_log(page: Page, console: Console) -> None:
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cluster = console.clusters["east"]
+    cluster.add(
+        {
+            "apiVersion": "backup.yoink-backup.org/v1alpha2",
+            "kind": "Backup",
+            "metadata": {"name": "orders-retry", "namespace": "shop", "uid": "backup-orders-retry", "creationTimestamp": now},
+            "spec": {"dataSetRef": {"name": "orders"}, "trigger": "request"},
+            "status": {
+                "phase": "Running",
+                "startedAt": now,
+                "steps": [{"index": 1, "phase": "capture", "state": "Running", "job": "yk-o-r-c1-a2", "attempt": 2}],
+            },
+        }
+    )
+    cluster.add(
+        {
+            "apiVersion": "archive.yoink-backup.org/v1alpha1",
+            "kind": "StepLog",
+            "metadata": {
+                "name": "backup-orders-retry.capture-1.yk-o-r-c1-a1-x",
+                "namespace": "shop",
+                "creationTimestamp": now,
+                "labels": {"yoink-backup.org/run": "backup-orders-retry", "yoink-backup.org/step": "capture-1"},
+            },
+            "spec": {
+                "run": {"kind": "Backup", "name": "orders-retry", "uid": "backup-orders-retry"},
+                "step": "capture-1",
+                "pod": "yk-o-r-c1-a1-x",
+                "container": "step",
+                "bytes": 20,
+                "original": 20,
+            },
+            "log": "the first attempt's\n",
+        }
+    )
+    page.goto("/clusters/east/namespaces/shop/runs/orders-retry")
+    expect(page.locator("#step-1")).not_to_contain_text("Kept log")
+    expect(page.locator("#step-1")).not_to_contain_text("the first attempt's")
+
+
+def test_an_empty_kept_log_says_so(page: Page, console: Console) -> None:
+    kept = console.clusters["east"].find("StepLog", "shop", "backup-payments-0800.capture-1.yk-backup-p08-c1-a1-k2m4p")
+    console.clusters["east"].update(
+        "StepLog", "shop", kept["metadata"]["name"], {"log": "", "spec": {**kept["spec"], "bytes": 0, "original": 0}}
+    )
+    page.goto(SEALED_BACKUP)
+    step = page.locator("#step-1")
+    expect(step.locator("pre.log")).to_have_count(0)
+    expect(step).to_contain_text("The platform kept this step's log; its container wrote nothing to it.")

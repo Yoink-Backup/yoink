@@ -1,0 +1,11 @@
+# The restore reviewer (internal/restoreadmission, `yoink restore-admission`): it resolves a Restore's DataSet,
+# its source and an into's target with internal/enrollment and asks the API server whether the caller may act on them.
+# Its package's tests and internal/enrollment's tests of the resolvers it uses record its requests.
+cluster:
+  - {apiGroups: [backup.yoink-backup.org], resources: [datasets], verbs: [get, list]}
+  - {apiGroups: [backup.yoink-backup.org], resources: [backupenrollmentpolicies], verbs: [list]}
+  - {apiGroups: [backup.yoink-backup.org], resources: [backuptiers], verbs: [list]}
+  - {apiGroups: [backup.yoink-backup.org], resources: [backupprocedures, clusterbackupprocedures], verbs: [get]}
+  - {apiGroups: [""], resources: [namespaces], verbs: [get]}
+  - {apiGroups: [authorization.k8s.io], resources: [subjectaccessreviews], verbs: [create]}
+subjects: [get, list]

@@ -1,0 +1,201 @@
+# The checks of every pull request and of main: the same as the hosting pipeline's (.gitlab-ci.yml), in the same images
+# by digest, each job starting one program. Nothing here publishes; publish.yml does, for main only.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  GOFLAGS: -mod=readonly
+  GOTOOLCHAIN: local
+  CGO_ENABLED: "0"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_ROOT_USER_ACTION: ignore
+
+jobs:
+  go:
+    name: go (${{ matrix.check }})
+    runs-on: ubuntu-24.04
+    container: golang:1.27.4@sha256:5f1b98fa02fe396ebce2a0227a0e08309e11792915b9dd2e1f71053d7e7e6666
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [format, vet, staticcheck, unit, licenses]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: the checkout belongs to another user than the container's
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: format
+        if: matrix.check == 'format'
+        run: python3 scripts/check_format.py
+      - name: vet
+        if: matrix.check == 'vet'
+        run: go vet ./...
+      - name: staticcheck
+        if: matrix.check == 'staticcheck'
+        run: go tool staticcheck ./...
+      - name: unit tests with the race detector
+        if: matrix.check == 'unit'
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race -count=1 ./...
+      - name: licences of the modules
+        if: matrix.check == 'licenses'
+        run: python3 scripts/check_licenses.py --notices dist/THIRD_PARTY_NOTICES
+
+  python:
+    name: python (${{ matrix.check }})
+    runs-on: ubuntu-24.04
+    container: python:3.15.2@sha256:e4bc83a3314d078d651f06c8440e9a03ba892ee2f6577437f174abd8731fb343
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [lint, typecheck, tests, public-tree, lock, release]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: the checkout belongs to another user than the container's
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: the development lock, by hash
+        if: contains(fromJSON('["lint", "typecheck", "tests"]'), matrix.check)
+        run: 'pip install --only-binary=:all: --require-hashes --no-deps --requirement requirements-dev.txt'
+      - name: ruff format
+        if: matrix.check == 'lint'
+        run: ruff format --check .
+      - name: ruff check
+        if: matrix.check == 'lint'
+        run: ruff check --output-format github .
+      - name: mypy
+        if: matrix.check == 'typecheck'
+        run: mypy scripts tests
+      - name: pytest
+        if: matrix.check == 'tests'
+        run: pytest -n 4 --ignore=tests/browser
+      - name: nothing internal in the tree
+        if: matrix.check == 'public-tree'
+        run: python3 scripts/check_public_tree.py
+      - name: the lock files
+        if: matrix.check == 'lock'
+        run: python3 scripts/check_lock.py
+      - name: the changelog fragments
+        if: matrix.check == 'release'
+        run: python3 scripts/check_release.py
+
+  secrets:
+    runs-on: ubuntu-24.04
+    container:
+      image: zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - name: the checkout belongs to another user than the container's
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: gitleaks over the history
+        run: gitleaks git --redact --no-banner .
+
+  dco:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: every commit signed off (CONTRIBUTING.md)
+        run: python3 scripts/check_dco.py "${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
+
+  build:
+    name: build (${{ matrix.platform }})
+    runs-on: ubuntu-24.04
+    container: golang:1.27.4@sha256:5f1b98fa02fe396ebce2a0227a0e08309e11792915b9dd2e1f71053d7e7e6666
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, windows/amd64, windows/arm64]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: the checkout belongs to another user than the container's
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: build
+        run: python3 scripts/build_release.py --only ${{ matrix.platform }}
+      - name: nothing internal and no private key in the binary
+        run: python3 scripts/check_public_binary.py
+      - name: the binary starts
+        if: matrix.platform == 'linux/amd64'
+        run: ./dist/yoink_0.0.0-ci_linux_amd64 version
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: matrix.platform == 'linux/amd64'
+        with:
+          name: dist-linux-amd64
+          path: dist/
+          retention-days: 7
+
+  # the web console's browser tests on the linux/amd64 binary, in the Playwright image of the locked Playwright release
+  browser:
+    needs: build
+    runs-on: ubuntu-24.04
+    container: mcr.microsoft.com/playwright/python:v1.65.2-noble@sha256:38dd67fc654b56b3cba611e4c8eb71cd33750e1cd29eea2a5dc00b484817a75f
+    env:
+      YOINK_DIST: dist
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: the checkout belongs to another user than the container's
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: dist-linux-amd64
+          path: dist
+      - name: the binary is executable
+        run: chmod +x dist/yoink_0.0.0-ci_linux_amd64
+      - name: the browser lock, by hash
+        run: 'pip install --only-binary=:all: --require-hashes --no-deps --requirement requirements-browser.txt'
+      - name: pytest
+        run: pytest -n 2 tests/browser
+
+  # the chart's lint and its tests (internal/chart), which render it with helm for every isolation provider
+  chart:
+    runs-on: ubuntu-24.04
+    container: golang:1.27.4@sha256:5f1b98fa02fe396ebce2a0227a0e08309e11792915b9dd2e1f71053d7e7e6666
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: azure/setup-helm@b9e51907a09c216f16ebe8536097933489208112 # v4.3.0
+        with:
+          version: v3.18.4
+      - name: helm lint
+        run: helm lint --strict deploy/charts/yoink -f deploy/charts/yoink/ci/example-values.yaml
+      - name: the chart's tests
+        run: go test ./internal/chart && go test -run TestThisBuildAcceptsTheChartsDeployment .
+
+  images:
+    name: image (${{ matrix.image }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {image: yoink, context: ., file: Dockerfile}
+          - {image: yoink-api, context: ., file: images/yoink-api/Dockerfile}
+          - {image: yoink-postgres17-runtime, context: ., file: procedures/postgres/Dockerfile}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+      - name: build, push nothing
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          platforms: linux/amd64
+          push: false
+          build-args: |
+            SOURCE_COMMIT=${{ github.sha }}
+            SOURCE_URL=${{ github.server_url }}/${{ github.repository }}
+            VERSION=0.0.0-ci

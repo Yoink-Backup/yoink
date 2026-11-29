@@ -1,0 +1,63 @@
+# A complete example of the values a hosting sets (docs/quickstart.md), which the chart's tests render
+cluster: {name: lab}
+image: {digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111"}
+apiImage: {digest: "sha256:2222222222222222222222222222222222222222222222222222222222222222"}
+escrow:
+  recipients: [age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p]
+storeKinds:
+  database: {group: stores.example.com, version: v1, resource: postgresqldatabases, kind: PostgreSQLDatabase}
+  instance: {group: stores.example.com, version: v1, resource: postgresqlinstances, kind: PostgreSQLInstance}
+  bucket: {group: stores.example.com, version: v1, resource: buckets, kind: Bucket}
+  annotations:
+    restoreDatabases: stores.example.com/restore-databases
+    restoreDatabase: stores.example.com/restore-database
+    releaseDatabase: stores.example.com/release-database
+    serveDatabase: stores.example.com/serve-database
+    database: stores.example.com/database
+storageCatalog:
+  captureSite: site-a
+  sites:
+    - name: site-a
+      failureDomain: region-a
+      region: region-a
+      endpoint: https://s3.region-a.example.com
+      writerBindingRef: yoink-writer
+      stores:
+        - {class: points, days: 30, bucket: yoink-points-site-a}
+        - {class: objects, days: 60, bucket: yoink-objects-site-a}
+        - {class: records, days: 730, bucket: yoink-records-site-a}
+    - name: site-b
+      failureDomain: region-b
+      region: region-b
+      endpoint: https://s3.region-b.example.com
+      writerBindingRef: yoink-copier
+      stores:
+        - {class: points, days: 30, bucket: yoink-points-site-b}
+        - {class: objects, days: 60, bucket: yoink-objects-site-b}
+        - {class: records, days: 730, bucket: yoink-records-site-b}
+  plans:
+    two-sites:
+      copies:
+        - {name: primary, siteRef: site-a, storeClass: points, from: [capture]}
+        - {name: remote, siteRef: site-b, storeClass: points, from: [primary]}
+      recordCopies:
+        - {siteRef: site-a, storeClass: records}
+        - {siteRef: site-b, storeClass: records}
+      requiredIndependentDomains: 2
+  retentionStrategies:
+    rolling-30d:
+      engine: calendar/v1
+      windows:
+        - {select: {everySealedPoint: true}, keepFor: 30d, copies: [primary, remote]}
+  tiers:
+    standard: {interval: 24h, planRef: two-sites, retentionRef: rolling-30d, restoreTest: {interval: 168h, select: [latest]}}
+coordinator:
+  isolationProbes: [object-storage=s3.region-a.example.com:443]
+archive:
+  bucket: yoink-logs-site-a
+enrollment:
+  clusterSubjectReads:
+    - {group: stores.example.com, resource: postgresqldatabases}
+networkPolicy:
+  apiServer: {cidrs: [10.96.0.1/32], port: 443}
+  objectStorage: {cidrs: [192.0.2.0/24]}

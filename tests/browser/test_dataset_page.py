@@ -1,0 +1,230 @@
+"""A data set's page: its state in plain words with the run that decided it, its backups and restore tests with when the
+next ones are due and why then, where its copies lie and the tasks it supports; its runs; and its conditions and Events,
+the Events only to who may list them. Its tab lives in the URL; a tab the page does not have is shown as such."""
+
+from __future__ import annotations
+
+import re
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
+
+from conftest import KEYCLOAK_ONLY, OPERATOR, following, open_context
+from playwright.sync_api import Browser, Page, expect
+
+if TYPE_CHECKING:
+    from conftest import Console
+
+PAYMENTS = "/clusters/east/namespaces/shop/datasets/payments"
+KEYCLOAK = "/clusters/east/namespaces/signin/datasets/postgresql"
+FAILED_BACKUP = "/clusters/east/namespaces/shop/runs/payments-20261127t1100z"
+
+
+def next_slot(every: timedelta) -> str:
+    """The start of the slot after the current one, as the coordinator counts slots: from midnight UTC of 1 Jan 1970."""
+    now = datetime.now(UTC).timestamp()
+    step = every.total_seconds()
+    return datetime.fromtimestamp((now // step + 1) * step, UTC).strftime("%-d %b %H:%M")
+
+
+def utc(stamp: str) -> str:
+    """A fixture's time as the page shows it: "27 Nov 13:00 UTC"."""
+    return datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).strftime("%-d %b %H:%M") + " UTC"
+
+
+def test_a_data_set_has_its_own_page_with_one_name(page: Page) -> None:
+    page.goto("/datasets?cluster=east&namespace=shop")
+    page.locator('tbody[data-subject="shop/payments"]').get_by_role("link", name="payments", exact=True).click()
+    page.wait_for_url(re.compile(re.escape(PAYMENTS) + "$"))
+    expect(page.get_by_role("heading", level=1)).to_have_text("payments")
+    expect(page).to_have_title("payments · Yoink!")
+    crumbs = page.get_by_role("navigation", name="Breadcrumb")
+    expect(crumbs.get_by_role("link", name="Data sets")).to_have_attribute("href", "/datasets")
+    expect(crumbs.get_by_role("link", name="east")).to_have_attribute("href", "/datasets?cluster=east")
+    expect(crumbs.get_by_role("link", name="shop")).to_have_attribute("href", "/datasets?cluster=east&namespace=shop")
+    expect(crumbs.locator("[aria-current=page]")).to_have_text("payments")
+    expect(page.get_by_role("navigation", name="Main").get_by_role("link", name="Data sets")).to_have_attribute(
+        "aria-current", "page"
+    )
+    expect(page.locator(".heading .sub")).to_have_text("PostgreSQL database payments · shop · east · tier T2")
+
+
+def test_the_summary_says_the_state_and_what_comes_next(page: Page, console: Console) -> None:
+    status = console.clusters["east"].find("DataSet", "shop", "payments")["status"]
+    page.goto(PAYMENTS)
+    state = page.locator("#state")
+    expect(state.locator("h2")).to_have_text("Backup failed")
+    expect(state).to_contain_text("The step could not sign in to the data store.")
+    expect(state.get_by_role("link", name="The run and its log")).to_have_attribute("href", FAILED_BACKUP)
+    backups = page.locator("#backups")
+    expect(backups.locator("dd").nth(0)).to_contain_text("Failed")
+    expect(backups.locator("dd").nth(0).get_by_role("link")).to_have_attribute("href", FAILED_BACKUP)
+    expect(backups.locator("dd").nth(0)).to_contain_text("The schedule started it, for the slot of")
+    # as the coordinator's scheduler recorded it on the data set
+    expect(backups.locator("dd").nth(1)).to_contain_text(utc(status["nextBackup"]["at"]))
+    expect(backups.locator("dd").nth(1).locator(".why")).to_have_text(
+        "Why then: tier T2 backs up every hour, at fixed slots counted from midnight UTC."
+    )
+    expect(backups.locator("dd").nth(1).locator(".skipped")).to_have_text(
+        f"The slot of {utc(status['skippedSlot']['slot'])} passed without a backup: payments-20261127t0800z had not finished."
+    )
+    expect(backups.locator("dd").nth(1).locator(".skipped").get_by_role("link")).to_have_attribute(
+        "href", "/clusters/east/namespaces/shop/runs/payments-20261127t0800z"
+    )
+    expect(backups.locator("dd").nth(2)).to_contain_text("sha256:4f1d0c2a9b8e")
+    expect(backups.locator("dd").nth(2).get_by_role("link").first).to_have_attribute(
+        "href", "/clusters/east/namespaces/shop/runs/payments-20261127t0800z"
+    )
+    tests = page.locator("#restore-tests")
+    expect(tests.locator("dd").nth(0)).to_have_text("No restore test has run yet.")
+    # the scheduler recorded no next restore test here: the console counts it from the tier's rule
+    expect(tests.locator("dd").nth(1)).to_contain_text(next_slot(timedelta(days=1)) + " UTC")
+    expect(tests.locator("dd").nth(1).locator(".why")).to_have_text(
+        "Why then: tier T2 tests a restore of the newest point every day, at fixed slots counted from midnight UTC."
+    )
+    expect(page.locator("#copies .gap")).to_have_text("Where the copies of a data set lie is not reported yet.")
+    how = page.get_by_role("complementary", name="How do I")
+    expect(how).to_contain_text("find out why a backup failed?")
+    expect(how.get_by_role("link", name="The run and its log")).to_have_attribute("href", FAILED_BACKUP)
+
+
+def test_a_restore_test_and_the_running_backup_are_on_the_summary(page: Page, console: Console) -> None:
+    page.goto("/clusters/east/namespaces/shop/datasets/orders")
+    following(page)
+    expect(page.locator("#state h2")).to_have_text("Protected")
+    tests = page.locator("#restore-tests")
+    expect(tests.locator("dd").nth(0).get_by_role("link")).to_have_attribute(
+        "href", "/clusters/east/namespaces/shop/runs/orders-test-latest-20261127t1000z"
+    )
+    expect(tests.locator("dd").nth(0)).to_contain_text("Passed")
+    expect(tests.locator("dd").nth(0)).to_contain_text("Rule 1 of tier T2 started it")
+    status = console.clusters["east"].find("DataSet", "shop", "orders")["status"]
+    expect(tests.locator("dd").nth(1)).to_contain_text(utc(status["nextRestoreTest"]["at"]))
+    expect(tests.locator("dd").nth(1).locator(".why")).to_have_text(
+        "Why then: rule 1 of tier T2 tests a restore of the newest point every day, at fixed slots counted from midnight UTC."
+    )
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    console.clusters["east"].add(
+        {
+            "apiVersion": "backup.yoink-backup.org/v1alpha2",
+            "kind": "Backup",
+            "metadata": {"name": "orders-manual", "namespace": "shop", "creationTimestamp": now},
+            "spec": {"dataSetRef": {"name": "orders"}, "trigger": "request"},
+            "status": {
+                "phase": "Running",
+                "startedAt": now,
+                "steps": [{"index": 1, "phase": "capture", "state": "Running", "job": "yk-o-m-c1-a1", "attempt": 1}],
+            },
+        }
+    )
+    running = page.locator("#state .running")
+    expect(running).to_contain_text("Running · step 1")
+    expect(running.get_by_role("link")).to_have_attribute("href", "/clusters/east/namespaces/shop/runs/orders-manual")
+    expect(page.locator("#state h2")).to_have_text("Protected")  # activity is no health state
+    waiting = {"slot": status["nextBackup"]["at"], "blockedBy": "orders-manual"}
+    console.clusters["east"].update("DataSet", "shop", "orders", {"status": {**status, "waitingSlot": waiting}})
+    expect(page.locator("#backups dd").nth(1).locator(".waiting")).to_have_text(
+        f"The backup of the slot of {utc(waiting['slot'])} waits for orders-manual, which has not finished; it starts once that one ends."
+    )
+    # a restore test the cluster refused to create: its slot, class and refusal, and what to do
+    refused = {
+        "slot": status["nextBackup"]["at"],
+        "rule": 1,
+        "class": "AdmissionRefused",
+        "message": "denied the request: a right is missing",
+    }
+    console.clusters["east"].update("DataSet", "shop", "orders", {"status": {**status, "refusedRestoreTest": refused}})
+    refusal = page.locator("#restore-tests .refused")
+    expect(refusal).to_contain_text(
+        f"The restore test of the slot of {utc(refused['slot'])} did not start: the cluster refused to create it (AdmissionRefused), rule 1 of its tier."
+    )
+    expect(refusal).to_contain_text("The refusal said: denied the request: a right is missing")
+    expect(refusal).to_contain_text("Tell the platform's operators.")
+
+
+def test_the_tabs_live_in_the_url(page: Page) -> None:
+    page.goto(PAYMENTS)
+    tabs = page.get_by_role("navigation", name="payments")
+    expect(tabs.get_by_role("link")).to_have_text(["Summary", "Recovery points", "Runs", "Conditions and events"])
+    expect(tabs.get_by_role("link", name="Summary")).to_have_attribute("aria-current", "page")
+    tabs.get_by_role("link", name="Runs").click()
+    page.wait_for_url(re.compile(r"\?tab=runs$"))
+    expect(tabs.get_by_role("link", name="Runs")).to_have_attribute("aria-current", "page")
+    expect(page.locator("#runs tbody .run-name")).to_have_text(["payments-20261127t1100z", "payments-20261127t0800z"])
+    tabs.get_by_role("link", name="Conditions and events").click()
+    page.wait_for_url(re.compile(r"\?tab=events$"))
+    expect(page.locator("#conditions")).to_contain_text("Registered")
+    events = page.locator("#events tbody tr")
+    expect(events).to_have_count(1)
+    expect(events.first).to_contain_text("BackupFailed")
+    expect(page.locator("#events")).to_contain_text("Each run's own Events are on its page.")
+
+
+def test_a_tab_the_page_does_not_have_is_shown_as_such(page: Page) -> None:
+    page.goto(PAYMENTS + "?tab=definition")
+    expect(page.locator(".banner.warn")).to_have_text(
+        "This link names the tab “definition”, which this page does not have; it shows the summary."
+    )
+    expect(page.locator("#backups")).to_be_visible()
+    expect(page.get_by_role("navigation", name="payments").locator("[aria-current]")).to_have_count(0)
+
+
+def test_a_data_sets_events_only_to_who_may_list_them(browser: Browser, console: Console) -> None:
+    console.clusters["east"].denied[OPERATOR] = frozenset({"events"})
+    page = open_context(browser, console, OPERATOR).new_page()
+    page.goto(PAYMENTS + "?tab=events")
+    expect(page.locator("#events .gap")).to_have_text(
+        "Events need the right to list Events in shop; the conditions above carry the same facts."
+    )
+    expect(page.locator("#events table")).to_have_count(0)
+    page.context.close()
+
+
+def test_a_data_set_that_is_not_there_keeps_its_name(page: Page) -> None:
+    response = page.goto("/clusters/east/namespaces/shop/datasets/gone")
+    assert response is not None
+    assert response.status == 404
+    expect(page.get_by_role("heading", level=1)).to_have_text("gone")
+    expect(page.locator(".banner")).to_contain_text("Cluster east has no data set gone in namespace shop.")
+    expect(page.get_by_role("link", name="The data sets of shop")).to_have_attribute(
+        "href", "/datasets?cluster=east&namespace=shop"
+    )
+
+
+def test_a_data_set_the_person_may_not_read_says_so(browser: Browser, console: Console) -> None:
+    page = open_context(browser, console, KEYCLOAK_ONLY).new_page()
+    response = page.goto(PAYMENTS)
+    assert response is not None
+    assert response.status == 403
+    expect(page.get_by_role("heading", level=1)).to_have_text("payments")
+    expect(page.locator(".banner")).to_contain_text("answered forbidden")
+    page.context.close()
+
+
+def test_no_protection_is_claimed_before_a_backup_completes(page: Page, console: Console) -> None:
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    console.clusters["east"].add(
+        {
+            "apiVersion": "backup.yoink-backup.org/v1alpha2",
+            "kind": "Backup",
+            "metadata": {"name": "carts-first", "namespace": "shop", "creationTimestamp": now},
+            "spec": {"dataSetRef": {"name": "carts"}, "trigger": "schedule"},
+            "status": {"phase": "Running", "startedAt": now},
+        }
+    )
+    page.goto("/clusters/east/namespaces/shop/datasets/carts")
+    expect(page.locator("#state h2")).to_have_text("No backup yet")
+    expect(page.locator("#state")).to_contain_text("Its first backup runs now.")
+
+
+def test_a_data_set_that_is_not_registered_gets_no_next_run(page: Page, console: Console) -> None:
+    carts = console.clusters["east"].find("DataSet", "shop", "carts")
+    enrollment = {**carts["status"]["enrollment"], "state": "Conflict"}
+    console.clusters["east"].update("DataSet", "shop", "carts", {"status": {**carts["status"], "enrollment": enrollment}})
+    page.goto("/clusters/east/namespaces/shop/datasets/carts")
+    expect(page.locator("#state h2")).to_have_text("Registration problem")
+    expect(page.locator("#backups dd").nth(1)).to_have_text(
+        "None: the platform schedules no backup of a data set that is not registered."
+    )
+    expect(page.locator("#restore-tests dd").nth(1)).to_have_text(
+        "None: the platform schedules no restore test of a data set that is not registered."
+    )

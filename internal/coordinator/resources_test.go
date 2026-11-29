@@ -1,0 +1,66 @@
+package coordinator
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	core "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// A namespace whose ResourceQuota bounds limits.cpu and limits.memory (as a hosting's application namespaces often have) admits a Pod only
+// when each of its containers declares both limits and both requests: the API server refuses the Pod otherwise ("failed
+// quota: must specify limits.cpu"), and a step, a seal, a fetch or a target never starts. So every container the
+// coordinator starts in a DataSet's namespace is bounded in CPU and memory.
+func TestEveryContainerTheCoordinatorStartsDeclaresItsLimitsAndRequests(t *testing.T) {
+	owner := metav1.OwnerReference{APIVersion: "backup.yoink-backup.org/v1alpha2", Kind: "Backup", Name: "orders-run", UID: "backup-uid"}
+	platform := "registry.example/yoink@sha256:" + strings.Repeat("c", 64)
+	step := stepJob()
+	step.Resources = DefaultStepResources
+	stepBuilt, err := step.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seal, err := SealJob{
+		Namespace: "shop", Name: "orders-run-seal", Owner: owner, PlatformImage: platform, Broker: "http://broker:8080",
+		DataSet: "orders", Backup: "orders-run", Tier: "t2", Interval: 24 * time.Hour, SealConfigMap: "orders-run-seal",
+		RunVolumeClaim: "orders-run", Deadline: time.Hour,
+	}.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fetch, err := FetchJob{
+		Namespace: "shop", Name: "orders-drill-fetch", Owner: owner, PlatformImage: platform, Broker: "http://broker:8080",
+		DataSet: "orders", Point: "sha256:" + strings.Repeat("e", 64), RunVolumeClaim: "orders-drill", Deadline: time.Hour,
+	}.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var svc ServiceSpec
+	svc.Port, svc.DataPath, svc.WritablePaths = 5432, "/var/lib/postgresql/data", []string{"/tmp"}
+	svc.Readiness.Exec = []string{"pg_isready"}
+	check, err := (&Runner{PlatformImage: platform, Isolation: testIsolation()}).isolationContainer(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := servicePod(svc, "orders-drill-target", "shop", "registry.example/pg@"+runtimeDigest, check, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pods := map[string]core.PodSpec{
+		"step": stepBuilt.Spec.Template.Spec, "seal": seal.Spec.Template.Spec, "fetch": fetch.Spec.Template.Spec, "target": target.Spec,
+	}
+	for kind, pod := range pods {
+		for _, c := range append(append([]core.Container{}, pod.InitContainers...), pod.Containers...) {
+			for _, name := range []core.ResourceName{core.ResourceCPU, core.ResourceMemory} {
+				if _, ok := c.Resources.Limits[name]; !ok {
+					t.Errorf("%s container %s declares no %s limit", kind, c.Name, name)
+				}
+				if _, ok := c.Resources.Requests[name]; !ok {
+					t.Errorf("%s container %s declares no %s request", kind, c.Name, name)
+				}
+			}
+		}
+	}
+}

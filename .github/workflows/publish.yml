@@ -1,0 +1,222 @@
+# The snapshot build of every push to main (docs/releasing.md): the images ghcr.io/yoink-backup/yoink,
+# ghcr.io/yoink-backup/yoink-api and the procedures' runtimes (procedures/) tagged main-<short commit> and the moving tag main, the chart as the OCI artifact
+# oci://ghcr.io/yoink-backup/charts/yoink of version 0.0.0-main.g<short commit>, and the binaries' SBOMs, notices and
+# checksums as the run's artifact and as attestations of the images. No release and no version tag: those come later.
+name: publish
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+env:
+  GOFLAGS: -mod=readonly
+  GOTOOLCHAIN: local
+  CGO_ENABLED: "0"
+  REGISTRY: ghcr.io
+  OWNER: yoink-backup
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      short: ${{ steps.version.outputs.short }}
+    steps:
+      - id: version
+        name: the snapshot's version
+        run: |
+          short="${GITHUB_SHA::7}"
+          echo "short=$short" >> "$GITHUB_OUTPUT"
+          echo "version=0.0.0-main.g$short" >> "$GITHUB_OUTPUT"
+
+  # the binaries of every platform, their checksums, the SBOM of each program (of the linux/amd64 binary the images hold)
+  # and the notices of the modules compiled into them
+  binaries:
+    needs: snapshot
+    runs-on: ubuntu-24.04
+    container: golang:1.27.4@sha256:5f1b98fa02fe396ebce2a0227a0e08309e11792915b9dd2e1f71053d7e7e6666
+    env:
+      VERSION: ${{ needs.snapshot.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: the checkout belongs to another user than the container's
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: build every platform
+        run: python3 scripts/build_release.py --version "$VERSION"
+      - name: nothing internal and no private key in the binaries
+        run: python3 scripts/check_public_binary.py
+      - name: the archive API server, built as its image builds it
+        run: go build -trimpath -buildvcs=false -ldflags "-s -w -buildid= -X main.version=${VERSION}" -o build/yoink-api ./cmd/yoink-api
+      - name: the SBOM of yoink
+        run: python3 scripts/sbom.py "dist/yoink_${VERSION}_linux_amd64" --name yoink --version "$VERSION" --output sbom/yoink.cdx.json
+      - name: the SBOM of yoink-api
+        run: python3 scripts/sbom.py build/yoink-api --name yoink-api --version "$VERSION" --output sbom/yoink-api.cdx.json
+      - name: the notices of yoink
+        run: python3 scripts/check_licenses.py --packages . --notices dist/THIRD_PARTY_NOTICES
+      - name: the notices of yoink-api
+        run: python3 scripts/check_licenses.py --packages ./cmd/yoink-api --notices sbom/yoink-api.THIRD_PARTY_NOTICES
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: yoink-${{ needs.snapshot.outputs.version }}
+          path: |
+            dist/
+            sbom/
+          retention-days: 90
+
+  images:
+    name: image (${{ matrix.image }})
+    needs: [snapshot, binaries]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      matrix:
+        include:
+          - {image: yoink, file: Dockerfile}
+          - {image: yoink-api, file: images/yoink-api/Dockerfile}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: yoink-${{ needs.snapshot.outputs.version }}
+          path: artifact
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+      - uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3.4.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: push
+        name: build and push
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          platforms: linux/amd64
+          push: true
+          provenance: mode=max
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.OWNER }}/${{ matrix.image }}:main-${{ needs.snapshot.outputs.short }}
+            ${{ env.REGISTRY }}/${{ env.OWNER }}/${{ matrix.image }}:main
+          labels: |
+            org.opencontainers.image.licenses=Apache-2.0
+          build-args: |
+            SOURCE_COMMIT=${{ github.sha }}
+            SOURCE_URL=${{ github.server_url }}/${{ github.repository }}
+            VERSION=${{ needs.snapshot.outputs.version }}
+      - name: attest the SBOM to the image
+        uses: actions/attest-sbom@bd218ad0dbcb3e146bd073d1d9c6d78e08aa8a0b # v2.4.0
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ env.OWNER }}/${{ matrix.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          sbom-path: artifact/sbom/${{ matrix.image }}.cdx.json
+          push-to-registry: true
+      - name: the image's digest, for the chart
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: printf '%s\n' "$DIGEST" > "digest-${{ matrix.image }}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: digest-${{ matrix.image }}
+          path: digest-${{ matrix.image }}
+          retention-days: 1
+      - name: attest the build's provenance
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ env.OWNER }}/${{ matrix.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+  # the runtimes of the shipped procedures (procedures/), each built from its directory; their builds run the
+  # procedures' smoke tests against the image's own tools
+  runtimes:
+    name: runtime (${{ matrix.image }})
+    needs: snapshot
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      matrix:
+        include:
+          - {image: yoink-postgres17-runtime, file: procedures/postgres/Dockerfile}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+      - uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3.4.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: push
+        name: build and push
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          platforms: linux/amd64
+          push: true
+          provenance: mode=max
+          sbom: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.OWNER }}/${{ matrix.image }}:main-${{ needs.snapshot.outputs.short }}
+            ${{ env.REGISTRY }}/${{ env.OWNER }}/${{ matrix.image }}:main
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: attest the build's provenance
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ env.OWNER }}/${{ matrix.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+  # the chart of the snapshot: it pins both images by the digests just pushed (values image.digest and apiImage.digest,
+  # set in the runner's checkout only), with the snapshot as its version and main-<short commit> as its appVersion
+  chart:
+    needs: [snapshot, images]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.snapshot.outputs.version }}
+      APP_VERSION: main-${{ needs.snapshot.outputs.short }}
+      CHART: deploy/charts/yoink
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: digest-*
+          merge-multiple: true
+          path: digests
+      - uses: azure/setup-helm@b9e51907a09c216f16ebe8536097933489208112 # v4.3.0
+        with:
+          version: v3.18.4
+      - name: pin the images by digest
+        run: yq -i '.image.digest = load_str("digests/digest-yoink") | .image.digest |= sub("\\s+$"; "") | .apiImage.digest = load_str("digests/digest-yoink-api") | .apiImage.digest |= sub("\\s+$"; "")' "$CHART/values.yaml"
+      - name: the snapshot's version
+        run: yq -i '.version = strenv(VERSION) | .appVersion = strenv(APP_VERSION)' "$CHART/Chart.yaml"
+      - name: helm lint
+        run: helm lint --strict "$CHART" -f "$CHART/ci/example-values.yaml"
+      - name: package
+        run: helm package "$CHART" --destination build
+      - name: sign in to the registry
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: printenv TOKEN | helm registry login "$REGISTRY" --username "$ACTOR" --password-stdin
+      - name: push
+        run: helm push "build/yoink-${VERSION}.tgz" "oci://${REGISTRY}/${OWNER}/charts"

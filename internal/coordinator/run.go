@@ -1,0 +1,1187 @@
+package coordinator
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/dispatch"
+	"github.com/Yoink-Backup/yoink/internal/enrollment"
+	"github.com/Yoink-Backup/yoink/internal/failure"
+	"github.com/Yoink-Backup/yoink/internal/procedure"
+
+	batch "k8s.io/api/batch/v1"
+	core "k8s.io/api/core/v1"
+	rbac "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/record"
+)
+
+// Resources the coordinator reads and writes on the platform API.
+var (
+	Backups = api.Backups
+	Grants  = schema.GroupVersionResource{Group: api.Group, Version: "v1alpha2", Resource: "clusterbackupgrants"}
+	Formats = schema.GroupVersionResource{Group: api.Group, Version: "v1alpha2", Resource: "clusterbindingformats"}
+)
+
+// Run phases of a Backup.
+const (
+	PhaseRunning   = api.RunRunning
+	PhaseCaptured  = api.RunCaptured
+	PhaseSucceeded = api.RunSucceeded
+	PhaseFailed    = api.RunFailed
+	PhaseStopped   = api.RunStopped
+)
+
+// StepServiceAccount is the identity of every step Pod in an application namespace. It holds no permission there; the
+// journal namespace lets it claim only tickets annotated with its name.
+const StepServiceAccount = "yoink-step"
+
+// PrepareAccount is the identity of a Restore's prepare steps, which make its target's key material from a live
+// credential before the target starts and never mount the run volume. It claims its tickets as the step account does;
+// what else it reaches, its namespace's own network policy says.
+const PrepareAccount = "yoink-prepare"
+
+// Registrations is what the coordinator needs from enrollment: the frozen catalog, the live source check the
+// dispatcher repeats, and the binding source.
+type Registrations interface {
+	FreezeCapture(ctx context.Context, namespace, name string) (enrollment.CaptureCatalog, error)
+	CaptureSubject(ctx context.Context, namespace, name string, pins map[string]enrollment.InputPin) (enrollment.RestoreSource, error)
+	RestoreSubject(ctx context.Context, namespace, name string) (enrollment.RestoreSource, error)
+	BindingSource(ctx context.Context, namespace, apiVersion, kind, name string, uid types.UID) (*unstructured.Unstructured, error)
+}
+
+// Runner advances capture runs. Each call to Reconcile makes the next safe move of one Backup and records it before
+// acting on it, so a restarted coordinator continues every run where its records end.
+type Runner struct {
+	Cluster       string
+	Kube          kubernetes.Interface
+	Platform      dynamic.Interface
+	Registrations Registrations
+	// Catalogs reads a point's frozen catalog for its restores.
+	Catalogs Catalogs
+	// Journal is the platform's protected namespace for catalogs, approvals and step tickets.
+	Journal       string
+	PlatformImage string
+	// Broker is the broker's address for seal Jobs.
+	Broker        string
+	StorageClass  string
+	RunVolume     resource.Quantity
+	StepDeadline  time.Duration
+	StepResources core.ResourceRequirements
+	// Isolation is what every target's isolation check tries to reach.
+	Isolation TargetIsolation
+	// APIAudiences are the API server's token audiences, which no grant's token may have: a step signs in to a store,
+	// never to the cluster.
+	APIAudiences []string
+	Now          func() time.Time
+	Log          *slog.Logger
+	// Events reports each step's start and end and each run's start and outcome on the run and its DataSet; nil
+	// reports none.
+	Events record.EventRecorder
+
+	// logsMu guards keptLogs, the StepLogs keepLogs handled per running run (its UID).
+	logsMu   sync.Mutex
+	keptLogs map[string]map[string]bool
+}
+
+type runSpec struct {
+	DataSetRef struct {
+		Name string `json:"name"`
+	} `json:"dataSetRef"`
+	Stop *api.RunStop `json:"stop"`
+}
+
+// RunStatus is the status of a Backup. Reason is a failed run's class in the failure catalog (internal/failure).
+type RunStatus struct {
+	Phase      string       `json:"phase,omitempty"`
+	Message    string       `json:"message,omitempty"`
+	Reason     string       `json:"reason,omitempty"`
+	Catalog    string       `json:"catalog,omitempty"`
+	Steps      []StepStatus `json:"steps,omitempty"`
+	Point      *PointStatus `json:"point,omitempty"`
+	StartedAt  *metav1.Time `json:"startedAt,omitempty"`
+	FinishedAt *metav1.Time `json:"finishedAt,omitempty"`
+}
+
+// PointStatus names the sealed point: its ID (the manifest's SHA-256, what a Restore's recoveryPointRef names), the
+// repository run that holds it and its plaintext size.
+type PointStatus struct {
+	ID    string `json:"id"`
+	Run   string `json:"run"`
+	Bytes int64  `json:"bytes"`
+}
+
+// StepStatus records one frozen step of a run and what it produced: when it was released and when it ended, a failed
+// step's class in the failure catalog (Reason), and the attempts, the Pods of its Job that ran it.
+type StepStatus struct {
+	Phase      string            `json:"phase"`
+	Index      int               `json:"index"`
+	Attempt    int               `json:"attempt"`
+	Job        string            `json:"job"`
+	Digest     string            `json:"digest,omitempty"`
+	State      string            `json:"state"`
+	Stdout     *procedure.Input  `json:"stdout,omitempty"`
+	Outputs    map[string]string `json:"outputs,omitempty"`
+	Message    string            `json:"message,omitempty"`
+	Reason     string            `json:"reason,omitempty"`
+	StartedAt  *metav1.Time      `json:"startedAt,omitempty"`
+	FinishedAt *metav1.Time      `json:"finishedAt,omitempty"`
+	Attempts   []api.Attempt     `json:"attempts,omitempty"`
+	// Secrets are a finished prepare step's secret outputs, encrypted to its run's recipient; never recorded.
+	Secrets map[string]string `json:"-"`
+}
+
+// end gives the step its final state and message and the time it ended.
+func (s *StepStatus) end(state, message string, now time.Time) {
+	t := metav1.NewTime(now)
+	s.State, s.Message, s.FinishedAt = state, message, &t
+}
+
+// failed ends the step as failed with the class of its failure.
+func (s *StepStatus) failed(class failure.Class, message string, now time.Time) {
+	s.end(StepFailed, message, now)
+	s.Reason = string(class)
+}
+
+// Step states.
+const (
+	StepPrepared  = "Prepared"
+	StepReleased  = "Released"
+	StepSucceeded = "Succeeded"
+	StepFailed    = "Failed"
+	StepStopped   = api.RunStopped
+)
+
+func terminal(phase string) bool {
+	return phase == PhaseSucceeded || phase == PhaseFailed || phase == PhaseStopped
+}
+
+func runName(uid types.UID, index, attempt int) string {
+	return fmt.Sprintf("yk-%.12s-c%d-a%d", uid, index, attempt)
+}
+
+// Reconcile makes the next move of one capture run.
+func (r *Runner) Reconcile(ctx context.Context, backup *unstructured.Unstructured) error {
+	var spec runSpec
+	var status RunStatus
+	if err := api.Decode(backup.Object, &spec, "spec"); err != nil {
+		return err
+	}
+	if err := api.Decode(backup.Object, &status, "status"); err != nil {
+		return err
+	}
+	if terminal(status.Phase) || backup.GetDeletionTimestamp() != nil {
+		return nil
+	}
+	if err := r.adopt(ctx, backup, spec.DataSetRef.Name); err != nil {
+		return err
+	}
+	// a stop ends a run that is still capturing; once every capture step succeeded the seal Job may have committed the
+	// point already, so it finishes and records the point
+	if spec.Stop != nil && status.Phase != PhaseCaptured {
+		return r.stop(ctx, backup, status, *spec.Stop)
+	}
+	ns := backup.GetNamespace()
+	if status.Phase == "" {
+		now := metav1.NewTime(r.Now())
+		status.Phase, status.StartedAt = PhaseRunning, &now
+	}
+	catalog, err := r.catalog(ctx, backup, spec.DataSetRef.Name, &status)
+	if err != nil {
+		if transient(err) {
+			return fmt.Errorf("freeze the registered declarations: %w", err)
+		}
+		return r.fail(ctx, backup, status, fmt.Errorf("freeze the registered declarations: %w", err))
+	}
+	var c enrollment.CaptureCatalog
+	if err := json.Unmarshal(catalog, &c); err != nil {
+		return err
+	}
+	var proc procedureSpec
+	if err := api.Decode(c.Procedure.Object, &proc, "spec"); err != nil {
+		return err
+	}
+	if err := r.ensureRunVolume(ctx, backup); err != nil {
+		return err
+	}
+	if err := r.ensureClaimAccount(ctx, ns, StepServiceAccount); err != nil {
+		return err
+	}
+	if status.Phase == PhaseCaptured {
+		return r.seal(ctx, backup, spec.DataSetRef.Name, c, catalog, status)
+	}
+	index := 1 + len(slices.DeleteFunc(slices.Clone(status.Steps), func(s StepStatus) bool { return s.Phase != "capture" || s.State != StepSucceeded }))
+	if index > len(proc.Actions.Capture) {
+		status.Phase, status.Message = PhaseCaptured, "every capture step succeeded; sealing the point"
+		return r.writeStatus(ctx, backup, status)
+	}
+	i := slices.IndexFunc(status.Steps, func(s StepStatus) bool { return s.Phase == "capture" && s.Index == index })
+	if i < 0 {
+		status.Steps = append(status.Steps, StepStatus{Phase: "capture", Index: index, Attempt: 1, Job: runName(backup.GetUID(), index, 1), State: StepPrepared})
+		i = len(status.Steps) - 1
+		if err := r.writeStatus(ctx, backup, status); err != nil {
+			return err
+		}
+	}
+	step := &status.Steps[i]
+	switch step.State {
+	case StepPrepared:
+		if err := r.prepare(ctx, backup, c, catalog, proc, status.Steps, step); err != nil {
+			if transient(err) {
+				// every object of the step is stored before it is used: the next pass continues with the same ones
+				return fmt.Errorf("capture step %d: %w", index, err)
+			}
+			step.failed(classOf(err, failure.PlatformError), err.Error(), r.Now())
+			return r.fail(ctx, backup, status, failure.Classed(failure.Class(step.Reason), fmt.Errorf("capture step %d: %w", index, err)))
+		}
+		released := metav1.NewTime(r.Now())
+		step.State, step.StartedAt = StepReleased, &released
+		return r.writeStatus(ctx, backup, status)
+	case StepReleased:
+		seen := slices.Clone(step.Attempts)
+		done, err := r.observe(ctx, backup, fmt.Sprintf("capture-%d", step.Index), step)
+		if err != nil {
+			return err
+		}
+		if !done {
+			if reflect.DeepEqual(seen, step.Attempts) {
+				return nil
+			}
+			return r.writeStatus(ctx, backup, status)
+		}
+		// what the step was granted ends with the step, not with its retained Job
+		if err := r.releaseGranted(ctx, ns, step.Job); err != nil {
+			return err
+		}
+		if step.State == StepFailed {
+			return r.fail(ctx, backup, status, failure.Classed(failure.Class(step.Reason), fmt.Errorf("capture step %d: %s", index, step.Message)))
+		}
+		return r.writeStatus(ctx, backup, status)
+	}
+	return nil
+}
+
+type procedureSpec struct {
+	CaptureBindings map[string]struct {
+		From      string `json:"from"`
+		GrantRef  string `json:"grantRef"`
+		ConfigRef string `json:"configRef"`
+	} `json:"captureBindings"`
+	Artifacts map[string]struct {
+		Path string `json:"path"`
+	} `json:"artifacts"`
+	Actions struct {
+		Capture []struct {
+			Bind string `json:"bind"`
+		} `json:"capture"`
+	} `json:"actions"`
+}
+
+// catalog freezes the registered declarations once per run and keeps the bytes in the journal. A restarted run reads
+// the same bytes back by their recorded digest.
+func (r *Runner) catalog(ctx context.Context, backup *unstructured.Unstructured, dataSet string, status *RunStatus) ([]byte, error) {
+	secrets := r.Kube.CoreV1().Secrets(r.Journal)
+	name := fmt.Sprintf("yk-%s-catalog", backup.GetUID())
+	if status.Catalog != "" {
+		s, err := secrets.Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return nil, err
+		}
+		raw := s.Data["catalog.json"]
+		if digest(raw) != status.Catalog || s.Labels[api.Key("run")] != string(backup.GetUID()) {
+			return nil, errors.New("frozen catalog differs from the run's record")
+		}
+		return raw, nil
+	}
+	c, err := r.Registrations.FreezeCapture(ctx, backup.GetNamespace(), dataSet)
+	if err != nil {
+		return nil, declaration(err)
+	}
+	raw, err := json.Marshal(c)
+	if err != nil {
+		return nil, err
+	}
+	yes := true
+	s, existed, err := getOrCreate(ctx, secrets, &core.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: r.Journal, Labels: map[string]string{api.Key("run"): string(backup.GetUID())}},
+		Immutable:  &yes, Type: core.SecretTypeOpaque, Data: map[string][]byte{"catalog.json": raw},
+	})
+	if err == nil && existed {
+		// An earlier pass froze it but could not record it: that catalog is the run's.
+		if s.Labels[api.Key("run")] != string(backup.GetUID()) {
+			return nil, errors.New("catalog belongs to another run")
+		}
+		raw, err = s.Data["catalog.json"], nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	status.Catalog = digest(raw)
+	return raw, r.writeStatus(ctx, backup, *status)
+}
+
+// transient reports an answer that a later attempt with the same objects can overcome: a conflicting concurrent update,
+// a timeout, throttling, an unavailable server, a broker that could not be reached, or no answer at all.
+func transient(err error) bool {
+	var retryable Retryable
+	return errors.As(err, &retryable) || apierrors.IsConflict(err) || apierrors.IsServerTimeout(err) || apierrors.IsTimeout(err) ||
+		apierrors.IsTooManyRequests(err) || apierrors.IsServiceUnavailable(err) || apierrors.IsInternalError(err) || unanswered(err)
+}
+
+func digest(b []byte) string { return fmt.Sprintf("sha256:%x", sha256.Sum256(b)) }
+
+func owner(backup *unstructured.Unstructured) metav1.OwnerReference {
+	yes := true
+	return metav1.OwnerReference{APIVersion: backup.GetAPIVersion(), Kind: backup.GetKind(), Name: backup.GetName(), UID: backup.GetUID(), Controller: &yes}
+}
+
+func runVolumeName(backup *unstructured.Unstructured) string {
+	return fmt.Sprintf("yk-%s-run", backup.GetUID())
+}
+
+// ensureRunVolume gives the run its private volume for the point and work files; it ends with the Backup.
+func (r *Runner) ensureRunVolume(ctx context.Context, backup *unstructured.Unstructured) error {
+	claims := r.Kube.CoreV1().PersistentVolumeClaims(backup.GetNamespace())
+	pvc := &core.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: runVolumeName(backup), Namespace: backup.GetNamespace(), OwnerReferences: []metav1.OwnerReference{owner(backup)},
+			Labels: map[string]string{api.Key("run"): string(backup.GetUID())}},
+		Spec: core.PersistentVolumeClaimSpec{
+			AccessModes: []core.PersistentVolumeAccessMode{core.ReadWriteOnce},
+			Resources:   core.VolumeResourceRequirements{Requests: core.ResourceList{core.ResourceStorage: r.RunVolume}},
+		},
+	}
+	if r.StorageClass != "" {
+		pvc.Spec.StorageClassName = &r.StorageClass
+	}
+	_, _, err := getOrCreate(ctx, claims, pvc)
+	return err
+}
+
+// Step identity: the cluster roles the chart installs for a step's claim, bound per application namespace.
+const (
+	ClaimPodsRole    = "yoink-step-claim-pods"
+	ClaimTicketsRole = "yoink-step-claim-tickets"
+)
+
+// ensureClaimAccount gives a namespace a step identity, yoink-step or yoink-prepare: a service account without
+// automatic token, allowed to read its own Pods and to claim tickets in the journal. Admission there limits it to
+// tickets naming that account.
+func (r *Runner) ensureClaimAccount(ctx context.Context, ns, account string) error {
+	no := false
+	labels := map[string]string{api.Key("component"): "procedure-step"}
+	if _, _, err := getOrCreate(ctx, r.Kube.CoreV1().ServiceAccounts(ns), &core.ServiceAccount{
+		ObjectMeta: metav1.ObjectMeta{Name: account, Namespace: ns, Labels: labels}, AutomountServiceAccountToken: &no,
+	}); err != nil {
+		return err
+	}
+	subject := []rbac.Subject{{Kind: rbac.ServiceAccountKind, Namespace: ns, Name: account}}
+	for _, b := range []rbac.RoleBinding{
+		{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: account, Labels: labels}, Subjects: subject,
+			RoleRef: rbac.RoleRef{APIGroup: rbac.GroupName, Kind: "ClusterRole", Name: ClaimPodsRole}},
+		{ObjectMeta: metav1.ObjectMeta{Namespace: r.Journal, Name: account + "-" + ns, Labels: labels}, Subjects: subject,
+			RoleRef: rbac.RoleRef{APIGroup: rbac.GroupName, Kind: "ClusterRole", Name: ClaimTicketsRole}},
+	} {
+		if _, _, err := getOrCreate(ctx, r.Kube.RbacV1().RoleBindings(b.Namespace), &b); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// prepare freezes the step, creates its suspended Job and credential, and releases it through the dispatcher.
+func (r *Runner) prepare(ctx context.Context, backup *unstructured.Unstructured, c enrollment.CaptureCatalog, catalog []byte, proc procedureSpec, done []StepStatus, step *StepStatus) error {
+	ns := backup.GetNamespace()
+	action := proc.Actions.Capture[step.Index-1]
+	var granted *grantedBinding
+	if action.Bind != "" {
+		b, ok := proc.CaptureBindings[action.Bind]
+		if !ok || b.GrantRef == "" || b.ConfigRef == "" {
+			return declaration(fmt.Errorf("binding %q has no grant and format", action.Bind))
+		}
+		source, err := r.bindingSource(ctx, c, b.From)
+		if err != nil {
+			return declaration(err)
+		}
+		ref := bindingRef{From: b.From, GrantRef: b.GrantRef, ConfigRef: b.ConfigRef}
+		if granted, err = r.grantBinding(ctx, ns, step.Job, action.Bind, ref, source, r.sourceUID(c, b.From)); err != nil {
+			return err
+		}
+	}
+	request := map[string]any{"phase": "capture", "stepIndex": step.Index, "runID": string(backup.GetUID()), "timeout": r.StepDeadline.String()}
+	if granted != nil && len(granted.Binding.Env) > 0 {
+		request["inheritEnv"] = slices.Sorted(maps.Keys(granted.Binding.Env))
+	}
+	scalars, evidence := map[string]string{}, map[string]map[string]any{}
+	for _, d := range done {
+		if d.Phase != "capture" || d.State != StepSucceeded {
+			continue
+		}
+		for k, v := range d.Outputs {
+			scalars["point.outputs."+k] = v
+		}
+		if d.Stdout != nil {
+			for name, a := range proc.Artifacts {
+				if a.Path == d.Stdout.Path {
+					evidence[name] = map[string]any{"bytes": d.Stdout.Bytes, "digest": d.Stdout.Digest}
+				}
+			}
+		}
+	}
+	if len(scalars) > 0 {
+		request["scalars"] = scalars
+	}
+	if len(evidence) > 0 {
+		request["fileEvidence"] = evidence
+	}
+	released, err := r.release(ctx, c, catalog, stepRelease{
+		Owner: backup, Name: step.Job, Label: fmt.Sprintf("capture-%d", step.Index), Attempt: fmt.Sprintf("capture-%d-%d", step.Index, step.Attempt),
+		RunVolume: runVolumeName(backup), Request: request, Granted: granted,
+	})
+	step.Digest = released.Digest
+	return err
+}
+
+// stepRelease is one frozen step to release: the run that owns its plan and Job, its request and what binds it.
+type stepRelease struct {
+	Owner                *unstructured.Unstructured
+	Name, Label, Attempt string
+	RunVolume            string
+	Request              map[string]any
+	// Binding binds a restore or verify step to its target; Granted is a capture or prepare step's granted binding,
+	// whose copies are issued once its Job exists.
+	Binding *Binding
+	Granted *grantedBinding
+	// Account runs the step, yoink-step unless set (a prepare step's yoink-prepare); SubjectUID is the binding
+	// source's UID its grant pins, the catalog's subject unless set (a prepare step's: the store as it is now).
+	Account, SubjectUID string
+}
+
+// releasedStep is a released step's digest, which its result must carry, and the runtime it runs in place of the frozen
+// one, if any.
+type releasedStep struct {
+	Digest  string
+	Runtime *api.StepRuntime
+}
+
+// release prepares a step from the frozen catalog, creates its plan and suspended Job, stores its approval in the
+// journal and releases it through the dispatcher. Every object is stored before it is used, so a retry continues with
+// the same ones. It returns the step's digest, which its result must carry.
+func (r *Runner) release(ctx context.Context, c enrollment.CaptureCatalog, catalog []byte, s stepRelease) (releasedStep, error) {
+	rawRequest, err := json.Marshal(s.Request)
+	if err != nil {
+		return releasedStep{}, err
+	}
+	replacements, err := r.runtimeReplacements(ctx, c)
+	if err != nil {
+		return releasedStep{}, err
+	}
+	doc, stepDigest, err := procedure.Prepare(catalog, digest(catalog), rawRequest, replacements)
+	if err != nil {
+		return releasedStep{}, declaration(err)
+	}
+	released := releasedStep{Digest: stepDigest}
+	frozen, err := procedure.Inspect(doc, stepDigest)
+	if err != nil {
+		return released, declaration(err)
+	}
+	// the step's writable directories are mounts of the same container as its binding's
+	if b := s.binding(); b != nil {
+		if err := distinctMounts(b, frozen.WritablePaths...); err != nil {
+			return released, declaration(err)
+		}
+	}
+	if err := r.ensurePlan(ctx, s.Owner, s.Name, doc); err != nil {
+		return released, err
+	}
+	runtimes := slices.Clone(c.Runtimes)
+	for _, rp := range replacements {
+		runtimes = append(runtimes, rp.Runtime)
+	}
+	image, err := runtimeImage(runtimes, frozen.RuntimeDigest)
+	if err != nil {
+		return released, declaration(err)
+	}
+	released.Runtime = stepRuntime(doc, frozen.RuntimeDigest, replacements)
+	resources, err := stepBounds(frozen, r.StepResources)
+	if err != nil {
+		return released, declaration(err)
+	}
+	account := cmp.Or(s.Account, StepServiceAccount)
+	// the DataSet's name lets a namespace's network policies give its steps what they reach, and no other DataSet's
+	dataSet := c.DataSet.GetName()
+	if errs := validation.IsValidLabelValue(dataSet); len(errs) != 0 {
+		return released, declaration(fmt.Errorf("DataSet name %q cannot label its steps: %s", dataSet, strings.Join(errs, "; ")))
+	}
+	job, err := r.ensureJob(ctx, StepJob{
+		Namespace: s.Owner.GetNamespace(), Name: s.Name, Owner: owner(s.Owner), ServiceAccount: account,
+		Labels:        map[string]string{api.Key("run"): string(s.Owner.GetUID()), api.Key("step"): s.Label, api.Key("data-set"): dataSet},
+		PlatformImage: r.PlatformImage, RuntimeImage: image, StepDigest: stepDigest, PlanConfigMap: s.Name,
+		Journal: r.Journal, Ticket: s.Name, RunVolumeClaim: s.RunVolume, Attempt: s.Attempt,
+		Deadline: r.StepDeadline, Binding: s.binding(), Resources: resources, WritablePaths: frozen.WritablePaths,
+	})
+	if err != nil {
+		return released, err
+	}
+	approval := dispatch.Approval{
+		Version: 1, Cluster: r.Cluster, SubjectUID: cmp.Or(s.SubjectUID, string(c.SubjectUID)), Job: *job, Journal: r.Journal, Ticket: s.Name,
+		Step: doc, StepDigest: stepDigest, ExpiresAt: r.Now().Add(10 * time.Minute).UTC(),
+	}
+	switch frozen.Phase {
+	case "capture":
+		approval.CaptureInputs = c.Inputs
+	case "prepare", "restore", "verify", "into":
+		identity, err := c.Identity()
+		if err != nil {
+			return released, declaration(err)
+		}
+		approval.Identity = &identity
+	}
+	if g := s.Granted; g != nil {
+		pins, err := r.issue(ctx, g, job, stepDigest)
+		if err != nil {
+			return released, err
+		}
+		approval.GrantSecret, approval.GrantConfigMap, approval.GrantVolume = pins.Secret, pins.ConfigMap, pins.Volume
+		if g.Binding.Token != nil {
+			approval.GrantAudience = g.Binding.Token.Audience
+		}
+	}
+	if err := r.withdrawExpiredApproval(ctx, job, s.Name); err != nil {
+		return released, err
+	}
+	raw, err := r.ensureApproval(ctx, s.Name, approval)
+	if err != nil {
+		return released, err
+	}
+	// the stored approval alone: decoding into the one just built would merge the live Job's annotations into it
+	var stored dispatch.Approval
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		return released, err
+	}
+	if err := stored.Validate(frozen); err != nil {
+		return released, err
+	}
+	resolve := func(ctx context.Context, namespace, name string) (enrollment.RestoreSource, error) {
+		if frozen.Phase == "capture" {
+			return r.Registrations.CaptureSubject(ctx, namespace, name, stored.CaptureInputs)
+		}
+		return r.Registrations.RestoreSubject(ctx, namespace, name)
+	}
+	return released, stored.Release(ctx, r.Kube, digest(raw), frozen, resolve, r.Now)
+}
+
+// binding is the step's binding: its granted one, or its target's.
+func (s stepRelease) binding() *Binding {
+	if s.Granted != nil {
+		return s.Granted.Binding
+	}
+	return s.Binding
+}
+
+// stepBounds are a step container's resources: its procedure action's declaration as the catalog froze it, else the
+// coordinator's default.
+func stepBounds(frozen procedure.Step, fallback core.ResourceRequirements) (core.ResourceRequirements, error) {
+	if frozen.Resources == nil {
+		return fallback, nil
+	}
+	return frozen.Resources.Requirements()
+}
+
+func (r *Runner) sourceUID(c enrollment.CaptureCatalog, from string) types.UID {
+	if from == "subjectRef" {
+		return c.SubjectUID
+	}
+	if name, ok := cutPrefix(from, "inputs."); ok {
+		return c.Inputs[name].UID
+	}
+	return ""
+}
+
+func cutPrefix(s, prefix string) (string, bool) {
+	if len(s) > len(prefix) && s[:len(prefix)] == prefix {
+		return s[len(prefix):], true
+	}
+	return "", false
+}
+
+func (r *Runner) bindingResources(ctx context.Context, grantRef, configRef string) (Grant, Format, error) {
+	var g Grant
+	var f Format
+	obj, err := r.Platform.Resource(Grants).Get(ctx, grantRef, metav1.GetOptions{})
+	if err != nil {
+		return g, f, fmt.Errorf("grant %s: %w", grantRef, err)
+	}
+	if err := api.Decode(obj.Object, &g, "spec"); err != nil {
+		return g, f, err
+	}
+	obj, err = r.Platform.Resource(Formats).Get(ctx, configRef, metav1.GetOptions{})
+	if err != nil {
+		return g, f, fmt.Errorf("binding format %s: %w", configRef, err)
+	}
+	return g, f, api.Decode(obj.Object, &f, "spec")
+}
+
+func (r *Runner) bindingSource(ctx context.Context, c enrollment.CaptureCatalog, from string) (*unstructured.Unstructured, error) {
+	type ref struct {
+		APIVersion string `json:"apiVersion"`
+		Kind       string `json:"kind"`
+		Name       string `json:"name"`
+	}
+	var reg struct {
+		Subject ref            `json:"subjectRef"`
+		Inputs  map[string]ref `json:"inputs"`
+	}
+	if err := api.Decode(c.DataSet.Object, &reg, "spec"); err != nil {
+		return nil, err
+	}
+	ns := c.DataSet.GetNamespace()
+	if from == "subjectRef" {
+		return r.Registrations.BindingSource(ctx, ns, reg.Subject.APIVersion, reg.Subject.Kind, reg.Subject.Name, c.SubjectUID)
+	}
+	if name, ok := cutPrefix(from, "inputs."); ok {
+		in, found := reg.Inputs[name]
+		if !found {
+			return nil, fmt.Errorf("binding source %s is not a DataSet input", from)
+		}
+		return r.Registrations.BindingSource(ctx, ns, in.APIVersion, in.Kind, in.Name, c.Inputs[name].UID)
+	}
+	return nil, fmt.Errorf("unknown binding source %q", from)
+}
+
+// runtimeReplacements are the live runtimes that declare one of the catalog's frozen runtime images replaced, by the
+// frozen runtime and digest: the runtime of the same kind, name and namespace, whose spec.replaces lists it, projected as a
+// catalog freezes a declaration so that the step's plan never holds the live object's volatile fields.
+func (r *Runner) runtimeReplacements(ctx context.Context, c enrollment.CaptureCatalog) (map[procedure.ReplacementKey]procedure.Replacement, error) {
+	found := map[procedure.ReplacementKey]procedure.Replacement{}
+	for _, frozen := range c.Runtimes {
+		if frozen == nil {
+			continue
+		}
+		var live *unstructured.Unstructured
+		var err error
+		switch frozen.GetKind() {
+		case "ClusterBackupRuntime":
+			live, err = r.Platform.Resource(Runtimes).Get(ctx, frozen.GetName(), metav1.GetOptions{})
+		case "BackupRuntime":
+			live, err = r.Platform.Resource(NamespacedRuntimes).Namespace(frozen.GetNamespace()).Get(ctx, frozen.GetName(), metav1.GetOptions{})
+		default:
+			continue
+		}
+		if apierrors.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("the runtime %s %s: %w", frozen.GetKind(), frozen.GetName(), err)
+		}
+		var frozenSpec, liveSpec struct {
+			Image struct {
+				Digest string `json:"digest"`
+			} `json:"image"`
+			Replaces []api.RuntimeReplacement `json:"replaces"`
+		}
+		if api.Decode(frozen.Object, &frozenSpec, "spec") != nil || api.Decode(live.Object, &liveSpec, "spec") != nil {
+			continue
+		}
+		for _, rp := range liveSpec.Replaces {
+			if rp.Digest != frozenSpec.Image.Digest || liveSpec.Image.Digest == rp.Digest {
+				continue
+			}
+			projected, err := enrollment.ProjectDeclaration(live)
+			if err != nil {
+				return nil, fmt.Errorf("the runtime %s %s: %w", frozen.GetKind(), frozen.GetName(), err)
+			}
+			key := procedure.ReplacementKey{Kind: frozen.GetKind(), Namespace: frozen.GetNamespace(), Name: frozen.GetName(), Digest: rp.Digest}
+			found[key] = procedure.Replacement{Runtime: projected, Reason: rp.Reason}
+		}
+	}
+	return found, nil
+}
+
+// stepRuntime is what a step records when it ran a replacement of its frozen runtime, nil when it ran the frozen one.
+func stepRuntime(doc []byte, ran string, replacements map[procedure.ReplacementKey]procedure.Replacement) *api.StepRuntime {
+	frozen, err := procedure.Replaced(doc)
+	if err != nil || frozen == "" {
+		return nil
+	}
+	for key, rp := range replacements {
+		if key.Digest == frozen && rp.Runtime != nil {
+			var spec struct {
+				Image struct {
+					Digest string `json:"digest"`
+				} `json:"image"`
+			}
+			if api.Decode(rp.Runtime.Object, &spec, "spec") == nil && spec.Image.Digest == ran {
+				return &api.StepRuntime{Digest: ran, Replaces: frozen, Reason: rp.Reason}
+			}
+		}
+	}
+	return &api.StepRuntime{Digest: ran, Replaces: frozen}
+}
+
+func runtimeImage(runtimes []*unstructured.Unstructured, digest string) (string, error) {
+	for _, rt := range runtimes {
+		var spec struct {
+			Image struct {
+				Digest  string `json:"digest"`
+				Sources []struct {
+					Registry string `json:"registry"`
+				} `json:"sources"`
+			} `json:"image"`
+		}
+		if err := api.Decode(rt.Object, &spec, "spec"); err != nil {
+			return "", err
+		}
+		if spec.Image.Digest != digest {
+			continue
+		}
+		for _, s := range spec.Image.Sources {
+			if s.Registry != "" {
+				return s.Registry + "@" + digest, nil
+			}
+		}
+	}
+	return "", errors.New("the frozen runtime names no registry source for its image")
+}
+
+func (r *Runner) ensurePlan(ctx context.Context, backup *unstructured.Unstructured, name string, doc []byte) error {
+	maps := r.Kube.CoreV1().ConfigMaps(backup.GetNamespace())
+	yes := true
+	existing, existed, err := getOrCreate(ctx, maps, &core.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: backup.GetNamespace(), OwnerReferences: []metav1.OwnerReference{owner(backup)},
+			Labels: map[string]string{api.Key("run"): string(backup.GetUID())}},
+		Immutable: &yes, Data: map[string]string{planFile: string(doc)},
+	})
+	if err == nil && existed {
+		if existing.Data[planFile] != string(doc) {
+			return errors.New("a different frozen step already holds this step's name")
+		}
+		return nil
+	}
+	return err
+}
+
+func (r *Runner) ensureJob(ctx context.Context, spec StepJob) (*batch.Job, error) {
+	want, err := spec.Build()
+	if err != nil {
+		return nil, err
+	}
+	job, existed, err := getOrCreate(ctx, r.Kube.BatchV1().Jobs(spec.Namespace), want)
+	if err == nil && existed {
+		if len(job.OwnerReferences) != 1 || job.OwnerReferences[0].UID != spec.Owner.UID {
+			return nil, errors.New("step Job belongs to another run")
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	// typed clients receive objects without type metadata; the approval pins the admitted Job with it
+	job.TypeMeta = want.TypeMeta
+	return job, nil
+}
+
+// ensureApproval stores the approval once in the journal. A restarted coordinator releases with the stored bytes, so
+// the ticket it may already have issued still matches.
+func (r *Runner) ensureApproval(ctx context.Context, name string, a dispatch.Approval) ([]byte, error) {
+	secrets := r.Kube.CoreV1().Secrets(r.Journal)
+	raw, err := json.Marshal(a)
+	if err != nil {
+		return nil, err
+	}
+	yes := true
+	s, existed, err := getOrCreate(ctx, secrets, &core.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: name + "-approval", Namespace: r.Journal, Labels: map[string]string{api.Key("run"): string(a.Job.OwnerReferences[0].UID)}},
+		Immutable:  &yes, Type: core.SecretTypeOpaque, Data: map[string][]byte{"approval.json": raw},
+	})
+	if err == nil && existed {
+		stored := s.Data["approval.json"]
+		var prior dispatch.Approval
+		if err := json.Unmarshal(stored, &prior); err != nil || prior.Job.UID != a.Job.UID || prior.StepDigest != a.StepDigest {
+			return nil, errors.New("stored approval belongs to another Job or step")
+		}
+		return stored, nil
+	}
+	return raw, err
+}
+
+// withdrawExpiredApproval removes the stored approval of a Job that is still suspended and unreleased once the
+// approval has expired, together with its ticket if the dispatcher issued one that nobody claimed. The step can then be
+// approved again: the Job cannot run without a release, so nothing of the old approval can still act.
+func (r *Runner) withdrawExpiredApproval(ctx context.Context, job *batch.Job, name string) error {
+	stored, err := r.Kube.CoreV1().Secrets(r.Journal).Get(ctx, name+"-approval", metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var prior dispatch.Approval
+	if err := json.Unmarshal(stored.Data["approval.json"], &prior); err != nil {
+		return err
+	}
+	released := job.Spec.Suspend == nil || !*job.Spec.Suspend || job.Annotations[api.Key("dispatch-approval")] != ""
+	if r.Now().Before(prior.ExpiresAt) || released {
+		return nil
+	}
+	tickets := r.Kube.CoordinationV1().Leases(r.Journal)
+	ticket, err := tickets.Get(ctx, prior.Ticket, metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+	case err != nil:
+		return err
+	case ticket.Spec.HolderIdentity != nil || ticket.Spec.AcquireTime != nil:
+		return errors.New("an expired approval's ticket was claimed although its Job was never released")
+	default:
+		precondition := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &ticket.UID, ResourceVersion: &ticket.ResourceVersion}}
+		if err := ignoreGone(tickets.Delete(ctx, ticket.Name, precondition)); err != nil {
+			return err
+		}
+	}
+	return ignoreGone(r.Kube.CoreV1().Secrets(r.Journal).Delete(ctx, stored.Name, metav1.DeleteOptions{}))
+}
+
+// observe reads a released step's Job and brings its attempts up to date. A finished step's result comes from its
+// container's termination message, and the logs of its ended attempts are kept (keepLogs).
+func (r *Runner) observe(ctx context.Context, run *unstructured.Unstructured, label string, step *StepStatus) (bool, error) {
+	job, err := r.Kube.BatchV1().Jobs(run.GetNamespace()).Get(ctx, step.Job, metav1.GetOptions{})
+	if err != nil {
+		return false, err
+	}
+	pods, attempts, err := r.jobAttempts(ctx, job, step.Attempts)
+	if err != nil {
+		return false, err
+	}
+	step.Attempts = attempts
+	if err := r.keepLogs(ctx, run, label, "step", attempts, false); err != nil {
+		return false, err
+	}
+	var finished, failed bool
+	var jobMessage string
+	for _, c := range job.Status.Conditions {
+		if c.Status != core.ConditionTrue {
+			continue
+		}
+		switch c.Type {
+		case batch.JobComplete:
+			finished = true
+		case batch.JobFailed:
+			finished, failed = true, true
+			jobMessage = c.Message
+		}
+	}
+	if !finished {
+		return false, nil
+	}
+	report, err := reportOf(pods, "step")
+	switch {
+	case err != nil && failed:
+		step.failed(stepClass(job, step.Attempts, "", failure.PlatformError), jobMessage, r.Now())
+		return true, nil
+	case err != nil:
+		return false, err
+	case report.Error != "" || failed:
+		step.failed(stepClass(job, step.Attempts, report.Class, failure.PlatformError), cmp.Or(report.Error, jobMessage), r.Now())
+		return true, nil
+	}
+	var result struct {
+		StepDigest string            `json:"stepDigest"`
+		Stdout     *procedure.Input  `json:"stdout,omitempty"`
+		Outputs    map[string]string `json:"outputs,omitempty"`
+		Secrets    map[string]string `json:"secrets,omitempty"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(report.Result))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&result); err != nil || result.StepDigest != step.Digest {
+		step.failed(failure.PlatformError, "step result does not belong to the frozen step", r.Now())
+		return true, nil
+	}
+	step.Stdout, step.Outputs, step.Secrets = result.Stdout, result.Outputs, result.Secrets
+	step.end(StepSucceeded, "", r.Now())
+	return true, nil
+}
+
+// reportOf reads the report a Job's container left in its termination message.
+func reportOf(pods []core.Pod, container string) (api.StepReport, error) {
+	var report api.StepReport
+	for _, p := range pods {
+		for _, s := range p.Status.ContainerStatuses {
+			if s.Name == container && s.State.Terminated != nil && s.State.Terminated.Message != "" {
+				err := json.Unmarshal([]byte(s.State.Terminated.Message), &report)
+				return report, err
+			}
+		}
+	}
+	return report, fmt.Errorf("%s container left no report", container)
+}
+
+func (r *Runner) fail(ctx context.Context, backup *unstructured.Unstructured, status RunStatus, cause error) error {
+	r.Log.Warn("capture run failed", "namespace", backup.GetNamespace(), "backup", backup.GetName(), "reason", cause)
+	r.keepEndingLogs(ctx, backup, status.Steps)
+	if err := r.releaseRun(ctx, backup); err != nil {
+		return err
+	}
+	now := metav1.NewTime(r.Now())
+	status.Phase, status.Message, status.FinishedAt = PhaseFailed, cause.Error(), &now
+	status.Reason = string(classOf(cause, failure.PlatformError))
+	return r.writeStatus(ctx, backup, status)
+}
+
+// adopt makes a Backup a person asked for its DataSet's child, as the scheduler's are made, so Argo CD shows it under
+// the DataSet and deleting the DataSet removes it. A DataSet that cannot be read yet leaves it as it is: freezing the
+// run's declarations reports why.
+func (r *Runner) adopt(ctx context.Context, backup *unstructured.Unstructured, dataSet string) error {
+	if len(backup.GetOwnerReferences()) != 0 {
+		return nil
+	}
+	ds, err := r.Platform.Resource(api.DataSets).Namespace(backup.GetNamespace()).Get(ctx, dataSet, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"ownerReferences": dataSetOwner(ds)}})
+	if err != nil {
+		return err
+	}
+	adopted, err := r.Platform.Resource(Backups).Namespace(backup.GetNamespace()).Patch(ctx, backup.GetName(), types.MergePatchType, patch, metav1.PatchOptions{})
+	if err != nil {
+		return err
+	}
+	backup.Object = adopted.Object
+	return nil
+}
+
+// stop honours a person's stop of a Backup that is still capturing: it removes the Jobs of the steps that were prepared or running and
+// their credential copies, then the run's Pods and volume, ends those steps as stopped and records the run as Stopped
+// by the person. Nothing runs again: a stopped run is final.
+func (r *Runner) stop(ctx context.Context, backup *unstructured.Unstructured, status RunStatus, stop api.RunStop) error {
+	ns := backup.GetNamespace()
+	background := metav1.DeletePropagationBackground
+	now := r.Now()
+	r.keepEndingLogs(ctx, backup, status.Steps)
+	for i := range status.Steps {
+		step := &status.Steps[i]
+		if step.State != StepPrepared && step.State != StepReleased {
+			continue
+		}
+		if err := ignoreGone(r.Kube.BatchV1().Jobs(ns).Delete(ctx, step.Job, metav1.DeleteOptions{PropagationPolicy: &background})); err != nil {
+			return err
+		}
+		if err := r.releaseGranted(ctx, ns, step.Job); err != nil {
+			return err
+		}
+		step.end(StepStopped, "stopped by "+stop.RequestedBy, now)
+	}
+	if err := r.releaseRun(ctx, backup); err != nil {
+		return err
+	}
+	finished := metav1.NewTime(now)
+	status.Phase, status.Message, status.Reason, status.FinishedAt = PhaseStopped, stop.Said(), string(failure.Stopped), &finished
+	if status.StartedAt == nil {
+		status.StartedAt = &finished
+	}
+	r.Log.Info("capture run stopped", "namespace", ns, "backup", backup.GetName(), "by", stop.RequestedBy)
+	return r.writeStatus(ctx, backup, status)
+}
+
+// releaseRun removes what holds a finished run's data in its namespace: its Pods, whose results the coordinator has
+// read and whose tool logs it kept as StepLogs (keepLogs), and then its run volume, which a Pod's claim would
+// otherwise keep. It runs before a run's final status, since the coordinator does not come back to a finished run.
+func (r *Runner) releaseRun(ctx context.Context, run *unstructured.Unstructured) error {
+	ns := run.GetNamespace()
+	selector := metav1.ListOptions{LabelSelector: api.Key("run") + "=" + string(run.GetUID())}
+	if err := r.Kube.CoreV1().Pods(ns).DeleteCollection(ctx, metav1.DeleteOptions{}, selector); err != nil {
+		return err
+	}
+	r.forgetLogs(run) // the Pods are gone: no log is left to keep
+	return ignoreGone(r.Kube.CoreV1().PersistentVolumeClaims(ns).Delete(ctx, runVolumeName(run), metav1.DeleteOptions{}))
+}
+
+// writeStatus stores the Backup's status and reports what changed in it as Events.
+func (r *Runner) writeStatus(ctx context.Context, backup *unstructured.Unstructured, status RunStatus) error {
+	var spec runSpec
+	var before RunStatus
+	if err := errors.Join(api.Decode(backup.Object, &spec, "spec"), api.Decode(backup.Object, &before, "status")); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(status)
+	if err != nil {
+		return err
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return err
+	}
+	obj := backup.DeepCopy()
+	obj.Object["status"] = m
+	updated, err := r.Platform.Resource(Backups).Namespace(obj.GetNamespace()).UpdateStatus(ctx, obj, metav1.UpdateOptions{})
+	if err != nil {
+		return err
+	}
+	backup.Object = updated.Object
+	r.backupEvents(ctx, backup, spec.DataSetRef.Name, before, status)
+	return nil
+}
+
+// seal writes the captured point through a seal Job: the platform's program encrypts it in the DataSet's namespace and
+// commits it through the broker. The run volume ends with a sealed point; a failed seal keeps it for diagnosis until
+// the Backup is deleted.
+func (r *Runner) seal(ctx context.Context, backup *unstructured.Unstructured, dataSet string, c enrollment.CaptureCatalog, catalog []byte, status RunStatus) error {
+	ns := backup.GetNamespace()
+	name := fmt.Sprintf("yk-%.12s-seal", backup.GetUID())
+	no := false
+	if _, _, err := getOrCreate(ctx, r.Kube.CoreV1().ServiceAccounts(ns), &core.ServiceAccount{
+		ObjectMeta: metav1.ObjectMeta{Name: SealAccount, Namespace: ns, Labels: map[string]string{api.Key("component"): "seal"}}, AutomountServiceAccountToken: &no,
+	}); err != nil {
+		return err
+	}
+	var evidence []procedure.Input
+	for _, st := range status.Steps {
+		if st.Phase == "capture" && st.State == StepSucceeded && st.Stdout != nil {
+			evidence = append(evidence, *st.Stdout)
+		}
+	}
+	rawEvidence, err := json.Marshal(evidence)
+	if err != nil {
+		return err
+	}
+	sets, err := objectSets(c)
+	if err != nil {
+		return r.fail(ctx, backup, status, err)
+	}
+	granted, err := r.resolveObjectSets(ctx, c, sets)
+	if err != nil {
+		if transient(err) {
+			return err
+		}
+		return r.fail(ctx, backup, status, err)
+	}
+	data := map[string]string{"catalog.json": string(catalog), "evidence.json": string(rawEvidence)}
+	if len(sets) > 0 {
+		if data["objectsets.json"], err = objectSetConfig(sets); err != nil {
+			return err
+		}
+	}
+	yes := true
+	if _, _, err := getOrCreate(ctx, r.Kube.CoreV1().ConfigMaps(ns), &core.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, OwnerReferences: []metav1.OwnerReference{owner(backup)}, Labels: map[string]string{api.Key("run"): string(backup.GetUID())}},
+		Immutable:  &yes, Data: data,
+	}); err != nil {
+		return err
+	}
+	tier, every, err := r.tierOf(ctx, c)
+	if err != nil {
+		if transient(err) {
+			return err
+		}
+		return r.fail(ctx, backup, status, declaration(err))
+	}
+	want, err := SealJob{
+		Namespace: ns, Name: name, Owner: owner(backup), PlatformImage: r.PlatformImage, Broker: r.Broker, DataSet: dataSet, Backup: backup.GetName(),
+		Tier: tier, Interval: every, SealConfigMap: name, RunVolumeClaim: runVolumeName(backup), Deadline: r.StepDeadline,
+		Labels:     map[string]string{api.Key("run"): string(backup.GetUID()), api.Key("step"): "seal", "app.kubernetes.io/name": "yoink-seal"},
+		ObjectSets: sets,
+	}.Build()
+	if err != nil {
+		return err
+	}
+	job, _, err := getOrCreate(ctx, r.Kube.BatchV1().Jobs(ns), want)
+	if err != nil {
+		return err
+	}
+	if finished, _ := jobDone(job); !finished {
+		if err := r.grantObjectSets(ctx, c, job, status.Catalog, sets, granted); err != nil {
+			if transient(err) {
+				return err
+			}
+			if err := r.abandonSeal(ctx, backup, name, sets); err != nil {
+				return err
+			}
+			return r.fail(ctx, backup, status, declaration(err))
+		}
+	}
+	i := slices.IndexFunc(status.Steps, func(s StepStatus) bool { return s.Phase == "seal" })
+	if i < 0 {
+		started := metav1.NewTime(r.Now())
+		status.Steps = append(status.Steps, StepStatus{Phase: "seal", Index: 1, Attempt: 1, Job: name, State: StepReleased, StartedAt: &started})
+		return r.writeStatus(ctx, backup, status)
+	}
+	step := &status.Steps[i]
+	pods, attempts, err := r.jobAttempts(ctx, job, step.Attempts)
+	if err != nil {
+		return err
+	}
+	changed := !reflect.DeepEqual(attempts, step.Attempts)
+	step.Attempts = attempts
+	finished, failed := jobDone(job)
+	if !finished {
+		if changed {
+			return r.writeStatus(ctx, backup, status)
+		}
+		return nil
+	}
+	// the seal's credential copies end with the seal, not with its retained Job
+	if err := r.revokeObjectSets(ctx, backup, name, sets); err != nil {
+		return err
+	}
+	report, reportErr := reportOf(pods, "seal")
+	var sealed PointStatus
+	if reportErr != nil || failed || report.Error != "" || json.Unmarshal(report.Result, &sealed) != nil || sealed.Run == "" || sealed.ID == "" {
+		step.failed(stepClass(job, step.Attempts, report.Class, failure.PlatformError), report.Error, r.Now())
+		return r.fail(ctx, backup, status, failure.Classed(failure.Class(step.Reason), fmt.Errorf("seal: %s", cmp.Or(report.Error, "the seal Job failed"))))
+	}
+	if err := r.releaseRun(ctx, backup); err != nil {
+		return err
+	}
+	now := metav1.NewTime(r.Now())
+	step.end(StepSucceeded, "", now.Time)
+	status.Point, status.Phase, status.FinishedAt, status.Message = &sealed, PhaseSucceeded, &now, "point sealed in the repository"
+	return r.writeStatus(ctx, backup, status)
+}
+
+// tierOf reads the tier the enrollment assigns the DataSet now, from the live DataSet that the frozen one still is,
+// and the tier's capture cadence. The frozen catalog holds declarations only, never status.
+func (r *Runner) tierOf(ctx context.Context, c enrollment.CaptureCatalog) (string, time.Duration, error) {
+	live, err := r.Platform.Resource(api.DataSets).Namespace(c.DataSet.GetNamespace()).Get(ctx, c.DataSet.GetName(), metav1.GetOptions{})
+	if err != nil {
+		return "", 0, err
+	}
+	if live.GetUID() != c.DataSet.GetUID() {
+		return "", 0, errors.New("the DataSet was replaced after its capture")
+	}
+	tier, _, err := unstructured.NestedString(live.Object, "status", "enrollment", "tier")
+	if err != nil || tier == "" {
+		return "", 0, errors.New("the DataSet's enrollment names no tier")
+	}
+	t, err := r.Platform.Resource(api.BackupTiers).Get(ctx, tier, metav1.GetOptions{})
+	if err != nil {
+		return "", 0, fmt.Errorf("tier %s: %w", tier, err)
+	}
+	every, _, err := unstructured.NestedString(t.Object, "spec", "captureEvery")
+	if err != nil {
+		return "", 0, err
+	}
+	d, err := api.ParseCadence(every)
+	return tier, d, err
+}

@@ -1,0 +1,227 @@
+// The records of a view: the overview's health tiles and the Data sets list's state chips filter its data sets (and only
+// those), as do the list's tier and kind selects, the column headers sort the data set table, the search box narrows the
+// records, and a link to a record shows its row.
+// The records are the children marked data-record of a list marked data-records (datasets, or the overview's restores):
+// the overview's attention list, or the Data sets table. The server orders the data sets problems first and computes every record; this
+// script only shows, hides and reorders them. Live updates shape the incoming records like the shown ones before they are
+// patched in, which keeps the filter and the order.
+(() => {
+  "use strict";
+  document.documentElement.classList.add("js");
+  // live updates replace the lists, so they are looked up every time
+  const lists = (root = document) => Array.from(root.matches?.("[data-records]") ? [root] : root.querySelectorAll("[data-records]"));
+  if (!lists().length) return;
+  // the tiles or chips: the record attribute they filter by is their group's key (health on the overview, status on the list)
+  const group = document.querySelector("[data-filter-key]");
+  const filterKey = group?.dataset.filterKey ?? "health";
+  const tiles = Array.from(group?.querySelectorAll("[data-filter]") ?? []);
+  // the list's selects, each matching its record attribute (tier, kind) exactly
+  const selects = Array.from(document.querySelectorAll("select[data-filter-field]"));
+  const query = document.getElementById("record-query");
+  const clear = document.getElementById("clear-filters");
+  const result = document.getElementById("filter-result");
+  const counter = document.querySelector("[data-record-count]");
+  const sortable = document.querySelectorAll("th[data-sort]").length > 0;
+  // the records shown when the person last filtered: a live update never takes one away under them, it stays, dimmed,
+  // until they filter again or leave
+  let stay = new Set();
+  // the filters, the sort and the search live in the URL (navigation.js yoinkState)
+  const state = window.yoinkState;
+  if (tiles.length) state.declare(filterKey, "", tiles.map(tile => tile.dataset.filter));
+  for (const select of selects) state.declare(select.dataset.filterField, "", Array.from(select.options, option => option.value).filter(Boolean));
+  if (sortable) {
+    state.declare("sort", "health", Array.from(document.querySelectorAll("th[data-sort]"), th => th.dataset.sort));
+    state.declare("order", "ascending", ["ascending", "descending"]);
+  }
+  if (query) state.declare("q");
+  let filter = "", sort = {key: "health", direction: "ascending"}, sorting = false;
+  const fields = {};
+  function load() {
+    if (tiles.length) filter = state.get(filterKey);
+    for (const select of selects) {
+      const key = select.dataset.filterField;
+      fields[key] = state.get(key);
+      // a value the link names that the list does not know stays chosen, as such, and filters nothing
+      const named = new URLSearchParams(location.search).get(key) ?? "";
+      if (named && !fields[key] && !Array.from(select.options, option => option.value).includes(named)) {
+        const option = document.createElement("option");
+        option.value = named;
+        option.textContent = named + " (unknown)";
+        option.dataset.unknown = "";
+        select.append(option);
+      }
+      select.value = fields[key] || named;
+    }
+    if (sortable) sort = {key: state.get("sort"), direction: state.get("order")};
+    if (query) query.value = state.get("q");
+  }
+  function save() {
+    state.set({...(tiles.length ? {[filterKey]: filter} : {}), ...fields, ...(sortable ? {sort: sort.key, order: sort.direction} : {}), ...(query ? {q: query.value.trim()} : {})});
+  }
+  load();
+  // the filters work with scripts only, so they show only then
+  for (const box of document.querySelectorAll("#record-filter, .list-filters")) box.hidden = false;
+
+  const records = list => Array.from(list.children).filter(child => child.matches("[data-record]"));
+  // a record's identity across live updates: its list, cluster, id, UID and subject, as the same namespace/name can be a
+  // data set and a restore, or a data set in two clusters
+  const key = record => [record.parentElement?.dataset.records, record.dataset.cluster || "", record.id, record.dataset.uid || "", record.dataset.subject].join("\n");
+
+  function compare(a, b) {
+    const field = "sort" + sort.key[0].toUpperCase() + sort.key.slice(1);
+    const x = a.dataset[field] ?? "", y = b.dataset[field] ?? "";
+    const numeric = sort.key === "health" || sort.key === "backup" || sort.key === "point";
+    let order = numeric ? Number(x) - Number(y) : x.localeCompare(y);
+    if (sort.key === "backup" || sort.key === "point") order = -order; // newest first when ascending by recency
+    if (!order) order = (Number(a.dataset.sortHealth) - Number(b.dataset.sortHealth)) || (a.dataset.sortCluster ?? "").localeCompare(b.dataset.sortCluster ?? "") || a.dataset.sortName.localeCompare(b.dataset.sortName);
+    return sort.direction === "ascending" ? order : -order;
+  }
+
+  // Filter and order the records of the lists in root as the page shows them: the live page, or a part a live
+  // update is about to put in its place, so that an unchanged part compares equal and stays.
+  function shape(root) {
+    const found = {datasets: [], restores: []};
+    if (!root) return {found, shown: {datasets: 0, restores: 0}, counts: {}};
+    const term = query?.value.trim().toLowerCase() ?? "";
+    const counts = {};
+    const shown = {datasets: 0, restores: 0};
+    for (const list of lists(root)) {
+      const kind = list.dataset.records;
+      const all = records(list);
+      for (const record of all) {
+        const keys = (record.dataset[filterKey] || "").split(" ").filter(Boolean);
+        if (kind === "datasets") for (const key of keys) counts[key] = (counts[key] || 0) + 1;
+        const names = (record.dataset.subject + " " + (record.dataset.related || "")).toLowerCase();
+        // the tiles, chips and selects filter only data sets
+        const chosen = Object.entries(fields).every(([field, value]) => !value || kind !== "datasets" || record.dataset[field] === value);
+        const matches = !((filter && kind === "datasets" && !keys.includes(filter)) || !chosen || !names.includes(term));
+        const hidden = !matches && !stay.has(key(record));
+        if (record.hidden !== hidden) record.hidden = hidden;
+        record.classList.toggle("unmatched", !matches && !hidden);
+        if (!hidden) shown[kind]++;
+      }
+      found[kind].push(...all);
+      if (kind === "datasets") {
+        // a list the person points at or works in keeps its order until they leave it (live.js)
+        const held = root === document && list.matches(":hover, :focus-within") && !sorting;
+        const ordered = all.slice().sort(compare);
+        if (!held && ordered.some((record, i) => record !== all[i])) for (const record of ordered) list.append(record);
+        for (const th of list.querySelectorAll("th[data-sort]")) {
+          if (th.dataset.sort === sort.key) th.setAttribute("aria-sort", sort.direction);
+          else th.removeAttribute("aria-sort");
+        }
+      }
+    }
+    return {found, shown, counts};
+  }
+
+  function fragment() {
+    try { return decodeURIComponent(location.hash.slice(1)); } catch { return ""; }
+  }
+
+  // A link names a record of a view by its fragment: the record's row, or an element in it.
+  function linked() {
+    const anchor = document.getElementById(fragment());
+    return anchor?.closest("[data-record]") ?? null;
+  }
+
+  // A record the link names that this view does not hold, such as a data set that is gone.
+  function locate() {
+    const notice = document.getElementById("record-location");
+    if (!notice) return;
+    const missing = /^(dataset|source)-/.test(fragment()) && !linked();
+    const message = missing ? "The linked record is no longer in this view." : "";
+    if (notice.textContent !== message) notice.textContent = message;
+    notice.hidden = !missing;
+  }
+
+  // apply shows the records as the filters say; refilter is the person's new filter, which starts what stays anew
+  function refilter() {
+    stay = new Set();
+    apply();
+    stay = new Set(lists().flatMap(records).filter(record => !record.hidden).map(key));
+  }
+
+  function apply() {
+    const {found, shown, counts} = shape(document);
+    for (const tile of tiles) {
+      const count = String(counts[tile.dataset.filter] || 0);
+      const label = tile.querySelector("[data-count]");
+      if (label.textContent !== count) label.textContent = count;
+      tile.toggleAttribute("data-zero", count === "0");
+      tile.setAttribute("aria-pressed", String(tile.dataset.filter === filter));
+    }
+    // the view's own records are its data sets; the overview's restores only follow the search
+    const total = found.datasets.length;
+    const filtering = Boolean(filter || query?.value.trim() || Object.values(fields).some(Boolean));
+    const message = filtering && total ? (shown.datasets ? shown.datasets + " of " + total + " data sets" : "No matching data sets.") : "";
+    if (result && result.textContent !== message) result.textContent = message;
+    if (clear) clear.hidden = !filtering;
+    if (counter) {
+      const text = total + " data sets";
+      if (counter.textContent !== text) counter.textContent = text;
+    }
+    locate();
+  }
+
+  function clearFilters() {
+    filter = "";
+    for (const select of selects) {
+      fields[select.dataset.filterField] = "";
+      select.value = "";
+    }
+    if (query) query.value = "";
+    save();
+    refilter();
+  }
+
+  // Show the record a link names, even when the filters hid it, and bring it into view.
+  function reveal() {
+    const record = linked();
+    if (record) {
+      if (record.hidden) clearFilters();
+      record.focus({preventScroll: true});
+      record.scrollIntoView({block: "start"});
+    }
+    refilter();
+    const notice = document.getElementById("record-location");
+    if (!record && notice && !notice.hidden) notice.focus();
+  }
+
+  for (const tile of tiles) {
+    tile.addEventListener("click", () => {
+      filter = filter === tile.dataset.filter ? "" : tile.dataset.filter;
+      save();
+      refilter();
+    });
+  }
+  query?.addEventListener("input", () => { save(); refilter(); });
+  // a select applies at once
+  for (const select of selects) {
+    select.addEventListener("change", () => {
+      fields[select.dataset.filterField] = select.selectedOptions[0]?.hasAttribute("data-unknown") ? "" : select.value;
+      save();
+      refilter();
+    });
+  }
+  state.listen(() => { load(); refilter(); });
+  clear?.addEventListener("click", () => { clearFilters(); query?.focus(); });
+  document.addEventListener("click", event => {
+    const header = event.target.closest("th[data-sort] button");
+    if (header) {
+      const next = header.parentElement.dataset.sort;
+      sort = {key: next, direction: sort.key === next && sort.direction === "ascending" ? "descending" : "ascending"};
+      save();
+      sorting = true; // the person's own sort reorders the list they are in
+      apply();
+      sorting = false;
+      return;
+    }
+  });
+  addEventListener("hashchange", reveal);
+
+  // a live update (live.js): the incoming page is shaped like this one before it is patched in, then counted
+  document.addEventListener("yoink:incoming", event => shape(event.detail));
+  document.addEventListener("yoink:updated", apply);
+  reveal();
+})();

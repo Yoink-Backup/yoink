@@ -1,0 +1,101 @@
+{{/* A view's heading: its one name, as the menu, the title and the last breadcrumb have it, and how many records it lists,
+     which records.js keeps current. */}}
+{{define "view-heading"}}<div class="heading"><h1 id="view-title">{{.Label}}</h1>{{with .Count}}<span class="record-count" data-record-count>{{.}}</span>{{end}}</div>{{end}}
+
+{{/* The health tiles of a view's data sets: each filters its list (Controls) to the data sets with that problem (records.js).
+     On the overview the running tile counts the runs that run now and opens them in the Runs. */}}
+{{define "health"}}<section class="health" aria-label="Health" data-filter-key="health">
+<button type="button" class="tile fail" data-filter="failed" aria-pressed="false" aria-controls="{{.Controls}}"{{if not .Failed}} data-zero{{end}}><span>Failed</span> <strong data-count>{{.Failed}}</strong></button>
+<button type="button" class="tile warn" data-filter="overdue" aria-pressed="false" aria-controls="{{.Controls}}"{{if not .Overdue}} data-zero{{end}}><span>Overdue</span> <strong data-count>{{.Overdue}}</strong></button>
+{{with .RunningHref}}<a class="tile run" href="{{.}}"{{if not $.Running}} data-zero{{end}}><span>Running now</span> <strong>{{$.Running}}</strong></a>
+{{else}}<button type="button" class="tile run" data-filter="running" aria-pressed="false" aria-controls="{{.Controls}}"{{if not .Running}} data-zero{{end}}><span>Running</span> <strong data-count>{{.Running}}</strong></button>{{end}}
+</section>
+{{template "filter-result"}}{{end}}
+
+{{define "filter-result"}}<p id="filter-result" role="status"></p>{{end}}
+
+{{define "record-location"}}<p id="record-location" tabindex="-1" role="status" hidden></p>{{end}}
+
+{{/* One card of the live activity, which opens its record in its view. */}}
+{{define "operation"}}<a class="operation {{if eq .Kind "Backup"}}capture{{else}}recover{{end}}" href="{{.Href}}">
+<span class="op-type"><span class="op-icon" aria-hidden="true">{{if eq .Kind "Backup"}}↑{{else}}↓{{end}}</span>{{.Kind}}</span>
+<span class="badge {{tone .Phase}}">{{.Phase}}</span>
+<span class="op-name"><small>{{with .Cluster}}{{.}} / {{end}}{{.Namespace}}</small><strong>{{.Name}}</strong></span>
+<span class="op-phase">{{if .Step}}<small>Step · {{.Step}}</small>{{end}}{{if .ReportedSteps}}<span>{{.CompletedSteps}} of {{.ReportedSteps}} reported steps complete</span>{{end}}</span>
+{{with .Started}}<span class="op-time"><small>Started</small> {{template "ago" .}}</span>{{end}}</a>{{end}}
+
+{{/* What an overview lists below its live activity: the data sets with a problem and the restores that failed or are in
+     progress, each a card that opens its record in its view. On the fleet's overview every card names its cluster and is
+     its cluster's part (fleet.js). */}}
+{{define "attention"}}<section id="attention" aria-labelledby="attention-title"><h2 id="attention-title">Needs attention</h2>
+<ul class="attention-board" data-records="datasets" aria-label="Data sets">{{range .Sets}}<li data-record data-subject="{{.Namespace}}/{{.Name}}" data-health="{{.Health.Keys}}" data-sort-health="{{.Health.Rank}}" data-sort-name="{{.Namespace}}/{{.Name}}" data-sort-cluster="{{.Cluster}}"{{if .Fleet}} data-cluster="{{.Cluster}}"{{end}}>
+<a class="operation problem" href="{{.Page}}"><span class="op-type">Data set</span><span class="op-health">{{template "health-chips" .Health}}</span>
+<span class="op-name"><small>{{if .Fleet}}{{.Cluster}} / {{end}}{{.Namespace}}</small><strong>{{.Name}}</strong></span>
+<span class="op-phase">{{with .Tier}}<small>Tier · {{upper .}}</small>{{end}}<span>{{with .Health.LastGood}}Last good backup {{template "ago" .}}{{else}}No good backup yet{{end}}</span></span></a></li>{{end}}</ul>
+<ul class="attention-board" data-records="restores" aria-label="Restores">{{range .Restores}}<li data-record data-subject="{{.Namespace}}/{{.Name}}"{{if .Fleet}} data-cluster="{{.Cluster}}"{{end}}>
+<a class="operation recover" href="{{.Link}}"><span class="op-type"><span class="op-icon" aria-hidden="true">↓</span>Restore</span><span class="badge {{tone .State}}">{{.State}}</span>
+<span class="op-name"><small>{{if .Fleet}}{{.Cluster}} / {{end}}{{.Namespace}}</small><strong>{{.Name}}</strong></span>
+<span class="op-phase"><small>Data set · {{.DataSet}}</small>{{with steps .Steps}}<span>{{.}} steps complete</span>{{end}}</span></a></li>{{end}}</ul>
+<p class="idle"><span class="idle-icon" aria-hidden="true">✓</span>No data set or restore needs attention.</p>
+</section>{{end}}
+
+{{define "health-chips"}}{{if .Failed}}<span class="badge fail">Failed</span>{{end}}{{if .Overdue}}<span class="badge warn">Overdue</span>{{end}}{{if .Running}}<span class="badge run">Running</span>{{end}}{{if .Unreadable}}<span class="badge off">Not readable</span>{{else if eq .Rank 3}}<span class="badge off">No results yet</span>{{else if eq .Rank 4}}<span class="badge ok">OK</span>{{end}}{{end}}
+
+{{/* The Data sets list's filters: the state chips, the tier and the kind, and the search, all in the URL (records.js).
+     Without scripts every row shows. */}}
+{{define "dataset-filters"}}<div class="list-filters" hidden data-live="keep">
+<div class="chips" role="group" aria-label="State" data-filter-key="status">{{range .Chips}}<button type="button" class="state-chip" data-filter="{{.Key}}" aria-pressed="false" aria-controls="datasets"{{if not .Count}} data-zero{{end}}>{{.Label}} <strong data-count>{{.Count}}</strong></button>{{end}}</div>
+<div class="filter-row" role="search" aria-label="Filter data sets">
+<div class="filter-field"><label for="filter-tier">Tier</label><select id="filter-tier" data-filter-field="tier"><option value="">Any tier</option>{{range .Tiers}}<option value="{{.}}">{{.}}</option>{{end}}</select></div>
+<div class="filter-field"><label for="filter-kind">Kind</label><select id="filter-kind" data-filter-field="kind"><option value="">Any kind</option>{{range .Kinds}}<option value="{{.}}">{{.}}</option>{{end}}</select></div>
+<div class="filter-field grow"><label for="record-query">Search</label><input type="search" id="record-query" placeholder="Name or namespace" autocomplete="off"></div>
+<button id="clear-filters" type="button" hidden>Clear filters</button>
+</div></div>
+{{template "filter-result"}}{{end}}
+
+{{/* The data set table: one row per data set, problems first. Sorting and filtering are records.js's. */}}
+{{define "dataset-head"}}<thead><tr>
+<th scope="col" data-sort="name"><button type="button">Data set</button></th>
+<th scope="col" data-sort="health" aria-sort="ascending"><button type="button">State</button></th>
+<th scope="col" data-sort="tier"><button type="button">Tier</button></th>
+<th scope="col" data-sort="backup"><button type="button">Last backup</button></th>
+<th scope="col">Next backup</th>
+<th scope="col">Last restore test</th>
+<th scope="col" data-sort="point"><button type="button">Newest point</button></th>
+</tr></thead>{{end}}
+
+{{define "dataset-record"}}{{$state := .State}}{{$id := printf "%s/%s" .Namespace .Name}}{{if .Fleet}}{{$id = printf "%s/%s" .Cluster $id}}{{end}}<tbody id="dataset-{{$id}}" data-record data-subject="{{.Namespace}}/{{.Name}}" data-uid="{{.UID}}" data-status="{{.Statuses}}" data-health="{{.Health.Keys}}" data-tier="{{upper .Tier}}" data-kind="{{.KindWords}}"
+ data-sort-health="{{.Health.Rank}}" data-sort-name="{{.Namespace}}/{{.Name}}" data-sort-cluster="{{.Cluster}}" data-sort-tier="{{upper .Tier}}" data-sort-backup="{{with .LastBackupRun}}{{unix (ref .When)}}{{else}}0{{end}}" data-sort-point="{{unix .NewestAt}}"{{if .Fleet}} data-cluster="{{.Cluster}}"{{end}}>
+<tr class="record-row{{if lt .Health.Rank 2}} problem{{end}}">
+<th scope="row"{{if .UID}} id="source-{{.UID}}"{{end}}><span class="record-name"><a href="{{.Page}}">{{.Name}}</a><small class="reason">{{.KindWords}} · {{.Namespace}}{{if .Fleet}} · {{.Cluster}}{{end}}</small></span></th>
+<td data-label="State"><span class="badge {{$state.Tone}}" title="{{$state.Sentence}}">{{$state.Label}}</span></td>
+<td data-label="Tier">{{if .Tier}}{{upper .Tier}}{{else}}<span class="muted">Not reported yet</span>{{end}}</td>
+<td data-label="Last backup">{{with .LastBackupRun}}<a href="{{.Href}}"><span class="badge {{.Tone}}" data-progress="Backup">{{.State}}</span></a> <span class="age">{{template "ago" .StartedAt}}</span>{{else}}{{if .Procedure.Unreadable}}<span class="muted">Not readable</span>{{else}}<span class="muted">None yet</span>{{end}}{{end}}</td>
+<td data-label="Next backup">{{with .Schedule.WaitingSlot}}<span class="warn-text">Waits for <a href="{{$.RunHref .BlockedBy}}">{{.BlockedBy}}</a></span>{{else}}{{with .NextBackupAt}}{{template "ago" .}}{{else}}<span class="muted">{{if not .Binding}}Set by its CronJob{{else if ne .Binding.State "Registered"}}None: not registered{{else}}Not known: the tier cannot be read{{end}}</span>{{end}}{{end}}</td>
+<td data-label="Last restore test">{{with .LastTestRun}}<a href="{{.Href}}"><span class="badge {{.Tone}}" data-progress="Restore test">{{.State}}</span></a> <span class="age">{{template "ago" .StartedAt}}</span>{{else}}<span class="muted">None yet</span>{{end}}</td>
+<td data-label="Newest point">{{with .NewestAt}}{{template "ago" .}}{{with $.NewestSize}} <small>· {{.}}</small>{{end}}{{else}}<span class="muted">None yet</span>{{end}}</td>
+</tr>
+</tbody>{{end}}
+
+{{define "dataset-actions"}}{{$controls := .Controls}}
+{{if and $controls.PointRestore .UID (gt .Generation 0)}}
+<details data-disclosure="point-restore"><summary>Restore a recovery point</summary>
+<form data-operation="point-restore" method="post" action="{{prefix}}/jobs{{if .Scope}}?namespace={{.Scope}}{{end}}">
+{{if prefix}}<p>Target <strong>{{.Cluster}} / {{.Namespace}} / {{.Name}}</strong></p>{{end}}
+<input type="hidden" name="namespace" value="{{.Namespace}}">
+<input type="hidden" name="dataSet" value="{{.Name}}">
+<input type="hidden" name="sourceUID" value="{{.UID}}">
+<input type="hidden" name="sourceGeneration" value="{{.Generation}}">
+<label>Recovery point ID <input name="point" required maxlength="256" autocomplete="off"></label>
+<label>Request name <input name="requestName" required maxlength="253" autocomplete="off" placeholder="e.g. orders-drill"></label>
+<label>Reason <input name="reason" maxlength="1024" autocomplete="off" aria-describedby="reason-point-{{.Namespace}}/{{.Name}}"></label>
+<small id="reason-point-{{.Namespace}}/{{.Name}}">Why you ask, in your words; everyone who may read the run sees it. A separate copy and a switch need one.</small>
+<button name="kind" value="request-point-drill">Request drill</button>
+<button name="kind" value="request-point-beside">Restore a separate copy</button>
+</form></details>
+{{end}}
+{{end}}
+
+
+
+

@@ -1,0 +1,185 @@
+# The procedure postgres-logical for the Yoink! chart (README.md): a logical backup of a PostgreSQL database with
+# pg_dump, its restore into an empty, isolated PostgreSQL server and its verification. Install it with the chart:
+#
+#   helm install yoink oci://ghcr.io/yoink-backup/charts/yoink -f procedures/postgres/values.yaml -f <your values>
+#
+# Replace stores.example.com/v1 PostgreSQLDatabase with the kind your hosting provisions PostgreSQL databases as, and
+# the Secret suffixes with the names its read-only and owner logins have. The runtimes' image is this directory's
+# Dockerfile, published as ghcr.io/yoink-backup/yoink-postgres17-runtime; pin its digest in procedureCatalog.sharedRuntimes.
+procedureCatalog:
+  sharedRuntimes:
+    postgres-client:
+      image: &postgres17
+        platform: linux/amd64
+        digest: ""   # the runtime image's sha256 digest
+        sources:
+          - registry: ghcr.io/yoink-backup/yoink-postgres17-runtime
+          # the copy of the image an offline restore takes from the retained recovery bundle
+          - recoveryBundle: true
+    postgres-17-server: {image: *postgres17}
+  enrollmentPolicies:
+    postgres:
+      subjects:
+        - {apiVersion: stores.example.com/v1, kind: PostgreSQLDatabase, bindingRef: postgres-connection}
+      procedureRef: {kind: ClusterBackupProcedure, name: postgres-logical-v2}
+      instanceAnnotation: {key: yoink-backup.org/enrollment, values: [enabled, disabled]}
+      namespaceAnnotation: {key: yoink-backup.org/postgres, values: [enabled]}
+      defaultEnrollment:
+        otherwise: enabled
+      tierAssignment:
+        otherwise: standard
+  # Capture reads a database through the store's read-only login, and the libpq variables a step reads it through
+  # (capture binding sourceReader below).
+  sharedGrants:
+    database-backup-reader:
+      description: The store's read-only login. Cannot change live data.
+      subjects:
+        - apiVersion: stores.example.com/v1
+          kind: PostgreSQLDatabase
+          secret: {nameFrom: metadata.name, suffix: -readonly}
+          keys: &libpqKeys [host, port, dbname, username, password, sslmode]
+    # A Restore in mode into writes a final point into another existing store as its owner login
+    database-owner-writer:
+      description: The store's owner login, which may change its data. Granted only to an into's steps, on its target.
+      subjects:
+        - apiVersion: stores.example.com/v1
+          kind: PostgreSQLDatabase
+          secret: {nameFrom: metadata.name, suffix: -owner}
+          keys: *libpqKeys
+  sharedBindingFormats:
+    libpq-environment:
+      description: Standard libpq connection variables read by pg_dump, pg_restore, psql and psycopg.
+      env: {PGHOST: host, PGPORT: port, PGDATABASE: dbname, PGUSER: username, PGPASSWORD: password, PGSSLMODE: sslmode}
+  # The empty PostgreSQL server a restore test or a Restore of a procedure point restores into (target profile
+  # empty-compatible-postgres below): the server of the pinned runtime postgres-17-server, with a random password per
+  # Restore. Preparing it (roles, ownership, extensions) is the procedure's own first restore action.
+  sharedRecoveryServices:
+    source-compatible-postgres:
+      runtimeRef: {kind: ClusterBackupRuntime, name: postgres-17-server}
+      port: 5432
+      dataPath: /var/lib/postgresql/data
+      # the server's socket directory and temporary files; the rest of its file system is read-only
+      writablePaths: [/var/run/postgresql, /tmp]
+      credentials: [password]
+      # the server's size: its measured peak was 81 MiB restoring a 985 KB point (cgroup memory.peak), below
+      # PostgreSQL's default shared_buffers of 128 MB; 512 MiB holds those buffers and the working memory of a larger
+      # restore
+      resources:
+        requests: {cpu: 100m, memory: 256Mi}
+        limits: {cpu: "1", memory: 512Mi}
+      env:
+        POSTGRES_USER: restore
+        POSTGRES_PASSWORD: $(credentials.password)
+        POSTGRES_DB: restored
+        PGDATA: /var/lib/postgresql/data/pgdata
+      readiness:
+        exec: [pg_isready, --host=127.0.0.1, --port=5432, --username=restore, --dbname=restored]
+        timeout: 5m
+      outputs:
+        database: {value: restored}
+        writerConnection:
+          binding: &restoreConnection
+            {host: $(service.host), port: "5432", dbname: restored, username: restore, password: $(credentials.password), sslmode: disable}
+        readerConnection:
+          binding: *restoreConnection
+  # The size of every step's runtime container, measured with the runtime image against a 985 KB dump, each step in its
+  # own container by its cgroup's memory.peak (page cache included): the largest step peaked at 21.4 MiB, so 512 MiB
+  # leaves room for larger databases.
+  sharedProcedures:
+    postgres-logical-v1: &postgresProcedure
+      # a database is inert without its app, so a person may restore it beside the live one
+      beside: allowed
+      subjectTypes:
+        - {apiVersion: stores.example.com/v1, kind: PostgreSQLDatabase}
+      runtimeRef: {kind: ClusterBackupRuntime, name: postgres-client}
+      targetProfileRef: empty-compatible-postgres
+      captureBindings:
+        sourceReader: {from: subjectRef, grantRef: database-backup-reader, configRef: libpq-environment}
+      captureMetadata:
+        databaseMajor: {from: sourceReader, field: serverMajor}
+        databaseBootstrap: {from: subjectRef, exportRef: roles-grants-extensions-without-secrets}
+      artifacts:
+        dump: {type: file, path: /point/database.dump}
+      actions: &postgresActions
+        capture:
+          - bind: sourceReader
+            exec: [pg_dump, --no-password, --format=custom]
+            stdout: {artifact: dump}
+            resources: &stepSize
+              requests: {cpu: 100m, memory: 128Mi}
+              limits: {cpu: 500m, memory: 512Mi}
+          - &listDump {exec: [pg_restore, --list, /point/database.dump], stdout: {discard: true}, resources: *stepSize}
+        restore:
+          - bind: targetWriter
+            stdin: {artifact: dump}
+            exec: [pg_restore, --no-password, --exit-on-error, '--dbname=$(target.database)']
+            resources: *stepSize
+        verify:
+          - &readRestoredDatabase
+            bind: targetReader
+            exec: [pg_dump, --no-password, --format=custom]
+            stdout: {discard: true}
+            resources: *stepSize
+          - &verifyRelations
+            bind: targetReader
+            exec: [python3, /procedure/compare_relations.py, /point/database.dump]
+            resources: *stepSize
+    postgres-logical-v2:
+      <<: *postgresProcedure
+      artifacts:
+        dump: {type: file, path: /point/database.dump}
+        databaseMetadata: {type: file, path: /point/database.json}
+      actions:
+        <<: *postgresActions
+        capture:
+          - bind: sourceReader
+            exec: [python3, /procedure/postgres_snapshot.py, capture, /point/database.json]
+            stdout: {artifact: dump}
+            resources: *stepSize
+          - *listDump
+        # the source's roles, the database's owner and its extensions from the captured metadata, then the archive
+        restore:
+          - bind: targetWriter
+            stdin: {artifact: databaseMetadata}
+            exec: [python3, /procedure/postgres_snapshot.py, bootstrap, /dev/stdin]
+            resources: *stepSize
+          - bind: targetWriter
+            stdin: {artifact: dump}
+            exec: [pg_restore, --no-password, --exit-on-error, '--dbname=$(target.database)']
+            resources: *stepSize
+        verify:
+          - *readRestoredDatabase
+          - *verifyRelations
+          - bind: targetReader
+            stdin: {artifact: databaseMetadata}
+            exec: [python3, /procedure/postgres_snapshot.py, verify, /dev/stdin]
+            resources: *stepSize
+        # mode into: the final point into another existing, empty store as its owner, without the captured owners and
+        # privileges, which the target's provisioner applies; then its contents as captured. The libpq environment names
+        # the database: the conninfo only names the client.
+        into:
+          - bind: targetOwner
+            exec: [python3, /procedure/compare_relations.py, --empty]
+            resources: *stepSize
+          - bind: targetOwner
+            stdin: {artifact: dump}
+            exec: [pg_restore, --no-password, --exit-on-error, --no-owner, --no-acl, --dbname=application_name=yoink-into]
+            resources: *stepSize
+          - bind: targetOwner
+            exec: [python3, /procedure/compare_relations.py, --contents, /point/database.dump, --metadata, /point/database.json]
+            resources: *stepSize
+      into:
+        targetTypes:
+          - {apiVersion: stores.example.com/v1, kind: PostgreSQLDatabase}
+      intoBindings:
+        targetOwner: {from: target, grantRef: database-owner-writer, configRef: libpq-environment}
+  sharedTargetProfiles:
+    empty-compatible-postgres:
+      isolation: private
+      storage: {encryption: required, lifetime: request}
+      services:
+        postgres: {imageRef: source-compatible-postgres}
+      bindings:
+        database: {from: postgres.database}
+        targetWriter: {from: postgres.writerConnection, configRef: libpq-environment}
+        targetReader: {from: postgres.readerConnection, configRef: libpq-environment}

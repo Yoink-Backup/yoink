@@ -1,0 +1,482 @@
+{{- /* Generated from internal/permissions/declared by internal/permissions.ChartRules: do not edit. Each role's
+rules, as its component's tests record its Kubernetes API requests; YOINK_UPDATE_CHART=1 go test ./internal/permissions
+rewrites this file. */ -}}
+
+{{- define "yoink.rules.backup-broker.cluster" -}}
+- apiGroups:
+  - authentication.k8s.io
+  resources:
+  - tokenreviews
+  verbs:
+  - create
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - restores
+  verbs:
+  - list
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - datasets
+  verbs:
+  - get
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - backups
+  verbs:
+  - get
+  - list
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - backuptiers
+  verbs:
+  - get
+{{- end -}}
+
+{{- define "yoink.rules.backup-broker.namespace" -}}
+[]
+{{- end -}}
+
+{{- define "yoink.rules.backup-broker.subjects" -}}
+[]
+{{- end -}}
+
+{{- define "yoink.rules.yoink-api.cluster" -}}
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - datasets
+  verbs:
+  - get
+- apiGroups:
+  - authentication.k8s.io
+  resources:
+  - tokenreviews
+  verbs:
+  - create
+- apiGroups:
+  - authorization.k8s.io
+  resources:
+  - subjectaccessreviews
+  verbs:
+  - create
+{{- end -}}
+
+{{- define "yoink.rules.yoink-api.namespace" -}}
+- apiGroups:
+  - ""
+  resourceNames:
+  - extension-apiserver-authentication
+  resources:
+  - configmaps
+  verbs:
+  - get
+  - list
+  - watch
+{{- end -}}
+
+{{- define "yoink.rules.yoink-api.subjects" -}}
+[]
+{{- end -}}
+
+{{- define "yoink.rules.yoink-coordinator.cluster" -}}
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - backuptiers
+  verbs:
+  - get
+  - list
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - datasets
+  verbs:
+  - get
+  - list
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - datasets/status
+  verbs:
+  - patch
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - backups
+  verbs:
+  - get
+  - list
+  - create
+  - delete
+  - patch
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - backups/status
+  verbs:
+  - update
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - restores
+  verbs:
+  - get
+  - list
+  - create
+  - delete
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - restores/status
+  verbs:
+  - update
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - backupenrollmentpolicies
+  verbs:
+  - list
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - backupprocedures
+  - clusterbackupprocedures
+  - backupruntimes
+  - clusterbackupruntimes
+  - recoverytargetprofiles
+  - clusterrecoverytargetprofiles
+  verbs:
+  - get
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - clusterbackupgrants
+  - clusterbindingformats
+  - clusterrecoveryservices
+  - recoveryservices
+  verbs:
+  - get
+- apiGroups:
+  - ""
+  resources:
+  - namespaces
+  verbs:
+  - get
+- apiGroups:
+  - ""
+  resources:
+  - serviceaccounts
+  verbs:
+  - create
+- apiGroups:
+  - ""
+  resourceNames:
+  - yoink-step
+  - yoink-prepare
+  - yoink-seal
+  - yoink-fetch
+  - yoink-target
+  resources:
+  - serviceaccounts
+  verbs:
+  - get
+- apiGroups:
+  - ""
+  resources:
+  - persistentvolumeclaims
+  verbs:
+  - get
+  - create
+  - delete
+- apiGroups:
+  - ""
+  resources:
+  - configmaps
+  verbs:
+  - get
+  - create
+  - delete
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - get
+  - create
+  - delete
+  - deletecollection
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  verbs:
+  - get
+  - list
+  - create
+  - delete
+  - deletecollection
+- apiGroups:
+  - ""
+  resources:
+  - pods/log
+  verbs:
+  - get
+- apiGroups:
+  - ""
+  resources:
+  - services
+  verbs:
+  - get
+  - create
+  - delete
+- apiGroups:
+  - ""
+  resources:
+  - events
+  verbs:
+  - create
+  - patch
+- apiGroups:
+  - batch
+  resources:
+  - jobs
+  verbs:
+  - get
+  - create
+  - update
+  - delete
+- apiGroups:
+  - snapshot.storage.k8s.io
+  resources:
+  - volumesnapshots
+  verbs:
+  - get
+  - create
+  - delete
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resources:
+  - rolebindings
+  verbs:
+  - create
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resourceNames:
+  - yoink-step
+  - yoink-prepare
+  resources:
+  - rolebindings
+  verbs:
+  - get
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resourceNames:
+  - yoink-step-claim-pods
+  resources:
+  - clusterroles
+  verbs:
+  - bind
+- apiGroups:
+  - archive.yoink-backup.org
+  resources:
+  - steplogs
+  verbs:
+  - create
+  - deletecollection
+{{- end -}}
+
+{{- define "yoink.rules.yoink-coordinator.namespace" -}}
+- apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  verbs:
+  - get
+  - list
+  - create
+  - update
+  - delete
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - list
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resources:
+  - rolebindings
+  verbs:
+  - get
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resourceNames:
+  - yoink-step-claim-tickets
+  resources:
+  - clusterroles
+  verbs:
+  - bind
+{{- end -}}
+
+{{- define "yoink.rules.yoink-coordinator.subjects" -}}
+["get","list"]
+{{- end -}}
+
+{{- define "yoink.rules.yoink-enrollment.cluster" -}}
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - backupenrollmentpolicies
+  verbs:
+  - list
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - backuptiers
+  verbs:
+  - list
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - backupprocedures
+  - clusterbackupprocedures
+  verbs:
+  - get
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - datasets
+  verbs:
+  - list
+  - create
+  - update
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - datasets/status
+  verbs:
+  - update
+- apiGroups:
+  - ""
+  resources:
+  - namespaces
+  verbs:
+  - get
+{{- end -}}
+
+{{- define "yoink.rules.yoink-enrollment.namespace" -}}
+[]
+{{- end -}}
+
+{{- define "yoink.rules.yoink-enrollment.subjects" -}}
+["list"]
+{{- end -}}
+
+{{- define "yoink.rules.yoink-placement-read.cluster" -}}
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - backuptiers
+  - backupplans
+  - backupsites
+  - backupstores
+  - retentionstrategies
+  verbs:
+  - list
+{{- end -}}
+
+{{- define "yoink.rules.yoink-placement-read.namespace" -}}
+[]
+{{- end -}}
+
+{{- define "yoink.rules.yoink-placement-read.subjects" -}}
+[]
+{{- end -}}
+
+{{- define "yoink.rules.yoink-restore-admission.cluster" -}}
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - datasets
+  verbs:
+  - get
+  - list
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - backupenrollmentpolicies
+  verbs:
+  - list
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - backuptiers
+  verbs:
+  - list
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - backupprocedures
+  - clusterbackupprocedures
+  verbs:
+  - get
+- apiGroups:
+  - ""
+  resources:
+  - namespaces
+  verbs:
+  - get
+- apiGroups:
+  - authorization.k8s.io
+  resources:
+  - subjectaccessreviews
+  verbs:
+  - create
+{{- end -}}
+
+{{- define "yoink.rules.yoink-restore-admission.namespace" -}}
+[]
+{{- end -}}
+
+{{- define "yoink.rules.yoink-restore-admission.subjects" -}}
+["get","list"]
+{{- end -}}
+
+{{- define "yoink.rules.yoink-step-claim-pods.cluster" -}}
+[]
+{{- end -}}
+
+{{- define "yoink.rules.yoink-step-claim-pods.namespace" -}}
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  verbs:
+  - get
+{{- end -}}
+
+{{- define "yoink.rules.yoink-step-claim-pods.subjects" -}}
+[]
+{{- end -}}
+
+{{- define "yoink.rules.yoink-step-claim-tickets.cluster" -}}
+[]
+{{- end -}}
+
+{{- define "yoink.rules.yoink-step-claim-tickets.namespace" -}}
+- apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  verbs:
+  - get
+  - update
+{{- end -}}
+
+{{- define "yoink.rules.yoink-step-claim-tickets.subjects" -}}
+[]
+{{- end -}}

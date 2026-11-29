@@ -1,0 +1,274 @@
+package serve
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Yoink-Backup/yoink/internal/coordinator"
+	"github.com/Yoink-Backup/yoink/internal/flagset"
+	"github.com/Yoink-Backup/yoink/internal/isolation"
+	"github.com/Yoink-Backup/yoink/internal/metrics"
+
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/leaderelection"
+	"k8s.io/client-go/tools/leaderelection/resourcelock"
+)
+
+// runCoordinator schedules capture runs of registered DataSets and advances every unfinished Backup. Replicas elect
+// one leader through a Lease in the journal namespace; only the leader acts.
+func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error {
+	fs := flagset.New("coordinator", flag.ContinueOnError)
+	cluster := fs.String("cluster", "", "the cluster identity supplied by the administrator")
+	journal := fs.String("journal", "", "the platform's namespace for catalogs, approvals and step tickets")
+	brokerURL := fs.String("broker", "http://backup-broker.backup.svc:8080", "the broker's address, for seal Jobs")
+	image := fs.String("image", "", "this program's image, repository@sha256, for the steps' claim and install containers")
+	storageClass := fs.String("storage-class", "", "StorageClass of the runs' encrypted volumes (empty: the cluster default)")
+	volume := fs.String("run-volume", "10Gi", "size of a run's volume")
+	deadline := fs.Duration("step-deadline", 3*time.Hour, "deadline of one native step")
+	every := fs.Duration("every", 15*time.Second, "how often to look at the runs")
+	listen := fs.String("listen", ":9090", "the metrics' address")
+	var probeFlags list
+	fs.Var(&probeFlags, "isolation-probe", "<name>=<host>:<port>: an endpoint a restore test's target must not reach besides the "+
+		"cluster's DNS and API server, such as the infrastructure's API or object storage, reported as the check <name> (repeatable; at least one)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	size, err := resource.ParseQuantity(*volume)
+	if *cluster == "" || *journal == "" || *image == "" || err != nil || *every <= 0 || *deadline <= 0 || fs.NArg() != 0 {
+		return errors.New("coordinator requires --cluster, --journal, --image, a valid --run-volume and positive durations")
+	}
+	probes, err := isolationProbes(probeFlags)
+	if err != nil {
+		return err
+	}
+	cfg, err := rest.InClusterConfig()
+	if err != nil {
+		return err
+	}
+	cfg.UserAgent = "yoink-coordinator"
+	kube, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return err
+	}
+	platform, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		return err
+	}
+	registrations, err := enrollmentController(cfg, *cluster)
+	if err != nil {
+		return err
+	}
+	// each run's steps and outcome as Events on the run and its DataSet
+	recorder, stop := eventRecorder(kube, "yoink-coordinator")
+	defer stop()
+	audiences, err := tokenAudiences(serviceAccountTokenFile)
+	if err != nil {
+		return fmt.Errorf("the API server's audiences, from the coordinator's own token: %w", err)
+	}
+	runner := &coordinator.Runner{
+		Cluster: *cluster, Kube: kube, Platform: platform, Registrations: registrations, Journal: *journal,
+		PlatformImage: *image, Broker: *brokerURL, StorageClass: *storageClass, RunVolume: size, StepDeadline: *deadline, Now: time.Now, Log: log,
+		StepResources: coordinator.DefaultStepResources, Events: recorder, Isolation: targetIsolation(cfg.Host, probes),
+		APIAudiences: audiences,
+	}
+	runner.Catalogs = coordinator.BrokerCatalogs{URL: *brokerURL, TokenFile: "/var/run/secrets/backup-broker/token", HTTP: &http.Client{Timeout: time.Minute}}
+	identity, err := os.Hostname()
+	if err != nil {
+		return err
+	}
+	// only the leader passes, so only the leader serves a pass time: a rollout's health check reads that one coordinator
+	// reaches every run, as it read the controller's reconcile time before
+	reg := &metrics.Registry{}
+	passed := reg.New("yoink_coordinator_pass_timestamp_seconds", "gauge", "When the coordinator last completed a pass over every run.")
+	refused := reg.New("yoink_restore_test_refused", "gauge", "1 for a DataSet whose scheduled restore test the cluster refused to create in the last pass.")
+	scheduler := &coordinator.Scheduler{Platform: platform, Now: time.Now, Log: log, Events: recorder, Refused: refused}
+	if err := metricsServer(ctx, *listen, reg, log, nil); err != nil {
+		return err
+	}
+	lock := &resourcelock.LeaseLock{
+		LeaseMeta:  metav1.ObjectMeta{Namespace: *journal, Name: "yoink-coordinator"},
+		Client:     kube.CoordinationV1(),
+		LockConfig: resourcelock.ResourceLockConfig{Identity: identity},
+	}
+	leaderelection.RunOrDie(ctx, leaderelection.LeaderElectionConfig{
+		Lock: lock, ReleaseOnCancel: true, LeaseDuration: 30 * time.Second, RenewDeadline: 20 * time.Second, RetryPeriod: 5 * time.Second,
+		Callbacks: leaderelection.LeaderCallbacks{
+			OnStartedLeading: func(ctx context.Context) { coordinate(ctx, scheduler, runner, *every, passed, log) },
+			OnStoppedLeading: func() { log.Info("coordinator stopped leading") },
+		},
+	})
+	return ctx.Err()
+}
+
+// isolationProbes reads the coordinator's --isolation-probe flags, <name>=<host>:<port> each, in their order. It refuses
+// none at all, since a target's check would then prove nothing about the outside, a name the check would refuse, a
+// malformed address and a probe given twice.
+func isolationProbes(values []string) ([]coordinator.Endpoint, error) {
+	if len(values) == 0 {
+		return nil, errors.New("coordinator requires at least one --isolation-probe <name>=<host>:<port>: what a restore test's " +
+			"target must not reach besides the cluster's DNS and API server, such as the infrastructure's API and object storage")
+	}
+	var probes []coordinator.Endpoint
+	for _, v := range values {
+		name, address, _ := strings.Cut(v, "=")
+		if err := isolation.EndpointName(name); err != nil {
+			return nil, fmt.Errorf("--isolation-probe %q: %w", v, err)
+		}
+		host, port, err := net.SplitHostPort(address)
+		n, portErr := strconv.Atoi(port)
+		if err != nil || host == "" || portErr != nil || n < 1 || n > 65535 {
+			return nil, fmt.Errorf("--isolation-probe %q is no <name>=<host>:<port>", v)
+		}
+		p := coordinator.Endpoint{Name: name, Host: host, Port: n}
+		if slices.Contains(probes, p) {
+			return nil, fmt.Errorf("--isolation-probe %q is given twice", v)
+		}
+		probes = append(probes, p)
+	}
+	return probes, nil
+}
+
+// targetIsolation is what every restore test's target must not reach: the cluster's DNS servers (the coordinator's own
+// nameservers, which the kubelet gives every Pod of the cluster), the API server the coordinator itself talks to, and the
+// endpoints of the coordinator's configuration.
+func targetIsolation(apiServer string, probes []coordinator.Endpoint) coordinator.TargetIsolation {
+	t := coordinator.TargetIsolation{Endpoints: probes}
+	if conf, err := os.ReadFile("/etc/resolv.conf"); err == nil {
+		t.ClusterDNS = isolation.Nameservers(conf)
+	}
+	if u, err := url.Parse(apiServer); err == nil && u.Host != "" {
+		host := u.Host
+		if u.Port() == "" {
+			host = net.JoinHostPort(u.Hostname(), "443")
+		}
+		t.APIServers = []string{host}
+	}
+	return t
+}
+
+// coordinate runs a pass every interval until ctx ends, and records the end of every complete one in passed.
+func coordinate(ctx context.Context, scheduler *coordinator.Scheduler, runner *coordinator.Runner, every time.Duration, passed *metrics.Family, log *slog.Logger) {
+	for {
+		if coordinatorPass(ctx, scheduler, runner, log) {
+			passed.Set(nil, float64(runner.Now().Unix()))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(every):
+		}
+	}
+}
+
+// coordinatorPass schedules the due runs, collects the journal and advances every procedure Restore and every Backup
+// once. It reports whether the pass reached all of them: a run whose move fails is retried in the next pass and does
+// not make the pass incomplete, a failed listing does.
+func coordinatorPass(ctx context.Context, scheduler *coordinator.Scheduler, runner *coordinator.Runner, log *slog.Logger) bool {
+	complete := true
+	if err := scheduler.Pass(ctx); err != nil {
+		log.Error("schedule pass failed", "error", err)
+		complete = false
+	}
+	if err := runner.CollectJournal(ctx); err != nil {
+		log.Error("journal collection failed", "error", err)
+		complete = false
+	}
+	runs, err := runner.Platform.Resource(coordinator.Backups).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		log.Error("list runs failed", "error", err)
+		complete = false
+	}
+	restores, err := runner.Platform.Resource(coordinator.Restores).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		log.Error("list restores failed", "error", err)
+		complete = false
+	}
+	if restores != nil {
+		for i := range restores.Items {
+			r := &restores.Items[i]
+			if _, bound, _ := unstructured.NestedFieldNoCopy(r.Object, "spec", "dataSetRef"); !bound {
+				continue // a legacy Restore: the controller's
+			}
+			for range 8 {
+				version := r.GetResourceVersion()
+				if err := runner.ReconcileRestore(ctx, r); err != nil {
+					log.Error("restore move failed", "namespace", r.GetNamespace(), "restore", r.GetName(), "error", err)
+					break
+				}
+				if r.GetResourceVersion() == version {
+					break
+				}
+			}
+		}
+	}
+	if runs != nil {
+		for i := range runs.Items {
+			b := &runs.Items[i]
+			// Several moves per pass while each one makes progress; the next pass continues the rest.
+			for range 8 {
+				version := b.GetResourceVersion()
+				if err := runner.Reconcile(ctx, b); err != nil {
+					log.Error("run move failed", "namespace", b.GetNamespace(), "backup", b.GetName(), "error", err)
+					break
+				}
+				if b.GetResourceVersion() == version {
+					break
+				}
+			}
+		}
+	}
+	return complete
+}
+
+// serviceAccountTokenFile is the token the coordinator signs in to the API server with.
+const serviceAccountTokenFile = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+
+// tokenAudiences are the audiences of the coordinator's own token, which the API server accepts: no grant gives a step
+// a token for them. The token's signature is the API server's to check; only its claim aud is read.
+func tokenAudiences(file string) ([]string, error) {
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	parts := strings.Split(strings.TrimSpace(string(raw)), ".")
+	if len(parts) != 3 {
+		return nil, errors.New("the token is no JWT")
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return nil, err
+	}
+	var claims struct {
+		Aud json.RawMessage `json:"aud"`
+	}
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return nil, err
+	}
+	var one string
+	if json.Unmarshal(claims.Aud, &one) == nil && one != "" {
+		return []string{one}, nil
+	}
+	var many []string
+	if err := json.Unmarshal(claims.Aud, &many); err != nil || len(many) == 0 {
+		return nil, errors.New("the token names no audience")
+	}
+	return many, nil
+}

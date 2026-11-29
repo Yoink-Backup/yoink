@@ -1,0 +1,10 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "packageRules": [
+    {
+      "description": "The browser tests' Playwright client (requirements-dev.in) connects only to a Playwright server of its own release, the image that serves the browser in CI (.gitlab-ci.yml, job browser), so both move in one merge request",
+      "matchDepNames": ["playwright", "/playwright/python$/"],
+      "groupName": "Playwright"
+    }
+  ]
+}

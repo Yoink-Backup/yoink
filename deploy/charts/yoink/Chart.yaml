@@ -1,0 +1,12 @@
+apiVersion: v2
+name: yoink
+description: Yoink! backs up, copies, tests and restores a Kubernetes cluster's data, from locked object storage
+type: application
+# snapshot builds of main publish 0.0.0-main.g<commit> (docs/releasing.md)
+version: 0.0.0
+appVersion: "0.0.0"
+kubeVersion: ">=1.32.0-0"
+home: https://github.com/Yoink-Backup/yoink
+sources: [https://github.com/Yoink-Backup/yoink]
+license: Apache-2.0
+keywords: [backup, restore, disaster-recovery, object-lock]

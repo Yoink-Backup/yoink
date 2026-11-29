@@ -1,0 +1,372 @@
+package coordinator
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/failure"
+	"github.com/Yoink-Backup/yoink/internal/metrics"
+
+	core "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/tools/record"
+)
+
+// Tiers are the admin's BackupTiers; DataSets v1alpha2 are the registrations the scheduler serves.
+var (
+	Tiers     = api.BackupTiers
+	BoundSets = api.DataSets
+)
+
+// Scheduler creates one Backup per registered DataSet and tier slot. A slot whose Backup cannot start because an
+// earlier run of the same DataSet is still going waits for it; once the slot has passed without its Backup it is
+// recorded as skipped: the gap is visible, nothing piles up. Each DataSet's status says when its next backup and
+// restore test are due and which slot waits or was skipped, naming the run that held it up.
+type Scheduler struct {
+	Platform dynamic.Interface
+	Now      func() time.Time
+	Log      *slog.Logger
+	// Events reports a waiting and a skipped slot on the DataSet; nil reports none.
+	Events record.EventRecorder
+	// Refused serves yoink_restore_test_refused: 1 for each DataSet whose scheduled restore test the cluster refused
+	// in the last pass (labels namespace and data_set), for its alert; nil serves none.
+	Refused  *metrics.Family
+	reported map[string]bool
+}
+
+// Slot is the start of the cadence slot that contains now; slots are aligned to the Unix epoch in UTC.
+func Slot(now time.Time, every time.Duration) time.Time {
+	return now.UTC().Truncate(every)
+}
+
+// BackupName is the scheduled Backup of a DataSet for one slot.
+func BackupName(dataSet string, slot time.Time) string {
+	suffix := "-" + strings.ToLower(slot.UTC().Format("20060102t1504z"))
+	if len(dataSet)+len(suffix) > 253 {
+		dataSet = dataSet[:253-len(suffix)]
+	}
+	return dataSet + suffix
+}
+
+// tierSpec is what the scheduler reads of a BackupTier: its capture cadence and its restore-test rules.
+type tierSpec struct {
+	CaptureEvery string     `json:"captureEvery"`
+	RestoreTests []tierTest `json:"restoreTests"`
+}
+
+// tier is a BackupTier the scheduler serves, with its capture cadence parsed.
+type tier struct {
+	tierSpec
+	every time.Duration
+}
+
+// Pass schedules the current slot of every registered DataSet.
+func (s *Scheduler) Pass(ctx context.Context) error {
+	tiers := map[string]tier{}
+	list, err := s.Platform.Resource(Tiers).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("list tiers: %w", err)
+	}
+	for _, t := range list.Items {
+		var spec tierSpec
+		if err := api.Decode(t.Object, &spec, "spec"); err != nil {
+			return err
+		}
+		if every, err := api.ParseCadence(spec.CaptureEvery); err == nil {
+			tiers[t.GetName()] = tier{spec, every}
+		}
+	}
+	sets, err := s.Platform.Resource(BoundSets).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("list DataSets: %w", err)
+	}
+	runs, err := s.Platform.Resource(Backups).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("list Backups: %w", err)
+	}
+	// a prune that fails (one namespace's webhook, a denial) is reported, but never holds up the next slots
+	errs := []error{s.prune(ctx, runs.Items), s.pruneTests(ctx)}
+	active := map[string]string{}
+	exists := map[string]bool{}
+	refused, refusedLabels := map[string]float64{}, map[string]map[string]string{}
+	for _, b := range runs.Items {
+		exists[b.GetNamespace()+"/"+b.GetName()] = true
+		var spec runSpec
+		var status RunStatus
+		if api.Decode(b.Object, &spec, "spec") == nil && api.Decode(b.Object, &status, "status") == nil && !terminal(status.Phase) {
+			active[b.GetNamespace()+"/"+spec.DataSetRef.Name] = b.GetName()
+		}
+	}
+	for _, ds := range sets.Items {
+		var reg struct {
+			ProcedureRef struct {
+				Name string `json:"name"`
+			} `json:"procedureRef"`
+		}
+		var status struct {
+			api.ScheduleStatus
+			Enrollment struct {
+				State string `json:"state"`
+				Tier  string `json:"tier"`
+			} `json:"enrollment"`
+		}
+		if api.Decode(ds.Object, &reg, "spec") != nil || api.Decode(ds.Object, &status, "status") != nil {
+			continue
+		}
+		name := status.Enrollment.Tier
+		t, ok := tiers[name]
+		if reg.ProcedureRef.Name == "" || status.Enrollment.State != "Registered" || !ok {
+			// a DataSet the scheduler does not serve has no next run
+			errs = append(errs, s.record(ctx, &ds, status.ScheduleStatus, api.ScheduleStatus{}))
+			continue
+		}
+		now := s.Now()
+		latest := api.NewestPoint(runs.Items, ds.GetNamespace(), ds.GetName())
+		refusal, err := s.scheduleTests(ctx, &ds, name, t.RestoreTests, latest)
+		errs = append(errs, err)
+		key := ds.GetNamespace() + "/" + ds.GetName()
+		if refusal != nil {
+			refused[key], refusedLabels[key] = 1, map[string]string{"namespace": ds.GetNamespace(), "data_set": ds.GetName()}
+		}
+		slot := Slot(now, t.every)
+		next := api.ScheduleStatus{
+			NextBackup:         &api.NextRun{At: metav1.NewTime(slot.Add(t.every)), Tier: name, Every: t.CaptureEvery},
+			NextRestoreTest:    nextTest(now, name, t.RestoreTests, latest),
+			SkippedSlot:        status.SkippedSlot,
+			RefusedRestoreTest: refusal,
+		}
+		own := BackupName(ds.GetName(), slot)
+		if blocking, running := active[key]; !running {
+			errs = append(errs, s.create(ctx, &ds, api.RunSchedule{Slot: metav1.NewTime(slot), Tier: name, Every: t.CaptureEvery}))
+		} else if blocking != own && !exists[ds.GetNamespace()+"/"+own] {
+			next.WaitingSlot = &api.BlockedSlot{Slot: metav1.NewTime(slot), BlockedBy: blocking}
+		}
+		if w := status.WaitingSlot; w != nil && w.Slot.Time.Before(slot) && !exists[ds.GetNamespace()+"/"+BackupName(ds.GetName(), w.Slot.Time)] {
+			next.SkippedSlot = w
+		}
+		errs = append(errs, s.record(ctx, &ds, status.ScheduleStatus, next))
+	}
+	if s.Refused != nil {
+		s.Refused.Replace(refused, refusedLabels)
+	}
+	return errors.Join(errs...)
+}
+
+// nextTest is the restore test due next among a tier's rules that the scheduler runs: a "latest" rule, once the
+// DataSet has a sealed point.
+func nextTest(now time.Time, tier string, rules []tierTest, latest string) *api.NextRun {
+	if latest == "" {
+		return nil
+	}
+	var next *api.NextRun
+	for i, rule := range rules {
+		every, err := api.ParseCadence(rule.Every)
+		if err != nil || !slices.Contains(rule.Select, "latest") {
+			continue
+		}
+		at := Slot(now, every).Add(every)
+		if next == nil || at.Before(next.At.Time) {
+			next = &api.NextRun{At: metav1.NewTime(at), Tier: tier, Every: rule.Every, Rule: i + 1, Select: "latest"}
+		}
+	}
+	return next
+}
+
+// record stores the DataSet's schedule when it changed, merging it into the status the enrollment writes, and reports a
+// slot that newly waits or was skipped as an Event on the DataSet.
+func (s *Scheduler) record(ctx context.Context, ds *unstructured.Unstructured, before, now api.ScheduleStatus) error {
+	if sameSchedule(before, now) {
+		return nil
+	}
+	field := func(v any, set bool) any {
+		if !set {
+			return nil // removes the field
+		}
+		return v
+	}
+	patch, err := json.Marshal(map[string]any{"status": map[string]any{
+		"nextBackup":         field(now.NextBackup, now.NextBackup != nil),
+		"nextRestoreTest":    field(now.NextRestoreTest, now.NextRestoreTest != nil),
+		"waitingSlot":        field(now.WaitingSlot, now.WaitingSlot != nil),
+		"skippedSlot":        field(now.SkippedSlot, now.SkippedSlot != nil),
+		"refusedRestoreTest": field(now.RefusedRestoreTest, now.RefusedRestoreTest != nil),
+	}})
+	if err != nil {
+		return err
+	}
+	if _, err := s.Platform.Resource(BoundSets).Namespace(ds.GetNamespace()).Patch(ctx, ds.GetName(), types.MergePatchType, patch,
+		metav1.PatchOptions{FieldManager: "yoink-scheduler"}, "status"); err != nil {
+		return fmt.Errorf("the schedule of DataSet %s/%s: %w", ds.GetNamespace(), ds.GetName(), err)
+	}
+	if s.Events == nil {
+		return nil
+	}
+	if k := now.SkippedSlot; k != nil && !sameSlot(before.SkippedSlot, k) {
+		s.Events.Eventf(reference(ds), core.EventTypeWarning, "BackupSlotSkipped", "slot %s passed without a backup: %s had not finished",
+			k.Slot.UTC().Format(time.RFC3339), k.BlockedBy)
+	}
+	if r := now.RefusedRestoreTest; r != nil && !sameRefusal(before.RefusedRestoreTest, r) {
+		s.Events.Eventf(reference(ds), core.EventTypeWarning, "RestoreTestRefused", "the restore test of slot %s was refused (%s): %s",
+			r.Slot.UTC().Format(time.RFC3339), r.Class, r.Message)
+	}
+	if w := now.WaitingSlot; w != nil && !sameSlot(before.WaitingSlot, w) {
+		s.Events.Eventf(reference(ds), core.EventTypeNormal, "BackupSlotWaiting", "the backup of slot %s waits for %s, which has not finished",
+			w.Slot.UTC().Format(time.RFC3339), w.BlockedBy)
+	}
+	return nil
+}
+
+// sameSchedule compares two schedules by instant: a decoded time is in the local zone, a computed one in UTC.
+func sameSchedule(a, b api.ScheduleStatus) bool {
+	run := func(x, y *api.NextRun) bool {
+		if x == nil || y == nil {
+			return x == y
+		}
+		return x.At.Equal(&y.At) && x.Tier == y.Tier && x.Every == y.Every && x.Rule == y.Rule && x.Select == y.Select
+	}
+	slot := func(x, y *api.BlockedSlot) bool { return (x == nil && y == nil) || sameSlot(x, y) }
+	return run(a.NextBackup, b.NextBackup) && run(a.NextRestoreTest, b.NextRestoreTest) && slot(a.WaitingSlot, b.WaitingSlot) &&
+		slot(a.SkippedSlot, b.SkippedSlot) && ((a.RefusedRestoreTest == nil && b.RefusedRestoreTest == nil) || sameRefusal(a.RefusedRestoreTest, b.RefusedRestoreTest))
+}
+
+func sameRefusal(a, b *api.RefusedRun) bool {
+	return a != nil && b != nil && a.Slot.Equal(&b.Slot) && a.Rule == b.Rule && a.Class == b.Class && a.Message == b.Message
+}
+
+func sameSlot(a, b *api.BlockedSlot) bool {
+	return a != nil && b != nil && a.Slot.Equal(&b.Slot) && a.BlockedBy == b.BlockedBy
+}
+
+// tierTest is one restore-test rule of a tier: how often, and which points.
+type tierTest struct {
+	Every  string   `json:"every"`
+	Select []string `json:"select"`
+}
+
+// scheduleTests creates one drill Restore per test rule and slot. The newest sealed point is the one a "latest" rule
+// tests; "oldest" needs the listing of every retained point, which only the repository's reader has, so it is reported
+// and skipped. A DataSet without a sealed point gets no drill until it has one. A drill the cluster's admission refuses is
+// the DataSet's refusal, returned for its status, never the pass's error: the refusal names what to fix, and every other
+// DataSet's runs go on.
+func (s *Scheduler) scheduleTests(ctx context.Context, ds *unstructured.Unstructured, tier string, rules []tierTest, latest string) (*api.RefusedRun, error) {
+	var errs []error
+	var refusal *api.RefusedRun
+	for i, rule := range rules {
+		every, err := api.ParseCadence(rule.Every)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		for _, sel := range rule.Select {
+			if sel != "latest" {
+				s.reportOnce(fmt.Sprintf("restore test selection %q is not available yet; tier rule skipped", sel))
+				continue
+			}
+			if latest == "" {
+				continue
+			}
+			slot := Slot(s.Now(), every)
+			name := BackupName(ds.GetName()+"-test-"+sel, slot)
+			started, err := encodeSchedule(api.RunSchedule{Slot: metav1.NewTime(slot), Tier: tier, Every: rule.Every, Rule: i + 1, Select: sel})
+			if err != nil {
+				return refusal, err
+			}
+			restore := &unstructured.Unstructured{Object: map[string]any{
+				"apiVersion": Restores.GroupVersion().String(), "kind": "Restore",
+				"metadata": map[string]any{
+					"namespace": ds.GetNamespace(), "name": name,
+					"labels":          map[string]any{api.Key("scheduled"): "restore-test"},
+					"ownerReferences": dataSetOwner(ds),
+				},
+				"spec": map[string]any{"mode": api.ModeDrill, "dataSetRef": map[string]any{"name": ds.GetName()}, "recoveryPointRef": map[string]any{"id": latest},
+					"schedule": started},
+			}}
+			_, err = s.Platform.Resource(Restores).Namespace(ds.GetNamespace()).Create(ctx, restore, metav1.CreateOptions{})
+			switch {
+			case err == nil || apierrors.IsAlreadyExists(err):
+			case apierrors.IsForbidden(err) || apierrors.IsInvalid(err):
+				refusal = &api.RefusedRun{Slot: metav1.NewTime(slot), Rule: i + 1, Class: failure.AdmissionRefused, Message: refusalMessage(err)}
+			default:
+				errs = append(errs, err)
+			}
+		}
+	}
+	return refusal, errors.Join(errs...)
+}
+
+// refusalMessage is the refusal's own words, at most what a status message holds, cut on a character's boundary.
+func refusalMessage(err error) string {
+	message := err.Error()
+	var status apierrors.APIStatus
+	if errors.As(err, &status) && status.Status().Message != "" {
+		message = status.Status().Message
+	}
+	if len(message) > maxRefusal {
+		cut := maxRefusal
+		for cut > 0 && !utf8.RuneStart(message[cut]) {
+			cut--
+		}
+		message = message[:cut]
+	}
+	return message
+}
+
+// maxRefusal is the most of a refusal's message a DataSet's status keeps.
+const maxRefusal = 1024
+
+func (s *Scheduler) reportOnce(message string) {
+	if s.reported == nil {
+		s.reported = map[string]bool{}
+	}
+	if !s.reported[message] && s.Log != nil {
+		s.Log.Warn(message)
+	}
+	s.reported[message] = true
+}
+
+// dataSetOwner makes a run its DataSet's child, so Argo CD shows it under the DataSet and deleting the DataSet removes
+// its runs; as the field of the run's metadata.
+func dataSetOwner(ds *unstructured.Unstructured) []any {
+	return []any{map[string]any{"apiVersion": ds.GetAPIVersion(), "kind": ds.GetKind(), "name": ds.GetName(), "uid": string(ds.GetUID()), "controller": true}}
+}
+
+// encodeSchedule is a run's schedule as the field of its spec.
+func encodeSchedule(started api.RunSchedule) (map[string]any, error) {
+	raw, err := json.Marshal(started)
+	if err != nil {
+		return nil, err
+	}
+	var m map[string]any
+	return m, json.Unmarshal(raw, &m)
+}
+
+// create starts the Backup of a DataSet's tier slot, recording the slot and its tier rule.
+func (s *Scheduler) create(ctx context.Context, ds *unstructured.Unstructured, started api.RunSchedule) error {
+	schedule, err := encodeSchedule(started)
+	if err != nil {
+		return err
+	}
+	b := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": Backups.GroupVersion().String(), "kind": "Backup",
+		"metadata": map[string]any{"namespace": ds.GetNamespace(), "name": BackupName(ds.GetName(), started.Slot.Time),
+			"ownerReferences": dataSetOwner(ds)},
+		"spec": map[string]any{"dataSetRef": map[string]any{"name": ds.GetName()}, "trigger": "schedule", "schedule": schedule},
+	}}
+	_, err = s.Platform.Resource(Backups).Namespace(ds.GetNamespace()).Create(ctx, b, metav1.CreateOptions{})
+	if apierrors.IsAlreadyExists(err) {
+		return nil
+	}
+	return err
+}

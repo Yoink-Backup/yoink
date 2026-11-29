@@ -1,0 +1,451 @@
+// Package broker is the backup platform's broker: the one holder of a cluster's writer key, which hands the
+// coordinator's seal and fetch Jobs short-lived presigned requests for their own namespace's place in the cluster's
+// repository, so that no step holds a provider key.
+//
+// A Job proves its namespace with its projected ServiceAccount token (audience backup-broker), which the broker checks
+// with the API server (TokenReview): only the ServiceAccounts yoink-seal and yoink-fetch count, and the namespace comes
+// from the token, never from the request. A seal writes only for a Backup of its namespace that finished its capture, a
+// fetch reads only the point an open Restore of its namespace asks for. Every upload grant names one key under
+// <cluster>/<namespace>/<data set>/ of the in-region repository and signs x-amz-checksum-sha256 (so the body must be the
+// one the Job hashed) and If-None-Match: * (so it never replaces an object), and never Content-MD5, which some providers
+// do not check. The broker signs nothing for the second region: the copier writes that copy with an identity of its own.
+// For a read the broker presigns reads of the point's parts and derives the namespace's key from the cluster's restore
+// master.
+package broker
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"filippo.io/age"
+
+	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/config"
+	"github.com/Yoink-Backup/yoink/internal/metrics"
+	"github.com/Yoink-Backup/yoink/internal/repository"
+	"github.com/Yoink-Backup/yoink/internal/s3"
+)
+
+// SealWorker is the per-namespace account of the coordinator's seal Jobs, which write procedure points.
+const SealWorker = "yoink-seal"
+
+type sealWorkerContextKey struct{}
+
+// SealableRuns resolves the procedure-bound DataSet a seal Job writes for. A non-empty backup names the Backup that
+// must have finished its capture; an empty one accepts any such Backup of the DataSet (for the run's uploads).
+type SealableRuns interface {
+	Sealable(ctx context.Context, namespace, dataSet, backup string) error
+}
+
+// Config is the broker's configuration.
+type Config struct {
+	Cluster      string
+	Region       string        // the in-region repository's region
+	BackupBucket string        // the backups' repository
+	ObjectBucket string        // the objects repository: the stored objects that runs reference (class r60)
+	RecordBucket string        // the records' repository
+	Escrow       []string      // the trust zone's escrow recipients (age1…)
+	KeyDir       string        // the writer's keys: Region's directory with the files access_key and secret_key, read at each request
+	MasterFile   string        // the cluster's restore master: its bytes, at least 32
+	UploadFor    time.Duration // how long an upload grant lasts
+	ReadFor      time.Duration // how long a read grant lasts
+	PartSize     int
+	Coordinator  string // the coordinator's ServiceAccount, <namespace>/<name>: the one reader of points' catalogs
+	Copier       string // the copier's ServiceAccount, <namespace>/<name>: the one reader of namespaces' recipients
+	// Drill is the archive buckets' drill's ServiceAccount, <namespace>/<name>, and DrillDataSets the data sets
+	// (<namespace>/<name>) whose key and record it gets
+	Drill         string
+	DrillDataSets []string
+}
+
+// Reviewer authenticates a worker's token: its namespace and ServiceAccount.
+type Reviewer interface {
+	Review(ctx context.Context, token string) (namespace, serviceAccount string, err error)
+}
+
+// Server serves the broker's API.
+type Server struct {
+	Config   Config
+	Reviewer Reviewer
+	Now      func() time.Time
+	// Client builds the writer's client; tests point it at the stand-in.
+	Client func(region string, creds s3.Credentials) *s3.Client
+	// Sealable finds the captured procedure runs the seal account may write.
+	Sealable SealableRuns
+	// Fetchable finds the procedure points an open Restore asks for, which the fetch account may read.
+	Fetchable FetchablePoints
+	Log       *slog.Logger
+	grants    *metrics.Family
+	refused   *metrics.Family
+}
+
+// Register adds the broker's metrics to a registry.
+func (s *Server) Register(r *metrics.Registry) {
+	s.grants = r.New("yoink_broker_grants_total", "counter", "Grants the broker signed, by kind (begin, upload, read, objects).")
+	s.refused = r.New("yoink_broker_refusals_total", "counter", "Requests the broker refused, by reason.")
+}
+
+// Begin is a seal's first request: the run's ID and the recipients to encrypt to.
+type Begin struct {
+	DataSet     string `json:"dataSet"`
+	Kind        string `json:"kind,omitempty"`   // backup, the only one (and the default)
+	DataSetKind string `json:"dataSetKind"`      // the data set's kind as the seal's Job names it (--kind): procedure
+	Backup      string `json:"backup,omitempty"` // the seal's Backup, which must have finished its capture
+}
+
+// BeginAnswer names the run and the recipients.
+type BeginAnswer struct {
+	Cluster    string   `json:"cluster"`
+	Namespace  string   `json:"namespace"` // the seal's, from its token
+	Run        string   `json:"run"`
+	Recipients []string `json:"recipients"`
+	PartSize   int      `json:"partSize"`
+}
+
+// Upload asks for the grant of one object of a run.
+type Upload struct {
+	DataSet string `json:"dataSet"`
+	Run     string `json:"run"`
+	Name    string `json:"name"`   // data/<nnnnn>.age or manifest.json; an object set's objects/<id>/<nnnnn>.age
+	SHA256  string `json:"sha256"` // base64, as x-amz-checksum-sha256
+}
+
+// Read asks for a point: a seal its data set's newest, whose object sets it may reuse, and a fetch the one its open
+// Restore asks for.
+type Read struct {
+	DataSet string `json:"dataSet"`
+	// Point names a procedure point by its manifest's SHA-256: the only way the fetch account reads.
+	Point string `json:"point,omitempty"`
+}
+
+// ReadAnswer holds the backup's manifest, a read grant per part and the namespace's key.
+type ReadAnswer struct {
+	Run      string          `json:"run"`
+	Manifest json.RawMessage `json:"manifest"`
+	// PointManifest holds a procedure point's manifest exactly as stored, whose SHA-256 is the point's ID (JSON
+	// encoding would compact Manifest).
+	PointManifest []byte              `json:"pointManifest,omitempty"`
+	Parts         map[string]s3.Grant `json:"parts"`
+	Identity      string              `json:"identity"`
+}
+
+type refusal struct {
+	status int
+	reason string
+	err    error
+}
+
+func (r *refusal) Error() string { return r.err.Error() }
+
+func refuse(status int, reason string, format string, args ...any) error {
+	return &refusal{status, reason, fmt.Errorf(format, args...)}
+}
+
+// Handler is the broker's HTTP API: POST /v1/begin, /v1/upload, /v1/read, /v1/objects, /v1/catalog, /v1/drill/identity and /v1/drill/record (the drill); GET /v1/recipients (the copier), /healthz.
+func (s *Server) Handler(reg *metrics.Registry) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
+	if reg != nil {
+		mux.Handle("GET /metrics", reg.Handler())
+	}
+	mux.HandleFunc("POST /v1/begin", handle(s, s.begin))
+	mux.HandleFunc("POST /v1/upload", handle(s, s.upload))
+	mux.HandleFunc("POST /v1/read", handle(s, s.read))
+	mux.HandleFunc("POST /v1/objects", handle(s, s.objects))
+	mux.HandleFunc("POST /v1/catalog", s.catalog)
+	mux.HandleFunc("GET "+RecipientsPath, s.recipients)
+	mux.HandleFunc("POST "+DrillIdentityPath, s.drillIdentity)
+	mux.HandleFunc("POST "+DrillRecordPath, s.drillRecord)
+	return mux
+}
+
+func handle[In, Out any](s *Server, f func(context.Context, string, In) (Out, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		kind := strings.TrimPrefix(r.URL.Path, "/v1/")
+		var in In
+		out, err := func() (Out, error) {
+			var zero Out
+			token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+			if !ok || token == "" {
+				return zero, refuse(http.StatusUnauthorized, "no-token", "no bearer token")
+			}
+			namespace, account, err := s.Reviewer.Review(r.Context(), token)
+			if err != nil {
+				return zero, refuse(http.StatusUnauthorized, "token", "the token is not valid for the broker: %v", err)
+			}
+			ctx := r.Context()
+			switch {
+			case account == SealWorker && s.Sealable != nil && (kind == "begin" || kind == "upload" || kind == "read"):
+				ctx = context.WithValue(ctx, sealWorkerContextKey{}, true)
+			case account == FetchWorker && s.Fetchable != nil && (kind == "read" || kind == "objects"):
+				ctx = context.WithValue(ctx, fetchWorkerContextKey{}, true)
+			default:
+				return zero, refuse(http.StatusForbidden, "account", "%s/%s is no backup worker for this operation", namespace, account)
+			}
+			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
+				return zero, refuse(http.StatusBadRequest, "request", "the request is no %s: %v", kind, err)
+			}
+			return f(ctx, namespace, in)
+		}()
+		var ref *refusal
+		switch {
+		case errors.As(err, &ref):
+			s.count(s.refused, ref.reason)
+			s.Log.Warn("refused", "request", kind, "reason", ref.reason, "error", ref.err.Error())
+			http.Error(w, ref.err.Error(), ref.status)
+		case err != nil:
+			s.count(s.refused, "error")
+			s.Log.Error("failed", "request", kind, "error", err.Error())
+			http.Error(w, "the broker failed", http.StatusInternalServerError)
+		default:
+			s.count(s.grants, kind)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(out)
+		}
+	}
+}
+
+func (s *Server) count(f *metrics.Family, label string) {
+	if f != nil {
+		f.Add(map[string]string{"kind": label}, 1)
+	}
+}
+
+// dataSet is the procedure-bound DataSet a seal writes for: one with a Backup that finished its capture.
+func (s *Server) dataSet(ctx context.Context, namespace, name string) (repository.DataSet, error) {
+	d := repository.DataSet{Cluster: s.Config.Cluster, Namespace: namespace, Name: name}
+	if err := d.Validate(); err != nil {
+		return d, refuse(http.StatusBadRequest, "name", "%v", err)
+	}
+	if err := s.Sealable.Sealable(ctx, namespace, name, sealBackup(ctx)); err != nil {
+		return d, refuse(http.StatusForbidden, "data-set", "%s has no captured procedure run to seal: %v", d.String(), err)
+	}
+	return d, nil
+}
+
+// writer is a client of the region's object storage with the writer's key of that region (config.Key), read at each
+// request, so a rotated key needs no restart.
+func (s *Server) writer() (*s3.Client, error) {
+	key, err := config.Key(s.Config.KeyDir, s.Config.Region)
+	if err != nil {
+		return nil, fmt.Errorf("the writer key: %w", err)
+	}
+	return s.Client(s.Config.Region, key), nil
+}
+
+// master reads the cluster's restore master: the file's bytes as they are, without surrounding white space (such as
+// the 64 random characters a provisioning tool generates), at least repository.MasterBytes.
+func (s *Server) master() ([]byte, error) {
+	b, err := os.ReadFile(s.Config.MasterFile)
+	if err != nil {
+		return nil, fmt.Errorf("the restore master: %w", err)
+	}
+	return []byte(strings.TrimSpace(string(b))), nil
+}
+
+type sealBackupContextKey struct{}
+
+func sealBackup(ctx context.Context) string {
+	b, _ := ctx.Value(sealBackupContextKey{}).(string)
+	return b
+}
+
+func (s *Server) begin(ctx context.Context, namespace string, in Begin) (BeginAnswer, error) {
+	if in.Backup == "" || in.DataSetKind != repository.KindProcedure || (in.Kind != "" && in.Kind != api.KindBackup) {
+		return BeginAnswer{}, refuse(http.StatusForbidden, "kind", "the seal account only begins the backup of a captured procedure run")
+	}
+	ctx = context.WithValue(ctx, sealBackupContextKey{}, in.Backup)
+	d, err := s.dataSet(ctx, namespace, in.DataSet)
+	if err != nil {
+		return BeginAnswer{}, err
+	}
+	master, err := s.master()
+	if err != nil {
+		return BeginAnswer{}, err
+	}
+	id, err := repository.NamespaceIdentity(master, s.Config.Cluster, namespace)
+	if err != nil {
+		return BeginAnswer{}, err
+	}
+	run := repository.NewRun(s.Now())
+	s.Log.Info("begin", "dataSet", d.String(), "run", run)
+	return BeginAnswer{
+		Cluster: s.Config.Cluster, Namespace: namespace, Run: run, PartSize: s.Config.PartSize,
+		Recipients: append(append([]string(nil), s.Config.Escrow...), id.Recipient().String()),
+	}, nil
+}
+
+// fresh refuses a run that did not start within the last day: a seal writes into its own, current run only.
+func (s *Server) fresh(run string) error {
+	t, err := repository.RunTime(run)
+	if err != nil {
+		return refuse(http.StatusBadRequest, "run", "%v", err)
+	}
+	now := s.Now()
+	if t.After(now.Add(5*time.Minute)) || now.Sub(t) > 24*time.Hour {
+		return refuse(http.StatusForbidden, "run", "run %s is not current", run)
+	}
+	return nil
+}
+
+func validSum(sum string) bool {
+	b, err := base64.StdEncoding.DecodeString(sum)
+	return err == nil && len(b) == 32
+}
+
+func (s *Server) grant(bucket, key, sum string) (s3.Grant, error) {
+	c, err := s.writer()
+	if err != nil {
+		return s3.Grant{}, err
+	}
+	return c.Presign(http.MethodPut, bucket, key, map[string]string{s3.HeaderChecksum: sum, "If-None-Match": "*"}, s.Config.UploadFor)
+}
+
+func (s *Server) upload(ctx context.Context, namespace string, in Upload) (s3.Grant, error) {
+	d, err := s.dataSet(ctx, namespace, in.DataSet)
+	if err != nil {
+		return s3.Grant{}, err
+	}
+	if err := s.fresh(in.Run); err != nil {
+		return s3.Grant{}, err
+	}
+	if !validSum(in.SHA256) {
+		return s3.Grant{}, refuse(http.StatusBadRequest, "checksum", "sha256 is no base64 SHA-256")
+	}
+	bucket := s.Config.BackupBucket
+	key, err := d.ObjectKey(in.Run, in.Name)
+	if repository.IsObjectPartName(in.Name) {
+		// an object of one of the point's object sets, outside its runs, in the objects repository (objects.go); the
+		// run's freshness bounds the grant
+		bucket = s.Config.ObjectBucket
+		key, err = d.ObjectPartKey(in.Name)
+	}
+	if err != nil {
+		return s3.Grant{}, refuse(http.StatusBadRequest, "name", "%v", err)
+	}
+	s.Log.Info("upload", "dataSet", d.String(), "run", in.Run, "object", in.Name)
+	return s.grant(bucket, key, in.SHA256)
+}
+
+func (s *Server) read(ctx context.Context, namespace string, in Read) (ReadAnswer, error) {
+	if seal, _ := ctx.Value(sealWorkerContextKey{}).(bool); seal {
+		return s.readNewestPoint(ctx, namespace, in)
+	}
+	return s.readPoint(ctx, namespace, in)
+}
+
+// readAnswer grants the reads of one backup's parts and hands over the namespace's key.
+func (s *Server) readAnswer(c *s3.Client, namespace string, d repository.DataSet, backup repository.Backup, data []byte, m *repository.Manifest) (ReadAnswer, error) {
+	answer := ReadAnswer{Run: backup.Run, Manifest: data, Parts: map[string]s3.Grant{}}
+	for _, p := range m.Payload.Parts {
+		g, err := c.Presign(http.MethodGet, s.Config.BackupBucket, backup.Dir+p.Name, nil, s.Config.ReadFor)
+		if err != nil {
+			return ReadAnswer{}, err
+		}
+		answer.Parts[p.Name] = g
+	}
+	master, err := s.master()
+	if err != nil {
+		return ReadAnswer{}, err
+	}
+	id, err := repository.NamespaceIdentity(master, s.Config.Cluster, namespace)
+	if err != nil {
+		return ReadAnswer{}, err
+	}
+	answer.Identity = id.String()
+	s.Log.Info("read", "dataSet", d.String(), "run", backup.Run, "parts", len(answer.Parts))
+	return answer, nil
+}
+
+// RecipientsPath is where the copier asks for a namespace's recipients.
+const RecipientsPath = "/v1/recipients"
+
+// Recipients answers which recipients a namespace's backups are encrypted to.
+type Recipients struct {
+	Recipients []string `json:"recipients"`
+}
+
+// recipients answers the copier, and only it, with a namespace's recipients: the trust zone's escrow recipients and the
+// namespace's own, derived from the restore master, as a worker's begin names them. The copier encrypts the archive
+// buckets' copies to them; they are public keys, and the namespace's key itself never leaves the broker here.
+func (s *Server) recipients(w http.ResponseWriter, r *http.Request) {
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || token == "" {
+		http.Error(w, "no bearer token", http.StatusUnauthorized)
+		return
+	}
+	namespace, account, err := s.Reviewer.Review(r.Context(), token)
+	if err != nil {
+		http.Error(w, "the token is not valid for the broker", http.StatusUnauthorized)
+		return
+	}
+	if s.Config.Copier == "" || namespace+"/"+account != s.Config.Copier {
+		s.count(s.refused, "recipients-reader")
+		http.Error(w, namespace+"/"+account+" is not the copier", http.StatusForbidden)
+		return
+	}
+	of := r.URL.Query().Get("namespace")
+	if err := (repository.DataSet{Cluster: s.Config.Cluster, Namespace: of, Name: "recipients"}).Validate(); err != nil {
+		http.Error(w, "namespace "+strconv.Quote(of)+" is no Kubernetes name", http.StatusBadRequest)
+		return
+	}
+	master, err := s.master()
+	if err == nil {
+		var id *age.X25519Identity
+		if id, err = repository.NamespaceIdentity(master, s.Config.Cluster, of); err == nil {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(Recipients{Recipients: append(append([]string(nil), s.Config.Escrow...), id.Recipient().String())})
+			return
+		}
+	}
+	s.Log.Error("recipients", "error", err.Error())
+	http.Error(w, "the broker failed", http.StatusInternalServerError)
+}
+
+// RecipientsClient asks the broker for a namespace's recipients with the copier's projected token (audience
+// backup-broker), read at every request.
+type RecipientsClient struct {
+	URL       string
+	TokenFile string
+	HTTP      *http.Client
+}
+
+// Recipients asks for one namespace's recipients.
+func (c *RecipientsClient) Recipients(ctx context.Context, namespace string) ([]string, error) {
+	token, err := os.ReadFile(c.TokenFile)
+	if err != nil {
+		return nil, fmt.Errorf("the copier's token: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.URL+RecipientsPath+"?namespace="+url.QueryEscape(namespace), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := s3.ReadLimited(resp.Body, 64<<10)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("the broker answers %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var answer Recipients
+	if err := json.Unmarshal(body, &answer); err != nil {
+		return nil, fmt.Errorf("the broker's recipients: %w", err)
+	}
+	return answer.Recipients, nil
+}

@@ -1,0 +1,128 @@
+{{- /*
+The broker (`yoink broker`): the one holder of the cluster's writer key, which adds and reads back in the capture site's
+stores only. A seal or fetch Job sends its projected ServiceAccount token (audience backup-broker); the broker checks it
+with a TokenReview, takes the namespace from it, admits only the coordinator's accounts yoink-seal and yoink-fetch for a
+DataSet's run there, and answers with presigned requests for that data set's place only, each bound to its body's
+checksum and to a key that does not exist yet. For a restore it derives the namespace's key from the cluster's restore
+master. Every backup run needs it, so two replicas. It reads the key and the master files at every request, so a
+rotation needs no restart.
+*/ -}}
+{{- with .Values.broker }}
+{{- $recipients := required "escrow.recipients: the escrow's age recipients (age1…)" $.Values.escrow.recipients }}
+{{- range $recipients }}
+{{- if not (regexMatch "^age1[02-9ac-hj-np-z]{58}$" .) }}{{ fail (printf "escrow.recipients: %s is no age recipient (age1…)" .) }}{{ end }}
+{{- end }}
+{{- $capture := include "yoink.captureSite" $ | fromJson }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: backup-broker
+  labels: {{- include "yoink.labels" $ | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: backup-broker
+  labels: {{- include "yoink.labels" $ | nindent 4 }}
+rules: {{- include "yoink.rules.backup-broker.cluster" $ | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: backup-broker
+  labels: {{- include "yoink.labels" $ | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: backup-broker }
+subjects:
+  - { kind: ServiceAccount, name: backup-broker, namespace: {{ $.Release.Namespace }} }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backup-broker
+  labels: { app.kubernetes.io/name: backup-broker }
+spec:
+  replicas: {{ .replicas }}
+  selector:
+    matchLabels: { app.kubernetes.io/name: backup-broker }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: backup-broker }
+      annotations:
+        checksum/store-kinds: {{ include "yoink.storeKindsJson" $ | sha256sum | trunc 16 }}
+    spec:
+      serviceAccountName: backup-broker
+      automountServiceAccountToken: true
+      securityContext: {{- include "yoink.podSecurity" $ | nindent 8 }}
+      topologySpreadConstraints:
+        - { maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: { matchLabels: { app.kubernetes.io/name: backup-broker } } }
+      containers:
+        - name: broker
+          image: {{ include "yoink.image" $ | quote }}
+          args:
+            - broker
+            - {{ printf "--cluster=%s" (required "cluster.name" $.Values.cluster.name) | quote }}
+            - {{ printf "--region=%s" $capture.region | quote }}
+            {{- include "yoink.s3Flags" (dict "root" $ "only" "capture") | nindent 12 }}
+            - {{ printf "--backup-bucket=%s" (include "yoink.bucket" (dict "site" $capture "class" .pointsClass)) | quote }}
+            - {{ printf "--record-bucket=%s" (include "yoink.bucket" (dict "site" $capture "class" .recordsClass)) | quote }}
+            - {{ printf "--object-bucket=%s" (include "yoink.bucket" (dict "site" $capture "class" $.Values.storageCatalog.objectsClass)) | quote }}
+            {{- range $recipients }}
+            - {{ printf "--escrow=%s" . | quote }}
+            {{- end }}
+            - --key-dir=/etc/yoink/writer
+            - --master-file=/etc/yoink/master/master
+            - {{ printf "--upload-grant=%s" .uploadGrant | quote }}
+            - {{ printf "--read-grant=%s" .readGrant | quote }}
+            - {{ printf "--listen=:%v" .port | quote }}
+            # a procedure point's frozen catalog (POST /v1/catalog), served to the coordinator's ServiceAccount only
+            - {{ printf "--coordinator=%s/yoink-coordinator" $.Release.Namespace | quote }}
+          ports: [{ name: http, containerPort: {{ .port }} }]
+          readinessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 10 }
+          livenessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 30, failureThreshold: 5 }
+          resources: {{- toYaml .resources | nindent 12 }}
+          securityContext: {{- include "yoink.containerSecurity" $ | nindent 12 }}
+          env: {{- include "yoink.storeKindsEnv" $ | nindent 12 }}
+          volumeMounts:
+            - { name: writer, mountPath: /etc/yoink/writer, readOnly: true }
+            - { name: master, mountPath: /etc/yoink/master, readOnly: true }
+            {{- include "yoink.storeKindsMount" $ | nindent 12 }}
+      volumes:
+        {{- include "yoink.storeKindsVolume" $ | nindent 8 }}
+        - name: writer
+          secret:
+            secretName: {{ $.Values.keys.writer | quote }}
+            {{- include "yoink.keyItems" (dict "root" $ "only" "capture") | nindent 12 }}
+        - { name: master, secret: { secretName: {{ $.Values.keys.master | quote }}, items: [{ key: master, path: master }] } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: backup-broker
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: backup-broker }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backup-broker
+  labels: { app.kubernetes.io/name: backup-broker }
+spec:
+  selector: { app.kubernetes.io/name: backup-broker }
+  ports: [{ name: http, port: {{ .port }}, targetPort: http }]
+{{- if $.Values.metrics.podMonitors }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: backup-broker
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/name: backup-broker }
+  podMetricsEndpoints:
+    - { port: http, path: /metrics, interval: 60s }
+{{- end }}
+{{- end }}

@@ -1,0 +1,13 @@
+{{- with .Values.procedureCatalog }}
+{{- $shared := dict "ClusterBackupProcedure" .sharedProcedures "ClusterRecoveryTargetProfile" .sharedTargetProfiles "ClusterBackupGrant" .sharedGrants "ClusterBindingFormat" .sharedBindingFormats "ClusterRecoveryService" .sharedRecoveryServices }}
+{{- range $kind, $entries := $shared }}
+{{- range $name, $spec := $entries }}
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: {{ $kind }}
+metadata:
+  name: {{ $name | quote }}
+spec: {{ toYaml $spec | nindent 2 }}
+{{- end }}
+{{- end }}
+{{- end }}

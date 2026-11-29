@@ -1,0 +1,260 @@
+package chart
+
+import (
+	"bytes"
+	"os/exec"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Yoink-Backup/yoink/internal/api"
+
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"sigs.k8s.io/yaml"
+)
+
+const chartDir = "../../deploy/charts/yoink"
+
+// object is one rendered object, as generic JSON.
+type object = map[string]any
+
+func helm(t *testing.T) string {
+	t.Helper()
+	path, err := exec.LookPath("helm")
+	if err != nil {
+		t.Skip("helm is not installed")
+	}
+	return path
+}
+
+// render renders the chart with its example values and sets, each a --set value or -f and a values file.
+func render(t *testing.T, sets ...string) []object {
+	t.Helper()
+	args := []string{"template", "yoink", chartDir, "-n", "yoink", "-f", chartDir + "/ci/example-values.yaml"}
+	for i := 0; i < len(sets); i++ {
+		if sets[i] == "-f" {
+			args = append(args, "-f", sets[i+1])
+			i++
+			continue
+		}
+		args = append(args, "--set", sets[i])
+	}
+	var stderr bytes.Buffer
+	cmd := exec.Command(helm(t), args...)
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("helm template: %v: %s", err, stderr.String())
+	}
+	var objects []object
+	for _, doc := range strings.Split(string(out), "\n---") {
+		var o object
+		if err := yaml.Unmarshal([]byte(doc), &o); err != nil {
+			t.Fatalf("%v in\n%s", err, doc)
+		}
+		if o != nil {
+			objects = append(objects, o)
+		}
+	}
+	return objects
+}
+
+func named(t *testing.T, objects []object, kind, name string) object {
+	t.Helper()
+	for _, o := range objects {
+		if o["kind"] == kind && dig(o, "metadata", "name") == name {
+			return o
+		}
+	}
+	t.Fatalf("no %s %s", kind, name)
+	return nil
+}
+
+func dig(o any, path ...any) any {
+	for _, p := range path {
+		switch k := p.(type) {
+		case string:
+			m, _ := o.(map[string]any)
+			o = m[k]
+		case int:
+			l, _ := o.([]any)
+			if k >= len(l) {
+				return nil
+			}
+			o = l[k]
+		}
+	}
+	return o
+}
+
+func TestTheChartRendersForEveryProvider(t *testing.T) {
+	for provider, kind := range map[string]string{"admin": "AdminNetworkPolicy", "cilium": "CiliumClusterwideNetworkPolicy", "kubernetes": "NetworkPolicy", "none": ""} {
+		objects := render(t, "networkPolicy.provider="+provider, "networkPolicy.namespaces={shop}")
+		var kinds []string
+		for _, o := range objects {
+			kinds = append(kinds, o["kind"].(string))
+		}
+		for _, want := range []string{"Deployment", "CustomResourceDefinition", "ValidatingAdmissionPolicy"} {
+			if !slices.Contains(kinds, want) {
+				t.Fatalf("%s: no %s", provider, want)
+			}
+		}
+		if kind != "" && !slices.Contains(kinds, kind) {
+			t.Fatalf("%s: no %s", provider, kind)
+		}
+	}
+}
+
+// TestAdminTargetsReachNothingAndTakeOnlySteps: a Restore's targets take only step and materialize Pods on the recovery
+// services' ports, deny every other connection in, and deny every way out.
+func TestAdminTargetsReachNothingAndTakeOnlySteps(t *testing.T) {
+	spec := named(t, render(t, "procedureCatalog.sharedRecoveryServices.pg.port=5432"), "AdminNetworkPolicy", "yoink-targets")["spec"]
+	if got := dig(spec, "subject", "pods", "podSelector", "matchLabels", "app.kubernetes.io/name"); got != "yoink-target" {
+		t.Fatalf("subject %v", got)
+	}
+	if dig(spec, "egress", 0, "action") != "Deny" || dig(spec, "egress", 1) != nil {
+		t.Fatalf("egress %v", dig(spec, "egress"))
+	}
+	if dig(spec, "ingress", 0, "action") != "Allow" || dig(spec, "ingress", 1, "action") != "Deny" {
+		t.Fatalf("ingress %v", dig(spec, "ingress"))
+	}
+	from := dig(spec, "ingress", 0, "from", 0, "pods", "podSelector", "matchExpressions", 0, "values")
+	if !slices.Equal(from.([]any), []any{"yoink-step", "yoink-fetch"}) {
+		t.Fatalf("ingress from %v", from)
+	}
+	if port := dig(spec, "ingress", 0, "ports", 0, "portNumber", "port"); port != float64(5432) {
+		t.Fatalf("port %v", port)
+	}
+}
+
+func TestKubernetesTargetsHaveNoWayOut(t *testing.T) {
+	np := named(t, render(t, "networkPolicy.provider=kubernetes", "networkPolicy.namespaces={shop}"), "NetworkPolicy", "yoink-targets")
+	if dig(np, "metadata", "namespace") != "shop" {
+		t.Fatalf("namespace %v", dig(np, "metadata", "namespace"))
+	}
+	if egress, ok := dig(np, "spec", "egress").([]any); !ok || len(egress) != 0 {
+		t.Fatalf("egress %v", dig(np, "spec", "egress"))
+	}
+	if !slices.Equal(dig(np, "spec", "policyTypes").([]any), []any{"Ingress", "Egress"}) {
+		t.Fatalf("policyTypes %v", dig(np, "spec", "policyTypes"))
+	}
+}
+
+// TestTheCoordinatorsAccountLabelsAreReserved: a Pod labelled with one of the accounts runs as it, and an update never
+// changes or removes the label of a Pod that carried one, which would take it out of the isolation policies.
+func TestTheCoordinatorsAccountLabelsAreReserved(t *testing.T) {
+	p := named(t, render(t), "ValidatingAdmissionPolicy", "yoink-account-labels")
+	if m, _ := dig(p, "spec", "matchConditions", 0, "expression").(string); !strings.Contains(m, "[object, oldObject].exists(") {
+		t.Fatalf("match condition %q ignores the old object", m)
+	}
+	if e, _ := dig(p, "spec", "validations", 0, "expression").(string); e != "oldObject == null || variables.oldLabel == variables.label" {
+		t.Fatalf("first validation %q", e)
+	}
+	if e, _ := dig(p, "spec", "validations", 1, "expression").(string); !strings.Contains(e, "object.spec.serviceAccountName == variables.label") {
+		t.Fatalf("second validation %q", e)
+	}
+}
+
+// TestTheRolesGrantTheDeclaredRules: the roles take their rules from the generated file of the declaration.
+func TestTheRolesGrantTheDeclaredRules(t *testing.T) {
+	read := named(t, render(t), "ClusterRole", "yoink-placement-read")
+	if verbs := dig(read, "rules", 0, "verbs"); !slices.Equal(verbs.([]any), []any{"list"}) {
+		t.Fatalf("yoink-placement-read verbs %v", verbs)
+	}
+}
+
+func TestEveryImageIsPinnedByDigest(t *testing.T) {
+	for _, o := range render(t) {
+		spec := dig(o, "spec", "template", "spec")
+		if spec == nil {
+			spec = dig(o, "spec", "jobTemplate", "spec", "template", "spec")
+		}
+		containers, _ := dig(spec, "containers").([]any)
+		for i := range containers {
+			if image, _ := dig(containers, i, "image").(string); !strings.Contains(image, "@sha256:") {
+				t.Fatalf("%v: image %q", dig(o, "metadata", "name"), image)
+			}
+		}
+	}
+}
+
+func TestAMissingDigestFails(t *testing.T) {
+	out, err := exec.Command(helm(t), "template", "yoink", chartDir, "-f", chartDir+"/ci/example-values.yaml", "--set", "image.digest=").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "image.digest") {
+		t.Fatalf("rendered without a digest: %v %s", err, out)
+	}
+}
+
+// TestTheCRDsServeTheProgramsAPI: every CRD is in the program's API group, and each resource the program reads and
+// writes has its CRD there, serving the program's version.
+func TestTheCRDsServeTheProgramsAPI(t *testing.T) {
+	crds := map[string]object{}
+	for _, o := range render(t) {
+		if o["kind"] != "CustomResourceDefinition" {
+			continue
+		}
+		if group := dig(o, "spec", "group"); group != api.Group {
+			t.Errorf("CRD %v is in group %v, not %s", dig(o, "metadata", "name"), group, api.Group)
+		}
+		crds[dig(o, "metadata", "name").(string)] = o
+	}
+	for _, gvr := range []schema.GroupVersionResource{api.DataSets, api.Restores, api.Backups, api.BackupTiers, api.BackupPlans,
+		api.BackupSites, api.BackupStores, api.RetentionStrategies} {
+		crd, ok := crds[gvr.Resource+"."+gvr.Group]
+		if !ok {
+			t.Errorf("no CRD %s.%s", gvr.Resource, gvr.Group)
+			continue
+		}
+		served := false
+		versions, _ := dig(crd, "spec", "versions").([]any)
+		for i := range versions {
+			if dig(versions, i, "name") == gvr.Version && dig(versions, i, "served") == true {
+				served = true
+			}
+		}
+		if !served {
+			t.Errorf("CRD %s.%s does not serve %s", gvr.Resource, gvr.Group, gvr.Version)
+		}
+	}
+}
+
+// TestTheBrokerTakesThePlatformsOwnComponents: the policies that admit the seal and fetch Pods to the broker, which
+// put it into ingress default deny, admit its own namespace's components too, the coordinator among them.
+func TestTheBrokerTakesThePlatformsOwnComponents(t *testing.T) {
+	cilium := named(t, render(t, "networkPolicy.provider=cilium"), "CiliumNetworkPolicy", "backup-broker-point-jobs")
+	if from := dig(cilium, "spec", "ingress", 0, "fromEndpoints", 0); from == nil || len(from.(map[string]any)) != 0 {
+		t.Fatalf("cilium: first ingress rule %v, want the namespace's own endpoints", dig(cilium, "spec", "ingress", 0))
+	}
+	np := named(t, render(t, "networkPolicy.provider=kubernetes", "networkPolicy.namespaces={shop}"), "NetworkPolicy", "backup-broker-point-jobs")
+	if from := dig(np, "spec", "ingress", 0, "from", 0, "podSelector"); from == nil || len(from.(map[string]any)) != 0 {
+		t.Fatalf("kubernetes: first ingress rule %v, want the namespace's own Pods", dig(np, "spec", "ingress", 0))
+	}
+}
+
+// TestTheShippedRuntimesKeepTheirRecoveryBundle: every runtime the shipped procedures declare names the retained recovery
+// bundle exactly once among its sources, as the ClusterBackupRuntime CRD requires, so an offline restore has the image.
+func TestTheShippedRuntimesKeepTheirRecoveryBundle(t *testing.T) {
+	objects := render(t, "-f", "../../procedures/postgres/values.yaml", "-f", "../../procedures/object-sets/values.yaml",
+		"procedureCatalog.sharedRuntimes.postgres-client.image.digest=sha256:"+strings.Repeat("3", 64),
+		"procedureCatalog.sharedRuntimes.object-store-server.image.digest=sha256:"+strings.Repeat("4", 64))
+	runtimes := 0
+	for _, o := range objects {
+		if o["kind"] != "ClusterBackupRuntime" {
+			continue
+		}
+		runtimes++
+		sources, _ := dig(o, "spec", "image", "sources").([]any)
+		bundles := 0
+		for i := range sources {
+			if dig(sources, i, "recoveryBundle") == true {
+				bundles++
+			}
+		}
+		if bundles != 1 {
+			t.Errorf("runtime %v names the recovery bundle %d times: %v", dig(o, "metadata", "name"), bundles, sources)
+		}
+	}
+	if runtimes != 3 {
+		t.Fatalf("%d runtimes, want postgres-client, postgres-17-server and object-store-server", runtimes)
+	}
+}

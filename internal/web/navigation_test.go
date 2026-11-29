@@ -1,0 +1,206 @@
+package web
+
+import (
+	"net/url"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Yoink-Backup/yoink/internal/statusview"
+)
+
+var fleetPlace = place{Fleet: true, Clusters: []string{"east", "west"}}
+
+func TestTheMainMenuKeepsThePagesScope(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		here               place
+		cluster, namespace string
+		want               []string
+	}{
+		{"the fleet's lists", fleetPlace, "", "", []string{"/", "/datasets", "/runs", "/points"}},
+		{"a namespace of a cluster", fleetPlace, "east", "signin", []string{
+			"/?cluster=east&namespace=signin", "/datasets?cluster=east&namespace=signin",
+			"/runs?cluster=east&namespace=signin", "/points?cluster=east&namespace=signin"}},
+		{"a single cluster's console", place{Clusters: []string{"east"}, Cluster: "east"}, "east", "", []string{"/", "/datasets", "/runs?cluster=east", "/points?cluster=east"}},
+	} {
+		var got []string
+		for _, link := range tc.here.frameOf("overview", tc.cluster, tc.namespace, nil, viewer{}).Links {
+			got = append(got, link.Href)
+		}
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestTheScopeBarOffersTheConsolesClusters(t *testing.T) {
+	f := fleetPlace.frameOf("datasets", "east", "signin", []string{"gitlab"}, viewer{})
+	if f.Action != "/datasets" || !f.ClusterField || len(f.Clusters) != 3 || !f.Clusters[1].Selected || f.NamespaceOff {
+		t.Errorf("a cluster's data sets: %+v", f)
+	}
+	if !reflect.DeepEqual(f.Namespaces, []string{"gitlab", "signin"}) || !f.UnknownNamespace {
+		t.Errorf("the namespace shown is missing from %q, or not reported", f.Namespaces)
+	}
+	if f.RightsHref != "/access?cluster=east&namespace=signin" {
+		t.Errorf("rights: %q", f.RightsHref)
+	}
+	all := fleetPlace.frameOf("overview", "", "", []string{"gitlab"}, viewer{})
+	if all.Action != "/" || !all.NamespaceOff || all.RightsHref != "" || !all.Clusters[0].Selected {
+		t.Errorf("the fleet: %+v", all)
+	}
+	run := fleetPlace.frameOf("runs", "east", "signin", nil, viewer{})
+	if run.Action != "/runs" || run.UnknownNamespace {
+		t.Errorf("a run: %+v", run)
+	}
+	unknown := fleetPlace.frameOf("datasets", "nowhere", "", nil, viewer{})
+	if !unknown.UnknownCluster || unknown.Clusters[3].Value != "nowhere" || !unknown.Clusters[3].Selected || unknown.RightsHref != "" {
+		t.Errorf("a cluster the console does not have: %+v", unknown)
+	}
+	single := place{Clusters: []string{"east"}, Cluster: "east"}.frameOf("datasets", "east", "", nil, viewer{})
+	if single.ClusterField || len(single.Clusters) != 1 || single.Action != "/datasets" || single.RightsHref != "/access" || single.NamespaceOff {
+		t.Errorf("a single cluster: %+v", single)
+	}
+}
+
+func TestBreadcrumbsLeadThroughTheSectionsListsToTheObject(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		here               place
+		view               string
+		cluster, namespace string
+		trail              []crumb
+		want               []crumb
+	}{
+		{"a run", fleetPlace, "runs", "east", "signin", []crumb{{"postgresql-backup-1", ""}}, []crumb{
+			{"Runs", "/runs"}, {"east", "/runs?cluster=east"}, {"signin", "/runs?cluster=east&namespace=signin"}, {"postgresql-backup-1", ""}}},
+		{"a data set's recovery points", fleetPlace, "datasets", "east", "shop", []crumb{{"orders", "/datasets?cluster=east&namespace=shop#dataset-shop/orders"}, {"Recovery points", ""}}, []crumb{
+			{"Data sets", "/datasets"}, {"east", "/datasets?cluster=east"}, {"shop", "/datasets?cluster=east&namespace=shop"},
+			{"orders", "/datasets?cluster=east&namespace=shop#dataset-shop/orders"}, {"Recovery points", ""}}},
+		{"a single cluster's run", place{Clusters: []string{"east"}, Cluster: "east"}, "runs", "east", "", []crumb{{"orders-1", ""}}, []crumb{
+			{"Runs", "/runs"}, {"east", "/runs?cluster=east"}, {"orders-1", ""}}},
+	} {
+		if got := tc.here.breadcrumbs(tc.view, tc.cluster, tc.namespace, tc.trail...); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestAPagesStreamStartsWhereItWasRead(t *testing.T) {
+	s := Status{Cluster: "east", DataSetVersion: "12", RestoreVersion: "7"}
+	if got := fleetPlace.streamHref("east", "signin", &s, nil); got != "/events?cluster=east&events=DataSet&namespace=signin&since=east.datasets.12&since=east.restores.7" {
+		t.Errorf("got %q", got)
+	}
+	if got := fleetPlace.streamHref("nowhere", ""); got != "" {
+		t.Errorf("a cluster the console does not have has a stream: %q", got)
+	}
+	cursors, ok := liveCursors([]string{"east.datasets.12", "east.backups.3"})
+	if !ok || cursors["east"]["datasets"] != "12" || cursors["east"]["backups"] != "3" {
+		t.Errorf("cursors: %v", cursors)
+	}
+	for _, bad := range []string{"east.jobs.1", "east.datasets.", "east"} {
+		if _, ok := liveCursors([]string{bad}); ok {
+			t.Errorf("%q passed", bad)
+		}
+	}
+}
+
+func TestAnEmptyNamespaceScopesToEveryNamespace(t *testing.T) {
+	for raw, want := range map[string]struct {
+		namespace string
+		valid     bool
+	}{
+		"":                      {"", true},
+		"namespace=":            {"", true},
+		"namespace=shop":        {"shop", true},
+		"namespace=..%2F":       {"", false},
+		"namespace=a&namespace": {"", false},
+	} {
+		query, err := url.ParseQuery(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		namespace, valid := scopeNamespace(query)
+		if valid != want.valid || (valid && namespace != want.namespace) {
+			t.Errorf("%q: got %q, %v", raw, namespace, valid)
+		}
+	}
+}
+
+func TestAgesAreInTheConsolesWords(t *testing.T) {
+	for d, want := range map[string]string{"45s": "45 s", "200s": "3 min 20 s", "24m": "24 min", "5h10m": "5 h 10 min", "56h": "2 d 8 h", "48h": "2 d"} {
+		parsed, _ := time.ParseDuration(d)
+		if got := duration(parsed); got != want {
+			t.Errorf("%s: got %q, want %q", d, got, want)
+		}
+	}
+}
+
+func TestALogLineCannotForgeAnEventField(t *testing.T) {
+	if got := logEvent("10%\r50%\r\nevent: access\rdone"); got != "event: log\ndata: 10%\ndata: 50%\ndata: event: access\ndata: done\n\n" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestStartedByScheduleListsOnlyWhatTheScheduleStarted(t *testing.T) {
+	f := runFilter{By: "schedule"}
+	for by, want := range map[string]bool{"schedule": true, "rule": true, "person": false, "": false} {
+		if got := f.matches(statusview.Run{Trigger: statusview.Trigger{By: by}}); got != want {
+			t.Errorf("%q: got %v", by, got)
+		}
+	}
+}
+
+func TestAFollowedLogCutsLongLinesAndKeepsGoing(t *testing.T) {
+	long := "2026-11-28T10:00:02Z " + strings.Repeat("x", 70<<10)
+	var sent []string
+	last := relayLines(strings.NewReader("2026-11-28T10:00:01Z old\n"+long+"\n2026-11-28T10:00:03Z next\n"), "2026-11-28T10:00:01Z", func(line string) { sent = append(sent, line) })
+	if len(sent) != 2 || len(sent[0]) != 64<<10 || sent[1] != "2026-11-28T10:00:03Z next" || last != "2026-11-28T10:00:03Z" {
+		t.Errorf("sent %d lines, the first %d bytes, then %q; last %q", len(sent), len(sent[0]), sent[len(sent)-1], last)
+	}
+}
+
+func TestALineTheStreamBreaksInIsLeftForTheNextFollow(t *testing.T) {
+	var sent []string
+	last := relayLines(strings.NewReader("2026-11-28T10:00:02Z whole\n2026-11-28T10:00:03Z cut sh"), "", func(line string) { sent = append(sent, line) })
+	if len(sent) != 1 || last != "2026-11-28T10:00:02Z" {
+		t.Errorf("sent %q, last %q", sent, last)
+	}
+}
+
+func TestSizesRoundBeforeTheyChooseTheirUnit(t *testing.T) {
+	for n, want := range map[int64]string{999: "999 bytes", 9960: "10 kB", 993280: "993 kB", 999950: "1.0 MB", 1234567: "1.2 MB", 5242880: "5.2 MB"} {
+		if got := byteSize(n); got != want {
+			t.Errorf("%d: got %q, want %q", n, got, want)
+		}
+	}
+}
+
+func TestALogsTailKeepsItsNewestWholeLines(t *testing.T) {
+	old := strings.Repeat("o", 70<<10)
+	tail, err := logTail(strings.NewReader(old + "\n2026-11-28T10:00:00Z error: the end\n"))
+	if err != nil || tail != "2026-11-28T10:00:00Z error: the end\n" {
+		t.Errorf("got %q, %v", tail[:min(len(tail), 80)], err)
+	}
+}
+
+func TestARunsPageFollowsTheEventsOfItsRunOnly(t *testing.T) {
+	extra, ok := liveEvents(url.Values{"events": {"Backup/orders-1"}})
+	if !ok || len(extra) != 1 || extra[0].field != "involvedObject.kind=Backup,involvedObject.name=orders-1" || extra[0].resource.Resource != "events" {
+		t.Errorf("got %+v, %v", extra, ok)
+	}
+	for _, bad := range []string{"Pod/x", "Backup/", "Backup/a,involvedObject.name=b", "Backup"} {
+		if _, ok := liveEvents(url.Values{"events": {bad}}); ok {
+			t.Errorf("%q passed", bad)
+		}
+	}
+}
+
+func TestHowOftenIsInPeoplesWords(t *testing.T) {
+	for in, want := range map[string]string{"1h0m0s": "every hour", "4h0m0s": "every 4 hours", "30m": "every 30 minutes", "24h": "every day", "48h": "every 2 days", "90m": "every 90 minutes", "weekly": "weekly"} {
+		if got := everyOf(in); got != want {
+			t.Errorf("%s: got %q, want %q", in, got, want)
+		}
+	}
+}

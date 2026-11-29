@@ -1,0 +1,184 @@
+"""A data set's actions: Back up now and Test a restore are forms with their own URL (?do=) on its page. Each says what
+will happen, whether the person may do it and, when not, which right is missing and which group holds it; what the
+platform does not take yet (a reason); the same from the command line, kubectl and MCP; and one named button, after which
+the console opens the new run. Stop is on a running run's page."""
+
+from __future__ import annotations
+
+import re
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING
+
+from conftest import BACKUP_OPERATOR, OPERATOR, open_context, submitting
+from playwright.sync_api import Browser, Page, expect
+
+if TYPE_CHECKING:
+    from conftest import Console
+
+PAYMENTS = "/clusters/east/namespaces/shop/datasets/payments"
+KEYCLOAK = "/clusters/east/namespaces/signin/datasets/postgresql"
+NEWEST_POINT = "sha256:4f1d0c2a9b8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a392817065f4e"
+
+
+def as_person(browser: Browser, console: Console, token: str) -> Page:
+    page = open_context(browser, console, token).new_page()
+    submitting(page)
+    return page
+
+
+def test_back_up_now_starts_a_backup_and_opens_its_run(browser: Browser, console: Console) -> None:
+    page = as_person(browser, console, BACKUP_OPERATOR)
+    page.goto(PAYMENTS)
+    page.locator(".heading .actions").get_by_role("link", name="Back up now").click()
+    page.wait_for_url(re.compile(r"\?do=backup$"))
+    form = page.get_by_role("dialog", name="Back up payments now")
+    expect(form).to_be_visible()
+    expect(form).to_contain_text("Starts one extra backup of shop/payments on east, with the same steps as a scheduled one.")
+    expect(form.locator(".rights")).to_have_text("You may do this. It needs: create backups in namespace shop.")
+    form.get_by_role("textbox", name="Why? (optional, shown on the run)").fill("before the schema migration")
+    expect(form.locator(".equivalent")).to_contain_text("trigger: request")
+    expect(form.locator(".equivalent")).to_contain_text("yoink backup shop/payments --cluster east --reason '<why>'")
+    expect(form.locator(".equivalent")).to_contain_text(
+        'start_backup {"namespace": "shop", "dataSet": "payments", "reason": "<why>"}'
+    )
+    form.get_by_role("button", name="Start backup").click()
+    page.wait_for_url(re.compile(r"/clusters/east/namespaces/shop/runs/payments-\w+$"))
+    created = [o for o in console.clusters["east"].objects if o["kind"] == "Backup" and o["spec"].get("trigger") == "request"]
+    assert [o["spec"] for o in created] == [
+        {
+            "dataSetRef": {"name": "payments"},
+            "trigger": "request",
+            "reason": "before the schema migration",
+            "requestedBy": "oidc:backup-operator",
+        }
+    ]
+    expect(page.get_by_role("heading", level=1)).to_have_text(created[0]["metadata"]["name"])
+    expect(page.locator("#why-title + p")).to_contain_text("oidc:backup-operator requested it")
+    expect(page.locator(".card .reason-given")).to_have_text("Their reason: “before the schema migration”")
+    page.context.close()
+
+
+def test_without_the_right_the_form_says_which_and_who_has_it(browser: Browser, console: Console) -> None:
+    page = as_person(browser, console, OPERATOR)
+    page.goto(PAYMENTS)
+    button = page.locator(".heading .actions").get_by_role("link", name="Back up now")
+    expect(button).to_have_attribute("aria-disabled", "true")
+    # locked, yet focusable and followed: it opens the form that says why
+    button.focus()
+    page.keyboard.press("Enter")
+    page.wait_for_url(re.compile(r"\?do=backup$"))
+    form = page.get_by_role("dialog", name="Back up payments now")
+    expect(form.locator(".rights")).to_have_text(
+        "You may not do this. It needs: create backups in namespace shop. Your sign-in oidc:operator"
+        " (groups operators) does not have it. The group backup-operators has it:"
+        " ask to join it, or send this link to someone in it; the form opens as you see it."
+    )
+    expect(form.get_by_role("button", name="Start backup")).to_be_disabled()
+    page.context.close()
+
+
+def test_a_restore_test_of_the_newest_or_a_chosen_point(browser: Browser, console: Console) -> None:
+    page = as_person(browser, console, BACKUP_OPERATOR)
+    page.goto(PAYMENTS)
+    page.locator(".heading .actions").get_by_role("link", name="Test a restore").click()
+    page.wait_for_url(re.compile(r"\?do=test$"))
+    form = page.get_by_role("dialog", name="Test a restore of payments")
+    point = form.get_by_role("combobox", name="Recovery point")
+    expect(point).to_have_value(NEWEST_POINT)
+    expect(form).to_contain_text("into a throwaway target without a network address, checks it and deletes it")
+    expect(form.locator(".rights")).to_have_text("You may do this. It needs: create restores in namespace shop.")
+    expect(form.locator(".equivalent")).to_contain_text(
+        f"yoink restore shop/payments --cluster east --mode drill --point {NEWEST_POINT} --request-name payments-test-"
+    )
+    form.get_by_role("textbox", name="Why? (optional, shown on the run)").fill("after the restore drill review")
+    form.get_by_role("button", name="Start restore test").click()
+    page.wait_for_url(re.compile(r"/clusters/east/namespaces/shop/runs/payments-test-\w+$"))
+    created = [
+        o
+        for o in console.clusters["east"].objects
+        if o["kind"] == "Restore" and o["metadata"]["name"].startswith("payments-test-")
+    ]
+    assert [(o["spec"]["mode"], o["spec"]["recoveryPointRef"]["id"], o["spec"]["reason"]) for o in created] == [
+        ("drill", NEWEST_POINT, "after the restore drill review")
+    ]
+    other = "sha256:" + "0" * 64
+    page.goto(PAYMENTS + "?do=test&point=" + other)
+    form = page.get_by_role("dialog", name="Test a restore of payments")
+    expect(form.get_by_role("combobox", name="Recovery point")).to_have_value(other)
+    expect(form).to_contain_text(f"This link names the point {other}, which is not among this data set's sealed points.")
+    # a point that is no point's ID never reaches the page, nor the commands it offers to copy
+    response = page.goto(PAYMENTS + "?do=test&point=x%0AEOF%0Arm%20-rf%20%2F%0A")
+    assert response is not None
+    assert response.status == 400
+    page.context.close()
+
+
+def test_an_action_the_page_does_not_have_is_shown_as_such(page: Page) -> None:
+    page.goto(PAYMENTS + "?do=restore")
+    expect(page.locator(".banner.warn")).to_have_text(
+        "This link names the action “restore”, which this page does not have yet; it shows no form."
+    )
+    expect(page.get_by_role("dialog")).to_have_count(0)
+
+
+def test_cancel_closes_the_form_and_its_url(page: Page) -> None:
+    page.goto(PAYMENTS + "?do=backup")
+    page.get_by_role("dialog").get_by_role("link", name="Cancel").click()
+    page.wait_for_url(re.compile(re.escape(PAYMENTS) + "$"))
+    page.goto(PAYMENTS + "?do=backup")
+    page.keyboard.press("Escape")
+    page.wait_for_url(re.compile(re.escape(PAYMENTS) + "$"))
+    expect(page.get_by_role("dialog")).to_have_count(0)
+
+
+def running_backup(console: Console) -> str:
+    """A backup of shop/orders that runs now, and its page."""
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    console.clusters["east"].add(
+        {
+            "apiVersion": "backup.yoink-backup.org/v1alpha2",
+            "kind": "Backup",
+            "metadata": {"name": "orders-manual", "namespace": "shop", "creationTimestamp": now},
+            "spec": {"dataSetRef": {"name": "orders"}, "trigger": "request", "requestedBy": "oidc:anna"},
+            "status": {
+                "phase": "Running",
+                "startedAt": now,
+                "steps": [{"index": 1, "phase": "capture", "state": "Running", "job": "yk-o-m-c1-a1", "attempt": 1}],
+            },
+        }
+    )
+    return "/clusters/east/namespaces/shop/runs/orders-manual"
+
+
+def test_stop_asks_the_platform_to_stop_a_running_run(browser: Browser, console: Console) -> None:
+    run = running_backup(console)
+    page = as_person(browser, console, BACKUP_OPERATOR)
+    page.goto(run)
+    page.locator(".heading .actions").get_by_role("link", name="Stop").click()
+    page.wait_for_url(re.compile(r"\?do=stop$"))
+    form = page.get_by_role("dialog", name="Stop orders-manual")
+    expect(form.locator(".rights")).to_have_text("You may do this. It needs: patch backups in namespace shop.")
+    expect(form.locator(".equivalent")).to_contain_text("yoink stop shop/orders-manual --cluster east")
+    form.get_by_role("textbox", name="Why? (optional, shown on the run)").fill("wrong slot")
+    form.get_by_role("button", name="Stop run").click()
+    page.wait_for_url(re.compile(re.escape(run) + "$"))
+    stop = console.clusters["east"].find("Backup", "shop", "orders-manual")["spec"]["stop"]
+    assert stop == {"reason": "wrong slot", "requestedBy": "oidc:backup-operator"}
+    expect(page.locator(".banner.run .stopping")).to_have_text(
+        "Stopping. oidc:backup-operator asked for it: “wrong slot”; the platform ends its running step now."
+    )
+    status = console.clusters["east"].find("Backup", "shop", "orders-manual")["status"]
+    console.clusters["east"].update("Backup", "shop", "orders-manual", {"status": {**status, "phase": "Stopped"}})
+    expect(page.locator(".banner.off")).to_contain_text("Stopped by oidc:backup-operator: wrong slot.")
+    page.context.close()
+
+
+def test_without_the_right_to_stop_the_form_says_who_has_it(browser: Browser, console: Console) -> None:
+    run = running_backup(console)
+    page = as_person(browser, console, OPERATOR)
+    page.goto(run + "?do=stop")
+    form = page.get_by_role("dialog", name="Stop orders-manual")
+    expect(form.locator(".rights")).to_contain_text("You may not do this. It needs: patch backups in namespace shop.")
+    expect(form.locator(".rights")).to_contain_text("The group backup-operators has it")
+    expect(form.get_by_role("button", name="Stop run")).to_be_disabled()
+    page.context.close()

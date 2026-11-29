@@ -1,0 +1,310 @@
+package web
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	authorizationv1 "k8s.io/api/authorization/v1"
+	"k8s.io/client-go/kubernetes"
+
+	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/archive"
+	"github.com/Yoink-Backup/yoink/internal/statusview"
+)
+
+// The actions a data set's page offers as forms with their own URL (?do=), and the one a running run's page offers.
+const (
+	doBackup = "backup"
+	doTest   = "test"
+	doBeside = "beside"
+	doStop   = "stop"
+)
+
+// actionRight is a right an action needs, whether the person has it, and which group holds it ("" when the console is not
+// told). Needs is the right in words: "create backups in namespace shop".
+type actionRight struct {
+	Needs, Holder string
+	Allowed       bool
+	// Blocked says why the console starts no such run whatever the person's rights: its setup, or the cluster's guards.
+	Blocked string
+}
+
+// May says whether the person may do the action here and now.
+func (r actionRight) May() bool { return r.Allowed && r.Blocked == "" }
+
+// rightOf asks the cluster whether the person may create a resource in a namespace, and names its holder.
+func rightOf(ctx context.Context, core kubernetes.Interface, holders RightHolders, namespace, group, resource string) actionRight {
+	key := "create " + resource
+	if group != "" {
+		key += "." + group
+	}
+	return actionRight{
+		Needs:   "create " + resource + " in namespace " + namespace,
+		Holder:  holders[key],
+		Allowed: mayAccess(ctx, core, authorizationv1.ResourceAttributes{Namespace: namespace, Verb: "create", Group: group, Resource: resource}),
+	}
+}
+
+// actionRights are the rights of a data set's actions: creating its Backups and Restores.
+func actionRights(ctx context.Context, core kubernetes.Interface, jobs Jobs, set statusview.DataSet) map[string]actionRight {
+	rights := map[string]actionRight{}
+	if !jobs.Enabled || jobs.Origin == "" {
+		// a console that starts nothing asks the cluster nothing
+		readOnly := actionRight{Blocked: "This console starts no runs: it is set up to read only."}
+		return map[string]actionRight{doBackup: readOnly, doTest: readOnly, doBeside: readOnly}
+	}
+	rights[doBackup] = rightOf(ctx, core, jobs.Holders, set.Namespace, api.Group, "backups")
+	rights[doTest] = rightOf(ctx, core, jobs.Holders, set.Namespace, api.Group, "restores")
+	rights[doBeside] = rights[doTest]
+	return rights
+}
+
+// actionButton is one action of a data set's header: its link, and whether the person may do it.
+type actionButton struct {
+	Label, Href string
+	May         bool
+}
+
+// pointChoice is one sealed point a restore test can take, newest first.
+type pointChoice struct {
+	ID, Label string
+	Selected  bool
+}
+
+// equivalent is the same action from elsewhere: its tool and what to type, or Gap, why the tool cannot yet.
+type equivalent struct{ Tool, Text, Gap string }
+
+// actionForm is an action's form on a page: what will happen, the right it needs, what the platform does not take yet,
+// the same from the command line, kubectl and MCP, and its one named button.
+type actionForm struct {
+	Kind, Title, Button string
+	What                string
+	Right               actionRight
+	// Reason is the person's reason's field: shown when the platform records one, required for what touches live data.
+	Reason, ReasonRequired bool
+	Equivalents            []equivalent
+	// Post is where the form goes, with its fields; Cancel the page without the form.
+	Post, Cancel string
+	Fields       [][2]string
+	// Points are a restore test's choices; PointNote says that the link names a point the data set does not have.
+	Points    []pointChoice
+	PointNote string
+	// Gap says why the platform cannot do the action at all yet; the button stays disabled.
+	Gap string
+}
+
+// Disabled says whether the form cannot be sent.
+func (f actionForm) Disabled() bool { return f.Gap != "" || !f.Right.May() }
+
+// sealedPoint is a point a restore can take: its ID, when it was sealed and its size.
+type sealedPoint struct {
+	ID       string
+	Finished time.Time
+	Bytes    int64
+}
+
+// sealedPoints are a procedure-bound data set's sealed points, newest first: those of its Backups in the cluster and
+// those the archive API reads from the repositories, which keep a point after its Backup is gone.
+func sealedPoints(backups []statusview.Run, points []archive.RecoveryPoint, name string) []sealedPoint {
+	var found []sealedPoint
+	for _, b := range backups {
+		if b.DataSet == name && b.Point != nil && b.Point.ID != "" && b.Finished != nil {
+			found = append(found, sealedPoint{b.Point.ID, b.Finished.Time, b.Point.Bytes})
+		}
+	}
+	for _, p := range points {
+		if p.Spec.DataSet.Name == name && p.Spec.ID != "" && p.Spec.Finished != nil &&
+			!slices.ContainsFunc(found, func(f sealedPoint) bool { return f.ID == p.Spec.ID }) {
+			found = append(found, sealedPoint{p.Spec.ID, p.Spec.Finished.Time, p.Spec.Size})
+		}
+	}
+	slices.SortStableFunc(found, func(a, b sealedPoint) int { return b.Finished.Compare(a.Finished) })
+	return found
+}
+
+// choosePoint fills a form's recovery point choices, the chosen one (point, else the newest) selected, and says when
+// the chosen one is none of the data set's points.
+func (f *actionForm) choosePoint(sealed []sealedPoint, point string) string {
+	chosen := point
+	if chosen == "" && len(sealed) > 0 {
+		chosen = sealed[0].ID
+	}
+	for i, p := range sealed {
+		label := p.Finished.UTC().Format("2 Jan 2006 15:04") + " UTC · " + byteSize(p.Bytes)
+		if i == 0 {
+			label += " · newest"
+		}
+		f.Points = append(f.Points, pointChoice{p.ID, label, p.ID == chosen})
+	}
+	if chosen != "" && !slices.ContainsFunc(f.Points, func(p pointChoice) bool { return p.Selected }) {
+		f.Points = append(f.Points, pointChoice{chosen, chosen + " (not a sealed point of this data set)", true})
+		f.PointNote = "This link names the point " + chosen + ", which is not among this data set's sealed points."
+	}
+	if len(f.Points) == 0 {
+		f.Gap = "The data set has no sealed point yet, so there is no point to choose."
+	}
+	return chosen
+}
+
+// kubectlCreate is kubectl's create of one object, as the console sends it.
+func kubectlCreate(here place, namespace string, object map[string]any) string {
+	return here.kubectl(namespace) + " create -f - <<'EOF'\n" + toYAML(object, "") + "EOF"
+}
+
+// mcpCall is an MCP tool call with its arguments.
+func mcpCall(tool string, args map[string]string) string {
+	keys := make([]string, 0, len(args))
+	for k := range args {
+		keys = append(keys, k)
+	}
+	// the arguments in the order a person reads them
+	order := []string{"namespace", "dataSet", "run", "point", "requestName", "reason"}
+	slices.SortFunc(keys, func(a, b string) int { return slices.Index(order, a) - slices.Index(order, b) })
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, `"`+k+`": `+jsonText(args[k]))
+	}
+	return tool + " {" + strings.Join(parts, ", ") + "}"
+}
+
+// dataSetAction builds a data set's action form.
+func (v *dataSetPage) dataSetAction(kind, point string, rights map[string]actionRight, prefix string, backups []statusview.Run, points []archive.RecoveryPoint) *actionForm {
+	d := v.Record
+	where := d.Namespace + "/" + d.Name
+	f := &actionForm{Kind: kind, Right: rights[kind], Cancel: v.TabHref(v.Tab), Post: prefix + "/jobs?" + url.Values{"namespace": {d.Namespace}}.Encode()}
+	mcpNote := "on a cluster's own console"
+	switch kind {
+	case doBackup:
+		f.Title, f.Button = "Back up "+d.Name+" now", "Start backup"
+		f.What = "Starts one extra backup of " + where + " on " + d.Cluster + ", with the same steps as a scheduled one. It reads the data with the store's read-only login and cannot change live data. The schedule goes on as before; a slot that comes while this backup runs gets none."
+		f.Fields = [][2]string{{"namespace", d.Namespace}, {"dataSet", d.Name}, {"kind", api.KindBackup}}
+		f.Reason = true
+		object := map[string]any{"apiVersion": api.Backups.GroupVersion().String(), "kind": "Backup",
+			"metadata": map[string]any{"generateName": d.Name + "-r"}, "spec": map[string]any{"dataSetRef": map[string]any{"name": d.Name}, "trigger": "request", "reason": "<why>"}}
+		f.Equivalents = []equivalent{
+			{Tool: "Command line", Text: "yoink backup " + where + " --cluster " + d.Cluster + " --reason '<why>'"},
+			{Tool: "kubectl", Text: kubectlCreate(d.Place, d.Namespace, object)},
+		}
+		args := map[string]string{"namespace": d.Namespace, "dataSet": d.Name, "reason": "<why>"}
+		f.Equivalents = append(f.Equivalents, equivalent{Tool: "MCP (" + mcpNote + ")", Text: mcpCall("start_backup", args)})
+	case doTest:
+		f.Title, f.Button = "Test a restore of "+d.Name, "Start restore test"
+		f.Reason = true
+		f.What = "Restores the chosen recovery point of " + where + " into a throwaway target without a network address, checks it and deletes it. Live data and the app are not touched."
+		chosen := f.choosePoint(sealedPoints(backups, points, d.Name), point)
+		request := d.Name + "-test-" + strings.ToLower(time.Now().UTC().Format("20060102t150405z"))
+		f.Fields = [][2]string{{"namespace", d.Namespace}, {"dataSet", d.Name}, {"kind", requestPointDrill}, {"requestName", request},
+			{"sourceUID", d.UID}, {"sourceGeneration", strconv.FormatInt(d.Generation, 10)}}
+		object := map[string]any{"apiVersion": api.Group + "/v1alpha2", "kind": "Restore", "metadata": map[string]any{"name": request},
+			"spec": map[string]any{"mode": api.ModeDrill, "dataSetRef": map[string]any{"name": d.Name}, "recoveryPointRef": map[string]any{"id": chosen}, "reason": "<why>"}}
+		f.Equivalents = []equivalent{
+			{Tool: "Command line", Text: "yoink restore " + where + " --cluster " + d.Cluster + " --mode drill --point " + shellWord(chosen) + " --request-name " + request + " --reason '<why>'"},
+			{Tool: "kubectl", Text: kubectlCreate(d.Place, d.Namespace, object)},
+			{Tool: "MCP (" + mcpNote + ")", Text: mcpCall("request_point_drill", map[string]string{"namespace": d.Namespace, "dataSet": d.Name, "point": chosen, "requestName": request, "reason": "<why>"})},
+		}
+	case doBeside:
+		f.Title, f.Button = "Restore "+d.Name+" beside the live data", "Start restore beside"
+		f.Reason, f.ReasonRequired = true, true
+		f.What = "Restores the chosen recovery point of " + where + " into a new database beside the live one, on the same instance, and checks it. The app keeps using the live database; the copy stays until someone releases it, and the store keeps at most five."
+		chosen := f.choosePoint(sealedPoints(backups, points, d.Name), point)
+		request := d.Name + "-beside-" + strings.ToLower(time.Now().UTC().Format("20060102t150405z"))
+		f.Fields = [][2]string{{"namespace", d.Namespace}, {"dataSet", d.Name}, {"kind", requestPointBeside}, {"requestName", request},
+			{"sourceUID", d.UID}, {"sourceGeneration", strconv.FormatInt(d.Generation, 10)}}
+		object := map[string]any{"apiVersion": api.Group + "/v1alpha2", "kind": "Restore", "metadata": map[string]any{"name": request},
+			"spec": map[string]any{"mode": api.ModeBeside, "dataSetRef": map[string]any{"name": d.Name}, "recoveryPointRef": map[string]any{"id": chosen}, "reason": "<why>"}}
+		f.Equivalents = []equivalent{
+			{Tool: "Command line", Text: "yoink restore " + where + " --cluster " + d.Cluster + " --mode beside --point " + shellWord(chosen) + " --request-name " + request + " --reason '<why>'"},
+			{Tool: "kubectl", Text: kubectlCreate(d.Place, d.Namespace, object)},
+			{Tool: "MCP (" + mcpNote + ")", Text: mcpCall("request_point_beside", map[string]string{"namespace": d.Namespace, "dataSet": d.Name, "point": chosen, "requestName": request, "reason": "<why>"})},
+		}
+	}
+	return f
+}
+
+// toYAML writes a manifest's maps and strings as block YAML, keys in Kubernetes' order: apiVersion, kind, metadata,
+// spec, then the rest alphabetically.
+func toYAML(object map[string]any, indent string) string {
+	keys := make([]string, 0, len(object))
+	for k := range object {
+		keys = append(keys, k)
+	}
+	first := []string{"apiVersion", "kind", "metadata", "spec"}
+	slices.SortFunc(keys, func(a, b string) int {
+		i, j := slices.Index(first, a), slices.Index(first, b)
+		switch {
+		case i >= 0 && j >= 0:
+			return i - j
+		case i >= 0:
+			return -1
+		case j >= 0:
+			return 1
+		}
+		return strings.Compare(a, b)
+	})
+	var out strings.Builder
+	for _, k := range keys {
+		switch value := object[k].(type) {
+		case map[string]any:
+			out.WriteString(indent + k + ":\n" + toYAML(value, indent+"  "))
+		default:
+			s := jsonText(value)
+			if str, ok := value.(string); ok && plainYAML.MatchString(str) {
+				s = str
+			}
+			out.WriteString(indent + k + ": " + s + "\n")
+		}
+	}
+	return out.String()
+}
+
+// runStop is the Stop form of a running run's page: the person's stop of a Backup or a procedure Restore, which the
+// platform records with who asked and why.
+func runStop(v runPage, right actionRight, prefix, cancel string) *actionForm {
+	r := v.Run
+	f := &actionForm{Kind: doStop, Title: "Stop " + r.Name, Button: "Stop run", Cancel: cancel, Right: right,
+		What: "Stops the run where it is: the platform ends its running step, starts no further one, removes what the run made and records you as the one who stopped it."}
+	if r.Stop != nil {
+		f.Gap = "The platform is stopping this run already: " + r.Stop.Said() + "."
+		return f
+	}
+	f.Reason = true
+	f.Post = prefix + "/jobs?" + url.Values{"namespace": {r.Namespace}}.Encode()
+	f.Fields = [][2]string{{"namespace", r.Namespace}, {"dataSet", ""}, {"kind", stopRun}, {"run", r.Name}}
+	resource := strings.ToLower(r.Resource)
+	f.Equivalents = []equivalent{
+		{Tool: "Command line", Text: "yoink stop " + r.Namespace + "/" + r.Name + " --cluster " + r.Cluster + " --reason '<why>'"},
+		{Tool: "kubectl", Text: v.Run.Place.kubectl(r.Namespace) + " patch " + resource + " " + r.Name + ` --type merge -p '{"spec":{"stop":{"reason":"<why>"}}}'`},
+		{Tool: "MCP (on a cluster's own console)", Text: mcpCall("stop_run", map[string]string{"namespace": r.Namespace, "run": r.Name, "reason": "<why>"})},
+	}
+	return f
+}
+
+// pointID is a recovery point's ID: the SHA-256 of its manifest.
+var pointID = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// plainYAML is a string YAML reads as itself without quotes.
+var plainYAML = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+
+// shellWord is a value as one word of a shell command: as it is when it is plain, in single quotes otherwise.
+func shellWord(value string) string {
+	if plainYAML.MatchString(value) || pointID.MatchString(value) {
+		return value
+	}
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
+}
+
+// jsonText is a value as JSON, which YAML reads too, with a placeholder such as <why> left readable.
+func jsonText(value any) string {
+	var text bytes.Buffer
+	encoder := json.NewEncoder(&text)
+	encoder.SetEscapeHTML(false)
+	_ = encoder.Encode(value)
+	return strings.TrimSuffix(text.String(), "\n")
+}

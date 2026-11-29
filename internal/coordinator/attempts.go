@@ -1,0 +1,137 @@
+package coordinator
+
+import (
+	"cmp"
+	"context"
+	"slices"
+	"unicode/utf8"
+
+	"github.com/Yoink-Backup/yoink/internal/api"
+
+	batch "k8s.io/api/batch/v1"
+	core "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// The longest reason and message of an attempt its CRD field takes, in bytes: Kubernetes' own are far shorter.
+const (
+	maxAttemptReason  = 1024
+	maxAttemptMessage = 4096
+)
+
+// fit cuts s to at most limit bytes of whole characters, marking the cut.
+func fit(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	const mark = "…"
+	cut := limit - len(mark)
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + mark
+}
+
+// startingReasons are the reasons of a container that waits only because its Pod is still starting: no news.
+var startingReasons = []string{"", "PodInitializing", "ContainerCreating"}
+
+// attemptOf is what a step's Pod says of its run: the node, its start, and the container that ended it or keeps it
+// waiting, its reason and message cut to their fields.
+func attemptOf(pod core.Pod) api.Attempt {
+	a := podAttempt(pod)
+	a.Reason, a.Message = fit(a.Reason, maxAttemptReason), fit(a.Message, maxAttemptMessage)
+	return a
+}
+
+// podAttempt reads the attempt off the Pod. A failed init container ends the Pod before the step's own container runs,
+// so it comes first.
+func podAttempt(pod core.Pod) api.Attempt {
+	a := api.Attempt{Pod: pod.Name, Node: pod.Spec.NodeName}
+	if pod.Status.StartTime != nil {
+		a.StartedAt = pod.Status.StartTime.DeepCopy()
+	}
+	statuses := append(slices.Clone(pod.Status.InitContainerStatuses), pod.Status.ContainerStatuses...)
+	ended := func(s core.ContainerStatus) bool {
+		t := s.State.Terminated
+		return t != nil && (t.ExitCode != 0 || slices.ContainsFunc(pod.Status.ContainerStatuses, func(c core.ContainerStatus) bool { return c.Name == s.Name }))
+	}
+	if i := slices.IndexFunc(statuses, ended); i >= 0 {
+		t := statuses[i].State.Terminated
+		finished, exit := t.FinishedAt, t.ExitCode
+		a.Container, a.ExitCode, a.Signal, a.Reason = statuses[i].Name, &exit, t.Signal, t.Reason
+		if !finished.IsZero() {
+			a.FinishedAt = &finished
+		}
+		return a
+	}
+	if i := slices.IndexFunc(statuses, func(s core.ContainerStatus) bool {
+		return s.State.Waiting != nil && !slices.Contains(startingReasons, s.State.Waiting.Reason)
+	}); i >= 0 {
+		a.Container, a.Reason, a.Message = statuses[i].Name, statuses[i].State.Waiting.Reason, statuses[i].State.Waiting.Message
+		return a
+	}
+	if pod.Status.Phase == core.PodFailed {
+		a.Reason, a.Message = pod.Status.Reason, pod.Status.Message
+	}
+	return a
+}
+
+// mergeAttempts brings a step's recorded attempts up to date with its Pods: a Pod's attempt is replaced by what it
+// says now, the attempt of a Pod that is gone stays as it was last seen, and a new Pod's attempt is added. The
+// attempts are in the order they started, those not started yet last, and only the newest MaxAttempts stay, so a pass
+// over the same Pods gives the same attempts.
+func mergeAttempts(prior []api.Attempt, pods []core.Pod) []api.Attempt {
+	out := slices.Clone(prior)
+	for _, p := range pods {
+		a := attemptOf(p)
+		if i := slices.IndexFunc(out, func(x api.Attempt) bool { return x.Pod == p.Name }); i >= 0 {
+			out[i] = a
+		} else {
+			out = append(out, a)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b api.Attempt) int {
+		switch {
+		case a.StartedAt == nil && b.StartedAt == nil:
+			return cmp.Compare(a.Pod, b.Pod)
+		case a.StartedAt == nil:
+			return 1
+		case b.StartedAt == nil:
+			return -1
+		}
+		return cmp.Or(a.StartedAt.Compare(b.StartedAt.Time), cmp.Compare(a.Pod, b.Pod))
+	})
+	if len(out) > api.MaxAttempts {
+		out = out[len(out)-api.MaxAttempts:]
+	}
+	return out
+}
+
+// endAttempts ends the attempts a failed Job left open: past its deadline the Job controller deletes its running Pod,
+// so the Job's condition is the only account of how that attempt ended.
+func endAttempts(attempts []api.Attempt, job *batch.Job) []api.Attempt {
+	i := slices.IndexFunc(job.Status.Conditions, func(c batch.JobCondition) bool { return c.Type == batch.JobFailed && c.Status == core.ConditionTrue })
+	if i < 0 {
+		return attempts
+	}
+	failed := job.Status.Conditions[i]
+	out := slices.Clone(attempts)
+	for j := range out {
+		if out[j].FinishedAt == nil && out[j].ExitCode == nil {
+			end := failed.LastTransitionTime
+			out[j].FinishedAt = &end
+			out[j].Reason = fit(cmp.Or(out[j].Reason, failed.Reason), maxAttemptReason)
+			out[j].Message = fit(cmp.Or(out[j].Message, failed.Message), maxAttemptMessage)
+		}
+	}
+	return out
+}
+
+// jobAttempts lists a step Job's Pods and returns them with the step's attempts brought up to date.
+func (r *Runner) jobAttempts(ctx context.Context, job *batch.Job, prior []api.Attempt) ([]core.Pod, []api.Attempt, error) {
+	pods, err := r.Kube.CoreV1().Pods(job.Namespace).List(ctx, metav1.ListOptions{LabelSelector: "batch.kubernetes.io/controller-uid=" + string(job.UID)})
+	if err != nil {
+		return nil, prior, err
+	}
+	return pods.Items, endAttempts(mergeAttempts(prior, pods.Items), job), nil
+}

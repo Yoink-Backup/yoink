@@ -1,0 +1,179 @@
+{
+ "objects": [
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "DataSet",
+   "metadata": {
+    "name": "translator-db",
+    "namespace": "product",
+    "uid": "ds-pr-tr",
+    "creationTimestamp": "2026-11-10T09:00:00Z",
+    "generation": 1
+   },
+   "spec": {
+    "subjectRef": {
+     "apiVersion": "stores.example.com/v1alpha1",
+     "kind": "PostgreSQLDatabase",
+     "name": "translator-db"
+    },
+    "procedureRef": {
+     "kind": "ClusterBackupProcedure",
+     "name": "postgres-logical-v2"
+    }
+   },
+   "status": {
+    "enrollment": {
+     "observedGeneration": 1,
+     "state": "Registered",
+     "policy": "default",
+     "tier": "t1"
+    }
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "Backup",
+   "metadata": {
+    "name": "translator-db-backup-29929400",
+    "namespace": "product",
+    "uid": "b-translator-db-backup-29929400",
+    "creationTimestamp": "2026-11-27T09:00:00Z"
+   },
+   "spec": {
+    "dataSetRef": {
+     "name": "translator-db"
+    },
+    "trigger": "schedule"
+   },
+   "status": {
+    "phase": "Succeeded",
+    "finishedAt": "2026-11-27T09:02:10Z",
+    "startedAt": "2026-11-27T09:00:00Z",
+    "point": {
+     "id": "sha256:68469b673bb51e8d5dcc5aa837b798b9751d92d36e612b343e673ca242de0f41",
+     "run": "20261127t090003z",
+     "bytes": 512000331
+    }
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "Restore",
+   "metadata": {
+    "name": "translator-db-restore-test-29929000",
+    "namespace": "product",
+    "uid": "t-translator-db-restore-test-29929000",
+    "creationTimestamp": "2026-11-27T03:00:00Z"
+   },
+   "spec": {
+    "dataSetRef": {
+     "name": "translator-db"
+    },
+    "recoveryPointRef": {
+     "id": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "mode": "drill",
+    "schedule": {
+     "slot": "2026-11-27T03:00:00Z",
+     "tier": "t1",
+     "rule": 1,
+     "every": "168h",
+     "select": "latest"
+    },
+    "authorization": {
+     "cluster": "x",
+     "requestedBy": "system:serviceaccount:backup:yoink-coordinator"
+    }
+   },
+   "status": {
+    "phase": "Failed",
+    "conditions": [
+     {
+      "type": "Succeeded",
+      "status": "False",
+      "reason": "VerifyFailed",
+      "message": "the checks schema failed",
+      "lastTransitionTime": "2026-11-27T03:30:00Z"
+     }
+    ]
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "DataSet",
+   "metadata": {
+    "name": "glossary-db",
+    "namespace": "product",
+    "uid": "ds-pr-gl",
+    "creationTimestamp": "2026-11-10T09:00:00Z",
+    "generation": 1
+   },
+   "spec": {
+    "subjectRef": {
+     "apiVersion": "stores.example.com/v1alpha1",
+     "kind": "PostgreSQLDatabase",
+     "name": "glossary-db"
+    },
+    "procedureRef": {
+     "kind": "ClusterBackupProcedure",
+     "name": "postgres-logical-v2"
+    }
+   },
+   "status": {
+    "enrollment": {
+     "observedGeneration": 1,
+     "state": "Registered",
+     "policy": "default",
+     "tier": "t2"
+    }
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "Backup",
+   "metadata": {
+    "name": "glossary-db-backup-29929300",
+    "namespace": "product",
+    "uid": "b-glossary-db-backup-29929300",
+    "creationTimestamp": "2026-11-27T02:00:00Z"
+   },
+   "spec": {
+    "dataSetRef": {
+     "name": "glossary-db"
+    },
+    "trigger": "schedule"
+   },
+   "status": {
+    "phase": "Succeeded",
+    "finishedAt": "2026-11-27T02:00:30Z",
+    "startedAt": "2026-11-27T02:00:00Z",
+    "point": {
+     "id": "sha256:a01a08b3ac07f32db90e8709e70f893239b9176e9a853cefc391037a89894819",
+     "run": "20261127t020001z",
+     "bytes": 3000441
+    }
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "BackupTier",
+   "metadata": {
+    "name": "t1"
+   },
+   "spec": {
+    "captureEvery": "6h"
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "BackupTier",
+   "metadata": {
+    "name": "t2"
+   },
+   "spec": {
+    "captureEvery": "24h"
+   }
+  }
+ ],
+ "logs": {}
+}

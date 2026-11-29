@@ -1,0 +1,14 @@
+# How uv resolves the hash-locked requirements*.txt (scripts/lock.py). The settings live here, not in the lock files'
+# headers, so a header names only its source and output, which Renovate's pip-compile manager re-runs for a moved pin
+# and for its weekly lock refresh. exclude-newer is relative: every run takes
+# only releases at least 14 days old, as AGENTS.md asks. The index is PyPI's; a hosting that resolves through a mirror of
+# it sets UV_INDEX_URL for scripts/lock.py and PIP_INDEX_URL for the jobs that install the locks. The locks name no index:
+# their hashes hold whichever index serves the files.
+[pip]
+index-url = "https://pypi.org/simple/"
+emit-index-url = false
+generate-hashes = true
+only-binary = [":all:"]
+python-version = "3.15"
+python-platform = "x86_64-manylinux_2_28"
+exclude-newer = "14 days"

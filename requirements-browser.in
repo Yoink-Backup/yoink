@@ -1,0 +1,7 @@
+# the console's browser tests (tests/browser) in the Playwright image's own Python (scripts/lock.py PYTHONS): the test runner,
+# Playwright's client, which must be the release of the image (tests/test_browser_pins.py), and the fake Kubernetes API's
+# certificates
+pytest==9.2.0
+pytest-xdist==3.8.0
+playwright==1.65.2
+trustme==1.2.1

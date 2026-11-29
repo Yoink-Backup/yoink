@@ -1,0 +1,149 @@
+package reader
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+
+	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/repository"
+	"github.com/Yoink-Backup/yoink/internal/s3"
+)
+
+type cachedManifest struct {
+	tag   string
+	value *repository.Manifest
+}
+
+func visibility(state string) float64 {
+	switch state {
+	case repository.CopyVisible:
+		return 1
+	case repository.CopyMissingParts:
+		return 0
+	default:
+		return -1
+	}
+}
+
+// pointListing describes one DataSet within one successful current-object listing.
+type pointListing struct {
+	reader     *Reader
+	location   Location
+	client     *s3.Client
+	bucket     string
+	objects    map[string]s3.Object
+	stored     map[string]s3.Object // the objects repository's listing in this location; nil when it was not listed
+	runs       []repository.Backup
+	counts     map[string]int
+	witnessErr error
+}
+
+var errManifestRead = errors.New("manifest read failed")
+
+func serviceReadFailure(err error) bool {
+	code := s3.StatusOf(err)
+	return errors.Is(err, errManifestRead) && (code == 0 || code == http.StatusRequestTimeout || code == http.StatusTooManyRequests || code >= 500)
+}
+
+func (s *pointListing) manifest(ctx context.Context, b repository.Backup, cacheOnly bool) (*repository.Manifest, error) {
+	key := b.Dir + repository.ManifestName
+	if s.objects[key].Size > 4<<20 {
+		return nil, errors.New("manifest exceeds the supported size")
+	}
+	tag := s.objects[key].ETag
+	id := s.location.Name + "/" + s.bucket + "/" + key
+	if entry, ok := s.reader.manifests[id]; ok && tag != "" && entry.tag == tag {
+		return entry.value, nil
+	}
+	if cacheOnly {
+		return nil, errors.New("manifest has no matching cached content")
+	}
+	data, err := s.client.GetIfMatch(ctx, s.bucket, key, tag, 4<<20)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errManifestRead, err)
+	}
+	m, err := repository.ReadManifest(data)
+	if err != nil {
+		return nil, err
+	}
+	if m.DataSet != b.DataSet || m.Run != b.Run {
+		return nil, errors.New("manifest differs from its storage path")
+	}
+	if tag != "" {
+		s.reader.manifests[id] = cachedManifest{tag, m}
+	}
+	return m, nil
+}
+
+// Older manifests can use counts from another currently listed manifest that names the same immutable object ID.
+func (s *pointListing) legacyCounts(ctx context.Context, cacheOnly bool) (map[string]int, error) {
+	if s.counts != nil {
+		return s.counts, s.witnessErr
+	}
+	s.counts = map[string]int{}
+	for i := len(s.runs) - 1; i >= 0; i-- {
+		m, err := s.manifest(ctx, s.runs[i], cacheOnly)
+		if err != nil {
+			// A broken or inaccessible sibling provides no witness for any ID. A transport or
+			// service failure stops new GETs, but other matching cached manifests still count.
+			if s.witnessErr == nil {
+				s.witnessErr = err
+			}
+			if serviceReadFailure(err) {
+				cacheOnly = true
+			}
+			continue
+		}
+		m.AddReferenceCounts(s.counts)
+	}
+	return s.counts, s.witnessErr
+}
+
+func (s *pointListing) visibility(ctx context.Context, b repository.Backup, cacheOnly bool) (string, *repository.Manifest, error) {
+	m, err := s.manifest(ctx, b, cacheOnly)
+	if err != nil {
+		return repository.CopyUnverified, nil, err
+	}
+	state, err := repository.CopyState(m, b.Dir, s.objects, s.stored, func() (map[string]int, error) { return s.legacyCounts(ctx, cacheOnly) })
+	if state != repository.CopyVisible {
+		return state, nil, err
+	}
+	return state, m, nil
+}
+
+func (s *pointListing) observe(ctx context.Context, p *bucketPoll, previous *bucketPoll) bool {
+	latest := s.runs[len(s.runs)-1]
+	key := s.location.Name + "|" + latest.DataSet.String()
+	cacheOnly := false
+	complete := true
+	for i := len(s.runs) - 1; i >= 0; i-- {
+		b := s.runs[i]
+		if cacheOnly && (previous == nil || previous.runs[key] != b.Run) {
+			continue
+		}
+		state, m, err := s.visibility(ctx, b, cacheOnly)
+		if i == len(s.runs)-1 {
+			p.latest[key] = api.VisiblePoint{Run: b.Run, State: state}
+		}
+		if err != nil {
+			// A service outage limits fallback to the cached candidate. A key-specific
+			// failure still permits an independent read of an older run after a restart.
+			complete = false
+			cacheOnly = cacheOnly || serviceReadFailure(err)
+			continue
+		}
+		if state != repository.CopyVisible {
+			continue
+		}
+		p.newest[key], p.runs[key] = float64(b.Modified.Unix()), b.Run
+		p.labels[key] = map[string]string{"dataset": b.DataSet.String(), "location": s.location.Name}
+		p.tiers[key] = m.Tier
+		if m.IntervalSeconds > 0 {
+			p.interval[key] = float64(m.IntervalSeconds)
+		}
+		break
+	}
+	return complete
+}

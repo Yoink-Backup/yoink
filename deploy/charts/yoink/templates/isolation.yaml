@@ -1,0 +1,365 @@
+{{- /*
+The network isolation of the coordinator's Pods (docs/security-model.md "Restore targets"), in the provider
+networkPolicy.provider names:
+
+- yoink-targets: a Restore's target services (yoink-target) take connections only from step Pods (yoink-step) and from a
+  Restore's materialize Job (yoink-fetch), on the ports the catalog's recovery services listen on, and reach nothing,
+  not even DNS or the API server, so a restored copy changes nothing outside it. The admin and cilium providers deny
+  everything else with rules no namespace's own policy can open; the kubernetes provider cannot (allow rules of
+  NetworkPolicies add up), so there the target's isolation check, which fails the restore test when anything answers,
+  is the only guarantee against a namespace's own policy.
+- yoink-step and yoink-prepare: step and prepare Pods reach the API server, to claim their tickets, and step Pods a
+  Restore's targets on their ports. What else a step reaches (its DataSet's database) its namespace's own policies open.
+- yoink-point-transfer: seal and fetch Pods reach the broker, the capture site's object storage, the targets' ports (a
+  materialize step) and the cluster's DNS.
+- backup-broker-point-jobs: the broker takes the seal and fetch Pods' requests.
+
+The admin and kubernetes providers select Pods by the label app.kubernetes.io/name, which the coordinator sets to the
+Pod's account and the admission policy yoink-account-labels reserves to it; cilium selects them by their ServiceAccount.
+The step, prepare, seal and fetch Pods never run in the system's or the platform's own namespaces (yoink.jobFreeNamespaces).
+*/ -}}
+{{- $np := .Values.networkPolicy }}
+{{- $provider := $np.provider }}
+{{- if not (has $provider (list "admin" "cilium" "kubernetes" "none")) }}
+{{- fail (printf "networkPolicy.provider: admin, cilium, kubernetes or none, not %s" $provider) }}
+{{- end }}
+{{- $ports := list }}
+{{- range .Values.procedureCatalog.sharedRecoveryServices }}{{ $ports = append $ports (int .port) }}{{ end }}
+{{- $ports = $ports | uniq | sortAlpha }}
+{{- $free := include "yoink.jobFreeNamespaces" . | fromJsonArray }}
+{{- $label := "app.kubernetes.io/name" }}
+{{- $capture := include "yoink.captureSite" . | fromJson }}
+{{- $s3host := regexReplaceAll "^https?://([^/:]+).*$" $capture.endpoint "${1}" }}
+{{- $s3hosts := concat (list $s3host) ($np.objectStorage.hosts | default list) | uniq }}
+
+{{- if eq $provider "admin" }}
+{{- $jobNamespaces := dict "matchExpressions" (list (dict "key" "kubernetes.io/metadata.name" "operator" "NotIn" "values" $free)) }}
+{{- $apiServer := required "networkPolicy.apiServer.cidrs: the API server's endpoints, which step and prepare Pods reach" $np.apiServer.cidrs }}
+{{- $objectStorage := required "networkPolicy.objectStorage.cidrs: the object storage the seal and fetch Pods reach" $np.objectStorage.cidrs }}
+---
+apiVersion: policy.networking.k8s.io/v1alpha1
+kind: AdminNetworkPolicy
+metadata:
+  name: yoink-targets
+  labels: {{- include "yoink.labels" . | nindent 4 }}
+spec:
+  priority: {{ $np.priority }}
+  subject:
+    pods:
+      namespaceSelector: {}
+      podSelector: {matchLabels: {{ dict $label "yoink-target" | toJson }}}
+  ingress:
+    {{- with $ports }}
+    - name: from-steps-and-materialize
+      action: Allow
+      from:
+        - pods:
+            namespaceSelector: {}
+            podSelector: {matchExpressions: [{key: {{ $label }}, operator: In, values: [yoink-step, yoink-fetch]}]}
+      ports:
+        {{- range . }}
+        - portNumber: {protocol: TCP, port: {{ . }}}
+        {{- end }}
+    {{- end }}
+    - name: nothing-else
+      action: Deny
+      from: [{namespaces: {}}]
+  egress:
+    - name: nothing
+      action: Deny
+      to:
+        - namespaces: {}
+        - networks: ["0.0.0.0/0", "::/0"]
+---
+apiVersion: policy.networking.k8s.io/v1alpha1
+kind: AdminNetworkPolicy
+metadata:
+  name: yoink-step
+  labels: {{- include "yoink.labels" . | nindent 4 }}
+spec:
+  priority: {{ $np.priority }}
+  subject:
+    pods:
+      namespaceSelector: {{ toJson $jobNamespaces }}
+      podSelector: {matchExpressions: [{key: {{ $label }}, operator: In, values: [yoink-step, yoink-prepare]}]}
+  egress:
+    - name: api-server
+      action: Allow
+      to: [{networks: {{ toJson $apiServer }}}]
+      ports: [{portNumber: {protocol: TCP, port: {{ $np.apiServer.port }}}}]
+    {{- with $ports }}
+    - name: targets
+      action: Allow
+      to:
+        - pods:
+            namespaceSelector: {}
+            podSelector: {matchLabels: {{ dict $label "yoink-target" | toJson }}}
+      ports:
+        {{- range . }}
+        - portNumber: {protocol: TCP, port: {{ . }}}
+        {{- end }}
+    {{- end }}
+---
+apiVersion: policy.networking.k8s.io/v1alpha1
+kind: AdminNetworkPolicy
+metadata:
+  name: yoink-point-transfer
+  labels: {{- include "yoink.labels" . | nindent 4 }}
+spec:
+  priority: {{ $np.priority }}
+  subject:
+    pods:
+      namespaceSelector: {{ toJson $jobNamespaces }}
+      podSelector: {matchExpressions: [{key: {{ $label }}, operator: In, values: [yoink-seal, yoink-fetch]}]}
+  egress:
+    - name: broker
+      action: Allow
+      to:
+        - pods:
+            namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Release.Namespace | quote }}}}
+            podSelector: {matchLabels: {app.kubernetes.io/name: backup-broker}}
+      ports: [{portNumber: {protocol: TCP, port: {{ .Values.broker.port }}}}]
+    - name: object-storage
+      action: Allow
+      to: [{networks: {{ toJson $objectStorage }}}]
+      ports: [{portNumber: {protocol: TCP, port: {{ $np.objectStorage.port }}}}]
+    - name: dns
+      action: Allow
+      to:
+        - pods:
+            namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $np.dns.namespace | quote }}}}
+            podSelector: {matchLabels: {{ toJson $np.dns.podLabels }}}
+      ports:
+        - portNumber: {protocol: UDP, port: 53}
+        - portNumber: {protocol: TCP, port: 53}
+    {{- with $ports }}
+    - name: targets
+      action: Allow
+      to:
+        - pods:
+            namespaceSelector: {}
+            podSelector: {matchLabels: {{ dict $label "yoink-target" | toJson }}}
+      ports:
+        {{- range . }}
+        - portNumber: {protocol: TCP, port: {{ . }}}
+        {{- end }}
+    {{- end }}
+---
+apiVersion: policy.networking.k8s.io/v1alpha1
+kind: AdminNetworkPolicy
+metadata:
+  name: backup-broker-point-jobs
+  labels: {{- include "yoink.labels" . | nindent 4 }}
+spec:
+  priority: {{ $np.priority }}
+  subject:
+    pods:
+      namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ .Release.Namespace | quote }}}}
+      podSelector: {matchLabels: {app.kubernetes.io/name: backup-broker}}
+  ingress:
+    - name: seal-and-fetch
+      action: Allow
+      from:
+        - pods:
+            namespaceSelector: {{ toJson $jobNamespaces }}
+            podSelector: {matchExpressions: [{key: {{ $label }}, operator: In, values: [yoink-seal, yoink-fetch]}]}
+      ports: [{portNumber: {protocol: TCP, port: {{ .Values.broker.port }}}}]
+{{- end }}
+
+{{- if eq $provider "cilium" }}
+{{- $outside := dict "key" "k8s:io.kubernetes.pod.namespace" "operator" "NotIn" "values" $free }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: yoink-targets
+  labels: {{- include "yoink.labels" . | nindent 4 }}
+spec:
+  description: "Yoink! restore targets (yoink-target): in only from step and materialize Pods on their ports, no way out"
+  endpointSelector:
+    matchLabels: {io.cilium.k8s.policy.serviceaccount: yoink-target}
+  {{- with $ports }}
+  ingress:
+    - fromEndpoints:
+        - matchLabels: {io.cilium.k8s.policy.serviceaccount: yoink-step}
+        - matchLabels: {io.cilium.k8s.policy.serviceaccount: yoink-fetch}
+      toPorts:
+        - ports: [{{ range $i, $port := . }}{{ if $i }}, {{ end }}{port: {{ $port | quote }}, protocol: TCP}{{ end }}]
+  {{- end }}
+  ingressDeny:
+    - fromEndpoints:
+        - matchExpressions: [{key: io.cilium.k8s.policy.serviceaccount, operator: NotIn, values: [yoink-step, yoink-fetch]}]
+    - fromEntities: [world]
+  egressDeny:
+    - toEntities: [all]
+---
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: yoink-step
+  labels: {{- include "yoink.labels" . | nindent 4 }}
+spec:
+  description: "Yoink! step and prepare Pods: out to the API server, to claim their ticket, and to the targets of Restores on their ports"
+  endpointSelector:
+    matchExpressions:
+      - {key: io.cilium.k8s.policy.serviceaccount, operator: In, values: [yoink-step, yoink-prepare]}
+      - {{ toJson $outside }}
+  egress:
+    - toEntities: [kube-apiserver]
+    {{- with $ports }}
+    - toEndpoints:
+        - matchLabels: {io.cilium.k8s.policy.serviceaccount: yoink-target}
+          matchExpressions: [{{ toJson $outside }}]
+      toPorts:
+        - ports: [{{ range $i, $port := . }}{{ if $i }}, {{ end }}{port: {{ $port | quote }}, protocol: TCP}{{ end }}]
+    {{- end }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: yoink-point-transfer
+  labels: {{- include "yoink.labels" . | nindent 4 }}
+spec:
+  description: "Yoink! seal and fetch Pods: out to the broker, the capture site's object storage, the targets of Restores and the cluster's DNS"
+  endpointSelector:
+    matchExpressions:
+      - {key: io.cilium.k8s.policy.serviceaccount, operator: In, values: [yoink-seal, yoink-fetch]}
+      - {{ toJson $outside }}
+  egress:
+    - toEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: {{ .Release.Namespace | quote }}, app.kubernetes.io/name: backup-broker}
+      toPorts:
+        - ports: [{port: {{ .Values.broker.port | quote }}, protocol: TCP}]
+    - toFQDNs:
+        {{- range $s3hosts }}
+        - matchName: {{ . | quote }}
+        - matchPattern: {{ printf "*.%s" . | quote }}
+        {{- end }}
+      toPorts:
+        - ports: [{port: {{ $np.objectStorage.port | quote }}, protocol: TCP}]
+    {{- with $ports }}
+    - toEndpoints:
+        - matchLabels: {io.cilium.k8s.policy.serviceaccount: yoink-target}
+          matchExpressions: [{{ toJson $outside }}]
+      toPorts:
+        - ports: [{{ range $i, $port := . }}{{ if $i }}, {{ end }}{port: {{ $port | quote }}, protocol: TCP}{{ end }}]
+    {{- end }}
+    - toEndpoints:
+        - matchLabels: {{ merge (dict "k8s:io.kubernetes.pod.namespace" $np.dns.namespace) $np.dns.podLabels | toJson }}
+      toPorts:
+        - ports: [{port: "53", protocol: UDP}, {port: "53", protocol: TCP}]
+          rules:
+            dns: [{matchPattern: "*"}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: backup-broker-point-jobs
+  labels: {{- include "yoink.labels" . | nindent 4 }}
+spec:
+  description: "The broker takes the requests of the coordinator's seal and fetch Pods"
+  endpointSelector:
+    matchLabels: {app.kubernetes.io/name: backup-broker}
+  ingress:
+    # the platform's own components in its namespace, the coordinator among them
+    - fromEndpoints: [{}]
+    - fromEndpoints:
+        - matchExpressions:
+            - {key: io.cilium.k8s.policy.serviceaccount, operator: In, values: [yoink-seal, yoink-fetch]}
+            - {key: k8s:io.kubernetes.pod.namespace, operator: Exists}
+            - {{ toJson $outside }}
+      toPorts:
+        - ports: [{port: {{ .Values.broker.port | quote }}, protocol: TCP}]
+{{- end }}
+
+{{- if eq $provider "kubernetes" }}
+{{- $apiServer := required "networkPolicy.apiServer.cidrs: the API server's endpoints, which step and prepare Pods reach" $np.apiServer.cidrs }}
+{{- $objectStorage := required "networkPolicy.objectStorage.cidrs: the object storage the seal and fetch Pods reach" $np.objectStorage.cidrs }}
+{{- range $ns := required "networkPolicy.namespaces: the namespaces the kubernetes provider's policies go into" $np.namespaces }}
+{{- if has $ns $free }}{{ fail (printf "networkPolicy.namespaces: %s is a namespace where no DataSet's Jobs run" $ns) }}{{ end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: yoink-targets
+  namespace: {{ $ns | quote }}
+  labels: {{- include "yoink.labels" $ | nindent 4 }}
+spec:
+  podSelector: {matchLabels: {{ dict $label "yoink-target" | toJson }}}
+  policyTypes: [Ingress, Egress]
+  {{- with $ports }}
+  ingress:
+    - from:
+        - podSelector: {matchExpressions: [{key: {{ $label }}, operator: In, values: [yoink-step, yoink-fetch]}]}
+      ports:
+        {{- range . }}
+        - {protocol: TCP, port: {{ . }}}
+        {{- end }}
+  {{- end }}
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: yoink-step
+  namespace: {{ $ns | quote }}
+  labels: {{- include "yoink.labels" $ | nindent 4 }}
+spec:
+  podSelector: {matchExpressions: [{key: {{ $label }}, operator: In, values: [yoink-step, yoink-prepare]}]}
+  policyTypes: [Egress]
+  egress:
+    - to: [{{ range $i, $c := $apiServer }}{{ if $i }}, {{ end }}{ipBlock: {cidr: {{ $c | quote }}}}{{ end }}]
+      ports: [{protocol: TCP, port: {{ $np.apiServer.port }}}]
+    {{- with $ports }}
+    - to: [{podSelector: {matchLabels: {{ dict $label "yoink-target" | toJson }}}}]
+      ports:
+        {{- range . }}
+        - {protocol: TCP, port: {{ . }}}
+        {{- end }}
+    {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: yoink-point-transfer
+  namespace: {{ $ns | quote }}
+  labels: {{- include "yoink.labels" $ | nindent 4 }}
+spec:
+  podSelector: {matchExpressions: [{key: {{ $label }}, operator: In, values: [yoink-seal, yoink-fetch]}]}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $.Release.Namespace | quote }}}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: backup-broker}}
+      ports: [{protocol: TCP, port: {{ $.Values.broker.port }}}]
+    - to: [{{ range $i, $c := $objectStorage }}{{ if $i }}, {{ end }}{ipBlock: {cidr: {{ $c | quote }}}}{{ end }}]
+      ports: [{protocol: TCP, port: {{ $np.objectStorage.port }}}]
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $np.dns.namespace | quote }}}}
+          podSelector: {matchLabels: {{ toJson $np.dns.podLabels }}}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    {{- with $ports }}
+    - to: [{podSelector: {matchLabels: {{ dict $label "yoink-target" | toJson }}}}]
+      ports:
+        {{- range . }}
+        - {protocol: TCP, port: {{ . }}}
+        {{- end }}
+    {{- end }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: backup-broker-point-jobs
+  labels: {{- include "yoink.labels" . | nindent 4 }}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: backup-broker}}
+  policyTypes: [Ingress]
+  ingress:
+    # the platform's own components, the coordinator among them
+    - from: [{podSelector: {}}]
+    - from:
+        - namespaceSelector: {matchExpressions: [{key: kubernetes.io/metadata.name, operator: NotIn, values: {{ toJson $free }}}]}
+          podSelector: {matchExpressions: [{key: {{ $label }}, operator: In, values: [yoink-seal, yoink-fetch]}]}
+      ports: [{protocol: TCP, port: {{ .Values.broker.port }}}]
+{{- end }}

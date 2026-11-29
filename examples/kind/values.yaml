@@ -1,0 +1,68 @@
+# The kind lab's values for the Yoink! chart (docs/quickstart.md): fill in the placeholders in angle brackets, then
+#   helm install yoink oci://ghcr.io/yoink-backup/charts/yoink --version 0.0.0-main.g<commit> --namespace yoink-system \
+#     -f procedures/postgres/values.yaml -f examples/kind/values.yaml
+cluster: {name: lab}
+image: {digest: "sha256:<digest of ghcr.io/yoink-backup/yoink:main-<commit>>"}
+apiImage: {digest: "sha256:<digest of ghcr.io/yoink-backup/yoink-api:main-<commit>>"}
+escrow:
+  recipients: [age1<your public key>]
+# the kind your lab's PostgreSQL operator provisions databases as (docs/hosting-contract.md "Store kinds")
+storeKinds:
+  database: {group: stores.example.com, version: v1, resource: postgresqldatabases, kind: PostgreSQLDatabase}
+  instance: {group: stores.example.com, version: v1, resource: postgresqlinstances, kind: PostgreSQLInstance}
+  bucket: {group: stores.example.com, version: v1, resource: buckets, kind: Bucket}
+  annotations:
+    restoreDatabases: stores.example.com/restore-databases
+    restoreDatabase: stores.example.com/restore-database
+    releaseDatabase: stores.example.com/release-database
+    serveDatabase: stores.example.com/serve-database
+    database: stores.example.com/database
+storageCatalog:
+  pathStyle: true
+  captureSite: site-a
+  defaultTier: lab
+  sites:
+    - name: site-a
+      failureDomain: region-a
+      region: region-a
+      endpoint: https://<storage host>
+      writerBindingRef: yoink-writer
+      stores:
+        - {class: points, days: 1, bucket: points-site-a}
+        - {class: objects, days: 2, bucket: objects-site-a}
+        - {class: records, days: 2, bucket: records-site-a}
+    - name: site-b
+      failureDomain: region-b
+      region: region-b
+      endpoint: https://<storage host>
+      writerBindingRef: yoink-copier
+      stores:
+        - {class: points, days: 1, bucket: points-site-b}
+        - {class: objects, days: 2, bucket: objects-site-b}
+        - {class: records, days: 2, bucket: records-site-b}
+  plans:
+    lab:
+      copies:
+        - {name: local, siteRef: site-a, storeClass: points, from: [capture]}
+        - {name: remote, siteRef: site-b, storeClass: points, from: [local]}
+      recordCopies:
+        - {siteRef: site-a, storeClass: records}
+      requiredIndependentDomains: 2
+  retentionStrategies:
+    lab:
+      engine: calendar/v1
+      windows:
+        - {select: {everySealedPoint: true}, keepFor: 1d, copies: [local, remote]}
+  tiers:
+    lab: {interval: 6h, planRef: lab, retentionRef: lab, restoreTest: {interval: 24h, select: [latest]}}
+coordinator:
+  isolationProbes: [object-storage=<storage host>:443]
+archive:
+  bucket: logs
+enrollment:
+  clusterSubjectReads: [{group: stores.example.com, resource: postgresqldatabases}]
+networkPolicy:
+  provider: kubernetes        # kindnet; keep admin (the default) with a plugin that enforces AdminNetworkPolicy
+  namespaces: [shop]
+  apiServer: {cidrs: [<API server endpoint IP>/32], port: 6443}
+  objectStorage: {cidrs: [<storage IP>/32]}

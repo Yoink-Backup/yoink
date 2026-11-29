@@ -1,0 +1,8 @@
+{{- range $name, $spec := .Values.procedureCatalog.sharedRuntimes }}
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ClusterBackupRuntime
+metadata:
+  name: {{ $name | quote }}
+spec: {{ toYaml $spec | nindent 2 }}
+{{- end }}

@@ -1,0 +1,116 @@
+# Concepts
+
+## Overview
+
+This page explains the resources Yoink! works with and how they fit together. Read it before you install: the
+[quickstart](quickstart.md) and [operations](operations.md) pages assume these terms. Every resource is in the API group
+`backup.yoink-backup.org/v1alpha2`, except the archive API's (`archive.yoink-backup.org/v1alpha1`). The
+[reference](reference.md) describes each part in full.
+
+Yoink! separates three roles:
+
+| Role | Decides | Through |
+| --- | --- | --- |
+| Platform admin | Where backups go, how often, how long they are kept, how they are tested | Cluster-scoped tiers, plans, sites, stores, retention strategies, procedures, enrollment policies |
+| App operator | Which tier protects the app's data | The annotation `yoink-backup.org/tier` on the namespace or the store |
+| Person restoring | When to test or restore, and why | A `Restore` (or a `Backup` on demand) made with their own identity |
+
+## What is protected
+
+A **store** is a Kubernetes object that holds data: a PostgreSQL cluster of an operator, a bucket claim, a volume
+claim. Which kinds count as stores is the hosting's choice (the chart's store kinds, see the
+[hosting contract](hosting-contract.md#store-kinds)).
+
+A **DataSet** registers one store for protection. It names its subject (the store's `apiVersion`, `kind` and `name`),
+its inputs (the store's credentials and other objects a backup reads), its procedure and its tier. Enrollment creates
+DataSets for you; you rarely write one by hand.
+
+**Enrollment** (`yoink enrollment`) reads the admins' `BackupEnrollmentPolicy` objects, finds matching stores through
+the metadata API and registers each as a DataSet. The tier comes from the store's own `yoink-backup.org/tier`
+annotation, else its namespace's, else the policy's cluster default. A value that names no tier leaves the DataSet
+`InvalidAnnotation`. An opt-out keeps the DataSet and its points.
+
+## How a backup is made
+
+A **procedure** (`BackupProcedure` in a namespace, `ClusterBackupProcedure` for the whole cluster) describes how to back
+up and restore one kind of store: its `capture` steps, its `restore` and `verify` steps, optional `prepare` steps,
+whether a restore `beside` the live data is safe, and which failures its tool's error output reveals. A step is a
+command in a **runtime** (`BackupRuntime`, `ClusterBackupRuntime`): a container image pinned by digest.
+
+A step gets credentials only through a **grant** (`ClusterBackupGrant`), which says per subject kind which Secret of the
+namespace holds the credential and which keys the step receives, and a **binding format** (`ClusterBindingFormat`),
+which maps those keys to environment variables and files. Neither the procedure nor the app operator names a Secret.
+
+The **coordinator** (`yoink coordinator`) runs the schedule. For every registered DataSet it creates one **Backup** per
+slot of its tier's interval, freezes the declarations the run uses (procedure, runtimes, grants, target profile) into
+an immutable catalog, runs each capture step as a Job in the data's namespace under the account `yoink-step`, and then
+seals the point: a seal Job (`yoink-seal`) encrypts what the steps wrote and writes it, with its manifest last, into
+the repository. The point is then immutable.
+
+The **broker** is the one holder of the cluster's writer key. Steps hold no storage key: the seal and fetch Jobs ask the
+broker, which checks their ServiceAccount token and hands out presigned requests for exactly one run's objects.
+
+## Where backups go
+
+| Resource | Scope | What it is |
+| --- | --- | --- |
+| `BackupStore` | cluster | One bucket: its S3 endpoint, region, addressing and its compliance lock in days |
+| `BackupSite` | cluster | A failure domain with its stores by store class (for example `r30`, `objects`) |
+| `BackupPlan` | cluster | The copies of a point: each copy names a site and a store class, and where it reads from |
+| `RetentionStrategy` | cluster | Which points each copy keeps for how long (`calendar/v1`: daily, weekly, monthly windows) |
+| `BackupTier` | cluster | What an app operator chooses: an interval (`captureEvery`), a plan, a retention strategy and restore-test rules |
+
+A plan has exactly one copy that reads from `capture`: the copy at the cluster's own site, which the seal writes. The
+**copier** (`yoink copier`) writes every other copy, unchanged, from the copies it reads from. It sends no lock headers;
+each bucket's default compliance lock locks the copy from the copier's write. The **reader** (`yoink reader`) checks
+every copy's presence and lock and serves metrics on the backups' age, their copies and their restore tests.
+
+A point's objects are encrypted with [age](https://age-encryption.org/v1) to two recipients: the escrow key of the trust
+zone, whose private half lies only in your escrow, and the namespace's key, which the broker derives for the scheduled
+restore tests. A **repository** is a bucket of one site and one retention class; it is its own catalog, so one program
+finds and restores a point from the bucket alone.
+
+## How a backup is tested and restored
+
+A **Restore** asks for one recovery point of one DataSet, in one mode:
+
+| Mode | What happens |
+| --- | --- |
+| `drill` | Restores into a throwaway target that can reach nothing, verifies it, removes it, and writes a record |
+| `beside` | Restores into a new copy next to the live data; only for kinds whose procedure declares `beside: allowed` |
+| `into` | Takes a final point and restores it into another existing, empty store of the namespace; only on a person's request with a reason |
+| `switch`, `switch-back` | Moves an app to restored data and back; always a person's act |
+
+A **restore test** is a drill the coordinator schedules from the tier's `restoreTests` rules. It runs the same steps as
+a person's restore. The coordinator fetches the point (`yoink-fetch`), runs the procedure's `prepare` steps, starts the
+**target profile**'s services and runs the `restore` and `verify` steps against them.
+
+A **target profile** (`RecoveryTargetProfile`, `ClusterRecoveryTargetProfile`) says what a restore runs against: the
+**recovery services** (`ClusterRecoveryService`, or a namespace's `RecoveryService`), each one Pod on a request-scoped
+volume with generated credentials. Before a service starts, its first init container runs `yoink isolation-check`,
+which proves from inside the target that it reaches no DNS server, no API server and none of the endpoints you name.
+A target that reaches anything fails the restore as `TargetNotIsolated` before any data is restored
+([security model](security-model.md#restore-targets)).
+
+**Restore admission** (`yoink restore-admission`) checks every new Restore: the person must be allowed to update the
+store the DataSet protects, and the webhook stamps the data set's identity onto the request.
+
+## Reading the history
+
+The **archive API** (`yoink-api`, an aggregated Kubernetes API) serves two read-only kinds through the API server, so
+`kubectl`, the console and the MCP server read with the person's own identity:
+
+- `StepLog`: what one attempt of a step wrote to its error output, kept encrypted in a log bucket outside the cluster's
+  state, readable by whoever may read the namespace's Pod logs.
+- `RecoveryPoint`: one point in the repositories, with its copies, their state and their locks, listed even after its
+  Backup or DataSet is gone.
+
+The **console** (`yoink web`) shows data sets, runs, recovery points and restore history for one cluster or a fleet. It
+acts only with the signed-in person's token; its forms create the same `Backup`, `Restore` and stop requests as the
+command line.
+
+## Further reading
+
+- [Hosting contract](hosting-contract.md): what your platform must provide.
+- [Security model](security-model.md): the boundaries these parts keep.
+- [Reference](reference.md): every component, command and format.

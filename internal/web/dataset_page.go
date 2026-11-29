@@ -1,0 +1,339 @@
+package web
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
+	"html/template"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+
+	"github.com/Yoink-Backup/yoink/internal/archive"
+	"github.com/Yoink-Backup/yoink/internal/statusview"
+)
+
+// dataSetHref is a data set's page: /clusters/<cluster>/namespaces/<namespace>/datasets/<name>, on a fleet's console and
+// on a single cluster's alike.
+func (p place) dataSetHref(cluster, namespace, name string) string {
+	return "/clusters/" + cluster + "/namespaces/" + namespace + "/datasets/" + name
+}
+
+// Page is the data set's own page.
+func (r dataSetRecord) Page() string { return r.Place.dataSetHref(r.Cluster, r.Namespace, r.Name) }
+
+// dataSetTabs are the tabs of a data set's page, in order: its key in the URL (the summary has none) and its name.
+var dataSetTabs = [][2]string{{"", "Summary"}, {"points", "Recovery points"}, {"runs", "Runs"}, {"events", "Conditions and events"}}
+
+// pageTab is one tab of a data set's page.
+type pageTab struct {
+	Label, Href string
+	Current     bool
+}
+
+// dataSetPage is a data set's page: its state, its backups and restore tests with what is due next and why, its copies
+// and the tasks it supports (the summary), its runs, or its conditions and Events.
+type dataSetPage struct {
+	Viewer viewer
+	Stream string
+	Record dataSetRecord
+	// Tab is the shown tab's key; UnknownTab a tab the link names that the page does not have, shown as such.
+	Tab, UnknownTab string
+	Tabs            []pageTab
+	// Tier is the data set's tier as the person may read it; nil for an unreadable tier or a data set that is not
+	// registered, which the scheduler does not serve.
+	Tier *statusview.Tier
+	// Runs are the data set's runs, newest first; RunsNotice says why part of them could not be read.
+	Runs       []runView
+	RunsNotice string
+	// EventsNote says why no Events are shown.
+	EventsNote string
+	// Points are the data set's recovery points, newest first, which the Recovery points tab and the restore forms
+	// read; PointsNote says why they could not be read.
+	Points     []pointView
+	PointsNote string
+	// Actions are the header's actions; Action the form the URL opens (?do=), UnknownDo an action it names that the page
+	// does not have, shown as such.
+	Actions   []actionButton
+	Action    *actionForm
+	UnknownDo string
+}
+
+// Title is the page's title: its one name.
+func (v dataSetPage) Title() string { return v.Record.Name + " · Yoink!" }
+
+// newest is the data set's newest run of a kind, or the newest that runs when running is set.
+func (v dataSetPage) newest(kind string, running bool) *runView {
+	for i := range v.Runs {
+		r := &v.Runs[i]
+		if r.Kind == kind && (!running || r.Outcome == statusview.OutcomeRunning) {
+			return r
+		}
+	}
+	return nil
+}
+
+// LastBackup is the newest backup, the one that runs included.
+func (v dataSetPage) LastBackup() *runView { return v.newest(statusview.RunBackup, false) }
+
+// LastTest is the newest restore test.
+func (v dataSetPage) LastTest() *runView { return v.newest(statusview.RunTest, false) }
+
+// Running is the run of the data set that runs now: a backup first, then a restore test or restore.
+func (v dataSetPage) Running() *runView {
+	for _, kind := range []string{statusview.RunBackup, statusview.RunTest, statusview.RunRestore} {
+		if r := v.newest(kind, true); r != nil {
+			return r
+		}
+	}
+	return nil
+}
+
+// RunningBackup is the backup that runs now, which holds back the schedule's next.
+func (v dataSetPage) RunningBackup() *runView { return v.newest(statusview.RunBackup, true) }
+
+// nextSlot is the start of the slot after the current one: the coordinator's slots are aligned to midnight UTC of
+// 1 January 1970.
+func nextSlot(now time.Time, every time.Duration) *meta.Time {
+	next := meta.NewTime(now.UTC().Truncate(every).Add(every))
+	return &next
+}
+
+// NextBackup is when the schedule starts the data set's next backup; nil when the console cannot tell.
+func (v dataSetPage) NextBackup() *meta.Time {
+	if v.Tier == nil {
+		return nil
+	}
+	return nextSlot(time.Now(), v.Tier.CaptureEvery)
+}
+
+// Every says how often the tier backs up.
+func (v dataSetPage) Every() string { return every(v.Tier.CaptureEvery) }
+
+// testRule is a tier's restore-test rule as the summary states it.
+type testRule struct {
+	Every, Points string
+	// Runs says whether the coordinator runs the rule: it tests only the newest point yet.
+	Runs bool
+}
+
+// RunRules are the tier's restore-test rules the platform runs, which alone decide when the next restore test is due.
+func (v dataSetPage) RunRules() []testRule {
+	return slices.DeleteFunc(v.TestRules(), func(r testRule) bool { return !r.Runs })
+}
+
+// TestRules are the tier's restore-test rules in words.
+func (v dataSetPage) TestRules() []testRule {
+	if v.Tier == nil {
+		return nil
+	}
+	var rules []testRule
+	for _, rule := range v.Tier.RestoreTests {
+		for _, sel := range rule.Select {
+			rules = append(rules, testRule{every(rule.Every), selection(sel), sel == "latest"})
+		}
+	}
+	return rules
+}
+
+// NextTest is when a tier rule tests a restore of the data set next: the soonest next slot of a rule the coordinator
+// runs, while the data set has a point to test; nil otherwise.
+func (v dataSetPage) NextTest() *meta.Time {
+	if v.Tier == nil || v.Record.Procedure.Sealed == nil {
+		return nil
+	}
+	var soonest *meta.Time
+	for _, rule := range v.Tier.RestoreTests {
+		if slices.Contains(rule.Select, "latest") {
+			if next := nextSlot(time.Now(), rule.Every); soonest == nil || next.Before(soonest) {
+				soonest = next
+			}
+		}
+	}
+	return soonest
+}
+
+// TierWords is the data set's tier as the page names it: "T2".
+func (v dataSetPage) TierWords() string { return strings.ToUpper(v.Record.Tier) }
+
+// RunHref is one of the data set's runs' page.
+func (v dataSetPage) RunHref(name string) string { return v.Record.RunHref(name) }
+
+// TabHref is a tab of the page.
+func (v dataSetPage) TabHref(tab string) string { return v.href(tab, "") }
+
+// href is the page at a tab with an action's form open.
+func (v dataSetPage) href(tab, do string) string {
+	query := url.Values{}
+	if tab != "" {
+		query.Set("tab", tab)
+	}
+	if do != "" {
+		query.Set("do", do)
+	}
+	return withQuery(v.Record.Page(), query)
+}
+
+// dataSetView is a data set's page whose cluster does not have it or will not let the person read it: the page keeps
+// its name.
+type dataSetView struct {
+	Viewer                   viewer
+	Cluster, Namespace, Name string
+	List                     string
+}
+
+// showDataSet serves a data set's page: /namespaces/<namespace>/datasets/<name> below its cluster.
+func showDataSet(page *template.Template, read func(context.Context, string, string) (Status, error), runs runReader, here place,
+	who func(context.Context, string) viewer, clients func(string) (kubernetes.Interface, dynamic.Interface, error), jobs Jobs,
+	controls func(context.Context, string, []statusview.DataSet) map[string]browserControls) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		htmlHeaders(w)
+		token := bearer(r.Header)
+		if token == "" {
+			writeError(w, http.StatusUnauthorized)
+			return
+		}
+		namespace, name := r.PathValue("namespace"), r.PathValue("name")
+		query, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil || !statusview.ValidNamespace(namespace) || len(validation.IsDNS1123Subdomain(name)) != 0 ||
+			!onlyOnce(query, "tab", "do", "point") || (query.Has("point") && (!slices.Contains([]string{doTest, doBeside}, query.Get("do")) || !pointID.MatchString(query.Get("point")))) {
+			writeError(w, http.StatusBadRequest)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		viewerRead := make(chan viewer, 1)
+		go func() { viewerRead <- who(ctx, token) }()
+		s, err := read(ctx, token, namespace)
+		missing := dataSetView{Cluster: here.Cluster, Namespace: namespace, Name: name, List: here.listHref("datasets", here.Cluster, namespace, nil, "")}
+		var out bytes.Buffer
+		code := http.StatusOK
+		switch {
+		case apierrors.IsUnauthorized(err):
+			writeError(w, http.StatusUnauthorized)
+			return
+		case apierrors.IsForbidden(err):
+			code = http.StatusForbidden
+			missing.Viewer = <-viewerRead
+			err = page.ExecuteTemplate(&out, "dataset-denied", missing)
+		case errors.Is(err, context.DeadlineExceeded):
+			writeError(w, http.StatusGatewayTimeout)
+			return
+		case err != nil:
+			writeError(w, http.StatusBadGateway)
+			return
+		default:
+			v, found := dataSetPageOf(ctx, s, here, name, query.Get("tab"), token, runs)
+			if found {
+				client, dyn, err := clients(token)
+				if err != nil {
+					writeError(w, http.StatusInternalServerError)
+					return
+				}
+				// the points tab lists them, and a restore's form offers them
+				if do := query.Get("do"); v.Tab == "points" || do == doTest || do == doBeside {
+					index := readPoints(ctx, dyn, here, here.Cluster, namespace, name)
+					v.Points, v.PointsNote = index.Points, index.Notice
+				}
+				v.actions(ctx, client, jobs, here, s.Backups, query.Get("do"), query.Get("point"))
+				if controls != nil {
+					v.Record.Controls = controls(ctx, token, []statusview.DataSet{v.Record.DataSet})[namespace+"/"+name]
+				}
+			}
+			if !found {
+				code = http.StatusNotFound
+				missing.Viewer = <-viewerRead
+				err = page.ExecuteTemplate(&out, "dataset-missing", missing)
+				break
+			}
+			v.Viewer = <-viewerRead
+			err = page.ExecuteTemplate(&out, "dataset", v)
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(code)
+		_, _ = out.WriteTo(w)
+	}
+}
+
+// dataSetPageOf builds the page of the data set name of a namespace's status, or reports that it has none.
+func dataSetPageOf(ctx context.Context, s Status, here place, name, tab, token string, runs runReader) (dataSetPage, bool) {
+	records := newDashboard(s, nil, here).Records()
+	i := slices.IndexFunc(records, func(r dataSetRecord) bool { return r.Name == name })
+	if i < 0 {
+		return dataSetPage{}, false
+	}
+	v := dataSetPage{Record: records[i], Tab: tab, Stream: here.streamHref(here.Cluster, s.Namespace, &s)}
+	if !slices.ContainsFunc(dataSetTabs, func(t [2]string) bool { return t[0] == tab }) {
+		v.UnknownTab, v.Tab = tab, ""
+	}
+	for _, t := range dataSetTabs {
+		v.Tabs = append(v.Tabs, pageTab{t[1], v.TabHref(t[0]), t[0] == tab})
+	}
+	// the scheduler serves a registered data set only: no other gets a next run, estimated or recorded
+	if tier, ok := s.Tiers[v.Record.Tier]; ok && v.Record.Binding.State == "Registered" {
+		v.Tier = &tier
+	}
+	index := runs(ctx, token, s, name)
+	for _, r := range index.Runs {
+		v.Runs = append(v.Runs, runView{r, here})
+	}
+	slices.SortStableFunc(v.Runs, func(a, b runView) int { return cmp.Or(b.When().Compare(a.When().Time), cmp.Compare(a.Name, b.Name)) })
+	v.RunsNotice = index.Notice
+	v.EventsNote = s.EventsNote
+	if s.EventsDenied {
+		v.EventsNote = "Events need the right to list Events in " + s.Namespace + "; the conditions above carry the same facts."
+	}
+	return v, true
+}
+
+// selection is the points a restore-test rule's selection tests, in words.
+func selection(sel string) string {
+	if words, ok := map[string]string{"latest": "the newest point", "oldest": "the oldest kept point"}[sel]; ok {
+		return words
+	}
+	return "the points “" + sel + "” selects"
+}
+
+// onlyOnce says whether a query holds no other keys than the given ones, each at most once.
+func onlyOnce(query url.Values, keys ...string) bool {
+	for key, values := range query {
+		if !slices.Contains(keys, key) || len(values) != 1 {
+			return false
+		}
+	}
+	return true
+}
+
+// actions adds the header's actions with the person's rights, and the form the URL opens.
+func (v *dataSetPage) actions(ctx context.Context, client kubernetes.Interface, jobs Jobs, here place, backups []statusview.Run, do, point string) {
+	rights := actionRights(ctx, client, jobs, v.Record.DataSet)
+	v.Actions = []actionButton{
+		{"Back up now", v.href(v.Tab, doBackup), rights[doBackup].May()},
+		{"Test a restore", v.href(v.Tab, doTest), rights[doTest].May()},
+		{"Restore beside", v.href(v.Tab, doBeside), rights[doBeside].May()},
+	}
+	switch do {
+	case "":
+	case doBackup, doTest, doBeside:
+		points := make([]archive.RecoveryPoint, len(v.Points))
+		for i, p := range v.Points {
+			points[i] = p.RecoveryPoint
+		}
+		v.Action = v.dataSetAction(do, point, rights, here.Prefix(), backups, points)
+	default:
+		v.UnknownDo = do
+	}
+}

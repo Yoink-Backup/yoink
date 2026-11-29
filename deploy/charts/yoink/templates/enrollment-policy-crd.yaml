@@ -1,0 +1,125 @@
+{{- if true }}
+{{- if not true }}
+{{- fail "procedureCatalog.serveEnrollmentPolicies requires procedureCatalog.enabled" }}
+{{- end }}
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: backupenrollmentpolicies.backup.yoink-backup.org
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  group: backup.yoink-backup.org
+  scope: Cluster
+  names: {kind: BackupEnrollmentPolicy, plural: backupenrollmentpolicies, singular: backupenrollmentpolicy}
+  versions:
+    - name: v1alpha2
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [subjects, procedureRef, defaultEnrollment, tierAssignment]
+              x-kubernetes-validations:
+                - rule: >-
+                    self.procedureRef.kind == 'ClusterBackupProcedure'
+                    ? !has(self.procedureRef.namespace)
+                    : has(self.procedureRef.namespace) && self.subjects.all(s,
+                    (has(s.namespace) && s.namespace in [self.procedureRef.namespace]) ||
+                    (has(s.dataSetNamespace) && s.dataSetNamespace in [self.procedureRef.namespace]))
+                  message: A namespaced procedure can enroll subjects only in its DataSet namespace.
+              properties:
+                subjects:
+                  type: array
+                  minItems: 1
+                  maxItems: 64
+                  items:
+                    type: object
+                    required: [apiVersion, kind]
+                    x-kubernetes-validations:
+                      - rule: >-
+                          has(self.scope) && self.scope == 'Cluster'
+                          ? has(self.dataSetNamespace) && !has(self.namespace)
+                          : !has(self.dataSetNamespace)
+                        message: A cluster-scoped subject needs a DataSet namespace. Namespaced subjects use their own.
+                    properties:
+                      apiVersion: {type: string, minLength: 1, maxLength: 253}
+                      kind: {type: string, minLength: 1, maxLength: 128}
+                      scope: {type: string, enum: [Namespaced, Cluster]}
+                      namespace: &namespace
+                        type: string
+                        maxLength: 63
+                        pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+                      dataSetNamespace: *namespace
+                      name: &name {type: string, minLength: 1, maxLength: 253}
+                      labelSelector:
+                        type: string
+                        maxLength: 2048
+                        description: Kubernetes label selector applied to resource instances during discovery.
+                      bindingRef: *name
+                procedureRef:
+                  type: object
+                  required: [kind, name]
+                  properties:
+                    kind: {type: string, enum: [BackupProcedure, ClusterBackupProcedure]}
+                    name: *name
+                    namespace: *namespace
+                instanceAnnotation: &annotation
+                  type: object
+                  required: [key, values]
+                  properties:
+                    key: {type: string, minLength: 1, maxLength: 317}
+                    values:
+                      type: array
+                      minItems: 1
+                      maxItems: 2
+                      x-kubernetes-list-type: set
+                      items: {type: string, enum: [enabled, disabled]}
+                namespaceAnnotation: *annotation
+                # the annotation whose value chooses a target's, or a namespace's, tier by a BackupTier's exact name
+                instanceTierAnnotation: &tierAnnotation
+                  type: object
+                  required: [key]
+                  properties:
+                    key: {type: string, minLength: 1, maxLength: 317}
+                namespaceTierAnnotation: *tierAnnotation
+                defaultEnrollment:
+                  type: object
+                  required: [otherwise]
+                  properties:
+                    otherwise: {type: string, enum: [enabled, disabled, explicitDataSet]}
+                    enabledWhen:
+                      type: object
+                      required: [clusterNameIn]
+                      properties:
+                        clusterNameIn:
+                          type: array
+                          minItems: 1
+                          maxItems: 128
+                          x-kubernetes-list-type: set
+                          items: *name
+                tierAssignment:
+                  type: object
+                  required: [otherwise]
+                  properties:
+                    byCluster:
+                      type: object
+                      maxProperties: 128
+                      additionalProperties: *name
+                    otherwise: *name
+{{- $tierKey := dict "key" (required "procedureCatalog.tierAnnotation" .Values.procedureCatalog.tierAnnotation) }}
+{{- range $name, $spec := .Values.procedureCatalog.enrollmentPolicies }}
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: BackupEnrollmentPolicy
+metadata:
+  name: {{ $name | quote }}
+spec: {{ toYaml (merge (deepCopy $spec) (dict "instanceTierAnnotation" $tierKey "namespaceTierAnnotation" $tierKey)) | nindent 2 }}
+{{- end }}
+{{- end }}

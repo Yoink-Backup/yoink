@@ -1,0 +1,226 @@
+package archiveserver
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+
+	"filippo.io/age"
+	"github.com/spf13/pflag"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	genericapiserver "k8s.io/apiserver/pkg/server"
+	"k8s.io/apiserver/pkg/server/options"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/rest"
+
+	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/archive"
+	"github.com/Yoink-Backup/yoink/internal/config"
+	"github.com/Yoink-Backup/yoink/internal/repository"
+	"github.com/Yoink-Backup/yoink/internal/s3"
+)
+
+// Run is the program yoink-api: the archive API server, authenticated and authorized by the cluster's API server
+// (delegation: the front proxy's client certificate, TokenReview and SubjectAccessReview), keeping its logs in one
+// bucket with the key in --log-key-dir/<region> and decrypting them with the age identity derived from the
+// seed in --identity-seed, and reading the cluster's recovery points from the repositories of --points with the
+// read-only catalog identity's key in --catalog-key-dir, which is never the log bucket's. Both keys are read from their
+// files at every use, so a rotated key needs no restart.
+func Run(ctx context.Context, args []string) error {
+	fs := pflag.NewFlagSet("yoink-api", pflag.ContinueOnError)
+	secure := options.NewSecureServingOptions().WithLoopback()
+	secure.BindPort = 8443
+	authn := options.NewDelegatingAuthenticationOptions()
+	authz := options.NewDelegatingAuthorizationOptions()
+	secure.AddFlags(fs)
+	authn.AddFlags(fs)
+	authz.AddFlags(fs)
+	bucket := fs.String("bucket", "", "the cluster's log bucket")
+	region := fs.String("region", "", "the bucket's region")
+	endpoints := fs.StringArray("s3-endpoint", nil, "<region>=<base URL>: the object storage of a region, of the log bucket's and of every repository's (repeatable)")
+	pathStyle := fs.Bool("s3-path-style", false, "address buckets by path (<base URL>/<bucket>) instead of by host name (<bucket>.<host>)")
+	logKeyDir := fs.String("log-key-dir", "", "the log bucket's key: a directory <region> (the log bucket's) with the files access_key and secret_key")
+	seedFile := fs.String("identity-seed", "", "the file of the seed the logs' age identity is derived from: at least 32 random characters")
+	cluster := fs.String("cluster", "", "the cluster's name, the first part of its points' keys in the repositories")
+	pointRepos := fs.StringArray("points", nil, "a repository of the cluster's points, <region>=<bucket>; once per region")
+	objectRepos := fs.StringArray("objects", nil, "the objects repository of a region of --points, <region>=<bucket>: where the objects that points reference lie; without it such a point's copy there is Unverified")
+	catalogKeyDir := fs.String("catalog-key-dir", "", "the catalog identity's keys, which may only list and read the repositories: per repository's region a directory <region> with the files access_key and secret_key")
+	selfSigned := fs.StringSlice("self-signed-for", nil, "a lab's: serve a self-signed certificate for these names instead of --tls-cert-file")
+	if err := fs.Parse(args); errors.Is(err, pflag.ErrHelp) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	switch {
+	case *bucket == "":
+		return errors.New("yoink-api needs --bucket")
+	case *region == "":
+		return errors.New("yoink-api needs --region")
+	case *seedFile == "":
+		return errors.New("yoink-api needs --identity-seed")
+	case *logKeyDir == "":
+		return errors.New("yoink-api needs --log-key-dir")
+	case *cluster == "":
+		return errors.New("yoink-api needs --cluster")
+	}
+	repos, err := parseRepositories(*pointRepos, *objectRepos)
+	if err != nil {
+		return err
+	}
+	addresses, err := s3.ParseAddresses(*endpoints, *pathStyle)
+	if err != nil {
+		return err
+	}
+	regions := []string{*region}
+	for _, r := range repos {
+		regions = append(regions, r.Site)
+	}
+	if err := addresses.Require(regions...); err != nil {
+		return err
+	}
+	if *catalogKeyDir == "" {
+		return errors.New("yoink-api needs --catalog-key-dir")
+	}
+	logKey, err := config.Key(*logKeyDir, *region)
+	if err != nil {
+		return fmt.Errorf("the log bucket's key: %w", err)
+	}
+	for _, r := range repos {
+		catalogKey, err := config.Key(*catalogKeyDir, r.Site)
+		if err != nil {
+			return fmt.Errorf("the catalog identity's key: %w", err)
+		}
+		if catalogKey.AccessKey == logKey.AccessKey {
+			return errors.New("the catalog identity of --catalog-key-dir must be another identity than the log bucket's")
+		}
+	}
+	identity, err := readSeedIdentity(*seedFile)
+	if err != nil {
+		return err
+	}
+	if len(*selfSigned) > 0 {
+		if secure.ServerCert.CertKey.CertFile != "" {
+			return errors.New("--self-signed-for and --tls-cert-file exclude each other")
+		}
+		secure.ServerCert.CertDirectory = os.TempDir()
+		if err := secure.MaybeDefaultWithSelfSignedCerts((*selfSigned)[0], *selfSigned, nil); err != nil {
+			return err
+		}
+	} else if secure.ServerCert.CertKey.CertFile == "" {
+		return errors.New("yoink-api serves the certificate of --tls-cert-file and --tls-private-key-file")
+	}
+	if errs := append(append(secure.Validate(), authn.Validate()...), authz.Validate()...); len(errs) > 0 {
+		return errors.Join(errs...)
+	}
+	generic := genericapiserver.NewRecommendedConfig(Codecs)
+	if err := secure.ApplyTo(&generic.SecureServing, &generic.LoopbackClientConfig); err != nil {
+		return err
+	}
+	if err := authn.ApplyTo(&generic.Authentication, generic.SecureServing, nil); err != nil {
+		return err
+	}
+	if err := authz.ApplyTo(&generic.Authorization); err != nil {
+		return err
+	}
+	kube, err := rest.InClusterConfig()
+	if err != nil {
+		return err
+	}
+	dyn, err := dynamic.NewForConfig(kube)
+	if err != nil {
+		return err
+	}
+	points := &archive.Points{Cluster: *cluster, Repositories: repos, DataSets: clusterDataSets{dyn},
+		Client: keyClients(addresses, *catalogKeyDir)}
+	store := logStore(addresses, *region, *bucket, *logKeyDir, identity)
+	server, err := NewServer(generic, Config{Store: store, Points: points})
+	if err != nil {
+		return err
+	}
+	return server.PrepareRun().RunWithContext(ctx)
+}
+
+// keyClients makes the clients of an identity whose keys lie in dir, per region a directory <region> with the files
+// access_key and secret_key. It reads the region's key again at every use, so a rotated key needs no restart.
+func keyClients(addresses s3.Addresses, dir string) func(region string) (*s3.Client, error) {
+	return func(region string) (*s3.Client, error) {
+		key, err := config.Key(dir, region)
+		if err != nil {
+			return nil, err
+		}
+		return addresses.Client(region, key)
+	}
+}
+
+// logStore is the store of the log bucket in region, with the key in dir/<region> read again at every request.
+func logStore(addresses s3.Addresses, region, bucket, dir string, identity *age.X25519Identity) archive.Store {
+	clients := keyClients(addresses, dir)
+	return archive.Store{Bucket: bucket, Identity: identity, Client: func() (*s3.Client, error) { return clients(region) }}
+}
+
+// readSeedIdentity derives the log store's age identity from the seed in a file, its line end left out.
+func readSeedIdentity(file string) (*age.X25519Identity, error) {
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	seed := bytes.TrimRight(raw, "\r\n")
+	if len(seed) < repository.MasterBytes {
+		return nil, fmt.Errorf("the identity seed in %s holds %d bytes, fewer than %d", file, len(seed), repository.MasterBytes)
+	}
+	return repository.DerivedIdentity(seed, "yoink-api log store v1", "")
+}
+
+// parseRepositories reads the repositories of --points, <region>=<bucket>, one per region.
+func parseRepositories(values, objects []string) ([]archive.Repository, error) {
+	if len(values) == 0 {
+		return nil, errors.New("yoink-api needs --points <region>=<bucket> for each repository of the cluster's points")
+	}
+	var out []archive.Repository
+	seen := map[string]bool{}
+	for _, v := range values {
+		region, bucket, ok := strings.Cut(v, "=")
+		if !ok || region == "" || bucket == "" {
+			return nil, fmt.Errorf("--points takes <region>=<bucket>, not %q", v)
+		}
+		if seen[region] {
+			return nil, fmt.Errorf("--points names the region %s twice", region)
+		}
+		seen[region] = true
+		out = append(out, archive.Repository{Site: region, Bucket: bucket})
+	}
+	for _, v := range objects {
+		region, bucket, ok := strings.Cut(v, "=")
+		i := slices.IndexFunc(out, func(r archive.Repository) bool { return r.Site == region })
+		switch {
+		case !ok || region == "" || bucket == "":
+			return nil, fmt.Errorf("--objects takes <region>=<bucket>, not %q", v)
+		case i < 0:
+			return nil, fmt.Errorf("--objects names the region %s, which --points does not", region)
+		case out[i].Objects != "":
+			return nil, fmt.Errorf("--objects names the region %s twice", region)
+		}
+		out[i].Objects = bucket
+	}
+	return out, nil
+}
+
+// clusterDataSets asks the cluster's API server, with the server's own ServiceAccount, for a namespace's DataSet.
+type clusterDataSets struct{ client dynamic.Interface }
+
+// DataSet says whether the DataSet exists and its UID; an answer other than NotFound is an error.
+func (c clusterDataSets) DataSet(ctx context.Context, namespace, name string) (string, bool, error) {
+	ds, err := c.client.Resource(api.DataSets).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return string(ds.GetUID()), true, nil
+}

@@ -1,0 +1,10 @@
+.git
+.cache
+.venv
+.mypy_cache
+.ruff_cache
+__pycache__
+dist
+tests
+docs
+!tests/lab/fakes3

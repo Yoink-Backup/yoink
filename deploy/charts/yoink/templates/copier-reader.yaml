@@ -1,0 +1,174 @@
+{{- /*
+The copier and the age reader read the cluster's part of the placement from platform.json (internal/config) and the
+administrator's placement (templates/placement.yaml) from the API server with the ClusterRole yoink-placement-read, each
+with a key of its own that they read before every use, so a rotation needs no restart. The copier writes every new object
+of the capture site's stores to the other copies of each plan with the COMPLIANCE lock of the copy's store, from its own
+write, so a copy carries the lock its retention requires whatever a writer in the cluster set. The reader serves
+yoink_newest_timestamp_seconds and yoink_interval_seconds per data set and site, and yoink_object_lock_wrong from the
+lock check of every new object (a HEAD, never a body).
+*/ -}}
+{{- if or .Values.copier.enabled .Values.reader.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backup-platform
+  labels: {{- include "yoink.labels" . | nindent 4 }}
+data:
+  platform.json: {{ include "yoink.platformJson" . | quote }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: yoink-placement-read
+  labels: {{- include "yoink.labels" . | nindent 4 }}
+rules: {{- include "yoink.rules.yoink-placement-read.cluster" . | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: yoink-placement-read
+  labels: {{- include "yoink.labels" . | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: yoink-placement-read }
+subjects:
+  {{- if .Values.copier.enabled }}
+  - { kind: ServiceAccount, name: backup-copier, namespace: {{ .Release.Namespace }} }
+  {{- end }}
+  {{- if .Values.reader.enabled }}
+  - { kind: ServiceAccount, name: backup-reader, namespace: {{ .Release.Namespace }} }
+  {{- end }}
+{{- end }}
+{{- with .Values.copier }}
+{{- if .enabled }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: backup-copier
+automountServiceAccountToken: false
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup-copier
+  labels: { app.kubernetes.io/name: backup-copier }
+spec:
+  schedule: {{ .schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 1 # A retry can resume conditional copies after a transient storage failure.
+      activeDeadlineSeconds: 3600
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels: { app.kubernetes.io/name: backup-copier }
+          annotations:
+            checksum/platform: {{ include "yoink.platformJson" $ | sha256sum | trunc 16 }}
+        spec:
+          serviceAccountName: backup-copier
+          # its token to read the placement (yoink-placement-read)
+          automountServiceAccountToken: true
+          restartPolicy: Never
+          securityContext: {{- include "yoink.podSecurity" $ | nindent 12 }}
+          containers:
+            - name: copier
+              image: {{ include "yoink.image" $ | quote }}
+              args:
+                - copier
+                - --config=/etc/yoink/platform.json
+                - --key-dir=/etc/yoink/copier
+              resources: {{- toYaml .resources | nindent 16 }}
+              securityContext: {{- include "yoink.containerSecurity" $ | nindent 16 }}
+              volumeMounts:
+                - { name: platform, mountPath: /etc/yoink/platform.json, subPath: platform.json, readOnly: true }
+                - { name: key, mountPath: /etc/yoink/copier, readOnly: true }
+          volumes:
+            - { name: platform, configMap: { name: backup-platform } }
+            - name: key
+              secret:
+                secretName: {{ $.Values.keys.copier | quote }}
+                {{- include "yoink.keyItems" (dict "root" $) | nindent 16 }}
+{{- end }}
+{{- end }}
+{{- with .Values.reader }}
+{{- if .enabled }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: backup-reader
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backup-reader
+  labels: { app.kubernetes.io/name: backup-reader }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app.kubernetes.io/name: backup-reader }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: backup-reader }
+      annotations:
+        checksum/platform: {{ include "yoink.platformJson" $ | sha256sum | trunc 16 }}
+    spec:
+      serviceAccountName: backup-reader
+      # its token to read the placement (yoink-placement-read)
+      automountServiceAccountToken: true
+      securityContext: {{- include "yoink.podSecurity" $ | nindent 8 }}
+      containers:
+        - name: reader
+          image: {{ include "yoink.image" $ | quote }}
+          args:
+            - reader
+            - --config=/etc/yoink/platform.json
+            - --key-dir=/etc/yoink/reader
+            - --every={{ .every }}
+            - --tolerance={{ .tolerance }}
+            - --listen=:9090
+          ports: [{ name: metrics, containerPort: 9090 }]
+          readinessProbe: { httpGet: { path: /healthz, port: metrics }, periodSeconds: 10 }
+          livenessProbe: { httpGet: { path: /healthz, port: metrics }, periodSeconds: 30, failureThreshold: 5 }
+          resources: {{- toYaml .resources | nindent 12 }}
+          securityContext: {{- include "yoink.containerSecurity" $ | nindent 12 }}
+          volumeMounts:
+            - { name: platform, mountPath: /etc/yoink/platform.json, subPath: platform.json, readOnly: true }
+            - { name: key, mountPath: /etc/yoink/reader, readOnly: true }
+      volumes:
+        - { name: platform, configMap: { name: backup-platform } }
+        - name: key
+          secret:
+            secretName: {{ $.Values.keys.reader | quote }}
+            {{- include "yoink.keyItems" (dict "root" $) | nindent 12 }}
+---
+# the reader's last poll at /v1/findings (per data set and location: the newest backup and the wrongly locked objects,
+# no object key) and its metrics
+apiVersion: v1
+kind: Service
+metadata:
+  name: backup-reader
+spec:
+  selector: { app.kubernetes.io/name: backup-reader }
+  ports: [{ name: metrics, port: 9090, targetPort: metrics }]
+{{- if $.Values.metrics.podMonitors }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: backup-reader
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/name: backup-reader }
+  podMetricsEndpoints:
+    - { port: metrics, path: /metrics, interval: 60s }
+{{- end }}
+{{- end }}
+{{- end }}

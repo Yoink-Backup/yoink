@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>{{template "head" (printf "%s · Yoink!" (label .View))}}<script defer src="/assets/records.js"></script></head>
+<body>
+{{template "frame" (frame .View .Cluster .Namespace .Namespaces .Viewer)}}
+<main id="main" class="page" tabindex="-1" data-view="{{.View}}" data-stream="{{.Stream}}">
+{{if eq .View "datasets"}}{{template "view-heading" .Heading}}
+{{template "dataset-filters" .Filters}}{{template "record-location"}}
+<section id="datasets" aria-labelledby="view-title">
+<div class="table-wrap"><table class="records" aria-labelledby="view-title" data-records="datasets">{{template "dataset-head"}}
+{{range .Records}}{{template "dataset-record" .}}{{end}}
+</table></div><p class="empty">No data sets reported.</p>
+<p class="gap">Stores that no enrollment rule backs up are not listed: the platform does not report them yet.</p>
+</section>
+{{else}}{{template "view-heading" .Heading}}
+{{template "health" .Tiles}}
+<section id="activity" aria-labelledby="activity-title"><h2 id="activity-title">Live activity</h2>
+<div class="activity-board" data-active="{{len .Activity}}">
+{{range .Activity}}{{template "operation" .}}{{end}}
+<div class="idle"><span class="idle-icon" aria-hidden="true">✓</span>No backup or restore operations in progress.</div>
+</div></section>
+{{template "attention" .Attention}}
+{{end}}
+</main>
+</body>
+</html>

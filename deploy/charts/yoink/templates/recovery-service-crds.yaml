@@ -1,0 +1,209 @@
+{{- /* A private service of a recovery target (yoink internal/coordinator, restore layer): a target profile names one
+with services.<name>.imageRef. Per Restore, the coordinator starts it in the DataSet's namespace as one Pod of the
+runtime runtimeRef names, under the account yoink-target, with a request-scoped volume at dataPath and a ClusterIP
+Service on port, which only that Restore's step Pods reach. It generates each declared credential at random into a
+Secret the Restore owns, sets env with $(credentials.<name>) replaced, waits until readiness.exec succeeds, and
+publishes outputs: a value becomes the scalar $(target.<binding>), a binding the keys of a Secret that the profile's
+bindings hand to restore and verify steps through their ClusterBindingFormat; $(service.host) is the Service's name.
+The service holds no application logic: preparing the empty server is the procedure's own first restore action.
+A RecoveryService is the same in an application's namespace, which a RecoveryTargetProfile of that namespace names with
+services.<name>.kind: RecoveryService. Beside the cluster kind's fields it runs the image's entrypoint with args and
+mounts files, read-only, from a ConfigMap or Secret of its own namespace, each key a file of the directory path: a
+server configuration and key material that belong to the application. The catalog freezes the declaration, which names
+those objects and keys only, never their contents; the kubelet mounts them into the target's Pod alone, so the
+coordinator never reads them. Its runtime is a BackupRuntime of the namespace or a ClusterBackupRuntime; the cluster
+kind's is always a ClusterBackupRuntime.
+Every rule is on spec itself, so the offline cases of tests/test_backup_chart.py judge them as the API server does. */ -}}
+{{- if true }}
+{{- $credential := "(has(self.credentials) && size(self.credentials) > 0 ? 'credentials\\\\.(' + self.credentials.join('|') + ')' : '[^\\\\s\\\\S]')" }}
+{{- /* a value is text in which every '$(' opens a reference the service declares; '$$' stays an escaped '$' */}}
+{{- $references := "'^([^$]|\\\\$[^(]|\\\\$\\\\((' + %s + ')\\\\))*\\\\$?$'" }}
+{{- range $kind, $scope := dict "ClusterRecoveryService" "Cluster" "RecoveryService" "Namespaced" }}
+{{- $namespaced := eq $scope "Namespaced" }}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: {{ lower $kind }}s.backup.yoink-backup.org
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  group: backup.yoink-backup.org
+  scope: {{ $scope }}
+  names: {kind: {{ $kind }}, plural: {{ lower $kind }}s, singular: {{ lower $kind }}, listKind: {{ $kind }}List}
+  versions:
+    - name: v1alpha2
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [runtimeRef, port, dataPath, readiness]
+              x-kubernetes-validations:
+                - rule: "!self.dataPath.split('/').exists(s, s == '.' || s == '..')"
+                  message: The data path names no . or .. segment.
+                - rule: "!has(self.storage) || (isQuantity(self.storage) && quantity(self.storage).isGreaterThan(quantity('0')))"
+                  message: The volume's size is a positive quantity.
+                - rule: >-
+                    !has(self.writablePaths) || self.writablePaths.all(p, p != self.dataPath &&
+                    !p.split('/').exists(s, s == '.' || s == '..'))
+                  message: A writable path is a directory of its own besides the data path, with no . or .. segment.
+                - rule: "!has(self.env) || self.env.all(n, n != 'PATH' && !n.startsWith('YOINK_') && n.matches('^[A-Za-z_][A-Za-z0-9_]*$'))"
+                  message: A variable is named like an environment variable, and PATH and YOINK_* belong to the platform.
+                - rule: >-
+                    !has(self.env) || self.env.all(n, self.env[n].matches({{ printf $references $credential }}))
+                  message: A variable's value references only $(credentials.<name>) of a declared credential.
+                - rule: >-
+                    !has(self.outputs) || self.outputs.all(o, o.matches('^[A-Za-z][A-Za-z0-9_-]*$') &&
+                    has(self.outputs[o].value) != has(self.outputs[o].binding))
+                  message: An output is named like a binding and is either a value or a binding.
+                - rule: >-
+                    !has(self.outputs) || self.outputs.all(o, !has(self.outputs[o].binding) ||
+                    self.outputs[o].binding.all(k, k != '.' && k != '..' && k.matches('^[-._a-zA-Z0-9]+$')))
+                  message: A binding output's key names a file.
+                - rule: >-
+                    !has(self.outputs) || self.outputs.all(o, !has(self.outputs[o].value) ||
+                    self.outputs[o].value.matches({{ printf $references (printf "'service\\\\.host|' + %s" $credential) }}))
+                  message: An output references only $(service.host) and $(credentials.<name>) of a declared credential.
+                - rule: >-
+                    !has(self.outputs) || self.outputs.all(o, !has(self.outputs[o].binding) || self.outputs[o].binding.all(k,
+                    self.outputs[o].binding[k].matches({{ printf $references (printf "'service\\\\.host|' + %s" $credential) }})))
+                  message: An output references only $(service.host) and $(credentials.<name>) of a declared credential.
+                {{- if $namespaced }}
+                - rule: "!has(self.args) || self.args.all(a, !a.contains('$('))"
+                  message: An argument is literal text; the API server would expand $(...) from the environment.
+                - rule: >-
+                    !has(self.files) || self.files.all(f, f.path != self.dataPath &&
+                    !f.path.split('/').exists(s, s == '.' || s == '..') &&
+                    (!has(self.writablePaths) || !(f.path in self.writablePaths)))
+                  message: A file directory is a path of its own besides the data and writable paths, with no . or .. segment.
+                - rule: >-
+                    !has(self.files) || self.files.all(f,
+                    (has(f.configMap) ? 1 : 0) + (has(f.secret) ? 1 : 0) + (has(f.prepared) ? 1 : 0) == 1)
+                  message: A file directory comes from one ConfigMap, one Secret or the Restore's prepared secrets.
+                - rule: >-
+                    !has(self.files) || self.files.all(f,
+                    (has(f.configMap) ? f.configMap.keys : has(f.secret) ? f.secret.keys : f.prepared.keys).all(k, k != '.' && k != '..'))
+                  message: A file's key names a file.
+                {{- end }}
+              properties:
+                runtimeRef:
+                  type: object
+                  required: [kind, name]
+                  description: The runtime whose pinned image the service runs, with the image's own entrypoint.
+                  properties:
+                    kind: {type: string, enum: {{ ternary (list "ClusterBackupRuntime" "BackupRuntime") (list "ClusterBackupRuntime") $namespaced | toJson }}}
+                    name: {type: string, maxLength: 253, pattern: '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$'}
+                port: {type: integer, minimum: 1, maximum: 65535, description: The port the service listens on and its Service exposes.}
+                resources: {{ include "yoink.resources" . | nindent 18 }}
+                dataPath:
+                  type: string
+                  maxLength: 1024
+                  pattern: '^(/[A-Za-z0-9._-]+)+$'
+                  description: The absolute mount path of the request-scoped volume.
+                storage:
+                  type: string
+                  maxLength: 32
+                  description: >-
+                    The size of the service's request-scoped volume, such as 120Gi; without it, the coordinator's run
+                    volume size applies.
+                writablePaths:
+                  type: array
+                  maxItems: 8
+                  x-kubernetes-list-type: set
+                  description: >-
+                    Directories besides dataPath that the server writes, such as its socket directory and temporary
+                    files: each is an empty directory of its own, and the rest of the server's file system is read-only.
+                  items: {type: string, maxLength: 1024, pattern: '^(/[A-Za-z0-9._-]+)+$'}
+                credentials:
+                  type: array
+                  maxItems: 8
+                  x-kubernetes-list-type: set
+                  description: Credentials generated at random per Restore, referenced as $(credentials.<name>).
+                  items: {type: string, minLength: 1, maxLength: 32, pattern: '^[a-z][a-zA-Z0-9]*$'}
+                env:
+                  type: object
+                  maxProperties: 32
+                  description: The service's environment; a value may reference $(credentials.<name>).
+                  additionalProperties: {type: string, maxLength: 512}
+                readiness:
+                  type: object
+                  required: [exec, timeout]
+                  properties:
+                    exec:
+                      type: array
+                      minItems: 1
+                      maxItems: 32
+                      description: The command, run in the service's container, that succeeds once it serves.
+                      items: {type: string, minLength: 1, maxLength: 1024}
+                    timeout: {type: string, maxLength: 32, pattern: '^([0-9]+(s|m|h))+$', description: How long the service may take to become ready.}
+                outputs:
+                  type: object
+                  # bounded so the API server's cost estimate of the reference rules stays within its budget
+                  maxProperties: 8
+                  description: >-
+                    What the profile's bindings take from the service: a value, the scalar $(target.<binding>), or a
+                    binding, the keys a step receives through its ClusterBindingFormat. Either may reference
+                    $(service.host) and $(credentials.<name>).
+                  additionalProperties:
+                    type: object
+                    properties:
+                      value: {type: string, maxLength: 512}
+                      binding:
+                        type: object
+                        minProperties: 1
+                        maxProperties: 16
+                        additionalProperties: {type: string, maxLength: 512}
+                {{- if $namespaced }}
+                args:
+                  type: array
+                  maxItems: 32
+                  description: The arguments of the runtime image's own entrypoint, the server's command line.
+                  items: {type: string, minLength: 1, maxLength: 1024}
+                files:
+                  type: array
+                  maxItems: 8
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: [path]
+                  description: >-
+                    Directories of read-only files from a ConfigMap or Secret of this namespace, or from the secret
+                    outputs of the procedure's prepare steps (prepared), which exist only while the Restore's target
+                    does: each listed key is a
+                    file of path. The coordinator never reads them; only the target's Pod mounts them.
+                  items:
+                    type: object
+                    required: [path]
+                    properties:
+                      path: {type: string, maxLength: 1024, pattern: '^(/[A-Za-z0-9._-]+)+$'}
+                      configMap: &fileSource
+                        type: object
+                        required: [name, keys]
+                        properties:
+                          name: {type: string, maxLength: 253, pattern: '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$'}
+                          keys:
+                            type: array
+                            minItems: 1
+                            maxItems: 16
+                            x-kubernetes-list-type: set
+                            items: {type: string, maxLength: 253, pattern: '^[-._a-zA-Z0-9]+$'}
+                      secret: *fileSource
+                      # the secret outputs of the procedure's prepare steps, which the coordinator keeps for this Restore
+                      prepared:
+                        type: object
+                        required: [keys]
+                        properties:
+                          keys:
+                            type: array
+                            minItems: 1
+                            maxItems: 16
+                            x-kubernetes-list-type: set
+                            items: {type: string, maxLength: 128, pattern: '^[A-Za-z][A-Za-z0-9_-]*$'}
+                {{- end }}
+{{- end }}
+{{- end }}

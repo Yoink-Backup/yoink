@@ -1,0 +1,328 @@
+// Package statusview projects backup registrations and retained restore requests for operator interfaces.
+package statusview
+
+import (
+	"context"
+	"sort"
+
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/client-go/dynamic"
+
+	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/failure"
+	"github.com/Yoink-Backup/yoink/internal/repository"
+)
+
+// Status contains the cluster's backup DataSets and retained Restore requests.
+type Status struct {
+	DataSetVersion string    `json:"-"` // List cursors for the caller's browser watches.
+	RestoreVersion string    `json:"-"`
+	Cluster        string    `json:"cluster"`
+	Namespace      string    `json:"namespace,omitempty"`
+	InventoryScope string    `json:"inventoryScope"`
+	DataSets       []DataSet `json:"dataSets"`
+	Restores       []Restore `json:"restores"`
+	// DataSetEvents are the Events on the data sets, by namespace/name, newest first; EventsNote says why there are
+	// none to show.
+	DataSetEvents map[string][]Event `json:"-"`
+	EventsNote    string             `json:"-"`
+	// EventsDenied is a person who may not list Events in the namespace.
+	EventsDenied bool `json:"-"`
+	// The procedure-bound DataSets' runs and their tiers, for the web console. A caller who may not read Backups gets
+	// none and BackupsUnreadable; a tier the caller may not read is missing.
+	Backups           []Run           `json:"-"`
+	BackupVersion     string          `json:"-"`
+	BackupsUnreadable bool            `json:"-"`
+	Tiers             map[string]Tier `json:"-"`
+}
+
+// DataSet projects a procedure-bound DataSet: its declaration and what the enrollment and the coordinator observed. An
+// empty tier has not been reported.
+type DataSet struct {
+	Generation int64             `json:"-"`
+	UID        string            `json:"-"`
+	Created    metav1.Time       `json:"-"`
+	Binding    *ProcedureBinding `json:"binding"`
+	Namespace  string            `json:"namespace"`
+	Name       string            `json:"name"`
+	Tier       string            `json:"tier,omitempty"`
+	// Schedule is a procedure-bound DataSet's next backup and restore test with their tier rules, and the slot that
+	// waits for or was skipped because of an unfinished run, as the coordinator's scheduler recorded them.
+	Schedule api.ScheduleStatus `json:"schedule,omitzero"`
+	// Conditions are every condition the DataSet's status reports, verbatim, in its order.
+	Conditions []NamedCondition `json:"-"`
+}
+
+// NamedCondition is one condition of an object's status as it reports it.
+type NamedCondition struct {
+	Type string
+	Condition
+	Changed *metav1.Time
+}
+
+// ResourceRef describes the Kubernetes object named by a DataSet declaration.
+type ResourceRef struct {
+	APIVersion string `json:"apiVersion,omitempty"`
+	Kind       string `json:"kind"`
+	Name       string `json:"name"`
+}
+
+// ProcedureBinding exposes the declaration and the observed enrollment decision visible to the caller.
+type ProcedureBinding struct {
+	Subject   ResourceRef            `json:"subject"`
+	Procedure ResourceRef            `json:"procedure"`
+	Inputs    map[string]ResourceRef `json:"inputs,omitempty"`
+	State     string                 `json:"state"`
+	Policy    string                 `json:"policy,omitempty"`
+}
+
+// Condition is a Kubernetes condition's state, reason and message. Its writers keep messages to names and counts,
+// never data, keys or a tool's output, and the caller may read them on the object with their own identity.
+type Condition struct {
+	Status  metav1.ConditionStatus `json:"status"`
+	Reason  string                 `json:"reason,omitempty"`
+	Message string                 `json:"message,omitempty"`
+}
+
+// Restore is a retained request, including its progress and the repository key of its record.
+type Restore struct {
+	UID            string      `json:"-"`
+	SourceUID      string      `json:"-"`
+	ExportUID      string      `json:"-"`
+	RequestedPoint string      `json:"requestedPoint,omitempty"`
+	Namespace      string      `json:"namespace"`
+	Name           string      `json:"name"`
+	DataSet        string      `json:"dataSet"`
+	Mode           string      `json:"mode"`
+	Created        metav1.Time `json:"created"`
+	Phase          string      `json:"phase,omitempty"`
+	Record         string      `json:"record,omitempty"`
+	Steps          []Step      `json:"steps,omitempty"`
+	// Explanation is a failed Restore's class (Outcome's reason) in plain words, nil for a class the catalog does not
+	// know.
+	Explanation *failure.Explanation `json:"explanation,omitempty"`
+	// Schedule is the tier rule of a restore test the coordinator started, nil for a person's Restore; Outcome is its
+	// condition Succeeded. RequestedBy is who requested the Restore, as admission recorded it, and Reason why, in their
+	// words.
+	Schedule    *api.RunSchedule `json:"-"`
+	RequestedBy string           `json:"-"`
+	Reason      string           `json:"-"`
+	// Stop is a person's stop of a procedure Restore, as admission recorded it.
+	Stop    *api.RunStop `json:"-"`
+	Outcome Condition    `json:"-"`
+}
+
+// Step reports when a restore step ran, how it ended with its message, and the attempts, the Pods that ran it.
+type Step struct {
+	Name     string       `json:"name"`
+	State    string       `json:"state"`
+	Started  *metav1.Time `json:"started,omitempty"`
+	Finished *metav1.Time `json:"finished,omitempty"`
+	Message  string       `json:"message,omitempty"`
+	// Reason is a failed step's class in the failure catalog and Explanation its plain wording.
+	Reason      string               `json:"reason,omitempty"`
+	Explanation *failure.Explanation `json:"explanation,omitempty"`
+	Attempts    []api.Attempt        `json:"attempts,omitempty"`
+}
+
+// conditionsOf reads every condition of an object's status, verbatim and in its order.
+func conditionsOf(o *unstructured.Unstructured) []NamedCondition {
+	var status struct {
+		Conditions []metav1.Condition `json:"conditions"`
+	}
+	if api.Decode(o.Object, &status, "status") != nil {
+		return nil
+	}
+	found := make([]NamedCondition, 0, len(status.Conditions))
+	for _, c := range status.Conditions {
+		n := NamedCondition{Type: c.Type, Condition: Condition{Status: c.Status, Reason: c.Reason, Message: c.Message}}
+		if !c.LastTransitionTime.IsZero() {
+			changed := c.LastTransitionTime
+			n.Changed = &changed
+		}
+		found = append(found, n)
+	}
+	return found
+}
+
+// ValidNamespace reports whether a supplied Kubernetes namespace is a DNS label.
+func ValidNamespace(name string) bool { return len(validation.IsDNS1123Label(name)) == 0 }
+
+// ReadStatus reads with the supplied caller's client. A denied or failed list returns no partial view.
+func ReadStatus(ctx context.Context, client dynamic.Interface, cluster, namespace string) (Status, error) {
+	sets, setVersion, err := list(ctx, client.Resource(api.DataSets).Namespace(namespace), DataSetView)
+	if err != nil {
+		return Status{}, err
+	}
+	restores, restoreVersion, err := ReadRestores(ctx, client, cluster, namespace)
+	if err != nil {
+		return Status{}, err
+	}
+	sort.Slice(sets, func(i, j int) bool {
+		a, b := sets[i], sets[j]
+		if a.Namespace != b.Namespace {
+			return a.Namespace < b.Namespace
+		}
+		return a.Name < b.Name
+	})
+	return Status{DataSetVersion: setVersion, RestoreVersion: restoreVersion, Cluster: cluster, Namespace: namespace, InventoryScope: "registeredDataSets", DataSets: sets, Restores: restores}, nil
+}
+
+// ReadRestores lists the caller-visible restore requests in creation order, newest first.
+func ReadRestores(ctx context.Context, client dynamic.Interface, cluster, namespace string) ([]Restore, string, error) {
+	restores, restoreVersion, err := list(ctx, client.Resource(api.Restores).Namespace(namespace), func(o *unstructured.Unstructured) (Restore, bool, error) {
+		return restoreView(o, cluster)
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	sort.Slice(restores, func(i, j int) bool {
+		a, b := restores[i], restores[j]
+		if !a.Created.Equal(&b.Created) {
+			return a.Created.After(b.Created.Time)
+		}
+		if a.Namespace != b.Namespace {
+			return a.Namespace < b.Namespace
+		}
+		return a.Name < b.Name
+	})
+	return restores, restoreVersion, nil
+}
+
+// DataSetView projects one caller-visible DataSet; false for one that names no procedure, which nothing backs up.
+func DataSetView(o *unstructured.Unstructured) (DataSet, bool, error) {
+	var spec struct {
+		Subject   ResourceRef            `json:"subjectRef"`
+		Procedure *ResourceRef           `json:"procedureRef"`
+		Inputs    map[string]ResourceRef `json:"inputs"`
+	}
+	if err := api.Decode(o.Object, &spec, "spec"); err != nil {
+		return DataSet{}, false, err
+	}
+	if spec.Procedure == nil {
+		return DataSet{}, false, nil
+	}
+	var observed struct {
+		api.ScheduleStatus
+		Enrollment *struct {
+			Generation int64  `json:"observedGeneration"`
+			State      string `json:"state"`
+			Policy     string `json:"policy"`
+			Tier       string `json:"tier"`
+		} `json:"enrollment"`
+	}
+	if err := api.Decode(o.Object, &observed, "status"); err != nil {
+		return DataSet{}, false, err
+	}
+	b := &ProcedureBinding{Subject: spec.Subject, Procedure: *spec.Procedure, Inputs: spec.Inputs, State: "Pending"}
+	d := DataSet{UID: string(o.GetUID()), Generation: o.GetGeneration(), Created: o.GetCreationTimestamp(), Namespace: o.GetNamespace(), Name: o.GetName(), Binding: b,
+		Schedule: observed.ScheduleStatus}
+	if e := observed.Enrollment; e != nil && e.Generation == o.GetGeneration() && e.State != "" {
+		b.State, b.Policy, d.Tier = e.State, e.Policy, e.Tier
+	}
+	d.Conditions = conditionsOf(o)
+	return d, true, nil
+}
+
+// RestoreOf projects one caller-visible Restore; false for one that names no DataSet and no point, which nothing runs.
+func RestoreOf(o *unstructured.Unstructured, cluster string) (Restore, bool, error) {
+	return restoreView(o, cluster)
+}
+
+func restoreView(o *unstructured.Unstructured, cluster string) (Restore, bool, error) {
+	var spec api.RestoreSpec
+	var st api.RestoreStatus
+	if err := api.Decode(o.Object, &spec, "spec"); err != nil {
+		return Restore{}, false, err
+	}
+	if !spec.ProcedureBound() {
+		return Restore{}, false, nil
+	}
+	if err := api.Decode(o.Object, &st, "status"); err != nil {
+		return Restore{}, false, err
+	}
+	// who asked for it and why, as admission recorded it in its authorization, and the tier rule of a scheduled restore
+	// test
+	var who struct {
+		Reason        string           `json:"reason"`
+		Schedule      *api.RunSchedule `json:"schedule"`
+		Stop          *api.RunStop     `json:"stop"`
+		Authorization struct {
+			RequestedBy string `json:"requestedBy"`
+		} `json:"authorization"`
+	}
+	if err := api.Decode(o.Object, &who, "spec"); err != nil {
+		return Restore{}, false, err
+	}
+	r := Restore{
+		UID: string(o.GetUID()), Namespace: o.GetNamespace(), Name: o.GetName(), Mode: spec.Mode, Created: o.GetCreationTimestamp(),
+		Phase: st.Phase, RequestedBy: who.Authorization.RequestedBy, Reason: who.Reason, Stop: who.Stop,
+	}
+	if record, err := api.ExportRestore(o); err == nil && record.Spec.Authorization.Cluster == cluster {
+		r.SourceUID = record.Spec.Authorization.DataSetUID
+		r.ExportUID = record.Metadata.UID
+	}
+	if spec.DataSetRef != nil {
+		r.DataSet = spec.DataSetRef.Name
+	}
+	if spec.RecoveryPointRef != nil {
+		r.RequestedPoint = spec.RecoveryPointRef.ID
+	} else if spec.Mode == api.ModeInto {
+		// an into restores the final point it took
+		r.RequestedPoint = st.FinalPoint
+	}
+	if set, kind, _, ok := repository.ParseRecordKey(st.Record); ok && kind == "restore" &&
+		set.Cluster == cluster && set.Namespace == r.Namespace && set.Name == r.DataSet {
+		r.Record = st.Record
+	}
+	// the tier rule the scheduler records, which only it may write
+	r.Schedule = who.Schedule
+	r.Outcome = condition(st.Conditions, "Succeeded")
+	if r.Outcome.Status == metav1.ConditionFalse {
+		r.Explanation = explain(r.Outcome.Reason)
+	}
+	for _, step := range st.Steps {
+		r.Steps = append(r.Steps, Step{Name: step.Name, State: step.State, Started: step.Started, Finished: step.Finished, Message: step.Message,
+			Reason: step.Reason, Explanation: explain(step.Reason), Attempts: step.Attempts})
+	}
+	return r, true, nil
+}
+
+func condition(conditions []metav1.Condition, kind string) Condition {
+	if c := meta.FindStatusCondition(conditions, kind); c != nil {
+		return Condition{Status: c.Status, Reason: c.Reason, Message: c.Message}
+	}
+	return Condition{Status: metav1.ConditionUnknown}
+}
+
+// list projects every object the caller may list, leaving out those project says false for.
+func list[T any](ctx context.Context, resource dynamic.ResourceInterface, project func(*unstructured.Unstructured) (T, bool, error)) ([]T, string, error) {
+	var version string
+	items := []T{}
+	opts := metav1.ListOptions{Limit: 200}
+	for {
+		page, err := resource.List(ctx, opts)
+		if err != nil {
+			return nil, "", err
+		}
+		if opts.Continue == "" {
+			version = page.GetResourceVersion()
+		}
+		for i := range page.Items {
+			item, keep, err := project(&page.Items[i])
+			if err != nil {
+				return nil, "", err
+			}
+			if keep {
+				items = append(items, item)
+			}
+		}
+		opts.Continue = page.GetContinue()
+		if opts.Continue == "" {
+			return items, version, nil
+		}
+	}
+}

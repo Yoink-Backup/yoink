@@ -1,0 +1,204 @@
+{{- /*
+The archive API (`yoink-api`, docs/reference.md "The archive API"): an aggregated Kubernetes API,
+v1alpha1.archive.yoink-backup.org, that keeps the kept step logs of the cluster's runs (StepLog) in the cluster's log
+bucket (archive.bucket), never in etcd. The cluster's API server authenticates every caller and hands it on through its
+front proxy; yoink-api checks the proxy's client certificate (extension-apiserver-authentication in kube-system) and asks
+the API server with a SubjectAccessReview whether the caller may do what they ask (system:auth-delegator), so kubectl,
+the console and the MCP server read with the person's own identity. Who may read: the role yoink-steplog-reader
+aggregates into the built-in view, edit and admin roles, which grant pods/log too, so a kept log reaches only who may
+read the live log. The coordinator writes StepLogs and deletes a run's with the run.
+
+It also serves the cluster's recovery points (RecoveryPoint), read from the repositories of every site with a key of its
+own that only reads (keys.catalog), so a data set's points stay discoverable after its database is gone; who may read
+them is who may read DataSets. Its serving certificate comes from a CA of this namespace, as the restore reviewer's,
+which cert-manager's cainjector writes into the APIService; yoink-api reloads a renewed certificate from its files.
+*/}}
+{{- if .Values.archive.enabled }}
+{{- $cfg := .Values.archive }}
+{{- $capture := include "yoink.captureSite" $ | fromJson }}
+{{- $ns := .Release.Namespace }}
+{{- $service := "yoink-api" }}
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: yoink-api-selfsigned
+  annotations: {argocd.argoproj.io/sync-wave: "-3"}
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: yoink-api-ca
+  annotations: {argocd.argoproj.io/sync-wave: "-3"}
+spec:
+  isCA: true
+  commonName: {{ printf "yoink %s archive API CA" (required "cluster.name is required" .Values.cluster.name) | quote }}
+  secretName: yoink-api-ca
+  duration: 87600h      # 10 years; the cainjector carries a renewed root to the API server
+  renewBefore: 8760h
+  privateKey: {algorithm: ECDSA, size: 384, rotationPolicy: Never}
+  issuerRef: {name: yoink-api-selfsigned, kind: Issuer}
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: yoink-api-ca
+  annotations: {argocd.argoproj.io/sync-wave: "-3"}
+spec:
+  ca: {secretName: yoink-api-ca}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: yoink-api
+  annotations: {argocd.argoproj.io/sync-wave: "-3"}
+spec:
+  secretName: yoink-api-tls
+  issuerRef: {name: yoink-api-ca, kind: Issuer}
+  dnsNames:
+    - {{ printf "%s.%s.svc" $service $ns | quote }}
+    - {{ printf "%s.%s.svc.cluster.local" $service $ns | quote }}
+  usages: [server auth, digital signature]
+  duration: 2160h
+  renewBefore: 720h
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: yoink-api}
+automountServiceAccountToken: false
+---
+# TokenReview and SubjectAccessReview: the API server decides who calls and what they may do
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: yoink-api-auth-delegator}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "system:auth-delegator"}
+subjects:
+  - {kind: ServiceAccount, name: yoink-api, namespace: {{ $ns | quote }}}
+---
+# the front proxy's CA and the names of its headers (ConfigMap kube-system/extension-apiserver-authentication)
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: yoink-api-authentication-reader, namespace: kube-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: extension-apiserver-authentication-reader}
+subjects:
+  - {kind: ServiceAccount, name: yoink-api, namespace: {{ $ns | quote }}}
+---
+# whether a recovery point's data set still exists
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: yoink-api}
+rules: {{- include "yoink.rules.yoink-api.cluster" . | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: yoink-api}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: yoink-api}
+subjects:
+  - {kind: ServiceAccount, name: yoink-api, namespace: {{ $ns | quote }}}
+---
+# reading kept step logs, for whoever the built-in view, edit or admin role grants in a namespace or the cluster; those
+# roles grant pods/log too, so a kept log reaches only who may read the live log
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: yoink-steplog-reader
+  labels:
+    rbac.authorization.k8s.io/aggregate-to-view: "true"
+    rbac.authorization.k8s.io/aggregate-to-edit: "true"
+    rbac.authorization.k8s.io/aggregate-to-admin: "true"
+rules:
+  - {apiGroups: [archive.yoink-backup.org], resources: [steplogs], verbs: [get, list]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: {{ $service }}}
+spec:
+  selector: {app.kubernetes.io/name: yoink-api}
+  ports: [{name: https, port: 443, targetPort: https}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: yoink-api}
+spec:
+  replicas: {{ $cfg.replicas }}
+  selector: {matchLabels: {app.kubernetes.io/name: yoink-api}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: yoink-api}}
+    spec:
+      serviceAccountName: yoink-api
+      automountServiceAccountToken: true
+      securityContext: {{- include "yoink.podSecurity" . | nindent 8 }}
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app.kubernetes.io/name: yoink-api}}}
+      containers:
+        - name: api
+          image: {{ include "yoink.imageRef" (dict "image" .Values.apiImage "what" "apiImage") | quote }}
+          args:
+            - {{ printf "--bucket=%s" (required "archive.bucket: the log bucket" $cfg.bucket) | quote }}
+            - {{ printf "--region=%s" $capture.region | quote }}
+            {{- include "yoink.s3Flags" (dict "root" $) | nindent 12 }}
+            - --identity-seed=/etc/yoink-api/seed/seed
+            - {{ printf "--cluster=%s" (required "cluster.name is required" .Values.cluster.name) | quote }}
+            {{- range $site := include "yoink.sites" $ | fromJson }}
+            - {{ printf "--points=%s=%s" $site.region (include "yoink.bucket" (dict "site" $site "class" $.Values.broker.pointsClass)) | quote }}
+            - {{ printf "--objects=%s=%s" $site.region (include "yoink.bucket" (dict "site" $site "class" $.Values.storageCatalog.objectsClass)) | quote }}
+            {{- end }}
+            - --catalog-key-dir=/etc/yoink-api/catalog
+            - --log-key-dir=/etc/yoink-api/logs
+            - --secure-port=8443
+            - --tls-cert-file=/etc/yoink-api/tls/tls.crt
+            - --tls-private-key-file=/etc/yoink-api/tls/tls.key
+          ports: [{name: https, containerPort: 8443}]
+          readinessProbe: {httpGet: {path: /readyz, port: https, scheme: HTTPS}, periodSeconds: 10}
+          livenessProbe: {httpGet: {path: /livez, port: https, scheme: HTTPS}, periodSeconds: 30, failureThreshold: 5}
+          resources: {{- toYaml $cfg.resources | nindent 12 }}
+          securityContext: {{- include "yoink.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - {name: serving, mountPath: /etc/yoink-api/tls, readOnly: true}
+            - {name: seed, mountPath: /etc/yoink-api/seed, readOnly: true}
+            - {name: catalog, mountPath: /etc/yoink-api/catalog, readOnly: true}
+            # the log bucket's key, read from its files at every use, so a rotated key needs no restart
+            - {name: logs, mountPath: /etc/yoink-api/logs, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: serving, secret: {secretName: yoink-api-tls}}
+        - {name: seed, secret: {secretName: {{ .Values.keys.archiveSeed | quote }}, items: [{key: seed, path: seed}]}}
+        - name: catalog
+          secret:
+            secretName: {{ .Values.keys.catalog | quote }}
+            # one key per region of the sites, as every site's repositories are read (yoink.keyItems)
+            {{- include "yoink.keyItems" (dict "root" $) | nindent 12 }}
+        # the log bucket's key, one pair, laid out as its site's directory (<region>/access_key, secret_key)
+        - name: logs
+          secret:
+            secretName: {{ .Values.keys.archive | quote }}
+            items:
+              - {key: access_key, path: {{ printf "%s/access_key" $capture.region }}}
+              - {key: secret_key, path: {{ printf "%s/secret_key" $capture.region }}}
+        - {name: tmp, emptyDir: {sizeLimit: 16Mi}}
+---
+# the API server answers the archive API's requests only while a replica serves them: one stays while a node drains
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: yoink-api}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: yoink-api}
+---
+apiVersion: apiregistration.k8s.io/v1
+kind: APIService
+metadata:
+  name: v1alpha1.archive.yoink-backup.org
+  annotations:
+    cert-manager.io/inject-ca-from: {{ printf "%s/yoink-api" $ns | quote }}
+spec:
+  group: archive.yoink-backup.org
+  version: v1alpha1
+  service: {name: {{ $service }}, namespace: {{ $ns | quote }}, port: 443}
+  groupPriorityMinimum: 1000
+  versionPriority: 15
+{{- end }}

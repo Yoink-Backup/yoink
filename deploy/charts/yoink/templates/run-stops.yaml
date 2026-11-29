@@ -1,0 +1,121 @@
+{{- /* Stopping a run: a person adds spec.stop to a running
+Backup or procedure Restore, once, which the coordinator honours (it ends the running step, removes what the run made and
+records the run as Stopped by them). A role that may patch them gives that right; these
+policies are what keep that right to one stop:
+
+- yoink-run-stopper stamps the stop's requestedBy with the person the API server authenticated, so the console, the
+  command line and the MCP server, which act with the person's own token, send none.
+- yoink-run-stops: an update by a person adds a stop in their own name, to a run that has not finished, with the
+  right to start that kind of run: a Backup's, create backups in the namespace; a procedure Restore's, of a drill and of
+  a restore beside alike, create restores in the namespace here and the update right on the DataSet's subject, which the
+  restore reviewer checks on every update of a procedure Restore as on its creation (a lookup no policy can make;
+  yoink-procedure-restore-access refuses the update while the reviewer is withdrawn). It changes no label, annotation,
+  finalizer or owner. The CRDs' transition rule keeps the rest of the spec (backup.celRequestUnchanged), and their rule on
+  a new object refuses one made with a stop, which would name a stopper nobody authenticated. The coordinator
+  and the garbage collector are not people. It guards a new right, so it denies from the start.
+*/ -}}
+{{- if or true true }}
+{{- $platform := list "system:serviceaccount:kube-system:generic-garbage-collector" "system:serviceaccount:kube-system:namespace-controller" }}
+{{- if true }}{{ $platform = append $platform (printf "system:serviceaccount:%s:yoink-coordinator" .Release.Namespace) }}{{ end }}
+{{- $rules := list }}
+{{- if true }}
+{{- $rules = append $rules (dict "apiGroups" (list "backup.yoink-backup.org") "apiVersions" (list "v1alpha2") "operations" (list "UPDATE") "resources" (list "backups")) }}
+{{- end }}
+{{- if true }}
+{{- $rules = append $rules (dict "apiGroups" (list "backup.yoink-backup.org") "apiVersions" (list "v1alpha2") "operations" (list "UPDATE") "resources" (list "restores")) }}
+{{- end }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: yoink-run-stopper
+  annotations: {argocd.argoproj.io/sync-wave: "0"}
+spec:
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  matchConstraints:
+    resourceRules: {{- toYaml $rules | nindent 6 }}
+  matchConditions:
+    - {name: stopped, expression: "has(object.spec.stop)"}
+    - {name: unnamed, expression: "!has(object.spec.stop.requestedBy)"}
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: "Object{spec: Object.spec{stop: Object.spec.stop{requestedBy: request.userInfo.username}}}"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: yoink-run-stopper
+  annotations: {argocd.argoproj.io/sync-wave: "0"}
+spec:
+  policyName: yoink-run-stopper
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: yoink-run-stops
+  annotations: {argocd.argoproj.io/sync-wave: "0"}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules: {{- toYaml $rules | nindent 6 }}
+  matchConditions:
+    - name: by-a-person
+      expression: {{ printf "!(request.userInfo.username in %s)" (toJson $platform) | quote }}
+  variables:
+    - {name: old, expression: oldObject}
+    - {name: new, expression: object}
+    # a Backup, or a Restore the coordinator runs (a procedure Restore); an earlier engine's Restore cannot be made any more
+    - name: guarded
+      expression: >-
+        variables.new.kind == 'Backup' || has(variables.old.spec.dataSetRef) || has(variables.new.spec.dataSetRef)
+    - name: added
+      expression: has(variables.new.spec.stop) && !has(variables.old.spec.stop)
+    - name: phase
+      expression: >-
+        has(variables.old.status) && has(variables.old.status.phase) ? variables.old.status.phase : ''
+    - name: meta
+      expression: >-
+        [variables.old.metadata, variables.new.metadata].map(m, [
+          has(m.labels) ? m.labels : {}, has(m.annotations) ? m.annotations : {},
+          has(m.finalizers) ? m.finalizers : [], has(m.ownerReferences) ? m.ownerReferences : []])
+  validations:
+    - expression: "!variables.guarded || variables.meta[0] == variables.meta[1]"
+      messageExpression: >-
+        'a person\'s update of a run only adds a stop; ' + request.userInfo.username + ' changed its labels, annotations,
+        finalizers or owners (the yoink chart)'
+      reason: Forbidden
+    - expression: >-
+        !variables.guarded || !variables.added ||
+        (has(variables.new.spec.stop.requestedBy) && variables.new.spec.stop.requestedBy == request.userInfo.username)
+      messageExpression: "'a run is stopped in their own name by whoever stops it, ' + request.userInfo.username + ' (the yoink chart)'"
+      reason: Forbidden
+    - expression: >-
+        !variables.guarded || !variables.added || !(variables.phase in ['Succeeded', 'Failed', 'Stopped', 'Aborted'])
+      messageExpression: "'the run has finished (' + variables.phase + '): there is nothing to stop'"
+      reason: Invalid
+    - expression: >-
+        !variables.guarded || !variables.added || variables.new.kind != 'Backup' ||
+        authorizer.group('backup.yoink-backup.org').resource('backups').namespace(request.namespace).name(request.name).check('create').allowed()
+      messageExpression: >-
+        'whoever may start a backup in ' + request.namespace + ' may stop one; ' + request.userInfo.username + ' may not
+        create backups there (the yoink chart)'
+      reason: Forbidden
+    - expression: >-
+        !variables.guarded || !variables.added || variables.new.kind != 'Restore' ||
+        authorizer.group('backup.yoink-backup.org').resource('restores').namespace(request.namespace).name(request.name).check('create').allowed()
+      messageExpression: >-
+        'whoever may start a restore in ' + request.namespace + ' may stop one; ' + request.userInfo.username + ' may not
+        create restores there (the yoink chart)'
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: yoink-run-stops
+  annotations: {argocd.argoproj.io/sync-wave: "0"}
+spec:
+  policyName: yoink-run-stops
+  validationActions: [Deny]
+{{- end }}

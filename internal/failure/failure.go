@@ -1,0 +1,235 @@
+// Package failure is the platform's catalog of failure classes: why a backup, restore or restore-test step failed, in
+// plain words and with what to do next. The coordinator records a failed step's class; the web console, the command line
+// and the MCP server explain it from this one catalog, so all three say the same. A procedure may declare which of its
+// tool's messages mean one of the declarable classes; every other class the platform finds itself.
+package failure
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+)
+
+// Class names one kind of failure, as a Kubernetes reason does: CamelCase, stable, recorded in a step's status.
+type Class string
+
+// The classes the platform finds itself, from what Kubernetes and its own checks observed.
+const (
+	// Timeout: the step ran past its deadline.
+	Timeout Class = "Timeout"
+	// OutOfMemory: the step's container was killed for exceeding its memory limit.
+	OutOfMemory Class = "OutOfMemory"
+	// Evicted: Kubernetes evicted the step's Pod.
+	Evicted Class = "Evicted"
+	// ImageUnavailable: a container image of the step could not be pulled.
+	ImageUnavailable Class = "ImageUnavailable"
+	// QuotaExceeded: the namespace's ResourceQuota refused an object of the step.
+	QuotaExceeded Class = "QuotaExceeded"
+	// VerifyMismatch: data did not match the length or checksum its record holds.
+	VerifyMismatch Class = "VerifyMismatch"
+	// InvalidDeclaration: a declaration the step needs (procedure, grant, binding format, target profile) is missing
+	// or does not fit.
+	InvalidDeclaration Class = "InvalidDeclaration"
+	// ToolFailed: the step's program exited with an error none of the procedure's declared messages matched.
+	ToolFailed Class = "ToolFailed"
+	// PlatformError: the platform's own program failed.
+	PlatformError Class = "PlatformError"
+	// TargetNotIsolated: a restore test's target reached the network or held an API token, or did not prove it could
+	// not, so no restore step ran into it.
+	TargetNotIsolated Class = "TargetNotIsolated"
+	// Stopped: a person stopped the run (its spec.stop); no failure of the data or the platform.
+	Stopped Class = "Stopped"
+	// AdmissionRefused: the cluster's admission (the restore reviewer, a policy) refused to create a scheduled run.
+	AdmissionRefused Class = "AdmissionRefused"
+)
+
+// The classes a procedure may declare for its tool's messages.
+const (
+	// AuthenticationFailed: the tool could not sign in to the data store.
+	AuthenticationFailed Class = "AuthenticationFailed"
+	// PermissionDenied: the tool signed in but lacked a right.
+	PermissionDenied Class = "PermissionDenied"
+	// SourceUnreachable: the tool could not reach the data store.
+	SourceUnreachable Class = "SourceUnreachable"
+	// VersionMismatch: the tool's version does not fit the data store's.
+	VersionMismatch Class = "VersionMismatch"
+	// StorageFull: a volume the tool writes to ran full.
+	StorageFull Class = "StorageFull"
+	// DataInvalid: the tool found the data it reads damaged or not in the expected format.
+	DataInvalid Class = "DataInvalid"
+)
+
+// Explanation is a class in plain words: what happened, and what to do about it.
+type Explanation struct {
+	Summary string `json:"summary"`
+	Action  string `json:"action"`
+}
+
+type entry struct {
+	Explanation
+	declarable bool
+}
+
+var catalog = map[Class]entry{
+	Timeout: {Explanation: Explanation{
+		Summary: "The step ran longer than its deadline and was stopped.",
+		Action:  "Check whether the data store was slow or the data grew; if the step needs longer, raise the coordinator's step deadline.",
+	}},
+	OutOfMemory: {Explanation: Explanation{
+		Summary: "The step ran out of memory and was killed.",
+		Action:  "Raise the memory limit of the step in its procedure (resources.limits.memory).",
+	}},
+	Evicted: {Explanation: Explanation{
+		Summary: "Kubernetes evicted the step from its node.",
+		Action:  "The node ran short of resources; the next run tries again. If it repeats, look at the node.",
+	}},
+	ImageUnavailable: {Explanation: Explanation{
+		Summary: "A container image of the step could not be pulled.",
+		Action:  "Check that the runtime's image exists in the registry and that the cluster can pull it.",
+	}},
+	QuotaExceeded: {Explanation: Explanation{
+		Summary: "The namespace's resource quota had no room for the step.",
+		Action:  "Free room in the namespace's ResourceQuota or raise it, then start the run again.",
+	}},
+	VerifyMismatch: {Explanation: Explanation{
+		Summary: "The data did not match the size or checksum its backup recorded.",
+		Action:  "The recovery point or its copy may be damaged: test another point and tell the platform's operators.",
+	}},
+	InvalidDeclaration: {Explanation: Explanation{
+		Summary: "A declaration the step needs is missing or does not fit.",
+		Action:  "Check the data set's procedure, grant, binding format and target profile named in the message.",
+	}},
+	ToolFailed: {Explanation: Explanation{
+		Summary: "The step's program failed.",
+		Action:  "Read what the program logged for this attempt.",
+	}},
+	PlatformError: {Explanation: Explanation{
+		Summary: "The backup platform's own program failed at this step.",
+		Action:  "Read the message and tell the platform's operators.",
+	}},
+	TargetNotIsolated: {Explanation: Explanation{
+		Summary: "The restore test's target could reach other systems or held an API token, or could not show it could not, so nothing was restored into it.",
+		Action:  "Read which check reached what in the restore's isolation status, and have the platform's operators fix the network policy for yoink-target Pods before testing again.",
+	}},
+	Stopped: {Explanation: Explanation{
+		Summary: "A person stopped the run before it finished.",
+		Action:  "Start it again when it should run; a schedule's next slot runs as usual.",
+	}},
+	AdmissionRefused: {Explanation: Explanation{
+		Summary: "The cluster refused to create the scheduled restore test, so it did not run; the data set's backups go on.",
+		Action:  "Read the refusal's message: the restore reviewer's names what it could not check, which is usually a right its role lacks or a registration that changed. Tell the platform's operators.",
+	}},
+	AuthenticationFailed: {declarable: true, Explanation: Explanation{
+		Summary: "The step could not sign in to the data store.",
+		Action:  "Check the credential the step's grant provides and whether the data store accepts it.",
+	}},
+	PermissionDenied: {declarable: true, Explanation: Explanation{
+		Summary: "The step signed in to the data store but lacks a right it needs.",
+		Action:  "Give the backup's sign-in the rights its procedure documents.",
+	}},
+	SourceUnreachable: {declarable: true, Explanation: Explanation{
+		Summary: "The step could not reach the data store.",
+		Action:  "Check that the data store runs and that its network policy lets the step connect.",
+	}},
+	VersionMismatch: {declarable: true, Explanation: Explanation{
+		Summary: "The step's program does not fit the data store's version.",
+		Action:  "Use a runtime whose program matches the data store's version.",
+	}},
+	StorageFull: {declarable: true, Explanation: Explanation{
+		Summary: "A volume the step writes to ran full.",
+		Action:  "Raise the size of the run volume or of the target's storage.",
+	}},
+	DataInvalid: {declarable: true, Explanation: Explanation{
+		Summary: "The step found the data it reads damaged or in an unexpected format.",
+		Action:  "Test another recovery point and tell the platform's operators.",
+	}},
+}
+
+// Classes lists every class of the catalog, sorted.
+func Classes() []Class {
+	out := make([]Class, 0, len(catalog))
+	for c := range catalog {
+		out = append(out, c)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// Known reports whether name is a class of the catalog.
+func Known(name string) bool {
+	_, ok := catalog[Class(name)]
+	return ok
+}
+
+// Declarable reports whether a procedure may declare name for its tool's messages.
+func Declarable(name string) bool { return catalog[Class(name)].declarable }
+
+// Explain is the plain wording of a class; false for a class the catalog does not know.
+func Explain(c Class) (Explanation, bool) {
+	e, ok := catalog[c]
+	return e.Explanation, ok
+}
+
+// classedError is an error with the class of the failure it reports.
+type classedError struct {
+	class Class
+	err   error
+}
+
+func (e classedError) Error() string { return e.err.Error() }
+func (e classedError) Unwrap() error { return e.err }
+
+// Classed gives err the class c; nil stays nil.
+func Classed(c Class, err error) error {
+	if err == nil {
+		return nil
+	}
+	return classedError{class: c, err: err}
+}
+
+// ClassOf is the class of the outermost classed error in err's chain; empty when nobody classed it.
+func ClassOf(err error) Class {
+	var c classedError
+	if errors.As(err, &c) {
+		return c.class
+	}
+	return ""
+}
+
+// Declared is a class of the catalog that a procedure action declares for its tool's standard error: a line
+// the RE2 pattern matches means that class.
+type Declared struct {
+	Class   string `json:"class"`
+	Pattern string `json:"pattern"`
+}
+
+// The most failures an action declares, and the longest pattern.
+const (
+	maxFailures       = 32
+	maxFailurePattern = 512
+)
+
+// CheckDeclared validates an action's declared failures: each names a class the catalog lets a procedure declare and
+// a pattern that compiles and matches not every line.
+func CheckDeclared(failures []Declared) error {
+	if len(failures) > maxFailures {
+		return fmt.Errorf("an action declares at most %d failures", maxFailures)
+	}
+	for _, f := range failures {
+		if !Declarable(f.Class) {
+			return fmt.Errorf("failure class %q is none a procedure may declare", f.Class)
+		}
+		if f.Pattern == "" || len(f.Pattern) > maxFailurePattern {
+			return fmt.Errorf("the pattern of failure class %s must have 1 to %d characters", f.Class, maxFailurePattern)
+		}
+		re, err := regexp.Compile(f.Pattern)
+		if err != nil {
+			return fmt.Errorf("the pattern of failure class %s: %w", f.Class, err)
+		}
+		if re.MatchString("") {
+			return fmt.Errorf("the pattern of failure class %s matches an empty line", f.Class)
+		}
+	}
+	return nil
+}

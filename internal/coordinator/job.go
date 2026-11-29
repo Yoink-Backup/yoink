@@ -1,0 +1,464 @@
+package coordinator
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	batch "k8s.io/api/batch/v1"
+	core "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
+)
+
+// Paths inside a step's Pod. procedure-step reads the plan, point, work and attempt paths at fixed locations.
+const (
+	tokenPath    = "/var/run/secrets/kubernetes.io/serviceaccount"
+	toolsPath    = "/tools"
+	planPath     = "/yoink/plan"
+	planFile     = "step.json"
+	bindingsPath = "/bindings"
+	// StepUser runs every container of a step; the run volume belongs to its group.
+	StepUser = int64(65532)
+)
+
+var imageDigest = regexp.MustCompile(`^[^@\s]+@sha256:[0-9a-f]{64}$`)
+
+// Binding is a resolved procedure binding of a step: the job-owned Secret with the granted keys, projected as files
+// under /bindings/<Name>/, and the environment its format derives from them; the granted file groups, each a read-only
+// directory of items of the job-owned Secret and ConfigMap; a token of the step's own account for one audience, the
+// file token of TokenPath; and the claim with a frozen copy of the subject's, read-only at VolumePath.
+type Binding struct {
+	Name   string
+	Secret string
+	Keys   []string
+	Env    map[string]string // variable -> key
+	// ConfigMap is the job-owned copy of the granted ConfigMap items; Secret holds the secret ones beside Keys.
+	ConfigMap  string
+	Files      []BindingFiles
+	Token      *TokenGrant
+	TokenPath  string
+	Volume     string
+	VolumePath string
+}
+
+// BindingFiles is one granted file group: its directory and its files.
+type BindingFiles struct {
+	Group, Path string
+	Items       []BindingFile
+}
+
+// BindingFile is one file of a group: its key in the job-owned Secret (FromSecret) or ConfigMap, its path and mode.
+type BindingFile struct {
+	Key, Path  string
+	Mode       *int32
+	FromSecret bool
+}
+
+// StepJob describes one procedure step's native Job before it exists.
+type StepJob struct {
+	Namespace, Name string
+	Labels          map[string]string
+	Owner           metav1.OwnerReference
+	ServiceAccount  string
+	// PlatformImage runs the claim and copies the program into the tool image; RuntimeImage runs the step. Both are
+	// repository@sha256 references.
+	PlatformImage, RuntimeImage string
+	StepDigest, PlanConfigMap   string
+	Journal, Ticket             string
+	// RunVolumeClaim holds the step's point, work and attempt directories; a prepare step has none and gets an empty,
+	// small scratch volume for them, so it never sees the point.
+	RunVolumeClaim, Attempt string
+	Deadline                time.Duration
+	Binding                 *Binding
+	Resources               core.ResourceRequirements
+	// WritablePaths are the frozen step's own writable directories, each an empty directory of the tool container.
+	WritablePaths []string
+}
+
+func (s StepJob) check() error {
+	for _, name := range []string{s.Namespace, s.Journal} {
+		if len(validation.IsDNS1123Label(name)) != 0 {
+			return fmt.Errorf("invalid namespace %q", name)
+		}
+	}
+	for _, name := range []string{s.Name, s.ServiceAccount, s.PlanConfigMap, s.Ticket} {
+		if len(validation.IsDNS1123Subdomain(name)) != 0 {
+			return fmt.Errorf("invalid object name %q", name)
+		}
+	}
+	if s.RunVolumeClaim != "" && len(validation.IsDNS1123Subdomain(s.RunVolumeClaim)) != 0 {
+		return fmt.Errorf("invalid object name %q", s.RunVolumeClaim)
+	}
+	if !imageDigest.MatchString(s.PlatformImage) || !imageDigest.MatchString(s.RuntimeImage) || !digestPattern.MatchString(s.StepDigest) {
+		return errors.New("step Job needs digest-pinned images and a step digest")
+	}
+	if s.Deadline < time.Second || s.Owner.UID == "" {
+		return errors.New("step Job needs a deadline and an owning run")
+	}
+	if a := s.Attempt; a == "" || strings.Contains(a, "/") || path.Clean(a) != a || a == "." || a == ".." {
+		return errors.New("invalid attempt directory")
+	}
+	if b := s.Binding; b != nil {
+		if !bindName.MatchString(b.Name) || (b.Secret != "" && len(validation.IsDNS1123Subdomain(b.Secret)) != 0) ||
+			(b.ConfigMap != "" && len(validation.IsDNS1123Subdomain(b.ConfigMap)) != 0) || (b.Volume != "" && len(validation.IsDNS1123Subdomain(b.Volume)) != 0) {
+			return errors.New("invalid step binding")
+		}
+		if len(b.Keys) == 0 && len(b.Files) == 0 && b.Token == nil && b.Volume == "" {
+			return errors.New("a step binding gives the step something")
+		}
+		if len(b.Keys) > 0 && b.Secret == "" {
+			return errors.New("granted keys need the binding's Secret")
+		}
+		if err := (Format{Env: b.Env}).Check(Granted{Keys: b.Keys}); err != nil {
+			return err
+		}
+		if b.Token != nil && (b.Token.Audience == "" || b.Token.ExpirationSeconds < 600) {
+			return errors.New("a granted token names its audience and lives at least 10 minutes")
+		}
+	}
+	return nil
+}
+
+var (
+	digestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	// bindName is a procedure's binding name, used as the binding's directory under /bindings.
+	bindName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,62}$`)
+)
+
+// Build returns the suspended Job. Only the first init container holds a token, and only to claim its ticket; the
+// tool runs the frozen step without any Kubernetes identity.
+func (s StepJob) Build() (*batch.Job, error) {
+	if err := s.check(); err != nil {
+		return nil, err
+	}
+	yes, no := true, false
+	user := StepUser
+	deadline := int64(s.Deadline / time.Second)
+	expiry := int64(600)
+	backoff := int32(0)
+	restricted := restrictedContainer()
+	volumes := []core.Volume{
+		{Name: "token", VolumeSource: core.VolumeSource{Projected: &core.ProjectedVolumeSource{Sources: []core.VolumeProjection{
+			{ServiceAccountToken: &core.ServiceAccountTokenProjection{Path: "token", ExpirationSeconds: &expiry}},
+			{ConfigMap: &core.ConfigMapProjection{LocalObjectReference: core.LocalObjectReference{Name: "kube-root-ca.crt"}, Items: []core.KeyToPath{{Key: "ca.crt", Path: "ca.crt"}}}},
+			{DownwardAPI: &core.DownwardAPIProjection{Items: []core.DownwardAPIVolumeFile{{Path: "namespace", FieldRef: &core.ObjectFieldSelector{FieldPath: "metadata.namespace"}}}}},
+		}}}},
+		{Name: "tools", VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{}}},
+		{Name: "tmp", VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{}}},
+		{Name: "plan", VolumeSource: core.VolumeSource{ConfigMap: &core.ConfigMapVolumeSource{
+			LocalObjectReference: core.LocalObjectReference{Name: s.PlanConfigMap}, Items: []core.KeyToPath{{Key: planFile, Path: planFile}},
+		}}},
+		s.runVolume(),
+	}
+	mounts := []core.VolumeMount{
+		{Name: "tools", MountPath: toolsPath, ReadOnly: true},
+		{Name: "tmp", MountPath: "/tmp"},
+		{Name: "plan", MountPath: planPath, ReadOnly: true},
+		{Name: "run", MountPath: "/point", SubPath: "point"},
+		{Name: "run", MountPath: "/work", SubPath: "work"},
+		{Name: "run", MountPath: "/yoink/attempt", SubPath: "attempts/" + s.Attempt},
+	}
+	for i, p := range s.WritablePaths {
+		volume := fmt.Sprintf("writable-%d", i)
+		volumes = append(volumes, core.Volume{Name: volume, VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{}}})
+		mounts = append(mounts, core.VolumeMount{Name: volume, MountPath: p})
+	}
+	var env []core.EnvVar
+	if b := s.Binding; b != nil {
+		items := make([]core.KeyToPath, 0, len(b.Keys))
+		for _, k := range slices.Sorted(slices.Values(b.Keys)) {
+			items = append(items, core.KeyToPath{Key: k, Path: k})
+		}
+		if len(items) > 0 {
+			volumes = append(volumes, core.Volume{Name: "binding", VolumeSource: core.VolumeSource{Secret: &core.SecretVolumeSource{SecretName: b.Secret, Items: items, Optional: &no}}})
+			mounts = append(mounts, core.VolumeMount{Name: "binding", MountPath: path.Join(bindingsPath, b.Name), ReadOnly: true})
+		}
+		for _, name := range slices.Sorted(maps.Keys(b.Env)) {
+			env = append(env, core.EnvVar{Name: name, ValueFrom: &core.EnvVarSource{SecretKeyRef: &core.SecretKeySelector{
+				LocalObjectReference: core.LocalObjectReference{Name: b.Secret}, Key: b.Env[name], Optional: &no,
+			}}})
+		}
+		for i, group := range b.Files {
+			volume := fmt.Sprintf("binding-files-%d", i)
+			volumes = append(volumes, core.Volume{Name: volume, VolumeSource: core.VolumeSource{Projected: filesProjection(b, group)}})
+			mounts = append(mounts, core.VolumeMount{Name: volume, MountPath: group.Path, ReadOnly: true})
+		}
+		if t := b.Token; t != nil {
+			expiry := t.ExpirationSeconds
+			volumes = append(volumes, core.Volume{Name: "binding-token", VolumeSource: core.VolumeSource{Projected: &core.ProjectedVolumeSource{Sources: []core.VolumeProjection{
+				{ServiceAccountToken: &core.ServiceAccountTokenProjection{Audience: t.Audience, ExpirationSeconds: &expiry, Path: "token"}},
+			}}}})
+			mounts = append(mounts, core.VolumeMount{Name: "binding-token", MountPath: b.TokenPath, ReadOnly: true})
+		}
+		if b.Volume != "" {
+			volumes = append(volumes, core.Volume{Name: "binding-volume", VolumeSource: core.VolumeSource{PersistentVolumeClaim: &core.PersistentVolumeClaimVolumeSource{ClaimName: b.Volume, ReadOnly: true}}})
+			mounts = append(mounts, core.VolumeMount{Name: "binding-volume", MountPath: b.VolumePath, ReadOnly: true})
+		}
+	}
+	labels := accountLabels(s.Labels, s.ServiceAccount)
+	return &batch.Job{
+		TypeMeta: metav1.TypeMeta{APIVersion: "batch/v1", Kind: "Job"},
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: s.Namespace, Name: s.Name, Labels: labels, OwnerReferences: []metav1.OwnerReference{s.Owner},
+		},
+		Spec: batch.JobSpec{
+			Suspend: &yes, BackoffLimit: &backoff, ActiveDeadlineSeconds: &deadline,
+			Template: core.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: maps.Clone(labels)},
+				Spec: core.PodSpec{
+					RestartPolicy: core.RestartPolicyNever, ServiceAccountName: s.ServiceAccount, AutomountServiceAccountToken: &no,
+					EnableServiceLinks: &no,
+					SecurityContext: &core.PodSecurityContext{
+						RunAsNonRoot: &yes, RunAsUser: &user, RunAsGroup: &user, FSGroup: &user,
+						SeccompProfile: &core.SeccompProfile{Type: core.SeccompProfileTypeRuntimeDefault},
+					},
+					InitContainers: []core.Container{
+						{
+							Name: "claim", Image: s.PlatformImage, Command: []string{"/yoink"},
+							Args:            []string{"procedure-claim", "--journal", s.Journal, "--ticket", s.Ticket, "--digest", s.StepDigest},
+							SecurityContext: restricted, Resources: CheckResources,
+							VolumeMounts: []core.VolumeMount{{Name: "token", MountPath: tokenPath, ReadOnly: true}},
+						},
+						{
+							Name: "install", Image: s.PlatformImage, Command: []string{"/yoink"}, Args: []string{"install", toolsPath + "/yoink"},
+							SecurityContext: restricted, Resources: installResources,
+							VolumeMounts: []core.VolumeMount{{Name: "tools", MountPath: toolsPath}},
+						},
+					},
+					Containers: []core.Container{{
+						Name: "step", Image: s.RuntimeImage, Command: []string{toolsPath + "/yoink"},
+						Args: []string{"procedure-step", "--digest", s.StepDigest}, Env: env, VolumeMounts: mounts,
+						SecurityContext: restricted, Resources: s.Resources,
+						TerminationMessagePath: core.TerminationMessagePathDefault, TerminationMessagePolicy: core.TerminationMessageReadFile,
+					}},
+					Volumes: volumes,
+				},
+			},
+		},
+	}, nil
+}
+
+// scratchLimit bounds the scratch volume of a step without a run volume: a prepare step's key material.
+// installResources bound a step's install init container: the copy of the platform's program into its tool image.
+// Writing the file fills the page cache, which counts against the container's memory, so the limit must exceed the
+// program's size with room to grow.
+var installResources = core.ResourceRequirements{
+	Requests: core.ResourceList{core.ResourceCPU: resource.MustParse("10m"), core.ResourceMemory: resource.MustParse("64Mi")},
+	Limits:   core.ResourceList{core.ResourceCPU: resource.MustParse("500m"), core.ResourceMemory: resource.MustParse("256Mi")},
+}
+
+var scratchLimit = resource.MustParse("16Mi")
+
+// runVolume is the volume of the step's point, work and attempt directories: the run volume, or a scratch volume.
+func (s StepJob) runVolume() core.Volume {
+	if s.RunVolumeClaim == "" {
+		return core.Volume{Name: "run", VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{Medium: core.StorageMediumMemory, SizeLimit: &scratchLimit}}}
+	}
+	return core.Volume{Name: "run", VolumeSource: core.VolumeSource{PersistentVolumeClaim: &core.PersistentVolumeClaimVolumeSource{ClaimName: s.RunVolumeClaim}}}
+}
+
+// filesProjection is a file group's volume: its items of the job-owned Secret and ConfigMap at their paths, readable by
+// the step's group (0440) unless an item says otherwise.
+func filesProjection(b *Binding, group BindingFiles) *core.ProjectedVolumeSource {
+	no := false
+	mode := int32(0o440)
+	var secretItems, configItems []core.KeyToPath
+	for _, f := range group.Items {
+		item := core.KeyToPath{Key: f.Key, Path: f.Path, Mode: f.Mode}
+		if f.FromSecret {
+			secretItems = append(secretItems, item)
+		} else {
+			configItems = append(configItems, item)
+		}
+	}
+	p := &core.ProjectedVolumeSource{DefaultMode: &mode}
+	if len(secretItems) > 0 {
+		p.Sources = append(p.Sources, core.VolumeProjection{Secret: &core.SecretProjection{LocalObjectReference: core.LocalObjectReference{Name: b.Secret}, Items: secretItems, Optional: &no}})
+	}
+	if len(configItems) > 0 {
+		p.Sources = append(p.Sources, core.VolumeProjection{ConfigMap: &core.ConfigMapProjection{LocalObjectReference: core.LocalObjectReference{Name: b.ConfigMap}, Items: configItems, Optional: &no}})
+	}
+	return p
+}
+
+// SealAccount is the per-namespace identity of seal Jobs, the only account the broker lets write procedure points.
+const SealAccount = "yoink-seal"
+
+// brokerToken is where platform Jobs find their token for the broker's audience, as legacy workers do.
+const brokerToken = "/var/run/secrets/backup-broker"
+
+// AccountLabel is the Pod label that names the reserved account a Pod of the coordinator runs as. Network policies that
+// cannot select a Pod by its ServiceAccount (AdminNetworkPolicy, NetworkPolicy) select it by this label, which the
+// admission policy yoink-coordinator-identities reserves to Pods of that account.
+const AccountLabel = "app.kubernetes.io/name"
+
+// accountLabels are labels with AccountLabel set to account, whatever they held.
+func accountLabels(labels map[string]string, account string) map[string]string {
+	out := maps.Clone(labels)
+	if out == nil {
+		out = map[string]string{}
+	}
+	out[AccountLabel] = account
+	return out
+}
+
+// platformJob is a Job that runs the platform's program alone in a DataSet's namespace, with a token for the broker
+// only: the seal that writes a point, and the fetch that restores one.
+type platformJob struct {
+	Namespace, Name         string
+	Labels                  map[string]string
+	Owner                   metav1.OwnerReference
+	Image, Account, Process string
+	Args                    []string
+	Mounts                  []core.VolumeMount
+	Volumes                 []core.Volume
+	Deadline                time.Duration
+}
+
+func (p platformJob) build() (*batch.Job, error) {
+	if !imageDigest.MatchString(p.Image) || p.Deadline < time.Second || p.Owner.UID == "" {
+		return nil, errors.New("a platform Job needs a pinned image, a deadline and an owning run")
+	}
+	yes, no := true, false
+	user := StepUser
+	deadline := int64(p.Deadline / time.Second)
+	expiry := int64(3600)
+	backoff := int32(0)
+	volumes := append([]core.Volume{{Name: "token", VolumeSource: core.VolumeSource{Projected: &core.ProjectedVolumeSource{Sources: []core.VolumeProjection{
+		{ServiceAccountToken: &core.ServiceAccountTokenProjection{Audience: "backup-broker", ExpirationSeconds: &expiry, Path: "token"}},
+	}}}}}, p.Volumes...)
+	mounts := append([]core.VolumeMount{{Name: "token", MountPath: brokerToken, ReadOnly: true}}, p.Mounts...)
+	return &batch.Job{
+		TypeMeta:   metav1.TypeMeta{APIVersion: "batch/v1", Kind: "Job"},
+		ObjectMeta: metav1.ObjectMeta{Namespace: p.Namespace, Name: p.Name, Labels: accountLabels(p.Labels, p.Account), OwnerReferences: []metav1.OwnerReference{p.Owner}},
+		Spec: batch.JobSpec{
+			BackoffLimit: &backoff, ActiveDeadlineSeconds: &deadline,
+			Template: core.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: accountLabels(p.Labels, p.Account)},
+				Spec: core.PodSpec{
+					RestartPolicy: core.RestartPolicyNever, ServiceAccountName: p.Account, AutomountServiceAccountToken: &no, EnableServiceLinks: &no,
+					SecurityContext: &core.PodSecurityContext{
+						RunAsNonRoot: &yes, RunAsUser: &user, RunAsGroup: &user, FSGroup: &user,
+						SeccompProfile: &core.SeccompProfile{Type: core.SeccompProfileTypeRuntimeDefault},
+					},
+					Containers: []core.Container{{
+						Name: p.Process, Image: p.Image, Command: []string{"/yoink"}, Args: p.Args,
+						SecurityContext:        restrictedContainer(),
+						Resources:              TransferResources,
+						VolumeMounts:           mounts,
+						TerminationMessagePath: core.TerminationMessagePathDefault, TerminationMessagePolicy: core.TerminationMessageReadFile,
+					}},
+					Volumes: volumes,
+				},
+			},
+		},
+	}, nil
+}
+
+// The bounds of the containers the coordinator starts in a DataSet's namespace. Each declares CPU and memory, as
+// requests and limits: a namespace whose ResourceQuota bounds limits.cpu or limits.memory admits no Pod without them.
+var (
+	// DefaultStepResources bound a procedure step's runtime container (a capture, restore or verify command).
+	DefaultStepResources = core.ResourceRequirements{
+		Requests: core.ResourceList{core.ResourceCPU: resource.MustParse("100m"), core.ResourceMemory: resource.MustParse("256Mi")},
+		Limits:   core.ResourceList{core.ResourceCPU: resource.MustParse("1"), core.ResourceMemory: resource.MustParse("2Gi")},
+	}
+	// TransferResources bound the platform's seal and fetch workers, which stream a point between the run volume and
+	// the broker.
+	TransferResources = core.ResourceRequirements{
+		Requests: core.ResourceList{core.ResourceCPU: resource.MustParse("100m"), core.ResourceMemory: resource.MustParse("128Mi")},
+		Limits:   core.ResourceList{core.ResourceCPU: resource.MustParse("500m"), core.ResourceMemory: resource.MustParse("512Mi")},
+	}
+	// CheckResources bound the platform's small init containers: a step's claim and a target's isolation check.
+	CheckResources = core.ResourceRequirements{
+		Requests: core.ResourceList{core.ResourceCPU: resource.MustParse("10m"), core.ResourceMemory: resource.MustParse("32Mi")},
+		Limits:   core.ResourceList{core.ResourceCPU: resource.MustParse("200m"), core.ResourceMemory: resource.MustParse("64Mi")},
+	}
+	// ServiceResources bound a Restore's private target service (a ClusterRecoveryService's or RecoveryService's server).
+	ServiceResources = core.ResourceRequirements{
+		Requests: core.ResourceList{core.ResourceCPU: resource.MustParse("100m"), core.ResourceMemory: resource.MustParse("256Mi")},
+		Limits:   core.ResourceList{core.ResourceCPU: resource.MustParse("1"), core.ResourceMemory: resource.MustParse("2Gi")},
+	}
+)
+
+// restrictedContainer is the security context of every container the coordinator starts: no privilege, a read-only root
+// and no capability.
+func restrictedContainer() *core.SecurityContext {
+	yes, no := true, false
+	return &core.SecurityContext{
+		AllowPrivilegeEscalation: &no, ReadOnlyRootFilesystem: &yes, RunAsNonRoot: &yes,
+		Capabilities: &core.Capabilities{Drop: []core.Capability{"ALL"}},
+	}
+}
+
+func runVolume(claim string, readOnly bool) core.Volume {
+	return core.Volume{Name: "run", VolumeSource: core.VolumeSource{PersistentVolumeClaim: &core.PersistentVolumeClaimVolumeSource{ClaimName: claim, ReadOnly: readOnly}}}
+}
+
+// SealJob describes the Job that seals a captured point, with the run volume's point read-only.
+type SealJob struct {
+	Namespace, Name       string
+	Labels                map[string]string
+	Owner                 metav1.OwnerReference
+	PlatformImage, Broker string
+	DataSet, Backup       string
+	Tier                  string
+	Interval              time.Duration
+	SealConfigMap         string
+	RunVolumeClaim        string
+	Deadline              time.Duration
+	// ObjectSets are the point's object sets, whose credential copies the Job mounts read-only.
+	ObjectSets []sealObjectSet
+}
+
+// Build returns the seal Job.
+func (s SealJob) Build() (*batch.Job, error) {
+	if s.Broker == "" || s.Backup == "" {
+		return nil, errors.New("a seal Job needs the broker and its Backup")
+	}
+	setMounts, setVolumes := objectSetVolumes(s.Name, s.ObjectSets)
+	return platformJob{
+		Namespace: s.Namespace, Name: s.Name, Labels: s.Labels, Owner: s.Owner, Image: s.PlatformImage, Account: SealAccount, Process: "seal",
+		Args: []string{"worker", "seal", "--data-set", s.DataSet, "--tier", s.Tier, "--interval", s.Interval.String(),
+			"--backup", s.Backup, "--broker", s.Broker, "--point", "/point", "--seal", "/yoink/seal"},
+		Mounts: append([]core.VolumeMount{{Name: "seal", MountPath: "/yoink/seal", ReadOnly: true}, {Name: "run", MountPath: "/point", SubPath: "point", ReadOnly: true}}, setMounts...),
+		Volumes: append([]core.Volume{
+			{Name: "seal", VolumeSource: core.VolumeSource{ConfigMap: &core.ConfigMapVolumeSource{LocalObjectReference: core.LocalObjectReference{Name: s.SealConfigMap}}}},
+			runVolume(s.RunVolumeClaim, true),
+		}, setVolumes...),
+		Deadline: s.Deadline,
+	}.build()
+}
+
+// FetchJob describes the Job that restores a sealed point onto a Restore's run volume.
+type FetchJob struct {
+	Namespace, Name       string
+	Labels                map[string]string
+	Owner                 metav1.OwnerReference
+	PlatformImage, Broker string
+	DataSet, Point        string
+	RunVolumeClaim        string
+	Deadline              time.Duration
+}
+
+// Build returns the fetch Job.
+func (f FetchJob) Build() (*batch.Job, error) {
+	if f.Broker == "" || !digestPattern.MatchString(f.Point) {
+		return nil, errors.New("a fetch Job needs the broker and a point")
+	}
+	return platformJob{
+		Namespace: f.Namespace, Name: f.Name, Labels: f.Labels, Owner: f.Owner, Image: f.PlatformImage, Account: FetchAccount, Process: "fetch",
+		Args: []string{"worker", "fetch", "--data-set", f.DataSet, "--broker", f.Broker,
+			"--recovery-point", f.Point, "--point", "/point", "--fetch-out", "/yoink/fetch"},
+		Mounts:   []core.VolumeMount{{Name: "run", MountPath: "/point", SubPath: "point"}, {Name: "run", MountPath: "/yoink/fetch", SubPath: "fetch"}},
+		Volumes:  []core.Volume{runVolume(f.RunVolumeClaim, false)},
+		Deadline: f.Deadline,
+	}.build()
+}

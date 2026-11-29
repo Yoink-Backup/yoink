@@ -1,0 +1,792 @@
+# Reference
+
+## Overview
+
+This page is the reference of the program's commands, components and formats, one section per part. For what
+the parts are and how they fit, read [Concepts](concepts.md) first; for day-to-day tasks, [Operations](operations.md).
+
+## The backups' repository
+
+The backup platform writes every backup into a repository: a bucket of one region and one retention
+class, locked in compliance mode, which is also its catalog (`internal/repository`):
+
+```text
+<cluster>/<namespace>/<data set>/backups/<yyyy>/<mm>/<dd>/<run>/data/<nnnnn>.age   the payload in parts of at most 32 MiB
+<cluster>/<namespace>/<data set>/backups/<yyyy>/<mm>/<dd>/<run>/manifest.json     written last: what the backup is
+<cluster>/<namespace>/<data set>/records/<drill|restore>/<yyyy>/<mm>/<dd>/<run>.json
+```
+
+A run is named after its start in UTC (`20261124t101500z`). A backup counts once its manifest exists; nothing is ever
+overwritten or deleted. Each part is an [age](https://age-encryption.org/v1) file of its own, encrypted before it leaves
+the data's namespace to two recipients: the trust zone's escrow key, whose private half lies only in the hosting's
+escrow, and
+the namespace's key, which the broker derives from the cluster's restore master with HKDF-SHA-256 and which the
+scheduled restore tests use. The manifest holds no data and no secret: the data set, the run, the tier and schedule, the
+engine's and tool's versions, the recipients, and each part's size and SHA-256 with the plaintext's.
+
+## Storage permissions
+
+A hosting gives each of the platform's identities its own key and grants it only these actions on its buckets (S3
+action names). No key may delete a backup or change its retention: no `DeleteObject`, `DeleteObjectVersion`,
+`PutObjectRetention` or `PutBucketPolicy` on a repository, whose locks keep every object. Every identity that reads a
+repository reads stored versions too, since the objects repository's parts are read by their version ID.
+
+| Identity | Buckets | Actions |
+| --- | --- | --- |
+| The broker (the cluster's writer) | the in-region repositories, the objects repository included | `PutObject`, `GetObject`, `GetObjectVersion`, `ListBucket` |
+| The copier | the repositories a copy reads from (earlier copies' sites) | `GetObject`, `GetObjectVersion`, `ListBucket` |
+| The copier | the archive and snapshot buckets it copies | `GetObject`, `GetObjectVersion`, `ListBucket`, `ListBucketVersions` |
+| The copier | every copy's bucket at its site | `PutObject`, `ListBucket` |
+| The age reader | every repository it measures, in each region | `GetObject`, `GetObjectVersion`, `ListBucket` |
+| The catalog (`yoink-api`'s RecoveryPoints) | every repository, in each region | `GetObject`, `GetObjectVersion`, `ListBucket` |
+| The restore identity (`--offline restore`) | every repository, in each region | `GetObject`, `GetObjectVersion`, `ListBucket` |
+| The archive API (`yoink-api`'s StepLogs) | the cluster's log bucket only | `PutObject`, `GetObject`, `ListBucket`, `DeleteObject` |
+
+The broker's presigned requests act with the broker's key, so a seal's upload and a fetch's read of an object part
+need the broker's actions above: a fetch without `GetObjectVersion` on the objects repository fails its materialize
+step with `object storage answered 403`. A capture step's own binding (a procedure's source) is the data set's and
+is granted by its store, not by the platform.
+
+## The broker and the workers
+
+In a cluster the platform's steps hold no provider key (`internal/broker`, `internal/worker`). The coordinator's seal
+Job runs `yoink worker seal` in the data's namespace as the ServiceAccount `yoink-seal`, its fetch Job `yoink
+worker fetch` as `yoink-fetch`, each with a projected token of the audience `backup-broker`. The broker, the one holder
+of the cluster's writer key, checks the token with the API server (TokenReview): the namespace comes from the token, and
+only those two accounts count. It answers:
+
+| Request | Answer |
+| --- | --- |
+| `POST /v1/begin` | for a seal of a `Backup` that finished its capture: the run's ID, the recipients (the escrow key and the namespace's) and the part size |
+| `POST /v1/upload` | for a seal: one presigned PUT of a part or the manifest under the data set's place in the in-region repository (an object part of the point's object sets in the objects repository), signing `x-amz-checksum-sha256` and `If-None-Match: *`, never `Content-MD5`; only for a run of the last day |
+| `POST /v1/read` | for a seal its data set's newest point, whose object sets it may reuse; for a fetch the point an open `Restore` names: the manifest, a presigned GET per part and the namespace's key |
+| `POST /v1/objects` | for a fetch: a presigned GET per part of the objects the point its open `Restore` names references, in the objects repository (`--object-bucket`), by version, and the namespace's key |
+
+The broker signs nothing for the second region. The seal encrypts each part of the point before it leaves the namespace,
+uploads it and writes the manifest last. No tool's output is printed or recorded, since it may quote data.
+`yoink install <path>` copies the program into a volume, so a step's tool image runs it.
+
+## The copier and the age reader
+
+The broker names its object storage by `--region` and `--s3-endpoint <region>=<base URL>` (its host, the names below it
+and its port, and `--s3-path-style`), and has no default; the copier and the age reader take each store's endpoint, region
+and addressing from its `BackupStore`.
+
+The copier, the age reader and the drills follow the administrator's placement (`internal/placement`), which they read
+from the API server on every pass, so a changed plan needs no restart: each `BackupTier` names a `BackupPlan`, whose
+copies each name a `BackupSite` and a store class, which the site maps to a `BackupStore`, a bucket with its lock. A
+plan's one copy that reads from `capture` lies at the cluster's capture site, where the worker writes it; every other
+copy reads from earlier copies of the plan. A plan the runtime cannot follow (a missing site or store, no objects store
+at a copy's site, a retention longer than a store's lock) fails only the tiers that name it. The chart renders the
+cluster's part in `platform.json` (`internal/config`): the `cluster`, the `captureSite`, the `defaultTier` (for a point
+whose tier is gone), the `objectsClass` (the store class of the objects that points reference) and the other writers'
+buckets below. Their ServiceAccounts need `get` and `list` on `backuptiers`, `backupplans`, `backupsites`,
+`backupstores` and `retentionstrategies`. `yoink copier --check-placement <manifests>` reads the placement from a
+file of the cluster's rendered manifests instead, prints the work it plans per site and writes nothing; it fails when a
+plan or another writer's bucket cannot be followed.
+
+`yoink copier` (`internal/copier`, a CronJob) writes every copy of a point that its tier's plan names beyond the
+capture copy, unchanged, with its own key of the copy's site, its checksum and `If-None-Match: *`. It routes a point by
+the tier its manifest names (without case; a tier that is gone takes the cluster's default tier and counts as
+unplanned), and reads it from the first of the copy's sources that holds it complete. It sends no lock headers: the
+copy's bucket locks it with its default COMPLIANCE retention from the copier's write, and the reader checks that lock as
+at the capture site. A point is copied only once its manifest is at a source: its parts first, then, for shared bucket
+objects, every part of each object it references into the copy's site's objects store, then its manifest: the manifest
+gives the encrypted part count for each opaque object ID. It checks and changes no lock: a copy's lock starts with the
+copier's write, so it never ends before its source's, and a run references only copies within the reuse window, which the
+objects store's 60 days outlast by the run's retention. An older manifest that names only IDs can use counts from
+another source manifest of the same DataSet that reuses those IDs. Without a recorded count the replica stays pending:
+a listing alone cannot distinguish a complete object from one that lost its final part. Published historical points remain
+readable through their encrypted indexes. It never deletes or replaces an object. A copy that fails holds back only the
+copies that read from it alone. The records at the capture site go to every record copy of the plans. A copy added to a
+plan gets every point its sources still hold; a copy removed is no longer written, and what it holds expires under its
+locks. Each pass logs, per plan copy and site, how many points it copied, found present, left waiting and failed.
+
+The copier also copies archive buckets (`archiveBuckets` of the platform file, `internal/archivebucket`): locked buckets of
+another writer, such as a log archive, that only ever add objects below a prefix, one directory per source and one per
+event date (`<prefix><source>/<yyyy>/<mm>/<dd>/`). Such a bucket is its own in-region copy, so the copier writes its
+second copy straight into a remote bucket of its own (`remoteBucket`, locked `remoteDays` from each write), as backups of
+the platform's repository format with kind `archive-bucket`: one per 15-minute arrival window (the versions that arrived
+in it under the dates of its day, the day before and the day after, the window being closed for an interval first), and
+one per day for that day's late versions (dated up to 35 days earlier, or later than the day after). Each holds a tar of
+its versions, every entry with its source version ID in the PAX record `YOINK.source-version`, and its manifest names its
+scope, its window and how many versions it holds. A backup's run lies in its window's first half (a day's late one in the
+second half of the next day's first window), so the copier finds what it copied from a listing alone and needs no read
+right in the remote bucket; an attempt that failed takes the next run. The parts are encrypted to the recipients the
+cluster's broker names for the data set's namespace (`GET /v1/recipients`, which answers only `--copier`'s
+ServiceAccount, with the copier's projected token: `copier --broker`, `--token-file`): the escrow's and the namespace's,
+as a worker's. The copier reads the source with `ListBucket`, `ListBucketVersions`, `GetObject` and `GetObjectVersion`,
+and writes the remote bucket with `PutObject` and `ListBucket`; it reads at most four versions ahead of the tar. The
+reader measures both copies: in the main region, with its key of the source's site, when the source's newest object
+under today's and yesterday's dates arrived, beside the 15-minute window as its interval, and each of those versions'
+lock (a HEAD of the version) against `remoteDays`, and while nothing arrives there the newest it saw last, so its age
+grows; in the second region the backups like a repository's. `yoink --offline restore <namespace>/<data set> --bucket <region>/<remote bucket> --run <run>` writes a
+backup's tar and counts its versions against the manifest; `--verify-only` does the same without writing.
+
+The copier also copies snapshot repositories (`snapshotRepositories` of the platform file): another writer's locked
+bucket that holds, below `prefix`, the files its snapshots share, which the writer adds and deletes, and `latest`, the
+object it rewrites last with every new state. Each new state (its latest object written after the newest point, and
+unchanged while it was listed) becomes a point of the backups' repository in the second region, of kind
+`snapshot-repository`: its payload is a `bucket-index` of every current file, and each file is stored once, encrypted
+to the escrow's and the namespace's recipients (from the broker, as for archive buckets), under `objects/<id>/` of the
+data set's place in the second region's objects repository. A point references a stored copy only while
+`BucketObject.Reusable` says the copy's lock outlasts the point's and stores the file again otherwise, so no key needs a
+retention right. The copier holds no key that decrypts a copy: a copy's ID derives from the file's key and version, the
+day it was stored and an attempt number, and its parts, sizes and SHA-256 are in a clear description beside them
+(`objects/<id>/object.json`), which the copier reads back (`GetObject` on the data set's prefix in the objects
+repository) to reuse it. The reader measures the source's latest object in the main region (interval a day) and the
+points like every bucket point. `--offline restore <namespace>/<data set> --bucket <region>/<backups' bucket>
+--object-bucket <region>/<objects bucket>` writes each file at its key below `<run>.objects`, the repository as its
+writer reads it.
+
+An engine's restore test of a bucket point, such as a snapshot repository's, runs in two phases around the engine
+(`internal/pointdrill`), in one pod whose engine listens on its loopback only. `yoink point-files --data-set
+<namespace>/<name> --to <dir> --state <file> [--top <prefix>] [--smallest <prefix>]` writes a selection of the data
+set's newest point's files below `<dir>` at their keys, decrypted with the namespace's key from the broker (the drill's
+`POST /v1/drill/identity`) and each checked against its size and SHA-256, readable by the pod's group for an engine that runs as a user of its own: the
+files directly below each `--top` prefix,
+and below each `--smallest` prefix only the subdirectory whose files are the smallest together, so a throwaway target
+restores one of the engine's data sets from its metadata. The engine then checks what it restored and writes its checks
+into a file (`{"checks": [{"name", "result", "detail"}]}`, details only counts or short words), and `yoink
+point-record --data-set <namespace>/<name> --state <file> --result <file>` writes the drill record of both through the
+broker's grant; it passes only when the fetch and every check passed. Both read the first copy that the copier writes of
+the plan of the data set's tier (`--tier`, default: the cluster's default tier), with the reader's key of its site, and
+print only counts. A failed fetch writes its failure into the state and exits 0, so the pod goes on to
+`point-record`, which records the failed drill.
+
+`yoink archive-drill` (`internal/archivedrill`) is an archive bucket's restore test: it fetches the newest copy that
+holds a version (within three days) at every copy of its plan beyond the bucket, with the reader's key of the copy's
+site, one record per copy naming its `site`, decrypts it in memory with the
+namespace's key and checks every version of its tar against its source version by size and SHA-256, writing no
+decrypted byte. The broker hands the key and the grant of the drill's record only to `broker --drill`'s ServiceAccount and
+only for the data sets of `--drill-data-set` (`POST /v1/drill/identity`, `/v1/drill/record`). The record (type `drill`,
+with the copy's run, how long the test took and how old the copy's window was) lands in the data set's place of the
+records' repository, so the reader serves it as every restore test's; the drill prints only counts and exits non-zero
+when a version differs, is missing or the copy cannot be read.
+
+`yoink reader` (`internal/reader`) serves, from the stored backups, `yoink_newest_timestamp_seconds` and
+`yoink_interval_seconds` per data set and location (the site), and checks the lock of every new object of every
+store of the plans with a HEAD: COMPLIANCE mode, retained until its write plus its store's days within `--tolerance`, and no legal
+hold. `yoink_object_lock_wrong{dataset, location, kind}` counts the objects whose lock is `shorter`, `longer`, of
+another `mode`, or under a `legal_hold`; no series names an object key. From the records' repository it serves each data
+set's newest restore test (`type="drill"`) and restore (`type="restore"`) per location, with the data set's `tier` from
+the record: how long it took (`yoink_restore_seconds`, until the copy was verified, for a switch until the app was
+healthy; from the restore test's start or the `Restore`'s request), how old the restored data was
+(`yoink_restore_data_age_seconds`: from the backup's start, when pg_dump took its snapshot, to the restore test's
+start, the point in time the `Restore` asked for or else its request: the data a restore at that moment loses), whether it passed
+(`yoink_restore_passed`) and when it ended (`yoink_restore_timestamp_seconds`); it reads each record once, and
+a record without a tier has no series. On each poll the reader checks the current listing for each candidate
+manifest's payload keys and ciphertext lengths, and for every counted shared-object part. It reports the newest
+point with all those parts present at that site. The latest published candidate has its own location status of
+`Visible`, `MissingParts` or `Unverified` (`yoink_latest_point_visible` is 1, 0 or -1). A missing current
+part can still exist as a retained version. An older bucket manifest can use counts from another currently listed manifest of the same DataSet at that site.
+An unknown count leaves the candidate unverified. A malformed or inaccessible manifest leaves older runs eligible for inspection. During a store outage the reader
+rechecks the last confirmed candidate against the current listing and its cached manifest before reporting it.
+A complete listing establishes presence. A restore test decrypts the point and checks the recovered data. Both find the
+stores through the placement. For each data set the reader also serves the sites the plan of its tier keeps copies at
+(`yoink_copy_planned{dataset, location}`), how much later than its capture a point may reach each
+(`yoink_copy_delay_budget_seconds`: the copier writes after capture there times `copyBudgetSeconds` of
+platform.json), and how many failure domains hold a complete copy of its newest point (`yoink_point_domains`) against
+how many the plan requires (`yoink_required_domains`): an alert compares them without naming a site.
+
+Every identity's `--key-dir` (and `yoink-api`'s `--log-key-dir` and `--catalog-key-dir`) holds one directory per site, each with the files
+`access_key` and `secret_key`: a directory per site of the plans (`<key-dir>/region-a/`, `<key-dir>/region-b/`;
+the broker's writer only its `--region`'s), and for an archive bucket or snapshot repository whose source another key reads, the directory its
+`sourceSite` names (default: the capture site's). The hosting composes each site's key as its object storage needs it,
+and the program uses it as it is, read at every use, so a rotated key needs no restart. A Kubernetes Secret mounted with
+`items` (`path: region-a/access_key`) gives that layout.
+
+With your kubeconfig, `yoink backup|test <namespace>/<data set> --cluster <cluster>` starts a backup or a restore
+test now, as a `Backup` or a drill `Restore` made with your sign-in.
+
+Use `yoink status --cluster <cluster>` for a JSON inventory of registered DataSets and retained Restore requests. It reads with the permission to list those two resources. A procedure-bound DataSet shows its subject, inputs, procedure and current enrollment state. A registered procedure still needs a verified backup and restore test before it can report recovery coverage.
+
+Operators with a namespace Role can enter that namespace on the web status page, request `/api/v1/status?namespace=payments`, pass `{"namespace":"payments"}` to the MCP tool `backup_status`, or run `yoink status --cluster <cluster> --namespace payments`. These requests list only DataSets and Restores in that namespace with the caller's identity.
+
+
+## Web status and API
+
+Run one fleet console using `yoink web --fleet /etc/yoink/clusters.json`. The JSON array contains one object per cluster with a unique `name`, its HTTPS Kubernetes `server` origin, base64-encoded PEM CA bundle in `caData`. The inventory is public connection data supplied by the platform. Each request uses the signed-in operator's credential against the selected APIs. The root page combines activity, DataSets and restore history. Cluster and namespace filters apply to both HTML and `GET /api/v1/status`. An inaccessible cluster is identified independently of the results from its peers.
+
+Open **Runs** (`/runs`) to see every backup, restore test and restore in the scope: the Backups of procedure-bound data sets, every Restore. The list says for each run what it is, its data set, its outcome (with the platform's own words when it failed, and the running step), when it started, why (the schedule's slot, a tier's restore-test rule, or the person admission recorded) and how long it took. It filters by kind (`backup`, `test`, `restore`), outcome, starter (`by=schedule|person`), data set and day range (`from`, `to`), and sorts newest first, oldest first or problems first (`sort=oldest|problems`); every filter is in the URL, and a value the page does not know is shown as such. A run's page (`/clusters/<cluster>/namespaces/<namespace>/runs/<name>`, `#step-<n>` opens one step) has one layout for both engines: the outcome (running with its step, failed with the step and the platform's message, or what the run left), why it started (who asked and their reason, or the tier rule and its slot) and when the next slot after now is, what it backs up or restores and where it is defined, its steps grouped by phase with each step's Job (command, identity, image, limits), its attempts (Pod, start, duration, exit code) and its newest attempt's log, which grows while the step runs and, once its Pods are gone, is the log the platform kept (a StepLog of the archive API, shown to who may read Pod logs in the namespace), then the same from a terminal and the run's object. A failed run and each failed step say in plain words what happened and what to do, from the failure class the platform records and its shared catalog, besides the platform's own message; a failure without a class says so. The page lists the Events on its run, and a data set's details the Events on the data set, newest first and verbatim, but only to a person who may `list` `events` in that namespace (`SelfSubjectAccessReview`); anyone else reads one sentence saying that the steps or the data set's status carry the same facts. Where the platform records a fact nowhere (the frozen definition, a step's log after its Pod is gone), the page says so in one sentence. The Restores list of earlier versions and its record links (`/restores`, `#restore-<namespace>/<name>`) and the run details (`/runs/detail?…`) lead to the Runs and the run's page. The target API authorizes each read of a run, its Jobs, Pods and logs with the person's own token, and a Job's environment is never shown. Every page has the same frame: a sidebar with the main menu (Overview, Data sets, Runs, Recovery points; below 860 px a drawer behind the menu button) and a scope bar that stays at the top with the cluster, the namespace and the person menu. A list carries its scope in its query (`/datasets?cluster=<cluster>&namespace=<namespace>`); a list of one cluster is that cluster's page with its actions, and the namespace select waits for a cluster. Links to a cluster's own lists from earlier versions (`/clusters/<cluster>/datasets`) open the same list. A choice of cluster or namespace made with the pointer applies at once, one made with the keyboard on Enter or when focus leaves the select; a new scope opens the page's section's list in it. Only an object's page has breadcrumbs (section, cluster, namespace, object), and the menu marks its section. The person menu names the signed-in person and their groups as the cluster sees them (`SelfSubjectReview`), says what they may do in the page's cluster and namespace (`SelfSubjectAccessReview`), and holds the appearance (the system's, light or dark), which stays in this browser. The Overview shows health tiles (failed, overdue against the data set's interval, copy issues), the live activity with a tile that counts the runs running now and opens them in Runs, and only the data sets and restores that need attention (failed, overdue, a copy issue; a run that runs is activity, no problem), or one line saying that none does; a selected tile filters that list. Where a data set has no result or copy yet, its cell says so. The stores without a backup tier are listed only where the console reads a store inventory, and say why when there is none to show. Each data set has a page of its own (`/clusters/<cluster>/namespaces/<namespace>/datasets/<name>`, `?tab=points`, `?tab=runs` or `?tab=events` for its other tabs), named like the data set in its title, heading and last breadcrumb, with the Data sets entry of the menu marked. It opens with the data set's state and why, linking the run that decided it and the one in progress. Its Summary shows the last backup and restore test with why each started, when the next ones are due and why then (as the coordinator records them on the DataSet with the tier rule that decided, in slots counted from midnight UTC, and counted from the tier's cadence and rules where it records none), the slot that waits for an unfinished run or passed without a backup because of one, naming that run, the newest recovery point, the copies per site and the tasks it supports; Recovery points lists its points; Runs lists its runs; Conditions and events shows its conditions and Events verbatim, the Events only to a person who may list them in its namespace. A tab the link names that the page does not have is reported, and the summary is shown. Its header offers **Back up now**, **Test a restore** and **Restore beside**, each a form with its own URL (`?do=backup`, `?do=test`, `?do=beside`, the last two with `&point=<id>` for a chosen sealed point, of its Backups or of the repositories), and a running run's page offers **Stop** (`?do=stop`). A form says what will happen, whether you may do it (the cluster's `SelfSubjectAccessReview` with your sign-in) and, when not, the missing right and the group that holds it, so you can ask to join it or send the link to someone in it; it takes your reason, which the run shows, shows the same from the command line, kubectl and MCP, and opens the run once sent. A procedure-bound data set's backup is a `Backup` with `trigger: request` created with your identity, and Stop sets the run's `spec.stop`; the run's page then says who stopped it and why. Which group holds which right comes from the platform's map, a JSON object from `<verb> <resource>.<group>` to a group name, read at start from `--right-holders` (default `/etc/yoink-rights/holders.json`, which the chart mounts from `web.rightHolders`); without the file the forms say that the console is not told who holds a right. **Data sets** is a view of its own (`/datasets`, of one cluster with `?cluster=<cluster>`) and keeps the scope when you switch views. Its table has a row per data set: its state, tier, last backup (a running one with its step), next backup, last restore test and newest point; it lists problems first and sorts by column. State chips (`?status=fail|late|copy|ok|off|running`), a tier and a kind select (`?tier=`, `?kind=`) and the search (`?q=`) filter it at once. A row's name opens the data set's page, where its details and actions are; a link to `datasets#dataset-<namespace>/<name>` from earlier versions opens that page, and live updates keep focus and a row the filters no longer match, dimmed. Every filter is part of the page's URL, so a copied link shows its receiver the same scope, rows, order and choices; a namespace without readable records or an unknown filter value is reported in the scope bar instead of being replaced. A procedure-bound DataSet shows its newest Backup (phase, age, the sealed point and a link to the Backup's run page) and its newest scheduled restore test, and is overdue against its tier's cadence (`BackupTier` `captureEvery`); one without results shows "No results yet", never OK. Reading these needs `get`, `list` and `watch` on `backups` and `get` on `backuptiers` in addition to `datasets` and `restores`; without them the console shows the Backups as not readable. Operators with namespace-only access can open a known namespace from the access prompt.
+
+
+A fleet entry can set `logExplore` to `{"origin":"https://grafana.example.org","dataSource":"loki"}`. The Runs page then links to archived worker outcomes in that cluster and namespace. Each run links to its pod logs over its execution window. Grafana applies the operator’s sign-in and its own log retention. The console sends no credentials to Grafana.
+
+Each DataSet links to the cluster that owns it under `/clusters/<name>/`. The cluster path also scopes watches, recovery points, exports and action forms. With actions enabled, a submission goes only to that cluster's API and must pass its usual authorization and admission checks. A deployment can attach a distinct signed point catalog per cluster through the entry's `catalog` setting. The fleet root accepts no job submissions. Use a separate recovery environment and the offline CLI when the central console is unavailable.
+
+`yoink web --cluster <name>` serves the local cluster's backup status at `/` and the same view as JSON at
+`GET /api/v1/status`. The data set list shows each procedure-bound DataSet's tier, its newest backup and restore test,
+and its next ones. Restore history lists retained Restore requests with their steps, times and record keys. All times on the page are UTC.
+
+The Yoink! Ribbon Lift mark shows a cobalt magpie lifting a gold cassette by its tape on warm ivory (`#FFF5DF`).
+The activity board shows running backups, restore tests and restores with their reported phase, step and elapsed time.
+Select a run to inspect its record. From a DataSet, open its latest retained Restore, or follow a Restore back to its source DataSet. Links track resource identity and report when a linked record has left the view.
+Filter the data sets and restore history by name or namespace. Recent changes to
+phases and steps are announced beneath the board, including terminal outcomes.
+Every page follows the platform through one server-sent event stream (`GET /events`) scoped like the page, which watches the DataSets, Restores, Backups and the Jobs of their steps in that scope with the person's token from the versions the page was read at. A change makes the page read itself again and patch what differs in place, keeping scroll position, focus, open rows, form input and a list's order while the pointer or focus is in it; a row the filter no longer matches stays dimmed until the filter changes. Without the stream for 5 s the scope bar says "Live updates interrupted · retrying" and relative times stop counting; on reconnect the page reads itself again. Leaving a page closes its stream first, so nothing on the way out shows an interruption. A resource the person may not watch is not followed.
+
+Each request needs the person's Kubernetes-audience bearer token in the Authorization header. Kubernetes authenticates
+the token and authorizes both lists. The server connects directly over TLS to the local Kubernetes Service IP and port,
+using the public CA bundle mounted at `--kube-ca` (default `/etc/yoink/kubernetes/ca.crt`).
+Mount the cluster's `kube-root-ca.crt` ConfigMap there and disable ServiceAccount token automounting.
+Open **Recovery points** (`/points`, `?dataset=<name>` with a namespace for one data set's) to see what you can restore from. The console reads the points with your sign-in from the archive API's `recoverypoints` (yoink-api), which lists what the repositories hold, so a point stays listed after its Backup is gone and after its data set is deleted. The list groups the points by data set, newest first, with each point's size, its copies per site with their state (complete, parts missing, not checked; missing where the plan of the point's tier names a site without a copy, unplanned where a copy lies at a site no plan names) and the date their lock ends, and the run that made it; the points of data sets that no longer exist follow under their own heading. A data set's page lists its own points on its **Recovery points** tab (`?tab=points`). A point's page (`/clusters/<cluster>/namespaces/<namespace>/datasets/<name>/points/<run>`) shows what it holds (the store, its ID and digest, and its files with size and SHA-256), where its copies lie and until when they are locked, and how it was made (the run, the program version and the engine). It offers **Test this point** and **Restore beside the live data**, the data set's forms with the point chosen, only when a registered DataSet of that name protects the store the point was taken of; otherwise it says why: no DataSet (recreate the store, and its DataSet comes back), another store, a DataSet that is not registered, or a point that records no store or no ID. Without the right to list `recoverypoints`, or while the archive API does not answer, the views say so.
+
+The browser route needs an internal ingress that signs the person in and supplies their token. A procedure restore form carries the UID and generation of the displayed DataSet. On submission, the console asks Kubernetes to dry-run the Restore as the operator and compares the admitted registration to the form. It sends that complete admission binding with the real create. A stale tab can reopen the current DataSet, and a duplicate request name links to the existing request.
+
+The JSON field `inventoryScope` is `registeredDataSets`. A missing tier means the enrollment has yet to report it.
+Stores without a DataSet have no entry. Scheduled test history covers the latest test
+reported on each DataSet. Earlier drill records live in the repositories. The server reads only DataSets and Restores
+and displays neither Kubernetes Events nor the contents of stored records.
+
+## Verify retained recovery assets
+
+Use the offline verifier to check the publisher and content of a retained boot or runtime asset against an independently provisioned key. [Recovery asset approvals](recovery-asset-approval.md)
+
+## Acquire a declared runtime before capture
+
+For an in-cluster acquisition Job, supply a frozen `BackupRuntime` or `ClusterBackupRuntime` and the independently approved digest of that JSON file. Run the platform binary in the pinned registry-tool image with `crane` on PATH, read-only registry credentials scoped to the approved repositories, and private writable staging storage. Mount each retained OCI medium read-only.
+
+```sh
+yoink materialize-runtime --runtime /plan/runtime.json --digest sha256:<declaration-digest> \
+    --bundle /media/primary --bundle /media/remote --stage-in /work
+```
+
+The job tries `spec.image.sources` in declaration order. For a registry entry it pulls the exact platform manifest with crane and independently verifies the manifest, config and every layer while building the output layout. At the retained bundle entry it tries the mounted media in their supplied order. An incomplete source is discarded. The command prints the first verified layout path to stdout and reports each attempted source on stderr. The caller owns the output directory and retains its blobs with the recovery point. `--source-timeout` bounds each acquisition and verification attempt. Use a TLS registry DNS name for addresses that crane would otherwise contact over plain HTTP. The job stages bytes only. Restore execution uses its separate grant and one-use attempt. The offline reader continues to verify layouts directly with the platform binary.
+
+## Verify a recovered procedure image
+
+Before importing a recovered Linux procedure image, the notebook binary can check its local
+OCI content against a platform-specific manifest digest obtained from trusted recovery material:
+
+```shell
+yoink --offline verify-runtime --layout ./recovered-image --digest sha256:<manifest-digest> --platform linux/amd64
+```
+
+Use the resolved single-platform image digest. The reader preserves the original OCI or Docker Distribution schema 2
+manifest and its media type. Docker schema 2 images must supply ordinary gzip layers in the recovery bundle.
+The command checks the image configuration, platform and size and SHA-256 of every stored layer
+without fetching missing data. It reads the bytes in their stored compression format. The runtime
+importer must also validate the uncompressed filesystem when it imports the image. This check
+assumes the expected digest is already authenticated and does not execute the image.
+
+To prepare bytes for import, give the notebook the recovered layouts in preference order and a private scratch directory on the recovery machine.
+
+```shell
+yoink --offline stage-runtime --layout ./primary-media/image --layout ./offsite-media/image \
+  --digest sha256:<manifest-digest> --platform linux/amd64 --stage-in ./private-scratch
+```
+
+The command prints the new OCI layout path after it has copied and checked the pinned manifest, configuration and every layer. It reports rejected sources on standard error and stops at the first complete copy. The layout contains only the pinned image and is independent of subsequent changes to the source media. Import from the returned path and remove it after the drill. Use access-controlled scratch throughout the import.
+
+For a guest that imports OCI archives, add `--format oci-archive` to the same command. The returned directory contains a private `image.tar`. The binary writes each distinct blob directly into the archive as it verifies the bytes, so scratch space only needs to hold the archive. A failed source leaves no archive. Import the archive by its pinned manifest digest. Guest boot media, native replay commands and target isolation are supplied separately.
+
+## Generic S3 recovery stores
+
+For disaster recovery, escrow a signed site inventory and keep the inventory signing public key in an independent recovery kit. Both status and restore accept the same inventory.
+
+```shell
+yoink --offline status --inventory sites.dsse.json --inventory-key recovery-root.pem
+yoink --offline restore shop/orders --inventory sites.dsse.json --inventory-key recovery-root.pem --cluster staging --run 20261126t120000z --to /recovery/orders
+```
+
+The DSSE v1 envelope has payload type `application/vnd.yoink.recovery-inventory.v1+json` and an Ed25519 signature. Its payload supplies version 1, an RFC 3339 `issuedAt` and a nonempty `sites` array. Each entry has a unique `id`, a `state` of `active` or `retired`, and a `store` object in the profile format below. Retain former locations while they can hold recovery points. The reader authenticates and validates the complete inventory before loading credentials or contacting any site. It searches both states and reports the signed issuance time and payload SHA-256. Record this digest with the independently maintained recovery instructions when approving a site inventory. Pass it as `--inventory-digest sha256:<hex>` during recovery to reject an older signed inventory that omits a site. The digest covers the decoded DSSE payload bytes and stays valid when the same payload is re-signed. Freshness depends on keeping the independent record current. The store reader credentials and decryption identities travel separately. Signing an inventory authorizes site discovery only.
+
+Pass a trusted local store profile with `--store /path/to/remote.json` to either `--offline status` or `--offline restore`. Supply each site that may hold the point. The file selects an HTTPS origin, a SigV4 signing region, a bucket, an addressing style (`path` or `virtualHosted`) and the reader's credential profile.
+
+```json
+{"version":1,"endpoint":"https://s3.example","region":"west-1","bucket":"recovery-data","addressing":"path","credentialProfile":"REMOTE"}
+```
+
+Provide the named profile's `YOINK_STORE_REMOTE_ACCESS_KEY` and `YOINK_STORE_REMOTE_SECRET_KEY` through the recovery operator's environment. This profile accepts a two-part S3 access key. Each site can use independent credentials. Distribute endpoint profiles through a trusted recovery channel since they determine where the program sends signed requests. For a private CA, provision it in the notebook trust store. With an unavailable site, restore requires an explicit cluster and reports partial coverage. Existing provider bucket arguments may be used alongside store profiles.
+
+### Recover an attested repository point
+
+An operator with an independently held point attestation can recover an exact historical repository manifest and its encrypted parts, even when the current object versions disappeared. Supply the requested DataSet, the point attestation, its independently trusted public key, the recovery locations and an encrypted output directory.
+
+```console
+yoink --offline restore shop/orders --point point.dsse.json --point-key capture-authority.pem --inventory sites.dsse.json --inventory-key placement-authority.pem --to /recovery
+```
+
+When recovering a named Restore, add `--point-id` with the SHA-256 ID of its signed point or coordinated set. The reader authenticates the supplied envelope and compares the digest of its payload before opening the recovery stores. It can assemble that exact point from any available site in the trusted inventory. The same option applies to `--offline restore-set`.
+
+The DSSE purpose is `application/vnd.yoink.repository-point.v1+json`. Its payload contains `version: 1`, the repository DataSet identity (`cluster`, `namespace`, `name`), the exact repository `run`, `manifestSize` in bytes and `manifestSHA256` as standard padded base64. The recovery authority must attest the verified manifest at capture or import. Distribute its verification key independently of the repositories. The restore checks the signature and requested identity before obtaining credentials, searches every configured site's retained versions for the signed manifest, and checks the encrypted parts by length and checksum. Different sites can supply different parts. An explicit `--run` or `--cluster` must agree with the attestation. The point proves the content identity of this repository backup. Cross-DataSet consistency, eligibility for a particular retention tier, and authorization to cut over a live target require separate evidence.
+
+A retained Kubernetes Restore can supply the point directly to either offline command. Choose **Download recovery request** on its console record or export it with kubectl while the API is available. The download checks your Kubernetes read permission on that exact Restore and includes its source binding. Keep the export with the recovery material.
+
+```sh
+kubectl -n shop get restore orders-drill -o json > restore.json
+yoink --offline restore --restore-request restore.json \
+    --history history.json --receipt history.dsse --history-key history-authority.pem \
+    --point point.dsse --point-key point-authority.pem \
+    --inventory sites.dsse --inventory-key inventory-authority.pem --to /recovery
+```
+
+The reader checks the history receipt for the original cluster, namespace, DataSet name and UID. The signed history must contain the requested digest and the point authority must attest the corresponding bytes. An explicit source on the command line must agree. For a coordinated set, use the same request and history options with `restore-set` and its expected members, set ID, consistency receipt and trust keys. The export supplies recovery intent only. Store access and decryption still use the operator's independent credentials. The two offline commands write recovered files to the chosen directory. Application startup and live cutover have their own authorization and execution paths.
+
+To test one repository's copy, add `--data-site <inventory site ID>` to a restore with a signed point or signed set and a signed recovery inventory. Use the immutable point selected by the drill. The reader opens only the named site's credential profile. All manifests, encrypted payloads and referenced bucket parts must be readable there. A missing dependency fails the check even when a peer could supply it. Ordinary recovery searches all inventory sites.
+
+### Preview a tier's retention windows
+
+Export the cluster-scoped BackupTier, its BackupPlan and its RetentionStrategy together as a Kubernetes JSON List.
+The preview resolves the tier's two references and maps each selected copy to its site and store class.
+
+```sh
+yoink --offline plan-retention shop/orders --cluster staging --dataset-uid "$dataset_uid" \
+  --tier daily --catalog policies.json --journal seals.json --cutoff 2026-11-30T23:59:59Z
+```
+
+The journal is for one DataSet. Each row carries the immutable point or set digest, its seal time, all member
+consistency cuts and the earliest applicable disposal ceiling when one exists. Supply the complete seal journal
+through the cutoff, including points that subsequently disappeared from storage.
+
+```json
+{
+  "version": 1,
+  "dataSet": {"cluster": "staging", "namespace": "shop", "name": "orders"},
+  "dataSetUID": "original-uid",
+  "points": [{
+    "id": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+    "sourceCuts": ["2026-11-01T00:00:00Z"],
+    "sealedAt": "2026-11-01T06:00:00Z",
+    "disposeBy": "2026-12-01T00:00:00Z"
+  }]
+}
+```
+
+The calendar/v1 engine picks the earliest seal in each UTC day, ISO week, month or year, with the digest breaking ties.
+Recovery duration starts at the earliest member cut. Overlapping windows on one named copy use the longest duration.
+Hours and days are elapsed UTC time. A year advances the UTC calendar year, so February 29 rolls to March 1 in a
+non-leap year. A conflict with the ceiling or a window that elapsed before sealing is reported in the JSON and exits 1.
+The output identifies both input files by SHA-256. This is an offline policy calculation with operator-supplied inputs.
+An issuer must authenticate journal completeness and policy provenance, and a placement controller must verify each
+store's locks, replication lag and disposal bounds before writing.
+
+### Plan a scheduled restore test
+
+For a scheduled restore test, select from the signed expected placement history at the scheduled cutoff. The planner runs without credentials or network access. A history issuer must derive this file from sealed points and their effective placement policies, including placements that have gone missing. Reconstructing it from the surviving objects would hide those losses.
+
+```sh
+yoink --offline plan-drill shop/orders --cluster lab --dataset-uid "$dataset_uid" \
+  --cutoff "$scheduled_cutoff" --history history.json --receipt history.dsse \
+  --history-key history-authority.pem --select latest --select oldest
+```
+
+The receipt's DSSE payload type is `application/vnd.yoink.drill-history.v1+json`. Its version-1 JSON payload binds `dataSet` (cluster, namespace, name), `dataSetUID`, `cutoff`, `windowStart`, `maxCaptureGap`, `restoreBudget`, the exact `historySize` in bytes and `historySHA256` (`sha256:<lowercase hex>`). Times use RFC 3339 and durations use Go duration syntax. The separate history is a JSON array of at most 32 MiB. Each row has the following shape.
+
+```json
+{"id":"sha256:<signed point or coordinated-set payload digest>","sourceTime":"2026-05-01T12:00:00Z",
+ "copies":[{"site":"replica","class":"online","from":"2026-05-01T14:00:00Z","until":"2026-05-31T12:00:00Z"}]}
+```
+
+For each point and site the issuer supplies the effective window at this cutoff. It accounts for every dependency needed to recover there, including tools. `online` and `cold` are the allowed classes. The planner selects the oldest or latest expected online source time across sites, breaking ties by immutable payload digest. It emits a target for each selected point and applicable site. Identical selections share one target per site. Missing sites remain in the plan. Cold-only placements do not trigger a recall.
+
+The JSON includes gaps between expected online source times and the latest safe start for each selected site. A gap or missed start produces the plan and a nonzero exit. A scheduler must retain the original cutoff, output, inputs and failures, and separately record actual site access, native replay, application checks and cleanup. To read a selected target, pass its `pointID` as `--selection-digest` and its `site` as `--data-site` to the existing signed-point `restore` or signed coordinated `restore-set` command. The reader checks the pin before requesting store credentials. The command plans work and provides no proof of a successful restore.
+
+This checks the selected site's point data. An application drill also needs the approved execution kit, native restore, application verification and disposal evidence. Kit media supplied with `--kit-media` are separate from the data-site selection. The caller selects an eligible online site from the tier policy.
+
+### Audit retained object versions
+
+An independent reader can check the versions listed for a point at one site. Give it reads of exact version metadata, version legal hold and the version listing for the required keys.
+
+```sh
+yoink --offline audit-versions --point-digest "$point" \
+  --inventory sites.dsse --inventory-key sites.pub --data-site site-b \
+  --receipt audit.dsse --audit-key verifier-policy.pub --objects versions.json
+```
+
+The DSSE payload type is `application/vnd.yoink.version-lock-audit.v1+json`. Version 1 names the `pointDigest`, `site`, absolute `bucketURL`, signing `region`, `recoverThrough` and optional `disposeBy`. It authenticates `objectsSize` and `objectsSHA256` of a detached array of exact `key` and `versionID` pairs. Use separate batches where version deadlines differ. The issuer must account for every data-bearing version, including dependencies shared with other points. The audit needs an explicit OFF legal hold and a COMPLIANCE lock through the recovery deadline. It checks a missing HEAD against the complete version listing. A denial, a conflicting observation or unavailable metadata leaves the version unverified. [S3 version listing](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectVersions.html) · [S3 version legal holds](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObjectLegalHold.html)
+
+Each JSON line identifies the point, site, both input digests, object index and observation times from the reader’s clock. An unavailable check identifies the failed lookup and its HTTP status when known. Missing data during its recovery window, a short lock, a lock extending beyond disposal, a legal hold or presence at the disposal deadline produces a finding and nonzero exit. Absence first observed after the disposal deadline also produces a finding because the deletion time is unknown. Retain dated results from each required site independently. A passing observation applies to its listed versions and observation time. It cannot establish catalog completeness, future provider sweep latency or physical erasure.
+
+### Temporary access to archived versions
+
+Use the generic S3 `archive-recall` command for an explicitly selected archive site. It reads a signed list of the exact object versions needed by a point or coordinated set. Ordinary restores and scheduled online drills do not request recall. Leave an archive site unassigned until its region and a locked-version recall have been qualified.
+
+```sh
+yoink --offline archive-recall --inventory sites.dsse --inventory-key sites.pem \
+  --data-site archive --point-digest "$selected_point_digest" --objects versions.json \
+  --receipt recall.dsse --recall-key recall-authority.pem
+```
+
+The default operation checks state. Add `--request-days 2` to request temporary retrieval of versions reported as archived, with credentials authorized for S3 RestoreObject. Re-run the read-only operation to check progress. A provider acknowledgement or an already-in-progress conflict results in `pending`. A later version-specific HEAD must report that the data are available. Partial failure leaves any accepted recalls observable on retry. The reader never requests permanent restoration. Verify the exact recovered contents using the normal signed-point restore.
+
+The DSSE payload type `application/vnd.yoink.archive-recall.v1+json` authorizes a version-1 batch. Its fields are `pointDigest` (SHA-256 of the signed point or set payload), `site` (inventory ID), `bucketURL` (the resolved HTTPS bucket URL with the configured addressing style), `region` (signing region), `maxDays` (positive temporary-access limit), `requestBefore` (RFC 3339 request deadline), `objectsSize` and `objectsSHA256`. The detached JSON file contains an array of objects with `key` and `versionID`, up to 32 MiB per batch. Supply every required batch for the point. Both inventories must refer to the same store. The batch issuer must include retained dependencies such as shared payloads and tool layers. JSON lines identify the batch digest and zero-based index for each result. Any pending, archived, missing, denied, unreachable or unverified version yields a nonzero exit. These records describe temporary availability. The restore reader verifies content after recall. Lock evidence comes from the site lock audit. [S3 RestoreObject protocol](https://docs.aws.amazon.com/AmazonS3/latest/API/API_RestoreObject.html)
+
+
+
+### Recover coordinated repository points together
+
+```console
+yoink --offline restore-set --set paired.dsse.json --set-id release-cut-7 \
+  --set-key consistency-authority.pem --evidence coordinator-receipt.json \
+  --member example/shop/orders --member example/shop/files \
+  --inventory sites.dsse.json --inventory-key placement-authority.pem --to /recovery
+```
+
+Use an independently trusted consistency authority and the member list required by the recovery procedure. A set uses DSSE purpose `application/vnd.yoink.repository-point-set.v1+json`. The signed JSON holds `version: 1`, `id`, `evidenceSHA256` (the literal coordinator receipt's SHA-256 prefixed with `sha256:`) and `members`, an array of repository-point payloads in recovery order. The authority vouches for a compatible application cut. The program matches the receipt bytes, exact set ID and complete requested membership before reading stores. Supply a separate `--identity` file for each required escrow scope, or allow the interactive prompt for a shared identity.
+
+The command verifies and retrieves every member on private scratch beneath the named encrypted output parent. On success it prints the new `ready` directory, with a member list and numbered directories in signed order. A failed restore removes the scratch it created. An interrupted process can leave a private `partial` directory, which is ineligible for use. Publishing a set of files is distinct from applying an application's restore procedure and verifying its target.
+
+## Restore without the platform
+
+With nothing but a provider key that may read the bucket (the restore identity's one-day key) and the escrowed key, which
+goes in through a pipe from the hosting's escrow and is never shown:
+`<print the escrowed key of the zone> | yoink --offline restore … --identity /dev/stdin`.
+
+```shell
+export AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=…   # or leave them out and type them when asked, without echo
+stores="--s3-endpoint region-a=https://s3.region-a.example.com --s3-endpoint region-b=https://s3.region-b.example.com"
+yoink --offline status $stores --bucket region-a/<bucket> --bucket region-b/<bucket>
+yoink --offline restore <namespace>/<data set> $stores --bucket region-b/<bucket> --to <dir on an encrypted disk> [--at <time>]
+```
+
+Every `--bucket <region>/<bucket>` is read at its region's `--s3-endpoint <region>=<base URL>`, by the bucket's own host
+name (`<bucket>.<host>`), or by path (`<base URL>/<bucket>`) with `--s3-path-style`; the program knows no object storage
+of its own.
+
+To verify a stored copy without writing decrypted files, replace `--to <directory>` with `--verify-only`. The reader checks the encrypted parts, decrypts them in memory, and checks the full plaintext size and SHA-256. For the `bucket-index` payload format it also reads and verifies every referenced object, whatever application produced the index. To qualify one site independently, select only its bucket or supply its `--data-site` with a signed point and inventory. A multi-site verification can draw parts from different sites. An application restore test additionally runs the procedure's restore and verification steps on an isolated target.
+
+For recovery from multiple sites, repeat `--bucket` and specify `--cluster`. The reader selects the newest
+visible run across the listed sites. Use `--run <run ID>` to pin a specific point for a retry or a drill.
+When one listing fails, the reader reports the gap and requires an explicit cluster to avoid an ambiguous selection.
+It compares readable copies of the selected manifest before restoring and rejects conflicting manifests. If the
+selected payload fails verification at one site, it tries another copy of that same run. A different run cannot
+satisfy the request. Check the reported region and bucket for the copy actually restored.
+
+`status` lists every data set's newest backup per bucket. The key is used as it is; buckets that need different keys are
+named with a `--store` profile each. `restore` takes the newest complete backup at or before
+`--at`, checks every part against the manifest before it decrypts it, asks for the escrowed key (or reads it from
+`--identity <file>`), refuses a backup that is not encrypted to that key, and writes the plaintext (a procedure point's
+tar, `.tar`) and a copy of the manifest into the directory, readable only by you; it never overwrites a file. It refuses
+the earlier engine's payload formats (`pg_dump-custom`, `tar-tofu-state`, `artifact-keeper-tar`), which are retired with
+it. A snapshot repository's backup writes its index
+(`.index.json`) and its objects into `<run>.objects/`, each file checked against its size and SHA-256; its objects come from
+the objects repository of the copy's region, named with `--object-bucket <region>/<bucket>` beside that region's
+`--bucket`, or as `objectBucket` of a store profile (also a signed inventory site's), on its endpoint and with its
+credentials. Files use their keys as paths. If keys collide as paths, all files are
+numbered starting at `00000001` in index order and the index gives the original keys. A part
+is found by its key, since the second region's copy has version IDs of its own, as the one version of that key that is
+no delete marker. A key that would lead out of that directory writes nothing at all.
+
+## Public interface
+
+The command names, their arguments and exit codes and the formats of the backups' manifests that the program reads are the
+interface; an incompatible change needs a major version. Exit codes: 0 done (a warning included), 1 a
+step failed, 2 usage error. The repository's layout and manifest (format 1), the annotations the program sets and the record's
+schema (`yoink.restore/v1`) belong to the interface too, and so does the platform's API (`backup.yoink-backup.org`).
+Below 1.0 a minor version may drop a part of it once nothing needs it any more.
+
+## Yoink! enrollment qualification
+
+Before rollout, an operator can preview registration decisions using their Kubernetes identity.
+
+```sh
+yoink preview-enrollment --cluster staging --context staging --policy postgres-policy.yaml
+```
+
+The optional YAML or JSON proposal replaces a live policy of the same name for this evaluation. All other active policies still participate. The report identifies the subject, policy, tier and registration decision. It lists unserved subject kinds and distinguishes a prospective registration from a name already occupied by another DataSet. When `bindingAPIServed` is false, the preview can still inspect existing v1alpha1 registrations. Running the preview changes no resources and starts no jobs. Coverage still needs independent backup and restore evidence.
+
+The in-cluster `enrollment --cluster <installation-name>` command reads every admin-owned v1alpha2 BackupEnrollmentPolicy and discovers matching Kubernetes instances through the metadata API. It registers eligible subjects as v1alpha2 DataSets. Supply `--once` for one reconciliation. The default interval is one minute. Install the procedure, enrollment and procedure-bound DataSet schemas first. Use a service account with list access to policies and DataSets, get access to the selected procedures and namespaces, list access to the selected subject resources, create access to DataSets in the target namespaces and update access to their status. Kubernetes authorizes list requests to subject kinds even for metadata-only reads. Restrict those permissions to the selected kinds and namespaces.
+
+An instance annotation wins over a namespace annotation and the cluster default. A policy's `instanceTierAnnotation` and `namespaceTierAnnotation` each name an annotation key (`key`) whose value chooses the subject's tier by a BackupTier's exact name, in the same order: the subject's own annotation, then its namespace's, then `tierAssignment`'s `byCluster` and `otherwise`. A value that names no BackupTier leaves the DataSet `InvalidAnnotation`, and a changed annotation changes the DataSet's tier at the next pass. The administrators define the BackupTiers; an operator only chooses one. With a tier annotation the service account also needs list access to `backuptiers`. An opt-out retains the DataSet, source UID and prior points. Conflicting policies, occupied names, missing inputs, replacement of a previously registered UID, and a procedure that does not accept the subject prevent automatic registration or appear as an enrollment finding. Where a policy requires an explicit DataSet, the operator supplies the subject, local inputs and procedure. A procedure-bound DataSet can have a different name from its subject.
+
+`status.enrollment` records the decision, policy, tier and source UID where applicable. The registration controller starts no jobs. An executor must independently check current policy, resource identity, procedure and binding grants before acting.
+
+## Coordinate procedure runs
+
+`yoink coordinator --cluster <name> --journal <namespace> --image <repository@sha256:…> --isolation-probe
+<name>=<host>:<port>` runs in each cluster and executes procedure-bound DataSets without a person or a harness.
+Replicas elect one leader through a Lease in the journal namespace, the platform's protected namespace for frozen
+catalogs, approvals and step tickets. Each replica serves `/metrics` and `/healthz` on `--listen` (default `:9090`); the
+leader sets `yoink_coordinator_pass_timestamp_seconds` whenever a pass listed every run and moved each one once, so
+a rollout's health check can require a recent pass.
+
+- **Scheduling.** For every Registered DataSet the coordinator creates one `Backup` per slot of its tier's `captureEvery`
+  (slots are aligned to the Unix epoch in UTC), named `<dataset>-<yyyymmddthhmmz>`. While a DataSet's previous run is
+  unfinished, its next slot gets no Backup: the gap stays visible instead of runs piling up. An operator who may create
+  Backups in a namespace can request a capture the same way.
+- **Freezing.** The first move of a run freezes the registered declarations (`freeze-capture`) into an immutable Secret
+  in the journal and records its digest in `status.catalog`. Every later move reads those bytes back by that digest.
+- **Bindings.** A step's `bind` names a procedure capture binding. Its `grantRef` names a `ClusterBackupGrant`, which says
+  per subject kind which Secret of the DataSet's namespace holds the credential and which keys the step receives; its
+  `configRef` names a `ClusterBindingFormat`, which maps those keys to environment variables. The coordinator copies
+  exactly the granted keys into an immutable Secret owned by the step's Job. The step sees them as files under
+  `/bindings/<bind>/` and as the format's variables. Neither the procedure nor the app operator names a Secret. A
+  grant may also give `files` (groups of items of named Secrets and ConfigMaps of the namespace, which the coordinator
+  copies into a Secret and a ConfigMap of the Job, mounted read-only per group), a `serviceAccountToken` (a projected
+  token of the step's own account for one audience, mounted in the tool container alone; the dispatcher and the claim
+  admit no other token there, and the coordinator refuses the API server's audiences, which it reads from its own token)
+  and a `volumeSnapshot` (a frozen copy of a claim of the subject: a VolumeSnapshot of the named class restored into a
+  claim of the Job, mounted read-only). The format places them (`filePaths`, `tokenPath`, `volumePath`; by default
+  `/bindings/<bind>.files/<group>`, `/bindings/<bind>.token`, `/bindings/<bind>.volume`), never in the step runner's
+  own directories. What a step was granted goes when the step ends.
+- **Steps.** Each capture step is prepared from the frozen catalog (`prepare-step`), stored as an immutable ConfigMap,
+  built as a suspended Job and released through the dispatcher with an approval kept in the journal. The Job runs in
+  the DataSet's namespace with the service account `yoink-step`, which may only read its own Pod and claim the one
+  ticket that names it. Its Job and Pod carry the label `yoink-backup.org/data-set` with the DataSet's name, so
+  the namespace's network policies can give one DataSet's steps what they reach and no other's. The step's result (its digest, stdout length and SHA-256, and scalar outputs) comes back as the
+  container's termination message; the next step's request pins it. A run volume (`--storage-class`, `--run-volume`)
+  holds `/point` and `/work` across the steps.
+- **Seal.** Once every capture step succeeded (`Captured`), a seal Job runs the platform's program alone in the
+  DataSet's namespace as `yoink-seal`, the only account the broker lets write procedure points, and only for a Backup
+  that finished its capture. It checks every reported file against its step's length and SHA-256, then writes one
+  encrypted `yoink-point-tar` payload of `catalog.json` (the frozen declarations), `evidence.json` and `point/`, and its
+  manifest of kind `procedure`, through the broker's presigned grants. A mismatch leaves no manifest. The run volume is
+  deleted once the point is sealed; `--offline restore` writes the point as a `.tar`.
+- **Object sets.** A `versionedObjectSet` artifact (`inventory: /point/<path>`, `source: <input>`) keeps an object
+  store's bytes off the run volume: a capture step writes an inventory of the exact versions the point needs, JSON
+  `{"objects": [{"key", "versionId", "size", "sha256"}]}` (`sha256` hex and optional; every key once, an exact version;
+  `null` for an object written while the bucket's versioning was off, whose copy the seal reuses only while its
+  `Last-Modified` is unchanged, since a later write replaces it in place). The seal Job reads them from the source bucket with a job-owned copy of the credential of the one
+  capture binding that reads that input (files `endpoint`, `region`, `bucket`, `access-key-id`, `secret-access-key`),
+  stores each version in the objects repository like a bucket data set's object, or references the copy of the
+  previous point while it is within the reuse window, and fails on a size or SHA-256 that differs from the inventory.
+  Each set's index follows `catalog.json` in the point as `objectsets/<artifact>.json`, the manifest's check
+  `objectset/<artifact>` holds its SHA-256 and its `references` list the stored objects. The broker lets the seal account
+  read its data set's newest point for that reuse and nothing else. A fetch hands the indexes over beside the catalog;
+  `--offline restore` writes each set's objects under their keys into `<run>.objectsets/<artifact>/`.
+- **Status.** `Backup.status` records the phase (`Running`, `Captured`, `Succeeded`, `Failed`), the catalog digest,
+  every step with its Job, digest, state, output evidence and failure message, and the sealed point's repository run.
+  A restarted coordinator continues from these records.
+
+- **Restores and restore tests.** For every tier rule `restoreTests: [{every, select: [latest]}]` the scheduler creates
+  one drill `Restore` per slot for the DataSet's newest sealed point, labelled `yoink-backup.org/scheduled:
+  restore-test`; restore admission accepts drills from the coordinator's identity (`restore-admission --scheduler`).
+  A person's drill runs the same way. A point's steps run the runtimes its catalog froze, unless the runtime of the same
+  kind, name and namespace now declares a frozen image replaced (`spec.replaces`: `digest`, `reason`, for an image with a
+  defect found later): then they run that runtime's image, and each step records it in `status.steps[].runtime`.
+  The coordinator reads the point's frozen catalog from the broker (`/v1/catalog`,
+  its own identity only), and a fetch Job as `yoink-fetch` restores the point onto a Restore-owned run volume: the
+  broker grants the point only while an unfinished Restore of the DataSet names it, and the fetch checks the manifest,
+  the catalog and every captured file against the steps' evidence. A procedure's optional `prepare` steps run next, before
+  the target, as `yoink-prepare` and without the run volume, so they never see the point: each may read the store's
+  live credential through a `prepareBindings` grant, as a capture binding reads its source, and its `secret` outputs
+  (files of `/work`, at most 1 KiB each) leave its container only encrypted with age to the run's own recipient, whose
+  identity the coordinator keeps in the journal. The coordinator opens them and keeps them in an immutable Secret of
+  the Restore per prepare step, labelled as the target's, which goes with the target, as do the run's identity and the
+  credential's copy. A `RecoveryService` mounts the secrets it names with `files[].prepared` (a projected volume of
+  those Secrets, read-only). The coordinator then starts the target profile's
+  private services (`ClusterRecoveryService`: a runtime, generated credentials, a request-scoped volume, readiness and
+  outputs) as `yoink-target`, and runs the procedure's restore and verify steps through the dispatcher, bound to the
+  services' outputs by the profile's bindings and their `ClusterBindingFormat`. Before a service starts, the first init
+  container of its Pod, `yoink isolation-check` from the platform's image, proves from inside the target that it
+  can change no other system: a DNS query over UDP and TCP to the cluster's DNS servers (the coordinator's nameservers
+  and the target's own `resolv.conf`), and a connection to the API server (the coordinator's and the one the kubelet
+  names) and to every endpoint of the coordinator's configuration on the addresses the coordinator resolved, each
+  within 2 s, must reach nothing, and no ServiceAccount token may be mounted. The endpoints are the coordinator's
+  `--isolation-probe <name>=<host>:<port>` flags (repeatable, at least one; for example
+  `--isolation-probe object-storage=s3.region.example:443`): what else a target must not reach, such as the
+  infrastructure's API and object storage. Each is reported as the check `<name>`, a lowercase DNS label other than
+  the built-in `dns-udp`, `dns-tcp`, `api-server` and `service-account-token`. Its termination message is a JSON
+  report of the checks' names, addresses and results. A check that reached anything, found a token, could not tell or left no readable report fails the Restore
+  as `TargetNotIsolated` before any restore step runs; `status.isolation` records either outcome (`checkedAt`,
+  `result` `Isolated` or `NotIsolated`, `message`, and each service's `checks`), and the target step's message says
+  it. A `RecoveryTargetProfile` may instead name a `RecoveryService` of the DataSet's namespace (`kind:
+  RecoveryService`), which may also run a `BackupRuntime` of the namespace, pass its image's entrypoint `args` and
+  mount `files`: directories of read-only files, each the named keys of one ConfigMap or Secret of the namespace, which
+  the kubelet mounts and the coordinator never reads. The catalog freezes the services and their runtimes with the
+  capture. A profile without services starts no target: its restore and verify steps work on the run volume alone.
+  A restore step `materialize: {artifact, destination,
+  preserveObjectKeys: true}` runs no procedure command: a platform Job as `yoink-fetch` reads the object index the fetch
+  wrote, checks it against the point's manifest and puts every object of the set back under its key, fetched by version
+  from the objects repository, checked against the index's size and SHA-256 and decrypted, into `work/<name>` (the run
+  volume's `/work/<name>/<key>`, which later steps read; a key that is no relative path fails the step) or into the
+  bucket of a target binding `target.<binding>` whose output Secret holds `endpoint`, `region`, `bucket`,
+  `access-key-id` and `secret-access-key`, which it creates first on a fresh target (one it owns already counts as
+  made). It writes over no existing key. The target, its credentials and the
+  run volume are removed before the Restore records `Succeeded` or `Failed`. A Restore is bound to its data set's
+  identity, not to one registration: the cluster, the namespace and the store the DataSet protects (its subject's
+  `apiVersion`, `kind` and `name`). A point an earlier registration took, before the store and its DataSet were
+  deleted and recreated, restores into the recreated store, and the Restore records that registration's DataSet UID
+  in `status.pointDataSetUID`; a point of another store is refused (`InvalidDeclaration`, naming both). Selecting the oldest retained point, and modes other than `drill`, follow.
+- **Writable directories.** A step's root file system is read-only; besides `/work` and `/tmp`, a procedure action
+  may declare `writablePaths`, each an empty directory of the step's tool container (never one of the step runner's).
+- **Sizes.** A procedure action and a recovery service may declare `resources`: `limits` of `cpu` and `memory`,
+  both required, and optional `requests`, none above its limit (an omitted request is its limit). The step's runtime
+  container and the target service then run at exactly that size, which the dispatcher holds a step's Job to; without
+  a declaration they keep the coordinator's defaults (1 CPU and 2 GiB, 100m and 256 MiB requested). The seal, fetch,
+  claim and install containers keep fixed sizes of their own. The catalog freezes the procedure and the target's
+  recovery services with the capture, so a Restore of a point runs at the sizes it was captured with; a point whose
+  catalog predates the frozen recovery services starts them as currently declared. Every container is bounded in CPU
+  and memory, as a namespace whose quota bounds `limits.cpu` and `limits.memory` requires.
+- **Why a step failed.** A failed step, Backup and procedure Restore name a class of the platform's failure catalog
+  (`internal/failure`) in `reason`, which the console, the command line and the MCP server explain in the same plain
+  words. The platform finds most classes itself: what Kubernetes saw of the step's Pod (`OutOfMemory`, `Evicted`,
+  `ImageUnavailable`, a Job's deadline as `Timeout`), a full ResourceQuota (`QuotaExceeded`), data that is not what its
+  record says (`VerifyMismatch`), a declaration that does not resolve (`InvalidDeclaration`), a restore test's target
+  that did not prove its isolation (`TargetNotIsolated`), the tool's failure
+  (`ToolFailed`) or its own (`PlatformError`). What only the tool's words tell apart, a procedure action declares:
+  `failures: [{class: AuthenticationFailed, pattern: "password authentication failed"}]`, where the class is one the
+  catalog lets a procedure declare (`AuthenticationFailed`, `PermissionDenied`, `SourceUnreachable`,
+  `VersionMismatch`, `StorageFull`, `DataInvalid`) and the pattern an RE2 expression a line of the tool's standard
+  error matches. The step runner reads the tool's standard error for them, line by line, and keeps no line; the first
+  match classes a failed exit, which is `ToolFailed` without one. A procedure that declares another class or a pattern
+  that does not compile registers nothing (`InvalidProcedure`), so no class reaches the console that it cannot explain.
+- **What a step logged.** A procedure step's tool writes its standard error to the step container's own; its standard
+  output carries the backup's data and goes only where the procedure says. The cluster's log shipper drops the
+  container `step` of the step Pods and every container of a Restore's target service, so neither reaches the cluster's log store.
+  Once an attempt ended, or when its run ends, and before the coordinator removes its Pod, it keeps the log
+  of the attempt's tool or service container as a `StepLog` of the [archive API](#the-archive-api) in the run's
+  namespace, `<run uid>.<step>.<pod>`, labelled with the run, the step and the attempt: at most 1 MiB, its beginning
+  and end with the cut marked, with how much it kept and how much the container wrote. The log can quote the data, so
+  the console and the MCP server read it with the person's own identity (`statusview.ReadStepLogs` lists a run's,
+  `statusview.ReadStepLog` reads one), and the API server shows it only to a person who may read the namespace's Pod
+  logs. Keeping a log never holds up a run: what cannot be kept is logged and skipped. The coordinator deletes a run's
+  StepLogs when it prunes the run; its role needs `get` on `pods/log` and `create` and `deletecollection` on
+  `steplogs`, and it never reads a StepLog.
+- **Permissions.** `internal/permissions/declared/<role>.yaml` declares every Kubernetes API request each component
+  makes, one file per role a deployment gives it, as RBAC rules: `cluster` for its ClusterRole, `namespace` for its Role
+  of the same name in its one namespace (the coordinator's journal, for example) and `subjects`, the verbs on the
+  deployment's subject and input kinds. The tests hand the code they test recorded clients that name the roles whose
+  code it is (`internal/permissions/recorded`; code several components run names each of them), and every package
+  fails on a request its roles' declarations do not grant. `yoink permissions` prints all roles with the build's
+  version, and each release's images, yoink's and yoink-api's alike, hold that document at `/permissions.yaml`,
+  so a deployment's pin step can read the declaration of exactly the version it pins and check its roles against it.
+- **Deployment check.** `yoink check-deployment --image <ref> [<file>]` checks a deployment's rendered manifests
+  against the build before the deployment runs it. Every container of the image must run one of the in-cluster commands
+  (each subcommand of `worker` and `tofu-state` apart), with flags its flag set takes and values they parse: the set is
+  the one the command parses when asked for help (`internal/flagset`), so it is exactly the build's. Every file a
+  command reads at start (`serve.DeploymentFiles`, such as the copier's and the reader's `platform.json`) must come from
+  a ConfigMap or Secret of the render through the container's mounts and pass the check the command runs on it, which
+  also gets the whole render, for a check that reads what else the deployment declares. It
+  prints a line per container that fits and fails with every one that does not, so a deployment that runs it with the
+  binary of exactly the image it pins learns of a chart that does not fit before it deploys.
+
+## The archive API
+
+The program `yoink-api` (`cmd/yoink-api`, built as an image of its own) serves the backup platform's archive API, an
+aggregated Kubernetes API in the group `archive.yoink-backup.org/v1alpha1`. It keeps what the platform holds outside
+the cluster's state and lets people read it through the API server, so `kubectl`, the web console and the MCP server read
+with the person's own identity and the cluster's access rules. It serves two kinds: `StepLog`, what one
+attempt of a run's step, or one service of a Restore's target, wrote to its error output, and `RecoveryPoint`, one
+backup run's point in the cluster's repositories.
+
+- **Who may do what.** The API server authenticates every caller and passes them on through its front proxy; `yoink-api`
+  checks the proxy's client certificate and asks the API server with a SubjectAccessReview whether the caller may do what
+  they ask. The coordinator creates StepLogs; a person reads them where they may read the namespace's Pod logs, which the
+  platform's roles grant together. A StepLog never changes: there is no update and no watch.
+- **Where it lies.** Each StepLog is two objects in the cluster's log bucket, under
+  `logs/<namespace>/<run uid>/<step>/<pod>`: the object without its log in clear (`.json`: names and counts) and the log
+  itself encrypted with age to the log store's recipient (`.age`), whose identity only `yoink-api` holds: it derives it
+  with HKDF-SHA-256 from a seed of at least 32 random characters, which the hosting generates, so no key is made by hand. Its name is
+  `<run uid>.<step>.<pod>`, which places it there, and it carries the labels `yoink-backup.org/run`, `step` and
+  `attempt`. A list leaves the logs out; a get returns one with its log, at most 1 MiB, its beginning and its end.
+- **How long.** As long as its run: the coordinator deletes a run's StepLogs (by the label `run`) when it prunes the
+  run, and the log bucket's lifecycle expires whatever is left after the run archive's two years, so a log never
+  outlives the time its run stays browsable. A namespace that goes takes its StepLogs with it: the namespace controller
+  deletes them through the API (deletecollection).
+- **Recovery points.** A `RecoveryPoint` (`<data set>.<run>`, labelled with the data set's `yoink-backup.org/data-set`
+  and the manifest's `kind`) is read from the repositories, never stored: `yoink-api` lists `<cluster>/<namespace>/` in
+  the in-region and the remote repository (and each region's objects repository, for the points that reference stored
+  objects) and reads each point's manifest, its clear catalog and its file list, never a part. It carries the point's ID (its manifest's SHA-256, what a Restore names), run, times, kind, tier, size and digest,
+  the registration its catalog was frozen for, the Backup that made it, a copy per repository that holds it with the age
+  reader's state (`Visible`, `MissingParts`, `Unverified`) and the manifest's lock, and whether a DataSet of its name
+  exists now, which `yoink-api` asks with its own ServiceAccount (`get` on `datasets`); a get adds the point's files. It
+  is read-only: get and list, no watch. A namespace's listing is kept 60 s in each replica; a get reads its point fresh.
+  The repositories are read with an identity of their own, `backup-catalog-<cluster>`, which may only list and read
+  them: the log bucket's key never reads a repository, and that identity never the log bucket.
+- **Run it.** `yoink-api --bucket <bucket> --region <region> --identity-seed <seed file> --cluster <cluster>
+  --points region-a=<bucket> --points region-b=<bucket> --objects region-a=<bucket> --objects region-b=<bucket>
+  --s3-endpoint region-a=<base URL> --s3-endpoint region-b=<base URL>
+  --log-key-dir <dir> --catalog-key-dir <dir> --tls-cert-file <cert> --tls-private-key-file <key>`, every region's object
+  storage named by `--s3-endpoint` (`--s3-path-style` for one that addresses buckets by path), with the log bucket's key
+  in `--log-key-dir`, a directory of its `--region` with the files `access_key` and `secret_key`, and the catalog
+  identity's in `--catalog-key-dir`, one such directory per repository's region; both are read at every use, so a
+  rotated key needs no restart, and no key comes from the environment; the delegation flags are
+  the Kubernetes API server library's (`--authentication-kubeconfig`, `--requestheader-*`, …), which default to the
+  in-cluster configuration. `tests/test_lab_yoink_api.py` runs it in a kind cluster (`YOINK_KIND_LAB=1`).
+
+## Procedure restore admission
+
+The in-cluster `restore-admission --cluster <installation> --cert <serving-cert> --key <serving-key>` command serves `POST /validate-restore` on HTTPS port 8443. It checks a proposed v1alpha2 `Restore` for an isolated drill or separate copy. The request names a local DataSet and a recovery-point ID. Kubernetes first checks the caller’s permission to create the request. The webhook resolves the DataSet’s current subject and asks Kubernetes whether the same user, UID, groups and extra claims may update that exact resource. It checks enrollment again so an instance opt-out, source replacement or conflicting registration takes effect before the next reconciliation. It stamps `spec.authorization` with the data set's identity (`cluster` and `store`: the `apiVersion`, `kind` and `name` of the store the DataSet protects) and, as a record, the registration it found (`dataSetUID`, `dataSetGeneration`, `subjectUID`). The webhook resolves no point: the coordinator restores only a point of that identity, whichever registration took it, and the dispatcher releases its steps only while the current DataSet is of it. A Restore needs its DataSet and its store to exist: without them the webhook refuses with "the store <kind>/<name> does not exist in <namespace>; recreate it to restore this point" (or names the missing DataSet), so a client offers the restore once both exist again.
+
+A restore `beside` puts a copy next to the live data, where the namespace's apps may reach it. That is safe only for a kind whose data is inert without its app (a PostgreSQL database, a bucket, a state file), so a procedure declares it: `spec.beside: allowed`, or `refused`, which is also what a procedure that declares nothing gets. A kind whose restore runs the restored service itself (a secrets store, an identity provider, a source code host) restores only as a drill, into a target proven unreachable, or by a switch of the store's owner. The webhook refuses a new Restore in mode `beside` whose DataSet's procedure does not allow it with "<procedure kind> <name> does not declare beside allowed: beside restores only kinds whose data is inert without its app; restore this kind as a drill or a switch", and the coordinator fails one it meets anyway as `InvalidDeclaration`, by the point's frozen procedure. A procedure whose `beside` is neither value registers nothing (`InvalidProcedure`). The coordinator runs only drills of procedure points so far: a `beside` its procedure allows fails as not available yet.
+
+The webhook identity needs reads of DataSets, procedures, enrollment policies, namespace and subject metadata, and permission to create SubjectAccessReviews. Restrict reachability to the API server and configure its validating webhook with a trusted service certificate and fail-closed admission. Admission records permission to request recovery. Execution must separately verify the selected point, grants and frozen procedure, recheck authorization, and provision an isolated target. Cutover requires its own confirmation.
+
+## The tofu-state procedure's steps
+
+A procedure step's container holds this program at `/tools/yoink`, so a procedure can run its commands. The
+tofu-state procedure backs up a GitLab project's OpenTofu states with three of them. `tofu-state capture --url <GitLab>
+--project <path> [--exclude <expression>]` writes the archive a `tofu-state` backup holds (every state's latest version
+and `index.json`) to standard output, read with the binding's `GITLAB_TOKEN`. `tofu-state load-sql` and `tofu-state
+verify-sql` read that archive from standard input, check every state against its index and write a psql script: one
+loads the states into the table `terraform_remote_state.states`, as OpenTofu's pg backend keeps them, the other fails
+unless that table holds exactly the archive's states with their SHA-256. The capture keeps both scripts in the point, so
+a drill restores into an empty PostgreSQL target with nothing but psql.
+
+## Run a frozen procedure step
+
+The protected launcher runs `yoink procedure-step --digest sha256:…` inside the selected Linux tool image for each native capture, restore or verification action. The existing `install` command can supply the static worker to the image through a read-only volume. The platform and native images must both match approved digests. This command is available for isolated qualification.
+
+Mount `/yoink/plan/step.json` read-only. The launch document contains version 1, runID, phase, one-based stepIndex, a positive timeout, and the complete v1alpha2 dataSet and procedure objects with their Kubernetes UIDs and generations. The runtime object names its kind, name and selected image digest. The binding matches the action's bind name. Supply resolved non-secret scalars, explicitly bound environment variable names in inheritEnv, and fileEvidence keyed by stdin artifact with its bytes and SHA-256 digest. Pass the SHA-256 of the exact document independently on the command line. Never put credential values in the document. The worker selects argv and declared streams from the frozen procedure. Scalar expansion preserves argument boundaries. A whole list parameter expands to multiple arguments.
+
+For new launchers, issue version 2 and include the complete v1alpha2 `runtimeResource` and `targetProfile` snapshots from the catalog. Their UIDs and generations are part of the launcher digest. The procedure's runtime kind selects either the DataSet namespace or the cluster catalog. A plain `targetProfileRef` resolves in the scope of the procedure. The worker checks that the image digest matches the frozen runtime, the profile requires private request-scoped encrypted storage, and recovery bindings and target scalar names are declared in that profile. A capture also freezes the target profile for eventual recovery. The launcher must authenticate these resources and verify that the actual Pod or guest implements the selected target. Version 1 remains readable for earlier qualification snapshots.
+
+Before launching, authorize the caller, registered subject, procedure, runtime and source or isolated target grants. Provide only their scoped credential mounts or environment variables. Run in an isolated process namespace as an unprivileged user, with a read-only image, no API token, bounded scratch and a hard container deadline. Mount the run's `/work` and `/point` at the same paths across its steps. Prepare parent directories for declared artifacts. Fence the target and mount verified inputs read-only during restore and verification. On capture, seal and independently verify the entire point after every required step succeeds. Direct file arguments and native tools that write multiple files rely on that point-level verification.
+
+Give each step attempt a private durable writable directory at `/yoink/attempt`. The worker creates `started` exclusively before launching the command. A successful step publishes `result.json` with its launch digest, captured scalar outputs and the SHA-256 and length of any stdout artifact. Native stdout and stderr never go into the worker log. A started attempt without a committed result needs reconciliation before another attempt, particularly after a command that changed its target. Treat this local result as a worker report. Keep authoritative run state and point signatures outside the tool container.
+
+For Kubernetes, the trusted launcher creates a suspended Job in the DataSet's namespace, so the captured data stays in that namespace until it is encrypted. It creates a single coordination.k8s.io/v1 Lease in its journal namespace before releasing the Job. The Lease starts without a holder or acquisition time. Its platform-prefixed annotations bind `account` (full service account username), `job-uid`, `step-digest` and `expires-at` (RFC 3339). The controller supplies the same digest to both containers. It must enforce that the Pod template, pinned images, plan mount, namespace, and service account are controlled by the platform. Restrict Pod creation, exec, ephemeral containers and token issuance there.
+
+Run `procedure-claim --journal <namespace> --ticket <lease> --digest <sha256>` as a trusted init container with a short-lived Pod-bound Kubernetes API token. Set `restartPolicy: Never` and `automountServiceAccountToken: false`. Mount the token and API CA only in this init container. Give the dedicated service account self-identity review, read access to Pods in the execution namespace, and get/update on that single named Lease. The init container authenticates its Pod UID and Job owner and records its claim through a resource-version-checked update. Even a retry from the same Pod fails once claimed. Keep this evidence through reconciliation, including after a lost API response or a worker crash. A separate operator decision is required to authorize a new attempt with an uncertain earlier outcome. A protected coordinator can issue the ticket and release the suspended Job through the dispatch command.
+
+A set authority can bind a boot and runtime kit by adding `kitSHA256` to the signed set. It is the `sha256:` digest of the exact DSSE payload bytes signed by the independent execution authority with purpose `application/vnd.yoink.recovery-kit.v1+json`. For such a set, also pass `--kit kit.dsse --kit-key execution-authority.pem --kit-platform linux/amd64 --kit-media /first --kit-media /second` to `restore-set`. The set and kit must have disjoint Ed25519 trust keys, including during key rotation. Both kit and member data must verify before the command publishes its output. For guest import, add `--kit-archives` to the same restore command. Each pinned runtime arrives at `ready/kit/images/<manifest-hex>/image.tar` alongside the recovered members. The reader verifies bytes directly into each archive and publishes the set after all its members and kit assets pass.
+
+Kit version 1 names a Linux platform (`linux/amd64` or `linux/arm64`), a `files` array and a `runtimes` array of OCI manifest digests. Each file has a unique lower-case basename, a role, a positive byte size and its full `sha256` digest. Supply one file each for `launcher`, `kernel`, `guest-rootfs` and `guest-executor`. Include every external `launcher-library` needed by the selected launcher. A kit can also declare one `host-isolator` executable such as Bubblewrap and its own `host-isolator-library` files. These files are staged under `kit/isolation`, separately from the VMM and its libraries in `kit/boot`, so the two can use different builds of the same loader or library. The set pins the entire kit and the reader verifies each file before publishing the recovered data. A Linux host still needs the appropriate kernel facilities and device access. Each medium is an OCI image layout with the named files also stored under `blobs/sha256/<hex>`. For each file and complete image, the reader tries media in order until one verifies. The resulting private directory holds the exact signed inventory, boot files and complete OCI layouts. The command stages data and tools for a separate launcher. Live capture issuance, executable procedure authorization, isolated guest boot and application verification are separate operations.
+
+
+### Dispatch an approved Kubernetes step
+
+After authorizing the source binding and fencing the target, the coordinator creates a suspended native Job in the DataSet's namespace. It retains the admitted Job returned by Kubernetes, including its UID and defaulted spec. Its first init container invokes `procedure-claim --journal JOURNAL --ticket TICKET --digest STEP_DIGEST`. Its sole application container invokes `procedure-step --digest STEP_DIGEST` with the frozen runtime image. Supply each invocation as an explicit absolute command with arguments, pin every image by digest, set a positive Job deadline, disable automatic token mounts and mount the claim token only in the first init container.
+
+When a capture consumes a Kubernetes Secret, the coordinator creates a fresh immutable Opaque Secret in the Job's namespace. Reserve its name until the Job and every Pod have terminated. Its sole owner reference is the admitted Job. Set the platform annotations `step-digest`, `grant-ref`, `grant-config-ref` and `grant-source-uid` from the approved step, the frozen capture binding and the live subject or named input. The Secret contains exactly the keys used by this action. Mount only explicit, required items read-only in the native container or select individual keys in its environment. The source grant remains outside init containers.
+
+Put `captureSecret: {"name":"<per-attempt name>","uid":"<Secret UID>","resourceVersion":"<exact version>"}` in the protected approval. Before ticket issuance the dispatcher reads that named Secret and checks its version, immutability, ownership, declared source and selected keys. Scope its Kubernetes permission to `get` with the exact Secret resourceName in the execution namespace. Keep tenant accounts and competing credential writers outside that namespace. Kubernetes resolves Secret mounts by name when the Pod starts. The provisioner must retain the approved object and avoid recycling issued names. Target credentials and non-Secret mounts are separately authorized by the coordinator.
+
+The private approval JSON contains `version: 1`, the installation `cluster`, the approved source `subjectUID`, the admitted `job`, the `journal` namespace, the `ticket` name, `expiresAt` in RFC 3339, `stepDigest` and `step`. The last field contains standard base64 of the exact version 2 frozen step bytes. The coordinator pins the complete approval bytes independently of the read-only mount.
+
+```console
+yoink procedure-dispatch --cluster staging --approval /approved/attempt.json --digest sha256:<approval-digest>
+```
+
+For capture, include a `captureInputs` map keyed by every name in the DataSet's `spec.inputs`. Each entry records the Kubernetes `uid` and opaque `resourceVersion` used to approve its binding. The dispatcher reads current metadata for exactly those named objects. Grant the dispatcher `get` on each approved object by resource name in its scope. A missing, deleting, replaced or updated input keeps the Job suspended. Revalidate the binding and issue a fresh approval after a change. A DataSet with no additional inputs uses an empty map or omits it. Restore and verification use the retained point and isolated target, so their approvals omit live capture inputs.
+
+The dispatcher checks the frozen procedure, target and runtime declarations, current DataSet registration and subject UID (for a restore or verify step, that the current DataSet is of the point's data set identity), and live Job identity and spec. It issues the Lease, then records the approval digest on the Job and unsuspends it with a resource-version check. Retrying the same approval after a lost response reconciles the original Job and ticket. A consumed or unrelated ticket cannot release a suspended Job.
+
+For a request-bound restore or verification Job, add `--follow` to report progress on the operator's original Restore. Grant the dispatcher `update` on the `restores/status` subresource for that request name. The dispatcher retries temporary API outages and polls the named Job every two seconds and reports its start, completion or failure, including timestamps supplied by Kubernetes. The web console receives these changes through its existing watch. Restarting the same approved dispatch resumes observation of the original Job. Individual Job successes leave the recovery in progress until the coordinator validates the application result and records the outcome. A failed Job marks the request failed.
+
+Give the dispatcher enrollment lookup access, get and update on the approved Job, and get and create on tickets in the protected journal namespace. The worker receives only its claim identity in the init container. The coordinator must authorize the actor, credentials, artifact mounts and target before issuing the approval. Automated fleet scheduling and target provisioning still need integration.
+
+For an operator-requested restore or verification, the coordinator includes the exported `restoreRequest` in the pinned approval and the selected `recoveryPointID` in the frozen version 2 launch. Run the request dispatcher with `--history`, `--receipt` and at least one independently configured `--history-key`. These arguments require a request-bound approval. Yoink! verifies point membership in the signed history for the original DataSet UID. Before issuing the step ticket it checks the current registration and reads the original unfinished Restore by namespace and name with the dispatcher's scoped get permission. Its UID, mode, requested point, subject and admitted requester must match. A missing, replaced, deleting or finished Restore stops a new dispatch.
+
+The protected coordinator must prepare verified point bytes and bind the correct read-only mounts and isolated target to that same launch. The stored Restore selects the point and records the original authorization. Scheduled drills and captures use the coordinator's separate scheduling authority.
+
+### Freeze the declarations for a registered capture
+
+A protected coordinator can run the following command with its scoped Kubernetes service account before preparing capture Jobs.
+
+```console
+yoink freeze-capture --cluster staging --namespace shop --dataset orders --to /private/catalog.json
+```
+
+The command rechecks enrollment and writes one private file containing the DataSet, procedure, isolated target profile, default runtime and all runtime overrides used by capture, restore and verify. Each declaration includes its spec, name, scope, UID and generation. The snapshot also identifies the live subject and pins each named input by UID and resource version. The command prints the SHA-256 of the completed file. An existing output path is preserved on retry.
+
+Give the coordinator the enrollment lookup permissions and named read access to the selected catalog resources and input metadata. Keep the output on protected request-scoped storage. Use these declarations when building the native steps and sealing their dependency inventory. Before approving execution, resolve the target profile’s service image and configuration references and stage the pinned runtime bytes. Credential issuance and independent recovery-point signing take place separately.
+
+Use the digest printed by `freeze-capture` to prepare a native step. For a restore or restore test, obtain the catalog and its trusted digest from the selected recovery point. Run the planner on the runtime's declared Linux architecture.
+
+```console
+yoink prepare-step --catalog /private/catalog.json --digest "$CATALOG_DIGEST" --request /private/request.json --to /private/step.json
+```
+
+For example, a coordinator preparing the first capture action could supply this request.
+
+```json
+{"phase":"capture","stepIndex":1,"runID":"orders-nightly","timeout":"5m","inheritEnv":["PGDATABASE","PGHOST","PGUSER"]}
+```
+
+Step numbers start at one within each of `capture`, `restore` and `verify`. The catalog supplies the command, binding, target profile and runtime, including any per-step runtime override. The coordinator supplies the authorized environment variable names for a bound step, scalar values for declared expressions, and verified `fileEvidence` keyed by artifact name for a step that consumes stdin. For a request-bound restore or verification it also supplies the signed history's `recoveryPointID`. Keep credentials out of the request and launch document. Supply them to the native container through its authorized binding.
+
+The command validates the launch and prints its SHA-256 after publishing a new private file. The dispatcher uses those bytes and digest in its separate approval.

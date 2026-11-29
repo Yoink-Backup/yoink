@@ -1,0 +1,165 @@
+{{- if true }}
+{{- range $kind, $scope := dict "BackupProcedure" "Namespaced" "ClusterBackupProcedure" "Cluster" }}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: {{ lower $kind }}s.backup.yoink-backup.org
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  group: backup.yoink-backup.org
+  scope: {{ $scope }}
+  names:
+    kind: {{ $kind }}
+    plural: {{ lower $kind }}s
+    singular: {{ lower $kind }}
+    listKind: {{ $kind }}List
+  versions:
+    - name: v1alpha2
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [subjectTypes, runtimeRef, targetProfileRef, artifacts, actions]
+              x-kubernetes-validations:
+                {{- range $phase := list "capture" "restore" "verify" }}
+                - rule: >-
+                    self.actions.{{ $phase }}.all(s,
+                    (!has(s.stdin) || (s.stdin.artifact in self.artifacts && self.artifacts[s.stdin.artifact].type == 'file'))
+                    && (!has(s.stdout) || !has(s.stdout.artifact) ||
+                    (s.stdout.artifact in self.artifacts && self.artifacts[s.stdout.artifact].type == 'file')))
+                  message: Command input and output streams must name declared file artifacts.
+                {{- end }}
+                - rule: >-
+                    !has(self.actions.prepare) || self.actions.prepare.all(s, !has(s.bind) ||
+                    (has(self.prepareBindings) && s.bind in self.prepareBindings))
+                  message: A prepare step binds only a declared prepare binding.
+                - rule: >-
+                    self.actions.restore.all(s, !has(s.materialize) ||
+                    (s.materialize.artifact in self.artifacts && self.artifacts[s.materialize.artifact].type == 'versionedObjectSet'))
+                  message: Materialize must name a declared versioned object set.
+                - rule: >-
+                    self.artifacts.all(k, self.artifacts[k].type != 'versionedObjectSet' ||
+                    (has(self.inputTypes) && has(self.artifacts[k].source) && self.artifacts[k].source in self.inputTypes))
+                  message: A versioned object set must name a declared input.
+              properties:
+                subjectTypes:
+                  type: array
+                  minItems: 1
+                  maxItems: 32
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: [apiVersion, kind]
+                  items: {{ include "yoink.procedure.gvk" $ | nindent 20 }}
+                runtimeRef: {{ include "yoink.procedure.runtimeRef" $ | nindent 18 }}
+                targetProfileRef: {type: string, minLength: 1, maxLength: 253}
+                beside:
+                  type: string
+                  enum: [allowed, refused]
+                  description: >-
+                    Whether a Restore in mode beside may restore this kind next to the live data, where the namespace's
+                    apps reach it. Only data that is inert without its app, such as a database, a
+                    bucket or a state file, is safe there; absent means refused, and a kind whose restore needs its own
+                    service to run is restored as a drill or a switch.
+                into:
+                  type: object
+                  required: [targetTypes]
+                  description: >-
+                    The kinds of existing store a Restore in mode into may restore this kind's final point into, the move
+                    of an app's data into a new store of its own; absent means none. Its steps are
+                    actions.into, which write into the target through intoBindings.
+                  properties:
+                    targetTypes:
+                      type: array
+                      minItems: 1
+                      maxItems: 32
+                      x-kubernetes-list-type: map
+                      x-kubernetes-list-map-keys: [apiVersion, kind]
+                      items: {{ include "yoink.procedure.gvk" $ | nindent 24 }}
+                inputTypes:
+                  type: object
+                  maxProperties: 64
+                  additionalProperties: {{ include "yoink.procedure.gvk" $ | nindent 20 }}
+                {{- /* a capture step reads its source live; a prepare step, before a Restore's target starts, reads the
+                live key material its target needs (a secret store's seal key ciphertext, say); an into
+                step writes into the existing store an into names, through a ClusterBackupGrant and ClusterBindingFormat
+                alike */}}
+                {{- range list "captureBindings" "prepareBindings" "intoBindings" }}
+                {{ . }}:
+                  type: object
+                  maxProperties: 64
+                  additionalProperties:
+                    type: object
+                    required: [from, grantRef, configRef]
+                    properties:
+                      {{- if eq . "captureBindings" }}
+                      from: {type: string, pattern: '^(subjectRef|inputs\.[a-zA-Z][a-zA-Z0-9_-]*)$', maxLength: 256}
+                      {{- else if eq . "prepareBindings" }}
+                      # the store a Restore restores into, as it is now
+                      from: {type: string, enum: [subjectRef]}
+                      {{- else }}
+                      # the existing store an into names, as admission found it
+                      from: {type: string, enum: [target]}
+                      {{- end }}
+                      grantRef: {type: string, minLength: 1, maxLength: 253}
+                      configRef: {type: string, minLength: 1, maxLength: 253}
+                {{- end }}
+                captureMetadata:
+                  type: object
+                  maxProperties: 64
+                  additionalProperties:
+                    type: object
+                    required: [from]
+                    x-kubernetes-validations:
+                      - rule: "has(self.field) != has(self.exportRef)"
+                        message: Choose one metadata field or export.
+                    properties:
+                      from: {type: string, minLength: 1, maxLength: 128}
+                      field: {type: string, minLength: 1, maxLength: 128}
+                      exportRef: {type: string, minLength: 1, maxLength: 253}
+                parameters:
+                  type: object
+                  maxProperties: 64
+                  additionalProperties:
+                    type: array
+                    maxItems: 256
+                    items: {type: string, maxLength: 8192}
+                artifacts:
+                  type: object
+                  minProperties: 1
+                  maxProperties: 128
+                  additionalProperties:
+                    type: object
+                    required: [type]
+                    x-kubernetes-validations:
+                      - rule: >-
+                          self.type == 'file' ? has(self.path) && !has(self.inventory) && !has(self.source)
+                          : has(self.inventory) && has(self.source) && !has(self.path) && !has(self.allowEmpty)
+                        message: A file needs a path. An object set needs an inventory and source.
+                    properties:
+                      type: {type: string, enum: [file, versionedObjectSet]}
+                      allowEmpty: {type: boolean, description: Permit zero bytes for this file artifact.}
+                      path: &pointPath
+                        type: string
+                        maxLength: 512
+                        pattern: '^/point/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$'
+                      inventory: *pointPath
+                      source: {type: string, minLength: 1, maxLength: 128}
+                actions:
+                  type: object
+                  required: [capture, restore, verify]
+                  properties:
+                    prepare: {{ include "yoink.procedure.steps" "prepare" | nindent 22 }}
+                    capture: {{ include "yoink.procedure.steps" "capture" | nindent 22 }}
+                    restore: {{ include "yoink.procedure.steps" "restore" | nindent 22 }}
+                    verify: {{ include "yoink.procedure.steps" "verify" | nindent 22 }}
+                    into: {{ include "yoink.procedure.steps" "into" | nindent 22 }}
+{{- end }}
+{{- end }}

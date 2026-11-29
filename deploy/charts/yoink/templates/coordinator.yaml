@@ -1,0 +1,240 @@
+{{- /*
+The procedure coordinator (yoink coordinator, internal/coordinator): two replicas elect a leader through the Lease
+yoink-coordinator in the journal namespace. The leader creates a Backup per registered DataSet and tier slot, freezes
+each run's catalog into the journal, and prepares each step in the DataSet's namespace as a suspended Job with its run
+volume, immutable plan ConfigMap and job-owned copy of the granted Secret keys; it releases the Job only after it has
+issued the step's one-use ticket, a Lease in the journal annotated with the step's account.
+
+The step's Pod runs as the ServiceAccount yoink-step of its namespace, which the coordinator creates there and binds to
+two ClusterRoles of this chart: yoink-step-claim-pods (get its own Pods, in its namespace) and, in the journal only,
+yoink-step-claim-tickets (get and update Leases). Only the first init container mounts the token, to claim the ticket;
+yoink-step-ticket-claims limits a step account's update to claiming a ticket issued to it.
+
+Once every capture step succeeded, the coordinator seals the point: a Job of the platform's program, running as the
+ServiceAccount yoink-seal of the DataSet's namespace, writes it through the broker, which lets only that account write
+procedure points, and only for a Backup that finished its capture. The coordinator then deletes the run volume; a step's
+copy of the granted keys goes when the step ends.
+
+A restore test or a Restore of a procedure point runs the same way backwards: a fetch Job, running as yoink-fetch,
+decrypts the sealed point through the broker onto a run volume; the coordinator starts the target profile's private
+services (ClusterRecoveryServices), each one Pod running as yoink-target with a ClusterIP Service yk-<id>-target-<service>
+that only yoink-step Pods reach, then runs the procedure's restore and verify steps. It reads a point's frozen catalog
+from the broker with a token of the broker's audience. yoink-coordinator-identities reserves the four accounts, their
+Jobs and Pods and the step bindings for the coordinator.
+*/ -}}
+{{- with .Values.coordinator }}
+{{- $image := include "yoink.image" $ }}
+{{- $journal := required "coordinator.journalNamespace" .journalNamespace }}
+{{- if eq $journal $.Release.Namespace }}
+{{- fail "coordinator.journalNamespace must be a namespace of its own: step accounts may claim the Leases in it" }}
+{{- end }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $journal }}
+  labels: {pod-security.kubernetes.io/enforce: restricted}
+  # before the Role and the Leases in it
+  annotations: {argocd.argoproj.io/sync-wave: "-6", argocd.argoproj.io/sync-options: Prune=false}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: yoink-coordinator
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: yoink-coordinator
+rules:
+  {{- include "yoink.rules.yoink-coordinator.cluster" $ | nindent 2 }}
+  {{- /* the subjects' and inputs' metadata, listed by enrollment and read one by one when a step binds them */}}
+  {{- range fromYamlArray (include "yoink.enrollmentSubjectReads" $ | default "[]") }}
+  - {apiGroups: {{ toJson .apiGroups }}, resources: {{ toJson .resources }}, verbs: {{ include "yoink.rules.yoink-coordinator.subjects" $ }}}
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: yoink-coordinator
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: yoink-coordinator}
+subjects:
+  - {kind: ServiceAccount, name: yoink-coordinator, namespace: {{ $.Release.Namespace | quote }}}
+---
+# the journal's own rights: the step tickets and the leader election's Lease, binding the step accounts to claim
+# tickets here only, and collecting the catalogs, approvals and tickets of runs that no longer exist
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: yoink-coordinator
+  namespace: {{ $journal }}
+rules: {{- include "yoink.rules.yoink-coordinator.namespace" $ | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: yoink-coordinator
+  namespace: {{ $journal }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: yoink-coordinator}
+subjects:
+  - {kind: ServiceAccount, name: yoink-coordinator, namespace: {{ $.Release.Namespace | quote }}}
+---
+# bound per application namespace to its yoink-step account: the claim reads the Pod it runs in
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: yoink-step-claim-pods
+rules: {{- include "yoink.rules.yoink-step-claim-pods.namespace" $ | nindent 2 }}
+---
+# bound in the journal to each namespace's yoink-step account: the claim reads and consumes its ticket
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: yoink-step-claim-tickets
+rules: {{- include "yoink.rules.yoink-step-claim-tickets.namespace" $ | nindent 2 }}
+---
+{{- /* A step account may update a Lease of the journal only to claim a ticket issued to it: the ticket names the
+account (annotation account, set when the coordinator issues it), is not yet held, and the update sets holderIdentity,
+to the UID of the Pod the requester's token is bound to, and acquireTime and nothing else. So no step account takes another's ticket or the leader election's Lease, nor reopens
+or re-annotates a ticket. The binding selects the journal, the policy every step account of the cluster; the variables
+old and new are the only reads of oldObject and object (the offline cases bind an update through them). */}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: yoink-step-ticket-claims
+  annotations: {argocd.argoproj.io/sync-wave: "-2"}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [coordination.k8s.io], apiVersions: ["*"], operations: [UPDATE], resources: [leases]}
+  matchConditions:
+    - name: step-account
+      expression: >-
+        request.userInfo.username.startsWith('system:serviceaccount:') &&
+        (request.userInfo.username.endsWith(':yoink-step') || request.userInfo.username.endsWith(':yoink-prepare'))
+  variables:
+    - {name: old, expression: oldObject}
+    - {name: new, expression: object}
+    - name: oldAnnotations
+      expression: "has(variables.old.metadata.annotations) ? variables.old.metadata.annotations : {}"
+    - name: newAnnotations
+      expression: "has(variables.new.metadata.annotations) ? variables.new.metadata.annotations : {}"
+    - name: oldLabels
+      expression: "has(variables.old.metadata.labels) ? variables.old.metadata.labels : {}"
+    - name: newLabels
+      expression: "has(variables.new.metadata.labels) ? variables.new.metadata.labels : {}"
+  validations:
+    - expression: >-
+        'yoink-backup.org/account' in variables.oldAnnotations &&
+        variables.oldAnnotations['yoink-backup.org/account'] == request.userInfo.username
+      message: a step account claims only a ticket issued to it
+      reason: Forbidden
+    - expression: "!has(variables.old.spec.holderIdentity)"
+      message: a step ticket is claimed only once
+      reason: Forbidden
+    # the claim holds the ticket for the Pod its token is bound to (procedure-claim), so a token without a Pod holds none
+    - expression: >-
+        has(request.userInfo.extra) && 'authentication.kubernetes.io/pod-uid' in request.userInfo.extra &&
+        size(request.userInfo.extra['authentication.kubernetes.io/pod-uid']) == 1 &&
+        has(variables.new.spec.holderIdentity) &&
+        variables.new.spec.holderIdentity == request.userInfo.extra['authentication.kubernetes.io/pod-uid'][0]
+      message: a step ticket is held by the Pod whose token claims it
+      reason: Forbidden
+    - expression: >-
+        variables.newAnnotations == variables.oldAnnotations && variables.newLabels == variables.oldLabels &&
+        has(variables.new.spec.holderIdentity) && has(variables.new.spec.acquireTime) &&
+        variables.new.spec.filter(k, !(k in ['holderIdentity', 'acquireTime'])).all(k, k in variables.old.spec &&
+          variables.new.spec[k] == variables.old.spec[k]) &&
+        variables.old.spec.filter(k, !(k in ['holderIdentity', 'acquireTime'])).all(k, k in variables.new.spec)
+      message: a step's claim sets the ticket's holder and acquire time and changes nothing else
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: yoink-step-ticket-claims
+  annotations: {argocd.argoproj.io/sync-wave: "-2"}
+spec:
+  policyName: yoink-step-ticket-claims
+  # Deny from the start, not admission.validationActions : it guards a new right, the step accounts' update of
+  # the journal's Leases, which nothing else limits
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels: {kubernetes.io/metadata.name: {{ $journal }}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: yoink-coordinator
+  labels: {app.kubernetes.io/name: yoink-coordinator}
+spec:
+  replicas: {{ .replicas }}
+  selector: {matchLabels: {app.kubernetes.io/name: yoink-coordinator}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: yoink-coordinator}}
+    spec:
+      serviceAccountName: yoink-coordinator
+      automountServiceAccountToken: true
+      securityContext: {{- include "yoink.podSecurity" $ | nindent 8 }}
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app.kubernetes.io/name: yoink-coordinator}}}
+      containers:
+        - name: coordinator
+          image: {{ $image | quote }}
+          args:
+            - coordinator
+            - {{ printf "--cluster=%s" (required "cluster.name" $.Values.cluster.name) | quote }}
+            - {{ printf "--journal=%s" $journal | quote }}
+            - {{ printf "--image=%s" $image | quote }}
+            - {{ printf "--broker=%s" (include "yoink.brokerURL" $) | quote }}
+            {{- with .storageClass }}
+            - {{ printf "--storage-class=%s" . | quote }}
+            {{- end }}
+            - {{ printf "--run-volume=%s" .runVolume | quote }}
+            - {{ printf "--step-deadline=%s" .stepDeadline | quote }}
+            - {{ printf "--every=%s" .every | quote }}
+            - --listen=:9090
+            {{- range .isolationProbes }}
+            - {{ printf "--isolation-probe=%s" . | quote }}
+            {{- end }}
+          # its metrics, among them the leader's last complete pass (yoink_coordinator_pass_timestamp_seconds)
+          ports: [{name: metrics, containerPort: 9090}]
+          readinessProbe: {httpGet: {path: /healthz, port: metrics}, periodSeconds: 10}
+          livenessProbe: {httpGet: {path: /healthz, port: metrics}, periodSeconds: 30, failureThreshold: 5}
+          securityContext: {{- include "yoink.containerSecurity" $ | nindent 12 }}
+          resources: {{- toYaml .resources | nindent 12 }}
+          # a point's frozen catalog comes from the broker (POST /v1/catalog), which takes the coordinator's token of
+          # its audience, at the path and lifetime the legacy workers' tokens have
+          volumeMounts:
+            - {name: broker-token, mountPath: /var/run/secrets/backup-broker, readOnly: true}
+      volumes:
+        - name: broker-token
+          projected:
+            sources:
+              - serviceAccountToken: {audience: backup-broker, expirationSeconds: 3600, path: token}
+{{- if $.Values.metrics.podMonitors }}
+---
+# the coordinators' metrics for the cluster's Prometheus
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: yoink-coordinator
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: yoink-coordinator}
+  podMetricsEndpoints:
+    - {port: metrics, path: /metrics, interval: 60s}
+{{- end }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: yoink-coordinator
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: yoink-coordinator}
+{{- end }}

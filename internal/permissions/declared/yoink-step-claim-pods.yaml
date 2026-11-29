@@ -1,0 +1,6 @@
+# A step's claim of its ticket (`yoink procedure-claim`, internal/serve/claim.go), the part bound in the step's
+# own namespace: the coordinator binds this ClusterRole there to the namespace's step account with a RoleBinding, so
+# `namespace` is the step's namespace. The claim's other part is yoink-step-claim-tickets; its self review is open to
+# every identity. internal/serve's claim tests record the claim's requests for the account holding both.
+namespace:
+  - {apiGroups: [""], resources: [pods], verbs: [get]}

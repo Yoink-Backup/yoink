@@ -1,0 +1,13 @@
+# The workflows' actions, pinned by commit (.github/workflows); Renovate (renovate.json) keeps the rest current. Updates
+# wait 14 days after a release, as every dependency of the project does (CONTRIBUTING.md).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      actions:
+        patterns: ["*"]

@@ -1,0 +1,137 @@
+{{/* The Runs list: every backup, restore test and restore in the scope, filtered by the URL's kind, outcome, starter,
+     data set and dates, newest first unless the URL sorts otherwise. The filters apply as soon as they change
+     (navigation.js). */}}
+{{define "runs"}}<!doctype html><html lang="en"><head>{{template "head" "Runs · Yoink!"}}</head>
+<body>{{template "frame" (frame "runs" .Selected .Namespace .Namespaces .Viewer)}}
+<main id="main" class="page" tabindex="-1" data-stream="{{.Stream}}"><div class="heading"><h1>Runs</h1></div>
+<form class="filters" method="get" action="/runs" data-filters aria-label="Filter runs">
+{{with .Selected}}<input type="hidden" name="cluster" value="{{.}}">{{end}}{{with .Namespace}}<input type="hidden" name="namespace" value="{{.}}">{{end}}{{with .DataSet}}<input type="hidden" name="dataset" value="{{.}}">{{end}}
+{{template "run-choice" (dict "Label" "Kind" "Name" "kind" "Options" (.RunFilter.Choices "kind" .Query))}}
+{{template "run-choice" (dict "Label" "Outcome" "Name" "outcome" "Options" (.RunFilter.Choices "outcome" .Query))}}
+{{template "run-choice" (dict "Label" "Started by" "Name" "by" "Options" (.RunFilter.Choices "by" .Query))}}
+<div class="filter-field"><label for="runs-from">From (UTC)</label><input id="runs-from" type="date" name="from" value="{{.Query.Get "from"}}"></div>
+<div class="filter-field"><label for="runs-to">To (UTC)</label><input id="runs-to" type="date" name="to" value="{{.Query.Get "to"}}"></div>
+{{template "run-choice" (dict "Label" "Order" "Name" "sort" "Options" (.RunFilter.Choices "sort" .Query))}}
+<button type="submit" class="apply">Apply</button>
+{{with .DataSet}}<a class="chip" href="{{runs $.Selected $.Namespace ""}}">Data set: {{.}} <span aria-hidden="true">×</span><span class="sr-only">, show every data set</span></a>{{end}}
+</form>
+{{with .RunFilter.Unknown}}<p class="banner warn">This link names {{range $i, $v := .}}{{if $i}} and {{end}}{{$v}}{{end}}, which this page does not know; it shows no such filter.</p>{{end}}
+{{range .Results}}{{if ne .State "Available"}}<p class="banner warn">Cluster <strong>{{.Cluster}}</strong>: {{.State}}. Its runs are not listed.</p>{{else if .Runs.Notice}}<p class="note">{{.Cluster}}: {{.Runs.Notice}}</p>{{end}}{{end}}
+{{$runs := .RunList}}<p class="note" role="status">{{.RunCount}}{{if .Filtering}} match the filters{{end}}. Runs are listed while their objects or Jobs are in the cluster.</p>
+{{if $runs}}{{template "run-table" (dict "Runs" $runs "DataSet" true)}}
+{{else}}<p class="empty-state">{{if .Filtering}}No run matches the filters. <a href="{{runs .Selected .Namespace ""}}">Show every run</a>{{else}}No runs in this scope: none is going, and the cluster keeps no finished one here.{{end}}</p>{{end}}
+{{range .Results}}{{if .Runs.Histories}}<details data-key="history-{{.Cluster}}"><summary>Older outcomes of {{.Cluster}} in Grafana</summary><p>Grafana keeps the outcomes the workers reported after Kubernetes removed their Jobs. It opens on the past 24 hours.</p><ul>{{range .Runs.Histories}}<li><a href="{{.URL}}" rel="noreferrer">{{.Namespace}} / {{.DataSet}}</a></li>{{end}}</ul></details>{{end}}{{end}}
+</main></body></html>{{end}}
+
+{{/* A table of runs, with their data set's column unless they are one data set's (DataSet false). */}}
+{{define "run-table"}}<div class="table-wrap"><table class="records runs-table" id="runs" aria-label="Runs" data-records="runs"><thead><tr><th scope="col">Run</th>{{if .DataSet}}<th scope="col">Data set</th>{{end}}<th scope="col">Outcome</th><th scope="col">Started</th><th scope="col">Why</th><th scope="col">Took</th></tr></thead><tbody>
+{{range .Runs}}<tr class="record-row{{if eq .Outcome "failed"}} problem{{end}}" id="run-{{.Cluster}}/{{.Namespace}}/{{.Name}}" data-key="{{.Cluster}}/{{.Namespace}}/{{.Name}}">
+<th scope="row"><span class="record-name"><a href="{{.Href}}">{{.KindLabel}}</a><span class="mono run-name">{{.Name}}</span></span></th>
+{{if $.DataSet}}<td data-label="Data set">{{if .DataSet}}<a href="{{.DataSetHref}}">{{.DataSet}}</a>{{else}}<span class="muted">Not named</span>{{end}}<small class="reason">{{.Namespace}} · {{.Cluster}}</small></td>{{end}}
+<td data-label="Outcome"><span class="badge {{.Tone}}" data-progress="{{.KindLabel}}">{{.State}}</span>{{if eq .Outcome "failed"}}{{with .Explanation}}<small class="reason cause">{{.Summary}}</small>{{else}}{{with .Message}}<small class="reason cause">{{.}}</small>{{end}}{{end}}{{end}}</td>
+<td data-label="Started">{{template "when" .StartedAt}}</td>
+<td data-label="Why">{{.Why}}</td>
+<td data-label="Took">{{.Took}}</td></tr>{{end}}
+</tbody></table></div>{{end}}
+
+{{define "run-choice"}}<div class="filter-field"><label for="runs-{{.Name}}">{{.Label}}</label><select id="runs-{{.Name}}" name="{{.Name}}">{{range .Options}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></div>{{end}}
+
+{{/* A time as "24 min ago · 28 Nov 08:25 UTC". */}}
+{{define "when"}}{{template "ago" .}} <small>· {{.UTC.Format "2 Jan 15:04"}} UTC</small>{{end}}
+
+{{/* A run's page: one layout for backups, restore tests and restores. */}}
+{{define "run"}}<!doctype html><html lang="en"><head>{{template "head" .Title}}</head><body>
+{{template "frame" (frame "runs" .Run.Cluster .Run.Namespace nil .Viewer)}}
+<main id="main" class="page run-page" tabindex="-1" data-stream="{{.Stream}}" data-title="{{.Title}}">
+{{template "breadcrumbs" (crumbs "runs" .Run.Cluster .Run.Namespace (crumb .Run.Name ""))}}
+{{with .Run}}<div class="heading"><div><h1>{{.Name}}</h1><p class="sub">{{.KindLabel}} of {{if .DataSet}}<a href="{{.DataSetHref}}">{{.DataSet}}</a>{{else}}a data set the run does not name{{end}} ({{.Namespace}} · {{.Cluster}})</p></div>{{with $.Stop}}<div class="actions">{{template "action-button" .}}</div>{{end}}</div>{{end}}
+{{with .UnknownDo}}<p class="banner warn">This link names the action “{{.}}”, which this run's page does not have now; it shows no form.</p>{{end}}
+{{with .StopForm}}{{template "action-form" (dict "Form" . "Viewer" $.Viewer)}}{{end}}
+{{template "run-outcome" .}}
+<div class="grid two">
+<section class="card" aria-labelledby="why-title"><h2 id="why-title">Why it started</h2>{{template "run-why" .}}</section>
+<section class="card" aria-labelledby="what-title"><h2 id="what-title">{{if eq .Run.Kind "backup"}}What it backs up{{else}}What it restores{{end}}</h2>{{template "run-what" .}}</section>
+</div>
+<section aria-labelledby="steps-title"><h2 id="steps-title">Steps</h2>
+{{with .JobsNotice}}<p class="gap">{{.}}</p>{{end}}
+{{if eq .Run.Kind "backup"}}{{if eq .Run.Engine "procedure"}}{{if eq .Run.Outcome "running"}}<p class="gap">The platform lists a capture step only when it starts, so how many steps are still to come is not shown.</p>{{end}}{{end}}{{end}}
+{{range .Phases}}<h3 class="phase">{{.Name}}</h3><ol class="step-list">{{range .Steps}}{{template "run-step" (dict "Step" . "Page" $)}}{{end}}</ol>{{else}}<p class="gap">The platform has not reported any step yet.</p>{{end}}
+{{if eq .Run.Kind "backup"}}<h3 class="phase">Copy</h3><p class="gap">The copy to the second region happens after the backup, by the copier, which does not report per run. The data set's copies show where its newest point lies.</p>{{end}}
+{{with .ArchivedLogs}}<p><a href="{{.}}" rel="noreferrer">This run's logs in Grafana</a>, which keeps them after the cluster removes its Pods.</p>{{end}}
+</section>
+<section id="events" aria-labelledby="events-title"><h2 id="events-title">Events</h2>
+{{if .Events}}<div class="table-wrap"><table class="records events"><thead><tr><th scope="col">When</th><th scope="col">Type</th><th scope="col">Reason</th><th scope="col">Message</th><th scope="col">From</th></tr></thead><tbody>
+{{range .Events}}<tr class="record-row"><th scope="row">{{template "ago" (ref .Last)}}{{if gt .Count 1}} <small>· {{.Count}} times</small>{{end}}</th><td data-label="Type"><span class="badge {{.Tone}}">{{.Type}}</span></td><td data-label="Reason"><code>{{.Reason}}</code></td><td data-label="Message" class="verbatim">{{.Message}}</td><td data-label="From">{{with .Source}}{{.}}{{else}}Not recorded{{end}}</td></tr>{{end}}
+</tbody></table></div>{{else}}<p class="gap">{{.EventsNote}}</p>{{end}}</section>
+<details class="card" data-key="terminal"><summary>The same from a terminal</summary><pre class="terminal">{{range .Terminal}}{{.}}
+{{end}}</pre><p class="note">The console's MCP server answers <code>backup_status</code> with <code>{"namespace": "{{.Run.Namespace}}"}</code> in cluster {{.Run.Cluster}}.</p></details>
+{{with .Raw}}<details class="card" data-key="raw"><summary>Raw object</summary><pre class="raw" tabindex="0" aria-label="The run's object as YAML">{{.}}</pre></details>{{end}}
+</main></body></html>{{end}}
+
+{{/* The outcome banner: running with its step, failed with the failure block, or what the run left. */}}
+{{define "run-outcome"}}{{$r := .Run}}{{if eq $r.Outcome "stopped"}}<div class="banner off" role="status"><h2><span class="badge off">Stopped</span></h2><p>{{with $r.Stop}}{{.Said}}.{{else}}A person stopped it.{{end}} The platform ended its running step and removed what it made; the data set's next run follows its schedule.</p></div>
+{{else if eq $r.Outcome "running"}}<div class="banner run" role="status"><h2><span class="badge run">{{$r.State}}</span>{{with $r.Running}} {{stepname .}}{{end}}</h2>{{with $r.Stop}}<p class="stopping"><b>Stopping.</b> {{.RequestedBy}} asked for it{{with .Reason}}: “{{.}}”{{end}}; the platform ends its running step now.</p>{{end}}<p>Started {{template "when" $r.StartedAt}}. This page follows the run; you can leave and come back.</p>{{with $r.Message}}<p>The platform said: “{{.}}”.</p>{{end}}</div>
+{{else if eq $r.Outcome "failed"}}{{$step := $r.FailedStep}}<div class="banner fail" role="status"><h2><span class="badge fail">Failed</span>{{with $step}} at step {{.Number}}, “{{stepname .}}”{{if gt .Attempt 1}}, after {{.Attempt}} attempts{{end}}{{end}}</h2>
+{{with $r.Explanation}}<p><b>In plain words:</b> {{.Summary}}</p>{{else}}<p><b>In plain words:</b> <span class="gap-inline">The platform gave no classification of this failure, so only its own words follow.</span></p>{{end}}
+{{$said := $r.Message}}{{with $step}}{{if and .Message (not (contains $said .Message))}}{{if $said}}{{$said = printf "%s\n%s" $said .Message}}{{else}}{{$said = .Message}}{{end}}{{end}}{{end}}
+{{with $said}}<p><b>What the platform said:</b></p><pre class="cause">{{.}}</pre>{{else}}<p class="gap">The platform recorded no message for this failure.</p>{{end}}
+{{with $r.Explanation}}<p><b>What to do:</b> {{.Action}}{{with $step}} <a href="#step-{{.Number}}">Step {{.Number}}</a> below holds everything the platform recorded of it.{{end}}</p>
+{{else}}{{with $step}}<p><b>What to do:</b> open <a href="#step-{{.Number}}">step {{.Number}}</a> below: it holds everything the platform recorded of it.</p>{{end}}{{end}}</div>
+{{else if eq $r.Outcome "succeeded"}}<div class="banner ok" role="status"><h2><span class="badge ok">{{$r.State}}</span>{{with $r.Finished}} in {{dur $r.StartedAt.Time .Time}}{{end}}</h2>
+<p>{{if eq $r.Kind "backup"}}{{with $r.Point}}It left the recovery point {{if .ID}}<code>{{.ID}}</code>{{end}} (repository run <code>{{.Run}}</code>, {{bytes .Bytes}}).{{else}}It reported no point.{{end}}
+{{else if eq $r.Kind "test"}}The point restored and passed its checks; the throwaway target is removed.{{with .Restore}}{{with .Outcome.Message}} The platform said: “{{.}}”.{{end}}{{end}}
+{{else}}The restored data is beside the live data; the app is untouched.{{end}}</p>{{if and $r.Message (ne $r.Kind "test")}}<p>The platform said: “{{$r.Message}}”.</p>{{end}}</div>
+{{else}}<div class="banner off" role="status"><h2><span class="badge {{$r.Tone}}">{{$r.State}}</span></h2><p>The run has not started a step yet.</p></div>{{end}}{{end}}
+
+{{/* Why the run started: its tier's schedule slot or restore-test rule, or a person; and when the next one is due. */}}
+{{define "run-why"}}{{$r := .Run}}{{$rule := $r.Trigger.Rule}}{{if eq $r.Trigger.By "schedule"}}<p>The schedule started it{{with $r.Trigger.Slot}}, for the slot of {{.UTC.Format "2 Jan 2006 15:04"}} UTC{{end}}{{with $rule}} of tier {{upper .Tier}}, which backs up {{everyOf .Every}}{{else}}{{with .Set}}{{with .Tier}} of tier {{upper .}}{{end}}{{end}}{{end}}.</p>{{with .NextSlot}}<p class="why"><b>Next:</b> {{template "when" .}}, as the tier backs up {{every $.Cadence}}.</p>{{end}}
+{{else if eq $r.Trigger.By "rule"}}{{with $rule}}<p>Rule {{.Rule}} of tier {{upper .Tier}} started it, for the slot of {{.Slot.UTC.Format "2 Jan 2006 15:04"}} UTC: it tests a restore of {{selection .Select}} {{everyOf .Every}}.</p>
+{{else}}<p>{{with .Set}}{{with .Tier}}Tier {{upper .}}'s{{else}}Its tier's{{end}}{{else}}Its tier's{{end}} restore-test rule started it{{with $r.Trigger.Slot}}, for the slot of {{.UTC.Format "2 Jan 2006 15:04"}} UTC{{end}}.</p><p class="gap">Which of the tier's rules it was is not recorded: the run is older than the platform's record of it.</p>{{end}}
+{{else}}{{if $r.Trigger.Person}}<p><strong>{{$r.Trigger.Person}}</strong> requested it; the cluster's admission recorded the name.</p>
+{{else if eq $r.Trigger.By "person"}}<p>A person requested it.</p><p class="gap">The platform does not record who; the cluster's audit log holds the request.</p>
+{{else}}<p class="gap">Whether a schedule or a person started it is not recorded: only the run's Job said so, and the cluster no longer has it.</p>{{end}}
+{{with $r.Trigger.Reason}}<p class="reason-given">Their reason: “{{.}}”</p>{{else}}<p class="gap">No reason is recorded: none was given, or the run is older than the platform's record of reasons.</p>{{end}}{{end}}{{end}}
+
+{{/* What the run backs up or restores, and where it is defined. */}}
+{{define "run-what"}}{{$r := .Run}}<dl class="kv">
+{{if eq $r.Kind "backup"}}{{with .Set}}{{with .Binding}}<dt>Subject</dt><dd>{{.Subject.Kind}} <code>{{.Subject.Name}}</code></dd>{{end}}{{else}}<dt>Data set</dt><dd><code>{{$r.Namespace}}/{{$r.DataSet}}</code> <span class="gap-inline">is gone, or you may not read it.</span></dd>{{end}}
+{{else}}<dt>Recovery point</dt><dd>{{with $r.RequestedPoint}}<code>{{.}}</code>{{else}}the newest at the request's time{{end}}</dd>
+<dt>Into</dt><dd>{{if eq $r.Kind "test"}}a throwaway target, removed afterwards{{else}}a copy beside the live data{{end}}</dd>{{end}}
+<dt>Defined by</dt><dd>{{if eq $r.Engine "procedure"}}{{with .Set}}{{with .Binding}}procedure {{.Procedure.Kind}} <code>{{.Procedure.Name}}</code>{{end}}{{else}}a procedure{{end}}{{with $r.Catalog}}, frozen at the start as <code>{{.}}</code>{{end}}<span class="gap">The definition frozen for this run is kept in its journal, which staff cannot read yet; each step below shows its Job as it ran.</span>{{else}}the earlier engine's fixed steps in the worker program{{end}}</dd>
+</dl>{{with .Restore}}{{if .ExportUID}}<p class="record-links"><a class="download-request" href="{{prefix}}/restore-request.json?namespace={{.Namespace}}&amp;name={{.Name}}&amp;uid={{.ExportUID}}" download>Download recovery request</a></p>{{end}}{{end}}{{end}}
+
+{{/* One step: its number, plain name, duration and state; open, what the platform said, its Job as it ran, each
+     attempt and the newest attempt's log. */}}
+{{define "run-step"}}{{$s := .Step}}{{$p := .Page}}<li><details class="step {{$s.Tone}}" id="step-{{$s.Number}}" data-key="step-{{$s.Number}}" data-open="{{$s.Open}}"{{if $s.Open}} open{{end}}>
+<summary><span class="num step-number">{{$s.Number}}</span><span class="step-title">{{$s.Name}}</span><span class="muted num">{{$s.Took}}</span><span class="badge {{$s.Tone}}">{{$s.Word}}</span></summary>
+<div class="step-body">
+{{if $s.NotRun}}<p class="gap">Not run, because an earlier step failed.</p>{{end}}
+{{if eq $s.Tone "fail"}}{{with $s.Explanation}}<p><b>In plain words:</b> {{.Summary}}</p><p><b>What to do:</b> {{.Action}}</p>{{end}}{{end}}
+{{with $s.Message}}<p><b>What the platform said:</b></p><pre class="{{if eq $s.Tone "fail"}}cause{{end}}">{{.}}</pre>{{end}}
+{{with $s.Reason}}<p class="note">Failure class <code>{{.}}</code>{{if not $s.Explanation}}, which the platform's catalog does not explain{{end}}.</p>{{end}}
+<dl class="kv">
+{{if $s.Digest}}<dt>Defined in</dt><dd>{{$s.Phase}} step {{$s.Index}}, frozen as <code>{{$s.Digest}}</code></dd>{{end}}
+{{with $s.Outputs}}<dt>Result</dt><dd><dl class="kv">{{range $k, $v := .}}<dt><code>{{$k}}</code></dt><dd><code>{{$v}}</code></dd>{{end}}</dl></dd>{{end}}
+{{with $s.JobSpec}}<dt>Job</dt><dd><code>{{.Name}}</code></dd>{{with .ServiceAccount}}<dt>Runs as</dt><dd>service account <code>{{.}}</code> in namespace {{$p.Run.Namespace}}</dd>{{end}}
+{{range .Own}}<dt>Command</dt><dd>{{with .Argv}}<code class="argv">{{range .}}{{printf "%q" .}} {{end}}</code>{{end}}{{if .Entrypoint}}<span class="gap">The container starts with its image's entrypoint{{if .Argv}} and these arguments{{end}}.</span>{{end}}</dd>
+<dt>Image</dt><dd><code>{{.Image}}</code></dd>{{with .Limits}}<dt>Limits</dt><dd>{{.}}</dd>{{end}}{{end}}{{with .Preparation}}<dt>Preparation</dt><dd><details class="preparation" data-key="prep-{{$s.Number}}"><summary>{{len .}} containers run before it: {{$s.JobSpec.PreparationNames}}</summary><dl class="kv">{{range .}}<dt>Command</dt><dd>{{with .Argv}}<code class="argv">{{range .}}{{printf "%q" .}} {{end}}</code>{{end}}{{if .Entrypoint}}<span class="gap">The container starts with its image's entrypoint{{if .Argv}} and these arguments{{end}}.</span>{{end}}</dd>
+<dt>Image</dt><dd><code>{{.Image}}</code></dd>{{with .Limits}}<dt>Limits</dt><dd>{{.}}</dd>{{end}}{{end}}</dl></details></dd>{{end}}
+{{else}}{{if not $s.NotRun}}<dt>Job</dt><dd>{{with $s.Job}}<code>{{.}}</code> {{end}}<span class="gap">{{if and $s.Job $s.Kept}}This Job is no longer in the cluster, so its command and attempts are not shown; the platform kept its log, below.{{else if $s.Job}}This Job is no longer in the cluster, so its command, attempts and log are not shown.{{else}}The platform records no Job for this step.{{end}}</span></dd>{{end}}{{end}}
+</dl>
+{{if $s.Attempts}}<h4>Attempts</h4><div class="table-wrap"><table class="records attempts"><thead><tr><th scope="col">Pod</th><th scope="col">Node</th><th scope="col">Started</th><th scope="col">Took</th><th scope="col">Exit</th><th scope="col">Outcome</th></tr></thead><tbody>
+{{range $s.Attempts}}<tr class="record-row"><th scope="row"><span class="mono">{{.Pod}}</span></th><td data-label="Node">{{with .Node}}<span class="mono">{{.}}</span>{{else}}Not recorded{{end}}</td><td data-label="Started">{{with .Started}}{{.UTC.Format "2 Jan 15:04:05"}} UTC{{else}}Not started{{end}}</td><td data-label="Took">{{.Took}}</td><td data-label="Exit">{{with .Exit}}{{.}}{{else}}Not ended{{end}}{{with .Reason}} <small>{{.}}</small>{{end}}{{with .Message}}<small class="reason">{{.}}</small>{{end}}</td><td data-label="Outcome"><span class="badge {{.Tone}}">{{.Word}}</span></td></tr>{{end}}
+</tbody></table></div>{{else}}{{if and $s.State (not $s.NotRun)}}<p class="gap">The platform recorded no attempt of this step.</p>{{end}}{{end}}
+{{if or $s.Log $s.Follow}}{{if $s.Kept}}<h4>Kept log <small>of {{$s.LogPod}} / {{$s.LogContainer}}</small></h4>{{else}}<h4>Log <small>of {{$s.LogPod}} / {{$s.LogContainer}}, its last 300 lines{{if $s.Follow}} and every line it writes now{{end}}</small></h4>{{end}}<pre class="log" tabindex="0" aria-label="Log of step {{$s.Number}}" data-key="log-{{$s.LogPod}}/{{$s.LogContainer}}"{{if $s.Follow}} data-follow data-live="keep"{{end}}>{{$s.Log}}</pre>
+<p class="note">{{if $s.Kept}}The platform kept this log when the attempt ended; it stays as long as the run.{{with $s.Cut}} It cut the middle: {{.}} are kept.{{end}}{{else}}The container's output while its Pod exists; the platform keeps it when the attempt ends.{{end}}</p>
+{{else}}{{with $s.LogNote}}<p class="gap">{{.}}</p>{{end}}{{end}}
+</div></details></li>{{end}}
+
+{{/* A run the cluster does not have, or one the caller may not read: the page keeps its name. */}}
+{{define "run-missing"}}<!doctype html><html lang="en"><head>{{template "head" (printf "%s · Yoink!" .Run.Name)}}</head><body>
+{{template "frame" (frame "runs" .Run.Cluster .Run.Namespace nil .Viewer)}}<main id="main" class="page" tabindex="-1" data-stream="{{.Stream}}">{{template "breadcrumbs" (crumbs "runs" .Run.Cluster .Run.Namespace (crumb .Run.Name ""))}}
+<div class="heading"><h1>{{.Run.Name}}</h1></div><div class="banner off"><h2>This run is not here</h2><p>Cluster {{.Run.Cluster}} has no Backup, Restore or worker Job of this name in namespace {{.Run.Namespace}}, and no data set there reports it. The cluster removes finished runs after a while; their records stay in the backup repository.</p>
+<p><a href="{{runs .Run.Cluster .Run.Namespace ""}}">The runs of {{.Run.Namespace}}</a></p></div></main></body></html>{{end}}
+
+{{define "run-denied"}}<!doctype html><html lang="en"><head>{{template "head" (printf "%s · Yoink!" .Run.Name)}}</head><body>
+{{template "frame" (frame "runs" .Run.Cluster .Run.Namespace nil .Viewer)}}<main id="main" class="page" tabindex="-1">{{template "breadcrumbs" (crumbs "runs" .Run.Cluster .Run.Namespace (crumb .Run.Name ""))}}
+<div class="heading"><h1>{{.Run.Name}}</h1></div><div class="banner off"><h2>You may not read this run</h2><p>Cluster <strong>{{.Run.Cluster}}</strong> answered <code>forbidden</code> when the console asked, with your sign-in{{if .Viewer.Known}} <strong>{{.Viewer.User}}</strong>{{end}}, for the Backups, Restores and data sets in namespace <strong>{{.Run.Namespace}}</strong>.</p></div></main></body></html>{{end}}

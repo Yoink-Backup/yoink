@@ -1,0 +1,10 @@
+{{- /* The hosting's store kinds (values storeKinds), which the broker reads through YOINK_STORE_KINDS
+(yoink.storeKindsEnv, yoink.storeKindsMount, yoink.storeKindsVolume). */ -}}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backup-store-kinds
+  labels: {{- include "yoink.labels" . | nindent 4 }}
+data:
+  store-kinds.json: {{ include "yoink.storeKindsJson" . | quote }}

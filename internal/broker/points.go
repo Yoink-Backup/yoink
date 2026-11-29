@@ -1,0 +1,218 @@
+package broker
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/Yoink-Backup/yoink/internal/repository"
+	"github.com/Yoink-Backup/yoink/internal/s3"
+)
+
+// FetchWorker is the per-namespace account of the coordinator's fetch Jobs, which read the procedure point an open
+// Restore asks for.
+const FetchWorker = "yoink-fetch"
+
+type fetchWorkerContextKey struct{}
+
+// FetchablePoints resolves the procedure-bound DataSet whose point an open Restore of the namespace asks for.
+type FetchablePoints interface {
+	Fetchable(ctx context.Context, namespace, dataSet, point string) error
+}
+
+// CatalogRequest asks for the frozen catalog of one procedure point.
+type CatalogRequest struct {
+	Namespace string `json:"namespace"`
+	DataSet   string `json:"dataSet"`
+	Point     string `json:"point"`
+}
+
+// Limits of what a catalog answer carries, as stored: a manifest, a catalog and a file list. MaxCatalogAnswer bounds
+// the encoded answer, whose byte fields JSON sends as base64.
+const (
+	maxManifest      = 4 << 20
+	maxCatalog       = 1 << 20
+	maxEvidence      = 4 << 20
+	MaxCatalogAnswer = (maxManifest+maxCatalog+maxEvidence)*4/3 + 64<<10
+)
+
+// CatalogAnswer holds the point's run, its manifest, its catalog and its file list exactly as stored: the manifest's
+// SHA-256 is the point's ID and vouches for the catalog's and the file list's.
+type CatalogAnswer struct {
+	Run      string `json:"run"`
+	Manifest []byte `json:"manifest"`
+	Catalog  []byte `json:"catalog"`
+	Evidence []byte `json:"evidence"`
+}
+
+// findPoint finds the run of a data set whose manifest has the point's SHA-256, newest first: a scheduled test asks for
+// the newest point, which it then finds with one read.
+func (s *Server) findPoint(ctx context.Context, c *s3.Client, d repository.DataSet, point string) (repository.Backup, []byte, *repository.Manifest, error) {
+	if !strings.HasPrefix(point, "sha256:") || len(point) != len("sha256:")+64 {
+		return repository.Backup{}, nil, nil, refuse(http.StatusBadRequest, "point", "a point is named by its manifest's sha256:<hex>")
+	}
+	objects, err := c.List(ctx, s.Config.BackupBucket, d.Prefix()+"backups/")
+	if err != nil {
+		return repository.Backup{}, nil, nil, err
+	}
+	backups := slices.Clone(repository.Catalog(objects)[d])
+	slices.SortFunc(backups, func(a, b repository.Backup) int { return strings.Compare(b.Run, a.Run) })
+	for _, b := range backups {
+		data, err := c.Get(ctx, s.Config.BackupBucket, b.Dir+repository.ManifestName, maxManifest)
+		if err != nil {
+			return repository.Backup{}, nil, nil, err
+		}
+		if repository.PointID(data) != point {
+			continue
+		}
+		m, err := repository.ReadManifest(data)
+		if err != nil {
+			return repository.Backup{}, nil, nil, fmt.Errorf("the manifest of %s: %w", b.Dir, err)
+		}
+		if m.Kind != repository.KindProcedure || m.Payload.Format != repository.PointArchive {
+			return repository.Backup{}, nil, nil, refuse(http.StatusConflict, "point", "%s is no procedure point", point)
+		}
+		return b, data, m, nil
+	}
+	return repository.Backup{}, nil, nil, refuse(http.StatusNotFound, "no-backup", "%s has no point %s", d, point)
+}
+
+// readPoint grants the reads of one procedure point. The fetch account reads only the point an open Restore of its
+// namespace asks for.
+func (s *Server) readPoint(ctx context.Context, namespace string, in Read) (ReadAnswer, error) {
+	if in.Point == "" {
+		return ReadAnswer{}, refuse(http.StatusBadRequest, "read", "the fetch account reads one point by its ID")
+	}
+	d := repository.DataSet{Cluster: s.Config.Cluster, Namespace: namespace, Name: in.DataSet}
+	if err := d.Validate(); err != nil {
+		return ReadAnswer{}, refuse(http.StatusBadRequest, "name", "%v", err)
+	}
+	if err := s.Fetchable.Fetchable(ctx, namespace, in.DataSet, in.Point); err != nil {
+		return ReadAnswer{}, refuse(http.StatusForbidden, "data-set", "no open Restore of %s asks for %s: %v", d, in.Point, err)
+	}
+	c, err := s.writer()
+	if err != nil {
+		return ReadAnswer{}, err
+	}
+	b, data, m, err := s.findPoint(ctx, c, d, in.Point)
+	if err != nil {
+		return ReadAnswer{}, err
+	}
+	answer, err := s.readAnswer(c, namespace, d, b, data, m)
+	answer.PointManifest = data
+	return answer, err
+}
+
+// catalog serves a procedure point's frozen catalog to the coordinator's ServiceAccount (Config.Coordinator) only: the
+// declarations its restore steps run from, before anything is decrypted.
+func (s *Server) catalog(w http.ResponseWriter, r *http.Request) {
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || token == "" {
+		http.Error(w, "no bearer token", http.StatusUnauthorized)
+		return
+	}
+	namespace, account, err := s.Reviewer.Review(r.Context(), token)
+	if err != nil {
+		http.Error(w, "the token is not valid for the broker", http.StatusUnauthorized)
+		return
+	}
+	if s.Config.Coordinator == "" || namespace+"/"+account != s.Config.Coordinator {
+		s.count(s.refused, "catalog-reader")
+		http.Error(w, namespace+"/"+account+" is not the coordinator", http.StatusForbidden)
+		return
+	}
+	var in CatalogRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
+		http.Error(w, "the request is no catalog request", http.StatusBadRequest)
+		return
+	}
+	answer, err := s.pointCatalog(r.Context(), in)
+	var ref *refusal
+	switch {
+	case errors.As(err, &ref):
+		s.count(s.refused, ref.reason)
+		http.Error(w, ref.err.Error(), ref.status)
+	case err != nil:
+		s.Log.Error("catalog failed", "error", err.Error())
+		http.Error(w, "the broker failed", http.StatusInternalServerError)
+	default:
+		s.count(s.grants, "catalog")
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(answer)
+	}
+}
+
+func (s *Server) pointCatalog(ctx context.Context, in CatalogRequest) (CatalogAnswer, error) {
+	d := repository.DataSet{Cluster: s.Config.Cluster, Namespace: in.Namespace, Name: in.DataSet}
+	if err := d.Validate(); err != nil {
+		return CatalogAnswer{}, refuse(http.StatusBadRequest, "name", "%v", err)
+	}
+	c, err := s.writer()
+	if err != nil {
+		return CatalogAnswer{}, err
+	}
+	b, data, m, err := s.findPoint(ctx, c, d, in.Point)
+	if err != nil {
+		return CatalogAnswer{}, err
+	}
+	catalog, err := c.Get(ctx, s.Config.BackupBucket, b.Dir+repository.CatalogName, maxCatalog)
+	if err != nil {
+		return CatalogAnswer{}, err
+	}
+	if fmt.Sprintf("sha256:%x", sha256.Sum256(catalog)) != m.Checks["catalog"] {
+		return CatalogAnswer{}, refuse(http.StatusConflict, "catalog", "the catalog of %s differs from its manifest", in.Point)
+	}
+	evidence, err := c.Get(ctx, s.Config.BackupBucket, b.Dir+repository.EvidenceName, maxEvidence)
+	if err != nil {
+		return CatalogAnswer{}, err
+	}
+	if fmt.Sprintf("sha256:%x", sha256.Sum256(evidence)) != m.Checks["evidence"] {
+		return CatalogAnswer{}, refuse(http.StatusConflict, "evidence", "the file list of %s differs from its manifest", in.Point)
+	}
+	s.Log.Info("catalog", "dataSet", d.String(), "run", b.Run)
+	return CatalogAnswer{Run: b.Run, Manifest: data, Catalog: catalog, Evidence: evidence}, nil
+}
+
+// readNewestPoint grants a seal the reads of its DataSet's newest procedure point, whose object sets it may reuse
+// (worker/objectset.go); it names no run, point or time, and the seal account reads nothing else.
+func (s *Server) readNewestPoint(ctx context.Context, namespace string, in Read) (ReadAnswer, error) {
+	if in.Point != "" {
+		return ReadAnswer{}, refuse(http.StatusBadRequest, "read", "the seal account reads only its data set's newest point")
+	}
+	d, err := s.dataSet(ctx, namespace, in.DataSet)
+	if err != nil {
+		return ReadAnswer{}, err
+	}
+	c, err := s.writer()
+	if err != nil {
+		return ReadAnswer{}, err
+	}
+	objects, err := c.List(ctx, s.Config.BackupBucket, d.Prefix()+"backups/")
+	if err != nil {
+		return ReadAnswer{}, err
+	}
+	backups := slices.Clone(repository.Catalog(objects)[d])
+	slices.SortFunc(backups, func(a, b repository.Backup) int { return strings.Compare(b.Run, a.Run) })
+	for _, b := range backups {
+		data, err := c.Get(ctx, s.Config.BackupBucket, b.Dir+repository.ManifestName, maxManifest)
+		if err != nil {
+			return ReadAnswer{}, err
+		}
+		m, err := repository.ReadManifest(data)
+		if err != nil {
+			return ReadAnswer{}, fmt.Errorf("the manifest of %s: %w", b.Dir, err)
+		}
+		if m.Kind != repository.KindProcedure || m.Payload.Format != repository.PointArchive {
+			continue
+		}
+		answer, err := s.readAnswer(c, namespace, d, b, data, m)
+		answer.PointManifest = data
+		return answer, err
+	}
+	return ReadAnswer{}, refuse(http.StatusNotFound, "no-backup", "%s has no point", d)
+}

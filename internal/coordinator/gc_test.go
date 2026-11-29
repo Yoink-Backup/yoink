@@ -1,0 +1,186 @@
+package coordinator
+
+import (
+	"fmt"
+	"io"
+	"log/slog"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/archive"
+
+	coord "k8s.io/api/coordination/v1"
+	core "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	kruntime "k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	dynfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes/fake"
+	kt "k8s.io/client-go/testing"
+)
+
+func run(name, phase string, created time.Time) *unstructured.Unstructured {
+	b := object(g, "Backup", "shop", name, map[string]any{"dataSetRef": map[string]any{"name": "orders"}})
+	b.SetCreationTimestamp(metav1.NewTime(created))
+	if phase != "" {
+		b.Object["status"] = map[string]any{"phase": phase}
+	}
+	return b
+}
+
+func TestTheJournalKeepsOnlyWhatLiveRunsNeed(t *testing.T) {
+	live := run("orders-live", PhaseRunning, time.Now())
+	drill := object(g, "Restore", "shop", "orders-drill", map[string]any{"mode": "drill"})
+	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{Backups: "BackupList", Restores: "RestoreList"}, live, drill)
+	label := func(uid string) map[string]string { return map[string]string{api.Key("run"): uid} }
+	kube := fake.NewClientset(
+		&core.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "yoink-journal", Name: "live-catalog", Labels: label(string(live.GetUID()))}},
+		&core.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "yoink-journal", Name: "gone-catalog", Labels: label("gone")}},
+		&core.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "yoink-journal", Name: "drill-approval", Labels: label(string(drill.GetUID()))}},
+		&core.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "yoink-journal", Name: "unrelated"}},
+		&coord.Lease{ObjectMeta: metav1.ObjectMeta{Namespace: "yoink-journal", Name: "gone-ticket", Labels: label("gone")}},
+		&coord.Lease{ObjectMeta: metav1.ObjectMeta{Namespace: "yoink-journal", Name: "yoink-coordinator"}},
+	)
+	r := &Runner{Kube: coordinatorAPI.Kube(kube), Platform: coordinatorAPI.Dynamic(platform), Journal: "yoink-journal"}
+	if err := r.CollectJournal(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	secrets, _ := kube.CoreV1().Secrets("yoink-journal").List(t.Context(), metav1.ListOptions{})
+	leases, _ := kube.CoordinationV1().Leases("yoink-journal").List(t.Context(), metav1.ListOptions{})
+	var names []string
+	for _, s := range secrets.Items {
+		names = append(names, s.Name)
+	}
+	for _, l := range leases.Items {
+		names = append(names, l.Name)
+	}
+	if fmt.Sprint(names) != "[drill-approval live-catalog unrelated yoink-coordinator]" {
+		t.Fatalf("journal keeps %v", names)
+	}
+}
+
+func TestTheSchedulerKeepsAShortHistoryOfFinishedRuns(t *testing.T) {
+	now := time.Now()
+	var objs []kruntime.Object
+	for i := range 5 {
+		objs = append(objs, run(fmt.Sprintf("ok-%d", i), PhaseSucceeded, now.Add(time.Duration(i)*time.Hour)))
+		objs = append(objs, run(fmt.Sprintf("bad-%d", i), PhaseFailed, now.Add(time.Duration(i)*time.Hour)))
+	}
+	objs = append(objs, run("running", PhaseRunning, now.Add(-24*time.Hour)))
+	for i := range 5 {
+		drill := object(g, "Restore", "shop", fmt.Sprintf("orders-test-%d", i), map[string]any{"mode": "drill", "dataSetRef": map[string]any{"name": "orders"}})
+		drill.SetLabels(map[string]string{api.Key("scheduled"): "restore-test"})
+		drill.SetCreationTimestamp(metav1.NewTime(now.Add(time.Duration(i) * time.Hour)))
+		drill.Object["status"] = map[string]any{"phase": api.Succeeded}
+		objs = append(objs, drill)
+	}
+	persons := object(g, "Restore", "shop", "a-persons-drill", map[string]any{"mode": "drill", "dataSetRef": map[string]any{"name": "orders"}})
+	persons.Object["status"] = map[string]any{"phase": api.Succeeded}
+	objs = append(objs, persons)
+	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
+		Backups: "BackupList", Tiers: "BackupTierList", BoundSets: "DataSetList", Restores: "RestoreList",
+	}, objs...)
+	s := &Scheduler{Platform: coordinatorAPI.Dynamic(platform), Now: time.Now}
+	if err := s.Pass(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := platform.Resource(Backups).Namespace("shop").List(t.Context(), metav1.ListOptions{})
+	kept := map[string]bool{}
+	for _, b := range list.Items {
+		kept[b.GetName()] = true
+	}
+	for _, want := range []string{"ok-4", "ok-3", "ok-2", "bad-4", "bad-3", "bad-2", "running"} {
+		if !kept[want] {
+			t.Fatalf("pruned %s; kept %v", want, kept)
+		}
+	}
+	if len(kept) != 7 {
+		t.Fatalf("kept %v", kept)
+	}
+	drills, _ := platform.Resource(Restores).Namespace("shop").List(t.Context(), metav1.ListOptions{})
+	var drillNames []string
+	for _, d := range drills.Items {
+		drillNames = append(drillNames, d.GetName())
+	}
+	if fmt.Sprint(drillNames) != "[a-persons-drill orders-test-2 orders-test-3 orders-test-4]" {
+		t.Fatalf("scheduled drills kept %v; a person's drill must stay", drillNames)
+	}
+}
+
+func TestStoppedRunsAreKeptWithTheFailedOnes(t *testing.T) {
+	now := time.Now()
+	var objs []kruntime.Object
+	for i := range 3 {
+		objs = append(objs, run(fmt.Sprintf("ok-%d", i), PhaseSucceeded, now.Add(time.Duration(i)*time.Hour)))
+	}
+	objs = append(objs, run("bad-0", PhaseFailed, now), run("stopped-1", PhaseStopped, now.Add(time.Hour)),
+		run("bad-2", PhaseFailed, now.Add(2*time.Hour)), run("stopped-3", PhaseStopped, now.Add(3*time.Hour)))
+	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
+		Backups: "BackupList", Tiers: "BackupTierList", BoundSets: "DataSetList", Restores: "RestoreList",
+	}, objs...)
+	if err := (&Scheduler{Platform: coordinatorAPI.Dynamic(platform), Now: time.Now}).Pass(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := platform.Resource(Backups).Namespace("shop").List(t.Context(), metav1.ListOptions{})
+	var names []string
+	for _, b := range list.Items {
+		names = append(names, b.GetName())
+	}
+	if fmt.Sprint(names) != "[bad-2 ok-0 ok-1 ok-2 stopped-1 stopped-3]" {
+		t.Fatalf("the newest three failed or stopped runs stay beside the newest three succeeded: %v", names)
+	}
+}
+
+// A pruned run takes its StepLogs with it: one deletecollection by the run's label in its namespace. A failed one is
+// logged and never holds up the prune; an archive API that is not there has none to delete.
+func TestAPrunedRunTakesItsStepLogs(t *testing.T) {
+	now := time.Now()
+	var objs []kruntime.Object
+	for i := range 4 {
+		objs = append(objs, run(fmt.Sprintf("ok-%d", i), PhaseSucceeded, now.Add(time.Duration(i)*time.Hour)))
+	}
+	drill := object(g, "Restore", "shop", "orders-test-0", map[string]any{"mode": "drill", "dataSetRef": map[string]any{"name": "orders"}})
+	drill.SetLabels(map[string]string{api.Key("scheduled"): "restore-test"})
+	drill.Object["status"] = map[string]any{"phase": api.Failed}
+	objs = append(objs, drill)
+	for i := 1; i <= 3; i++ {
+		newer := drill.DeepCopy()
+		newer.SetName(fmt.Sprintf("orders-test-%d", i))
+		newer.SetUID(types.UID(fmt.Sprintf("drill-%d", i)))
+		newer.SetCreationTimestamp(metav1.NewTime(now.Add(time.Duration(i) * time.Hour)))
+		objs = append(objs, newer)
+	}
+	for _, answer := range []error{nil, apierrors.NewServiceUnavailable("down"), apierrors.NewNotFound(archive.StepLogs.GroupResource(), "")} {
+		platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
+			Backups: "BackupList", Tiers: "BackupTierList", BoundSets: "DataSetList", Restores: "RestoreList",
+		}, objs...)
+		platform.PrependReactor("delete-collection", archive.StepLogResource, func(kt.Action) (bool, kruntime.Object, error) { return answer != nil, nil, answer })
+		if err := (&Scheduler{Platform: coordinatorAPI.Dynamic(platform), Now: time.Now, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}).Pass(t.Context()); err != nil {
+			t.Fatalf("%v: %v", answer, err)
+		}
+		var selectors []string
+		for _, a := range platform.Actions() {
+			if a.GetResource() == archive.StepLogs {
+				d, ok := a.(kt.DeleteCollectionAction)
+				if !ok || a.GetNamespace() != "shop" {
+					t.Fatalf("%v: the coordinator only deletes StepLogs, in the run's namespace: %#v", answer, a)
+				}
+				selectors = append(selectors, d.GetListRestrictions().Labels.String())
+			}
+		}
+		pruned := []string{archive.LabelRun + "=" + string(objs[0].(*unstructured.Unstructured).GetUID()), archive.LabelRun + "=" + string(drill.GetUID())}
+		slices.Sort(selectors)
+		slices.Sort(pruned)
+		if fmt.Sprint(selectors) != fmt.Sprint(pruned) {
+			t.Fatalf("%v: deleted StepLogs %v, want %v", answer, selectors, pruned)
+		}
+		if _, err := platform.Resource(Backups).Namespace("shop").Get(t.Context(), "ok-0", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+			t.Fatalf("%v: the run itself is pruned: %v", answer, err)
+		}
+	}
+}
