@@ -312,10 +312,55 @@ func TestTheShippedRuntimesKeepTheirRecoveryBundle(t *testing.T) {
 		if bundles != 1 {
 			t.Errorf("runtime %v names the recovery bundle %d times: %v", dig(o, "metadata", "name"), bundles, sources)
 		}
+		tools, _ := dig(o, "spec", "tools").([]any)
+		for i := range tools {
+			sources, _ := dig(tools, i, "image", "sources").([]any)
+			bundles := 0
+			for j := range sources {
+				if dig(sources, j, "recoveryBundle") == true {
+					bundles++
+				}
+			}
+			if bundles != 1 {
+				t.Errorf("tool %v of runtime %v names the recovery bundle %d times", dig(tools, i, "name"), dig(o, "metadata", "name"), bundles)
+			}
+		}
 	}
 	if runtimes != 3 {
 		t.Fatalf("%d runtimes, want postgres-client, postgres-17-server and object-store-server", runtimes)
 	}
+}
+
+// TestThePostgresRuntimeEmbedsTheProcedureScripts: the runtime postgres-client declares the procedure's scripts as its
+// files, byte for byte the ones procedures/postgres holds and tests; after a change to a script, copy it into
+// procedures/postgres/values.yaml. Its steps run upstream images only, each pinned by digest.
+func TestThePostgresRuntimeEmbedsTheProcedureScripts(t *testing.T) {
+	objects := render(t, "-f", "../../procedures/postgres/values.yaml")
+	for _, o := range objects {
+		if o["kind"] != "ClusterBackupRuntime" || dig(o, "metadata", "name") != "postgres-client" {
+			continue
+		}
+		items, _ := dig(o, "spec", "files", "items").(map[string]any)
+		for _, name := range []string{"compare_relations.py", "postgres_snapshot.py"} {
+			want, err := os.ReadFile("../../procedures/postgres/" + name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if items[name] != string(want) {
+				t.Errorf("procedures/postgres/values.yaml embeds another %s than procedures/postgres holds", name)
+			}
+		}
+		if len(items) != 2 || dig(o, "spec", "files", "mountPath") != "/procedure" {
+			t.Errorf("files %v", dig(o, "spec", "files"))
+		}
+		for _, registry := range []any{dig(o, "spec", "image", "sources", 0, "registry"), dig(o, "spec", "tools", 0, "image", "sources", 0, "registry")} {
+			if r, _ := registry.(string); !strings.HasPrefix(r, "docker.io/library/") {
+				t.Errorf("a step image of another project than the target's own: %v", registry)
+			}
+		}
+		return
+	}
+	t.Fatal("no runtime postgres-client")
 }
 
 // TestNoObjectRendersTwice: every object the chart renders is one of its kind, namespace and name.

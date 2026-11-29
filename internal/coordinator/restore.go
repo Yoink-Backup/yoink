@@ -737,9 +737,15 @@ func (r *Runner) serviceImage(ctx context.Context, c enrollment.CaptureCatalog, 
 				Registry string `json:"registry"`
 			} `json:"sources"`
 		} `json:"image"`
+		Tools any `json:"tools"`
+		Files any `json:"files"`
+		Path  any `json:"path"`
 	}
 	if err := api.Decode(rt.Object, &spec, "spec"); err != nil {
 		return "", err
+	}
+	if spec.Tools != nil || spec.Files != nil || spec.Path != nil {
+		return "", fmt.Errorf("the recovery service's runtime %s adds tools, files or a PATH, which only procedure steps take: a service runs its image alone", ref.Name)
 	}
 	for _, s := range spec.Image.Sources {
 		if s.Registry != "" && digestPattern.MatchString(spec.Image.Digest) {

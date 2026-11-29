@@ -1,13 +1,14 @@
-"""The build-time smoke test of the PostgreSQL 17 runtime (postgres17.Dockerfile): exercise the catalog's exact scripts
-with the image's own tools, as root in the build, with every client step as the runtime's user 10001.
+"""The smoke test of the procedure postgres-logical (values.yaml) in its runtime's images, as procedure_test.go composes
+them: exercise the catalog's exact scripts with the upstream PostgreSQL image's own tools and the Python the runtime adds,
+as root in the container, with every client step as the step's user 65532.
 
 1. A source server on a private socket: capture, restore into a second database, and the checks of compare_relations.py
    and postgres_snapshot.py verify, each with a case it must refuse.
-2. The image as the server of ClusterRecoveryService source-compatible-postgres: its own entrypoint as user 10001 with
+2. The image as the server of ClusterRecoveryService source-compatible-postgres: its own entrypoint as user 65532 with
    the service's environment and readiness command, then postgres-logical-v2's restore actions against it over TCP,
    bootstrap and pg_restore, and its verify, from a source whose owner role has a name no SQL text may carry.
 
-Run by the Dockerfile only; it is not part of the image."""
+Run by procedure_test.go only."""
 
 # The image supplies gosu, initdb, pg_ctl, psql, pg_restore, pg_isready and the docker entrypoint.
 # ruff: noqa: INP001, S603, S105
@@ -22,7 +23,7 @@ from pathlib import Path
 
 WORK = Path("/work")
 SOURCE = {"PGHOST": str(WORK), "PGUSER": "postgres"}
-RUNTIME = ["gosu", "10001:10001"]
+RUNTIME = ["gosu", "65532:65532"]
 PROCEDURE = Path("/procedure")
 PSQL = ["psql", "-X", "-v", "ON_ERROR_STOP=1"]
 # the owner of the second source database: quotes, a semicolon and a comment, which only quoting keeps out of SQL;
@@ -30,7 +31,7 @@ PSQL = ["psql", "-X", "-v", "ON_ERROR_STOP=1"]
 OWNER = "own'er\"; DROP DATABASE postgres; --"
 READER = "shop_readonly"
 AUDITOR = "audit'or"
-# ClusterRecoveryService source-compatible-postgres (charts/backup/library/postgres-logical-v1.values.yaml)
+# ClusterRecoveryService source-compatible-postgres (values.yaml)
 PASSWORD = "smoke-only-password"
 SERVICE = {
     "POSTGRES_USER": "restore",

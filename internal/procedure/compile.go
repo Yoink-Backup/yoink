@@ -210,6 +210,15 @@ func (l launch) compile() (Step, error) {
 		return Step{}, err
 	}
 	s.WritablePaths = a.WritablePaths
+	if len(l.RuntimeResource) != 0 {
+		var rt resource[additions]
+		if err := json.Unmarshal(l.RuntimeResource, &rt); err != nil {
+			return Step{}, errors.New("invalid frozen runtime additions")
+		}
+		if s.Tools, s.Files, s.Path, err = rt.Spec.compile(a.WritablePaths); err != nil {
+			return Step{}, err
+		}
+	}
 	if err := failure.CheckDeclared(a.Failures); err != nil {
 		return Step{}, err
 	}

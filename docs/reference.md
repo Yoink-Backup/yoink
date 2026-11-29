@@ -611,6 +611,19 @@ a rollout's health check can require a recent pass.
   `apiVersion`, `kind` and `name`). A point an earlier registration took, before the store and its DataSet were
   deleted and recreated, restores into the recreated store, and the Restore records that registration's DataSet UID
   in `status.pointDataSetUID`; a point of another store is refused (`InvalidDeclaration`, naming both). Selecting the oldest retained point, and modes other than `drill`, follow.
+- **Runtime additions.** A runtime may add to its image for every step that runs it. `tools` (at most 8) each name an
+  image (`platform`, `digest`, `sources` as the runtime's own `image`), a directory `from` of it and a `mountPath`:
+  an init container of the step's Job runs that image with the platform's program (`yoink copy-tool <from>
+  /run/yoink/tool`), which copies the directory into an empty directory, and the step's container mounts it read-only
+  at `mountPath`. The copy runs on the runtime image's C library and system libraries, so pin tool images built on the
+  same libc and distribution release as the runtime's image, and move them together. `files` (`mountPath`, `items`:
+  each file's name and content, at most 64) are mounted read-only and executable from the step's plan ConfigMap, and the
+  step runs only when they match its frozen document byte for byte. `path` replaces the image's PATH for the step's
+  command, which is looked up on it. Mount paths are absolute, outside the step runner's directories and apart from each
+  other and from the step's `writablePaths`. The dispatcher releases a Job only with the tool images the frozen runtime
+  pins. A runtime that replaces a frozen image (`spec.replaces`) brings its additions to that image's points. A recovery
+  service runs its runtime's image alone and refuses a runtime with additions. `yoink materialize-runtime --tool <name>`
+  stages a tool's image as it stages the runtime's.
 - **Writable directories.** A step's root file system is read-only; besides `/work` and `/tmp`, a procedure action
   may declare `writablePaths`, each an empty directory of the step's tool container (never one of the step runner's).
 - **Sizes.** A procedure action and a recovery service may declare `resources`: `limits` of `cpu` and `memory`,

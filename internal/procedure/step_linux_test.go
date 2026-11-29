@@ -77,6 +77,10 @@ func TestFixtureTool(t *testing.T) {
 		}
 	case "slow":
 		time.Sleep(30 * time.Second)
+	case "path":
+		if os.Getenv("PATH") != os.Getenv("YOINK_WANT_PATH") {
+			os.Exit(17)
+		}
 	case "fail":
 		fmt.Print("partial")
 		os.Exit(12)

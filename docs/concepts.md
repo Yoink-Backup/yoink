@@ -35,7 +35,10 @@ annotation, else its namespace's, else the policy's cluster default. A value tha
 A **procedure** (`BackupProcedure` in a namespace, `ClusterBackupProcedure` for the whole cluster) describes how to back
 up and restore one kind of store: its `capture` steps, its `restore` and `verify` steps, optional `prepare` steps,
 whether a restore `beside` the live data is safe, and which failures its tool's error output reveals. A step is a
-command in a **runtime** (`BackupRuntime`, `ClusterBackupRuntime`): a container image pinned by digest.
+command in a **runtime** (`BackupRuntime`, `ClusterBackupRuntime`): a container image pinned by digest, the store's own
+project's upstream image, and what the runtime adds to it for its steps: directories of other upstream images such as an
+interpreter (`tools`), files declared inline such as the procedure's scripts (`files`) and the `path` its commands are
+found on. Yoink builds no image for a store: everything a procedure needs is declared in these resources.
 
 A step gets credentials only through a **grant** (`ClusterBackupGrant`), which says per subject kind which Secret of the
 namespace holds the credential and which keys the step receives, and a **binding format** (`ClusterBindingFormat`),

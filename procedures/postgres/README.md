@@ -4,8 +4,9 @@
 
 `postgres-logical` backs up one PostgreSQL database with `pg_dump`, restores it into an empty PostgreSQL server that
 runs isolated beside the Restore, and verifies the copy before the run counts as a success. `values.yaml` holds the
-procedure as chart values; this directory's `Dockerfile` builds its runtime image, which the project publishes as
-`ghcr.io/yoink-backup/yoink-postgres17-runtime`.
+procedure as chart values. Its steps run in the upstream PostgreSQL image, with the upstream Python image's `/usr/local`
+copied beside it at `/opt/python` (the runtime's `tools`) and the procedure's scripts mounted at `/procedure` (its
+`files`); Yoink builds no image for it.
 
 Use it when your hosting provisions PostgreSQL databases as a custom resource with a read-only login Secret. For other
 data, write a procedure of your own on the same pattern (docs/concepts.md "Procedures").
@@ -23,7 +24,9 @@ No captured name ever reaches SQL text: the scripts pass names to `psql` as vari
 
 ## Install
 
-1. Pin the runtime image's digest in `procedureCatalog.sharedRuntimes` of `values.yaml`, for both runtimes (`postgres-client` and `postgres-17-server` run the same image).
+1. Keep or move the images' digests in `procedureCatalog.sharedRuntimes` of `values.yaml`, and point their registries at
+   your mirror of Docker Hub if you run one. Move the PostgreSQL and Python images together: both must be builds of the
+   same Debian release, since the copied Python runs on the PostgreSQL image's C library.
 2. Replace `stores.example.com/v1 PostgreSQLDatabase` with your hosting's PostgreSQL kind, and the Secret suffixes
    `-readonly` and `-owner` with its logins' Secret names.
 3. Install the chart with this file before your own values:
@@ -34,6 +37,8 @@ helm upgrade --install yoink oci://ghcr.io/yoink-backup/charts/yoink --version <
 ```
 
 !!! note
-    The image's build runs `postgres17_smoke.py`, which exercises the scripts against a real server and the image as the
-    recovery service's server. The scripts' unit tests are `tests/test_postgres_snapshot.py` and
-    `tests/test_compare_relations.py`.
+    `procedure_test.go` runs `postgres17_smoke.py` in the two images, composed as a step's Job composes them, and
+    exercises the scripts against a real server and the PostgreSQL image as the recovery service's server; it runs with
+    `YOINK_PROCEDURE_IMAGES=1` and a docker-compatible CLI. The scripts' unit tests are `tests/test_postgres_snapshot.py`
+    and `tests/test_compare_relations.py`. `values.yaml` embeds the scripts; after you change one, copy it there too,
+    and the chart's tests check that the copies are equal.

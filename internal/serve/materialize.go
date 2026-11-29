@@ -25,6 +25,7 @@ func materializeRuntime(ctx context.Context, args []string, out, diagnostics io.
 	file := fs.String("runtime", "", "frozen BackupRuntime or ClusterBackupRuntime JSON")
 	pin := fs.String("digest", "", "independently pinned SHA-256 of those exact JSON bytes")
 	parent := fs.String("stage-in", "", "private parent directory for the verified image layout")
+	tool := fs.String("tool", "", "the runtime's tool whose image to stage instead of the runtime's own")
 	timeout := fs.Duration("source-timeout", 10*time.Minute, "maximum time to acquire and verify one source")
 	var media list
 	fs.Var(&media, "bundle", "retained OCI layout (repeatable in fallback order)")
@@ -43,7 +44,7 @@ func materializeRuntime(ctx context.Context, args []string, out, diagnostics io.
 	if err != nil {
 		return err
 	}
-	path, err := runtimebundle.Materialize(ctx, raw, *pin, media, *parent, *timeout, pullRegistry, diagnostics)
+	path, err := runtimebundle.Materialize(ctx, raw, *pin, *tool, media, *parent, *timeout, pullRegistry, diagnostics)
 	if err != nil {
 		return err
 	}

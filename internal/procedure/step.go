@@ -76,6 +76,11 @@ type Step struct {
 	Resources *api.Resources
 	// Failures are the lines of the tool's standard error that mean a class of the failure catalog.
 	Failures []failure.Declared
+	// Tools, Files and Path are what the step's runtime adds to its image: directories of other images, files declared
+	// inline and the PATH its command is found on (the container's own when empty).
+	Tools []Tool
+	Files *Files
+	Path  []string
 }
 
 // toolStderr is where a step's native tool writes its standard error: the step container's own.
@@ -147,6 +152,9 @@ func (s Step) validate() (time.Duration, error) {
 func (s Step) environment() ([]string, error) {
 	values := make(map[string]string, len(s.Env)+len(s.InheritEnv)+1)
 	values["PATH"] = os.Getenv("PATH")
+	if len(s.Path) > 0 {
+		values["PATH"] = strings.Join(s.Path, ":")
+	}
 	for k, v := range s.Env {
 		if !envName.MatchString(k) || k == "PATH" || strings.ContainsRune(v, 0) {
 			return nil, errors.New("invalid procedure environment")
@@ -229,6 +237,10 @@ func execute(ctx context.Context, s Step, pin, point, work, attempt string) erro
 	if err != nil {
 		return err
 	}
+	// the runtime's files as frozen, before the attempt starts
+	if err := s.Files.check(); err != nil {
+		return err
+	}
 	lease, err := os.OpenRoot(attempt)
 	if err != nil {
 		return err
@@ -262,6 +274,13 @@ func execute(ctx context.Context, s Step, pin, point, work, attempt string) erro
 		return err
 	}
 	cmd := exec.CommandContext(ctx, s.Argv[0], s.Argv[1:]...)
+	if len(s.Path) > 0 {
+		executable, err := lookPath(s.Argv[0], s.Path)
+		if err != nil {
+			return err
+		}
+		cmd.Path, cmd.Err = executable, nil
+	}
 	cmd.Env, cmd.Dir, cmd.WaitDelay = env, work, 3*time.Second
 	inputHash := sha256.New()
 	var input *os.File

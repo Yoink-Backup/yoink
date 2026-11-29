@@ -211,7 +211,7 @@ func TestDeclaredRuntimeTriesCompleteSourcesInOrder(t *testing.T) {
 			}
 			parent := t.TempDir()
 			var diag bytes.Buffer
-			path, err := runtimebundle.Materialize(t.Context(), raw, fmt.Sprintf("sha256:%x", sha256.Sum256(raw)), tc.media, parent, time.Minute, pull, &diag)
+			path, err := runtimebundle.Materialize(t.Context(), raw, fmt.Sprintf("sha256:%x", sha256.Sum256(raw)), "", tc.media, parent, time.Minute, pull, &diag)
 			if (err == nil) != tc.ok || !slices.Equal(seen, tc.want) {
 				t.Fatalf("path=%q err=%v sources=%v diagnostics=%s", path, err, seen, diag.String())
 			}
@@ -229,8 +229,24 @@ func TestDeclaredRuntimeTriesCompleteSourcesInOrder(t *testing.T) {
 				}
 			}
 			seen = nil
-			if _, err := runtimebundle.Materialize(t.Context(), raw, "sha256:"+strings.Repeat("0", 64), tc.media, parent, time.Minute, pull, &diag); err == nil || len(seen) != 0 {
+			if _, err := runtimebundle.Materialize(t.Context(), raw, "sha256:"+strings.Repeat("0", 64), "", tc.media, parent, time.Minute, pull, &diag); err == nil || len(seen) != 0 {
 				t.Fatal("contacted a registry or accepted an unpinned declaration")
+			}
+			// the same image as a tool of another runtime: materialized by the tool's name, from the tool's sources
+			other := map[string]any{"platform": "linux/amd64", "digest": "sha256:" + strings.Repeat("9", 64), "sources": []map[string]any{src(reg2), bundle}}
+			withTool, err := json.Marshal(map[string]any{"apiVersion": api.Group + "/" + api.Version, "kind": "BackupRuntime", "metadata": map[string]any{"name": "server", "namespace": "shop", "uid": "fixture", "generation": 1},
+				"spec": map[string]any{"image": other, "tools": []any{map[string]any{"name": "python", "image": image, "from": "/usr/local", "mountPath": "/opt/python"}}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			toolParent := t.TempDir()
+			seen = nil
+			toolPath, err := runtimebundle.Materialize(t.Context(), withTool, fmt.Sprintf("sha256:%x", sha256.Sum256(withTool)), "python", tc.media, toolParent, time.Minute, pull, &diag)
+			if (err == nil) != tc.ok || !slices.Equal(seen, tc.want) {
+				t.Fatalf("tool: path=%q err=%v sources=%v", toolPath, err, seen)
+			}
+			if _, err := runtimebundle.Materialize(t.Context(), withTool, fmt.Sprintf("sha256:%x", sha256.Sum256(withTool)), "other", tc.media, toolParent, time.Minute, pull, &diag); err == nil {
+				t.Fatal("materialized a tool the runtime does not declare")
 			}
 		})
 	}

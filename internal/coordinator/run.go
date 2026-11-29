@@ -517,7 +517,7 @@ func (r *Runner) release(ctx context.Context, c enrollment.CaptureCatalog, catal
 			return released, declaration(err)
 		}
 	}
-	if err := r.ensurePlan(ctx, s.Owner, s.Name, doc); err != nil {
+	if err := r.ensurePlan(ctx, s.Owner, s.Name, planData(doc, frozen.Files)); err != nil {
 		return released, err
 	}
 	runtimes := slices.Clone(c.Runtimes)
@@ -545,6 +545,7 @@ func (r *Runner) release(ctx context.Context, c enrollment.CaptureCatalog, catal
 		PlatformImage: r.PlatformImage, RuntimeImage: image, StepDigest: stepDigest, PlanConfigMap: s.Name,
 		Journal: r.Journal, Ticket: s.Name, RunVolumeClaim: s.RunVolume, Attempt: s.Attempt,
 		Deadline: r.StepDeadline, Binding: s.binding(), Resources: resources, WritablePaths: frozen.WritablePaths,
+		Tools: frozen.Tools, Files: frozen.Files,
 	})
 	if err != nil {
 		return released, err
@@ -770,16 +771,27 @@ func runtimeImage(runtimes []*unstructured.Unstructured, digest string) (string,
 	return "", errors.New("the frozen runtime names no registry source for its image")
 }
 
-func (r *Runner) ensurePlan(ctx context.Context, backup *unstructured.Unstructured, name string, doc []byte) error {
-	maps := r.Kube.CoreV1().ConfigMaps(backup.GetNamespace())
+// planData is a step's plan: its document and its runtime's files, each under its own key (FileKey).
+func planData(doc []byte, files *procedure.Files) map[string]string {
+	data := map[string]string{planFile: string(doc)}
+	if files != nil {
+		for name, content := range files.Items {
+			data[FileKey(name)] = content
+		}
+	}
+	return data
+}
+
+func (r *Runner) ensurePlan(ctx context.Context, backup *unstructured.Unstructured, name string, data map[string]string) error {
+	configMaps := r.Kube.CoreV1().ConfigMaps(backup.GetNamespace())
 	yes := true
-	existing, existed, err := getOrCreate(ctx, maps, &core.ConfigMap{
+	existing, existed, err := getOrCreate(ctx, configMaps, &core.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: backup.GetNamespace(), OwnerReferences: []metav1.OwnerReference{owner(backup)},
 			Labels: map[string]string{api.Key("run"): string(backup.GetUID())}},
-		Immutable: &yes, Data: map[string]string{planFile: string(doc)},
+		Immutable: &yes, Data: data,
 	})
 	if err == nil && existed {
-		if existing.Data[planFile] != string(doc) {
+		if !maps.Equal(existing.Data, data) {
 			return errors.New("a different frozen step already holds this step's name")
 		}
 		return nil
