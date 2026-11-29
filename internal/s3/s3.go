@@ -456,61 +456,6 @@ func (c *Client) List(ctx context.Context, bucket, prefix string) ([]store.Objec
 	}
 }
 
-type prefixResult struct {
-	XMLName               xml.Name `xml:"ListBucketResult"`
-	IsTruncated           bool     `xml:"IsTruncated"`
-	NextContinuationToken string   `xml:"NextContinuationToken"`
-	CommonPrefixes        []struct {
-		Prefix string `xml:"Prefix"`
-	} `xml:"CommonPrefixes"`
-}
-
-// Prefixes returns the directories directly below prefix (ListObjectsV2 with the delimiter /, all pages), each ending in
-// /: what a listing of the objects would group under them, without listing those objects.
-func (c *Client) Prefixes(ctx context.Context, bucket, prefix string) ([]string, error) {
-	var out []string
-	token := ""
-	seen := map[string]bool{}
-	for {
-		q := url.Values{"list-type": {"2"}, "prefix": {prefix}, "delimiter": {"/"}}
-		if token != "" {
-			q.Set("continuation-token", token)
-		}
-		resp, err := c.do(ctx, http.MethodGet, c.base(bucket)+"/?"+q.Encode(), nil, nil)
-		if err != nil {
-			return nil, err
-		}
-		if resp.StatusCode/100 != 2 {
-			err := errorOf("ListObjectsV2", bucket, "list "+bucket, resp)
-			resp.Body.Close()
-			return nil, err
-		}
-		body, err := store.ReadLimited(resp.Body, 64<<20)
-		resp.Body.Close()
-		if err != nil {
-			return nil, err
-		}
-		var page prefixResult
-		if err := xml.Unmarshal(body, &page); err != nil {
-			return nil, fmt.Errorf("list %s: no ListBucketResult: %w", bucket, err)
-		}
-		for _, p := range page.CommonPrefixes {
-			out = append(out, p.Prefix)
-		}
-		if !page.IsTruncated {
-			return out, nil
-		}
-		if page.NextContinuationToken == "" {
-			return nil, fmt.Errorf("list %s: truncated without a continuation token", bucket)
-		}
-		token = page.NextContinuationToken
-		if seen[token] {
-			return nil, fmt.Errorf("list %s: repeated continuation token", bucket)
-		}
-		seen[token] = true
-	}
-}
-
 // CreateBucket makes a bucket in the client's region (path-style on an Endpoint); a bucket the key owns already counts
 // as made (409 BucketAlreadyOwnedByYou), any other answer fails.
 func (c *Client) CreateBucket(ctx context.Context, bucket string) error {

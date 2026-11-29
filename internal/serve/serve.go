@@ -41,7 +41,7 @@ import (
 )
 
 // Commands are the in-cluster commands' names.
-var Commands = []string{"broker", "worker", "install", "seed-path", "copier", "reader", "web", "restore-admission", "enrollment", "coordinator", "procedure-step", "procedure-done", "procedure-claim", "procedure-dispatch", "freeze-capture", "prepare-step", "materialize-runtime", "bundle", "isolation-check", "archive-drill", "point-files", "point-record", "api"}
+var Commands = []string{"broker", "worker", "install", "seed-path", "copier", "reader", "web", "restore-admission", "enrollment", "coordinator", "procedure-step", "procedure-done", "procedure-claim", "procedure-dispatch", "freeze-capture", "prepare-step", "materialize-runtime", "bundle", "isolation-check", "api"}
 
 // Subcommands are the commands whose first argument names what they do, each with its own flags.
 var Subcommands = map[string][]string{
@@ -55,11 +55,8 @@ var Flagless = []string{"install", "seed-path", "procedure-done"}
 // the command runs on that file when it starts. `yoink check-deployment` runs it on the file the deployment renders,
 // with the path of the whole render, for a check that also reads what else the deployment declares.
 var DeploymentFiles = map[string]map[string]func(path, render string) error{
-	"copier":        {"config": followsPlacement},
-	"reader":        {"config": followsPlacement},
-	"archive-drill": {"config": followsPlacement},
-	"point-files":   {"config": followsPlacement},
-	"point-record":  {"config": followsPlacement},
+	"copier": {"config": followsPlacement},
+	"reader": {"config": followsPlacement},
 	"coordinator": {"bundle-config": func(path, _ string) error {
 		_, err := coordinator.LoadBundleConfig(path)
 		return err
@@ -71,7 +68,7 @@ var DeploymentFiles = map[string]map[string]func(path, render string) error{
 }
 
 // followsPlacement loads the cluster's part of the placement and resolves the whole placement from the render, as the
-// copier's dry run does (copier --check-placement): every plan and source the render declares must be one it can follow.
+// copier's dry run does (copier --check-placement): every plan the render declares must be one it can follow.
 func followsPlacement(path, render string) error {
 	p, err := config.Load(path)
 	if err != nil {
@@ -81,7 +78,7 @@ func followsPlacement(path, render string) error {
 	if err != nil {
 		return err
 	}
-	return copier.Check(p, pl, io.Discard)
+	return copier.Check(pl, io.Discard)
 }
 
 // Usage lists them.
@@ -104,9 +101,6 @@ const Usage = `  broker     [options]                      the broker: grants fo
   enrollment --cluster <name>               register subjects selected by backup enrollment policies
   copier     --config <file>                write every copy of each point that its tier's plan names
   reader     --config <file>                serve each data set's newest backup per site and each object's lock check
-  archive-drill --config <file> --broker <url>   restore each archive bucket's newest copy in memory and check it against its source
-  point-files --data-set <ns>/<name> --to <dir> [--top <prefix>] [--smallest <prefix>]   write a selection of a data set's newest point's files for an engine's drill
-  point-record --data-set <ns>/<name> --state <file> --result <file>   record that drill with the engine's checks
   web        --cluster <name> --region <r> --remote-region <r>   show this cluster's backup status
   api        --bucket <log bucket> --cluster <name> --points <region>=<bucket> [options]   serve the kept step logs and the
              recovery points as the aggregated API archive.yoink-backup.org`
@@ -131,7 +125,7 @@ func Main(ctx context.Context, args []string, stderr io.Writer, version string) 
 }
 
 // Validated are the in-cluster commands a deployment renders, each of which validates its command line (Validate).
-var Validated = []string{"api", "broker", "coordinator", "copier", "reader", "restore-admission", "enrollment", "web", "archive-drill", "point-files", "point-record"}
+var Validated = []string{"api", "broker", "coordinator", "copier", "reader", "restore-admission", "enrollment", "web"}
 
 // Validate runs a command line as far as its command checks its arguments before it starts (internal/validate): it
 // returns what the command refuses, and nil for a line it takes. A command that is not Validated, or that ends without
@@ -187,13 +181,9 @@ func run(ctx context.Context, args []string, stderr io.Writer, log *slog.Logger,
 	case "enrollment":
 		err = runEnrollment(ctx, args[1:], log)
 	case "copier":
-		err = runCopier(ctx, args[1:], os.Stdout, log, version)
+		err = runCopier(ctx, args[1:], os.Stdout, log)
 	case "reader":
 		err = runReader(ctx, args[1:], log)
-	case "archive-drill":
-		err = runArchiveDrill(ctx, args[1:], os.Stdout, version)
-	case "point-files", "point-record":
-		err = runPointDrill(ctx, args[0], args[1:], os.Stdout, version)
 	case "web":
 		err = runWeb(ctx, args[1:])
 	case "api":
@@ -254,10 +244,6 @@ func brokerFlags(args []string) (c broker.Config, open func(string, store.Creden
 	listenFlag := fs.String("listen", ":8080", "the API's address")
 	stopDelay := fs.Duration("stop-delay", StopDelay, "how long the server keeps taking requests, its readiness failing, after it is told to stop and before it drains")
 	fs.StringVar(&c.Coordinator, "coordinator", "", "the coordinator's ServiceAccount, <namespace>/<name>: the one reader of points' catalogs")
-	fs.StringVar(&c.Copier, "copier", "", "the copier's ServiceAccount, <namespace>/<name>: the one reader of namespaces' recipients")
-	fs.StringVar(&c.Drill, "drill", "", "the archive buckets' drill's ServiceAccount, <namespace>/<name>")
-	var drillDataSets list
-	fs.Var(&drillDataSets, "drill-data-set", "<namespace>/<name>: an archive bucket's data set whose key and record the drill gets (repeatable)")
 	audienceFlag := fs.String("audience", "backup-broker", "the audience of the workers' tokens")
 	driver := fs.String("driver", s3.Driver, "the in-region repositories' backend: "+strings.Join(backend.Drivers, ", "))
 	endpoint := fs.String("endpoint", "", "the in-region repositories' object storage, its base URL (the s3 endpoint, the Azure storage account's blob endpoint, Google Cloud Storage's XML API); for s3 also --s3-endpoint <region>=<base URL>")
@@ -267,7 +253,6 @@ func brokerFlags(args []string) (c broker.Config, open func(string, store.Creden
 	if err := fs.Parse(args); err != nil {
 		return c, nil, serving, err
 	}
-	c.DrillDataSets = drillDataSets
 	if c.Site == "" {
 		c.Site = c.Region
 	}

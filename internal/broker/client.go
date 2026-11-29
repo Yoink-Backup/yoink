@@ -41,11 +41,6 @@ func (c *Client) Post(ctx context.Context, path string, in, out any, limit int64
 	return c.do(ctx, http.MethodPost, path, body, out, limit)
 }
 
-// Get asks path, its query included, and decodes the broker's answer, at most limit bytes, into out.
-func (c *Client) Get(ctx context.Context, path string, out any, limit int64) error {
-	return c.do(ctx, http.MethodGet, path, nil, out, limit)
-}
-
 func (c *Client) do(ctx context.Context, method, path string, body []byte, out any, limit int64) error {
 	retryFor := c.RetryFor
 	if retryFor <= 0 {

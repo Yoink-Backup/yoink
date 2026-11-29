@@ -355,17 +355,14 @@ type entry struct {
 
 func (s *Server) list(w http.ResponseWriter, r *http.Request, name string, bucket map[string][]*Object) {
 	q := r.URL.Query()
-	prefix, delimiter := q.Get("prefix"), q.Get("delimiter")
+	prefix := q.Get("prefix")
 	_, versions := q["versions"]
 	type result struct {
-		XMLName        xml.Name `xml:"ListBucketResult"`
-		Name           string   `xml:"Name"`
-		IsTruncated    bool     `xml:"IsTruncated"`
-		Contents       []entry  `xml:"Contents"`
-		Versions       []entry  `xml:"Version"`
-		CommonPrefixes []struct {
-			Prefix string `xml:"Prefix"`
-		} `xml:"CommonPrefixes"`
+		XMLName     xml.Name `xml:"ListBucketResult"`
+		Name        string   `xml:"Name"`
+		IsTruncated bool     `xml:"IsTruncated"`
+		Contents    []entry  `xml:"Contents"`
+		Versions    []entry  `xml:"Version"`
 	}
 	out := result{Name: name}
 	keys := make([]string, 0, len(bucket))
@@ -373,22 +370,9 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request, name string, bucke
 		keys = append(keys, k)
 	}
 	slices.Sort(keys)
-	seen := map[string]bool{}
 	for _, k := range keys {
 		if !strings.HasPrefix(k, prefix) {
 			continue
-		}
-		if delimiter != "" {
-			if i := strings.Index(k[len(prefix):], delimiter); i >= 0 {
-				p := k[:len(prefix)+i+1]
-				if !seen[p] {
-					seen[p] = true
-					out.CommonPrefixes = append(out.CommonPrefixes, struct {
-						Prefix string `xml:"Prefix"`
-					}{p})
-				}
-				continue
-			}
 		}
 		for _, o := range bucket[k] {
 			e := entry{Key: k, ETag: etag(o.Body), Size: len(o.Body), LastModified: o.Modified.Format(time.RFC3339)}

@@ -5,22 +5,10 @@ import (
 	"time"
 )
 
-// DefaultObjectWorkers is how many objects the copier seals at once (an archive's batches, a snapshot repository's
-// files) when it names no number: each holds at most one part and its sealed copy (about twice repository.PartSize) in
-// memory, so these workers bound the memory.
-const DefaultObjectWorkers = 4
-
 // DefaultCopyWorkers is how many stored objects the copier copies at once when it names no number. A copy streams its
 // object (streamObject), holding a transfer buffer only, and a single stream between regions moves a few MB/s,
 // bound by its round trips rather than by the link: many at once fill the link.
 const DefaultCopyWorkers = 32
-
-func (c *Copier) objectWorkers() int {
-	if c.ObjectWorkers > 0 {
-		return c.ObjectWorkers
-	}
-	return DefaultObjectWorkers
-}
 
 func (c *Copier) copyWorkers() int {
 	if c.CopyWorkers > 0 {

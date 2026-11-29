@@ -33,13 +33,8 @@ func putOnce(ctx context.Context, st store.Store, key string, body []byte) (pres
 		if o.Size == int64(len(body)) && o.MD5 == want {
 			return true, nil
 		}
-		return false, &takenError{fmt.Sprintf("%s exists already with other bytes: it holds %d bytes of md5 %q, this write %d bytes of md5 %s and sha256 %s",
-			key, o.Size, o.MD5, len(body), want, store.Checksum(body))}
+		return false, fmt.Errorf("%s exists already with other bytes: it holds %d bytes of md5 %q, this write %d bytes of md5 %s and sha256 %s",
+			key, o.Size, o.MD5, len(body), want, store.Checksum(body))
 	}
 	return false, fmt.Errorf("%s exists already (412), but its bucket does not list it yet", key)
 }
-
-// takenError is a write whose key holds other bytes already.
-type takenError struct{ message string }
-
-func (e *takenError) Error() string { return e.message }

@@ -195,8 +195,6 @@ type Store interface {
 	Head(ctx context.Context, key, version string) (Info, error)
 	// List returns every object under prefix.
 	List(ctx context.Context, prefix string) ([]Object, error)
-	// Prefixes returns the directories directly below prefix, each ending in /.
-	Prefixes(ctx context.Context, prefix string) ([]string, error)
 	// ListVersions returns every version and delete marker under prefix.
 	ListVersions(ctx context.Context, prefix string) ([]Version, error)
 	// GrantPut grants one create of key with the checksum of sums that the backend verifies, failing when the object

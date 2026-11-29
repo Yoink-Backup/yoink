@@ -38,11 +38,9 @@ type Role int
 
 // The roles of a store.
 const (
-	Points         Role = iota // points: their newest complete one per data set, and every object's lock
-	Records                    // records of restore tests and restores: each data set's newest of each type
-	Objects                    // the objects that points reference: their locks
-	ArchiveSource              // another writer's archive bucket (config.ArchiveBucket): its newest arrival
-	SnapshotSource             // another writer's snapshot repository (config.SnapshotRepository): its newest state
+	Points  Role = iota // points: their newest complete one per data set, and every object's lock
+	Records             // records of restore tests and restores: each data set's newest of each type
+	Objects             // the objects that points reference: their locks
 )
 
 // Target is one store a location polls, with the client that reads it.
@@ -52,9 +50,7 @@ type Target struct {
 	Client store.Store
 	// Err says why there is no client, such as a key that cannot be read: the store counts as unlisted, so its series
 	// stay as they were and its location's reader_up turns 0
-	Err      error
-	Archive  *config.ArchiveBucket      // ArchiveSource's
-	Snapshot *config.SnapshotRepository // SnapshotSource's
+	Err error
 }
 
 // Location is one site's stores.
@@ -379,19 +375,10 @@ func (r *Reader) Poll(ctx context.Context) {
 // servePlans serves, for each data set with a newest point, where the plan of its tier keeps copies and how far the
 // copies of its newest point reach: yoink_copy_planned and yoink_copy_delay_budget_seconds per planned site,
 // yoink_required_domains and yoink_point_domains, the failure domains whose locations hold a complete copy of
-// the newest point. An archive bucket's or a snapshot repository's own bucket holds its data without a run: a location
-// with a newest time and no run counts as holding it. The tier is the source's for an archive bucket or a snapshot
-// repository (points of earlier versions name another), else the newest point's.
+// the newest point. The tier is the newest point's.
 func (r *Reader) servePlans(newest map[string]float64, runs, tiers map[string]string) {
 	if r.Placement.Sites == nil {
 		return
-	}
-	sourceTiers := map[string]string{}
-	for _, a := range r.Platform.ArchiveBuckets {
-		sourceTiers[a.DataSet(r.Platform.Cluster).String()] = a.Tier
-	}
-	for _, sr := range r.Platform.SnapshotRepositories {
-		sourceTiers[sr.DataSet(r.Platform.Cluster).String()] = sr.Tier
 	}
 	type dataSet struct {
 		tier, run string
@@ -402,14 +389,12 @@ func (r *Reader) servePlans(newest map[string]float64, runs, tiers map[string]st
 		location, ds, _ := strings.Cut(k, "|")
 		d := sets[ds]
 		if d == nil {
-			d = &dataSet{tier: sourceTiers[ds], holders: map[string]bool{}}
+			d = &dataSet{holders: map[string]bool{}}
 			sets[ds] = d
 		}
 		if runs[k] > d.run {
 			d.run = runs[k]
-			if _, source := sourceTiers[ds]; !source {
-				d.tier = cmp.Or(tiers[k], d.tier)
-			}
+			d.tier = cmp.Or(tiers[k], d.tier)
 		} else if d.tier == "" {
 			d.tier = tiers[k]
 		}
@@ -436,7 +421,7 @@ func (r *Reader) servePlans(newest map[string]float64, runs, tiers map[string]st
 		held := map[string]bool{}
 		for location := range d.holders {
 			k := location + "|" + ds
-			if run := runs[k]; run == "" || run == d.run {
+			if runs[k] == d.run {
 				if site, ok := r.Placement.Sites[location]; ok {
 					held[site.FailureDomain] = true
 				}
@@ -510,20 +495,13 @@ type target struct {
 	poll   func(ctx context.Context, seen map[string]bool) (*bucketPoll, bool, error)
 }
 
-// targets are the buckets of a location: its stores of points, records and objects, and the other writers' buckets
-// that are capture copies there.
+// targets are the buckets of a location: its stores of points, records and objects.
 func (r *Reader) targets(l Location) []target {
 	var out []target
 	for _, t := range l.Targets {
 		poll := func(ctx context.Context, seen map[string]bool) (*bucketPoll, bool, error) {
 			if t.Err != nil {
 				return nil, false, t.Err
-			}
-			switch t.Role {
-			case ArchiveSource:
-				return r.pollArchive(ctx, l, t, seen)
-			case SnapshotSource:
-				return r.pollSnapshots(ctx, l, t)
 			}
 			return r.pollBucket(ctx, l, t, seen)
 		}

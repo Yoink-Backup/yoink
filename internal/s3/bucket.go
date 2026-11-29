@@ -109,11 +109,6 @@ func (b *Bucket) List(ctx context.Context, prefix string) ([]store.Object, error
 	return b.Client.List(ctx, b.Name, prefix)
 }
 
-// Prefixes returns the directories directly below prefix.
-func (b *Bucket) Prefixes(ctx context.Context, prefix string) ([]string, error) {
-	return b.Client.Prefixes(ctx, b.Name, prefix)
-}
-
 // ListVersions returns every version and delete marker under prefix.
 func (b *Bucket) ListVersions(ctx context.Context, prefix string) ([]store.Version, error) {
 	return b.Client.ListVersions(ctx, b.Name, prefix)

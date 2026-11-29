@@ -660,9 +660,6 @@ type listResult struct {
 				ContentMD5    string `xml:"Content-MD5"`
 			} `xml:"Properties"`
 		} `xml:"Blob"`
-		Prefix []struct {
-			Name string `xml:"Name"`
-		} `xml:"BlobPrefix"`
 	} `xml:"Blobs"`
 	NextMarker string `xml:"NextMarker"`
 }
@@ -711,17 +708,6 @@ func (c *Container) List(ctx context.Context, prefix string) ([]store.Object, er
 			modified, _ := http.ParseTime(b.Properties.LastModified)
 			sum, _ := base64.StdEncoding.DecodeString(b.Properties.ContentMD5)
 			out = append(out, store.Object{Key: b.Name, ETag: b.Properties.ETag, MD5: hex.EncodeToString(sum), Size: b.Properties.ContentLength, LastModified: modified.UTC()})
-		}
-	})
-	return out, err
-}
-
-// Prefixes returns the directories directly below prefix.
-func (c *Container) Prefixes(ctx context.Context, prefix string) ([]string, error) {
-	var out []string
-	err := c.list(ctx, url.Values{"prefix": {prefix}, "delimiter": {"/"}}, func(r listResult) {
-		for _, p := range r.Blobs.Prefix {
-			out = append(out, p.Name)
 		}
 	})
 	return out, err

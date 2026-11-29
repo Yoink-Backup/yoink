@@ -95,7 +95,7 @@ func Run(t *testing.T, b Backend) {
 		}
 	})
 
-	t.Run("lists and prefixes", func(t *testing.T) {
+	t.Run("lists", func(t *testing.T) {
 		for _, k := range []string{"l/a/1", "l/a/2", "l/b/1", "l/c"} {
 			if _, err := s.Put(ctx, k, []byte(k), true); err != nil {
 				t.Fatal(err)
@@ -116,11 +116,6 @@ func Run(t *testing.T, b Backend) {
 		slices.Sort(keys)
 		if strings.Join(keys, ",") != "l/a/1,l/a/2,l/b/1,l/c" {
 			t.Fatalf("List = %v", keys)
-		}
-		prefixes, err := s.Prefixes(ctx, "l/")
-		slices.Sort(prefixes)
-		if err != nil || strings.Join(prefixes, ",") != "l/a/,l/b/" {
-			t.Fatalf("Prefixes = %v, %v", prefixes, err)
 		}
 		// a listing's ETag reads the object it listed
 		for _, o := range objects {

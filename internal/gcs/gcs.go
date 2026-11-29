@@ -515,9 +515,6 @@ type listResult struct {
 	NextGenerationMarker  string   `xml:"NextGenerationMarker"`
 	Contents              []entry  `xml:"Contents"`
 	Versions              []entry  `xml:"Version"`
-	CommonPrefixes        []struct {
-		Prefix string `xml:"Prefix"`
-	} `xml:"CommonPrefixes"`
 }
 
 // list pages through a listing of the bucket; next names the next page's query parameters, false when done.
@@ -588,17 +585,6 @@ func md5Of(etag string) string {
 		return ""
 	}
 	return tag
-}
-
-// Prefixes returns the directories directly below prefix.
-func (b *Bucket) Prefixes(ctx context.Context, prefix string) ([]string, error) {
-	var out []string
-	err := b.list(ctx, url.Values{"list-type": {"2"}, "prefix": {prefix}, "delimiter": {"/"}}, func(r listResult) {
-		for _, p := range r.CommonPrefixes {
-			out = append(out, p.Prefix)
-		}
-	}, continuation)
-	return out, err
 }
 
 // ListVersions returns every generation under prefix; the XML API lists no delete markers, so an object whose live
