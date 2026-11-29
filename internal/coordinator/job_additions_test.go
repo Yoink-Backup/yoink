@@ -54,7 +54,7 @@ func TestAStepJobRunsItsRuntimesFiles(t *testing.T) {
 		built.Spec.Template.Spec = j
 		return dispatch.Approval{Version: 1, Cluster: "east", SubjectUID: "subject-uid", Job: *built, Steps: []dispatch.ApprovedStep{{Container: "capture-1", StepDigest: stepDigest}}, StepDigest: additionsJob().Digest(), Journal: "yoink-journal", Ticket: "orders-run-c1", ExpiresAt: time.Now().Add(time.Minute)}
 	}
-	frozen := []procedure.Step{{Version: 2, Phase: "verify", RuntimeDigest: runtimeDigest}}
+	frozen := []procedure.Step{{Version: 2, Phase: "verify", RuntimeDigest: runtimeDigest, Binding: "sourceReader"}}
 	a := approval(spec)
 	a.Identity = &enrollment.Identity{}
 	if err := a.Validate(frozen); err != nil {

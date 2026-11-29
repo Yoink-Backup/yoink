@@ -445,18 +445,23 @@ func (r *Runner) ensureClaimAccount(ctx context.Context, ns, account string) err
 }
 
 // prepare freezes a group of capture steps, creates their suspended Job and credential, and releases it through the
-// dispatcher. The steps share their binding: groupSteps joins only steps of one.
+// dispatcher. The steps that bind share their binding (groupSteps), which only they receive.
 func (r *Runner) prepare(ctx context.Context, backup *unstructured.Unstructured, c enrollment.CaptureCatalog, catalog []byte, proc procedureSpec, done []StepStatus, members []*StepStatus) error {
 	ns := backup.GetNamespace()
 	job := members[0].Job
-	var action struct {
-		Bind string `json:"bind"`
-	}
-	if err := json.Unmarshal(proc.Actions.Capture[members[0].Index-1], &action); err != nil {
-		return declaration(err)
+	binds := make([]string, len(members))
+	for i, m := range members {
+		var action struct {
+			Bind string `json:"bind"`
+		}
+		if err := json.Unmarshal(proc.Actions.Capture[m.Index-1], &action); err != nil {
+			return declaration(err)
+		}
+		binds[i] = action.Bind
 	}
 	var granted *grantedBinding
-	if action.Bind != "" {
+	if bind := cmp.Or(binds...); bind != "" {
+		action := struct{ Bind string }{bind}
 		b, ok := proc.CaptureBindings[action.Bind]
 		if !ok || b.GrantRef == "" || b.ConfigRef == "" {
 			return declaration(fmt.Errorf("binding %q has no grant and format", action.Bind))
@@ -487,9 +492,9 @@ func (r *Runner) prepare(ctx context.Context, backup *unstructured.Unstructured,
 		}
 	}
 	release := stepRelease{Owner: backup, Name: job, RunVolume: runVolumeName(backup), Granted: granted}
-	for _, m := range members {
+	for i, m := range members {
 		request := map[string]any{"phase": "capture", "stepIndex": m.Index, "runID": string(backup.GetUID()), "timeout": r.StepDeadline.String()}
-		if granted != nil && len(granted.Binding.Env) > 0 {
+		if binds[i] != "" && len(granted.Binding.Env) > 0 {
 			request["inheritEnv"] = slices.Sorted(maps.Keys(granted.Binding.Env))
 		}
 		if len(scalars) > 0 {
@@ -569,7 +574,7 @@ func (r *Runner) release(ctx context.Context, c enrollment.CaptureCatalog, catal
 			return released, declaration(err)
 		}
 		// the step's writable directories are mounts of the same container as its binding's
-		if b := s.binding(); b != nil {
+		if b := s.binding(); b != nil && frozen.Binding != "" {
 			if err := distinctMounts(b, frozen.WritablePaths...); err != nil {
 				return released, declaration(err)
 			}
@@ -586,7 +591,7 @@ func (r *Runner) release(ctx context.Context, c enrollment.CaptureCatalog, catal
 		frozenSteps = append(frozenSteps, frozen)
 		approved = append(approved, dispatch.ApprovedStep{Container: st.Label, Step: doc, StepDigest: stepDigest})
 		jobSteps = append(jobSteps, JobStep{
-			Container: st.Label, RuntimeImage: image, StepDigest: stepDigest, Attempt: st.Attempt, Resources: resources,
+			Container: st.Label, RuntimeImage: image, StepDigest: stepDigest, Attempt: st.Attempt, Resources: resources, Bound: frozen.Binding != "",
 			WritablePaths: frozen.WritablePaths, SeedFromImage: frozen.SeedFromImage, Files: frozen.Files,
 		})
 		maps.Copy(plan, planData(st.Label, doc, frozen.Files))

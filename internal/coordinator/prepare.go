@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -104,7 +105,11 @@ func (r *Runner) prepareGroup(ctx context.Context, restore *unstructured.Unstruc
 	name := shortName(uid, fmt.Sprintf("p%d", g.Start+1))
 	release := stepRelease{Owner: restore, Name: name, Account: PrepareAccount}
 	var inherit []string
-	if bind := proc.Actions.Prepare[g.Start].Bind; bind != "" {
+	binds := make([]string, 0, g.End-g.Start)
+	for _, a := range proc.Actions.Prepare[g.Start:g.End] {
+		binds = append(binds, a.Bind)
+	}
+	if bind := cmp.Or(binds...); bind != "" {
 		b, ok := proc.PrepareBindings[bind]
 		if !ok || b.From != "subjectRef" || b.GrantRef == "" || b.ConfigRef == "" {
 			return false, declaration(fmt.Errorf("prepare binding %q names no grant and format of the store", bind))
@@ -124,7 +129,7 @@ func (r *Runner) prepareGroup(ctx context.Context, restore *unstructured.Unstruc
 	for i, st := range prepareSteps(g) {
 		request := map[string]any{"phase": "prepare", "stepIndex": g.Start + i + 1, "runID": uid, "timeout": r.StepDeadline.String(),
 			"recoveryPointID": spec.RecoveryPointRef.ID, "secretRecipient": identity.Recipient().String()}
-		if len(inherit) > 0 {
+		if binds[i] != "" && len(inherit) > 0 {
 			request["inheritEnv"] = inherit
 		}
 		st.Request = request

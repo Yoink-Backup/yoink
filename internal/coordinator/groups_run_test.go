@@ -262,3 +262,39 @@ func preferredNode(a *core.Affinity) string {
 	}
 	return ""
 }
+
+// Steps that bind nothing, as a procedure that grants each step only what it needs declares them, join the steps
+// that bind: one Pod for the phase, the credentials only in the binding steps' containers.
+func TestCaptureStepsWithAndWithoutTheBindingShareAPod(t *testing.T) {
+	e := newEnv(t)
+	actions := e.reg.catalog.Procedure.Object["spec"].(map[string]any)["actions"].(map[string]any)
+	actions["capture"] = []any{
+		map[string]any{"bind": "sourceReader", "exec": []any{"pg_dump", "--format=custom"}, "stdout": map[string]any{"artifact": "dump"}},
+		map[string]any{"exec": []any{"pg_restore", "--list", "/point/database.dump"}, "stdout": map[string]any{"discard": true}},
+		map[string]any{"bind": "sourceReader", "exec": []any{"psql", "-c", "select 1"}, "stdout": map[string]any{"discard": true}},
+	}
+	for range 4 {
+		if err := e.reconcile(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := e.status()
+	if len(s.Steps) != 3 || s.Steps[0].Job != s.Steps[2].Job || s.Steps[1].State != StepReleased {
+		t.Fatalf("the three steps are released in one Job: %+v", s.Steps)
+	}
+	job, err := e.kube.BatchV1().Jobs("shop").Get(t.Context(), s.Steps[0].Job, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *job.Spec.Suspend {
+		t.Fatal("the dispatcher did not release the group")
+	}
+	for _, c := range job.Spec.Template.Spec.InitContainers {
+		if c.Name == "capture-2" && (len(c.Env) != 0 || slices.ContainsFunc(c.VolumeMounts, func(m core.VolumeMount) bool { return m.Name == "binding" })) {
+			t.Fatalf("the step without a binding receives it: %+v", c)
+		}
+		if (c.Name == "capture-1" || c.Name == "capture-3") && len(c.Env) == 0 {
+			t.Fatalf("%s lacks its binding's variables", c.Name)
+		}
+	}
+}

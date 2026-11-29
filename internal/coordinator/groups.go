@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -24,17 +25,20 @@ type stepGroupRange struct{ Start, End int }
 // groupSteps groups consecutive steps that run in one Pod, each as an init container in order. A step starts a new
 // group when its security context differs from the group's, when it or the step before it runs alone, or when it
 // consumes what a step of the group produces: its document is frozen before the group starts, so it cannot pin a result
-// that does not exist yet.
+// that does not exist yet. A step without a binding fits any group's binding: it runs as the same account under the
+// same network policies, and only the steps that bind mount the binding's credentials; two bindings never share a Pod.
 func groupSteps(steps []stepTraits) []stepGroupRange {
 	var groups []stepGroupRange
 	produced := map[string]bool{}
+	bind := ""
 	for i, s := range steps {
 		if i > 0 {
 			prev := steps[i-1]
-			join := !s.Alone && !prev.Alone && s.Bind == prev.Bind && s.Account == prev.Account && s.Network == prev.Network &&
+			join := !s.Alone && !prev.Alone && (s.Bind == "" || bind == "" || s.Bind == bind) && s.Account == prev.Account && s.Network == prev.Network &&
 				!slices.ContainsFunc(s.Consumes, func(c string) bool { return produced[c] })
 			if join {
 				groups[len(groups)-1].End = i + 1
+				bind = cmp.Or(bind, s.Bind)
 				for _, p := range s.Produces {
 					produced[p] = true
 				}
@@ -42,6 +46,7 @@ func groupSteps(steps []stepTraits) []stepGroupRange {
 			}
 		}
 		groups = append(groups, stepGroupRange{i, i + 1})
+		bind = s.Bind
 		clear(produced)
 		for _, p := range s.Produces {
 			produced[p] = true

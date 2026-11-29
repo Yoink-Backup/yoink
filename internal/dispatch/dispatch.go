@@ -136,17 +136,33 @@ func granted(step procedure.Step) bool {
 	return step.Phase == "capture" || step.Phase == "prepare" || step.Phase == "into"
 }
 
-// sameContext reports whether every step shares the first one's phase, data set, point, run and grant: what one Pod
-// and one ticket may run together.
+// sameContext reports whether every step shares the first one's phase, data set, point and run, and every step that
+// binds the same binding and grant: what one Pod and one ticket may run together. A step that binds nothing receives
+// no credential, so it runs beside any binding.
 func sameContext(steps []procedure.Step) bool {
-	first := steps[0]
-	for _, s := range steps[1:] {
+	first, binding := steps[0], bindingStep(steps)
+	for _, s := range steps {
 		if s.Phase != first.Phase || s.DataSetNamespace != first.DataSetNamespace || s.DataSetName != first.DataSetName || s.DataSetUID != first.DataSetUID ||
-			s.DataSetGeneration != first.DataSetGeneration || s.RecoveryPointID != first.RecoveryPointID || s.RunID != first.RunID || !reflect.DeepEqual(s.Grant, first.Grant) {
+			s.DataSetGeneration != first.DataSetGeneration || s.RecoveryPointID != first.RecoveryPointID || s.RunID != first.RunID {
+			return false
+		}
+		if s.Binding == "" && !reflect.DeepEqual(s.Grant, procedure.Grant{}) ||
+			s.Binding != "" && (s.Binding != binding.Binding || !reflect.DeepEqual(s.Grant, binding.Grant)) {
 			return false
 		}
 	}
 	return true
+}
+
+// bindingStep is the first of the steps that binds, whose binding and grant are every binding step's (sameContext);
+// the first step when none binds.
+func bindingStep(steps []procedure.Step) procedure.Step {
+	for _, s := range steps {
+		if s.Binding != "" {
+			return s
+		}
+	}
+	return steps[0]
 }
 
 // Validate checks that the approval pins an isolated, suspended native Job that runs exactly the frozen steps, each in
@@ -226,6 +242,7 @@ func (a *Approval) checkSteps(inits []core.Container, steps []procedure.Step) er
 		return errors.New("the program's install follows the claim")
 	}
 	rest := inits[1:]
+	credentials := credentialVolumes(a.Job.Spec.Template.Spec)
 	for i, step := range steps {
 		approved := a.Steps[i]
 		if len(rest) == 0 {
@@ -258,6 +275,9 @@ func (a *Approval) checkSteps(inits []core.Container, steps []procedure.Step) er
 		if c.Name != approved.Container || c.RestartPolicy != nil || !callsProcedure(c, "procedure-step", "--digest", approved.StepDigest) {
 			return fmt.Errorf("the step container %s must run its approved step", approved.Container)
 		}
+		if step.Binding == "" && receivesCredentials(c, credentials) {
+			return fmt.Errorf("the step container %s binds nothing, so it receives no credential", approved.Container)
+		}
 		if !strings.HasSuffix(c.Image, "@"+step.RuntimeDigest) {
 			return fmt.Errorf("the image of %s differs from the frozen runtime", approved.Container)
 		}
@@ -275,6 +295,32 @@ func (a *Approval) checkSteps(inits []core.Container, steps []procedure.Step) er
 		return errors.New("the Job runs an init container that no approved step declares")
 	}
 	return nil
+}
+
+// credentialVolumes are the Pod's volumes that carry credentials: Secrets, projections of a Secret, a token or a
+// granted ConfigMap, and claims mounted read-only (a granted volume's copy).
+func credentialVolumes(p core.PodSpec) map[string]bool {
+	out := map[string]bool{}
+	for _, v := range p.Volumes {
+		switch {
+		case v.Secret != nil:
+			out[v.Name] = true
+		case v.Projected != nil:
+			out[v.Name] = slices.ContainsFunc(v.Projected.Sources, func(s core.VolumeProjection) bool {
+				return s.Secret != nil || s.ServiceAccountToken != nil || s.ConfigMap != nil && s.ConfigMap.Name != "kube-root-ca.crt"
+			})
+		case v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ReadOnly:
+			out[v.Name] = true
+		}
+	}
+	return out
+}
+
+// receivesCredentials reports whether a container mounts a credential volume or takes a variable from a Secret.
+func receivesCredentials(c core.Container, credentials map[string]bool) bool {
+	return slices.ContainsFunc(c.VolumeMounts, func(m core.VolumeMount) bool { return credentials[m.Name] }) ||
+		slices.ContainsFunc(c.Env, func(e core.EnvVar) bool { return e.ValueFrom != nil && e.ValueFrom.SecretKeyRef != nil }) ||
+		slices.ContainsFunc(c.EnvFrom, func(e core.EnvFromSource) bool { return e.SecretRef != nil })
 }
 
 // seededInto holds each seed container to the program, read-only, and the one writable directory the step's container
@@ -365,7 +411,7 @@ func (a *Approval) Release(ctx context.Context, client kubernetes.Interface, pin
 	} else if source.Cluster != a.Cluster || string(source.DataSetUID) != step.DataSetUID || source.DataSetGeneration != step.DataSetGeneration || string(source.SubjectUID) != a.SubjectUID {
 		return errors.New("current DataSet or subject differs from the step approval")
 	}
-	if err := a.checkGrantSecret(ctx, client, step); err != nil {
+	if err := a.checkGrantSecret(ctx, client, bindingStep(steps)); err != nil {
 		return err
 	}
 	if err := a.checkGrantCopies(ctx, client); err != nil {

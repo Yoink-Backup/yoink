@@ -549,7 +549,9 @@ a rollout's health check can require a recent pass.
   an init container of its own, named after it (`capture-1`), in its own image, at its own size, with its own
   writable directories, plan and attempt directory, and the platform's `done` container ends the Pod. Kubernetes runs
   them in order and stops at the first that fails; the steps after it are recorded as not run. One ticket and one
-  approval cover the Job's steps in order. A step starts a new Pod at a change of binding, account or network, at a
+  approval cover the Job's steps in order. A step that binds nothing joins the steps around it whatever they bind,
+  and mounts none of the binding's credentials; only the steps that bind receive them, and the dispatcher refuses any
+  credential in another step's container. A step starts a new Pod at another binding, account or network, at a
   materialize, and when it reads what a step of its group produces (a capture step's stdin from an earlier step's
   stdout, or an earlier step's output): its document is frozen before the group starts. The seal, the fetch and the
   target always run in Pods of their own. Each step's status, attempts, exit code, result and kept log come from its

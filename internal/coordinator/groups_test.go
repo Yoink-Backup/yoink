@@ -26,9 +26,9 @@ func TestGroupStepsSplitsAtEachBoundary(t *testing.T) {
 			steps: []stepTraits{{Bind: "db"}, {Bind: "db"}, {Bind: "admin"}, {Bind: "admin"}},
 			want:  []stepGroupRange{{0, 2}, {2, 4}},
 		},
-		"a binding after none": {
-			steps: []stepTraits{{}, {Bind: "db"}},
-			want:  []stepGroupRange{{0, 1}, {1, 2}},
+		"another binding after a step without one": {
+			steps: []stepTraits{{Bind: "db"}, {}, {Bind: "admin"}, {}},
+			want:  []stepGroupRange{{0, 2}, {2, 4}},
 		},
 		"another account": {
 			steps: []stepTraits{{Account: StepServiceAccount}, {Account: PrepareAccount}},
@@ -47,7 +47,7 @@ func TestGroupStepsSplitsAtEachBoundary(t *testing.T) {
 			want:  []stepGroupRange{{0, 2}, {2, 4}},
 		},
 		"a step consuming what an earlier group produced": {
-			steps: []stepTraits{{Produces: []string{"output:lsn"}}, {Bind: "x"}, {Bind: "x", Consumes: []string{"output:lsn"}}},
+			steps: []stepTraits{{Bind: "y", Produces: []string{"output:lsn"}}, {Bind: "x"}, {Bind: "x", Consumes: []string{"output:lsn"}}},
 			want:  []stepGroupRange{{0, 1}, {1, 3}},
 		},
 	} {
@@ -56,6 +56,15 @@ func TestGroupStepsSplitsAtEachBoundary(t *testing.T) {
 				t.Fatalf("groups = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// A step without a binding receives no credential, so it joins the steps around it whatever they bind: it runs as
+// the same account under the same network policies, and only the steps that bind mount the binding.
+func TestGroupStepsJoinsStepsWithoutABinding(t *testing.T) {
+	steps := []stepTraits{{}, {Bind: "db"}, {}, {}, {Bind: "db"}, {}}
+	if got, want := groupSteps(steps), []stepGroupRange{{0, 6}}; !slices.Equal(got, want) {
+		t.Fatalf("groups = %v, want %v", got, want)
 	}
 }
 

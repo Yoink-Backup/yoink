@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -242,7 +243,11 @@ func (r *Runner) intoGroup(ctx context.Context, restore *unstructured.Unstructur
 	name := shortName(uid, fmt.Sprintf("i%d", g.Start+1))
 	release := stepRelease{Owner: restore, Name: name, RunVolume: runVolumeName(restore)}
 	var inherit []string
-	if bind := proc.Actions.Into[g.Start].Bind; bind != "" && !groupSettled(*status, "into", g) {
+	binds := make([]string, 0, g.End-g.Start)
+	for _, a := range proc.Actions.Into[g.Start:g.End] {
+		binds = append(binds, a.Bind)
+	}
+	if bind := cmp.Or(binds...); bind != "" && !groupSettled(*status, "into", g) {
 		b, ok := proc.IntoBindings[bind]
 		if !ok || b.From != "target" || b.GrantRef == "" || b.ConfigRef == "" {
 			return false, declaration(fmt.Errorf("into binding %q names no grant and format of the target", bind))
@@ -270,7 +275,7 @@ func (r *Runner) intoGroup(ctx context.Context, restore *unstructured.Unstructur
 			}
 			request["fileEvidence"] = map[string]any{action.Stdin.Artifact: map[string]any{"bytes": declared.Evidence[i].Bytes, "digest": declared.Evidence[i].Digest}}
 		}
-		if len(inherit) > 0 {
+		if action.Bind != "" && len(inherit) > 0 {
 			request["inheritEnv"] = inherit
 		}
 		label := fmt.Sprintf("into-%d", index)

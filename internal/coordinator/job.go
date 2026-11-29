@@ -96,7 +96,10 @@ type StepJob struct {
 type JobStep struct {
 	Container, RuntimeImage, StepDigest string
 	Attempt                             string
-	Resources                           core.ResourceRequirements
+	// Bound tells whether the step binds the Job's binding: only a step that binds mounts its credentials and their
+	// environment.
+	Bound     bool
+	Resources core.ResourceRequirements
 	// WritablePaths are the frozen step's own writable directories, each an empty directory of its container.
 	WritablePaths []string
 	// SeedFromImage are those of WritablePaths that start as a copy of what the step's image holds there: a seed
@@ -158,6 +161,9 @@ func (s StepJob) check() error {
 	if s.Deadline < time.Second || s.Owner.UID == "" {
 		return errors.New("step Job needs a deadline and an owning run")
 	}
+	if bound := slices.ContainsFunc(s.Steps, func(st JobStep) bool { return st.Bound }); bound != (s.Binding != nil) {
+		return errors.New("a step Job's binding is that of the steps that bind, and only theirs")
+	}
 	if b := s.Binding; b != nil {
 		if !bindName.MatchString(b.Name) || (b.Secret != "" && len(validation.IsDNS1123Subdomain(b.Secret)) != 0) ||
 			(b.ConfigMap != "" && len(validation.IsDNS1123Subdomain(b.ConfigMap)) != 0) || (b.Volume != "" && len(validation.IsDNS1123Subdomain(b.Volume)) != 0) {
@@ -213,6 +219,8 @@ func (s StepJob) Build() (*batch.Job, error) {
 		{Name: "run", MountPath: "/point", SubPath: "point"},
 		{Name: "run", MountPath: "/work", SubPath: "work"},
 	}
+	// the binding's mounts and environment, which only the steps that bind receive
+	var bound []core.VolumeMount
 	var env []core.EnvVar
 	if b := s.Binding; b != nil {
 		items := make([]core.KeyToPath, 0, len(b.Keys))
@@ -221,7 +229,7 @@ func (s StepJob) Build() (*batch.Job, error) {
 		}
 		if len(items) > 0 {
 			volumes = append(volumes, core.Volume{Name: "binding", VolumeSource: core.VolumeSource{Secret: &core.SecretVolumeSource{SecretName: b.Secret, Items: items, Optional: &no}}})
-			shared = append(shared, core.VolumeMount{Name: "binding", MountPath: path.Join(bindingsPath, b.Name), ReadOnly: true})
+			bound = append(bound, core.VolumeMount{Name: "binding", MountPath: path.Join(bindingsPath, b.Name), ReadOnly: true})
 		}
 		for _, name := range slices.Sorted(maps.Keys(b.Env)) {
 			env = append(env, core.EnvVar{Name: name, ValueFrom: &core.EnvVarSource{SecretKeyRef: &core.SecretKeySelector{
@@ -231,18 +239,18 @@ func (s StepJob) Build() (*batch.Job, error) {
 		for i, group := range b.Files {
 			volume := fmt.Sprintf("binding-files-%d", i)
 			volumes = append(volumes, core.Volume{Name: volume, VolumeSource: core.VolumeSource{Projected: filesProjection(b, group)}})
-			shared = append(shared, core.VolumeMount{Name: volume, MountPath: group.Path, ReadOnly: true})
+			bound = append(bound, core.VolumeMount{Name: volume, MountPath: group.Path, ReadOnly: true})
 		}
 		if t := b.Token; t != nil {
 			expiry := t.ExpirationSeconds
 			volumes = append(volumes, core.Volume{Name: "binding-token", VolumeSource: core.VolumeSource{Projected: &core.ProjectedVolumeSource{Sources: []core.VolumeProjection{
 				{ServiceAccountToken: &core.ServiceAccountTokenProjection{Audience: t.Audience, ExpirationSeconds: &expiry, Path: "token"}},
 			}}}})
-			shared = append(shared, core.VolumeMount{Name: "binding-token", MountPath: b.TokenPath, ReadOnly: true})
+			bound = append(bound, core.VolumeMount{Name: "binding-token", MountPath: b.TokenPath, ReadOnly: true})
 		}
 		if b.Volume != "" {
 			volumes = append(volumes, core.Volume{Name: "binding-volume", VolumeSource: core.VolumeSource{PersistentVolumeClaim: &core.PersistentVolumeClaimVolumeSource{ClaimName: b.Volume, ReadOnly: true}}})
-			shared = append(shared, core.VolumeMount{Name: "binding-volume", MountPath: b.VolumePath, ReadOnly: true})
+			bound = append(bound, core.VolumeMount{Name: "binding-volume", MountPath: b.VolumePath, ReadOnly: true})
 		}
 	}
 	inits := []core.Container{
@@ -263,7 +271,12 @@ func (s StepJob) Build() (*batch.Job, error) {
 		volumes = append(volumes, core.Volume{Name: plan, VolumeSource: core.VolumeSource{ConfigMap: &core.ConfigMapVolumeSource{
 			LocalObjectReference: core.LocalObjectReference{Name: s.PlanConfigMap}, Items: []core.KeyToPath{{Key: PlanKey(st.Container), Path: planFile}},
 		}}})
-		mounts := append(slices.Clone(shared),
+		mounts := slices.Clone(shared)
+		var stepEnv []core.EnvVar
+		if st.Bound {
+			mounts, stepEnv = append(mounts, bound...), slices.Clone(env)
+		}
+		mounts = append(mounts,
 			core.VolumeMount{Name: plan, MountPath: planPath, ReadOnly: true},
 			core.VolumeMount{Name: "run", MountPath: api.AttemptDir, SubPath: "attempts/" + st.Attempt})
 		for k, p := range st.WritablePaths {
@@ -292,7 +305,7 @@ func (s StepJob) Build() (*batch.Job, error) {
 		}
 		inits = append(inits, core.Container{
 			Name: st.Container, Image: st.RuntimeImage, Command: []string{toolsPath + "/yoink"},
-			Args: []string{"procedure-step", "--digest", st.StepDigest}, Env: slices.Clone(env), VolumeMounts: mounts,
+			Args: []string{"procedure-step", "--digest", st.StepDigest}, Env: stepEnv, VolumeMounts: mounts,
 			SecurityContext: restricted, Resources: st.Resources,
 			TerminationMessagePath: core.TerminationMessagePathDefault, TerminationMessagePolicy: core.TerminationMessageReadFile,
 		})

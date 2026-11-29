@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -976,7 +977,11 @@ func (r *Runner) restoreGroup(ctx context.Context, restore *unstructured.Unstruc
 	}
 	var binding *Binding
 	var inherit []string
-	if bind := actions[g.Start].Bind; bind != "" {
+	binds := make([]string, 0, g.End-g.Start)
+	for _, a := range actions[g.Start:g.End] {
+		binds = append(binds, a.Bind)
+	}
+	if bind := cmp.Or(binds...); bind != "" {
 		b, ok := profile.Bindings[bind]
 		secret, found := outputs.Secrets[b.From]
 		if !ok || !found || b.ConfigRef == "" {
@@ -1010,7 +1015,7 @@ func (r *Runner) restoreGroup(ctx context.Context, restore *unstructured.Unstruc
 			}
 			request["fileEvidence"] = map[string]any{action.Stdin.Artifact: map[string]any{"bytes": evidence[i].Bytes, "digest": evidence[i].Digest}}
 		}
-		if len(inherit) > 0 {
+		if action.Bind != "" && len(inherit) > 0 {
 			request["inheritEnv"] = inherit
 		}
 		label := fmt.Sprintf("%s-%d", phase, index)

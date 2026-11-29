@@ -3,6 +3,7 @@ package coordinator
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -28,7 +29,7 @@ func stepJob() StepJob {
 		PlatformImage: "registry.example/yoink@sha256:" + strings.Repeat("c", 64),
 		PlanConfigMap: "orders-run-c1", Journal: "yoink-journal", Ticket: "orders-run-c1",
 		RunVolumeClaim: "orders-run", Deadline: time.Hour,
-		Steps:   []JobStep{{Container: "capture-1", RuntimeImage: "registry.example/pg@" + runtimeDigest, StepDigest: stepDigest, Attempt: "c1-1"}},
+		Steps:   []JobStep{{Container: "capture-1", RuntimeImage: "registry.example/pg@" + runtimeDigest, StepDigest: stepDigest, Attempt: "c1-1", Bound: true}},
 		Binding: &Binding{Name: "sourceReader", Secret: "orders-run-c1-grant", Keys: []string{"host", "password"}, Env: map[string]string{"PGHOST": "host", "PGPASSWORD": "password"}},
 	}
 }
@@ -51,7 +52,7 @@ func TestBuiltStepJobPassesTheDispatcherAndBindsOnlyItsGrant(t *testing.T) {
 	}
 	step := procedure.Step{
 		Version: 2, Phase: "capture", RuntimeDigest: runtimeDigest, DataSetNamespace: "shop", DataSetName: "orders", DataSetUID: "ds-uid", DataSetGeneration: 3,
-		Grant: procedure.Grant{From: "subjectRef", GrantRef: "database-backup-reader", ConfigRef: "libpq-environment"},
+		Grant: procedure.Grant{From: "subjectRef", GrantRef: "database-backup-reader", ConfigRef: "libpq-environment"}, Binding: "sourceReader",
 	}
 	if err := a.Validate([]procedure.Step{step}); err != nil {
 		t.Fatalf("dispatcher refuses the built Job: %v", err)
@@ -140,7 +141,7 @@ func TestAStepJobMountsItsWritableDirectories(t *testing.T) {
 // the dispatcher admits exactly that.
 func TestAStepJobSeedsAWritableDirectoryFromTheStepsOwnImage(t *testing.T) {
 	s := stepJob()
-	s.Binding = nil
+	s.Binding, s.Steps[0].Bound = nil, false
 	s.Steps[0].WritablePaths = []string{"/home/git", "/srv/gitlab/config"}
 	s.Steps[0].SeedFromImage = []string{"/srv/gitlab/config"}
 	job, err := s.Build()
@@ -232,7 +233,7 @@ func TestJobPodsNameTheirAccountInAPodLabel(t *testing.T) {
 // copies its own image's directory into that step's own empty directory, and the dispatcher admits exactly that order.
 func TestAGroupSeedsEachStepRightBeforeIt(t *testing.T) {
 	s := stepJob()
-	s.Binding = nil
+	s.Binding, s.Steps[0].Bound = nil, false
 	other := "sha256:" + strings.Repeat("d", 64)
 	second := "sha256:" + strings.Repeat("e", 64)
 	s.Steps[0].WritablePaths, s.Steps[0].SeedFromImage = []string{"/etc/app"}, []string{"/etc/app"}
@@ -274,5 +275,58 @@ func TestAGroupSeedsEachStepRightBeforeIt(t *testing.T) {
 	inits[3], inits[4] = inits[4], inits[3]
 	if err := swapped.Validate(frozen); err == nil {
 		t.Fatal("dispatcher admits a step's seed after the step it seeds")
+	}
+}
+
+// A step that binds nothing runs beside the steps that bind in one Pod, but mounts none of the binding's credentials
+// and takes none of its variables; the dispatcher refuses its container any credential.
+func TestAStepWithoutABindingReceivesNoCredentialInItsGroup(t *testing.T) {
+	s := stepJob()
+	other := "sha256:" + strings.Repeat("e", 64)
+	s.Steps = append(s.Steps, JobStep{Container: "capture-2", RuntimeImage: "registry.example/pg@" + runtimeDigest, StepDigest: other, Attempt: "c2-1"})
+	job, err := s.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	inits := job.Spec.Template.Spec.InitContainers
+	bound, unbound := inits[2], inits[3]
+	if len(bound.Env) == 0 || !slices.ContainsFunc(bound.VolumeMounts, func(m core.VolumeMount) bool { return m.Name == "binding" }) {
+		t.Fatalf("the binding step lacks its binding: %+v", bound)
+	}
+	if len(unbound.Env) != 0 || slices.ContainsFunc(unbound.VolumeMounts, func(m core.VolumeMount) bool { return strings.HasPrefix(m.Name, "binding") }) {
+		t.Fatalf("the step without a binding receives it: %+v", unbound)
+	}
+	job.UID, job.ResourceVersion = "job-uid", "1"
+	grant := procedure.Grant{From: "subjectRef", GrantRef: "database-backup-reader", ConfigRef: "libpq-environment"}
+	frozen := []procedure.Step{
+		{Version: 2, Phase: "capture", Index: 1, RuntimeDigest: runtimeDigest, DataSetNamespace: "shop", DataSetName: "orders", Grant: grant, Binding: "sourceReader"},
+		{Version: 2, Phase: "capture", Index: 2, RuntimeDigest: runtimeDigest, DataSetNamespace: "shop", DataSetName: "orders"},
+	}
+	a := dispatch.Approval{
+		Version: 1, Cluster: "east", SubjectUID: "subject-uid", Job: *job, Journal: "yoink-journal", Ticket: "orders-run-c1",
+		Steps:      []dispatch.ApprovedStep{{Container: "capture-1", StepDigest: stepDigest}, {Container: "capture-2", StepDigest: other}},
+		StepDigest: s.Digest(), ExpiresAt: time.Now().Add(time.Minute),
+		GrantSecret: &dispatch.PinnedObject{Name: "orders-run-c1-grant", UID: "grant-uid", ResourceVersion: "7"},
+	}
+	if err := a.Validate(frozen); err != nil {
+		t.Fatalf("dispatcher refuses the group: %v", err)
+	}
+	leaked := a
+	leaked.Job = *job.DeepCopy()
+	leaked.Job.Spec.Template.Spec.InitContainers[3].Env = leaked.Job.Spec.Template.Spec.InitContainers[2].Env
+	if err := leaked.Validate(frozen); err == nil {
+		t.Fatal("dispatcher admits a binding's variables in a step that binds nothing")
+	}
+	mounted := a
+	mounted.Job = *job.DeepCopy()
+	c := &mounted.Job.Spec.Template.Spec.InitContainers[3]
+	c.VolumeMounts = append(c.VolumeMounts, core.VolumeMount{Name: "binding", MountPath: "/bindings/sourceReader", ReadOnly: true})
+	if err := mounted.Validate(frozen); err == nil {
+		t.Fatal("dispatcher admits a binding's Secret in a step that binds nothing")
+	}
+	twoGrants := slices.Clone(frozen)
+	twoGrants[1].Binding, twoGrants[1].Grant = "admin", procedure.Grant{From: "subjectRef", GrantRef: "admin", ConfigRef: "libpq-environment"}
+	if err := a.Validate(twoGrants); err == nil {
+		t.Fatal("dispatcher admits two bindings in one Pod")
 	}
 }

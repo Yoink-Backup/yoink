@@ -46,7 +46,10 @@ type Grant struct {
 // Step holds a compiled procedure action. The launcher supplies frozen CRs and resolved
 // bindings. Only the procedure itself defines the executable and its arguments.
 type Step struct {
-	Grant               Grant
+	Grant Grant
+	// Binding is the procedure binding the step's action names, empty for a step that binds nothing: only a step that
+	// binds receives the binding's credentials.
+	Binding             string
 	RecoveryPointID     string
 	RunID               string
 	Index               int

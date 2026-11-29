@@ -1,0 +1,1 @@
+- A procedure step that binds nothing runs in the Pod of the steps around it that bind, without their credentials, so a phase that grants each step only what it needs no longer starts a Pod per step.

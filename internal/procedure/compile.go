@@ -203,7 +203,7 @@ func (l launch) compile() (Step, error) {
 		DataSetNamespace: ds.Metadata.Namespace, DataSetName: ds.Metadata.Name,
 		DataSetUID: ds.Metadata.UID, DataSetGeneration: ds.Metadata.Generation,
 		ProcedureUID: proc.Metadata.UID, ProcedureGeneration: proc.Metadata.Generation,
-		RuntimeDigest: l.Runtime.Digest, InheritEnv: l.InheritEnv, SecretRecipient: l.SecretRecipient,
+		RuntimeDigest: l.Runtime.Digest, InheritEnv: l.InheritEnv, SecretRecipient: l.SecretRecipient, Binding: a.Bind,
 	}
 	if a.Resources != nil {
 		if _, err := a.Resources.Requirements(); err != nil {
