@@ -54,7 +54,10 @@ func (s *pointListing) manifest(ctx context.Context, b repository.Backup, cacheO
 	}
 	tag := s.objects[key].ETag
 	id := s.location.Name + "/" + s.bucket + "/" + key
-	if entry, ok := s.reader.manifests[id]; ok && tag != "" && entry.tag == tag {
+	s.reader.cache.Lock()
+	entry, ok := s.reader.manifests[id]
+	s.reader.cache.Unlock()
+	if ok && tag != "" && entry.tag == tag {
 		return entry.value, nil
 	}
 	if cacheOnly {
@@ -72,7 +75,9 @@ func (s *pointListing) manifest(ctx context.Context, b repository.Backup, cacheO
 		return nil, errors.New("manifest differs from its storage path")
 	}
 	if tag != "" {
+		s.reader.cache.Lock()
 		s.reader.manifests[id] = cachedManifest{tag, m}
+		s.reader.cache.Unlock()
 	}
 	return m, nil
 }

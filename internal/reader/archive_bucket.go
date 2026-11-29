@@ -30,26 +30,36 @@ func (r *Reader) pollArchive(ctx context.Context, l Location, t Target, seen map
 	}
 	today := r.Now().UTC().Truncate(24 * time.Hour)
 	var newest time.Time
-	complete := true
+	var listed []s3.Version
 	for _, dir := range dirs {
 		for _, date := range []time.Time{today.Add(-24 * time.Hour), today} {
 			versions, err := client.ListVersions(ctx, a.store.Bucket, archivebucket.DatePrefix(dir, date))
 			if err != nil {
 				return nil, false, err
 			}
-			for _, v := range versions {
-				if v.DeleteMarker {
-					continue
-				}
-				if v.LastModified.After(newest) {
-					newest = v.LastModified
-				}
-				if !r.judgeVersion(ctx, client, l, a, v, seen, p, key) {
-					complete = false
-				}
-			}
+			listed = append(listed, versions...)
 		}
 	}
+	var reads []lockRead
+	r.cache.Lock()
+	for _, v := range listed {
+		if v.DeleteMarker {
+			continue
+		}
+		if v.LastModified.After(newest) {
+			newest = v.LastModified
+		}
+		id := l.Name + "/" + a.store.Bucket + "/" + v.Key + "?" + v.VersionID
+		seen[id] = true
+		kind, done := r.checked[id]
+		if !done {
+			reads = append(reads, lockRead{id: id, key: v.Key, version: v.VersionID, dataSet: ds, written: v.LastModified})
+		} else if kind != "" {
+			p.wrong[key+"|"+kind]++
+		}
+	}
+	r.cache.Unlock()
+	complete := r.readLocks(ctx, l, client, a.store.Bucket, a.store.Days, reads, p)
 	if newest.IsZero() {
 		if previous := r.last[l.Name+"/"+a.store.Bucket]; previous != nil && previous.newest[key] > 0 {
 			newest = time.Unix(int64(previous.newest[key]), 0).UTC()
@@ -91,28 +101,4 @@ func earlierNewest(ctx context.Context, client *s3.Client, a archive, dirs []str
 		}
 	}
 	return time.Time{}, nil
-}
-
-// judgeVersion reads one version's lock once; false when it could not.
-func (r *Reader) judgeVersion(ctx context.Context, client *s3.Client, l Location, a archive, v s3.Version, seen map[string]bool, p *bucketPoll, key string) bool {
-	id := l.Name + "/" + a.store.Bucket + "/" + v.Key + "?" + v.VersionID
-	seen[id] = true
-	kind, done := r.checked[id]
-	if !done {
-		h, err := client.HeadVersion(ctx, a.store.Bucket, v.Key, v.VersionID)
-		if err != nil {
-			r.Log.Warn("lock check failed", "location", l.Name, "bucket", a.store.Bucket, "error", err.Error())
-			p.unread[key]++
-			return false
-		}
-		kind = Judge(h, v.LastModified, a.store.Days, r.Tolerance)
-		r.checked[id] = kind
-		if kind != "" {
-			r.Log.Warn("object lock is not its repository's", "location", l.Name, "dataSet", a.DataSet(r.Platform.Cluster).String(), "kind", kind)
-		}
-	}
-	if kind != "" {
-		p.wrong[key+"|"+kind]++
-	}
-	return true
 }

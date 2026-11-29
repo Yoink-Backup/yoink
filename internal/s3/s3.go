@@ -63,9 +63,18 @@ type Client struct {
 	Now      func() time.Time
 }
 
+// transport is every client's: the clients share their connections, and each store keeps as many idle ones as requests
+// run side by side against it (the age reader's lock reads), where Go's default keeps two and closes the others after
+// each request.
+var transport = func() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.MaxIdleConnsPerHost = 64
+	return t
+}()
+
 // New is a client of the object storage of region whose buckets endpoint addresses.
 func New(region string, endpoint func(bucket string) string, creds Credentials) *Client {
-	return &Client{Region: region, Creds: creds, Endpoint: endpoint, HTTP: &http.Client{Timeout: 10 * time.Minute}, Now: time.Now}
+	return &Client{Region: region, Creds: creds, Endpoint: endpoint, HTTP: &http.Client{Transport: transport, Timeout: 10 * time.Minute}, Now: time.Now}
 }
 
 func (c *Client) base(bucket string) string {

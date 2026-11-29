@@ -82,7 +82,9 @@ type Reader struct {
 	planned, delayBudget, pointDomains, requiredDomains     *metrics.Family
 	restoreTime, restoreAge, restorePassed, restoreFinished *metrics.Family
 
-	mu        sync.Mutex
+	mu sync.Mutex // one poll at a time
+	// cache guards checked and manifests, which the locations' polls share while they run side by side
+	cache     sync.Mutex
 	checked   map[string]string // location/bucket/key => the deviation found ("" none); an expired object is forgotten
 	manifests map[string]cachedManifest
 	records   map[string]*restoreRecord // location/bucket/key => a record's measurements, read once (records never change)
@@ -244,12 +246,29 @@ func (r *Reader) Poll(ctx context.Context) {
 	latest := map[string]api.VisiblePoint{}
 	var unlisted []string // locations with a repository that could not be listed
 	seen := map[string]bool{}
-	for _, l := range r.Locations {
+	// the locations are read side by side, each its buckets in turn, and what they found is taken in their order
+	polls := make([][]targetPoll, len(r.Locations))
+	seens := make([]map[string]bool, len(r.Locations))
+	var wg sync.WaitGroup
+	for i, l := range r.Locations {
+		seens[i] = map[string]bool{}
+		wg.Go(func() {
+			for _, t := range r.targets(l) {
+				p, complete, err := t.poll(ctx, seens[i])
+				polls[i] = append(polls[i], targetPoll{t, p, complete, err})
+			}
+		})
+	}
+	wg.Wait()
+	for _, s := range seens {
+		maps.Copy(seen, s)
+	}
+	for i, l := range r.Locations {
 		ok, listed := true, true
 		found := map[string]bool{} // data sets with any object here
-		for _, t := range r.targets(l) {
+		for _, tp := range polls[i] {
+			t, p, complete, err := tp.target, tp.poll, tp.complete, tp.err
 			where := l.Name + "/" + t.bucket
-			p, complete, err := t.poll(ctx, seen)
 			if err != nil {
 				r.Log.Warn("list failed", "location", l.Name, "bucket", t.bucket, "error", err.Error())
 				ok, listed = false, false
@@ -479,6 +498,14 @@ func (r *Reader) keepFindings(newest map[string]float64, runs map[string]string,
 	r.found.Unlock()
 }
 
+// targetPoll is what one poll of a target returned.
+type targetPoll struct {
+	target   target
+	poll     *bucketPoll
+	complete bool
+	err      error
+}
+
 // target is one bucket a location polls.
 type target struct {
 	bucket string
@@ -521,7 +548,8 @@ func (r *Reader) pollBucket(ctx context.Context, l Location, t Target, seen map[
 		interval: map[string]float64{}, wrong: map[string]float64{}, unread: map[string]int64{}, found: map[string]bool{},
 		records: map[string]recordOf{}, tiers: map[string]string{}, latest: map[string]api.VisiblePoint{},
 	}
-	complete := true
+	var reads []lockRead
+	r.cache.Lock()
 	for _, o := range objects {
 		ds := dataSetOf(o.Key)
 		if ds == "" {
@@ -532,23 +560,15 @@ func (r *Reader) pollBucket(ctx context.Context, l Location, t Target, seen map[
 		seen[id] = true
 		kind, done := r.checked[id]
 		if !done {
-			h, err := t.Client.Head(ctx, bucket, o.Key)
-			if err != nil {
-				r.Log.Warn("lock check failed", "location", l.Name, "bucket", bucket, "error", err.Error())
-				complete = false
-				p.unread[l.Name+"|"+ds]++
-				continue
-			}
-			kind = Judge(h, o.LastModified, t.Store.Days, r.Tolerance)
-			r.checked[id] = kind
-			if kind != "" {
-				r.Log.Warn("object lock is not its repository's", "location", l.Name, "dataSet", ds, "kind", kind)
-			}
+			reads = append(reads, lockRead{id: id, key: o.Key, dataSet: ds, written: o.LastModified})
+			continue
 		}
 		if kind != "" {
 			p.wrong[l.Name+"|"+ds+"|"+kind]++
 		}
 	}
+	r.cache.Unlock()
+	complete := r.readLocks(ctx, l, t.Client, bucket, t.Store.Days, reads, p)
 	if t.Role == Objects {
 		// the objects store: its objects' locks only; the points' polls list it for their references
 		return p, complete, nil
@@ -584,6 +604,64 @@ func (r *Reader) pollBucket(ctx context.Context, l Location, t Target, seen map[
 		}
 	}
 	return p, complete, nil
+}
+
+// LockReads is how many object locks one bucket's poll reads at once. After a restart the reader knows no lock and reads
+// every object's: one request after the other, a large repository's first poll took as many round trips as it holds
+// objects.
+const LockReads = 16
+
+// lockRead is an object, or one version of it, whose lock a poll has not read before.
+type lockRead struct {
+	id, key, version string // version "" reads the current object
+	dataSet          string
+	written          time.Time
+}
+
+// readLocks reads the locks of reads, LockReads at a time, keeps each one read and counts it into p: a deviation as wrong,
+// a lock it could not read as unread; false when it could not read one.
+func (r *Reader) readLocks(ctx context.Context, l Location, client *s3.Client, bucket string, days int, reads []lockRead, p *bucketPoll) bool {
+	kinds, errs := make([]string, len(reads)), make([]error, len(reads))
+	next := make(chan int)
+	var wg sync.WaitGroup
+	for range min(LockReads, len(reads)) {
+		wg.Go(func() {
+			for i := range next {
+				var h http.Header
+				if reads[i].version != "" {
+					h, errs[i] = client.HeadVersion(ctx, bucket, reads[i].key, reads[i].version)
+				} else {
+					h, errs[i] = client.Head(ctx, bucket, reads[i].key)
+				}
+				if errs[i] == nil {
+					kinds[i] = Judge(h, reads[i].written, days, r.Tolerance)
+				}
+			}
+		})
+	}
+	for i := range reads {
+		next <- i
+	}
+	close(next)
+	wg.Wait()
+	complete := true
+	r.cache.Lock()
+	defer r.cache.Unlock()
+	for i, read := range reads {
+		at := l.Name + "|" + read.dataSet
+		if errs[i] != nil {
+			r.Log.Warn("lock check failed", "location", l.Name, "bucket", bucket, "error", errs[i].Error())
+			complete = false
+			p.unread[at]++
+			continue
+		}
+		r.checked[read.id] = kinds[i]
+		if kinds[i] != "" {
+			r.Log.Warn("object lock is not its repository's", "location", l.Name, "dataSet", read.dataSet, "kind", kinds[i])
+			p.wrong[at+"|"+kinds[i]]++
+		}
+	}
+	return complete
 }
 
 // readRecord reads a record once and keeps its measurements; nil when it cannot be read or carries no tier (a record
