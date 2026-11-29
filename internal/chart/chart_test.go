@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -632,6 +633,41 @@ func TestACopySourceNeedsItsTierAndARestoreTestItsEngine(t *testing.T) {
 		out, err := exec.Command(helm(t), args...).CombinedOutput()
 		if err == nil || !strings.Contains(string(out), want) {
 			t.Errorf("rendered with %s: %v %s", set, err, out)
+		}
+	}
+}
+
+// TestARuntimesPathsAreAbsoluteDirectories: the patterns of a runtime's tool directories, mount paths and PATH entries
+// take an absolute path whose segments may start with a dot, and refuse . and .. segments and other characters.
+func TestARuntimesPathsAreAbsoluteDirectories(t *testing.T) {
+	var crd object
+	for _, o := range render(t) {
+		if o["kind"] == "CustomResourceDefinition" && dig(o, "metadata", "name") == "clusterbackupruntimes.backup.yoink-backup.org" {
+			crd = o
+		}
+	}
+	spec := dig(crd, "spec", "versions", 0, "schema", "openAPIV3Schema", "properties", "spec", "properties")
+	patterns := map[string]any{
+		"from":      dig(spec, "tools", "items", "properties", "from", "pattern"),
+		"mountPath": dig(spec, "tools", "items", "properties", "mountPath", "pattern"),
+		"files":     dig(spec, "files", "properties", "mountPath", "pattern"),
+		"path":      dig(spec, "path", "items", "pattern"),
+	}
+	for field, p := range patterns {
+		pattern, ok := p.(string)
+		if !ok {
+			t.Fatalf("%s has no pattern", field)
+		}
+		re := regexp.MustCompile(pattern)
+		for _, good := range []string{"/opt/python", "/opt/.venv", "/usr/lib/postgresql/17/bin", "/a/..b"} {
+			if !re.MatchString(good) {
+				t.Errorf("%s refuses %s", field, good)
+			}
+		}
+		for _, bad := range []string{"/", "opt", "/opt/..", "/opt/.", `/\x`, "/opt python", "/opt//python"} {
+			if re.MatchString(bad) {
+				t.Errorf("%s accepts %q", field, bad)
+			}
 		}
 	}
 }

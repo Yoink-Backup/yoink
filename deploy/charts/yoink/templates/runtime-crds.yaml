@@ -69,12 +69,12 @@ spec:
                       from:
                         type: string
                         maxLength: 512
-                        pattern: '^(/(\\.[-_A-Za-z0-9][-._A-Za-z0-9]*|\\.\\.[-._A-Za-z0-9]+|[-_A-Za-z0-9][-._A-Za-z0-9]*))+$'
+                        pattern: '^(/(\.[-_A-Za-z0-9][-._A-Za-z0-9]*|\.\.[-._A-Za-z0-9]+|[-_A-Za-z0-9][-._A-Za-z0-9]*))+$'
                         description: The absolute directory of the tool's image to copy, such as /usr/local.
                       mountPath: &mountPath
                         type: string
                         maxLength: 512
-                        pattern: '^(/(\\.[-_A-Za-z0-9][-._A-Za-z0-9]*|\\.\\.[-._A-Za-z0-9]+|[-_A-Za-z0-9][-._A-Za-z0-9]*))+$'
+                        pattern: '^(/(\.[-_A-Za-z0-9][-._A-Za-z0-9]*|\.\.[-._A-Za-z0-9]+|[-_A-Za-z0-9][-._A-Za-z0-9]*))+$'
                         x-kubernetes-validations:
                           - rule: "!['/point', '/work', '/tmp', '/tools', '/yoink', '/run/yoink', '/bindings'].exists(r, self == r || self.startsWith(r + '/'))"
                             message: A mount path is a directory of its own, outside the step runner's directories.
@@ -145,7 +145,7 @@ spec:
                   items:
                     type: string
                     maxLength: 512
-                    pattern: '^(/(\\.[-_A-Za-z0-9][-._A-Za-z0-9]*|\\.\\.[-._A-Za-z0-9]+|[-_A-Za-z0-9][-._A-Za-z0-9]*))+$'
+                    pattern: '^(/(\.[-_A-Za-z0-9][-._A-Za-z0-9]*|\.\.[-._A-Za-z0-9]+|[-_A-Za-z0-9][-._A-Za-z0-9]*))+$'
                 image:
                   type: object
                   required: [platform, digest, sources]
