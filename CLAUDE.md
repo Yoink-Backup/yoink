@@ -1,6 +1,6 @@
 # yoink
 
-## Rule #1: no target is a second-class citizen
+## Rule 1: no target is a second-class citizen
 
 Every target's backup procedure, restore procedure and restore test procedure is defined the same way: as data in the
 custom resources (BackupProcedure, BackupRuntime and their siblings), never in the operator. The operator knows no target
