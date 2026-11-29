@@ -13,6 +13,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/flagset"
 	"github.com/Yoink-Backup/yoink/internal/restoreadmission"
+	"github.com/Yoink-Backup/yoink/internal/validate"
 )
 
 func runRestoreAdmission(ctx context.Context, args []string) error {
@@ -28,6 +29,9 @@ func runRestoreAdmission(ctx context.Context, args []string) error {
 	}
 	if fs.NArg() != 0 || *cluster == "" || *cert == "" || *key == "" {
 		return errors.New("restore-admission requires a cluster, serving certificate and key")
+	}
+	if err := validate.Stop(ctx); err != nil {
+		return err
 	}
 	cfg, err := rest.InClusterConfig()
 	if err != nil {

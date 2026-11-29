@@ -33,6 +33,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/store"
+	"github.com/Yoink-Backup/yoink/internal/validate"
 	"github.com/Yoink-Backup/yoink/internal/web"
 	"github.com/Yoink-Backup/yoink/internal/worker"
 )
@@ -110,6 +111,38 @@ func (l *list) Set(v string) error { *l = append(*l, v); return nil }
 // Main runs one in-cluster command and returns its exit code.
 func Main(ctx context.Context, args []string, stderr io.Writer, version string) int {
 	log := slog.New(slog.NewJSONHandler(stderr, nil))
+	err := run(ctx, args, stderr, log, version)
+	if errors.Is(err, flag.ErrHelp) {
+		return 2
+	}
+	if err != nil {
+		log.Error(args[0]+" failed", "error", err.Error())
+		return 1
+	}
+	return 0
+}
+
+// Validated are the in-cluster commands a deployment renders, each of which validates its command line (Validate).
+var Validated = []string{"api", "broker", "coordinator", "copier", "reader", "restore-admission", "enrollment", "web", "archive-drill", "point-files", "point-record"}
+
+// Validate runs a command line as far as its command checks its arguments before it starts (internal/validate): it
+// returns what the command refuses, and nil for a line it takes. A command that is not Validated, or that ends without
+// reaching its validation, is refused.
+func Validate(ctx context.Context, line []string) error {
+	if len(line) == 0 || !slices.Contains(Validated, line[0]) {
+		return fmt.Errorf("%v: the command does not validate its command line", line)
+	}
+	err := run(validate.Only(ctx), line, io.Discard, slog.New(slog.NewTextHandler(io.Discard, nil)), "")
+	switch {
+	case errors.Is(err, validate.ErrValidated):
+		return nil
+	case err == nil:
+		return fmt.Errorf("%s ended without validating its command line", line[0])
+	}
+	return err
+}
+
+func run(ctx context.Context, args []string, stderr io.Writer, log *slog.Logger, version string) error {
 	var err error
 	switch args[0] {
 	case "broker":
@@ -155,14 +188,7 @@ func Main(ctx context.Context, args []string, stderr io.Writer, version string) 
 	case "api":
 		err = archiveserver.Run(ctx, args[1:])
 	}
-	if errors.Is(err, flag.ErrHelp) {
-		return 2
-	}
-	if err != nil {
-		log.Error(args[0]+" failed", "error", err.Error())
-		return 1
-	}
-	return 0
+	return err
 }
 
 func inCluster() (kubernetes.Interface, dynamic.Interface, error) {
@@ -250,6 +276,9 @@ func brokerFlags(args []string) (c broker.Config, open func(string, store.Creden
 func runBroker(ctx context.Context, args []string, log *slog.Logger) error {
 	c, open, audience, listen, err := brokerFlags(args)
 	if err != nil {
+		return err
+	}
+	if err := validate.Stop(ctx); err != nil {
 		return err
 	}
 	core, dyn, err := inCluster()

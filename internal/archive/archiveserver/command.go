@@ -27,6 +27,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/store"
+	"github.com/Yoink-Backup/yoink/internal/validate"
 )
 
 // Run is the in-cluster command `yoink api`: the archive API server, authenticated and authorized by the cluster's API server
@@ -106,6 +107,9 @@ func Run(ctx context.Context, args []string) error {
 	}
 	backends, err := parseBackends(*drivers, *accountKeys, addresses, regionOf)
 	if err != nil {
+		return err
+	}
+	if err := validate.Stop(ctx); err != nil {
 		return err
 	}
 	logKey, err := config.Key(*logKeyDir, *region)

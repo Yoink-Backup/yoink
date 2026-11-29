@@ -1,6 +1,7 @@
 // Package deploycheck checks a deployment's rendered manifests against this build, before the deployment runs it: every
 // container of the build's image must run one of its in-cluster commands, with flags its flag set takes and values they
-// parse, and every file a command reads at start must be in the render and pass the check the command runs on it. A
+// parse and that pass the checks the command runs on them at start, and every file a command reads at start must be in
+// the render and pass the check the command runs on it. A
 // deployment runs it with the binary of exactly the image it pins (`yoink check-deployment`), so a render that does
 // not fit that build fails there instead of crash-looping in the cluster.
 package deploycheck
@@ -38,6 +39,9 @@ type Program struct {
 	// Files are, per command, the flags that name a file the command reads at start, with the check it runs on it: the
 	// file's path, and the path of the whole render, for a check that reads what else the deployment declares
 	Files map[string]map[string]func(path, render string) error
+	// Validate, if set, runs a command line (the command, its subcommand and its expanded arguments) through the
+	// build's own checks of its arguments, without a cluster, keys or files: what the command refuses at start
+	Validate func(line []string) error
 }
 
 // Check reads the rendered manifests and checks every container that runs image. It returns one line per container
@@ -123,6 +127,11 @@ func (p Program) container(objects []object, render, namespace string, spec *cor
 	}
 	if fs.NArg() > 0 {
 		return "", fmt.Errorf("%s takes no arguments: %v", command, fs.Args())
+	}
+	if p.Validate != nil {
+		if err := p.Validate(slices.Clone(args)); err != nil {
+			return "", fmt.Errorf("%s: %w", command, err)
+		}
 	}
 	var errs []error
 	for _, name := range slices.Sorted(maps.Keys(p.Files[args[0]])) {

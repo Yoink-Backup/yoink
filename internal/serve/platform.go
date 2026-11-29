@@ -34,6 +34,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/reader"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/store"
+	"github.com/Yoink-Backup/yoink/internal/validate"
 )
 
 // metricsServer serves a registry on addr until ctx ends, in the background, and the further GET routes given.
@@ -74,6 +75,12 @@ func runCopier(ctx context.Context, args []string, out io.Writer, log *slog.Logg
 	copies := fs.Int("copy-workers", copier.DefaultCopyWorkers, "how many stored objects the copier streams into their copies at once; each holds a transfer buffer only")
 	check := fs.String("check-placement", "", "a dry run: read the placement from this file of the cluster's rendered manifests instead of the API server, print the planned work per site and write nothing; it fails when a plan or a source cannot be followed")
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return errors.New("copier takes no positional arguments")
+	}
+	if err := validate.Stop(ctx); err != nil {
 		return err
 	}
 	p, err := config.Load(*path)
@@ -171,6 +178,12 @@ func runReader(ctx context.Context, args []string, log *slog.Logger) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if fs.NArg() != 0 {
+		return errors.New("reader takes no positional arguments")
+	}
+	if err := validate.Stop(ctx); err != nil {
+		return err
+	}
 	p, err := config.Load(*path)
 	if err != nil {
 		return err
@@ -229,6 +242,9 @@ func runArchiveDrill(ctx context.Context, args []string, out io.Writer, version 
 	if *brokerURL == "" {
 		return errors.New("--broker is required")
 	}
+	if err := validate.Stop(ctx); err != nil {
+		return err
+	}
 	p, err := config.Load(*path)
 	if err != nil {
 		return err
@@ -283,6 +299,9 @@ func runPointDrill(ctx context.Context, phase string, args []string, out io.Writ
 	namespace, name, ok := strings.Cut(*dataSet, "/")
 	if *brokerURL == "" || !ok || *state == "" || (phase == "point-files" && *to == "") || (phase == "point-record" && *result == "") {
 		return errors.New("--broker, --data-set <namespace>/<name>, --state and --to (point-files) or --result (point-record) are required")
+	}
+	if err := validate.Stop(ctx); err != nil {
+		return err
 	}
 	p, err := config.Load(*path)
 	if err != nil {

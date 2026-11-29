@@ -910,7 +910,10 @@ a rollout's health check can require a recent pass.
 - **Deployment check.** `yoink check-deployment --image <ref> [<file>]` checks a deployment's rendered manifests
   against the build before the deployment runs it. Every container of the image must run one of the in-cluster commands
   (each subcommand of `worker` apart), with flags its flag set takes and values they parse: the set is
-  the one the command parses when asked for help (`internal/flagset`), so it is exactly the build's. Every file a
+  the one the command parses when asked for help (`internal/flagset`), so it is exactly the build's. Each command line
+  then runs through the command's own checks of its arguments, as far as the command goes before it reaches the
+  cluster, its keys or its files (`internal/validate`, `serve.Validated`): a flag the build requires and the render
+  omits fails here, as does a deployed command that does not validate its line. Every file a
   command reads at start (`serve.DeploymentFiles`, such as the copier's and the reader's `platform.json`) must come from
   a ConfigMap or Secret of the render through the container's mounts and pass the check the command runs on it, which
   also gets the whole render, for a check that reads what else the deployment declares. It

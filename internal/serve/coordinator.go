@@ -22,6 +22,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/flagset"
 	"github.com/Yoink-Backup/yoink/internal/isolation"
 	"github.com/Yoink-Backup/yoink/internal/metrics"
+	"github.com/Yoink-Backup/yoink/internal/validate"
 
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -61,6 +62,9 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	}
 	probes, err := isolationProbes(probeFlags)
 	if err != nil {
+		return err
+	}
+	if err := validate.Stop(ctx); err != nil {
 		return err
 	}
 	cfg, err := rest.InClusterConfig()

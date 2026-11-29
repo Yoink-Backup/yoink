@@ -14,6 +14,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/enrollment"
 	"github.com/Yoink-Backup/yoink/internal/flagset"
+	"github.com/Yoink-Backup/yoink/internal/validate"
 )
 
 func runEnrollment(ctx context.Context, args []string, log *slog.Logger) error {
@@ -26,6 +27,9 @@ func runEnrollment(ctx context.Context, args []string, log *slog.Logger) error {
 	}
 	if *cluster == "" || *every <= 0 || fs.NArg() != 0 {
 		return errors.New("enrollment requires --cluster and a positive --every")
+	}
+	if err := validate.Stop(ctx); err != nil {
+		return err
 	}
 	config, err := rest.InClusterConfig()
 	if err != nil {

@@ -180,3 +180,27 @@ func TestASecretsStringDataOverridesItsData(t *testing.T) {
 		}
 	}
 }
+
+// A command line whose flags parse is still run through the build's own checks of its arguments (Validate): a flag the
+// build requires and the render omits fails the check, and the line the build takes passes.
+func TestACommandLineTheBuildRefusesAtStartFails(t *testing.T) {
+	p := program()
+	var validated [][]string
+	p.Validate = func(line []string) error {
+		validated = append(validated, line)
+		if !slices.Contains(line, "--every=5m") {
+			return errors.New("copier requires --every")
+		}
+		return nil
+	}
+	if _, err := Check(strings.NewReader(render(`copier, --config=/etc/yoink/platform.json`, `{"cluster":"a"}`)), image, p); err == nil ||
+		!strings.Contains(err.Error(), "requires --every") {
+		t.Fatalf("a line the build refuses passed: %v", err)
+	}
+	if _, err := Check(strings.NewReader(render(`copier, --config=/etc/yoink/platform.json, "--every=$(EVERY)"`, `{"cluster":"a"}`)), image, p); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"copier", "--config=/etc/yoink/platform.json", "--every=5m"}; !slices.Equal(validated[len(validated)-1], want) {
+		t.Fatalf("validated %q, want the expanded line %q", validated[len(validated)-1], want)
+	}
+}

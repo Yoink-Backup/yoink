@@ -1,0 +1,1 @@
+- `yoink check-deployment` runs every rendered command line through the command's own checks of its arguments, not only its flag parsing, so a flag the build newly requires and a chart omits fails the check instead of the rollout.

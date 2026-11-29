@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/flagset"
+	"github.com/Yoink-Backup/yoink/internal/validate"
 	"github.com/Yoink-Backup/yoink/internal/web"
 )
 
@@ -28,6 +29,12 @@ func runWeb(ctx context.Context, args []string) error {
 	if fs.NArg() != 0 {
 		return errors.New("web takes no positional arguments")
 	}
+	if *fleet != "" && *cluster != "" {
+		return errors.New("a fleet inventory supplies the per-cluster settings")
+	}
+	if err := validate.Stop(ctx); err != nil {
+		return err
+	}
 	var handler http.Handler
 	jobs := web.Jobs{Enabled: *enableJobs, Origin: *jobOrigin}
 	var err error
@@ -35,9 +42,6 @@ func runWeb(ctx context.Context, args []string) error {
 		return err
 	}
 	if *fleet != "" {
-		if *cluster != "" {
-			return errors.New("a fleet inventory supplies the per-cluster settings")
-		}
 		handler, err = web.LoadFleet(*fleet, jobs)
 	} else {
 		address := net.JoinHostPort(os.Getenv("KUBERNETES_SERVICE_HOST"), os.Getenv("KUBERNETES_SERVICE_PORT"))

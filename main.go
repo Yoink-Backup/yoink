@@ -170,6 +170,8 @@ func deployedProgram(ctx context.Context) deploycheck.Program {
 		Flags: func(line []string) (*flag.FlagSet, error) {
 			return flagset.Capture(func() { serve.Main(ctx, append(line, "-h"), io.Discard, version) })
 		},
+		// the command's own checks of its arguments, on the same cancelled context: none reaches out
+		Validate: func(line []string) error { return serve.Validate(ctx, line) },
 	}
 }
 
