@@ -1,0 +1,1 @@
+- A procedure whose points are deltas declares `chain: {from, to}`: its capture reads where the newest point ends as `$(chain.previousTo)`, the manifest records both bounds, and the Backup and every Restore of such a point fail loudly on a gap or an overlap in the chain; `--offline restore --since <time>` writes every point from a date on, oldest first, after checking the chain.

@@ -163,6 +163,7 @@ func (s *Server) Handler(reg *metrics.Registry) http.Handler {
 	mux.HandleFunc("POST /v1/read", handle(s, s.read))
 	mux.HandleFunc("POST /v1/objects", handle(s, s.objects))
 	mux.HandleFunc("POST /v1/catalog", s.catalog)
+	mux.HandleFunc("POST /v1/chain", func(w http.ResponseWriter, r *http.Request) { coordinatorOnly(s, w, r, "chain", s.pointChain) })
 	mux.HandleFunc("GET "+RecipientsPath, s.recipients)
 	mux.HandleFunc("POST "+DrillIdentityPath, s.drillIdentity)
 	mux.HandleFunc("POST "+DrillRecordPath, s.drillRecord)

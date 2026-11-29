@@ -27,37 +27,8 @@ type BrokerCatalogs struct {
 // PointCatalog returns the point's run, catalog and file list, after checking the manifest against the point's ID and
 // the catalog and the file list against the manifest.
 func (b BrokerCatalogs) PointCatalog(ctx context.Context, namespace, dataSet, point string) (PointDeclarations, error) {
-	token, err := os.ReadFile(b.TokenFile)
+	raw, err := b.post(ctx, "/v1/catalog", broker.CatalogRequest{Namespace: namespace, DataSet: dataSet, Point: point}, broker.MaxCatalogAnswer)
 	if err != nil {
-		return PointDeclarations{}, err
-	}
-	body, err := json.Marshal(broker.CatalogRequest{Namespace: namespace, DataSet: dataSet, Point: point})
-	if err != nil {
-		return PointDeclarations{}, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(b.URL, "/")+"/v1/catalog", bytes.NewReader(body))
-	if err != nil {
-		return PointDeclarations{}, err
-	}
-	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := b.HTTP.Do(req)
-	if err != nil {
-		return PointDeclarations{}, Retryable{err}
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, broker.MaxCatalogAnswer+1))
-	if err != nil {
-		return PointDeclarations{}, Retryable{err}
-	}
-	if len(raw) > broker.MaxCatalogAnswer {
-		return PointDeclarations{}, fmt.Errorf("the broker's answer exceeds %d bytes", broker.MaxCatalogAnswer)
-	}
-	if resp.StatusCode != http.StatusOK {
-		err := fmt.Errorf("the broker answered %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
-		if resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests {
-			return PointDeclarations{}, Retryable{err}
-		}
 		return PointDeclarations{}, err
 	}
 	var answer broker.CatalogAnswer
@@ -82,6 +53,55 @@ func (b BrokerCatalogs) PointCatalog(ctx context.Context, namespace, dataSet, po
 		return PointDeclarations{}, fmt.Errorf("the point's file list: %w", err)
 	}
 	return PointDeclarations{Run: answer.Run, Catalog: answer.Catalog, Evidence: evidence}, nil
+}
+
+// Chain returns a chained data set's links around a point (broker.ChainAnswer): with no point, where its newest point
+// ends.
+func (b BrokerCatalogs) Chain(ctx context.Context, namespace, dataSet, point string) (broker.ChainAnswer, error) {
+	raw, err := b.post(ctx, "/v1/chain", broker.CatalogRequest{Namespace: namespace, DataSet: dataSet, Point: point}, 64<<10)
+	if err != nil {
+		return broker.ChainAnswer{}, err
+	}
+	var answer broker.ChainAnswer
+	return answer, json.Unmarshal(raw, &answer)
+}
+
+// post sends one request to the broker with the coordinator's token and returns its answer of at most limit bytes.
+func (b BrokerCatalogs) post(ctx context.Context, path string, in any, limit int) ([]byte, error) {
+	token, err := os.ReadFile(b.TokenFile)
+	if err != nil {
+		return nil, err
+	}
+	body, err := json.Marshal(in)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(b.URL, "/")+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := b.HTTP.Do(req)
+	if err != nil {
+		return nil, Retryable{err}
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
+	if err != nil {
+		return nil, Retryable{err}
+	}
+	if len(raw) > limit {
+		return nil, fmt.Errorf("the broker's answer exceeds %d bytes", limit)
+	}
+	if resp.StatusCode != http.StatusOK {
+		err := fmt.Errorf("the broker answered %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		if resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests {
+			return nil, Retryable{err}
+		}
+		return nil, err
+	}
+	return raw, nil
 }
 
 // Retryable marks an error that a later attempt can overcome: the broker was unreachable, restarting or overloaded.

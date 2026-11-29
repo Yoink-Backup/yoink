@@ -21,6 +21,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/enrollment"
 	"github.com/Yoink-Backup/yoink/internal/failure"
 	"github.com/Yoink-Backup/yoink/internal/procedure"
+	"github.com/Yoink-Backup/yoink/internal/repository"
 
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
@@ -83,6 +84,8 @@ type Runner struct {
 	Registrations Registrations
 	// Catalogs reads a point's frozen catalog for its restores.
 	Catalogs Catalogs
+	// Chains reads where the points of a chained procedure (spec.chain) start and end.
+	Chains Chains
 	// Journal is the platform's protected namespace for catalogs, approvals and step tickets.
 	Journal       string
 	PlatformImage string
@@ -238,7 +241,7 @@ func (r *Runner) Reconcile(ctx context.Context, backup *unstructured.Unstructure
 		return err
 	}
 	if status.Phase == PhaseCaptured {
-		return r.seal(ctx, backup, spec.DataSetRef.Name, c, catalog, status)
+		return r.seal(ctx, backup, spec.DataSetRef.Name, c, catalog, proc, status)
 	}
 	index := 1 + len(slices.DeleteFunc(slices.Clone(status.Steps), func(s StepStatus) bool { return s.Phase != "capture" || s.State != StepSucceeded }))
 	if index > len(proc.Actions.Capture) {
@@ -331,6 +334,13 @@ type procedureSpec struct {
 	Actions struct {
 		Capture []json.RawMessage `json:"capture"`
 	} `json:"actions"`
+	Chain *chainSpec `json:"chain"`
+}
+
+// chainSpec names the capture outputs that bound a delta point of a chained procedure (spec.chain).
+type chainSpec struct {
+	From string `json:"from"`
+	To   string `json:"to"`
 }
 
 // catalog freezes the registered declarations once per run and keeps the bytes in the journal. A restarted run reads
@@ -476,6 +486,13 @@ func (r *Runner) prepare(ctx context.Context, backup *unstructured.Unstructured,
 		}
 	}
 	scalars, evidence := map[string]string{}, map[string]map[string]any{}
+	if proc.Chain != nil {
+		previous, err := r.previousEnd(ctx, ns, c.DataSet.GetName())
+		if err != nil {
+			return err
+		}
+		scalars["chain.previousTo"] = previous
+	}
 	for _, d := range done {
 		if d.Phase != "capture" || d.State != StepSucceeded {
 			continue
@@ -1224,7 +1241,7 @@ func (r *Runner) writeStatus(ctx context.Context, backup *unstructured.Unstructu
 // seal writes the captured point through a seal Job: the platform's program encrypts it in the DataSet's namespace and
 // commits it through the broker. The run volume ends with a sealed point; a failed seal keeps it for diagnosis until
 // the Backup is deleted.
-func (r *Runner) seal(ctx context.Context, backup *unstructured.Unstructured, dataSet string, c enrollment.CaptureCatalog, catalog []byte, status RunStatus) error {
+func (r *Runner) seal(ctx context.Context, backup *unstructured.Unstructured, dataSet string, c enrollment.CaptureCatalog, catalog []byte, proc procedureSpec, status RunStatus) error {
 	ns := backup.GetNamespace()
 	name := sealJobName(backup)
 	no := false
@@ -1255,6 +1272,20 @@ func (r *Runner) seal(ctx context.Context, backup *unstructured.Unstructured, da
 		return r.fail(ctx, backup, status, err)
 	}
 	data := map[string]string{"catalog.json": string(catalog), "evidence.json": string(rawEvidence)}
+	if proc.Chain != nil {
+		chain, err := r.sealChain(ctx, ns, dataSet, *proc.Chain, status)
+		if err != nil {
+			if transient(err) {
+				return err
+			}
+			return r.fail(ctx, backup, status, err)
+		}
+		raw, err := json.Marshal(chain)
+		if err != nil {
+			return err
+		}
+		data["chain.json"] = string(raw)
+	}
 	if len(sets) > 0 {
 		if data["objectsets.json"], err = objectSetConfig(sets); err != nil {
 			return err
@@ -1336,6 +1367,58 @@ func (r *Runner) seal(ctx context.Context, backup *unstructured.Unstructured, da
 	step.end(StepSucceeded, "", now.Time)
 	status.Point, status.Phase, status.FinishedAt, status.Message = &sealed, PhaseSucceeded, &now, "point sealed in the repository"
 	return r.writeStatus(ctx, backup, status)
+}
+
+// previousEnd is where a chained data set's newest point ends, which its next delta starts at: the empty word before
+// its first point.
+func (r *Runner) previousEnd(ctx context.Context, namespace, dataSet string) (string, error) {
+	if r.Chains == nil {
+		return "", declaration(errors.New("the coordinator reads no chains: a chained procedure needs the broker"))
+	}
+	answer, err := r.Chains.Chain(ctx, namespace, dataSet, "")
+	if err != nil {
+		return "", err
+	}
+	if answer.Previous == nil {
+		return "", nil
+	}
+	return answer.Previous.To, nil
+}
+
+// sealChain is a captured delta point's bounds from its capture outputs, which must start where the newest point of
+// the data set ends: a gap or an overlap fails the Backup before anything is sealed.
+func (r *Runner) sealChain(ctx context.Context, namespace, dataSet string, chain chainSpec, status RunStatus) (repository.Chain, error) {
+	outputs := map[string]string{}
+	for _, st := range status.Steps {
+		if st.Phase == "capture" && st.State == StepSucceeded {
+			maps.Copy(outputs, st.Outputs)
+		}
+	}
+	from, hasFrom := outputs[chain.From]
+	to, hasTo := outputs[chain.To]
+	bounds := repository.Chain{From: from, To: to}
+	if !hasFrom || !hasTo {
+		return bounds, declaration(fmt.Errorf("the capture reported no outputs %s and %s, which bound the delta point", chain.From, chain.To))
+	}
+	if err := bounds.Validate(); err != nil {
+		return bounds, declaration(err)
+	}
+	previous, err := r.previousEnd(ctx, namespace, dataSet)
+	if err != nil {
+		return bounds, err
+	}
+	if from != previous {
+		return bounds, failure.Classed(failure.VerifyMismatch, fmt.Errorf("the delta point starts at %s, but the newest point ends at %s: a gap or an overlap in the chain", word(from), word(previous)))
+	}
+	return bounds, nil
+}
+
+// word names a chain bound in a message, the empty word as such.
+func word(w string) string {
+	if w == "" {
+		return "the beginning"
+	}
+	return w
 }
 
 // tierOf reads the tier the enrollment assigns the DataSet now, from the live DataSet that the frozen one still is,

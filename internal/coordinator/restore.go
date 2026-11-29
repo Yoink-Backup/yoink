@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/broker"
 	"github.com/Yoink-Backup/yoink/internal/enrollment"
 	"github.com/Yoink-Backup/yoink/internal/failure"
 	"github.com/Yoink-Backup/yoink/internal/procedure"
@@ -49,6 +50,11 @@ const (
 // Catalogs reads what a point declares in clear from the repository, through the broker.
 type Catalogs interface {
 	PointCatalog(ctx context.Context, namespace, dataSet, point string) (PointDeclarations, error)
+}
+
+// Chains reads a chained data set's links around a point from the repository's manifests, through the broker.
+type Chains interface {
+	Chain(ctx context.Context, namespace, dataSet, point string) (broker.ChainAnswer, error)
 }
 
 // PointDeclarations are what a point holds in clear beside its manifest, which vouches for both: the repository run, the
@@ -205,6 +211,34 @@ type stepAction struct {
 	Materialize *materializeAction `json:"materialize"`
 }
 
+// checkChain checks a delta point of a chained procedure (spec.chain) against the point before it in the repository:
+// the point must start where that one ends, the first point at the beginning. A gap or an overlap fails the Restore
+// before it fetches anything, whatever its mode.
+func (r *Runner) checkChain(ctx context.Context, namespace, dataSet, point string, c enrollment.CaptureCatalog) error {
+	var proc procedureSpec
+	if err := api.Decode(c.Procedure.Object, &proc, "spec"); err != nil || proc.Chain == nil {
+		return err
+	}
+	if r.Chains == nil {
+		return declaration(errors.New("the coordinator reads no chains: a chained procedure needs the broker"))
+	}
+	answer, err := r.Chains.Chain(ctx, namespace, dataSet, point)
+	if err != nil {
+		return err
+	}
+	if answer.Point == nil {
+		return failure.Classed(failure.VerifyMismatch, errors.New("the repository names no chain of the point"))
+	}
+	previous := ""
+	if answer.Previous != nil {
+		previous = answer.Previous.To
+	}
+	if answer.Point.From != previous {
+		return failure.Classed(failure.VerifyMismatch, fmt.Errorf("the delta point starts at %s, but the point before it ends at %s: a gap or an overlap in the chain", word(answer.Point.From), word(previous)))
+	}
+	return nil
+}
+
 func shortName(uid string, suffix string) string { return fmt.Sprintf("yk-%.12s-%s", uid, suffix) }
 
 // ReconcileRestore makes the next move of one procedure Restore. A drill fetches its point onto a run volume, starts the
@@ -261,6 +295,12 @@ func (r *Runner) ReconcileRestore(ctx context.Context, restore *unstructured.Uns
 	}
 	if c, catalog, status.Procedure, err = r.replacedProcedure(ctx, c, catalog, run); err != nil {
 		return r.restoreError(ctx, restore, status, err)
+	}
+	if err := r.checkChain(ctx, restore.GetNamespace(), spec.DataSetRef.Name, spec.RecoveryPointRef.ID, c); err != nil {
+		if transient(err) {
+			return r.restoreError(ctx, restore, status, err)
+		}
+		return r.finishRestore(ctx, restore, status, err)
 	}
 	if spec.Mode == api.ModeBeside {
 		declared.Catalog = catalog

@@ -99,7 +99,8 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 		StepResources: coordinator.DefaultStepResources, Events: recorder, Isolation: targetIsolation(cfg.Host, probes),
 		APIAudiences: audiences,
 	}
-	runner.Catalogs = coordinator.BrokerCatalogs{URL: *brokerURL, TokenFile: "/var/run/secrets/backup-broker/token", HTTP: &http.Client{Timeout: time.Minute}}
+	catalogs := coordinator.BrokerCatalogs{URL: *brokerURL, TokenFile: "/var/run/secrets/backup-broker/token", HTTP: &http.Client{Timeout: time.Minute}}
+	runner.Catalogs, runner.Chains = catalogs, catalogs
 	identity, err := os.Hostname()
 	if err != nil {
 		return err

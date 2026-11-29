@@ -473,6 +473,11 @@ It compares readable copies of the selected manifest before restoring and reject
 selected payload fails verification at one site, it tries another copy of that same run. A different run cannot
 satisfy the request. Check the reported region and bucket for the copy actually restored.
 
+`restore --since <time>` writes every point from that time on (up to `--at`), oldest first, each as `restore` writes one;
+when the data set's points are deltas (a procedure's `chain`), it first checks from the manifests that each starts where
+the one before it ends, the first where the newest point before the range ends, and writes nothing on a gap or an
+overlap. A range needs every requested repository listed.
+
 `status` lists every data set's newest backup per bucket. The key is used as it is; buckets that need different keys are
 named with a `--store` profile each. `restore` takes the newest complete backup at or before
 `--at`, checks every part against the manifest before it decrypts it, asks for the escrowed key (or reads it from
@@ -586,6 +591,16 @@ a rollout's health check can require a recent pass.
   `objectset/<artifact>` holds its SHA-256 and its `references` list the stored objects. The broker lets the seal account
   read its data set's newest point for that reuse and nothing else. A fetch hands the indexes over beside the catalog;
   `--offline restore` writes each set's objects under their keys into `<run>.objectsets/<artifact>/`.
+- **Chains.** A procedure whose points are deltas, such as the objects an append-only store added since the last
+  point, declares `chain: {from, to}`, two outputs of its capture steps. A capture step reads where the data set's
+  newest point ends as `$(chain.previousTo)` (empty before the first point), which the coordinator reads from the
+  manifests through the broker (`POST /v1/chain`, its own identity only). The seal records both bounds in the
+  manifest's checks `chain/from` and `chain/to` (short words of letters, digits and `:._+-`, never data), and the
+  Backup fails (`VerifyMismatch`) unless the point starts where the newest point ends. Every Restore of such a point,
+  in every mode, fails the same way before it fetches anything unless the point before it in the repository ends
+  where it starts, so a gap or an overlap in the chain is never silent. An `into` of such a data set fails, since it
+  moves one point. To restore the whole of such a data set, write
+  every point from a date on with `--offline restore --since <time>`, oldest first.
 - **Status.** `Backup.status` records the phase (`Running`, `Captured`, `Succeeded`, `Failed`), the catalog digest,
   every step with its Job, digest, state, output evidence and failure message, and the sealed point's repository run.
   A restarted coordinator continues from these records.

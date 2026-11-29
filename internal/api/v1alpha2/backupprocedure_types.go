@@ -60,6 +60,7 @@ type ClusterBackupProcedureList struct {
 // +kubebuilder:validation:XValidation:rule=`!has(self.actions.into) || self.actions.into.all(s, !has(s.materialize) || (s.materialize.artifact in self.artifacts && self.artifacts[s.materialize.artifact].type == 'versionedObjectSet' && (s.materialize.destination.startsWith('work/') || (s.materialize.destination.startsWith('into.') && has(self.intoBindings) && s.materialize.destination.substring(5) in self.intoBindings))))`,message=`An into's materialize names a declared versioned object set and writes into one of its into bindings or the run volume.`
 // +kubebuilder:validation:XValidation:rule=`self.artifacts.all(k, self.artifacts[k].type != 'versionedObjectSet' || (has(self.inputTypes) && has(self.artifacts[k].source) && self.artifacts[k].source in self.inputTypes))`,message=`A versioned object set must name a declared input.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.beside) || (has(self.actions.into) && has(self.intoBindings))`,message=`A procedure that restores beside declares the into steps and into bindings that write into the new store.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.chain) || (self.actions.capture.exists(s, has(s.outputs) && self.chain.from in s.outputs) && self.actions.capture.exists(s, has(s.outputs) && self.chain.to in s.outputs))`,message=`A chain names two outputs of the capture steps.`
 type BackupProcedureSpec struct {
 	// +required
 	Actions ProcedureActions `json:"actions"`
@@ -77,6 +78,13 @@ type BackupProcedureSpec struct {
 	// +kubebuilder:validation:MaxProperties=64
 	// +optional
 	CaptureBindings map[string]BackupProcedureCaptureBindingsValue `json:"captureBindings,omitempty"`
+	// Makes each point a delta that continues the one before it, such as the objects an append-only store added
+	// since: the capture steps read the previous point's end as $(chain.previousTo) and report where this point
+	// starts and ends as two of their outputs. Every point's manifest records both, the capture fails unless it
+	// starts where the previous point ends, and every Restore of a point fails unless the point before it in the
+	// repository ends where it starts, so a gap or an overlap in the chain is never silent.
+	// +optional
+	Chain *BackupProcedureChain `json:"chain,omitempty"`
 	// +kubebuilder:validation:MaxProperties=64
 	// +optional
 	CaptureMetadata map[string]BackupProcedureCaptureMetadataValue `json:"captureMetadata,omitempty"`
@@ -718,6 +726,21 @@ type BackupProcedureInputTypesValue struct {
 	// +kubebuilder:validation:MaxLength=128
 	// +required
 	Kind string `json:"kind,omitempty"`
+}
+
+// BackupProcedureChain names the two capture outputs that bound a delta point: where it starts, which is where the
+// previous point ends, and where it ends. Their values are short words, such as a time or a sequence number, never data.
+type BackupProcedureChain struct {
+	// The capture output that holds where the point starts.
+	// +kubebuilder:validation:Pattern=`^[A-Za-z][A-Za-z0-9_-]*$`
+	// +kubebuilder:validation:MaxLength=64
+	// +required
+	From string `json:"from"`
+	// The capture output that holds where the point ends, which the next point starts at.
+	// +kubebuilder:validation:Pattern=`^[A-Za-z][A-Za-z0-9_-]*$`
+	// +kubebuilder:validation:MaxLength=64
+	// +required
+	To string `json:"to"`
 }
 
 // The kinds of existing store a Restore in mode into may restore this kind's final point into, the move of an

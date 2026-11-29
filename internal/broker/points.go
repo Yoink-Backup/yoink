@@ -111,6 +111,11 @@ func (s *Server) readPoint(ctx context.Context, namespace string, in Read) (Read
 // catalog serves a procedure point's frozen catalog to the coordinator's ServiceAccount (Config.Coordinator) only: the
 // declarations its restore steps run from, before anything is decrypted.
 func (s *Server) catalog(w http.ResponseWriter, r *http.Request) {
+	coordinatorOnly(s, w, r, "catalog", s.pointCatalog)
+}
+
+// coordinatorOnly serves one request of the coordinator's ServiceAccount (Config.Coordinator), and nobody else's.
+func coordinatorOnly[Out any](s *Server, w http.ResponseWriter, r *http.Request, grant string, f func(context.Context, CatalogRequest) (Out, error)) {
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok || token == "" {
 		http.Error(w, "no bearer token", http.StatusUnauthorized)
@@ -122,29 +127,94 @@ func (s *Server) catalog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.Config.Coordinator == "" || namespace+"/"+account != s.Config.Coordinator {
-		s.count(s.refused, "catalog-reader")
+		s.count(s.refused, grant+"-reader")
 		http.Error(w, namespace+"/"+account+" is not the coordinator", http.StatusForbidden)
 		return
 	}
 	var in CatalogRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
-		http.Error(w, "the request is no catalog request", http.StatusBadRequest)
+		http.Error(w, "the request is no point request", http.StatusBadRequest)
 		return
 	}
-	answer, err := s.pointCatalog(r.Context(), in)
+	answer, err := f(r.Context(), in)
 	var ref *refusal
 	switch {
 	case errors.As(err, &ref):
 		s.count(s.refused, ref.reason)
 		http.Error(w, ref.err.Error(), ref.status)
 	case err != nil:
-		s.Log.Error("catalog failed", "error", err.Error())
+		s.Log.Error(grant+" failed", "error", err.Error())
 		http.Error(w, "the broker failed", http.StatusInternalServerError)
 	default:
-		s.count(s.grants, "catalog")
+		s.count(s.grants, grant)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(answer)
 	}
+}
+
+// ChainLink is one point's place in a chain: its run and where it starts and ends.
+type ChainLink struct {
+	Run  string `json:"run"`
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+// ChainAnswer is a chain around a point: the point's own bounds (none when the request named no point) and the bounds
+// of the procedure point before it, the newest one when the request named no point; nil when there is none.
+type ChainAnswer struct {
+	Point    *ChainLink `json:"point,omitempty"`
+	Previous *ChainLink `json:"previous,omitempty"`
+}
+
+// pointChain serves the coordinator a chained data set's links around a point (repository.Chain), read from the
+// manifests alone: before a capture, where the newest point ends; before a restore, where the point and the one before
+// it start and end. A point of the chain that records no chain counts as starting and ending at the empty word.
+func (s *Server) pointChain(ctx context.Context, in CatalogRequest) (ChainAnswer, error) {
+	d := repository.DataSet{Cluster: s.Config.Cluster, Namespace: in.Namespace, Name: in.DataSet}
+	if err := d.Validate(); err != nil {
+		return ChainAnswer{}, refuse(http.StatusBadRequest, "name", "%v", err)
+	}
+	if in.Point != "" && (!strings.HasPrefix(in.Point, "sha256:") || len(in.Point) != len("sha256:")+64) {
+		return ChainAnswer{}, refuse(http.StatusBadRequest, "point", "a point is named by its manifest's sha256:<hex>")
+	}
+	c, err := s.writer()
+	if err != nil {
+		return ChainAnswer{}, err
+	}
+	objects, err := c.List(ctx, s.Config.BackupBucket, d.Prefix()+"backups/")
+	if err != nil {
+		return ChainAnswer{}, err
+	}
+	backups := slices.Clone(repository.Catalog(objects)[d])
+	slices.SortFunc(backups, func(a, b repository.Backup) int { return strings.Compare(b.Run, a.Run) })
+	var answer ChainAnswer
+	found := in.Point == ""
+	for _, b := range backups {
+		data, err := c.Get(ctx, s.Config.BackupBucket, b.Dir+repository.ManifestName, maxManifest)
+		if err != nil {
+			return ChainAnswer{}, err
+		}
+		m, err := repository.ReadManifest(data)
+		if err != nil {
+			return ChainAnswer{}, fmt.Errorf("the manifest of %s: %w", b.Dir, err)
+		}
+		if m.Kind != repository.KindProcedure || m.Payload.Format != repository.PointArchive {
+			continue
+		}
+		chain, _ := repository.ChainOf(m)
+		link := &ChainLink{Run: b.Run, From: chain.From, To: chain.To}
+		if found {
+			answer.Previous = link
+			break
+		}
+		if repository.PointID(data) == in.Point {
+			answer.Point, found = link, true
+		}
+	}
+	if !found {
+		return ChainAnswer{}, refuse(http.StatusNotFound, "no-backup", "%s has no point %s", d, in.Point)
+	}
+	return answer, nil
 }
 
 func (s *Server) pointCatalog(ctx context.Context, in CatalogRequest) (CatalogAnswer, error) {

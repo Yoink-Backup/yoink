@@ -76,6 +76,11 @@ func (r *Runner) reconcileInto(ctx context.Context, restore *unstructured.Unstru
 	if c, declared.Catalog, status.Procedure, err = r.replacedProcedure(ctx, c, declared.Catalog, declared.Run); err != nil {
 		return r.restoreError(ctx, restore, status, err)
 	}
+	var chained procedureSpec
+	if err := api.Decode(c.Procedure.Object, &chained, "spec"); err == nil && chained.Chain != nil {
+		return r.finishRestore(ctx, restore, status, failure.Classed(failure.InvalidDeclaration, errors.New(
+			"an into moves one point, and this data set's points are deltas (its procedure declares a chain): write every point from a date on with yoink --offline restore --since <time>")))
+	}
 	// the final point's frozen procedure decides, which the reviewer checked against the live one
 	targets, err := enrollment.IntoTargets(c.Procedure)
 	kind := enrollment.StoreType{APIVersion: auth.Target.APIVersion, Kind: auth.Target.Kind}

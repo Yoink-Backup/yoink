@@ -33,7 +33,7 @@ const Usage = `  --offline stage-runtime --layout <dir> [--layout <fallback>] --
   --offline verify-runtime --layout <dir> --digest sha256:<manifest> --platform linux/<arch>
                                                              verify the bytes of a recovered procedure image
   --offline status  --bucket <region>/<bucket> ...           what the buckets hold: every data set's newest backup
-  --offline restore <namespace>/<data set> --bucket <region>/<bucket> ... (--to <dir> | --verify-only) [--at <time> | --run <run>] [--cluster <cluster>]
+  --offline restore <namespace>/<data set> --bucket <region>/<bucket> ... (--to <dir> | --verify-only) [--at <time> | --run <run>] [--since <time>] [--cluster <cluster>]
                                                              fetch a backup, check it against its manifest, decrypt it
                                                              with the escrowed key, then write it into <dir> or discard the verified plaintext
 
@@ -324,6 +324,7 @@ func (e *Env) restore(ctx context.Context, args []string) error {
 	verifyOnly := fs.Bool("verify-only", false, "read, decrypt and verify the complete payload and indexed objects without writing plaintext")
 	at := fs.String("at", "latest", "latest, or an RFC 3339 time: the newest backup at or before it")
 	run := fs.String("run", "", "restore exactly this run ID")
+	sinceAt := fs.String("since", "", "an RFC 3339 time: restore every point from it on, oldest first, up to --at, each checked to continue the one before it when its data set's points are deltas")
 	cluster := fs.String("cluster", "", "the cluster whose backup is restored, when the bucket holds the data set of several")
 	identity := fs.String("identity", "", "a file with the escrowed key (AGE-SECRET-KEY-1…); without it the key is asked for")
 	selected := pointPinFlags(fs)
@@ -364,6 +365,17 @@ func (e *Env) restore(ctx context.Context, args []string) error {
 			return usageError{errors.New("choose either --at or --run")}
 		}
 	}
+	var from time.Time
+	if *sinceAt != "" {
+		t, err := time.Parse(time.RFC3339, *sinceAt)
+		if err != nil {
+			return usageError{fmt.Errorf("--since %q is no RFC 3339 time", *sinceAt)}
+		}
+		if *run != "" || *pointFile != "" || selected.id != "" {
+			return usageError{errors.New("--since restores a range of points: choose it or one point")}
+		}
+		from = t.UTC()
+	}
 	if !*verifyOnly {
 		if info, err := os.Stat(*to); err != nil || !info.IsDir() {
 			return fmt.Errorf("--to %s is no directory", *to)
@@ -383,6 +395,9 @@ func (e *Env) restore(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if !from.IsZero() {
+		return e.restoreSince(ctx, locations, namespace, name, *cluster, from, when, *to, *identity)
+	}
 	var point selectedPoint
 	if attestation != nil {
 		point, err = e.readAttested(ctx, locations, *attestation)
@@ -400,16 +415,22 @@ func (e *Env) restore(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	return e.restorePoint(ctx, point, *to, id)
+}
+
+// restorePoint writes one selected point from the first of its copies that reads whole.
+func (e *Env) restorePoint(ctx context.Context, point selectedPoint, to string, id *age.X25519Identity) error {
 	m := point.manifest
 	if !contains(m.Recipients, id.Recipient().String()) {
 		return fmt.Errorf("the backup is not encrypted to this key (%s); its recipients: %s",
 			repository.Fingerprint(id.Recipient().String()), fingerprints(m.Recipients))
 	}
 	if point.attested {
-		return e.restoreCopy(ctx, point.copies[0], point, *to, id)
+		return e.restoreCopy(ctx, point.copies[0], point, to, id)
 	}
+	var err error
 	for _, c := range point.copies {
-		if err = e.restoreCopy(ctx, c, point, *to, id); err == nil {
+		if err = e.restoreCopy(ctx, c, point, to, id); err == nil {
 			return nil
 		}
 		fmt.Fprintf(e.Err, "yoink: run %s from %s: %v\n", m.Run, c.location, err)
@@ -419,6 +440,77 @@ func (e *Env) restore(ctx context.Context, args []string) error {
 		}
 	}
 	return fmt.Errorf("no readable copy of run %s: %w", m.Run, err)
+}
+
+// restoreSince writes every point of a data set from a time on (up to until, when set), oldest first. When its points
+// are deltas (repository.Chain), each must start where the one before it ends, the first where the newest point before
+// the range ends: a gap or an overlap fails before anything is written.
+func (e *Env) restoreSince(ctx context.Context, locations []site, namespace, name, cluster string, from, until time.Time, to, identity string) error {
+	runs, err := e.catalogRuns(ctx, locations, namespace, name, cluster)
+	if err != nil {
+		return err
+	}
+	var points []selectedPoint
+	var before *selectedPoint
+	for _, copies := range runs {
+		t := copies[0].backup.Time
+		if !until.IsZero() && t.After(until) {
+			break
+		}
+		point, err := e.readPoint(ctx, copies)
+		if err != nil {
+			return err
+		}
+		if t.Before(from) {
+			before = &point
+			continue
+		}
+		points = append(points, point)
+	}
+	if len(points) == 0 {
+		return fmt.Errorf("no complete backup of %s/%s from %s on in the reachable repositories", namespace, name, from.Format(time.RFC3339))
+	}
+	previous := before
+	for i := range points {
+		if err := continues(previous, points[i]); err != nil {
+			return err
+		}
+		previous = &points[i]
+	}
+	id, err := e.escrow(identity)
+	if err != nil {
+		return err
+	}
+	for _, point := range points {
+		if err := e.restorePoint(ctx, point, to, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// continues checks that a delta point starts where the point before it ends (the beginning without one); a point that
+// records no chain continues anything.
+func continues(previous *selectedPoint, point selectedPoint) error {
+	chain, ok := repository.ChainOf(point.manifest)
+	if !ok {
+		return nil
+	}
+	end := ""
+	if previous != nil {
+		prev, _ := repository.ChainOf(previous.manifest)
+		end = prev.To
+	}
+	if chain.From != end {
+		name := func(w string) string {
+			if w == "" {
+				return "the beginning"
+			}
+			return w
+		}
+		return fmt.Errorf("run %s starts at %s, but the point before it ends at %s: a gap or an overlap in the chain", point.manifest.Run, name(chain.From), name(end))
+	}
+	return nil
 }
 
 func (e *Env) restoreCopy(ctx context.Context, c pointCopy, point selectedPoint, to string, id *age.X25519Identity) error {

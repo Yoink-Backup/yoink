@@ -1295,6 +1295,29 @@ spec:
                     rule: has(self.field) != has(self.exportRef)
                 maxProperties: 64
                 type: object
+              chain:
+                description: |-
+                  Makes each point a delta that continues the one before it, such as the objects an append-only store added
+                  since: the capture steps read the previous point's end as $(chain.previousTo) and report where this point
+                  starts and ends as two of their outputs. Every point's manifest records both, the capture fails unless it
+                  starts where the previous point ends, and every Restore of a point fails unless the point before it in the
+                  repository ends where it starts, so a gap or an overlap in the chain is never silent.
+                properties:
+                  from:
+                    description: The capture output that holds where the point starts.
+                    maxLength: 64
+                    pattern: ^[A-Za-z][A-Za-z0-9_-]*$
+                    type: string
+                  to:
+                    description: The capture output that holds where the point ends,
+                      which the next point starts at.
+                    maxLength: 64
+                    pattern: ^[A-Za-z][A-Za-z0-9_-]*$
+                    type: string
+                required:
+                - from
+                - to
+                type: object
               inputTypes:
                 additionalProperties:
                   properties:
@@ -1535,6 +1558,10 @@ spec:
             - message: A procedure that restores beside declares the into steps and
                 into bindings that write into the new store.
               rule: '!has(self.beside) || (has(self.actions.into) && has(self.intoBindings))'
+            - message: A chain names two outputs of the capture steps.
+              rule: '!has(self.chain) || (self.actions.capture.exists(s, has(s.outputs)
+                && self.chain.from in s.outputs) && self.actions.capture.exists(s,
+                has(s.outputs) && self.chain.to in s.outputs))'
         required:
         - spec
         type: object

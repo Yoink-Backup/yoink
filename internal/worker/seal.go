@@ -30,6 +30,8 @@ type SealInput struct {
 	Evidence []procedure.Input
 	// ObjectSets are the point's versionedObjectSet artifacts, whose versions the seal stores (objectset.go).
 	ObjectSets []ObjectSet
+	// Chain bounds a delta point of a chained procedure, which the manifest records; nil for any other point.
+	Chain *repository.Chain
 }
 
 // Sealed names the point a seal wrote: its ID (the manifest's SHA-256), its repository run and its payload's plaintext
@@ -53,6 +55,11 @@ func (j *Job) Seal(ctx context.Context, in SealInput) (Sealed, error) {
 }
 
 func (j *Job) seal(ctx context.Context, begin broker.BeginAnswer, in SealInput, started time.Time) (Sealed, error) {
+	if in.Chain != nil {
+		if err := in.Chain.Validate(); err != nil {
+			return Sealed{}, at("chain", err)
+		}
+	}
 	recipients, err := repository.ParseRecipients(begin.Recipients)
 	if err != nil {
 		return Sealed{}, at("begin", err)
@@ -129,6 +136,9 @@ func (j *Job) seal(ctx context.Context, begin broker.BeginAnswer, in SealInput, 
 		Checks: map[string]string{"catalog": fmt.Sprintf("sha256:%x", sha256.Sum256(in.Catalog)), "files": fmt.Sprint(len(files)), "backup": in.Backup},
 	}
 	objectSetChecks(sets, m.Checks)
+	if in.Chain != nil {
+		m.Checks[repository.ChainFromCheck], m.Checks[repository.ChainToCheck] = in.Chain.From, in.Chain.To
+	}
 	if m.References, m.ReferencePartCounts, err = references(sets); err != nil {
 		return Sealed{}, at("commit", err)
 	}
