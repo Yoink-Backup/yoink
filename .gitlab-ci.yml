@@ -202,18 +202,18 @@ unit:
 # the chart's tests (internal/chart, the root package's deployment check): helm renders it for every isolation provider,
 # and a real kube-apiserver (envtest) takes every CRD and the chart's own objects. scripts/fetch_tools.py fetches helm and
 # the envtest binaries pinned by checksum, from the hosting's mirrors of their download sites (HELM_BASE_URL,
-# ENVTEST_BASE_URL), and the job runs the tests with them
+# ENVTEST_BASE_URL), into the image's /go/bin, which is on its PATH, and the job runs the tests with them
 chart:
   extends: .go
   stage: test
   variables:
-    KUBEBUILDER_ASSETS: $CI_PROJECT_DIR/.cache/tools/envtest
+    KUBEBUILDER_ASSETS: /go/bin/envtest
     HELM_LINT_ARGUMENTS: --strict deploy/charts/yoink -f deploy/charts/yoink/ci/example-values.yaml
   script:
-    - python3 scripts/fetch_tools.py --dir .cache/tools
-    - .cache/tools/helm lint $HELM_LINT_ARGUMENTS
-    - PATH="$CI_PROJECT_DIR/.cache/tools:$PATH" go test -count=1 ./internal/chart
-    - PATH="$CI_PROJECT_DIR/.cache/tools:$PATH" go test -count=1 -run TestThisBuildAcceptsTheChartsDeployment .
+    - python3 scripts/fetch_tools.py --dir /go/bin
+    - helm lint $HELM_LINT_ARGUMENTS
+    - go test -count=1 ./internal/chart
+    - go test -count=1 -run TestThisBuildAcceptsTheChartsDeployment .
 
 # the Python of the scripts and their tests; the browser tests need the binaries (job browser)
 python-tests:
