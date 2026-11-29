@@ -26,7 +26,8 @@ procedureCatalog:
         items:
           capture.sql: |
             -- A capture of postgres-logical-v2: the database's metadata (metadata.sql) to /point/database.json and a custom-format
-            -- pg_dump to psql's standard output, the step's artifact, both at the same exported snapshot. The session that exports
+            -- pg_dump to psql's standard output, the step's artifact, both at the same exported snapshot, uncompressed: the
+            -- seal finds the chunks the points share and compresses them itself. The session that exports
             -- the snapshot stays open until pg_dump has finished; ROLLBACK ends its read-only transaction. Run by
             -- psql --quiet --tuples-only --no-align --set=ON_ERROR_STOP=1, so nothing but the dump reaches standard output.
             BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
@@ -36,7 +37,7 @@ procedureCatalog:
             \o /point/database.json
             \i /procedure/metadata.sql
             \o
-            \! pg_dump --no-password --format=custom --snapshot="$YOINK_SNAPSHOT"
+            \! pg_dump --no-password --format=custom --compress=0 --snapshot="$YOINK_SNAPSHOT"
             \if :SHELL_ERROR
             DO $$ BEGIN RAISE EXCEPTION 'pg_dump failed'; END $$;
             \endif
@@ -758,6 +759,10 @@ procedureCatalog:
   # memory.peak (page cache included): the largest step peaked at 21.4 MiB, so 512 MiB leaves room for larger databases.
   sharedProcedures:
     postgres-logical-v2:
+      # its earlier generations wrote compressed archives, which pg_restore reads alike: their points restore with
+      # this one
+      replaces:
+        - {allEarlier: true, reason: "the dump is uncompressed now; pg_restore reads the earlier compressed archives alike"}
       # a database is inert without its app, so a person may restore it beside the live one: into a new database of
       # the same kind on the live one's instance (the field of your database kind that places it there), written by
       # the into steps below as its owner
@@ -810,7 +815,7 @@ procedureCatalog:
         verify: &verify
           - &readRestoredDatabase
             bind: targetReader
-            exec: [pg_dump, --no-password, --format=custom]
+            exec: [pg_dump, --no-password, --format=custom, --compress=0]
             stdout: {discard: true}
             resources: *stepSize
           - &pointList
@@ -883,6 +888,8 @@ procedureCatalog:
     # The first generation's points hold the archive alone: they restore it without a bootstrap and verify it without
     # the metadata. New DataSets take postgres-logical-v2 (enrollment policy postgres above).
     postgres-logical-v1:
+      replaces:
+        - {allEarlier: true, reason: "the dump is uncompressed now; pg_restore reads the earlier compressed archives alike"}
       subjectTypes:
         - {apiVersion: stores.example.com/v1, kind: PostgreSQLDatabase}
       runtimeRef: {kind: ClusterBackupRuntime, name: postgres-17}
@@ -897,7 +904,7 @@ procedureCatalog:
       actions:
         capture:
           - bind: sourceReader
-            exec: [pg_dump, --no-password, --format=custom]
+            exec: [pg_dump, --no-password, --format=custom, --compress=0]
             stdout: {artifact: dump}
             resources: *stepSize
           - *listDump
