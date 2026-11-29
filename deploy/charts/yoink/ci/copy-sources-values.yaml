@@ -70,11 +70,11 @@ copier:
         enabled: true
         engine:
           name: search
-          image: registry.example.com/search-engine@sha256:5555555555555555555555555555555555555555555555555555555555555555
+          image: registry.example.com/search-engine:2.19.1@sha256:5555555555555555555555555555555555555555555555555555555555555555
           env:
             - {name: discovery.type, value: single-node}
             - {name: network.host, value: 127.0.0.1}
             - {name: path.repo, value: /work/files/snapshots}
             - {name: path.data, value: /work/data}
         check:
-          image: registry.example.com/python@sha256:6666666666666666666666666666666666666666666666666666666666666666
+          image: registry.example.com/python:3.13.1@sha256:6666666666666666666666666666666666666666666666666666666666666666
