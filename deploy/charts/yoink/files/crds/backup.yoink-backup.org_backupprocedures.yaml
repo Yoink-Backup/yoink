@@ -1,0 +1,1137 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: backupprocedures.backup.yoink-backup.org
+spec:
+  group: backup.yoink-backup.org
+  names:
+    kind: BackupProcedure
+    listKind: BackupProcedureList
+    plural: backupprocedures
+    singular: backupprocedure
+  scope: Namespaced
+  versions:
+  - name: v1alpha2
+    schema:
+      openAPIV3Schema:
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              actions:
+                properties:
+                  capture:
+                    items:
+                      properties:
+                        bind:
+                          maxLength: 128
+                          minLength: 1
+                          type: string
+                        env:
+                          additionalProperties:
+                            maxLength: 8192
+                            type: string
+                          maxProperties: 128
+                          type: object
+                        exec:
+                          description: Argument vector. An entire $(parameters.name[*])
+                            argument expands a declared string list.
+                          items:
+                            maxLength: 8192
+                            type: string
+                          maxItems: 256
+                          minItems: 1
+                          type: array
+                          x-kubernetes-validations:
+                          - message: A command requires an executable name.
+                            rule: size(self[0]) > 0
+                        failures:
+                          description: |-
+                            The lines of the tool's standard error that mean a class of yoink's failure catalog, matched in order. The
+                            class must be one the catalog lets a procedure declare, or the procedure registers nothing (InvalidProcedure).
+                          items:
+                            properties:
+                              class:
+                                maxLength: 64
+                                pattern: ^[A-Z][A-Za-z]*$
+                                type: string
+                              pattern:
+                                maxLength: 512
+                                minLength: 1
+                                type: string
+                            required:
+                            - class
+                            - pattern
+                            type: object
+                          maxItems: 32
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        outputs:
+                          additionalProperties:
+                            properties:
+                              file:
+                                maxLength: 512
+                                pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                                type: string
+                              type:
+                                enum:
+                                - string
+                                type: string
+                            required:
+                            - file
+                            - type
+                            type: object
+                          maxProperties: 64
+                          type: object
+                        resources:
+                          description: |-
+                            The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
+                            required, and optional requests within them. Without it, the coordinator's defaults apply.
+                          properties:
+                            limits:
+                              properties:
+                                cpu:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                                memory:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                              required:
+                              - cpu
+                              - memory
+                              type: object
+                            requests:
+                              properties:
+                                cpu:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                                memory:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                              type: object
+                          required:
+                          - limits
+                          type: object
+                          x-kubernetes-validations:
+                          - message: The limits of cpu and memory are positive quantities.
+                            rule: isQuantity(self.limits.cpu) && isQuantity(self.limits.memory)
+                              && quantity(self.limits.cpu).isGreaterThan(quantity('0'))
+                              && quantity(self.limits.memory).isGreaterThan(quantity('0'))
+                          - message: A request is a quantity no larger than its limit.
+                            rule: '!has(self.requests) || ((!has(self.requests.cpu)
+                              || (isQuantity(self.requests.cpu) && isQuantity(self.limits.cpu)
+                              && quantity(self.requests.cpu).compareTo(quantity(self.limits.cpu))
+                              <= 0)) && (!has(self.requests.memory) || (isQuantity(self.requests.memory)
+                              && isQuantity(self.limits.memory) && quantity(self.requests.memory).compareTo(quantity(self.limits.memory))
+                              <= 0)))'
+                        runtimeRef:
+                          properties:
+                            kind:
+                              enum:
+                              - BackupRuntime
+                              - ClusterBackupRuntime
+                              type: string
+                            name:
+                              maxLength: 253
+                              minLength: 1
+                              type: string
+                          required:
+                          - kind
+                          - name
+                          type: object
+                        stdin:
+                          properties:
+                            artifact:
+                              maxLength: 128
+                              minLength: 1
+                              type: string
+                          required:
+                          - artifact
+                          type: object
+                        stdout:
+                          properties:
+                            artifact:
+                              maxLength: 128
+                              minLength: 1
+                              type: string
+                            discard:
+                              enum:
+                              - true
+                              type: boolean
+                          type: object
+                          x-kubernetes-validations:
+                          - message: Choose one output artifact or discard.
+                            rule: has(self.artifact) != has(self.discard)
+                        writablePaths:
+                          description: |-
+                            Directories the tool writes besides /work and /tmp (its configuration it renders, its own temporary files):
+                            each is an empty directory of its own for the step's run, and the rest of its file system stays read-only.
+                          items:
+                            maxLength: 512
+                            pattern: ^(/(\.[-_A-Za-z0-9][-._A-Za-z0-9]*|\.\.[-._A-Za-z0-9]+|[-_A-Za-z0-9][-._A-Za-z0-9]*))+$
+                            type: string
+                            x-kubernetes-validations:
+                            - message: A writable path is a directory of its own,
+                                outside the step runner's directories.
+                              rule: '![''/point'', ''/work'', ''/tmp'', ''/tools'',
+                                ''/yoink'', ''/run/yoink'', ''/bindings''].exists(r,
+                                self == r || self.startsWith(r + ''/''))'
+                          maxItems: 8
+                          type: array
+                          x-kubernetes-list-type: set
+                      required:
+                      - exec
+                      type: object
+                    maxItems: 64
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  into:
+                    items:
+                      properties:
+                        bind:
+                          maxLength: 128
+                          minLength: 1
+                          type: string
+                        env:
+                          additionalProperties:
+                            maxLength: 8192
+                            type: string
+                          maxProperties: 128
+                          type: object
+                        exec:
+                          description: Argument vector. An entire $(parameters.name[*])
+                            argument expands a declared string list.
+                          items:
+                            maxLength: 8192
+                            type: string
+                          maxItems: 256
+                          minItems: 1
+                          type: array
+                          x-kubernetes-validations:
+                          - message: A command requires an executable name.
+                            rule: size(self[0]) > 0
+                        failures:
+                          description: |-
+                            The lines of the tool's standard error that mean a class of yoink's failure catalog, matched in order. The
+                            class must be one the catalog lets a procedure declare, or the procedure registers nothing (InvalidProcedure).
+                          items:
+                            properties:
+                              class:
+                                maxLength: 64
+                                pattern: ^[A-Z][A-Za-z]*$
+                                type: string
+                              pattern:
+                                maxLength: 512
+                                minLength: 1
+                                type: string
+                            required:
+                            - class
+                            - pattern
+                            type: object
+                          maxItems: 32
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        outputs:
+                          additionalProperties:
+                            properties:
+                              file:
+                                maxLength: 512
+                                pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                                type: string
+                              type:
+                                enum:
+                                - string
+                                type: string
+                            required:
+                            - file
+                            - type
+                            type: object
+                          maxProperties: 64
+                          type: object
+                        resources:
+                          description: |-
+                            The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
+                            required, and optional requests within them. Without it, the coordinator's defaults apply.
+                          properties:
+                            limits:
+                              properties:
+                                cpu:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                                memory:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                              required:
+                              - cpu
+                              - memory
+                              type: object
+                            requests:
+                              properties:
+                                cpu:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                                memory:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                              type: object
+                          required:
+                          - limits
+                          type: object
+                          x-kubernetes-validations:
+                          - message: The limits of cpu and memory are positive quantities.
+                            rule: isQuantity(self.limits.cpu) && isQuantity(self.limits.memory)
+                              && quantity(self.limits.cpu).isGreaterThan(quantity('0'))
+                              && quantity(self.limits.memory).isGreaterThan(quantity('0'))
+                          - message: A request is a quantity no larger than its limit.
+                            rule: '!has(self.requests) || ((!has(self.requests.cpu)
+                              || (isQuantity(self.requests.cpu) && isQuantity(self.limits.cpu)
+                              && quantity(self.requests.cpu).compareTo(quantity(self.limits.cpu))
+                              <= 0)) && (!has(self.requests.memory) || (isQuantity(self.requests.memory)
+                              && isQuantity(self.limits.memory) && quantity(self.requests.memory).compareTo(quantity(self.limits.memory))
+                              <= 0)))'
+                        runtimeRef:
+                          properties:
+                            kind:
+                              enum:
+                              - BackupRuntime
+                              - ClusterBackupRuntime
+                              type: string
+                            name:
+                              maxLength: 253
+                              minLength: 1
+                              type: string
+                          required:
+                          - kind
+                          - name
+                          type: object
+                        stdin:
+                          properties:
+                            artifact:
+                              maxLength: 128
+                              minLength: 1
+                              type: string
+                          required:
+                          - artifact
+                          type: object
+                        stdout:
+                          properties:
+                            artifact:
+                              maxLength: 128
+                              minLength: 1
+                              type: string
+                            discard:
+                              enum:
+                              - true
+                              type: boolean
+                          type: object
+                          x-kubernetes-validations:
+                          - message: Choose one output artifact or discard.
+                            rule: has(self.artifact) != has(self.discard)
+                        writablePaths:
+                          description: |-
+                            Directories the tool writes besides /work and /tmp (its configuration it renders, its own temporary files):
+                            each is an empty directory of its own for the step's run, and the rest of its file system stays read-only.
+                          items:
+                            maxLength: 512
+                            pattern: ^(/(\.[-_A-Za-z0-9][-._A-Za-z0-9]*|\.\.[-._A-Za-z0-9]+|[-_A-Za-z0-9][-._A-Za-z0-9]*))+$
+                            type: string
+                            x-kubernetes-validations:
+                            - message: A writable path is a directory of its own,
+                                outside the step runner's directories.
+                              rule: '![''/point'', ''/work'', ''/tmp'', ''/tools'',
+                                ''/yoink'', ''/run/yoink'', ''/bindings''].exists(r,
+                                self == r || self.startsWith(r + ''/''))'
+                          maxItems: 8
+                          type: array
+                          x-kubernetes-list-type: set
+                      required:
+                      - exec
+                      type: object
+                    maxItems: 64
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  prepare:
+                    items:
+                      properties:
+                        bind:
+                          maxLength: 128
+                          minLength: 1
+                          type: string
+                        env:
+                          additionalProperties:
+                            maxLength: 8192
+                            type: string
+                          maxProperties: 128
+                          type: object
+                        exec:
+                          description: Argument vector. An entire $(parameters.name[*])
+                            argument expands a declared string list.
+                          items:
+                            maxLength: 8192
+                            type: string
+                          maxItems: 256
+                          minItems: 1
+                          type: array
+                          x-kubernetes-validations:
+                          - message: A command requires an executable name.
+                            rule: size(self[0]) > 0
+                        failures:
+                          description: |-
+                            The lines of the tool's standard error that mean a class of yoink's failure catalog, matched in order. The
+                            class must be one the catalog lets a procedure declare, or the procedure registers nothing (InvalidProcedure).
+                          items:
+                            properties:
+                              class:
+                                maxLength: 64
+                                pattern: ^[A-Z][A-Za-z]*$
+                                type: string
+                              pattern:
+                                maxLength: 512
+                                minLength: 1
+                                type: string
+                            required:
+                            - class
+                            - pattern
+                            type: object
+                          maxItems: 32
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        outputs:
+                          additionalProperties:
+                            properties:
+                              file:
+                                maxLength: 512
+                                pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                                type: string
+                              type:
+                                enum:
+                                - secret
+                                type: string
+                            required:
+                            - file
+                            - type
+                            type: object
+                          description: |-
+                            Key material the step writes into a file of /work, which the step's runner encrypts to the coordinator alone;
+                            the coordinator puts it into the Restore's own Secret, which its recovery services mount (files[].prepared)
+                            and which ends with the Restore's target.
+                          maxProperties: 16
+                          type: object
+                        resources:
+                          description: |-
+                            The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
+                            required, and optional requests within them. Without it, the coordinator's defaults apply.
+                          properties:
+                            limits:
+                              properties:
+                                cpu:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                                memory:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                              required:
+                              - cpu
+                              - memory
+                              type: object
+                            requests:
+                              properties:
+                                cpu:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                                memory:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                              type: object
+                          required:
+                          - limits
+                          type: object
+                          x-kubernetes-validations:
+                          - message: The limits of cpu and memory are positive quantities.
+                            rule: isQuantity(self.limits.cpu) && isQuantity(self.limits.memory)
+                              && quantity(self.limits.cpu).isGreaterThan(quantity('0'))
+                              && quantity(self.limits.memory).isGreaterThan(quantity('0'))
+                          - message: A request is a quantity no larger than its limit.
+                            rule: '!has(self.requests) || ((!has(self.requests.cpu)
+                              || (isQuantity(self.requests.cpu) && isQuantity(self.limits.cpu)
+                              && quantity(self.requests.cpu).compareTo(quantity(self.limits.cpu))
+                              <= 0)) && (!has(self.requests.memory) || (isQuantity(self.requests.memory)
+                              && isQuantity(self.limits.memory) && quantity(self.requests.memory).compareTo(quantity(self.limits.memory))
+                              <= 0)))'
+                        runtimeRef:
+                          properties:
+                            kind:
+                              enum:
+                              - BackupRuntime
+                              - ClusterBackupRuntime
+                              type: string
+                            name:
+                              maxLength: 253
+                              minLength: 1
+                              type: string
+                          required:
+                          - kind
+                          - name
+                          type: object
+                        writablePaths:
+                          description: |-
+                            Directories the tool writes besides /work and /tmp (its configuration it renders, its own temporary files):
+                            each is an empty directory of its own for the step's run, and the rest of its file system stays read-only.
+                          items:
+                            maxLength: 512
+                            pattern: ^(/(\.[-_A-Za-z0-9][-._A-Za-z0-9]*|\.\.[-._A-Za-z0-9]+|[-_A-Za-z0-9][-._A-Za-z0-9]*))+$
+                            type: string
+                            x-kubernetes-validations:
+                            - message: A writable path is a directory of its own,
+                                outside the step runner's directories.
+                              rule: '![''/point'', ''/work'', ''/tmp'', ''/tools'',
+                                ''/yoink'', ''/run/yoink'', ''/bindings''].exists(r,
+                                self == r || self.startsWith(r + ''/''))'
+                          maxItems: 8
+                          type: array
+                          x-kubernetes-list-type: set
+                      required:
+                      - exec
+                      type: object
+                    maxItems: 64
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  restore:
+                    items:
+                      properties:
+                        bind:
+                          maxLength: 128
+                          minLength: 1
+                          type: string
+                        env:
+                          additionalProperties:
+                            maxLength: 8192
+                            type: string
+                          maxProperties: 128
+                          type: object
+                        exec:
+                          description: Argument vector. An entire $(parameters.name[*])
+                            argument expands a declared string list.
+                          items:
+                            maxLength: 8192
+                            type: string
+                          maxItems: 256
+                          minItems: 1
+                          type: array
+                          x-kubernetes-validations:
+                          - message: A command requires an executable name.
+                            rule: size(self[0]) > 0
+                        failures:
+                          description: |-
+                            The lines of the tool's standard error that mean a class of yoink's failure catalog, matched in order. The
+                            class must be one the catalog lets a procedure declare, or the procedure registers nothing (InvalidProcedure).
+                          items:
+                            properties:
+                              class:
+                                maxLength: 64
+                                pattern: ^[A-Z][A-Za-z]*$
+                                type: string
+                              pattern:
+                                maxLength: 512
+                                minLength: 1
+                                type: string
+                            required:
+                            - class
+                            - pattern
+                            type: object
+                          maxItems: 32
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        materialize:
+                          properties:
+                            artifact:
+                              maxLength: 128
+                              minLength: 1
+                              type: string
+                            destination:
+                              maxLength: 256
+                              pattern: ^(target\.[a-zA-Z][a-zA-Z0-9_-]*|work/[a-z0-9][a-z0-9-]*)$
+                              type: string
+                            preserveObjectKeys:
+                              enum:
+                              - true
+                              type: boolean
+                          required:
+                          - artifact
+                          - destination
+                          - preserveObjectKeys
+                          type: object
+                        resources:
+                          description: |-
+                            The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
+                            required, and optional requests within them. Without it, the coordinator's defaults apply.
+                          properties:
+                            limits:
+                              properties:
+                                cpu:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                                memory:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                              required:
+                              - cpu
+                              - memory
+                              type: object
+                            requests:
+                              properties:
+                                cpu:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                                memory:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                              type: object
+                          required:
+                          - limits
+                          type: object
+                          x-kubernetes-validations:
+                          - message: The limits of cpu and memory are positive quantities.
+                            rule: isQuantity(self.limits.cpu) && isQuantity(self.limits.memory)
+                              && quantity(self.limits.cpu).isGreaterThan(quantity('0'))
+                              && quantity(self.limits.memory).isGreaterThan(quantity('0'))
+                          - message: A request is a quantity no larger than its limit.
+                            rule: '!has(self.requests) || ((!has(self.requests.cpu)
+                              || (isQuantity(self.requests.cpu) && isQuantity(self.limits.cpu)
+                              && quantity(self.requests.cpu).compareTo(quantity(self.limits.cpu))
+                              <= 0)) && (!has(self.requests.memory) || (isQuantity(self.requests.memory)
+                              && isQuantity(self.limits.memory) && quantity(self.requests.memory).compareTo(quantity(self.limits.memory))
+                              <= 0)))'
+                        runtimeRef:
+                          properties:
+                            kind:
+                              enum:
+                              - BackupRuntime
+                              - ClusterBackupRuntime
+                              type: string
+                            name:
+                              maxLength: 253
+                              minLength: 1
+                              type: string
+                          required:
+                          - kind
+                          - name
+                          type: object
+                        stdin:
+                          properties:
+                            artifact:
+                              maxLength: 128
+                              minLength: 1
+                              type: string
+                          required:
+                          - artifact
+                          type: object
+                        stdout:
+                          properties:
+                            artifact:
+                              maxLength: 128
+                              minLength: 1
+                              type: string
+                            discard:
+                              enum:
+                              - true
+                              type: boolean
+                          type: object
+                          x-kubernetes-validations:
+                          - message: Choose one output artifact or discard.
+                            rule: has(self.artifact) != has(self.discard)
+                        writablePaths:
+                          description: |-
+                            Directories the tool writes besides /work and /tmp (its configuration it renders, its own temporary files):
+                            each is an empty directory of its own for the step's run, and the rest of its file system stays read-only.
+                          items:
+                            maxLength: 512
+                            pattern: ^(/(\.[-_A-Za-z0-9][-._A-Za-z0-9]*|\.\.[-._A-Za-z0-9]+|[-_A-Za-z0-9][-._A-Za-z0-9]*))+$
+                            type: string
+                            x-kubernetes-validations:
+                            - message: A writable path is a directory of its own,
+                                outside the step runner's directories.
+                              rule: '![''/point'', ''/work'', ''/tmp'', ''/tools'',
+                                ''/yoink'', ''/run/yoink'', ''/bindings''].exists(r,
+                                self == r || self.startsWith(r + ''/''))'
+                          maxItems: 8
+                          type: array
+                          x-kubernetes-list-type: set
+                      type: object
+                      x-kubernetes-validations:
+                      - message: Choose one command or materialization step.
+                        rule: has(self.exec) != has(self.materialize)
+                      - message: A materialization step takes only its own settings.
+                        rule: '!has(self.materialize) || !(has(self.runtimeRef) ||
+                          has(self.env) || has(self.bind) || has(self.stdin) || has(self.stdout))'
+                    maxItems: 64
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  verify:
+                    items:
+                      properties:
+                        bind:
+                          maxLength: 128
+                          minLength: 1
+                          type: string
+                        env:
+                          additionalProperties:
+                            maxLength: 8192
+                            type: string
+                          maxProperties: 128
+                          type: object
+                        exec:
+                          description: Argument vector. An entire $(parameters.name[*])
+                            argument expands a declared string list.
+                          items:
+                            maxLength: 8192
+                            type: string
+                          maxItems: 256
+                          minItems: 1
+                          type: array
+                          x-kubernetes-validations:
+                          - message: A command requires an executable name.
+                            rule: size(self[0]) > 0
+                        failures:
+                          description: |-
+                            The lines of the tool's standard error that mean a class of yoink's failure catalog, matched in order. The
+                            class must be one the catalog lets a procedure declare, or the procedure registers nothing (InvalidProcedure).
+                          items:
+                            properties:
+                              class:
+                                maxLength: 64
+                                pattern: ^[A-Z][A-Za-z]*$
+                                type: string
+                              pattern:
+                                maxLength: 512
+                                minLength: 1
+                                type: string
+                            required:
+                            - class
+                            - pattern
+                            type: object
+                          maxItems: 32
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        resources:
+                          description: |-
+                            The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
+                            required, and optional requests within them. Without it, the coordinator's defaults apply.
+                          properties:
+                            limits:
+                              properties:
+                                cpu:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                                memory:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                              required:
+                              - cpu
+                              - memory
+                              type: object
+                            requests:
+                              properties:
+                                cpu:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                                memory:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                              type: object
+                          required:
+                          - limits
+                          type: object
+                          x-kubernetes-validations:
+                          - message: The limits of cpu and memory are positive quantities.
+                            rule: isQuantity(self.limits.cpu) && isQuantity(self.limits.memory)
+                              && quantity(self.limits.cpu).isGreaterThan(quantity('0'))
+                              && quantity(self.limits.memory).isGreaterThan(quantity('0'))
+                          - message: A request is a quantity no larger than its limit.
+                            rule: '!has(self.requests) || ((!has(self.requests.cpu)
+                              || (isQuantity(self.requests.cpu) && isQuantity(self.limits.cpu)
+                              && quantity(self.requests.cpu).compareTo(quantity(self.limits.cpu))
+                              <= 0)) && (!has(self.requests.memory) || (isQuantity(self.requests.memory)
+                              && isQuantity(self.limits.memory) && quantity(self.requests.memory).compareTo(quantity(self.limits.memory))
+                              <= 0)))'
+                        runtimeRef:
+                          properties:
+                            kind:
+                              enum:
+                              - BackupRuntime
+                              - ClusterBackupRuntime
+                              type: string
+                            name:
+                              maxLength: 253
+                              minLength: 1
+                              type: string
+                          required:
+                          - kind
+                          - name
+                          type: object
+                        stdin:
+                          properties:
+                            artifact:
+                              maxLength: 128
+                              minLength: 1
+                              type: string
+                          required:
+                          - artifact
+                          type: object
+                        stdout:
+                          properties:
+                            artifact:
+                              maxLength: 128
+                              minLength: 1
+                              type: string
+                            discard:
+                              enum:
+                              - true
+                              type: boolean
+                          type: object
+                          x-kubernetes-validations:
+                          - message: Choose one output artifact or discard.
+                            rule: has(self.artifact) != has(self.discard)
+                        writablePaths:
+                          description: |-
+                            Directories the tool writes besides /work and /tmp (its configuration it renders, its own temporary files):
+                            each is an empty directory of its own for the step's run, and the rest of its file system stays read-only.
+                          items:
+                            maxLength: 512
+                            pattern: ^(/(\.[-_A-Za-z0-9][-._A-Za-z0-9]*|\.\.[-._A-Za-z0-9]+|[-_A-Za-z0-9][-._A-Za-z0-9]*))+$
+                            type: string
+                            x-kubernetes-validations:
+                            - message: A writable path is a directory of its own,
+                                outside the step runner's directories.
+                              rule: '![''/point'', ''/work'', ''/tmp'', ''/tools'',
+                                ''/yoink'', ''/run/yoink'', ''/bindings''].exists(r,
+                                self == r || self.startsWith(r + ''/''))'
+                          maxItems: 8
+                          type: array
+                          x-kubernetes-list-type: set
+                      required:
+                      - exec
+                      type: object
+                    maxItems: 64
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: atomic
+                required:
+                - capture
+                - restore
+                - verify
+                type: object
+              artifacts:
+                additionalProperties:
+                  properties:
+                    allowEmpty:
+                      description: Permit zero bytes for this file artifact.
+                      type: boolean
+                    inventory:
+                      maxLength: 512
+                      pattern: ^/point/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                      type: string
+                    path:
+                      maxLength: 512
+                      pattern: ^/point/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                      type: string
+                    source:
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                    type:
+                      enum:
+                      - file
+                      - versionedObjectSet
+                      type: string
+                  required:
+                  - type
+                  type: object
+                  x-kubernetes-validations:
+                  - message: A file needs a path. An object set needs an inventory
+                      and source.
+                    rule: 'self.type == ''file'' ? has(self.path) && !has(self.inventory)
+                      && !has(self.source) : has(self.inventory) && has(self.source)
+                      && !has(self.path) && !has(self.allowEmpty)'
+                maxProperties: 128
+                minProperties: 1
+                type: object
+              beside:
+                description: |-
+                  Whether a Restore in mode beside may restore this kind next to the live data, where the namespace's apps reach
+                  it. Only data that is inert without its app, such as a database, a bucket or a state file, is safe there;
+                  absent means refused, and a kind whose restore needs its own service to run is restored as a drill or a
+                  switch.
+                enum:
+                - allowed
+                - refused
+                type: string
+              captureBindings:
+                additionalProperties:
+                  properties:
+                    configRef:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    from:
+                      maxLength: 256
+                      pattern: ^(subjectRef|inputs\.[a-zA-Z][a-zA-Z0-9_-]*)$
+                      type: string
+                    grantRef:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                  required:
+                  - configRef
+                  - from
+                  - grantRef
+                  type: object
+                maxProperties: 64
+                type: object
+              captureMetadata:
+                additionalProperties:
+                  properties:
+                    exportRef:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    field:
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                    from:
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                  required:
+                  - from
+                  type: object
+                  x-kubernetes-validations:
+                  - message: Choose one metadata field or export.
+                    rule: has(self.field) != has(self.exportRef)
+                maxProperties: 64
+                type: object
+              inputTypes:
+                additionalProperties:
+                  properties:
+                    apiVersion:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    kind:
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                  required:
+                  - apiVersion
+                  - kind
+                  type: object
+                maxProperties: 64
+                type: object
+              into:
+                description: |-
+                  The kinds of existing store a Restore in mode into may restore this kind's final point into, the move of an
+                  app's data into a new store of its own; absent means none. Its steps are actions.into, which write into the
+                  target through intoBindings.
+                properties:
+                  targetTypes:
+                    items:
+                      properties:
+                        apiVersion:
+                          maxLength: 253
+                          minLength: 1
+                          type: string
+                        kind:
+                          maxLength: 128
+                          minLength: 1
+                          type: string
+                      required:
+                      - apiVersion
+                      - kind
+                      type: object
+                    maxItems: 32
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - apiVersion
+                    - kind
+                    x-kubernetes-list-type: map
+                required:
+                - targetTypes
+                type: object
+              intoBindings:
+                additionalProperties:
+                  properties:
+                    configRef:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    from:
+                      enum:
+                      - target
+                      type: string
+                    grantRef:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                  required:
+                  - configRef
+                  - from
+                  - grantRef
+                  type: object
+                maxProperties: 64
+                type: object
+              parameters:
+                additionalProperties:
+                  items:
+                    maxLength: 8192
+                    type: string
+                  maxItems: 256
+                  type: array
+                maxProperties: 64
+                type: object
+              prepareBindings:
+                additionalProperties:
+                  properties:
+                    configRef:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    from:
+                      enum:
+                      - subjectRef
+                      type: string
+                    grantRef:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                  required:
+                  - configRef
+                  - from
+                  - grantRef
+                  type: object
+                maxProperties: 64
+                type: object
+              runtimeRef:
+                properties:
+                  kind:
+                    enum:
+                    - BackupRuntime
+                    - ClusterBackupRuntime
+                    type: string
+                  name:
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - kind
+                - name
+                type: object
+              subjectTypes:
+                items:
+                  properties:
+                    apiVersion:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    kind:
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                  required:
+                  - apiVersion
+                  - kind
+                  type: object
+                maxItems: 32
+                minItems: 1
+                type: array
+                x-kubernetes-list-map-keys:
+                - apiVersion
+                - kind
+                x-kubernetes-list-type: map
+              targetProfileRef:
+                maxLength: 253
+                minLength: 1
+                type: string
+            required:
+            - actions
+            - artifacts
+            - runtimeRef
+            - subjectTypes
+            - targetProfileRef
+            type: object
+            x-kubernetes-validations:
+            - message: Command input and output streams must name declared file artifacts.
+              rule: self.actions.capture.all(s, (!has(s.stdin) || (s.stdin.artifact
+                in self.artifacts && self.artifacts[s.stdin.artifact].type == 'file'))
+                && (!has(s.stdout) || !has(s.stdout.artifact) || (s.stdout.artifact
+                in self.artifacts && self.artifacts[s.stdout.artifact].type == 'file')))
+            - message: Command input and output streams must name declared file artifacts.
+              rule: self.actions.restore.all(s, (!has(s.stdin) || (s.stdin.artifact
+                in self.artifacts && self.artifacts[s.stdin.artifact].type == 'file'))
+                && (!has(s.stdout) || !has(s.stdout.artifact) || (s.stdout.artifact
+                in self.artifacts && self.artifacts[s.stdout.artifact].type == 'file')))
+            - message: Command input and output streams must name declared file artifacts.
+              rule: self.actions.verify.all(s, (!has(s.stdin) || (s.stdin.artifact
+                in self.artifacts && self.artifacts[s.stdin.artifact].type == 'file'))
+                && (!has(s.stdout) || !has(s.stdout.artifact) || (s.stdout.artifact
+                in self.artifacts && self.artifacts[s.stdout.artifact].type == 'file')))
+            - message: A prepare step binds only a declared prepare binding.
+              rule: '!has(self.actions.prepare) || self.actions.prepare.all(s, !has(s.bind)
+                || (has(self.prepareBindings) && s.bind in self.prepareBindings))'
+            - message: Materialize must name a declared versioned object set.
+              rule: self.actions.restore.all(s, !has(s.materialize) || (s.materialize.artifact
+                in self.artifacts && self.artifacts[s.materialize.artifact].type ==
+                'versionedObjectSet'))
+            - message: A versioned object set must name a declared input.
+              rule: self.artifacts.all(k, self.artifacts[k].type != 'versionedObjectSet'
+                || (has(self.inputTypes) && has(self.artifacts[k].source) && self.artifacts[k].source
+                in self.inputTypes))
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true

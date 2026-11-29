@@ -287,6 +287,12 @@ rewrites this file. */ -}}
   verbs:
   - create
   - deletecollection
+- apiGroups:
+  - apiextensions.k8s.io
+  resources:
+  - customresourcedefinitions
+  verbs:
+  - get
 {{- end -}}
 
 {{- define "yoink.rules.yoink-coordinator.namespace" -}}

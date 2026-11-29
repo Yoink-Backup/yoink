@@ -1,0 +1,9 @@
+{{- $tierKey := dict "key" (required "procedureCatalog.tierAnnotation" .Values.procedureCatalog.tierAnnotation) }}
+{{- range $name, $spec := .Values.procedureCatalog.enrollmentPolicies }}
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: BackupEnrollmentPolicy
+metadata:
+  name: {{ $name | quote }}
+spec: {{ toYaml (merge (deepCopy $spec) (dict "instanceTierAnnotation" $tierKey "namespaceTierAnnotation" $tierKey)) | nindent 2 }}
+{{- end }}

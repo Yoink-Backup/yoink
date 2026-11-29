@@ -33,6 +33,27 @@ an image that do not fit are caught before they run. Each image carries the role
     Upgrades keep every existing point restorable: a newer program reads every older backup format, and a backup in a
     newer format only gets a warning.
 
+### The custom resources
+
+The platform's CRDs are generated from the Go types in `internal/api/v1alpha2` with controller-gen and ship unchanged
+in `deploy/charts/yoink/files/crds`. The chart installs and upgrades them with the release (`crds.install`) and keeps
+them when the release is uninstalled (`crds.keep`), since deleting a CRD deletes every object of its kind. To apply them
+another way, for example before the chart in a separate step, turn `crds.install` off and apply the `crds.yaml` of the
+same build (the `crds-<version>` artifact of its publish run) with `kubectl apply --server-side -f crds.yaml`.
+`crds.annotations` adds annotations to each; by default Argo CD applies them before everything else and never prunes
+them.
+
+Apply the CRDs before or together with the program. At start the coordinator compares the CRDs the cluster serves with
+its build's: it refuses to start while a kind or a served version it needs is missing, and it reports a schema that
+merely differs, which is normal while a rollout is halfway, as a warning, a `CRDSchemaDiffers` Event on the CRD and the
+metric `yoink_crd_schema_differs`. A difference that outlasts the rollout means the CRDs and the program are of
+different builds.
+
+!!! note
+    The API is `v1alpha2`. A compatible change adds fields to it; an incompatible one becomes a new version that is
+    served beside the old one, with exactly one storage version, until the stored objects are migrated and the old
+    version is dropped.
+
 ## Enroll data
 
 As a platform admin, define the tiers (`BackupTier` with its `BackupPlan` and `RetentionStrategy`) and a

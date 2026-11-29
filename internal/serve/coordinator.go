@@ -79,6 +79,12 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	// each run's steps and outcome as Events on the run and its DataSet
 	recorder, stop := eventRecorder(kube, "yoink-coordinator")
 	defer stop()
+	// the CRDs first: without one the coordinator needs it cannot work; another build's schema is only reported
+	reg := &metrics.Registry{}
+	differs := reg.New("yoink_crd_schema_differs", "gauge", "1 for a CRD version the cluster serves whose schema differs from the coordinator's build.")
+	if err := checkCRDs(ctx, platform, CRDs, recorder, differs, log); err != nil {
+		return err
+	}
 	audiences, err := tokenAudiences(serviceAccountTokenFile)
 	if err != nil {
 		return fmt.Errorf("the API server's audiences, from the coordinator's own token: %w", err)
@@ -96,7 +102,6 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	}
 	// only the leader passes, so only the leader serves a pass time: a rollout's health check reads that one coordinator
 	// reaches every run, as it read the controller's reconcile time before
-	reg := &metrics.Registry{}
 	passed := reg.New("yoink_coordinator_pass_timestamp_seconds", "gauge", "When the coordinator last completed a pass over every run.")
 	refused := reg.New("yoink_restore_test_refused", "gauge", "1 for a DataSet whose scheduled restore test the cluster refused to create in the last pass.")
 	scheduler := &coordinator.Scheduler{Platform: platform, Now: time.Now, Log: log, Events: recorder, Refused: refused}

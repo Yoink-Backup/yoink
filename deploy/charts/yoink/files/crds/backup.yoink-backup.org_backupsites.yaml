@@ -1,0 +1,86 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: backupsites.backup.yoink-backup.org
+spec:
+  group: backup.yoink-backup.org
+  names:
+    kind: BackupSite
+    listKind: BackupSiteList
+    plural: backupsites
+    singular: backupsite
+  scope: Cluster
+  versions:
+  - name: v1alpha2
+    schema:
+      openAPIV3Schema:
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              access:
+                enum:
+                - online
+                - asynchronousRecall
+                type: string
+              catalogClass:
+                maxLength: 128
+                minLength: 1
+                type: string
+              failureDomain:
+                maxLength: 128
+                minLength: 1
+                type: string
+              storageClass:
+                maxLength: 128
+                minLength: 1
+                type: string
+              stores:
+                additionalProperties:
+                  maxLength: 253
+                  minLength: 1
+                  type: string
+                description: Admin-owned mapping of logical store classes to BackupStore
+                  names.
+                maxProperties: 64
+                minProperties: 1
+                type: object
+                x-kubernetes-validations:
+                - message: Each logical store class requires a name of at most 128
+                    characters.
+                  rule: self.all(k, size(k) > 0 && size(k) <= 128)
+            required:
+            - access
+            - failureDomain
+            - stores
+            type: object
+            x-kubernetes-validations:
+            - message: An archival site requires distinct payload and online catalog
+                storage classes.
+              rule: 'self.access == ''asynchronousRecall'' ? has(self.storageClass)
+                && has(self.catalogClass) && self.catalogClass != self.storageClass
+                : true'
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true

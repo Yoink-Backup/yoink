@@ -20,6 +20,8 @@ No shell scripts: a CI job's script line starts one program.
   turn a warning into an error to get green.
 - The program makes no network request of its own beyond the restore's own stores and APIs: no release check, no call-home, no
   telemetry, no update mechanism. The operator installs and updates it.
+- The CRDs are generated: change the Go types and their kubebuilder markers in `internal/api/v1alpha2` and run
+  `go generate ./internal/api/v1alpha2`; never edit `deploy/charts/yoink/files/crds` by hand (a test fails on drift).
 - Tests first: reproduce a bug with a failing test before you fix it.
 - All dependencies and build inputs are pinned immutably (go.sum, image digests, hash-locked
   Python). Take releases at least 14 days old (`uv.toml` and Renovate enforce it for Python).

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/crdcheck"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -73,6 +74,10 @@ func TestARealAPIServerTakesEveryCRDAndTheChartsOwnObjects(t *testing.T) {
 	}
 	if t.Failed() {
 		t.FailNow()
+	}
+	// the API server serves the schemas as generated, so the coordinator's check at start is quiet with them
+	if r, err := crdcheck.Check(ctx, client, os.DirFS(chartDir+"/files/crds")); err != nil || len(r.Missing) != 0 || len(r.Differing) != 0 {
+		t.Errorf("the coordinator's check of the served CRDs: missing %v, differing %v, %v", r.Missing, r.Differing, err)
 	}
 	for _, o := range own {
 		kind, name := o["kind"].(string), dig(o, "metadata", "name")

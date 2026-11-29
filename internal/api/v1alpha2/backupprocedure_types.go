@@ -1,0 +1,567 @@
+package v1alpha2
+
+import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+// ---
+// BackupProcedure is a part of the BackupProcedure schema.
+//
+// +kubebuilder:object:root=true
+// +kubebuilder:resource:scope=Namespaced,path=backupprocedures,singular=backupprocedure
+type BackupProcedure struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	// +required
+	Spec BackupProcedureSpec `json:"spec"`
+}
+
+// BackupProcedureList is a list of BackupProcedure objects.
+//
+// +kubebuilder:object:root=true
+type BackupProcedureList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+
+	// Items are the listed objects.
+	Items []BackupProcedure `json:"items"`
+}
+
+// ---
+// ClusterBackupProcedure is a part of the ClusterBackupProcedure schema.
+//
+// +kubebuilder:object:root=true
+// +kubebuilder:resource:scope=Cluster,path=clusterbackupprocedures,singular=clusterbackupprocedure
+type ClusterBackupProcedure struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	// +required
+	Spec BackupProcedureSpec `json:"spec"`
+}
+
+// ClusterBackupProcedureList is a list of ClusterBackupProcedure objects.
+//
+// +kubebuilder:object:root=true
+type ClusterBackupProcedureList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+
+	// Items are the listed objects.
+	Items []ClusterBackupProcedure `json:"items"`
+}
+
+// ---
+// BackupProcedureSpec is a part of the BackupProcedure schema.
+// +kubebuilder:validation:XValidation:rule=`self.actions.capture.all(s, (!has(s.stdin) || (s.stdin.artifact in self.artifacts && self.artifacts[s.stdin.artifact].type == 'file')) && (!has(s.stdout) || !has(s.stdout.artifact) || (s.stdout.artifact in self.artifacts && self.artifacts[s.stdout.artifact].type == 'file')))`,message=`Command input and output streams must name declared file artifacts.`
+// +kubebuilder:validation:XValidation:rule=`self.actions.restore.all(s, (!has(s.stdin) || (s.stdin.artifact in self.artifacts && self.artifacts[s.stdin.artifact].type == 'file')) && (!has(s.stdout) || !has(s.stdout.artifact) || (s.stdout.artifact in self.artifacts && self.artifacts[s.stdout.artifact].type == 'file')))`,message=`Command input and output streams must name declared file artifacts.`
+// +kubebuilder:validation:XValidation:rule=`self.actions.verify.all(s, (!has(s.stdin) || (s.stdin.artifact in self.artifacts && self.artifacts[s.stdin.artifact].type == 'file')) && (!has(s.stdout) || !has(s.stdout.artifact) || (s.stdout.artifact in self.artifacts && self.artifacts[s.stdout.artifact].type == 'file')))`,message=`Command input and output streams must name declared file artifacts.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.actions.prepare) || self.actions.prepare.all(s, !has(s.bind) || (has(self.prepareBindings) && s.bind in self.prepareBindings))`,message=`A prepare step binds only a declared prepare binding.`
+// +kubebuilder:validation:XValidation:rule=`self.actions.restore.all(s, !has(s.materialize) || (s.materialize.artifact in self.artifacts && self.artifacts[s.materialize.artifact].type == 'versionedObjectSet'))`,message=`Materialize must name a declared versioned object set.`
+// +kubebuilder:validation:XValidation:rule=`self.artifacts.all(k, self.artifacts[k].type != 'versionedObjectSet' || (has(self.inputTypes) && has(self.artifacts[k].source) && self.artifacts[k].source in self.inputTypes))`,message=`A versioned object set must name a declared input.`
+type BackupProcedureSpec struct {
+	// +required
+	Actions ProcedureActions `json:"actions"`
+	// +kubebuilder:validation:MinProperties=1
+	// +kubebuilder:validation:MaxProperties=128
+	// +required
+	Artifacts map[string]BackupProcedureArtifactsValue `json:"artifacts,omitempty"`
+	// Whether a Restore in mode beside may restore this kind next to the live data, where the namespace's apps reach
+	// it. Only data that is inert without its app, such as a database, a bucket or a state file, is safe there;
+	// absent means refused, and a kind whose restore needs its own service to run is restored as a drill or a
+	// switch.
+	// +kubebuilder:validation:Enum="allowed";"refused"
+	// +optional
+	Beside string `json:"beside,omitempty"`
+	// +kubebuilder:validation:MaxProperties=64
+	// +optional
+	CaptureBindings map[string]BackupProcedureCaptureBindingsValue `json:"captureBindings,omitempty"`
+	// +kubebuilder:validation:MaxProperties=64
+	// +optional
+	CaptureMetadata map[string]BackupProcedureCaptureMetadataValue `json:"captureMetadata,omitempty"`
+	// +kubebuilder:validation:MaxProperties=64
+	// +optional
+	InputTypes map[string]BackupProcedureInputTypesValue `json:"inputTypes,omitempty"`
+	// The kinds of existing store a Restore in mode into may restore this kind's final point into, the move of an
+	// app's data into a new store of its own; absent means none. Its steps are actions.into, which write into the
+	// target through intoBindings.
+	// +optional
+	Into *BackupProcedureInto `json:"into,omitempty"`
+	// +kubebuilder:validation:MaxProperties=64
+	// +optional
+	IntoBindings map[string]BackupProcedureIntoBindingsValue `json:"intoBindings,omitempty"`
+	// +kubebuilder:validation:MaxProperties=64
+	// +optional
+	Parameters map[string]BackupProcedureParametersValue `json:"parameters,omitempty"`
+	// +kubebuilder:validation:MaxProperties=64
+	// +optional
+	PrepareBindings map[string]BackupProcedurePrepareBindingsValue `json:"prepareBindings,omitempty"`
+	// +required
+	RuntimeRef ProcedureStepRuntimeRef `json:"runtimeRef"`
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=32
+	// +listType=map
+	// +listMapKey=apiVersion
+	// +listMapKey=kind
+	// +required
+	SubjectTypes []BackupProcedureInputTypesValue `json:"subjectTypes,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	TargetProfileRef string `json:"targetProfileRef,omitempty"`
+}
+
+// ---
+// ProcedureActions is a part of the BackupProcedure schema.
+type ProcedureActions struct {
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=atomic
+	// +required
+	Capture []ProcedureStep `json:"capture,omitempty"`
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=atomic
+	// +optional
+	Into []ProcedureStep `json:"into,omitempty"`
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=atomic
+	// +optional
+	Prepare []PrepareStep `json:"prepare,omitempty"`
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=atomic
+	// +required
+	Restore []ProcedureRestoreStep `json:"restore,omitempty"`
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=atomic
+	// +required
+	Verify []VerifyStep `json:"verify,omitempty"`
+}
+
+// ---
+// ProcedureStep is a part of the BackupProcedure schema.
+type ProcedureStep struct {
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +optional
+	Bind string `json:"bind,omitempty"`
+	// +kubebuilder:validation:MaxProperties=128
+	// +optional
+	Env map[string]StringUpTo8192 `json:"env,omitempty"`
+	// Argument vector. An entire $(parameters.name[*]) argument expands a declared string list.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=256
+	// +kubebuilder:validation:XValidation:rule=`size(self[0]) > 0`,message=`A command requires an executable name.`
+	// +required
+	Exec []StringUpTo8192 `json:"exec,omitempty"`
+	// The lines of the tool's standard error that mean a class of yoink's failure catalog, matched in order. The
+	// class must be one the catalog lets a procedure declare, or the procedure registers nothing (InvalidProcedure).
+	// +kubebuilder:validation:MaxItems=32
+	// +listType=atomic
+	// +optional
+	Failures []ProcedureStepFailure `json:"failures,omitempty"`
+	// +kubebuilder:validation:MaxProperties=64
+	// +optional
+	Outputs map[string]ProcedureStepOutputsValue `json:"outputs,omitempty"`
+	// The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
+	// required, and optional requests within them. Without it, the coordinator's defaults apply.
+	// +optional
+	Resources *ProcedureStepResources `json:"resources,omitempty"`
+	// +optional
+	RuntimeRef *ProcedureStepRuntimeRef `json:"runtimeRef,omitempty"`
+	// +optional
+	Stdin *ProcedureStepStdin `json:"stdin,omitempty"`
+	// +optional
+	Stdout *ProcedureStepStdout `json:"stdout,omitempty"`
+	// Directories the tool writes besides /work and /tmp (its configuration it renders, its own temporary files):
+	// each is an empty directory of its own for the step's run, and the rest of its file system stays read-only.
+	// +kubebuilder:validation:MaxItems=8
+	// +listType=set
+	// +optional
+	WritablePaths []ProcedureStepWritablePath `json:"writablePaths,omitempty"`
+}
+
+// ---
+// ProcedureStepFailure is a part of the BackupProcedure schema.
+type ProcedureStepFailure struct {
+	// +kubebuilder:validation:Pattern=`^[A-Z][A-Za-z]*$`
+	// +kubebuilder:validation:MaxLength=64
+	// +required
+	Class string `json:"class,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=512
+	// +required
+	Pattern string `json:"pattern,omitempty"`
+}
+
+// ---
+// ProcedureStepOutputsValue is a part of the BackupProcedure schema.
+type ProcedureStepOutputsValue struct {
+	// +kubebuilder:validation:Pattern=`^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$`
+	// +kubebuilder:validation:MaxLength=512
+	// +required
+	File string `json:"file,omitempty"`
+	// +kubebuilder:validation:Enum="string"
+	// +required
+	Type string `json:"type,omitempty"`
+}
+
+// The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
+// required, and optional requests within them. Without it, the coordinator's defaults apply.
+// +kubebuilder:validation:XValidation:rule=`isQuantity(self.limits.cpu) && isQuantity(self.limits.memory) && quantity(self.limits.cpu).isGreaterThan(quantity('0')) && quantity(self.limits.memory).isGreaterThan(quantity('0'))`,message=`The limits of cpu and memory are positive quantities.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.requests) || ((!has(self.requests.cpu) || (isQuantity(self.requests.cpu) && isQuantity(self.limits.cpu) && quantity(self.requests.cpu).compareTo(quantity(self.limits.cpu)) <= 0)) && (!has(self.requests.memory) || (isQuantity(self.requests.memory) && isQuantity(self.limits.memory) && quantity(self.requests.memory).compareTo(quantity(self.limits.memory)) <= 0)))`,message=`A request is a quantity no larger than its limit.`
+type ProcedureStepResources struct {
+	// +required
+	Limits ProcedureStepResourcesLimits `json:"limits"`
+	// +optional
+	Requests *ProcedureStepResourcesRequests `json:"requests,omitempty"`
+}
+
+// ---
+// ProcedureStepResourcesLimits is a part of the BackupProcedure schema.
+type ProcedureStepResourcesLimits struct {
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=32
+	// +required
+	Cpu string `json:"cpu,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=32
+	// +required
+	Memory string `json:"memory,omitempty"`
+}
+
+// ---
+// ProcedureStepResourcesRequests is a part of the BackupProcedure schema.
+type ProcedureStepResourcesRequests struct {
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=32
+	// +optional
+	Cpu string `json:"cpu,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=32
+	// +optional
+	Memory string `json:"memory,omitempty"`
+}
+
+// ---
+// ProcedureStepRuntimeRef is a part of the BackupProcedure schema.
+type ProcedureStepRuntimeRef struct {
+	// +kubebuilder:validation:Enum="BackupRuntime";"ClusterBackupRuntime"
+	// +required
+	Kind string `json:"kind,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	Name string `json:"name,omitempty"`
+}
+
+// ---
+// ProcedureStepStdin is a part of the BackupProcedure schema.
+type ProcedureStepStdin struct {
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +required
+	Artifact string `json:"artifact,omitempty"`
+}
+
+// ---
+// ProcedureStepStdout is a part of the BackupProcedure schema.
+// +kubebuilder:validation:XValidation:rule=`has(self.artifact) != has(self.discard)`,message=`Choose one output artifact or discard.`
+type ProcedureStepStdout struct {
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +optional
+	Artifact string `json:"artifact,omitempty"`
+	// +kubebuilder:validation:Enum=true
+	// +optional
+	Discard bool `json:"discard,omitempty"`
+}
+
+// ---
+// ProcedureStepWritablePath is a part of the BackupProcedure schema.
+// +kubebuilder:validation:Pattern=`^(/(\.[-_A-Za-z0-9][-._A-Za-z0-9]*|\.\.[-._A-Za-z0-9]+|[-_A-Za-z0-9][-._A-Za-z0-9]*))+$`
+// +kubebuilder:validation:MaxLength=512
+// +kubebuilder:validation:XValidation:rule=`!['/point', '/work', '/tmp', '/tools', '/yoink', '/run/yoink', '/bindings'].exists(r, self == r || self.startsWith(r + '/'))`,message=`A writable path is a directory of its own, outside the step runner's directories.`
+type ProcedureStepWritablePath string
+
+// ---
+// PrepareStep is a part of the BackupProcedure schema.
+type PrepareStep struct {
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +optional
+	Bind string `json:"bind,omitempty"`
+	// +kubebuilder:validation:MaxProperties=128
+	// +optional
+	Env map[string]StringUpTo8192 `json:"env,omitempty"`
+	// Argument vector. An entire $(parameters.name[*]) argument expands a declared string list.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=256
+	// +kubebuilder:validation:XValidation:rule=`size(self[0]) > 0`,message=`A command requires an executable name.`
+	// +required
+	Exec []StringUpTo8192 `json:"exec,omitempty"`
+	// The lines of the tool's standard error that mean a class of yoink's failure catalog, matched in order. The
+	// class must be one the catalog lets a procedure declare, or the procedure registers nothing (InvalidProcedure).
+	// +kubebuilder:validation:MaxItems=32
+	// +listType=atomic
+	// +optional
+	Failures []ProcedureStepFailure `json:"failures,omitempty"`
+	// Key material the step writes into a file of /work, which the step's runner encrypts to the coordinator alone;
+	// the coordinator puts it into the Restore's own Secret, which its recovery services mount (files[].prepared)
+	// and which ends with the Restore's target.
+	// +kubebuilder:validation:MaxProperties=16
+	// +optional
+	Outputs map[string]PrepareStepOutputsValue `json:"outputs,omitempty"`
+	// The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
+	// required, and optional requests within them. Without it, the coordinator's defaults apply.
+	// +optional
+	Resources *ProcedureStepResources `json:"resources,omitempty"`
+	// +optional
+	RuntimeRef *ProcedureStepRuntimeRef `json:"runtimeRef,omitempty"`
+	// Directories the tool writes besides /work and /tmp (its configuration it renders, its own temporary files):
+	// each is an empty directory of its own for the step's run, and the rest of its file system stays read-only.
+	// +kubebuilder:validation:MaxItems=8
+	// +listType=set
+	// +optional
+	WritablePaths []ProcedureStepWritablePath `json:"writablePaths,omitempty"`
+}
+
+// ---
+// PrepareStepOutputsValue is a part of the BackupProcedure schema.
+type PrepareStepOutputsValue struct {
+	// +kubebuilder:validation:Pattern=`^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$`
+	// +kubebuilder:validation:MaxLength=512
+	// +required
+	File string `json:"file,omitempty"`
+	// +kubebuilder:validation:Enum="secret"
+	// +required
+	Type string `json:"type,omitempty"`
+}
+
+// ---
+// ProcedureRestoreStep is a part of the BackupProcedure schema.
+// +kubebuilder:validation:XValidation:rule=`has(self.exec) != has(self.materialize)`,message=`Choose one command or materialization step.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.materialize) || !(has(self.runtimeRef) || has(self.env) || has(self.bind) || has(self.stdin) || has(self.stdout))`,message=`A materialization step takes only its own settings.`
+type ProcedureRestoreStep struct {
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +optional
+	Bind string `json:"bind,omitempty"`
+	// +kubebuilder:validation:MaxProperties=128
+	// +optional
+	Env map[string]StringUpTo8192 `json:"env,omitempty"`
+	// Argument vector. An entire $(parameters.name[*]) argument expands a declared string list.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=256
+	// +kubebuilder:validation:XValidation:rule=`size(self[0]) > 0`,message=`A command requires an executable name.`
+	// +optional
+	Exec []StringUpTo8192 `json:"exec,omitempty"`
+	// The lines of the tool's standard error that mean a class of yoink's failure catalog, matched in order. The
+	// class must be one the catalog lets a procedure declare, or the procedure registers nothing (InvalidProcedure).
+	// +kubebuilder:validation:MaxItems=32
+	// +listType=atomic
+	// +optional
+	Failures []ProcedureStepFailure `json:"failures,omitempty"`
+	// +optional
+	Materialize *ProcedureRestoreStepMaterialize `json:"materialize,omitempty"`
+	// The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
+	// required, and optional requests within them. Without it, the coordinator's defaults apply.
+	// +optional
+	Resources *ProcedureStepResources `json:"resources,omitempty"`
+	// +optional
+	RuntimeRef *ProcedureStepRuntimeRef `json:"runtimeRef,omitempty"`
+	// +optional
+	Stdin *ProcedureStepStdin `json:"stdin,omitempty"`
+	// +optional
+	Stdout *ProcedureStepStdout `json:"stdout,omitempty"`
+	// Directories the tool writes besides /work and /tmp (its configuration it renders, its own temporary files):
+	// each is an empty directory of its own for the step's run, and the rest of its file system stays read-only.
+	// +kubebuilder:validation:MaxItems=8
+	// +listType=set
+	// +optional
+	WritablePaths []ProcedureStepWritablePath `json:"writablePaths,omitempty"`
+}
+
+// ---
+// ProcedureRestoreStepMaterialize is a part of the BackupProcedure schema.
+type ProcedureRestoreStepMaterialize struct {
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +required
+	Artifact string `json:"artifact,omitempty"`
+	// +kubebuilder:validation:Pattern=`^(target\.[a-zA-Z][a-zA-Z0-9_-]*|work/[a-z0-9][a-z0-9-]*)$`
+	// +kubebuilder:validation:MaxLength=256
+	// +required
+	Destination string `json:"destination,omitempty"`
+	// +kubebuilder:validation:Enum=true
+	// +required
+	PreserveObjectKeys bool `json:"preserveObjectKeys,omitempty"`
+}
+
+// ---
+// VerifyStep is a part of the BackupProcedure schema.
+type VerifyStep struct {
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +optional
+	Bind string `json:"bind,omitempty"`
+	// +kubebuilder:validation:MaxProperties=128
+	// +optional
+	Env map[string]StringUpTo8192 `json:"env,omitempty"`
+	// Argument vector. An entire $(parameters.name[*]) argument expands a declared string list.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=256
+	// +kubebuilder:validation:XValidation:rule=`size(self[0]) > 0`,message=`A command requires an executable name.`
+	// +required
+	Exec []StringUpTo8192 `json:"exec,omitempty"`
+	// The lines of the tool's standard error that mean a class of yoink's failure catalog, matched in order. The
+	// class must be one the catalog lets a procedure declare, or the procedure registers nothing (InvalidProcedure).
+	// +kubebuilder:validation:MaxItems=32
+	// +listType=atomic
+	// +optional
+	Failures []ProcedureStepFailure `json:"failures,omitempty"`
+	// The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
+	// required, and optional requests within them. Without it, the coordinator's defaults apply.
+	// +optional
+	Resources *ProcedureStepResources `json:"resources,omitempty"`
+	// +optional
+	RuntimeRef *ProcedureStepRuntimeRef `json:"runtimeRef,omitempty"`
+	// +optional
+	Stdin *ProcedureStepStdin `json:"stdin,omitempty"`
+	// +optional
+	Stdout *ProcedureStepStdout `json:"stdout,omitempty"`
+	// Directories the tool writes besides /work and /tmp (its configuration it renders, its own temporary files):
+	// each is an empty directory of its own for the step's run, and the rest of its file system stays read-only.
+	// +kubebuilder:validation:MaxItems=8
+	// +listType=set
+	// +optional
+	WritablePaths []ProcedureStepWritablePath `json:"writablePaths,omitempty"`
+}
+
+// ---
+// BackupProcedureArtifactsValue is a part of the BackupProcedure schema.
+// +kubebuilder:validation:XValidation:rule=`self.type == 'file' ? has(self.path) && !has(self.inventory) && !has(self.source) : has(self.inventory) && has(self.source) && !has(self.path) && !has(self.allowEmpty)`,message=`A file needs a path. An object set needs an inventory and source.`
+type BackupProcedureArtifactsValue struct {
+	// Permit zero bytes for this file artifact.
+	// +optional
+	AllowEmpty bool `json:"allowEmpty,omitempty"`
+	// +kubebuilder:validation:Pattern=`^/point/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$`
+	// +kubebuilder:validation:MaxLength=512
+	// +optional
+	Inventory string `json:"inventory,omitempty"`
+	// +kubebuilder:validation:Pattern=`^/point/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$`
+	// +kubebuilder:validation:MaxLength=512
+	// +optional
+	Path string `json:"path,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +optional
+	Source string `json:"source,omitempty"`
+	// +kubebuilder:validation:Enum="file";"versionedObjectSet"
+	// +required
+	Type string `json:"type,omitempty"`
+}
+
+// ---
+// BackupProcedureCaptureBindingsValue is a part of the BackupProcedure schema.
+type BackupProcedureCaptureBindingsValue struct {
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	ConfigRef string `json:"configRef,omitempty"`
+	// +kubebuilder:validation:Pattern=`^(subjectRef|inputs\.[a-zA-Z][a-zA-Z0-9_-]*)$`
+	// +kubebuilder:validation:MaxLength=256
+	// +required
+	From string `json:"from,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	GrantRef string `json:"grantRef,omitempty"`
+}
+
+// ---
+// BackupProcedureCaptureMetadataValue is a part of the BackupProcedure schema.
+// +kubebuilder:validation:XValidation:rule=`has(self.field) != has(self.exportRef)`,message=`Choose one metadata field or export.`
+type BackupProcedureCaptureMetadataValue struct {
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	ExportRef string `json:"exportRef,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +optional
+	Field string `json:"field,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +required
+	From string `json:"from,omitempty"`
+}
+
+// ---
+// BackupProcedureInputTypesValue is a part of the BackupProcedure schema.
+type BackupProcedureInputTypesValue struct {
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	APIVersion string `json:"apiVersion,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +required
+	Kind string `json:"kind,omitempty"`
+}
+
+// The kinds of existing store a Restore in mode into may restore this kind's final point into, the move of an
+// app's data into a new store of its own; absent means none. Its steps are actions.into, which write into the
+// target through intoBindings.
+type BackupProcedureInto struct {
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=32
+	// +listType=map
+	// +listMapKey=apiVersion
+	// +listMapKey=kind
+	// +required
+	TargetTypes []BackupProcedureInputTypesValue `json:"targetTypes,omitempty"`
+}
+
+// ---
+// BackupProcedureIntoBindingsValue is a part of the BackupProcedure schema.
+type BackupProcedureIntoBindingsValue struct {
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	ConfigRef string `json:"configRef,omitempty"`
+	// +kubebuilder:validation:Enum="target"
+	// +required
+	From string `json:"from,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	GrantRef string `json:"grantRef,omitempty"`
+}
+
+// ---
+// BackupProcedureParametersValue is a part of the BackupProcedure schema.
+// +kubebuilder:validation:MaxItems=256
+type BackupProcedureParametersValue []StringUpTo8192
+
+// ---
+// BackupProcedurePrepareBindingsValue is a part of the BackupProcedure schema.
+type BackupProcedurePrepareBindingsValue struct {
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	ConfigRef string `json:"configRef,omitempty"`
+	// +kubebuilder:validation:Enum="subjectRef"
+	// +required
+	From string `json:"from,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	GrantRef string `json:"grantRef,omitempty"`
+}
+
+func init() {
+	knownTypes = append(knownTypes, &BackupProcedure{}, &BackupProcedureList{}, &ClusterBackupProcedure{}, &ClusterBackupProcedureList{})
+}

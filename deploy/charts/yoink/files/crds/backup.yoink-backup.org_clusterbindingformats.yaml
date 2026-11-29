@@ -1,0 +1,102 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: clusterbindingformats.backup.yoink-backup.org
+spec:
+  group: backup.yoink-backup.org
+  names:
+    kind: ClusterBindingFormat
+    listKind: ClusterBindingFormatList
+    plural: clusterbindingformats
+    singular: clusterbindingformat
+  scope: Cluster
+  versions:
+  - name: v1alpha2
+    schema:
+      openAPIV3Schema:
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              description:
+                maxLength: 1024
+                type: string
+              env:
+                additionalProperties:
+                  maxLength: 253
+                  minLength: 1
+                  pattern: ^[-._a-zA-Z0-9]+$
+                  type: string
+                description: Each environment variable of the step and the granted
+                  key it reads.
+                maxProperties: 64
+                minProperties: 1
+                type: object
+              filePaths:
+                additionalProperties:
+                  maxLength: 512
+                  pattern: ^(/[A-Za-z0-9._-]+)+$
+                  type: string
+                description: Where each granted file group appears; by default /bindings/<binding>.files/<group>.
+                maxProperties: 8
+                type: object
+              tokenPath:
+                description: The directory of the granted token, the file token; by
+                  default /bindings/<binding>.token.
+                maxLength: 512
+                pattern: ^(/[A-Za-z0-9._-]+)+$
+                type: string
+              volumePath:
+                description: Where the frozen copy of the granted claim appears, read-only;
+                  by default /bindings/<binding>.volume.
+                maxLength: 512
+                pattern: ^(/[A-Za-z0-9._-]+)+$
+                type: string
+            type: object
+            x-kubernetes-validations:
+            - message: A variable is named like an environment variable, and PATH
+                and YOINK_* belong to the step runner.
+              rule: '!has(self.env) || self.env.all(n, n != ''PATH'' && !n.startsWith(''YOINK_'')
+                && n.matches(''^[A-Za-z_][A-Za-z0-9_]*$''))'
+            - message: A path is a directory of its own, outside the step runner's
+                /point, /work, /tmp, /tools, /yoink, /run/yoink and /bindings.
+              rule: '!has(self.filePaths) || self.filePaths.all(g, !(self.filePaths[g].split(''/'').exists(s,
+                s == ''.'' || s == ''..'') || [self.filePaths[g]].exists(p, [''/point'',
+                ''/work'', ''/tmp'', ''/tools'', ''/yoink'', ''/run/yoink'', ''/bindings''].exists(r,
+                p == r || p.startsWith(r + ''/'')))))'
+            - message: The token's directory is a directory of its own, outside the
+                step runner's directories.
+              rule: '!has(self.tokenPath) || !(self.tokenPath.split(''/'').exists(s,
+                s == ''.'' || s == ''..'') || [self.tokenPath].exists(p, [''/point'',
+                ''/work'', ''/tmp'', ''/tools'', ''/yoink'', ''/run/yoink'', ''/bindings''].exists(r,
+                p == r || p.startsWith(r + ''/''))))'
+            - message: The volume's directory is a directory of its own, outside the
+                step runner's directories.
+              rule: '!has(self.volumePath) || !(self.volumePath.split(''/'').exists(s,
+                s == ''.'' || s == ''..'') || [self.volumePath].exists(p, [''/point'',
+                ''/work'', ''/tmp'', ''/tools'', ''/yoink'', ''/run/yoink'', ''/bindings''].exists(r,
+                p == r || p.startsWith(r + ''/''))))'
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true

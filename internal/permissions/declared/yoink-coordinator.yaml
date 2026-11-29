@@ -30,6 +30,8 @@ cluster:
   - {apiGroups: [rbac.authorization.k8s.io], resources: [rolebindings], verbs: [get], resourceNames: [yoink-step, yoink-prepare]}
   - {apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles], verbs: [bind], resourceNames: [yoink-step-claim-pods]}
   - {apiGroups: [archive.yoink-backup.org], resources: [steplogs], verbs: [create, deletecollection]}
+  # at start, the CRDs it compares with its build's (internal/crdcheck)
+  - {apiGroups: [apiextensions.k8s.io], resources: [customresourcedefinitions], verbs: [get]}
 namespace:
   - {apiGroups: [coordination.k8s.io], resources: [leases], verbs: [get, list, create, update, delete]}
   - {apiGroups: [""], resources: [secrets], verbs: [list]}

@@ -10,20 +10,15 @@ policies are what keep that right to one stop:
   a restore beside alike, create restores in the namespace here and the update right on the DataSet's subject, which the
   restore reviewer checks on every update of a procedure Restore as on its creation (a lookup no policy can make;
   yoink-procedure-restore-access refuses the update while the reviewer is withdrawn). It changes no label, annotation,
-  finalizer or owner. The CRDs' transition rule keeps the rest of the spec (backup.celRequestUnchanged), and their rule on
+  finalizer or owner. The CRDs' transition rule keeps the rest of the spec (internal/api/v1alpha2), and their rule on
   a new object refuses one made with a stop, which would name a stopper nobody authenticated. The coordinator
   and the garbage collector are not people. It guards a new right, so it denies from the start.
 */ -}}
-{{- if or true true }}
 {{- $platform := list "system:serviceaccount:kube-system:generic-garbage-collector" "system:serviceaccount:kube-system:namespace-controller" }}
-{{- if true }}{{ $platform = append $platform (printf "system:serviceaccount:%s:yoink-coordinator" .Release.Namespace) }}{{ end }}
+{{- $platform = append $platform (printf "system:serviceaccount:%s:yoink-coordinator" .Release.Namespace) }}
 {{- $rules := list }}
-{{- if true }}
 {{- $rules = append $rules (dict "apiGroups" (list "backup.yoink-backup.org") "apiVersions" (list "v1alpha2") "operations" (list "UPDATE") "resources" (list "backups")) }}
-{{- end }}
-{{- if true }}
 {{- $rules = append $rules (dict "apiGroups" (list "backup.yoink-backup.org") "apiVersions" (list "v1alpha2") "operations" (list "UPDATE") "resources" (list "restores")) }}
-{{- end }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingAdmissionPolicy
@@ -118,4 +113,3 @@ metadata:
 spec:
   policyName: yoink-run-stops
   validationActions: [Deny]
-{{- end }}

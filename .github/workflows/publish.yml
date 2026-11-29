@@ -1,7 +1,8 @@
 # The snapshot build of every push to main (docs/releasing.md): the image ghcr.io/yoink-backup/yoink tagged
 # main-<short commit> and the moving tag main, the chart as the OCI artifact
 # oci://ghcr.io/yoink-backup/charts/yoink of version 0.0.0-main.g<short commit>, and the binaries' SBOMs, notices and
-# checksums as the run's artifact and as attestations of the images. No release and no version tag: those come later.
+# checksums as the run's artifact and as attestations of the images, and the CRDs as the plain manifest crds.yaml (the
+# run's artifact crds-<version>). No release and no version tag: those come later.
 name: publish
 
 on:
@@ -184,3 +185,10 @@ jobs:
         run: printenv TOKEN | helm registry login "$REGISTRY" --username "$ACTOR" --password-stdin
       - name: push
         run: helm push "build/yoink-${VERSION}.tgz" "oci://${REGISTRY}/${OWNER}/charts"
+      - name: the CRDs as one plain manifest, for whoever applies them apart from the chart
+        run: python3 scripts/bundle_crds.py --output build/crds.yaml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: crds-${{ needs.snapshot.outputs.version }}
+          path: build/crds.yaml
+          retention-days: 90

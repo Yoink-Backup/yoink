@@ -1,0 +1,68 @@
+# yoink-run-requester: a person's Backup (trigger request) gets the requester's name as the API server authenticated
+# them, so the console, the command line and the MCP server, which act with the person's own token, send none.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: yoink-run-requester
+  annotations: {argocd.argoproj.io/sync-wave: "0"}
+spec:
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [backup.yoink-backup.org], apiVersions: [v1alpha2], operations: [CREATE], resources: [backups]}
+  matchConditions:
+    - {name: request, expression: "object.spec.trigger == 'request'"}
+    - {name: unnamed, expression: "!has(object.spec.requestedBy)"}
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: "Object{spec: Object.spec{requestedBy: request.userInfo.username}}"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: yoink-run-requester
+  annotations: {argocd.argoproj.io/sync-wave: "0"}
+spec:
+  policyName: yoink-run-requester
+---
+# yoink-run-requests: who started a Backup is a fact, never a claim. A request records the authenticated requester
+# (after yoink-run-requester, whoever wrote the field); a tier's slot (trigger schedule) comes only from the
+# coordinator's scheduler and names no requester. It guards a new right (people may create Backups), so it denies from
+# the start.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: yoink-run-requests
+  annotations: {argocd.argoproj.io/sync-wave: "0"}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [backup.yoink-backup.org], apiVersions: [v1alpha2], operations: [CREATE], resources: [backups]}
+  validations:
+    - expression: >-
+        object.spec.trigger != 'request' ||
+        (has(object.spec.requestedBy) && object.spec.requestedBy == request.userInfo.username)
+      messageExpression: >-
+        'a requested Backup records who requested it, ' + request.userInfo.username + ', as the API server authenticated
+        them (the yoink chart)'
+      reason: Forbidden
+    - expression: object.spec.trigger != 'schedule' || request.userInfo.username == {{ printf "system:serviceaccount:%s:yoink-coordinator" .Release.Namespace | quote }}
+      messageExpression: >-
+        'only the coordinator schedules a Backup for a tier\'s slot, not ' + request.userInfo.username + '; ask for one
+        with trigger request (the yoink chart)'
+      reason: Forbidden
+    - expression: object.spec.trigger != 'schedule' || !has(object.spec.requestedBy)
+      message: a scheduled Backup names no requester
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: yoink-run-requests
+  annotations: {argocd.argoproj.io/sync-wave: "0"}
+spec:
+  policyName: yoink-run-requests
+  validationActions: [Deny]

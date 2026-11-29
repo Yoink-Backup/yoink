@@ -6,6 +6,18 @@
 cluster:
   name: ""
 
+# The platform's custom resources (files/crds, generated from the Go types). install renders them with the release;
+# turn it off when they are applied another way, before the release (the plain crds.yaml of the build, or another
+# chart). keep leaves them, and so every object of their kinds, when the release is uninstalled. annotations are added
+# to each, for the tool that applies them: by default Argo CD applies them before the release's other objects and never
+# prunes them.
+crds:
+  install: true
+  keep: true
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+    argocd.argoproj.io/sync-wave: "-1"
+
 # the program's image by digest, which every component runs (the archive API too); a snapshot build of the chart names
 # its own. A tag, if given, is rendered before the digest (<repository>:<tag>@<digest>) for whoever reads the
 # manifests; the digest alone decides what runs

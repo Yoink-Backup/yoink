@@ -1,0 +1,217 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: clusterrecoverytargetprofiles.backup.yoink-backup.org
+spec:
+  group: backup.yoink-backup.org
+  names:
+    kind: ClusterRecoveryTargetProfile
+    listKind: ClusterRecoveryTargetProfileList
+    plural: clusterrecoverytargetprofiles
+    singular: clusterrecoverytargetprofile
+  scope: Cluster
+  versions:
+  - name: v1alpha2
+    schema:
+      openAPIV3Schema:
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              bindings:
+                additionalProperties:
+                  properties:
+                    configRef:
+                      maxLength: 253
+                      pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
+                      type: string
+                    from:
+                      maxLength: 201
+                      pattern: ^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z][A-Za-z0-9_-]*)?$
+                      type: string
+                    grant:
+                      items:
+                        maxLength: 100
+                        pattern: ^[A-Za-z][A-Za-z0-9_-]*$
+                        type: string
+                      maxItems: 32
+                      minItems: 1
+                      type: array
+                      x-kubernetes-list-type: set
+                    inputs:
+                      items:
+                        maxLength: 253
+                        pattern: ^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z][A-Za-z0-9_-]*){0,2}$
+                        type: string
+                      maxItems: 32
+                      type: array
+                      x-kubernetes-list-type: set
+                    volumes:
+                      items:
+                        properties:
+                          access:
+                            enum:
+                            - readOnly
+                            - readWrite
+                            type: string
+                          name:
+                            maxLength: 253
+                            pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
+                            type: string
+                        required:
+                        - access
+                        - name
+                        type: object
+                      maxItems: 16
+                      type: array
+                      x-kubernetes-list-map-keys:
+                      - name
+                      x-kubernetes-list-type: map
+                  type: object
+                  x-kubernetes-validations:
+                  - message: A binding requires a service source or a retained configuration
+                      asset.
+                    rule: has(self.from) || has(self.configRef)
+                maxProperties: 64
+                type: object
+              isolation:
+                enum:
+                - private
+                type: string
+              requires:
+                additionalProperties:
+                  properties:
+                    dataSetRef:
+                      properties:
+                        name:
+                          maxLength: 253
+                          pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    from:
+                      enum:
+                      - recoveryPointSet
+                      type: string
+                    match:
+                      enum:
+                      - recordedCompatiblePoint
+                      type: string
+                  required:
+                  - dataSetRef
+                  - from
+                  - match
+                  type: object
+                maxProperties: 16
+                type: object
+              services:
+                additionalProperties:
+                  properties:
+                    configRef:
+                      maxLength: 253
+                      pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
+                      type: string
+                    imageRef:
+                      maxLength: 253
+                      pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
+                      type: string
+                    initializeFrom:
+                      maxLength: 100
+                      pattern: ^[A-Za-z][A-Za-z0-9_-]*$
+                      type: string
+                    inputs:
+                      items:
+                        maxLength: 253
+                        pattern: ^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z][A-Za-z0-9_-]*){0,2}$
+                        type: string
+                      maxItems: 32
+                      type: array
+                      x-kubernetes-list-type: set
+                    outputs:
+                      items:
+                        maxLength: 100
+                        pattern: ^[A-Za-z][A-Za-z0-9_-]*$
+                        type: string
+                      maxItems: 32
+                      type: array
+                      x-kubernetes-list-type: set
+                    volumes:
+                      items:
+                        properties:
+                          access:
+                            enum:
+                            - readOnly
+                            - readWrite
+                            type: string
+                          name:
+                            maxLength: 253
+                            pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
+                            type: string
+                        required:
+                        - access
+                        - name
+                        type: object
+                      maxItems: 16
+                      type: array
+                      x-kubernetes-list-map-keys:
+                      - name
+                      x-kubernetes-list-type: map
+                  required:
+                  - imageRef
+                  type: object
+                maxProperties: 32
+                type: object
+              storage:
+                properties:
+                  encryption:
+                    enum:
+                    - required
+                    type: string
+                  lifetime:
+                    enum:
+                    - request
+                    type: string
+                required:
+                - encryption
+                - lifetime
+                type: object
+            required:
+            - bindings
+            - isolation
+            - services
+            - storage
+            type: object
+            x-kubernetes-validations:
+            - message: Each service initializer must name a required recovery point.
+              rule: self.services.all(k, !has(self.services[k].initializeFrom) ||
+                (has(self.requires) && self.services[k].initializeFrom in self.requires))
+            - message: A binding source must name a declared service or one of its
+                declared outputs.
+              rule: self.bindings.all(k, !has(self.bindings[k].from) || (self.bindings[k].from.split('.')[0]
+                in self.services && (!self.bindings[k].from.contains('.') || !has(self.services[self.bindings[k].from.split('.')[0]].outputs)
+                || self.bindings[k].from.split('.')[1] in self.services[self.bindings[k].from.split('.')[0]].outputs)))
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true

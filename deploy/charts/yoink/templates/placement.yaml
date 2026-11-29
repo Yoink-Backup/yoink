@@ -1,5 +1,5 @@
 {{- /*
-The administrator's placement (storageCatalog; the kinds of templates/placement-crds.yaml and templates/tier-crds.yaml):
+The administrator's placement (storageCatalog; the kinds BackupStore, BackupSite, BackupPlan, BackupTier and RetentionStrategy of internal/api/v1alpha2):
 where and how long each tier's points lie.
 - a BackupSite per site, named after it, in its failure domain with its store of each class;
 - a BackupStore per store of a site, named after its bucket: the class's COMPLIANCE lock in days, written by the site's

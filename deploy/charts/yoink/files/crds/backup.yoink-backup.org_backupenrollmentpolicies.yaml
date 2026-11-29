@@ -1,0 +1,224 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: backupenrollmentpolicies.backup.yoink-backup.org
+spec:
+  group: backup.yoink-backup.org
+  names:
+    kind: BackupEnrollmentPolicy
+    listKind: BackupEnrollmentPolicyList
+    plural: backupenrollmentpolicies
+    singular: backupenrollmentpolicy
+  scope: Cluster
+  versions:
+  - name: v1alpha2
+    schema:
+      openAPIV3Schema:
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              defaultEnrollment:
+                properties:
+                  enabledWhen:
+                    properties:
+                      clusterNameIn:
+                        items:
+                          maxLength: 253
+                          minLength: 1
+                          type: string
+                        maxItems: 128
+                        minItems: 1
+                        type: array
+                        x-kubernetes-list-type: set
+                    required:
+                    - clusterNameIn
+                    type: object
+                  otherwise:
+                    enum:
+                    - enabled
+                    - disabled
+                    - explicitDataSet
+                    type: string
+                required:
+                - otherwise
+                type: object
+              instanceAnnotation:
+                properties:
+                  key:
+                    maxLength: 317
+                    minLength: 1
+                    type: string
+                  values:
+                    items:
+                      enum:
+                      - enabled
+                      - disabled
+                      type: string
+                    maxItems: 2
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: set
+                required:
+                - key
+                - values
+                type: object
+              instanceTierAnnotation:
+                properties:
+                  key:
+                    maxLength: 317
+                    minLength: 1
+                    type: string
+                required:
+                - key
+                type: object
+              namespaceAnnotation:
+                properties:
+                  key:
+                    maxLength: 317
+                    minLength: 1
+                    type: string
+                  values:
+                    items:
+                      enum:
+                      - enabled
+                      - disabled
+                      type: string
+                    maxItems: 2
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: set
+                required:
+                - key
+                - values
+                type: object
+              namespaceTierAnnotation:
+                properties:
+                  key:
+                    maxLength: 317
+                    minLength: 1
+                    type: string
+                required:
+                - key
+                type: object
+              procedureRef:
+                properties:
+                  kind:
+                    enum:
+                    - BackupProcedure
+                    - ClusterBackupProcedure
+                    type: string
+                  name:
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                  namespace:
+                    maxLength: 63
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                    type: string
+                required:
+                - kind
+                - name
+                type: object
+              subjects:
+                items:
+                  properties:
+                    apiVersion:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    bindingRef:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    dataSetNamespace:
+                      maxLength: 63
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    kind:
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                    labelSelector:
+                      description: Kubernetes label selector applied to resource instances
+                        during discovery.
+                      maxLength: 2048
+                      type: string
+                    name:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    namespace:
+                      maxLength: 63
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    scope:
+                      enum:
+                      - Namespaced
+                      - Cluster
+                      type: string
+                  required:
+                  - apiVersion
+                  - kind
+                  type: object
+                  x-kubernetes-validations:
+                  - message: A cluster-scoped subject needs a DataSet namespace. Namespaced
+                      subjects use their own.
+                    rule: 'has(self.scope) && self.scope == ''Cluster'' ? has(self.dataSetNamespace)
+                      && !has(self.namespace) : !has(self.dataSetNamespace)'
+                maxItems: 64
+                minItems: 1
+                type: array
+              tierAssignment:
+                properties:
+                  byCluster:
+                    additionalProperties:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    maxProperties: 128
+                    type: object
+                  otherwise:
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - otherwise
+                type: object
+            required:
+            - defaultEnrollment
+            - procedureRef
+            - subjects
+            - tierAssignment
+            type: object
+            x-kubernetes-validations:
+            - message: A namespaced procedure can enroll subjects only in its DataSet
+                namespace.
+              rule: 'self.procedureRef.kind == ''ClusterBackupProcedure'' ? !has(self.procedureRef.namespace)
+                : has(self.procedureRef.namespace) && self.subjects.all(s, (has(s.namespace)
+                && s.namespace in [self.procedureRef.namespace]) || (has(s.dataSetNamespace)
+                && s.dataSetNamespace in [self.procedureRef.namespace]))'
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true

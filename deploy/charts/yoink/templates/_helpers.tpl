@@ -13,18 +13,6 @@ readOnlyRootFilesystem: true
 capabilities: { drop: [ALL] }
 {{- end -}}
 
-{{- /* a structure from JSON as a CEL literal: every map value wrapped in dyn(), since CEL's type checker refuses a map
-literal whose values differ in type (a string beside a list) */ -}}
-{{- define "yoink.cel" -}}
-{{- if kindIs "map" . -}}
-{ {{- range $i, $k := keys . | sortAlpha }}{{ if $i }}, {{ end }}{{ toJson $k }}: dyn({{ include "yoink.cel" (get $ $k) }}){{ end -}} }
-{{- else if kindIs "slice" . -}}
-[ {{- range $i, $v := . }}{{ if $i }}, {{ end }}{{ include "yoink.cel" $v }}{{ end -}} ]
-{{- else -}}
-{{ toJson . }}
-{{- end -}}
-{{- end -}}
-
 {{- /* The platform's API group as a JSON list (internal/api). */ -}}
 {{- define "yoink.apiGroups" -}}
 ["backup.yoink-backup.org"]
@@ -48,57 +36,6 @@ literal whose values differ in type (a string beside a list) */ -}}
 {{- define "yoink.restoreReviewerClient" -}}
 service: {namespace: {{ .root.Release.Namespace | quote }}, name: yoink-restore-admission, path: {{ .path | quote }}, port: 443}
 {{- end -}}
-
-{{- /* A step's attempts in a Backup's or a Restore's status (yoink's api.Attempt): one Pod that ran the
-step, as Kubernetes reported it, the newest 16 (api.MaxAttempts). Undeclared, the API server would prune them. */}}
-{{- define "yoink.stepAttempts" -}}
-attempts:
-  type: array
-  maxItems: 16
-  description: >-
-    The Pods that ran the step: where and when, and the container that ended it with its exit code, signal and reason
-    (OOMKilled), the reason it waits (ImagePullBackOff) or the Pod's own (Evicted, the Job's DeadlineExceeded).
-  items:
-    type: object
-    required: [pod]
-    properties:
-      pod: {type: string, maxLength: 253}
-      node: {type: string, maxLength: 253}
-      startedAt: {type: string, format: date-time}
-      finishedAt: {type: string, format: date-time}
-      container: {type: string, maxLength: 63}
-      exitCode: {type: integer, format: int32}
-      signal: {type: integer, format: int32}
-      reason: {type: string, maxLength: 1024}
-      message: {type: string, maxLength: 4096}
-{{- end }}
-
-{{- /* A failed step's or run's class in yoink's failure catalog(internal/failure), as a Kubernetes reason. */}}
-{{- define "yoink.failureReason" -}}
-{type: string, maxLength: 64, pattern: '^[A-Z][A-Za-z]*$'}
-{{- end }}
-
-{{- /* A run's request does not change once it is made, but for one stop, which a person may add once (yoink's
-spec.stop): a CEL rule on the spec of a Backup or a Restore over every other field it declares, the list given,
-each present before exactly when after and then equal. The chart's tests check the list against the declared fields. */}}
-{{- define "yoink.celRequestUnchanged" -}}
-{{- range $i, $f := . }}{{ if $i }} && {{ end }}(has(self.{{ $f }}) ? has(oldSelf.{{ $f }}) && self.{{ $f }} == oldSelf.{{ $f }} : !has(oldSelf.{{ $f }})){{ end }} &&
-(!has(oldSelf.stop) || (has(self.stop) && self.stop == oldSelf.stop))
-{{- end }}
-
-{{- /* A request to stop a running Backup or Restore (yoink's spec.stop): who asked, as admission stamps them
-(yoink-run-stopper), and why. */}}
-{{- define "yoink.runStop" -}}
-stop:
-  type: object
-  description: >-
-    A person's request to stop the run, added once while it runs: the coordinator ends the running step, removes what
-    the run made and records the run as Stopped by them. requestedBy is the person as the API server authenticated
-    them; admission stamps it and refuses another.
-  properties:
-    requestedBy: {type: string, minLength: 1, maxLength: 256}
-    reason: {type: string, maxLength: 1024}
-{{- end }}
 
 {{- /* The store kinds as yoink reads them (values storeKinds), each kind and key required. */ -}}
 {{- define "yoink.storeKindsJson" -}}

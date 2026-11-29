@@ -1,0 +1,310 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: backups.backup.yoink-backup.org
+spec:
+  group: backup.yoink-backup.org
+  names:
+    kind: Backup
+    listKind: BackupList
+    plural: backups
+    singular: backup
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.dataSetRef.name
+      name: Data set
+      type: string
+    - jsonPath: .spec.trigger
+      name: Trigger
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha2
+    schema:
+      openAPIV3Schema:
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              dataSetRef:
+                description: The DataSet of this namespace whose registered procedure
+                  the run captures.
+                properties:
+                  name:
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+              reason:
+                description: Why the person asked for this backup, in their words.
+                maxLength: 1024
+                type: string
+              requestedBy:
+                description: |-
+                  A request's: the Kubernetes username of the person who asked for it, as the API server authenticated them;
+                  admission stamps it (yoink-run-requester) and refuses another (yoink-run-requests).
+                maxLength: 256
+                minLength: 1
+                type: string
+              schedule:
+                description: |-
+                  A scheduled Backup's: the tier's slot it captures, the tier and its cadence as the tier names it, which the
+                  coordinator's scheduler records.
+                properties:
+                  every:
+                    maxLength: 16
+                    minLength: 2
+                    type: string
+                  slot:
+                    format: date-time
+                    type: string
+                  tier:
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - every
+                - slot
+                - tier
+                type: object
+              stop:
+                description: |-
+                  A person's request to stop the run, added once while it runs: the coordinator ends the running step, removes
+                  what the run made and records the run as Stopped by them. requestedBy is the person as the API server
+                  authenticated them; admission stamps it and refuses another.
+                properties:
+                  reason:
+                    maxLength: 1024
+                    type: string
+                  requestedBy:
+                    maxLength: 256
+                    minLength: 1
+                    type: string
+                type: object
+              trigger:
+                enum:
+                - schedule
+                - request
+                type: string
+            required:
+            - dataSetRef
+            - trigger
+            type: object
+            x-kubernetes-validations:
+            - message: A Backup's request does not change once it is made; a stop
+                is added once.
+              rule: '(has(self.dataSetRef) ? has(oldSelf.dataSetRef) && self.dataSetRef
+                == oldSelf.dataSetRef : !has(oldSelf.dataSetRef)) && (has(self.trigger)
+                ? has(oldSelf.trigger) && self.trigger == oldSelf.trigger : !has(oldSelf.trigger))
+                && (has(self.requestedBy) ? has(oldSelf.requestedBy) && self.requestedBy
+                == oldSelf.requestedBy : !has(oldSelf.requestedBy)) && (has(self.reason)
+                ? has(oldSelf.reason) && self.reason == oldSelf.reason : !has(oldSelf.reason))
+                && (has(self.schedule) ? has(oldSelf.schedule) && self.schedule ==
+                oldSelf.schedule : !has(oldSelf.schedule)) && (!has(oldSelf.stop)
+                || (has(self.stop) && self.stop == oldSelf.stop))'
+            - message: Only a scheduled Backup names its tier's slot.
+              rule: '!has(self.schedule) || self.trigger == ''schedule'''
+            - message: A Backup is stopped once it runs, never made stopped.
+              optionalOldSelf: true
+              rule: '!has(self.stop) || oldSelf.hasValue()'
+          status:
+            properties:
+              catalog:
+                pattern: ^sha256:[0-9a-f]{64}$
+                type: string
+              finishedAt:
+                format: date-time
+                type: string
+              message:
+                maxLength: 32768
+                type: string
+              phase:
+                description: |-
+                  Captured once every capture step succeeded; Succeeded once the point is sealed; Stopped once a person's stop
+                  ended it.
+                enum:
+                - Running
+                - Captured
+                - Succeeded
+                - Failed
+                - Stopped
+                type: string
+              point:
+                description: |-
+                  The sealed point: its ID (its manifest's SHA-256, which a Restore's recoveryPointRef names), the repository
+                  run that holds it and its plaintext size.
+                properties:
+                  bytes:
+                    minimum: 0
+                    type: integer
+                  id:
+                    pattern: ^sha256:[0-9a-f]{64}$
+                    type: string
+                  run:
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - bytes
+                - run
+                type: object
+              reason:
+                maxLength: 64
+                pattern: ^[A-Z][A-Za-z]*$
+                type: string
+              startedAt:
+                format: date-time
+                type: string
+              steps:
+                items:
+                  properties:
+                    attempt:
+                      minimum: 1
+                      type: integer
+                    attempts:
+                      description: |-
+                        The Pods that ran the step: where and when, and the container that ended it with its exit code, signal and
+                        reason (OOMKilled), the reason it waits (ImagePullBackOff) or the Pod's own (Evicted, the Job's
+                        DeadlineExceeded).
+                      items:
+                        properties:
+                          container:
+                            maxLength: 63
+                            type: string
+                          exitCode:
+                            format: int32
+                            type: integer
+                          finishedAt:
+                            format: date-time
+                            type: string
+                          message:
+                            maxLength: 4096
+                            type: string
+                          node:
+                            maxLength: 253
+                            type: string
+                          pod:
+                            maxLength: 253
+                            type: string
+                          reason:
+                            maxLength: 1024
+                            type: string
+                          signal:
+                            format: int32
+                            type: integer
+                          startedAt:
+                            format: date-time
+                            type: string
+                        required:
+                        - pod
+                        type: object
+                      maxItems: 16
+                      type: array
+                    digest:
+                      pattern: ^sha256:[0-9a-f]{64}$
+                      type: string
+                    finishedAt:
+                      format: date-time
+                      type: string
+                    index:
+                      minimum: 1
+                      type: integer
+                    job:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    message:
+                      maxLength: 32768
+                      type: string
+                    outputs:
+                      additionalProperties:
+                        maxLength: 8192
+                        type: string
+                      maxProperties: 64
+                      type: object
+                    phase:
+                      enum:
+                      - capture
+                      - seal
+                      - restore
+                      - verify
+                      type: string
+                    reason:
+                      maxLength: 64
+                      pattern: ^[A-Z][A-Za-z]*$
+                      type: string
+                    startedAt:
+                      format: date-time
+                      type: string
+                    state:
+                      enum:
+                      - Prepared
+                      - Released
+                      - Succeeded
+                      - Failed
+                      - Stopped
+                      type: string
+                    stdout:
+                      properties:
+                        bytes:
+                          minimum: 0
+                          type: integer
+                        digest:
+                          pattern: ^sha256:[0-9a-f]{64}$
+                          type: string
+                        path:
+                          maxLength: 512
+                          type: string
+                      required:
+                      - bytes
+                      - digest
+                      - path
+                      type: object
+                  required:
+                  - attempt
+                  - index
+                  - job
+                  - phase
+                  - state
+                  type: object
+                maxItems: 512
+                type: array
+                x-kubernetes-list-map-keys:
+                - phase
+                - index
+                - attempt
+                x-kubernetes-list-type: map
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

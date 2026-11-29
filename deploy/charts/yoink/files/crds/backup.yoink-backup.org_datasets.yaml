@@ -1,0 +1,511 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: datasets.backup.yoink-backup.org
+spec:
+  group: backup.yoink-backup.org
+  names:
+    kind: DataSet
+    listKind: DataSetList
+    plural: datasets
+    singular: dataset
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.tier
+      name: Tier
+      type: string
+    - jsonPath: .status.interval
+      name: Interval
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="BackupSucceeded")].reason
+      name: Backup
+      type: string
+    - jsonPath: .status.lastBackup.finished
+      name: Last backup
+      type: date
+    - jsonPath: .status.conditions[?(@.type=="RestoreTestPassed")].reason
+      name: Restore test
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="LockCorrect")].reason
+      name: Lock
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha2
+    schema:
+      openAPIV3Schema:
+        description: |-
+          One data set of the backup platform, named after its store: the overrides of its tier's defaults, which the
+          consumer's chart renders, and the status the controller writes (its schedules, its last backup and restore
+          test).
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              inputs:
+                additionalProperties:
+                  properties:
+                    apiVersion:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    kind:
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                    name:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                  required:
+                  - apiVersion
+                  - kind
+                  - name
+                  type: object
+                maxProperties: 64
+                type: object
+              interval:
+                description: Between two backups, whole hours that divide a day; the
+                  tier's when unset.
+                enum:
+                - 1h
+                - 2h
+                - 3h
+                - 4h
+                - 6h
+                - 8h
+                - 12h
+                - 24h
+                type: string
+              procedureRef:
+                properties:
+                  kind:
+                    enum:
+                    - BackupProcedure
+                    - ClusterBackupProcedure
+                    type: string
+                  name:
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - kind
+                - name
+                type: object
+              restoreTest:
+                properties:
+                  interval:
+                    description: How often the restore is tested, daily or weekly;
+                      the tier's when unset.
+                    enum:
+                    - 24h
+                    - 168h
+                    type: string
+                  requireTables:
+                    description: Tables (schema.table, lower case) that a restored
+                      copy must hold rows in.
+                    items:
+                      pattern: ^[a-z_][a-z0-9_]{0,62}\.[a-z_][a-z0-9_]{0,62}$
+                      type: string
+                    maxItems: 32
+                    type: array
+                type: object
+              subjectRef:
+                properties:
+                  apiVersion:
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                  kind:
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                  name:
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - apiVersion
+                - kind
+                - name
+                type: object
+            required:
+            - procedureRef
+            - subjectRef
+            type: object
+            x-kubernetes-validations:
+            - message: Bind a subject and procedure together before declaring inputs.
+              rule: has(self.subjectRef) == has(self.procedureRef) && (!has(self.inputs)
+                || has(self.subjectRef))
+            - message: A procedure-bound DataSet uses platform policy and procedure
+                inputs.
+              rule: '!has(self.subjectRef) || !(has(self.interval) || has(self.restoreTest))'
+          status:
+            properties:
+              conditions:
+                items:
+                  properties:
+                    lastTransitionTime:
+                      format: date-time
+                      type: string
+                    message:
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      maxLength: 1024
+                      type: string
+                    status:
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      maxLength: 316
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              enrollment:
+                description: Registration decisions from the enrollment controller.
+                  Execution checks the current policy and grants.
+                properties:
+                  bindingRef:
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                  observedGeneration:
+                    format: int64
+                    type: integer
+                  policy:
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                  state:
+                    maxLength: 80
+                    minLength: 1
+                    type: string
+                  subjectUID:
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                  tier:
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - observedGeneration
+                - state
+                type: object
+              interval:
+                type: string
+              kind:
+                type: string
+              lastBackup:
+                description: The data set's newest backup Job as the controller saw
+                  it; never data, keys or tool output.
+                properties:
+                  failed:
+                    description: the step the backup failed at
+                    type: string
+                  finished:
+                    format: date-time
+                    type: string
+                  job:
+                    type: string
+                  phase:
+                    enum:
+                    - Running
+                    - Succeeded
+                    - Failed
+                    type: string
+                  run:
+                    description: the backup's run, as in the bucket
+                    type: string
+                  size:
+                    description: the backup's payload in bytes
+                    format: int64
+                    type: integer
+                  started:
+                    format: date-time
+                    type: string
+                required:
+                - job
+                - phase
+                type: object
+              lastRestoreTest:
+                description: The data set's newest restore-test Job as the controller
+                  saw it; never data, keys or tool output.
+                properties:
+                  backup:
+                    description: the backup it restored
+                    type: string
+                  failed:
+                    description: the checks that failed
+                    type: string
+                  finished:
+                    format: date-time
+                    type: string
+                  job:
+                    type: string
+                  phase:
+                    enum:
+                    - Running
+                    - Succeeded
+                    - Failed
+                    type: string
+                  run:
+                    description: the restore test's run, as in its record
+                    type: string
+                  started:
+                    format: date-time
+                    type: string
+                required:
+                - job
+                - phase
+                type: object
+              locations:
+                description: What the age reader found of the data set in each location;
+                  no object key.
+                items:
+                  properties:
+                    latestPoint:
+                      description: Presence of the newest published run's required
+                        parts in this site's current listing.
+                      properties:
+                        run:
+                          pattern: ^[0-9]{8}t[0-9]{6}z$
+                          type: string
+                        state:
+                          enum:
+                          - Visible
+                          - MissingParts
+                          - Unverified
+                          type: string
+                      required:
+                      - run
+                      - state
+                      type: object
+                    lockWrong:
+                      additionalProperties:
+                        format: int64
+                        type: integer
+                      description: kind (shorter, longer, mode, legal_hold) => objects
+                        whose lock is not their repository's
+                      type: object
+                    name:
+                      description: the region
+                      type: string
+                    newest:
+                      description: when its newest complete backup was stored
+                      format: date-time
+                      type: string
+                    run:
+                      description: that backup's run
+                      type: string
+                  required:
+                  - name
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              nextBackup:
+                description: |-
+                  When the next scheduled run is due and the tier rule that decides it: the tier, its cadence as the tier names
+                  it and, for a restore test, the rule's number in the tier's restoreTests (from 1) and the points it selects.
+                properties:
+                  at:
+                    format: date-time
+                    type: string
+                  every:
+                    maxLength: 16
+                    minLength: 2
+                    type: string
+                  rule:
+                    minimum: 1
+                    type: integer
+                  select:
+                    maxLength: 32
+                    minLength: 1
+                    type: string
+                  tier:
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - at
+                - every
+                - tier
+                type: object
+              nextRestoreTest:
+                description: |-
+                  When the next scheduled run is due and the tier rule that decides it: the tier, its cadence as the tier names
+                  it and, for a restore test, the rule's number in the tier's restoreTests (from 1) and the points it selects.
+                properties:
+                  at:
+                    format: date-time
+                    type: string
+                  every:
+                    maxLength: 16
+                    minLength: 2
+                    type: string
+                  rule:
+                    minimum: 1
+                    type: integer
+                  select:
+                    maxLength: 32
+                    minLength: 1
+                    type: string
+                  tier:
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - at
+                - every
+                - tier
+                type: object
+              observedGeneration:
+                format: int64
+                type: integer
+              restoreTestSchedule:
+                type: string
+              schedule:
+                type: string
+              skippedSlot:
+                description: |-
+                  A backup slot held up by an unfinished earlier run of the data set (blockedBy, a Backup): the current slot
+                  while its Backup waits (waitingSlot), or the newest slot that passed without one (skippedSlot).
+                properties:
+                  blockedBy:
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                  slot:
+                    format: date-time
+                    type: string
+                required:
+                - blockedBy
+                - slot
+                type: object
+              store:
+                description: |-
+                  What the data set's store serves and keeps beside it, for a kind whose store keeps restore copies, as the
+                  platform reads it from what the store declares and requests, never from a status the store's provisioner
+                  writes. Database names only.
+                properties:
+                  copies:
+                    description: The restore copies the store keeps beside its declared
+                      database.
+                    items:
+                      properties:
+                        created:
+                          description: the restore's request, from the copy's name
+                          format: date-time
+                          type: string
+                        database:
+                          type: string
+                        ready:
+                          description: its database and the store's user's privilege
+                            on it exist
+                          type: boolean
+                      required:
+                      - database
+                      type: object
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - database
+                    x-kubernetes-list-type: map
+                  declared:
+                    description: the database the store declares
+                    type: string
+                  release:
+                    description: The release of a copy the store follows, until a
+                      later one.
+                    properties:
+                      database:
+                        type: string
+                      state:
+                        enum:
+                        - Adopting
+                        - Deleting
+                        - Released
+                        type: string
+                    required:
+                    - database
+                    - state
+                    type: object
+                  served:
+                    description: |-
+                      the database the store serves: the declared one, a copy, or unknown while the store does not say (its Synced
+                      condition is not True)
+                    type: string
+                type: object
+              tier:
+                type: string
+              waitingSlot:
+                description: |-
+                  A backup slot held up by an unfinished earlier run of the data set (blockedBy, a Backup): the current slot
+                  while its Backup waits (waitingSlot), or the newest slot that passed without one (skippedSlot).
+                properties:
+                  blockedBy:
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                  slot:
+                    format: date-time
+                    type: string
+                required:
+                - blockedBy
+                - slot
+                type: object
+            type: object
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: A procedure-bound DataSet must retain its subject.
+          rule: '!has(oldSelf.spec) || !has(oldSelf.spec.subjectRef) || (has(self.spec)
+            && has(self.spec.subjectRef) && self.spec.subjectRef == oldSelf.spec.subjectRef)'
+    served: true
+    storage: true
+    subresources:
+      status: {}

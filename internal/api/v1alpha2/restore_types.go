@@ -1,0 +1,346 @@
+package v1alpha2
+
+import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+// One person's request to restore a data set of this namespace, created with their own token so that the
+// cluster's access rules decide and its audit log names them: a drill or a copy beside the live data. Its status
+// shows the restore's steps and where its record lies.
+//
+// +kubebuilder:object:root=true
+// +kubebuilder:resource:scope=Namespaced,path=restores,singular=restore
+// +kubebuilder:subresource:status
+// +kubebuilder:printcolumn:name="Data set",type=string,JSONPath=`.spec.dataSetRef.name`
+// +kubebuilder:printcolumn:name="Mode",type=string,JSONPath=`.spec.mode`
+// +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
+// +kubebuilder:printcolumn:name="Backup",type=string,JSONPath=`.status.backup`
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
+type Restore struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	// +required
+	Spec RestoreSpec `json:"spec"`
+	// +optional
+	Status *RestoreStatus `json:"status,omitempty"`
+}
+
+// RestoreList is a list of Restore objects.
+//
+// +kubebuilder:object:root=true
+type RestoreList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+
+	// Items are the listed objects.
+	Items []Restore `json:"items"`
+}
+
+// ---
+// RestoreSpec is a part of the Restore schema.
+// +kubebuilder:validation:XValidation:rule=`(has(self.dataSetRef) ? has(oldSelf.dataSetRef) && self.dataSetRef == oldSelf.dataSetRef : !has(oldSelf.dataSetRef)) && (has(self.authorization) ? has(oldSelf.authorization) && self.authorization == oldSelf.authorization : !has(oldSelf.authorization)) && (has(self.recoveryPointRef) ? has(oldSelf.recoveryPointRef) && self.recoveryPointRef == oldSelf.recoveryPointRef : !has(oldSelf.recoveryPointRef)) && (has(self.target) ? has(oldSelf.target) && self.target == oldSelf.target : !has(oldSelf.target)) && (has(self.dataSet) ? has(oldSelf.dataSet) && self.dataSet == oldSelf.dataSet : !has(oldSelf.dataSet)) && (has(self.kind) ? has(oldSelf.kind) && self.kind == oldSelf.kind : !has(oldSelf.kind)) && (has(self.mode) ? has(oldSelf.mode) && self.mode == oldSelf.mode : !has(oldSelf.mode)) && (has(self.requestedBy) ? has(oldSelf.requestedBy) && self.requestedBy == oldSelf.requestedBy : !has(oldSelf.requestedBy)) && (has(self.reason) ? has(oldSelf.reason) && self.reason == oldSelf.reason : !has(oldSelf.reason)) && (has(self.from) ? has(oldSelf.from) && self.from == oldSelf.from : !has(oldSelf.from)) && (has(self.at) ? has(oldSelf.at) && self.at == oldSelf.at : !has(oldSelf.at)) && (has(self.schedule) ? has(oldSelf.schedule) && self.schedule == oldSelf.schedule : !has(oldSelf.schedule)) && (!has(oldSelf.stop) || (has(self.stop) && self.stop == oldSelf.stop))`,message=`a Restore's request does not change once it is made; a stop is added once`
+// +kubebuilder:validation:XValidation:rule=`!has(self.stop) || has(self.dataSetRef)`,message=`only a procedure Restore, which the coordinator runs, can be stopped`
+// +kubebuilder:validation:XValidation:rule=`!has(self.stop) || oldSelf.hasValue()`,message=`a Restore is stopped once it runs, never made stopped`,optionalOldSelf=true
+// +kubebuilder:validation:XValidation:rule=`!has(self.schedule) || (has(self.dataSetRef) && self.mode == 'drill')`,message=`only a procedure restore test names the tier rule that scheduled it`
+// +kubebuilder:validation:XValidation:rule=`!has(self.kind) && !has(self.dataSet) && !has(self.at) && !has(self.from) && !has(self.requestedBy) && has(self.recoveryPointRef) != (self.mode == 'into') && has(self.target) == (self.mode == 'into')`,message=`A Restore names a DataSet and either its recovery point (drill, beside) or its target (into); the earlier engine's fields stay on its retained Restores only.`
+// +kubebuilder:validation:XValidation:rule=`has(self.authorization) || oldSelf.hasValue()`,message=`New procedure restores require the source identities and requester recorded during admission.`,optionalOldSelf=true
+type RestoreSpec struct {
+	// The newest backup that began at or before this time is restored; the newest when unset.
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	At string `json:"at,omitempty"`
+	// Original source and requester recorded by admission. Required on new procedure requests.
+	// +optional
+	Authorization *RestoreAuthorization `json:"authorization,omitempty"`
+	// The earlier engine's data set, kept on its retained Restores only.
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +kubebuilder:validation:MaxLength=63
+	// +optional
+	DataSet string `json:"dataSet,omitempty"`
+	// +required
+	DataSetRef RestoreDataSetRef `json:"dataSetRef"`
+	// The earlier engine's switch-back or release: the copy it left, kept on its retained Restores only.
+	// +kubebuilder:validation:Pattern=`^[a-z0-9_]+_r[0-9]{8}t[0-9]{6}z$`
+	// +kubebuilder:validation:MaxLength=63
+	// +optional
+	From string `json:"from,omitempty"`
+	// The earlier engine's data set kind, kept on its retained Restores only.
+	// +kubebuilder:validation:MaxLength=63
+	// +optional
+	Kind string `json:"kind,omitempty"`
+	// drill restores into an isolated target and deletes it; beside restores into a new copy beside the live data;
+	// into, where offered, restores into another existing store on a person's request.
+	// +kubebuilder:validation:Enum="drill";"beside";"into"
+	// +required
+	Mode string `json:"mode,omitempty"`
+	// Why the person asked for this restore, in their words.
+	// +kubebuilder:validation:MaxLength=1024
+	// +optional
+	Reason string `json:"reason,omitempty"`
+	// +optional
+	RecoveryPointRef *RestoreRecoveryPointRef `json:"recoveryPointRef,omitempty"`
+	// The earlier engine's store request's requester, kept on its retained Restores only. A procedure Restore
+	// records its requester in authorization.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=256
+	// +optional
+	RequestedBy string `json:"requestedBy,omitempty"`
+	// A scheduled restore test's: the tier rule that started it, which the coordinator's scheduler records and
+	// records the slot, the tier, the rule's number in its restoreTests (from 1), its cadence as the tier names it
+	// and the points it selects.
+	// +optional
+	Schedule *RestoreSchedule `json:"schedule,omitempty"`
+	// A person's request to stop the run, added once while it runs: the coordinator ends the running step, removes
+	// what the run made and records the run as Stopped by them. requestedBy is the person as the API server
+	// authenticated them; admission stamps it and refuses another.
+	// +optional
+	Stop *BackupStop `json:"stop,omitempty"`
+	// An into's target: another existing, empty store of the namespace, of a kind the data set's procedure restores
+	// into (spec.into), which receives a final point the coordinator takes first. The person needs the right to
+	// update both stores; admission records the target it found here, and the coordinator writes into the object of
+	// targetUID only.
+	// +optional
+	Target *RestoreAuthorizationStore `json:"target,omitempty"`
+}
+
+// Original source and requester recorded by admission. Required on new procedure requests.
+type RestoreAuthorization struct {
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	Cluster string `json:"cluster,omitempty"`
+	// +kubebuilder:validation:Minimum=1
+	// +required
+	DataSetGeneration int64 `json:"dataSetGeneration,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +required
+	DataSetUID string `json:"dataSetUID,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=1024
+	// +required
+	RequestedBy string `json:"requestedBy,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=256
+	// +optional
+	RequesterUID string `json:"requesterUID,omitempty"`
+	// The store the Restore restores into, its data set's identity with the cluster and the namespace, and a point
+	// of an earlier registration of the same store restores into it again.
+	// +optional
+	Store *RestoreAuthorizationStore `json:"store,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +required
+	SubjectUID string `json:"subjectUID,omitempty"`
+	// An into's target: another existing, empty store of the namespace, of a kind the data set's procedure restores
+	// into (spec.into), which receives a final point the coordinator takes first. The person needs the right to
+	// update both stores; admission records the target it found here, and the coordinator writes into the object of
+	// targetUID only.
+	// +optional
+	Target *RestoreAuthorizationStore `json:"target,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +optional
+	TargetUID string `json:"targetUID,omitempty"`
+}
+
+// The store the Restore restores into, its data set's identity with the cluster and the namespace, and a point
+// of an earlier registration of the same store restores into it again.
+type RestoreAuthorizationStore struct {
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=316
+	// +required
+	APIVersion string `json:"apiVersion,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +required
+	Kind string `json:"kind,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	Name string `json:"name,omitempty"`
+}
+
+// ---
+// RestoreDataSetRef is a part of the Restore schema.
+type RestoreDataSetRef struct {
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	Name string `json:"name,omitempty"`
+}
+
+// ---
+// RestoreRecoveryPointRef is a part of the Restore schema.
+type RestoreRecoveryPointRef struct {
+	// +kubebuilder:validation:Pattern=`^[^[:space:][:cntrl:]]+$`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=256
+	// +required
+	ID string `json:"id,omitempty"`
+}
+
+// A scheduled restore test's: the tier rule that started it, which the coordinator's scheduler records and
+// records the slot, the tier, the rule's number in its restoreTests (from 1), its cadence as the tier names it
+// and the points it selects.
+type RestoreSchedule struct {
+	// +kubebuilder:validation:MinLength=2
+	// +kubebuilder:validation:MaxLength=16
+	// +required
+	Every string `json:"every,omitempty"`
+	// +kubebuilder:validation:Minimum=1
+	// +required
+	Rule int `json:"rule,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=32
+	// +required
+	Select string `json:"select,omitempty"`
+	// +kubebuilder:validation:Format=date-time
+	// +required
+	Slot string `json:"slot,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	Tier string `json:"tier,omitempty"`
+}
+
+// ---
+// RestoreStatus is a part of the Restore schema.
+type RestoreStatus struct {
+	// the run of the backup it restores
+	// +optional
+	Backup string `json:"backup,omitempty"`
+	// an into's: what its steps checked, the string outputs of its into steps by name
+	// +kubebuilder:validation:MaxProperties=64
+	// +optional
+	Checked map[string]RestoreCheckedValue `json:"checked,omitempty"`
+	// +listType=map
+	// +listMapKey=type
+	// +optional
+	Conditions []Condition `json:"conditions,omitempty"`
+	// an into's: the Backup it took of its data set before it restores
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	FinalBackup string `json:"finalBackup,omitempty"`
+	// an into's: the point its final Backup sealed, which it restores
+	// +kubebuilder:validation:MaxLength=256
+	// +optional
+	FinalPoint string `json:"finalPoint,omitempty"`
+	// The platform's check, from inside each target service before any restore step ran, that DNS, the API server,
+	// the provider's API and object storage were unreachable and no ServiceAccount token was mounted; a failed check
+	// fails the Restore as TargetNotIsolated. Names and addresses, never tool output.
+	// +optional
+	Isolation *RestoreIsolation `json:"isolation,omitempty"`
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+	// +optional
+	Phase string `json:"phase,omitempty"`
+	// the registration (DataSet UID) the restored point came from
+	// +kubebuilder:validation:MaxLength=128
+	// +optional
+	PointDataSetUID string `json:"pointDataSetUID,omitempty"`
+	// the record's key in the records' repository
+	// +optional
+	Record string `json:"record,omitempty"`
+	// the restore's run, as in its record
+	// +optional
+	Run string `json:"run,omitempty"`
+	// The restore's steps, by whoever does them; names and counts, never data, keys or tool output.
+	// +listType=map
+	// +listMapKey=name
+	// +optional
+	Steps []RestoreStep `json:"steps,omitempty"`
+	// the database beside the live one
+	// +optional
+	Target string `json:"target,omitempty"`
+}
+
+// ---
+// RestoreCheckedValue is a part of the Restore schema.
+// +kubebuilder:validation:MaxLength=1024
+type RestoreCheckedValue string
+
+// The platform's check, from inside each target service before any restore step ran, that DNS, the API server,
+// the provider's API and object storage were unreachable and no ServiceAccount token was mounted; a failed check
+// fails the Restore as TargetNotIsolated. Names and addresses, never tool output.
+type RestoreIsolation struct {
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	CheckedAt string `json:"checkedAt,omitempty"`
+	// +kubebuilder:validation:MaxItems=256
+	// +optional
+	Checks []RestoreIsolationCheck `json:"checks,omitempty"`
+	// +kubebuilder:validation:MaxLength=4096
+	// +optional
+	Message string `json:"message,omitempty"`
+	// +kubebuilder:validation:Enum="Isolated";"NotIsolated"
+	// +optional
+	Result string `json:"result,omitempty"`
+}
+
+// ---
+// RestoreIsolationCheck is a part of the Restore schema.
+type RestoreIsolationCheck struct {
+	// +kubebuilder:validation:MaxLength=300
+	// +optional
+	Address string `json:"address,omitempty"`
+	// +kubebuilder:validation:MaxLength=63
+	// +required
+	Name string `json:"name,omitempty"`
+	// +kubebuilder:validation:Enum="unreachable";"reached";"error";"absent";"present"
+	// +required
+	Result string `json:"result,omitempty"`
+	// +kubebuilder:validation:MaxLength=63
+	// +required
+	Service string `json:"service,omitempty"`
+}
+
+// ---
+// RestoreStep is a part of the Restore schema.
+type RestoreStep struct {
+	// The Pods that ran the step: where and when, and the container that ended it with its exit code, signal and
+	// reason (OOMKilled), the reason it waits (ImagePullBackOff) or the Pod's own (Evicted, the Job's
+	// DeadlineExceeded).
+	// +kubebuilder:validation:MaxItems=16
+	// +optional
+	Attempts []BackupStepAttempt `json:"attempts,omitempty"`
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	Finished string `json:"finished,omitempty"`
+	// +kubebuilder:validation:MaxLength=1024
+	// +optional
+	Message string `json:"message,omitempty"`
+	// +kubebuilder:validation:MaxLength=63
+	// +required
+	Name string `json:"name,omitempty"`
+	// +kubebuilder:validation:Pattern=`^[A-Z][A-Za-z]*$`
+	// +kubebuilder:validation:MaxLength=64
+	// +optional
+	Reason string `json:"reason,omitempty"`
+	// the image the step ran in place of its point's frozen one, which its runtime declares replaced
+	// +optional
+	Runtime *RestoreStepRuntime `json:"runtime,omitempty"`
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	Started string `json:"started,omitempty"`
+	// +kubebuilder:validation:Enum="Running";"Succeeded";"Failed";"Stopped"
+	// +required
+	State string `json:"state,omitempty"`
+}
+
+// the image the step ran in place of its point's frozen one, which its runtime declares replaced
+type RestoreStepRuntime struct {
+	// +kubebuilder:validation:MaxLength=71
+	// +optional
+	Digest string `json:"digest,omitempty"`
+	// +kubebuilder:validation:MaxLength=1024
+	// +optional
+	Reason string `json:"reason,omitempty"`
+	// +kubebuilder:validation:MaxLength=71
+	// +optional
+	Replaces string `json:"replaces,omitempty"`
+}
+
+func init() {
+	knownTypes = append(knownTypes, &Restore{}, &RestoreList{})
+}

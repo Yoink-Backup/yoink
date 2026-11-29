@@ -1,0 +1,102 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: retentionstrategies.backup.yoink-backup.org
+spec:
+  group: backup.yoink-backup.org
+  names:
+    kind: RetentionStrategy
+    listKind: RetentionStrategyList
+    plural: retentionstrategies
+    singular: retentionstrategy
+  scope: Cluster
+  versions:
+  - name: v1alpha2
+    schema:
+      openAPIV3Schema:
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              engine:
+                enum:
+                - calendar/v1
+                type: string
+              timezone:
+                enum:
+                - UTC
+                type: string
+              windows:
+                items:
+                  properties:
+                    copies:
+                      items:
+                        maxLength: 63
+                        minLength: 1
+                        type: string
+                      maxItems: 16
+                      minItems: 1
+                      type: array
+                      x-kubernetes-list-type: set
+                    keepFor:
+                      description: Requested recovery window. Independent data-class
+                        disposal ceilings still apply.
+                      pattern: ^[1-9][0-9]{0,5}(h|d|y)$
+                      type: string
+                    select:
+                      properties:
+                        everySealedPoint:
+                          enum:
+                          - true
+                          type: boolean
+                        firstSealedIn:
+                          enum:
+                          - calendarDay
+                          - calendarWeek
+                          - calendarMonth
+                          - calendarYear
+                          type: string
+                      type: object
+                      x-kubernetes-validations:
+                      - message: Select all sealed points or the first sealed point
+                          of each period.
+                        rule: has(self.everySealedPoint) != has(self.firstSealedIn)
+                  required:
+                  - copies
+                  - keepFor
+                  - select
+                  type: object
+                maxItems: 64
+                minItems: 1
+                type: array
+            required:
+            - engine
+            - windows
+            type: object
+            x-kubernetes-validations:
+            - message: Calendar selections require an explicit timezone.
+              rule: self.windows.all(w, !has(w.select.firstSealedIn) || has(self.timezone))
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true

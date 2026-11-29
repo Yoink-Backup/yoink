@@ -1,0 +1,109 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: backuptiers.backup.yoink-backup.org
+spec:
+  group: backup.yoink-backup.org
+  names:
+    kind: BackupTier
+    listKind: BackupTierList
+    plural: backuptiers
+    singular: backuptier
+  scope: Cluster
+  versions:
+  - name: v1alpha2
+    schema:
+      openAPIV3Schema:
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              captureEvery:
+                pattern: ^[1-9][0-9]{0,5}(m|h|d)$
+                type: string
+              planRef:
+                maxLength: 253
+                minLength: 1
+                type: string
+              requiredDomainsByAge:
+                items:
+                  properties:
+                    min:
+                      maximum: 16
+                      minimum: 1
+                      type: integer
+                    through:
+                      pattern: ^[1-9][0-9]{0,5}(h|d|y)$
+                      type: string
+                  required:
+                  - min
+                  - through
+                  type: object
+                maxItems: 32
+                minItems: 1
+                type: array
+                x-kubernetes-list-map-keys:
+                - through
+                x-kubernetes-list-type: map
+              restoreTests:
+                items:
+                  properties:
+                    copies:
+                      enum:
+                      - onlineOnly
+                      type: string
+                    every:
+                      pattern: ^[1-9][0-9]{0,5}(m|h|d)$
+                      type: string
+                    select:
+                      items:
+                        enum:
+                        - latest
+                        - oldest
+                        type: string
+                      maxItems: 2
+                      minItems: 1
+                      type: array
+                      x-kubernetes-list-type: set
+                  required:
+                  - copies
+                  - every
+                  - select
+                  type: object
+                maxItems: 32
+                minItems: 1
+                type: array
+              retentionRef:
+                maxLength: 253
+                minLength: 1
+                type: string
+            required:
+            - captureEvery
+            - planRef
+            - restoreTests
+            - retentionRef
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true

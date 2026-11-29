@@ -1,0 +1,540 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: restores.backup.yoink-backup.org
+spec:
+  group: backup.yoink-backup.org
+  names:
+    kind: Restore
+    listKind: RestoreList
+    plural: restores
+    singular: restore
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.dataSetRef.name
+      name: Data set
+      type: string
+    - jsonPath: .spec.mode
+      name: Mode
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .status.backup
+      name: Backup
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha2
+    schema:
+      openAPIV3Schema:
+        description: |-
+          One person's request to restore a data set of this namespace, created with their own token so that the
+          cluster's access rules decide and its audit log names them: a drill or a copy beside the live data. Its status
+          shows the restore's steps and where its record lies.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              at:
+                description: The newest backup that began at or before this time is
+                  restored; the newest when unset.
+                format: date-time
+                type: string
+              authorization:
+                description: Original source and requester recorded by admission.
+                  Required on new procedure requests.
+                properties:
+                  cluster:
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                  dataSetGeneration:
+                    format: int64
+                    minimum: 1
+                    type: integer
+                  dataSetUID:
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                  requestedBy:
+                    maxLength: 1024
+                    minLength: 1
+                    type: string
+                  requesterUID:
+                    maxLength: 256
+                    minLength: 1
+                    type: string
+                  store:
+                    description: |-
+                      The store the Restore restores into, its data set's identity with the cluster and the namespace, and a point
+                      of an earlier registration of the same store restores into it again.
+                    properties:
+                      apiVersion:
+                        maxLength: 316
+                        minLength: 1
+                        type: string
+                      kind:
+                        maxLength: 63
+                        minLength: 1
+                        type: string
+                      name:
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                    required:
+                    - apiVersion
+                    - kind
+                    - name
+                    type: object
+                  subjectUID:
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                  target:
+                    description: |-
+                      An into's target: another existing, empty store of the namespace, of a kind the data set's procedure restores
+                      into (spec.into), which receives a final point the coordinator takes first. The person needs the right to
+                      update both stores; admission records the target it found here, and the coordinator writes into the object of
+                      targetUID only.
+                    properties:
+                      apiVersion:
+                        maxLength: 316
+                        minLength: 1
+                        type: string
+                      kind:
+                        maxLength: 63
+                        minLength: 1
+                        type: string
+                      name:
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                    required:
+                    - apiVersion
+                    - kind
+                    - name
+                    type: object
+                  targetUID:
+                    maxLength: 128
+                    minLength: 1
+                    type: string
+                required:
+                - cluster
+                - dataSetGeneration
+                - dataSetUID
+                - requestedBy
+                - subjectUID
+                type: object
+              dataSet:
+                description: The earlier engine's data set, kept on its retained Restores
+                  only.
+                maxLength: 63
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                type: string
+              dataSetRef:
+                properties:
+                  name:
+                    maxLength: 253
+                    minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                    type: string
+                required:
+                - name
+                type: object
+              from:
+                description: 'The earlier engine''s switch-back or release: the copy
+                  it left, kept on its retained Restores only.'
+                maxLength: 63
+                pattern: ^[a-z0-9_]+_r[0-9]{8}t[0-9]{6}z$
+                type: string
+              kind:
+                description: The earlier engine's data set kind, kept on its retained
+                  Restores only.
+                maxLength: 63
+                type: string
+              mode:
+                description: |-
+                  drill restores into an isolated target and deletes it; beside restores into a new copy beside the live data;
+                  into, where offered, restores into another existing store on a person's request.
+                enum:
+                - drill
+                - beside
+                - into
+                type: string
+              reason:
+                description: Why the person asked for this restore, in their words.
+                maxLength: 1024
+                type: string
+              recoveryPointRef:
+                properties:
+                  id:
+                    maxLength: 256
+                    minLength: 1
+                    pattern: ^[^[:space:][:cntrl:]]+$
+                    type: string
+                required:
+                - id
+                type: object
+              requestedBy:
+                description: |-
+                  The earlier engine's store request's requester, kept on its retained Restores only. A procedure Restore
+                  records its requester in authorization.
+                maxLength: 256
+                minLength: 1
+                type: string
+              schedule:
+                description: |-
+                  A scheduled restore test's: the tier rule that started it, which the coordinator's scheduler records and
+                  records the slot, the tier, the rule's number in its restoreTests (from 1), its cadence as the tier names it
+                  and the points it selects.
+                properties:
+                  every:
+                    maxLength: 16
+                    minLength: 2
+                    type: string
+                  rule:
+                    minimum: 1
+                    type: integer
+                  select:
+                    maxLength: 32
+                    minLength: 1
+                    type: string
+                  slot:
+                    format: date-time
+                    type: string
+                  tier:
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - every
+                - rule
+                - select
+                - slot
+                - tier
+                type: object
+              stop:
+                description: |-
+                  A person's request to stop the run, added once while it runs: the coordinator ends the running step, removes
+                  what the run made and records the run as Stopped by them. requestedBy is the person as the API server
+                  authenticated them; admission stamps it and refuses another.
+                properties:
+                  reason:
+                    maxLength: 1024
+                    type: string
+                  requestedBy:
+                    maxLength: 256
+                    minLength: 1
+                    type: string
+                type: object
+              target:
+                description: |-
+                  An into's target: another existing, empty store of the namespace, of a kind the data set's procedure restores
+                  into (spec.into), which receives a final point the coordinator takes first. The person needs the right to
+                  update both stores; admission records the target it found here, and the coordinator writes into the object of
+                  targetUID only.
+                properties:
+                  apiVersion:
+                    maxLength: 316
+                    minLength: 1
+                    type: string
+                  kind:
+                    maxLength: 63
+                    minLength: 1
+                    type: string
+                  name:
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - apiVersion
+                - kind
+                - name
+                type: object
+            required:
+            - dataSetRef
+            - mode
+            type: object
+            x-kubernetes-validations:
+            - message: a Restore's request does not change once it is made; a stop
+                is added once
+              rule: '(has(self.dataSetRef) ? has(oldSelf.dataSetRef) && self.dataSetRef
+                == oldSelf.dataSetRef : !has(oldSelf.dataSetRef)) && (has(self.authorization)
+                ? has(oldSelf.authorization) && self.authorization == oldSelf.authorization
+                : !has(oldSelf.authorization)) && (has(self.recoveryPointRef) ? has(oldSelf.recoveryPointRef)
+                && self.recoveryPointRef == oldSelf.recoveryPointRef : !has(oldSelf.recoveryPointRef))
+                && (has(self.target) ? has(oldSelf.target) && self.target == oldSelf.target
+                : !has(oldSelf.target)) && (has(self.dataSet) ? has(oldSelf.dataSet)
+                && self.dataSet == oldSelf.dataSet : !has(oldSelf.dataSet)) && (has(self.kind)
+                ? has(oldSelf.kind) && self.kind == oldSelf.kind : !has(oldSelf.kind))
+                && (has(self.mode) ? has(oldSelf.mode) && self.mode == oldSelf.mode
+                : !has(oldSelf.mode)) && (has(self.requestedBy) ? has(oldSelf.requestedBy)
+                && self.requestedBy == oldSelf.requestedBy : !has(oldSelf.requestedBy))
+                && (has(self.reason) ? has(oldSelf.reason) && self.reason == oldSelf.reason
+                : !has(oldSelf.reason)) && (has(self.from) ? has(oldSelf.from) &&
+                self.from == oldSelf.from : !has(oldSelf.from)) && (has(self.at) ?
+                has(oldSelf.at) && self.at == oldSelf.at : !has(oldSelf.at)) && (has(self.schedule)
+                ? has(oldSelf.schedule) && self.schedule == oldSelf.schedule : !has(oldSelf.schedule))
+                && (!has(oldSelf.stop) || (has(self.stop) && self.stop == oldSelf.stop))'
+            - message: only a procedure Restore, which the coordinator runs, can be
+                stopped
+              rule: '!has(self.stop) || has(self.dataSetRef)'
+            - message: a Restore is stopped once it runs, never made stopped
+              optionalOldSelf: true
+              rule: '!has(self.stop) || oldSelf.hasValue()'
+            - message: only a procedure restore test names the tier rule that scheduled
+                it
+              rule: '!has(self.schedule) || (has(self.dataSetRef) && self.mode ==
+                ''drill'')'
+            - message: A Restore names a DataSet and either its recovery point (drill,
+                beside) or its target (into); the earlier engine's fields stay on
+                its retained Restores only.
+              rule: '!has(self.kind) && !has(self.dataSet) && !has(self.at) && !has(self.from)
+                && !has(self.requestedBy) && has(self.recoveryPointRef) != (self.mode
+                == ''into'') && has(self.target) == (self.mode == ''into'')'
+            - message: New procedure restores require the source identities and requester
+                recorded during admission.
+              optionalOldSelf: true
+              rule: has(self.authorization) || oldSelf.hasValue()
+          status:
+            properties:
+              backup:
+                description: the run of the backup it restores
+                type: string
+              checked:
+                additionalProperties:
+                  maxLength: 1024
+                  type: string
+                description: 'an into''s: what its steps checked, the string outputs
+                  of its into steps by name'
+                maxProperties: 64
+                type: object
+              conditions:
+                items:
+                  properties:
+                    lastTransitionTime:
+                      format: date-time
+                      type: string
+                    message:
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      maxLength: 1024
+                      type: string
+                    status:
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      maxLength: 316
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              finalBackup:
+                description: 'an into''s: the Backup it took of its data set before
+                  it restores'
+                maxLength: 253
+                type: string
+              finalPoint:
+                description: 'an into''s: the point its final Backup sealed, which
+                  it restores'
+                maxLength: 256
+                type: string
+              isolation:
+                description: |-
+                  The platform's check, from inside each target service before any restore step ran, that DNS, the API server,
+                  the provider's API and object storage were unreachable and no ServiceAccount token was mounted; a failed check
+                  fails the Restore as TargetNotIsolated. Names and addresses, never tool output.
+                properties:
+                  checkedAt:
+                    format: date-time
+                    type: string
+                  checks:
+                    items:
+                      properties:
+                        address:
+                          maxLength: 300
+                          type: string
+                        name:
+                          maxLength: 63
+                          type: string
+                        result:
+                          enum:
+                          - unreachable
+                          - reached
+                          - error
+                          - absent
+                          - present
+                          type: string
+                        service:
+                          maxLength: 63
+                          type: string
+                      required:
+                      - name
+                      - result
+                      - service
+                      type: object
+                    maxItems: 256
+                    type: array
+                  message:
+                    maxLength: 4096
+                    type: string
+                  result:
+                    enum:
+                    - Isolated
+                    - NotIsolated
+                    type: string
+                type: object
+              observedGeneration:
+                format: int64
+                type: integer
+              phase:
+                type: string
+              pointDataSetUID:
+                description: the registration (DataSet UID) the restored point came
+                  from
+                maxLength: 128
+                type: string
+              record:
+                description: the record's key in the records' repository
+                type: string
+              run:
+                description: the restore's run, as in its record
+                type: string
+              steps:
+                description: The restore's steps, by whoever does them; names and
+                  counts, never data, keys or tool output.
+                items:
+                  properties:
+                    attempts:
+                      description: |-
+                        The Pods that ran the step: where and when, and the container that ended it with its exit code, signal and
+                        reason (OOMKilled), the reason it waits (ImagePullBackOff) or the Pod's own (Evicted, the Job's
+                        DeadlineExceeded).
+                      items:
+                        properties:
+                          container:
+                            maxLength: 63
+                            type: string
+                          exitCode:
+                            format: int32
+                            type: integer
+                          finishedAt:
+                            format: date-time
+                            type: string
+                          message:
+                            maxLength: 4096
+                            type: string
+                          node:
+                            maxLength: 253
+                            type: string
+                          pod:
+                            maxLength: 253
+                            type: string
+                          reason:
+                            maxLength: 1024
+                            type: string
+                          signal:
+                            format: int32
+                            type: integer
+                          startedAt:
+                            format: date-time
+                            type: string
+                        required:
+                        - pod
+                        type: object
+                      maxItems: 16
+                      type: array
+                    finished:
+                      format: date-time
+                      type: string
+                    message:
+                      maxLength: 1024
+                      type: string
+                    name:
+                      maxLength: 63
+                      type: string
+                    reason:
+                      maxLength: 64
+                      pattern: ^[A-Z][A-Za-z]*$
+                      type: string
+                    runtime:
+                      description: the image the step ran in place of its point's
+                        frozen one, which its runtime declares replaced
+                      properties:
+                        digest:
+                          maxLength: 71
+                          type: string
+                        reason:
+                          maxLength: 1024
+                          type: string
+                        replaces:
+                          maxLength: 71
+                          type: string
+                      type: object
+                    started:
+                      format: date-time
+                      type: string
+                    state:
+                      enum:
+                      - Running
+                      - Succeeded
+                      - Failed
+                      - Stopped
+                      type: string
+                  required:
+                  - name
+                  - state
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              target:
+                description: the database beside the live one
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

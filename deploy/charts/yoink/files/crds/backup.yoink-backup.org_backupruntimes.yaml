@@ -1,0 +1,256 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: backupruntimes.backup.yoink-backup.org
+spec:
+  group: backup.yoink-backup.org
+  names:
+    kind: BackupRuntime
+    listKind: BackupRuntimeList
+    plural: backupruntimes
+    singular: backupruntime
+  scope: Namespaced
+  versions:
+  - name: v1alpha2
+    schema:
+      openAPIV3Schema:
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              files:
+                description: |-
+                  Files this runtime adds to its steps, declared inline (a procedure's scripts, say): the step's container
+                  mounts them read-only and executable in the directory mountPath, and the step runs only when they are mounted
+                  exactly as the step froze them. They hold at most 256 KiB together.
+                properties:
+                  items:
+                    additionalProperties:
+                      maxLength: 262144
+                      type: string
+                    description: Each file's name and content.
+                    maxProperties: 64
+                    minProperties: 1
+                    type: object
+                    x-kubernetes-validations:
+                    - message: A file's name is a plain file name.
+                      rule: self.all(k, k.matches('^[A-Za-z0-9_-][A-Za-z0-9._-]*$')
+                        && size(k) <= 253)
+                  mountPath:
+                    description: The absolute directory of the step's container the
+                      copy is mounted at, read-only.
+                    maxLength: 512
+                    pattern: ^(/(\.[-_A-Za-z0-9][-._A-Za-z0-9]*|\.\.[-._A-Za-z0-9]+|[-_A-Za-z0-9][-._A-Za-z0-9]*))+$
+                    type: string
+                    x-kubernetes-validations:
+                    - message: A mount path is a directory of its own, outside the
+                        step runner's directories.
+                      rule: '![''/point'', ''/work'', ''/tmp'', ''/tools'', ''/yoink'',
+                        ''/run/yoink'', ''/bindings''].exists(r, self == r || self.startsWith(r
+                        + ''/''))'
+                required:
+                - items
+                - mountPath
+                type: object
+              image:
+                properties:
+                  digest:
+                    description: SHA-256 of the resolved platform-specific OCI manifest.
+                    maxLength: 71
+                    pattern: ^sha256:[0-9a-f]{64}$
+                    type: string
+                  platform:
+                    description: Linux OS, architecture and optional variant of the
+                      pinned image.
+                    maxLength: 64
+                    pattern: ^linux/[a-z0-9]+(/[a-z0-9][a-z0-9._-]*)?$
+                    type: string
+                  sources:
+                    description: Ordered sources of identical image bytes. Offline
+                      recovery uses the retained bundle.
+                    items:
+                      properties:
+                        recoveryBundle:
+                          enum:
+                          - true
+                          type: boolean
+                        registry:
+                          description: Registry host (and optional port) and repository
+                            path. The digest is set on the image.
+                          maxLength: 512
+                          minLength: 3
+                          pattern: ^([a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*|\[[a-f0-9:]+\])(:[0-9]+)?(/[a-z0-9]+(([.]|_{1,2}|-+)[a-z0-9]+)*)+$
+                          type: string
+                      type: object
+                      x-kubernetes-validations:
+                      - message: Each source must identify one registry repository
+                          or the recovery bundle.
+                        rule: has(self.registry) != has(self.recoveryBundle)
+                    maxItems: 16
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: atomic
+                    x-kubernetes-validations:
+                    - message: Include the retained recovery bundle exactly once.
+                      rule: self.exists_one(s, has(s.recoveryBundle))
+                required:
+                - digest
+                - platform
+                - sources
+                type: object
+              path:
+                description: |-
+                  The PATH a step's command is found on and runs with, which replaces the image's own: list the image's
+                  directories and the tools' (/opt/python/bin, say) in the order to search. Absent, the image's PATH applies.
+                items:
+                  maxLength: 512
+                  pattern: ^(/(\.[-_A-Za-z0-9][-._A-Za-z0-9]*|\.\.[-._A-Za-z0-9]+|[-_A-Za-z0-9][-._A-Za-z0-9]*))+$
+                  type: string
+                maxItems: 32
+                type: array
+                x-kubernetes-list-type: atomic
+              replaces:
+                description: |-
+                  Earlier images of this runtime that are replaced, such as one whose tools had a defect found later: every step
+                  of a point frozen with one runs this runtime's image instead, and records it.
+                items:
+                  properties:
+                    digest:
+                      maxLength: 71
+                      pattern: ^sha256:[0-9a-f]{64}$
+                      type: string
+                    reason:
+                      maxLength: 1024
+                      minLength: 1
+                      type: string
+                  required:
+                  - digest
+                  - reason
+                  type: object
+                maxItems: 64
+                type: array
+                x-kubernetes-list-map-keys:
+                - digest
+                x-kubernetes-list-type: map
+              tools:
+                description: |-
+                  Directories of other images this runtime adds to its steps, such as an interpreter from its project's own
+                  image beside the target's upstream image: before a step starts, the platform's program copies each tool's
+                  directory `from` out of the tool's image into an empty directory, which the step's container mounts read-only
+                  at `mountPath`. The copy runs on the image's C library and system libraries, so a tool works only when its
+                  image is built on the same libc and distribution release as this runtime's image (python:<version>-slim-trixie
+                  beside an image of Debian trixie, say); pin both by digest and move them together. A runtime that replaces an
+                  earlier image brings its tools to that image's points.
+                items:
+                  properties:
+                    from:
+                      description: The absolute directory of the tool's image to copy,
+                        such as /usr/local.
+                      maxLength: 512
+                      pattern: ^(/(\.[-_A-Za-z0-9][-._A-Za-z0-9]*|\.\.[-._A-Za-z0-9]+|[-_A-Za-z0-9][-._A-Za-z0-9]*))+$
+                      type: string
+                    image:
+                      properties:
+                        digest:
+                          description: SHA-256 of the resolved platform-specific OCI
+                            manifest.
+                          maxLength: 71
+                          pattern: ^sha256:[0-9a-f]{64}$
+                          type: string
+                        platform:
+                          description: Linux OS, architecture and optional variant
+                            of the pinned image.
+                          maxLength: 64
+                          pattern: ^linux/[a-z0-9]+(/[a-z0-9][a-z0-9._-]*)?$
+                          type: string
+                        sources:
+                          description: Ordered sources of identical image bytes. Offline
+                            recovery uses the retained bundle.
+                          items:
+                            properties:
+                              recoveryBundle:
+                                enum:
+                                - true
+                                type: boolean
+                              registry:
+                                description: Registry host (and optional port) and
+                                  repository path. The digest is set on the image.
+                                maxLength: 512
+                                minLength: 3
+                                pattern: ^([a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*|\[[a-f0-9:]+\])(:[0-9]+)?(/[a-z0-9]+(([.]|_{1,2}|-+)[a-z0-9]+)*)+$
+                                type: string
+                            type: object
+                            x-kubernetes-validations:
+                            - message: Each source must identify one registry repository
+                                or the recovery bundle.
+                              rule: has(self.registry) != has(self.recoveryBundle)
+                          maxItems: 16
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: atomic
+                          x-kubernetes-validations:
+                          - message: Include the retained recovery bundle exactly
+                              once.
+                            rule: self.exists_one(s, has(s.recoveryBundle))
+                      required:
+                      - digest
+                      - platform
+                      - sources
+                      type: object
+                    mountPath:
+                      description: The absolute directory of the step's container
+                        the copy is mounted at, read-only.
+                      maxLength: 512
+                      pattern: ^(/(\.[-_A-Za-z0-9][-._A-Za-z0-9]*|\.\.[-._A-Za-z0-9]+|[-_A-Za-z0-9][-._A-Za-z0-9]*))+$
+                      type: string
+                      x-kubernetes-validations:
+                      - message: A mount path is a directory of its own, outside the
+                          step runner's directories.
+                        rule: '![''/point'', ''/work'', ''/tmp'', ''/tools'', ''/yoink'',
+                          ''/run/yoink'', ''/bindings''].exists(r, self == r || self.startsWith(r
+                          + ''/''))'
+                    name:
+                      maxLength: 32
+                      pattern: ^[a-z0-9]([-a-z0-9]{0,30}[a-z0-9])?$
+                      type: string
+                  required:
+                  - from
+                  - image
+                  - mountPath
+                  - name
+                  type: object
+                maxItems: 8
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+            required:
+            - image
+            type: object
+            x-kubernetes-validations:
+            - message: A runtime cannot replace its own image.
+              rule: '!has(self.replaces) || self.replaces.all(r, r.digest != self.image.digest)'
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true

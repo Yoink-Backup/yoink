@@ -1,0 +1,132 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: backupplans.backup.yoink-backup.org
+spec:
+  group: backup.yoink-backup.org
+  names:
+    kind: BackupPlan
+    listKind: BackupPlanList
+    plural: backupplans
+    singular: backupplan
+  scope: Cluster
+  versions:
+  - name: v1alpha2
+    schema:
+      openAPIV3Schema:
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              copies:
+                items:
+                  properties:
+                    from:
+                      items:
+                        maxLength: 63
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                        type: string
+                      maxItems: 16
+                      minItems: 1
+                      type: array
+                      x-kubernetes-list-type: atomic
+                      x-kubernetes-validations:
+                      - message: List each preferred source once.
+                        rule: self.all(p, self.indexOf(p) == self.lastIndexOf(p))
+                    name:
+                      maxLength: 63
+                      minLength: 1
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    siteRef:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    storeClass:
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                  required:
+                  - from
+                  - name
+                  - siteRef
+                  - storeClass
+                  type: object
+                maxItems: 16
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: atomic
+              recordCopies:
+                items:
+                  properties:
+                    siteRef:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    storeClass:
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                  required:
+                  - siteRef
+                  - storeClass
+                  type: object
+                maxItems: 16
+                minItems: 1
+                type: array
+                x-kubernetes-list-map-keys:
+                - siteRef
+                - storeClass
+                x-kubernetes-list-type: map
+              requiredIndependentDomains:
+                maximum: 16
+                minimum: 1
+                type: integer
+            required:
+            - copies
+            - recordCopies
+            - requiredIndependentDomains
+            type: object
+            x-kubernetes-validations:
+            - message: Give each copy a unique name. The name capture is reserved.
+              rule: self.copies.all(c, c.name != 'capture' && self.copies.filter(d,
+                d.name == c.name).size() == 1)
+            - message: List each payload site and store class destination once.
+              rule: self.copies.all(c, self.copies.filter(d, d.siteRef == c.siteRef
+                && d.storeClass == c.storeClass).size() == 1)
+            - message: A copy must read from capture alone or from earlier named copies
+                in this plan.
+              rule: self.copies.all(i, c, c.from == ['capture'] || c.from.all(p, self.copies.exists(j,
+                d, j < i && d.name == p)))
+            - message: Exactly one copy reads from capture, the one the worker writes
+                at the cluster's capture site.
+              rule: self.copies.filter(c, c.from == ['capture']).size() == 1
+            - message: Provide at least one distinct payload site per required failure
+                domain.
+              rule: self.requiredIndependentDomains <= self.copies.filter(c, self.copies.filter(d,
+                d.siteRef == c.siteRef)[0].name == c.name).size()
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true

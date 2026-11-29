@@ -1,0 +1,209 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: clusterbackupgrants.backup.yoink-backup.org
+spec:
+  group: backup.yoink-backup.org
+  names:
+    kind: ClusterBackupGrant
+    listKind: ClusterBackupGrantList
+    plural: clusterbackupgrants
+    singular: clusterbackupgrant
+  scope: Cluster
+  versions:
+  - name: v1alpha2
+    schema:
+      openAPIV3Schema:
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              description:
+                maxLength: 1024
+                type: string
+              subjects:
+                items:
+                  properties:
+                    apiVersion:
+                      maxLength: 253
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?v[0-9]+((alpha|beta)[0-9]+)?$
+                      type: string
+                    files:
+                      additionalProperties:
+                        items:
+                          properties:
+                            configMap:
+                              maxLength: 253
+                              pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                              type: string
+                            items:
+                              items:
+                                properties:
+                                  key:
+                                    maxLength: 253
+                                    minLength: 1
+                                    pattern: ^[-._a-zA-Z0-9]+$
+                                    type: string
+                                  mode:
+                                    description: '0400 to 0555: readable, never writable'
+                                    maximum: 365
+                                    minimum: 256
+                                    type: integer
+                                  path:
+                                    maxLength: 512
+                                    minLength: 1
+                                    pattern: ^(\.[-_a-zA-Z0-9][-._a-zA-Z0-9]*|\.\.[-._a-zA-Z0-9]+|[-_a-zA-Z0-9][-._a-zA-Z0-9]*)(/(\.[-_a-zA-Z0-9][-._a-zA-Z0-9]*|\.\.[-._a-zA-Z0-9]+|[-_a-zA-Z0-9][-._a-zA-Z0-9]*))*$
+                                    type: string
+                                required:
+                                - key
+                                - path
+                                type: object
+                              maxItems: 64
+                              minItems: 1
+                              type: array
+                              x-kubernetes-list-type: atomic
+                            secret:
+                              maxLength: 253
+                              pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                              type: string
+                          required:
+                          - items
+                          type: object
+                        maxItems: 32
+                        minItems: 1
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      description: Groups of read-only files, each from named Secrets
+                        and ConfigMaps of the DataSet's namespace.
+                      maxProperties: 8
+                      type: object
+                    keys:
+                      items:
+                        maxLength: 253
+                        minLength: 1
+                        pattern: ^[-._a-zA-Z0-9]+$
+                        type: string
+                      maxItems: 32
+                      minItems: 1
+                      type: array
+                      x-kubernetes-list-type: set
+                    kind:
+                      maxLength: 128
+                      pattern: ^[A-Z][A-Za-z0-9]*$
+                      type: string
+                    secret:
+                      description: 'The Secret in the DataSet''s namespace: the string
+                        field nameFrom of the subject, followed by suffix.'
+                      properties:
+                        nameFrom:
+                          maxLength: 256
+                          pattern: ^[A-Za-z][A-Za-z0-9]*(\.[A-Za-z][A-Za-z0-9]*)*$
+                          type: string
+                        suffix:
+                          maxLength: 63
+                          minLength: 1
+                          pattern: ^[-.a-z0-9]+$
+                          type: string
+                      required:
+                      - nameFrom
+                      type: object
+                    serviceAccountToken:
+                      description: |-
+                        A projected token of the step's own account for this audience alone, which a store's own authentication
+                        reviews; the coordinator refuses the API server's audiences.
+                      properties:
+                        audience:
+                          maxLength: 253
+                          minLength: 1
+                          type: string
+                        expirationSeconds:
+                          default: 600
+                          maximum: 3600
+                          minimum: 600
+                          type: integer
+                      required:
+                      - audience
+                      type: object
+                    volumeSnapshot:
+                      description: |-
+                        A frozen, read-only copy of the subject's claim prefix + <claim.nameFrom> + suffix, taken as a VolumeSnapshot
+                        of snapshotClassName when the step is prepared and restored into a claim of its own.
+                      properties:
+                        claim:
+                          properties:
+                            nameFrom:
+                              maxLength: 256
+                              pattern: ^[A-Za-z][A-Za-z0-9]*(\.[A-Za-z][A-Za-z0-9]*)*$
+                              type: string
+                            prefix:
+                              maxLength: 63
+                              minLength: 1
+                              pattern: ^[-.a-z0-9]+$
+                              type: string
+                            suffix:
+                              maxLength: 63
+                              minLength: 1
+                              pattern: ^[-.a-z0-9]+$
+                              type: string
+                          required:
+                          - nameFrom
+                          type: object
+                        snapshotClassName:
+                          maxLength: 253
+                          pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                          type: string
+                      required:
+                      - claim
+                      - snapshotClassName
+                      type: object
+                  required:
+                  - apiVersion
+                  - kind
+                  type: object
+                maxItems: 64
+                minItems: 1
+                type: array
+                x-kubernetes-list-map-keys:
+                - apiVersion
+                - kind
+                x-kubernetes-list-type: map
+            required:
+            - subjects
+            type: object
+            x-kubernetes-validations:
+            - message: A granted key must name a file.
+              rule: self.subjects.all(s, !has(s.keys) || s.keys.all(k, k != '.' &&
+                k != '..'))
+            - message: A granted Secret names its keys, and keys belong to a granted
+                Secret.
+              rule: self.subjects.all(s, has(s.secret) == has(s.keys))
+            - message: A grant gives a step at least one source.
+              rule: self.subjects.all(s, has(s.secret) || has(s.files) || has(s.serviceAccountToken)
+                || has(s.volumeSnapshot))
+            - message: A file source is one Secret or one ConfigMap.
+              rule: self.subjects.all(s, !has(s.files) || s.files.all(g, s.files[g].all(f,
+                has(f.secret) != has(f.configMap))))
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
