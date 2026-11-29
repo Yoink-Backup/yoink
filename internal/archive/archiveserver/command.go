@@ -54,9 +54,10 @@ func Run(ctx context.Context, args []string) error {
 	logKeyDir := fs.String("log-key-dir", "", "the log bucket's key: a directory <region> (the log bucket's) with the files access_key and secret_key")
 	seedFile := fs.String("identity-seed", "", "the file of the seed the logs' age identity is derived from: at least 32 random characters")
 	cluster := fs.String("cluster", "", "the cluster's name, the first part of its points' keys in the repositories")
-	pointRepos := fs.StringArray("points", nil, "a repository of the cluster's points, <region>=<bucket>; once per region")
-	objectRepos := fs.StringArray("objects", nil, "the objects repository of a region of --points, <region>=<bucket>: where the objects that points reference lie; without it such a point's copy there is Unverified")
-	catalogKeyDir := fs.String("catalog-key-dir", "", "the catalog identity's keys, which may only list and read the repositories: per repository's region a directory <region> with the files access_key and secret_key")
+	pointRepos := fs.StringArray("points", nil, "a repository of the cluster's points, <site>=<bucket>; once per site")
+	objectRepos := fs.StringArray("objects", nil, "the objects repository of a site of --points, <site>=<bucket>: where the objects that points reference lie; without it such a point's copy there is Unverified")
+	siteRegions := fs.StringArray("site", nil, "<site>=<region>: the region of a site of --points, whose --s3-endpoint serves its repositories (repeatable)")
+	catalogKeyDir := fs.String("catalog-key-dir", "", "the catalog identity's keys, which may only list and read the repositories: per site of --points a directory <site> with the files access_key and secret_key")
 	selfSigned := fs.StringSlice("self-signed-for", nil, "a lab's: serve a self-signed certificate for these names instead of --tls-cert-file")
 	parsed := flagset.New("api", flag.ContinueOnError)
 	fs.VisitAll(func(f *pflag.Flag) { parsed.Var(f.Value, f.Name, f.Usage) })
@@ -82,13 +83,17 @@ func Run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	regionOf, err := parseSites(*siteRegions, repos)
+	if err != nil {
+		return err
+	}
 	addresses, err := s3.ParseAddresses(*endpoints, *pathStyle)
 	if err != nil {
 		return err
 	}
 	regions := []string{*region}
 	for _, r := range repos {
-		regions = append(regions, r.Site)
+		regions = append(regions, regionOf[r.Site])
 	}
 	if err := addresses.Require(regions...); err != nil {
 		return err
@@ -146,7 +151,7 @@ func Run(ctx context.Context, args []string) error {
 		return err
 	}
 	points := &archive.Points{Cluster: *cluster, Repositories: repos, DataSets: clusterDataSets{dyn},
-		Open: keyStores(addresses, *catalogKeyDir)}
+		Open: keyStores(addresses, regionOf, *catalogKeyDir)}
 	store := logStore(addresses, *region, *bucket, *logKeyDir, identity)
 	server, err := NewServer(generic, Config{Store: store, Points: points})
 	if err != nil {
@@ -167,16 +172,42 @@ func keyClients(addresses s3.Addresses, dir string) func(region string) (*s3.Cli
 	}
 }
 
-// keyStores opens the buckets of an identity whose keys lie in dir (keyClients).
-func keyStores(addresses s3.Addresses, dir string) func(site, bucket string) (store.Store, error) {
-	clients := keyClients(addresses, dir)
+// keyStores opens the buckets of an identity whose keys lie in dir, per site a directory <site> with the files
+// access_key and secret_key, at the site's region. It reads the site's key again at every use, so a rotated key needs
+// no restart.
+func keyStores(addresses s3.Addresses, regionOf map[string]string, dir string) func(site, bucket string) (store.Store, error) {
 	return func(site, bucket string) (store.Store, error) {
-		c, err := clients(site)
+		key, err := config.Key(dir, site)
+		if err != nil {
+			return nil, err
+		}
+		c, err := addresses.Client(regionOf[site], key)
 		if err != nil {
 			return nil, err
 		}
 		return c.Bucket(bucket), nil
 	}
+}
+
+// parseSites reads --site <site>=<region>, one for each site of the repositories and no other.
+func parseSites(values []string, repos []archive.Repository) (map[string]string, error) {
+	out := map[string]string{}
+	for _, v := range values {
+		site, region, ok := strings.Cut(v, "=")
+		if !ok || site == "" || region == "" {
+			return nil, fmt.Errorf("--site takes <site>=<region>, not %q", v)
+		}
+		if _, twice := out[site]; twice {
+			return nil, fmt.Errorf("--site names the site %s twice", site)
+		}
+		out[site] = region
+	}
+	for _, r := range repos {
+		if out[r.Site] == "" {
+			return nil, fmt.Errorf("no --site %s=<region>: the region of the repositories of site %s", r.Site, r.Site)
+		}
+	}
+	return out, nil
 }
 
 // logStore is the store of the log bucket in region, with the key in dir/<region> read again at every request.
@@ -199,34 +230,34 @@ func readSeedIdentity(file string) (*age.X25519Identity, error) {
 	return repository.DerivedIdentity(seed, "yoink-api log store v1", "")
 }
 
-// parseRepositories reads the repositories of --points, <region>=<bucket>, one per region.
+// parseRepositories reads the repositories of --points, <site>=<bucket>, one per site.
 func parseRepositories(values, objects []string) ([]archive.Repository, error) {
 	if len(values) == 0 {
-		return nil, errors.New("yoink api needs --points <region>=<bucket> for each repository of the cluster's points")
+		return nil, errors.New("yoink api needs --points <site>=<bucket> for each repository of the cluster's points")
 	}
 	var out []archive.Repository
 	seen := map[string]bool{}
 	for _, v := range values {
-		region, bucket, ok := strings.Cut(v, "=")
-		if !ok || region == "" || bucket == "" {
-			return nil, fmt.Errorf("--points takes <region>=<bucket>, not %q", v)
+		site, bucket, ok := strings.Cut(v, "=")
+		if !ok || site == "" || bucket == "" {
+			return nil, fmt.Errorf("--points takes <site>=<bucket>, not %q", v)
 		}
-		if seen[region] {
-			return nil, fmt.Errorf("--points names the region %s twice", region)
+		if seen[site] {
+			return nil, fmt.Errorf("--points names the site %s twice", site)
 		}
-		seen[region] = true
-		out = append(out, archive.Repository{Site: region, Bucket: bucket})
+		seen[site] = true
+		out = append(out, archive.Repository{Site: site, Bucket: bucket})
 	}
 	for _, v := range objects {
-		region, bucket, ok := strings.Cut(v, "=")
-		i := slices.IndexFunc(out, func(r archive.Repository) bool { return r.Site == region })
+		site, bucket, ok := strings.Cut(v, "=")
+		i := slices.IndexFunc(out, func(r archive.Repository) bool { return r.Site == site })
 		switch {
-		case !ok || region == "" || bucket == "":
-			return nil, fmt.Errorf("--objects takes <region>=<bucket>, not %q", v)
+		case !ok || site == "" || bucket == "":
+			return nil, fmt.Errorf("--objects takes <site>=<bucket>, not %q", v)
 		case i < 0:
-			return nil, fmt.Errorf("--objects names the region %s, which --points does not", region)
+			return nil, fmt.Errorf("--objects names the site %s, which --points does not", site)
 		case out[i].Objects != "":
-			return nil, fmt.Errorf("--objects names the region %s twice", region)
+			return nil, fmt.Errorf("--objects names the site %s twice", site)
 		}
 		out[i].Objects = bucket
 	}

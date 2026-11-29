@@ -51,11 +51,12 @@ type SealableRuns interface {
 type Config struct {
 	Cluster      string
 	Region       string        // the in-region repository's region
+	Site         string        // the capture site, whose directory of KeyDir holds the writer's key
 	BackupBucket string        // the backups' repository
 	ObjectBucket string        // the objects repository: the stored objects that runs reference (class r60)
 	RecordBucket string        // the records' repository
 	Escrow       []string      // the trust zone's escrow recipients (age1…)
-	KeyDir       string        // the writer's keys: Region's directory with the files access_key and secret_key, read at each request
+	KeyDir       string        // the writer's keys: Site's directory with the files access_key and secret_key, read at each request
 	MasterFile   string        // the cluster's restore master: its bytes, at least 32
 	UploadFor    time.Duration // how long an upload grant lasts
 	ReadFor      time.Duration // how long a read grant lasts
@@ -237,7 +238,7 @@ func (s *Server) dataSet(ctx context.Context, namespace, name string) (repositor
 // writer opens one of the in-region repositories with the writer's key of the region (config.Key), read at each
 // request, so a rotated key needs no restart.
 func (s *Server) writer(bucket string) (store.Store, error) {
-	key, err := config.Key(s.Config.KeyDir, s.Config.Region)
+	key, err := config.Key(s.Config.KeyDir, s.Config.Site)
 	if err != nil {
 		return nil, fmt.Errorf("the writer key: %w", err)
 	}

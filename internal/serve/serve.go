@@ -184,11 +184,12 @@ func runBroker(ctx context.Context, args []string, log *slog.Logger) error {
 	c := broker.Config{}
 	fs.StringVar(&c.Cluster, "cluster", "", "the cluster's name, the repository's first path element")
 	fs.StringVar(&c.Region, "region", "", "the in-region repository's region")
+	fs.StringVar(&c.Site, "site", "", "the capture site, whose directory of --key-dir holds the writer's key")
 	fs.StringVar(&c.BackupBucket, "backup-bucket", "", "the backups' repository")
 	fs.StringVar(&c.RecordBucket, "record-bucket", "", "the records' repository")
 	fs.StringVar(&c.ObjectBucket, "object-bucket", "", "the objects repository: the stored objects that runs reference")
 	fs.Var(&escrow, "escrow", "the trust zone's escrow recipient, age1… (repeatable)")
-	fs.StringVar(&c.KeyDir, "key-dir", "/etc/yoink/writer", "the writer's keys: the directory <region> of its --region with the files access_key and secret_key")
+	fs.StringVar(&c.KeyDir, "key-dir", "/etc/yoink/writer", "the writer's keys: the directory <site> of its --site with the files access_key and secret_key")
 	fs.StringVar(&c.MasterFile, "master-file", "/etc/yoink/master/master", "the cluster's restore master: its bytes, at least 32")
 	fs.DurationVar(&c.UploadFor, "upload-grant", 15*time.Minute, "how long an upload grant lasts")
 	fs.DurationVar(&c.ReadFor, "read-grant", time.Hour, "how long a read grant lasts")
@@ -204,8 +205,8 @@ func runBroker(ctx context.Context, args []string, log *slog.Logger) error {
 		return err
 	}
 	c.DrillDataSets = drillDataSets
-	if c.Cluster == "" || c.Region == "" || c.BackupBucket == "" || c.RecordBucket == "" || c.ObjectBucket == "" || len(escrow) == 0 {
-		return errors.New("--cluster, --region, --backup-bucket, --record-bucket, --object-bucket and --escrow are required")
+	if c.Cluster == "" || c.Region == "" || c.Site == "" || c.BackupBucket == "" || c.RecordBucket == "" || c.ObjectBucket == "" || len(escrow) == 0 {
+		return errors.New("--cluster, --region, --site, --backup-bucket, --record-bucket, --object-bucket and --escrow are required")
 	}
 	stores, err := addresses()
 	if err != nil {

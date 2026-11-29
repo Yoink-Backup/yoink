@@ -64,6 +64,7 @@ spec:
             - broker
             - {{ printf "--cluster=%s" (required "cluster.name" $.Values.cluster.name) | quote }}
             - {{ printf "--region=%s" $capture.region | quote }}
+            - {{ printf "--site=%s" $capture.name | quote }}
             {{- include "yoink.s3Flags" (dict "root" $ "only" "capture") | nindent 12 }}
             - {{ printf "--backup-bucket=%s" (include "yoink.bucket" (dict "site" $capture "class" .pointsClass)) | quote }}
             - {{ printf "--record-bucket=%s" (include "yoink.bucket" (dict "site" $capture "class" .recordsClass)) | quote }}

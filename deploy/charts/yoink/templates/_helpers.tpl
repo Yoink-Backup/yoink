@@ -135,17 +135,22 @@ other namespace. */ -}}
 {{- end }}
 {{- end -}}
 
-{{- /* The items of a key Secret laid out as the program reads keys: per region a directory <region> with the files
-access_key and secret_key, from the Secret's keys <region>_access_key and <region>_secret_key (dict "root" "only"). */ -}}
+{{- /* The items of a key Secret laid out as the program reads keys (config.Key): per site a directory <site> with the
+files access_key and secret_key, from the Secret's keys <site>_access_key and <site>_secret_key (dict "root" "only"). */ -}}
 {{- define "yoink.keyItems" -}}
-{{- $regions := dict }}
 {{- $sites := ternary (list (include "yoink.captureSite" .root | fromJson)) (values (include "yoink.sites" .root | fromJson)) (eq (.only | default "") "capture") }}
-{{- range $sites }}{{ $_ := set $regions .region true }}{{ end }}
 items:
-{{- range $region := keys $regions | sortAlpha }}
-  - { key: {{ printf "%s_access_key" $region }}, path: {{ printf "%s/access_key" $region }} }
-  - { key: {{ printf "%s_secret_key" $region }}, path: {{ printf "%s/secret_key" $region }} }
+{{- range $name := (include "yoink.siteNames" (dict "sites" $sites) | fromJsonArray) }}
+  - { key: {{ printf "%s_access_key" $name }}, path: {{ printf "%s/access_key" $name }} }
+  - { key: {{ printf "%s_secret_key" $name }}, path: {{ printf "%s/secret_key" $name }} }
 {{- end }}
+{{- end -}}
+
+{{- /* The names of sites (dict "sites" <list of sites>), sorted, as a JSON array. */ -}}
+{{- define "yoink.siteNames" -}}
+{{- $names := list }}
+{{- range .sites }}{{ $names = append $names .name }}{{ end }}
+{{- toJson ($names | sortAlpha) }}
 {{- end -}}
 
 {{- /* The archive buckets of copier.archiveBuckets, each checked, as JSON: the program's archiveBuckets (internal/config). */ -}}

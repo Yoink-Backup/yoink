@@ -48,8 +48,8 @@ In the lab one S3 key may serve them all:
 kubectl create namespace yoink-system
 for name in yoink-writer-key yoink-copier-key yoink-reader-key yoink-catalog-key; do
   kubectl -n yoink-system create secret generic "$name" \
-    --from-literal=region-a_access_key=<key> --from-literal=region-a_secret_key=<secret> \
-    --from-literal=region-b_access_key=<key> --from-literal=region-b_secret_key=<secret>
+    --from-literal=site-a_access_key=<key> --from-literal=site-a_secret_key=<secret> \
+    --from-literal=site-b_access_key=<key> --from-literal=site-b_secret_key=<secret>
 done
 kubectl -n yoink-system create secret generic yoink-archive-key --from-literal=access_key=<key> --from-literal=secret_key=<secret>
 kubectl -n yoink-system create secret generic yoink-restore-master --from-literal=master="$(head -c 32 /dev/urandom | base64)"

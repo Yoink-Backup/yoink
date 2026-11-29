@@ -36,7 +36,7 @@ func TestTheDrillGetsTheKeyAndARecordGrantOfItsArchiveBucketsOnly(t *testing.T) 
 	now := time.Now().UTC()
 	s := &broker.Server{
 		Config: broker.Config{
-			Cluster: "lab", Region: "region-a", RecordBucket: "records", Escrow: []string{escrow.Recipient().String()},
+			Cluster: "lab", Region: "region-a", Site: "region-a", RecordBucket: "records", Escrow: []string{escrow.Recipient().String()},
 			KeyDir: keys, MasterFile: filepath.Join(dir, "master"), UploadFor: 15 * time.Minute,
 			Drill: "backup/backup-drill", DrillDataSets: []string{"logs/archive"},
 		},

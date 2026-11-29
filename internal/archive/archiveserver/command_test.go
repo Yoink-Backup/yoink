@@ -71,13 +71,14 @@ func TestTheProgramNeedsItsStoreAndIdentity(t *testing.T) {
 	if err := os.WriteFile(file, []byte(strings.Repeat("s", 64)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	catalog := keyDir(t, "catalog-key", "region-a", "region-b")
-	oneSite := keyDir(t, "catalog-key", "region-a")
+	catalog := keyDir(t, "catalog-key", "site-a", "site-b")
+	oneSite := keyDir(t, "catalog-key", "site-a")
 	stores := []string{"--s3-endpoint", "region-a=https://s3.region-a.example.com", "--s3-endpoint", "region-b=https://s3.region-b.example.com"}
 	logKey := keyDir(t, "log-key", "region-a")
 	// clipped, so the cases' appends never share an array
 	logs := slices.Clip(append([]string{"--bucket", "b", "--region", "region-a", "--identity-seed", file, "--log-key-dir", logKey}, stores...))
-	points := []string{"--cluster", "inner", "--points", "region-a=points-a", "--points", "region-b=points-b", "--catalog-key-dir", catalog}
+	sites := []string{"--site", "site-a=region-a", "--site", "site-b=region-b"}
+	points := append([]string{"--cluster", "inner", "--points", "site-a=points-a", "--points", "site-b=points-b", "--catalog-key-dir", catalog}, sites...)
 	if err := Run(context.Background(), []string{"--help"}); !errors.Is(err, flag.ErrHelp) {
 		t.Fatalf("--help: %v", err)
 	}
@@ -91,14 +92,15 @@ func TestTheProgramNeedsItsStoreAndIdentity(t *testing.T) {
 		{append([]string{"--region", "region-a", "--identity-seed", file, "--log-key-dir", logKey}, points...), "--bucket"},
 		{append([]string{"--bucket", "b", "--identity-seed", file, "--log-key-dir", logKey}, points...), "--region"},
 		{append([]string{"--bucket", "b", "--region", "region-a", "--log-key-dir", logKey}, points...), "--identity-seed"},
-		{append(logs, "--points", "region-a=p", "--catalog-key-dir", catalog), "--cluster"},
+		{append(logs, "--points", "site-a=p", "--site", "site-a=region-a", "--catalog-key-dir", catalog), "--cluster"},
 		{append(logs, "--cluster", "inner", "--catalog-key-dir", catalog), "--points"},
-		{append(logs, "--cluster", "inner", "--points", "region-a"), "--points"},
-		{append(logs, "--cluster", "inner", "--points", "region-a=a", "--points", "region-a=b", "--catalog-key-dir", catalog), "region-a"},
-		{append(logs, "--cluster", "inner", "--points", "region-a=a"), "--catalog-key-dir"},
+		{append(logs, "--cluster", "inner", "--points", "site-a"), "--points"},
+		{append(logs, "--cluster", "inner", "--points", "site-a=a", "--points", "site-a=b", "--catalog-key-dir", catalog), "site-a"},
+		{append(logs, "--cluster", "inner", "--points", "site-a=a", "--site", "site-a=region-a"), "--catalog-key-dir"},
+		{append(logs, "--cluster", "inner", "--points", "site-a=a", "--catalog-key-dir", catalog), "--site site-a"},
 		{append([]string{"--bucket", "b", "--region", "region-a", "--identity-seed", file, "--log-key-dir", logKey, "--s3-endpoint", "region-a=https://s3.region-a.example.com"}, points...), "region-b"},
-		{append(logs, "--cluster", "inner", "--points", "region-a=a", "--catalog-key-dir", filepath.Join(dir, "none")), "catalog identity's key"},
-		{append(append(logs, points...), "--catalog-key-dir", oneSite), "site region-b"},
+		{append(logs, "--cluster", "inner", "--points", "site-a=a", "--site", "site-a=region-a", "--catalog-key-dir", filepath.Join(dir, "none")), "catalog identity's key"},
+		{append(append(logs, points...), "--catalog-key-dir", oneSite), "site site-b"},
 		{append(append([]string{"--bucket", "b", "--region", "region-a", "--identity-seed", file}, stores...), points...), "--log-key-dir"},
 		{withLogKey(filepath.Join(dir, "none"), points...), "the log bucket's key"},
 		// the log key is the log bucket's region's, not another site's
@@ -127,8 +129,8 @@ func TestTheKeysAreReadAtEveryUse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// one key directory per site: the log key is the log bucket's region's, region-a; the catalog reads region-b with region-b's
-	dir := keyDir(t, "logs-1", "region-a", "region-b")
+	// the log key lies in the log bucket's region's directory, region-a; the catalog reads each site with its site's key
+	dir := keyDir(t, "logs-1", "region-a", "site-a", "site-b")
 	rotate := func(site, access string) {
 		if err := os.WriteFile(filepath.Join(dir, site, "access_key"), []byte(access+"\n"), 0o600); err != nil {
 			t.Fatal(err)
@@ -148,22 +150,31 @@ func TestTheKeysAreReadAtEveryUse(t *testing.T) {
 	if got, err := store.Get(ctx, "shop", archive.Name("uid-1", "capture-1", "a")); err != nil || got.Log != "first" {
 		t.Fatalf("with the rotated key: %v", err)
 	}
-	catalog := keyClients(addresses, dir)
-	rotate("region-b", "catalog-1")
-	if c, err := catalog("region-b"); err != nil || c.Creds.AccessKey != "catalog-1" {
-		t.Fatalf("the catalog's client: %v", err)
+	// the catalog's keys lie by site, each site's repositories at its region
+	catalog := keyStores(addresses, map[string]string{"site-b": "region-b", "site-a": "region-a"}, dir)
+	access := func(site string) (string, error) {
+		st, err := catalog(site, "points")
+		if err != nil {
+			return "", err
+		}
+		return st.(*s3.Bucket).Client.Creds.AccessKey, nil
 	}
-	rotate("region-b", "catalog-2")
-	if c, err := catalog("region-b"); err != nil || c.Creds.AccessKey != "catalog-2" {
-		t.Fatalf("the catalog's client after a rotation: %v", err)
+	rotate("site-b", "catalog-1")
+	if got, err := access("site-b"); err != nil || got != "catalog-1" {
+		t.Fatalf("the catalog's store: %v %v", got, err)
 	}
-	if c, err := catalog("region-a"); err != nil || c.Creds.AccessKey != "logs-2" {
-		t.Fatalf("each region's client signs with its own site's key: %v", err)
+	rotate("site-b", "catalog-2")
+	if got, err := access("site-b"); err != nil || got != "catalog-2" {
+		t.Fatalf("the catalog's store after a rotation: %v %v", got, err)
 	}
-	if err := os.Remove(filepath.Join(dir, "region-b", "secret_key")); err != nil {
+	rotate("site-a", "catalog-a")
+	if got, err := access("site-a"); err != nil || got != "catalog-a" {
+		t.Fatalf("each site's store signs with its own site's key: %v %v", got, err)
+	}
+	if err := os.Remove(filepath.Join(dir, "site-b", "secret_key")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := catalog("region-b"); err == nil {
+	if _, err := access("site-b"); err == nil {
 		t.Fatal("a key without its secret")
 	}
 }

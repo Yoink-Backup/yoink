@@ -32,8 +32,8 @@ escrow:
   recipients: []
 
 # The keys, each a Secret of the release's namespace that the hosting provides (docs/hosting-contract.md "Keys"). A
-# site key Secret holds <region>_access_key and <region>_secret_key per region of the sites it reaches; the writer's
-# only the capture site's region. master holds the key `master` (32 bytes or more); archiveSeed the key `seed`; archive
+# site key Secret holds <site>_access_key and <site>_secret_key per site it reaches, by the site's name; the writer's
+# only the capture site's. master holds the key `master` (32 bytes or more); archiveSeed the key `seed`; archive
 # access_key and secret_key of the log bucket's region.
 keys:
   writer: yoink-writer-key        # the broker's: adds and reads in the capture site's stores, never deletes

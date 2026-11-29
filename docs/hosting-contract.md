@@ -47,8 +47,8 @@ Give every identity its own key per site, as narrow as your storage allows ([the
 | Restore identity | Read the repositories, from anywhere | Hold a standing key: issue it short-lived when a person needs it |
 
 Each key is a Secret of the chart's namespace, named in the chart's `keys` values. A site key Secret holds
-`<region>_access_key` and `<region>_secret_key` for each region of the sites it reaches (the writer's only the capture
-site's); the chart mounts them as one directory per region holding `access_key` and `secret_key`, which the components
+`<site>_access_key` and `<site>_secret_key` for each site it reaches, by the site's name (the writer's only the capture
+site's); the chart mounts them as one directory per site holding `access_key` and `secret_key`, which the components
 read at every use, so a rotated key needs no restart. The restore master (`master`, at least 32 bytes), the archive
 API's identity seed (`seed`) and its log bucket key (`access_key`, `secret_key`) are Secrets of their own. How the
 Secrets get there is yours: an external secrets operator, a sealed secret or your provisioning tool.

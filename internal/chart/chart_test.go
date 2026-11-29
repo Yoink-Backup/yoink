@@ -465,8 +465,8 @@ func TestTheArchiveAPINamesEveryPointsStoreBeforeTheObjectsStores(t *testing.T) 
 			stores = append(stores, s)
 		}
 	}
-	want := []string{"--points=region-a=yoink-points-site-a", "--points=region-b=yoink-points-site-b",
-		"--objects=region-a=yoink-objects-site-a", "--objects=region-b=yoink-objects-site-b"}
+	want := []string{"--points=site-a=yoink-points-site-a", "--points=site-b=yoink-points-site-b",
+		"--objects=site-a=yoink-objects-site-a", "--objects=site-b=yoink-objects-site-b"}
 	if !slices.Equal(stores, want) {
 		t.Fatalf("stores %v, want %v", stores, want)
 	}
@@ -709,5 +709,33 @@ func TestTheCopierPassEndsBeforeItsJobsDeadline(t *testing.T) {
 	args := []string{"template", "yoink", chartDir, "-n", "yoink", "--kube-version", kubeVersion, "-f", chartDir + "/ci/example-values.yaml", "--set", "copier.passSeconds=3600"}
 	if out, err := exec.Command(helm(t), args...).CombinedOutput(); err == nil || !strings.Contains(string(out), "copier.passSeconds") {
 		t.Fatalf("a pass as long as the Job rendered: %v %s", err, out)
+	}
+}
+
+// TestKeysLieInADirectoryPerSite: every identity reads a site's key from the directory named after the site
+// (config.Key), so the key Secrets' items lay their files out by site name, not by region; the example's sites are
+// named apart from their regions.
+func TestKeysLieInADirectoryPerSite(t *testing.T) {
+	objects := render(t)
+	copier := dig(named(t, objects, "CronJob", "backup-copier"), "spec", "jobTemplate", "spec", "template", "spec")
+	broker := dig(named(t, objects, "Deployment", "backup-broker"), "spec", "template", "spec")
+	api := dig(named(t, objects, "Deployment", "yoink-api"), "spec", "template", "spec")
+	for name, spec := range map[string]any{"copier": copier, "broker": broker, "archive API": api} {
+		volumes := fmt.Sprint(dig(spec, "volumes"))
+		if !strings.Contains(volumes, "site-a/access_key") || !strings.Contains(volumes, "site-a_access_key") {
+			t.Errorf("%s's key items %s lack site-a's", name, volumes)
+		}
+		if strings.Contains(volumes, "region-a/access_key") && name != "archive API" {
+			t.Errorf("%s's key items %s lie by region", name, volumes)
+		}
+	}
+	if got := args(t, container(t, broker, "containers", "broker"), "args"); !slices.Contains(got, "--site=site-a") {
+		t.Errorf("broker args %v", got)
+	}
+	got := args(t, container(t, api, "containers", "api"), "args")
+	for _, want := range []string{"--site=site-a=region-a", "--site=site-b=region-b", "--points=site-a=yoink-points-site-a", "--objects=site-b=yoink-objects-site-b"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("archive API args %v lack %s", got, want)
+		}
 	}
 }

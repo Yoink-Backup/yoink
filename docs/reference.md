@@ -208,12 +208,14 @@ stores through the placement. For each data set the reader also serves the sites
 platform.json), and how many failure domains hold a complete copy of its newest point (`yoink_point_domains`) against
 how many the plan requires (`yoink_required_domains`): an alert compares them without naming a site.
 
-Every identity's `--key-dir` (and `yoink api`'s `--log-key-dir` and `--catalog-key-dir`) holds one directory per site, each with the files
-`access_key` and `secret_key`: a directory per site of the plans (`<key-dir>/region-a/`, `<key-dir>/region-b/`;
-the broker's writer only its `--region`'s), and for an archive bucket or snapshot repository whose source another key reads, the directory its
+Every identity's `--key-dir` (and `yoink api`'s `--catalog-key-dir`) holds one directory per site, named after the site,
+each with the files `access_key` and `secret_key`: a directory per site of the plans (`<key-dir>/site-a/`,
+`<key-dir>/site-b/`; the broker's writer only its `--site`'s, the capture site; the archive API's catalog one per site of
+its `--points`, whose region `--site <site>=<region>` names), while `--log-key-dir` holds the log bucket's key in the
+directory of its `--region`, and for an archive bucket or snapshot repository whose source another key reads, the directory its
 `sourceSite` names (default: the capture site's). The hosting composes each site's key as its object storage needs it,
 and the program uses it as it is, read at every use, so a rotated key needs no restart. A Kubernetes Secret mounted with
-`items` (`path: region-a/access_key`) gives that layout.
+`items` (`path: site-a/access_key`) gives that layout.
 
 With your kubeconfig, `yoink backup|test <namespace>/<data set> --cluster <cluster>` starts a backup or a restore
 test now, as a `Backup` or a drill `Restore` made with your sign-in.
@@ -800,12 +802,12 @@ backup run's point in the cluster's repositories.
   The repositories are read with an identity of their own, `backup-catalog-<cluster>`, which may only list and read
   them: the log bucket's key never reads a repository, and that identity never the log bucket.
 - **Run it.** `yoink api --bucket <bucket> --region <region> --identity-seed <seed file> --cluster <cluster>
-  --points region-a=<bucket> --points region-b=<bucket> --objects region-a=<bucket> --objects region-b=<bucket>
-  --s3-endpoint region-a=<base URL> --s3-endpoint region-b=<base URL>
+  --points site-a=<bucket> --points site-b=<bucket> --objects site-a=<bucket> --objects site-b=<bucket>
+  --site site-a=region-a --site site-b=region-b --s3-endpoint region-a=<base URL> --s3-endpoint region-b=<base URL>
   --log-key-dir <dir> --catalog-key-dir <dir> --tls-cert-file <cert> --tls-private-key-file <key>`, every region's object
   storage named by `--s3-endpoint` (`--s3-path-style` for one that addresses buckets by path), with the log bucket's key
   in `--log-key-dir`, a directory of its `--region` with the files `access_key` and `secret_key`, and the catalog
-  identity's in `--catalog-key-dir`, one such directory per repository's region; both are read at every use, so a
+  identity's in `--catalog-key-dir`, one such directory per site, named after it; both are read at every use, so a
   rotated key needs no restart, and no key comes from the environment; the delegation flags are
   the Kubernetes API server library's (`--authentication-kubeconfig`, `--requestheader-*`, …), which default to the
   in-cluster configuration. `tests/test_lab_yoink_api.py` runs it in a kind cluster (`YOINK_KIND_LAB=1`).

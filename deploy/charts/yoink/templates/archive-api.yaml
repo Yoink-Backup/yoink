@@ -144,10 +144,13 @@ spec:
             - --identity-seed=/etc/yoink-api/seed/seed
             - {{ printf "--cluster=%s" (required "cluster.name is required" .Values.cluster.name) | quote }}
             {{- range $site := include "yoink.sites" $ | fromJson }}
-            - {{ printf "--points=%s=%s" $site.region (include "yoink.bucket" (dict "site" $site "class" $.Values.broker.pointsClass)) | quote }}
+            - {{ printf "--points=%s=%s" $site.name (include "yoink.bucket" (dict "site" $site "class" $.Values.broker.pointsClass)) | quote }}
             {{- end }}
             {{- range $site := include "yoink.sites" $ | fromJson }}
-            - {{ printf "--objects=%s=%s" $site.region (include "yoink.bucket" (dict "site" $site "class" $.Values.storageCatalog.objectsClass)) | quote }}
+            - {{ printf "--objects=%s=%s" $site.name (include "yoink.bucket" (dict "site" $site "class" $.Values.storageCatalog.objectsClass)) | quote }}
+            {{- end }}
+            {{- range $site := include "yoink.sites" $ | fromJson }}
+            - {{ printf "--site=%s=%s" $site.name $site.region | quote }}
             {{- end }}
             - --catalog-key-dir=/etc/yoink-api/catalog
             - --log-key-dir=/etc/yoink-api/logs
@@ -172,7 +175,7 @@ spec:
         - name: catalog
           secret:
             secretName: {{ .Values.keys.catalog | quote }}
-            # one key per region of the sites, as every site's repositories are read (yoink.keyItems)
+            # one key per site, as every site's repositories are read (yoink.keyItems)
             {{- include "yoink.keyItems" (dict "root" $) | nindent 12 }}
         # the log bucket's key, one pair, laid out as its site's directory (<region>/access_key, secret_key)
         - name: logs

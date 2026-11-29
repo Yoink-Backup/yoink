@@ -104,7 +104,7 @@ func setupWith(t *testing.T, spec placementtest.Spec) *stand {
 	escrow, _ := age.GenerateX25519Identity()
 	b := &broker.Server{
 		Config: broker.Config{
-			Cluster: "lab", Region: "region-a", RecordBucket: "a-r730", Escrow: []string{escrow.Recipient().String()},
+			Cluster: "lab", Region: "region-a", Site: "region-a", RecordBucket: "a-r730", Escrow: []string{escrow.Recipient().String()},
 			KeyDir: keys, MasterFile: filepath.Join(dir, "master"), UploadFor: 15 * time.Minute,
 			Copier: "backup/backup-copier", Drill: "backup/backup-drill", DrillDataSets: []string{"logs/archive"},
 		},
