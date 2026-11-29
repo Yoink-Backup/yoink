@@ -1,0 +1,1 @@
+- A seeded writable directory leaves out the files and directories of the step's image that the step's user may not read, instead of failing the step: the step could not read them in place either.

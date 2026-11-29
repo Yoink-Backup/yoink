@@ -41,3 +41,34 @@ func TestSeedPathCopiesADirectoryWithModesAndLinks(t *testing.T) {
 		t.Fatal("seeded without a destination")
 	}
 }
+
+// A file or directory of the image that the step's user cannot read is one the step could not read in place either:
+// the seed leaves it out instead of failing (infra's first seeded capture, 2026-11-29: Toolbox's database.yml, which
+// the step renders from its template anyway).
+func TestSeedPathLeavesOutWhatTheStepsUserCannotRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	from, to := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(from, "gitlab.yml"), []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(from, "database.yml"), []byte("secret"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(from, "private"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(from, "private"), 0o700) })
+	if err := seedPath([]string{from, to}); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(to, "gitlab.yml")); err != nil || string(b) != "ok" {
+		t.Fatalf("%q %v", b, err)
+	}
+	for _, name := range []string{"database.yml", "private"} {
+		if _, err := os.Lstat(filepath.Join(to, name)); !os.IsNotExist(err) {
+			t.Fatalf("%s seeded although unreadable: %v", name, err)
+		}
+	}
+}
