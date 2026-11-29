@@ -23,7 +23,7 @@ type RestoreSource struct {
 	SubjectUID        types.UID
 	// Identity is what the DataSet protects, whichever registration it is: a point of its identity restores into it.
 	Identity Identity
-	// Procedure is the DataSet's procedure, and BesideAllowed whether it declares beside allowed (AllowsBeside).
+	// Procedure is the DataSet's procedure, and BesideAllowed whether it declares beside (Beside).
 	Procedure     Procedure
 	BesideAllowed bool
 	// IntoTargets are the kinds of existing store the procedure restores into (IntoTargets).

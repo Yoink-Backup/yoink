@@ -209,8 +209,8 @@ const LockCorrect = "LockCorrect"
 const (
 	// ModeDrill restores into a throwaway server without a network address, checks the copy and deletes it.
 	ModeDrill = "drill"
-	// ModeBeside restores into a new database beside the live one on the same instance and checks it; the app is not
-	// touched.
+	// ModeBeside restores into a new store of the data set's kind beside the live one, as its procedure declares it
+	// (spec.beside), and checks it; the app is not touched, and the new store stays until a person removes it.
 	ModeBeside = "beside"
 	// ModeSwitch restores as beside does and then switches the app to the restored database: the point of no return.
 	ModeSwitch = "switch"
@@ -346,11 +346,11 @@ type Attempt struct {
 
 // RestoreStatus is what became of a restore request.
 type RestoreStatus struct {
-	ObservedGeneration int64  `json:"observedGeneration,omitempty"`
-	Phase              string `json:"phase,omitempty"`
-	Run                string `json:"run,omitempty"`    // the restore's run, as in its record
-	Backup             string `json:"backup,omitempty"` // the run of the backup it restores
-	Target             string `json:"target,omitempty"` // the database beside the live one
+	ObservedGeneration int64     `json:"observedGeneration,omitempty"`
+	Phase              string    `json:"phase,omitempty"`
+	Run                string    `json:"run,omitempty"`    // the restore's run, as in its record
+	Backup             string    `json:"backup,omitempty"` // the run of the backup it restores
+	Target             *StoreRef `json:"target,omitempty"` // a beside's new store, which it restored into
 	// FinalBackup and FinalPoint are an into's: the Backup the coordinator took of the data set before it restores, and
 	// the point it sealed, which the into restores; only the coordinator writes them.
 	FinalBackup string             `json:"finalBackup,omitempty"`

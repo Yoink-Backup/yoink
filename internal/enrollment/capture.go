@@ -7,6 +7,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 )
 
@@ -63,6 +64,19 @@ func (c Controller) captureInput(ctx context.Context, namespace string, input su
 		return InputPin{}, errors.New("missing or deleting capture input identity")
 	}
 	return InputPin{UID: o.UID, ResourceVersion: o.ResourceVersion}, nil
+}
+
+// StoreResource is the namespaced resource of a store kind the cluster serves, which a Restore in mode beside creates
+// its new store of; a kind the cluster does not serve, or one of the cluster scope, is an error.
+func (c Controller) StoreResource(apiVersion, kind string) (schema.GroupVersionResource, error) {
+	gvr, namespaced, served, err := c.discoverKind(apiVersion, kind)
+	if err != nil {
+		return gvr, err
+	}
+	if !served || !namespaced {
+		return schema.GroupVersionResource{}, fmt.Errorf("the cluster serves no namespaced kind %s %s", apiVersion, kind)
+	}
+	return gvr, nil
 }
 
 // BindingSource reads the live object a capture binding draws its credential from. It must still be the object

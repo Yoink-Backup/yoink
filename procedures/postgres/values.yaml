@@ -758,8 +758,12 @@ procedureCatalog:
   # memory.peak (page cache included): the largest step peaked at 21.4 MiB, so 512 MiB leaves room for larger databases.
   sharedProcedures:
     postgres-logical-v2:
-      # a database is inert without its app, so a person may restore it beside the live one
-      beside: allowed
+      # a database is inert without its app, so a person may restore it beside the live one: into a new database of
+      # the same kind on the live one's instance (the field of your database kind that places it there), written by
+      # the into steps below as its owner
+      beside:
+        store:
+          copy: [spec.instanceRef]
       subjectTypes:
         - {apiVersion: stores.example.com/v1, kind: PostgreSQLDatabase}
       runtimeRef: {kind: ClusterBackupRuntime, name: postgres-17}
@@ -879,7 +883,6 @@ procedureCatalog:
     # The first generation's points hold the archive alone: they restore it without a bootstrap and verify it without
     # the metadata. New DataSets take postgres-logical-v2 (enrollment policy postgres above).
     postgres-logical-v1:
-      beside: allowed
       subjectTypes:
         - {apiVersion: stores.example.com/v1, kind: PostgreSQLDatabase}
       runtimeRef: {kind: ClusterBackupRuntime, name: postgres-17}

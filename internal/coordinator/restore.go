@@ -96,6 +96,8 @@ type restoreStatus struct {
 	// replaced (replacedProcedure); nil when they run the frozen one.
 	Procedure  *api.StepProcedure `json:"procedure,omitempty"`
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+	// Target is a beside's new store, recorded as soon as it exists.
+	Target *statusTarget `json:"target,omitempty"`
 	// Isolation is what the target's isolation checks showed, before any restore step ran.
 	Isolation *RestoreIsolation `json:"isolation,omitempty"`
 	// ObjectSets are what the materialize steps did with their object sets.
@@ -204,9 +206,10 @@ type stepAction struct {
 
 func shortName(uid string, suffix string) string { return fmt.Sprintf("yk-%.12s-%s", uid, suffix) }
 
-// ReconcileRestore makes the next move of one procedure Restore: fetch its point onto a run volume, start the target
-// profile's private services, run the procedure's restore and verify steps through the dispatcher, then remove the
-// target. Only drills run: they restore beside nothing, into a target that ends with the Restore.
+// ReconcileRestore makes the next move of one procedure Restore. A drill fetches its point onto a run volume, starts the
+// target profile's private services, runs the procedure's restore and verify steps through the dispatcher, then
+// removes the target; a beside writes its point into a new store next to the live data (reconcileBeside), an into a
+// final point into another existing store (reconcileInto).
 func (r *Runner) ReconcileRestore(ctx context.Context, restore *unstructured.Unstructured) error {
 	var spec restoreSpec
 	var status restoreStatus
@@ -259,15 +262,8 @@ func (r *Runner) ReconcileRestore(ctx context.Context, restore *unstructured.Uns
 		return r.restoreError(ctx, restore, status, err)
 	}
 	if spec.Mode == api.ModeBeside {
-		// the reviewer admits beside only for a kind whose procedure allows it; the point's frozen procedure decides
-		allowed, err := enrollment.AllowsBeside(c.Procedure)
-		if err == nil && !allowed {
-			err = enrollment.BesideRefusedError{Procedure: enrollment.Procedure{Kind: c.Procedure.GetKind(), Name: c.Procedure.GetName()}}
-		}
-		if err == nil {
-			err = fmt.Errorf("mode %s of a procedure point is not available yet", spec.Mode)
-		}
-		return r.finishRestore(ctx, restore, status, failure.Classed(failure.InvalidDeclaration, err))
+		declared.Catalog = catalog
+		return r.reconcileBeside(ctx, restore, spec, status, declared, c)
 	}
 	status.Backup, status.PointDataSetUID = run, string(c.DataSet.GetUID())
 	if err := r.ensureRunVolume(ctx, restore); err != nil {
@@ -1118,14 +1114,13 @@ func (r *Runner) finishRestore(ctx context.Context, restore *unstructured.Unstru
 	case requestOf(restore).Mode == api.ModeInto:
 		status.Phase = api.Succeeded
 		t := requestOf(restore).Authorization.Target
-		message := fmt.Sprintf("restored the final point %s into %s %s and checked it there", status.FinalPoint, t.Kind, t.Name)
-		if len(status.Checked) > 0 {
-			var checked []string
-			for _, k := range slices.Sorted(maps.Keys(status.Checked)) {
-				checked = append(checked, k+" "+status.Checked[k])
-			}
-			message += " (" + strings.Join(checked, ", ") + ")"
-		}
+		message := fmt.Sprintf("restored the final point %s into %s %s and checked it there", status.FinalPoint, t.Kind, t.Name) + checkedSuffix(status)
+		status.outcome(metav1.ConditionTrue, "Restored", message, restore.GetGeneration(), r.Now())
+	case requestOf(restore).Mode == api.ModeBeside && status.Target != nil:
+		status.Phase = api.Succeeded
+		t := status.Target
+		message := fmt.Sprintf("restored point %s into the new %s %s beside the live data and checked it there; it stays until a person removes it",
+			requestOf(restore).RecoveryPointRef.ID, t.Kind, t.Name) + checkedSuffix(status)
 		status.outcome(metav1.ConditionTrue, "Restored", message, restore.GetGeneration(), r.Now())
 	default:
 		status.Phase = api.Succeeded

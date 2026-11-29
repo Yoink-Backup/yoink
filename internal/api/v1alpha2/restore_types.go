@@ -262,9 +262,29 @@ type RestoreStatus struct {
 	// +listMapKey=name
 	// +optional
 	Steps []RestoreStep `json:"steps,omitempty"`
-	// the database beside the live one
+	// A beside's: the new store it created next to the live data and restored into, recorded as soon as it exists,
+	// so a person finds it whether the restore succeeded or failed. The coordinator never deletes it.
 	// +optional
-	Target string `json:"target,omitempty"`
+	Target *RestoreStatusTarget `json:"target,omitempty"`
+}
+
+// RestoreStatusTarget is the store a Restore created and restored into, in the Restore's namespace.
+type RestoreStatusTarget struct {
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=316
+	// +required
+	APIVersion string `json:"apiVersion,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +required
+	Kind string `json:"kind,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	Name string `json:"name,omitempty"`
+	// +kubebuilder:validation:MaxLength=128
+	// +optional
+	UID string `json:"uid,omitempty"`
 }
 
 // RestoreObjectSet is what one materialize step of a Restore did with its object set.

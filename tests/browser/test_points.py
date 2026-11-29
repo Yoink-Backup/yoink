@@ -161,7 +161,7 @@ def test_restore_beside_from_a_point_asks_for_a_reason_and_opens_the_run(browser
     page.wait_for_url(re.compile(re.escape(PAYMENTS) + r"\?do=beside&point=sha256%3A3c"))
     form = page.get_by_role("dialog", name="Restore payments beside the live data")
     expect(form.get_by_role("combobox", name="Recovery point")).to_have_value(older_id)
-    expect(form).to_contain_text("into a new database beside the live one")
+    expect(form).to_contain_text("into a new store of its kind beside the live one")
     expect(form.locator(".rights")).to_have_text("You may do this. It needs: create restores in namespace shop.")
     expect(form.locator(".equivalent")).to_contain_text(
         f"yoink restore shop/payments --cluster east --mode beside --point {older_id} --request-name payments-beside-"

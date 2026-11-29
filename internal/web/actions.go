@@ -212,7 +212,7 @@ func (v *dataSetPage) dataSetAction(kind, point string, rights map[string]action
 	case doBeside:
 		f.Title, f.Button = "Restore "+d.Name+" beside the live data", "Start restore beside"
 		f.Reason, f.ReasonRequired = true, true
-		f.What = "Restores the chosen recovery point of " + where + " into a new database beside the live one, on the same instance, and checks it. The app keeps using the live database; the copy stays until someone releases it, and the store keeps at most five."
+		f.What = "Restores the chosen recovery point of " + where + " into a new store of its kind beside the live one, and checks it there. The app keeps using the live store; the new store stays until someone removes it."
 		chosen := f.choosePoint(sealedPoints(backups, points, d.Name), point)
 		request := d.Name + "-beside-" + strings.ToLower(time.Now().UTC().Format("20060102t150405z"))
 		f.Fields = [][2]string{{"namespace", d.Namespace}, {"dataSet", d.Name}, {"kind", requestPointBeside}, {"requestName", request},

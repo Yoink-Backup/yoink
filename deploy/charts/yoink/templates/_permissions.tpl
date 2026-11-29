@@ -334,7 +334,7 @@ rewrites this file. */ -}}
 {{- end -}}
 
 {{- define "yoink.rules.yoink-coordinator.subjects" -}}
-["get","list"]
+["get","list","create"]
 {{- end -}}
 
 {{- define "yoink.rules.yoink-enrollment.cluster" -}}

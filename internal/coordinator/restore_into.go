@@ -95,28 +95,53 @@ func (r *Runner) reconcileInto(ctx context.Context, restore *unstructured.Unstru
 	if err != nil || !done {
 		return r.restoreError(ctx, restore, status, err)
 	}
+	done, err = r.runInto(ctx, restore, c, declared, spec, point, &status)
+	if err != nil || !done {
+		return r.restoreError(ctx, restore, status, err)
+	}
+	return r.finishRestore(ctx, restore, status, nil)
+}
+
+// runInto runs a fetched point's into steps group by group, which write into a real store: an into's target or a
+// beside's new store (writeTarget). It reports whether every group finished.
+func (r *Runner) runInto(ctx context.Context, restore *unstructured.Unstructured, c enrollment.CaptureCatalog, declared PointDeclarations, spec restoreSpec,
+	point string, status *restoreStatus) (bool, error) {
 	var proc intoActions
 	if err := api.Decode(c.Procedure.Object, &proc, "spec"); err != nil {
-		return err
+		return false, err
 	}
 	groups, err := phaseGroups(c, "into", StepServiceAccount)
 	if err != nil {
-		return r.restoreError(ctx, restore, status, err)
+		return false, err
 	}
 	for _, g := range groups {
 		if action := proc.Actions.Into[g.Start]; action.Materialize != nil {
-			done, err := r.materializeInto(ctx, restore, proc, spec, point, g.Start+1, *action.Materialize, &status)
+			done, err := r.materializeInto(ctx, restore, proc, spec, point, g.Start+1, *action.Materialize, status)
 			if err != nil || !done {
-				return r.restoreError(ctx, restore, status, err)
+				return false, err
 			}
 			continue
 		}
-		done, err := r.intoGroup(ctx, restore, c, declared, proc, spec, point, g, &status)
+		done, err := r.intoGroup(ctx, restore, c, declared, proc, spec, point, g, status)
 		if err != nil || !done {
-			return r.restoreError(ctx, restore, status, err)
+			return false, err
 		}
 	}
-	return r.finishRestore(ctx, restore, status, nil)
+	return true, nil
+}
+
+// writeTarget is the store a Restore's into steps write into: a beside's new store of the recorded UID, or an into's
+// target as admission found it (targetUID).
+func (r *Runner) writeTarget(ctx context.Context, ns string, spec restoreSpec, status restoreStatus) (*unstructured.Unstructured, error) {
+	if spec.Mode == api.ModeBeside {
+		return r.besideTarget(ctx, ns, status)
+	}
+	t := spec.Authorization.Target
+	target, err := r.Registrations.BindingSource(ctx, ns, t.APIVersion, t.Kind, t.Name, types.UID(spec.Authorization.TargetUID))
+	if err != nil {
+		return nil, failure.Classed(failure.InvalidDeclaration, fmt.Errorf("the target %s %s: %w", t.Kind, t.Name, err))
+	}
+	return target, nil
 }
 
 // pointCatalog reads a point's frozen catalog, which must be of the Restore's data set identity.
@@ -210,8 +235,7 @@ func truncate(s string, n int) string {
 }
 
 // intoGroup releases and observes one group of into steps in one Job: in the run volume with the fetched point, as
-// yoink-step, writing into the target through their into binding, a grant on the target as admission found it
-// (targetUID).
+// yoink-step, writing into the store through their into binding, a grant on the store (writeTarget).
 func (r *Runner) intoGroup(ctx context.Context, restore *unstructured.Unstructured, c enrollment.CaptureCatalog, declared PointDeclarations, proc intoActions,
 	spec restoreSpec, point string, g stepGroupRange, status *restoreStatus) (bool, error) {
 	ns, uid := restore.GetNamespace(), string(restore.GetUID())
@@ -223,10 +247,9 @@ func (r *Runner) intoGroup(ctx context.Context, restore *unstructured.Unstructur
 		if !ok || b.From != "target" || b.GrantRef == "" || b.ConfigRef == "" {
 			return false, declaration(fmt.Errorf("into binding %q names no grant and format of the target", bind))
 		}
-		t := spec.Authorization.Target
-		target, err := r.Registrations.BindingSource(ctx, ns, t.APIVersion, t.Kind, t.Name, types.UID(spec.Authorization.TargetUID))
+		target, err := r.writeTarget(ctx, ns, spec, *status)
 		if err != nil {
-			return false, failure.Classed(failure.InvalidDeclaration, fmt.Errorf("the target %s %s: %w", t.Kind, t.Name, err))
+			return false, err
 		}
 		granted, err := r.grantBinding(ctx, ns, name, bind, bindingRef{From: b.From, GrantRef: b.GrantRef, ConfigRef: b.ConfigRef}, target, target.GetUID())
 		if err != nil {
@@ -307,7 +330,7 @@ func (r *Runner) materializeInto(ctx context.Context, restore *unstructured.Unst
 			return false, failStep(status, label, failure.InvalidDeclaration, fmt.Errorf("destination %q names no into binding of the target", m.Destination), r.Now())
 		}
 		var err error
-		if copyGrant, err = r.intoBucketGrant(ctx, ns, spec, b.GrantRef, b.ConfigRef); err != nil {
+		if copyGrant, err = r.intoBucketGrant(ctx, ns, spec, *status, b.GrantRef, b.ConfigRef); err != nil {
 			return false, failStep(status, label, failure.ClassOf(err), err, r.Now())
 		}
 		want.TargetSecret, want.ExistingEmpty = want.Name+"-target", true
@@ -328,13 +351,12 @@ func (r *Runner) materializeInto(ctx context.Context, restore *unstructured.Unst
 	return r.observeMaterialize(ctx, job, label, m, status)
 }
 
-// intoBucketGrant resolves an into binding's grant for the target admission found (targetUID) to a Secret's keys that
+// intoBucketGrant resolves an into binding's grant for the store the into steps write into (writeTarget) to a Secret's keys that
 // name a bucket and its key, and returns how to copy them for the materialize Job, owned by it.
-func (r *Runner) intoBucketGrant(ctx context.Context, ns string, spec restoreSpec, grantRef, configRef string) (func(*batch.Job) error, error) {
-	t := spec.Authorization.Target
-	target, err := r.Registrations.BindingSource(ctx, ns, t.APIVersion, t.Kind, t.Name, types.UID(spec.Authorization.TargetUID))
+func (r *Runner) intoBucketGrant(ctx context.Context, ns string, spec restoreSpec, status restoreStatus, grantRef, configRef string) (func(*batch.Job) error, error) {
+	target, err := r.writeTarget(ctx, ns, spec, status)
 	if err != nil {
-		return nil, failure.Classed(failure.InvalidDeclaration, fmt.Errorf("the target %s %s: %w", t.Kind, t.Name, err))
+		return nil, err
 	}
 	g, f, err := r.bindingResources(ctx, grantRef, configRef)
 	if err != nil {

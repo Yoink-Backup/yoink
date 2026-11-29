@@ -26,7 +26,7 @@ func (t StoreType) String() string { return t.APIVersion + " " + t.Kind }
 // IntoTargets returns the kinds of existing store a procedure's points may be restored into (spec.into.targetTypes), the
 // move of an app's data into a new store of its own, by its steps actions.into. A procedure that declares nothing
 // restores into no other store; a declaration without a kind or without steps, or a kind without its API version, is
-// an error, and so are steps without the declaration.
+// an error, and so are steps without the declaration or a beside, whose new store they write into.
 func IntoTargets(proc *unstructured.Unstructured) ([]StoreType, error) {
 	steps, _, err := unstructured.NestedSlice(proc.Object, "spec", "actions", "into")
 	if err != nil {
@@ -34,8 +34,9 @@ func IntoTargets(proc *unstructured.Unstructured) ([]StoreType, error) {
 	}
 	raw, found, err := unstructured.NestedFieldNoCopy(proc.Object, "spec", "into")
 	if err != nil || !found {
-		if err == nil && len(steps) > 0 {
-			err = errors.New("into steps without the kinds of store they restore into")
+		// a beside's steps write into the new store it creates, which needs no kinds of existing store
+		if _, beside, _ := unstructured.NestedFieldNoCopy(proc.Object, "spec", "beside"); err == nil && len(steps) > 0 && !beside {
+			err = errors.New("into steps without the kinds of store they restore into or a beside")
 		}
 		return nil, err
 	}
@@ -73,12 +74,12 @@ type restoreModes struct {
 
 // modesOf reads a procedure's restore modes.
 func modesOf(proc *unstructured.Unstructured) (restoreModes, error) {
-	beside, err := AllowsBeside(proc)
+	beside, err := Beside(proc)
 	if err != nil {
 		return restoreModes{}, err
 	}
 	into, err := IntoTargets(proc)
-	return restoreModes{Beside: beside, Into: into}, err
+	return restoreModes{Beside: beside != nil, Into: into}, err
 }
 
 // IntoRefusedError refuses a Restore in mode into whose target is of a kind its procedure does not restore into.

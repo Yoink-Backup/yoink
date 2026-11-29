@@ -59,6 +59,7 @@ type ClusterBackupProcedureList struct {
 // +kubebuilder:validation:XValidation:rule=`self.actions.restore.all(s, !has(s.materialize) || (s.materialize.artifact in self.artifacts && self.artifacts[s.materialize.artifact].type == 'versionedObjectSet' && !s.materialize.destination.startsWith('into.')))`,message=`Materialize must name a declared versioned object set; a restore step writes into its target or the run volume.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.actions.into) || self.actions.into.all(s, !has(s.materialize) || (s.materialize.artifact in self.artifacts && self.artifacts[s.materialize.artifact].type == 'versionedObjectSet' && (s.materialize.destination.startsWith('work/') || (s.materialize.destination.startsWith('into.') && has(self.intoBindings) && s.materialize.destination.substring(5) in self.intoBindings))))`,message=`An into's materialize names a declared versioned object set and writes into one of its into bindings or the run volume.`
 // +kubebuilder:validation:XValidation:rule=`self.artifacts.all(k, self.artifacts[k].type != 'versionedObjectSet' || (has(self.inputTypes) && has(self.artifacts[k].source) && self.artifacts[k].source in self.inputTypes))`,message=`A versioned object set must name a declared input.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.beside) || (has(self.actions.into) && has(self.intoBindings))`,message=`A procedure that restores beside declares the into steps and into bindings that write into the new store.`
 type BackupProcedureSpec struct {
 	// +required
 	Actions ProcedureActions `json:"actions"`
@@ -66,13 +67,13 @@ type BackupProcedureSpec struct {
 	// +kubebuilder:validation:MaxProperties=128
 	// +required
 	Artifacts map[string]BackupProcedureArtifactsValue `json:"artifacts,omitempty"`
-	// Whether a Restore in mode beside may restore this kind next to the live data, where the namespace's apps reach
-	// it. Only data that is inert without its app, such as a database, a bucket or a state file, is safe there;
-	// absent means refused, and a kind whose restore needs its own service to run is restored as a drill or a
-	// switch.
-	// +kubebuilder:validation:Enum="allowed";"refused"
+	// How a Restore in mode beside restores this kind next to the live data, where the namespace's apps reach it: the
+	// coordinator creates a new store of the subject's kind beside the subject and restores the point into it with
+	// the into steps (actions.into, through intoBindings from the target, which is the new store). Only data that
+	// is inert without its app, such as a database, a bucket or a state file, is safe there; absent means refused,
+	// and a kind whose restore needs its own service to run is restored as a drill or a switch.
 	// +optional
-	Beside string `json:"beside,omitempty"`
+	Beside *BackupProcedureBeside `json:"beside,omitempty"`
 	// +kubebuilder:validation:MaxProperties=64
 	// +optional
 	CaptureBindings map[string]BackupProcedureCaptureBindingsValue `json:"captureBindings,omitempty"`
@@ -702,6 +703,31 @@ type BackupProcedureInto struct {
 	// +required
 	TargetTypes []BackupProcedureInputTypesValue `json:"targetTypes,omitempty"`
 }
+
+// BackupProcedureBeside is how a Restore in mode beside restores the procedure's kind next to the live data.
+type BackupProcedureBeside struct {
+	// +required
+	Store BackupProcedureBesideStore `json:"store"`
+}
+
+// BackupProcedureBesideStore is the new store a Restore in mode beside creates and restores into: an object of the
+// subject's own API version and kind in the subject's namespace, named <subject>-restore-<the first 8 characters of
+// the Restore's UID> (the subject's name shortened so the name stays within 63 characters), labelled with the
+// Restore's UID, whose spec holds the subject's fields that copy names and nothing else. The coordinator never
+// deletes it: it stays until a person removes it, also when the restore fails.
+type BackupProcedureBesideStore struct {
+	// The fields of the subject's spec the new store takes over, such as the instance or class that places it next
+	// to the subject and its size, as dot-separated paths below spec; a field the subject does not set stays unset.
+	// +kubebuilder:validation:MaxItems=32
+	// +listType=set
+	// +optional
+	Copy []BesideFieldPath `json:"copy,omitempty"`
+}
+
+// BesideFieldPath is a field of a subject's spec as a dot-separated path, such as spec.instanceRef.
+// +kubebuilder:validation:Pattern=`^spec(\.[A-Za-z_][A-Za-z0-9_-]*)+$`
+// +kubebuilder:validation:MaxLength=256
+type BesideFieldPath string
 
 // ---
 // BackupProcedureIntoBindingsValue is a part of the BackupProcedure schema.

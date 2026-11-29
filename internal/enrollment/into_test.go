@@ -60,6 +60,13 @@ func TestAProcedureNamesTheStoresItRestoresInto(t *testing.T) {
 				t.Error("into steps without a declaration were accepted")
 			}
 		}
+		if tc.name == "undeclared" {
+			// a beside writes into its new store with the into steps, which need no into declaration then
+			p := besideProcedure(map[string]any{"store": map[string]any{}})
+			if got, err := IntoTargets(p); err != nil || got != nil {
+				t.Errorf("a beside's into steps: got %v, %v", got, err)
+			}
+		}
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := IntoTargets(intoProcedure(tc.into))
 			if !reflect.DeepEqual(got, tc.want) || (err != nil) != tc.invalid {

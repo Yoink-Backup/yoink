@@ -82,6 +82,13 @@ func (f *registrations) BindingSource(_ context.Context, namespace, apiVersion, 
 	return f.subject, nil
 }
 
+func (f *registrations) StoreResource(apiVersion, kind string) (schema.GroupVersionResource, error) {
+	if apiVersion != "platform.example/v1" || kind != "Database" {
+		return schema.GroupVersionResource{}, fmt.Errorf("no store kind %s %s", apiVersion, kind)
+	}
+	return schema.GroupVersionResource{Group: "platform.example", Version: "v1", Resource: "databases"}, nil
+}
+
 const g = api.Group + "/v1alpha2"
 
 func fixture() (*registrations, []kruntime.Object, *unstructured.Unstructured) {

@@ -323,3 +323,57 @@ func TestASeededDirectoryIsOneOfTheStepsWritableDirectories(t *testing.T) {
 		}
 	}
 }
+
+// TestAProcedureThatRestoresBesideDeclaresTheIntoStepsThatWriteIntoItsNewStore: a procedure's beside names fields below
+// the subject's spec alone and comes with the into steps and into bindings that write into the new store, which the
+// BackupProcedure CRD itself holds. Skipped without the binaries.
+func TestAProcedureThatRestoresBesideDeclaresTheIntoStepsThatWriteIntoItsNewStore(t *testing.T) {
+	assets := os.Getenv(assetsVariable)
+	if assets == "" {
+		t.Skip(assetsVariable + " names no directory with kube-apiserver and etcd")
+	}
+	crd := named(t, render(t), "CustomResourceDefinition", "backupprocedures."+api.Group)
+	client := apiServer(t, assets)
+	ctx := t.Context()
+	if _, err := client.Resource(crdResource).Create(ctx, &unstructured.Unstructured{Object: crd}, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("the API server refuses the BackupProcedure CRD: %v", err)
+	}
+	established(t, client, "backupprocedures."+api.Group)
+	procedure := func(beside any, into bool) map[string]any {
+		check := []any{map[string]any{"exec": []any{"check"}}}
+		actions := map[string]any{"capture": []any{map[string]any{"exec": []any{"dump"}}}, "restore": check, "verify": check}
+		spec := map[string]any{
+			"subjectTypes": []any{map[string]any{"apiVersion": "v1", "kind": "ConfigMap"}},
+			"runtimeRef":   map[string]any{"kind": "BackupRuntime", "name": "tools"}, "targetProfileRef": "target",
+			"artifacts": map[string]any{"dump": map[string]any{"type": "file", "path": "/point/dump"}},
+			"actions":   actions, "beside": beside,
+		}
+		if into {
+			actions["into"] = []any{map[string]any{"bind": "writer", "exec": []any{"load"}}}
+			spec["intoBindings"] = map[string]any{"writer": map[string]any{"from": "target", "grantRef": "owner", "configRef": "env"}}
+		}
+		return map[string]any{"apiVersion": api.Group + "/v1alpha2", "kind": "BackupProcedure", "metadata": map[string]any{"name": "p", "namespace": "default"}, "spec": spec}
+	}
+	store := func(copy ...any) map[string]any { return map[string]any{"store": map[string]any{"copy": copy}} }
+	procedures := client.Resource(schema.GroupVersionResource{Group: api.Group, Version: "v1alpha2", Resource: "backupprocedures"}).Namespace("default")
+	for _, c := range []struct {
+		name   string
+		object map[string]any
+		ok     bool
+	}{
+		{"a new store copying spec fields", procedure(store("spec.instanceRef", "spec.size"), true), true},
+		{"a new store copying nothing", procedure(map[string]any{"store": map[string]any{}}, true), true},
+		{"without into steps", procedure(store("spec.size"), false), false},
+		{"copying a field outside spec", procedure(store("metadata.labels"), true), false},
+		{"copying the whole spec", procedure(store("spec"), true), false},
+		{"the earlier word", procedure("allowed", true), false},
+	} {
+		_, err := procedures.Create(ctx, &unstructured.Unstructured{Object: c.object}, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}})
+		if c.ok && err != nil {
+			t.Errorf("%s: refused: %v", c.name, err)
+		}
+		if !c.ok && err == nil {
+			t.Errorf("%s: accepted", c.name)
+		}
+	}
+}

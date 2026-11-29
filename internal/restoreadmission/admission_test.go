@@ -462,6 +462,40 @@ func TestARestoreBesideIsRefusedUnlessItsProcedureAllowsBeside(t *testing.T) {
 	}
 }
 
+// A restore beside the live data creates a new store of the data set's kind in its namespace, which the coordinator
+// creates for the person: so they need the right to create that kind there besides the right to update the store.
+func TestARestoreBesideNeedsTheRightToCreateTheStoresKind(t *testing.T) {
+	update := authorizationv1.ResourceAttributes{Verb: "update", Group: "platform.example", Version: "v1", Resource: "databases", Namespace: "shop", Name: "orders"}
+	create := update
+	create.Verb, create.Name = "create", ""
+	source := enrollment.RestoreSource{ResourceAttributes: update, Cluster: "lab", DataSetUID: "set-uid", DataSetGeneration: 3, SubjectUID: "source-uid", Identity: shopOrders,
+		Procedure: enrollment.Procedure{Kind: "ClusterBackupProcedure", Name: "postgres-logical-v2"}, BesideAllowed: true}
+	for _, tc := range []struct {
+		name, mode string
+		mayCreate  bool
+		allowed    bool
+	}{
+		{"beside with the right to create", "beside", true, true},
+		{"beside without it", "beside", false, false},
+		{"a drill without it", "drill", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := fake.NewClientset()
+			client.PrependReactor("create", "subjectaccessreviews", func(a ktesting.Action) (bool, runtime.Object, error) {
+				attrs := *a.(ktesting.CreateAction).GetObject().(*authorizationv1.SubjectAccessReview).Spec.ResourceAttributes
+				allowed := attrs == update || (attrs == create && tc.mayCreate)
+				return true, &authorizationv1.SubjectAccessReview{Status: authorizationv1.SubjectAccessReviewStatus{Allowed: allowed}}, nil
+			})
+			handler := Handler(func(context.Context, string, string) (enrollment.RestoreSource, error) { return source, nil }, nil, reviewerAPI.Kube(client).AuthorizationV1().SubjectAccessReviews(), true, "")
+			reply := review(t, handler, "/bind-restore", "requester", map[string]any{"mode": tc.mode, "dataSetRef": map[string]string{"name": "orders"},
+				"recoveryPointRef": map[string]string{"id": "sealed"}, "reason": "a deleted row"})
+			if reply.Allowed != tc.allowed {
+				t.Fatalf("want allowed=%v, got %+v", tc.allowed, reply)
+			}
+		})
+	}
+}
+
 // A Restore in mode into moves a data set's newest data into another existing store of its namespace: a real restore,
 // so only a person requests it, with a reason, who may update both the data set's store and the target; the target is
 // of a kind the procedure restores into and not the data set's own store; it names no point, since the coordinator

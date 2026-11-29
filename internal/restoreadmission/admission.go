@@ -54,7 +54,7 @@ func Handler(resolve func(context.Context, string, string) (enrollment.RestoreSo
 					(scheduled || (!byScheduler && mayRestore(ctx, reviews, req, source.ResourceAttributes))) && explained(obj.spec, req.Operation) {
 					target, refused := intoTarget(ctx, obj.spec, req, source, targets, reviews)
 					if refused == nil {
-						refused = refusedBeside(obj.spec, req.Operation, source)
+						refused = refusedBeside(ctx, obj.spec, req, source, reviews)
 					}
 					if refused != nil {
 						if !errors.Is(refused, errNoTarget) {
@@ -221,14 +221,27 @@ func explained(spec procedureSpec, op admissionv1.Operation) bool {
 	return op != admissionv1.Create || (spec.Mode != api.ModeBeside && spec.Mode != api.ModeInto) || strings.TrimSpace(spec.Reason) != ""
 }
 
-// refusedBeside refuses a new restore beside the live data of a kind whose procedure does not declare beside allowed:
-// beside suits only data that is inert without its app. A retained request was checked when it was made.
-func refusedBeside(spec procedureSpec, op admissionv1.Operation, source enrollment.RestoreSource) error {
-	if op != admissionv1.Create || spec.Mode != api.ModeBeside || source.BesideAllowed {
+// refusedBeside refuses a new restore beside the live data of a kind whose procedure does not declare beside: beside
+// suits only data that is inert without its app. It creates a new store of the data set's kind in its namespace for
+// the person, so it also refuses one whose requester may not create that kind there. A retained request was checked
+// when it was made.
+func refusedBeside(ctx context.Context, spec procedureSpec, req *admissionv1.AdmissionRequest, source enrollment.RestoreSource, reviews authorizationclient.SubjectAccessReviewInterface) error {
+	if req.Operation != admissionv1.Create || spec.Mode != api.ModeBeside {
 		return nil
 	}
-	return enrollment.BesideRefusedError{Procedure: source.Procedure}
+	if !source.BesideAllowed {
+		return enrollment.BesideRefusedError{Procedure: source.Procedure}
+	}
+	create := source.ResourceAttributes
+	create.Verb, create.Name = "create", ""
+	if !mayRestore(ctx, reviews, req, create) {
+		return errNoBesideStore
+	}
+	return nil
 }
+
+// errNoBesideStore refuses a restore beside whose requester may not create a store of the data set's kind.
+var errNoBesideStore = errors.New("a restore beside creates a new store of the data set's kind in its namespace, which its requester may not create")
 
 type boundRequest struct {
 	spec procedureSpec

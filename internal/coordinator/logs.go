@@ -206,7 +206,7 @@ func (r *Runner) keepEndingRestoreLogs(ctx context.Context, restore *unstructure
 		switch {
 		case s.Name == "target":
 			container = "service"
-		case s.Name == "fetch" || (s.State != api.Running && s.State != api.RunStopped):
+		case s.Name == "fetch" || s.Name == BesideStoreStep || (s.State != api.Running && s.State != api.RunStopped):
 			continue
 		}
 		_ = r.keepLogs(ctx, restore, s.Name, container, s.Attempts, true)

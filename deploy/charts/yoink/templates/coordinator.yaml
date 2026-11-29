@@ -49,7 +49,8 @@ metadata:
   name: yoink-coordinator
 rules:
   {{- include "yoink.rules.yoink-coordinator.cluster" $ | nindent 2 }}
-  {{- /* the subjects' and inputs' metadata, listed by enrollment and read one by one when a step binds them */}}
+  {{- /* the subjects' and inputs' metadata, listed by enrollment and read one by one when a step binds them, and the
+  new store of a data set's kind that a Restore in mode beside creates */}}
   {{- range fromYamlArray (include "yoink.enrollmentSubjectReads" $ | default "[]") }}
   - {apiGroups: {{ toJson .apiGroups }}, resources: {{ toJson .resources }}, verbs: {{ include "yoink.rules.yoink-coordinator.subjects" $ }}}
   {{- end }}

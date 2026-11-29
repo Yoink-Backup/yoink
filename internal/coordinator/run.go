@@ -69,6 +69,9 @@ type Registrations interface {
 	CaptureSubject(ctx context.Context, namespace, name string, pins map[string]enrollment.InputPin) (enrollment.RestoreSource, error)
 	RestoreSubject(ctx context.Context, namespace, name string) (enrollment.RestoreSource, error)
 	BindingSource(ctx context.Context, namespace, apiVersion, kind, name string, uid types.UID) (*unstructured.Unstructured, error)
+	// StoreResource is the namespaced resource of a store kind the cluster serves, which a beside creates its new store
+	// of.
+	StoreResource(apiVersion, kind string) (schema.GroupVersionResource, error)
 }
 
 // Runner advances capture runs. Each call to Reconcile makes the next safe move of one Backup and records it before

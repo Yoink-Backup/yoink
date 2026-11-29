@@ -643,8 +643,30 @@ spec:
                 - name
                 x-kubernetes-list-type: map
               target:
-                description: the database beside the live one
-                type: string
+                description: |-
+                  A beside's: the new store it created next to the live data and restored into, recorded as soon as it exists,
+                  so a person finds it whether the restore succeeded or failed. The coordinator never deletes it.
+                properties:
+                  apiVersion:
+                    maxLength: 316
+                    minLength: 1
+                    type: string
+                  kind:
+                    maxLength: 63
+                    minLength: 1
+                    type: string
+                  name:
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                  uid:
+                    maxLength: 128
+                    type: string
+                required:
+                - apiVersion
+                - kind
+                - name
+                type: object
             type: object
         required:
         - spec

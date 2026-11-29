@@ -522,15 +522,14 @@ func TestAStopRemovesTheJobOfAStepWhoseStartWasNotRecordedYet(t *testing.T) {
 	}
 }
 
-// A restore beside the live data never runs for a kind whose frozen procedure does not declare beside allowed, should
-// one ever pass the reviewer; one that allows it waits for beside to come.
+// A restore beside the live data never runs for a kind whose frozen procedure does not declare beside, or declares it
+// unreadably, should one ever pass the reviewer.
 func TestARestoreBesideOfAKindThatRefusesItFails(t *testing.T) {
 	for _, tc := range []struct {
 		name, beside, want string
 	}{
-		{"undeclared", "", "does not declare beside allowed: beside restores only kinds whose data is inert without its app"},
-		{"refused", "refused", "does not declare beside allowed: beside restores only kinds whose data is inert without its app"},
-		{"allowed", "allowed", "mode beside of a procedure point is not available yet"},
+		{"undeclared", "", "does not declare beside: beside restores only kinds whose data is inert without its app"},
+		{"a word", "allowed", "beside is no declaration of the new store"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, restore, cat := restoreEnv(t)

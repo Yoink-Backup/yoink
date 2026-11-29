@@ -121,16 +121,16 @@ func TestReconcileRetainsIdentityAndRefusesAmbiguousOrReplacedSubjects(t *testin
 	if want := (Identity{Cluster: "one", Namespace: "app", APIVersion: "test.example/v1", Kind: "Widget", Name: "source"}); subject.Identity != want {
 		t.Fatalf("a restore binds to the data set's identity %v, got %v", want, subject.Identity)
 	}
-	// the procedure declares no beside, so a restore beside the live data is refused; once it allows it, it is not
+	// the procedure declares no beside, so a restore beside the live data is refused; once it declares the new store, it is not
 	if subject.BesideAllowed || subject.Procedure != (Procedure{Kind: "ClusterBackupProcedure", Name: "widget"}) {
 		t.Fatalf("an undeclared beside is refused, naming the procedure: %+v", subject)
 	}
-	_ = unstructured.SetNestedField(proc.Object, BesideAllowed, "spec", "beside")
+	besideOf(proc)
 	if _, err := platform.Resource(sets.GroupVersion().WithResource("clusterbackupprocedures")).Update(ctx, proc, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if subject, err := as(c, resolverAPI).RestoreSubject(ctx, "app", "source"); err != nil || !subject.BesideAllowed {
-		t.Fatalf("a procedure that allows beside lets a restore beside through: %+v, %v", subject, err)
+		t.Fatalf("a procedure that declares beside lets a restore beside through: %+v, %v", subject, err)
 	}
 	sub.Annotations = map[string]string{"test.example/enrollment": "disabled"}
 	if _, err := as(c, resolverAPI).RestoreSubject(ctx, "app", "source"); err == nil {
