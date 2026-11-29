@@ -36,7 +36,7 @@ import (
 )
 
 // Commands are the in-cluster commands' names.
-var Commands = []string{"broker", "worker", "install", "copier", "reader", "web", "restore-admission", "enrollment", "coordinator", "procedure-step", "procedure-done", "procedure-claim", "procedure-dispatch", "freeze-capture", "prepare-step", "materialize-runtime", "isolation-check", "archive-drill", "point-files", "point-record", "api"}
+var Commands = []string{"broker", "worker", "install", "seed-path", "copier", "reader", "web", "restore-admission", "enrollment", "coordinator", "procedure-step", "procedure-done", "procedure-claim", "procedure-dispatch", "freeze-capture", "prepare-step", "materialize-runtime", "isolation-check", "archive-drill", "point-files", "point-record", "api"}
 
 // Subcommands are the commands whose first argument names what they do, each with its own flags.
 var Subcommands = map[string][]string{
@@ -44,7 +44,7 @@ var Subcommands = map[string][]string{
 }
 
 // Flagless are the commands that take no flags, only arguments or none; `yoink check-deployment` never runs them.
-var Flagless = []string{"install", "procedure-done"}
+var Flagless = []string{"install", "seed-path", "procedure-done"}
 
 // DeploymentFiles are, per in-cluster command, the flags that name a file the deployment gives it, each with the check
 // the command runs on that file when it starts. `yoink check-deployment` runs it on the file the deployment renders,
@@ -88,6 +88,7 @@ const Usage = `  broker     [options]                      the broker: grants fo
   procedure-done                            end a step Pod whose init containers ran its steps
   isolation-check --endpoint <name>=<host:port> [options]   prove from inside a restore test's target that it reaches nothing
   install    <path>                         copy this program to <path>, for an engine's image
+  seed-path  <from> <to>                    copy a directory of a step's image into its writable directory of that path
   restore-admission [options]               validate isolated procedure restore requests as the API caller
   enrollment --cluster <name>               register subjects selected by backup enrollment policies
   copier     --config <file>                write every copy of each point that its tier's plan names
@@ -115,6 +116,8 @@ func Main(ctx context.Context, args []string, stderr io.Writer, version string) 
 		err = runWorker(ctx, args[1:], log, version)
 	case "install":
 		err = install(args[1:])
+	case "seed-path":
+		err = seedPath(args[1:])
 	case "freeze-capture":
 		err = runFreezeCapture(ctx, args[1:], os.Stdout)
 	case "prepare-step":

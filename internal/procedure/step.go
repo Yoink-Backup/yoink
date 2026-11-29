@@ -79,6 +79,8 @@ type Step struct {
 	SecretRecipient string
 	// WritablePaths are the directories the tool writes besides /work and /tmp, each an empty directory of the run.
 	WritablePaths []string
+	// SeedFromImage are the writable directories that start as a copy of what the step's image holds there.
+	SeedFromImage []string
 	// Resources are the step's declared bounds from the frozen procedure, nil when it declares none.
 	Resources *api.Resources
 	// Failures are the lines of the tool's standard error that mean a class of the failure catalog.

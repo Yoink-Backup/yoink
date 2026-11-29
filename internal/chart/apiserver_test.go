@@ -274,3 +274,52 @@ func TestARestoreBesideOrIntoNeedsAReasonAndARequester(t *testing.T) {
 		}
 	}
 }
+
+// TestASeededDirectoryIsOneOfTheStepsWritableDirectories: a procedure step's seedFromImage names only directories of
+// its own writablePaths, which the BackupProcedure CRD itself holds. Skipped without the binaries.
+func TestASeededDirectoryIsOneOfTheStepsWritableDirectories(t *testing.T) {
+	assets := os.Getenv(assetsVariable)
+	if assets == "" {
+		t.Skip(assetsVariable + " names no directory with kube-apiserver and etcd")
+	}
+	crd := named(t, render(t), "CustomResourceDefinition", "backupprocedures."+api.Group)
+	client := apiServer(t, assets)
+	ctx := t.Context()
+	if _, err := client.Resource(crdResource).Create(ctx, &unstructured.Unstructured{Object: crd}, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("the API server refuses the BackupProcedure CRD: %v", err)
+	}
+	established(t, client, "backupprocedures."+api.Group)
+	procedure := func(writable, seeded []any) map[string]any {
+		step := map[string]any{"exec": []any{"dump"}, "writablePaths": writable}
+		if seeded != nil {
+			step["seedFromImage"] = seeded
+		}
+		check := []any{map[string]any{"exec": []any{"check"}}}
+		return map[string]any{"apiVersion": api.Group + "/v1alpha2", "kind": "BackupProcedure",
+			"metadata": map[string]any{"name": "p", "namespace": "default"},
+			"spec": map[string]any{
+				"subjectTypes": []any{map[string]any{"apiVersion": "v1", "kind": "ConfigMap"}},
+				"runtimeRef":   map[string]any{"kind": "BackupRuntime", "name": "tools"}, "targetProfileRef": "target",
+				"artifacts": map[string]any{"dump": map[string]any{"type": "file", "path": "/point/dump"}},
+				"actions":   map[string]any{"capture": []any{step}, "restore": check, "verify": check},
+			}}
+	}
+	procedures := client.Resource(schema.GroupVersionResource{Group: api.Group, Version: "v1alpha2", Resource: "backupprocedures"}).Namespace("default")
+	for _, c := range []struct {
+		name   string
+		object map[string]any
+		ok     bool
+	}{
+		{"a seeded writable directory", procedure([]any{"/srv/config", "/home/app"}, []any{"/srv/config"}), true},
+		{"no seed", procedure([]any{"/srv/config"}, nil), true},
+		{"a seed that is no writable directory", procedure([]any{"/home/app"}, []any{"/srv/config"}), false},
+	} {
+		_, err := procedures.Create(ctx, &unstructured.Unstructured{Object: c.object}, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}})
+		if c.ok && err != nil {
+			t.Errorf("%s: refused: %v", c.name, err)
+		}
+		if !c.ok && err == nil {
+			t.Errorf("%s: accepted", c.name)
+		}
+	}
+}

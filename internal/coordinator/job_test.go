@@ -11,6 +11,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/enrollment"
 	"github.com/Yoink-Backup/yoink/internal/procedure"
 
+	core "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 )
@@ -131,6 +132,66 @@ func TestAStepJobMountsItsWritableDirectories(t *testing.T) {
 				t.Fatal("a platform container mounts the step's directory")
 			}
 		}
+	}
+}
+
+// A seeded writable directory starts as a copy of what the step's own image holds there: an init container of the
+// step's image copies that directory into the empty directory before the step's container mounts it in its place, and
+// the dispatcher admits exactly that.
+func TestAStepJobSeedsAWritableDirectoryFromTheStepsOwnImage(t *testing.T) {
+	s := stepJob()
+	s.Binding = nil
+	s.Steps[0].WritablePaths = []string{"/home/git", "/srv/gitlab/config"}
+	s.Steps[0].SeedFromImage = []string{"/srv/gitlab/config"}
+	job, err := s.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	inits := job.Spec.Template.Spec.InitContainers
+	if len(inits) != 4 {
+		t.Fatalf("init containers %d, want claim, install, seed and step", len(inits))
+	}
+	seed, step := inits[2], inits[3]
+	if seed.Image != step.Image || strings.Join(append(seed.Command, seed.Args...), " ") != "/tools/yoink seed-path /srv/gitlab/config "+SeedDir {
+		t.Fatalf("seed container %s %v %v", seed.Image, seed.Command, seed.Args)
+	}
+	volume := func(c core.Container, path string) string {
+		for _, m := range c.VolumeMounts {
+			if m.MountPath == path {
+				return m.Name
+			}
+		}
+		return ""
+	}
+	if v := volume(seed, SeedDir); v == "" || v != volume(step, "/srv/gitlab/config") {
+		t.Fatal("the seed fills another directory than the one the step mounts")
+	}
+	if len(seed.Env) != 0 || len(seed.VolumeMounts) != 2 || volume(seed, "/tools") == "" {
+		t.Fatalf("the seed container mounts or reads more than the program and its directory: %v", seed.VolumeMounts)
+	}
+	if volume(seed, "/home/git") != "" || volume(seed, "/srv/gitlab/config") != "" {
+		t.Fatal("the seed container hides the directory it copies")
+	}
+	job.UID, job.ResourceVersion = "job-uid", "1"
+	a := dispatch.Approval{
+		Version: 1, Cluster: "east", SubjectUID: "subject-uid", Job: *job, Journal: "yoink-journal", Ticket: "orders-run-c1",
+		Steps: []dispatch.ApprovedStep{{Container: "capture-1", StepDigest: stepDigest}}, StepDigest: s.Digest(),
+		ExpiresAt: time.Now().Add(time.Minute),
+	}
+	frozen := procedure.Step{Version: 2, Phase: "capture", RuntimeDigest: runtimeDigest, WritablePaths: s.Steps[0].WritablePaths, SeedFromImage: s.Steps[0].SeedFromImage}
+	if err := a.Validate([]procedure.Step{frozen}); err != nil {
+		t.Fatalf("dispatcher refuses the seeded Job: %v", err)
+	}
+	unseeded := frozen
+	unseeded.SeedFromImage = nil
+	if err := a.Validate([]procedure.Step{unseeded}); err == nil {
+		t.Fatal("dispatcher admits a seed the frozen step does not declare")
+	}
+	other := a
+	other.Job = *job.DeepCopy()
+	other.Job.Spec.Template.Spec.InitContainers[2].Args = []string{"seed-path", "/etc", SeedDir}
+	if err := other.Validate([]procedure.Step{frozen}); err == nil {
+		t.Fatal("dispatcher admits a seed of another directory")
 	}
 }
 

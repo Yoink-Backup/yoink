@@ -105,6 +105,9 @@ const (
 	DoneContainer    = "done"
 )
 
+// SeedContainer names the container that seeds writable directory k of a step's container from the step's image.
+func SeedContainer(step string, k int) string { return fmt.Sprintf("%s-seed-%d", step, k) }
+
 func reservedContainer(name string) bool {
 	return name == ClaimContainer || name == InstallContainer || name == DoneContainer
 }
@@ -228,8 +231,30 @@ func (a *Approval) checkSteps(inits []core.Container, steps []procedure.Step) er
 		if len(rest) == 0 {
 			return fmt.Errorf("the Job runs no step %s", approved.Container)
 		}
+		var seeds []core.Container
+		for k, p := range step.WritablePaths {
+			if !slices.Contains(step.SeedFromImage, p) {
+				continue
+			}
+			if len(rest) == 0 {
+				return fmt.Errorf("the Job seeds no directory %s of %s", p, approved.Container)
+			}
+			seed := rest[0]
+			rest = rest[1:]
+			if seed.Name != SeedContainer(approved.Container, k) || seed.RestartPolicy != nil || !callsProcedure(seed, "seed-path", p, api.SeedDir) ||
+				!strings.HasSuffix(seed.Image, "@"+step.RuntimeDigest) || len(seed.Env) != 0 || len(seed.EnvFrom) != 0 || len(seed.VolumeMounts) != 2 {
+				return fmt.Errorf("the seed of %s's directory %s must copy it out of the step's image alone", approved.Container, p)
+			}
+			seeds = append(seeds, seed)
+		}
+		if len(rest) == 0 {
+			return fmt.Errorf("the Job runs no step %s", approved.Container)
+		}
 		c := rest[0]
 		rest = rest[1:]
+		if err := seededInto(seeds, c, step); err != nil {
+			return err
+		}
 		if c.Name != approved.Container || c.RestartPolicy != nil || !callsProcedure(c, "procedure-step", "--digest", approved.StepDigest) {
 			return fmt.Errorf("the step container %s must run its approved step", approved.Container)
 		}
@@ -248,6 +273,27 @@ func (a *Approval) checkSteps(inits []core.Container, steps []procedure.Step) er
 	}
 	if len(rest) != 0 {
 		return errors.New("the Job runs an init container that no approved step declares")
+	}
+	return nil
+}
+
+// seededInto holds each seed container to the program, read-only, and the one writable directory the step's container
+// mounts at the seeded path.
+func seededInto(seeds []core.Container, step core.Container, frozen procedure.Step) error {
+	mountedAt := map[string]string{}
+	for _, m := range step.VolumeMounts {
+		mountedAt[m.Name] = m.MountPath
+	}
+	for _, seed := range seeds {
+		target := seed.Args[len(seed.Args)-2]
+		for _, m := range seed.VolumeMounts {
+			switch {
+			case m.MountPath == api.SeedDir && !m.ReadOnly && m.SubPath == "" && mountedAt[m.Name] == target && slices.Contains(frozen.WritablePaths, target):
+			case m.Name == "tools" && m.ReadOnly:
+			default:
+				return fmt.Errorf("the seed container %s mounts %s at %s", seed.Name, m.Name, m.MountPath)
+			}
+		}
 	}
 	return nil
 }

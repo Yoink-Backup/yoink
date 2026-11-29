@@ -14,4 +14,6 @@ const (
 	FetchDir      = JobDir + "/fetch"
 	TargetDir     = JobDir + "/target"
 	ObjectSetsDir = JobDir + "/object-sets"
+	// SeedDir is where a step's seed container sees the empty directory it copies a directory of the step's image into.
+	SeedDir = JobDir + "/seed"
 )
