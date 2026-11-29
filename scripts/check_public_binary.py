@@ -31,6 +31,8 @@ PRIVATE_KEYS = (
     b"-----BEGIN OPENSSH PRIVATE KEY",
 )
 FORBIDDEN_VARIABLE = "BINARY_FORBIDDEN_NAMES"
+# text in a binary: a run of at least eight printable bytes, as the program's strings lie packed together
+TEXT = rb"[\x20-\x7e]{8,}"
 ALLOWED_VARIABLE = "BINARY_ALLOWED_NAMES"
 
 
@@ -48,7 +50,8 @@ def findings(path: Path, forbidden: tuple[bytes, ...], allowed: tuple[bytes, ...
         if b"." + name not in data:
             data = data.replace(name, b"")
     found = [f"{path.name} contains {marker.decode()!r}" for marker in (*forbidden, *PRIVATE_KEYS) if marker in data]
-    words = {word.decode() for word in re.findall(rb"[A-Za-z0-9]+", data)}
+    # a name counts in text: machine code holds every short run of letters somewhere, between bytes that are no text
+    words = {word.decode() for text in re.findall(TEXT, data) for word in re.findall(rb"[A-Za-z0-9]+", text)}
     return found + [f"{path.name} contains the name {word!r}" for word in sorted(words) if digest(word) in NAME_DIGESTS]
 
 

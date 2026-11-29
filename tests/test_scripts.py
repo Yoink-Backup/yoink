@@ -125,6 +125,22 @@ def test_without_the_hostings_names_the_origin_names_are_still_checked(
     assert "linux_amd64 contains the name 'Acme'" in capsys.readouterr().err
 
 
+def test_a_name_counts_only_in_text_not_in_the_bytes_of_machine_code(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Machine code holds every short run of letters somewhere, such as a call's offset that reads as a name between two
+    bytes that are no text; a name counts where it stands in text, as the program's strings hold it."""
+    monkeypatch.setattr(check_public_binary, "NAME_DIGESTS", frozenset({check_public_tree.digest("acm")}))
+    binary(tmp_path).write_bytes(b"\x7fELF \x00\xe8aCm\xfeH\x8b")
+    assert check_public_binary.main([str(tmp_path)], {}) == 0
+    binary(tmp_path).write_bytes(b"\x7fELF \x00\xe8acm\x00")
+    assert check_public_binary.main([str(tmp_path)], {}) == 0
+    for text in (b"\x00registry.acm.example\x00", b"\xfe/src/acm/x.go\xfe", b"\x00acm-project\x00"):
+        binary(tmp_path).write_bytes(b"\x7fELF " + text)
+        assert check_public_binary.main([str(tmp_path)], {}) == 1, text
+        assert "contains the name 'acm'" in capsys.readouterr().err
+
+
 def test_an_allowed_name_counts_only_while_no_name_stands_below_it(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """The API group is no host, and neither is the one name below it that the hosting allows; any other name below either
     of them, or the domain itself, is still refused."""
