@@ -13,18 +13,34 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
 )
 
-// inFlight wraps every client of the reader's locations and tracks the HEADs that run at once, overall and per bucket
-// prefix (a- for region-a, b- for region-b); each HEAD holds for hold, so requests that may overlap do.
+// inFlight wraps every client of the reader's locations and holds each HEAD at a barrier until enough of them run at
+// once: at least barrierHeads, among them one of each region (bucket prefix a- for region-a, b- for region-b). Requests
+// that may overlap therefore do, however slowly the machine runs them; a reader that sends them one after the other
+// never reaches the barrier, which gives way after barrierWait so the test fails instead of hanging.
 type inFlight struct {
 	mu        sync.Mutex
 	now, most int
 	region    map[string]int // bucket prefix => HEADs running now
-	together  bool           // a HEAD of each region ran at the same time
+	reached   chan struct{}  // closed once the barrier gives way
+	timedOut  bool           // it gave way because barrierWait passed
+	once      sync.Once
 }
 
-func watchHeads(t *testing.T, r *reader.Reader, hold time.Duration) *inFlight {
+const (
+	barrierHeads = 8
+	barrierWait  = 30 * time.Second
+)
+
+func (f *inFlight) open(timedOut bool) {
+	f.once.Do(func() {
+		f.timedOut = timedOut
+		close(f.reached)
+	})
+}
+
+func watchHeads(t *testing.T, r *reader.Reader) *inFlight {
 	t.Helper()
-	f := &inFlight{region: map[string]int{}}
+	f := &inFlight{region: map[string]int{}, reached: make(chan struct{})}
 	for _, l := range r.Locations {
 		for _, target := range l.Targets {
 			client := *target.Client.(*s3.Bucket).Client.HTTP
@@ -41,15 +57,23 @@ func watchHeads(t *testing.T, r *reader.Reader, hold time.Duration) *inFlight {
 				f.now++
 				f.region[prefix]++
 				f.most = max(f.most, f.now)
-				f.together = f.together || f.region["a-"] > 0 && f.region["b-"] > 0
+				if f.now >= barrierHeads && f.region["a-"] > 0 && f.region["b-"] > 0 {
+					f.open(false)
+				}
 				f.mu.Unlock()
-				time.Sleep(hold)
 				defer func() {
 					f.mu.Lock()
 					f.now--
 					f.region[prefix]--
 					f.mu.Unlock()
 				}()
+				select {
+				case <-f.reached:
+				case <-time.After(barrierWait):
+					f.mu.Lock()
+					f.open(true)
+					f.mu.Unlock()
+				}
 				return next.RoundTrip(req)
 			})
 			target.Client.(*s3.Bucket).Client.HTTP = &client
@@ -76,13 +100,13 @@ func TestTheFirstPollReadsTheLocksSideBySide(t *testing.T) {
 		}
 		srv.Store(b, dir+"manifest.json", manifest(t), written, nil)
 	}
-	f := watchHeads(t, r, 5*time.Millisecond)
+	f := watchHeads(t, r)
 	r.Poll(t.Context())
-	if f.most < 8 || f.most > 2*reader.LockReads {
-		t.Errorf("at most %d HEADs ran at once, want at least 8 and at most %d", f.most, 2*reader.LockReads)
+	if f.timedOut {
+		t.Errorf("at most %d HEADs ran at once, want %d with both locations among them", f.most, barrierHeads)
 	}
-	if !f.together {
-		t.Error("the locations were read one after the other")
+	if f.most > 2*reader.LockReads {
+		t.Errorf("%d HEADs ran at once, want at most %d", f.most, 2*reader.LockReads)
 	}
 	out := series(reg)
 	for _, loc := range []string{"region-a", "region-b"} {
