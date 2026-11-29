@@ -259,6 +259,44 @@ func TestAStepCarriesTheDirectoriesItsToolWrites(t *testing.T) {
 	}
 }
 
+// A writable directory may start as a copy of what the step's own image holds there (seedFromImage): the seeded
+// directories travel into the step document, and one that is no writable directory of the step prepares no step.
+func TestAStepCarriesTheWritableDirectoriesItsImageSeeds(t *testing.T) {
+	obj := func(kind, name, ns string, spec any) map[string]any {
+		return map[string]any{"apiVersion": "backup.yoink-backup.org/v1alpha2", "kind": kind, "metadata": map[string]any{"name": name, "namespace": ns, "uid": "uid-" + name, "generation": 1}, "spec": spec}
+	}
+	ref := map[string]string{"kind": "ClusterBackupRuntime", "name": "tools"}
+	prepare := func(writable, seeded []string) (Step, error) {
+		actions := map[string]any{
+			"capture": []any{map[string]any{"exec": []string{"dump"}, "writablePaths": writable, "seedFromImage": seeded}},
+			"restore": []any{map[string]any{"exec": []string{"load"}}}, "verify": []any{map[string]any{"exec": []string{"check"}}},
+		}
+		proc := obj("ClusterBackupProcedure", "db", "", map[string]any{"actions": actions, "targetProfileRef": "target", "subjectTypes": []any{map[string]string{"kind": "ConfigMap", "apiVersion": "v1"}}, "runtimeRef": ref})
+		ds := obj("DataSet", "orders", "shop", map[string]any{"subjectRef": map[string]string{"kind": "ConfigMap", "apiVersion": "v1", "name": "orders"}, "procedureRef": map[string]string{"kind": "ClusterBackupProcedure", "name": "db"}})
+		target := obj("ClusterRecoveryTargetProfile", "target", "", map[string]any{"isolation": "private", "storage": map[string]string{"encryption": "required", "lifetime": "request"}})
+		rt := obj("ClusterBackupRuntime", "tools", "", map[string]any{"image": map[string]string{"digest": digest([]byte("rt")), "platform": "linux/" + runtime.GOARCH}})
+		catalog, _ := json.Marshal(map[string]any{"version": 1, "cluster": "east", "subjectUID": "source-uid", "dataSet": ds, "procedure": proc, "targetProfile": target, "runtimes": []any{rt}})
+		req, _ := json.Marshal(map[string]any{"runID": "run", "phase": "capture", "stepIndex": 1, "timeout": "30s"})
+		raw, pin, err := Prepare(catalog, digest(catalog), req, nil)
+		if err != nil {
+			return Step{}, err
+		}
+		return Inspect(raw, pin)
+	}
+	step, err := prepare([]string{"/srv/gitlab/config", "/home/git"}, []string{"/srv/gitlab/config"})
+	if err != nil || strings.Join(step.SeedFromImage, ",") != "/srv/gitlab/config" {
+		t.Fatalf("%v %v", step.SeedFromImage, err)
+	}
+	if step, err := prepare([]string{"/home/git"}, nil); err != nil || len(step.SeedFromImage) != 0 {
+		t.Fatalf("an unseeded step: %v %v", step.SeedFromImage, err)
+	}
+	for _, bad := range [][]string{{"/elsewhere"}, {"/home/git", "/home/git"}} {
+		if _, err := prepare([]string{"/home/git"}, bad); err == nil {
+			t.Fatalf("seeded %v prepared", bad)
+		}
+	}
+}
+
 // A procedure with a versionedObjectSet artifact prepares its steps: the set's inventory is a point file its capture
 // writes, and the set itself is the seal's (worker/objectset.go).
 func TestAProcedureWithAnObjectSetPreparesItsSteps(t *testing.T) {

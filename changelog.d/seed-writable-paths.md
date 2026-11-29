@@ -1,0 +1,1 @@
+- A procedure step may seed writable directories from its own image (`seedFromImage`, each one of its `writablePaths`): before the step starts, a container of the step's image copies that directory into the empty directory the step then writes, so a tool that renders its configuration beside the files it ships finds them.

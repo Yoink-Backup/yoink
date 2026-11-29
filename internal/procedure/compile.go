@@ -9,6 +9,7 @@ import (
 	"io"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
@@ -82,6 +83,8 @@ type action struct {
 	Resources *api.Resources `json:"resources"`
 	// WritablePaths are the directories the tool writes besides /work and /tmp, each empty for the step's run.
 	WritablePaths []string `json:"writablePaths"`
+	// SeedFromImage are the writable directories that start as a copy of what the step's image holds there.
+	SeedFromImage []string `json:"seedFromImage"`
 	// Failures are the lines of the tool's standard error that mean a class of the failure catalog.
 	Failures []failure.Declared `json:"failures"`
 }
@@ -212,6 +215,10 @@ func (l launch) compile() (Step, error) {
 		return Step{}, err
 	}
 	s.WritablePaths = a.WritablePaths
+	if err := checkSeeds(a.SeedFromImage, a.WritablePaths); err != nil {
+		return Step{}, err
+	}
+	s.SeedFromImage = a.SeedFromImage
 	if len(l.RuntimeResource) != 0 {
 		var rt resource[additions]
 		if err := json.Unmarshal(l.RuntimeResource, &rt); err != nil {
@@ -266,6 +273,18 @@ func checkWritablePaths(paths []string) error {
 			if p == r || strings.HasPrefix(p, r+"/") {
 				return fmt.Errorf("writable path %q is the step runner's", p)
 			}
+		}
+		seen[p] = true
+	}
+	return nil
+}
+
+// checkSeeds admits as seeded directories only distinct ones of the step's writable directories.
+func checkSeeds(seeds, writable []string) error {
+	seen := map[string]bool{}
+	for _, p := range seeds {
+		if seen[p] || !slices.Contains(writable, p) {
+			return fmt.Errorf("seeded directory %q is no distinct writable path of the step", p)
 		}
 		seen[p] = true
 	}

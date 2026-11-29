@@ -23,8 +23,10 @@ import (
 
 // Paths inside a step's Pod. procedure-step reads the plan, point, work and attempt paths at fixed locations.
 const (
-	tokenPath    = "/var/run/secrets/kubernetes.io/serviceaccount"
-	toolsPath    = "/tools"
+	tokenPath = "/var/run/secrets/kubernetes.io/serviceaccount"
+	toolsPath = "/tools"
+	// SeedDir is where a seed container mounts the writable directory it fills.
+	SeedDir      = api.SeedDir
 	planPath     = api.PlanDir
 	planFile     = "step.json"
 	bindingsPath = "/bindings"
@@ -97,6 +99,9 @@ type JobStep struct {
 	Resources                           core.ResourceRequirements
 	// WritablePaths are the frozen step's own writable directories, each an empty directory of its container.
 	WritablePaths []string
+	// SeedFromImage are those of WritablePaths that start as a copy of what the step's image holds there: a seed
+	// container of the step's image copies each into its empty directory before the step's container starts.
+	SeedFromImage []string
 	// Files are what the step's runtime adds to its image: the files of the step's plan, mounted read-only.
 	Files *procedure.Files
 }
@@ -265,6 +270,13 @@ func (s StepJob) Build() (*batch.Job, error) {
 			volume := fmt.Sprintf("writable-%d-%d", i, k)
 			volumes = append(volumes, core.Volume{Name: volume, VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{}}})
 			mounts = append(mounts, core.VolumeMount{Name: volume, MountPath: p})
+			if slices.Contains(st.SeedFromImage, p) {
+				inits = append(inits, core.Container{
+					Name: dispatch.SeedContainer(st.Container, k), Image: st.RuntimeImage, Command: []string{toolsPath + "/yoink"},
+					Args: []string{"seed-path", p, SeedDir}, SecurityContext: restricted, Resources: installResources,
+					VolumeMounts: []core.VolumeMount{{Name: "tools", MountPath: toolsPath, ReadOnly: true}, {Name: volume, MountPath: SeedDir}},
+				})
+			}
 		}
 		if f := st.Files; f != nil {
 			mode := int32(0o555)

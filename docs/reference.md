@@ -656,6 +656,11 @@ a rollout's health check can require a recent pass.
   that ran, the frozen one it replaced (`uid`, `generation`, `digest`) and the reason.
 - **Writable directories.** A step's root file system is read-only; besides `/work` and `/tmp`, a procedure action
   may declare `writablePaths`, each an empty directory of the step's own container (never one of the step runner's).
+  One that must hold what the step's image ships there, such as the configuration directory a tool renders into beside
+  its own files, is also listed in `seedFromImage`: before the step starts, a container of the step's own image copies
+  that directory (files with their modes, directories and symbolic links) into the empty directory, which the step
+  then mounts in its place. Nothing crosses images, and a seeded directory is always one of the step's
+  `writablePaths`.
 - **Sizes.** A procedure action and a recovery service may declare `resources`: `limits` of `cpu` and `memory`,
   both required, and optional `requests`, none above its limit (an omitted request is its limit). The step's runtime
   container and the target service then run at exactly that size, which the dispatcher holds a step's Job to; without

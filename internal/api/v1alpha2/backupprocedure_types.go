@@ -184,6 +184,7 @@ type ProcedureActions struct {
 
 // ---
 // ProcedureStep is a part of the BackupProcedure schema.
+// +kubebuilder:validation:XValidation:rule=`!has(self.seedFromImage) || (has(self.writablePaths) && self.seedFromImage.all(p, p in self.writablePaths))`,message=`A seeded directory is one of the step's writable paths.`
 type ProcedureStep struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
@@ -224,6 +225,14 @@ type ProcedureStep struct {
 	// +listType=set
 	// +optional
 	WritablePaths []ProcedureStepWritablePath `json:"writablePaths,omitempty"`
+	// Writable directories that start as a copy of what the step's own image holds there instead of empty (the
+	// configuration directory a tool renders into beside the files it ships, say), each one of writablePaths: before the
+	// step starts, the platform's program copies that directory of the step's image, files with their modes, directories
+	// and symbolic links, into the empty directory the step then mounts in its place.
+	// +kubebuilder:validation:MaxItems=8
+	// +listType=set
+	// +optional
+	SeedFromImage []ProcedureStepWritablePath `json:"seedFromImage,omitempty"`
 }
 
 // ---
@@ -337,6 +346,7 @@ type ProcedureStepWritablePath string
 
 // ---
 // PrepareStep is a part of the BackupProcedure schema.
+// +kubebuilder:validation:XValidation:rule=`!has(self.seedFromImage) || (has(self.writablePaths) && self.seedFromImage.all(p, p in self.writablePaths))`,message=`A seeded directory is one of the step's writable paths.`
 type PrepareStep struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
@@ -377,6 +387,14 @@ type PrepareStep struct {
 	// +listType=set
 	// +optional
 	WritablePaths []ProcedureStepWritablePath `json:"writablePaths,omitempty"`
+	// Writable directories that start as a copy of what the step's own image holds there instead of empty (the
+	// configuration directory a tool renders into beside the files it ships, say), each one of writablePaths: before the
+	// step starts, the platform's program copies that directory of the step's image, files with their modes, directories
+	// and symbolic links, into the empty directory the step then mounts in its place.
+	// +kubebuilder:validation:MaxItems=8
+	// +listType=set
+	// +optional
+	SeedFromImage []ProcedureStepWritablePath `json:"seedFromImage,omitempty"`
 }
 
 // ---
@@ -402,6 +420,7 @@ type PrepareStepOutputsValue struct {
 // ProcedureRestoreStep is a part of the BackupProcedure schema.
 // +kubebuilder:validation:XValidation:rule=`has(self.exec) != has(self.materialize)`,message=`Choose one command or materialization step.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.materialize) || !(has(self.runtimeRef) || has(self.env) || has(self.bind) || has(self.stdin) || has(self.stdout))`,message=`A materialization step takes only its own settings.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.seedFromImage) || (has(self.writablePaths) && self.seedFromImage.all(p, p in self.writablePaths))`,message=`A seeded directory is one of the step's writable paths.`
 type ProcedureRestoreStep struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
@@ -441,6 +460,14 @@ type ProcedureRestoreStep struct {
 	// +listType=set
 	// +optional
 	WritablePaths []ProcedureStepWritablePath `json:"writablePaths,omitempty"`
+	// Writable directories that start as a copy of what the step's own image holds there instead of empty (the
+	// configuration directory a tool renders into beside the files it ships, say), each one of writablePaths: before the
+	// step starts, the platform's program copies that directory of the step's image, files with their modes, directories
+	// and symbolic links, into the empty directory the step then mounts in its place.
+	// +kubebuilder:validation:MaxItems=8
+	// +listType=set
+	// +optional
+	SeedFromImage []ProcedureStepWritablePath `json:"seedFromImage,omitempty"`
 }
 
 // ---
@@ -461,6 +488,7 @@ type ProcedureRestoreStepMaterialize struct {
 
 // ---
 // VerifyStep is a part of the BackupProcedure schema.
+// +kubebuilder:validation:XValidation:rule=`!has(self.seedFromImage) || (has(self.writablePaths) && self.seedFromImage.all(p, p in self.writablePaths))`,message=`A seeded directory is one of the step's writable paths.`
 type VerifyStep struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
@@ -498,6 +526,14 @@ type VerifyStep struct {
 	// +listType=set
 	// +optional
 	WritablePaths []ProcedureStepWritablePath `json:"writablePaths,omitempty"`
+	// Writable directories that start as a copy of what the step's own image holds there instead of empty (the
+	// configuration directory a tool renders into beside the files it ships, say), each one of writablePaths: before the
+	// step starts, the platform's program copies that directory of the step's image, files with their modes, directories
+	// and symbolic links, into the empty directory the step then mounts in its place.
+	// +kubebuilder:validation:MaxItems=8
+	// +listType=set
+	// +optional
+	SeedFromImage []ProcedureStepWritablePath `json:"seedFromImage,omitempty"`
 }
 
 // ---
