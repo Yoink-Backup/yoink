@@ -168,6 +168,84 @@ copier:
   resources:
     requests: {cpu: 50m, memory: 96Mi}
     limits: {memory: 256Mi}
+  # Locked buckets of other writers that the copier copies as points of their tier (docs/reference.md): each is the
+  # capture copy of its tier's plan, a store of a site with the other writer's writerBindingRef, and the copier makes its
+  # points in the copy that reads from it, encrypted to the escrow's and the namespace's recipients, which the broker names
+  # to the copier's ServiceAccount only. sourceSite, optional, names the site whose key reads the bucket (default: the
+  # capture site's).
+  # An archive bucket only ever adds objects, below prefix one directory per source and one per event date (a log archive).
+  archiveBuckets: []
+  #  - {namespace: logging, dataSet: archive, tier: log-archive, prefix: events/}
+  # The archive buckets' restore test (backup-archive-restore-test, `yoink archive-drill`): the newest copy of every
+  # archive bucket, decrypted in memory and checked against its source version by version
+  archiveRestoreTest:
+    enabled: false
+    schedule: "30 4 * * *"
+    resources:
+      requests: {cpu: 50m, memory: 96Mi}
+      limits: {memory: 256Mi}
+  # A snapshot repository holds a search engine's snapshots below prefix, whose files the engine adds and deletes, and
+  # latest, the object below prefix it rewrites last with every new state. Each is named by its key, and its restoreTest,
+  # merged over snapshotRestoreTest, runs as CronJob backup-<name>-restore-test.
+  snapshotRepositories: {}
+  #  search:
+  #    namespace: search
+  #    dataSet: snapshots
+  #    tier: search-snapshots
+  #    prefix: snapshots/
+  #    latest: index.latest
+  #    restoreTest:
+  #      enabled: true
+  #      engine:
+  #        image: registry.example.com/search-engine@sha256:…
+  #        env:
+  #          - {name: discovery.type, value: single-node}
+  #          - {name: network.host, value: 127.0.0.1}
+  #          - {name: path.repo, value: /work/files/snapshots}
+  #          - {name: path.data, value: /work/data}
+  #      check:
+  #        image: registry.example.com/python@sha256:…
+  # A snapshot repository's restore test: `yoink point-files` writes the newest copied point's files below each of top
+  # and the smallest subdirectory below each of smallest (both relative to the repository's prefix) to /work/files/<prefix>;
+  # the engine, a native sidecar with no other way in than its loopback, restores from them; the check writes its
+  # checks into /work/result.json; and `yoink point-record` records them. The work volume is an ephemeral claim of the
+  # run's own, deleted with its pod.
+  snapshotRestoreTest:
+    enabled: false
+    schedule: "30 5 * * *"
+    top: [""]
+    smallest: [indices/]
+    workSize: 20Gi
+    storageClass: ""  # StorageClass of the work volume; empty: the cluster default
+    fetchResources:
+      requests: {cpu: 50m, memory: 96Mi}
+      limits: {memory: 256Mi}
+    engine:
+      name: engine
+      image: ""  # by digest
+      # its configuration: it must read its snapshots from /work/files/<prefix>, keep its data below /work and listen on
+      # 127.0.0.1:9200
+      env: []
+      resources:
+        requests: {cpu: 500m, memory: 2Gi}
+        limits: {memory: 2Gi}
+      # the engine's image runs as its own user and writes its configuration; the pod's group reads the fetched files
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 10001
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+    check:
+      image: ""  # a Python image by digest, for the shipped check
+      # the check's file in the ConfigMap, mounted at /scripts/<scriptName>: script, or empty the chart's own check of a
+      # snapshot API of the OpenSearch and Elasticsearch kind (files/snapshot_restore_check.py)
+      scriptName: snapshot_restore_check.py
+      script: ""
+      # empty: python3 /scripts/<scriptName> --repository=/work/files/<prefix> --result=/work/result.json
+      command: []
+      resources:
+        requests: {cpu: 10m, memory: 32Mi}
+        limits: {memory: 64Mi}
 
 # The age reader: each data set's newest point per site, and the lock of every new object, as metrics.
 reader:

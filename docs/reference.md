@@ -164,6 +164,14 @@ with the copy's run, how long the test took and how old the copy's window was) l
 records' repository, so the reader serves it as every restore test's; the drill prints only counts and exits non-zero
 when a version differs, is missing or the copy cannot be read.
 
+The chart renders the other writers' buckets from `copier.archiveBuckets` and `copier.snapshotRepositories` into
+platform.json, gives the copier `--broker` and its token, and the broker `--copier`. Their restore tests run as the
+ServiceAccount `backup-drill` (`broker --drill`, one `--drill-data-set` per tested data set): `copier.archiveRestoreTest`
+as the CronJob `backup-archive-restore-test`, which runs `archive-drill`, and each snapshot repository's `restoreTest`
+(over `copier.snapshotRestoreTest`) as the CronJob `backup-<name>-restore-test`: `point-files` as an init container, the
+engine of its image and environment as a native sidecar, the check (by default the chart's own for a snapshot API of the
+OpenSearch and Elasticsearch kind, `files/snapshot_restore_check.py`, in a Python image) and `point-record`.
+
 `yoink reader` (`internal/reader`) serves, from the stored backups, `yoink_newest_timestamp_seconds` and
 `yoink_interval_seconds` per data set and location (the site), and checks the lock of every new object of every
 store of the plans with a HEAD: COMPLIANCE mode, retained until its write plus its store's days within `--tolerance`, and no legal
