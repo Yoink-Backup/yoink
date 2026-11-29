@@ -109,7 +109,7 @@ func TestACaptureWithoutItsGrantFailsAsAnInvalidDeclaration(t *testing.T) {
 // A drill whose quota refuses its target's Pod fails as QuotaExceeded, on its condition and its target step.
 func TestADrillRefusedByItsQuotaFailsAsQuotaExceeded(t *testing.T) {
 	e, restore, cat := restoreEnv(t)
-	ns, uid := "shop", string(restore.GetUID())
+	ns := "shop"
 	reconcile := func() {
 		t.Helper()
 		b, _ := e.platform.Resource(Restores).Namespace(ns).Get(t.Context(), restore.GetName(), metav1.GetOptions{})
@@ -119,17 +119,7 @@ func TestADrillRefusedByItsQuotaFailsAsQuotaExceeded(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	reconcile()
-	fetch := shortName(uid, "fetch")
-	j, _ := e.kube.BatchV1().Jobs(ns).Get(t.Context(), fetch, metav1.GetOptions{})
-	raw, _ := json.Marshal(api.StepReport{Result: json.RawMessage(`{"point":"` + point + `","run":"20261127t120000z","files":1}`)})
-	pod := stepPod(fetch+"-x1", func(p *core.Pod) {
-		p.Namespace, p.Labels, p.Status.InitContainerStatuses = ns, podLabels(j), nil
-		p.Status.ContainerStatuses = []core.ContainerStatus{{Name: "fetch", State: core.ContainerState{Terminated: &core.ContainerStateTerminated{Reason: "Completed", Message: string(raw)}}}}
-	})
-	_, _ = e.kube.CoreV1().Pods(ns).Create(t.Context(), &pod, metav1.CreateOptions{})
-	j.Status.Conditions = []batch.JobCondition{{Type: batch.JobComplete, Status: core.ConditionTrue}}
-	_, _ = e.kube.BatchV1().Jobs(ns).UpdateStatus(t.Context(), j, metav1.UpdateOptions{})
+	// the target starts beside the fetch, so its first pass meets the quota
 	refuseTargetPods(e)
 	reconcile()
 	b, _ := e.platform.Resource(Restores).Namespace(ns).Get(t.Context(), restore.GetName(), metav1.GetOptions{})

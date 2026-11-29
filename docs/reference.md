@@ -615,8 +615,9 @@ a rollout's health check can require a recent pass.
   The coordinator reads the point's frozen catalog from the broker (`/v1/catalog`,
   its own identity only), and a fetch Job as `yoink-fetch` restores the point onto a Restore-owned run volume: the
   broker grants the point only while an unfinished Restore of the DataSet names it, and the fetch checks the manifest,
-  the catalog and every captured file against the steps' evidence. A procedure's optional `prepare` steps run next, before
-  the target, as `yoink-prepare` and without the run volume, so they never see the point: each may read the store's
+  the catalog and every captured file against the steps' evidence. The target needs nothing of the point, so it starts
+  while the fetch runs, and the first restore step waits for both. A procedure's optional `prepare` steps run beside the
+  fetch too, before the target, as `yoink-prepare` and without the run volume, so they never see the point: each may read the store's
   live credential through a `prepareBindings` grant, as a capture binding reads its source, and its `secret` outputs
   (files of `/work`, or for at most one of them the step's standard output, as the program prints it, for a tool
   that writes no file; at most 1 KiB each) leave its container only encrypted with age to the run's own recipient, whose

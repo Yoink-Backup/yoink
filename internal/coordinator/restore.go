@@ -313,18 +313,19 @@ func (r *Runner) ReconcileRestore(ctx context.Context, restore *unstructured.Uns
 	if err := r.ensureClaimAccount(ctx, restore.GetNamespace(), StepServiceAccount); err != nil {
 		return err
 	}
-	// fetch, then the target, then each restore and verify step in order; a move that is not finished ends the pass
-	done, err := r.fetchPoint(ctx, restore, spec.DataSetRef.Name, spec.RecoveryPointRef.ID, len(declared.Evidence), &status)
-	if err != nil || !done {
+	// the fetch beside the target, which needs nothing of the point: its key material, made outside it before it
+	// starts, then its services; each restore and verify step in order once both are there. A move that is not
+	// finished ends the pass.
+	fetched, err := r.fetchPoint(ctx, restore, spec.DataSetRef.Name, spec.RecoveryPointRef.ID, len(declared.Evidence), &status)
+	if err != nil {
 		return r.restoreError(ctx, restore, status, err)
 	}
-	// the target's key material, made outside it before it starts, which its services mount
 	prepared, done, err := r.prepareTarget(ctx, restore, c, catalog, spec, &status)
 	if err != nil || !done {
 		return r.restoreError(ctx, restore, status, err)
 	}
 	outputs, done, err := r.startTarget(ctx, restore, c, prepared, &status)
-	if err != nil || !done {
+	if err != nil || !done || !fetched {
 		return r.restoreError(ctx, restore, status, err)
 	}
 	var proc restoreActions

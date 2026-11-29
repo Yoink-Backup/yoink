@@ -377,8 +377,9 @@ func TestATargetWaitsForItsAddresses(t *testing.T) {
 		}
 		return r
 	}
-	if err := d.reconcile(); err != nil {
-		t.Fatal(err)
+	// the target starts beside the fetch: the lookup holds it back from the first pass on
+	if err := d.reconcile(); err == nil || !transient(err) {
+		t.Fatalf("a lookup that timed out is retried: %v", err)
 	}
 	d.fetchDone()
 	if err := d.reconcile(); err == nil || !transient(err) {

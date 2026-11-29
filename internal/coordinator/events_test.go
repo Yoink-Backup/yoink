@@ -98,8 +98,9 @@ func TestADrillReportsItsStepsAndOutcomeAsEvents(t *testing.T) {
 		[4]string{"Normal", "RestoreTestStarted", "orders-drill", "Restore"},
 		[4]string{"Normal", "RestoreTestStarted", "orders-drill", "DataSet"},
 		[4]string{"Normal", "FetchStarted", "fetch started", "Restore"},
-		[4]string{"Normal", "FetchSucceeded", "1 files checked", "Restore"},
+		// the target starts beside the fetch, so its refusal stops the fetch
 		[4]string{"Warning", "TargetFailed", "QuotaExceeded", "Restore"},
+		[4]string{"Warning", "FetchFailed", "the restore failed", "Restore"},
 		[4]string{"Warning", "RestoreTestFailed", "QuotaExceeded", "Restore"},
 		[4]string{"Warning", "RestoreTestFailed", "QuotaExceeded", "DataSet"},
 	)

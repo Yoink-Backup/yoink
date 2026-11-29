@@ -564,3 +564,43 @@ func TestARestoreBesideOfAKindThatRefusesItFails(t *testing.T) {
 		})
 	}
 }
+
+// A drill starts its target while its point is fetched, not after: the target needs nothing of the point, so its Pod,
+// its volume and its readiness overlap the fetch, and the first restore step waits for both.
+func TestADrillStartsItsTargetWhileTheFetchRuns(t *testing.T) {
+	e, restore, cat := restoreEnv(t)
+	ns, uid := "shop", string(restore.GetUID())
+	reconcile := func() {
+		t.Helper()
+		b, err := e.platform.Resource(Restores).Namespace(ns).Get(t.Context(), restore.GetName(), metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := e.runner()
+		r.Catalogs = cat
+		if err := r.ReconcileRestore(t.Context(), b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reconcile()
+	if _, err := e.kube.BatchV1().Jobs(ns).Get(t.Context(), shortName(uid, "fetch"), metav1.GetOptions{}); err != nil {
+		t.Fatalf("fetch Job: %v", err)
+	}
+	pod, err := e.kube.CoreV1().Pods(ns).Get(t.Context(), shortName(uid, "target-postgres"), metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("the target did not start beside the fetch: %v", err)
+	}
+	serviceUp(t, pod)
+	if _, err := e.kube.CoreV1().Pods(ns).UpdateStatus(t.Context(), pod, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	reconcile()
+	if _, err := e.kube.BatchV1().Jobs(ns).Get(t.Context(), shortName(uid, "r1"), metav1.GetOptions{}); err == nil {
+		t.Fatal("a restore step started before its point was fetched")
+	}
+	finishJob(t, e, ns, shortName(uid, "fetch"), "fetch", map[string]any{"result": map[string]any{"point": cat.point, "run": "20261127t120000z", "files": 1}}, false)
+	reconcile()
+	if _, err := e.kube.BatchV1().Jobs(ns).Get(t.Context(), shortName(uid, "r1"), metav1.GetOptions{}); err != nil {
+		t.Fatalf("the restore step did not start once the point and the target were there: %v", err)
+	}
+}

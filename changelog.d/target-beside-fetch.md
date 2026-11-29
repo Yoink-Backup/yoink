@@ -1,0 +1,1 @@
+- A restore test starts its target while its point is fetched, instead of after the fetch: the target's Pod, volume and readiness overlap the fetch, and the first restore step waits for both.
