@@ -265,3 +265,32 @@ func TestAnArchivePassHoldsThreeDatesOfVersionsAndTakesItsBacklogInSteps(t *test
 		t.Errorf("%d window backups after two passes", more)
 	}
 }
+
+// While an archive's windows are more than a pass copies, its late days wait for the pass that takes the last of them:
+// a late day needs its whole scan listed, which a backlog's pass would spend its time on.
+func TestTheLateDaysWaitForTheWindowBacklog(t *testing.T) {
+	now := time.Date(2026, 11, 28, 10, 40, 0, 0, time.UTC)
+	srv := archiveStand(t, now)
+	srv.Store("archive", "events/source=prod/2026/11/25/e.log.gz", []byte("e"), now.Add(-26*time.Hour), nil) // late
+	r := newRecipients()
+	c := archiveCopier(t, srv, r, now)
+	c.ScanDays = 5 // 480 windows, more than one pass copies
+	res, err := c.Once(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k := range backups(t, srv, r.ids["logs"]) {
+		if strings.HasPrefix(k, "late ") {
+			t.Fatalf("a late day was copied while windows were left: %s (%+v)", k, res)
+		}
+	}
+	if res.Deferred == 0 {
+		t.Fatalf("the windows and late days left are not deferred: %+v", res)
+	}
+	if _, err := c.Once(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := backups(t, srv, r.ids["logs"])["late 2026-11-27T00:00:00Z"]; strings.Join(got, ",") != "events/source=prod/2026/11/25/e.log.gz=e" {
+		t.Fatalf("the late day is not copied once the backlog is: %v", got)
+	}
+}

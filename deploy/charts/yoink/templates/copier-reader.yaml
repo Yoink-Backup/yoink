@@ -87,6 +87,9 @@ spec:
                 - copier
                 - --config=/etc/yoink/platform.json
                 - --key-dir=/etc/yoink/copier
+                {{- if not (lt (int .passSeconds) 3600) }}{{ fail "copier.passSeconds must stay below the Job's deadline of 3600 s, so that the objects begun finish in it" }}{{ end }}
+                - {{ printf "--budget=%ds" (int .passSeconds) | quote }}
+                - {{ printf "--object-workers=%d" (int .objectWorkers) | quote }}
                 {{- if include "yoink.copySources" $ }}
                 # the copied buckets' points are encrypted to the recipients the broker names, which it tells this
                 # ServiceAccount only (broker --copier)

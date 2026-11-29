@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"filippo.io/age"
@@ -151,24 +152,52 @@ func (c *Copier) snapshotRepository(ctx context.Context, s config.Source) (Resul
 		keys = append(keys, k)
 	}
 	slices.Sort(keys)
-	index := repository.BucketIndex{Bucket: sr.sourceBucket}
+	index := repository.BucketIndex{Bucket: sr.sourceBucket, Objects: make([]repository.BucketObject, len(keys))}
 	var res Result
-	for _, k := range keys {
-		v := current[k]
+	var first error
+	var mu sync.Mutex // res, first and the IDs in use, between the object workers
+	ids := idClaims{have: have, mu: &mu}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	// the files on the object workers, each stored once; a failure stops the others, as no point can follow it, and a
+	// file its share of the pass no longer has time for waits, stored or reused, for the next pass's point
+	each(len(keys), c.objectWorkers(), func(i int) {
+		v := current[keys[i]]
+		mu.Lock()
+		stop := first != nil
+		mu.Unlock()
+		if stop || c.spent() {
+			mu.Lock()
+			res.Deferred++
+			mu.Unlock()
+			return
+		}
 		o, reused, err := c.reuse(ctx, ds, sr, v, runStart, described)
 		if err == nil && !reused {
-			o, err = c.storeFile(ctx, ds, sr, v, runStart, have, parsed)
+			o, err = c.storeFile(ctx, ds, sr, v, runStart, ids, parsed)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case err != nil:
+			if first == nil {
+				first = err
+				cancel()
+			}
+		case reused:
+			res.Present++
+		default:
 			res.Copied++
 		}
-		if err != nil {
-			c.Log.Warn("snapshot repository file not copied", "dataSet", ds.String(), "error", err.Error())
-			res.Failed++
-			return res, fmt.Errorf("%s: %w", ds, err)
-		}
-		if reused {
-			res.Present++
-		}
-		index.Objects = append(index.Objects, o)
+		index.Objects[i] = o
+	})
+	if first != nil {
+		c.Log.Warn("snapshot repository file not copied", "dataSet", ds.String(), "error", first.Error())
+		res.Failed++
+		return res, fmt.Errorf("%s: %w", ds, first)
+	}
+	if res.Deferred > 0 {
+		return res, nil
 	}
 	return res, c.commitPoint(ctx, sr, ds, run, pointer, index, recipients, parsed)
 }
@@ -202,19 +231,31 @@ func (c *Copier) reuse(ctx context.Context, ds repository.DataSet, sr snapshot, 
 	return repository.BucketObject{}, false, nil
 }
 
-// storeFile stores one version, encrypted in parts, under the first unused ID of its day, its description last.
-func (c *Copier) storeFile(ctx context.Context, ds repository.DataSet, sr snapshot, v s3.Version, run time.Time, have map[string]bool, recipients []age.Recipient) (repository.BucketObject, error) {
-	id := ""
+// idClaims hands out the IDs of stored copies, each once, between the object workers.
+type idClaims struct {
+	have map[string]bool // object IDs with any part or description in the second region, or claimed
+	mu   *sync.Mutex
+}
+
+// claim is the first unused ID of the version's copy stored on the run's day, now used, or "" when every attempt is.
+func (ids idClaims) claim(bucket string, v s3.Version, run time.Time) string {
+	ids.mu.Lock()
+	defer ids.mu.Unlock()
 	for n := 0; n < attempts; n++ {
-		if candidate := objectID(sr.sourceBucket, v.Key, v.VersionID, run.Truncate(24*time.Hour), n); !have[candidate] {
-			id = candidate
-			break
+		if id := objectID(bucket, v.Key, v.VersionID, run.Truncate(24*time.Hour), n); !ids.have[id] {
+			ids.have[id] = true
+			return id
 		}
 	}
+	return ""
+}
+
+// storeFile stores one version, encrypted in parts, under the first unused ID of its day, its description last.
+func (c *Copier) storeFile(ctx context.Context, ds repository.DataSet, sr snapshot, v s3.Version, run time.Time, ids idClaims, recipients []age.Recipient) (repository.BucketObject, error) {
+	id := ids.claim(sr.sourceBucket, v, run)
 	if id == "" {
 		return repository.BucketObject{}, errors.New("every attempt of today is used by a failed one")
 	}
-	have[id] = true
 	// taken before the first part's upload, so no part's lock began earlier
 	storedAt := c.now().UTC()
 	body, err := sr.source.OpenVersion(ctx, sr.sourceBucket, v.Key, v.VersionID)

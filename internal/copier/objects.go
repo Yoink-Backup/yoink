@@ -40,16 +40,20 @@ func (c *Copier) copyReferences(ctx context.Context, cp, from placement.Copy, m 
 			return false, 0, err
 		}
 	}
-	var errs []error
+	var keys []string
 	for _, id := range m.References {
 		dir := m.DataSet.Prefix() + "objects/" + id + "/"
 		for _, key := range src.below(dir) {
 			if !dst.has(key) {
-				if err := c.copyObject(ctx, src, dst, key, nil); err != nil {
-					failed++
-					errs = append(errs, err)
-				}
+				keys = append(keys, key)
 			}
+		}
+	}
+	errs := make([]error, len(keys))
+	each(len(keys), c.objectWorkers(), func(i int) { errs[i] = c.copyObject(ctx, src, dst, keys[i], nil) })
+	for _, err := range errs {
+		if err != nil {
+			failed++
 		}
 	}
 	if failed > 0 {

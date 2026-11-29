@@ -27,6 +27,8 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/config"
@@ -50,6 +52,15 @@ type Copier struct {
 	ScanDays int
 	// Program is this program's version, which the archive buckets' manifests name.
 	Program string
+	// Deadline is when the pass starts no more work (zero: none). Each part of the pass (each archive bucket, each
+	// snapshot repository, each plan's copy, the records) gets an equal share of the time left when it starts, so no
+	// backlog of one keeps the others from their copies; what a part leaves counts as deferred and the next pass takes it.
+	Deadline time.Time
+	// ObjectWorkers is how many objects the copier moves at once (DefaultObjectWorkers for 0).
+	ObjectWorkers int
+
+	until time.Time   // the current part's share ends
+	over  atomic.Bool // the current part's share is spent
 
 	listings  map[string]*listing // store name => its objects, as listed and as the copier wrote them
 	manifests map[string]*repository.Manifest
@@ -67,6 +78,8 @@ func (c *Copier) now() time.Time {
 // Result counts what one pass did.
 type Result struct {
 	Copied, Present, Waiting, Failed int
+	// Deferred counts the work the pass did not start because its time was spent: the next pass takes it.
+	Deferred int
 	// Unplanned counts the points whose tier is gone, which the copier copied by the default tier's plan.
 	Unplanned int
 }
@@ -76,6 +89,7 @@ func (r *Result) merge(o Result) {
 	r.Present += o.Present
 	r.Waiting += o.Waiting
 	r.Failed += o.Failed
+	r.Deferred += o.Deferred
 	r.Unplanned += o.Unplanned
 }
 
@@ -97,6 +111,26 @@ func (c *Copier) Once(ctx context.Context) (Result, error) {
 	c.sources = map[string]config.Source{}
 	for _, s := range sources {
 		c.sources[s.Plan.Name] = s
+	}
+	var copies []func()
+	for _, plan := range c.Placement.Plans() {
+		for _, cp := range plan.Copies {
+			if cp.Captured() || c.made(plan, cp) {
+				continue
+			}
+			copies = append(copies, func() {
+				began := c.now()
+				res, err := c.copyPoints(ctx, plan, cp)
+				c.logCopy(plan.Name, cp.Name, cp.Site.Name, res, began)
+				add(res, err)
+			})
+		}
+	}
+	parts := len(sources) + len(copies) + 1
+	for _, s := range sources {
+		c.share(parts)
+		parts--
+		began := c.now()
 		var res Result
 		var err error
 		switch {
@@ -105,30 +139,27 @@ func (c *Copier) Once(ctx context.Context) (Result, error) {
 		case s.Snapshot != nil:
 			res, err = c.snapshotRepository(ctx, s)
 		}
-		c.logCopy(s.Plan.Name, s.Made.Name, s.Made.Site.Name, res)
+		c.logCopy(s.Plan.Name, s.Made.Name, s.Made.Site.Name, res, began)
 		add(res, err)
 		// the points made there are listed again by the copies that read from it
 		delete(c.listings, s.Made.Store.Name)
 	}
-	for _, plan := range c.Placement.Plans() {
-		for _, cp := range plan.Copies {
-			if cp.Captured() || c.made(plan, cp) {
-				continue
-			}
-			res, err := c.copyPoints(ctx, plan, cp)
-			c.logCopy(plan.Name, cp.Name, cp.Site.Name, res)
-			add(res, err)
-		}
+	for _, copyPoints := range copies {
+		c.share(parts)
+		parts--
+		copyPoints()
 	}
+	c.share(parts)
 	add(c.records(ctx))
 	total.Unplanned = len(c.unplanned)
 	return total, errors.Join(errs...)
 }
 
-// logCopy logs what a pass did for one copy at its site.
-func (c *Copier) logCopy(plan, copyName, site string, r Result) {
+// logCopy logs what a pass did for one copy at its site, and how long it took since it began.
+func (c *Copier) logCopy(plan, copyName, site string, r Result, began time.Time) {
 	c.Log.Info("copy", "plan", plan, "copy", copyName, "site", site,
-		"copied", r.Copied, "present", r.Present, "waiting", r.Waiting, "failed", r.Failed)
+		"copied", r.Copied, "present", r.Present, "waiting", r.Waiting, "failed", r.Failed, "deferred", r.Deferred,
+		"seconds", int(c.now().Sub(began).Seconds()))
 }
 
 // made reports whether the copier makes a copy's points itself from another writer's bucket.
@@ -148,16 +179,24 @@ func (c *Copier) madeFrom(plan placement.Plan, from placement.Copy) placement.Co
 
 // listing is one store's objects below the cluster's prefix.
 type listing struct {
+	mu      sync.Mutex // the object workers' writes
 	client  *s3.Client
 	store   placement.Store
 	objects map[string]time.Time // key => when it was written there
 	sorted  []string             // the listed keys, sorted once (below)
 }
 
-func (l *listing) has(key string) bool { _, ok := l.objects[key]; return ok }
+func (l *listing) has(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	_, ok := l.objects[key]
+	return ok
+}
 
 // add records the copier's write of a key.
 func (l *listing) add(key string, at time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	if _, ok := l.objects[key]; ok {
 		return
 	}
@@ -248,6 +287,10 @@ func (c *Copier) copyPoints(ctx context.Context, plan placement.Plan, cp placeme
 			res.Present++
 			continue
 		}
+		if c.spent() {
+			res.Deferred++
+			continue
+		}
 		r, err := c.copyPoint(ctx, plan, cp, dst, sources, key)
 		res.merge(r)
 		if err != nil {
@@ -322,10 +365,8 @@ func (c *Copier) copyFrom(ctx context.Context, cp placement.Copy, dst *listing, 
 			keys = append(keys, k)
 		}
 	}
-	for _, k := range keys {
-		if err := c.copyObject(ctx, s.l, dst, k, nil); err != nil {
-			return Result{Failed: 1}, err
-		}
+	if err := c.copyObjects(ctx, s.l, dst, keys); err != nil {
+		return Result{Failed: 1}, err
 	}
 	if len(m.References) != 0 {
 		ok, failed, err := c.copyReferences(ctx, cp, s.copy, m)
@@ -366,6 +407,14 @@ func (c *Copier) copyFrom(ctx context.Context, cp placement.Copy, dst *listing, 
 }
 
 var errPresent = errors.New("present")
+
+// copyObjects copies the keys from a source into a store on the object workers and returns the errors of those that
+// failed, joined.
+func (c *Copier) copyObjects(ctx context.Context, src, dst *listing, keys []string) error {
+	errs := make([]error, len(keys))
+	each(len(keys), c.objectWorkers(), func(i int) { errs[i] = c.copyObject(ctx, src, dst, keys[i], nil) })
+	return errors.Join(errs...)
+}
 
 // copyObject reads one object from a source (unless its body is given) and writes it into a store, whose bucket
 // locks it; an object the store holds already counts as written, as errPresent for a given body.
@@ -453,14 +502,19 @@ func (c *Copier) records(ctx context.Context) (Result, error) {
 				}
 			}
 		})
-		failed := 0
-		for _, k := range keys {
-			if err := c.copyObject(ctx, src, dst, k, nil); err != nil {
-				failed++
-				continue
-			}
-			res.Copied++
+		if c.spent() {
+			res.Deferred += len(keys)
+			continue
 		}
+		errs := make([]error, len(keys))
+		each(len(keys), c.objectWorkers(), func(i int) { errs[i] = c.copyObject(ctx, src, dst, keys[i], nil) })
+		failed := 0
+		for _, err := range errs {
+			if err != nil {
+				failed++
+			}
+		}
+		res.Copied += len(keys) - failed
 		c.Log.Info("records", "site", p.to.Site.Name, "bucket", p.to.Store.Bucket, "copied", len(keys)-failed, "failed", failed)
 		if failed > 0 {
 			res.Failed += failed

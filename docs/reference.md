@@ -100,7 +100,15 @@ a listing alone cannot distinguish a complete object from one that lost its fina
 readable through their encrypted indexes. It never deletes or replaces an object. A copy that fails holds back only the
 copies that read from it alone. The records at the capture site go to every record copy of the plans. A copy added to a
 plan gets every point its sources still hold; a copy removed is no longer written, and what it holds expires under its
-locks. Each pass logs, per plan copy and site, how many points it copied, found present, left waiting and failed.
+locks. Each pass logs, per plan copy and site, how many points it copied, found present, left waiting, failed and
+deferred, and how many seconds it took.
+
+A pass moves `--object-workers` objects at once (chart `copier.objectWorkers`), each holding at most a part and its
+sealed copy in memory, and starts work only for `--budget` (chart `copier.passSeconds`, below the Job's hour). Each part
+of the pass (each archive bucket, snapshot repository, plan copy and the records) gets an equal share of the time left
+when it starts, so a backlog in one does not keep the others from their copies; what a part does not start counts as
+deferred, not failed, and the next pass takes it. An archive bucket's late days wait while its windows are more than one
+pass copies, and a pass lists only the event dates its windows need.
 
 The copier also copies archive buckets (`archiveBuckets` of the platform file, `internal/archivebucket`): locked buckets of
 another writer, such as a log archive, that only ever add objects below a prefix, one directory per source and one per

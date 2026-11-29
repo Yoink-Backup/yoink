@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/archivebucket"
@@ -98,25 +99,60 @@ func (c *Copier) archiveBucket(ctx context.Context, s config.Source) (Result, er
 		return Result{}, fmt.Errorf("list %s: %w", a.sourceBucket, err)
 	}
 	// the backlog in bounded steps: at most windowsPerPass windows, the newest first; the next passes take the rest
-	if len(windows) > windowsPerPass {
+	backlog := len(windows) - windowsPerPass
+	if backlog > 0 {
 		windows = windows[:windowsPerPass]
 	}
+	// A late day needs every date of its scan listed, the windows only their own days' and the days beside: while
+	// windows are left for later passes, the late days wait, so that a backlog's pass lists only the dates its windows
+	// need instead of the whole scan, whose listing would take the time the windows need.
+	var deferredLate int
+	if backlog > 0 {
+		deferredLate, late = len(late), nil
+	}
+	need := map[time.Time]bool{}
+	for _, w := range windows {
+		for d := -1; d <= 1; d++ {
+			need[w.Truncate(day).AddDate(0, 0, d)] = true
+		}
+	}
+	listAll := len(late) > 0
 	listing.late = map[time.Time][]s3.Version{}
 	for _, d := range late {
 		listing.late[d] = nil
 	}
 	listing.scan, listing.tomorrow = scan, now.Truncate(day).Add(day)
-	var res Result
+	res := Result{Deferred: max(backlog, 0) + deferredLate}
 	var errs []error
-	batch := func(scope archivebucket.Scope, start time.Time, versions []s3.Version) {
-		err := c.archiveBatch(ctx, source, a, ds, scope, start, versions, recipients, used)
-		if err == nil {
-			res.Copied++
-			return
-		}
-		res.Failed++
-		c.Log.Warn("archive batch failed", "scope", scope, "start", start.Format(time.RFC3339), "error", err.Error())
-		errs = append(errs, fmt.Errorf("%s %s: %w", scope, start.Format(time.RFC3339), err))
+	var mu sync.Mutex // res, errs and the runs used, between the object workers
+	runs := runClaims{used: used, mu: &mu}
+	type job struct {
+		scope    archivebucket.Scope
+		start    time.Time
+		versions []s3.Version
+	}
+	// batches writes the backups on the object workers, each its own; a batch that its share of the pass no longer
+	// has time for is deferred to the next pass
+	batches := func(jobs []job) {
+		each(len(jobs), c.objectWorkers(), func(i int) {
+			j := jobs[i]
+			if c.spent() {
+				mu.Lock()
+				res.Deferred++
+				mu.Unlock()
+				return
+			}
+			err := c.archiveBatch(ctx, source, a, ds, j.scope, j.start, j.versions, recipients, runs)
+			mu.Lock()
+			defer mu.Unlock()
+			if err == nil {
+				res.Copied++
+				return
+			}
+			res.Failed++
+			c.Log.Warn("archive batch failed", "scope", j.scope, "start", j.start.Format(time.RFC3339), "error", err.Error())
+			errs = append(errs, fmt.Errorf("%s %s: %w", j.scope, j.start.Format(time.RFC3339), err))
+		})
 	}
 	// One sweep over the event dates, from tomorrow down to the scan before the oldest late day, lists each date once.
 	// A window's backup takes its day's date and the two beside it, so a day's windows run once the date before it is
@@ -128,21 +164,52 @@ func (c *Copier) archiveBucket(ctx context.Context, s config.Source) (Result, er
 	}
 	oldest := earliest.Truncate(day).AddDate(0, 0, -scan)
 	for date := listing.tomorrow; !date.Before(oldest.AddDate(0, 0, -1)); date = date.Add(-day) {
-		if !date.Before(oldest) {
+		if c.spent() {
+			// the dates left need not be listed: their windows and the late days wait for the next pass
+			for d := date.Add(day); !d.Before(oldest.AddDate(0, 0, -1)); d = d.Add(-day) {
+				res.Deferred += len(byDay[d])
+			}
+			res.Deferred += len(late)
+			return res, errors.Join(errs...)
+		}
+		if !date.Before(oldest) && (listAll || need[date]) {
 			if err := listing.list(ctx, date); err != nil {
 				return res, errors.Join(append(errs, err)...)
 			}
 		}
 		windowDay := date.Add(day)
+		var jobs []job
 		for _, w := range byDay[windowDay] {
-			batch(archivebucket.ScopeWindow, w, listing.window(w))
+			jobs = append(jobs, job{archivebucket.ScopeWindow, w, listing.window(w)})
 		}
+		batches(jobs)
 		listing.forget(windowDay.Add(day))
 	}
+	var jobs []job
 	for _, d := range late {
-		batch(archivebucket.ScopeLate, d, listing.late[d])
+		jobs = append(jobs, job{archivebucket.ScopeLate, d, listing.late[d]})
 	}
+	batches(jobs)
 	return res, errors.Join(errs...)
+}
+
+// runClaims hands out the runs of the remote bucket's backups, each once, between the object workers.
+type runClaims struct {
+	used map[string]bool
+	mu   *sync.Mutex
+}
+
+// claim is the first unused run of a scope's start, now used, or "" when every one is.
+func (r runClaims) claim(scope archivebucket.Scope, start time.Time) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, run := range archivebucket.Runs(scope, start) {
+		if !r.used[run] {
+			r.used[run] = true
+			return run
+		}
+	}
+	return ""
 }
 
 // archiveRuns lists the remote bucket's backups of the data set from the scan's first day on: every run that holds
@@ -248,18 +315,11 @@ func (l *archiveListing) window(w time.Time) []s3.Version {
 
 // archiveBatch writes one backup: the versions as a tar, encrypted to the recipients, under the first unused run of its
 // scope, its manifest last.
-func (c *Copier) archiveBatch(ctx context.Context, source *s3.Client, a archive, ds repository.DataSet, scope archivebucket.Scope, start time.Time, versions []s3.Version, recipients []string, used map[string]bool) error {
-	run := ""
-	for _, r := range archivebucket.Runs(scope, start) {
-		if !used[r] {
-			run = r
-			break
-		}
-	}
+func (c *Copier) archiveBatch(ctx context.Context, source *s3.Client, a archive, ds repository.DataSet, scope archivebucket.Scope, start time.Time, versions []s3.Version, recipients []string, runs runClaims) error {
+	run := runs.claim(scope, start)
 	if run == "" {
 		return errors.New("every run of it is used by a failed attempt")
 	}
-	used[run] = true
 	slices.SortFunc(versions, func(x, y s3.Version) int {
 		if n := strings.Compare(x.Key, y.Key); n != 0 {
 			return n

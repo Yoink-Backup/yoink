@@ -69,6 +69,8 @@ func runCopier(ctx context.Context, args []string, out io.Writer, log *slog.Logg
 	keyDir := fs.String("key-dir", "/etc/yoink/copier", "the copier's keys: per site (each site of a plan, an archive bucket's sourceSite) a directory <site> with the files access_key and secret_key")
 	brokerURL := fs.String("broker", "", "the broker's address, which names the archive buckets' recipients; needed with them")
 	tokenFile := fs.String("token-file", "/var/run/secrets/backup-broker/token", "the copier's projected token of the broker's audience")
+	budget := fs.Duration("budget", 0, "how long the pass may start work, from its start (0: no limit); each part of it gets an equal share of the time left, and what it leaves is the next pass's. Set it below the Job's deadline by the longest object's copy, so a pass ends by itself")
+	workers := fs.Int("object-workers", copier.DefaultObjectWorkers, "how many objects the copier moves at once; each holds about twice the part size in memory")
 	check := fs.String("check-placement", "", "a dry run: read the placement from this file of the cluster's rendered manifests instead of the API server, print the planned work per site and write nothing; it fails when a plan or a source cannot be followed")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -88,7 +90,10 @@ func runCopier(ctx context.Context, args []string, out io.Writer, log *slog.Logg
 	if err != nil {
 		return err
 	}
-	c := &copier.Copier{Platform: p, Placement: pl, Client: storeClient(*keyDir), Log: log, Program: version}
+	c := &copier.Copier{Platform: p, Placement: pl, Client: storeClient(*keyDir), Log: log, Program: version, ObjectWorkers: *workers}
+	if *budget > 0 {
+		c.Deadline = time.Now().Add(*budget)
+	}
 	if len(p.ArchiveBuckets) > 0 || len(p.SnapshotRepositories) > 0 {
 		if *brokerURL == "" {
 			return errors.New("the archive buckets' and snapshot repositories' copy needs --broker, which names their recipients")
@@ -96,7 +101,7 @@ func runCopier(ctx context.Context, args []string, out io.Writer, log *slog.Logg
 		c.Recipients = &broker.RecipientsClient{URL: *brokerURL, TokenFile: *tokenFile, HTTP: &http.Client{Timeout: 30 * time.Second}}
 	}
 	res, err := c.Once(ctx)
-	log.Info("copied", "copied", res.Copied, "present", res.Present, "waiting", res.Waiting, "failed", res.Failed, "unplanned", res.Unplanned)
+	log.Info("copied", "copied", res.Copied, "present", res.Present, "waiting", res.Waiting, "failed", res.Failed, "deferred", res.Deferred, "unplanned", res.Unplanned)
 	return err
 }
 

@@ -582,8 +582,10 @@ func TestWithoutCopySourcesNothingAsksTheBroker(t *testing.T) {
 		}
 	}
 	copier := dig(named(t, objects, "CronJob", "backup-copier"), "spec", "jobTemplate", "spec", "template", "spec")
-	if got := args(t, container(t, copier, "containers", "copier"), "args"); len(got) != 3 {
-		t.Errorf("copier args %v", got)
+	for _, a := range args(t, container(t, copier, "containers", "copier"), "args") {
+		if strings.HasPrefix(a, "--broker") || strings.HasPrefix(a, "--token-file") {
+			t.Errorf("copier arg %s", a)
+		}
 	}
 	broker := dig(named(t, objects, "Deployment", "backup-broker"), "spec", "template", "spec")
 	for _, a := range args(t, container(t, broker, "containers", "broker"), "args") {
@@ -687,5 +689,25 @@ func TestARuntimesFilesMountAtAnAbsoluteDirectory(t *testing.T) {
 		if dig(spec, field) != nil {
 			t.Errorf("a runtime still declares %s", field)
 		}
+	}
+}
+
+// The copier's pass ends by itself: it starts work for copier.passSeconds, below its Job's hour, with
+// copier.objectWorkers objects at once; a budget as long as the Job's deadline does not render.
+func TestTheCopierPassEndsBeforeItsJobsDeadline(t *testing.T) {
+	cronJob := named(t, render(t, "copier.passSeconds=2400", "copier.objectWorkers=6"), "CronJob", "backup-copier")
+	spec := dig(cronJob, "spec", "jobTemplate", "spec", "template", "spec")
+	got := strings.Join(args(t, container(t, spec, "containers", "copier"), "args"), " ")
+	for _, want := range []string{"--budget=2400s", "--object-workers=6"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("copier args %q lack %s", got, want)
+		}
+	}
+	if d := fmt.Sprint(dig(cronJob, "spec", "jobTemplate", "spec", "activeDeadlineSeconds")); d != "3600" {
+		t.Fatalf("the Job's deadline is %s", d)
+	}
+	args := []string{"template", "yoink", chartDir, "-n", "yoink", "--kube-version", kubeVersion, "-f", chartDir + "/ci/example-values.yaml", "--set", "copier.passSeconds=3600"}
+	if out, err := exec.Command(helm(t), args...).CombinedOutput(); err == nil || !strings.Contains(string(out), "copier.passSeconds") {
+		t.Fatalf("a pass as long as the Job rendered: %v %s", err, out)
 	}
 }
