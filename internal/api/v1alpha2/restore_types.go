@@ -42,6 +42,7 @@ type RestoreList struct {
 // +kubebuilder:validation:XValidation:rule=`!has(self.stop) || oldSelf.hasValue()`,message=`a Restore is stopped once it runs, never made stopped`,optionalOldSelf=true
 // +kubebuilder:validation:XValidation:rule=`!has(self.schedule) || (has(self.dataSetRef) && self.mode == 'drill')`,message=`only a procedure restore test names the tier rule that scheduled it`
 // +kubebuilder:validation:XValidation:rule=`!has(self.kind) && !has(self.dataSet) && !has(self.at) && !has(self.from) && !has(self.requestedBy) && has(self.recoveryPointRef) != (self.mode == 'into') && has(self.target) == (self.mode == 'into')`,message=`A Restore names a DataSet and either its recovery point (drill, beside) or its target (into); the earlier engine's fields stay on its retained Restores only.`
+// +kubebuilder:validation:XValidation:rule=`oldSelf.hasValue() || self.mode == 'drill' || (has(self.reason) && self.reason.trim().size() > 0)`,message=`A new restore beside the live data or into another store needs the person's reason.`,optionalOldSelf=true
 // +kubebuilder:validation:XValidation:rule=`has(self.authorization) || oldSelf.hasValue()`,message=`New procedure restores require the source identities and requester recorded during admission.`,optionalOldSelf=true
 type RestoreSpec struct {
 	// The newest backup that began at or before this time is restored; the newest when unset.
@@ -72,7 +73,7 @@ type RestoreSpec struct {
 	// +kubebuilder:validation:Enum="drill";"beside";"into"
 	// +required
 	Mode string `json:"mode,omitempty"`
-	// Why the person asked for this restore, in their words.
+	// Why the person asked for this restore, in their words; a new restore beside or into needs one.
 	// +kubebuilder:validation:MaxLength=1024
 	// +optional
 	Reason string `json:"reason,omitempty"`

@@ -1,0 +1,1 @@
+- The Restore CRD refuses a new restore beside the live data or into another store without the person's reason (a blank one counts as none), so admission is no longer the only check; the requester admission records stays required as before.

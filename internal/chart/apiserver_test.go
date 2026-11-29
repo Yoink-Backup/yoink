@@ -214,3 +214,63 @@ func tail(s string, n int) string {
 	}
 	return s
 }
+
+// TestARestoreBesideOrIntoNeedsAReasonAndARequester: the Restore CRD itself refuses a new restore beside the live data
+// or into another store without the person's reason (blank counts as none) or without the requester admission records,
+// whoever creates it and whether or not admission runs; a drill needs no reason. Skipped without the binaries.
+func TestARestoreBesideOrIntoNeedsAReasonAndARequester(t *testing.T) {
+	assets := os.Getenv(assetsVariable)
+	if assets == "" {
+		t.Skip(assetsVariable + " names no directory with kube-apiserver and etcd")
+	}
+	crd := named(t, render(t), "CustomResourceDefinition", "restores."+api.Group)
+	client := apiServer(t, assets)
+	ctx := t.Context()
+	if _, err := client.Resource(crdResource).Create(ctx, &unstructured.Unstructured{Object: crd}, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("the API server refuses the Restore CRD: %v", err)
+	}
+	established(t, client, "restores."+api.Group)
+	authorization := func(requestedBy string) map[string]any {
+		return map[string]any{"cluster": "region-a", "dataSetGeneration": int64(1), "dataSetUID": "uid-1",
+			"requestedBy": requestedBy, "subjectUID": "uid-2"}
+	}
+	restore := func(mode, reason string, auth map[string]any) map[string]any {
+		spec := map[string]any{"dataSetRef": map[string]any{"name": "db"}, "mode": mode}
+		if mode == "into" {
+			spec["target"] = map[string]any{"apiVersion": "example.com/v1", "kind": "Database", "name": "other"}
+		} else {
+			spec["recoveryPointRef"] = map[string]any{"id": "p1"}
+		}
+		if reason != "" {
+			spec["reason"] = reason
+		}
+		if auth != nil {
+			spec["authorization"] = auth
+		}
+		return map[string]any{"apiVersion": api.Group + "/v1alpha2", "kind": "Restore",
+			"metadata": map[string]any{"name": "r", "namespace": "default"}, "spec": spec}
+	}
+	restores := client.Resource(schema.GroupVersionResource{Group: api.Group, Version: "v1alpha2", Resource: "restores"}).Namespace("default")
+	for _, c := range []struct {
+		name   string
+		object map[string]any
+		ok     bool
+	}{
+		{"a drill without a reason", restore("drill", "", authorization("alice")), true},
+		{"a restore beside with a reason", restore("beside", "the table was dropped", authorization("alice")), true},
+		{"an into with a reason", restore("into", "move to the new store", authorization("alice")), true},
+		{"a restore beside without a reason", restore("beside", "", authorization("alice")), false},
+		{"a restore beside with a blank reason", restore("beside", "  \t", authorization("alice")), false},
+		{"an into without a reason", restore("into", "", authorization("alice")), false},
+		{"a restore beside without a requester", restore("beside", "the table was dropped", nil), false},
+		{"an into with an empty requester", restore("into", "move to the new store", authorization("")), false},
+	} {
+		_, err := restores.Create(ctx, &unstructured.Unstructured{Object: c.object}, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}})
+		if c.ok && err != nil {
+			t.Errorf("%s: refused: %v", c.name, err)
+		}
+		if !c.ok && err == nil {
+			t.Errorf("%s: accepted", c.name)
+		}
+	}
+}

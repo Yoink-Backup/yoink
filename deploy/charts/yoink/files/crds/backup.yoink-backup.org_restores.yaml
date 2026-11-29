@@ -184,7 +184,8 @@ spec:
                 - into
                 type: string
               reason:
-                description: Why the person asked for this restore, in their words.
+                description: Why the person asked for this restore, in their words;
+                  a new restore beside or into needs one.
                 maxLength: 1024
                 type: string
               recoveryPointRef:
@@ -314,6 +315,11 @@ spec:
               rule: '!has(self.kind) && !has(self.dataSet) && !has(self.at) && !has(self.from)
                 && !has(self.requestedBy) && has(self.recoveryPointRef) != (self.mode
                 == ''into'') && has(self.target) == (self.mode == ''into'')'
+            - message: A new restore beside the live data or into another store needs
+                the person's reason.
+              optionalOldSelf: true
+              rule: oldSelf.hasValue() || self.mode == 'drill' || (has(self.reason)
+                && self.reason.trim().size() > 0)
             - message: New procedure restores require the source identities and requester
                 recorded during admission.
               optionalOldSelf: true
