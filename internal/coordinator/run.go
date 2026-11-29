@@ -216,8 +216,22 @@ func (r *Runner) Reconcile(ctx context.Context, backup *unstructured.Unstructure
 	}
 	ns := backup.GetNamespace()
 	if status.Phase == "" {
+		// one Backup of a DataSet runs at a time: a delta procedure's points must follow each other, and two captures of
+		// one store at once only cost twice
+		holder, err := r.runningBackup(ctx, backup, spec.DataSetRef.Name)
+		if err != nil {
+			return err
+		}
+		if holder != "" {
+			message := fmt.Sprintf("waits for Backup %s of data set %s, which has not finished: one Backup of a data set runs at a time", holder, spec.DataSetRef.Name)
+			if status.Message == message {
+				return nil
+			}
+			status.Message = message
+			return r.writeStatus(ctx, backup, status)
+		}
 		now := metav1.NewTime(r.Now())
-		status.Phase, status.StartedAt = PhaseRunning, &now
+		status.Phase, status.StartedAt, status.Message = PhaseRunning, &now, ""
 	}
 	catalog, err := r.catalog(ctx, backup, spec.DataSetRef.Name, &status)
 	if err != nil {
@@ -1423,6 +1437,35 @@ func word(w string) string {
 		return "the beginning"
 	}
 	return w
+}
+
+// runningBackup names another Backup of the same DataSet that holds its turn: one that started and has not finished,
+// or one that has not started either and is older (by creation, then by name). It names none when the turn is free.
+func (r *Runner) runningBackup(ctx context.Context, backup *unstructured.Unstructured, dataSet string) (string, error) {
+	list, err := r.Platform.Resource(Backups).Namespace(backup.GetNamespace()).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return "", err
+	}
+	created := backup.GetCreationTimestamp()
+	for _, other := range list.Items {
+		if other.GetName() == backup.GetName() || other.GetDeletionTimestamp() != nil {
+			continue
+		}
+		name, _, _ := unstructured.NestedString(other.Object, "spec", "dataSetRef", "name")
+		phase, _, _ := unstructured.NestedString(other.Object, "status", "phase")
+		if name != dataSet || terminal(phase) {
+			continue
+		}
+		if _, stopping, _ := unstructured.NestedMap(other.Object, "spec", "stop"); stopping && phase == "" {
+			continue // a stop ends a run that never started at its next pass, without a turn
+		}
+		otherCreated := other.GetCreationTimestamp()
+		older := otherCreated.Before(&created) || (otherCreated.Equal(&created) && other.GetName() < backup.GetName())
+		if phase != "" || older {
+			return other.GetName(), nil
+		}
+	}
+	return "", nil
 }
 
 // tierOf reads the tier the enrollment assigns the DataSet now, from the live DataSet that the frozen one still is,

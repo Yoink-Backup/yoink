@@ -752,6 +752,10 @@ a rollout's health check can require a recent pass.
   where it starts, so a gap or an overlap in the chain is never silent. An `into` of such a data set fails, since it
   moves one point. To restore the whole of such a data set, write
   every point from a date on with `--offline restore --since <time>`, oldest first.
+- **One run at a time.** One Backup of a DataSet runs at a time: a Backup that would start while another of the same
+  DataSet has started and not finished, or while an older one has not started either, waits without starting anything
+  and says in `status.message` which run it waits for; it starts at the coordinator's next pass after that run ended. A
+  delta procedure's points (`chain`) must follow each other, and two captures of one store at once only cost twice.
 - **Status.** `Backup.status` records the phase (`Running`, `Captured`, `Succeeded`, `Failed`), the catalog digest,
   every step with its Job, digest, state, output evidence and failure message, and the sealed point's repository run.
   A restarted coordinator continues from these records.
