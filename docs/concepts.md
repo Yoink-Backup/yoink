@@ -68,7 +68,7 @@ broker, which checks their ServiceAccount token and hands out presigned requests
 
 | Resource | Scope | What it is |
 | --- | --- | --- |
-| `BackupStore` | cluster | One bucket: its backend's driver (`s3`, `azureBlob`), endpoint and its compliance lock in days |
+| `BackupStore` | cluster | One bucket: its backend's driver (`s3`, `azureBlob`, `gcs`), endpoint and its compliance lock in days |
 | `BackupSite` | cluster | A failure domain with its stores by store class (for example `r30`, `objects`) |
 | `BackupPlan` | cluster | The copies of a point: each copy names a site and a store class, and where it reads from |
 | `RetentionStrategy` | cluster | Which points each copy keeps for how long (`calendar/v1`: daily, weekly, monthly windows) |

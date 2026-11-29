@@ -36,6 +36,7 @@ func TestCheckRefusesWhatADriverCannotUse(t *testing.T) {
 	for name, s := range map[string]backend.Spec{
 		"s3":    {Driver: "s3", Endpoint: "https://s3.example.com", Region: "r", Bucket: "b"},
 		"azure": {Driver: "azureBlob", Endpoint: "https://account.blob.example.com", Bucket: "c"},
+		"gcs":   {Driver: "gcs", Endpoint: "https://storage.example.com", Bucket: "b", Days: 30},
 	} {
 		if err := backend.Check(s); err != nil {
 			t.Errorf("%s: %v", name, err)

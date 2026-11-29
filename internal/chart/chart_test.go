@@ -782,6 +782,15 @@ func TestASiteMayLieOnAnotherBackend(t *testing.T) {
 	if got := args(t, container(t, api, "containers", "api"), "args"); !slices.Contains(got, "--account-key=site-b") {
 		t.Errorf("archive API args %v", got)
 	}
+	objects = render(t, "storageCatalog.sites[1].driver=gcs", "storageCatalog.sites[1].endpoint=https://storage.example.com")
+	if st := named(t, objects, "BackupStore", "yoink-points-site-b"); dig(st, "spec", "backend", "driver") != "gcs" ||
+		dig(st, "spec", "backend", "credential") != nil || dig(st, "spec", "immutability", "mechanism") != "gcsObjectRetention" {
+		t.Errorf("a gcs site's store %v", dig(st, "spec"))
+	}
+	copier = dig(named(t, objects, "CronJob", "backup-copier"), "spec", "jobTemplate", "spec", "template", "spec")
+	if items := fmt.Sprint(dig(copier, "volumes")); !strings.Contains(items, "site-b/access_key") {
+		t.Errorf("a gcs site's HMAC key items %s", items)
+	}
 	out, err := exec.Command(helm(t), "template", "yoink", chartDir, "--kube-version", kubeVersion, "-f", chartDir+"/ci/example-values.yaml",
 		"--set", "storageCatalog.sites[1].credential=accountKey").CombinedOutput()
 	if err == nil || !strings.Contains(string(out), "only an azureBlob site") {

@@ -73,13 +73,18 @@ storageCatalog:
   # repositories for a restore, and the one that verifies every object's lock (the reader's)
   restoreBinding: yoink-restore
   verifierBinding: yoink-reader
+  # hosts (and the hosts below them) of S3-compatible backends whose own documentation leaves the conditional create or
+  # the upload checksum unverified: a BackupStore of the s3 driver at one of them is taken with a warning (add the
+  # endpoints of your own unverified installations, such as a Ceph RGW or a StorageGRID)
+  unverifiedBackends: [backblazeb2.com, wasabisys.com]
   sites: []
   #  - name: site-a
   #    failureDomain: region-a
   #    region: region-a
   #    endpoint: https://s3.region-a.example.com
-  #    # the backend: s3 (the default) or azureBlob, whose endpoint is the storage account's blob endpoint and whose keys
-  #    # are a client identity (<site>_tenant_id, <site>_client_id, <site>_client_secret) unless credential: accountKey
+  #    # the backend: s3 (the default); azureBlob, whose endpoint is the storage account's blob endpoint and whose keys
+  #    # are a client identity (<site>_tenant_id, <site>_client_id, <site>_client_secret) unless credential: accountKey;
+  #    # or gcs, whose endpoint is the XML API's and whose key is a service account's HMAC key
   #    driver: s3
   #    writerBindingRef: yoink-writer
   #    stores:

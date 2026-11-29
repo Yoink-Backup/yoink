@@ -101,8 +101,8 @@ other namespace. */ -}}
 {{- $name := required "storageCatalog.sites: a site's name" .name }}
 {{- $_ := required (printf "storageCatalog.sites.%s.region" $name) .region }}
 {{- $driver := .driver | default "s3" }}
-{{- if not (has $driver (list "s3" "azureBlob")) }}
-{{- fail (printf "storageCatalog.sites.%s.driver: s3 or azureBlob, not %s" $name $driver) }}
+{{- if not (has $driver (list "s3" "azureBlob" "gcs")) }}
+{{- fail (printf "storageCatalog.sites.%s.driver: s3, azureBlob or gcs, not %s" $name $driver) }}
 {{- end }}
 {{- if not (has (.credential | default "identity") (list "identity" "accountKey")) }}
 {{- fail (printf "storageCatalog.sites.%s.credential: identity or accountKey" $name) }}

@@ -13,7 +13,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -91,6 +93,76 @@ func TestARealAPIServerTakesEveryCRDAndTheChartsOwnObjects(t *testing.T) {
 		}
 	}
 	backendRules(t, client, plurals["BackupStore"])
+	unverifiedBackends(t, client, objects, plurals["BackupStore"])
+}
+
+// warnings records the API server's warnings to the tests' client.
+var warnings struct {
+	sync.Mutex
+	texts []string
+}
+
+type warningRecorder struct{}
+
+func (warningRecorder) HandleWarningHeader(_ int, _ string, text string) {
+	warnings.Lock()
+	defer warnings.Unlock()
+	warnings.texts = append(warnings.texts, text)
+}
+
+// unverifiedBackends: the chart's policy warns of an s3 store at a host of storageCatalog.unverifiedBackends and takes
+// it all the same; a store elsewhere draws no warning.
+func unverifiedBackends(t *testing.T, client dynamic.Interface, objects []object, plural string) {
+	t.Helper()
+	policies := schema.GroupVersionResource{Group: "admissionregistration.k8s.io", Version: "v1", Resource: "validatingadmissionpolicies"}
+	bindings := schema.GroupVersionResource{Group: "admissionregistration.k8s.io", Version: "v1", Resource: "validatingadmissionpolicybindings"}
+	for _, o := range objects {
+		if dig(o, "metadata", "name") != "yoink-unverified-backends" {
+			continue
+		}
+		gvr := policies
+		if o["kind"] == "ValidatingAdmissionPolicyBinding" {
+			gvr = bindings
+		}
+		if _, err := client.Resource(gvr).Create(t.Context(), &unstructured.Unstructured{Object: o}, metav1.CreateOptions{}); err != nil {
+			t.Fatalf("the API server refuses %s: %v", o["kind"], err)
+		}
+	}
+	stores := client.Resource(schema.GroupVersionResource{Group: api.Group, Version: "v1alpha2", Resource: plural})
+	store := func(endpoint string) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": api.Group + "/v1alpha2", "kind": "BackupStore", "metadata": map[string]any{"name": "unverified"},
+			"spec": map[string]any{
+				"backend": map[string]any{"driver": "s3", "endpoint": endpoint, "region": "region-a", "provisionedBucketRef": "b"},
+				"access":  map[string]any{"writerBindingRef": "w", "verifierBindingRef": "v", "restoreBindingRef": "r"},
+				"immutability": map[string]any{"mechanism": "s3ObjectLock", "versioning": "Enabled", "mode": "COMPLIANCE",
+					"bucketDefault": map[string]any{"days": int64(30)}, "legalHold": "OFF", "verify": "EveryObjectVersion"},
+				"disposal": map[string]any{"authority": "providerLifecycle", "afterLockExpiry": true},
+			},
+		}}
+	}
+	warned := func(endpoint string) bool {
+		warnings.Lock()
+		warnings.texts = nil
+		warnings.Unlock()
+		if _, err := stores.Create(t.Context(), store(endpoint), metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}}); err != nil {
+			t.Fatalf("%s: refused: %v", endpoint, err)
+		}
+		warnings.Lock()
+		defer warnings.Unlock()
+		return slices.ContainsFunc(warnings.texts, func(s string) bool { return strings.Contains(s, "is not verified") })
+	}
+	// the API server takes a new policy into effect within seconds
+	deadline := time.Now().Add(30 * time.Second)
+	for !warned("https://s3.region-a.backblazeb2.com") {
+		if time.Now().After(deadline) {
+			t.Fatal("a store at an unverified backend drew no warning")
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if warned("https://s3.region-a.example.com") {
+		t.Error("a store at another backend drew the warning")
+	}
 }
 
 // backendRules: a BackupStore's backend settings must fit its driver, which the CRD's rules hold at admission.
@@ -111,6 +183,7 @@ func backendRules(t *testing.T, client dynamic.Interface, plural string) {
 	}
 	s3 := map[string]any{"driver": "s3", "endpoint": "https://s3.example.com", "region": "region-a", "provisionedBucketRef": "b"}
 	azure := map[string]any{"driver": "azureBlob", "endpoint": "https://account.blob.example.com", "provisionedBucketRef": "c"}
+	gcs := map[string]any{"driver": "gcs", "endpoint": "https://storage.example.com", "provisionedBucketRef": "g"}
 	with := func(m map[string]any, k string, v any) map[string]any {
 		out := map[string]any{}
 		for key, value := range m {
@@ -136,6 +209,9 @@ func backendRules(t *testing.T, client dynamic.Interface, plural string) {
 		"azure with addressing":     {with(azure, "addressing", "path"), "azureVersionImmutability", "Only the s3 driver has an addressing style"},
 		"azure with s3's lock":      {azure, "s3ObjectLock", "must be the driver's"},
 		"s3 with azure's lock":      {s3, "azureVersionImmutability", "must be the driver's"},
+		"gcs":                       {gcs, "gcsObjectRetention", ""},
+		"gcs with s3's lock":        {gcs, "s3ObjectLock", "must be the driver's"},
+		"gcs with an account key":   {with(gcs, "credential", "accountKey"), "gcsObjectRetention", "Only the azureBlob driver takes an account key"},
 	} {
 		_, err := stores.Create(t.Context(), store(c.backend, c.mechanism), metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}})
 		switch {
@@ -195,7 +271,7 @@ func apiServer(t *testing.T, assets string) dynamic.Interface {
 		"--service-account-signing-key-file", keyFile, "--service-cluster-ip-range", "192.0.2.0/24",
 		"--disable-admission-plugins", "ServiceAccount", "--endpoint-reconciler-type", "none")
 	config := &rest.Config{Host: fmt.Sprintf("https://127.0.0.1:%d", secure), BearerToken: token,
-		TLSClientConfig: rest.TLSClientConfig{Insecure: true}}
+		TLSClientConfig: rest.TLSClientConfig{Insecure: true}, WarningHandler: warningRecorder{}}
 	ready(t, config.Host, token)
 	client, err := dynamic.NewForConfig(config)
 	if err != nil {

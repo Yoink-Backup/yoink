@@ -1,0 +1,37 @@
+{{- /*
+A warning, never a refusal, when an administrator writes a BackupStore of the s3 driver whose endpoint lies at a host
+of storageCatalog.unverifiedBackends: S3-compatible backends whose own documentation leaves the conditional create or
+the upload checksum the platform relies on unverified (docs/reference.md "S3-compatible backends"). The store is still
+taken; test its conditional create, checksum and lock before it holds copies.
+*/ -}}
+{{- with .Values.storageCatalog.unverifiedBackends }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: yoink-unverified-backends
+spec:
+  failurePolicy: Ignore
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [backup.yoink-backup.org], apiVersions: ["*"], operations: [CREATE, UPDATE], resources: [backupstores]}
+  variables:
+    - name: host
+      expression: "object.spec.backend.driver == 's3' && isURL(object.spec.backend.endpoint) ? url(object.spec.backend.endpoint).getHostname().lowerAscii() : ''"
+    - name: unverified
+      expression: {{ printf "%s" (toJson .) | quote }}
+  validations:
+    - expression: "!variables.unverified.exists(h, variables.host == h || variables.host.endsWith('.' + h))"
+      messageExpression: >-
+        'BackupStore ' + object.metadata.name + ': its backend at ' + variables.host + ' is not verified to honour
+        If-None-Match and x-amz-checksum-sha256 in presigned requests and Object Lock in compliance mode; test them
+        against it before it holds copies (docs/reference.md, S3-compatible backends)'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: yoink-unverified-backends
+spec:
+  policyName: yoink-unverified-backends
+  validationActions: [Warn]
+{{- end }}

@@ -91,28 +91,34 @@ spec:
 Every repository is one bucket (or container) of a write-once object storage, its `BackupStore`, which names the driver
 that reaches it in `spec.backend.driver`. The broker, the copier, the reader, the drills and the archive API's catalog
 use only the drivers' common interface (`internal/store`), so the copies of one plan may lie on backends of different
-kinds: the capture copy on S3 and an off-site copy on Azure Blob, for example. The copier copies between any two drivers,
+kinds: the capture copy on S3 and an off-site copy on Azure Blob or Google Cloud Storage, for example. The copier copies between any two drivers,
 streaming, with its bounded object workers.
 
 The platform asks five things of a backend, which each driver declares as its capabilities:
 
-| Capability | Why | `s3` | `azureBlob` |
-| --- | --- | --- | --- |
-| A compliance lock from each write, by the bucket's default | No key in a cluster can delete or shorten a backup | Object Lock, default retention in mode `COMPLIANCE` | Version-level immutability, the container's locked default policy (`locked` is compliance) |
-| Grants: one operation on one object for someone without a key | The seal and fetch Jobs never hold a key | Presigned requests (SigV4), at most 7 days | User delegation SAS (service SAS with an account key), at most 7 days |
-| A create that fails when the object exists, in a grant too | Nothing is ever replaced | `If-None-Match: *`, signed into the grant | The grant's only permission is create (`c`), which cannot overwrite; `If-None-Match: *` besides |
-| A checksum the backend verifies on upload | A part arrives as sealed | `x-amz-checksum-sha256` | `Content-MD5` (Azure verifies no SHA-256) |
-| Versions | A restore reads an object part by its version | Bucket versioning, which Object Lock requires | Blob versioning, which version-level immutability requires |
-| Largest object of one write | Parts are at most 32 MiB | 5 GiB | 5000 MiB |
+| Capability | Why | `s3` | `azureBlob` | `gcs` |
+| --- | --- | --- | --- | --- |
+| A compliance lock from each write | No key in a cluster can delete or shorten a backup | Object Lock, the bucket's default retention in mode `COMPLIANCE` | Version-level immutability, the container's locked default policy (`locked` is compliance) | Object Retention Lock in mode `COMPLIANCE`, which every write (and every grant) sets for the store's days |
+| Grants: one operation on one object for someone without a key | The seal and fetch Jobs never hold a key | Presigned requests (SigV4), at most 7 days | User delegation SAS (service SAS with an account key), at most 7 days | V4 signed URLs (HMAC), at most 7 days |
+| A create that fails when the object exists, in a grant too | Nothing is ever replaced | `If-None-Match: *`, signed into the grant | The grant's only permission is create (`c`), which cannot overwrite; `If-None-Match: *` besides | `x-goog-if-generation-match: 0`, signed into the grant |
+| A checksum the backend verifies on upload | A part arrives as sealed | `x-amz-checksum-sha256` | `Content-MD5` (Azure verifies no SHA-256) | `x-goog-hash: md5=` (no SHA-256 either) |
+| Versions | A restore reads an object part by its version | Bucket versioning, which Object Lock requires | Blob versioning, which version-level immutability requires | Generations, with Object Versioning on |
+| Largest object of one write | Parts are at most 32 MiB | 5 GiB | 5000 MiB | 5 TiB |
+| The copier's streamed copy | An object moves without being held | Streamed under the source's SHA-256, which the store verifies | Block by block, each under its MD5, committed once the whole matches the SHA-256 | Held whole (at most 256 MiB), checked against the SHA-256, written under its MD5 |
 
-A BackupStore's `immutability.mechanism` must be its driver's (`s3ObjectLock`, `azureVersionImmutability`), only the
+A BackupStore's `immutability.mechanism` must be its driver's (`s3ObjectLock`, `azureVersionImmutability`,
+`gcsObjectRetention`), only the
 `s3` driver takes a `region` and an `addressing`, and only `azureBlob` takes `credential: accountKey`: the API server
 refuses any other combination. A driver that lacked one of the five would fail every tier whose plan names its stores.
 
 !!! note
-    The drivers' tests run against emulators (Azurite for Azure Blob), which prove the requests, the grants' signatures
-    and the conditional creates, but enforce no retention lock and, for Azurite, keep no versions. The reader checks the
-    lock of every object on the real backend, so a lock that does not hold shows in `yoink_object_lock_wrong`.
+    The drivers' tests run against emulators where a trustworthy one exists (Azurite for Azure Blob), which prove the
+    requests, the grants' signatures and the conditional creates, but enforce no retention lock and, for Azurite, keep
+    no versions. No emulator serves Google Cloud Storage's XML API with V4 signatures, preconditions, hashes and Object
+    Retention Lock, so the `gcs` driver's tests run against a stand-in written from Google's documentation
+    (`internal/gcs/gcstest`), which proves the driver against that reading of it, not against the service. The reader
+    checks the lock of every object on the real backend, so a lock that does not hold shows in
+    `yoink_object_lock_wrong`.
 
 ### S3-compatible backends
 
@@ -135,7 +141,9 @@ The `s3` driver needs Object Lock in compliance mode, `If-None-Match: *` on PUT 
 !!! warning
     A backend that ignores `If-None-Match` lets a grant's holder replace an object it was granted, and one that ignores
     the checksum takes a corrupted part. Before you place copies on an unverified backend, test those two requests and
-    its lock against it.
+    its lock against it. The chart warns (it does not refuse) when a BackupStore of the `s3` driver names an endpoint
+    below a host of `storageCatalog.unverifiedBackends` (by default Backblaze B2's and Wasabi's); add the hosts of your
+    own unverified installations, such as a Ceph RGW or a StorageGRID, which no endpoint gives away.
 
 ### Keys of each driver
 
@@ -147,6 +155,7 @@ site's driver:
 | `s3` | `access_key`, `secret_key` | An access key whose policy grants the actions of "Storage permissions" on the site's buckets |
 | `azureBlob` (`credential: identity`, the default) | `tenant_id`, `client_id` and `client_secret` or `federated_token` | An Entra ID service principal or a workload identity (its projected token, read at each use), with a role scoped to the site's containers |
 | `azureBlob` (`credential: accountKey`) | `access_key` (the account's name), `secret_key` (its key) | The storage account's key: the weaker option, see below |
+| `gcs` | `access_key` (the HMAC key's ID), `secret_key` (its secret) | An HMAC key of a service account whose IAM role is granted on the site's bucket only |
 
 The `azureBlob` driver signs its requests with a bearer token of the identity and its grants with a user delegation
 key, which it asks for with `generateUserDelegationKey` and keeps for up to seven days. A user delegation SAS acts with
@@ -164,6 +173,20 @@ policy. A locked policy cannot be shortened or removed by anyone, these identiti
 a locked version cannot be deleted. An account key, by contrast, controls the whole account: whoever holds it can
 create containers, change their settings and delete everything the lock does not yet hold. Use `credential:
 accountKey` only where the hosting cannot issue identities.
+
+The `gcs` driver reaches its bucket through the XML API with an HMAC key of a service account, one per identity, each
+granted a custom role on the site's bucket alone (an IAM condition or a bucket-level binding), never on the project:
+
+| Identity | Permissions on the site's bucket |
+| --- | --- |
+| The broker | `storage.objects.create`, `storage.objects.get`, `storage.objects.list` |
+| The copier | `storage.objects.get` and `storage.objects.list` where a copy reads from, `storage.objects.create` and `storage.objects.list` on the copies' buckets |
+| The age reader, the catalog, the restore identity | `storage.objects.get`, `storage.objects.list` |
+
+None of them has `storage.objects.delete`, `storage.objects.setRetention`, `storage.objects.overrideUnlockedRetention`
+or any `storage.buckets.*` permission. A `COMPLIANCE` retention can be extended but neither shortened nor removed by
+anyone. Create the bucket with object retention enabled (only its creation can) and Object Versioning on; a locked
+bucket retention policy of the store's days besides is a floor that holds even an object written without a lock.
 
 ## Storage permissions
 

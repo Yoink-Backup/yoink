@@ -44,7 +44,7 @@ spec:
     {{- if eq ($site.driver | default "s3") "s3" }}
     region: {{ $region }}
     addressing: {{ ternary "path" "virtualHosted" $.Values.storageCatalog.pathStyle }}
-    {{- else }}
+    {{- else if eq $site.driver "azureBlob" }}
     credential: {{ $site.credential | default "identity" }}
     {{- end }}
     provisionedBucketRef: {{ $bucket }}
@@ -53,7 +53,7 @@ spec:
     verifierBindingRef: {{ $reader }}
     restoreBindingRef: {{ $restore }}
   immutability:
-    mechanism: {{ ternary "azureVersionImmutability" "s3ObjectLock" (eq ($site.driver | default "s3") "azureBlob") }}
+    mechanism: {{ get (dict "s3" "s3ObjectLock" "azureBlob" "azureVersionImmutability" "gcs" "gcsObjectRetention") ($site.driver | default "s3") }}
     versioning: Enabled
     mode: COMPLIANCE
     bucketDefault: {days: {{ int .days }}}

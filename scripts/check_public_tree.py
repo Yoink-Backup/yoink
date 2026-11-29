@@ -63,6 +63,12 @@ PUBLIC_HOSTS = (
     "learn.microsoft.com",
     "login.microsoftonline.com",
     "storage.azure.com",
+    # the Google Cloud Storage driver's specifications and its XML API's endpoint
+    "cloud.google.com",
+    "storage.googleapis.com",
+    # S3-compatible backends whose stores the chart warns of (storageCatalog.unverifiedBackends)
+    "backblazeb2.com",
+    "wasabisys.com",
 )
 # names with a number that are standards, not references: algorithms, encodings, curves, standards' own numbers
 STANDARD_PREFIXES = frozenset(

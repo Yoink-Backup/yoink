@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/Yoink-Backup/yoink/internal/azblob"
+	"github.com/Yoink-Backup/yoink/internal/gcs"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/store"
 )
@@ -26,7 +27,7 @@ type Spec struct {
 }
 
 // Drivers are the backend kinds Open knows, sorted.
-var Drivers = []string{azblob.Driver, s3.Driver}
+var Drivers = []string{azblob.Driver, gcs.Driver, s3.Driver}
 
 // Open is the store of a bucket with a key.
 func Open(s Spec, key store.Credentials) (store.Store, error) {
@@ -40,6 +41,8 @@ func Open(s Spec, key store.Credentials) (store.Store, error) {
 			return nil, err
 		}
 		return s3.New(s.Region, addr.Bucket, key).Bucket(s.Bucket), nil
+	case gcs.Driver:
+		return gcs.New(gcs.Config{Endpoint: s.Endpoint, Bucket: s.Bucket, Key: key, Days: s.Days})
 	case azblob.Driver:
 		return azblob.New(azblob.Config{Endpoint: s.Endpoint, Container: s.Bucket, Key: key, AccountKey: s.AccountKey})
 	default:

@@ -28,7 +28,7 @@ type BackupStoreList struct {
 
 // ---
 // BackupStoreSpec is a part of the BackupStore schema.
-// +kubebuilder:validation:XValidation:rule=`self.backend.driver == 's3' ? self.immutability.mechanism == 's3ObjectLock' : self.backend.driver == 'azureBlob' ? self.immutability.mechanism == 'azureVersionImmutability' : true`,message=`The immutability mechanism must be the driver's: s3ObjectLock for s3, azureVersionImmutability for azureBlob.`
+// +kubebuilder:validation:XValidation:rule=`self.backend.driver == 's3' ? self.immutability.mechanism == 's3ObjectLock' : self.backend.driver == 'azureBlob' ? self.immutability.mechanism == 'azureVersionImmutability' : self.immutability.mechanism == 'gcsObjectRetention'`,message=`The immutability mechanism must be the driver's: s3ObjectLock for s3, azureVersionImmutability for azureBlob, gcsObjectRetention for gcs.`
 type BackupStoreSpec struct {
 	// +required
 	Access BackupStoreAccess `json:"access"`
@@ -75,11 +75,12 @@ type BackupStoreBackend struct {
 	// +optional
 	Credential string `json:"credential,omitempty"`
 	// The backend kind: s3 for S3-compatible object storage with Object Lock, azureBlob for Azure Blob Storage with
-	// version-level immutability.
-	// +kubebuilder:validation:Enum="s3";"azureBlob"
+	// version-level immutability, gcs for Google Cloud Storage with Object Retention Lock.
+	// +kubebuilder:validation:Enum="s3";"azureBlob";"gcs"
 	// +required
 	Driver string `json:"driver,omitempty"`
-	// HTTPS origin of the object storage: the S3 endpoint, or the storage account's blob endpoint. Bind and validate the
+	// HTTPS origin of the object storage: the S3 endpoint, the storage account's blob endpoint, or Google Cloud
+	// Storage's XML API endpoint. Bind and validate the
 	// endpoint when resolving the store.
 	// +kubebuilder:validation:Pattern=`^https://([a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\])(:[0-9]{1,5})?$`
 	// +kubebuilder:validation:MaxLength=512
@@ -115,9 +116,10 @@ type BackupStoreImmutability struct {
 	// +kubebuilder:validation:Enum="OFF"
 	// +required
 	LegalHold string `json:"legalHold,omitempty"`
-	// The backend's lock that applies the bucket's default to every new object: S3 Object Lock's default retention, or
-	// a container's locked default policy of Azure's version-level immutability.
-	// +kubebuilder:validation:Enum="s3ObjectLock";"azureVersionImmutability"
+	// The backend's lock of every new object for the bucket's days: S3 Object Lock's default retention, a container's
+	// locked default policy of Azure's version-level immutability, or Google Cloud Storage's object retention, which
+	// every write sets.
+	// +kubebuilder:validation:Enum="s3ObjectLock";"azureVersionImmutability";"gcsObjectRetention"
 	// +required
 	Mechanism string `json:"mechanism,omitempty"`
 	// +kubebuilder:validation:Enum="COMPLIANCE"
