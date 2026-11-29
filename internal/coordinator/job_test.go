@@ -227,3 +227,52 @@ func TestJobPodsNameTheirAccountInAPodLabel(t *testing.T) {
 		t.Fatalf("seal pod label app.kubernetes.io/name = %q", got)
 	}
 }
+
+// In a Pod of several steps each step's seeds run right before the step itself: after the steps before it, so each
+// copies its own image's directory into that step's own empty directory, and the dispatcher admits exactly that order.
+func TestAGroupSeedsEachStepRightBeforeIt(t *testing.T) {
+	s := stepJob()
+	s.Binding = nil
+	other := "sha256:" + strings.Repeat("d", 64)
+	second := "sha256:" + strings.Repeat("e", 64)
+	s.Steps[0].WritablePaths, s.Steps[0].SeedFromImage = []string{"/etc/app"}, []string{"/etc/app"}
+	s.Steps = append(s.Steps, JobStep{
+		Container: "capture-2", RuntimeImage: "registry.example/tool@" + other, StepDigest: second, Attempt: "c2-1",
+		WritablePaths: []string{"/var/cache/tool", "/srv/tool"}, SeedFromImage: []string{"/srv/tool"},
+	})
+	job, err := s.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, c := range job.Spec.Template.Spec.InitContainers {
+		names = append(names, c.Name)
+	}
+	want := []string{"claim", "install", dispatch.SeedContainer("capture-1", 0), "capture-1", dispatch.SeedContainer("capture-2", 1), "capture-2"}
+	if strings.Join(names, " ") != strings.Join(want, " ") {
+		t.Fatalf("init containers %v, want %v", names, want)
+	}
+	if seed := job.Spec.Template.Spec.InitContainers[4]; seed.Image != "registry.example/tool@"+other || seed.Args[1] != "/srv/tool" {
+		t.Fatalf("the second step's seed runs %s for %v", seed.Image, seed.Args)
+	}
+	job.UID = "job-uid"
+	a := dispatch.Approval{
+		Version: 1, Cluster: "east", SubjectUID: "subject-uid", Job: *job, Journal: "yoink-journal", Ticket: "orders-run-c1",
+		Steps:      []dispatch.ApprovedStep{{Container: "capture-1", StepDigest: stepDigest}, {Container: "capture-2", StepDigest: second}},
+		StepDigest: s.Digest(), ExpiresAt: time.Now().Add(time.Minute),
+	}
+	frozen := []procedure.Step{
+		{Version: 2, Phase: "capture", Index: 1, RuntimeDigest: runtimeDigest, WritablePaths: s.Steps[0].WritablePaths, SeedFromImage: s.Steps[0].SeedFromImage},
+		{Version: 2, Phase: "capture", Index: 2, RuntimeDigest: other, WritablePaths: s.Steps[1].WritablePaths, SeedFromImage: s.Steps[1].SeedFromImage},
+	}
+	if err := a.Validate(frozen); err != nil {
+		t.Fatalf("dispatcher refuses the group's seeds: %v", err)
+	}
+	swapped := a
+	swapped.Job = *job.DeepCopy()
+	inits := swapped.Job.Spec.Template.Spec.InitContainers
+	inits[3], inits[4] = inits[4], inits[3]
+	if err := swapped.Validate(frozen); err == nil {
+		t.Fatal("dispatcher admits a step's seed after the step it seeds")
+	}
+}
