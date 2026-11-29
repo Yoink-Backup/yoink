@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -264,7 +263,8 @@ func (c *Copier) storeFile(ctx context.Context, ds repository.DataSet, sr snapsh
 	}
 	defer body.Close()
 	put := func(ctx context.Context, name string, data []byte) error {
-		return sr.objects.Put(ctx, sr.objectsBucket, ds.Prefix()+name, data, map[string]string{s3.HeaderChecksum: s3.Checksum(data), "If-None-Match": "*"})
+		_, err := putOnce(ctx, sr.objects, sr.objectsBucket, ds.Prefix()+name, data)
+		return err
 	}
 	whole := sha256.New()
 	var parts []repository.ObjectPart
@@ -317,11 +317,10 @@ func (c *Copier) commitPoint(ctx context.Context, sr snapshot, ds repository.Dat
 		if err != nil {
 			return err
 		}
-		err = sr.points.Put(ctx, sr.pointsBucket, key, body, map[string]string{s3.HeaderChecksum: s3.Checksum(body), "If-None-Match": "*"})
-		if s3.StatusOf(err) == http.StatusPreconditionFailed {
-			return fmt.Errorf("run %s is used", run)
+		if _, err := putOnce(ctx, sr.points, sr.pointsBucket, key, body); err != nil {
+			return fmt.Errorf("run %s: %w", run, err)
 		}
-		return err
+		return nil
 	}
 	data, err := json.Marshal(index)
 	if err != nil {

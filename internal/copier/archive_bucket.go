@@ -316,10 +316,25 @@ func (l *archiveListing) window(w time.Time) []s3.Version {
 // archiveBatch writes one backup: the versions as a tar, encrypted to the recipients, under the first unused run of its
 // scope, its manifest last.
 func (c *Copier) archiveBatch(ctx context.Context, source *s3.Client, a archive, ds repository.DataSet, scope archivebucket.Scope, start time.Time, versions []s3.Version, recipients []string, runs runClaims) error {
-	run := runs.claim(scope, start)
-	if run == "" {
-		return errors.New("every run of it is used by a failed attempt")
+	for {
+		run := runs.claim(scope, start)
+		if run == "" {
+			return errors.New("every run of it is used by a failed attempt")
+		}
+		err := c.archiveAttempt(ctx, source, a, ds, scope, start, run, versions, recipients)
+		var taken *takenError
+		if !errors.As(err, &taken) {
+			return err
+		}
+		// an earlier attempt that the run listing did not show holds this run: its parts, encrypted afresh, never match,
+		// and it stays a locked leftover without a manifest, which no reader counts; the batch takes the next run
+		c.Log.Warn("archive run left to an earlier attempt's leftover", "scope", scope, "start", start.Format(time.RFC3339), "run", run, "error", err.Error())
 	}
+}
+
+// archiveAttempt writes one attempt of a backup under its run: the tar of the versions, encrypted, and its manifest last.
+func (c *Copier) archiveAttempt(ctx context.Context, source *s3.Client, a archive, ds repository.DataSet, scope archivebucket.Scope, start time.Time, run string, versions []s3.Version, recipients []string) error {
+	versions = slices.Clone(versions)
 	slices.SortFunc(versions, func(x, y s3.Version) int {
 		if n := strings.Compare(x.Key, y.Key); n != 0 {
 			return n
@@ -335,7 +350,8 @@ func (c *Copier) archiveBatch(ctx context.Context, source *s3.Client, a archive,
 		if err != nil {
 			return err
 		}
-		return a.remote.Put(ctx, a.remoteBucket, key, body, map[string]string{s3.HeaderChecksum: s3.Checksum(body), "If-None-Match": "*"})
+		_, err = putOnce(ctx, a.remote, a.remoteBucket, key, body)
+		return err
 	}
 	pr, pw := io.Pipe()
 	written := make(chan int64, 1)

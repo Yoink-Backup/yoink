@@ -97,7 +97,9 @@ copier's write, so it never ends before its source's, and a run references only 
 objects store's 60 days outlast by the run's retention. An older manifest that names only IDs can use counts from
 another source manifest of the same DataSet that reuses those IDs. Without a recorded count the replica stays pending:
 a listing alone cannot distinguish a complete object from one that lost its final part. Published historical points remain
-readable through their encrypted indexes. It never deletes or replaces an object. A copy that fails holds back only the
+readable through their encrypted indexes. It never deletes or replaces an object: a write that finds its key taken
+(412, such as by a pass that ended at its deadline) checks the object in the bucket's listing, counts it as written when
+it has the same size and MD5 (its ETag) and fails naming both checksums when it holds other bytes. A copy that fails holds back only the
 copies that read from it alone. The records at the capture site go to every record copy of the plans. A copy added to a
 plan gets every point its sources still hold; a copy removed is no longer written, and what it holds expires under its
 locks. Each pass logs, per plan copy and site, how many points it copied, found present, left waiting, failed and
@@ -120,7 +122,8 @@ one per day for that day's late versions (dated up to 35 days earlier, or later 
 its versions, every entry with its source version ID in the PAX record `YOINK.source-version`, and its manifest names its
 scope, its window and how many versions it holds. A backup's run lies in its window's first half (a day's late one in the
 second half of the next day's first window), so the copier finds what it copied from a listing alone and needs no read
-right in the remote bucket; an attempt that failed takes the next run. The parts are encrypted to the recipients the
+right in the remote bucket; an attempt that failed takes the next run, and so does one that meets an earlier attempt's
+part the listing did not show (logged as a leftover, which no reader counts without its manifest). The parts are encrypted to the recipients the
 cluster's broker names for the data set's namespace (`GET /v1/recipients`, which answers only `--copier`'s
 ServiceAccount, with the copier's projected token: `copier --broker`, `--token-file`): the escrow's and the namespace's,
 as a worker's. The copier reads the source with `ListBucket`, `ListBucketVersions`, `GetObject` and `GetObjectVersion`,

@@ -10,8 +10,10 @@
 package s3test
 
 import (
+	"crypto/md5"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -342,7 +344,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		if o.LegalHold != "" {
 			w.Header().Set(s3.HeaderLegalHold, o.LegalHold)
 		}
-		if tag := r.Header.Get("If-Match"); tag != "" && tag != s3.Checksum(o.Body) {
+		if tag := r.Header.Get("If-Match"); tag != "" && tag != etag(o.Body) {
 			w.WriteHeader(http.StatusPreconditionFailed)
 			return
 		}
@@ -598,8 +600,14 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request, b *Bucket) {
 			continue
 		}
 		o := b.Objects[k]
-		result.Contents = append(result.Contents, content{ETag: s3.Checksum(o.Body), Key: k, Size: len(o.Body), LastModified: o.LastModified.Format(time.RFC3339)})
+		result.Contents = append(result.Contents, content{ETag: etag(o.Body), Key: k, Size: len(o.Body), LastModified: o.LastModified.Format(time.RFC3339)})
 	}
 	data, _ := xml.Marshal(result)
 	_, _ = w.Write(data)
+}
+
+// etag is a single PUT's ETag, as object storage answers it: its body's MD5 in hex, quoted.
+func etag(body []byte) string {
+	sum := md5.Sum(body) //nolint:gosec // an ETag, as object storage computes it
+	return `"` + hex.EncodeToString(sum[:]) + `"`
 }

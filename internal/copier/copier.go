@@ -24,7 +24,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -417,7 +416,8 @@ func (c *Copier) copyObjects(ctx context.Context, src, dst *listing, keys []stri
 }
 
 // copyObject reads one object from a source (unless its body is given) and writes it into a store, whose bucket
-// locks it; an object the store holds already counts as written, as errPresent for a given body.
+// locks it; an object the store holds already with the same bytes counts as written, as errPresent for a given body,
+// and one with other bytes fails the copy (putOnce).
 func (c *Copier) copyObject(ctx context.Context, src, dst *listing, key string, body []byte) error {
 	given := body != nil
 	if body == nil {
@@ -429,17 +429,18 @@ func (c *Copier) copyObject(ctx context.Context, src, dst *listing, key string, 
 		}
 	}
 	before := c.now()
-	err := dst.client.Put(ctx, dst.store.Bucket, key, body, map[string]string{s3.HeaderChecksum: s3.Checksum(body), "If-None-Match": "*"})
-	if s3.StatusOf(err) == http.StatusPreconditionFailed {
-		// written earlier by another pass: its write, and so its lock's start, is unknown until the next listing
+	present, err := putOnce(ctx, dst.client, dst.store.Bucket, key, body)
+	if err != nil {
+		c.Log.Warn("copy failed", "store", dst.store.Name, "key", key, "error", err.Error())
+		return err
+	}
+	if present {
+		// written earlier by another pass, with the same bytes: its write, and so its lock's start, is unknown until
+		// the next listing
 		if given {
 			return errPresent
 		}
 		return nil
-	}
-	if err != nil {
-		c.Log.Warn("copy failed", "store", dst.store.Name, "key", key, "error", err.Error())
-		return err
 	}
 	dst.add(key, before)
 	return nil
