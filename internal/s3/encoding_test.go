@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // An object stored with Content-Encoding gzip (a log shipper's compressed batches) is read as the bytes the store holds,
@@ -28,7 +29,7 @@ func TestAnEncodedObjectIsReadAsItsStoredBytes(t *testing.T) {
 		_, _ = w.Write(stored.Bytes())
 	}))
 	defer srv.Close()
-	c := s3.New("region-a", func(string) string { return srv.URL }, s3.Credentials{AccessKey: "test", SecretKey: "test"})
+	c := s3.New("region-a", func(string) string { return srv.URL }, store.Credentials{AccessKey: "test", SecretKey: "test"})
 	ctx := context.Background()
 	for name, read := range map[string]func() ([]byte, error){
 		"get": func() ([]byte, error) { return c.Get(ctx, "archive", "events/a.log.gz", int64(stored.Len())) },
@@ -36,7 +37,7 @@ func TestAnEncodedObjectIsReadAsItsStoredBytes(t *testing.T) {
 			return c.GetVersion(ctx, "archive", "events/a.log.gz", "v1", int64(stored.Len()))
 		},
 		"grant": func() ([]byte, error) {
-			resp, err := s3.Send(ctx, srv.Client(), s3.Grant{Method: http.MethodGet, URL: srv.URL + "/archive/events/a.log.gz"}, nil)
+			resp, err := store.Send(ctx, srv.Client(), store.Grant{Method: http.MethodGet, URL: srv.URL + "/archive/events/a.log.gz"}, nil)
 			if err != nil {
 				return nil, err
 			}

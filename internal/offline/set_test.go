@@ -24,6 +24,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 func TestRestoreSetRequiresEveryExpectedMemberAndPublishesOnlyAfterFullRead(t *testing.T) {
@@ -38,7 +39,7 @@ func TestRestoreSetRequiresEveryExpectedMemberAndPublishesOnlyAfterFullRead(t *t
 		if err != nil {
 			return err
 		}
-		return writer.Put(ctx, bucket, k, b, map[string]string{s3.HeaderChecksum: s3.Checksum(b)})
+		return writer.Put(ctx, bucket, k, b, map[string]string{s3.HeaderChecksum: store.Checksum(b)})
 	}
 	contents := []byte("consistent fixture files")
 	payload, err := repository.Write(ctx, bytes.NewReader(contents), []age.Recipient{f.escrow.Recipient()}, up, 4096, repository.PointArchive)
@@ -63,7 +64,7 @@ func TestRestoreSetRequiresEveryExpectedMemberAndPublishesOnlyAfterFullRead(t *t
 	for _, set := range []repository.DataSet{ds, other} {
 		k, _ := set.ObjectKey(run, repository.ManifestName)
 		b := f.srv.Object(bucket, k).Body
-		members = append(members, map[string]any{"version": 1, "dataSet": set, "run": run, "manifestSize": len(b), "manifestSHA256": s3.Checksum(b)})
+		members = append(members, map[string]any{"version": 1, "dataSet": set, "run": run, "manifestSize": len(b), "manifestSHA256": store.Checksum(b)})
 	}
 	statement := map[string]any{"version": 1, "id": "fixture-cut", "evidenceSHA256": fmt.Sprintf("sha256:%x", sha256.Sum256(witness)), "members": members}
 	data, _ := json.Marshal(statement)

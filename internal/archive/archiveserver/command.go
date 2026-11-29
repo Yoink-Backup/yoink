@@ -25,6 +25,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/flagset"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // Run is the in-cluster command `yoink api`: the archive API server, authenticated and authorized by the cluster's API server
@@ -145,7 +146,7 @@ func Run(ctx context.Context, args []string) error {
 		return err
 	}
 	points := &archive.Points{Cluster: *cluster, Repositories: repos, DataSets: clusterDataSets{dyn},
-		Client: keyClients(addresses, *catalogKeyDir)}
+		Open: keyStores(addresses, *catalogKeyDir)}
 	store := logStore(addresses, *region, *bucket, *logKeyDir, identity)
 	server, err := NewServer(generic, Config{Store: store, Points: points})
 	if err != nil {
@@ -163,6 +164,18 @@ func keyClients(addresses s3.Addresses, dir string) func(region string) (*s3.Cli
 			return nil, err
 		}
 		return addresses.Client(region, key)
+	}
+}
+
+// keyStores opens the buckets of an identity whose keys lie in dir (keyClients).
+func keyStores(addresses s3.Addresses, dir string) func(site, bucket string) (store.Store, error) {
+	clients := keyClients(addresses, dir)
+	return func(site, bucket string) (store.Store, error) {
+		c, err := clients(site)
+		if err != nil {
+			return nil, err
+		}
+		return c.Bucket(bucket), nil
 	}
 }
 

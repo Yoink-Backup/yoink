@@ -25,6 +25,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/runtimebundle"
 	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // Usage lists the offline commands.
@@ -76,7 +77,7 @@ type Env struct {
 	Version string
 	// Client builds an object storage client of a region whose buckets endpoint addresses (s3.New); Secret asks a
 	// question without echo.
-	Client func(region string, endpoint func(bucket string) string, creds s3.Credentials) *s3.Client
+	Client func(region string, endpoint func(bucket string) string, creds store.Credentials) *s3.Client
 	Secret func(prompt string) (string, error)
 	Getenv func(string) string
 }
@@ -123,8 +124,8 @@ func parseLocations(bs, objects []string) ([]location, error) {
 	return out, nil
 }
 
-func (e *Env) credentials() (s3.Credentials, error) {
-	c := s3.Credentials{AccessKey: e.Getenv(s3.EnvAccessKey), SecretKey: e.Getenv(s3.EnvSecretKey)}
+func (e *Env) credentials() (store.Credentials, error) {
+	c := store.Credentials{AccessKey: e.Getenv(s3.EnvAccessKey), SecretKey: e.Getenv(s3.EnvSecretKey)}
 	var err error
 	if c.AccessKey == "" {
 		if c.AccessKey, err = e.Secret("object storage access key: "); err != nil {
@@ -521,7 +522,7 @@ func (e *Env) restoreCopy(ctx context.Context, c pointCopy, point selectedPoint,
 	if len(m.References) > 0 && m.Payload.Format != repository.BucketIndexFormat && m.Payload.Format != repository.PointArchive {
 		return errors.New("cannot verify referenced objects of an unsupported payload format")
 	}
-	get := repository.BucketGetter(c.client, c.bucket, c.backup)
+	get := repository.BucketGetter(c.client.Bucket(c.bucket), c.backup)
 	sites := pointSites{c}
 	from := c.location.String()
 	if point.attested {

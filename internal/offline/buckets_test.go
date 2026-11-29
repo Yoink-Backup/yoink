@@ -24,6 +24,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/offline"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 var lfs = repository.DataSet{Cluster: "inner", Namespace: "gitlab", Name: "lfs"}
@@ -56,8 +57,8 @@ func bucketRun(t *testing.T, f *fixture, region string, objects map[string]strin
 			if err != nil {
 				return err
 			}
-			o.Parts = append(o.Parts, repository.ObjectPart{Name: part, VersionID: "region-a-only", Size: int64(len(body)), SHA256: s3.Checksum(body)})
-			return c.Put(ctx, "objects-"+region, partKey, body, map[string]string{s3.HeaderChecksum: s3.Checksum(body)})
+			o.Parts = append(o.Parts, repository.ObjectPart{Name: part, VersionID: "region-a-only", Size: int64(len(body)), SHA256: store.Checksum(body)})
+			return c.Put(ctx, "objects-"+region, partKey, body, map[string]string{s3.HeaderChecksum: store.Checksum(body)})
 		}
 		if _, err := repository.Write(ctx, strings.NewReader(objects[key]), recipients, upload, 2048, "object"); err != nil {
 			t.Fatal(err)
@@ -67,7 +68,7 @@ func bucketRun(t *testing.T, f *fixture, region string, objects map[string]strin
 	data, _ := json.Marshal(index)
 	upload := func(ctx context.Context, name string, body []byte) error {
 		key, _ := lfs.ObjectKey("20261126t040000z", name)
-		return c.Put(ctx, "repo-"+region, key, body, map[string]string{s3.HeaderChecksum: s3.Checksum(body)})
+		return c.Put(ctx, "repo-"+region, key, body, map[string]string{s3.HeaderChecksum: store.Checksum(body)})
 	}
 	payload, err := repository.Write(ctx, bytes.NewReader(data), recipients, upload, 2048, "bucket-index")
 	if err != nil {
@@ -303,7 +304,7 @@ func TestABucketRunRestoresFromASignedInventorySitesObjectsRepository(t *testing
 	defer server.Close()
 	env := &offline.Env{Now: f.env.Now, Out: io.Discard, Err: f.errOut, Secret: f.env.Secret, Getenv: func(key string) string {
 		return map[string]string{"YOINK_STORE_RECOVERY_ACCESS_KEY": "restore", "YOINK_STORE_RECOVERY_SECRET_KEY": "one-day"}[key]
-	}, Client: func(region string, endpoint func(string) string, c s3.Credentials) *s3.Client {
+	}, Client: func(region string, endpoint func(string) string, c store.Credentials) *s3.Client {
 		client := f.srv.Client(region, c.AccessKey)
 		client.Endpoint = endpoint
 		client.Creds = c

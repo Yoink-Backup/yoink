@@ -15,7 +15,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/archivebucket"
 	"github.com/Yoink-Backup/yoink/internal/config"
 	"github.com/Yoink-Backup/yoink/internal/repository"
-	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // RecipientSource names the recipients a namespace's backups are encrypted to: the trust zone's escrow recipients and
@@ -38,9 +38,9 @@ const (
 // archive is an archive bucket with the clients of its source and of the copy the copier makes its points in.
 type archive struct {
 	*config.ArchiveBucket
-	source       *s3.Client
+	source       store.Store
 	sourceBucket string
-	remote       *s3.Client
+	remote       store.Store
 	remoteBucket string
 }
 
@@ -50,11 +50,11 @@ func (c *Copier) archiveBucket(ctx context.Context, s config.Source) (Result, er
 	if c.Recipients == nil {
 		return Result{}, errors.New("an archive bucket needs the broker's recipients")
 	}
-	source, err := c.Client(s.KeySite, s.Capture.Store)
+	source, err := c.Store(s.KeySite, s.Capture.Store)
 	if err != nil {
 		return Result{}, err
 	}
-	remote, err := c.Client(s.Made.Site.Name, s.Made.Store)
+	remote, err := c.Store(s.Made.Site.Name, s.Made.Store)
 	if err != nil {
 		return Result{}, err
 	}
@@ -94,8 +94,8 @@ func (c *Copier) archiveBucket(ctx context.Context, s config.Source) (Result, er
 	if _, err := repository.ParseRecipients(recipients); err != nil || len(recipients) < 2 {
 		return Result{}, fmt.Errorf("the broker names no escrow and namespace recipients for %s", ds)
 	}
-	listing := archiveListing{source: source, bucket: a.sourceBucket, versions: map[string][]s3.Version{}}
-	if listing.dirs, err = source.Prefixes(ctx, a.sourceBucket, a.Prefix); err != nil {
+	listing := archiveListing{source: source, bucket: a.sourceBucket, versions: map[string][]store.Version{}}
+	if listing.dirs, err = source.Prefixes(ctx, a.Prefix); err != nil {
 		return Result{}, fmt.Errorf("list %s: %w", a.sourceBucket, err)
 	}
 	// the backlog in bounded steps: at most windowsPerPass windows, the newest first; the next passes take the rest
@@ -117,7 +117,7 @@ func (c *Copier) archiveBucket(ctx context.Context, s config.Source) (Result, er
 		}
 	}
 	listAll := len(late) > 0
-	listing.late = map[time.Time][]s3.Version{}
+	listing.late = map[time.Time][]store.Version{}
 	for _, d := range late {
 		listing.late[d] = nil
 	}
@@ -129,7 +129,7 @@ func (c *Copier) archiveBucket(ctx context.Context, s config.Source) (Result, er
 	type job struct {
 		scope    archivebucket.Scope
 		start    time.Time
-		versions []s3.Version
+		versions []store.Version
 	}
 	// batches writes the backups on the object workers, each its own; a batch that its share of the pass no longer
 	// has time for is deferred to the next pass
@@ -219,7 +219,7 @@ func (c *Copier) archiveRuns(ctx context.Context, a archive, ds repository.DataS
 	done := map[archivebucket.Scope]map[time.Time]bool{archivebucket.ScopeWindow: {}, archivebucket.ScopeLate: {}}
 	for d := from; !d.After(now.Add(day)); d = d.Add(day) {
 		prefix := ds.Prefix() + "backups/" + d.Format("2006/01/02/")
-		objects, err := a.remote.List(ctx, a.remoteBucket, prefix)
+		objects, err := a.remote.List(ctx, prefix)
 		if err != nil {
 			return nil, nil, fmt.Errorf("list %s: %w", a.remoteBucket, err)
 		}
@@ -241,13 +241,13 @@ func (c *Copier) archiveRuns(ctx context.Context, a archive, ds repository.DataS
 // versions of the dates a window still needs (forget drops the others) and keeps the late versions of the late days as
 // it lists them.
 type archiveListing struct {
-	source   *s3.Client
+	source   store.Store
 	bucket   string
 	dirs     []string
-	versions map[string][]s3.Version // date prefix => its versions, of the dates still needed
+	versions map[string][]store.Version // date prefix => its versions, of the dates still needed
 	// late day => the versions that arrived that day under a date of its scan outside its windows' (late) of the days
 	// to copy, the scan's length and tomorrow, the newest date a late version may name
-	late     map[time.Time][]s3.Version
+	late     map[time.Time][]store.Version
 	scan     int
 	tomorrow time.Time
 	// how many versions it holds
@@ -261,7 +261,7 @@ var listingHeld = func(int) {}
 func (l *archiveListing) list(ctx context.Context, date time.Time) error {
 	for _, dir := range l.dirs {
 		prefix := archivebucket.DatePrefix(dir, date)
-		v, err := l.source.ListVersions(ctx, l.bucket, prefix)
+		v, err := l.source.ListVersions(ctx, prefix)
 		if err != nil {
 			return fmt.Errorf("list %s: %w", l.bucket, err)
 		}
@@ -291,8 +291,8 @@ func (l *archiveListing) forget(date time.Time) {
 }
 
 // arrivedIn keeps the versions that arrived in [from, to), no delete marker.
-func arrivedIn(versions []s3.Version, from, to time.Time) []s3.Version {
-	var out []s3.Version
+func arrivedIn(versions []store.Version, from, to time.Time) []store.Version {
+	var out []store.Version
 	for _, v := range versions {
 		if !v.DeleteMarker && !v.LastModified.Before(from) && v.LastModified.Before(to) {
 			out = append(out, v)
@@ -303,8 +303,8 @@ func arrivedIn(versions []s3.Version, from, to time.Time) []s3.Version {
 
 // window is a window's versions: what arrived in it under the dates of its day, the day before and the day after, all
 // three listed already.
-func (l *archiveListing) window(w time.Time) []s3.Version {
-	var out []s3.Version
+func (l *archiveListing) window(w time.Time) []store.Version {
+	var out []store.Version
 	for _, dir := range l.dirs {
 		for d := -1; d <= 1; d++ {
 			out = append(out, arrivedIn(l.versions[archivebucket.DatePrefix(dir, w.Truncate(day).AddDate(0, 0, d))], w, w.Add(archivebucket.Interval))...)
@@ -315,7 +315,7 @@ func (l *archiveListing) window(w time.Time) []s3.Version {
 
 // archiveBatch writes one backup: the versions as a tar, encrypted to the recipients, under the first unused run of its
 // scope, its manifest last.
-func (c *Copier) archiveBatch(ctx context.Context, source *s3.Client, a archive, ds repository.DataSet, scope archivebucket.Scope, start time.Time, versions []s3.Version, recipients []string, runs runClaims) error {
+func (c *Copier) archiveBatch(ctx context.Context, source store.Store, a archive, ds repository.DataSet, scope archivebucket.Scope, start time.Time, versions []store.Version, recipients []string, runs runClaims) error {
 	for {
 		run := runs.claim(scope, start)
 		if run == "" {
@@ -333,9 +333,9 @@ func (c *Copier) archiveBatch(ctx context.Context, source *s3.Client, a archive,
 }
 
 // archiveAttempt writes one attempt of a backup under its run: the tar of the versions, encrypted, and its manifest last.
-func (c *Copier) archiveAttempt(ctx context.Context, source *s3.Client, a archive, ds repository.DataSet, scope archivebucket.Scope, start time.Time, run string, versions []s3.Version, recipients []string) error {
+func (c *Copier) archiveAttempt(ctx context.Context, source store.Store, a archive, ds repository.DataSet, scope archivebucket.Scope, start time.Time, run string, versions []store.Version, recipients []string) error {
 	versions = slices.Clone(versions)
-	slices.SortFunc(versions, func(x, y s3.Version) int {
+	slices.SortFunc(versions, func(x, y store.Version) int {
 		if n := strings.Compare(x.Key, y.Key); n != 0 {
 			return n
 		}
@@ -350,7 +350,7 @@ func (c *Copier) archiveAttempt(ctx context.Context, source *s3.Client, a archiv
 		if err != nil {
 			return err
 		}
-		_, err = putOnce(ctx, a.remote, a.remoteBucket, key, body)
+		_, err = putOnce(ctx, a.remote, key, body)
 		return err
 	}
 	pr, pw := io.Pipe()
@@ -380,7 +380,7 @@ func (c *Copier) archiveAttempt(ctx context.Context, source *s3.Client, a archiv
 }
 
 // archiveTar writes the versions into a tar, reading up to fetchers of them at once, and returns their bytes.
-func archiveTar(ctx context.Context, source *s3.Client, bucket string, versions []s3.Version, w io.Writer) (int64, error) {
+func archiveTar(ctx context.Context, source store.Store, bucket string, versions []store.Version, w io.Writer) (int64, error) {
 	type fetched struct {
 		body []byte
 		err  error
@@ -400,8 +400,8 @@ func archiveTar(ctx context.Context, source *s3.Client, bucket string, versions 
 				results[i] <- fetched{err: ctx.Err()}
 				continue
 			}
-			go func(ch chan fetched, v s3.Version) {
-				body, err := source.GetVersion(ctx, bucket, v.Key, v.VersionID, v.Size+1)
+			go func(ch chan fetched, v store.Version) {
+				body, err := source.Get(ctx, v.Key, v.VersionID, "", v.Size+1)
 				if err == nil && int64(len(body)) != v.Size {
 					err = fmt.Errorf("a version holds %d bytes, its listing %d", len(body), v.Size)
 				}

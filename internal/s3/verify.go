@@ -9,9 +9,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
-// Verify checks a request's Signature Version 4, in its Authorization header or its query, against the secrets of the
+// Verify checks a request's Signature store.Version 4, in its Authorization header or its query, against the secrets of the
 // access keys it knows, as object storage does, and returns the access key that signed it and the lower-case names of the
 // headers the signature covers. The local stand-in of object storage (internal/s3/s3test) uses it; nothing in the program
 // accepts requests signed for object storage.
@@ -53,7 +55,7 @@ func verifyHeader(r *http.Request, region string, secrets map[string]string, aut
 	for k, vs := range r.URL.Query() {
 		query[k] = vs[0]
 	}
-	want, _ := sign(Credentials{cred[0], secret}, region, r.Method, r.URL.Path, query, headers, r.Header.Get("x-amz-content-sha256"), when)
+	want, _ := sign(store.Credentials{AccessKey: cred[0], SecretKey: secret}, region, r.Method, r.URL.Path, query, headers, r.Header.Get("x-amz-content-sha256"), when)
 	if !hmac.Equal([]byte(want), []byte(fields["Signature"])) {
 		return "", nil, errors.New("signature does not match")
 	}
@@ -96,7 +98,7 @@ func verifyQuery(r *http.Request, region string, secrets map[string]string, now 
 			query[k] = vs[0]
 		}
 	}
-	want, _ := sign(Credentials{cred[0], secret}, region, r.Method, r.URL.Path, query, headers, unsigned, when)
+	want, _ := sign(store.Credentials{AccessKey: cred[0], SecretKey: secret}, region, r.Method, r.URL.Path, query, headers, unsigned, when)
 	if !hmac.Equal([]byte(want), []byte(q.Get("X-Amz-Signature"))) {
 		return "", nil, fmt.Errorf("signature does not match")
 	}

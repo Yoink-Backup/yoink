@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 type roundTrip func(*http.Request) (*http.Response, error)
@@ -15,7 +17,7 @@ func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f
 // The GET example of AWS's specification of header authentication, with its Range header.
 func TestHeaderSignatureMatchesTheSpecificationsExample(t *testing.T) {
 	var auth string
-	c := New("us-east-1", nil, Credentials{AccessKey: "AKIAIOSFODNN7EXAMPLE", SecretKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"})
+	c := New("us-east-1", nil, store.Credentials{AccessKey: "AKIAIOSFODNN7EXAMPLE", SecretKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"})
 	c.Now = func() time.Time { return time.Date(2013, 5, 24, 0, 0, 0, 0, time.UTC) }
 	c.HTTP = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
 		auth = r.Header.Get("Authorization")

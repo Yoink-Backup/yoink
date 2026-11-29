@@ -8,7 +8,7 @@ import (
 // pollSnapshots measures a snapshot repository in its own bucket: when its latest object, which the engine rewrites with
 // every new state, was written, beside a day as its interval. When it cannot be found the newest stays what it was.
 func (r *Reader) pollSnapshots(ctx context.Context, l Location, t Target) (*bucketPoll, bool, error) {
-	client, sr, bucket := t.Client, t.Snapshot, t.Store.Bucket
+	client, sr := t.Client, t.Snapshot
 	ds := sr.DataSet(r.Platform.Cluster).String()
 	key := l.Name + "|" + ds
 	p := &bucketPoll{
@@ -16,7 +16,7 @@ func (r *Reader) pollSnapshots(ctx context.Context, l Location, t Target) (*buck
 		interval: map[string]float64{}, wrong: map[string]float64{}, unread: map[string]int64{}, found: map[string]bool{ds: true},
 		records: map[string]recordOf{}, tiers: map[string]string{},
 	}
-	versions, err := client.ListVersions(ctx, bucket, sr.Prefix+sr.Latest)
+	versions, err := client.ListVersions(ctx, sr.Prefix+sr.Latest)
 	if err != nil {
 		return nil, false, err
 	}
@@ -26,7 +26,7 @@ func (r *Reader) pollSnapshots(ctx context.Context, l Location, t Target) (*buck
 			newest = v.LastModified
 		}
 	}
-	if previous := r.last[l.Name+"/"+bucket]; newest.IsZero() && previous != nil && previous.newest[key] > 0 {
+	if previous := r.last[l.Name+"/"+t.Store.Bucket]; newest.IsZero() && previous != nil && previous.newest[key] > 0 {
 		newest = time.Unix(int64(previous.newest[key]), 0).UTC()
 	}
 	if !newest.IsZero() {

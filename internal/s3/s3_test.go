@@ -10,10 +10,11 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 var (
-	example = s3.Credentials{AccessKey: "AKIAIOSFODNN7EXAMPLE", SecretKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"}
+	example = store.Credentials{AccessKey: "AKIAIOSFODNN7EXAMPLE", SecretKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"}
 	day     = time.Date(2013, 5, 24, 0, 0, 0, 0, time.UTC)
 )
 
@@ -51,7 +52,7 @@ func TestAGrantBindsItsChecksumAndAKeyThatDoesNotExist(t *testing.T) {
 	ctx := context.Background()
 	body := []byte("ciphertext")
 	g, err := c.Presign(http.MethodPut, "repo", "x/data/00000.age",
-		map[string]string{s3.HeaderChecksum: s3.Checksum(body), "If-None-Match": "*"}, 15*time.Minute)
+		map[string]string{s3.HeaderChecksum: store.Checksum(body), "If-None-Match": "*"}, 15*time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,26 +61,26 @@ func TestAGrantBindsItsChecksumAndAKeyThatDoesNotExist(t *testing.T) {
 		t.Fatalf("signed headers %q", got)
 	}
 	holder := srv.Server.Client()
-	if resp, err := s3.Send(ctx, holder, g, []byte("another body")); err != nil || resp.StatusCode != http.StatusBadRequest {
+	if resp, err := store.Send(ctx, holder, g, []byte("another body")); err != nil || resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("a body that does not match: %v %v", resp, err)
 	}
-	if resp, err := s3.Send(ctx, holder, g, body); err != nil || resp.StatusCode != http.StatusOK {
+	if resp, err := store.Send(ctx, holder, g, body); err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatalf("the upload: %v %v", resp, err)
 	}
-	if resp, err := s3.Send(ctx, holder, g, body); err != nil || resp.StatusCode != http.StatusPreconditionFailed {
+	if resp, err := store.Send(ctx, holder, g, body); err != nil || resp.StatusCode != http.StatusPreconditionFailed {
 		t.Fatalf("a second upload to the key: %v %v", resp, err)
 	}
 	// the grant names one key: another key's path is refused
 	other := g
 	other.URL = strings.Replace(g.URL, "00000.age", "00001.age", 1)
-	if resp, err := s3.Send(ctx, holder, other, body); err != nil || resp.StatusCode != http.StatusForbidden {
+	if resp, err := store.Send(ctx, holder, other, body); err != nil || resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("another key: %v %v", resp, err)
 	}
 	// and it ends
 	srv.Now = func() time.Time { return time.Now().Add(16 * time.Minute) }
 	g2 := g
 	g2.URL = strings.Replace(g.URL, "00000.age", "00000.age", 1)
-	if resp, err := s3.Send(ctx, holder, g2, body); err != nil || resp.StatusCode != http.StatusForbidden {
+	if resp, err := store.Send(ctx, holder, g2, body); err != nil || resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("after its expiry: %v %v", resp, err)
 	}
 }
@@ -91,7 +92,7 @@ func TestPutGetHeadAndListWithTheKey(t *testing.T) {
 	c := srv.Client("region-b", "k")
 	ctx := context.Background()
 	for _, key := range []string{"p/a", "p/b c", "p/d", "q/e"} {
-		if err := c.Put(ctx, "b", key, []byte(key), map[string]string{s3.HeaderChecksum: s3.Checksum([]byte(key))}); err != nil {
+		if err := c.Put(ctx, "b", key, []byte(key), map[string]string{s3.HeaderChecksum: store.Checksum([]byte(key))}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -110,12 +111,12 @@ func TestPutGetHeadAndListWithTheKey(t *testing.T) {
 	if err != nil || len(objects) != 3 || objects[1].Key != "p/b c" {
 		t.Fatalf("list across pages: %v %v", objects, err)
 	}
-	if _, err := c.Get(ctx, "b", "missing", 10); s3.StatusOf(err) != http.StatusNotFound {
+	if _, err := c.Get(ctx, "b", "missing", 10); store.StatusOf(err) != http.StatusNotFound {
 		t.Fatalf("missing: %v", err)
 	}
 	stranger := srv.Client("region-b", "k")
 	stranger.Creds.SecretKey = "wrong"
-	if _, err := stranger.List(ctx, "b", ""); s3.StatusOf(err) != http.StatusForbidden {
+	if _, err := stranger.List(ctx, "b", ""); store.StatusOf(err) != http.StatusForbidden {
 		t.Fatalf("a wrong secret: %v", err)
 	}
 }
@@ -142,13 +143,13 @@ func TestDeleteRemovesAnObjectWithTheRightToDelete(t *testing.T) {
 	if err := c.Put(ctx, "b", "logs/a", []byte("x"), nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.Client("region-b", "reader").Delete(ctx, "b", "logs/a"); s3.StatusOf(err) != http.StatusForbidden {
+	if err := srv.Client("region-b", "reader").Delete(ctx, "b", "logs/a"); store.StatusOf(err) != http.StatusForbidden {
 		t.Fatalf("a key without the right to delete: %v", err)
 	}
 	if err := c.Delete(ctx, "b", "logs/a"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Get(ctx, "b", "logs/a", 10); s3.StatusOf(err) != http.StatusNotFound {
+	if _, err := c.Get(ctx, "b", "logs/a", 10); store.StatusOf(err) != http.StatusNotFound {
 		t.Fatalf("the object is gone: %v", err)
 	}
 	if err := c.Delete(ctx, "b", "logs/a"); err != nil {
@@ -163,7 +164,7 @@ func TestPrefixesListsTheDirectoriesBelowAPrefix(t *testing.T) {
 	c := srv.Client("region-a", "k")
 	ctx := context.Background()
 	for _, key := range []string{"events/a=1/x", "events/a=1/y", "events/b=2/z", "events/c=3/d/e", "events/f", "other/g/h"} {
-		if err := c.Put(ctx, "b", key, []byte(key), map[string]string{s3.HeaderChecksum: s3.Checksum([]byte(key))}); err != nil {
+		if err := c.Put(ctx, "b", key, []byte(key), map[string]string{s3.HeaderChecksum: store.Checksum([]byte(key))}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -183,7 +184,7 @@ func TestTheStandInKnowsAKeyOnlyAsItIs(t *testing.T) {
 	if _, err := srv.Client("region-a", "reader").List(ctx, "repo", ""); err != nil {
 		t.Fatalf("the key as it is: %v", err)
 	}
-	other := s3.New("region-a", srv.Endpoint, s3.Credentials{AccessKey: "reader@elsewhere", SecretKey: "secret"})
+	other := s3.New("region-a", srv.Endpoint, store.Credentials{AccessKey: "reader@elsewhere", SecretKey: "secret"})
 	if _, err := other.List(ctx, "repo", ""); err == nil {
 		t.Fatal("a key with a suffix is the stand-in's")
 	}

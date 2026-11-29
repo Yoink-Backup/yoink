@@ -19,6 +19,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 var ds = repository.DataSet{Cluster: "steel", Namespace: "web-app", Name: "web-app-postgresql"}
@@ -67,8 +68,10 @@ func stand(t *testing.T) *s3test.Server {
 func copierOf(srv *s3test.Server, p config.Platform, pl placement.Placement) *copier.Copier {
 	return &copier.Copier{
 		Platform: p, Placement: pl,
-		Client: func(_ string, st placement.Store) (*s3.Client, error) { return srv.Client(st.Region, "copier"), nil },
-		Log:    slog.New(slog.NewTextHandler(io.Discard, nil)), Now: func() time.Time { return srv.Now() },
+		Store: func(_ string, st placement.Store) (store.Store, error) {
+			return srv.Client(st.Region, "copier").Bucket(st.Bucket), nil
+		},
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: func() time.Time { return srv.Now() },
 	}
 }
 
@@ -83,7 +86,7 @@ func backup(t *testing.T, srv *s3test.Server, run string, commit bool) {
 	c := srv.Client("region-a", "writer")
 	upload := func(ctx context.Context, name string, body []byte) error {
 		key, _ := ds.ObjectKey(run, name)
-		return c.Put(ctx, "a-r30", key, body, map[string]string{s3.HeaderChecksum: s3.Checksum(body), "If-None-Match": "*"})
+		return c.Put(ctx, "a-r30", key, body, map[string]string{s3.HeaderChecksum: store.Checksum(body), "If-None-Match": "*"})
 	}
 	payload, err := repository.Write(context.Background(), bytes.NewReader(bytes.Repeat([]byte("x"), 2500)), recipients, upload, 1000, "pg_dump-custom")
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 func TestVersionAuditObservesOnlyTheSignedVersionAndDistinguishesDeadlines(t *testing.T) {
@@ -64,7 +65,7 @@ func TestVersionAuditObservesOnlyTheSignedVersionAndDistinguishesDeadlines(t *te
 				}
 			}))
 			defer server.Close()
-			c := s3.New("region", func(string) string { return server.URL }, s3.Credentials{AccessKey: "reader", SecretKey: "test"})
+			c := s3.New("region", func(string) string { return server.URL }, store.Credentials{AccessKey: "reader", SecretKey: "test"})
 			o := observeVersion(t.Context(), site{client: c, location: location{bucket: "bucket"}}, versionRef{"part", "v/1"}, versionAudit{RecoverThrough: until, DisposeBy: &ceiling}, func() time.Time { return tc.observe })
 			if tc.held == "denied" && (o.Reason != "LegalHoldUnavailable" || o.ReadHTTPStatus != 403) {
 				t.Fatalf("missing legal hold detail: %+v", o)
@@ -84,7 +85,7 @@ func TestAbsenceNeedsTheNamedBucketAndAnExplicitLastPage(t *testing.T) {
 		"<ListVersionsResult><Name>bucket</Name><IsTruncated>false</IsTruncated><Version><Key>part</Key></Version></ListVersionsResult>",
 	} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, response) }))
-		c := s3.New("region", func(string) string { return server.URL }, s3.Credentials{AccessKey: "reader", SecretKey: "test"})
+		c := s3.New("region", func(string) string { return server.URL }, store.Credentials{AccessKey: "reader", SecretKey: "test"})
 		absent, err := c.VersionAbsent(t.Context(), "bucket", "part", "v1")
 		server.Close()
 		if absent || err == nil {

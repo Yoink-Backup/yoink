@@ -84,7 +84,7 @@ func backups(t *testing.T, srv *s3test.Server, id *age.X25519Identity) map[strin
 		}
 		scope, start := archivebucket.RunOf(m.Run)
 		var plain bytes.Buffer
-		if err := repository.Fetch(ctx, repository.BucketGetter(c, "b-r397", b), m, &plain, id); err != nil {
+		if err := repository.Fetch(ctx, repository.BucketGetter(c.Bucket("b-r397"), b), m, &plain, id); err != nil {
 			t.Fatal(err)
 		}
 		entries := []string{}

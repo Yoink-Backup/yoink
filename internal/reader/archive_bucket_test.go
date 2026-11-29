@@ -16,8 +16,8 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/placement/placementtest"
 	"github.com/Yoink-Backup/yoink/internal/reader"
 	"github.com/Yoink-Backup/yoink/internal/repository"
-	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 var (
@@ -52,14 +52,14 @@ func archiveReader(t *testing.T, now time.Time) (*s3test.Server, *reader.Reader,
 	srv.AddBucket("b-r397", "region-b", 397, read)
 	p := config.Platform{Cluster: "lab", CaptureSite: "region-a", DefaultTier: "t2", ObjectsClass: "r60",
 		ArchiveBuckets: []config.ArchiveBucket{archive}, SnapshotRepositories: []config.SnapshotRepository{snapshots}}
-	l, err := reader.Locations(p, placementtest.Read(t, sourcesSpec()), func(site string, st placement.Store) (*s3.Client, error) {
+	l, err := reader.Locations(p, placementtest.Read(t, sourcesSpec()), func(site string, st placement.Store) (store.Store, error) {
 		if st.Bucket == "archive" || st.Bucket == "snaps" {
 			if site != "logs" {
 				t.Errorf("the source is read with the key of site %q", site)
 			}
-			return srv.Client(st.Region, "source"), nil
+			return srv.Client(st.Region, "source").Bucket(st.Bucket), nil
 		}
-		return srv.Client(st.Region, "reader"), nil
+		return srv.Client(st.Region, "reader").Bucket(st.Bucket), nil
 	})
 	if err != nil {
 		t.Fatal(err)

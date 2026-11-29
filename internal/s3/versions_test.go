@@ -10,6 +10,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 func versioned(t *testing.T) (*s3test.Server, *s3.Client) {
@@ -39,7 +40,7 @@ func TestVersionsAreListedAndReadByTheirID(t *testing.T) {
 	if len(versions) != 4 {
 		t.Fatalf("versions %+v", versions)
 	}
-	var latest, first s3.Version
+	var latest, first store.Version
 	for _, v := range versions {
 		if v.Key == "a" && v.Latest {
 			latest = v
@@ -48,7 +49,7 @@ func TestVersionsAreListedAndReadByTheirID(t *testing.T) {
 			first = v
 		}
 	}
-	for want, v := range map[string]s3.Version{"three": latest, "one": first} {
+	for want, v := range map[string]store.Version{"three": latest, "one": first} {
 		got, err := c.GetVersion(ctx, "repo", "a", v.VersionID, 1<<10)
 		if err != nil || string(got) != want {
 			t.Errorf("version %s: %q, %v", v.VersionID, got, err)
@@ -74,7 +75,7 @@ func TestAPresignedReadOfAVersionReturnsThatVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := s3.Send(ctx, srv.Server.Client(), g, nil)
+	resp, err := store.Send(ctx, srv.Server.Client(), g, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +86,7 @@ func TestAPresignedReadOfAVersionReturnsThatVersion(t *testing.T) {
 	}
 	tampered := g
 	tampered.URL = replaceVersion(g.URL, old.VersionID, "0000000000000002")
-	resp, err = s3.Send(ctx, srv.Server.Client(), tampered, nil)
+	resp, err = store.Send(ctx, srv.Server.Client(), tampered, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +99,7 @@ func TestAPresignedReadOfAVersionReturnsThatVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err = s3.Send(ctx, srv.Server.Client(), put, []byte("c"))
+	resp, err = store.Send(ctx, srv.Server.Client(), put, []byte("c"))
 	if err != nil {
 		t.Fatal(err)
 	}

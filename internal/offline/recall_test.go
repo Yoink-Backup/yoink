@@ -20,6 +20,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/offline"
 	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 func TestOfflineArchiveRecallResumesAtSelectedSiteAndRejectsUntrustedChanges(t *testing.T) {
@@ -63,7 +64,7 @@ func TestOfflineArchiveRecallResumesAtSelectedSiteAndRejectsUntrustedChanges(t *
 	const object = "/recovery/retained/one"
 	header := ""
 	heads, posts, credentials := 0, 0, 0
-	store := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	storage := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != object || r.URL.Query().Get("versionId") != version {
 			t.Errorf("unexpected object %s", r.URL)
 		}
@@ -83,21 +84,21 @@ func TestOfflineArchiveRecallResumesAtSelectedSiteAndRejectsUntrustedChanges(t *
 			t.Errorf("unexpected %s", r.Method)
 		}
 	}))
-	defer store.Close()
+	defer storage.Close()
 	var out, diagnostics bytes.Buffer
-	env := &offline.Env{Now: func() time.Time { return now }, Out: &out, Err: &diagnostics, Getenv: func(name string) string { credentials++; return "fixture" }, Client: func(region string, endpoint func(string) string, creds s3.Credentials) *s3.Client {
+	env := &offline.Env{Now: func() time.Time { return now }, Out: &out, Err: &diagnostics, Getenv: func(name string) string { credentials++; return "fixture" }, Client: func(region string, endpoint func(string) string, creds store.Credentials) *s3.Client {
 		c := s3.New(region, endpoint, creds)
-		c.HTTP = store.Client()
+		c.HTTP = storage.Client()
 		c.Now = func() time.Time { return now }
 		return c
 	}}
 	invKey, inventory := signer("inventory")
 	scopeKey, scope := signer("scope")
-	inv := inventory("application/vnd.yoink.recovery-inventory.v1+json", map[string]any{"version": 1, "issuedAt": now, "sites": []map[string]any{{"id": "archive", "state": "active", "store": map[string]any{"version": 1, "endpoint": store.URL, "region": "example", "bucket": "recovery", "addressing": "path", "credentialProfile": "ARCHIVE"}}}})
+	inv := inventory("application/vnd.yoink.recovery-inventory.v1+json", map[string]any{"version": 1, "issuedAt": now, "sites": []map[string]any{{"id": "archive", "state": "active", "store": map[string]any{"version": 1, "endpoint": storage.URL, "region": "example", "bucket": "recovery", "addressing": "path", "credentialProfile": "ARCHIVE"}}}})
 	versions := []byte(`[{"key":"retained/one","versionID":"older/signed+id"}]`)
 	objects := write("versions.json", versions)
 	point := "sha256:" + strings.Repeat("a", 64)
-	receipt := map[string]any{"version": 1, "pointDigest": point, "site": "archive", "region": "example", "bucketURL": store.URL + "/recovery", "maxDays": 2, "requestBefore": now.Add(time.Hour), "objectsSize": len(versions), "objectsSHA256": fmt.Sprintf("sha256:%x", sha256.Sum256(versions))}
+	receipt := map[string]any{"version": 1, "pointDigest": point, "site": "archive", "region": "example", "bucketURL": storage.URL + "/recovery", "maxDays": 2, "requestBefore": now.Add(time.Hour), "objectsSize": len(versions), "objectsSHA256": fmt.Sprintf("sha256:%x", sha256.Sum256(versions))}
 	const purpose = "application/vnd.yoink.archive-recall.v1+json"
 	envelope := scope(purpose, receipt)
 	args := []string{"archive-recall", "--inventory", inv, "--inventory-key", invKey, "--data-site", "archive", "--receipt", envelope, "--recall-key", scopeKey, "--objects", objects, "--point-digest", point}

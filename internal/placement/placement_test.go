@@ -11,6 +11,7 @@ import (
 	dynfake "k8s.io/client-go/dynamic/fake"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/backend"
 	"github.com/Yoink-Backup/yoink/internal/permissions/recorded"
 )
 
@@ -21,7 +22,7 @@ func resource(kind, name string, spec map[string]any) *unstructured.Unstructured
 	}}
 }
 
-func store(name, site string, days int64, addressing string) *unstructured.Unstructured {
+func backupStore(name, site string, days int64, addressing string) *unstructured.Unstructured {
 	return resource("BackupStore", name, map[string]any{
 		"backend": map[string]any{"driver": "s3", "endpoint": "https://s3." + site + ".example.com", "region": site,
 			"addressing": addressing, "provisionedBucketRef": "bucket-" + name},
@@ -67,7 +68,7 @@ func strategy(name, keepFor string, copies ...string) *unstructured.Unstructured
 	}})
 }
 
-// fixture is three sites, each with a points (r30), an objects (r60) and a records store (r730), site-c in a failure
+// fixture is three sites, each with a points (r30), an objects (r60) and a records backupStore (r730), site-c in a failure
 // domain of its own and addressed by path; tier t1 copies every point from site-a to site-b and on to site-c.
 func fixture() []kruntime.Object {
 	objects := []kruntime.Object{}
@@ -80,7 +81,7 @@ func fixture() []kruntime.Object {
 		for class, days := range map[string]int64{"r30": 30, "r60": 60, "r730": 730} {
 			name := s + "-" + class
 			stores[class] = name
-			objects = append(objects, store(name, s, days, addressing))
+			objects = append(objects, backupStore(name, s, days, addressing))
 		}
 		objects = append(objects, site(s, "domain-"+s, stores))
 	}
@@ -134,7 +135,7 @@ func TestReadResolvesATiersCopiesDownToTheirBuckets(t *testing.T) {
 		t.Fatalf("PlanOf(t1) = %+v, %v, %v", plan, fallback, err)
 	}
 	third := plan.Copies[2]
-	want := Store{Name: "site-c-r30", Bucket: "bucket-site-c-r30", Endpoint: "https://s3.site-c.example.com", Region: "site-c", PathStyle: true, Days: 30}
+	want := Store{Name: "site-c-r30", Spec: backend.Spec{Driver: "s3", Bucket: "bucket-site-c-r30", Endpoint: "https://s3.site-c.example.com", Region: "site-c", PathStyle: true, Days: 30}}
 	if third.Name != "third" || third.Site.Name != "site-c" || third.Site.FailureDomain != "domain-site-c" || third.Class != "r30" ||
 		third.Store != want || strings.Join(third.From, ",") != "second,primary" || third.Hops != 2 {
 		t.Errorf("third copy = %+v", third)
@@ -227,7 +228,7 @@ func TestAPlanKeepsItsRecordsAtTheCaptureSite(t *testing.T) {
 	}
 }
 
-// Every site of a point copy holds the objects that the copy's points reference, so it needs a store of the objects
+// Every site of a point copy holds the objects that the copy's points reference, so it needs a backupStore of the objects
 // class.
 func TestAPointSiteNeedsAnObjectsStore(t *testing.T) {
 	objects := append(fixture(), site("site-d", "domain-d", map[string]any{"r30": "site-a-r30"}),

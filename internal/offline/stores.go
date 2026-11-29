@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 type site struct {
@@ -196,7 +197,7 @@ func (e *Env) sites(opts storeOptions) ([]site, error) {
 			return nil, usageError{err}
 		}
 		prefix := "YOINK_STORE_" + s.CredentialProfile + "_"
-		creds := s3.Credentials{AccessKey: e.Getenv(prefix + "ACCESS_KEY"), SecretKey: e.Getenv(prefix + "SECRET_KEY")}
+		creds := store.Credentials{AccessKey: e.Getenv(prefix + "ACCESS_KEY"), SecretKey: e.Getenv(prefix + "SECRET_KEY")}
 		store := site{location: location{region: s.Region, bucket: s.Bucket, origin: s.Endpoint, objects: s.ObjectBucket}}
 		if creds.AccessKey == "" || creds.SecretKey == "" {
 			store.accessErr = fmt.Errorf("missing credentials for profile %s", s.CredentialProfile)
@@ -250,7 +251,7 @@ func (l location) String() string {
 	return l.region + "/" + l.bucket
 }
 
-func (s site) list(ctx context.Context, prefix string) ([]s3.Object, error) {
+func (s site) list(ctx context.Context, prefix string) ([]store.Object, error) {
 	if s.accessErr != nil {
 		return nil, s.accessErr
 	}

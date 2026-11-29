@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 func TestRecallExactVersionInspectsBeforeRequestAndResumes(t *testing.T) {
@@ -45,7 +46,7 @@ func TestRecallExactVersionInspectsBeforeRequestAndResumes(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	c := s3.New("test", func(string) string { return server.URL + "/bucket" }, s3.Credentials{AccessKey: "reader", SecretKey: "test"})
+	c := s3.New("test", func(string) string { return server.URL + "/bucket" }, store.Credentials{AccessKey: "reader", SecretKey: "test"})
 	c.Now = func() time.Time { return time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC) }
 	codes = []int{202, 409}
 	for _, tc := range []struct {

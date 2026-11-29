@@ -30,7 +30,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/broker"
 	"github.com/Yoink-Backup/yoink/internal/repository"
-	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 	"github.com/Yoink-Backup/yoink/internal/worker"
 )
 
@@ -59,16 +59,14 @@ type Result struct {
 
 // Drill fetches and records one data set's drills.
 type Drill struct {
-	DataSet       repository.DataSet
-	Remote        *s3.Client // reads the copy's points store
-	Points        string     // that store's bucket
-	ObjectsClient *s3.Client // reads the objects store of the copy's site
-	Objects       string     // that store's bucket
-	Broker        *broker.DrillClient
-	HTTP          *http.Client
-	Version       string
-	Now           func() time.Time
-	Out           io.Writer
+	DataSet repository.DataSet
+	Points  store.Store // the copy's points store
+	Objects store.Store // the objects store of the copy's site
+	Broker  *broker.DrillClient
+	HTTP    *http.Client
+	Version string
+	Now     func() time.Time
+	Out     io.Writer
 }
 
 // failure is a step of the fetch that failed, named by a fixed description: an error of the object storage or the file
@@ -103,7 +101,7 @@ func (d *Drill) Fetch(ctx context.Context, sel Selection, dir, state string) err
 }
 
 func (d *Drill) fetch(ctx context.Context, sel Selection, dir string, s *State) error {
-	listed, err := d.Remote.List(ctx, d.Points, d.DataSet.Prefix()+"backups/")
+	listed, err := d.Points.List(ctx, d.DataSet.Prefix()+"backups/")
 	if err != nil {
 		return step("list the points", err)
 	}
@@ -112,7 +110,7 @@ func (d *Drill) fetch(ctx context.Context, sel Selection, dir string, s *State) 
 		return failure("no point")
 	}
 	b := backups[len(backups)-1]
-	data, err := d.Remote.Get(ctx, d.Points, b.Dir+repository.ManifestName, 4<<20)
+	data, err := d.Points.Get(ctx, b.Dir+repository.ManifestName, "", "", 4<<20)
 	if err != nil {
 		return step("read the point's manifest", err)
 	}
@@ -129,7 +127,7 @@ func (d *Drill) fetch(ctx context.Context, sel Selection, dir string, s *State) 
 		return step("get the namespace's key", err)
 	}
 	var plain bytes.Buffer
-	if err := repository.Fetch(ctx, repository.BucketGetter(d.Remote, d.Points, b), m, &plain, id); err != nil {
+	if err := repository.Fetch(ctx, repository.BucketGetter(d.Points, b), m, &plain, id); err != nil {
 		return step("read the point's index", err)
 	}
 	var index repository.BucketIndex
@@ -227,11 +225,11 @@ func (d *Drill) writeParts(ctx context.Context, f *os.File, o repository.BucketO
 		if err != nil {
 			return step("name a stored part", err)
 		}
-		sealed, err := d.ObjectsClient.Get(ctx, d.Objects, key, repository.PartSize+1<<20)
+		sealed, err := d.Objects.Get(ctx, key, "", "", repository.PartSize+1<<20)
 		if err != nil {
 			return step("read a stored part", err)
 		}
-		if int64(len(sealed)) != p.Size || s3.Checksum(sealed) != p.SHA256 {
+		if int64(len(sealed)) != p.Size || store.Checksum(sealed) != p.SHA256 {
 			return failure("a stored part does not match its size and SHA-256 in the index")
 		}
 		plain, err := repository.Open(sealed, id)

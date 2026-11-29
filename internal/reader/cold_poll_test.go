@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/reader"
+	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
 )
 
@@ -26,7 +27,7 @@ func watchHeads(t *testing.T, r *reader.Reader, hold time.Duration) *inFlight {
 	f := &inFlight{region: map[string]int{}}
 	for _, l := range r.Locations {
 		for _, target := range l.Targets {
-			client := *target.Client.HTTP
+			client := *target.Client.(*s3.Bucket).Client.HTTP
 			next := client.Transport
 			if next == nil {
 				next = http.DefaultTransport
@@ -51,7 +52,7 @@ func watchHeads(t *testing.T, r *reader.Reader, hold time.Duration) *inFlight {
 				}()
 				return next.RoundTrip(req)
 			})
-			target.Client.HTTP = &client
+			target.Client.(*s3.Bucket).Client.HTTP = &client
 		}
 	}
 	return f

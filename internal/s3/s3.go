@@ -1,4 +1,4 @@
-// Package s3 is the little of S3 that the backup platform needs, signed with AWS Signature Version 4 and the standard
+// Package s3 is the little of S3 that the backup platform needs, signed with AWS Signature store.Version 4 and the standard
 // library only: objects are put, got, headed and listed with a key in the Authorization header, and a request is presigned
 // for someone who holds no key (the broker's grants) with the signature in the query string.
 //
@@ -16,7 +16,6 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/xml"
 	"errors"
@@ -28,6 +27,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // Header names the platform reads or binds.
@@ -44,19 +45,10 @@ const (
 	LongestGrant = 7 * 24 * time.Hour
 )
 
-// Credentials are an access key and its secret. String never prints the secret.
-type Credentials struct {
-	AccessKey string
-	SecretKey string
-}
-
-// String names the access key only.
-func (c Credentials) String() string { return "access key " + c.AccessKey }
-
 // Client talks to one region's object storage with one key.
 type Client struct {
 	Region string
-	Creds  Credentials
+	Creds  store.Credentials
 	// Endpoint is the base URL of a bucket (Address.Bucket): the program knows no store of its own
 	Endpoint func(bucket string) string
 	HTTP     *http.Client
@@ -73,7 +65,7 @@ var transport = func() *http.Transport {
 }()
 
 // New is a client of the object storage of region whose buckets endpoint addresses.
-func New(region string, endpoint func(bucket string) string, creds Credentials) *Client {
+func New(region string, endpoint func(bucket string) string, creds store.Credentials) *Client {
 	return &Client{Region: region, Creds: creds, Endpoint: endpoint, HTTP: &http.Client{Transport: transport, Timeout: 10 * time.Minute}, Now: time.Now}
 }
 
@@ -135,7 +127,7 @@ func canonicalQuery(query map[string]string) string {
 
 // sign is the signature of a request: path is decoded (it is encoded here, once), query holds every parameter, headers
 // are the signed ones by lower-case name (host included), payload is the body's SHA-256 in hex or UNSIGNED-PAYLOAD.
-func sign(creds Credentials, region, method, path string, query, headers map[string]string, payload string, when time.Time) (string, string) {
+func sign(creds store.Credentials, region, method, path string, query, headers map[string]string, payload string, when time.Time) (string, string) {
 	names := make([]string, 0, len(headers))
 	for name := range headers {
 		names = append(names, name)
@@ -156,28 +148,20 @@ func sign(creds Credentials, region, method, path string, query, headers map[str
 	return hex.EncodeToString(mac.Sum(nil)), signed
 }
 
-// Grant is a presigned request: its URL and the headers the holder must send exactly as signed.
-type Grant struct {
-	Method  string            `json:"method"`
-	URL     string            `json:"url"`
-	Headers map[string]string `json:"headers,omitempty"`
-	Expires time.Time         `json:"expires"`
-}
-
 // Presign signs one request on an object for someone who holds no key, valid for expires: headers are those whose values
 // it binds (x-amz-checksum-sha256, If-None-Match), which the holder must send.
-func (c *Client) Presign(method, bucket, key string, headers map[string]string, expires time.Duration) (Grant, error) {
+func (c *Client) Presign(method, bucket, key string, headers map[string]string, expires time.Duration) (store.Grant, error) {
 	return c.presign(method, bucket, key, nil, headers, expires)
 }
 
 // presign is Presign with further query parameters of the request itself (versionId), which the signature binds.
-func (c *Client) presign(method, bucket, key string, params, headers map[string]string, expires time.Duration) (Grant, error) {
+func (c *Client) presign(method, bucket, key string, params, headers map[string]string, expires time.Duration) (store.Grant, error) {
 	if expires < time.Second || expires > LongestGrant {
-		return Grant{}, fmt.Errorf("a grant lasts 1 s to %s, not %s", LongestGrant, expires)
+		return store.Grant{}, fmt.Errorf("a grant lasts 1 s to %s, not %s", LongestGrant, expires)
 	}
 	u, err := url.Parse(c.ObjectURL(bucket, key))
 	if err != nil {
-		return Grant{}, err
+		return store.Grant{}, err
 	}
 	when := c.now()
 	stamp := when.Format(timeFormat)
@@ -220,45 +204,7 @@ func (c *Client) presign(method, bucket, key string, params, headers map[string]
 		parts = append(parts, Encode(k, false)+"="+Encode(query[k], false))
 	}
 	full := u.Scheme + "://" + u.Host + Encode(path, true) + "?" + strings.Join(parts, "&")
-	return Grant{Method: method, URL: full, Headers: sent, Expires: when.Add(expires)}, nil
-}
-
-// Error is an answer of object storage that is no success: its status and S3's error code, never a body that might quote
-// data.
-type Error struct {
-	Op     string
-	Status int
-	Code   string
-}
-
-func (e *Error) Error() string {
-	if e.Code != "" {
-		return fmt.Sprintf("%s: %d %s", e.Op, e.Status, e.Code)
-	}
-	return fmt.Sprintf("%s: %d", e.Op, e.Status)
-}
-
-// Keyless drops what of an error may name an object's key, a key of a Bucket being data: an object storage error's
-// operation and a request's URL. Its status and code stay, so a refusal or a precondition still reads as one.
-func Keyless(err error) error {
-	var e *Error
-	if errors.As(err, &e) {
-		return &Error{Op: "object storage", Status: e.Status, Code: e.Code}
-	}
-	var u *url.Error
-	if errors.As(err, &u) {
-		return fmt.Errorf("object storage: %s: %w", u.Op, u.Err)
-	}
-	return err
-}
-
-// StatusOf is the HTTP status of an object storage error, 0 for any other error.
-func StatusOf(err error) int {
-	var e *Error
-	if errors.As(err, &e) {
-		return e.Status
-	}
-	return 0
+	return store.Grant{Method: method, URL: full, Headers: sent, Expires: when.Add(expires)}, nil
 }
 
 func errorOf(op string, resp *http.Response) error {
@@ -267,7 +213,7 @@ func errorOf(op string, resp *http.Response) error {
 		Code string `xml:"Code"`
 	}
 	_ = xml.Unmarshal(body, &parsed)
-	return &Error{Op: op, Status: resp.StatusCode, Code: parsed.Code}
+	return &store.Error{Op: op, Status: resp.StatusCode, Code: parsed.Code}
 }
 
 // do signs a request with the key in its Authorization header and sends it.
@@ -301,15 +247,8 @@ func (c *Client) do(ctx context.Context, method, rawURL string, body []byte, hea
 	}
 	req.Header.Set("Authorization", fmt.Sprintf("%s Credential=%s/%s/%s/s3/aws4_request, SignedHeaders=%s, Signature=%s",
 		algorithm, c.Creds.AccessKey, when.Format(timeFormat)[:8], c.Region, names, signature))
-	storedBytes(req)
+	store.StoredBytes(req)
 	return c.HTTP.Do(req)
-}
-
-// storedBytes asks for an object's bytes as the store holds them: with Accept-Encoding left to it, Go's transport
-// decompresses an object stored with Content-Encoding gzip, so a read no longer matches the object's size and checksum.
-// The header is not signed, so it changes no signature.
-func storedBytes(req *http.Request) {
-	req.Header.Set("Accept-Encoding", "identity")
 }
 
 func queryString(query map[string]string) string {
@@ -321,15 +260,21 @@ func queryString(query map[string]string) string {
 
 // Put writes an object; headers are sent and signed (x-amz-checksum-sha256, If-None-Match, a lock).
 func (c *Client) Put(ctx context.Context, bucket, key string, body []byte, headers map[string]string) error {
+	_, err := c.put(ctx, bucket, key, body, headers)
+	return err
+}
+
+// put is Put that returns the version it wrote.
+func (c *Client) put(ctx context.Context, bucket, key string, body []byte, headers map[string]string) (string, error) {
 	resp, err := c.do(ctx, http.MethodPut, c.ObjectURL(bucket, key), body, headers)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return errorOf("put "+key, resp)
+		return "", errorOf("put "+key, resp)
 	}
-	return nil
+	return resp.Header.Get(HeaderVersionID), nil
 }
 
 // Delete removes an object; an object that is gone already counts as removed, as S3's DeleteObject answers.
@@ -364,19 +309,7 @@ func (c *Client) GetIfMatch(ctx context.Context, bucket, key, tag string, limit 
 	if resp.StatusCode/100 != 2 {
 		return nil, errorOf("get "+key, resp)
 	}
-	return ReadLimited(resp.Body, limit)
-}
-
-// ReadLimited reads r whole, refusing more than limit bytes.
-func ReadLimited(r io.Reader, limit int64) ([]byte, error) {
-	data, err := io.ReadAll(io.LimitReader(r, limit+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("the object is larger than %d bytes", limit)
-	}
-	return data, nil
+	return store.ReadLimited(resp.Body, limit)
 }
 
 // Head reads an object's metadata: its headers, among them its lock.
@@ -387,7 +320,7 @@ func (c *Client) Head(ctx context.Context, bucket, key string) (http.Header, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return nil, &Error{Op: "head " + key, Status: resp.StatusCode}
+		return nil, &store.Error{Op: "head " + key, Status: resp.StatusCode}
 	}
 	return resp.Header, nil
 }
@@ -403,7 +336,7 @@ func (c *Client) Empty(ctx context.Context, bucket string) (bool, error) {
 	if resp.StatusCode/100 != 2 {
 		return false, errorOf("list "+bucket, resp)
 	}
-	body, err := ReadLimited(resp.Body, 1<<20)
+	body, err := store.ReadLimited(resp.Body, 1<<20)
 	if err != nil {
 		return false, err
 	}
@@ -412,14 +345,6 @@ func (c *Client) Empty(ctx context.Context, bucket string) (bool, error) {
 		return false, err
 	}
 	return len(page.Contents) == 0, nil
-}
-
-// Object is one entry of a listing.
-type Object struct {
-	ETag         string // opaque content validator, when provided by ListObjectsV2
-	Key          string
-	Size         int64
-	LastModified time.Time
 }
 
 type listResult struct {
@@ -435,8 +360,8 @@ type listResult struct {
 }
 
 // List returns every object under prefix (ListObjectsV2, all pages).
-func (c *Client) List(ctx context.Context, bucket, prefix string) ([]Object, error) {
-	var out []Object
+func (c *Client) List(ctx context.Context, bucket, prefix string) ([]store.Object, error) {
+	var out []store.Object
 	token := ""
 	seen := map[string]bool{}
 	for {
@@ -453,7 +378,7 @@ func (c *Client) List(ctx context.Context, bucket, prefix string) ([]Object, err
 			resp.Body.Close()
 			return nil, err
 		}
-		body, err := ReadLimited(resp.Body, 64<<20)
+		body, err := store.ReadLimited(resp.Body, 64<<20)
 		resp.Body.Close()
 		if err != nil {
 			return nil, err
@@ -464,7 +389,7 @@ func (c *Client) List(ctx context.Context, bucket, prefix string) ([]Object, err
 		}
 		for _, o := range page.Contents {
 			modified, _ := time.Parse(time.RFC3339, o.LastModified)
-			out = append(out, Object{ETag: o.ETag, Key: o.Key, Size: o.Size, LastModified: modified.UTC()})
+			out = append(out, store.Object{ETag: o.ETag, Key: o.Key, Size: o.Size, LastModified: modified.UTC()})
 		}
 		if !page.IsTruncated {
 			return out, nil
@@ -509,7 +434,7 @@ func (c *Client) Prefixes(ctx context.Context, bucket, prefix string) ([]string,
 			resp.Body.Close()
 			return nil, err
 		}
-		body, err := ReadLimited(resp.Body, 64<<20)
+		body, err := store.ReadLimited(resp.Body, 64<<20)
 		resp.Body.Close()
 		if err != nil {
 			return nil, err
@@ -535,26 +460,6 @@ func (c *Client) Prefixes(ctx context.Context, bucket, prefix string) ([]string,
 	}
 }
 
-// Checksum is the base64 SHA-256 of data, as x-amz-checksum-sha256 carries it.
-func Checksum(data []byte) string {
-	sum := sha256.Sum256(data)
-	return base64.StdEncoding.EncodeToString(sum[:])
-}
-
-// Send performs a grant with body: the holder's side of a presigned request, which needs no key.
-func Send(ctx context.Context, client *http.Client, g Grant, body []byte) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, g.Method, g.URL, bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	req.ContentLength = int64(len(body))
-	for name, value := range g.Headers {
-		req.Header.Set(name, value)
-	}
-	storedBytes(req)
-	return client.Do(req)
-}
-
 // CreateBucket makes a bucket in the client's region (path-style on an Endpoint); a bucket the key owns already counts
 // as made (409 BucketAlreadyOwnedByYou), any other answer fails.
 func (c *Client) CreateBucket(ctx context.Context, bucket string) error {
@@ -571,7 +476,7 @@ func (c *Client) CreateBucket(ctx context.Context, bucket string) error {
 		return nil
 	}
 	e := errorOf("create bucket "+bucket, resp)
-	var se *Error
+	var se *store.Error
 	if errors.As(e, &se) && se.Status == http.StatusConflict && se.Code == "BucketAlreadyOwnedByYou" {
 		return nil
 	}

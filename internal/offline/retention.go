@@ -9,12 +9,13 @@ import (
 	"os"
 	"time"
 
+	"k8s.io/apimachinery/pkg/util/validation"
+
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/flagset"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/retention"
-	"github.com/Yoink-Backup/yoink/internal/s3"
-	"k8s.io/apimachinery/pkg/util/validation"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 type policyResource struct {
@@ -80,7 +81,7 @@ func readPolicyInput(path string, limit int64) ([]byte, error) {
 	if !info.Mode().IsRegular() || info.Size() > limit {
 		return nil, errors.New("expected a bounded regular input file")
 	}
-	return s3.ReadLimited(f, limit)
+	return store.ReadLimited(f, limit)
 }
 
 func (e *Env) planRetention(args []string) error {

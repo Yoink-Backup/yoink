@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // RecallStatus describes availability of one immutable version. A ready object still needs content verification.
@@ -92,7 +94,7 @@ func (c *Client) RecallVersion(ctx context.Context, bucket, key, version string,
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusAccepted {
 		err = errorOf("request temporary recall", resp)
-		var provider *Error
+		var provider *store.Error
 		if !errors.As(err, &provider) || provider.Status != http.StatusConflict || provider.Code != "RestoreAlreadyInProgress" {
 			return status, err
 		}

@@ -7,7 +7,7 @@ import (
 	"path"
 
 	"github.com/Yoink-Backup/yoink/internal/repository"
-	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // A bucket data set's objects lie outside its runs, under objects/<id>/<part> of its place in the objects
@@ -32,8 +32,8 @@ type Objects struct {
 
 // ObjectsAnswer holds a read grant per part, by name, and the namespace's key that decrypts them.
 type ObjectsAnswer struct {
-	Grants   map[string]s3.Grant `json:"grants"`
-	Identity string              `json:"identity"`
+	Grants   map[string]store.Grant `json:"grants"`
+	Identity string                 `json:"identity"`
 }
 
 // MaxObjects bounds the parts of one read request.
@@ -55,7 +55,11 @@ func (s *Server) refs(d repository.DataSet, objects []ObjectRef) ([]string, erro
 }
 
 func (s *Server) objects(ctx context.Context, namespace string, in Objects) (ObjectsAnswer, error) {
-	c, err := s.writer()
+	c, err := s.writer(s.Config.BackupBucket)
+	if err != nil {
+		return ObjectsAnswer{}, err
+	}
+	objects, err := s.writer(s.Config.ObjectBucket)
 	if err != nil {
 		return ObjectsAnswer{}, err
 	}
@@ -67,9 +71,9 @@ func (s *Server) objects(ctx context.Context, namespace string, in Objects) (Obj
 	if err != nil {
 		return ObjectsAnswer{}, err
 	}
-	answer := ObjectsAnswer{Grants: map[string]s3.Grant{}}
+	answer := ObjectsAnswer{Grants: map[string]store.Grant{}}
 	for i, key := range keys {
-		g, err := c.PresignVersion(http.MethodGet, s.Config.ObjectBucket, key, in.Objects[i].VersionID, nil, s.Config.ReadFor)
+		g, err := objects.GrantGet(key, in.Objects[i].VersionID, s.Config.ReadFor)
 		if err != nil {
 			return ObjectsAnswer{}, err
 		}
@@ -89,7 +93,7 @@ func (s *Server) objects(ctx context.Context, namespace string, in Objects) (Obj
 
 // pointObjects admits a fetch account's request for the parts of the point an open Restore of its namespace asks for:
 // every part must be one the point's manifest references, within its recorded part count.
-func (s *Server) pointObjects(ctx context.Context, c *s3.Client, namespace string, in Objects) (repository.DataSet, error) {
+func (s *Server) pointObjects(ctx context.Context, c store.Store, namespace string, in Objects) (repository.DataSet, error) {
 	d := repository.DataSet{Cluster: s.Config.Cluster, Namespace: namespace, Name: in.DataSet}
 	if err := d.Validate(); err != nil {
 		return d, refuse(http.StatusBadRequest, "name", "%v", err)

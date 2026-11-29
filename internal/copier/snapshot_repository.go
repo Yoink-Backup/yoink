@@ -17,7 +17,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/config"
 	"github.com/Yoink-Backup/yoink/internal/repository"
-	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // A snapshot repository (config.SnapshotRepository) is copied into the copy of its plan that reads from it (Source.Made),
@@ -62,11 +62,11 @@ func objectID(bucket, key, version string, day time.Time, n int) string {
 // of that copy's site's objects store.
 type snapshot struct {
 	*config.SnapshotRepository
-	source        *s3.Client
+	source        store.Store
 	sourceBucket  string
-	points        *s3.Client
+	points        store.Store
 	pointsBucket  string
-	objects       *s3.Client
+	objects       store.Store
 	objectsBucket string
 }
 
@@ -74,15 +74,15 @@ func (c *Copier) snapshotRepository(ctx context.Context, s config.Source) (Resul
 	if c.Recipients == nil {
 		return Result{}, errors.New("a snapshot repository needs the broker's recipients")
 	}
-	source, err := c.Client(s.KeySite, s.Capture.Store)
+	source, err := c.Store(s.KeySite, s.Capture.Store)
 	if err != nil {
 		return Result{}, err
 	}
-	points, err := c.Client(s.Made.Site.Name, s.Made.Store)
+	points, err := c.Store(s.Made.Site.Name, s.Made.Store)
 	if err != nil {
 		return Result{}, err
 	}
-	objects, err := c.Client(s.Made.Site.Name, s.Made.Site.Objects)
+	objects, err := c.Store(s.Made.Site.Name, s.Made.Site.Objects)
 	if err != nil {
 		return Result{}, err
 	}
@@ -93,11 +93,11 @@ func (c *Copier) snapshotRepository(ctx context.Context, s config.Source) (Resul
 	now := c.now().UTC()
 	run := repository.NewRun(now)
 	runStart, _ := repository.RunTime(run)
-	versions, err := source.ListVersions(ctx, sr.sourceBucket, sr.Prefix)
+	versions, err := source.ListVersions(ctx, sr.Prefix)
 	if err != nil {
 		return Result{}, fmt.Errorf("list %s: %w", sr.sourceBucket, err)
 	}
-	current := map[string]s3.Version{}
+	current := map[string]store.Version{}
 	for _, v := range versions {
 		if v.Latest && !v.DeleteMarker {
 			current[v.Key] = v
@@ -107,7 +107,7 @@ func (c *Copier) snapshotRepository(ctx context.Context, s config.Source) (Resul
 	if !ok {
 		return Result{}, fmt.Errorf("%s has no %s", sr.sourceBucket, latest)
 	}
-	listed, err := sr.points.List(ctx, sr.pointsBucket, ds.Prefix()+"backups/")
+	listed, err := sr.points.List(ctx, ds.Prefix()+"backups/")
 	if err != nil {
 		return Result{}, fmt.Errorf("list %s: %w", sr.pointsBucket, err)
 	}
@@ -117,11 +117,11 @@ func (c *Copier) snapshotRepository(ctx context.Context, s config.Source) (Resul
 		return Result{Present: 1}, nil
 	}
 	// the state is the listing's only if its latest object did not change while it was listed
-	again, err := source.ListVersions(ctx, sr.sourceBucket, latest)
+	again, err := source.ListVersions(ctx, latest)
 	if err != nil {
 		return Result{}, fmt.Errorf("list %s: %w", sr.sourceBucket, err)
 	}
-	if !slices.ContainsFunc(again, func(v s3.Version) bool { return v.Latest && v.Key == latest && v.VersionID == pointer.VersionID }) {
+	if !slices.ContainsFunc(again, func(v store.Version) bool { return v.Latest && v.Key == latest && v.VersionID == pointer.VersionID }) {
 		return Result{Waiting: 1}, nil
 	}
 	recipients, err := c.Recipients.Recipients(ctx, ds.Namespace)
@@ -132,7 +132,7 @@ func (c *Copier) snapshotRepository(ctx context.Context, s config.Source) (Resul
 	if err != nil || len(recipients) < 2 {
 		return Result{}, fmt.Errorf("the broker names no escrow and namespace recipients for %s", ds)
 	}
-	stored, err := sr.objects.List(ctx, sr.objectsBucket, ds.Prefix()+"objects/")
+	stored, err := sr.objects.List(ctx, ds.Prefix()+"objects/")
 	if err != nil {
 		return Result{}, fmt.Errorf("list %s: %w", sr.objectsBucket, err)
 	}
@@ -202,7 +202,7 @@ func (c *Copier) snapshotRepository(ctx context.Context, s config.Source) (Resul
 }
 
 // reuse finds a copy of the version stored within the reuse window that the point may reference.
-func (c *Copier) reuse(ctx context.Context, ds repository.DataSet, sr snapshot, v s3.Version, run time.Time, described map[string]bool) (repository.BucketObject, bool, error) {
+func (c *Copier) reuse(ctx context.Context, ds repository.DataSet, sr snapshot, v store.Version, run time.Time, described map[string]bool) (repository.BucketObject, bool, error) {
 	for back := 0; back < repository.ReuseDays; back++ {
 		day := run.Truncate(24*time.Hour).AddDate(0, 0, -back)
 		for n := 0; n < attempts; n++ {
@@ -210,7 +210,7 @@ func (c *Copier) reuse(ctx context.Context, ds repository.DataSet, sr snapshot, 
 			if !described[id] {
 				continue
 			}
-			data, err := sr.objects.Get(ctx, sr.objectsBucket, ds.Prefix()+"objects/"+id+"/"+descriptionName, 1<<20)
+			data, err := sr.objects.Get(ctx, ds.Prefix()+"objects/"+id+"/"+descriptionName, "", "", 1<<20)
 			if err != nil {
 				return repository.BucketObject{}, false, fmt.Errorf("read a stored copy's description: %w", err)
 			}
@@ -237,7 +237,7 @@ type idClaims struct {
 }
 
 // claim is the first unused ID of the version's copy stored on the run's day, now used, or "" when every attempt is.
-func (ids idClaims) claim(bucket string, v s3.Version, run time.Time) string {
+func (ids idClaims) claim(bucket string, v store.Version, run time.Time) string {
 	ids.mu.Lock()
 	defer ids.mu.Unlock()
 	for n := 0; n < attempts; n++ {
@@ -250,20 +250,20 @@ func (ids idClaims) claim(bucket string, v s3.Version, run time.Time) string {
 }
 
 // storeFile stores one version, encrypted in parts, under the first unused ID of its day, its description last.
-func (c *Copier) storeFile(ctx context.Context, ds repository.DataSet, sr snapshot, v s3.Version, run time.Time, ids idClaims, recipients []age.Recipient) (repository.BucketObject, error) {
+func (c *Copier) storeFile(ctx context.Context, ds repository.DataSet, sr snapshot, v store.Version, run time.Time, ids idClaims, recipients []age.Recipient) (repository.BucketObject, error) {
 	id := ids.claim(sr.sourceBucket, v, run)
 	if id == "" {
 		return repository.BucketObject{}, errors.New("every attempt of today is used by a failed one")
 	}
 	// taken before the first part's upload, so no part's lock began earlier
 	storedAt := c.now().UTC()
-	body, err := sr.source.OpenVersion(ctx, sr.sourceBucket, v.Key, v.VersionID)
+	body, err := sr.source.Open(ctx, v.Key, v.VersionID)
 	if err != nil {
 		return repository.BucketObject{}, fmt.Errorf("read a source version: %w", err)
 	}
 	defer body.Close()
 	put := func(ctx context.Context, name string, data []byte) error {
-		_, err := putOnce(ctx, sr.objects, sr.objectsBucket, ds.Prefix()+name, data)
+		_, err := putOnce(ctx, sr.objects, ds.Prefix()+name, data)
 		return err
 	}
 	whole := sha256.New()
@@ -288,7 +288,7 @@ func (c *Copier) storeFile(ctx context.Context, ds repository.DataSet, sr snapsh
 		if err := put(ctx, name, sealed); err != nil {
 			return repository.BucketObject{}, fmt.Errorf("store a part: %w", err)
 		}
-		parts = append(parts, repository.ObjectPart{Name: name, Size: int64(len(sealed)), SHA256: s3.Checksum(sealed)})
+		parts = append(parts, repository.ObjectPart{Name: name, Size: int64(len(sealed)), SHA256: store.Checksum(sealed)})
 		if read < len(buf) {
 			break
 		}
@@ -311,13 +311,13 @@ func (c *Copier) storeFile(ctx context.Context, ds repository.DataSet, sr snapsh
 }
 
 // commitPoint writes the point: its index, encrypted, and its manifest last, which names every object it references.
-func (c *Copier) commitPoint(ctx context.Context, sr snapshot, ds repository.DataSet, run string, pointer s3.Version, index repository.BucketIndex, recipients []string, parsed []age.Recipient) error {
+func (c *Copier) commitPoint(ctx context.Context, sr snapshot, ds repository.DataSet, run string, pointer store.Version, index repository.BucketIndex, recipients []string, parsed []age.Recipient) error {
 	upload := func(ctx context.Context, name string, body []byte) error {
 		key, err := ds.ObjectKey(run, name)
 		if err != nil {
 			return err
 		}
-		if _, err := putOnce(ctx, sr.points, sr.pointsBucket, key, body); err != nil {
+		if _, err := putOnce(ctx, sr.points, key, body); err != nil {
 			return fmt.Errorf("run %s: %w", run, err)
 		}
 		return nil

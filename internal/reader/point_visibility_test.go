@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/repository"
+	"github.com/Yoink-Backup/yoink/internal/s3"
 )
 
 func TestMissingPartWithdrawsOnlyThatLocationsNewestPoint(t *testing.T) {
@@ -233,7 +234,7 @@ func TestARunCompletingDuringAPollIsVisibleWithItsObjects(t *testing.T) {
 	data, _ := json.Marshal(m)
 	objectKey, _ := m.DataSet.ObjectPartKey(repository.ObjectPartName(id, 0))
 	landed := false
-	c := r.Locations[0].Targets[0].Client
+	c := r.Locations[0].Targets[0].Client.(*s3.Bucket).Client
 	client := *c.HTTP
 	next := client.Transport
 	if next == nil {
@@ -249,7 +250,7 @@ func TestARunCompletingDuringAPollIsVisibleWithItsObjects(t *testing.T) {
 		return next.RoundTrip(req)
 	})
 	for _, target := range r.Locations[0].Targets {
-		target.Client.HTTP = &client
+		target.Client.(*s3.Bucket).Client.HTTP = &client
 	}
 	r.Poll(t.Context())
 	f := r.Findings().DataSets[m.DataSet.String()]["region-a"]

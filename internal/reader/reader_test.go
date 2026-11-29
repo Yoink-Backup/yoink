@@ -22,6 +22,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 var platform = config.Platform{Cluster: "steel", CaptureSite: "region-a", DefaultTier: "t2", ObjectsClass: "r60"}
@@ -31,8 +32,8 @@ const dir = "steel/web-app/web-app-postgresql/backups/2026/11/24/20261124t040000
 // locations are the reader's locations of a placement, each store read with the stand-in's reader key of its site.
 func locations(t *testing.T, srv *s3test.Server, p config.Platform, spec placementtest.Spec) []reader.Location {
 	t.Helper()
-	l, err := reader.Locations(p, placementtest.Read(t, spec), func(site string, st placement.Store) (*s3.Client, error) {
-		return srv.Client(st.Region, "reader"), nil
+	l, err := reader.Locations(p, placementtest.Read(t, spec), func(site string, st placement.Store) (store.Store, error) {
+		return srv.Client(st.Region, "reader").Bucket(st.Bucket), nil
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -148,10 +149,10 @@ func TestEachWrongLockRaisesItsKind(t *testing.T) {
 func TestJudgeReadsTheProvidersDates(t *testing.T) {
 	written := time.Date(2026, 11, 24, 4, 0, 0, 0, time.UTC)
 	h := map[string][]string{"X-Amz-Object-Lock-Mode": {"COMPLIANCE"}, "X-Amz-Object-Lock-Retain-Until-Date": {"2026-12-24T04:00:00.000Z"}}
-	if got := reader.Judge(h, written, 30, time.Minute); got != "" {
+	if got := reader.Judge(s3.InfoOf(h).Lock, written, 30, time.Minute); got != "" {
 		t.Fatalf("%q", got)
 	}
-	if got := reader.Judge(map[string][]string{}, written, 30, time.Minute); got != "mode" {
+	if got := reader.Judge(store.Lock{}, written, 30, time.Minute); got != "mode" {
 		t.Fatalf("an object without a lock: %q", got)
 	}
 }
@@ -400,11 +401,11 @@ func TestASiteWithoutItsKeyIsUnlistedAndKeepsItsSeries(t *testing.T) {
 	}
 	r.Poll(context.Background())
 	srv.Refuse = nil
-	l, err := reader.Locations(platform, placementtest.Read(t, placementtest.Pair()), func(site string, st placement.Store) (*s3.Client, error) {
+	l, err := reader.Locations(platform, placementtest.Read(t, placementtest.Pair()), func(site string, st placement.Store) (store.Store, error) {
 		if site == "region-b" {
 			return nil, errors.New("no key of site region-b")
 		}
-		return srv.Client(st.Region, "reader"), nil
+		return srv.Client(st.Region, "reader").Bucket(st.Bucket), nil
 	})
 	if err == nil || len(l) != 2 {
 		t.Fatalf("%+v %v", l, err)

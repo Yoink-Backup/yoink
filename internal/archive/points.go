@@ -19,7 +19,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/enrollment"
 	"github.com/Yoink-Backup/yoink/internal/procedure"
 	"github.com/Yoink-Backup/yoink/internal/repository"
-	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // ErrPointNotFound is the answer of Points that the API turns into Kubernetes' NotFound.
@@ -59,9 +59,9 @@ type DataSetLookup interface {
 type Points struct {
 	Cluster      string
 	Repositories []Repository
-	// Client is the catalog identity's client of a region, made at each use, so a rotated key needs no restart. The
-	// identity may only list and read the repositories.
-	Client   func(region string) (*s3.Client, error)
+	// Open opens a bucket of a site with the catalog identity's key, read at each use, so a rotated key needs no
+	// restart. The identity may only list and read the repositories.
+	Open     func(site, bucket string) (store.Store, error)
 	DataSets DataSetLookup
 	Now      func() time.Time
 
@@ -160,10 +160,10 @@ func (p *Points) addDataSets(ctx context.Context, points []RecoveryPoint) error 
 // listing is one repository's listing under a prefix.
 type listing struct {
 	repo    Repository
-	client  *s3.Client
-	objects map[string]s3.Object
+	client  store.Store
+	objects map[string]store.Object
 	// stored is the listing of the region's objects repository, nil when it has none
-	stored  map[string]s3.Object
+	stored  map[string]store.Object
 	backups map[repository.DataSet][]repository.Backup
 
 	mu        sync.Mutex
@@ -185,7 +185,7 @@ func (l *listing) manifest(ctx context.Context, b repository.Backup) ([]byte, *r
 	if ok {
 		return r.raw, r.m, r.err
 	}
-	r.raw, r.err = l.client.Get(ctx, l.repo.Bucket, key, maxManifest)
+	r.raw, r.err = l.client.Get(ctx, key, "", "", maxManifest)
 	if r.err == nil {
 		r.m, r.err = repository.ReadManifest(r.raw)
 	}
@@ -225,24 +225,28 @@ func (p *Points) scan(ctx context.Context, prefix string, want func(repository.B
 	}
 	found := map[place][]repository.Backup{} // by repository, in Repositories' order; a zero Backup where it lacks one
 	for i, repo := range p.Repositories {
-		client, err := p.Client(repo.Site)
+		client, err := p.Open(repo.Site, repo.Bucket)
 		if err != nil {
 			return nil, err
 		}
-		objects, err := client.List(ctx, repo.Bucket, prefix)
+		objects, err := client.List(ctx, prefix)
 		if err != nil {
 			return nil, fmt.Errorf("list the repository %s in %s: %w", repo.Bucket, repo.Site, err)
 		}
-		l := &listing{repo: repo, client: client, objects: map[string]s3.Object{}, backups: repository.Catalog(objects), manifests: map[string]readManifest{}}
+		l := &listing{repo: repo, client: client, objects: map[string]store.Object{}, backups: repository.Catalog(objects), manifests: map[string]readManifest{}}
 		for _, o := range objects {
 			l.objects[o.Key] = o
 		}
 		if repo.Objects != "" {
-			stored, err := client.List(ctx, repo.Objects, prefix)
+			objectsStore, err := p.Open(repo.Site, repo.Objects)
+			if err != nil {
+				return nil, err
+			}
+			stored, err := objectsStore.List(ctx, prefix)
 			if err != nil {
 				return nil, fmt.Errorf("list the objects repository %s in %s: %w", repo.Objects, repo.Site, err)
 			}
-			l.stored = make(map[string]s3.Object, len(stored))
+			l.stored = make(map[string]store.Object, len(stored))
 			for _, o := range stored {
 				l.stored[o.Key] = o
 			}
@@ -309,10 +313,8 @@ func (p *Points) read(ctx context.Context, listings []*listing, copies []reposit
 				facts, manifest, raw, dir = l, m, data, b.Dir
 			}
 		}
-		if h, err := l.client.Head(ctx, l.repo.Bucket, b.Dir+repository.ManifestName); err == nil {
-			if until, err := time.Parse(time.RFC3339, h.Get(s3.HeaderLockUntil)); err == nil {
-				c.LockedUntil = &metav1.Time{Time: until.UTC()}
-			}
+		if info, err := l.client.Head(ctx, b.Dir+repository.ManifestName, ""); err == nil && !info.Lock.Until.IsZero() {
+			c.LockedUntil = &metav1.Time{Time: info.Lock.Until.UTC()}
 		}
 		point.Spec.Copies = append(point.Spec.Copies, c)
 	}
@@ -337,12 +339,12 @@ func (p *Points) read(ctx context.Context, listings []*listing, copies []reposit
 	}
 	if pin := m.Checks["catalog"]; pin != "" {
 		// a catalog that cannot be read or is not the one the manifest pins says nothing about the registration
-		if raw, err := facts.client.Get(ctx, facts.repo.Bucket, dir+repository.CatalogName, maxCatalog); err == nil && repository.Digest(raw) == pin {
+		if raw, err := facts.client.Get(ctx, dir+repository.CatalogName, "", "", maxCatalog); err == nil && repository.Digest(raw) == pin {
 			s.Registration = registration(raw)
 		}
 	}
 	if pin := m.Checks["evidence"]; files && pin != "" {
-		raw, err := facts.client.Get(ctx, facts.repo.Bucket, dir+repository.EvidenceName, maxEvidence)
+		raw, err := facts.client.Get(ctx, dir+repository.EvidenceName, "", "", maxEvidence)
 		if err != nil {
 			return point, fmt.Errorf("read the file list of %s/%s: %w", point.Namespace, point.Name, err)
 		}

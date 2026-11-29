@@ -7,15 +7,15 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/config"
 	"github.com/Yoink-Backup/yoink/internal/placement"
-	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // Locations are the sites of the placement's plans and the stores the reader polls at each: every copy's store, every
 // record copy's, and each site's objects store, each once. An archive bucket's or a snapshot repository's capture copy
 // is polled as that writer's bucket, with the reader's key of its source site; every other store with the reader's key
 // of its own site. A source that cannot be resolved is left out and its error returned with the locations; a store
-// whose client cannot be made (a key that cannot be read) stays a target with that error, which its poll reports.
-func Locations(p config.Platform, pl placement.Placement, client func(site string, st placement.Store) (*s3.Client, error)) ([]Location, error) {
+// whose store cannot be opened (a key that cannot be read) stays a target with that error, which its poll reports.
+func Locations(p config.Platform, pl placement.Placement, open func(site string, st placement.Store) (store.Store, error)) ([]Location, error) {
 	sources, srcErr := p.Sources(pl)
 	captures := map[string]config.Source{} // store name => the other writer's bucket it is
 	for _, s := range sources {
@@ -29,7 +29,7 @@ func Locations(p config.Platform, pl placement.Placement, client func(site strin
 			return
 		}
 		have[site.Name+"/"+st.Name] = true
-		c, err := client(keySite, st)
+		c, err := open(keySite, st)
 		if err != nil {
 			errs = append(errs, err)
 		}

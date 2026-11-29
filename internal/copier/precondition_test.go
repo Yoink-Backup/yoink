@@ -12,8 +12,8 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/archivebucket"
 	"github.com/Yoink-Backup/yoink/internal/placement"
 	"github.com/Yoink-Backup/yoink/internal/repository"
-	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // earlierWrite stores body under key right before the copier's first write of it, after its listing: the write of an
@@ -36,10 +36,10 @@ func (e *earlierWrite) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 // withEarlierWrite makes the copier meet an earlier write of body under the remote copy's key.
-func withEarlierWrite(t *testing.T, srv *s3test.Server, bucket, key string, body []byte) (*earlierWrite, func(string, placement.Store) (*s3.Client, error)) {
+func withEarlierWrite(t *testing.T, srv *s3test.Server, bucket, key string, body []byte) (*earlierWrite, func(string, placement.Store) (store.Store, error)) {
 	t.Helper()
 	w := &earlierWrite{srv: srv, bucket: bucket, key: key, body: body}
-	return w, func(_ string, st placement.Store) (*s3.Client, error) {
+	return w, func(_ string, st placement.Store) (store.Store, error) {
 		c := srv.Client(st.Region, "copier")
 		next := c.HTTP.Transport
 		if next == nil {
@@ -47,7 +47,7 @@ func withEarlierWrite(t *testing.T, srv *s3test.Server, bucket, key string, body
 		}
 		w.next = next
 		c.HTTP = &http.Client{Transport: w}
-		return c, nil
+		return c.Bucket(st.Bucket), nil
 	}
 }
 
@@ -61,7 +61,7 @@ func TestACopyFindingItsObjectWrittenAlreadyMovesOnWhenItHoldsTheSameBytes(t *te
 	part := "steel/web-app/web-app-postgresql/backups/2026/11/24/20261124t040000z/data/00000.age"
 	c := newCopier(t, srv)
 	w, client := withEarlierWrite(t, srv, "b-r30", part, srv.Object("a-r30", part).Body)
-	c.Client = client
+	c.Store = client
 	res, err := c.Once(context.Background())
 	if !w.happened {
 		t.Fatal("the copier never wrote the part")
@@ -90,7 +90,7 @@ func TestACopyFindingOtherBytesUnderItsKeyFailsNamingBothChecksums(t *testing.T)
 	var logs bytes.Buffer
 	c := newCopier(t, srv)
 	w, client := withEarlierWrite(t, srv, "b-r30", part, []byte("other bytes"))
-	c.Client = client
+	c.Store = client
 	c.Log = slog.New(slog.NewTextHandler(&logs, nil))
 	res, _ := c.Once(context.Background())
 	if !w.happened {
@@ -113,7 +113,7 @@ func TestAnArchiveBatchMeetingAnUnlistedEarlierAttemptTakesTheNextRun(t *testing
 	key, _ := ds.ObjectKey(first[0], repository.PartName(0))
 	c := archiveCopier(t, srv, r, now)
 	w, client := withEarlierWrite(t, srv, "b-r397", key, []byte("age-encryption.org/v1\nan earlier attempt"))
-	c.Client = client
+	c.Store = client
 	var logs bytes.Buffer
 	c.Log = slog.New(slog.NewTextHandler(&logs, nil))
 	res, err := c.Once(context.Background())

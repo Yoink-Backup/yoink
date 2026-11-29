@@ -1,8 +1,9 @@
 package worker
 
 import (
-	"github.com/Yoink-Backup/yoink/internal/api"
 	"time"
+
+	"github.com/Yoink-Backup/yoink/internal/api"
 )
 
 // Check is one step of a restore test or a restore and its result; Detail holds a count or an exit status, never a tool's

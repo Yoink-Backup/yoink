@@ -13,6 +13,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/dsse"
 	"github.com/Yoink-Backup/yoink/internal/flagset"
 	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 const recallPurpose = "application/vnd.yoink.archive-recall.v1+json"
@@ -122,14 +123,14 @@ func (e *Env) archiveRecall(ctx context.Context, args []string) error {
 			record.State = "unverified"
 			var network *url.Error
 			switch {
-			case s3.StatusOf(err) == http.StatusNotFound:
+			case store.StatusOf(err) == http.StatusNotFound:
 				record.State = "missing"
-			case s3.StatusOf(err) == http.StatusForbidden || s3.StatusOf(err) == http.StatusUnauthorized:
+			case store.StatusOf(err) == http.StatusForbidden || store.StatusOf(err) == http.StatusUnauthorized:
 				record.State = "denied"
 			case errors.As(err, &network):
 				record.State = "unreachable"
 			}
-			record.Error = s3.Keyless(err).Error()
+			record.Error = store.Keyless(err).Error()
 			missing++
 		} else if result.State != "available" {
 			pending++

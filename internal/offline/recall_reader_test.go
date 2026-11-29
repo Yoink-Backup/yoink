@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 func TestRetainedReaderReportsColdCandidateAndCanUseOnlinePeerWithoutRecall(t *testing.T) {
@@ -45,13 +46,13 @@ func TestRetainedReaderReportsColdCandidateAndCanUseOnlinePeerWithoutRecall(t *t
 		io.WriteString(w, "data")
 	}))
 	defer server.Close()
-	c := s3.New("example", func(bucket string) string { return server.URL + "/" + bucket }, s3.Credentials{AccessKey: "fixture", SecretKey: "fixture"})
+	c := s3.New("example", func(bucket string) string { return server.URL + "/" + bucket }, store.Credentials{AccessKey: "fixture", SecretKey: "fixture"})
 	sites := pointSites{{location: location{bucket: "cold"}, client: c}, {location: location{bucket: "online"}, client: c}}
-	if _, err := sites.readVersion(t.Context(), "part", 4, s3.Checksum([]byte("data"))); err == nil || !strings.Contains(err.Error(), "pending") {
+	if _, err := sites.readVersion(t.Context(), "part", 4, store.Checksum([]byte("data"))); err == nil || !strings.Contains(err.Error(), "pending") {
 		t.Fatalf("lost pending archive evidence: %v", err)
 	}
 	available = true
-	got, err := sites.readVersion(t.Context(), "part", 4, s3.Checksum([]byte("data")))
+	got, err := sites.readVersion(t.Context(), "part", 4, store.Checksum([]byte("data")))
 	if err != nil || string(got) != "data" || post != 0 || heads != 2 {
 		t.Fatalf("fallback %q %v, %d heads %d posts", got, err, heads, post)
 	}

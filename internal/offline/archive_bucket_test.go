@@ -13,6 +13,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/offline"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // archiveBackup writes one backup of an archive bucket's data set into the second region's repository, holding the
@@ -34,7 +35,7 @@ func archiveBackup(t *testing.T, f *fixture, run string, objects int, claimed st
 	c := f.srv.Client("region-b", "writer")
 	upload := func(ctx context.Context, name string, body []byte) error {
 		key, _ := archive.ObjectKey(run, name)
-		return c.Put(ctx, "repo-region-b", key, body, map[string]string{s3.HeaderChecksum: s3.Checksum(body)})
+		return c.Put(ctx, "repo-region-b", key, body, map[string]string{s3.HeaderChecksum: store.Checksum(body)})
 	}
 	payload, err := repository.Write(context.Background(), &tarball, recipients, upload, 2048, archivebucket.Format)
 	if err != nil {

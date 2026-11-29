@@ -13,6 +13,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/dsse"
 	"github.com/Yoink-Backup/yoink/internal/flagset"
 	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 const auditPurpose = "application/vnd.yoink.version-lock-audit.v1+json"
@@ -45,14 +46,14 @@ func observeVersion(ctx context.Context, site site, obj versionRef, scope versio
 	started := now().UTC()
 	h, err := site.client.HeadVersion(ctx, site.bucket, obj.Key, obj.Version)
 	o := lockObservation{State: "unverified", Started: started, Observed: now().UTC()}
-	if s3.StatusOf(err) == http.StatusNotFound {
+	if store.StatusOf(err) == http.StatusNotFound {
 		// Record when the complete listing started as well as when it finished.
 		// An absence first seen after a disposal deadline cannot date deletion.
 		listedAt := o.Observed
 		absent, listErr := site.client.VersionAbsent(ctx, site.bucket, obj.Key, obj.Version)
 		o.Observed = now().UTC()
 		if listErr != nil {
-			o.Reason, o.ReadHTTPStatus = "VersionListingUnavailable", s3.StatusOf(listErr)
+			o.Reason, o.ReadHTTPStatus = "VersionListingUnavailable", store.StatusOf(listErr)
 			return o
 		}
 		if !absent {
@@ -72,7 +73,7 @@ func observeVersion(ctx context.Context, site site, obj versionRef, scope versio
 		return o
 	}
 	if err != nil {
-		o.Reason, o.ReadHTTPStatus = "VersionHeadUnavailable", s3.StatusOf(err)
+		o.Reason, o.ReadHTTPStatus = "VersionHeadUnavailable", store.StatusOf(err)
 		return o
 	}
 	if h.Get(s3.HeaderVersionID) != obj.Version {
@@ -86,7 +87,7 @@ func observeVersion(ctx context.Context, site site, obj versionRef, scope versio
 		if holdErr == nil {
 			o.Hold = hold
 		} else {
-			o.Reason, o.ReadHTTPStatus = "LegalHoldUnavailable", s3.StatusOf(holdErr)
+			o.Reason, o.ReadHTTPStatus = "LegalHoldUnavailable", store.StatusOf(holdErr)
 		}
 	}
 	until, err := time.Parse(time.RFC3339, h.Get(s3.HeaderLockUntil))

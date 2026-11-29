@@ -16,6 +16,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/offline"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 var blobs = repository.DataSet{Cluster: "inner", Namespace: "registry", Name: "blobs"}
@@ -41,8 +42,8 @@ func pointRun(t *testing.T, f *fixture, region string, objects map[string]string
 			}
 			part := repository.ObjectPartName(id, n)
 			partKey, _ := blobs.ObjectPartKey(part)
-			o.Parts = append(o.Parts, repository.ObjectPart{Name: part, VersionID: "local", Size: int64(len(data)), SHA256: s3.Checksum(data)})
-			return c.Put(ctx, "objects-"+region, partKey, data, map[string]string{s3.HeaderChecksum: s3.Checksum(data)})
+			o.Parts = append(o.Parts, repository.ObjectPart{Name: part, VersionID: "local", Size: int64(len(data)), SHA256: store.Checksum(data)})
+			return c.Put(ctx, "objects-"+region, partKey, data, map[string]string{s3.HeaderChecksum: store.Checksum(data)})
 		}
 		if _, err := repository.Write(ctx, strings.NewReader(body), recipients, upload, 2048, "object"); err != nil {
 			t.Fatal(err)
@@ -64,7 +65,7 @@ func pointRun(t *testing.T, f *fixture, region string, objects map[string]string
 	run := "20261126t040000z"
 	upload := func(ctx context.Context, name string, body []byte) error {
 		key, _ := blobs.ObjectKey(run, name)
-		return c.Put(ctx, "repo-"+region, key, body, map[string]string{s3.HeaderChecksum: s3.Checksum(body)})
+		return c.Put(ctx, "repo-"+region, key, body, map[string]string{s3.HeaderChecksum: store.Checksum(body)})
 	}
 	payload, err := repository.Write(ctx, &archive, recipients, upload, 2048, repository.PointArchive)
 	if err != nil {

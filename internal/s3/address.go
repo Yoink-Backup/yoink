@@ -8,6 +8,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // Address is an S3-compatible object storage's base URL, such as https://s3.region-a.example.com, and how a bucket is
@@ -58,7 +60,7 @@ func (a Address) PathStyle() bool { return a.pathStyle }
 type Addresses map[string]Address
 
 // Client is a client of a region's store with a key; a region without an address is refused, never guessed.
-func (a Addresses) Client(region string, creds Credentials) (*Client, error) {
+func (a Addresses) Client(region string, creds store.Credentials) (*Client, error) {
 	addr, ok := a[region]
 	if !ok {
 		return nil, fmt.Errorf("no object storage for region %q: name it with --s3-endpoint %s=<base URL>", region, region)
@@ -126,8 +128,8 @@ func AddressFlags(fs *flag.FlagSet) func() (Addresses, error) {
 
 // EnvCredentials reads a key from the standard variables of S3 clients, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY;
 // false when either is empty.
-func EnvCredentials(getenv func(string) string) (Credentials, bool) {
-	c := Credentials{AccessKey: getenv(EnvAccessKey), SecretKey: getenv(EnvSecretKey)}
+func EnvCredentials(getenv func(string) string) (store.Credentials, bool) {
+	c := store.Credentials{AccessKey: getenv(EnvAccessKey), SecretKey: getenv(EnvSecretKey)}
 	return c, c.AccessKey != "" && c.SecretKey != ""
 }
 

@@ -33,7 +33,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/config"
 	"github.com/Yoink-Backup/yoink/internal/metrics"
 	"github.com/Yoink-Backup/yoink/internal/repository"
-	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // SealWorker is the per-namespace account of the coordinator's seal Jobs, which write procedure points.
@@ -78,8 +78,8 @@ type Server struct {
 	Config   Config
 	Reviewer Reviewer
 	Now      func() time.Time
-	// Client builds the writer's client; tests point it at the stand-in.
-	Client func(region string, creds s3.Credentials) *s3.Client
+	// Open opens a bucket of the region's object storage with the writer's key; tests point it at the stand-in.
+	Open func(bucket string, key store.Credentials) (store.Store, error)
 	// Sealable finds the captured procedure runs the seal account may write.
 	Sealable SealableRuns
 	// Fetchable finds the procedure points an open Restore asks for, which the fetch account may read.
@@ -134,9 +134,9 @@ type ReadAnswer struct {
 	Manifest json.RawMessage `json:"manifest"`
 	// PointManifest holds a procedure point's manifest exactly as stored, whose SHA-256 is the point's ID (JSON
 	// encoding would compact Manifest).
-	PointManifest []byte              `json:"pointManifest,omitempty"`
-	Parts         map[string]s3.Grant `json:"parts"`
-	Identity      string              `json:"identity"`
+	PointManifest []byte                 `json:"pointManifest,omitempty"`
+	Parts         map[string]store.Grant `json:"parts"`
+	Identity      string                 `json:"identity"`
 }
 
 type refusal struct {
@@ -234,14 +234,14 @@ func (s *Server) dataSet(ctx context.Context, namespace, name string) (repositor
 	return d, nil
 }
 
-// writer is a client of the region's object storage with the writer's key of that region (config.Key), read at each
+// writer opens one of the in-region repositories with the writer's key of the region (config.Key), read at each
 // request, so a rotated key needs no restart.
-func (s *Server) writer() (*s3.Client, error) {
+func (s *Server) writer(bucket string) (store.Store, error) {
 	key, err := config.Key(s.Config.KeyDir, s.Config.Region)
 	if err != nil {
 		return nil, fmt.Errorf("the writer key: %w", err)
 	}
-	return s.Client(s.Config.Region, key), nil
+	return s.Open(bucket, key)
 }
 
 // master reads the cluster's restore master: the file's bytes as they are, without surrounding white space (such as
@@ -304,24 +304,24 @@ func validSum(sum string) bool {
 	return err == nil && len(b) == 32
 }
 
-func (s *Server) grant(bucket, key, sum string) (s3.Grant, error) {
-	c, err := s.writer()
+func (s *Server) grant(bucket, key, sum string) (store.Grant, error) {
+	st, err := s.writer(bucket)
 	if err != nil {
-		return s3.Grant{}, err
+		return store.Grant{}, err
 	}
-	return c.Presign(http.MethodPut, bucket, key, map[string]string{s3.HeaderChecksum: sum, "If-None-Match": "*"}, s.Config.UploadFor)
+	return st.GrantPut(key, store.Sums{SHA256: sum}, s.Config.UploadFor)
 }
 
-func (s *Server) upload(ctx context.Context, namespace string, in Upload) (s3.Grant, error) {
+func (s *Server) upload(ctx context.Context, namespace string, in Upload) (store.Grant, error) {
 	d, err := s.dataSet(ctx, namespace, in.DataSet)
 	if err != nil {
-		return s3.Grant{}, err
+		return store.Grant{}, err
 	}
 	if err := s.fresh(in.Run); err != nil {
-		return s3.Grant{}, err
+		return store.Grant{}, err
 	}
 	if !validSum(in.SHA256) {
-		return s3.Grant{}, refuse(http.StatusBadRequest, "checksum", "sha256 is no base64 SHA-256")
+		return store.Grant{}, refuse(http.StatusBadRequest, "checksum", "sha256 is no base64 SHA-256")
 	}
 	bucket := s.Config.BackupBucket
 	key, err := d.ObjectKey(in.Run, in.Name)
@@ -332,7 +332,7 @@ func (s *Server) upload(ctx context.Context, namespace string, in Upload) (s3.Gr
 		key, err = d.ObjectPartKey(in.Name)
 	}
 	if err != nil {
-		return s3.Grant{}, refuse(http.StatusBadRequest, "name", "%v", err)
+		return store.Grant{}, refuse(http.StatusBadRequest, "name", "%v", err)
 	}
 	s.Log.Info("upload", "dataSet", d.String(), "run", in.Run, "object", in.Name)
 	return s.grant(bucket, key, in.SHA256)
@@ -346,10 +346,10 @@ func (s *Server) read(ctx context.Context, namespace string, in Read) (ReadAnswe
 }
 
 // readAnswer grants the reads of one backup's parts and hands over the namespace's key.
-func (s *Server) readAnswer(c *s3.Client, namespace string, d repository.DataSet, backup repository.Backup, data []byte, m *repository.Manifest) (ReadAnswer, error) {
-	answer := ReadAnswer{Run: backup.Run, Manifest: data, Parts: map[string]s3.Grant{}}
+func (s *Server) readAnswer(c store.Store, namespace string, d repository.DataSet, backup repository.Backup, data []byte, m *repository.Manifest) (ReadAnswer, error) {
+	answer := ReadAnswer{Run: backup.Run, Manifest: data, Parts: map[string]store.Grant{}}
 	for _, p := range m.Payload.Parts {
-		g, err := c.Presign(http.MethodGet, s.Config.BackupBucket, backup.Dir+p.Name, nil, s.Config.ReadFor)
+		g, err := c.GrantGet(backup.Dir+p.Name, "", s.Config.ReadFor)
 		if err != nil {
 			return ReadAnswer{}, err
 		}
@@ -437,7 +437,7 @@ func (c *RecipientsClient) Recipients(ctx context.Context, namespace string) ([]
 		return nil, err
 	}
 	defer resp.Body.Close()
-	body, err := s3.ReadLimited(resp.Body, 64<<10)
+	body, err := store.ReadLimited(resp.Body, 64<<10)
 	if err != nil {
 		return nil, err
 	}

@@ -17,8 +17,8 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/broker"
 	"github.com/Yoink-Backup/yoink/internal/metrics"
 	"github.com/Yoink-Backup/yoink/internal/repository"
-	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 func TestTheDrillGetsTheKeyAndARecordGrantOfItsArchiveBucketsOnly(t *testing.T) {
@@ -29,9 +29,9 @@ func TestTheDrillGetsTheKeyAndARecordGrantOfItsArchiveBucketsOnly(t *testing.T) 
 	_ = os.MkdirAll(filepath.Join(keys, "region-a"), 0o700) // the writer key of the broker's region
 	_ = os.WriteFile(filepath.Join(keys, "region-a", "access_key"), []byte("writer\n"), 0o600)
 	_ = os.WriteFile(filepath.Join(keys, "region-a", "secret_key"), []byte("w\n"), 0o600)
-	store := s3test.New(map[string]string{"writer": "w"})
-	defer store.Close()
-	store.AddBucket("records", "region-a", 730, map[string][]string{"writer": {s3test.Put}})
+	storage := s3test.New(map[string]string{"writer": "w"})
+	defer storage.Close()
+	storage.AddBucket("records", "region-a", 730, map[string][]string{"writer": {s3test.Put}})
 	escrow, _ := age.GenerateX25519Identity()
 	now := time.Now().UTC()
 	s := &broker.Server{
@@ -42,10 +42,10 @@ func TestTheDrillGetsTheKeyAndARecordGrantOfItsArchiveBucketsOnly(t *testing.T) 
 		},
 		Reviewer: accounts{"drill": "backup/backup-drill", "copier": "backup/backup-copier"},
 		Now:      func() time.Time { return now },
-		Client: func(region string, creds s3.Credentials) *s3.Client {
-			c := store.Client(region, creds.AccessKey)
+		Open: func(bucket string, creds store.Credentials) (store.Store, error) {
+			c := storage.Client("region-a", creds.AccessKey)
 			c.Creds = creds
-			return c
+			return c.Bucket(bucket), nil
 		},
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
@@ -69,23 +69,23 @@ func TestTheDrillGetsTheKeyAndARecordGrantOfItsArchiveBucketsOnly(t *testing.T) 
 	}
 	run := repository.NewRun(now)
 	body := []byte(`{"result":"PASS"}`)
-	g, err := client("drill").Record(ctx, "logs", "archive", run, s3.Checksum(body))
+	g, err := client("drill").Record(ctx, "logs", "archive", run, store.Checksum(body))
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := s3.Send(ctx, store.Server.Client(), g, body)
+	resp, err := store.Send(ctx, storage.Server.Client(), g, body)
 	if err != nil || resp.StatusCode != 200 {
 		t.Fatalf("record upload: %v %v", resp, err)
 	}
 	key, _ := repository.DataSet{Cluster: "lab", Namespace: "logs", Name: "archive"}.RecordKey("drill", run)
-	if store.Object("records", key) == nil {
-		t.Fatalf("no record at %s: %v", key, store.Keys("records"))
+	if storage.Object("records", key) == nil {
+		t.Fatalf("no record at %s: %v", key, storage.Keys("records"))
 	}
 	for name, call := range map[string]func() error{
 		"another data set": func() error { _, err := client("drill").Identity(ctx, "logs", "other"); return err },
 		"another account":  func() error { _, err := client("copier").Identity(ctx, "logs", "archive"); return err },
 		"an old run": func() error {
-			_, err := client("drill").Record(ctx, "logs", "archive", repository.NewRun(now.Add(-48*time.Hour)), s3.Checksum(body))
+			_, err := client("drill").Record(ctx, "logs", "archive", repository.NewRun(now.Add(-48*time.Hour)), store.Checksum(body))
 			return err
 		},
 	} {

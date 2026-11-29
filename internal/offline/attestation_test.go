@@ -15,8 +15,8 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/offline"
 	"github.com/Yoink-Backup/yoink/internal/repository"
-	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 func TestAttestedOfflineRestoreAuthenticatesBeforeStoreAccessAndFindsHiddenVersions(t *testing.T) {
@@ -38,7 +38,7 @@ func TestAttestedOfflineRestoreAuthenticatesBeforeStoreAccessAndFindsHiddenVersi
 	if err := os.WriteFile(root, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0600); err != nil {
 		t.Fatal(err)
 	}
-	payload, err := json.Marshal(map[string]any{"version": 1, "dataSet": ds, "run": run, "manifestSize": len(raw), "manifestSHA256": s3.Checksum(raw)})
+	payload, err := json.Marshal(map[string]any{"version": 1, "dataSet": ds, "run": run, "manifestSize": len(raw), "manifestSHA256": store.Checksum(raw)})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,8 +15,8 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/copier"
 	"github.com/Yoink-Backup/yoink/internal/placement/placementtest"
 	"github.com/Yoink-Backup/yoink/internal/repository"
-	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 var snapshots = config.SnapshotRepository{Namespace: "logs", Name: "snapshots", Tier: "logs-snapshots", Prefix: "repo/", Latest: "index.latest"}
@@ -57,7 +57,7 @@ func points(t *testing.T, srv *s3test.Server, id *age.X25519Identity) (map[strin
 			t.Fatalf("manifest: %v %+v", err, m)
 		}
 		var plain bytes.Buffer
-		if err := repository.Fetch(ctx, repository.BucketGetter(c, "b-r30", b), m, &plain, id); err != nil {
+		if err := repository.Fetch(ctx, repository.BucketGetter(c.Bucket("b-r30"), b), m, &plain, id); err != nil {
 			t.Fatal(err)
 		}
 		var index repository.BucketIndex
@@ -69,7 +69,7 @@ func points(t *testing.T, srv *s3test.Server, id *age.X25519Identity) (map[strin
 			var body []byte
 			for _, p := range o.Parts {
 				sealed, err := c.Get(ctx, "b-r60", ds.Prefix()+p.Name, 64<<20)
-				if err != nil || s3.Checksum(sealed) != p.SHA256 {
+				if err != nil || store.Checksum(sealed) != p.SHA256 {
 					t.Fatalf("part %s: %v", p.Name, err)
 				}
 				opened, err := repository.Open(sealed, id)

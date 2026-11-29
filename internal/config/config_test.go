@@ -9,7 +9,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/config"
 	"github.com/Yoink-Backup/yoink/internal/placement"
 	"github.com/Yoink-Backup/yoink/internal/placement/placementtest"
-	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // An identity's key directory holds one directory per site, each with the files access_key and secret_key: the hosting
@@ -21,7 +21,7 @@ func TestKeyReadsTheSitesDirectoryAsItIs(t *testing.T) {
 		_ = os.WriteFile(filepath.Join(dir, site, "access_key"), []byte(access+"\n"), 0o600)
 		_ = os.WriteFile(filepath.Join(dir, site, "secret_key"), []byte("secret-"+site+"\n"), 0o600)
 	}
-	for site, want := range map[string]s3.Credentials{
+	for site, want := range map[string]store.Credentials{
 		"region-a": {AccessKey: "KEY-A", SecretKey: "secret-region-a"},
 		"region-b": {AccessKey: "KEY-B@elsewhere", SecretKey: "secret-region-b"},
 	} {

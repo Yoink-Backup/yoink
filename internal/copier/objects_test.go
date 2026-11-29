@@ -13,6 +13,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 var lfs = repository.DataSet{Cluster: "steel", Namespace: "gitlab", Name: "lfs"}
@@ -37,13 +38,13 @@ func writeBucketRun(t *testing.T, srv *s3test.Server, run string, ids []string, 
 	for _, id := range fresh {
 		key, _ := lfs.ObjectPartKey(repository.ObjectPartName(id, 0))
 		body := []byte("age-encryption.org/v1 object " + id)
-		if err := c.Put(ctx, "a-r60", key, body, map[string]string{s3.HeaderChecksum: s3.Checksum(body), "If-None-Match": "*"}); err != nil {
+		if err := c.Put(ctx, "a-r60", key, body, map[string]string{s3.HeaderChecksum: store.Checksum(body), "If-None-Match": "*"}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	upload := func(ctx context.Context, name string, body []byte) error {
 		key, _ := lfs.ObjectKey(run, name)
-		return c.Put(ctx, "a-r30", key, body, map[string]string{s3.HeaderChecksum: s3.Checksum(body), "If-None-Match": "*"})
+		return c.Put(ctx, "a-r30", key, body, map[string]string{s3.HeaderChecksum: store.Checksum(body), "If-None-Match": "*"})
 	}
 	payload, err := repository.Write(ctx, bytes.NewReader([]byte(`{"objects":[]}`)), recipients, upload, 1000, "bucket-index")
 	if err != nil {
@@ -130,7 +131,7 @@ func TestAnObjectInTheBackupsRepositoryDoesNotCount(t *testing.T) {
 	bucketRun(t, srv, "20261125t040000z", []string{id}, nil)
 	key, _ := lfs.ObjectPartKey(repository.ObjectPartName(id, 0))
 	body := []byte("age-encryption.org/v1 object")
-	if err := srv.Client("region-a", "writer").Put(t.Context(), "a-r30", key, body, map[string]string{s3.HeaderChecksum: s3.Checksum(body)}); err != nil {
+	if err := srv.Client("region-a", "writer").Put(t.Context(), "a-r30", key, body, map[string]string{s3.HeaderChecksum: store.Checksum(body)}); err != nil {
 		t.Fatal(err)
 	}
 	res, _ := newCopier(t, srv).Once(t.Context())
@@ -199,7 +200,7 @@ func TestReplicaUsesSealedCountWhenTheTrailingPartIsMissing(t *testing.T) {
 	// A surviving remote part may close the set even when the source has lost its copy.
 	extra, _ := lfs.ObjectPartKey(repository.ObjectPartName(id, 1))
 	body := []byte("retained ciphertext")
-	if err := srv.Client("region-b", "copier").Put(t.Context(), "b-r60", extra, body, map[string]string{s3.HeaderChecksum: s3.Checksum(body)}); err != nil {
+	if err := srv.Client("region-b", "copier").Put(t.Context(), "b-r60", extra, body, map[string]string{s3.HeaderChecksum: store.Checksum(body)}); err != nil {
 		t.Fatal(err)
 	}
 	result, err = cp.Once(t.Context())

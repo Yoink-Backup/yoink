@@ -21,6 +21,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 	"github.com/Yoink-Backup/yoink/internal/worker"
 )
 
@@ -123,7 +124,7 @@ func gateway(t *testing.T) *worker.BucketSource {
 func stored(t *testing.T, target *worker.BucketSource) map[string]repository.BucketObject {
 	t.Helper()
 	endpoint := strings.TrimSuffix(target.Endpoint, "/")
-	c := s3.New(target.Region, func(bucket string) string { return endpoint + "/" + bucket }, s3.Credentials{AccessKey: target.AccessKey, SecretKey: target.SecretKey})
+	c := s3.New(target.Region, func(bucket string) string { return endpoint + "/" + bucket }, store.Credentials{AccessKey: target.AccessKey, SecretKey: target.SecretKey})
 	listed, err := c.List(context.Background(), target.Bucket, "")
 	if err != nil {
 		t.Fatal(err)
@@ -223,7 +224,7 @@ func TestARestoreWritesTheWholeSetStraightIntoAnObjectStore(t *testing.T) {
 func TestAnIntoWritesTheWholeSetIntoAnExistingEmptyBucketOfAnObjectStore(t *testing.T) {
 	target := gateway(t)
 	endpoint := strings.TrimSuffix(target.Endpoint, "/")
-	c := s3.New(target.Region, func(bucket string) string { return endpoint + "/" + bucket }, s3.Credentials{AccessKey: target.AccessKey, SecretKey: target.SecretKey})
+	c := s3.New(target.Region, func(bucket string) string { return endpoint + "/" + bucket }, store.Credentials{AccessKey: target.AccessKey, SecretKey: target.SecretKey})
 	if err := c.CreateBucket(context.Background(), target.Bucket); err != nil {
 		t.Fatal(err)
 	}

@@ -10,7 +10,7 @@ import (
 
 	"filippo.io/age"
 
-	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // Uploader stores one object of a backup's directory under its name (a part or the manifest), with its checksum, and
@@ -46,7 +46,7 @@ func Write(ctx context.Context, r io.Reader, recipients []age.Recipient, upload 
 		if upErr := upload(ctx, name, sealed); upErr != nil {
 			return Payload{}, upErr
 		}
-		p.Parts = append(p.Parts, Part{Name: name, Size: int64(len(sealed)), SHA256: s3.Checksum(sealed)})
+		p.Parts = append(p.Parts, Part{Name: name, Size: int64(len(sealed)), SHA256: store.Checksum(sealed)})
 		if read < partSize {
 			break
 		}

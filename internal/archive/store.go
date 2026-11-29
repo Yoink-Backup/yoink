@@ -18,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/uuid"
 
 	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // The answers of a Store that the API turns into Kubernetes' NotFound and AlreadyExists.
@@ -71,7 +72,7 @@ func (s Store) Put(ctx context.Context, log *StepLog) error {
 	}
 	if _, err := c.Head(ctx, s.Bucket, base+".json"); err == nil {
 		return ErrExists
-	} else if s3.StatusOf(err) != http.StatusNotFound {
+	} else if store.StatusOf(err) != http.StatusNotFound {
 		return err
 	}
 	var sealed bytes.Buffer
@@ -99,7 +100,7 @@ func (s Store) Put(ctx context.Context, log *StepLog) error {
 		return err
 	}
 	if err := c.Put(ctx, s.Bucket, base+".json", clear, map[string]string{s3.HeaderIfNoneMatch: "*"}); err != nil {
-		if s3.StatusOf(err) == http.StatusPreconditionFailed {
+		if store.StatusOf(err) == http.StatusPreconditionFailed {
 			return ErrExists
 		}
 		return err
@@ -144,7 +145,7 @@ func (s Store) Get(ctx context.Context, namespace, name string) (*StepLog, error
 	if err != nil {
 		return nil, fmt.Errorf("decrypt the log of %s/%s: %w", namespace, name, err)
 	}
-	plain, err := s3.ReadLimited(r, 2*MaxLog)
+	plain, err := store.ReadLimited(r, 2*MaxLog)
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +183,7 @@ func current(log *StepLog) {
 }
 
 func notFound(err error) error {
-	if s3.StatusOf(err) == http.StatusNotFound {
+	if store.StatusOf(err) == http.StatusNotFound {
 		return ErrNotFound
 	}
 	return err

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // A store's address names its buckets as S3 does by default, by host name, or by path when the store asks for it.
@@ -53,14 +54,14 @@ func TestTheFlagsNameEachRegionsStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := got.Client("region-b", s3.Credentials{AccessKey: "a", SecretKey: "s"})
+	c, err := got.Client("region-b", store.Credentials{AccessKey: "a", SecretKey: "s"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c.Region != "region-b" || c.ObjectURL("b", "k") != "https://s3.region-b.example.com/b/k" {
 		t.Errorf("client of region-b: %s %s", c.Region, c.ObjectURL("b", "k"))
 	}
-	if _, err := got.Client("region-c", s3.Credentials{}); err == nil || !strings.Contains(err.Error(), "--s3-endpoint") {
+	if _, err := got.Client("region-c", store.Credentials{}); err == nil || !strings.Contains(err.Error(), "--s3-endpoint") {
 		t.Errorf("a client of an unnamed region: %v", err)
 	}
 	if err := got.Require("region-a", "region-c"); err == nil || !strings.Contains(err.Error(), "region-c") {

@@ -1,0 +1,246 @@
+// Package storetest is the conformance suite every driver of internal/store passes: what the broker, the copier, the
+// reader and the drills rely on, run against a driver's backend (a stand-in or an emulator in the tests).
+package storetest
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Yoink-Backup/yoink/internal/store"
+)
+
+// Backend is a driver's store under test, empty, with what the suite cannot ask of the interface.
+type Backend struct {
+	// Store is the driver's store of an empty bucket that locks each object for LockDays from its write.
+	Store store.Store
+	// HTTP performs the grants.
+	HTTP *http.Client
+	// LockDays is the bucket's default lock; 0 when the backend (an emulator) cannot lock, so the suite skips the
+	// lock's checks.
+	LockDays int
+	// Versions says whether the backend keeps versions; false when an emulator cannot, so the suite skips the checks
+	// that read an object by its version.
+	Versions bool
+}
+
+// Run runs the suite.
+func Run(t *testing.T, b Backend) {
+	ctx := context.Background()
+	s := b.Store
+	caps := s.Capabilities()
+	if caps.Driver == "" || caps.MaxObject < 32<<20 || caps.LongestGrant < time.Hour {
+		t.Fatalf("capabilities %+v: a driver names itself, takes a 32 MiB part and grants for an hour at least", caps)
+	}
+	if missing := caps.Missing(store.Compliance); len(missing) > 0 {
+		t.Fatalf("the driver lacks %v", missing)
+	}
+
+	t.Run("put, get and head", func(t *testing.T) {
+		body := []byte("first part")
+		version, err := s.Put(ctx, "c/ns/ds/backups/run/data/00000.age", body, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.Get(ctx, "c/ns/ds/backups/run/data/00000.age", "", "", 1<<20)
+		if err != nil || !bytes.Equal(got, body) {
+			t.Fatalf("Get = %q, %v", got, err)
+		}
+		info, err := s.Head(ctx, "c/ns/ds/backups/run/data/00000.age", "")
+		if err != nil || info.Size != int64(len(body)) {
+			t.Fatalf("Head = %+v, %v", info, err)
+		}
+		if b.Versions && (version == "" || info.VersionID != version) {
+			t.Fatalf("Put named version %q, Head %q", version, info.VersionID)
+		}
+		if b.LockDays > 0 {
+			want := time.Now().AddDate(0, 0, b.LockDays)
+			if info.Lock.Mode != store.Compliance || info.Lock.Until.Sub(want).Abs() > time.Hour || info.Lock.LegalHold {
+				t.Fatalf("lock %+v, want COMPLIANCE until about %s", info.Lock, want)
+			}
+		}
+		if _, err := s.Get(ctx, "c/ns/ds/backups/run/data/00000.age", "", "", 3); err == nil {
+			t.Fatal("Get read more than its limit")
+		}
+	})
+
+	t.Run("a create of an existing object fails with 412", func(t *testing.T) {
+		if _, err := s.Put(ctx, "exists", []byte("one"), true); err != nil {
+			t.Fatal(err)
+		}
+		_, err := s.Put(ctx, "exists", []byte("two"), true)
+		if store.StatusOf(err) != http.StatusPreconditionFailed {
+			t.Fatalf("second create: %v, want 412", err)
+		}
+		got, _ := s.Get(ctx, "exists", "", "", 1<<20)
+		if string(got) != "one" {
+			t.Fatalf("the object reads %q after a refused create", got)
+		}
+	})
+
+	t.Run("a missing object is 404", func(t *testing.T) {
+		_, err := s.Get(ctx, "missing", "", "", 1<<20)
+		if store.StatusOf(err) != http.StatusNotFound {
+			t.Fatalf("Get: %v, want 404", err)
+		}
+		if _, err := s.Head(ctx, "missing", ""); store.StatusOf(err) != http.StatusNotFound {
+			t.Fatalf("Head: %v, want 404", err)
+		}
+	})
+
+	t.Run("lists and prefixes", func(t *testing.T) {
+		for _, k := range []string{"l/a/1", "l/a/2", "l/b/1", "l/c"} {
+			if _, err := s.Put(ctx, k, []byte(k), true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		objects, err := s.List(ctx, "l/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var keys []string
+		for _, o := range objects {
+			keys = append(keys, o.Key)
+			if o.Size != int64(len(o.Key)) || o.LastModified.IsZero() {
+				t.Errorf("listed %+v", o)
+			}
+		}
+		slices.Sort(keys)
+		if strings.Join(keys, ",") != "l/a/1,l/a/2,l/b/1,l/c" {
+			t.Fatalf("List = %v", keys)
+		}
+		prefixes, err := s.Prefixes(ctx, "l/")
+		slices.Sort(prefixes)
+		if err != nil || strings.Join(prefixes, ",") != "l/a/,l/b/" {
+			t.Fatalf("Prefixes = %v, %v", prefixes, err)
+		}
+		// a listing's ETag reads the object it listed
+		for _, o := range objects {
+			if o.ETag == "" {
+				continue
+			}
+			if got, err := s.Get(ctx, o.Key, "", o.ETag, 1<<20); err != nil || string(got) != o.Key {
+				t.Fatalf("Get under the listed ETag = %q, %v", got, err)
+			}
+		}
+	})
+
+	t.Run("open streams an object", func(t *testing.T) {
+		if _, err := s.Put(ctx, "stream", []byte("streamed"), true); err != nil {
+			t.Fatal(err)
+		}
+		r, err := s.Open(ctx, "stream", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		if got, _ := io.ReadAll(r); string(got) != "streamed" {
+			t.Fatalf("Open read %q", got)
+		}
+	})
+
+	t.Run("a granted create writes once and names its version", func(t *testing.T) {
+		body := []byte("sealed part")
+		g, err := s.GrantPut("granted", store.SumsOf(body), time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := store.Send(ctx, b.HTTP, g, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode/100 != 2 {
+			t.Fatalf("granted create: %d", resp.StatusCode)
+		}
+		if b.Versions && (g.VersionHeader == "" || resp.Header.Get(g.VersionHeader) == "") {
+			t.Fatalf("the granted create named no version in %q", g.VersionHeader)
+		}
+		if got, _ := s.Get(ctx, "granted", "", "", 1<<20); !bytes.Equal(got, body) {
+			t.Fatalf("granted object reads %q", got)
+		}
+		again, err := s.GrantPut("granted", store.SumsOf([]byte("other")), time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err = store.Send(ctx, b.HTTP, again, []byte("other"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode/100 == 2 {
+			t.Fatal("a granted create replaced an existing object")
+		}
+		if got, _ := s.Get(ctx, "granted", "", "", 1<<20); !bytes.Equal(got, body) {
+			t.Fatalf("granted object reads %q after a second grant", got)
+		}
+	})
+
+	t.Run("a granted create checks its body", func(t *testing.T) {
+		g, err := s.GrantPut("checked", store.SumsOf([]byte("what was sealed")), time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := store.Send(ctx, b.HTTP, g, []byte("something else"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode/100 == 2 {
+			t.Fatal("a granted create took a body its checksum does not match")
+		}
+	})
+
+	t.Run("a granted read reads the object", func(t *testing.T) {
+		version, err := s.Put(ctx, "read", []byte("to be read"), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !b.Versions {
+			version = ""
+		}
+		g, err := s.GrantGet("read", version, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := store.Send(ctx, b.HTTP, g, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		got, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != http.StatusOK || string(got) != "to be read" {
+			t.Fatalf("granted read: %d %q", resp.StatusCode, got)
+		}
+		if _, err := s.GrantGet("read", "", 30*24*time.Hour); err == nil {
+			t.Fatal("a grant of 30 days was signed")
+		}
+	})
+
+	t.Run("versions", func(t *testing.T) {
+		if !b.Versions {
+			t.Skip("the backend keeps no versions")
+		}
+		version, err := s.Put(ctx, "v/one", []byte("versioned"), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		versions, err := s.ListVersions(ctx, "v/")
+		if err != nil || len(versions) != 1 || versions[0].VersionID != version || !versions[0].Latest || versions[0].Size != 9 {
+			t.Fatalf("ListVersions = %+v, %v", versions, err)
+		}
+		got, err := s.Get(ctx, "v/one", version, "", 1<<20)
+		if err != nil || string(got) != "versioned" {
+			t.Fatalf("Get by version = %q, %v", got, err)
+		}
+		info, err := s.Head(ctx, "v/one", version)
+		if err != nil || info.VersionID != version {
+			t.Fatalf("Head by version = %+v, %v", info, err)
+		}
+	})
+}

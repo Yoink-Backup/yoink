@@ -14,7 +14,7 @@ import (
 	"filippo.io/age"
 
 	"github.com/Yoink-Backup/yoink/internal/repository"
-	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // The drill's paths: the namespace's key of an archive bucket's data set, and the grant of its record.
@@ -149,7 +149,7 @@ func (c *DrillClient) call(ctx context.Context, path string, in DrillRequest, ou
 		return fmt.Errorf("the broker: %w", err)
 	}
 	defer resp.Body.Close()
-	data, err := s3.ReadLimited(resp.Body, 1<<20)
+	data, err := store.ReadLimited(resp.Body, 1<<20)
 	if err != nil {
 		return err
 	}
@@ -169,8 +169,8 @@ func (c *DrillClient) Identity(ctx context.Context, namespace, dataSet string) (
 }
 
 // Record asks for the grant of the record of a drill's run, whose body has the given SHA-256 (base64).
-func (c *DrillClient) Record(ctx context.Context, namespace, dataSet, run, sha256 string) (s3.Grant, error) {
-	var g s3.Grant
+func (c *DrillClient) Record(ctx context.Context, namespace, dataSet, run, sha256 string) (store.Grant, error) {
+	var g store.Grant
 	err := c.call(ctx, DrillRecordPath, DrillRequest{Namespace: namespace, DataSet: dataSet, Run: run, SHA256: sha256}, &g)
 	return g, err
 }
@@ -178,11 +178,11 @@ func (c *DrillClient) Record(ctx context.Context, namespace, dataSet, run, sha25
 // WriteRecord stores a drill's record of a run in the records' repository: the broker's grant, then the upload with
 // upload, which reaches the object storage.
 func (c *DrillClient) WriteRecord(ctx context.Context, upload *http.Client, namespace, dataSet, run string, body []byte) error {
-	g, err := c.Record(ctx, namespace, dataSet, run, s3.Checksum(body))
+	g, err := c.Record(ctx, namespace, dataSet, run, store.Checksum(body))
 	if err != nil {
 		return err
 	}
-	resp, err := s3.Send(ctx, upload, g, body)
+	resp, err := store.Send(ctx, upload, g, body)
 	if err != nil {
 		return err
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/config"
 	"github.com/Yoink-Backup/yoink/internal/placement/placementtest"
 	"github.com/Yoink-Backup/yoink/internal/reader"
+	"github.com/Yoink-Backup/yoink/internal/s3"
 )
 
 // sourcesSpec is the two-site placement with an archive bucket's plan logs, whose bucket lies at region-a.
@@ -36,7 +37,7 @@ func TestEachSiteIsReadWithItsOwnKey(t *testing.T) {
 		_ = os.WriteFile(filepath.Join(dir, site, "access_key"), []byte(access+"\n"), 0o600)
 		_ = os.WriteFile(filepath.Join(dir, site, "secret_key"), []byte("s\n"), 0o600)
 	}
-	locations, err := reader.Locations(platform, placementtest.Read(t, sourcesSpec()), storeClient(dir))
+	locations, err := reader.Locations(platform, placementtest.Read(t, sourcesSpec()), openStore(dir))
 	if err != nil || len(locations) != 2 {
 		t.Fatalf("locations %+v: %v", locations, err)
 	}
@@ -46,12 +47,12 @@ func TestEachSiteIsReadWithItsOwnKey(t *testing.T) {
 			if target.Store.Bucket == "archive" {
 				want = "key-logs"
 			}
-			if got := target.Client.Creds.AccessKey; got != want {
+			if got := target.Client.(*s3.Bucket).Client.Creds.AccessKey; got != want {
 				t.Errorf("%s/%s is read with %s, not %s", l.Name, target.Store.Bucket, got, want)
 			}
 		}
 	}
-	if _, err := reader.Locations(platform, placementtest.Read(t, sourcesSpec()), storeClient(t.TempDir())); err == nil {
+	if _, err := reader.Locations(platform, placementtest.Read(t, sourcesSpec()), openStore(t.TempDir())); err == nil {
 		t.Fatal("a key directory without the sites' keys")
 	}
 }

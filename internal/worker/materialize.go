@@ -23,6 +23,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/failure"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // A Restore's materialize step puts one object set of its point back: every version the point's object index names,
@@ -261,7 +262,7 @@ func (j *Job) destination(ctx context.Context, in MaterializeInput) (func(contex
 		}
 		h, err := dst.Head(ctx, in.Target.Bucket, o.Key)
 		if err != nil {
-			return s3.Keyless(err)
+			return store.Keyless(err)
 		}
 		return holds(o, h, -1)
 	}, func() {}, nil
@@ -271,7 +272,7 @@ func (j *Job) destination(ctx context.Context, in MaterializeInput) (func(contex
 func readBack(ctx context.Context, dst *s3.Client, bucket string, o repository.BucketObject) error {
 	body, h, err := dst.OpenVersionHeaders(ctx, bucket, o.Key, "")
 	if err != nil {
-		return s3.Keyless(err)
+		return store.Keyless(err)
 	}
 	defer body.Close()
 	whole := sha256.New()
@@ -464,7 +465,7 @@ func (j *Job) writeObject(ctx context.Context, root *os.Root, point string, o re
 	return f.Sync()
 }
 
-// pathless drops the path of a file system error, which names the object's key, as s3.Keyless does for a request's.
+// pathless drops the path of a file system error, which names the object's key, as store.Keyless does for a request's.
 func pathless(err error) error {
 	var p *os.PathError
 	if errors.As(err, &p) {

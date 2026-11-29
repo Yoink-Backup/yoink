@@ -15,6 +15,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 var ds = repository.DataSet{Cluster: "steel", Namespace: "web-app", Name: "web-app-postgresql"}
@@ -53,7 +54,7 @@ func setupFormat(t *testing.T, format string) *fixture {
 		for _, run := range []string{"20261123t040000z", "20261124t040000z"} {
 			upload := func(ctx context.Context, name string, body []byte) error {
 				key, _ := ds.ObjectKey(run, name)
-				return c.Put(ctx, "repo-"+region, key, body, map[string]string{s3.HeaderChecksum: s3.Checksum(body)})
+				return c.Put(ctx, "repo-"+region, key, body, map[string]string{s3.HeaderChecksum: store.Checksum(body)})
 			}
 			payload, err := repository.Write(ctx, bytes.NewReader(plain), recipients, upload, 2048, format)
 			if err != nil {
@@ -70,7 +71,7 @@ func setupFormat(t *testing.T, format string) *fixture {
 	f.env = &offline.Env{
 		In: strings.NewReader(""), Out: f.out, Err: f.errOut, Version: "test",
 		Now: func() time.Time { return time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC) },
-		Client: func(region string, _ func(string) string, creds s3.Credentials) *s3.Client {
+		Client: func(region string, _ func(string) string, creds store.Credentials) *s3.Client {
 			c := srv.Client(region, creds.AccessKey)
 			c.Creds = creds
 			return c
@@ -192,7 +193,7 @@ func TestTheKeyIsUsedAsItIsAndABucketIsOnlyItsRegionAndName(t *testing.T) {
 	f := setup(t)
 	var used []string
 	client := f.env.Client
-	f.env.Client = func(region string, endpoint func(string) string, creds s3.Credentials) *s3.Client {
+	f.env.Client = func(region string, endpoint func(string) string, creds store.Credentials) *s3.Client {
 		used = append(used, creds.AccessKey)
 		return client(region, endpoint, creds)
 	}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/offline"
 	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 func TestOfflineGenericStoreUsesItsOwnEndpointAndCredentialBinding(t *testing.T) {
@@ -30,7 +31,7 @@ func TestOfflineGenericStoreUsesItsOwnEndpointAndCredentialBinding(t *testing.T)
 	var out, errs bytes.Buffer
 	env := &offline.Env{Now: time.Now, Out: &out, Err: &errs, Getenv: func(name string) string {
 		return map[string]string{"YOINK_STORE_DR_ACCESS_KEY": "test-reader", "YOINK_STORE_DR_SECRET_KEY": "one-use"}[name]
-	}, Client: func(region string, endpoint func(string) string, c s3.Credentials) *s3.Client {
+	}, Client: func(region string, endpoint func(string) string, c store.Credentials) *s3.Client {
 		client := s3.New(region, endpoint, c)
 		client.HTTP = srv.Client()
 		return client

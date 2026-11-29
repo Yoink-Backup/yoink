@@ -7,7 +7,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/archivebucket"
 	"github.com/Yoink-Backup/yoink/internal/config"
 	"github.com/Yoink-Backup/yoink/internal/placement"
-	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // pollArchive measures an archive bucket in its own bucket, with a client of the bucket's site: when its newest object
@@ -24,16 +24,16 @@ func (r *Reader) pollArchive(ctx context.Context, l Location, t Target, seen map
 		interval: map[string]float64{}, wrong: map[string]float64{}, unread: map[string]int64{}, found: map[string]bool{ds: true},
 		records: map[string]recordOf{}, tiers: map[string]string{},
 	}
-	dirs, err := client.Prefixes(ctx, a.store.Bucket, a.Prefix)
+	dirs, err := client.Prefixes(ctx, a.Prefix)
 	if err != nil {
 		return nil, false, err
 	}
 	today := r.Now().UTC().Truncate(24 * time.Hour)
 	var newest time.Time
-	var listed []s3.Version
+	var listed []store.Version
 	for _, dir := range dirs {
 		for _, date := range []time.Time{today.Add(-24 * time.Hour), today} {
-			versions, err := client.ListVersions(ctx, a.store.Bucket, archivebucket.DatePrefix(dir, date))
+			versions, err := client.ListVersions(ctx, archivebucket.DatePrefix(dir, date))
 			if err != nil {
 				return nil, false, err
 			}
@@ -82,11 +82,11 @@ type archive struct {
 }
 
 // earlierNewest is the newest arrival under the newest date before yesterday that holds a version, within the scan.
-func earlierNewest(ctx context.Context, client *s3.Client, a archive, dirs []string, today time.Time) (time.Time, error) {
+func earlierNewest(ctx context.Context, client store.Store, a archive, dirs []string, today time.Time) (time.Time, error) {
 	for back := 2; back <= archivebucket.ScanDays; back++ {
 		var newest time.Time
 		for _, dir := range dirs {
-			versions, err := client.ListVersions(ctx, a.store.Bucket, archivebucket.DatePrefix(dir, today.AddDate(0, 0, -back)))
+			versions, err := client.ListVersions(ctx, archivebucket.DatePrefix(dir, today.AddDate(0, 0, -back)))
 			if err != nil {
 				return time.Time{}, err
 			}

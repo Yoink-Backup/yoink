@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // Actions a bucket policy grants an access key.
@@ -118,7 +119,7 @@ func (s *Server) Endpoint(bucket string) string { return s.URL + "/" + bucket }
 
 // Client is a client of a region of this stand-in with a key.
 func (s *Server) Client(region, access string) *s3.Client {
-	c := s3.New(region, s.Endpoint, s3.Credentials{AccessKey: access, SecretKey: s.Secrets[access]})
+	c := s3.New(region, s.Endpoint, store.Credentials{AccessKey: access, SecretKey: s.Secrets[access]})
 	c.HTTP = s.Server.Client()
 	c.Now = s.Now
 	return c

@@ -23,8 +23,8 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/metrics"
 	"github.com/Yoink-Backup/yoink/internal/placement"
 	"github.com/Yoink-Backup/yoink/internal/placement/placementtest"
-	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
+	"github.com/Yoink-Backup/yoink/internal/store"
 	"github.com/Yoink-Backup/yoink/internal/worker"
 )
 
@@ -110,10 +110,10 @@ func setupWith(t *testing.T, spec placementtest.Spec) *stand {
 		},
 		Reviewer: accounts{"copier": "backup/backup-copier", "drill": "backup/backup-drill"},
 		Now:      func() time.Time { return now },
-		Client: func(region string, creds s3.Credentials) *s3.Client {
-			c := srv.Client(region, creds.AccessKey)
+		Open: func(bucket string, creds store.Credentials) (store.Store, error) {
+			c := srv.Client("region-a", creds.AccessKey)
 			c.Creds = creds
-			return c
+			return c.Bucket(bucket), nil
 		},
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
@@ -130,7 +130,9 @@ func setupWith(t *testing.T, spec placementtest.Spec) *stand {
 	}
 	c := &copier.Copier{
 		Platform: platform, Placement: placementtest.Read(t, spec),
-		Client:     func(_ string, st placement.Store) (*s3.Client, error) { return srv.Client(st.Region, "copier"), nil },
+		Store: func(_ string, st placement.Store) (store.Store, error) {
+			return srv.Client(st.Region, "copier").Bucket(st.Bucket), nil
+		},
 		Recipients: &broker.RecipientsClient{URL: s.broker.URL, TokenFile: filepath.Join(s.tokens, "copier"), HTTP: s.broker.Client()},
 		ScanDays:   1, Now: func() time.Time { return now }, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
@@ -142,7 +144,9 @@ func setupWith(t *testing.T, spec placementtest.Spec) *stand {
 
 func (s *stand) drill(out io.Writer) *archivedrill.Drill {
 	return &archivedrill.Drill{
-		Cluster: "lab", Client: func(_ string, st placement.Store) (*s3.Client, error) { return s.srv.Client(st.Region, "reader"), nil },
+		Cluster: "lab", Store: func(_ string, st placement.Store) (store.Store, error) {
+			return s.srv.Client(st.Region, "reader").Bucket(st.Bucket), nil
+		},
 		Broker: &broker.DrillClient{URL: s.broker.URL, TokenFile: filepath.Join(s.tokens, "drill"), HTTP: s.broker.Client()},
 		HTTP:   s.srv.Server.Client(), Version: "test", Now: func() time.Time { return s.now.Add(time.Minute) }, Out: out,
 	}

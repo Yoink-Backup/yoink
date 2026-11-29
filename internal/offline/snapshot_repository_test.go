@@ -16,8 +16,8 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/offline"
 	"github.com/Yoink-Backup/yoink/internal/placement"
 	"github.com/Yoink-Backup/yoink/internal/placement/placementtest"
-	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 type escrowAndNamespace struct{ escrow, namespace *age.X25519Identity }
@@ -43,8 +43,10 @@ func TestASnapshotRepositorysCopyIsRestoredFileByFileWithTheEscrowedKey(t *testi
 		Platform: config.Platform{Cluster: "lab", SnapshotRepositories: []config.SnapshotRepository{
 			{Namespace: "search", Name: "snapshots", Tier: "search", Prefix: "repo/", Latest: "index.latest"},
 		}},
-		Placement:  placementtest.Read(t, spec),
-		Client:     func(_ string, st placement.Store) (*s3.Client, error) { return f.srv.Client(st.Region, "writer"), nil },
+		Placement: placementtest.Read(t, spec),
+		Store: func(_ string, st placement.Store) (store.Store, error) {
+			return f.srv.Client(st.Region, "writer").Bucket(st.Bucket), nil
+		},
 		Recipients: escrowAndNamespace{f.escrow, namespace},
 		Now:        func() time.Time { return when.Add(time.Hour) }, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}

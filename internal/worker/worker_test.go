@@ -22,8 +22,8 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/broker"
 	"github.com/Yoink-Backup/yoink/internal/metrics"
-	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
+	"github.com/Yoink-Backup/yoink/internal/store"
 	"github.com/Yoink-Backup/yoink/internal/worker"
 )
 
@@ -52,7 +52,7 @@ type platform struct {
 	server  *broker.Server
 	escrow  *age.X25519Identity
 	master  []byte
-	grants  []s3.Grant
+	grants  []store.Grant
 	grantMu sync.Mutex
 }
 
@@ -85,10 +85,10 @@ func start(t *testing.T) *platform {
 		},
 		Reviewer: reviewer{},
 		Now:      time.Now,
-		Client: func(region string, creds s3.Credentials) *s3.Client {
-			c := p.srv.Client(region, creds.AccessKey)
+		Open: func(bucket string, creds store.Credentials) (store.Store, error) {
+			c := p.srv.Client("region-a", creds.AccessKey)
 			c.Creds = creds
-			return c
+			return c.Bucket(bucket), nil
 		},
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
@@ -100,7 +100,7 @@ func start(t *testing.T) *platform {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, r)
 		if rec.Code == http.StatusOK && r.URL.Path == "/v1/upload" {
-			var g s3.Grant
+			var g store.Grant
 			_ = json.Unmarshal(rec.Body.Bytes(), &g)
 			p.grantMu.Lock()
 			p.grants = append(p.grants, g)
@@ -141,11 +141,11 @@ func call(t *testing.T, p *platform, token, path string, body any) (int, string)
 	return resp.StatusCode, string(answer)
 }
 
-func objects(srv *s3test.Server, bucket string) []s3.Object {
-	var out []s3.Object
+func objects(srv *s3test.Server, bucket string) []store.Object {
+	var out []store.Object
 	for _, k := range srv.Keys(bucket) {
 		o := srv.Object(bucket, k)
-		out = append(out, s3.Object{Key: k, Size: int64(len(o.Body)), LastModified: o.LastModified})
+		out = append(out, store.Object{Key: k, Size: int64(len(o.Body)), LastModified: o.LastModified})
 	}
 	return out
 }

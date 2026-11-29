@@ -23,6 +23,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // Bucket is the test bucket's name.
@@ -83,8 +84,10 @@ func Points(t *testing.T) (*archive.Points, *s3test.Server, DataSets) {
 	return &archive.Points{
 		Cluster:      Cluster,
 		Repositories: []archive.Repository{{Site: "region-a", Bucket: PointsA}, {Site: "region-b", Bucket: PointsB}},
-		Client:       func(region string) (*s3.Client, error) { return srv.Client(region, CatalogKey), nil },
-		DataSets:     exist,
+		Open: func(site, bucket string) (store.Store, error) {
+			return srv.Client(site, CatalogKey).Bucket(bucket), nil
+		},
+		DataSets: exist,
 	}, srv, exist
 }
 
@@ -114,7 +117,7 @@ func Seed(t *testing.T, srv *s3test.Server, bucket string, p Point) string {
 		Finished: started.Add(90 * time.Second), Program: "v0.24.0", Engine: map[string]string{"server": "17"},
 		Recipients: []string{"age1lab"},
 		Payload: repository.Payload{Format: repository.PointArchive, Size: 4096, SHA256: base64.StdEncoding.EncodeToString(make([]byte, 32)),
-			Parts: []repository.Part{{Name: repository.PartName(0), Size: int64(len(part)), SHA256: s3.Checksum(part)}}},
+			Parts: []repository.Part{{Name: repository.PartName(0), Size: int64(len(part)), SHA256: store.Checksum(part)}}},
 		Checks: map[string]string{},
 	}
 	at := started.Add(2 * time.Minute)

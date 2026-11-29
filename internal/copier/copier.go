@@ -33,18 +33,18 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/config"
 	"github.com/Yoink-Backup/yoink/internal/placement"
 	"github.com/Yoink-Backup/yoink/internal/repository"
-	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // Copier copies one cluster's points along their plans.
 type Copier struct {
 	Platform  config.Platform
 	Placement placement.Placement
-	// Client is a client of a store with the copier's key of a site: the store's own site for the copies, an archive
+	// Store opens a store with the copier's key of a site: the store's own site for the copies, an archive
 	// bucket's or a snapshot repository's source site for its source.
-	Client func(site string, store placement.Store) (*s3.Client, error)
-	Log    *slog.Logger
-	Now    func() time.Time // nil uses the current time
+	Store func(site string, st placement.Store) (store.Store, error)
+	Log   *slog.Logger
+	Now   func() time.Time // nil uses the current time
 	// Recipients names the recipients of the archive buckets' and snapshot repositories' copies: the cluster's broker.
 	Recipients RecipientSource
 	// ScanDays is how far back an archive bucket's copy looks (0: archivebucket.ScanDays).
@@ -179,7 +179,7 @@ func (c *Copier) madeFrom(plan placement.Plan, from placement.Copy) placement.Co
 // listing is one store's objects below the cluster's prefix.
 type listing struct {
 	mu      sync.Mutex // the object workers' writes
-	client  *s3.Client
+	client  store.Store
 	store   placement.Store
 	objects map[string]time.Time // key => when it was written there
 	sorted  []string             // the listed keys, sorted once (below)
@@ -224,11 +224,11 @@ func (c *Copier) list(ctx context.Context, site string, st placement.Store) (*li
 	if l, ok := c.listings[st.Name]; ok {
 		return l, nil
 	}
-	client, err := c.Client(site, st)
+	client, err := c.Store(site, st)
 	if err != nil {
 		return nil, fmt.Errorf("store %s: %w", st.Name, err)
 	}
-	objects, err := client.List(ctx, st.Bucket, c.Platform.Cluster+"/")
+	objects, err := client.List(ctx, c.Platform.Cluster+"/")
 	if err != nil {
 		return nil, fmt.Errorf("list %s: %w", st.Bucket, err)
 	}
@@ -304,7 +304,7 @@ func (c *Copier) copyPoints(ctx context.Context, plan placement.Plan, cp placeme
 
 // parseBackupDir reads a manifest's key into its backup's directory: <cluster>/<ns>/<data set>/backups/<date>/<run>/.
 func parseBackupDir(key string) (repository.Backup, bool) {
-	b := repository.Catalog([]s3.Object{{Key: key}})
+	b := repository.Catalog([]store.Object{{Key: key}})
 	for _, backups := range b {
 		if len(backups) == 1 {
 			return backups[0], true
@@ -390,7 +390,7 @@ func (c *Copier) copyFrom(ctx context.Context, cp placement.Copy, dst *listing, 
 			return Result{Waiting: 1}, nil
 		}
 	}
-	data, err := s.l.client.Get(ctx, s.l.store.Bucket, key, 4<<20)
+	data, err := s.l.client.Get(ctx, key, "", "", 4<<20)
 	if err != nil {
 		return Result{Failed: 1}, err
 	}
@@ -422,14 +422,14 @@ func (c *Copier) copyObject(ctx context.Context, src, dst *listing, key string, 
 	given := body != nil
 	if body == nil {
 		var err error
-		body, err = src.client.Get(ctx, src.store.Bucket, key, repository.PartSize+1<<20)
+		body, err = src.client.Get(ctx, key, "", "", repository.PartSize+1<<20)
 		if err != nil {
 			c.Log.Warn("read failed", "store", src.store.Name, "key", key, "error", err.Error())
 			return err
 		}
 	}
 	before := c.now()
-	present, err := putOnce(ctx, dst.client, dst.store.Bucket, key, body)
+	present, err := putOnce(ctx, dst.client, key, body)
 	if err != nil {
 		c.Log.Warn("copy failed", "store", dst.store.Name, "key", key, "error", err.Error())
 		return err
@@ -451,7 +451,7 @@ func (c *Copier) manifest(ctx context.Context, l *listing, key string) (*reposit
 	if m, ok := c.manifests[key]; ok {
 		return m, nil
 	}
-	data, err := l.client.Get(ctx, l.store.Bucket, key, 4<<20)
+	data, err := l.client.Get(ctx, key, "", "", 4<<20)
 	if err != nil {
 		return nil, err
 	}

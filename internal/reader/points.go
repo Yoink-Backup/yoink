@@ -8,7 +8,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/repository"
-	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 type cachedManifest struct {
@@ -31,10 +31,10 @@ func visibility(state string) float64 {
 type pointListing struct {
 	reader     *Reader
 	location   Location
-	client     *s3.Client
+	client     store.Store
 	bucket     string
-	objects    map[string]s3.Object
-	stored     map[string]s3.Object // the objects repository's listing in this location; nil when it was not listed
+	objects    map[string]store.Object
+	stored     map[string]store.Object // the objects repository's listing in this location; nil when it was not listed
 	runs       []repository.Backup
 	counts     map[string]int
 	witnessErr error
@@ -43,7 +43,7 @@ type pointListing struct {
 var errManifestRead = errors.New("manifest read failed")
 
 func serviceReadFailure(err error) bool {
-	code := s3.StatusOf(err)
+	code := store.StatusOf(err)
 	return errors.Is(err, errManifestRead) && (code == 0 || code == http.StatusRequestTimeout || code == http.StatusTooManyRequests || code >= 500)
 }
 
@@ -63,7 +63,7 @@ func (s *pointListing) manifest(ctx context.Context, b repository.Backup, cacheO
 	if cacheOnly {
 		return nil, errors.New("manifest has no matching cached content")
 	}
-	data, err := s.client.GetIfMatch(ctx, s.bucket, key, tag, 4<<20)
+	data, err := s.client.Get(ctx, key, "", tag, 4<<20)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errManifestRead, err)
 	}

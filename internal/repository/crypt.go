@@ -14,7 +14,7 @@ import (
 
 	"filippo.io/age"
 
-	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // Header is how every part begins: an age file's first line.
@@ -127,10 +127,10 @@ func ReadIdentity(text string) (*age.X25519Identity, error) {
 // Getter reads one object of a backup's directory by its name in it (a part or the manifest).
 type Getter func(ctx context.Context, name string) ([]byte, error)
 
-// BucketGetter reads a backup's objects with a key.
-func BucketGetter(c *s3.Client, bucket string, b Backup) Getter {
+// BucketGetter reads a backup's objects from a store.
+func BucketGetter(s store.Store, b Backup) Getter {
 	return func(ctx context.Context, name string) ([]byte, error) {
-		return c.Get(ctx, bucket, b.Dir+name, PartSize+1<<20)
+		return s.Get(ctx, b.Dir+name, "", "", PartSize+1<<20)
 	}
 }
 
@@ -145,7 +145,7 @@ func Fetch(ctx context.Context, get Getter, m *Manifest, w io.Writer, identities
 		if err != nil {
 			return fmt.Errorf("fetch %s: %w", p.Name, err)
 		}
-		if int64(len(sealed)) != p.Size || s3.Checksum(sealed) != p.SHA256 {
+		if int64(len(sealed)) != p.Size || store.Checksum(sealed) != p.SHA256 {
 			return fmt.Errorf("%s does not match its size and SHA-256 in the manifest", p.Name)
 		}
 		if !bytes.HasPrefix(sealed, []byte(Header)) {

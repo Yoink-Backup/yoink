@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // Requests side by side to one store keep their connections: the age reader reads many object locks at once, and a
@@ -29,7 +30,7 @@ func TestParallelRequestsKeepTheirConnections(t *testing.T) {
 	defer srv.Close()
 	const parallel = 16
 	for range 3 {
-		c := s3.New("region-a", func(bucket string) string { return srv.URL + "/" + bucket }, s3.Credentials{AccessKey: "a", SecretKey: "s"})
+		c := s3.New("region-a", func(bucket string) string { return srv.URL + "/" + bucket }, store.Credentials{AccessKey: "a", SecretKey: "s"})
 		var wg sync.WaitGroup
 		for range parallel {
 			wg.Go(func() {

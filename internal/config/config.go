@@ -17,7 +17,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/placement"
 	"github.com/Yoink-Backup/yoink/internal/repository"
-	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // ArchiveBucket is a locked bucket of another writer that only ever adds objects, below Prefix one directory per source
@@ -209,9 +209,9 @@ func (p Platform) Sources(pl placement.Placement) ([]Source, error) {
 // directory holds one directory per site, a site of its stores or an archive bucket's source site, each with the
 // files, as the hosting composes them; the program uses a key as it is. It is read at every use, so a rotated key needs
 // no restart.
-func Key(dir, site string) (s3.Credentials, error) {
+func Key(dir, site string) (store.Credentials, error) {
 	if site == "" || strings.ContainsAny(site, `/\`) || site == "." || site == ".." {
-		return s3.Credentials{}, fmt.Errorf("no key directory for site %q", site)
+		return store.Credentials{}, fmt.Errorf("no key directory for site %q", site)
 	}
 	read := func(name string) (string, error) {
 		b, err := os.ReadFile(filepath.Join(dir, site, name))
@@ -219,13 +219,13 @@ func Key(dir, site string) (s3.Credentials, error) {
 	}
 	access, err := read("access_key")
 	if err != nil {
-		return s3.Credentials{}, fmt.Errorf("the key of site %s: %w", site, err)
+		return store.Credentials{}, fmt.Errorf("the key of site %s: %w", site, err)
 	}
 	secret, err := read("secret_key")
 	if err != nil {
-		return s3.Credentials{}, fmt.Errorf("the key of site %s: %w", site, err)
+		return store.Credentials{}, fmt.Errorf("the key of site %s: %w", site, err)
 	}
-	return s3.Credentials{AccessKey: access, SecretKey: secret}, nil
+	return store.Credentials{AccessKey: access, SecretKey: secret}, nil
 }
 
 // RetainUntil is the lock of an object written at t in a store that locks for days.

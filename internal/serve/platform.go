@@ -33,7 +33,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/pointdrill"
 	"github.com/Yoink-Backup/yoink/internal/reader"
 	"github.com/Yoink-Backup/yoink/internal/repository"
-	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // metricsServer serves a registry on addr until ctx ends, in the background, and the further GET routes given.
@@ -90,7 +90,7 @@ func runCopier(ctx context.Context, args []string, out io.Writer, log *slog.Logg
 	if err != nil {
 		return err
 	}
-	c := &copier.Copier{Platform: p, Placement: pl, Client: storeClient(*keyDir), Log: log, Program: version, ObjectWorkers: *workers}
+	c := &copier.Copier{Platform: p, Placement: pl, Store: openStore(*keyDir), Log: log, Program: version, ObjectWorkers: *workers}
 	if *budget > 0 {
 		c.Deadline = time.Now().Add(*budget)
 	}
@@ -148,15 +148,15 @@ func renderedPlacement(path string, p config.Platform) (placement.Placement, err
 	return placement.FromObjects(objects, p.Options())
 }
 
-// storeClient is a client of a store with an identity's key of a site (config.Key), read at each call, so a rotated
-// key needs no restart.
-func storeClient(keyDir string) func(site string, st placement.Store) (*s3.Client, error) {
-	return func(site string, st placement.Store) (*s3.Client, error) {
+// openStore opens a store with an identity's key of a site (config.Key), read at each call, so a rotated key needs no
+// restart.
+func openStore(keyDir string) func(site string, st placement.Store) (store.Store, error) {
+	return func(site string, st placement.Store) (store.Store, error) {
 		key, err := config.Key(keyDir, site)
 		if err != nil {
 			return nil, err
 		}
-		return st.Client(key)
+		return st.Open(key)
 	}
 }
 
@@ -194,7 +194,7 @@ func runReader(ctx context.Context, args []string, log *slog.Logger) error {
 			}
 			// a store whose key cannot be read stays in its location, unlisted (reader.Target.Err)
 			r.Placement = pl
-			r.Locations, err = reader.Locations(p, pl, storeClient(*keyDir))
+			r.Locations, err = reader.Locations(p, pl, openStore(*keyDir))
 		}
 		if err != nil {
 			log.Error("the placement or the reader's keys", "error", err.Error())
@@ -243,7 +243,7 @@ func runArchiveDrill(ctx context.Context, args []string, out io.Writer, version 
 	errs := []error{err}
 	httpClient := &http.Client{Timeout: 5 * time.Minute}
 	d := &archivedrill.Drill{
-		Cluster: p.Cluster, Client: storeClient(*keyDir),
+		Cluster: p.Cluster, Store: openStore(*keyDir),
 		Broker: &broker.DrillClient{URL: *brokerURL, TokenFile: *tokenFile, HTTP: &http.Client{Timeout: 30 * time.Second}},
 		HTTP:   httpClient, Version: version, Now: time.Now, Out: out,
 	}
@@ -302,18 +302,17 @@ func runPointDrill(ctx context.Context, phase string, args []string, out io.Writ
 	if !ok {
 		return fmt.Errorf("plan %s has no copy the copier writes", plan.Name)
 	}
-	remote, err := storeClient(*keyDir)(cp.Site.Name, cp.Store)
+	points, err := openStore(*keyDir)(cp.Site.Name, cp.Store)
 	if err != nil {
 		return fmt.Errorf("the reader key: %w", err)
 	}
 	// the site's objects store is a store of its own, whose endpoint, region and addressing may differ
-	objects, err := storeClient(*keyDir)(cp.Site.Name, cp.Site.Objects)
+	objects, err := openStore(*keyDir)(cp.Site.Name, cp.Site.Objects)
 	if err != nil {
 		return fmt.Errorf("the reader key: %w", err)
 	}
 	d := &pointdrill.Drill{
-		DataSet: repository.DataSet{Cluster: p.Cluster, Namespace: namespace, Name: name}, Remote: remote,
-		Points: cp.Store.Bucket, ObjectsClient: objects, Objects: cp.Site.Objects.Bucket,
+		DataSet: repository.DataSet{Cluster: p.Cluster, Namespace: namespace, Name: name}, Points: points, Objects: objects,
 		Broker: &broker.DrillClient{URL: *brokerURL, TokenFile: *tokenFile, HTTP: &http.Client{Timeout: 30 * time.Second}},
 		HTTP:   &http.Client{Timeout: 5 * time.Minute}, Version: version, Now: time.Now, Out: out,
 	}

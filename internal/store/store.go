@@ -1,0 +1,259 @@
+// Package store is the interface between the backup platform and the write-once object storage that holds its
+// repositories. A Store is one bucket (or container) of one backend, reached with one key, and a driver per backend
+// kind implements it: internal/s3 for S3-compatible object storage with Object Lock, and further drivers for other
+// backends. The broker, the copier, the reader and the drills use only this interface, so the copies of one plan may
+// lie on backends of different kinds, and the copier copies between any two.
+//
+// The platform asks five things of a backend, which a driver declares in its Capabilities: a retention lock that no key
+// can shorten (compliance mode), applied from each object's write by the bucket's default; grants, requests for one
+// operation on one object that someone who holds no key can make (the seal's and the fetch's), valid for a short time;
+// a create that fails when the object exists, enforced in a grant too; a checksum the backend verifies on upload; and
+// versions, by which a restore reads a part.
+//
+// Errors of a driver are *Error values with an HTTP status: every backend so far answers over HTTP, so 404 is a missing
+// object and 412 an object that exists already, whichever backend answered.
+package store
+
+import (
+	"bytes"
+	"context"
+	"crypto/md5"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"time"
+)
+
+// Lock modes. A compliance lock cannot be shortened or removed by any key until it ends; a governance lock can be by a
+// key with a special right. The platform requires compliance.
+const (
+	Compliance = "COMPLIANCE"
+	Governance = "GOVERNANCE"
+)
+
+// Checksum algorithms a backend may verify on upload.
+const (
+	SHA256 = "sha256"
+	MD5    = "md5"
+)
+
+// Capabilities are what a backend kind offers of the five things the platform asks of it.
+type Capabilities struct {
+	// Driver names the backend kind, as a BackupStore's backend.driver does.
+	Driver string
+	// LockModes are the lock modes the backend can apply to every object from its write by the bucket's default.
+	LockModes []string
+	// Presign says whether the backend serves grants: requests for one operation on one object without a key.
+	Presign bool
+	// ConditionalCreate says whether a write, a granted one included, can be made to fail when the object exists.
+	ConditionalCreate bool
+	// Checksums are the algorithms the backend verifies an upload's body against, the strongest first.
+	Checksums []string
+	// Versioning says whether the backend keeps and reads objects by version.
+	Versioning bool
+	// MaxObject is the largest object one write may carry, in bytes.
+	MaxObject int64
+	// LongestGrant is how long a grant may last at most.
+	LongestGrant time.Duration
+}
+
+// Locks says whether the backend can lock every object in mode.
+func (c Capabilities) Locks(mode string) bool { return slices.Contains(c.LockModes, mode) }
+
+// Missing names what of the platform's requirements the backend lacks for a store locked in mode, nil when none.
+func (c Capabilities) Missing(mode string) []string {
+	var out []string
+	if !c.Locks(mode) {
+		out = append(out, "a "+mode+" lock")
+	}
+	if !c.Presign {
+		out = append(out, "grants")
+	}
+	if !c.ConditionalCreate {
+		out = append(out, "conditional creates")
+	}
+	if len(c.Checksums) == 0 {
+		out = append(out, "upload checksums")
+	}
+	if !c.Versioning {
+		out = append(out, "versions")
+	}
+	return out
+}
+
+// Credentials are a key of two parts: an S3 access key and its secret, an Azure storage account and its key, a Google
+// Cloud Storage HMAC key's ID and its secret. String never prints the secret.
+type Credentials struct {
+	AccessKey string
+	SecretKey string
+}
+
+// String names the access key only.
+func (c Credentials) String() string { return "access key " + c.AccessKey }
+
+// Lock is an object's retention lock as its backend reports it.
+type Lock struct {
+	Mode      string    // Compliance, Governance or "" for none
+	Until     time.Time // when it ends; zero for none
+	LegalHold bool      // whether a legal hold holds the object besides
+}
+
+// Info is what a backend reports of one object (one version of it) without its bytes.
+type Info struct {
+	Size         int64
+	ETag         string
+	VersionID    string
+	LastModified time.Time
+	Lock         Lock
+}
+
+// Object is one entry of a listing.
+type Object struct {
+	ETag         string // opaque content validator, when the listing provides one
+	Key          string
+	Size         int64
+	LastModified time.Time
+}
+
+// Version is one entry of a versioned listing: an object's version or a delete marker.
+type Version struct {
+	Key          string
+	VersionID    string
+	Latest       bool
+	DeleteMarker bool
+	Size         int64
+	LastModified time.Time
+}
+
+// Sums are an upload's body's checksums, base64, one per algorithm its sender computed; a grant binds the one its
+// backend verifies.
+type Sums struct {
+	SHA256 string `json:"sha256"`
+	MD5    string `json:"md5,omitempty"`
+}
+
+// SumsOf computes every checksum of data that a backend may verify.
+func SumsOf(data []byte) Sums {
+	m := md5.Sum(data) // a transport checksum some backends verify, never a digest the platform trusts
+	return Sums{SHA256: Checksum(data), MD5: base64.StdEncoding.EncodeToString(m[:])}
+}
+
+// Grant is a request for one operation on one object that someone who holds no key can make: its URL and the headers
+// the holder must send exactly as granted. VersionHeader names the response header in which the backend names the
+// version a granted write made.
+type Grant struct {
+	Method        string            `json:"method"`
+	URL           string            `json:"url"`
+	Headers       map[string]string `json:"headers,omitempty"`
+	Expires       time.Time         `json:"expires"`
+	VersionHeader string            `json:"versionHeader,omitempty"`
+}
+
+// Store is one bucket of one backend with one key. Keys are object keys below the bucket; version "" means an object's
+// current version.
+type Store interface {
+	// Capabilities are the backend kind's.
+	Capabilities() Capabilities
+	// Put writes an object with the checksum its backend verifies; ifAbsent makes it fail with 412 when the object
+	// exists. It returns the version it wrote, "" when the backend names none.
+	Put(ctx context.Context, key string, body []byte, ifAbsent bool) (string, error)
+	// Get reads an object whole, at most limit bytes; tag, unless empty, is a listing's ETag the object must still have.
+	Get(ctx context.Context, key, version, tag string, limit int64) ([]byte, error)
+	// Open streams an object; the caller closes it.
+	Open(ctx context.Context, key, version string) (io.ReadCloser, error)
+	// Head reports an object without its bytes, its lock included.
+	Head(ctx context.Context, key, version string) (Info, error)
+	// List returns every object under prefix.
+	List(ctx context.Context, prefix string) ([]Object, error)
+	// Prefixes returns the directories directly below prefix, each ending in /.
+	Prefixes(ctx context.Context, prefix string) ([]string, error)
+	// ListVersions returns every version and delete marker under prefix.
+	ListVersions(ctx context.Context, prefix string) ([]Version, error)
+	// GrantPut grants one create of key with the checksum of sums that the backend verifies, failing when the object
+	// exists, for expires.
+	GrantPut(key string, sums Sums, expires time.Duration) (Grant, error)
+	// GrantGet grants one read of key (of its version, unless "") for expires.
+	GrantGet(key, version string, expires time.Duration) (Grant, error)
+}
+
+// Error is an answer of object storage that is no success: its status and the backend's error code, never a body that
+// might quote data.
+type Error struct {
+	Op     string
+	Status int
+	Code   string
+}
+
+func (e *Error) Error() string {
+	if e.Code != "" {
+		return fmt.Sprintf("%s: %d %s", e.Op, e.Status, e.Code)
+	}
+	return fmt.Sprintf("%s: %d", e.Op, e.Status)
+}
+
+// Keyless drops what of an error may name an object's key, a key of a bucket being data: an object storage error's
+// operation and a request's URL. Its status and code stay, so a refusal or a precondition still reads as one.
+func Keyless(err error) error {
+	var e *Error
+	if errors.As(err, &e) {
+		return &Error{Op: "object storage", Status: e.Status, Code: e.Code}
+	}
+	var u *url.Error
+	if errors.As(err, &u) {
+		return fmt.Errorf("object storage: %s: %w", u.Op, u.Err)
+	}
+	return err
+}
+
+// StatusOf is the HTTP status of an object storage error, 0 for any other error.
+func StatusOf(err error) int {
+	var e *Error
+	if errors.As(err, &e) {
+		return e.Status
+	}
+	return 0
+}
+
+// Checksum is the base64 SHA-256 of data, the digest the platform's manifests record.
+func Checksum(data []byte) string {
+	sum := sha256.Sum256(data)
+	return base64.StdEncoding.EncodeToString(sum[:])
+}
+
+// ReadLimited reads r whole, refusing more than limit bytes.
+func ReadLimited(r io.Reader, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("the object is larger than %d bytes", limit)
+	}
+	return data, nil
+}
+
+// Send performs a grant with body: the holder's side of a grant, which needs no key.
+func Send(ctx context.Context, client *http.Client, g Grant, body []byte) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, g.Method, g.URL, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.ContentLength = int64(len(body))
+	for name, value := range g.Headers {
+		req.Header.Set(name, value)
+	}
+	StoredBytes(req)
+	return client.Do(req)
+}
+
+// StoredBytes asks for an object's bytes as the store holds them: with Accept-Encoding left to it, Go's transport
+// decompresses an object stored with Content-Encoding gzip, so a read no longer matches the object's size and checksum.
+// The header is no signed one, so it changes no signature.
+func StoredBytes(req *http.Request) {
+	req.Header.Set("Accept-Encoding", "identity")
+}

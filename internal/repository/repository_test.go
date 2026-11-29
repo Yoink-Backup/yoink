@@ -14,6 +14,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 var ds = repository.DataSet{Cluster: "steel", Namespace: "web-app", Name: "web-app-postgresql"}
@@ -49,7 +50,7 @@ func TestKeysStayInsideTheirDataSet(t *testing.T) {
 
 func TestTheCatalogHoldsOnlyBackupsWithAManifest(t *testing.T) {
 	at := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
-	objects := []s3.Object{
+	objects := []store.Object{
 		{Key: "steel/web-app/web-app-postgresql/backups/2026/11/24/20261124t040000z/data/00000.age", Size: 10},
 		{Key: "steel/web-app/web-app-postgresql/backups/2026/11/24/20261124t040000z/manifest.json", Size: 2, LastModified: at},
 		{Key: "steel/web-app/web-app-postgresql/backups/2026/11/24/20261124t080000z/data/00000.age", Size: 10},
@@ -118,7 +119,7 @@ func roundTrip(t *testing.T, size int) {
 		if err != nil {
 			return err
 		}
-		return c.Put(ctx, "repo", key, body, map[string]string{s3.HeaderChecksum: s3.Checksum(body), "If-None-Match": "*"})
+		return c.Put(ctx, "repo", key, body, map[string]string{s3.HeaderChecksum: store.Checksum(body), "If-None-Match": "*"})
 	}
 	plain := make([]byte, size)
 	_, _ = rand.Read(plain)
@@ -138,7 +139,7 @@ func roundTrip(t *testing.T, size int) {
 	if len(backups) != 1 {
 		t.Fatalf("%+v", backups)
 	}
-	get := repository.BucketGetter(c, "repo", backups[0])
+	get := repository.BucketGetter(c.Bucket("repo"), backups[0])
 	read, err := repository.ReadManifest(must(get(ctx, repository.ManifestName)))
 	if err != nil {
 		t.Fatal(err)

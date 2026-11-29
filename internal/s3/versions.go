@@ -8,20 +8,12 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // HeaderVersionID is the header in which object storage names the version a write made or a read returned.
 const HeaderVersionID = "x-amz-version-id"
-
-// Version is one entry of a versioned listing: an object's version or a delete marker.
-type Version struct {
-	Key          string
-	VersionID    string
-	Latest       bool
-	DeleteMarker bool
-	Size         int64
-	LastModified time.Time
-}
 
 type versionsResult struct {
 	XMLName             xml.Name `xml:"ListVersionsResult"`
@@ -45,7 +37,7 @@ type versionsResult struct {
 }
 
 // ListVersions returns every version and delete marker under prefix (ListObjectVersions, all pages).
-func (c *Client) ListVersions(ctx context.Context, bucket, prefix string) ([]Version, error) {
+func (c *Client) ListVersions(ctx context.Context, bucket, prefix string) ([]store.Version, error) {
 	return c.listVersions(ctx, bucket, prefix, false)
 }
 
@@ -69,8 +61,8 @@ func (c *Client) VersionAbsent(ctx context.Context, bucket, key, version string)
 	return true, nil
 }
 
-func (c *Client) listVersions(ctx context.Context, bucket, prefix string, verifyBucket bool) ([]Version, error) {
-	var out []Version
+func (c *Client) listVersions(ctx context.Context, bucket, prefix string, verifyBucket bool) ([]store.Version, error) {
+	var out []store.Version
 	keyMarker, versionMarker := "", ""
 	seen := map[[2]string]bool{}
 	for {
@@ -88,7 +80,7 @@ func (c *Client) listVersions(ctx context.Context, bucket, prefix string, verify
 			resp.Body.Close()
 			return nil, err
 		}
-		body, err := ReadLimited(resp.Body, 64<<20)
+		body, err := store.ReadLimited(resp.Body, 64<<20)
 		resp.Body.Close()
 		if err != nil {
 			return nil, err
@@ -99,11 +91,11 @@ func (c *Client) listVersions(ctx context.Context, bucket, prefix string, verify
 		}
 		for _, v := range page.Versions {
 			modified, _ := time.Parse(time.RFC3339, v.LastModified)
-			out = append(out, Version{Key: v.Key, VersionID: v.VersionID, Latest: v.IsLatest, Size: v.Size, LastModified: modified.UTC()})
+			out = append(out, store.Version{Key: v.Key, VersionID: v.VersionID, Latest: v.IsLatest, Size: v.Size, LastModified: modified.UTC()})
 		}
 		for _, m := range page.DeleteMarkers {
 			modified, _ := time.Parse(time.RFC3339, m.LastModified)
-			out = append(out, Version{Key: m.Key, VersionID: m.VersionID, Latest: m.IsLatest, DeleteMarker: true, LastModified: modified.UTC()})
+			out = append(out, store.Version{Key: m.Key, VersionID: m.VersionID, Latest: m.IsLatest, DeleteMarker: true, LastModified: modified.UTC()})
 		}
 		if verifyBucket && (page.Bucket != bucket || page.IsTruncated == nil) {
 			return nil, fmt.Errorf("version inventory lacks a matching bucket or explicit pagination state")
@@ -138,7 +130,7 @@ func (c *Client) GetVersion(ctx context.Context, bucket, key, versionID string, 
 	if resp.StatusCode/100 != 2 {
 		return nil, errorOf("get "+key, resp)
 	}
-	return ReadLimited(resp.Body, limit)
+	return store.ReadLimited(resp.Body, limit)
 }
 
 // OpenVersion streams one version of an object; the caller closes it.
@@ -177,7 +169,7 @@ func (c *Client) HeadVersion(ctx context.Context, bucket, key, versionID string)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return nil, &Error{Op: "head " + key, Status: resp.StatusCode}
+		return nil, &store.Error{Op: "head " + key, Status: resp.StatusCode}
 	}
 	return resp.Header, nil
 }
@@ -196,7 +188,7 @@ func (c *Client) LegalHoldVersion(ctx context.Context, bucket, key, version stri
 	if resp.StatusCode != http.StatusOK {
 		return "", errorOf("get version legal hold", resp)
 	}
-	body, err := ReadLimited(resp.Body, 16<<10)
+	body, err := store.ReadLimited(resp.Body, 16<<10)
 	if err != nil {
 		return "", err
 	}
@@ -211,6 +203,6 @@ func (c *Client) LegalHoldVersion(ctx context.Context, bucket, key, version stri
 }
 
 // PresignVersion is Presign of one version of an object (a read of it, which a restore makes by version).
-func (c *Client) PresignVersion(method, bucket, key, versionID string, headers map[string]string, expires time.Duration) (Grant, error) {
+func (c *Client) PresignVersion(method, bucket, key, versionID string, headers map[string]string, expires time.Duration) (store.Grant, error) {
 	return c.presign(method, bucket, key, map[string]string{"versionId": versionID}, headers, expires)
 }

@@ -24,7 +24,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // Format is the version of the manifest this build writes and the newest it reads (release.BackupFormat).
@@ -265,7 +265,7 @@ type Backup struct {
 
 // Catalog reads a listing: the complete backups of every data set, oldest first. A run without a manifest is incomplete
 // and left out, as are keys of any other shape.
-func Catalog(objects []s3.Object) map[DataSet][]Backup {
+func Catalog(objects []store.Object) map[DataSet][]Backup {
 	sizes := map[string]int64{}
 	for _, o := range objects {
 		if i := strings.LastIndex(o.Key, "/data/"); i >= 0 {

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 func TestListingsRefuseUnexpectedResponseAndPaginationCycles(t *testing.T) {
@@ -33,7 +34,7 @@ func TestListingsRefuseUnexpectedResponseAndPaginationCycles(t *testing.T) {
 					}
 				}))
 				defer server.Close()
-				client := s3.New("test", func(string) string { return server.URL }, s3.Credentials{AccessKey: "reader", SecretKey: "test"})
+				client := s3.New("test", func(string) string { return server.URL }, store.Credentials{AccessKey: "reader", SecretKey: "test"})
 				var err error
 				if versions {
 					_, err = client.ListVersions(t.Context(), "repo", "")

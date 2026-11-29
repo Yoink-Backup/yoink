@@ -27,7 +27,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/metrics"
 	"github.com/Yoink-Backup/yoink/internal/placement"
 	"github.com/Yoink-Backup/yoink/internal/repository"
-	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // Kinds of a lock that is not the class's.
@@ -49,7 +49,7 @@ const (
 type Target struct {
 	Store  placement.Store
 	Role   Role
-	Client *s3.Client
+	Client store.Store
 	// Err says why there is no client, such as a key that cannot be read: the store counts as unlisted, so its series
 	// stay as they were and its location's reader_up turns 0
 	Err      error
@@ -169,17 +169,14 @@ func dataSetOf(key string) string {
 }
 
 // Judge returns the deviation of an object's lock from its class, "" for none.
-func Judge(h http.Header, written time.Time, days int, tolerance time.Duration) string {
-	if hold := h.Get(s3.HeaderLegalHold); strings.EqualFold(hold, "ON") {
+func Judge(lock store.Lock, written time.Time, days int, tolerance time.Duration) string {
+	if lock.LegalHold {
 		return "legal_hold"
 	}
-	if h.Get(s3.HeaderLockMode) != "COMPLIANCE" {
+	if lock.Mode != store.Compliance {
 		return "mode"
 	}
-	until, err := time.Parse(time.RFC3339, h.Get(s3.HeaderLockUntil))
-	if err != nil {
-		return "shorter"
-	}
+	until := lock.Until
 	want := config.RetainUntil(written, days)
 	switch {
 	case until.Before(want.Add(-tolerance)):
@@ -207,16 +204,16 @@ type bucketPoll struct {
 
 // storedObjects lists the location's objects store, by key; nil when the site has none or it cannot be listed, which
 // leaves the backups that reference objects Unverified.
-func (r *Reader) storedObjects(ctx context.Context, l Location) map[string]s3.Object {
+func (r *Reader) storedObjects(ctx context.Context, l Location) map[string]store.Object {
 	if l.Objects == nil || l.Objects.Err != nil {
 		return nil
 	}
-	objects, err := l.Objects.Client.List(ctx, l.Objects.Store.Bucket, r.Platform.Cluster+"/")
+	objects, err := l.Objects.Client.List(ctx, r.Platform.Cluster+"/")
 	if err != nil {
 		r.Log.Warn("list failed", "location", l.Name, "bucket", l.Objects.Store.Bucket, "error", err.Error())
 		return nil
 	}
-	out := make(map[string]s3.Object, len(objects))
+	out := make(map[string]store.Object, len(objects))
 	for _, o := range objects {
 		out[o.Key] = o
 	}
@@ -509,7 +506,7 @@ type targetPoll struct {
 // target is one bucket a location polls.
 type target struct {
 	bucket string
-	client *s3.Client
+	client store.Store
 	poll   func(ctx context.Context, seen map[string]bool) (*bucketPoll, bool, error)
 }
 
@@ -539,7 +536,7 @@ func (r *Reader) targets(l Location) []target {
 // found; complete is false when a lock could not be read, and the error is the listing's.
 func (r *Reader) pollBucket(ctx context.Context, l Location, t Target, seen map[string]bool) (*bucketPoll, bool, error) {
 	bucket := t.Store.Bucket
-	objects, err := t.Client.List(ctx, bucket, r.Platform.Cluster+"/")
+	objects, err := t.Client.List(ctx, r.Platform.Cluster+"/")
 	if err != nil {
 		return nil, false, err
 	}
@@ -587,7 +584,7 @@ func (r *Reader) pollBucket(ctx context.Context, l Location, t Target, seen map[
 		}
 		return p, complete, nil
 	}
-	listed := make(map[string]s3.Object, len(objects))
+	listed := make(map[string]store.Object, len(objects))
 	for _, o := range objects {
 		listed[o.Key] = o
 	}
@@ -620,21 +617,17 @@ type lockRead struct {
 
 // readLocks reads the locks of reads, LockReads at a time, keeps each one read and counts it into p: a deviation as wrong,
 // a lock it could not read as unread; false when it could not read one.
-func (r *Reader) readLocks(ctx context.Context, l Location, client *s3.Client, bucket string, days int, reads []lockRead, p *bucketPoll) bool {
+func (r *Reader) readLocks(ctx context.Context, l Location, client store.Store, bucket string, days int, reads []lockRead, p *bucketPoll) bool {
 	kinds, errs := make([]string, len(reads)), make([]error, len(reads))
 	next := make(chan int)
 	var wg sync.WaitGroup
 	for range min(LockReads, len(reads)) {
 		wg.Go(func() {
 			for i := range next {
-				var h http.Header
-				if reads[i].version != "" {
-					h, errs[i] = client.HeadVersion(ctx, bucket, reads[i].key, reads[i].version)
-				} else {
-					h, errs[i] = client.Head(ctx, bucket, reads[i].key)
-				}
+				var info store.Info
+				info, errs[i] = client.Head(ctx, reads[i].key, reads[i].version)
 				if errs[i] == nil {
-					kinds[i] = Judge(h, reads[i].written, days, r.Tolerance)
+					kinds[i] = Judge(info.Lock, reads[i].written, days, r.Tolerance)
 				}
 			}
 		})
@@ -666,7 +659,7 @@ func (r *Reader) readLocks(ctx context.Context, l Location, client *s3.Client, b
 
 // readRecord reads a record once and keeps its measurements; nil when it cannot be read or carries no tier (a record
 // of the old format), which then has no series.
-func (r *Reader) readRecord(ctx context.Context, l Location, client *s3.Client, bucket, key string) *restoreRecord {
+func (r *Reader) readRecord(ctx context.Context, l Location, client store.Store, bucket, key string) *restoreRecord {
 	id := l.Name + "/" + bucket + "/" + key
 	if rec, have := r.records[id]; have {
 		return rec
@@ -674,7 +667,7 @@ func (r *Reader) readRecord(ctx context.Context, l Location, client *s3.Client, 
 	if client == nil {
 		return nil // no key for the store (Target.Err): the caller keeps what was served
 	}
-	data, err := client.Get(ctx, bucket, key, 1<<20)
+	data, err := client.Get(ctx, key, "", "", 1<<20)
 	if err != nil {
 		r.Log.Warn("record read failed", "location", l.Name, "bucket", bucket, "error", err.Error())
 		return nil

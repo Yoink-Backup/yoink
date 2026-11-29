@@ -31,6 +31,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/metrics"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 	"github.com/Yoink-Backup/yoink/internal/web"
 	"github.com/Yoink-Backup/yoink/internal/worker"
 )
@@ -213,8 +214,8 @@ func runBroker(ctx context.Context, args []string, log *slog.Logger) error {
 	if err := stores.Require(c.Region); err != nil {
 		return err
 	}
-	client := func(region string, creds s3.Credentials) *s3.Client {
-		return s3.New(region, stores[region].Bucket, creds)
+	open := func(bucket string, key store.Credentials) (store.Store, error) {
+		return s3.New(c.Region, stores[c.Region].Bucket, key).Bucket(bucket), nil
 	}
 	if _, err := repository.ParseRecipients(escrow); err != nil {
 		return err
@@ -230,7 +231,7 @@ func runBroker(ctx context.Context, args []string, log *slog.Logger) error {
 		Sealable: broker.KubeSealable{Dyn: dyn},
 		// the procedure points an open Restore asks for, which the coordinator's fetch Jobs read
 		Fetchable: broker.KubeFetchable{Dyn: dyn},
-		Now:       time.Now, Client: client, Log: log,
+		Now:       time.Now, Open: open, Log: log,
 	}
 	reg := &metrics.Registry{}
 	s.Register(reg)

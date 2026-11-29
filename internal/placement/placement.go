@@ -26,8 +26,9 @@ import (
 	"k8s.io/client-go/dynamic"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/backend"
 	"github.com/Yoink-Backup/yoink/internal/retention"
-	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // Capture is the source of a plan's first copy: the worker's write.
@@ -40,23 +41,20 @@ type Options struct {
 	ObjectsClass string // the store class of the objects that points reference, which every point site holds
 }
 
-// Store is a BackupStore: one bucket, where it is and how long it locks every object from its write.
+// Store is a BackupStore: one bucket of one backend, where it is and how long it locks every object from its write
+// (Days, its default COMPLIANCE lock).
 type Store struct {
-	Name      string
-	Bucket    string
-	Endpoint  string // the object storage's base URL
-	Region    string // the region the store signs requests for
-	PathStyle bool   // address the bucket by path instead of by host name
-	Days      int    // the bucket's default COMPLIANCE lock
+	Name string
+	backend.Spec
 }
 
-// Client is a client of the store's object storage with a key.
-func (s Store) Client(key s3.Credentials) (*s3.Client, error) {
-	addr, err := s3.ParseAddress(s.Endpoint, s.PathStyle)
+// Open opens the store with a key.
+func (s Store) Open(key store.Credentials) (store.Store, error) {
+	st, err := backend.Open(s.Spec, key)
 	if err != nil {
 		return nil, fmt.Errorf("store %s: %w", s.Name, err)
 	}
-	return s3.New(s.Region, addr.Bucket, key), nil
+	return st, nil
 }
 
 // Site is a BackupSite with its stores resolved.
@@ -310,18 +308,15 @@ func readStore(u unstructured.Unstructured) (Store, error) {
 		return Store{}, fmt.Errorf("store %s: %w", u.GetName(), err)
 	}
 	b := spec.Backend
-	pathStyle := b.Addressing == "path"
-	if b.Driver != "s3" || b.Region == "" || b.Bucket == "" {
-		return Store{}, fmt.Errorf("store %s needs the s3 driver, a region and its bucket", u.GetName())
+	st := Store{Name: u.GetName(), Spec: backend.Spec{Driver: b.Driver, Bucket: b.Bucket, Endpoint: b.Endpoint, Region: b.Region,
+		PathStyle: b.Addressing == "path", Days: spec.Immutability.BucketDefault.Days}}
+	if err := backend.Check(st.Spec); err != nil {
+		return Store{}, fmt.Errorf("store %s: %w", u.GetName(), err)
 	}
-	if _, err := s3.ParseAddress(b.Endpoint, pathStyle); err != nil || !strings.HasPrefix(b.Endpoint, "https://") {
-		return Store{}, fmt.Errorf("store %s: its endpoint is no https base URL", u.GetName())
-	}
-	if spec.Immutability.Mode != "COMPLIANCE" || spec.Immutability.BucketDefault.Days < 1 {
+	if spec.Immutability.Mode != store.Compliance || st.Days < 1 {
 		return Store{}, fmt.Errorf("store %s needs a COMPLIANCE lock of at least a day", u.GetName())
 	}
-	return Store{Name: u.GetName(), Bucket: b.Bucket, Endpoint: b.Endpoint, Region: b.Region, PathStyle: pathStyle,
-		Days: spec.Immutability.BucketDefault.Days}, nil
+	return st, nil
 }
 
 func readSite(u unstructured.Unstructured, stores map[string]storeOrError, objectsClass string) (Site, error) {

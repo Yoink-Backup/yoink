@@ -19,6 +19,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/failure"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // putObject writes one object of a run into a bucket, from its parts fetched by version and decrypted; onlyIfMissing
@@ -34,16 +35,16 @@ func (j *Job) putObject(ctx context.Context, dst *s3.Client, bucket, point strin
 		if err := j.readParts(ctx, point, o, func(_ int, p []byte) error { plain = p; return nil }); err != nil {
 			return err
 		}
-		headers[s3.HeaderChecksum] = s3.Checksum(plain)
-		return s3.Keyless(dst.Put(ctx, bucket, o.Key, plain, headers))
+		headers[s3.HeaderChecksum] = store.Checksum(plain)
+		return store.Keyless(dst.Put(ctx, bucket, o.Key, plain, headers))
 	}
 	upload, err := dst.CreateUpload(ctx, bucket, o.Key, o.Metadata)
 	if err != nil {
-		return s3.Keyless(err)
+		return store.Keyless(err)
 	}
 	abort := func(err error) error {
 		_ = dst.AbortUpload(context.WithoutCancel(ctx), bucket, o.Key, upload)
-		return s3.Keyless(err)
+		return store.Keyless(err)
 	}
 	tags := make([]string, 0, len(o.Parts))
 	err = j.readParts(ctx, point, o, func(i int, plain []byte) error {
@@ -83,7 +84,7 @@ func (j *Job) readParts(ctx context.Context, point string, o repository.BucketOb
 		if err != nil {
 			return err
 		}
-		if int64(len(sealed)) != p.Size || s3.Checksum(sealed) != p.SHA256 {
+		if int64(len(sealed)) != p.Size || store.Checksum(sealed) != p.SHA256 {
 			return failure.Classed(failure.VerifyMismatch, errors.New("its stored part is not as indexed"))
 		}
 		plain, err := repository.Open(sealed, id)
@@ -114,7 +115,7 @@ func (j *Job) parts(answer broker.ReadAnswer) repository.Getter {
 		if !ok {
 			return nil, fmt.Errorf("the broker granted no read of %s", name)
 		}
-		resp, err := s3.Send(ctx, j.HTTP, g, nil)
+		resp, err := store.Send(ctx, j.HTTP, g, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -122,18 +123,18 @@ func (j *Job) parts(answer broker.ReadAnswer) repository.Getter {
 		if resp.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("object storage answered %d", resp.StatusCode)
 		}
-		return s3.ReadLimited(resp.Body, repository.PartSize+1<<20)
+		return store.ReadLimited(resp.Body, repository.PartSize+1<<20)
 	}
 }
 
 func (b BucketSource) client() *s3.Client {
 	endpoint := strings.TrimSuffix(b.Endpoint, "/")
-	return s3.New(b.Region, func(bucket string) string { return endpoint + "/" + bucket }, s3.Credentials{AccessKey: b.AccessKey, SecretKey: b.SecretKey})
+	return s3.New(b.Region, func(bucket string) string { return endpoint + "/" + bucket }, store.Credentials{AccessKey: b.AccessKey, SecretKey: b.SecretKey})
 }
 
 // storeObject stores one version of an object of bucket under a new ID in the objects repository: its parts encrypted,
 // each written once.
-func (j *Job) storeObject(ctx context.Context, src *s3.Client, bucket string, begin broker.BeginAnswer, recipients []age.Recipient, v s3.Version) (repository.BucketObject, error) {
+func (j *Job) storeObject(ctx context.Context, src *s3.Client, bucket string, begin broker.BeginAnswer, recipients []age.Recipient, v store.Version) (repository.BucketObject, error) {
 	body, h, err := src.OpenVersionHeaders(ctx, bucket, v.Key, v.VersionID)
 	if err != nil {
 		return repository.BucketObject{}, err
@@ -149,20 +150,24 @@ func (j *Job) storeObject(ctx context.Context, src *s3.Client, bucket string, be
 			return fmt.Errorf("part %q", name)
 		}
 		part := repository.ObjectPartName(id, n)
-		var g s3.Grant
-		req := broker.Upload{DataSet: j.DataSet, Run: begin.Run, Name: part, SHA256: s3.Checksum(data)}
+		var g store.Grant
+		req := broker.Upload{DataSet: j.DataSet, Run: begin.Run, Name: part, SHA256: store.Checksum(data)}
 		if err := j.Broker.call(ctx, "/v1/upload", req, &g); err != nil {
 			return err
 		}
-		resp, err := s3.Send(ctx, j.HTTP, g, data)
+		resp, err := store.Send(ctx, j.HTTP, g, data)
 		if err != nil {
 			return err
 		}
 		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK || resp.Header.Get(s3.HeaderVersionID) == "" {
+		version := ""
+		if g.VersionHeader != "" {
+			version = resp.Header.Get(g.VersionHeader)
+		}
+		if resp.StatusCode/100 != 2 || version == "" {
 			return fmt.Errorf("upload %s: object storage answered %d without a version", part, resp.StatusCode)
 		}
-		versions[name] = resp.Header.Get(s3.HeaderVersionID)
+		versions[name] = version
 		return nil
 	}
 	whole := sha256.New()
@@ -182,7 +187,7 @@ func (j *Job) storeObject(ctx context.Context, src *s3.Client, bucket string, be
 
 // objectGrants has the broker grant reads of the objects' parts by version, in batches it takes, and decodes the
 // namespace's identity that opens them; nil for no object.
-func (j *Job) objectGrants(ctx context.Context, point string, objects []repository.BucketObject) (map[string]s3.Grant, *age.X25519Identity, error) {
+func (j *Job) objectGrants(ctx context.Context, point string, objects []repository.BucketObject) (map[string]store.Grant, *age.X25519Identity, error) {
 	var refs []broker.ObjectRef
 	for _, o := range objects {
 		for _, p := range o.Parts {
@@ -192,7 +197,7 @@ func (j *Job) objectGrants(ctx context.Context, point string, objects []reposito
 	if len(refs) == 0 {
 		return nil, nil, nil
 	}
-	grants := map[string]s3.Grant{}
+	grants := map[string]store.Grant{}
 	var identity string
 	for start := 0; start < len(refs); start += broker.MaxObjects {
 		var answer broker.ObjectsAnswer
@@ -212,8 +217,8 @@ func (j *Job) objectGrants(ctx context.Context, point string, objects []reposito
 	return grants, id, nil
 }
 
-func (j *Job) read(ctx context.Context, g s3.Grant) ([]byte, error) {
-	resp, err := s3.Send(ctx, j.HTTP, g, nil)
+func (j *Job) read(ctx context.Context, g store.Grant) ([]byte, error) {
+	resp, err := store.Send(ctx, j.HTTP, g, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -221,7 +226,7 @@ func (j *Job) read(ctx context.Context, g s3.Grant) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("object storage answered %d", resp.StatusCode)
 	}
-	return s3.ReadLimited(resp.Body, repository.PartSize+1<<20)
+	return store.ReadLimited(resp.Body, repository.PartSize+1<<20)
 }
 
 // matches says whether what was read of an object has its indexed size and SHA-256.

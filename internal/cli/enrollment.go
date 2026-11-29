@@ -10,11 +10,12 @@ import (
 	"io"
 	"os"
 
-	"github.com/Yoink-Backup/yoink/internal/enrollment"
-	"github.com/Yoink-Backup/yoink/internal/flagset"
-	"github.com/Yoink-Backup/yoink/internal/s3"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/yaml"
+
+	"github.com/Yoink-Backup/yoink/internal/enrollment"
+	"github.com/Yoink-Backup/yoink/internal/flagset"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 func readEnrollmentProposal(path string) (*unstructured.Unstructured, error) {
@@ -23,7 +24,7 @@ func readEnrollmentProposal(path string) (*unstructured.Unstructured, error) {
 		return nil, err
 	}
 	defer f.Close()
-	data, err := s3.ReadLimited(f, 1<<20)
+	data, err := store.ReadLimited(f, 1<<20)
 	if err != nil {
 		return nil, err
 	}

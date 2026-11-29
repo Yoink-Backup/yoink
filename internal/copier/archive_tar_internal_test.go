@@ -34,7 +34,10 @@ func TestTheTarHoldsNoMoreVersionsThanItsFetchersWhileTheUploadLags(t *testing.T
 	before := srv.Count(http.MethodGet)
 	w := stalled{make(chan struct{})}
 	done := make(chan error, 1)
-	go func() { _, err := archiveTar(context.Background(), c, "archive", versions, w); done <- err }()
+	go func() {
+		_, err := archiveTar(context.Background(), c.Bucket("archive"), "archive", versions, w)
+		done <- err
+	}()
 	time.Sleep(200 * time.Millisecond)
 	// the writer has taken nothing yet: the one being written and at most fetchers read ahead
 	if read := srv.Count(http.MethodGet) - before; read > fetchers+1 {

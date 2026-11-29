@@ -16,6 +16,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // A bucket data set's run restores offline as its index and its objects: each object under its key in the
@@ -225,7 +226,7 @@ func retainedVersion(ctx context.Context, client *s3.Client, bucket, key string,
 		data, err := client.GetVersion(ctx, bucket, key, v.VersionID, size)
 		if err != nil {
 			readErr = err
-			var storageErr *s3.Error
+			var storageErr *store.Error
 			if errors.As(err, &storageErr) && storageErr.Code == "InvalidObjectState" && v.VersionID != "null" {
 				// A length match alone cannot authenticate the ciphertext. Observe the candidate without
 				// requesting recall, then keep searching for a readable, checksum-matching version.
@@ -241,20 +242,20 @@ func retainedVersion(ctx context.Context, client *s3.Client, bucket, key string,
 			}
 			continue
 		}
-		if int64(len(data)) == size && s3.Checksum(data) == checksum {
+		if int64(len(data)) == size && store.Checksum(data) == checksum {
 			return data, nil
 		}
 	}
 	return nil, errors.Join(errors.New("no readable version matches the indexed part"), archived, readErr)
 }
 
-// keyless is s3.Keyless that also drops a path error's path, which names the object's key.
+// keyless is store.Keyless that also drops a path error's path, which names the object's key.
 func keyless(err error) error {
 	var p *os.PathError
 	if errors.As(err, &p) {
 		return fmt.Errorf("%s: %w", p.Op, p.Err)
 	}
-	clean := s3.Keyless(err)
+	clean := store.Keyless(err)
 	for _, state := range []error{errPendingCandidate, errArchivedCandidate} {
 		if errors.Is(err, state) && !errors.Is(clean, state) {
 			clean = errors.Join(clean, state)

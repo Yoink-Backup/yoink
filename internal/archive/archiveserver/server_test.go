@@ -3,15 +3,16 @@ package archiveserver
 import (
 	"context"
 	"encoding/json"
-	"github.com/Yoink-Backup/yoink/internal/archive"
-	"github.com/Yoink-Backup/yoink/internal/archive/archivetest"
-	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Yoink-Backup/yoink/internal/archive"
+	"github.com/Yoink-Backup/yoink/internal/archive/archivetest"
+	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apiserver/pkg/authentication/authenticator"

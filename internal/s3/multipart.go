@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // A multipart upload writes one object of several parts (CreateMultipartUpload, UploadPart, CompleteMultipartUpload),
@@ -28,7 +30,7 @@ func (c *Client) CreateUpload(ctx context.Context, bucket, key string, headers m
 	var result struct {
 		UploadID string `xml:"UploadId"`
 	}
-	data, err := ReadLimited(resp.Body, 64<<10)
+	data, err := store.ReadLimited(resp.Body, 64<<10)
 	if err == nil {
 		err = xml.Unmarshal(data, &result)
 	}
@@ -41,7 +43,7 @@ func (c *Client) CreateUpload(ctx context.Context, bucket, key string, headers m
 // UploadPart uploads part n (from 1) of an upload with its checksum and returns its ETag.
 func (c *Client) UploadPart(ctx context.Context, bucket, key, uploadID string, n int, body []byte) (string, error) {
 	u := fmt.Sprintf("%s?partNumber=%d&uploadId=%s", c.ObjectURL(bucket, key), n, Encode(uploadID, false))
-	resp, err := c.do(ctx, http.MethodPut, u, body, map[string]string{HeaderChecksum: Checksum(body)})
+	resp, err := c.do(ctx, http.MethodPut, u, body, map[string]string{HeaderChecksum: store.Checksum(body)})
 	if err != nil {
 		return "", err
 	}
@@ -83,11 +85,11 @@ func (c *Client) CompleteUpload(ctx context.Context, bucket, key, uploadID strin
 	if resp.StatusCode/100 != 2 {
 		return "", errorOf("complete upload", resp)
 	}
-	data, err := ReadLimited(resp.Body, 64<<10)
+	data, err := store.ReadLimited(resp.Body, 64<<10)
 	if err != nil {
 		return "", fmt.Errorf("read complete upload response: %w", err)
 	}
-	// Object storage can return HTTP 200 before reporting a failure in the body.
+	// store.Object storage can return HTTP 200 before reporting a failure in the body.
 	var result struct {
 		XMLName xml.Name
 		Code    string `xml:"Code"`
@@ -97,7 +99,7 @@ func (c *Client) CompleteUpload(ctx context.Context, bucket, key, uploadID strin
 	}
 	switch result.XMLName.Local {
 	case "Error":
-		return "", &Error{Op: "complete upload", Status: http.StatusInternalServerError, Code: result.Code}
+		return "", &store.Error{Op: "complete upload", Status: http.StatusInternalServerError, Code: result.Code}
 	case "CompleteMultipartUploadResult":
 	default:
 		return "", fmt.Errorf("unexpected complete upload response %q", result.XMLName.Local)

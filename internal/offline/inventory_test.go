@@ -23,6 +23,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 func TestSignedRecoveryInventoryChecksTrustBeforeReadingSites(t *testing.T) {
@@ -43,7 +44,7 @@ func TestSignedRecoveryInventoryChecksTrustBeforeReadingSites(t *testing.T) {
 	env := &offline.Env{Now: f.env.Now, Out: &out, Err: &errs, Secret: f.env.Secret, Getenv: func(key string) string {
 		reads++
 		return map[string]string{"YOINK_STORE_RECOVERY_ACCESS_KEY": "restore", "YOINK_STORE_RECOVERY_SECRET_KEY": "one-day"}[key]
-	}, Client: func(region string, endpoint func(string) string, c s3.Credentials) *s3.Client {
+	}, Client: func(region string, endpoint func(string) string, c store.Credentials) *s3.Client {
 		client := f.srv.Client(region, c.AccessKey)
 		client.Endpoint = endpoint
 		client.Creds = c
@@ -146,7 +147,7 @@ func TestSignedRecoveryInventoryChecksTrustBeforeReadingSites(t *testing.T) {
 	manifestKey, _ := ds.ObjectKey("20261123t040000z", repository.ManifestName)
 	manifest := f.srv.Object("repo-region-b", manifestKey).Body
 	point := filepath.Join(dir, "point.json")
-	exact := map[string]any{"version": 1, "dataSet": ds, "run": "20261123t040000z", "manifestSize": len(manifest), "manifestSHA256": s3.Checksum(manifest)}
+	exact := map[string]any{"version": 1, "dataSet": ds, "run": "20261123t040000z", "manifestSize": len(manifest), "manifestSHA256": store.Checksum(manifest)}
 	write(point, "application/vnd.yoink.repository-point.v1+json", exact, false)
 	// Derive the test targets from frozen expected placement while the primary is already gone.
 	frozen, signedHistory := filepath.Join(dir, "history.json"), filepath.Join(dir, "history.receipt")

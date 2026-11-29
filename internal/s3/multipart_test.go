@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // A multipart upload makes one version of its parts in order once completed; until then the key holds nothing, and an
@@ -70,7 +71,7 @@ func TestACompletionWithIfNoneMatchReplacesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.CompleteUpload(ctx, "repo", "a", id, []string{tag}, map[string]string{"If-None-Match": "*"}); s3.StatusOf(err) != http.StatusPreconditionFailed {
+	if _, err := c.CompleteUpload(ctx, "repo", "a", id, []string{tag}, map[string]string{"If-None-Match": "*"}); store.StatusOf(err) != http.StatusPreconditionFailed {
 		t.Fatalf("completed over the current version: %v", err)
 	}
 	if string(srv.Object("repo", "a").Body) != "live" {
@@ -102,7 +103,7 @@ func TestADeletedKeyIsListedWithItsDeleteMarker(t *testing.T) {
 	if len(versions) != 2 || markers != 1 {
 		t.Fatalf("%+v", versions)
 	}
-	if _, err := c.Get(ctx, "repo", "a", 10); s3.StatusOf(err) != http.StatusNotFound {
+	if _, err := c.Get(ctx, "repo", "a", 10); store.StatusOf(err) != http.StatusNotFound {
 		t.Fatalf("a deleted key read: %v", err)
 	}
 }
@@ -114,7 +115,7 @@ func TestMultipartCompletionRejectsAnIncompleteResponse(t *testing.T) {
 		_, _ = w.Write([]byte("<CompleteMultipartUploadResult>"))
 	}))
 	defer srv.Close()
-	c := s3.New("region-a", func(string) string { return srv.URL }, s3.Credentials{AccessKey: "test", SecretKey: "test"})
+	c := s3.New("region-a", func(string) string { return srv.URL }, store.Credentials{AccessKey: "test", SecretKey: "test"})
 	version, err := c.CompleteUpload(context.Background(), "repo", "big", "upload", []string{"tag"}, nil)
 	if err == nil || !strings.Contains(err.Error(), "read complete upload response") || version != "" {
 		t.Fatalf("version %q, error %v", version, err)

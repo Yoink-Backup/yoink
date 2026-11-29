@@ -21,7 +21,7 @@ import (
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/broker"
-	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // Client calls the broker with the worker's token, which it reads at every call (the kubelet renews it).
@@ -90,13 +90,13 @@ func at(name string, err error) error {
 	return step{name, err}
 }
 
-func (j *Job) put(ctx context.Context, g s3.Grant, body []byte) error {
-	resp, err := s3.Send(ctx, j.HTTP, g, body)
+func (j *Job) put(ctx context.Context, g store.Grant, body []byte) error {
+	resp, err := store.Send(ctx, j.HTTP, g, body)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode/100 != 2 {
 		return fmt.Errorf("object storage answered %d", resp.StatusCode)
 	}
 	return nil
@@ -105,8 +105,8 @@ func (j *Job) put(ctx context.Context, g s3.Grant, body []byte) error {
 // uploader uploads the objects of the run begin began, each with its own grant.
 func (j *Job) uploader(begin broker.BeginAnswer) func(context.Context, string, []byte) error {
 	return func(ctx context.Context, name string, body []byte) error {
-		var g s3.Grant
-		req := broker.Upload{DataSet: j.DataSet, Run: begin.Run, Name: name, SHA256: s3.Checksum(body)}
+		var g store.Grant
+		req := broker.Upload{DataSet: j.DataSet, Run: begin.Run, Name: name, SHA256: store.Checksum(body)}
 		if err := j.Broker.call(ctx, "/v1/upload", req, &g); err != nil {
 			return err
 		}

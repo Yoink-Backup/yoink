@@ -21,6 +21,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/failure"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // An object set is a capture artifact of type versionedObjectSet: instead of copying an object store's bytes onto the
@@ -169,21 +170,21 @@ func (j *Job) storeObjectSets(ctx context.Context, begin broker.BeginAnswer, rec
 					if errors.Is(err, errChanged) {
 						return mismatch
 					}
-					return at("objects", fmt.Errorf("an object of set %s: %w", set.Artifact, s3.Keyless(err)))
+					return at("objects", fmt.Errorf("an object of set %s: %w", set.Artifact, store.Keyless(err)))
 				}
 			}
 			o, ok := held[want.Key+"\x00"+want.VersionID]
 			if !ok || !o.Reusable(runStart) || (want.VersionID == nullVersion && !o.LastModified.Equal(nullModified)) {
 				// a key may name data: no error names one
-				v := s3.Version{Key: want.Key, VersionID: want.VersionID, LastModified: nullModified}
+				v := store.Version{Key: want.Key, VersionID: want.VersionID, LastModified: nullModified}
 				if o, err = j.storeObject(ctx, src, set.Source.Bucket, begin, recipients, v); err != nil {
-					return at("objects", fmt.Errorf("an object of set %s: %w", set.Artifact, s3.Keyless(err)))
+					return at("objects", fmt.Errorf("an object of set %s: %w", set.Artifact, store.Keyless(err)))
 				}
 				if want.VersionID == nullVersion {
 					// written again while it was read: the copy may be of neither write
 					after, err := j.nullVersion(ctx, src, set.Source.Bucket, want)
 					if err != nil && !errors.Is(err, errChanged) {
-						return at("objects", fmt.Errorf("an object of set %s: %w", set.Artifact, s3.Keyless(err)))
+						return at("objects", fmt.Errorf("an object of set %s: %w", set.Artifact, store.Keyless(err)))
 					}
 					if err != nil || !after.Equal(nullModified) {
 						return mismatch
@@ -194,7 +195,7 @@ func (j *Job) storeObjectSets(ctx context.Context, begin broker.BeginAnswer, rec
 				// a copy stored before the seal kept metadata: the version's metadata, which never changes, from its source
 				h, err := src.HeadVersion(ctx, set.Source.Bucket, want.Key, want.VersionID)
 				if err != nil {
-					return at("objects", fmt.Errorf("an object of set %s: %w", set.Artifact, s3.Keyless(err)))
+					return at("objects", fmt.Errorf("an object of set %s: %w", set.Artifact, store.Keyless(err)))
 				}
 				o.Metadata = s3.Metadata(h)
 			}

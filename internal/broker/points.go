@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/Yoink-Backup/yoink/internal/repository"
-	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // FetchWorker is the per-namespace account of the coordinator's fetch Jobs, which read the procedure point an open
@@ -52,18 +52,18 @@ type CatalogAnswer struct {
 
 // findPoint finds the run of a data set whose manifest has the point's SHA-256, newest first: a scheduled test asks for
 // the newest point, which it then finds with one read.
-func (s *Server) findPoint(ctx context.Context, c *s3.Client, d repository.DataSet, point string) (repository.Backup, []byte, *repository.Manifest, error) {
+func (s *Server) findPoint(ctx context.Context, c store.Store, d repository.DataSet, point string) (repository.Backup, []byte, *repository.Manifest, error) {
 	if !strings.HasPrefix(point, "sha256:") || len(point) != len("sha256:")+64 {
 		return repository.Backup{}, nil, nil, refuse(http.StatusBadRequest, "point", "a point is named by its manifest's sha256:<hex>")
 	}
-	objects, err := c.List(ctx, s.Config.BackupBucket, d.Prefix()+"backups/")
+	objects, err := c.List(ctx, d.Prefix()+"backups/")
 	if err != nil {
 		return repository.Backup{}, nil, nil, err
 	}
 	backups := slices.Clone(repository.Catalog(objects)[d])
 	slices.SortFunc(backups, func(a, b repository.Backup) int { return strings.Compare(b.Run, a.Run) })
 	for _, b := range backups {
-		data, err := c.Get(ctx, s.Config.BackupBucket, b.Dir+repository.ManifestName, maxManifest)
+		data, err := c.Get(ctx, b.Dir+repository.ManifestName, "", "", maxManifest)
 		if err != nil {
 			return repository.Backup{}, nil, nil, err
 		}
@@ -95,7 +95,7 @@ func (s *Server) readPoint(ctx context.Context, namespace string, in Read) (Read
 	if err := s.Fetchable.Fetchable(ctx, namespace, in.DataSet, in.Point); err != nil {
 		return ReadAnswer{}, refuse(http.StatusForbidden, "data-set", "no open Restore of %s asks for %s: %v", d, in.Point, err)
 	}
-	c, err := s.writer()
+	c, err := s.writer(s.Config.BackupBucket)
 	if err != nil {
 		return ReadAnswer{}, err
 	}
@@ -177,11 +177,11 @@ func (s *Server) pointChain(ctx context.Context, in CatalogRequest) (ChainAnswer
 	if in.Point != "" && (!strings.HasPrefix(in.Point, "sha256:") || len(in.Point) != len("sha256:")+64) {
 		return ChainAnswer{}, refuse(http.StatusBadRequest, "point", "a point is named by its manifest's sha256:<hex>")
 	}
-	c, err := s.writer()
+	c, err := s.writer(s.Config.BackupBucket)
 	if err != nil {
 		return ChainAnswer{}, err
 	}
-	objects, err := c.List(ctx, s.Config.BackupBucket, d.Prefix()+"backups/")
+	objects, err := c.List(ctx, d.Prefix()+"backups/")
 	if err != nil {
 		return ChainAnswer{}, err
 	}
@@ -190,7 +190,7 @@ func (s *Server) pointChain(ctx context.Context, in CatalogRequest) (ChainAnswer
 	var answer ChainAnswer
 	found := in.Point == ""
 	for _, b := range backups {
-		data, err := c.Get(ctx, s.Config.BackupBucket, b.Dir+repository.ManifestName, maxManifest)
+		data, err := c.Get(ctx, b.Dir+repository.ManifestName, "", "", maxManifest)
 		if err != nil {
 			return ChainAnswer{}, err
 		}
@@ -222,7 +222,7 @@ func (s *Server) pointCatalog(ctx context.Context, in CatalogRequest) (CatalogAn
 	if err := d.Validate(); err != nil {
 		return CatalogAnswer{}, refuse(http.StatusBadRequest, "name", "%v", err)
 	}
-	c, err := s.writer()
+	c, err := s.writer(s.Config.BackupBucket)
 	if err != nil {
 		return CatalogAnswer{}, err
 	}
@@ -230,14 +230,14 @@ func (s *Server) pointCatalog(ctx context.Context, in CatalogRequest) (CatalogAn
 	if err != nil {
 		return CatalogAnswer{}, err
 	}
-	catalog, err := c.Get(ctx, s.Config.BackupBucket, b.Dir+repository.CatalogName, maxCatalog)
+	catalog, err := c.Get(ctx, b.Dir+repository.CatalogName, "", "", maxCatalog)
 	if err != nil {
 		return CatalogAnswer{}, err
 	}
 	if fmt.Sprintf("sha256:%x", sha256.Sum256(catalog)) != m.Checks["catalog"] {
 		return CatalogAnswer{}, refuse(http.StatusConflict, "catalog", "the catalog of %s differs from its manifest", in.Point)
 	}
-	evidence, err := c.Get(ctx, s.Config.BackupBucket, b.Dir+repository.EvidenceName, maxEvidence)
+	evidence, err := c.Get(ctx, b.Dir+repository.EvidenceName, "", "", maxEvidence)
 	if err != nil {
 		return CatalogAnswer{}, err
 	}
@@ -258,18 +258,18 @@ func (s *Server) readNewestPoint(ctx context.Context, namespace string, in Read)
 	if err != nil {
 		return ReadAnswer{}, err
 	}
-	c, err := s.writer()
+	c, err := s.writer(s.Config.BackupBucket)
 	if err != nil {
 		return ReadAnswer{}, err
 	}
-	objects, err := c.List(ctx, s.Config.BackupBucket, d.Prefix()+"backups/")
+	objects, err := c.List(ctx, d.Prefix()+"backups/")
 	if err != nil {
 		return ReadAnswer{}, err
 	}
 	backups := slices.Clone(repository.Catalog(objects)[d])
 	slices.SortFunc(backups, func(a, b repository.Backup) int { return strings.Compare(b.Run, a.Run) })
 	for _, b := range backups {
-		data, err := c.Get(ctx, s.Config.BackupBucket, b.Dir+repository.ManifestName, maxManifest)
+		data, err := c.Get(ctx, b.Dir+repository.ManifestName, "", "", maxManifest)
 		if err != nil {
 			return ReadAnswer{}, err
 		}

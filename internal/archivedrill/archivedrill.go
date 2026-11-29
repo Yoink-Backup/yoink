@@ -24,7 +24,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/config"
 	"github.com/Yoink-Backup/yoink/internal/placement"
 	"github.com/Yoink-Backup/yoink/internal/repository"
-	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 	"github.com/Yoink-Backup/yoink/internal/worker"
 )
 
@@ -33,7 +33,7 @@ type Drill struct {
 	Cluster string
 	// Client is a client of a store with the drill's key of a site: the copy's own site, or the archive bucket's
 	// source site (config.Source.KeySite)
-	Client func(site string, st placement.Store) (*s3.Client, error)
+	Store  func(site string, st placement.Store) (store.Store, error)
 	Broker *broker.DrillClient
 	HTTP   *http.Client // uploads the record with the broker's grant
 	// Version is this program's, which the record names
@@ -48,10 +48,8 @@ const searchDays = 3
 // archive is an archive bucket with the clients of its source and of the copy the drill tests.
 type archive struct {
 	*config.ArchiveBucket
-	source       *s3.Client
-	sourceBucket string
-	remote       *s3.Client
-	remoteBucket string
+	source store.Store
+	remote store.Store
 }
 
 // Run tests the newest point of one archive bucket at every copy of its plan beyond the bucket itself, the copy the
@@ -85,10 +83,10 @@ func (d *Drill) runCopy(ctx context.Context, s config.Source, cp placement.Copy,
 		Schema: api.RecordSchema, Type: "drill", Version: d.Version, Run: repository.NewRun(started), Cluster: ds.Cluster,
 		Namespace: ds.Namespace, DataSet: ds.Name, Tier: s.Archive.Tier, Site: cp.Site.Name, Started: started, CopyDeleted: true,
 	}
-	a := archive{ArchiveBucket: s.Archive, sourceBucket: s.Capture.Store.Bucket, remoteBucket: cp.Store.Bucket}
+	a := archive{ArchiveBucket: s.Archive}
 	var err error
-	if a.source, err = d.Client(s.KeySite, s.Capture.Store); err == nil {
-		a.remote, err = d.Client(cp.Site.Name, cp.Store)
+	if a.source, err = d.Store(s.KeySite, s.Capture.Store); err == nil {
+		a.remote, err = d.Store(cp.Site.Name, cp.Store)
 	}
 	if err == nil {
 		err = d.test(ctx, a, ds, &rec)
@@ -147,13 +145,13 @@ func (d *Drill) newest(ctx context.Context, a archive, ds repository.DataSet) (r
 	today := d.Now().UTC().Truncate(24 * time.Hour)
 	for back := 0; back < searchDays; back++ {
 		prefix := ds.Prefix() + "backups/" + today.AddDate(0, 0, -back).Format("2006/01/02/")
-		objects, err := a.remote.List(ctx, a.remoteBucket, prefix)
+		objects, err := a.remote.List(ctx, prefix)
 		if err != nil {
 			return repository.Backup{}, nil, err
 		}
 		backups := repository.Catalog(objects)[ds]
 		for i := len(backups) - 1; i >= 0; i-- {
-			data, err := a.remote.Get(ctx, a.remoteBucket, backups[i].Dir+repository.ManifestName, 4<<20)
+			data, err := a.remote.Get(ctx, backups[i].Dir+repository.ManifestName, "", "", 4<<20)
 			if err != nil {
 				return repository.Backup{}, nil, err
 			}
@@ -175,7 +173,7 @@ func (d *Drill) compare(ctx context.Context, a archive, b repository.Backup, m *
 	pr, pw := io.Pipe()
 	fetched := make(chan error, 1)
 	go func() {
-		err := repository.Fetch(ctx, repository.BucketGetter(a.remote, a.remoteBucket, b), m, pw, id)
+		err := repository.Fetch(ctx, repository.BucketGetter(a.remote, b), m, pw, id)
 		_ = pw.CloseWithError(err)
 		fetched <- err
 	}()
@@ -186,7 +184,7 @@ func (d *Drill) compare(ctx context.Context, a archive, b repository.Backup, m *
 		if err != nil {
 			return err
 		}
-		original, err := source.GetVersion(ctx, a.sourceBucket, e.Key, e.Version, e.Size+1)
+		original, err := source.Get(ctx, e.Key, e.Version, "", e.Size+1)
 		if err != nil {
 			return fmt.Errorf("read a source version: %w", err)
 		}

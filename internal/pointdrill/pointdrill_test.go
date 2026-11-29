@@ -25,8 +25,8 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/placement/placementtest"
 	"github.com/Yoink-Backup/yoink/internal/pointdrill"
 	"github.com/Yoink-Backup/yoink/internal/repository"
-	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
+	"github.com/Yoink-Backup/yoink/internal/store"
 	"github.com/Yoink-Backup/yoink/internal/worker"
 )
 
@@ -75,10 +75,10 @@ func setup(t *testing.T) *stand {
 		},
 		Reviewer: accounts{"copier": "backup/backup-copier", "drill": "backup/backup-drill"},
 		Now:      func() time.Time { return now },
-		Client: func(region string, creds s3.Credentials) *s3.Client {
-			c := srv.Client(region, creds.AccessKey)
+		Open: func(bucket string, creds store.Credentials) (store.Store, error) {
+			c := srv.Client("region-a", creds.AccessKey)
 			c.Creds = creds
-			return c
+			return c.Bucket(bucket), nil
 		},
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
@@ -106,8 +106,10 @@ func setup(t *testing.T) *stand {
 		Platform: config.Platform{Cluster: "lab", SnapshotRepositories: []config.SnapshotRepository{
 			{Namespace: ds.Namespace, Name: ds.Name, Tier: "search", Prefix: "repo/", Latest: "index.latest"},
 		}},
-		Placement:  placementtest.Read(t, spec),
-		Client:     func(_ string, st placement.Store) (*s3.Client, error) { return srv.Client(st.Region, "copier"), nil },
+		Placement: placementtest.Read(t, spec),
+		Store: func(_ string, st placement.Store) (store.Store, error) {
+			return srv.Client(st.Region, "copier").Bucket(st.Bucket), nil
+		},
 		Recipients: &broker.RecipientsClient{URL: s.broker.URL, TokenFile: filepath.Join(s.tokens, "copier"), HTTP: s.broker.Client()},
 		Now:        func() time.Time { return now }, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
@@ -119,7 +121,7 @@ func setup(t *testing.T) *stand {
 
 func (s *stand) drill(out io.Writer) *pointdrill.Drill {
 	return &pointdrill.Drill{
-		DataSet: ds, Remote: s.srv.Client("region-b", "reader"), Points: "b-r30", ObjectsClient: s.srv.Client("region-b", "reader"), Objects: "b-r60",
+		DataSet: ds, Points: s.srv.Client("region-b", "reader").Bucket("b-r30"), Objects: s.srv.Client("region-b", "reader").Bucket("b-r60"),
 		Broker: &broker.DrillClient{URL: s.broker.URL, TokenFile: filepath.Join(s.tokens, "drill"), HTTP: s.broker.Client()},
 		HTTP:   s.srv.Server.Client(), Version: "test", Now: func() time.Time { return s.now.Add(time.Minute) }, Out: out,
 	}
@@ -243,7 +245,7 @@ func TestTheDrillReadsTheObjectsWithTheObjectsStoresClient(t *testing.T) {
 	}
 	delete(s.srv.Buckets, "b-r60")
 	d := s.drill(io.Discard)
-	d.ObjectsClient, d.Objects = s.srv.Client("region-c", "reader"), "c-r60"
+	d.Objects = s.srv.Client("region-c", "reader").Bucket("c-r60")
 	dir, state := t.TempDir(), filepath.Join(t.TempDir(), "state.json")
 	if err := d.Fetch(context.Background(), pointdrill.Selection{Top: []string{"repo/"}}, dir, state); err != nil {
 		t.Fatal(err)
@@ -252,7 +254,7 @@ func TestTheDrillReadsTheObjectsWithTheObjectsStoresClient(t *testing.T) {
 		t.Fatalf("content %q", body)
 	}
 	// the points store's client reads the objects store's bucket in the other region with the wrong signature
-	d.ObjectsClient = d.Remote
+	d.Objects = d.Points
 	if err := d.Fetch(context.Background(), pointdrill.Selection{Top: []string{"repo/"}}, t.TempDir(), filepath.Join(t.TempDir(), "state.json")); err == nil {
 		t.Fatal("the objects were read with the points store's client")
 	}
