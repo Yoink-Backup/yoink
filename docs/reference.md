@@ -681,7 +681,8 @@ a rollout's health check can require a recent pass.
   One that must hold what the step's image ships there, such as the configuration directory a tool renders into beside
   its own files, is also listed in `seedFromImage`: before the step starts, a container of the step's own image copies
   that directory (files with their modes, directories and symbolic links) into the empty directory, which the step
-  then mounts in its place. Nothing crosses images, and a seeded directory is always one of the step's
+  then mounts in its place. What the step's user may not read is left out, since the step could not read it in place
+  either. Nothing crosses images, and a seeded directory is always one of the step's
   `writablePaths`.
 - **Sizes.** A procedure action and a recovery service may declare `resources`: `limits` of `cpu` and `memory`,
   both required, and optional `requests`, none above its limit (an omitted request is its limit). The step's runtime
