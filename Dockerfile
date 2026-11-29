@@ -23,7 +23,7 @@ RUN python3 scripts/build_release.py --only linux/amd64 --output /out --version 
 # fails the build if the binary does not start
 RUN ["/out/yoink", "version"]
 # every component's API requests by role with this version, which a deployment's pin step reads out of the image to
-# check its roles against (README "Permissions"); images/yoink-api holds the same document
+# check its roles against (README "Permissions")
 RUN /out/yoink permissions > /out/permissions.yaml
 # the licences and NOTICE texts of every module compiled into the binary, which go with it; fails on a licence that
 # does not allow that (scripts/check_licenses.py)

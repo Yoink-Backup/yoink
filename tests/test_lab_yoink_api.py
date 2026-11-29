@@ -1,8 +1,8 @@
-"""The kind lab of yoink-api: the archive API server in a real cluster behind its APIService, so the parts a unit test
+"""The kind lab of the archive API (`yoink api`): the archive API server in a real cluster behind its APIService, so the parts a unit test
 cannot hold are tested against a real API server: the front proxy's delegated authentication, SubjectAccessReview with
 the caller's identity, kubectl's discovery and tables, the namespace controller's deletecollection when a
 namespace goes, and the recovery points read from two repositories with the server's own ServiceAccount asking whether
-their DataSets exist. It builds the two images with podman, starts a kind cluster from kind's node image (Docker Hub or DOCKER_HUB_MIRROR's copy)
+their DataSets exist. It builds the program's image and the fake object storage's with podman, starts a kind cluster from kind's node image (Docker Hub or DOCKER_HUB_MIRROR's copy)
 image and removes it again. It takes some minutes, so it runs only with YOINK_KIND_LAB=1 (needs kind, podman, kubectl,
 go); never in CI.
 """
@@ -69,12 +69,12 @@ def wait(what: str, ok: Callable[[], bool], timeout: float = 300) -> None:
 def lab() -> Iterator[None]:
     kind = {"KIND_EXPERIMENTAL_PROVIDER": "podman"}
     build = [f"--build-arg={k}={v}" for k, v in PROXY.items()]
-    run("podman", "build", "-q", "-t", "localhost/yoink-lab/yoink-api:lab", "-f", "images/yoink-api/Dockerfile", *build, ".")
+    run("podman", "build", "-q", "-t", "localhost/yoink-lab/yoink:lab", "--build-arg=VERSION=0.0.0-lab", *build, ".")
     run("podman", "build", "-q", "-t", "localhost/yoink-lab/fakes3:lab", "-f", "tests/lab/fakes3/Dockerfile", *build, ".")
     run("kind", "delete", "cluster", "--name", CLUSTER, env=kind, check=False)
     run("kind", "create", "cluster", "--name", CLUSTER, "--image", NODE, "--wait", "120s", env=kind)
     try:
-        for image in ("localhost/yoink-lab/yoink-api:lab", "localhost/yoink-lab/fakes3:lab"):
+        for image in ("localhost/yoink-lab/yoink:lab", "localhost/yoink-lab/fakes3:lab"):
             run("kind", "load", "docker-image", "--name", CLUSTER, image, env=kind)
         seed = secrets.token_urlsafe(48)
         kubectl("create", "namespace", "yoink-lab")

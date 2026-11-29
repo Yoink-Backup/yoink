@@ -3,9 +3,9 @@ Copyright The Yoink! Authors
 
 This product is licensed under the Apache License, Version 2.0 (LICENSE).
 
-The binaries and the images yoink and yoink-api of this product contain third-party software,
-listed with the texts of their licences in the file THIRD_PARTY_NOTICES that each of them carries
-(scripts/check_licenses.py writes it). Those images also contain the CA certificates of the Debian
+The binaries and the image yoink of this product contain third-party software, listed with the
+texts of their licences in the file THIRD_PARTY_NOTICES that each of them carries
+(scripts/check_licenses.py writes it). The image also contains the CA certificates of the Debian
 package ca-certificates, distributed under the Mozilla Public License 2.0.
 
 The procedures' runtime images (procedures/) are upstream images, such as PostgreSQL's and

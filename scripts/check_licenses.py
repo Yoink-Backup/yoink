@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check the licence of every Go module the shipped programs are built from, and write their notices.
 
-The programs (`yoink` and `yoink-api`) are distributed under Apache-2.0 as binaries and images, so every module compiled
+The program (`yoink`) is distributed under Apache-2.0 as binaries and images, so every module compiled
 into them must carry a licence that allows that: one of ALLOWED. The script lists the modules with `go list -deps` (the
 packages the programs import, not the tests'), finds each module's licence file, tells its licence from the text, and
 fails on a module without a licence file or with a licence it does not know or allow. With --notices it writes every

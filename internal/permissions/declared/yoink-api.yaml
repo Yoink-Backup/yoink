@@ -1,4 +1,4 @@
-# The archive API server (`yoink-api`, internal/archive/archiveserver), with its own ServiceAccount. It asks whether a
+# The archive API server (`yoink api`, internal/archive/archiveserver), with its own ServiceAccount yoink-api. It asks whether a
 # recovery point's DataSet still exists, which its package's tests record. The rest is the API server library's
 # delegated authentication and authorization, declared by hand: it reviews each caller's token and access with the
 # cluster's API server (the chart binds the built-in role system:auth-delegator), and reads the front proxy's CA and

@@ -37,7 +37,7 @@ variables:
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
   PIP_ROOT_USER_ACTION: ignore
   PIP_NO_CACHE_DIR: "1"
-  # Go: the modules (the program's few, yoink-api's k8s.io/apiserver, AGENTS.md) and the pinned staticcheck and openapi-gen
+  # Go: the modules (the program's few, the archive API's k8s.io/apiserver, AGENTS.md) and the pinned staticcheck and openapi-gen
   # tools come through the hosting's module proxy (its GOPROXY), go.sum pins them, and nothing is downloaded behind its back
   GOFLAGS: -mod=readonly
   GOTOOLCHAIN: local
@@ -344,20 +344,6 @@ build-image-release:
     - if: $CI_COMMIT_TAG
   needs: [format, vet, staticcheck, lint, typecheck, public-tree, licenses, check-lock, check-release, python-tests, unit]
 
-# the archive API server's image of its own (images/yoink-api), from the same source, so the public binary carries none of
-# it; a release tag pushes $CONTAINER_REGISTRY_RELEASE/yoink-api:vX.Y.Z
-.yoink-api:
-  variables:
-    BUILD_IMAGE: $CONTAINER_REGISTRY_RELEASE/yoink-api
-    BUILD_DOCKERFILE_DIR: $CI_PROJECT_DIR/images/yoink-api
-    BUILD_CACHE: $BUILD_CACHE_PREFIX/build-image-yoink-api
-
-build-image-yoink-api:
-  extends: [build-image, .yoink-api]
-
-build-image-yoink-api-release:
-  extends: [build-image-release, .yoink-api]
-
 # The GitLab release of the tag: its changelog entry, the image with its digest (read from the registry when the hosting gives
 # the job an ID token for it, RELEASE_ID_TOKEN, and the URL that exchanges it, REGISTRY_TOKEN_URL) and the binaries as assets.
 # The hosting may add jobs that publish the release elsewhere and make this one wait for them.
@@ -365,7 +351,7 @@ release:
   extends: .go
   stage: publish
   interruptible: false
-  needs: [build-release, build-image-release, build-image-yoink-api-release]
+  needs: [build-release, build-image-release]
   rules:
     - if: $CI_COMMIT_TAG
   script:

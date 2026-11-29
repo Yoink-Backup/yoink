@@ -1,7 +1,6 @@
 # A complete example of the values a hosting sets (docs/quickstart.md), which the chart's tests render
 cluster: {name: lab}
 image: {digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111"}
-apiImage: {digest: "sha256:2222222222222222222222222222222222222222222222222222222222222222"}
 escrow:
   recipients: [age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p]
 storeKinds:

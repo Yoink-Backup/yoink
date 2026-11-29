@@ -1,8 +1,8 @@
 {{- /*
-The archive API (`yoink-api`, docs/reference.md "The archive API"): an aggregated Kubernetes API,
+The archive API (`yoink api`, docs/reference.md "The archive API"), run from the program's one image: an aggregated Kubernetes API,
 v1alpha1.archive.yoink-backup.org, that keeps the kept step logs of the cluster's runs (StepLog) in the cluster's log
 bucket (archive.bucket), never in etcd. The cluster's API server authenticates every caller and hands it on through its
-front proxy; yoink-api checks the proxy's client certificate (extension-apiserver-authentication in kube-system) and asks
+front proxy; the server checks the proxy's client certificate (extension-apiserver-authentication in kube-system) and asks
 the API server with a SubjectAccessReview whether the caller may do what they ask (system:auth-delegator), so kubectl,
 the console and the MCP server read with the person's own identity. Who may read: the role yoink-steplog-reader
 aggregates into the built-in view, edit and admin roles, which grant pods/log too, so a kept log reaches only who may
@@ -11,7 +11,7 @@ read the live log. The coordinator writes StepLogs and deletes a run's with the 
 It also serves the cluster's recovery points (RecoveryPoint), read from the repositories of every site with a key of its
 own that only reads (keys.catalog), so a data set's points stay discoverable after its database is gone; who may read
 them is who may read DataSets. Its serving certificate comes from a CA of this namespace, as the restore reviewer's,
-which cert-manager's cainjector writes into the APIService; yoink-api reloads a renewed certificate from its files.
+which cert-manager's cainjector writes into the APIService; the server reloads a renewed certificate from its files.
 */}}
 {{- if .Values.archive.enabled }}
 {{- $cfg := .Values.archive }}
@@ -135,8 +135,9 @@ spec:
         - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app.kubernetes.io/name: yoink-api}}}
       containers:
         - name: api
-          image: {{ include "yoink.imageRef" (dict "image" .Values.apiImage "what" "apiImage") | quote }}
+          image: {{ include "yoink.image" . | quote }}
           args:
+            - api
             - {{ printf "--bucket=%s" (required "archive.bucket: the log bucket" $cfg.bucket) | quote }}
             - {{ printf "--region=%s" $capture.region | quote }}
             {{- include "yoink.s3Flags" (dict "root" $) | nindent 12 }}

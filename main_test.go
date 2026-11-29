@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -93,17 +92,17 @@ func TestTheEarlierEnginesRestoreCommandsAreGone(t *testing.T) {
 	}
 }
 
-// The public program carries none of the archive API server: that is the program yoink-api, built and shipped apart
-// (cmd/yoink-api), so yoink neither grows by it nor holds its code.
-func TestTheProgramCarriesNoAPIServer(t *testing.T) {
-	out, err := exec.Command("go", "list", "-deps", "-f", "{{.ImportPath}}", ".").Output()
-	if err != nil {
-		t.Fatal(err)
+// The archive API server is the in-cluster command api of the one program and image: the usage names it, and it
+// refuses to start without its log bucket.
+func TestTheArchiveAPIServerIsTheCommandAPI(t *testing.T) {
+	if !slices.Contains(serve.Commands, "api") {
+		t.Fatalf("api is no in-cluster command: %v", serve.Commands)
 	}
-	for _, dep := range strings.Fields(string(out)) {
-		if strings.HasPrefix(dep, "k8s.io/apiserver") || strings.HasPrefix(dep, "go.etcd.io") || dep == "github.com/Yoink-Backup/yoink/internal/archive/archiveserver" {
-			t.Fatalf("yoink depends on %s", dep)
-		}
+	if _, out, _ := execute(t, "0.1.0", "help"); !strings.Contains(out, "\n  api ") {
+		t.Errorf("the usage names no api: %q", out)
+	}
+	if code, _, errs := execute(t, "0.1.0", "api"); code != exitFailed || !strings.Contains(errs, "needs --bucket") {
+		t.Errorf("api without flags: code %d, stderr %q", code, errs)
 	}
 }
 

@@ -6,15 +6,11 @@
 cluster:
   name: ""
 
-# the program's image and the archive API's, each by digest; a snapshot build of the chart names its own. A tag, if
-# given, is rendered before the digest (<repository>:<tag>@<digest>) for whoever reads the manifests; the digest alone
-# decides what runs
+# the program's image by digest, which every component runs (the archive API too); a snapshot build of the chart names
+# its own. A tag, if given, is rendered before the digest (<repository>:<tag>@<digest>) for whoever reads the
+# manifests; the digest alone decides what runs
 image:
   repository: ghcr.io/yoink-backup/yoink
-  tag: ""
-  digest: ""
-apiImage:
-  repository: ghcr.io/yoink-backup/yoink-api
   tag: ""
   digest: ""
 
@@ -147,7 +143,7 @@ restoreAdmission:
     requests: {cpu: 25m, memory: 64Mi}
     limits: {memory: 128Mi}
 
-# The archive API (yoink-api): keeps the runs' step logs in the log bucket and serves them and the recovery points as an
+# The archive API (`yoink api`): keeps the runs' step logs in the log bucket and serves them and the recovery points as an
 # aggregated API. Its serving certificate comes from cert-manager, as the reviewer's.
 archive:
   enabled: true

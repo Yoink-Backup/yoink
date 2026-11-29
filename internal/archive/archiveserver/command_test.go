@@ -3,6 +3,8 @@ package archiveserver
 import (
 	"bytes"
 	"context"
+	"errors"
+	"flag"
 	"os"
 	"path/filepath"
 	"slices"
@@ -76,7 +78,7 @@ func TestTheProgramNeedsItsStoreAndIdentity(t *testing.T) {
 	// clipped, so the cases' appends never share an array
 	logs := slices.Clip(append([]string{"--bucket", "b", "--region", "region-a", "--identity-seed", file, "--log-key-dir", logKey}, stores...))
 	points := []string{"--cluster", "inner", "--points", "region-a=points-a", "--points", "region-b=points-b", "--catalog-key-dir", catalog}
-	if err := Run(context.Background(), []string{"--help"}); err != nil {
+	if err := Run(context.Background(), []string{"--help"}); !errors.Is(err, flag.ErrHelp) {
 		t.Fatalf("--help: %v", err)
 	}
 	withLogKey := func(dir string, args ...string) []string {

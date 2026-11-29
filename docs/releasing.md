@@ -8,10 +8,9 @@ The project publishes snapshot builds of its `main` branch and has no releases y
 | What | Where |
 | --- | --- |
 | The image of `yoink`: the linux/amd64 binary on an empty base, with `/LICENSE`, `/NOTICE` and `/THIRD_PARTY_NOTICES` | `ghcr.io/yoink-backup/yoink:main-<short commit>` and the moving tag `main` |
-| The image of `yoink-api`, the archive API server (`cmd/yoink-api`), built apart from the public binaries, which never carry its code | `ghcr.io/yoink-backup/yoink-api:main-<short commit>` and `main` |
-| The Helm chart (`deploy/charts/yoink`), version `0.0.0-main.g<short commit>` and appVersion `main-<short commit>`, which pins the snapshot's two images by their digests | `oci://ghcr.io/yoink-backup/charts/yoink` |
-| A CycloneDX SBOM of each program (`scripts/sbom.py`), from the build information of the very binary the image holds | the images' attestations, and the run's artifact |
-| The build's provenance | the images' attestations |
+| The Helm chart (`deploy/charts/yoink`), version `0.0.0-main.g<short commit>` and appVersion `main-<short commit>`, which pins the snapshot's image by its digest | `oci://ghcr.io/yoink-backup/charts/yoink` |
+| A CycloneDX SBOM of the program (`scripts/sbom.py`), from the build information of the very binary the image holds | the image's attestations, and the run's artifact |
+| The build's provenance | the image's attestations |
 | The binaries of every platform, their `SHA256SUMS` and the modules' notices (`scripts/check_licenses.py`) | the workflow run's artifact `yoink-0.0.0-main.g<short commit>`, kept 90 days |
 
 The short commit is the first seven hex digits of the commit. A snapshot is no version: the program reports it as

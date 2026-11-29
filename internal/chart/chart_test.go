@@ -366,7 +366,7 @@ func TestTheMetricsScraperReachesTheBroker(t *testing.T) {
 // manifests, renders as <repository>:<tag>@<digest>; the digest alone still pins what runs, the coordinator's Jobs
 // included.
 func TestAnImagesTagGoesBeforeItsDigest(t *testing.T) {
-	objects := render(t, "image.tag=v1.2.3", "apiImage.tag=v1.2.3")
+	objects := render(t, "image.tag=v1.2.3")
 	want := "ghcr.io/yoink-backup/yoink:v1.2.3@sha256:" + strings.Repeat("1", 64)
 	broker := named(t, objects, "Deployment", "backup-broker")
 	if got := dig(broker, "spec", "template", "spec", "containers", 0, "image"); got != want {
@@ -378,8 +378,8 @@ func TestAnImagesTagGoesBeforeItsDigest(t *testing.T) {
 		t.Fatalf("coordinator args %v, want --image=%s", args, want)
 	}
 	api := named(t, objects, "Deployment", "yoink-api")
-	if got := dig(api, "spec", "template", "spec", "containers", 0, "image"); got != "ghcr.io/yoink-backup/yoink-api:v1.2.3@sha256:"+strings.Repeat("2", 64) {
-		t.Fatalf("archive API image %v", got)
+	if got := dig(api, "spec", "template", "spec", "containers", 0, "image"); got != want {
+		t.Fatalf("archive API image %v, want %s", got, want)
 	}
 	out, err := exec.Command(helm(t), "template", "yoink", chartDir, "--kube-version", kubeVersion, "-f", chartDir+"/ci/example-values.yaml", "--set", "image.tag=a:b").CombinedOutput()
 	if err == nil || !strings.Contains(string(out), "image.tag") {

@@ -38,9 +38,9 @@ repository reads stored versions too, since the objects repository's parts are r
 | The copier | the archive and snapshot buckets it copies | `GetObject`, `GetObjectVersion`, `ListBucket`, `ListBucketVersions` |
 | The copier | every copy's bucket at its site | `PutObject`, `ListBucket` |
 | The age reader | every repository it measures, in each region | `GetObject`, `GetObjectVersion`, `ListBucket` |
-| The catalog (`yoink-api`'s RecoveryPoints) | every repository, in each region | `GetObject`, `GetObjectVersion`, `ListBucket` |
+| The catalog (`yoink api`'s RecoveryPoints) | every repository, in each region | `GetObject`, `GetObjectVersion`, `ListBucket` |
 | The restore identity (`--offline restore`) | every repository, in each region | `GetObject`, `GetObjectVersion`, `ListBucket` |
-| The archive API (`yoink-api`'s StepLogs) | the cluster's log bucket only | `PutObject`, `GetObject`, `ListBucket`, `DeleteObject` |
+| The archive API (`yoink api`'s StepLogs) | the cluster's log bucket only | `PutObject`, `GetObject`, `ListBucket`, `DeleteObject` |
 
 The broker's presigned requests act with the broker's key, so a seal's upload and a fetch's read of an object part
 need the broker's actions above: a fetch without `GetObjectVersion` on the objects repository fails its materialize
@@ -197,7 +197,7 @@ stores through the placement. For each data set the reader also serves the sites
 platform.json), and how many failure domains hold a complete copy of its newest point (`yoink_point_domains`) against
 how many the plan requires (`yoink_required_domains`): an alert compares them without naming a site.
 
-Every identity's `--key-dir` (and `yoink-api`'s `--log-key-dir` and `--catalog-key-dir`) holds one directory per site, each with the files
+Every identity's `--key-dir` (and `yoink api`'s `--log-key-dir` and `--catalog-key-dir`) holds one directory per site, each with the files
 `access_key` and `secret_key`: a directory per site of the plans (`<key-dir>/region-a/`, `<key-dir>/region-b/`;
 the broker's writer only its `--region`'s), and for an archive bucket or snapshot repository whose source another key reads, the directory its
 `sourceSite` names (default: the capture site's). The hosting composes each site's key as its object storage needs it,
@@ -238,7 +238,7 @@ Each request needs the person's Kubernetes-audience bearer token in the Authoriz
 the token and authorizes both lists. The server connects directly over TLS to the local Kubernetes Service IP and port,
 using the public CA bundle mounted at `--kube-ca` (default `/etc/yoink/kubernetes/ca.crt`).
 Mount the cluster's `kube-root-ca.crt` ConfigMap there and disable ServiceAccount token automounting.
-Open **Recovery points** (`/points`, `?dataset=<name>` with a namespace for one data set's) to see what you can restore from. The console reads the points with your sign-in from the archive API's `recoverypoints` (yoink-api), which lists what the repositories hold, so a point stays listed after its Backup is gone and after its data set is deleted. The list groups the points by data set, newest first, with each point's size, its copies per site with their state (complete, parts missing, not checked; missing where the plan of the point's tier names a site without a copy, unplanned where a copy lies at a site no plan names) and the date their lock ends, and the run that made it; the points of data sets that no longer exist follow under their own heading. A data set's page lists its own points on its **Recovery points** tab (`?tab=points`). A point's page (`/clusters/<cluster>/namespaces/<namespace>/datasets/<name>/points/<run>`) shows what it holds (the store, its ID and digest, and its files with size and SHA-256), where its copies lie and until when they are locked, and how it was made (the run, the program version and the engine). It offers **Test this point** and **Restore beside the live data**, the data set's forms with the point chosen, only when a registered DataSet of that name protects the store the point was taken of; otherwise it says why: no DataSet (recreate the store, and its DataSet comes back), another store, a DataSet that is not registered, or a point that records no store or no ID. Without the right to list `recoverypoints`, or while the archive API does not answer, the views say so.
+Open **Recovery points** (`/points`, `?dataset=<name>` with a namespace for one data set's) to see what you can restore from. The console reads the points with your sign-in from the archive API's `recoverypoints` (`yoink api`), which lists what the repositories hold, so a point stays listed after its Backup is gone and after its data set is deleted. The list groups the points by data set, newest first, with each point's size, its copies per site with their state (complete, parts missing, not checked; missing where the plan of the point's tier names a site without a copy, unplanned where a copy lies at a site no plan names) and the date their lock ends, and the run that made it; the points of data sets that no longer exist follow under their own heading. A data set's page lists its own points on its **Recovery points** tab (`?tab=points`). A point's page (`/clusters/<cluster>/namespaces/<namespace>/datasets/<name>/points/<run>`) shows what it holds (the store, its ID and digest, and its files with size and SHA-256), where its copies lie and until when they are locked, and how it was made (the run, the program version and the engine). It offers **Test this point** and **Restore beside the live data**, the data set's forms with the point chosen, only when a registered DataSet of that name protects the store the point was taken of; otherwise it says why: no DataSet (recreate the store, and its DataSet comes back), another store, a DataSet that is not registered, or a point that records no store or no ID. Without the right to list `recoverypoints`, or while the archive API does not answer, the views say so.
 
 The browser route needs an internal ingress that signs the person in and supplies their token. A procedure restore form carries the UID and generation of the displayed DataSet. On submission, the console asks Kubernetes to dry-run the Restore as the operator and compares the admitted registration to the form. It sends that complete admission binding with the real create. A stale tab can reopen the current DataSet, and a duplicate request name links to the existing request.
 
@@ -652,7 +652,7 @@ a rollout's health check can require a recent pass.
   deployment's subject and input kinds. The tests hand the code they test recorded clients that name the roles whose
   code it is (`internal/permissions/recorded`; code several components run names each of them), and every package
   fails on a request its roles' declarations do not grant. `yoink permissions` prints all roles with the build's
-  version, and each release's images, yoink's and yoink-api's alike, hold that document at `/permissions.yaml`,
+  version, and the image holds that document at `/permissions.yaml`,
   so a deployment's pin step can read the declaration of exactly the version it pins and check its roles against it.
 - **Deployment check.** `yoink check-deployment --image <ref> [<file>]` checks a deployment's rendered manifests
   against the build before the deployment runs it. Every container of the image must run one of the in-cluster commands
@@ -666,20 +666,20 @@ a rollout's health check can require a recent pass.
 
 ## The archive API
 
-The program `yoink-api` (`cmd/yoink-api`, built as an image of its own) serves the backup platform's archive API, an
+The in-cluster command `yoink api` (`internal/archive/archiveserver`) serves the backup platform's archive API, an
 aggregated Kubernetes API in the group `archive.yoink-backup.org/v1alpha1`. It keeps what the platform holds outside
 the cluster's state and lets people read it through the API server, so `kubectl`, the web console and the MCP server read
 with the person's own identity and the cluster's access rules. It serves two kinds: `StepLog`, what one
 attempt of a run's step, or one service of a Restore's target, wrote to its error output, and `RecoveryPoint`, one
 backup run's point in the cluster's repositories.
 
-- **Who may do what.** The API server authenticates every caller and passes them on through its front proxy; `yoink-api`
+- **Who may do what.** The API server authenticates every caller and passes them on through its front proxy; `yoink api`
   checks the proxy's client certificate and asks the API server with a SubjectAccessReview whether the caller may do what
   they ask. The coordinator creates StepLogs; a person reads them where they may read the namespace's Pod logs, which the
   platform's roles grant together. A StepLog never changes: there is no update and no watch.
 - **Where it lies.** Each StepLog is two objects in the cluster's log bucket, under
   `logs/<namespace>/<run uid>/<step>/<pod>`: the object without its log in clear (`.json`: names and counts) and the log
-  itself encrypted with age to the log store's recipient (`.age`), whose identity only `yoink-api` holds: it derives it
+  itself encrypted with age to the log store's recipient (`.age`), whose identity only `yoink api` holds: it derives it
   with HKDF-SHA-256 from a seed of at least 32 random characters, which the hosting generates, so no key is made by hand. Its name is
   `<run uid>.<step>.<pod>`, which places it there, and it carries the labels `yoink-backup.org/run`, `step` and
   `attempt`. A list leaves the logs out; a get returns one with its log, at most 1 MiB, its beginning and its end.
@@ -688,16 +688,16 @@ backup run's point in the cluster's repositories.
   outlives the time its run stays browsable. A namespace that goes takes its StepLogs with it: the namespace controller
   deletes them through the API (deletecollection).
 - **Recovery points.** A `RecoveryPoint` (`<data set>.<run>`, labelled with the data set's `yoink-backup.org/data-set`
-  and the manifest's `kind`) is read from the repositories, never stored: `yoink-api` lists `<cluster>/<namespace>/` in
+  and the manifest's `kind`) is read from the repositories, never stored: `yoink api` lists `<cluster>/<namespace>/` in
   the in-region and the remote repository (and each region's objects repository, for the points that reference stored
   objects) and reads each point's manifest, its clear catalog and its file list, never a part. It carries the point's ID (its manifest's SHA-256, what a Restore names), run, times, kind, tier, size and digest,
   the registration its catalog was frozen for, the Backup that made it, a copy per repository that holds it with the age
   reader's state (`Visible`, `MissingParts`, `Unverified`) and the manifest's lock, and whether a DataSet of its name
-  exists now, which `yoink-api` asks with its own ServiceAccount (`get` on `datasets`); a get adds the point's files. It
+  exists now, which `yoink api` asks with its own ServiceAccount (`get` on `datasets`); a get adds the point's files. It
   is read-only: get and list, no watch. A namespace's listing is kept 60 s in each replica; a get reads its point fresh.
   The repositories are read with an identity of their own, `backup-catalog-<cluster>`, which may only list and read
   them: the log bucket's key never reads a repository, and that identity never the log bucket.
-- **Run it.** `yoink-api --bucket <bucket> --region <region> --identity-seed <seed file> --cluster <cluster>
+- **Run it.** `yoink api --bucket <bucket> --region <region> --identity-seed <seed file> --cluster <cluster>
   --points region-a=<bucket> --points region-b=<bucket> --objects region-a=<bucket> --objects region-b=<bucket>
   --s3-endpoint region-a=<base URL> --s3-endpoint region-b=<base URL>
   --log-key-dir <dir> --catalog-key-dir <dir> --tls-cert-file <cert> --tls-private-key-file <key>`, every region's object

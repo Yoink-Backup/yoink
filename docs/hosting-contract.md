@@ -85,7 +85,7 @@ object storage's addresses as CIDRs (`networkPolicy.apiServer`, `networkPolicy.o
 
 ## Certificates
 
-The archive API (`yoink-api`) is an aggregated API server behind an `APIService`, and restore admission is a validating
+The archive API (`yoink api`) is an aggregated API server behind an `APIService`, and restore admission is a validating
 webhook. Both need a serving certificate whose CA the API server trusts. The chart issues them with cert-manager from a CA
 of its own namespace, which cert-manager's CA injector writes into the APIService and the webhook configurations, so
 install cert-manager first.

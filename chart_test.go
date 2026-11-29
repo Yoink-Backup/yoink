@@ -37,7 +37,7 @@ func TestThisBuildAcceptsTheChartsDeployment(t *testing.T) {
 	if len(lines) < 7 {
 		t.Fatalf("checked only %d containers:\n%s", len(lines), strings.Join(lines, "\n"))
 	}
-	for _, command := range []string{"archive-drill", "point-files", "point-record"} {
+	for _, command := range []string{"archive-drill", "point-files", "point-record", "api"} {
 		if !strings.Contains(strings.Join(lines, "\n")+"\n", ": "+command+"\n") {
 			t.Errorf("checked no %s:\n%s", command, strings.Join(lines, "\n"))
 		}

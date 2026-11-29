@@ -3,7 +3,6 @@
 #     -f procedures/postgres/values.yaml -f examples/kind/values.yaml
 cluster: {name: lab}
 image: {digest: "sha256:<digest of ghcr.io/yoink-backup/yoink:main-<commit>>"}
-apiImage: {digest: "sha256:<digest of ghcr.io/yoink-backup/yoink-api:main-<commit>>"}
 escrow:
   recipients: [age1<your public key>]
 # the kind your lab's PostgreSQL operator provisions databases as (docs/hosting-contract.md "Store kinds")

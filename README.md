@@ -40,9 +40,9 @@ Yoink! is built around a few rules:
 
 ## Install
 
-Yoink! has no releases yet. Every commit on `main` publishes a snapshot build: the images
-`ghcr.io/yoink-backup/yoink:main-<commit>` and `ghcr.io/yoink-backup/yoink-api:main-<commit>` (the tag `main` follows
-the newest), and the Helm chart as version `0.0.0-main.g<commit>`. Pin a build by its image digest.
+Yoink! has no releases yet. Every commit on `main` publishes a snapshot build: the image
+`ghcr.io/yoink-backup/yoink:main-<commit>` (the tag `main` follows the newest), which every component runs, and the Helm
+chart as version `0.0.0-main.g<commit>`. Pin a build by its image digest.
 
 ```shell
 helm install yoink oci://ghcr.io/yoink-backup/charts/yoink --version 0.0.0-main.g<commit> \

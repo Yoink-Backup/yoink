@@ -1,0 +1,1 @@
+- Yoink! publishes one image: the archive API server is the in-cluster command `yoink api` of the program's image, which the chart's archive API Deployment runs; the image `yoink-api`, its program and the chart's value `apiImage` are gone.

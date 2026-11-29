@@ -97,7 +97,7 @@ store the DataSet protects, and the webhook stamps the data set's identity onto 
 
 ## Reading the history
 
-The **archive API** (`yoink-api`, an aggregated Kubernetes API) serves two read-only kinds through the API server, so
+The **archive API** (`yoink api`, an aggregated Kubernetes API) serves two read-only kinds through the API server, so
 `kubectl`, the console and the MCP server read with the person's own identity:
 
 - `StepLog`: what one attempt of a step wrote to its error output, kept encrypted in a log bucket outside the cluster's

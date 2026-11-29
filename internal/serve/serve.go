@@ -1,5 +1,5 @@
 // Package serve holds the commands the backup platform runs inside a cluster: the broker, the coordinator and
-// its steps (the seal, fetch and materialize workers among them), and install, which copies the program into a tool
+// its steps (the seal, fetch and materialize workers among them), the archive API server (api), and install, which copies the program into a tool
 // image. They read their
 // configuration from options and mounted files, never from a person's kubeconfig.
 package serve
@@ -23,6 +23,7 @@ import (
 	"k8s.io/client-go/rest"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/archive/archiveserver"
 	"github.com/Yoink-Backup/yoink/internal/broker"
 	"github.com/Yoink-Backup/yoink/internal/config"
 	"github.com/Yoink-Backup/yoink/internal/copier"
@@ -35,7 +36,7 @@ import (
 )
 
 // Commands are the in-cluster commands' names.
-var Commands = []string{"broker", "worker", "install", "copier", "reader", "web", "restore-admission", "enrollment", "coordinator", "procedure-step", "tofu-state", "procedure-claim", "procedure-dispatch", "freeze-capture", "prepare-step", "materialize-runtime", "isolation-check", "archive-drill", "point-files", "point-record"}
+var Commands = []string{"broker", "worker", "install", "copier", "reader", "web", "restore-admission", "enrollment", "coordinator", "procedure-step", "tofu-state", "procedure-claim", "procedure-dispatch", "freeze-capture", "prepare-step", "materialize-runtime", "isolation-check", "archive-drill", "point-files", "point-record", "api"}
 
 // Subcommands are the commands whose first argument names what they do, each with its own flags.
 var Subcommands = map[string][]string{
@@ -95,7 +96,9 @@ const Usage = `  broker     [options]                      the broker: grants fo
   archive-drill --config <file> --broker <url>   restore each archive bucket's newest copy in memory and check it against its source
   point-files --data-set <ns>/<name> --to <dir> [--top <prefix>] [--smallest <prefix>]   write a selection of a data set's newest point's files for an engine's drill
   point-record --data-set <ns>/<name> --state <file> --result <file>   record that drill with the engine's checks
-  web        --cluster <name> --region <r> --remote-region <r>   show this cluster's backup status`
+  web        --cluster <name> --region <r> --remote-region <r>   show this cluster's backup status
+  api        --bucket <log bucket> --cluster <name> --points <region>=<bucket> [options]   serve the kept step logs and the
+             recovery points as the aggregated API archive.yoink-backup.org`
 
 type list []string
 
@@ -145,6 +148,8 @@ func Main(ctx context.Context, args []string, stderr io.Writer, version string) 
 		err = runPointDrill(ctx, args[0], args[1:], os.Stdout, version)
 	case "web":
 		err = runWeb(ctx, args[1:])
+	case "api":
+		err = archiveserver.Run(ctx, args[1:])
 	}
 	if errors.Is(err, flag.ErrHelp) {
 		return 2

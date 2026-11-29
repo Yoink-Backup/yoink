@@ -1,5 +1,5 @@
 // Command fakes3 is the kind lab's object storage (tests/test_lab_yoink_api.py): the tests' S3 server
-// (internal/s3/s3test) on a fixed address, so yoink-api runs against it in a cluster. It holds the log bucket, which its
+// (internal/s3/s3test) on a fixed address, so the archive API runs against it in a cluster. It holds the log bucket, which its
 // one key may write, read, list and delete, and the points' repositories, one bucket per region locking its objects 30
 // days, which the catalog identity's key may only list and read. A seed file (FAKES3_SEED, optional) holds objects to
 // start the repositories with: {"<bucket>": {"<key>": "<base64 body>"}}.

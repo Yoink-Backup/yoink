@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"slices"
@@ -21,18 +22,23 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/archive"
 	"github.com/Yoink-Backup/yoink/internal/config"
+	"github.com/Yoink-Backup/yoink/internal/flagset"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 )
 
-// Run is the program yoink-api: the archive API server, authenticated and authorized by the cluster's API server
+// Run is the in-cluster command `yoink api`: the archive API server, authenticated and authorized by the cluster's API server
 // (delegation: the front proxy's client certificate, TokenReview and SubjectAccessReview), keeping its logs in one
 // bucket with the key in --log-key-dir/<region> and decrypting them with the age identity derived from the
 // seed in --identity-seed, and reading the cluster's recovery points from the repositories of --points with the
 // read-only catalog identity's key in --catalog-key-dir, which is never the log bucket's. Both keys are read from their
-// files at every use, so a rotated key needs no restart.
+// files at every use, so a rotated key needs no restart. Asked for help, it returns flag.ErrHelp.
+//
+// The API server's own options add their flags to a pflag set; the command parses them with the set of
+// internal/flagset, which takes the same values, so `yoink check-deployment` checks a deployment's arguments with exactly
+// the flags the command parses.
 func Run(ctx context.Context, args []string) error {
-	fs := pflag.NewFlagSet("yoink-api", pflag.ContinueOnError)
+	fs := pflag.NewFlagSet("api", pflag.ContinueOnError)
 	secure := options.NewSecureServingOptions().WithLoopback()
 	secure.BindPort = 8443
 	authn := options.NewDelegatingAuthenticationOptions()
@@ -51,22 +57,25 @@ func Run(ctx context.Context, args []string) error {
 	objectRepos := fs.StringArray("objects", nil, "the objects repository of a region of --points, <region>=<bucket>: where the objects that points reference lie; without it such a point's copy there is Unverified")
 	catalogKeyDir := fs.String("catalog-key-dir", "", "the catalog identity's keys, which may only list and read the repositories: per repository's region a directory <region> with the files access_key and secret_key")
 	selfSigned := fs.StringSlice("self-signed-for", nil, "a lab's: serve a self-signed certificate for these names instead of --tls-cert-file")
-	if err := fs.Parse(args); errors.Is(err, pflag.ErrHelp) {
-		return nil
-	} else if err != nil {
+	parsed := flagset.New("api", flag.ContinueOnError)
+	fs.VisitAll(func(f *pflag.Flag) { parsed.Var(f.Value, f.Name, f.Usage) })
+	if err := parsed.Parse(args); err != nil {
 		return err
+	}
+	if parsed.NArg() > 0 {
+		return fmt.Errorf("yoink api takes no arguments: %v", parsed.Args())
 	}
 	switch {
 	case *bucket == "":
-		return errors.New("yoink-api needs --bucket")
+		return errors.New("yoink api needs --bucket")
 	case *region == "":
-		return errors.New("yoink-api needs --region")
+		return errors.New("yoink api needs --region")
 	case *seedFile == "":
-		return errors.New("yoink-api needs --identity-seed")
+		return errors.New("yoink api needs --identity-seed")
 	case *logKeyDir == "":
-		return errors.New("yoink-api needs --log-key-dir")
+		return errors.New("yoink api needs --log-key-dir")
 	case *cluster == "":
-		return errors.New("yoink-api needs --cluster")
+		return errors.New("yoink api needs --cluster")
 	}
 	repos, err := parseRepositories(*pointRepos, *objectRepos)
 	if err != nil {
@@ -84,7 +93,7 @@ func Run(ctx context.Context, args []string) error {
 		return err
 	}
 	if *catalogKeyDir == "" {
-		return errors.New("yoink-api needs --catalog-key-dir")
+		return errors.New("yoink api needs --catalog-key-dir")
 	}
 	logKey, err := config.Key(*logKeyDir, *region)
 	if err != nil {
@@ -112,7 +121,7 @@ func Run(ctx context.Context, args []string) error {
 			return err
 		}
 	} else if secure.ServerCert.CertKey.CertFile == "" {
-		return errors.New("yoink-api serves the certificate of --tls-cert-file and --tls-private-key-file")
+		return errors.New("yoink api serves the certificate of --tls-cert-file and --tls-private-key-file")
 	}
 	if errs := append(append(secure.Validate(), authn.Validate()...), authz.Validate()...); len(errs) > 0 {
 		return errors.Join(errs...)
@@ -173,13 +182,14 @@ func readSeedIdentity(file string) (*age.X25519Identity, error) {
 	if len(seed) < repository.MasterBytes {
 		return nil, fmt.Errorf("the identity seed in %s holds %d bytes, fewer than %d", file, len(seed), repository.MasterBytes)
 	}
+	// the label of the derivation, which every kept log is encrypted with, stays the one it was made with
 	return repository.DerivedIdentity(seed, "yoink-api log store v1", "")
 }
 
 // parseRepositories reads the repositories of --points, <region>=<bucket>, one per region.
 func parseRepositories(values, objects []string) ([]archive.Repository, error) {
 	if len(values) == 0 {
-		return nil, errors.New("yoink-api needs --points <region>=<bucket> for each repository of the cluster's points")
+		return nil, errors.New("yoink api needs --points <region>=<bucket> for each repository of the cluster's points")
 	}
 	var out []archive.Repository
 	seen := map[string]bool{}

@@ -1,7 +1,7 @@
-# The kind lab of yoink-api (tests/test_lab_yoink_api.py): the archive API server behind an APIService, delegating its
+# The kind lab of the archive API, `yoink api` (tests/test_lab_yoink_api.py): the archive API server behind an APIService, delegating its
 # authentication and authorization to the lab's API server, over the lab's object storage (fakes3): its log bucket and
 # the points' repositories, one per region. The lab only: in a real installation the Helm chart (deploy/charts/yoink)
-# installs yoink-api with its serving certificate and the DataSet CRD, and the object storage is the hosting's.
+# installs it with its serving certificate and the DataSet CRD, and the object storage is the hosting's.
 apiVersion: v1
 kind: Namespace
 metadata: {name: yoink-lab}
@@ -109,9 +109,9 @@ spec:
       serviceAccountName: yoink-api
       containers:
         - name: yoink-api
-          image: localhost/yoink-lab/yoink-api:lab
+          image: localhost/yoink-lab/yoink:lab
           imagePullPolicy: Never
-          args: [--bucket=logs, --region=region-a, --identity-seed=/identity/seed,
+          args: [api, --bucket=logs, --region=region-a, --identity-seed=/identity/seed,
                  --cluster=lab, --points=region-a=points-a, --points=region-b=points-b,
                  --s3-endpoint=region-a=http://fakes3.yoink-lab.svc:9000, --s3-endpoint=region-b=http://fakes3.yoink-lab.svc:9000,
                  --s3-path-style, --log-key-dir=/log-key, --catalog-key-dir=/catalog-key,
