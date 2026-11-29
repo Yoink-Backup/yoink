@@ -16,15 +16,15 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
 )
 
-var ds = repository.DataSet{Cluster: "pilot", Namespace: "webapp", Name: "webapp-postgresql"}
+var ds = repository.DataSet{Cluster: "steel", Namespace: "web-app", Name: "web-app-postgresql"}
 
 func TestKeysStayInsideTheirDataSet(t *testing.T) {
 	key, err := ds.ObjectKey("20261124t101500z", "data/00003.age")
-	if err != nil || key != "pilot/webapp/webapp-postgresql/backups/2026/11/24/20261124t101500z/data/00003.age" {
+	if err != nil || key != "steel/web-app/web-app-postgresql/backups/2026/11/24/20261124t101500z/data/00003.age" {
 		t.Fatalf("%q %v", key, err)
 	}
 	record, err := ds.RecordKey("drill", "20261124t101500z")
-	if err != nil || record != "pilot/webapp/webapp-postgresql/records/drill/2026/11/24/20261124t101500z.json" {
+	if err != nil || record != "steel/web-app/web-app-postgresql/records/drill/2026/11/24/20261124t101500z.json" {
 		t.Fatalf("%q %v", record, err)
 	}
 	for _, name := range []string{"../manifest.json", "data/1.age", "manifest.json/../x", "data/00001.age/x"} {
@@ -37,7 +37,7 @@ func TestKeysStayInsideTheirDataSet(t *testing.T) {
 			t.Errorf("run %q is accepted", run)
 		}
 	}
-	for _, bad := range []repository.DataSet{{"pilot", "a/b", "c"}, {"pilot", "a", ".."}, {"", "a", "b"}, {"pilot", "A", "b"}} {
+	for _, bad := range []repository.DataSet{{"steel", "a/b", "c"}, {"steel", "a", ".."}, {"", "a", "b"}, {"steel", "A", "b"}} {
 		if _, err := bad.ObjectKey("20261124t101500z", "manifest.json"); err == nil {
 			t.Errorf("data set %v is accepted", bad)
 		}
@@ -50,12 +50,12 @@ func TestKeysStayInsideTheirDataSet(t *testing.T) {
 func TestTheCatalogHoldsOnlyBackupsWithAManifest(t *testing.T) {
 	at := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 	objects := []s3.Object{
-		{Key: "pilot/webapp/webapp-postgresql/backups/2026/11/24/20261124t040000z/data/00000.age", Size: 10},
-		{Key: "pilot/webapp/webapp-postgresql/backups/2026/11/24/20261124t040000z/manifest.json", Size: 2, LastModified: at},
-		{Key: "pilot/webapp/webapp-postgresql/backups/2026/11/24/20261124t080000z/data/00000.age", Size: 10},
-		{Key: "pilot/webapp/webapp-postgresql/backups/2026/11/23/20261124t000000z/manifest.json", Size: 2},
-		{Key: "pilot/webapp/webapp-postgresql/records/drill/2026/11/24/20261124t050000z.json", Size: 2},
-		{Key: "pilot/webapp/webapp-postgresql/backups/2026/11/23/20261123t000000z/manifest.json", Size: 2},
+		{Key: "steel/web-app/web-app-postgresql/backups/2026/11/24/20261124t040000z/data/00000.age", Size: 10},
+		{Key: "steel/web-app/web-app-postgresql/backups/2026/11/24/20261124t040000z/manifest.json", Size: 2, LastModified: at},
+		{Key: "steel/web-app/web-app-postgresql/backups/2026/11/24/20261124t080000z/data/00000.age", Size: 10},
+		{Key: "steel/web-app/web-app-postgresql/backups/2026/11/23/20261124t000000z/manifest.json", Size: 2},
+		{Key: "steel/web-app/web-app-postgresql/records/drill/2026/11/24/20261124t050000z.json", Size: 2},
+		{Key: "steel/web-app/web-app-postgresql/backups/2026/11/23/20261123t000000z/manifest.json", Size: 2},
 	}
 	got := repository.Catalog(objects)[ds]
 	if len(got) != 2 || got[0].Run != "20261123t000000z" || got[1].Run != "20261124t040000z" || got[1].Size != 12 {
@@ -76,13 +76,13 @@ func TestTheCatalogHoldsOnlyBackupsWithAManifest(t *testing.T) {
 
 func TestANamespaceKeyIsStableAndDiffersPerNamespaceAndCluster(t *testing.T) {
 	master := bytes.Repeat([]byte{7}, 32)
-	a, err := repository.NamespaceIdentity(master, "pilot", "webapp")
+	a, err := repository.NamespaceIdentity(master, "steel", "web-app")
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, _ := repository.NamespaceIdentity(master, "pilot", "webapp")
-	other, _ := repository.NamespaceIdentity(master, "pilot", "signin")
-	cluster, _ := repository.NamespaceIdentity(master, "production", "webapp")
+	again, _ := repository.NamespaceIdentity(master, "steel", "web-app")
+	other, _ := repository.NamespaceIdentity(master, "steel", "idp")
+	cluster, _ := repository.NamespaceIdentity(master, "prod", "web-app")
 	if a.String() != again.String() || a.String() == other.String() || a.String() == cluster.String() {
 		t.Fatal("the derivation is not a function of the master, the cluster and the namespace")
 	}
@@ -90,12 +90,12 @@ func TestANamespaceKeyIsStableAndDiffersPerNamespaceAndCluster(t *testing.T) {
 	if got := a.Recipient().String(); got != wantRecipient {
 		t.Fatalf("the namespace recipient of the fixed master is %s", got)
 	}
-	if _, err := repository.NamespaceIdentity(master[:31], "pilot", "webapp"); err == nil {
+	if _, err := repository.NamespaceIdentity(master[:31], "steel", "web-app"); err == nil {
 		t.Fatal("a short master is accepted")
 	}
 }
 
-const wantRecipient = "age1fdz370qzs93tqekk8slgreve7wk00qfnwljwk9faafmrcc4j3v7qvwzwal"
+const wantRecipient = "age1c00dqjqvkjaqlhvqp76h8x7d68dkr2lws54fzg66wcasszn8jerq0tws92"
 
 func roundTrip(t *testing.T, size int) {
 	t.Helper()
@@ -134,7 +134,7 @@ func roundTrip(t *testing.T, size int) {
 	if err := repository.Commit(ctx, m, upload); err != nil {
 		t.Fatal(err)
 	}
-	backups := repository.Catalog(must(c.List(ctx, "repo", "pilot/")))[ds]
+	backups := repository.Catalog(must(c.List(ctx, "repo", "steel/")))[ds]
 	if len(backups) != 1 {
 		t.Fatalf("%+v", backups)
 	}
@@ -220,7 +220,7 @@ func must[T any](v T, err error) T {
 // A record's key names its data set, its type and its run; RecordKey writes it and ParseRecordKey reads it back, and keys
 // of any other shape are no record.
 func TestARecordKeyNamesItsDataSetTypeAndRun(t *testing.T) {
-	d := repository.DataSet{Cluster: "pilot", Namespace: "webapp", Name: "webapp-postgresql"}
+	d := repository.DataSet{Cluster: "steel", Namespace: "web-app", Name: "web-app-postgresql"}
 	for _, kind := range []string{"drill", "restore"} {
 		key, err := d.RecordKey(kind, "20261124t131100z")
 		if err != nil {
@@ -232,10 +232,10 @@ func TestARecordKeyNamesItsDataSetTypeAndRun(t *testing.T) {
 		}
 	}
 	for _, key := range []string{
-		"pilot/webapp/webapp-postgresql/records/other/2026/11/24/20261124t131100z.json",
-		"pilot/webapp/webapp-postgresql/records/drill/2026/11/25/20261124t131100z.json",
-		"pilot/webapp/webapp-postgresql/backups/2026/11/24/20261124t131100z/manifest.json",
-		"pilot/webapp/webapp-postgresql/records/drill/2026/11/24/20261124t131100z.txt",
+		"steel/web-app/web-app-postgresql/records/other/2026/11/24/20261124t131100z.json",
+		"steel/web-app/web-app-postgresql/records/drill/2026/11/25/20261124t131100z.json",
+		"steel/web-app/web-app-postgresql/backups/2026/11/24/20261124t131100z/manifest.json",
+		"steel/web-app/web-app-postgresql/records/drill/2026/11/24/20261124t131100z.txt",
 	} {
 		if _, _, _, ok := repository.ParseRecordKey(key); ok {
 			t.Errorf("%s is a record", key)

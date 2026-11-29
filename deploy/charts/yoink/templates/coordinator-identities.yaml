@@ -154,3 +154,37 @@ metadata:
 spec:
   policyName: yoink-account-labels
   validationActions: [Deny]
+---
+{{- /* The reserved accounts' tokens: the broker accepts a token of yoink-seal or yoink-fetch of its audience, so who
+could request one could write or read a DataSet's points outside the coordinator. A token of the accounts comes only from
+the kubelet, for the projected volume of a Pod the job controller made for a coordinator's Job (yoink-coordinator-identities
+above), or from the coordinator itself; a namespace's editors, whom the built-in roles let create tokens, get none. */}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: yoink-account-tokens
+  annotations: {argocd.argoproj.io/sync-wave: "-2"}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [""], apiVersions: [v1], operations: [CREATE], resources: [serviceaccounts/token]}
+  matchConditions:
+    - name: a-reserved-account
+      expression: "request.name in {{ $accounts }}"
+  validations:
+    - expression: >-
+        request.userInfo.username == {{ $coordinator | quote }} || request.userInfo.username.startsWith('system:node:')
+      messageExpression: >-
+        'a token of ' + request.name + ', an account of the Yoink! coordinator, comes only from the kubelet for its Pods or
+        from the coordinator, not from ' + request.userInfo.username + ' in ' + request.namespace + ' (the yoink chart)'
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: yoink-account-tokens
+  annotations: {argocd.argoproj.io/sync-wave: "-2"}
+spec:
+  policyName: yoink-account-tokens
+  validationActions: [Deny]

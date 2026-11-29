@@ -39,9 +39,9 @@ func fetchObjectSet(t *testing.T, objects map[string]string) *materialized {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.p.server.Reviewer = reviewer{"webapp-fetch": "webapp/yoink-fetch", "webapp-seal": "webapp/yoink-seal"}
-	s.p.server.Fetchable = restorable{"webapp/orders/" + sealed.Point: true}
-	job := s.p.job(t, "webapp-fetch")
+	s.p.server.Reviewer = reviewer{"web-app-fetch": "web-app/yoink-fetch", "web-app-seal": "web-app/yoink-seal"}
+	s.p.server.Fetchable = restorable{"web-app/orders/" + sealed.Point: true}
+	job := s.p.job(t, "web-app-fetch")
 	job.DataSet, job.Now = "orders", s.clock.now
 	out := t.TempDir()
 	if _, err := job.Fetch(context.Background(), worker.FetchInput{Point: sealed.Point, Dir: t.TempDir(), Out: out}); err != nil {
@@ -126,7 +126,7 @@ func TestAMaterializeFailsAChangedObjectAsAMismatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	part := index.Objects[0].Parts[0]
-	m.s.p.srv.Version(siteAObjects, "pilot/webapp/orders/"+part.Name, part.VersionID).Body = []byte("age-encryption.org/v1 tampered")
+	m.s.p.srv.Version(siteAObjects, "steel/web-app/orders/"+part.Name, part.VersionID).Body = []byte("age-encryption.org/v1 tampered")
 	dir := t.TempDir()
 	_, err = m.job.Materialize(context.Background(), worker.MaterializeInput{Point: m.point, Artifact: "blobs", Indexes: m.out, Dir: dir})
 	if failure.ClassOf(err) != failure.VerifyMismatch {
@@ -154,7 +154,7 @@ func TestTheFetchAccountReadsOnlyTheObjectsOfThePointItsRestoreAsksFor(t *testin
 	mf, _, _ := m.s.sealedPoint(t)
 	part := repository.ObjectPartName(mf.References[0], 0)
 	ok := map[string]any{"dataSet": "orders", "point": m.point, "objects": []map[string]string{{"name": part, "versionId": "v"}}}
-	if code, body := call(t, m.s.p, "webapp-fetch", "/v1/objects", ok); code != http.StatusOK {
+	if code, body := call(t, m.s.p, "web-app-fetch", "/v1/objects", ok); code != http.StatusOK {
 		t.Fatalf("a referenced part: %d %s", code, body)
 	}
 	for name, req := range map[string]map[string]any{
@@ -163,11 +163,11 @@ func TestTheFetchAccountReadsOnlyTheObjectsOfThePointItsRestoreAsksFor(t *testin
 		"a part too many": {"dataSet": "orders", "point": m.point, "objects": []map[string]string{{"name": repository.ObjectPartName(mf.References[0], mf.ReferencePartCounts[0]), "versionId": "v"}}},
 		"no open restore": {"dataSet": "orders", "point": "sha256:" + strings.Repeat("0", 64), "objects": []map[string]string{{"name": part, "versionId": "v"}}},
 	} {
-		if code, body := call(t, m.s.p, "webapp-fetch", "/v1/objects", req); code == http.StatusOK {
+		if code, body := call(t, m.s.p, "web-app-fetch", "/v1/objects", req); code == http.StatusOK {
 			t.Errorf("%s: granted %s", name, body)
 		}
 	}
-	if code, _ := call(t, m.s.p, "webapp-seal", "/v1/objects", ok); code == http.StatusOK {
+	if code, _ := call(t, m.s.p, "web-app-seal", "/v1/objects", ok); code == http.StatusOK {
 		t.Error("the seal account read a point's objects")
 	}
 }

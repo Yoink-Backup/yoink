@@ -37,8 +37,8 @@ func (c captured) Sealable(_ context.Context, namespace, dataSet, backup string)
 func sealPlatform(t *testing.T) (*platform, string) {
 	t.Helper()
 	p := start(t)
-	p.server.Reviewer = reviewer{"webapp-seal": "webapp/yoink-seal", "webapp-worker": "webapp/backup-worker"}
-	p.server.Sealable = captured{"webapp/orders/orders-20261127t1200z": true}
+	p.server.Reviewer = reviewer{"web-app-seal": "web-app/yoink-seal", "web-app-worker": "web-app/backup-worker"}
+	p.server.Sealable = captured{"web-app/orders/orders-20261127t1200z": true}
 	point := t.TempDir()
 	if err := os.WriteFile(filepath.Join(point, "database.dump"), bytes.Repeat([]byte("PGDMP"), 700), 0o600); err != nil {
 		t.Fatal(err)
@@ -63,7 +63,7 @@ func evidenceOf(t *testing.T, point, rel string) procedure.Input {
 
 func TestASealWritesTheCapturedPointWithItsCatalogAndEvidence(t *testing.T) {
 	p, point := sealPlatform(t)
-	job := p.job(t, "webapp-seal")
+	job := p.job(t, "web-app-seal")
 	job.DataSet = "orders"
 	in := worker.SealInput{
 		Backup: "orders-20261127t1200z", Point: point, Catalog: []byte(`{"version":1}`),
@@ -73,7 +73,7 @@ func TestASealWritesTheCapturedPointWithItsCatalogAndEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	backups := repository.Catalog(objects(p.srv, siteABackups))[repository.DataSet{Cluster: "pilot", Namespace: "webapp", Name: "orders"}]
+	backups := repository.Catalog(objects(p.srv, siteABackups))[repository.DataSet{Cluster: "steel", Namespace: "web-app", Name: "orders"}]
 	if len(backups) != 1 || backups[0].Run != sealed.Run {
 		t.Fatalf("want one sealed run %s, got %+v", sealed.Run, backups)
 	}
@@ -136,7 +136,7 @@ func TestASealWritesTheCapturedPointWithItsCatalogAndEvidence(t *testing.T) {
 
 func TestASealRefusesAPointThatDiffersFromItsStepEvidence(t *testing.T) {
 	p, point := sealPlatform(t)
-	job := p.job(t, "webapp-seal")
+	job := p.job(t, "web-app-seal")
 	job.DataSet = "orders"
 	e := evidenceOf(t, point, "database.dump")
 	e.Digest = "sha256:" + fmt.Sprintf("%064x", 1)
@@ -154,9 +154,9 @@ func TestASealRefusesAPointThatDiffersFromItsStepEvidence(t *testing.T) {
 func TestOnlyTheSealAccountSealsOnlyACapturedRun(t *testing.T) {
 	p, _ := sealPlatform(t)
 	for _, tc := range []struct{ token, dataSet, kind, backup string }{
-		{"webapp-worker", "orders", repository.KindProcedure, "orders-20261127t1200z"}, // a legacy worker
-		{"webapp-seal", "orders", repository.KindProcedure, "orders-20261127t1800z"},   // a run that did not capture
-		{"webapp-seal", "webapp-postgresql", "postgres", ""},                           // a legacy store
+		{"web-app-worker", "orders", repository.KindProcedure, "orders-20261127t1200z"}, // a legacy worker
+		{"web-app-seal", "orders", repository.KindProcedure, "orders-20261127t1800z"},   // a run that did not capture
+		{"web-app-seal", "web-app-postgresql", "postgres", ""},                          // a legacy store
 	} {
 		code, body := call(t, p, tc.token, "/v1/begin", map[string]string{"dataSet": tc.dataSet, "dataSetKind": tc.kind, "backup": tc.backup})
 		if code == http.StatusOK {

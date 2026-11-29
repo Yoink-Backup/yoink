@@ -145,6 +145,13 @@ def test_the_check_fails_on_a_finding_and_passes_a_clean_tree(tmp_path: Path, ca
     assert "nothing internal in 1 files" in capsys.readouterr().out
 
 
+def test_merge_leftovers_are_found(tmp_path: Path) -> None:
+    marker = "<" * 7 + " HEAD\n"
+    root = repository(tmp_path, {"a.yaml.orig": b"x\n", "b.go.rej": b"x\n", "c.go": marker.encode(), "d.md": b"<<<< not one\n"})
+    found = [(f.path, f.line, f.kind) for f in check_public_tree.findings(root)]
+    assert found == [("a.yaml.orig", 0, "leftover"), ("b.go.rej", 0, "leftover"), ("c.go", 1, "leftover")]
+
+
 def test_this_repository_is_clean() -> None:
     assert check_public_tree.findings(check_public_tree.ROOT, skip_history=True) == []
 

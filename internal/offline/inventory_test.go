@@ -134,11 +134,11 @@ func TestSignedRecoveryInventoryChecksTrustBeforeReadingSites(t *testing.T) {
 	}
 	primaryLost.Store(true)
 	dest := t.TempDir()
-	restoreArgs := []string{"restore", "webapp/webapp-postgresql", "--inventory", inventory, "--inventory-key", keyFile, "--inventory-digest", expectedInventory, "--to", dest, "--cluster", ds.Cluster, "--run", "20261123t040000z"}
+	restoreArgs := []string{"restore", "web-app/web-app-postgresql", "--inventory", inventory, "--inventory-key", keyFile, "--inventory-digest", expectedInventory, "--to", dest, "--cluster", ds.Cluster, "--run", "20261123t040000z"}
 	if code := offline.Main(t.Context(), withStores(restoreArgs), env); code != 0 {
 		t.Fatalf("restore exit %d: %s", code, errs.String())
 	}
-	b, err := os.ReadFile(filepath.Join(dest, "pilot-webapp-webapp-postgresql-20261123t040000z.tar"))
+	b, err := os.ReadFile(filepath.Join(dest, "steel-web-app-web-app-postgresql-20261123t040000z.tar"))
 	if err != nil || !bytes.Equal(b, f.plain) {
 		t.Fatalf("wrong point from retired site: %v", err)
 	}
@@ -225,7 +225,7 @@ func TestSignedRecoveryInventoryChecksTrustBeforeReadingSites(t *testing.T) {
 			}
 		}
 		if tc.success {
-			data, err := os.ReadFile(filepath.Join(location, "pilot-webapp-webapp-postgresql-20261123t040000z.tar"))
+			data, err := os.ReadFile(filepath.Join(location, "steel-web-app-web-app-postgresql-20261123t040000z.tar"))
 			if err != nil || !bytes.Equal(data, f.plain) {
 				t.Fatalf("site %s: recovered bytes differ: %v", tc.site, err)
 			}

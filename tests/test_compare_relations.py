@@ -89,6 +89,17 @@ def test_the_contents_match_whoever_owns_them_whatever_their_names(monkeypatch: 
     relations.main(["--contents", str(tmp_path / "database.dump"), "--metadata", str(roles)])
 
 
+def test_a_format_1_capture_names_its_owners_without_a_list_of_roles(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # format 1 lists no roles: its owner, its privileges' grantors and grantees and its extensions' owners are the roles
+    monkeypatch.setattr(relations, "WORK", tmp_path)
+    monkeypatch.setattr(relations.subprocess, "run", listings({"archive": CAPTURED, "target": MOVED}))
+    path = tmp_path / "database.json"
+    path.write_text(
+        json.dumps({"format": 1, "owner": "app", "privileges": [["shop_owner", None, "CONNECT", False]], "extensions": []})
+    )
+    relations.main(["--contents", str(tmp_path / "database.dump"), "--metadata", str(path)])
+
+
 def test_an_entry_of_an_unknown_owner_fails(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(relations, "WORK", tmp_path)
     monkeypatch.setattr(relations.subprocess, "run", listings({"archive": CAPTURED, "target": MOVED}))

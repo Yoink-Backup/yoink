@@ -89,14 +89,17 @@ def privilege_digest(archive: Path, ids: list[bytes], scratch: Path, key: str) -
 
 
 def captured_owners(metadata: Path) -> frozenset[bytes]:
-    """The roles the capture's metadata (postgres_snapshot.py capture) names: the database's owner and every role its
-    objects refer to."""
+    """The roles the capture's metadata (postgres_snapshot.py capture) names: the database's owner, the roles its
+    objects refer to (format 2), and its privileges' grantors and grantees and its extensions' owners, which are all a
+    format-1 capture, without a list of roles, names."""
     evidence = json.loads(metadata.read_text(encoding="utf-8"))
-    roles = evidence.get("roles")
-    if not isinstance(roles, list) or not all(isinstance(r, str) for r in roles):
+    roles = evidence.get("roles", [])
+    if not isinstance(roles, list) or (evidence.get("format") != 1 and "roles" not in evidence):
         raise TypeError("the capture's metadata lacks the roles its objects refer to")
-    owner = evidence.get("owner")
-    return frozenset(r.encode() for r in [*roles, *([owner] if isinstance(owner, str) else [])])
+    named = [*roles, evidence.get("owner")]
+    named += [entry[i] for entry in evidence.get("privileges", []) if isinstance(entry, list) for i in (0, 1) if len(entry) > i]
+    named += [entry[3] for entry in evidence.get("extensions", []) if isinstance(entry, list) and len(entry) > 3]  # noqa: PLR2004
+    return frozenset(role.encode() for role in named if isinstance(role, str) and role)
 
 
 def connected_role() -> bytes:

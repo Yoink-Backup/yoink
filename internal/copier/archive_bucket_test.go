@@ -109,13 +109,13 @@ func TestTheArchiveIsCopiedOncePerArrivalWindowAndItsLateVersionsOncePerDay(t *t
 	now := time.Date(2026, 11, 28, 10, 40, 0, 0, time.UTC)
 	srv := archiveStand(t, now)
 	put := func(key, body string, arrived time.Time) { srv.Store("archive", key, []byte(body), arrived, nil) }
-	put("events/source=hub/2026/11/28/a.log.gz", "a", now.Add(-35*time.Minute))        // window 10:00, closed
-	put("events/source=production/2026/11/27/b.log.gz", "b", now.Add(-31*time.Minute)) // the day before: window 10:00
-	put("events/source=hub/2026/11/28/c.log.gz", "c", now.Add(-20*time.Minute))        // window 10:15, not settled yet
-	put("events/source=production/2026/11/27/d.log.gz", "d", now.Add(-26*time.Hour))   // window 08:30 of yesterday
-	put("events/source=production/2026/11/25/e.log.gz", "e", now.Add(-26*time.Hour))   // late: arrived yesterday
-	put("events/source=production/2026/11/27/d.log.gz", "d2", now.Add(-25*time.Hour))  // a second version of d
-	put("events/source=production/2026/10/01/f.log.gz", "f", now.Add(-26*time.Hour))   // older than the scan
+	put("events/source=inner/2026/11/28/a.log.gz", "a", now.Add(-35*time.Minute)) // window 10:00, closed
+	put("events/source=prod/2026/11/27/b.log.gz", "b", now.Add(-31*time.Minute))  // the day before: window 10:00
+	put("events/source=inner/2026/11/28/c.log.gz", "c", now.Add(-20*time.Minute)) // window 10:15, not settled yet
+	put("events/source=prod/2026/11/27/d.log.gz", "d", now.Add(-26*time.Hour))    // window 08:30 of yesterday
+	put("events/source=prod/2026/11/25/e.log.gz", "e", now.Add(-26*time.Hour))    // late: arrived yesterday
+	put("events/source=prod/2026/11/27/d.log.gz", "d2", now.Add(-25*time.Hour))   // a second version of d
+	put("events/source=prod/2026/10/01/f.log.gz", "f", now.Add(-26*time.Hour))    // older than the scan
 	r := newRecipients()
 	c := archiveCopier(t, srv, r, now)
 	if _, err := c.Once(context.Background()); err != nil {
@@ -123,10 +123,10 @@ func TestTheArchiveIsCopiedOncePerArrivalWindowAndItsLateVersionsOncePerDay(t *t
 	}
 	got := backups(t, srv, r.ids["logs"])
 	want := map[string][]string{
-		"window 2026-11-28T10:00:00Z": {"events/source=hub/2026/11/28/a.log.gz=a", "events/source=production/2026/11/27/b.log.gz=b"},
-		"window 2026-11-27T08:30:00Z": {"events/source=production/2026/11/27/d.log.gz=d"},
-		"window 2026-11-27T09:30:00Z": {"events/source=production/2026/11/27/d.log.gz=d2"},
-		"late 2026-11-27T00:00:00Z":   {"events/source=production/2026/11/25/e.log.gz=e"},
+		"window 2026-11-28T10:00:00Z": {"events/source=inner/2026/11/28/a.log.gz=a", "events/source=prod/2026/11/27/b.log.gz=b"},
+		"window 2026-11-27T08:30:00Z": {"events/source=prod/2026/11/27/d.log.gz=d"},
+		"window 2026-11-27T09:30:00Z": {"events/source=prod/2026/11/27/d.log.gz=d2"},
+		"late 2026-11-27T00:00:00Z":   {"events/source=prod/2026/11/25/e.log.gz=e"},
 	}
 	for k, entries := range want {
 		if strings.Join(got[k], ",") != strings.Join(entries, ",") {
@@ -162,7 +162,7 @@ func TestTheArchiveIsCopiedOncePerArrivalWindowAndItsLateVersionsOncePerDay(t *t
 		t.Fatal(err)
 	}
 	got = backups(t, srv, r.ids["logs"])
-	if strings.Join(got["window 2026-11-28T10:15:00Z"], ",") != "events/source=hub/2026/11/28/c.log.gz=c" {
+	if strings.Join(got["window 2026-11-28T10:15:00Z"], ",") != "events/source=inner/2026/11/28/c.log.gz=c" {
 		t.Errorf("window 10:15: %v", got["window 2026-11-28T10:15:00Z"])
 	}
 	// one window more (10:15) and the one that entered the scan (11-25 10:30 left it, 10:45 is not settled): its part
@@ -175,7 +175,7 @@ func TestTheArchiveIsCopiedOncePerArrivalWindowAndItsLateVersionsOncePerDay(t *t
 func TestAFailedAttemptLeavesItsRunAndTheNextTakesAnother(t *testing.T) {
 	now := time.Date(2026, 11, 28, 10, 40, 0, 0, time.UTC)
 	srv := archiveStand(t, now)
-	srv.Store("archive", "events/source=hub/2026/11/28/a.log.gz", []byte("a"), now.Add(-35*time.Minute), nil)
+	srv.Store("archive", "events/source=inner/2026/11/28/a.log.gz", []byte("a"), now.Add(-35*time.Minute), nil)
 	r := newRecipients()
 	ds := archive.DataSet("lab")
 	// an earlier attempt wrote a part of the window's first run and failed before its manifest
@@ -194,7 +194,7 @@ func TestAFailedAttemptLeavesItsRunAndTheNextTakesAnother(t *testing.T) {
 func TestNoRecipientsCopyNothing(t *testing.T) {
 	now := time.Date(2026, 11, 28, 10, 40, 0, 0, time.UTC)
 	srv := archiveStand(t, now)
-	srv.Store("archive", "events/source=hub/2026/11/28/a.log.gz", []byte("a"), now.Add(-35*time.Minute), nil)
+	srv.Store("archive", "events/source=inner/2026/11/28/a.log.gz", []byte("a"), now.Add(-35*time.Minute), nil)
 	r := newRecipients()
 	r.err = errors.New("broker down")
 	if _, err := archiveCopier(t, srv, r, now).Once(context.Background()); err == nil {
@@ -222,7 +222,7 @@ func TestAnArchivePassHoldsThreeDatesOfVersionsAndTakesItsBacklogInSteps(t *test
 			if arrived.After(now.Add(-time.Hour)) {
 				arrived = now.Add(-time.Hour)
 			}
-			srv.Store("archive", fmt.Sprintf("events/source=hub/%s/%02d.log.gz", date.Format("2006/01/02"), n), []byte("x"), arrived, nil)
+			srv.Store("archive", fmt.Sprintf("events/source=inner/%s/%02d.log.gz", date.Format("2006/01/02"), n), []byte("x"), arrived, nil)
 		}
 	}
 	peak := 0

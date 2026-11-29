@@ -29,7 +29,7 @@ func (r restorable) Fetchable(_ context.Context, namespace, dataSet, point strin
 func sealedPoint(t *testing.T) (*platform, worker.Sealed, string) {
 	t.Helper()
 	p, point := sealPlatform(t)
-	job := p.job(t, "webapp-seal")
+	job := p.job(t, "web-app-seal")
 	job.DataSet = "orders"
 	sealed, err := job.Seal(context.Background(), worker.SealInput{
 		Backup: "orders-20261127t1200z", Point: point, Catalog: []byte(`{"version":1}`),
@@ -39,20 +39,20 @@ func sealedPoint(t *testing.T) (*platform, worker.Sealed, string) {
 		t.Fatal(err)
 	}
 	p.server.Config.Coordinator = "backup/yoink-coordinator"
-	p.server.Reviewer = reviewer{"webapp-fetch": "webapp/yoink-fetch", "webapp-seal": "webapp/yoink-seal", "coordinator": "backup/yoink-coordinator"}
-	p.server.Fetchable = restorable{"webapp/orders/" + sealed.Point: true}
+	p.server.Reviewer = reviewer{"web-app-fetch": "web-app/yoink-fetch", "web-app-seal": "web-app/yoink-seal", "coordinator": "backup/yoink-coordinator"}
+	p.server.Fetchable = restorable{"web-app/orders/" + sealed.Point: true}
 	return p, sealed, point
 }
 
 func TestTheCoordinatorReadsAPointsCatalogAndNobodyElse(t *testing.T) {
 	p, sealed, _ := sealedPoint(t)
-	req := broker.CatalogRequest{Namespace: "webapp", DataSet: "orders", Point: sealed.Point}
+	req := broker.CatalogRequest{Namespace: "web-app", DataSet: "orders", Point: sealed.Point}
 	code, body := call(t, p, "coordinator", "/v1/catalog", req)
 	var answer broker.CatalogAnswer
 	if code != http.StatusOK || json.Unmarshal([]byte(body), &answer) != nil || string(answer.Catalog) != `{"version":1}` || answer.Run != sealed.Run || len(answer.Evidence) == 0 {
 		t.Fatalf("catalog: %d %s", code, body)
 	}
-	for _, token := range []string{"webapp-fetch", "webapp-seal"} {
+	for _, token := range []string{"web-app-fetch", "web-app-seal"} {
 		if code, _ := call(t, p, token, "/v1/catalog", req); code == http.StatusOK {
 			t.Fatalf("%s read a catalog", token)
 		}
@@ -65,7 +65,7 @@ func TestTheCoordinatorReadsAPointsCatalogAndNobodyElse(t *testing.T) {
 
 func TestAFetchRestoresThePointAnOpenRestoreAsksFor(t *testing.T) {
 	p, sealed, original := sealedPoint(t)
-	job := p.job(t, "webapp-fetch")
+	job := p.job(t, "web-app-fetch")
 	job.DataSet = "orders"
 	dir, out := t.TempDir(), t.TempDir()
 	fetched, err := job.Fetch(context.Background(), worker.FetchInput{Point: sealed.Point, Dir: dir, Out: out})
@@ -89,12 +89,12 @@ func TestAFetchRestoresThePointAnOpenRestoreAsksFor(t *testing.T) {
 		t.Fatal("the fetch must hand over the steps' evidence")
 	}
 	// a point no open Restore names gets nothing, and a fetch account reads nothing else
-	other := p.job(t, "webapp-fetch")
+	other := p.job(t, "web-app-fetch")
 	other.DataSet = "orders"
 	if _, err := other.Fetch(context.Background(), worker.FetchInput{Point: "sha256:" + string(bytes.Repeat([]byte("1"), 64)), Dir: t.TempDir(), Out: t.TempDir()}); err == nil {
 		t.Fatal("fetched a point no Restore asks for")
 	}
-	if code, _ := call(t, p, "webapp-fetch", "/v1/begin", map[string]string{"dataSet": "orders", "dataSetKind": repository.KindProcedure, "backup": "x"}); code == http.StatusOK {
+	if code, _ := call(t, p, "web-app-fetch", "/v1/begin", map[string]string{"dataSet": "orders", "dataSetKind": repository.KindProcedure, "backup": "x"}); code == http.StatusOK {
 		t.Fatal("the fetch account began a run")
 	}
 }

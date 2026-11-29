@@ -101,10 +101,10 @@ new MutationObserver(() => {
     ("start", "link"),
     [
         ("/", "/?cluster=east"),
-        ("/?cluster=east", "/runs?cluster=east&namespace=signin"),
+        ("/?cluster=east", "/runs?cluster=east&namespace=idp"),
         ("/runs?cluster=east&namespace=relay-engine", "/datasets?cluster=east"),
         ("/datasets", "/runs"),
-        ("/runs?cluster=east&namespace=signin", "/clusters/east/namespaces/signin/runs/postgresql-beside-20261127"),
+        ("/runs?cluster=east&namespace=idp", "/clusters/east/namespaces/idp/runs/postgresql-beside-20261127"),
     ],
 )
 def test_leaving_a_page_never_reports_its_updates_as_interrupted(page: Page, start: str, link: str) -> None:

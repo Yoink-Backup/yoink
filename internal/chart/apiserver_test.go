@@ -1,0 +1,211 @@
+package chart
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Yoink-Backup/yoink/internal/api"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/rest"
+)
+
+// The test API server's binaries: a directory with kube-apiserver and etcd, as the envtest releases of controller-tools
+// lay them out (KUBEBUILDER_ASSETS, the variable envtest reads).
+const assetsVariable = "KUBEBUILDER_ASSETS"
+
+var crdResource = schema.GroupVersionResource{Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"}
+
+// TestARealAPIServerTakesEveryCRDAndTheChartsOwnObjects: a kube-apiserver of the supported version accepts every CRD
+// the chart renders, its CEL rules within the server's cost budget, and then every object the chart renders of the
+// program's API (the placement, the procedure catalog with the shipped procedures) against those CRDs' schemas and
+// rules, as a dry run. A rule the server refuses ("estimated rule cost exceeds budget") or an object its schema refuses
+// fails here, not in a cluster. Skipped without the binaries.
+func TestARealAPIServerTakesEveryCRDAndTheChartsOwnObjects(t *testing.T) {
+	assets := os.Getenv(assetsVariable)
+	if assets == "" {
+		t.Skip(assetsVariable + " names no directory with kube-apiserver and etcd")
+	}
+	objects := render(t, "-f", "../../procedures/postgres/values.yaml", "-f", "../../procedures/object-sets/values.yaml",
+		"procedureCatalog.sharedRuntimes.postgres-client.image.digest=sha256:"+strings.Repeat("3", 64),
+		"procedureCatalog.sharedRuntimes.postgres-17-server.image.digest=sha256:"+strings.Repeat("3", 64),
+		"procedureCatalog.sharedRuntimes.object-store-server.image.digest=sha256:"+strings.Repeat("4", 64))
+	client := apiServer(t, assets)
+	ctx := t.Context()
+
+	var crds, own []object
+	for _, o := range objects {
+		switch {
+		case o["kind"] == "CustomResourceDefinition":
+			crds = append(crds, o)
+		case strings.HasPrefix(fmt.Sprint(o["apiVersion"]), api.Group+"/"):
+			own = append(own, o)
+		}
+	}
+	if len(crds) == 0 || len(own) == 0 {
+		t.Fatalf("%d CRDs and %d objects of the program's API rendered", len(crds), len(own))
+	}
+	plurals := map[string]string{}
+	for _, crd := range crds {
+		name := dig(crd, "metadata", "name").(string)
+		if _, err := client.Resource(crdResource).Create(ctx, &unstructured.Unstructured{Object: crd}, metav1.CreateOptions{}); err != nil {
+			t.Errorf("the API server refuses CRD %s: %v", name, err)
+			continue
+		}
+		plurals[dig(crd, "spec", "names", "kind").(string)] = dig(crd, "spec", "names", "plural").(string)
+		established(t, client, name)
+	}
+	if t.Failed() {
+		t.FailNow()
+	}
+	for _, o := range own {
+		kind, name := o["kind"].(string), dig(o, "metadata", "name")
+		gvr := schema.FromAPIVersionAndKind(o["apiVersion"].(string), kind).GroupVersion().WithResource(plurals[kind])
+		var resource dynamic.ResourceInterface = client.Resource(gvr)
+		if ns, _ := dig(o, "metadata", "namespace").(string); ns != "" {
+			resource = client.Resource(gvr).Namespace(ns)
+		}
+		if _, err := resource.Create(ctx, &unstructured.Unstructured{Object: o}, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}}); err != nil {
+			t.Errorf("the API server refuses %s %v: %v", kind, name, err)
+		}
+	}
+}
+
+// established waits until the API server serves a CRD.
+func established(t *testing.T, client dynamic.Interface, name string) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		crd, err := client.Resource(crdResource).Get(t.Context(), name, metav1.GetOptions{})
+		if err == nil {
+			conditions, _, _ := unstructured.NestedSlice(crd.Object, "status", "conditions")
+			for _, c := range conditions {
+				if m, _ := c.(map[string]any); m["type"] == "Established" && m["status"] == "True" {
+					return
+				}
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("CRD %s is not established", name)
+}
+
+// apiServer starts etcd and kube-apiserver from assets for the test, with one static token of system:masters, and
+// returns a client of it; both stop when the test ends.
+func apiServer(t *testing.T, assets string) dynamic.Interface {
+	t.Helper()
+	dir := t.TempDir()
+	etcdClient, etcdPeer, secure := freePort(t), freePort(t), freePort(t)
+	start(t, filepath.Join(assets, "etcd"), "--data-dir", filepath.Join(dir, "etcd"),
+		"--listen-client-urls", fmt.Sprintf("http://127.0.0.1:%d", etcdClient),
+		"--advertise-client-urls", fmt.Sprintf("http://127.0.0.1:%d", etcdClient),
+		"--listen-peer-urls", fmt.Sprintf("http://127.0.0.1:%d", etcdPeer),
+		"--initial-advertise-peer-urls", fmt.Sprintf("http://127.0.0.1:%d", etcdPeer),
+		"--initial-cluster", fmt.Sprintf("default=http://127.0.0.1:%d", etcdPeer))
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyFile := filepath.Join(dir, "sa.key")
+	write(t, keyFile, pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
+	const token = "chart-test"
+	tokens := filepath.Join(dir, "tokens.csv")
+	write(t, tokens, []byte(token+",admin,admin,system:masters\n"))
+	start(t, filepath.Join(assets, "kube-apiserver"),
+		"--etcd-servers", fmt.Sprintf("http://127.0.0.1:%d", etcdClient),
+		"--bind-address", "127.0.0.1", "--advertise-address", "127.0.0.1", "--secure-port", fmt.Sprint(secure),
+		"--cert-dir", filepath.Join(dir, "certs"), "--token-auth-file", tokens, "--authorization-mode", "RBAC",
+		"--service-account-issuer", "https://kubernetes.default.svc", "--service-account-key-file", keyFile,
+		"--service-account-signing-key-file", keyFile, "--service-cluster-ip-range", "192.0.2.0/24",
+		"--disable-admission-plugins", "ServiceAccount", "--endpoint-reconciler-type", "none")
+	config := &rest.Config{Host: fmt.Sprintf("https://127.0.0.1:%d", secure), BearerToken: token,
+		TLSClientConfig: rest.TLSClientConfig{Insecure: true}}
+	ready(t, config.Host, token)
+	client, err := dynamic.NewForConfig(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client
+}
+
+// start runs a server for the test's duration; its output goes to the test's log only when the test fails.
+func start(t *testing.T, binary string, args ...string) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := exec.CommandContext(ctx, binary, args...)
+	log, err := os.Create(filepath.Join(t.TempDir(), filepath.Base(binary)+".log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stdout, cmd.Stderr = log, log
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("%s: %v", binary, err)
+	}
+	t.Cleanup(func() {
+		cancel()
+		_ = cmd.Wait()
+		if t.Failed() {
+			out, _ := os.ReadFile(log.Name())
+			t.Logf("%s:\n%s", filepath.Base(binary), tail(string(out), 4000))
+		}
+	})
+}
+
+// ready waits until the API server answers /readyz.
+func ready(t *testing.T, host, token string) {
+	t.Helper()
+	client := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}} //nolint:gosec // the test's own server, on loopback
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, host+"/readyz", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		if resp, err := client.Do(req); err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return
+			}
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	t.Fatal("the API server did not become ready")
+}
+
+func freePort(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+func write(t *testing.T, path string, data []byte) {
+	t.Helper()
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func tail(s string, n int) string {
+	if len(s) > n {
+		return s[len(s)-n:]
+	}
+	return s
+}

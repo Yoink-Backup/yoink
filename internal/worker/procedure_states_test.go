@@ -47,13 +47,13 @@ func archiveFiles(t *testing.T, archive []byte) map[string][]byte {
 // The tofu-state procedure's capture writes the same archive a tofu-state backup holds: every state of the project but
 // the excluded ones, at the serial GitLab listed, and their index, read with the binding's token only.
 func TestTheStateCaptureWritesEveryStateAndItsIndex(t *testing.T) {
-	g := newGitLab(t, "network", "production/cluster", "live--sec--vpn")
+	g := newGitLab(t, "network", "prod/cluster", "live--sec--vpn")
 	archive, n := captureArchive(t, g, "live--sec--.*")
 	if n != 2 {
 		t.Fatalf("captured %d states", n)
 	}
 	files := archiveFiles(t, archive)
-	for _, name := range []string{"network", "production/cluster"} {
+	for _, name := range []string{"network", "prod/cluster"} {
 		if got := string(files["states/"+worker.StateFile(name)]); got != g.states[name] {
 			t.Errorf("%s: %q", name, got)
 		}
@@ -89,7 +89,7 @@ func TestTheStateCaptureRefusesAProjectWithoutStates(t *testing.T) {
 // base64 so no state can break out of its literal; the verify script compares each restored state's SHA-256 and the
 // count with the archive's index.
 func TestTheStateScriptsLoadAndCheckEveryIndexedState(t *testing.T) {
-	g := newGitLab(t, "network", "production/cluster")
+	g := newGitLab(t, "network", "prod/cluster")
 	archive, _ := captureArchive(t, g, "")
 	var load, verify bytes.Buffer
 	if n, err := worker.StatesLoadSQL(bytes.NewReader(archive), &load); err != nil || n != 2 {
@@ -102,7 +102,7 @@ func TestTheStateScriptsLoadAndCheckEveryIndexedState(t *testing.T) {
 	for _, want := range []string{
 		"CREATE SCHEMA terraform_remote_state;",
 		"CREATE TABLE terraform_remote_state.states",
-		"'production/cluster', convert_from(decode('" + base64.StdEncoding.EncodeToString([]byte(g.states["production/cluster"])) + "', 'base64'), 'UTF8')",
+		"'prod/cluster', convert_from(decode('" + base64.StdEncoding.EncodeToString([]byte(g.states["prod/cluster"])) + "', 'base64'), 'UTF8')",
 		"COMMIT;",
 	} {
 		if !strings.Contains(sql, want) {

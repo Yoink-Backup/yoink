@@ -25,7 +25,7 @@ func TestAPointFansOutAlongItsPlan(t *testing.T) {
 	srv := chainStand(t)
 	backup(t, srv, "20261124t040000z", true)
 	var log bytes.Buffer
-	c := copierOf(srv, config.Platform{Cluster: "pilot"}, placementtest.Read(t, chain()))
+	c := copierOf(srv, config.Platform{Cluster: "steel"}, placementtest.Read(t, chain()))
 	c.Log = slog.New(slog.NewTextHandler(&log, nil))
 	res, err := c.Once(context.Background())
 	if err != nil || res.Copied != 2 {
@@ -44,7 +44,7 @@ func TestAPointFansOutAlongItsPlan(t *testing.T) {
 			t.Errorf("no %q in\n%s", want, log.String())
 		}
 	}
-	again, err := copierOf(srv, config.Platform{Cluster: "pilot"}, placementtest.Read(t, chain())).Once(context.Background())
+	again, err := copierOf(srv, config.Platform{Cluster: "steel"}, placementtest.Read(t, chain())).Once(context.Background())
 	if err != nil || again.Copied != 0 || again.Present != 2 {
 		t.Fatalf("a second pass %+v %v", again, err)
 	}
@@ -55,7 +55,7 @@ func TestACopyWhoseSourceIsDownReadsFromTheNext(t *testing.T) {
 	srv := chainStand(t)
 	backup(t, srv, "20261124t040000z", true)
 	srv.Refuse = func(method, bucket, key string) bool { return bucket == "b-r30" }
-	res, err := copierOf(srv, config.Platform{Cluster: "pilot"}, placementtest.Read(t, chain())).Once(context.Background())
+	res, err := copierOf(srv, config.Platform{Cluster: "steel"}, placementtest.Read(t, chain())).Once(context.Background())
 	if err == nil || res.Failed != 1 || srv.Object("c-r30", manifestKey("20261124t040000z")) == nil {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -72,7 +72,7 @@ func TestANewCopyBackfillsEveryPointItsSourceHolds(t *testing.T) {
 	if srv.Object("c-r30", manifestKey("20261123t040000z")) != nil {
 		t.Fatal("a copy before its plan named it")
 	}
-	res, err := copierOf(srv, config.Platform{Cluster: "pilot"}, placementtest.Read(t, chain())).Once(context.Background())
+	res, err := copierOf(srv, config.Platform{Cluster: "steel"}, placementtest.Read(t, chain())).Once(context.Background())
 	if err != nil || res.Copied != 2 {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -99,7 +99,7 @@ func TestEachPointGoesOnlyToItsOwnPlansCopies(t *testing.T) {
 		Tiers:   []string{"t2"},
 	}
 	backup(t, srv, "20261124t040000z", true) // its manifest names T2
-	res, err := copierOf(srv, config.Platform{Cluster: "pilot"}, placementtest.Read(t, spec)).Once(context.Background())
+	res, err := copierOf(srv, config.Platform{Cluster: "steel"}, placementtest.Read(t, spec)).Once(context.Background())
 	if err != nil || res.Copied != 1 {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -119,7 +119,7 @@ func TestRecordsGoToEveryRecordCopy(t *testing.T) {
 	spec.Plans["chain"] = plan
 	record, _ := ds.RecordKey("drill", "20261124t050000z")
 	srv.Store("a-r730", record, []byte(`{"result":"PASS"}`), srv.Now(), nil)
-	if _, err := copierOf(srv, config.Platform{Cluster: "pilot"}, placementtest.Read(t, spec)).Once(context.Background()); err != nil {
+	if _, err := copierOf(srv, config.Platform{Cluster: "steel"}, placementtest.Read(t, spec)).Once(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	for _, bucket := range []string{"b-r730", "c-r730"} {

@@ -81,7 +81,7 @@ func TestUsageErrors(t *testing.T) {
 // The earlier engine's app restore is gone: its commands are unknown, and the usage names none of them.
 func TestTheEarlierEnginesRestoreCommandsAreGone(t *testing.T) {
 	for _, command := range []string{"plan", "run", "drill", "resume", "abort", "switch-back"} {
-		if code, _, errOut := execute(t, "0.1.0", command, "signin", "--cluster", "pilot"); code != exitUsage || !strings.Contains(errOut, "unknown command") {
+		if code, _, errOut := execute(t, "0.1.0", command, "idp", "--cluster", "steel"); code != exitUsage || !strings.Contains(errOut, "unknown command") {
 			t.Errorf("%s exits %d: %s", command, code, errOut)
 		}
 	}

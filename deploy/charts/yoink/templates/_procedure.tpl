@@ -144,7 +144,7 @@ items:
           type: {type: string, enum: [secret]}
           file: {type: string, maxLength: 512, pattern: '^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$'}
     {{- end }}
-    {{- if eq . "capture" }}
+    {{- if or (eq . "capture") (eq . "into") }}
     outputs:
       type: object
       maxProperties: 64

@@ -24,7 +24,7 @@ func archiveBackup(t *testing.T, f *fixture, run string, objects int, claimed st
 	w := archivebucket.NewWriter(&tarball)
 	for i := range objects {
 		body := strings.Repeat("e", i+1)
-		e := archivebucket.Entry{Key: "events/source=hub/2026/11/28/" + string(rune('a'+i)), Version: "v", Size: int64(len(body)), Modified: time.Now()}
+		e := archivebucket.Entry{Key: "events/source=inner/2026/11/28/" + string(rune('a'+i)), Version: "v", Size: int64(len(body)), Modified: time.Now()}
 		if err := w.Add(e, strings.NewReader(body)); err != nil {
 			t.Fatal(err)
 		}

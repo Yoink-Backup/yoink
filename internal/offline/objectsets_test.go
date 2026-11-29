@@ -18,7 +18,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/s3"
 )
 
-var blobs = repository.DataSet{Cluster: "hub", Namespace: "registry", Name: "blobs"}
+var blobs = repository.DataSet{Cluster: "inner", Namespace: "registry", Name: "blobs"}
 
 // pointRun writes a procedure point with the object set "blobs" as a seal does: each object's parts in the objects
 // repository, the set's index right after the catalog in the point's archive, vouched for by the manifest.
@@ -87,7 +87,7 @@ func TestAPointWithAnObjectSetRestoresAsItsArchiveAndItsObjects(t *testing.T) {
 	if code := offline.Main(context.Background(), withStores(append(args, "--to", dir)), f.env); code != 0 {
 		t.Fatalf("exit %d: %s", code, f.errOut)
 	}
-	base := filepath.Join(dir, "hub-registry-blobs-20261126t040000z")
+	base := filepath.Join(dir, "inner-registry-blobs-20261126t040000z")
 	if _, err := os.Stat(base + ".tar"); err != nil {
 		t.Fatal(err)
 	}

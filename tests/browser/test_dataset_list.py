@@ -62,7 +62,7 @@ def test_the_state_chips_filter_and_live_in_the_url(page: Page) -> None:
     failing.click()
     expect(failing).to_have_attribute("aria-pressed", "true")
     expect(page).to_have_url(re.compile(r"status=fail"))
-    assert sorted(rows(page)) == ["signin/postgresql", "product/translator-db", "shop/payments", "wiki/postgresql"]
+    assert sorted(rows(page)) == ["idp/postgresql", "product/translator-db", "shop/payments", "wiki/postgresql"]
     expect(page.get_by_role("status").filter(has_text="4 of 10 data sets")).to_have_count(1)
     failing.click()
     expect(failing).to_have_attribute("aria-pressed", "false")
@@ -90,7 +90,7 @@ def test_problems_come_first_and_columns_sort(page: Page) -> None:
     page.goto("/datasets?cluster=east")
     order = rows(page)
     healthy = order.index("artifact-keeper/postgresql")
-    for problem in ("signin/postgresql", "wiki/postgresql", "shop/payments"):
+    for problem in ("idp/postgresql", "wiki/postgresql", "shop/payments"):
         assert order.index(problem) < healthy, problem
     header = page.locator("#datasets thead th", has_text="Data set")
     header.get_by_role("button").click()
@@ -108,7 +108,7 @@ def test_what_the_list_does_not_hold_yet_is_said(page: Page) -> None:
 @pytest.mark.parametrize(
     ("link", "page_path"),
     [
-        ("/datasets?cluster=east#dataset-signin/postgresql", "/clusters/east/namespaces/signin/datasets/postgresql"),
+        ("/datasets?cluster=east#dataset-idp/postgresql", "/clusters/east/namespaces/idp/datasets/postgresql"),
         ("/datasets#dataset-west/product/translator-db", "/clusters/west/namespaces/product/datasets/translator-db"),
     ],
 )

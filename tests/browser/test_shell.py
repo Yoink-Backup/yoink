@@ -10,16 +10,16 @@ import pytest
 from conftest import OPERATOR, Console, open_context, pick
 from playwright.sync_api import Browser, Page, expect
 
-RUN = "/clusters/east/namespaces/signin/runs/postgresql-backup-29929436"
+RUN = "/clusters/east/namespaces/idp/runs/postgresql-backup-29929436"
 
 # every kind of page, with the cluster and namespace its scope bar shows
 PAGES = [
     ("/", "", ""),
-    ("/?cluster=east&namespace=signin", "east", "signin"),
+    ("/?cluster=east&namespace=idp", "east", "idp"),
     ("/datasets?cluster=west", "west", ""),
     ("/runs", "", ""),
     ("/runs?cluster=east", "east", ""),
-    (RUN, "east", "signin"),
+    (RUN, "east", "idp"),
 ]
 
 
@@ -58,13 +58,13 @@ def test_every_page_has_the_sidebar_and_one_sticky_scope_bar(page: Page, path: s
 
 
 def test_a_clusters_lists_are_the_fleets_lists_in_its_scope(page: Page) -> None:
-    page.goto("/datasets?cluster=east&namespace=signin")
+    page.goto("/datasets?cluster=east&namespace=idp")
     expect(page.locator("#datasets tbody[data-record]")).to_have_count(1)
     # a link from before keeps working, fragment included
     page.goto("/clusters/west/datasets#datasets")
     expect(page).to_have_url(re.compile(r"/datasets\?cluster=west#datasets$"))
-    page.goto("/clusters/east/?namespace=signin")
-    expect(page).to_have_url(re.compile(r"/\?cluster=east&namespace=signin$"))
+    page.goto("/clusters/east/?namespace=idp")
+    expect(page).to_have_url(re.compile(r"/\?cluster=east&namespace=idp$"))
 
 
 def test_the_namespace_waits_for_a_cluster(page: Page) -> None:
@@ -78,7 +78,7 @@ def test_the_namespace_waits_for_a_cluster(page: Page) -> None:
 
 
 def test_a_new_cluster_opens_the_sections_list_in_it_with_every_namespace(page: Page) -> None:
-    page.goto("/datasets?cluster=east&namespace=signin")
+    page.goto("/datasets?cluster=east&namespace=idp")
     pick(page.get_by_role("combobox", name="Cluster"), "west")
     page.wait_for_url(re.compile(r"/datasets\?cluster=west$"))
     expect(page.locator("#datasets tbody[data-record]")).to_have_count(2)
@@ -182,7 +182,7 @@ def test_at_860_px_the_sidebar_is_fixed(browser: Browser, console: Console) -> N
 
 
 def test_on_a_phone_the_scope_selects_keep_their_names_but_not_their_labels(phone: Page) -> None:
-    phone.goto("/?cluster=east&namespace=signin")
+    phone.goto("/?cluster=east&namespace=idp")
     scope = phone.get_by_role("region", name="Scope")
     for name in ("Cluster", "Namespace"):
         select = scope.get_by_role("combobox", name=name)
@@ -276,7 +276,7 @@ def test_the_person_menu_names_the_signed_in_person_and_their_groups(page: Page)
 
 
 def test_what_may_i_do_asks_the_pages_cluster(page: Page) -> None:
-    page.goto("/datasets?cluster=east&namespace=signin")
+    page.goto("/datasets?cluster=east&namespace=idp")
     page.locator(".person-button").click()
     page.get_by_text("What may I do?").click()
     rights = page.locator(".rights-list")
@@ -303,11 +303,11 @@ def test_the_appearance_is_the_viewers_and_outlasts_the_page(page: Page) -> None
 # every kind of page with its breadcrumbs: lists have none, an object's page leads through its section's lists
 NAMED_PAGES = [
     ("/", None),
-    ("/?cluster=east&namespace=signin", None),
+    ("/?cluster=east&namespace=idp", None),
     ("/datasets", None),
     ("/runs?cluster=west", None),
     ("/runs", None),
-    (RUN, ["Runs", "east", "signin", "postgresql-backup-29929436"]),
+    (RUN, ["Runs", "east", "idp", "postgresql-backup-29929436"]),
 ]
 
 
@@ -335,7 +335,7 @@ def test_a_page_has_one_name_in_the_menu_heading_title_and_breadcrumbs(
     # each part leads to the section's list in that scope
     links = view.locator(".breadcrumbs a")
     expect(links.nth(1)).to_have_attribute("href", "/runs?cluster=east")
-    expect(links.nth(2)).to_have_attribute("href", "/runs?cluster=east&namespace=signin")
+    expect(links.nth(2)).to_have_attribute("href", "/runs?cluster=east&namespace=idp")
 
 
 @pytest.mark.parametrize("path", ["/", "/datasets?cluster=east", "/runs?cluster=east", RUN])

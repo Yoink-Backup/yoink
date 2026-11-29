@@ -28,10 +28,10 @@ func reviewing(status authenticationv1.TokenReviewStatus) *kubefake.Clientset {
 func TestTheReviewerTakesTheNamespaceFromTheToken(t *testing.T) {
 	core := reviewing(authenticationv1.TokenReviewStatus{
 		Authenticated: true, Audiences: []string{"backup-broker"},
-		User: authenticationv1.UserInfo{Username: "system:serviceaccount:webapp:backup-worker"},
+		User: authenticationv1.UserInfo{Username: "system:serviceaccount:web-app:backup-worker"},
 	})
 	ns, sa, err := broker.KubeReviewer{Core: brokerAPI.Kube(core), Audience: "backup-broker"}.Review(context.Background(), "t")
-	if err != nil || ns != "webapp" || sa != "backup-worker" {
+	if err != nil || ns != "web-app" || sa != "backup-worker" {
 		t.Fatalf("%s %s %v", ns, sa, err)
 	}
 }
@@ -40,7 +40,7 @@ func TestTheReviewerRefusesWhatIsNoServiceAccountOfTheBrokersAudience(t *testing
 	for name, status := range map[string]authenticationv1.TokenReviewStatus{
 		"unauthenticated": {Authenticated: false},
 		"another audience": {Authenticated: true, Audiences: []string{"https://kubernetes.default.svc"},
-			User: authenticationv1.UserInfo{Username: "system:serviceaccount:webapp:backup-worker"}},
+			User: authenticationv1.UserInfo{Username: "system:serviceaccount:web-app:backup-worker"}},
 		"a person": {Authenticated: true, Audiences: []string{"backup-broker"}, User: authenticationv1.UserInfo{Username: "oidc:someone"}},
 	} {
 		if _, _, err := (broker.KubeReviewer{Core: brokerAPI.Kube(reviewing(status)), Audience: "backup-broker"}).Review(context.Background(), "t"); err == nil {

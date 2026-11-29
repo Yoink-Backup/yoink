@@ -102,6 +102,28 @@ def test_capture_records_every_role_the_objects_refer_to() -> None:
     assert "g.grantee FROM kept CROSS JOIN LATERAL aclexplode(kept.acl) g)" in roles
 
 
+def test_verify_takes_a_format_1_capture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # format 1 named the bootstrap superuser as an extension's owner and listed no roles; the restored database's
+    # metadata is format 2, so verify compares what both formats record
+    first = {k: v for k, v in CAPTURED.items() if k != "roles"} | {"format": 1}
+    first["extensions"] = [[*e[:3], e[3] or "postgres"] for e in CAPTURED["extensions"]]
+    path = tmp_path / "database.json"
+    path.write_text(json.dumps(first))
+
+    def restored(current: dict[str, Any]) -> Any:
+        def run(args: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+            return subprocess.CompletedProcess(args, 0, stdout=json.dumps(current), stderr="")
+
+        return run
+
+    monkeypatch.setattr(snapshot.subprocess, "run", restored(CAPTURED | {"roles": ["restore"]}))
+    snapshot.main(["verify", str(path)])
+    changed = CAPTURED | {"extensions": [["cube", "1.4", "public", "app"], *CAPTURED["extensions"][::2]]}
+    monkeypatch.setattr(snapshot.subprocess, "run", restored(changed))
+    with pytest.raises(ValueError, match="differ from capture"):
+        snapshot.main(["verify", str(path)])
+
+
 def test_verify_compares_all_but_the_roles(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path = tmp_path / "database.json"
     path.write_text(json.dumps(CAPTURED))

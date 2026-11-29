@@ -255,6 +255,12 @@ func (r *Runner) intoStep(ctx context.Context, restore *unstructured.Unstructure
 	if step.State == StepFailed {
 		return false, failStep(status, label, failure.Class(step.Reason), errors.New(step.Message), r.Now())
 	}
+	for k, v := range step.Outputs {
+		if status.Checked == nil {
+			status.Checked = map[string]string{}
+		}
+		status.Checked[k] = v
+	}
 	setStep(status, label, api.Succeeded, "", r.Now())
 	return true, nil
 }

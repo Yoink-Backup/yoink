@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from conftest import Console
 
 PAYMENTS = "/clusters/east/namespaces/shop/datasets/payments"
-KEYCLOAK = "/clusters/east/namespaces/signin/datasets/postgresql"
+KEYCLOAK = "/clusters/east/namespaces/idp/datasets/postgresql"
 FAILED_BACKUP = "/clusters/east/namespaces/shop/runs/payments-20261127t1100z"
 
 

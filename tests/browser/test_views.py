@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 # east's data sets with a problem (failed, overdue, copy issue) and its failed restores; a run that runs is activity,
 # no problem
 INFRA_ATTENTION = [
-    "signin/postgresql",
+    "idp/postgresql",
     "shop/payments",
     "wiki/postgresql",
 ]
@@ -88,9 +88,9 @@ def test_an_attention_item_opens_its_record(page: Page) -> None:
     page.goto("/?cluster=east&namespace=wiki")
     page.locator('#attention [data-subject="wiki/postgresql-drill-20261126"]').get_by_role("link").click()
     expect(page).to_have_url(re.compile(r"/clusters/east/namespaces/wiki/runs/postgresql-drill-20261126$"))
-    page.goto("/?cluster=east&namespace=signin")
-    page.locator('#attention [data-subject="signin/postgresql"]').get_by_role("link").click()
-    expect(page).to_have_url(re.compile(r"/clusters/east/namespaces/signin/datasets/postgresql$"))
+    page.goto("/?cluster=east&namespace=idp")
+    page.locator('#attention [data-subject="idp/postgresql"]').get_by_role("link").click()
+    expect(page).to_have_url(re.compile(r"/clusters/east/namespaces/idp/datasets/postgresql$"))
 
 
 def test_a_live_activity_card_opens_its_run(page: Page) -> None:
@@ -105,8 +105,8 @@ def test_a_live_activity_card_opens_its_run(page: Page) -> None:
         ("/?cluster=east#datasets", "/datasets?cluster=east", None),
         ("/?cluster=east#restores", "/runs?cluster=east", None),
         (
-            "/?cluster=east&namespace=signin#dataset-signin/postgresql",
-            "/clusters/east/namespaces/signin/datasets/postgresql",
+            "/?cluster=east&namespace=idp#dataset-idp/postgresql",
+            "/clusters/east/namespaces/idp/datasets/postgresql",
             "postgresql",
         ),
         (
@@ -116,7 +116,7 @@ def test_a_live_activity_card_opens_its_run(page: Page) -> None:
         ),
         ("/#datasets", "/datasets", None),
         ("/clusters/east/#restores", "/runs?cluster=east", None),
-        ("/#dataset-east/signin/postgresql", "/clusters/east/namespaces/signin/datasets/postgresql", "postgresql"),
+        ("/#dataset-east/idp/postgresql", "/clusters/east/namespaces/idp/datasets/postgresql", "postgresql"),
     ],
 )
 def test_a_link_from_before_the_views_opens_its_view_and_record(page: Page, old: str, new: str, subject: str | None) -> None:
@@ -150,19 +150,19 @@ def test_a_view_works_without_scripts(browser: Browser, console: Console, path: 
 
 
 def test_the_scope_carries_across_the_views(page: Page) -> None:
-    page.goto("/datasets?cluster=east&namespace=signin")
+    page.goto("/datasets?cluster=east&namespace=idp")
     menu_link(page, "Runs").click()
-    expect(page).to_have_url(re.compile(r"/runs\?cluster=east&namespace=signin$"))
+    expect(page).to_have_url(re.compile(r"/runs\?cluster=east&namespace=idp$"))
     menu_link(page, "Overview").click()
-    expect(page).to_have_url(re.compile(r"/\?cluster=east&namespace=signin$"))
-    page.goto("/datasets?cluster=east&namespace=signin")
+    expect(page).to_have_url(re.compile(r"/\?cluster=east&namespace=idp$"))
+    page.goto("/datasets?cluster=east&namespace=idp")
     pick(page.get_by_role("combobox", name="Cluster"), "west")
     page.wait_for_url(re.compile(r"/datasets\?cluster=west$"))
     expect(page.get_by_role("heading", level=1)).to_have_text("Data sets")
     page.goto("/runs?cluster=east&kind=restore")
-    pick(page.get_by_role("combobox", name="Namespace"), "signin")
-    page.wait_for_url(re.compile(r"/runs\?.*namespace=signin"))
-    assert parse_qs(urlsplit(page.url).query) == {"cluster": ["east"], "namespace": ["signin"], "kind": ["restore"]}
+    pick(page.get_by_role("combobox", name="Namespace"), "idp")
+    page.wait_for_url(re.compile(r"/runs\?.*namespace=idp"))
+    assert parse_qs(urlsplit(page.url).query) == {"cluster": ["east"], "namespace": ["idp"], "kind": ["restore"]}
     expect(page.locator("#runs tbody tr")).to_have_count(1)
 
 
@@ -196,7 +196,7 @@ def test_a_health_filter_applies_to_the_view_it_is_on(page: Page, browser: Brows
     other = open_context(browser, console, OPERATOR).new_page()
     other.goto("/?health=failed")
     assert attention(other, "datasets") == [
-        "signin/postgresql",
+        "idp/postgresql",
         "product/translator-db",
         "shop/payments",
         "wiki/postgresql",

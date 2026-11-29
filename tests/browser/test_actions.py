@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from conftest import Console
 
 PAYMENTS = "/clusters/east/namespaces/shop/datasets/payments"
-KEYCLOAK = "/clusters/east/namespaces/signin/datasets/postgresql"
+KEYCLOAK = "/clusters/east/namespaces/idp/datasets/postgresql"
 NEWEST_POINT = "sha256:4f1d0c2a9b8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a392817065f4e"
 
 

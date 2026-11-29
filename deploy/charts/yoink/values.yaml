@@ -227,6 +227,9 @@ procedureCatalog:
 #   none        no policy: the isolation check alone, which fails every restore test whose target reaches anything
 networkPolicy:
   provider: admin
+  # the namespace of the Prometheus that scrapes the broker's /metrics, which the cilium and kubernetes providers admit
+  # to the broker beside the seal and fetch Pods (the admin provider only allows, so it needs none)
+  metricsNamespace: ""
   # the priority of the AdminNetworkPolicies (lower wins; 0-99)
   priority: 10
   # the kubernetes provider's namespaces (NetworkPolicy is namespaced)

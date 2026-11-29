@@ -19,8 +19,8 @@ if TYPE_CHECKING:
 FAILED_BACKUP = "/clusters/east/namespaces/shop/runs/payments-20261127t1100z"
 PASSED_TEST = "/clusters/east/namespaces/shop/runs/orders-test-latest-20261127t1000z"
 FAILED_DRILL = "/clusters/east/namespaces/wiki/runs/postgresql-drill-20261126"
-RUNNING_RESTORE = "/clusters/east/namespaces/signin/runs/postgresql-beside-20261127"
-EARLIER_BACKUP = "/clusters/east/namespaces/signin/runs/postgresql-backup-29929436"
+RUNNING_RESTORE = "/clusters/east/namespaces/idp/runs/postgresql-beside-20261127"
+EARLIER_BACKUP = "/clusters/east/namespaces/idp/runs/postgresql-backup-29929436"
 
 
 def runs(page: Page) -> list[str]:
@@ -100,15 +100,15 @@ def test_the_runs_of_a_data_set_name_it_and_widen_again(page: Page) -> None:
     ("old", "new"),
     [
         ("/restores?cluster=east", r"/runs\?cluster=east$"),
-        ("/clusters/east/restores?namespace=signin", r"/runs\?cluster=east&namespace=signin$"),
+        ("/clusters/east/restores?namespace=idp", r"/runs\?cluster=east&namespace=idp$"),
         ("/restores?cluster=east#restore-wiki/postgresql-drill-20261126", re.escape(FAILED_DRILL) + "$"),
-        ("/restores#restore-east/signin/postgresql-beside-20261127", re.escape(RUNNING_RESTORE) + "$"),
+        ("/restores#restore-east/idp/postgresql-beside-20261127", re.escape(RUNNING_RESTORE) + "$"),
         (
             "/clusters/east/runs/detail?namespace=shop&dataset=payments&backup=payments-20261127t1100z",
             re.escape(FAILED_BACKUP) + "$",
         ),
         (
-            "/clusters/east/runs/detail?namespace=signin&dataset=postgresql&job=postgresql-backup-29929436&uid=job-kc-backup",
+            "/clusters/east/runs/detail?namespace=idp&dataset=postgresql&job=postgresql-backup-29929436&uid=job-kc-backup",
             re.escape(EARLIER_BACKUP) + "$",
         ),
     ],
@@ -197,12 +197,12 @@ def test_a_change_patches_the_run_in_place_and_keeps_a_step_the_person_opened(pa
     first = page.locator("#step-1")
     first.locator("summary").click()
     expect(first).to_have_attribute("open", "")
-    restore = console.clusters["east"].find("Restore", "signin", "postgresql-beside-20261127")
+    restore = console.clusters["east"].find("Restore", "idp", "postgresql-beside-20261127")
     steps = restore["status"]["steps"]
     steps[1] = {**steps[1], "state": "Succeeded", "finished": steps[1]["started"]}
     steps[2] = {**steps[2], "state": "Running", "started": steps[1]["started"]}
     console.clusters["east"].update(
-        "Restore", "signin", "postgresql-beside-20261127", {"status": {**restore["status"], "steps": steps}}
+        "Restore", "idp", "postgresql-beside-20261127", {"status": {**restore["status"], "steps": steps}}
     )
     expect(page.locator("#step-2 .badge")).to_have_text("Done")
     expect(page.locator("#step-3")).to_have_attribute("open", "")

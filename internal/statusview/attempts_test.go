@@ -20,7 +20,7 @@ func TestTheViewsCarryEachStepsTimesAndAttempts(t *testing.T) {
 			"startedAt": "2026-11-28T09:59:00Z", "finishedAt": "2026-11-28T10:05:10Z", "attempts": []any{attempt},
 		}}},
 	}}
-	b, err := BackupRun(backup, "pilot")
+	b, err := BackupRun(backup, "steel")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func TestTheViewsCarryEachStepsTimesAndAttempts(t *testing.T) {
 		"spec":     map[string]any{"mode": "drill", "dataSetRef": map[string]any{"name": "orders"}},
 		"status":   map[string]any{"phase": "Failed", "steps": []any{map[string]any{"name": "restore-1", "state": "Failed", "attempts": []any{attempt}}}},
 	}}
-	r, _, err := restoreView(restore, "pilot")
+	r, _, err := restoreView(restore, "steel")
 	if err != nil {
 		t.Fatal(err)
 	}

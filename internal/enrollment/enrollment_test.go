@@ -15,14 +15,14 @@ func TestInstanceNamespaceAndClusterDefaults(t *testing.T) {
 	rule := Policy{
 		InstanceAnnotation:  Annotation{"example.org/enrollment", []string{"enabled", "disabled"}},
 		NamespaceAnnotation: Annotation{"example.org/postgres", []string{"enabled"}},
-		DefaultEnrollment:   Default{Otherwise: "disabled", EnabledWhen: ClusterMatch{[]string{"hub", "production", "vaults"}}},
-		TierAssignment:      Tiers{ByCluster: map[string]string{"hub": "t0"}, Otherwise: "t2"},
+		DefaultEnrollment:   Default{Otherwise: "disabled", EnabledWhen: ClusterMatch{[]string{"inner", "prod", "sigma"}}},
+		TierAssignment:      Tiers{ByCluster: map[string]string{"inner": "t0"}, Otherwise: "t2"},
 	}
 	for _, item := range []struct{ cluster, namespace, instance, want string }{
-		{"hub", "", "", "enabled"}, {"production", "", "", "enabled"}, {"vaults", "", "", "enabled"},
-		{"pilot", "", "", "disabled"}, {"pilot", "enabled", "", "enabled"},
-		{"ci", "", "enabled", "enabled"}, {"hub", "enabled", "disabled", "disabled"},
-		{"pilot", "enabled", "broken", "invalid"}, {"pilot", "disabled", "", "invalid"},
+		{"inner", "", "", "enabled"}, {"prod", "", "", "enabled"}, {"sigma", "", "", "enabled"},
+		{"steel", "", "", "disabled"}, {"steel", "enabled", "", "enabled"},
+		{"ci", "", "enabled", "enabled"}, {"inner", "enabled", "disabled", "disabled"},
+		{"steel", "enabled", "broken", "invalid"}, {"steel", "disabled", "", "invalid"},
 	} {
 		ns, subject := map[string]string{}, map[string]string{}
 		if item.namespace != "" {

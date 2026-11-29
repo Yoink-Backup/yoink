@@ -21,7 +21,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
 )
 
-var ds = repository.DataSet{Cluster: "pilot", Namespace: "webapp", Name: "webapp-postgresql"}
+var ds = repository.DataSet{Cluster: "steel", Namespace: "web-app", Name: "web-app-postgresql"}
 
 // spec is the two-site placement (placementtest.Pair) whose plan pair the tiers t0, t1 and t2 name, and the plans of
 // the sources named: "archive", the archive bucket's plan logs-archive (from its bucket archive at region-a to b-r397
@@ -73,7 +73,7 @@ func copierOf(srv *s3test.Server, p config.Platform, pl placement.Placement) *co
 }
 
 func newCopier(t *testing.T, srv *s3test.Server) *copier.Copier {
-	return copierOf(srv, config.Platform{Cluster: "pilot"}, placementtest.Read(t, spec()))
+	return copierOf(srv, config.Platform{Cluster: "steel"}, placementtest.Read(t, spec()))
 }
 
 func backup(t *testing.T, srv *s3test.Server, run string, commit bool) {
@@ -109,7 +109,7 @@ func TestTheCopyGetsTheClassesLockFromItsBucketWithoutLockHeaders(t *testing.T) 
 	record, _ := ds.RecordKey("drill", "20261124t050000z")
 	srv.Store("a-r730", record, []byte(`{"result":"PASS"}`), time.Now(), nil)
 	// a worker gave its upload a lock of an hour: the copy gets the class's lock all the same
-	short := "pilot/webapp/webapp-postgresql/backups/2026/11/24/20261124t040000z/data/00001.age"
+	short := "steel/web-app/web-app-postgresql/backups/2026/11/24/20261124t040000z/data/00001.age"
 	srv.Object("a-r30", short).LockUntil = now.Add(time.Hour)
 	res, err := newCopier(t, srv).Once(context.Background())
 	if err != nil {
@@ -145,7 +145,7 @@ func TestAManifestWaitsForItsParts(t *testing.T) {
 	srv := stand(t)
 	backup(t, srv, "20261124t040000z", true)
 	// the copier may not read one part (a policy fault, say): the backup's manifest waits in the first region
-	missing := "pilot/webapp/webapp-postgresql/backups/2026/11/24/20261124t040000z/data/00002.age"
+	missing := "steel/web-app/web-app-postgresql/backups/2026/11/24/20261124t040000z/data/00002.age"
 	body := srv.Object("a-r30", missing).Body
 	srv.Object("a-r30", missing).Body = nil
 	delete(srv.Buckets["a-r30"].Objects, missing)
@@ -196,13 +196,13 @@ func TestAnUnreadableSourceManifestFallsBackToTheNextSource(t *testing.T) {
 	backup(t, srv, "20261124t040000z", true)
 	key, _ := ds.ObjectKey("20261124t040000z", repository.ManifestName)
 	// the second copy is complete, but its manifest cannot be read there
-	if _, err := copierOf(srv, config.Platform{Cluster: "pilot"}, placementtest.Read(t, chain())).Once(context.Background()); err != nil {
+	if _, err := copierOf(srv, config.Platform{Cluster: "steel"}, placementtest.Read(t, chain())).Once(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	srv.Delete("c-r30", key)
 	delete(srv.Buckets["c-r30"].Objects, key)
 	srv.Refuse = func(method, bucket, k string) bool { return method == http.MethodGet && bucket == "b-r30" && k == key }
-	c := copierOf(srv, config.Platform{Cluster: "pilot"}, placementtest.Read(t, chain()))
+	c := copierOf(srv, config.Platform{Cluster: "steel"}, placementtest.Read(t, chain()))
 	res, err := c.Once(context.Background())
 	if err != nil || res.Failed != 0 || srv.Object("c-r30", key) == nil {
 		t.Fatalf("%+v %v", res, err)

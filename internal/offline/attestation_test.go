@@ -88,7 +88,7 @@ func TestAttestedOfflineRestoreAuthenticatesBeforeStoreAccessAndFindsHiddenVersi
 	if code := offline.Main(t.Context(), withStores(args), f.env); code != 0 {
 		t.Fatalf("hidden attested point: exit %d: %s", code, f.errOut)
 	}
-	got, err := os.ReadFile(filepath.Join(dst, "pilot-webapp-webapp-postgresql-"+run+".tar"))
+	got, err := os.ReadFile(filepath.Join(dst, "steel-web-app-web-app-postgresql-"+run+".tar"))
 	if err != nil || !bytes.Equal(got, f.plain) {
 		t.Fatalf("wrong recovered payload: %v", err)
 	}

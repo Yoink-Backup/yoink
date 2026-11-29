@@ -152,6 +152,7 @@ def restore_into_existing_store(dump: Path, metadata: Path) -> None:
         "pg_restore",
         "--no-password",
         "--exit-on-error",
+        "--single-transaction",
         "--no-owner",
         "--no-acl",
         "--dbname=application_name=yoink-into",

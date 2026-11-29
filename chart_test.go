@@ -23,6 +23,7 @@ func TestThisBuildAcceptsTheChartsDeployment(t *testing.T) {
 		"-f", "deploy/charts/yoink/ci/example-values.yaml", "-f", "procedures/postgres/values.yaml", "-f", "procedures/object-sets/values.yaml",
 		"--set", "web.enableJobs=true",
 		"--set", "procedureCatalog.sharedRuntimes.postgres-client.image.digest=sha256:"+strings.Repeat("3", 64),
+		"--set", "procedureCatalog.sharedRuntimes.postgres-17-server.image.digest=sha256:"+strings.Repeat("3", 64),
 		"--set", "procedureCatalog.sharedRuntimes.object-store-server.image.digest=sha256:"+strings.Repeat("4", 64))
 	cmd.Stdout, cmd.Stderr = &out, &stderr
 	if err := cmd.Run(); err != nil {

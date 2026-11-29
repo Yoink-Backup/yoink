@@ -469,6 +469,11 @@ spec:
                 backup: { type: string, description: the run of the backup it restores }
                 pointDataSetUID: { type: string, maxLength: 128, description: "the registration (DataSet UID) the restored point came from" }
                 finalBackup: { type: string, maxLength: 253, description: "an into's: the Backup it took of its data set before it restores" }
+                checked:
+                  type: object
+                  maxProperties: 64
+                  description: "an into's: what its steps checked, the string outputs of its into steps by name"
+                  additionalProperties: { type: string, maxLength: 1024 }
                 finalPoint: { type: string, maxLength: 256, description: "an into's: the point its final Backup sealed, which it restores" }
                 isolation:
                   type: object

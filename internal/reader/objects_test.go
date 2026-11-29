@@ -15,7 +15,7 @@ import (
 func TestAnObjectsLockIsItsObjectsRepositorys(t *testing.T) {
 	srv, r, reg := setup(t)
 	written := time.Now().UTC().Truncate(time.Second)
-	place := "pilot/webapp/webapp-postgresql/"
+	place := "steel/web-app/web-app-postgresql/"
 	right := place + repository.ObjectPartName(repository.NewObjectID(), 0)
 	longer := place + repository.ObjectPartName(repository.NewObjectID(), 0)
 	short := place + repository.ObjectPartName(repository.NewObjectID(), 0)
@@ -25,7 +25,7 @@ func TestAnObjectsLockIsItsObjectsRepositorys(t *testing.T) {
 	r.Poll(context.Background())
 	out := series(reg)
 	for kind, want := range map[string]string{"longer": "1", "shorter": "1"} {
-		line := `yoink_object_lock_wrong{dataset="webapp/webapp-postgresql",kind="` + kind + `",location="region-a"} ` + want
+		line := `yoink_object_lock_wrong{dataset="web-app/web-app-postgresql",kind="` + kind + `",location="region-a"} ` + want
 		if !strings.Contains(out, line) {
 			t.Errorf("want %s:\n%s", line, out)
 		}

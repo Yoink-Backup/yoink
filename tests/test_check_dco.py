@@ -57,3 +57,52 @@ def test_a_commit_without_its_authors_sign_off_fails(root: Path, capsys: pytest.
 
 def test_an_empty_range_passes(root: Path) -> None:
     assert check_dco.main(["--root", str(root), "HEAD..HEAD"]) == 0
+
+
+def test_a_merge_commit_needs_no_sign_off(root: Path) -> None:
+    # syncing a branch with its base ("Update branch", git merge) adds no authored content
+    base = git(root, "rev-parse", "HEAD")
+    git(root, "checkout", "-q", "-b", "side")
+    (root / "g").write_text("side", encoding="utf-8")
+    git(root, "add", "g")
+    git(root, "-c", "user.name=Jane Doe", "-c", "user.email=jane@example.org", "-c", "commit.gpgsign=false",
+        "commit", "-q", "-m", "a change\n\nSigned-off-by: Jane Doe <jane@example.org>")  # fmt: skip
+    git(root, "checkout", "-q", "-")
+    commit(root, "on the base\n\nSigned-off-by: Jane Doe <jane@example.org>")
+    git(root, "-c", "user.name=Jane Doe", "-c", "user.email=jane@example.org", "-c", "commit.gpgsign=false",
+        "merge", "-q", "--no-edit", "side")  # fmt: skip
+    assert check_dco.main(["--root", str(root), f"{base}..HEAD"]) == 0
+
+
+def test_the_sign_off_matches_the_authors_address(root: Path) -> None:
+    # the address identifies the author; a name written another way in the trailer still signs off
+    base = git(root, "rev-parse", "HEAD")
+    commit(root, "a change\n\nSigned-off-by: J. Doe <jane@example.org>")
+    assert check_dco.main(["--root", str(root), f"{base}..HEAD"]) == 0
+
+
+def bot_commit(root: Path, name: str, email: str) -> str:
+    base = git(root, "rev-parse", "HEAD")
+    (root / "f").write_text(name, encoding="utf-8")
+    git(root, "add", "f")
+    git(root, "-c", f"user.name={name}", "-c", f"user.email={email}", "-c", "commit.gpgsign=false",
+        "commit", "-q", "-m", "Bump a dependency")  # fmt: skip
+    return base
+
+
+@pytest.mark.parametrize(
+    ("name", "email"),
+    [
+        ("dependabot[bot]", "49699333+dependabot[bot]@users.noreply.github.com"),
+        ("github-actions[bot]", "41898282+github-actions[bot]@users.noreply.github.com"),
+    ],
+)
+def test_the_forges_automation_accounts_need_no_sign_off(root: Path, name: str, email: str) -> None:
+    # their commits (dependency updates, workflow commits) are no contribution of a person who could certify the DCO
+    base = bot_commit(root, name, email)
+    assert check_dco.main(["--root", str(root), f"{base}..HEAD"]) == 0
+
+
+def test_another_account_named_like_a_bot_needs_a_sign_off(root: Path) -> None:
+    base = bot_commit(root, "helper[bot]", "1+helper[bot]@users.noreply.github.com")
+    assert check_dco.main(["--root", str(root), f"{base}..HEAD"]) == 1

@@ -126,7 +126,11 @@ def test_the_release_merge_request_runs_the_script(tmp_path: Path, capsys: pytes
 
 def test_this_repositorys_changelog_and_fragments_pass_a_merge_requests_check() -> None:
     assert check_release.problems(ROOT, None) == []
-    assert check_release.notes(changelog.top_version(ROOT), ROOT)
+    # a changelog that has no release yet holds only its Unreleased heading; one that has holds the newest's notes
+    if changelog.top_version(ROOT):
+        assert check_release.notes(changelog.top_version(ROOT), ROOT)
+    else:
+        assert changelog.top_heading(ROOT).group() == changelog.UNRELEASED  # type: ignore[union-attr]
 
 
 def test_a_release_merge_request_fails_while_a_fragment_is_left(tmp_path: Path) -> None:

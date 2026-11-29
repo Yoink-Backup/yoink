@@ -26,7 +26,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/s3"
 )
 
-var lfs = repository.DataSet{Cluster: "hub", Namespace: "gitlab", Name: "lfs"}
+var lfs = repository.DataSet{Cluster: "inner", Namespace: "gitlab", Name: "lfs"}
 
 // bucketRun writes a bucket data set's run into a region's repositories as a run's platform does: each object's parts
 // under objects/<id>/ of the objects repository, its index as the payload of the backups' repository. The index's part versions are region-a's, which another region's copy
@@ -89,7 +89,7 @@ func TestABucketBackupRestoresAsItsObjects(t *testing.T) {
 		f := setup(t)
 		bucketRun(t, f, region, objects)
 		for _, k := range f.srv.Keys("objects-" + region) {
-			if strings.HasPrefix(k, "hub/gitlab/lfs/objects/") {
+			if strings.HasPrefix(k, "inner/gitlab/lfs/objects/") {
 				f.srv.Delete("objects-"+region, k) // the lifecycle's expiry of the current version
 				break
 			}
@@ -98,7 +98,7 @@ func TestABucketBackupRestoresAsItsObjects(t *testing.T) {
 		if code := offline.Main(context.Background(), withStores([]string{"restore", "gitlab/lfs", "--bucket", region + "/repo-" + region, "--object-bucket", region + "/objects-" + region, "--to", dir}), f.env); code != 0 {
 			t.Fatalf("%s: exit %d: %s", region, code, f.errOut)
 		}
-		base := filepath.Join(dir, "hub-gitlab-lfs-20261126t040000z")
+		base := filepath.Join(dir, "inner-gitlab-lfs-20261126t040000z")
 		for key, body := range objects {
 			got, err := os.ReadFile(filepath.Join(base+".objects", filepath.FromSlash(key)))
 			if err != nil || string(got) != body {
@@ -135,7 +135,7 @@ func TestBucketBackupPreservesKeysThatCollideOnDisk(t *testing.T) {
 	if code := offline.Main(context.Background(), withStores([]string{"restore", "gitlab/lfs", "--bucket", "region-a/repo-region-a", "--object-bucket", "region-a/objects-region-a", "--to", dir}), f.env); code != 0 {
 		t.Fatalf("exit %d: %s", code, f.errOut)
 	}
-	base := filepath.Join(dir, "hub-gitlab-lfs-20261126t040000z")
+	base := filepath.Join(dir, "inner-gitlab-lfs-20261126t040000z")
 	data, err := os.ReadFile(base + ".index.json")
 	if err != nil {
 		t.Fatal(err)
@@ -173,7 +173,7 @@ func TestBucketRestoreFindsTheIndexedBytesBehindAnotherVersion(t *testing.T) {
 	if code := offline.Main(t.Context(), withStores([]string{"restore", "gitlab/lfs", "--bucket", "region-b/" + bucket, "--object-bucket", "region-b/" + objectBucket, "--to", dir}), f.env); code != 0 {
 		t.Fatalf("restore failed: %s", f.errOut)
 	}
-	got, err := os.ReadFile(filepath.Join(dir, "hub-gitlab-lfs-20261126t040000z.objects", "file"))
+	got, err := os.ReadFile(filepath.Join(dir, "inner-gitlab-lfs-20261126t040000z.objects", "file"))
 	if err != nil || string(got) != "recover this version" {
 		t.Fatalf("got %q, %v", got, err)
 	}
@@ -223,7 +223,7 @@ func TestDeclaredObjectIndexRestoresAndVerifiesEveryReferencedObject(t *testing.
 	if code := offline.Main(t.Context(), withStores(append(base, "--to", dir)), f.env); code != 0 {
 		t.Fatalf("restore: %s", f.errOut)
 	}
-	got, err := os.ReadFile(filepath.Join(dir, "hub-gitlab-lfs-20261126t040000z.objects", "generated", "output"))
+	got, err := os.ReadFile(filepath.Join(dir, "inner-gitlab-lfs-20261126t040000z.objects", "generated", "output"))
 	if err != nil || string(got) != "operator data" {
 		t.Fatalf("missing indexed data: %v", err)
 	}
@@ -346,7 +346,7 @@ func TestABucketRunRestoresFromASignedInventorySitesObjectsRepository(t *testing
 		t.Fatalf("with objectBucket: exit %d: %s", code, f.errOut)
 	}
 	for key, want := range map[string]string{"a": "first", "dir/b": "second"} {
-		got, err := os.ReadFile(filepath.Join(dir, "true", "hub-gitlab-lfs-20261126t040000z.objects", filepath.FromSlash(key)))
+		got, err := os.ReadFile(filepath.Join(dir, "true", "inner-gitlab-lfs-20261126t040000z.objects", filepath.FromSlash(key)))
 		if err != nil || string(got) != want {
 			t.Fatalf("%s: %q %v", key, got, err)
 		}

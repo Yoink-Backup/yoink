@@ -34,13 +34,17 @@ point.
 ## Restore targets
 
 A restore test runs restored data, which may contain anything the app ever stored, including its credentials. The
-target must not be able to use them. Three layers hold it:
+target must not be able to use them. Four layers hold it:
 
 1. **Network policy.** The chart's isolation policy (AdminNetworkPolicy, Cilium or NetworkPolicy, see the
    [hosting contract](hosting-contract.md#network-isolation)) admits only the step Pods on the services' ports and lets
    targets reach nothing, not even DNS.
 2. **No identity.** A target Pod mounts no ServiceAccount token.
-3. **Proof.** Before a service starts, `yoink isolation-check` (`internal/isolation`) runs as its first init container.
+3. **Per-Restore credentials.** A target's services take credentials generated for its Restore, which only that
+   Restore's step Pods receive. They are what keeps another namespace's step Pods out: the admin and cilium providers'
+   cluster-wide policies cannot name the subject's own namespace, so they admit step Pods of any namespace on the
+   targets' ports. The kubernetes provider's namespaced policies admit only the namespace's own.
+4. **Proof.** Before a service starts, `yoink isolation-check` (`internal/isolation`) runs as its first init container.
    It sends DNS queries over UDP and TCP to the cluster's DNS servers, connects to the API server and to every endpoint
    of the coordinator's `--isolation-probe` flags, each within 2 s, and looks for a mounted token. Only checks that
    reached nothing count as passed: a check that reached a host, found a token, could not tell or left no readable

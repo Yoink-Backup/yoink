@@ -20,9 +20,9 @@ func TestTheMainMenuKeepsThePagesScope(t *testing.T) {
 		want               []string
 	}{
 		{"the fleet's lists", fleetPlace, "", "", []string{"/", "/datasets", "/runs", "/points"}},
-		{"a namespace of a cluster", fleetPlace, "east", "signin", []string{
-			"/?cluster=east&namespace=signin", "/datasets?cluster=east&namespace=signin",
-			"/runs?cluster=east&namespace=signin", "/points?cluster=east&namespace=signin"}},
+		{"a namespace of a cluster", fleetPlace, "east", "idp", []string{
+			"/?cluster=east&namespace=idp", "/datasets?cluster=east&namespace=idp",
+			"/runs?cluster=east&namespace=idp", "/points?cluster=east&namespace=idp"}},
 		{"a single cluster's console", place{Clusters: []string{"east"}, Cluster: "east"}, "east", "", []string{"/", "/datasets", "/runs?cluster=east", "/points?cluster=east"}},
 	} {
 		var got []string
@@ -36,21 +36,21 @@ func TestTheMainMenuKeepsThePagesScope(t *testing.T) {
 }
 
 func TestTheScopeBarOffersTheConsolesClusters(t *testing.T) {
-	f := fleetPlace.frameOf("datasets", "east", "signin", []string{"gitlab"}, viewer{})
+	f := fleetPlace.frameOf("datasets", "east", "idp", []string{"gitlab"}, viewer{})
 	if f.Action != "/datasets" || !f.ClusterField || len(f.Clusters) != 3 || !f.Clusters[1].Selected || f.NamespaceOff {
 		t.Errorf("a cluster's data sets: %+v", f)
 	}
-	if !reflect.DeepEqual(f.Namespaces, []string{"gitlab", "signin"}) || !f.UnknownNamespace {
+	if !reflect.DeepEqual(f.Namespaces, []string{"gitlab", "idp"}) || !f.UnknownNamespace {
 		t.Errorf("the namespace shown is missing from %q, or not reported", f.Namespaces)
 	}
-	if f.RightsHref != "/access?cluster=east&namespace=signin" {
+	if f.RightsHref != "/access?cluster=east&namespace=idp" {
 		t.Errorf("rights: %q", f.RightsHref)
 	}
 	all := fleetPlace.frameOf("overview", "", "", []string{"gitlab"}, viewer{})
 	if all.Action != "/" || !all.NamespaceOff || all.RightsHref != "" || !all.Clusters[0].Selected {
 		t.Errorf("the fleet: %+v", all)
 	}
-	run := fleetPlace.frameOf("runs", "east", "signin", nil, viewer{})
+	run := fleetPlace.frameOf("runs", "east", "idp", nil, viewer{})
 	if run.Action != "/runs" || run.UnknownNamespace {
 		t.Errorf("a run: %+v", run)
 	}
@@ -73,8 +73,8 @@ func TestBreadcrumbsLeadThroughTheSectionsListsToTheObject(t *testing.T) {
 		trail              []crumb
 		want               []crumb
 	}{
-		{"a run", fleetPlace, "runs", "east", "signin", []crumb{{"postgresql-backup-1", ""}}, []crumb{
-			{"Runs", "/runs"}, {"east", "/runs?cluster=east"}, {"signin", "/runs?cluster=east&namespace=signin"}, {"postgresql-backup-1", ""}}},
+		{"a run", fleetPlace, "runs", "east", "idp", []crumb{{"postgresql-backup-1", ""}}, []crumb{
+			{"Runs", "/runs"}, {"east", "/runs?cluster=east"}, {"idp", "/runs?cluster=east&namespace=idp"}, {"postgresql-backup-1", ""}}},
 		{"a data set's recovery points", fleetPlace, "datasets", "east", "shop", []crumb{{"orders", "/datasets?cluster=east&namespace=shop#dataset-shop/orders"}, {"Recovery points", ""}}, []crumb{
 			{"Data sets", "/datasets"}, {"east", "/datasets?cluster=east"}, {"shop", "/datasets?cluster=east&namespace=shop"},
 			{"orders", "/datasets?cluster=east&namespace=shop#dataset-shop/orders"}, {"Recovery points", ""}}},
@@ -89,7 +89,7 @@ func TestBreadcrumbsLeadThroughTheSectionsListsToTheObject(t *testing.T) {
 
 func TestAPagesStreamStartsWhereItWasRead(t *testing.T) {
 	s := Status{Cluster: "east", DataSetVersion: "12", RestoreVersion: "7"}
-	if got := fleetPlace.streamHref("east", "signin", &s, nil); got != "/events?cluster=east&events=DataSet&namespace=signin&since=east.datasets.12&since=east.restores.7" {
+	if got := fleetPlace.streamHref("east", "idp", &s, nil); got != "/events?cluster=east&events=DataSet&namespace=idp&since=east.datasets.12&since=east.restores.7" {
 		t.Errorf("got %q", got)
 	}
 	if got := fleetPlace.streamHref("nowhere", ""); got != "" {

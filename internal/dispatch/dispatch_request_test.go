@@ -18,10 +18,10 @@ func TestDispatchFollowsOnlyTheOriginalUnfinishedRequest(t *testing.T) {
 	r := api.StoredRestore{TypeMeta: metav1.TypeMeta{APIVersion: api.Restores.GroupVersion().String(), Kind: "Restore"}}
 	r.Metadata.Name, r.Metadata.Namespace, r.Metadata.UID = "recover", "app", "request-uid"
 	r.Spec.Mode, r.Spec.DataSetRef.Name, r.Spec.RecoveryPointRef.ID = api.ModeBeside, "database", "sha256:"+strings.Repeat("a", 64)
-	r.Spec.Authorization.Cluster, r.Spec.Authorization.DataSetUID, r.Spec.Authorization.DataSetGeneration = "pilot", "data-uid", 3
+	r.Spec.Authorization.Cluster, r.Spec.Authorization.DataSetUID, r.Spec.Authorization.DataSetGeneration = "steel", "data-uid", 3
 	r.Spec.Authorization.SubjectUID, r.Spec.Authorization.RequestedBy = "source", "operator"
 	r.Spec.Authorization.Store = api.StoreRef{APIVersion: "platform.example/v1", Kind: "Database", Name: "database"}
-	approval := Approval{Cluster: "pilot", SubjectUID: "source", RestoreRequest: &r}
+	approval := Approval{Cluster: "steel", SubjectUID: "source", RestoreRequest: &r}
 	step := procedure.Step{Phase: "restore", RecoveryPointID: r.Spec.RecoveryPointRef.ID, DataSetNamespace: "app", DataSetName: "database", DataSetUID: "data-uid", DataSetGeneration: 3}
 	if err := approval.checkRequestSource(step); err != nil {
 		t.Fatal(err)

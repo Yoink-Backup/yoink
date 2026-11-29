@@ -23,7 +23,7 @@ No captured name ever reaches SQL text: the scripts pass names to `psql` as vari
 
 ## Install
 
-1. Pin the runtime image's digest in `procedureCatalog.sharedRuntimes` of `values.yaml`.
+1. Pin the runtime image's digest in `procedureCatalog.sharedRuntimes` of `values.yaml`, for both runtimes (`postgres-client` and `postgres-17-server` run the same image).
 2. Replace `stores.example.com/v1 PostgreSQLDatabase` with your hosting's PostgreSQL kind, and the Secret suffixes
    `-readonly` and `-owner` with its logins' Secret names.
 3. Install the chart with this file before your own values:

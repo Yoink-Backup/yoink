@@ -13,22 +13,22 @@ import (
 
 func TestRestoreViewLinksOnlyAnOriginalBoundSource(t *testing.T) {
 	point := "sha256:" + strings.Repeat("a", 64)
-	auth := map[string]any{"cluster": "pilot", "dataSetUID": "source", "dataSetGeneration": int64(1), "subjectUID": "subject", "requestedBy": "operator"}
+	auth := map[string]any{"cluster": "steel", "dataSetUID": "source", "dataSetGeneration": int64(1), "subjectUID": "subject", "requestedBy": "operator"}
 	o := &unstructured.Unstructured{Object: map[string]any{
 		"metadata": map[string]any{"namespace": "shop", "name": "test", "uid": "request"},
 		"spec":     map[string]any{"mode": "drill", "dataSetRef": map[string]any{"name": "orders"}, "recoveryPointRef": map[string]any{"id": point}, "authorization": auth},
 	}}
-	for _, cluster := range []string{"pilot", "other"} {
+	for _, cluster := range []string{"steel", "other"} {
 		r, ok, err := restoreView(o, cluster)
 		if err != nil || !ok || r.DataSet != "orders" || r.RequestedPoint != point || r.Mode != "drill" {
 			t.Fatal(r, err)
 		}
-		if cluster == "pilot" && (r.SourceUID != "source" || r.ExportUID != "request") || cluster != "pilot" && (r.SourceUID != "" || r.ExportUID != "") {
+		if cluster == "steel" && (r.SourceUID != "source" || r.ExportUID != "request") || cluster != "steel" && (r.SourceUID != "" || r.ExportUID != "") {
 			t.Fatal(r)
 		}
 	}
 	delete(auth, "subjectUID")
-	r, _, err := restoreView(o, "pilot")
+	r, _, err := restoreView(o, "steel")
 	if err != nil || r.SourceUID != "" || r.ExportUID != "" {
 		t.Fatal(r, err)
 	}
@@ -75,7 +75,7 @@ func TestWhatNamesNoProcedureIsLeftOut(t *testing.T) {
 	restore := &unstructured.Unstructured{Object: map[string]any{
 		"metadata": map[string]any{"namespace": "shop", "name": "orders-r"}, "spec": map[string]any{"dataSet": "orders", "mode": "drill"},
 	}}
-	if _, ok, err := restoreView(restore, "pilot"); err != nil || ok {
+	if _, ok, err := restoreView(restore, "steel"); err != nil || ok {
 		t.Fatalf("a Restore without DataSet and point: %v %v", ok, err)
 	}
 }

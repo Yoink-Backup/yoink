@@ -35,7 +35,7 @@ metadata:
   name: {{ $journal }}
   labels: {pod-security.kubernetes.io/enforce: restricted}
   # before the Role and the Leases in it
-  annotations: {argocd.argoproj.io/sync-wave: "-6", argocd.argoproj.io/sync-options: Prune=false}
+  annotations: {argocd.argoproj.io/sync-wave: "-6", argocd.argoproj.io/sync-options: "Prune=false,Delete=false", helm.sh/resource-policy: keep}
 ---
 apiVersion: v1
 kind: ServiceAccount

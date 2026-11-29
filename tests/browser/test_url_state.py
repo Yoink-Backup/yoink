@@ -49,7 +49,7 @@ def test_the_filters_of_a_cluster_page_are_shared_by_its_url(page: Page, browser
         "order": ["descending"],
     }
     seen = subjects(page)
-    assert seen == ["wiki/postgresql", "signin/postgresql"]
+    assert seen == ["wiki/postgresql", "idp/postgresql"]
 
     other = shared(browser, console)
     other.goto(page.url)
@@ -69,22 +69,22 @@ def test_the_default_filters_stay_out_of_the_url(page: Page) -> None:
 
 
 def test_the_fleets_scope_and_filters_are_shared_by_its_url(page: Page, browser: Browser, console: Console) -> None:
-    page.goto("/datasets?cluster=east&namespace=signin")
+    page.goto("/datasets?cluster=east&namespace=idp")
     chip(page, "Failing").click()
-    assert query(page.url) == {"cluster": ["east"], "namespace": ["signin"], "status": ["fail"]}
+    assert query(page.url) == {"cluster": ["east"], "namespace": ["idp"], "status": ["fail"]}
     other = shared(browser, console)
     other.goto(page.url)
     expect(other.get_by_role("combobox", name="Cluster")).to_have_value("east")
-    expect(other.get_by_role("combobox", name="Namespace")).to_have_value("signin")
-    assert subjects(other) == ["signin/postgresql"]
+    expect(other.get_by_role("combobox", name="Namespace")).to_have_value("idp")
+    assert subjects(other) == ["idp/postgresql"]
     other.context.close()
 
 
 def test_a_new_scope_keeps_the_pages_other_filters(page: Page) -> None:
     page.goto("/?cluster=east&health=failed")
-    pick(page.get_by_role("combobox", name="Namespace"), "signin")
-    page.wait_for_url(re.compile(r"namespace=signin"))
-    assert query(page.url) == {"cluster": ["east"], "namespace": ["signin"], "health": ["failed"]}
+    pick(page.get_by_role("combobox", name="Namespace"), "idp")
+    page.wait_for_url(re.compile(r"namespace=idp"))
+    assert query(page.url) == {"cluster": ["east"], "namespace": ["idp"], "health": ["failed"]}
 
 
 def test_back_and_forward_restore_the_filters_of_their_entry(page: Page) -> None:

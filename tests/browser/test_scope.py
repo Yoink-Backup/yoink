@@ -26,15 +26,15 @@ def test_the_console_shows_the_fixtures_of_both_clusters(page: Page) -> None:
 
 def test_choosing_a_namespace_applies_it(page: Page) -> None:
     page.goto("/datasets?cluster=east")
-    pick(page.get_by_role("combobox", name="Namespace"), "signin")
-    page.wait_for_url(re.compile(r"namespace=signin"))
-    assert query(page) == {"cluster": ["east"], "namespace": ["signin"]}
+    pick(page.get_by_role("combobox", name="Namespace"), "idp")
+    page.wait_for_url(re.compile(r"namespace=idp"))
+    assert query(page) == {"cluster": ["east"], "namespace": ["idp"]}
     expect(page.locator("#datasets tbody[data-record]")).to_have_count(1)
-    expect(page.get_by_role("combobox", name="Namespace")).to_have_value("signin")
+    expect(page.get_by_role("combobox", name="Namespace")).to_have_value("idp")
 
 
 def test_choosing_a_cluster_on_the_fleet_overview_applies_it(page: Page) -> None:
-    page.goto("/?namespace=signin")
+    page.goto("/?namespace=idp")
     pick(page.get_by_role("combobox", name="Cluster"), "west")
     page.wait_for_url(re.compile(r"cluster=west"))
     # namespaces differ between clusters: a new cluster starts with all of its own
@@ -44,13 +44,13 @@ def test_choosing_a_cluster_on_the_fleet_overview_applies_it(page: Page) -> None
 def test_opening_the_namespace_select_leaves_its_options_alone(page: Page) -> None:
     """Replacing the options of an open select closes its dropdown in Chromium, so the choices of the wider scope must be
     there before anyone opens it, and opening it must change nothing."""
-    page.goto("/?cluster=east&namespace=signin")
+    page.goto("/?cluster=east&namespace=idp")
     picker = page.get_by_role("combobox", name="Namespace")
     # every namespace of the cluster, not only the one in scope, and the current choice stays selected
     expect(picker.locator("option")).to_have_text(
-        ["All namespaces", "artifact-keeper", "gitlab", "signin", "relay-engine", "shop", "wiki"]
+        ["All namespaces", "artifact-keeper", "gitlab", "idp", "relay-engine", "shop", "wiki"]
     )
-    expect(picker).to_have_value("signin")
+    expect(picker).to_have_value("idp")
     picker.evaluate("""select => {
         window.mutations = 0;
         new MutationObserver(records => { window.mutations += records.length; }).observe(select, {childList: true, subtree: true, attributes: true});
@@ -62,7 +62,7 @@ def test_opening_the_namespace_select_leaves_its_options_alone(page: Page) -> No
 
 
 def test_the_scope_of_a_cluster_page_widens_to_all_namespaces(page: Page) -> None:
-    page.goto("/datasets?cluster=east&namespace=signin")
+    page.goto("/datasets?cluster=east&namespace=idp")
     expect(page.locator("#datasets tbody[data-record]")).to_have_count(1)
     picker = page.get_by_role("combobox", name="Namespace")
     expect(picker.locator("option", has_text="All namespaces")).to_be_enabled()
@@ -81,9 +81,9 @@ def test_an_empty_namespace_means_every_namespace(page: Page) -> None:
 
 def test_choosing_a_namespace_on_the_runs_applies_it_and_keeps_the_cluster(page: Page) -> None:
     page.goto("/runs?cluster=east")
-    pick(page.get_by_role("combobox", name="Namespace"), "signin")
-    page.wait_for_url(re.compile(r"namespace=signin"))
-    assert query(page) == {"cluster": ["east"], "namespace": ["signin"]}
+    pick(page.get_by_role("combobox", name="Namespace"), "idp")
+    page.wait_for_url(re.compile(r"namespace=idp"))
+    assert query(page) == {"cluster": ["east"], "namespace": ["idp"]}
     expect(page.locator("#runs .run-name", has_text="postgresql-backup-29929436")).to_be_visible()
     expect(page.locator("#runs .run-name", has_text="postgresql-backup-29929426")).to_have_count(0)
 
@@ -95,20 +95,20 @@ def test_the_scope_applies_without_a_button(page: Page) -> None:
 
 
 def test_the_menu_of_a_cluster_page_stays_in_the_cluster_and_namespace(page: Page) -> None:
-    page.goto("/?cluster=east&namespace=signin")
+    page.goto("/?cluster=east&namespace=idp")
     menu = page.get_by_role("navigation", name="Main navigation")
-    expect(menu.get_by_role("link", name="Data sets")).to_have_attribute("href", "/datasets?cluster=east&namespace=signin")
-    expect(menu.get_by_role("link", name="Runs")).to_have_attribute("href", "/runs?cluster=east&namespace=signin")
+    expect(menu.get_by_role("link", name="Data sets")).to_have_attribute("href", "/datasets?cluster=east&namespace=idp")
+    expect(menu.get_by_role("link", name="Runs")).to_have_attribute("href", "/runs?cluster=east&namespace=idp")
     menu.get_by_role("link", name="Runs").click()
-    expect(page).to_have_url(re.compile(r"/runs\?cluster=east&namespace=signin$"))
+    expect(page).to_have_url(re.compile(r"/runs\?cluster=east&namespace=idp$"))
     expect(menu.get_by_role("link", name="Runs")).to_have_attribute("aria-current", "page")
 
 
 def test_the_menu_of_the_fleet_overview_keeps_its_filters(page: Page) -> None:
-    page.goto("/?cluster=east&namespace=signin")
+    page.goto("/?cluster=east&namespace=idp")
     menu = page.get_by_role("navigation", name="Main navigation")
-    expect(menu.get_by_role("link", name="Data sets")).to_have_attribute("href", "/datasets?cluster=east&namespace=signin")
-    expect(menu.get_by_role("link", name="Runs")).to_have_attribute("href", "/runs?cluster=east&namespace=signin")
+    expect(menu.get_by_role("link", name="Data sets")).to_have_attribute("href", "/datasets?cluster=east&namespace=idp")
+    expect(menu.get_by_role("link", name="Runs")).to_have_attribute("href", "/runs?cluster=east&namespace=idp")
     page.goto("/runs?cluster=east")
     expect(menu.get_by_role("link", name="Runs")).to_have_attribute("aria-current", "page")
 
@@ -119,9 +119,9 @@ def test_a_namespace_only_operator_opens_their_namespace(browser: Browser, conso
     page.goto("/datasets")
     expect(page.locator(".fleet-cluster", has_text="east")).to_contain_text("Access denied")
     page.get_by_text("Open a known namespace").click()
-    page.get_by_role("textbox", name="Namespace").fill("signin")
+    page.get_by_role("textbox", name="Namespace").fill("idp")
     page.get_by_role("button", name="Open namespace").click()
-    page.wait_for_url(re.compile(r"namespace=signin"))
+    page.wait_for_url(re.compile(r"namespace=idp"))
     expect(page.locator("#datasets tbody[data-record]")).to_have_count(1)
     context.close()
 

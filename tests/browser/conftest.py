@@ -30,16 +30,16 @@ if TYPE_CHECKING:
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-# an operator who may read every namespace, and one whose role covers the signin namespace alone
+# an operator who may read every namespace, and one whose role covers the idp namespace alone
 OPERATOR = "operator-token"
-KEYCLOAK_ONLY = "signin-token"
+KEYCLOAK_ONLY = "idp-token"
 # an operator whose role reads DataSets and Restores but neither Backups nor BackupTiers
 NO_BACKUPS = "no-backups-token"
 # a backup operator, who may also start backups and restore tests
 BACKUP_OPERATOR = "backup-operator-token"
 TOKENS: dict[str, frozenset[str] | None] = {
     OPERATOR: None,
-    KEYCLOAK_ONLY: frozenset({"signin"}),
+    KEYCLOAK_ONLY: frozenset({"idp"}),
     NO_BACKUPS: None,
     BACKUP_OPERATOR: None,
 }

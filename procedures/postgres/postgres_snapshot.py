@@ -14,7 +14,6 @@ import sys
 from dataclasses import dataclass
 from graphlib import TopologicalSorter
 from pathlib import Path
-from typing import Any
 
 # Compare role names rather than cluster-local OIDs. A null grantee denotes PUBLIC. A null extension owner denotes the
 # server's bootstrap superuser (OID 10 on every server), which owns what initdb installs, such as plpgsql, and whose
@@ -113,16 +112,28 @@ def capture(metadata: Path) -> None:
 
 def verify(metadata: Path) -> None:
     with metadata.open(encoding="utf-8") as source:
-        expected: dict[str, Any] = json.load(source)
+        captured = parse_metadata(json.load(source))
     answer = subprocess.run(
         PSQL, input=f"{BEGIN}\n{METADATA};\nROLLBACK;\n", capture_output=True, text=True, encoding="utf-8", check=True
     )
-    current = json.loads(answer.stdout)
-    # the roles the objects refer to are compared object by object, by compare_relations
-    current.pop("roles", None)
-    expected.pop("roles", None)
-    if current != expected:
+    current = parse_metadata(json.loads(answer.stdout))
+    # the roles the objects refer to are compared object by object, by compare_relations; an extension's owner only
+    # where both name one, since format 1 named the bootstrap superuser, whom format 2 records as None
+    if (
+        current.owner != captured.owner
+        or sorted(current.privileges, key=repr) != sorted(captured.privileges, key=repr)
+        or not same_extensions(current.extensions, captured.extensions)
+    ):
         raise ValueError("restored database owner, database privileges or installed extension details differ from capture")
+
+
+def same_extensions(current: tuple[Extension, ...], captured: tuple[Extension, ...]) -> bool:
+    """Whether two databases have the same extensions at the same versions in the same schemas, with the same owners
+    where both name one."""
+    if sorted((e.name, e.version, e.schema) for e in current) != sorted((e.name, e.version, e.schema) for e in captured):
+        return False
+    owners = {e.name: e.owner for e in captured}
+    return all(e.owner is None or owners[e.name] is None or e.owner == owners[e.name] for e in current)
 
 
 # a database privilege is [grantor, grantee, privilege, grantable], an extension [name, version, schema, owner]

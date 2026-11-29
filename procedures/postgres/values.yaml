@@ -11,7 +11,7 @@ procedureCatalog:
     postgres-client:
       image: &postgres17
         platform: linux/amd64
-        digest: ""   # the runtime image's sha256 digest
+        digest: ""   # the runtime image's sha256 digest; set it for postgres-17-server too, which takes a copy of this map
         sources:
           - registry: ghcr.io/yoink-backup/yoink-postgres17-runtime
           # the copy of the image an offline restore takes from the retained recovery bundle
@@ -155,7 +155,8 @@ procedureCatalog:
             exec: [python3, /procedure/postgres_snapshot.py, verify, /dev/stdin]
             resources: *stepSize
         # mode into: the final point into another existing, empty store as its owner, without the captured owners and
-        # privileges, which the target's provisioner applies; then its contents as captured. The libpq environment names
+        # privileges, which the target's provisioner applies, in one transaction, so a failed restore leaves the store
+        # empty and retryable; then its contents as captured. The libpq environment names
         # the database: the conninfo only names the client.
         into:
           - bind: targetOwner
@@ -163,7 +164,7 @@ procedureCatalog:
             resources: *stepSize
           - bind: targetOwner
             stdin: {artifact: dump}
-            exec: [pg_restore, --no-password, --exit-on-error, --no-owner, --no-acl, --dbname=application_name=yoink-into]
+            exec: [pg_restore, --no-password, --exit-on-error, --single-transaction, --no-owner, --no-acl, --dbname=application_name=yoink-into]
             resources: *stepSize
           - bind: targetOwner
             exec: [python3, /procedure/compare_relations.py, --contents, /point/database.dump, --metadata, /point/database.json]

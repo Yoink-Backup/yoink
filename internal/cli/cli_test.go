@@ -29,10 +29,10 @@ func TestPositional(t *testing.T) {
 		app  string
 		rest []string
 	}{
-		{[]string{"shop/orders", "--cluster", "pilot"}, "shop/orders", []string{"--cluster", "pilot"}},
-		{[]string{"--cluster", "pilot", "shop/orders"}, "shop/orders", []string{"--cluster", "pilot"}},
-		{[]string{"--cluster=pilot", "shop/orders", "--reason", "why"}, "shop/orders", []string{"--cluster=pilot", "--reason", "why"}},
-		{[]string{"--cluster", "pilot"}, "", []string{"--cluster", "pilot"}},
+		{[]string{"shop/orders", "--cluster", "steel"}, "shop/orders", []string{"--cluster", "steel"}},
+		{[]string{"--cluster", "steel", "shop/orders"}, "shop/orders", []string{"--cluster", "steel"}},
+		{[]string{"--cluster=steel", "shop/orders", "--reason", "why"}, "shop/orders", []string{"--cluster=steel", "--reason", "why"}},
+		{[]string{"--cluster", "steel"}, "", []string{"--cluster", "steel"}},
 	}
 	for _, c := range cases {
 		app, rest := positional(c.args)
@@ -52,10 +52,10 @@ func TestUsage(t *testing.T) {
 		code int
 		out  string
 	}{
-		{[]string{"backup", "--cluster", "pilot"}, ExitUsage, "usage: yoink backup"},
-		{[]string{"status", "signin", "--cluster", "pilot"}, ExitUsage, "takes no data set"},
-		{[]string{"status", "--cluster", "pilot", "--registered"}, ExitUsage, "flag provided but not defined: -registered"},
-		{[]string{"status", "--cluster", "pilot"}, ExitFailed, "no cluster in tests"},
+		{[]string{"backup", "--cluster", "steel"}, ExitUsage, "usage: yoink backup"},
+		{[]string{"status", "idp", "--cluster", "steel"}, ExitUsage, "takes no data set"},
+		{[]string{"status", "--cluster", "steel", "--registered"}, ExitUsage, "flag provided but not defined: -registered"},
+		{[]string{"status", "--cluster", "steel"}, ExitFailed, "no cluster in tests"},
 	}
 	for _, c := range cases {
 		var out, errOut bytes.Buffer
@@ -70,18 +70,18 @@ func TestKubeconfigPath(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("YOINK_KUBE_DIR", "")
 	t.Setenv("HOME", dir)
-	if KubeconfigPath("pilot") != "" {
+	if KubeconfigPath("steel") != "" {
 		t.Fatal("no directory, no path")
 	}
 	t.Setenv("YOINK_KUBE_DIR", dir)
-	if KubeconfigPath("pilot") != "" {
+	if KubeconfigPath("steel") != "" {
 		t.Fatal("no file, no path")
 	}
-	if err := os.WriteFile(filepath.Join(dir, "pilot.yaml"), []byte("apiVersion: v1\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "steel.yaml"), []byte("apiVersion: v1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if KubeconfigPath("pilot") != filepath.Join(dir, "pilot.yaml") {
-		t.Fatal(KubeconfigPath("pilot"))
+	if KubeconfigPath("steel") != filepath.Join(dir, "steel.yaml") {
+		t.Fatal(KubeconfigPath("steel"))
 	}
 }
 
@@ -92,11 +92,11 @@ func TestRestoreTakesAPointRestoresOptionsOnly(t *testing.T) {
 		t.Fatal("connected")
 		return nil, nil
 	}
-	point := []string{"restore", "ns/a", "--cluster", "pilot", "--request-name", "r", "--point", "p"}
+	point := []string{"restore", "ns/a", "--cluster", "steel", "--request-name", "r", "--point", "p"}
 	for _, args := range [][]string{
-		{"restore", "ns/a", "--cluster", "pilot"},
-		{"restore", "ns/a", "--cluster", "pilot", "--mode", "drill"},
-		{"restore", "ns/a", "--cluster", "pilot", "--mode", "switch", "--request-name", "r", "--point", "p", "--reason", "x"},
+		{"restore", "ns/a", "--cluster", "steel"},
+		{"restore", "ns/a", "--cluster", "steel", "--mode", "drill"},
+		{"restore", "ns/a", "--cluster", "steel", "--mode", "switch", "--request-name", "r", "--point", "p", "--reason", "x"},
 		append(point, "--mode", "beside"),
 		append(point, "--mode", "drill", "--at", "2026-11-24T00:00:00Z"),
 		append(point, "--mode", "drill", "--resume"),
@@ -107,10 +107,10 @@ func TestRestoreTakesAPointRestoresOptionsOnly(t *testing.T) {
 		append(point, "--mode", "drill", "--checkout", "/tmp/provisioning"),
 		append(point, "--mode", "drill", "--wait", "1m"),
 		append(point, "--mode", "drill", "--pause", "1h"),
-		{"restore", "ns/a", "ns/b", "--cluster", "pilot", "--mode", "drill", "--request-name", "r"},
-		{"backup", "ns/a", "--cluster", "pilot", "--switch-back"},
-		{"backup", "ns/a", "--cluster", "pilot", "--mode", "drill"},
-		{"backup", "ns/a", "--cluster", "pilot", "--release", "a_r20261124t000000z"},
+		{"restore", "ns/a", "ns/b", "--cluster", "steel", "--mode", "drill", "--request-name", "r"},
+		{"backup", "ns/a", "--cluster", "steel", "--switch-back"},
+		{"backup", "ns/a", "--cluster", "steel", "--mode", "drill"},
+		{"backup", "ns/a", "--cluster", "steel", "--release", "a_r20261124t000000z"},
 	} {
 		var errOut bytes.Buffer
 		if code := Main(context.Background(), args, &bytes.Buffer{}, &errOut, never); code != ExitUsage {
@@ -130,12 +130,12 @@ func TestThePlatformCommandsRefuseExtraArgumentsAndRestoreOptions(t *testing.T) 
 		return nil, nil
 	}
 	for _, args := range [][]string{
-		{"backup", "ns/a", "ns/b", "--cluster", "pilot"},
-		{"backup", "ns/a", "--cluster", "pilot", "--at", "2026-11-24T00:00:00Z"},
-		{"stop", "ns/run", "--cluster", "pilot", "--at", "2026-11-24T00:00:00Z"},
-		{"test", "ns/a", "--cluster", "pilot", "--database", "x"},
-		{"status", "--cluster", "pilot", "--wait", "1m"},
-		{"backup", "--cluster", "pilot"},
+		{"backup", "ns/a", "ns/b", "--cluster", "steel"},
+		{"backup", "ns/a", "--cluster", "steel", "--at", "2026-11-24T00:00:00Z"},
+		{"stop", "ns/run", "--cluster", "steel", "--at", "2026-11-24T00:00:00Z"},
+		{"test", "ns/a", "--cluster", "steel", "--database", "x"},
+		{"status", "--cluster", "steel", "--wait", "1m"},
+		{"backup", "--cluster", "steel"},
 	} {
 		var errOut bytes.Buffer
 		if code := Main(context.Background(), args, &bytes.Buffer{}, &errOut, never); code != ExitUsage {
@@ -156,7 +156,7 @@ func TestPreviewRejectsMalformedPolicyBeforeConnecting(t *testing.T) {
 			t.Fatal(err)
 		}
 		var errOut bytes.Buffer
-		if code := Main(t.Context(), []string{"preview-enrollment", "--cluster", "pilot", "--policy", path}, &bytes.Buffer{}, &errOut, never); code != ExitUsage {
+		if code := Main(t.Context(), []string{"preview-enrollment", "--cluster", "steel", "--policy", path}, &bytes.Buffer{}, &errOut, never); code != ExitUsage {
 			t.Fatalf("malformed proposal: exit %d, %s", code, &errOut)
 		}
 	}

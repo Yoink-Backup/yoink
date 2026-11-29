@@ -201,7 +201,7 @@
    "kind": "DataSet",
    "metadata": {
     "name": "postgresql",
-    "namespace": "signin",
+    "namespace": "idp",
     "uid": "ds-kc-pg",
     "creationTimestamp": "2026-11-01T09:00:00Z",
     "generation": 1
@@ -231,7 +231,7 @@
    "kind": "Backup",
    "metadata": {
     "name": "postgresql-backup-29929436",
-    "namespace": "signin",
+    "namespace": "idp",
     "uid": "b-postgresql-backup-29929436",
     "creationTimestamp": "2026-11-27T11:56:00Z"
    },
@@ -253,8 +253,8 @@
    "kind": "Backup",
    "metadata": {
     "name": "postgresql-earlier",
-    "namespace": "signin",
-    "uid": "b-signin-earlier",
+    "namespace": "idp",
+    "uid": "b-idp-earlier",
     "creationTimestamp": "2026-11-27T07:56:30Z"
    },
    "spec": {
@@ -279,7 +279,7 @@
    "kind": "Restore",
    "metadata": {
     "name": "postgresql-restore-test-29928611",
-    "namespace": "signin",
+    "namespace": "idp",
     "uid": "t-postgresql-restore-test-29928611",
     "creationTimestamp": "2026-11-26T16:23:00Z"
    },
@@ -617,7 +617,7 @@
    "kind": "Restore",
    "metadata": {
     "name": "postgresql-beside-20261127",
-    "namespace": "signin",
+    "namespace": "idp",
     "uid": "rs-kc-beside",
     "creationTimestamp": "2026-11-27T11:50:00Z"
    },
@@ -771,7 +771,7 @@
    "kind": "Pod",
    "metadata": {
     "name": "postgresql-backup-29929436-q9w4m",
-    "namespace": "signin",
+    "namespace": "idp",
     "uid": "pod-kc-backup",
     "creationTimestamp": "2026-11-27T11:56:00Z",
     "labels": {
@@ -1724,7 +1724,7 @@
  ],
  "logs": {
   "artifact-keeper/postgresql-backup-29929426-x7k2p/worker": "2026-11-27T10:46:01Z dump started\n2026-11-27T10:46:39Z 48211337 bytes written to region-a\n2026-11-27T10:46:41Z backup 20261127t104603z complete\n",
-  "signin/postgresql-backup-29929436-q9w4m/worker": "2026-11-27T11:56:02Z dump started\n2026-11-27T11:57:09Z upload to region-a failed: connection reset by peer\n2026-11-27T11:57:10Z backup failed in step upload\n",
+  "idp/postgresql-backup-29929436-q9w4m/worker": "2026-11-27T11:56:02Z dump started\n2026-11-27T11:57:09Z upload to region-a failed: connection reset by peer\n2026-11-27T11:57:10Z backup failed in step upload\n",
   "relay-engine/relay-backup-29929558-m2n8d/worker": "2026-11-27T11:58:01Z dump started\n",
   "shop/yk-backup-p11-c1-a1-7xq2z/capture": "2026-11-27T11:00:07Z pg_dump: error: connection to server failed: FATAL: password authentication failed\n"
  }

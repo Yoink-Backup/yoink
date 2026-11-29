@@ -52,10 +52,10 @@ func TestAWindowKeepsTheDaysAroundItsOwnAndTheLateRunTheRest(t *testing.T) {
 		archivebucket.InWindowScope(day, at("2026-11-26T00:00:00Z")) || archivebucket.InWindowScope(day, at("2026-11-30T00:00:00Z")) {
 		t.Fatal("a window covers the event dates of its own day, the day before and the day after")
 	}
-	if p, ok := archivebucket.DateOf("events/source_cluster=production/2026/11/26/1795-x.log.gz", "events/source_cluster=production/"); !ok || !p.Equal(at("2026-11-26T00:00:00Z")) {
+	if p, ok := archivebucket.DateOf("events/source_cluster=prod/2026/11/26/1795-x.log.gz", "events/source_cluster=prod/"); !ok || !p.Equal(at("2026-11-26T00:00:00Z")) {
 		t.Fatalf("date %s %v", p, ok)
 	}
-	if _, ok := archivebucket.DateOf("events/source_cluster=production/2026/13/26/x", "events/source_cluster=production/"); ok {
+	if _, ok := archivebucket.DateOf("events/source_cluster=prod/2026/13/26/x", "events/source_cluster=prod/"); ok {
 		t.Fatal("no date")
 	}
 }
@@ -64,8 +64,8 @@ func TestATarHoldsEveryVersionWithItsID(t *testing.T) {
 	var buf bytes.Buffer
 	w := archivebucket.NewWriter(&buf)
 	entries := []archivebucket.Entry{
-		{Key: "events/source_cluster=hub/2026/11/28/1-a.log.gz", Version: "v1", Size: 3, Modified: at("2026-11-28T10:15:01Z")},
-		{Key: "events/source_cluster=hub/2026/11/28/1-a.log.gz", Version: "v2", Size: 0, Modified: at("2026-11-28T10:16:00Z")},
+		{Key: "events/source_cluster=inner/2026/11/28/1-a.log.gz", Version: "v1", Size: 3, Modified: at("2026-11-28T10:15:01Z")},
+		{Key: "events/source_cluster=inner/2026/11/28/1-a.log.gz", Version: "v2", Size: 0, Modified: at("2026-11-28T10:16:00Z")},
 	}
 	if err := w.Add(entries[0], strings.NewReader("abc")); err != nil {
 		t.Fatal(err)

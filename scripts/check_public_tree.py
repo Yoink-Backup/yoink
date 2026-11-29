@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Check that no tracked file carries what belongs to one operator's history rather than to the project: a reference to a
 ticket or a decision record (a key in capitals, a dash and a number), a forge's change or issue (an exclamation mark or
-a hash and a number), the hosting's provisioning repository or its tools named as such, an e-mail address outside the
+a hash and a number), the hosting's provisioning repository or its tools named as such, a merge's leftover (a .orig or .rej file, a
+conflict marker), an e-mail address outside the
 example domains, or a host that is neither
 an example, a cluster-internal name nor a public reference the project links to; and no file names, in its path or its
 content, the organisations the project came from.
@@ -49,6 +50,7 @@ PUBLIC_HOSTS = (
     "github.com",
     "go.dev",
     "golang.org",
+    "helm.sh",
     "k8s.io",
     "kubernetes.io",
     "pypi.org",
@@ -82,6 +84,9 @@ CODE_SPAN = re.compile(r"`[^`]*`")
 HOSTING = re.compile(r"\bprovisioning(?:'s\b|\s+(?=!\d)|\s+[a-z]+/)")
 # the tools of one hosting, which the project names nowhere: it works with any (case-sensitive, as products are spelled)
 HOSTING_TOOLS = re.compile(r"\b(?:Artifact Keeper|Kargo|OpenBao|HAPTIC|Crossplane|Uptimeify|Vector)\b")  # public-tree: fixture
+# what a merge or a patch leaves behind: its backup and reject files, and conflict markers
+LEFTOVER_FILE = re.compile(r"\.(orig|rej)$")
+CONFLICT = re.compile(r"^(<{7}|={7}|>{7})( |$)")
 WORD = re.compile(r"[A-Za-z0-9]+")
 REFERENCE = re.compile(r"(?<![-\w])([A-Z][A-Z0-9]{0,9})-\d+\b")
 EMAIL = re.compile(r"(?<![\w.%+-])[\w.%+-]+@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})\b(?![.\w-])")
@@ -166,6 +171,8 @@ def findings(root: Path, digests: frozenset[str] = NAME_DIGESTS, *, skip_history
         if skip_history and name.startswith(HISTORY):
             continue
         found += [Finding(name, 0, f.kind, f.text) for f in names(name, digests)]
+        if LEFTOVER_FILE.search(name):
+            found.append(Finding(name, 0, "leftover", name))
         path = root / name
         if not path.is_file():
             continue
@@ -174,6 +181,8 @@ def findings(root: Path, digests: frozenset[str] = NAME_DIGESTS, *, skip_history
             continue
         for number, line in enumerate(data.decode("utf-8", errors="replace").splitlines(), start=1):
             found += [Finding(name, number, f.kind, f.text) for f in line_findings(line, digests)]
+            if CONFLICT.match(line):
+                found.append(Finding(name, number, "leftover", line[:7]))
     return found
 
 

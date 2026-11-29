@@ -86,10 +86,13 @@ type restoreStatus struct {
 	// earlier one than the Restore's when the store and its DataSet were deleted and recreated.
 	PointDataSetUID string `json:"pointDataSetUID,omitempty"`
 	// FinalBackup and FinalPoint are an into's: the Backup it took of its data set and the point it sealed.
-	FinalBackup string             `json:"finalBackup,omitempty"`
-	FinalPoint  string             `json:"finalPoint,omitempty"`
-	Steps       []api.Step         `json:"steps,omitempty"`
-	Conditions  []metav1.Condition `json:"conditions,omitempty"`
+	FinalBackup string `json:"finalBackup,omitempty"`
+	FinalPoint  string `json:"finalPoint,omitempty"`
+	// Checked is what an into's steps reported as they checked the target: their string outputs by name, such as how
+	// many tables, rows and sequences matched the point.
+	Checked    map[string]string  `json:"checked,omitempty"`
+	Steps      []api.Step         `json:"steps,omitempty"`
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
 	// Isolation is what the target's isolation checks showed, before any restore step ran.
 	Isolation *RestoreIsolation `json:"isolation,omitempty"`
 }
@@ -1107,7 +1110,15 @@ func (r *Runner) finishRestore(ctx context.Context, restore *unstructured.Unstru
 	case requestOf(restore).Mode == api.ModeInto:
 		status.Phase = api.Succeeded
 		t := requestOf(restore).Authorization.Target
-		status.outcome(metav1.ConditionTrue, "Restored", fmt.Sprintf("restored the final point %s into %s %s and checked it there", status.FinalPoint, t.Kind, t.Name), restore.GetGeneration(), r.Now())
+		message := fmt.Sprintf("restored the final point %s into %s %s and checked it there", status.FinalPoint, t.Kind, t.Name)
+		if len(status.Checked) > 0 {
+			var checked []string
+			for _, k := range slices.Sorted(maps.Keys(status.Checked)) {
+				checked = append(checked, k+" "+status.Checked[k])
+			}
+			message += " (" + strings.Join(checked, ", ") + ")"
+		}
+		status.outcome(metav1.ConditionTrue, "Restored", message, restore.GetGeneration(), r.Now())
 	default:
 		status.Phase = api.Succeeded
 		status.outcome(metav1.ConditionTrue, "Verified", "restored and verified in a private target, which was removed", restore.GetGeneration(), r.Now())

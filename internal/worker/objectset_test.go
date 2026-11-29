@@ -25,7 +25,7 @@ import (
 
 const setSource = "blobs-src"
 
-// objectSetSeal is a seal of webapp's procedure DataSet orders whose capture wrote the inventory objects.json of the
+// objectSetSeal is a seal of web-app's procedure DataSet orders whose capture wrote the inventory objects.json of the
 // object set "blobs", whose versions lie in the versioned bucket blobs-src, read with a read-only key.
 type objectSetSeal struct {
 	p     *platform
@@ -87,7 +87,7 @@ func (s *objectSetSeal) inventory(t *testing.T, entries ...inventoryEntry) {
 
 func (s *objectSetSeal) seal(t *testing.T) (worker.Sealed, error) {
 	t.Helper()
-	job := s.p.job(t, "webapp-seal")
+	job := s.p.job(t, "web-app-seal")
 	job.DataSet, job.Now = "orders", s.clock.now
 	return job.Seal(context.Background(), worker.SealInput{
 		Backup: "orders-20261127t1200z", Point: s.point, Catalog: []byte(`{"version":1}`),
@@ -102,7 +102,7 @@ func (s *objectSetSeal) seal(t *testing.T) (worker.Sealed, error) {
 // sealedPoint reads the newest point: its manifest and its archive's entries in their order.
 func (s *objectSetSeal) sealedPoint(t *testing.T) (*repository.Manifest, []string, map[string][]byte) {
 	t.Helper()
-	backups := repository.Catalog(objects(s.p.srv, siteABackups))[repository.DataSet{Cluster: "pilot", Namespace: "webapp", Name: "orders"}]
+	backups := repository.Catalog(objects(s.p.srv, siteABackups))[repository.DataSet{Cluster: "steel", Namespace: "web-app", Name: "orders"}]
 	if len(backups) == 0 {
 		t.Fatal("no point")
 	}
@@ -194,7 +194,7 @@ func TestASealStoresTheInventoriedVersionsOfAnObjectSetAndIndexesThemInThePoint(
 	// the escrow key reads the stored version back
 	var whole bytes.Buffer
 	for _, part := range got.Parts {
-		o := s.p.srv.Version(siteAObjects, "pilot/webapp/orders/"+part.Name, part.VersionID)
+		o := s.p.srv.Version(siteAObjects, "steel/web-app/orders/"+part.Name, part.VersionID)
 		if o == nil {
 			t.Fatalf("part %s missing", part.Name)
 		}
@@ -288,9 +288,9 @@ func TestAFetchHandsOverAPointsObjectIndexesCheckedAgainstItsManifest(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.p.server.Reviewer = reviewer{"webapp-fetch": "webapp/yoink-fetch"}
-	s.p.server.Fetchable = restorable{"webapp/orders/" + sealed.Point: true}
-	job := s.p.job(t, "webapp-fetch")
+	s.p.server.Reviewer = reviewer{"web-app-fetch": "web-app/yoink-fetch"}
+	s.p.server.Fetchable = restorable{"web-app/orders/" + sealed.Point: true}
+	job := s.p.job(t, "web-app-fetch")
 	job.DataSet = "orders"
 	dir, out := t.TempDir(), t.TempDir()
 	if _, err := job.Fetch(context.Background(), worker.FetchInput{Point: sealed.Point, Dir: dir, Out: out}); err != nil {
@@ -315,9 +315,9 @@ func TestTheSealAccountReadsOnlyItsDataSetsNewestPoint(t *testing.T) {
 	}
 	for _, req := range []map[string]string{
 		{"dataSet": "orders", "point": sealed.Point},
-		{"dataSet": "webapp-postgresql"},
+		{"dataSet": "web-app-postgresql"},
 	} {
-		if code, body := call(t, s.p, "webapp-seal", "/v1/read", req); code == http.StatusOK {
+		if code, body := call(t, s.p, "web-app-seal", "/v1/read", req); code == http.StatusOK {
 			t.Fatalf("the seal account read %v: %s", req, body)
 		}
 	}
@@ -358,7 +358,7 @@ func TestASealStoresANullVersionAndReusesItOnlyWhileUnchanged(t *testing.T) {
 	_, _, files = s.sealedPoint(t)
 	_ = json.Unmarshal(files["objectsets/blobs.json"], &index)
 	o := index.Objects[0]
-	plain, err := repository.Open(s.p.srv.Version(siteAObjects, "pilot/webapp/orders/"+o.Parts[0].Name, o.Parts[0].VersionID).Body, s.p.escrow)
+	plain, err := repository.Open(s.p.srv.Version(siteAObjects, "steel/web-app/orders/"+o.Parts[0].Name, o.Parts[0].VersionID).Body, s.p.escrow)
 	if err != nil || string(plain) != "WRITTEN BEFORE VERSIONING" {
 		t.Fatalf("the new copy must hold the rewritten object: %q %v", plain, err)
 	}

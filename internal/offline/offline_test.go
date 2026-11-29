@@ -17,7 +17,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
 )
 
-var ds = repository.DataSet{Cluster: "pilot", Namespace: "webapp", Name: "webapp-postgresql"}
+var ds = repository.DataSet{Cluster: "steel", Namespace: "web-app", Name: "web-app-postgresql"}
 
 type fixture struct {
 	srv    *s3test.Server
@@ -95,7 +95,7 @@ func TestStatusListsTheNewestBackupOfEachDataSetPerBucket(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, f.errOut)
 	}
 	lines := strings.Split(strings.TrimSpace(f.out.String()), "\n")
-	if len(lines) != 3 || !strings.Contains(lines[1], "webapp/webapp-postgresql") || !strings.Contains(lines[1], "region-a") ||
+	if len(lines) != 3 || !strings.Contains(lines[1], "web-app/web-app-postgresql") || !strings.Contains(lines[1], "region-a") ||
 		!strings.Contains(lines[2], "region-b") || !strings.Contains(lines[1], "2026-11-24T04:00:00Z") || !strings.Contains(lines[1], "6h0m0s") {
 		t.Fatalf("%s", f.out)
 	}
@@ -108,22 +108,22 @@ func TestRestoreWritesTheNewestBackupDecryptedWithTheEscrowedKeyFromEitherRegion
 	for _, region := range []string{"region-a", "region-b"} {
 		f := setup(t)
 		dir := t.TempDir()
-		code := offline.Main(context.Background(), withStores([]string{"restore", "webapp/webapp-postgresql", "--bucket", region + "/repo-" + region, "--to", dir}), f.env)
+		code := offline.Main(context.Background(), withStores([]string{"restore", "web-app/web-app-postgresql", "--bucket", region + "/repo-" + region, "--to", dir}), f.env)
 		if code != 0 {
 			t.Fatalf("%s: exit %d: %s", region, code, f.errOut)
 		}
-		got, err := os.ReadFile(filepath.Join(dir, "pilot-webapp-webapp-postgresql-20261124t040000z.tar"))
+		got, err := os.ReadFile(filepath.Join(dir, "steel-web-app-web-app-postgresql-20261124t040000z.tar"))
 		if err != nil || !bytes.Equal(got, f.plain) {
 			t.Fatalf("%s: %v", region, err)
 		}
-		if info, _ := os.Stat(filepath.Join(dir, "pilot-webapp-webapp-postgresql-20261124t040000z.tar")); info.Mode().Perm() != 0o600 {
+		if info, _ := os.Stat(filepath.Join(dir, "steel-web-app-web-app-postgresql-20261124t040000z.tar")); info.Mode().Perm() != 0o600 {
 			t.Fatalf("the dump is readable by others: %v", info.Mode())
 		}
 		if !strings.Contains(f.out.String(), "point/ holds the captured files") {
 			t.Fatal(f.out.String())
 		}
 		// the same again: nothing is overwritten
-		if code := offline.Main(context.Background(), withStores([]string{"restore", "webapp/webapp-postgresql", "--bucket", region + "/repo-" + region, "--to", dir}), f.env); code != 1 {
+		if code := offline.Main(context.Background(), withStores([]string{"restore", "web-app/web-app-postgresql", "--bucket", region + "/repo-" + region, "--to", dir}), f.env); code != 1 {
 			t.Fatalf("a second restore into the same directory: exit %d", code)
 		}
 	}
@@ -132,11 +132,11 @@ func TestRestoreWritesTheNewestBackupDecryptedWithTheEscrowedKeyFromEitherRegion
 func TestRestoreAtATimeTakesTheNewestBackupBeforeIt(t *testing.T) {
 	f := setup(t)
 	dir := t.TempDir()
-	args := []string{"restore", "webapp/webapp-postgresql", "--bucket", "region-a/repo-region-a", "--to", dir, "--at", "2026-11-23T12:00:00Z"}
+	args := []string{"restore", "web-app/web-app-postgresql", "--bucket", "region-a/repo-region-a", "--to", dir, "--at", "2026-11-23T12:00:00Z"}
 	if code := offline.Main(context.Background(), withStores(args), f.env); code != 0 {
 		t.Fatalf("exit %d: %s", code, f.errOut)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "pilot-webapp-webapp-postgresql-20261123t040000z.tar")); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, "steel-web-app-web-app-postgresql-20261123t040000z.tar")); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -144,10 +144,10 @@ func TestRestoreAtATimeTakesTheNewestBackupBeforeIt(t *testing.T) {
 func TestARestoreThatFailsLeavesNothingAndCanRunAgain(t *testing.T) {
 	f := setup(t)
 	dir := t.TempDir()
-	key := "pilot/webapp/webapp-postgresql/backups/2026/11/24/20261124t040000z/data/00001.age"
+	key := "steel/web-app/web-app-postgresql/backups/2026/11/24/20261124t040000z/data/00001.age"
 	good := f.srv.Object("repo-region-a", key).Body
 	f.srv.Object("repo-region-a", key).Body = append([]byte(nil), good[:len(good)-1]...)
-	args := []string{"restore", "webapp/webapp-postgresql", "--bucket", "region-a/repo-region-a", "--to", dir}
+	args := []string{"restore", "web-app/web-app-postgresql", "--bucket", "region-a/repo-region-a", "--to", dir}
 	if code := offline.Main(context.Background(), withStores(args), f.env); code != 1 || !strings.Contains(f.errOut.String(), "does not match") {
 		t.Fatalf("a part that does not match its manifest: exit %d: %s", code, f.errOut)
 	}
@@ -169,7 +169,7 @@ func TestRestoreWithAnotherKeyWritesNothing(t *testing.T) {
 	keyFile := filepath.Join(t.TempDir(), "key.txt")
 	_ = os.WriteFile(keyFile, []byte(other.String()+"\n"), 0o600)
 	dir := t.TempDir()
-	code := offline.Main(context.Background(), withStores([]string{"restore", "webapp/webapp-postgresql", "--bucket", "region-a/repo-region-a", "--to", dir, "--identity", keyFile}), f.env)
+	code := offline.Main(context.Background(), withStores([]string{"restore", "web-app/web-app-postgresql", "--bucket", "region-a/repo-region-a", "--to", dir, "--identity", keyFile}), f.env)
 	if code != 1 || !strings.Contains(f.errOut.String(), "not encrypted to this key") {
 		t.Fatalf("exit %d: %s", code, f.errOut)
 	}
@@ -197,7 +197,7 @@ func TestTheKeyIsUsedAsItIsAndABucketIsOnlyItsRegionAndName(t *testing.T) {
 		return client(region, endpoint, creds)
 	}
 	dir := t.TempDir()
-	args := []string{"restore", "webapp/webapp-postgresql", "--bucket", "region-b/repo-region-b", "--to", dir}
+	args := []string{"restore", "web-app/web-app-postgresql", "--bucket", "region-b/repo-region-b", "--to", dir}
 	if code := offline.Main(context.Background(), withStores(args), f.env); code != 0 {
 		t.Fatalf("exit %d: %s", code, f.errOut)
 	}
@@ -224,7 +224,7 @@ func TestRestorePinsRunAcrossSitesBeforeReadingPayload(t *testing.T) {
 	if code := offline.Main(t.Context(), withStores(args), f.env); code != 0 {
 		t.Fatalf("same-point recovery returned %d: %s", code, f.errOut)
 	}
-	data, err := os.ReadFile(filepath.Join(target, "pilot-webapp-webapp-postgresql-"+run+".tar"))
+	data, err := os.ReadFile(filepath.Join(target, "steel-web-app-web-app-postgresql-"+run+".tar"))
 	if err != nil || !bytes.Equal(data, f.plain) || !strings.Contains(f.out.String(), "region-b/repo-region-b") {
 		t.Fatalf("did not recover the selected copy: %v, %s", err, f.out)
 	}
@@ -266,7 +266,7 @@ func TestRestoreSelectsNewestAcrossRepositories(t *testing.T) {
 	if code := offline.Main(t.Context(), withStores(args), f.env); code != 0 {
 		t.Fatalf("restore returned %d: %s", code, f.errOut)
 	}
-	if _, err := os.Stat(filepath.Join(target, "pilot-webapp-webapp-postgresql-"+run+".tar")); err != nil {
+	if _, err := os.Stat(filepath.Join(target, "steel-web-app-web-app-postgresql-"+run+".tar")); err != nil {
 		t.Fatalf("did not select the newer point present only at the second site: %v", err)
 	}
 }
@@ -275,7 +275,7 @@ func TestVerifyOnlyChecksAnExactRegionalCopyWithoutWritingPlaintext(t *testing.T
 	f := setup(t)
 	dir := t.TempDir()
 	t.Chdir(dir)
-	args := []string{"restore", "webapp/webapp-postgresql", "--bucket", "region-b/repo-region-b", "--run", "20261124t040000z", "--verify-only"}
+	args := []string{"restore", "web-app/web-app-postgresql", "--bucket", "region-b/repo-region-b", "--run", "20261124t040000z", "--verify-only"}
 	if code := offline.Main(t.Context(), withStores(args), f.env); code != 0 || !strings.Contains(f.out.String(), "from region-b/repo-region-b") {
 		t.Fatalf("verify: %d, %s %s", code, f.out, f.errOut)
 	}
@@ -320,7 +320,7 @@ func TestTheEarlierEnginesFormatsAreRefused(t *testing.T) {
 	for _, format := range []string{"pg_dump-custom", "tar-tofu-state", "artifact-keeper-tar"} {
 		for _, mode := range [][]string{{"--to", ""}, {"--verify-only"}} {
 			f := setupFormat(t, format)
-			args := []string{"restore", "webapp/webapp-postgresql", "--bucket", "region-a/repo-region-a"}
+			args := []string{"restore", "web-app/web-app-postgresql", "--bucket", "region-a/repo-region-a"}
 			dir := t.TempDir()
 			if mode[0] == "--to" {
 				args = append(args, "--to", dir)

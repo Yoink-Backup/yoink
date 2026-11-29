@@ -75,7 +75,7 @@ func TestTheProgramNeedsItsStoreAndIdentity(t *testing.T) {
 	logKey := keyDir(t, "log-key", "region-a")
 	// clipped, so the cases' appends never share an array
 	logs := slices.Clip(append([]string{"--bucket", "b", "--region", "region-a", "--identity-seed", file, "--log-key-dir", logKey}, stores...))
-	points := []string{"--cluster", "hub", "--points", "region-a=points-a", "--points", "region-b=points-b", "--catalog-key-dir", catalog}
+	points := []string{"--cluster", "inner", "--points", "region-a=points-a", "--points", "region-b=points-b", "--catalog-key-dir", catalog}
 	if err := Run(context.Background(), []string{"--help"}); err != nil {
 		t.Fatalf("--help: %v", err)
 	}
@@ -90,12 +90,12 @@ func TestTheProgramNeedsItsStoreAndIdentity(t *testing.T) {
 		{append([]string{"--bucket", "b", "--identity-seed", file, "--log-key-dir", logKey}, points...), "--region"},
 		{append([]string{"--bucket", "b", "--region", "region-a", "--log-key-dir", logKey}, points...), "--identity-seed"},
 		{append(logs, "--points", "region-a=p", "--catalog-key-dir", catalog), "--cluster"},
-		{append(logs, "--cluster", "hub", "--catalog-key-dir", catalog), "--points"},
-		{append(logs, "--cluster", "hub", "--points", "region-a"), "--points"},
-		{append(logs, "--cluster", "hub", "--points", "region-a=a", "--points", "region-a=b", "--catalog-key-dir", catalog), "region-a"},
-		{append(logs, "--cluster", "hub", "--points", "region-a=a"), "--catalog-key-dir"},
+		{append(logs, "--cluster", "inner", "--catalog-key-dir", catalog), "--points"},
+		{append(logs, "--cluster", "inner", "--points", "region-a"), "--points"},
+		{append(logs, "--cluster", "inner", "--points", "region-a=a", "--points", "region-a=b", "--catalog-key-dir", catalog), "region-a"},
+		{append(logs, "--cluster", "inner", "--points", "region-a=a"), "--catalog-key-dir"},
 		{append([]string{"--bucket", "b", "--region", "region-a", "--identity-seed", file, "--log-key-dir", logKey, "--s3-endpoint", "region-a=https://s3.region-a.example.com"}, points...), "region-b"},
-		{append(logs, "--cluster", "hub", "--points", "region-a=a", "--catalog-key-dir", filepath.Join(dir, "none")), "catalog identity's key"},
+		{append(logs, "--cluster", "inner", "--points", "region-a=a", "--catalog-key-dir", filepath.Join(dir, "none")), "catalog identity's key"},
 		{append(append(logs, points...), "--catalog-key-dir", oneSite), "site region-b"},
 		{append(append([]string{"--bucket", "b", "--region", "region-a", "--identity-seed", file}, stores...), points...), "--log-key-dir"},
 		{withLogKey(filepath.Join(dir, "none"), points...), "the log bucket's key"},

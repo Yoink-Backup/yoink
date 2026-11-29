@@ -45,7 +45,8 @@ spec:
                     type: object
                     required: [digest, reason]
                     properties:
-                      digest: {type: string, pattern: '^sha256:[0-9a-f]{64}$'}
+                      # bounded, so the rule that compares every replaced digest with the image's fits the API server's cost budget
+                      digest: {type: string, maxLength: 71, pattern: '^sha256:[0-9a-f]{64}$'}
                       reason: {type: string, minLength: 1, maxLength: 1024}
                 image:
                   type: object
@@ -58,6 +59,7 @@ spec:
                       description: Linux OS, architecture and optional variant of the pinned image.
                     digest:
                       type: string
+                      maxLength: 71
                       pattern: '^sha256:[0-9a-f]{64}$'
                       description: SHA-256 of the resolved platform-specific OCI manifest.
                     sources:

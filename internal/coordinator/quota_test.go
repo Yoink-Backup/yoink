@@ -19,7 +19,7 @@ import (
 
 // fullQuota makes the fake API server answer as one whose ResourceQuota is used up: the quota admission runs before
 // the name's conflict, so a create of any object that already exists is refused as Forbidden, not AlreadyExists, as
-// pilot's webapp refused the running target's Pod on the drill's next pass (2026-11-28, "exceeded quota: product").
+// steel's web-app refused the running target's Pod on the drill's next pass (2026-11-28, "exceeded quota: product").
 func fullQuota(e *env) {
 	e.kube.PrependReactor("create", "*", func(action kt.Action) (bool, kruntime.Object, error) {
 		create, ok := action.(kt.CreateAction)

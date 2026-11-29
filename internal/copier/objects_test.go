@@ -15,7 +15,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
 )
 
-var lfs = repository.DataSet{Cluster: "pilot", Namespace: "gitlab", Name: "lfs"}
+var lfs = repository.DataSet{Cluster: "steel", Namespace: "gitlab", Name: "lfs"}
 
 // bucketRun writes a bucket data set's run as the worker does: each new object's part under objects/<id>/ of the
 // objects repository, then the run's index part and its manifest in the backups' repository, which references ids.

@@ -2,6 +2,7 @@ package chart
 
 import (
 	"bytes"
+	"fmt"
 	"os/exec"
 	"slices"
 	"strings"
@@ -236,6 +237,7 @@ func TestTheBrokerTakesThePlatformsOwnComponents(t *testing.T) {
 func TestTheShippedRuntimesKeepTheirRecoveryBundle(t *testing.T) {
 	objects := render(t, "-f", "../../procedures/postgres/values.yaml", "-f", "../../procedures/object-sets/values.yaml",
 		"procedureCatalog.sharedRuntimes.postgres-client.image.digest=sha256:"+strings.Repeat("3", 64),
+		"procedureCatalog.sharedRuntimes.postgres-17-server.image.digest=sha256:"+strings.Repeat("3", 64),
 		"procedureCatalog.sharedRuntimes.object-store-server.image.digest=sha256:"+strings.Repeat("4", 64))
 	runtimes := 0
 	for _, o := range objects {
@@ -256,5 +258,49 @@ func TestTheShippedRuntimesKeepTheirRecoveryBundle(t *testing.T) {
 	}
 	if runtimes != 3 {
 		t.Fatalf("%d runtimes, want postgres-client, postgres-17-server and object-store-server", runtimes)
+	}
+}
+
+// TestNoObjectRendersTwice: every object the chart renders is one of its kind, namespace and name.
+func TestNoObjectRendersTwice(t *testing.T) {
+	seen := map[string]bool{}
+	for _, o := range render(t, "networkPolicy.provider=kubernetes", "networkPolicy.namespaces={shop}") {
+		key := fmt.Sprintf("%v %v/%v", o["kind"], dig(o, "metadata", "namespace"), dig(o, "metadata", "name"))
+		if seen[key] {
+			t.Errorf("%s renders twice", key)
+		}
+		seen[key] = true
+	}
+}
+
+// TestOnlyTheCoordinatorAndKubeletsRequestTheAccountsTokens: a token of a reserved account (yoink-seal's, which the
+// broker lets write points) comes only from the kubelet, for a Pod's projected volume, or from the coordinator; a person
+// with the right to create tokens in a namespace gets none.
+func TestOnlyTheCoordinatorAndKubeletsRequestTheAccountsTokens(t *testing.T) {
+	p := named(t, render(t), "ValidatingAdmissionPolicy", "yoink-account-tokens")
+	if r := dig(p, "spec", "matchConstraints", "resourceRules", 0, "resources", 0); r != "serviceaccounts/token" {
+		t.Fatalf("resource %v", r)
+	}
+	if m, _ := dig(p, "spec", "matchConditions", 0, "expression").(string); !strings.Contains(m, "request.name in ['yoink-step'") {
+		t.Fatalf("match condition %q", m)
+	}
+	e, _ := dig(p, "spec", "validations", 0, "expression").(string)
+	if !strings.Contains(e, "system:serviceaccount:yoink:yoink-coordinator") || !strings.Contains(e, "startsWith('system:node:')") {
+		t.Fatalf("validation %q", e)
+	}
+	named(t, render(t), "ValidatingAdmissionPolicyBinding", "yoink-account-tokens")
+}
+
+// TestTheMetricsScraperReachesTheBroker: with networkPolicy.metricsNamespace, the policies that hold the broker to
+// default deny admit that namespace on the broker's port, so a PodMonitor gets its metrics.
+func TestTheMetricsScraperReachesTheBroker(t *testing.T) {
+	np := named(t, render(t, "networkPolicy.provider=kubernetes", "networkPolicy.namespaces={shop}", "networkPolicy.metricsNamespace=monitoring"),
+		"NetworkPolicy", "backup-broker-point-jobs")
+	if ns := dig(np, "spec", "ingress", 1, "from", 0, "namespaceSelector", "matchLabels", "kubernetes.io/metadata.name"); ns != "monitoring" {
+		t.Fatalf("kubernetes: second ingress rule %v", dig(np, "spec", "ingress", 1))
+	}
+	cilium := named(t, render(t, "networkPolicy.provider=cilium", "networkPolicy.metricsNamespace=monitoring"), "CiliumNetworkPolicy", "backup-broker-point-jobs")
+	if ns := dig(cilium, "spec", "ingress", 1, "fromEndpoints", 0, "matchLabels", "k8s:io.kubernetes.pod.namespace"); ns != "monitoring" {
+		t.Fatalf("cilium: second ingress rule %v", dig(cilium, "spec", "ingress", 1))
 	}
 }

@@ -43,7 +43,7 @@ func TestTheReaderServesEachDataSetsPlannedSitesAndDomains(t *testing.T) {
 	r.Locations = locations(t, srv, platform, spec)
 	r.CopyBudget = 2 * time.Hour
 	written := time.Date(2026, 11, 24, 4, 10, 0, 0, time.UTC)
-	older := "pilot/webapp/webapp-postgresql/backups/2026/11/23/20261123t040000z/"
+	older := "steel/web-app/web-app-postgresql/backups/2026/11/23/20261123t040000z/"
 	store := func(bucket, dir, run string) {
 		var m repository.Manifest
 		_ = json.Unmarshal(manifest(t), &m)
@@ -58,7 +58,7 @@ func TestTheReaderServesEachDataSetsPlannedSitesAndDomains(t *testing.T) {
 	store("c-r30", older, "20261123t040000z")
 	r.Poll(context.Background())
 	out := series(reg)
-	ds := `dataset="webapp/webapp-postgresql"`
+	ds := `dataset="web-app/web-app-postgresql"`
 	for _, want := range []string{
 		`yoink_copy_planned{` + ds + `,location="region-a"} 1`,
 		`yoink_copy_planned{` + ds + `,location="region-c"} 1`,

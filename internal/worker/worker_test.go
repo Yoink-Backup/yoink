@@ -28,10 +28,10 @@ import (
 )
 
 const (
-	siteABackups = "backup-pilot-a-r30"
-	siteARecords = "backup-pilot-a-r730"
-	siteBBackups = "backup-pilot-b-r30"
-	siteAObjects = "backup-pilot-a-r60"
+	siteABackups = "backup-steel-a-r30"
+	siteARecords = "backup-steel-a-r730"
+	siteBBackups = "backup-steel-b-r30"
+	siteAObjects = "backup-steel-a-r60"
 )
 
 // reviewer knows tokens by value: token => namespace/account.
@@ -79,7 +79,7 @@ func start(t *testing.T) *platform {
 	_ = os.WriteFile(filepath.Join(dir, "master"), []byte(base64.RawURLEncoding.EncodeToString(p.master)+"\n"), 0o600)
 	p.server = &broker.Server{
 		Config: broker.Config{
-			Cluster: "pilot", Region: "region-a", BackupBucket: siteABackups, RecordBucket: siteARecords, ObjectBucket: siteAObjects,
+			Cluster: "steel", Region: "region-a", BackupBucket: siteABackups, RecordBucket: siteARecords, ObjectBucket: siteAObjects,
 			Escrow: []string{p.escrow.Recipient().String()}, KeyDir: keys, MasterFile: filepath.Join(dir, "master"),
 			UploadFor: 15 * time.Minute, ReadFor: time.Hour, PartSize: 1000,
 		},

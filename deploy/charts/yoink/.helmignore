@@ -1,0 +1,6 @@
+# files helm leaves out of the chart's package and its templates
+ci/
+*.orig
+*.rej
+*~
+.*.swp

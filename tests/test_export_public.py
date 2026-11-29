@@ -95,6 +95,9 @@ def test_an_older_commit_can_be_exported(tmp_path: Path) -> None:
         ({"a.md": "see OPS-12\n"}, "a.md:1: reference OPS-12"),  # public-tree: fixture
         ({"b.md": "built for ACME\n"}, "forbidden term acme"),
         ({"c.md": "https://git.corp.internal/x\n"}, "host git.corp.internal"),  # public-tree: fixture
+        ({"templates/crds.yaml.orig": "x\n"}, "templates/crds.yaml.orig:0: leftover"),
+        ({"templates/crds.yaml.rej": "x\n"}, "templates/crds.yaml.rej:0: leftover"),
+        ({"d.go": "<" * 7 + " HEAD\n"}, "d.go:1: leftover"),
     ],
 )
 def test_a_failed_gate_refuses_the_export_and_commits_nothing(

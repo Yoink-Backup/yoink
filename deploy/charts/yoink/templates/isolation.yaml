@@ -263,6 +263,11 @@ spec:
   ingress:
     # the platform's own components in its namespace, the coordinator among them
     - fromEndpoints: [{}]
+    {{- with $np.metricsNamespace }}
+    # the metrics scraper's namespace (networkPolicy.metricsNamespace), on the port of /metrics
+    - fromEndpoints: [{matchLabels: {k8s:io.kubernetes.pod.namespace: {{ . | quote }}}}]
+      toPorts: [{ports: [{port: {{ $.Values.broker.port | quote }}, protocol: TCP}]}]
+    {{- end }}
     - fromEndpoints:
         - matchExpressions:
             - {key: io.cilium.k8s.policy.serviceaccount, operator: In, values: [yoink-seal, yoink-fetch]}
@@ -358,6 +363,11 @@ spec:
   ingress:
     # the platform's own components, the coordinator among them
     - from: [{podSelector: {}}]
+    {{- with $np.metricsNamespace }}
+    # the metrics scraper's namespace (networkPolicy.metricsNamespace), on the port of /metrics
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ . | quote }}}}}]
+      ports: [{protocol: TCP, port: {{ $.Values.broker.port }}}]
+    {{- end }}
     - from:
         - namespaceSelector: {matchExpressions: [{key: kubernetes.io/metadata.name, operator: NotIn, values: {{ toJson $free }}}]}
           podSelector: {matchExpressions: [{key: {{ $label }}, operator: In, values: [yoink-seal, yoink-fetch]}]}

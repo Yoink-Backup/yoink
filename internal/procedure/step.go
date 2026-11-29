@@ -137,8 +137,8 @@ func (s Step) validate() (time.Duration, error) {
 		return 0, errors.New("only capture can publish stdout to a declared point file")
 	}
 	for name, path := range s.Outputs {
-		if s.Phase != "capture" || name == "" || !workPath.MatchString(path) {
-			return 0, errors.New("invalid capture output")
+		if (s.Phase != "capture" && s.Phase != "into") || name == "" || !workPath.MatchString(path) {
+			return 0, errors.New("invalid capture or into output")
 		}
 	}
 	return timeout, nil

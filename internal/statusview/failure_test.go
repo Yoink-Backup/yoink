@@ -21,7 +21,7 @@ func TestAFailedRunAndStepCarryTheirClassInPlainWords(t *testing.T) {
 			map[string]any{"phase": "capture", "index": int64(2), "attempt": int64(1), "job": "k", "state": "Failed", "reason": "Unheard"},
 		}},
 	}}
-	b, err := BackupRun(backup, "pilot")
+	b, err := BackupRun(backup, "steel")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestAFailedRunAndStepCarryTheirClassInPlainWords(t *testing.T) {
 			"conditions": []any{map[string]any{"type": "Succeeded", "status": "False", "reason": "QuotaExceeded", "message": "m", "lastTransitionTime": "2026-11-28T10:00:00Z"}},
 			"steps":      []any{map[string]any{"name": "target", "state": "Failed", "reason": "QuotaExceeded"}}},
 	}}
-	r, _, err := restoreView(restore, "pilot")
+	r, _, err := restoreView(restore, "steel")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestAFailedRunAndStepCarryTheirClassInPlainWords(t *testing.T) {
 		r.Explanation == nil || *r.Explanation != quota {
 		t.Fatalf("restore %s", raw)
 	}
-	run := r.Run("pilot")
+	run := r.Run("steel")
 	if run.Reason != "QuotaExceeded" || run.Explanation == nil || run.Steps[0].Reason != "QuotaExceeded" || run.Steps[0].Explanation == nil {
 		t.Fatalf("the restore's run lost its class: %+v", run)
 	}

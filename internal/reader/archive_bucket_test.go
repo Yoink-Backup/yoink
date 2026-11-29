@@ -80,8 +80,8 @@ func TestAnArchiveBucketIsMeasuredInItsOwnBucketAndInItsCopy(t *testing.T) {
 	a := r.Platform.ArchiveBuckets[0]
 	// the shipper's newest object arrived 2 minutes ago; one of yesterday's carries a lock an hour short
 	newest := now.Add(-2 * time.Minute)
-	srv.Store("archive", "events/source=hub/2026/11/28/b.log.gz", []byte("b"), newest, nil)
-	srv.Store("archive", "events/source=production/2026/11/27/a.log.gz", []byte("a"), now.Add(-20*time.Hour),
+	srv.Store("archive", "events/source=inner/2026/11/28/b.log.gz", []byte("b"), newest, nil)
+	srv.Store("archive", "events/source=prod/2026/11/27/a.log.gz", []byte("a"), now.Add(-20*time.Hour),
 		&s3test.Object{LockMode: "COMPLIANCE", LockUntil: now.Add(-20*time.Hour).AddDate(0, 0, 397).Add(-time.Hour)})
 	// the copy's newest backup, of the window 10:00
 	ds := a.DataSet("lab")
@@ -133,7 +133,7 @@ func TestAnArchiveBucketThatStoppedKeepsItsNewestAndGrowsOld(t *testing.T) {
 	srv, r, reg := archiveReader(t, now)
 	// the shipper stopped three days ago: nothing under today's or yesterday's dates
 	stopped := now.AddDate(0, 0, -3)
-	srv.Store("archive", "events/source=hub/2026/11/25/a.log.gz", []byte("a"), stopped, nil)
+	srv.Store("archive", "events/source=inner/2026/11/25/a.log.gz", []byte("a"), stopped, nil)
 	r.Poll(context.Background())
 	want := `yoink_newest_timestamp_seconds{dataset="logs/archive",location="region-a"} ` + itoa(stopped.Unix())
 	if out := series(reg); !strings.Contains(out, want) {

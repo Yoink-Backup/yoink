@@ -15,7 +15,7 @@ func TestARestoresTargetIsNamedAfterItsDatabaseAndID(t *testing.T) {
 	if id != "20261123t153000z" {
 		t.Fatal(id)
 	}
-	if got := api.TargetName("signin", id); got != "signin_r20261123t153000z" {
+	if got := api.TargetName("idp", id); got != "idp_r20261123t153000z" {
 		t.Fatal(got)
 	}
 	long := strings.Repeat("a", 60)

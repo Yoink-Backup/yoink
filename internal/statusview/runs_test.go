@@ -24,7 +24,7 @@ func TestABackupIsARunWithItsSlotStepsAndPoint(t *testing.T) {
 		"metadata":{"name":"orders-1100","namespace":"shop","uid":"b1"},
 		"spec":{"dataSetRef":{"name":"orders"},"trigger":"schedule","schedule":{"slot":"2026-11-27T11:00:00Z","tier":"t1","every":"1h"}},
 		"status":{"phase":"Failed","message":"capture step 2 failed: exit status 1","catalog":"sha256:c",
-			"steps":[{"index":1,"phase":"capture","state":"Succeeded","job":"j1","attempt":1},{"index":2,"phase":"capture","state":"Failed","job":"j2-a2","attempt":2,"message":"exit status 1"}]}}`), "hub")
+			"steps":[{"index":1,"phase":"capture","state":"Succeeded","job":"j1","attempt":1},{"index":2,"phase":"capture","state":"Failed","job":"j2-a2","attempt":2,"message":"exit status 1"}]}}`), "inner")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,8 +42,8 @@ func TestARestoreIsATestWhenItIsADrillAndNamesWhoAskedForIt(t *testing.T) {
 	r, err := statusview.RestoreRun(object(t, `{"apiVersion":"backup.yoink-backup.org/v1alpha2","kind":"Restore",
 		"metadata":{"name":"check","namespace":"shop","uid":"r1","creationTimestamp":"2026-11-27T10:00:00Z"},
 		"spec":{"dataSetRef":{"name":"orders"},"recoveryPointRef":{"id":"sha256:p"},"mode":"drill",
-			"authorization":{"cluster":"hub","dataSetUID":"d","dataSetGeneration":1,"subjectUID":"s","requestedBy":"oidc:jonas","requesterUID":"u"}},
-		"status":{"phase":"Restoring","steps":[{"name":"fetch","state":"Succeeded","started":"2026-11-27T10:00:05Z","finished":"2026-11-27T10:00:10Z"},{"name":"restore-1","state":"Running","started":"2026-11-27T10:00:11Z"}]}}`), "hub")
+			"authorization":{"cluster":"inner","dataSetUID":"d","dataSetGeneration":1,"subjectUID":"s","requestedBy":"oidc:jonas","requesterUID":"u"}},
+		"status":{"phase":"Restoring","steps":[{"name":"fetch","state":"Succeeded","started":"2026-11-27T10:00:05Z","finished":"2026-11-27T10:00:10Z"},{"name":"restore-1","state":"Running","started":"2026-11-27T10:00:11Z"}]}}`), "inner")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,8 +61,8 @@ func TestOnlyTheRecordedTierRuleMakesARestoreTestScheduled(t *testing.T) {
 	r, err := statusview.RestoreRun(object(t, `{"apiVersion":"backup.yoink-backup.org/v1alpha2","kind":"Restore",
 		"metadata":{"name":"t","namespace":"shop","labels":{"yoink-backup.org/scheduled":"restore-test"},"annotations":{"yoink-backup.org/scheduled-for":"2026-11-27T10:00:00Z"}},
 		"spec":{"dataSetRef":{"name":"orders"},"recoveryPointRef":{"id":"sha256:p"},"mode":"drill",
-			"authorization":{"cluster":"hub","dataSetUID":"d","dataSetGeneration":1,"subjectUID":"s","requestedBy":"oidc:jonas"}},
-		"status":{"phase":"Running"}}`), "hub")
+			"authorization":{"cluster":"inner","dataSetUID":"d","dataSetGeneration":1,"subjectUID":"s","requestedBy":"oidc:jonas"}},
+		"status":{"phase":"Running"}}`), "inner")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestARunSaysWhoStartedItWhyAndWhichTierRule(t *testing.T) {
 	requested, err := statusview.BackupRun(object(t, `{"apiVersion":"backup.yoink-backup.org/v1alpha2","kind":"Backup",
 		"metadata":{"name":"orders-now","namespace":"shop","uid":"b2"},
 		"spec":{"dataSetRef":{"name":"orders"},"trigger":"request","requestedBy":"oidc:jonas","reason":"before the schema change"},
-		"status":{"phase":"Running"}}`), "hub")
+		"status":{"phase":"Running"}}`), "inner")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestARunSaysWhoStartedItWhyAndWhichTierRule(t *testing.T) {
 	scheduled, err := statusview.BackupRun(object(t, `{"apiVersion":"backup.yoink-backup.org/v1alpha2","kind":"Backup",
 		"metadata":{"name":"orders-1200","namespace":"shop","uid":"b3"},
 		"spec":{"dataSetRef":{"name":"orders"},"trigger":"schedule","schedule":{"slot":"2026-11-27T12:00:00Z","tier":"t1","every":"6h"}},
-		"status":{"phase":"Running"}}`), "hub")
+		"status":{"phase":"Running"}}`), "inner")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,8 +96,8 @@ func TestARunSaysWhoStartedItWhyAndWhichTierRule(t *testing.T) {
 		"metadata":{"name":"orders-test-latest-20261127t0000z","namespace":"shop","uid":"r2"},
 		"spec":{"dataSetRef":{"name":"orders"},"recoveryPointRef":{"id":"sha256:p"},"mode":"drill",
 			"schedule":{"slot":"2026-11-27T00:00:00Z","tier":"t1","rule":2,"every":"24h","select":"latest"},
-			"authorization":{"cluster":"hub","dataSetUID":"d","dataSetGeneration":1,"subjectUID":"s","requestedBy":"system:serviceaccount:backup:yoink-coordinator"}},
-		"status":{"phase":"Running"}}`), "hub")
+			"authorization":{"cluster":"inner","dataSetUID":"d","dataSetGeneration":1,"subjectUID":"s","requestedBy":"system:serviceaccount:backup:yoink-coordinator"}},
+		"status":{"phase":"Running"}}`), "inner")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,8 +107,8 @@ func TestARunSaysWhoStartedItWhyAndWhichTierRule(t *testing.T) {
 	beside, err := statusview.RestoreRun(object(t, `{"apiVersion":"backup.yoink-backup.org/v1alpha2","kind":"Restore",
 		"metadata":{"name":"b","namespace":"shop"},
 		"spec":{"dataSetRef":{"name":"orders"},"recoveryPointRef":{"id":"sha256:p"},"mode":"beside","reason":"a customer's deleted rows",
-			"authorization":{"cluster":"hub","requestedBy":"oidc:jonas"}},
-		"status":{"phase":"Restoring"}}`), "hub")
+			"authorization":{"cluster":"inner","requestedBy":"oidc:jonas"}},
+		"status":{"phase":"Restoring"}}`), "inner")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestAStoppedRunSaysWhoStoppedItInPlainWords(t *testing.T) {
 		"metadata":{"name":"orders-now","namespace":"shop","uid":"b4"},
 		"spec":{"dataSetRef":{"name":"orders"},"trigger":"request","requestedBy":"oidc:jonas","stop":{"requestedBy":"oidc:jdoe","reason":"wrong data set"}},
 		"status":{"phase":"Stopped","reason":"Stopped","message":"Stopped by oidc:jdoe: wrong data set",
-			"steps":[{"index":1,"phase":"capture","state":"Stopped","job":"j1","attempt":1,"message":"stopped by oidc:jdoe"}]}}`), "hub")
+			"steps":[{"index":1,"phase":"capture","state":"Stopped","job":"j1","attempt":1,"message":"stopped by oidc:jdoe"}]}}`), "inner")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,8 +133,8 @@ func TestAStoppedRunSaysWhoStoppedItInPlainWords(t *testing.T) {
 	drill, err := statusview.RestoreRun(object(t, `{"apiVersion":"backup.yoink-backup.org/v1alpha2","kind":"Restore",
 		"metadata":{"name":"check","namespace":"shop","uid":"r3"},
 		"spec":{"dataSetRef":{"name":"orders"},"recoveryPointRef":{"id":"sha256:p"},"mode":"drill","stop":{"requestedBy":"oidc:jdoe"},
-			"authorization":{"cluster":"hub","dataSetUID":"d","dataSetGeneration":1,"subjectUID":"s","requestedBy":"oidc:jonas"}},
-		"status":{"phase":"Stopped","conditions":[{"type":"Succeeded","status":"False","reason":"Stopped","message":"Stopped by oidc:jdoe","lastTransitionTime":"2026-11-27T10:01:00Z"}]}}`), "hub")
+			"authorization":{"cluster":"inner","dataSetUID":"d","dataSetGeneration":1,"subjectUID":"s","requestedBy":"oidc:jonas"}},
+		"status":{"phase":"Stopped","conditions":[{"type":"Succeeded","status":"False","reason":"Stopped","message":"Stopped by oidc:jdoe","lastTransitionTime":"2026-11-27T10:01:00Z"}]}}`), "inner")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestAStoppedRestoreHasEnded(t *testing.T) {
 		"metadata":{"name":"check","namespace":"shop","uid":"r4"},
 		"spec":{"dataSetRef":{"name":"orders"},"recoveryPointRef":{"id":"sha256:p"},"mode":"drill","stop":{"requestedBy":"oidc:jdoe"}},
 		"status":{"phase":"Stopped","steps":[{"name":"fetch","state":"Stopped","started":"2026-11-27T10:00:00Z","finished":"2026-11-27T10:02:00Z"}],
-			"conditions":[{"type":"Succeeded","status":"False","reason":"Stopped","message":"Stopped by oidc:jdoe","lastTransitionTime":"2026-11-27T10:02:00Z"}]}}`), "hub")
+			"conditions":[{"type":"Succeeded","status":"False","reason":"Stopped","message":"Stopped by oidc:jdoe","lastTransitionTime":"2026-11-27T10:02:00Z"}]}}`), "inner")
 	if err != nil {
 		t.Fatal(err)
 	}

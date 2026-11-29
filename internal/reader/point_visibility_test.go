@@ -36,7 +36,7 @@ func TestMissingPartWithdrawsOnlyThatLocationsNewestPoint(t *testing.T) {
 	if f["region-b"].Run != "20261124t040000z" || f["region-a"].Run != m.Run {
 		t.Fatalf("part disappeared after first poll: %+v", f)
 	}
-	want := `yoink_latest_point_visible{dataset="webapp/webapp-postgresql",location="region-b"} 0`
+	want := `yoink_latest_point_visible{dataset="web-app/web-app-postgresql",location="region-b"} 0`
 	if !strings.Contains(series(reg), want) {
 		t.Fatalf("missing visibility finding: %s", series(reg))
 	}

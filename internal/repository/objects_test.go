@@ -12,13 +12,13 @@ import (
 // A bucket data set's objects lie in its place under objects/<id>/<part>, each ID random and of no meaning: the plaintext
 // manifest lists the IDs a run references, so no name may carry what an object holds.
 func TestAnObjectsNameIsItsRandomIDAndPart(t *testing.T) {
-	ds := repository.DataSet{Cluster: "hub", Namespace: "gitlab", Name: "lfs"}
+	ds := repository.DataSet{Cluster: "inner", Namespace: "gitlab", Name: "lfs"}
 	a, b := repository.NewObjectID(), repository.NewObjectID()
 	if a == b || len(a) != 32 || strings.Trim(a, "0123456789abcdef") != "" {
 		t.Fatalf("IDs %q %q", a, b)
 	}
 	key, err := ds.ObjectPartKey(repository.ObjectPartName(a, 3))
-	if err != nil || key != "hub/gitlab/lfs/objects/"+a+"/00003.age" {
+	if err != nil || key != "inner/gitlab/lfs/objects/"+a+"/00003.age" {
 		t.Fatalf("%q, %v", key, err)
 	}
 	id, ok := repository.ObjectIDOf(key)
@@ -30,7 +30,7 @@ func TestAnObjectsNameIsItsRandomIDAndPart(t *testing.T) {
 			t.Errorf("%q is taken as an object's part", name)
 		}
 	}
-	if _, ok := repository.ObjectIDOf("hub/gitlab/lfs/backups/2026/11/25/20261125t040000z/manifest.json"); ok {
+	if _, ok := repository.ObjectIDOf("inner/gitlab/lfs/backups/2026/11/25/20261125t040000z/manifest.json"); ok {
 		t.Error("a manifest is taken for an object")
 	}
 }
@@ -38,7 +38,7 @@ func TestAnObjectsNameIsItsRandomIDAndPart(t *testing.T) {
 // The manifest carries the IDs its run references, in plaintext, which the copier copies to the second region first.
 func TestTheManifestListsTheObjectsItsRunReferences(t *testing.T) {
 	m := repository.Manifest{
-		Format: 1, Kind: "bucket", DataSet: repository.DataSet{Cluster: "hub", Namespace: "gitlab", Name: "lfs"},
+		Format: 1, Kind: "bucket", DataSet: repository.DataSet{Cluster: "inner", Namespace: "gitlab", Name: "lfs"},
 		Run: "20261125t040000z", Recipients: []string{"age1x"}, References: []string{"a", "b"},
 		Payload: repository.Payload{Parts: []repository.Part{{Name: repository.PartName(0), SHA256: "x"}}},
 	}

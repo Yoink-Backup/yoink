@@ -220,3 +220,46 @@ func TestAnIntoOfAKindItsFrozenProcedureDoesNotRestoreIntoFails(t *testing.T) {
 		t.Fatalf("an into of an undeclared kind fails: %+v", s)
 	}
 }
+
+// What an into's steps report as they check the target (string outputs, such as how many tables, rows and sequences
+// matched the point) is the Restore's: its status records them and its Succeeded message names them, so nobody reads a
+// step's log for the result.
+func TestAnIntoRecordsWhatItsStepsChecked(t *testing.T) {
+	e, restore, cat := intoEnv(t)
+	c := e.reg.catalog
+	proc := c.Procedure.DeepCopy()
+	_ = unstructured.SetNestedSlice(proc.Object, []any{map[string]any{"bind": "writer", "stdin": map[string]any{"artifact": "dump"},
+		"exec": []any{"pg_restore", "--no-owner", "--no-acl"},
+		"outputs": map[string]any{
+			"tables": map[string]any{"type": "string", "file": "/work/tables"}, "rows": map[string]any{"type": "string", "file": "/work/rows"},
+			"sequences": map[string]any{"type": "string", "file": "/work/sequences"},
+		}}}, "spec", "actions", "into")
+	c.Procedure = proc
+	e.reg.catalog = c
+	raw, _ := json.Marshal(c)
+	cat.raw = raw
+	run := intoRun{t: t, e: e, restore: restore, cat: cat}
+	uid := string(restore.GetUID())
+	run.reconcile()
+	run.reconcile()
+	run.finalBackup(api.RunSucceeded)
+	run.reconcile()
+	run.finish(shortName(uid, "fetch"), "fetch", map[string]any{"point": finalPointID, "run": "20261129t080000z", "files": 1})
+	run.reconcile()
+	into := shortName(uid, "i1")
+	cm, err := e.kube.CoreV1().ConfigMaps("shop").Get(t.Context(), into, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.finish(into, "step", map[string]any{"stepDigest": fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(cm.Data[planFile]))),
+		"outputs": map[string]any{"tables": "19", "rows": "385687", "sequences": "3"}})
+	run.reconcile()
+	s := run.status()
+	if s.Checked["tables"] != "19" || s.Checked["rows"] != "385687" || s.Checked["sequences"] != "3" {
+		t.Fatalf("the status records what the steps checked: %+v", s.Checked)
+	}
+	cond := meta.FindStatusCondition(s.Conditions, Succeeded)
+	if cond == nil || !strings.Contains(cond.Message, "rows 385687, sequences 3, tables 19") {
+		t.Fatalf("the message names it: %+v", cond)
+	}
+}

@@ -372,10 +372,11 @@ func (l launch) compileStreams(s *Step, a action, spec recipe) error {
 			s.AllowEmpty = art.AllowEmpty
 		}
 	}
-	// a capture step's outputs are scalars of the point; a prepare step's are secrets for the target alone
+	// a capture step's outputs are scalars of the point; an into step's what it checked, which the Restore records; a
+	// prepare step's are secrets for the target alone
 	for k, v := range a.Outputs {
 		switch {
-		case v.Type == "string" && l.Phase == "capture":
+		case v.Type == "string" && (l.Phase == "capture" || l.Phase == "into"):
 			if s.Outputs == nil {
 				s.Outputs = map[string]string{}
 			}
