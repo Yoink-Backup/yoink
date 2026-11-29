@@ -108,7 +108,7 @@ func TestASealOfAnObjectSetGetsAJobOwnedCopyOfTheSourcesReadOnlyKey(t *testing.T
 	}
 	var sets []SealObjectSet
 	if err := json.Unmarshal([]byte(cm.Data["objectsets.json"]), &sets); err != nil || len(sets) != 1 ||
-		sets[0] != (SealObjectSet{Artifact: "blobs", Inventory: "inventory/objects.json", Credentials: "/yoink/object-sets/blobs"}) {
+		sets[0] != (SealObjectSet{Artifact: "blobs", Inventory: "inventory/objects.json", Credentials: "/run/yoink/object-sets/blobs"}) {
 		t.Fatalf("the seal must name each object set, its inventory and its credential directory: %q %v", cm.Data["objectsets.json"], err)
 	}
 	job, err := kube.BatchV1().Jobs("shop").Get(t.Context(), name, metav1.GetOptions{})
@@ -125,7 +125,7 @@ func TestASealOfAnObjectSetGetsAJobOwnedCopyOfTheSourcesReadOnlyKey(t *testing.T
 	}
 	readOnly := false
 	for _, m := range job.Spec.Template.Spec.Containers[0].VolumeMounts {
-		readOnly = readOnly || (m.MountPath == "/yoink/object-sets/blobs" && m.ReadOnly)
+		readOnly = readOnly || (m.MountPath == "/run/yoink/object-sets/blobs" && m.ReadOnly)
 	}
 	if !mounted || !readOnly {
 		t.Fatal("the seal Job must mount the credential read-only at its directory")

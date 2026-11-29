@@ -127,7 +127,7 @@ func TestADrillMaterializesAnObjectSetIntoARunVolumeDirectoryBeforeItsNextStep(t
 	mounts := pod.Containers[0].VolumeMounts
 	if !slices.ContainsFunc(mounts, func(m core.VolumeMount) bool { return m.MountPath == "/work" && m.SubPath == "work" && !m.ReadOnly }) ||
 		!slices.ContainsFunc(mounts, func(m core.VolumeMount) bool {
-			return m.MountPath == "/yoink/fetch" && m.SubPath == "fetch" && m.ReadOnly
+			return m.MountPath == "/run/yoink/fetch" && m.SubPath == "fetch" && m.ReadOnly
 		}) {
 		t.Fatalf("mounts %+v", mounts)
 	}
@@ -159,7 +159,7 @@ func TestADrillMaterializesAnObjectSetIntoATargetBucketWithItsBindingsSecret(t *
 	}
 	pod := job.Spec.Template.Spec
 	secret := shortName(uid, "target-postgres") + "-bucket"
-	if !strings.Contains(strings.Join(pod.Containers[0].Args, " "), "--target /yoink/target") ||
+	if !strings.Contains(strings.Join(pod.Containers[0].Args, " "), "--target /run/yoink/target") ||
 		!slices.ContainsFunc(pod.Volumes, func(v core.Volume) bool { return v.Secret != nil && v.Secret.SecretName == secret }) ||
 		slices.ContainsFunc(pod.Containers[0].VolumeMounts, func(m core.VolumeMount) bool { return m.MountPath == "/work" }) {
 		t.Fatalf("a bucket destination mounts its binding's Secret %s: %+v", secret, pod.Volumes)

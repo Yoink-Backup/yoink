@@ -62,15 +62,15 @@ func (m MaterializeJob) Build() (*batch.Job, error) {
 		return nil, errors.New("a materialize Job needs the broker, a point, its object set and one destination")
 	}
 	args := []string{"worker", "materialize", "--data-set", m.DataSet, "--broker", m.Broker,
-		"--recovery-point", m.Point, "--artifact", m.Artifact, "--fetch-out", "/yoink/fetch"}
-	mounts := []core.VolumeMount{{Name: "run", MountPath: "/yoink/fetch", SubPath: "fetch", ReadOnly: true}}
+		"--recovery-point", m.Point, "--artifact", m.Artifact, "--fetch-out", api.FetchDir}
+	mounts := []core.VolumeMount{{Name: "run", MountPath: api.FetchDir, SubPath: "fetch", ReadOnly: true}}
 	volumes := []core.Volume{runVolume(m.RunVolumeClaim, false)}
 	if m.Dir != "" {
 		args = append(args, "--materialize-dir", m.Dir)
 		mounts = append(mounts, core.VolumeMount{Name: "run", MountPath: "/work", SubPath: "work"})
 	} else {
-		args = append(args, "--target", "/yoink/target")
-		mounts = append(mounts, core.VolumeMount{Name: "target", MountPath: "/yoink/target", ReadOnly: true})
+		args = append(args, "--target", api.TargetDir)
+		mounts = append(mounts, core.VolumeMount{Name: "target", MountPath: api.TargetDir, ReadOnly: true})
 		volumes = append(volumes, core.Volume{Name: "target", VolumeSource: core.VolumeSource{Secret: &core.SecretVolumeSource{SecretName: m.TargetSecret}}})
 	}
 	return platformJob{

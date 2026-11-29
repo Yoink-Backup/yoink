@@ -121,6 +121,20 @@ jobs:
           subject-digest: ${{ steps.push.outputs.digest }}
           sbom-path: artifact/sbom/${{ matrix.image }}.cdx.json
           push-to-registry: true
+      # a Job mount beneath one of the image's files keeps its container from starting: the coordinator's mounts are
+      # checked against the files of the image just built, before the chart may pin it
+      - name: no Job mount beneath a file of the built image
+        if: matrix.image == 'yoink'
+        env:
+          IMAGE: ${{ env.REGISTRY }}/${{ env.OWNER }}/${{ matrix.image }}@${{ steps.push.outputs.digest }}
+        run: |
+          docker pull --quiet "$IMAGE"
+          container=$(docker create "$IMAGE")
+          docker export "$container" | tar -t > image-files.txt
+          docker rm "$container"
+          docker run --rm -v "$PWD:/src" -w /src -e YOINK_IMAGE_FILES=/src/image-files.txt -e GOFLAGS=-mod=readonly -e GOTOOLCHAIN=local \
+            golang:1.27.4@sha256:5f1b98fa02fe396ebce2a0227a0e08309e11792915b9dd2e1f71053d7e7e6666 \
+            go test -count=1 -run TestNoContainerOfThePlatformImageMountsBeneathOneOfItsFiles ./internal/coordinator/
       - name: the image's digest, for the chart
         env:
           DIGEST: ${{ steps.push.outputs.digest }}

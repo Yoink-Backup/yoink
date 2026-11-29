@@ -36,7 +36,7 @@ type sealObjectSet struct {
 }
 
 // objectSetDir is where a seal Job finds an object set's credential.
-func objectSetDir(artifact string) string { return "/yoink/object-sets/" + artifact }
+func objectSetDir(artifact string) string { return api.ObjectSetsDir + "/" + artifact }
 
 // objectSetSecret is the name of a seal's copy of its n-th object set's credential.
 func objectSetSecret(seal string, n int) string { return fmt.Sprintf("%s-objects-%d", seal, n) }

@@ -239,7 +239,7 @@ func (l launch) compile() (Step, error) {
 }
 
 // reservedPaths are the step runner's own directories, where no tool's writable directory goes.
-var reservedPaths = []string{"/point", "/work", "/tmp", "/tools", "/yoink", "/bindings"}
+var reservedPaths = []string{"/point", "/work", "/tmp", "/tools", "/yoink", api.JobDir, "/bindings"}
 
 // checkWritablePaths admits at most 8 distinct absolute, clean directories outside the step runner's.
 func checkWritablePaths(paths []string) error {

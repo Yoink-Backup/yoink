@@ -38,9 +38,9 @@ func runProcedureStep(ctx context.Context, args []string) error {
 	if *pin == "" || fs.NArg() != 0 {
 		return errors.New("procedure-step needs --digest")
 	}
-	err := procedure.ExecuteFile(ctx, "/yoink/plan/step.json", *pin, "/point", "/work", "/yoink/attempt")
+	err := procedure.ExecuteFile(ctx, api.PlanDir+"/step.json", *pin, "/point", "/work", api.AttemptDir)
 	if _, statErr := os.Stat("/dev/termination-log"); statErr == nil {
-		if reportErr := writeStepReport("/yoink/attempt", "/dev/termination-log", err); reportErr != nil && err == nil {
+		if reportErr := writeStepReport(api.AttemptDir, "/dev/termination-log", err); reportErr != nil && err == nil {
 			return reportErr
 		}
 	}

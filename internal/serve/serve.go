@@ -22,6 +22,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
+	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/broker"
 	"github.com/Yoink-Backup/yoink/internal/config"
 	"github.com/Yoink-Backup/yoink/internal/copier"
@@ -262,9 +263,9 @@ func runWorker(ctx context.Context, args []string, log *slog.Logger, version str
 	interval := fs.Duration("interval", 0, "a seal's interval")
 	backup := fs.String("backup", "", "a seal's Backup, whose capture finished")
 	point := fs.String("point", "/point", "a seal's captured point directory")
-	sealDir := fs.String("seal", "/yoink/seal", "a seal's directory with catalog.json and evidence.json from the coordinator")
+	sealDir := fs.String("seal", api.SealDir, "a seal's directory with catalog.json and evidence.json from the coordinator")
 	recoveryPoint := fs.String("recovery-point", "", "a fetch's point, by its manifest's sha256:<hex>")
-	fetchOut := fs.String("fetch-out", "/yoink/fetch", "a fetch's directory for the point's catalog.json, evidence.json and object indexes")
+	fetchOut := fs.String("fetch-out", api.FetchDir, "a fetch's directory for the point's catalog.json, evidence.json and object indexes")
 	artifact := fs.String("artifact", "", "a materialize step's object set")
 	materializeDir := fs.String("materialize-dir", "", "a materialize step's directory of the run volume")
 	target := fs.String("target", "", "a materialize step's target bucket credential directory (endpoint, region, bucket, access-key-id, secret-access-key)")

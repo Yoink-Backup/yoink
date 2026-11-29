@@ -209,7 +209,7 @@ type Format struct {
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // reservedPaths are the step runner's own directories, where no binding appears but its keys under /bindings.
-var reservedPaths = []string{"/point", "/work", "/tmp", "/tools", "/yoink", bindingsPath}
+var reservedPaths = []string{"/point", "/work", "/tmp", "/tools", "/yoink", api.JobDir, bindingsPath}
 
 // Check verifies that the format reads only what the grant gives, sets no variable the step runner owns and places
 // nothing in the step runner's directories.

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Yoink-Backup/yoink/internal/api"
+
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -21,7 +23,7 @@ import (
 const (
 	tokenPath    = "/var/run/secrets/kubernetes.io/serviceaccount"
 	toolsPath    = "/tools"
-	planPath     = "/yoink/plan"
+	planPath     = api.PlanDir
 	planFile     = "step.json"
 	bindingsPath = "/bindings"
 	// StepUser runs every container of a step; the run volume belongs to its group.
@@ -163,7 +165,7 @@ func (s StepJob) Build() (*batch.Job, error) {
 		{Name: "plan", MountPath: planPath, ReadOnly: true},
 		{Name: "run", MountPath: "/point", SubPath: "point"},
 		{Name: "run", MountPath: "/work", SubPath: "work"},
-		{Name: "run", MountPath: "/yoink/attempt", SubPath: "attempts/" + s.Attempt},
+		{Name: "run", MountPath: api.AttemptDir, SubPath: "attempts/" + s.Attempt},
 	}
 	for i, p := range s.WritablePaths {
 		volume := fmt.Sprintf("writable-%d", i)
@@ -444,8 +446,8 @@ func (s SealJob) Build() (*batch.Job, error) {
 	return platformJob{
 		Namespace: s.Namespace, Name: s.Name, Labels: s.Labels, Owner: s.Owner, Image: s.PlatformImage, Account: SealAccount, Process: "seal",
 		Args: []string{"worker", "seal", "--data-set", s.DataSet, "--tier", s.Tier, "--interval", s.Interval.String(),
-			"--backup", s.Backup, "--broker", s.Broker, "--point", "/point", "--seal", "/yoink/seal"},
-		Mounts: append([]core.VolumeMount{{Name: "seal", MountPath: "/yoink/seal", ReadOnly: true}, {Name: "run", MountPath: "/point", SubPath: "point", ReadOnly: true}}, setMounts...),
+			"--backup", s.Backup, "--broker", s.Broker, "--point", "/point", "--seal", api.SealDir},
+		Mounts: append([]core.VolumeMount{{Name: "seal", MountPath: api.SealDir, ReadOnly: true}, {Name: "run", MountPath: "/point", SubPath: "point", ReadOnly: true}}, setMounts...),
 		Volumes: append([]core.Volume{
 			{Name: "seal", VolumeSource: core.VolumeSource{ConfigMap: &core.ConfigMapVolumeSource{LocalObjectReference: core.LocalObjectReference{Name: s.SealConfigMap}}}},
 			runVolume(s.RunVolumeClaim, true),
@@ -474,8 +476,8 @@ func (f FetchJob) Build() (*batch.Job, error) {
 	return platformJob{
 		Namespace: f.Namespace, Name: f.Name, Labels: f.Labels, Owner: f.Owner, Image: f.PlatformImage, Account: FetchAccount, Process: "fetch",
 		Args: []string{"worker", "fetch", "--data-set", f.DataSet, "--broker", f.Broker,
-			"--recovery-point", f.Point, "--point", "/point", "--fetch-out", "/yoink/fetch"},
-		Mounts:   []core.VolumeMount{{Name: "run", MountPath: "/point", SubPath: "point"}, {Name: "run", MountPath: "/yoink/fetch", SubPath: "fetch"}},
+			"--recovery-point", f.Point, "--point", "/point", "--fetch-out", api.FetchDir},
+		Mounts:   []core.VolumeMount{{Name: "run", MountPath: "/point", SubPath: "point"}, {Name: "run", MountPath: api.FetchDir, SubPath: "fetch"}},
 		Volumes:  []core.Volume{runVolume(f.RunVolumeClaim, false)},
 		Deadline: f.Deadline,
 	}.build()
