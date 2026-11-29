@@ -1,0 +1,1 @@
+- A prepare step's secret output can be its program's standard output (`outputs.<name>.stdout: true`, at most one per step), so a command-line client in an image without a shell can hand key material to the target; the runner keeps it in memory and encrypts it like a file output.

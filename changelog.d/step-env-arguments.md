@@ -1,0 +1,1 @@
+- A step's argument can name a variable of its own environment, `$(env.NAME)`, which the runner substitutes when it starts the program, so a tool that takes a bound value (a key's ID, say) only as an argument needs no shell.

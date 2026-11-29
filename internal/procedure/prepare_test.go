@@ -3,6 +3,7 @@ package procedure
 import (
 	"encoding/json"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -149,6 +150,36 @@ func TestAPrepareStepCompilesWithItsGrantSecretOutputsAndRecipient(t *testing.T)
 	if step.Phase != "prepare" || step.Grant.GrantRef != "key-reader" || step.SecretOutputs["sealKey"] != "/work/seal-key" || step.SecretRecipient != recipient {
 		t.Fatalf("prepared %+v", step)
 	}
+	// a secret output can be the step's standard output instead of a file
+	{
+		s, _ := json.Marshal(spec)
+		var printed map[string]any
+		_ = json.Unmarshal(s, &printed)
+		printed["actions"].(map[string]any)["prepare"] = []any{map[string]any{"bind": "seal", "exec": []string{"decrypt"}, "outputs": map[string]any{
+			"sealKey": map[string]any{"type": "secret", "stdout": true}, "keyID": map[string]any{"type": "secret", "file": "/work/key-id"}}}}
+		step, err := prepare(printed, request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if step.StdoutSecret != "sealKey" || len(step.SecretOutputs) != 1 || step.SecretOutputs["keyID"] != "/work/key-id" || step.Stdout != "" {
+			t.Fatalf("prepared %+v", step)
+		}
+	}
+	// an argument naming a variable of the step's environment stays for the runner, which substitutes it
+	{
+		s, _ := json.Marshal(spec)
+		var named map[string]any
+		_ = json.Unmarshal(s, &named)
+		named["actions"].(map[string]any)["prepare"] = []any{map[string]any{"bind": "seal", "exec": []string{"decrypt", "$(env.KEY_ID)", "region=$(env.REGION)"},
+			"outputs": map[string]any{"sealKey": map[string]any{"type": "secret", "stdout": true}}}}
+		step, err := prepare(named, request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(step.Argv, []string{"decrypt", "$(env.KEY_ID)", "region=$(env.REGION)"}) {
+			t.Fatalf("prepared %q", step.Argv)
+		}
+	}
 	for name, change := range map[string]func(spec map[string]any, request map[string]any){
 		"no recipient":    func(_, r map[string]any) { delete(r, "secretRecipient") },
 		"a target scalar": func(_, r map[string]any) { r["scalars"] = map[string]string{"target.database": "x"} },
@@ -157,6 +188,14 @@ func TestAPrepareStepCompilesWithItsGrantSecretOutputsAndRecipient(t *testing.T)
 		},
 		"a stream": func(s, _ map[string]any) {
 			s["actions"].(map[string]any)["prepare"] = []any{map[string]any{"bind": "seal", "exec": []string{"x"}, "stdout": map[string]any{"discard": true}}}
+		},
+		"two outputs from standard output": func(s, _ map[string]any) {
+			s["actions"].(map[string]any)["prepare"] = []any{map[string]any{"bind": "seal", "exec": []string{"x"}, "outputs": map[string]any{
+				"a": map[string]any{"type": "secret", "stdout": true}, "b": map[string]any{"type": "secret", "stdout": true}}}}
+		},
+		"an output from a file and standard output": func(s, _ map[string]any) {
+			s["actions"].(map[string]any)["prepare"] = []any{map[string]any{"bind": "seal", "exec": []string{"x"}, "outputs": map[string]any{
+				"a": map[string]any{"type": "secret", "stdout": true, "file": "/work/a"}}}}
 		},
 		"a string output": func(s, _ map[string]any) {
 			s["actions"].(map[string]any)["prepare"] = []any{map[string]any{"bind": "seal", "exec": []string{"x"}, "outputs": map[string]any{"id": map[string]string{"type": "string", "file": "/work/id"}}}}

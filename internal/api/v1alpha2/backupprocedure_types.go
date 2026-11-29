@@ -150,7 +150,8 @@ type ProcedureStep struct {
 	// +kubebuilder:validation:MaxProperties=128
 	// +optional
 	Env map[string]StringUpTo8192 `json:"env,omitempty"`
-	// Argument vector. An entire $(parameters.name[*]) argument expands a declared string list.
+	// Argument vector. An entire $(parameters.name[*]) argument expands a declared string list; $(env.NAME) becomes that
+	// variable of the step's own environment (its env or its binding's) when the program starts.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=256
 	// +kubebuilder:validation:XValidation:rule=`size(self[0]) > 0`,message=`A command requires an executable name.`
@@ -296,7 +297,8 @@ type PrepareStep struct {
 	// +kubebuilder:validation:MaxProperties=128
 	// +optional
 	Env map[string]StringUpTo8192 `json:"env,omitempty"`
-	// Argument vector. An entire $(parameters.name[*]) argument expands a declared string list.
+	// Argument vector. An entire $(parameters.name[*]) argument expands a declared string list; $(env.NAME) becomes that
+	// variable of the step's own environment (its env or its binding's) when the program starts.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=256
 	// +kubebuilder:validation:XValidation:rule=`size(self[0]) > 0`,message=`A command requires an executable name.`
@@ -308,10 +310,11 @@ type PrepareStep struct {
 	// +listType=atomic
 	// +optional
 	Failures []ProcedureStepFailure `json:"failures,omitempty"`
-	// Key material the step writes into a file of /work, which the step's runner encrypts to the coordinator alone;
-	// the coordinator puts it into the Restore's own Secret, which its recovery services mount (files[].prepared)
-	// and which ends with the Restore's target.
+	// Key material the step writes into a file of /work or prints to its standard output, which the step's runner
+	// encrypts to the coordinator alone; the coordinator puts it into the Restore's own Secret, which its recovery
+	// services mount (files[].prepared) and which ends with the Restore's target.
 	// +kubebuilder:validation:MaxProperties=16
+	// +kubebuilder:validation:XValidation:rule=`self.filter(k, has(self[k].stdout)).size() <= 1`,message=`At most one secret output is the step's standard output.`
 	// +optional
 	Outputs map[string]PrepareStepOutputsValue `json:"outputs,omitempty"`
 	// The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
@@ -330,11 +333,18 @@ type PrepareStep struct {
 
 // ---
 // PrepareStepOutputsValue is a part of the BackupProcedure schema.
+// +kubebuilder:validation:XValidation:rule=`has(self.file) != has(self.stdout)`,message=`A secret output is a file of /work or the step's standard output.`
 type PrepareStepOutputsValue struct {
+	// The file of /work the step writes the key material to.
 	// +kubebuilder:validation:Pattern=`^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$`
 	// +kubebuilder:validation:MaxLength=512
-	// +required
+	// +optional
 	File string `json:"file,omitempty"`
+	// The key material is the step's standard output, exactly as the program prints it (1 to 1024 bytes), for a tool
+	// that writes no file, such as a command-line client in an image without a shell; at most one output of a step.
+	// +kubebuilder:validation:Enum=true
+	// +optional
+	Stdout bool `json:"stdout,omitempty"`
 	// +kubebuilder:validation:Enum="secret"
 	// +required
 	Type string `json:"type,omitempty"`
@@ -352,7 +362,8 @@ type ProcedureRestoreStep struct {
 	// +kubebuilder:validation:MaxProperties=128
 	// +optional
 	Env map[string]StringUpTo8192 `json:"env,omitempty"`
-	// Argument vector. An entire $(parameters.name[*]) argument expands a declared string list.
+	// Argument vector. An entire $(parameters.name[*]) argument expands a declared string list; $(env.NAME) becomes that
+	// variable of the step's own environment (its env or its binding's) when the program starts.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=256
 	// +kubebuilder:validation:XValidation:rule=`size(self[0]) > 0`,message=`A command requires an executable name.`
@@ -410,7 +421,8 @@ type VerifyStep struct {
 	// +kubebuilder:validation:MaxProperties=128
 	// +optional
 	Env map[string]StringUpTo8192 `json:"env,omitempty"`
-	// Argument vector. An entire $(parameters.name[*]) argument expands a declared string list.
+	// Argument vector. An entire $(parameters.name[*]) argument expands a declared string list; $(env.NAME) becomes that
+	// variable of the step's own environment (its env or its binding's) when the program starts.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=256
 	// +kubebuilder:validation:XValidation:rule=`size(self[0]) > 0`,message=`A command requires an executable name.`

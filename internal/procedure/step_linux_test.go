@@ -312,3 +312,119 @@ func TestAPrepareStepsSecretOutputLeavesEncryptedToTheCoordinator(t *testing.T) 
 		}
 	}
 }
+
+// A prepare step's secret output can be its program's standard output, for a tool that prints key material and writes
+// no file (a CLI-only image without a shell): the runner keeps the output in memory, encrypts it to the run's recipient
+// like a file output, never writes it to /work and never records its digest.
+func TestAPrepareStepsStandardOutputIsASecretOutput(t *testing.T) {
+	tool, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := Step{
+		Version: 2, RunID: "run", Index: 1, DataSetUID: "ds", DataSetGeneration: 1,
+		ProcedureUID: "proc", ProcedureGeneration: 1, RuntimeDigest: digest(nil),
+		Phase: "prepare", Timeout: "10s", Argv: []string{tool, "-test.run=^TestFixtureTool$", "--", "output", "key-material\n"},
+		Env: map[string]string{"YOINK_FIXTURE": "yes"}, StdoutSecret: "sealKey",
+		SecretRecipient: identity.Recipient().String(),
+	}
+	work, attempt := t.TempDir(), t.TempDir()
+	if err := runStep(t.Context(), s, digest(nil), t.TempDir(), work, attempt); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(attempt, "result.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, []byte("key-material")) {
+		t.Fatal("the result holds the secret in clear")
+	}
+	var r result
+	if err := json.Unmarshal(raw, &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Stdout != nil {
+		t.Fatalf("the result records the secret's evidence: %+v", r.Stdout)
+	}
+	plain, err := OpenSecret(r.Secrets["sealKey"], identity)
+	if err != nil || string(plain) != "key-material\n" {
+		t.Fatalf("the coordinator opened %q, %v", plain, err)
+	}
+	if entries, _ := os.ReadDir(work); len(entries) != 0 {
+		t.Fatalf("the secret reached /work: %v", entries)
+	}
+	for name, change := range map[string]func(*Step){
+		"an empty output": func(s *Step) { s.Argv = []string{tool, "-test.run=^TestFixtureTool$", "--", "output", ""} },
+		"an output over the bound": func(s *Step) {
+			s.Argv = []string{tool, "-test.run=^TestFixtureTool$", "--", "output", strings.Repeat("k", maxSecret+1)}
+		},
+		"a capture step":              func(s *Step) { s.Phase, s.SecretRecipient = "capture", "" },
+		"a name its files use too":    func(s *Step) { s.SecretOutputs = map[string]string{"sealKey": "/work/seal-key"} },
+		"stdout to the point as well": func(s *Step) { s.Stdout = "/point/x" },
+	} {
+		bad := s
+		change(&bad)
+		if err := runStep(t.Context(), bad, digest(nil), t.TempDir(), t.TempDir(), t.TempDir()); err == nil {
+			t.Fatalf("%s: ran", name)
+		}
+	}
+}
+
+// A step's argument can name a variable of its own environment, $(env.NAME), which the runner substitutes when it
+// starts the program: a value its binding gives it (a key's ID, say) reaches a tool that takes it only as an argument
+// and cannot read it from the environment, without a shell. A name the step's environment lacks runs nothing.
+func TestAStepsArgumentNamesAVariableOfItsEnvironment(t *testing.T) {
+	tool, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KEY_ID", "key-1")
+	s := Step{
+		Version: 2, RunID: "run", Index: 1, DataSetUID: "ds", DataSetGeneration: 1,
+		ProcedureUID: "proc", ProcedureGeneration: 1, RuntimeDigest: digest(nil),
+		Phase: "prepare", Timeout: "10s", Argv: []string{tool, "-test.run=^TestFixtureTool$", "--", "output", "id=$(env.KEY_ID) in $(env.REGION)"},
+		Env: map[string]string{"YOINK_FIXTURE": "yes", "REGION": "region-a"}, InheritEnv: []string{"KEY_ID"}, StdoutSecret: "printed",
+		SecretRecipient: identity.Recipient().String(),
+	}
+	attempt := t.TempDir()
+	if err := runStep(t.Context(), s, digest(nil), t.TempDir(), t.TempDir(), attempt); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(attempt, "result.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r result
+	if err := json.Unmarshal(raw, &r); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := OpenSecret(r.Secrets["printed"], identity)
+	if err != nil || string(plain) != "id=key-1 in region-a" {
+		t.Fatalf("the program printed %q, %v", plain, err)
+	}
+	for name, argument := range map[string]string{
+		"an unknown variable":  "$(env.MISSING)",
+		"an unclosed variable": "$(env.KEY_ID",
+		"an invalid name":      "$(env.1KEY)",
+	} {
+		bad := s
+		bad.Argv = []string{tool, "-test.run=^TestFixtureTool$", "--", "output", argument}
+		if err := runStep(t.Context(), bad, digest(nil), t.TempDir(), t.TempDir(), t.TempDir()); err == nil {
+			t.Fatalf("%s: ran", name)
+		}
+	}
+	// the program's name, which the step's log records, names no variable
+	bad := s
+	bad.Argv = append([]string{"$(env.KEY_ID)"}, s.Argv[1:]...)
+	if err := runStep(t.Context(), bad, digest(nil), t.TempDir(), t.TempDir(), t.TempDir()); err == nil {
+		t.Fatal("a program named by a variable ran")
+	}
+}

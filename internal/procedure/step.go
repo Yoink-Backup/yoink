@@ -2,6 +2,7 @@
 package procedure
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -68,7 +69,10 @@ type Step struct {
 	Outputs             map[string]string
 	// SecretOutputs are a prepare step's: the files of /work it writes key material to, which the runner encrypts to
 	// SecretRecipient, the run's age recipient, so that only the coordinator reads them.
-	SecretOutputs   map[string]string
+	SecretOutputs map[string]string
+	// StdoutSecret is the name of a prepare step's secret output that is its program's standard output, which the
+	// runner keeps in memory and encrypts like a file output; empty when the step prints none.
+	StdoutSecret    string
 	SecretRecipient string
 	// WritablePaths are the directories the tool writes besides /work and /tmp, each an empty directory of the run.
 	WritablePaths []string
@@ -123,6 +127,11 @@ func (s Step) validate() (time.Duration, error) {
 			return 0, errors.New("invalid secret output")
 		}
 	}
+	if s.StdoutSecret != "" {
+		if _, taken := s.SecretOutputs[s.StdoutSecret]; s.Phase != "prepare" || taken {
+			return 0, errors.New("invalid secret output from standard output")
+		}
+	}
 	timeout, err := time.ParseDuration(s.Timeout)
 	if err != nil || timeout <= 0 || len(s.Argv) == 0 || len(s.Argv) > 256 || s.Argv[0] == "" {
 		return 0, errors.New("expected a positive timeout and a command argument vector")
@@ -147,6 +156,40 @@ func (s Step) validate() (time.Duration, error) {
 		}
 	}
 	return timeout, nil
+}
+
+// arguments is the step's argument vector with each $(env.NAME) replaced by that variable of its environment; a name
+// the environment lacks, or an unclosed or invalid reference, is an error.
+func (s Step) arguments(env []string) ([]string, error) {
+	values := make(map[string]string, len(env))
+	for _, kv := range env {
+		k, v, _ := strings.Cut(kv, "=")
+		values[k] = v
+	}
+	// the program's name is logged, so it names no variable
+	if strings.Contains(s.Argv[0], "$(env.") {
+		return nil, errors.New("the program's name names a variable of the step's environment")
+	}
+	out := make([]string, len(s.Argv))
+	for i, arg := range s.Argv {
+		var b strings.Builder
+		for {
+			prefix, tail, found := strings.Cut(arg, "$(env.")
+			b.WriteString(prefix)
+			if !found {
+				break
+			}
+			name, rest, closed := strings.Cut(tail, ")")
+			v, ok := values[name]
+			if !closed || !envName.MatchString(name) || !ok {
+				return nil, errors.New("an argument names no variable of the step's environment")
+			}
+			b.WriteString(v)
+			arg = rest
+		}
+		out[i] = b.String()
+	}
+	return out, nil
 }
 
 func (s Step) environment() ([]string, error) {
@@ -237,6 +280,10 @@ func execute(ctx context.Context, s Step, pin, point, work, attempt string) erro
 	if err != nil {
 		return err
 	}
+	argv, err := s.arguments(env)
+	if err != nil {
+		return err
+	}
 	// the runtime's files as frozen, before the attempt starts
 	if err := s.Files.check(); err != nil {
 		return err
@@ -273,9 +320,9 @@ func execute(ctx context.Context, s Step, pin, point, work, attempt string) erro
 	if err := syncDirectory(lease, "."); err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, s.Argv[0], s.Argv[1:]...)
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	if len(s.Path) > 0 {
-		executable, err := lookPath(s.Argv[0], s.Path)
+		executable, err := lookPath(argv[0], s.Path)
 		if err != nil {
 			return err
 		}
@@ -328,6 +375,13 @@ func execute(ctx context.Context, s Step, pin, point, work, attempt string) erro
 		defer output.Close()
 		cmd.Stdout = io.MultiWriter(output, outputHash)
 	}
+	// a prepare step's standard output that is a secret output stays in memory, at most maxSecret bytes, and never
+	// reaches /work or the step's evidence
+	var printed *boundedBuffer
+	if s.StdoutSecret != "" {
+		printed = &boundedBuffer{limit: maxSecret}
+		cmd.Stdout = printed
+	}
 	classes, err := newClassifier(s.Failures)
 	if err != nil {
 		return err
@@ -375,6 +429,19 @@ func execute(ctx context.Context, s Step, pin, point, work, attempt string) erro
 		if err != nil {
 			return err
 		}
+	}
+	if printed != nil {
+		if printed.over || printed.buf.Len() == 0 {
+			return failure.Classed(failure.ToolFailed, fmt.Errorf("the secret output %s is no standard output of 1 to %d bytes", s.StdoutSecret, maxSecret))
+		}
+		sealed, err := SealSecret(printed.buf.Bytes(), s.SecretRecipient)
+		if err != nil {
+			return err
+		}
+		if record.Secrets == nil {
+			record.Secrets = map[string]string{}
+		}
+		record.Secrets[s.StdoutSecret] = sealed
 	}
 	if output != nil {
 		info, err := output.Stat()
@@ -429,6 +496,26 @@ func syncDirectory(root *os.Root, name string) error {
 	}
 	defer dir.Close()
 	return dir.Sync()
+}
+
+// boundedBuffer keeps at most limit bytes of a program's output and notes whether it wrote more; it accepts every write,
+// so a program that prints too much fails its step instead of seeing a broken pipe. It has no ReadFrom, so every byte
+// passes Write.
+type boundedBuffer struct {
+	buf   bytes.Buffer
+	limit int
+	over  bool
+}
+
+func (b *boundedBuffer) Write(p []byte) (int, error) {
+	if room := b.limit - b.buf.Len(); len(p) > room {
+		b.over = true
+		if room > 0 {
+			b.buf.Write(p[:room])
+		}
+		return len(p), nil
+	}
+	return b.buf.Write(p)
 }
 
 // maxSecret bounds a secret output: key material, which travels encrypted in the step's termination message.

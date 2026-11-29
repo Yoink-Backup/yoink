@@ -53,8 +53,9 @@ spec:
                           maxProperties: 128
                           type: object
                         exec:
-                          description: Argument vector. An entire $(parameters.name[*])
-                            argument expands a declared string list.
+                          description: |-
+                            Argument vector. An entire $(parameters.name[*]) argument expands a declared string list; $(env.NAME) becomes that
+                            variable of the step's own environment (its env or its binding's) when the program starts.
                           items:
                             maxLength: 8192
                             type: string
@@ -223,8 +224,9 @@ spec:
                           maxProperties: 128
                           type: object
                         exec:
-                          description: Argument vector. An entire $(parameters.name[*])
-                            argument expands a declared string list.
+                          description: |-
+                            Argument vector. An entire $(parameters.name[*]) argument expands a declared string list; $(env.NAME) becomes that
+                            variable of the step's own environment (its env or its binding's) when the program starts.
                           items:
                             maxLength: 8192
                             type: string
@@ -393,8 +395,9 @@ spec:
                           maxProperties: 128
                           type: object
                         exec:
-                          description: Argument vector. An entire $(parameters.name[*])
-                            argument expands a declared string list.
+                          description: |-
+                            Argument vector. An entire $(parameters.name[*]) argument expands a declared string list; $(env.NAME) becomes that
+                            variable of the step's own environment (its env or its binding's) when the program starts.
                           items:
                             maxLength: 8192
                             type: string
@@ -429,23 +432,39 @@ spec:
                           additionalProperties:
                             properties:
                               file:
+                                description: The file of /work the step writes the
+                                  key material to.
                                 maxLength: 512
                                 pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
                                 type: string
+                              stdout:
+                                description: |-
+                                  The key material is the step's standard output, exactly as the program prints it (1 to 1024 bytes), for a tool
+                                  that writes no file, such as a command-line client in an image without a shell; at most one output of a step.
+                                enum:
+                                - true
+                                type: boolean
                               type:
                                 enum:
                                 - secret
                                 type: string
                             required:
-                            - file
                             - type
                             type: object
+                            x-kubernetes-validations:
+                            - message: A secret output is a file of /work or the step's
+                                standard output.
+                              rule: has(self.file) != has(self.stdout)
                           description: |-
-                            Key material the step writes into a file of /work, which the step's runner encrypts to the coordinator alone;
-                            the coordinator puts it into the Restore's own Secret, which its recovery services mount (files[].prepared)
-                            and which ends with the Restore's target.
+                            Key material the step writes into a file of /work or prints to its standard output, which the step's runner
+                            encrypts to the coordinator alone; the coordinator puts it into the Restore's own Secret, which its recovery
+                            services mount (files[].prepared) and which ends with the Restore's target.
                           maxProperties: 16
                           type: object
+                          x-kubernetes-validations:
+                          - message: At most one secret output is the step's standard
+                              output.
+                            rule: self.filter(k, has(self[k].stdout)).size() <= 1
                         resources:
                           description: |-
                             The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
@@ -544,8 +563,9 @@ spec:
                           maxProperties: 128
                           type: object
                         exec:
-                          description: Argument vector. An entire $(parameters.name[*])
-                            argument expands a declared string list.
+                          description: |-
+                            Argument vector. An entire $(parameters.name[*]) argument expands a declared string list; $(env.NAME) becomes that
+                            variable of the step's own environment (its env or its binding's) when the program starts.
                           items:
                             maxLength: 8192
                             type: string
@@ -720,8 +740,9 @@ spec:
                           maxProperties: 128
                           type: object
                         exec:
-                          description: Argument vector. An entire $(parameters.name[*])
-                            argument expands a declared string list.
+                          description: |-
+                            Argument vector. An entire $(parameters.name[*]) argument expands a declared string list; $(env.NAME) becomes that
+                            variable of the step's own environment (its env or its binding's) when the program starts.
                           items:
                             maxLength: 8192
                             type: string

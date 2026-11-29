@@ -73,8 +73,9 @@ type action struct {
 		Discard  bool   `json:"discard"`
 	} `json:"stdout"`
 	Outputs map[string]struct {
-		Type string `json:"type"`
-		File string `json:"file"`
+		Type   string `json:"type"`
+		File   string `json:"file"`
+		Stdout bool   `json:"stdout"`
 	} `json:"outputs"`
 	// Resources bound the step's runtime container; unset, the coordinator's default applies.
 	Resources *api.Resources `json:"resources"`
@@ -384,6 +385,14 @@ func (l launch) compileStreams(s *Step, a action, spec recipe) error {
 	// a capture step's outputs are scalars of the point; an into step's what it checked, which the Restore records; a
 	// prepare step's are secrets for the target alone
 	for k, v := range a.Outputs {
+		if v.Stdout {
+			// a prepare step's secret output can be its program's standard output, once
+			if v.Type != "secret" || l.Phase != "prepare" || v.File != "" || s.StdoutSecret != "" {
+				return errors.New("only one secret output of a prepare step is its standard output, and it names no file")
+			}
+			s.StdoutSecret = k
+			continue
+		}
 		switch {
 		case v.Type == "string" && (l.Phase == "capture" || l.Phase == "into"):
 			if s.Outputs == nil {
@@ -418,6 +427,12 @@ func expand(value string, scalars map[string]string) (string, error) {
 			return out.String(), nil
 		}
 		key, rest, closed := strings.Cut(tail, ")")
+		// a variable of the step's own environment stays for the runner, which substitutes it when the program starts
+		if name, isEnv := strings.CutPrefix(key, "env."); closed && isEnv && envName.MatchString(name) {
+			out.WriteString("$(" + key + ")")
+			value = rest
+			continue
+		}
 		replacement, ok := scalars[key]
 		if !closed || !scalarPath.MatchString(key) || !ok {
 			return "", errors.New("invalid or unbound procedure scalar")
