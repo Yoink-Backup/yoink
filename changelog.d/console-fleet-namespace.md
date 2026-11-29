@@ -1,0 +1,1 @@
+- The chart runs the console as a fleet console over several clusters (`web.fleet`: the clusters' API addresses and CA bundles, their kubeconfig context names and log exploration), in a namespace of its own that it creates with a copy of the store kinds (`web.namespace`), and names its Service and Ingress after `web.service.name` and `web.ingress.name`.

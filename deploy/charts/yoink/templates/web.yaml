@@ -1,17 +1,63 @@
 {{- /*
-The web console (`yoink web`): one cluster's DataSets, runs, points and restores, and the actions a person may take on
-them. It holds no identity of its own: every request it makes to the API server carries the bearer token of the person
+The web console (`yoink web`): one cluster's DataSets, runs, points and restores, or several clusters' (web.fleet), and
+the actions a person may take on them, in the release's namespace or one of its own (web.namespace). It holds no identity of its own: every request it makes to the API server carries the bearer token of the person
 using it, which an authenticating proxy in front of it adds (web.ingress: the hosting's ingress with its OIDC sign-in, or
 kubectl port-forward and a token the person pastes). So the console shows and does only what Kubernetes lets that person.
 */ -}}
 {{- with .Values.web }}
 {{- if .enabled }}
+{{- $ns := .namespace }}
+{{- $fleet := .fleet.enabled }}
+{{- $service := required "web.service.name" .service.name }}
+{{- if and $ns (ne $ns $.Release.Namespace) }}
+---
+# the console's own namespace (web.namespace), apart from the platform's components
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  labels: {pod-security.kubernetes.io/enforce: restricted}
+  # before the objects in it
+  annotations: {argocd.argoproj.io/sync-wave: "-6", argocd.argoproj.io/sync-options: Prune=false}
+{{- end }}
+{{- $inventory := list }}
+{{- if $fleet }}
+{{- with .fleet }}
+{{- if not .clusters }}{{ fail "web.fleet.clusters: the fleet console needs at least one cluster" }}{{ end }}
+{{- range .clusters }}
+{{- $entry := dict "name" (required "web.fleet.clusters[].name" .name) "server" (required "web.fleet.clusters[].server" .server) "caData" (required "web.fleet.clusters[].caData" .caData) }}
+{{- with .kubeContext | default (and $.Values.web.fleet.kubeContextFormat (printf $.Values.web.fleet.kubeContextFormat .name)) }}
+{{- $_ := set $entry "kubeContext" . }}
+{{- end }}
+{{- with .logExplore | default $.Values.web.fleet.logExplore }}
+{{- $_ := set $entry "logExplore" . }}
+{{- end }}
+{{- $inventory = append $inventory $entry }}
+{{- end }}
+{{- end }}
+---
+# the clusters the fleet console reads (web.fleet): each API's address and CA bundle, the kubeconfig context people name
+# it by and where its logs are explored; every request carries the person's own token
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: yoink-fleet
+  {{- with $ns }}
+  namespace: {{ . }}
+  {{- end }}
+  labels: {{- include "yoink.labels" $ | nindent 4 }}
+data:
+  clusters.json: {{ $inventory | toJson | quote }}
+{{- end }}
 ---
 # Who holds each right an action of the console needs (web.rightHolders), which its forms name to a person who lacks it
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: backup-web-right-holders
+  {{- with $ns }}
+  namespace: {{ . }}
+  {{- end }}
   labels: {{- include "yoink.labels" $ | nindent 4 }}
 data:
   holders.json: {{ .rightHolders | toJson | quote }}
@@ -20,6 +66,9 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: backup-web
+  {{- with $ns }}
+  namespace: {{ . }}
+  {{- end }}
   labels: {{- include "yoink.labels" $ | nindent 4 }}
 automountServiceAccountToken: false
 ---
@@ -27,6 +76,9 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: backup-web
+  {{- with $ns }}
+  namespace: {{ . }}
+  {{- end }}
   labels: {app.kubernetes.io/name: backup-web}
 spec:
   replicas: {{ .replicas }}
@@ -37,6 +89,9 @@ spec:
       annotations:
         checksum/right-holders: {{ .rightHolders | toJson | sha256sum | trunc 16 }}
         checksum/store-kinds: {{ include "yoink.storeKindsJson" $ | sha256sum | trunc 16 }}
+        {{- if $fleet }}
+        checksum/fleet: {{ $inventory | toJson | sha256sum | trunc 16 }}
+        {{- end }}
       labels: {app.kubernetes.io/name: backup-web}
     spec:
       serviceAccountName: backup-web
@@ -48,7 +103,11 @@ spec:
           image: {{ include "yoink.image" $ | quote }}
           args:
             - web
+            {{- if $fleet }}
+            - --fleet=/etc/yoink/clusters.json
+            {{- else }}
             - {{ printf "--cluster=%s" (required "cluster.name" $.Values.cluster.name) | quote }}
+            {{- end }}
             {{- if .enableJobs }}
             - --enable-jobs
             {{- with .jobOrigin }}
@@ -62,20 +121,32 @@ spec:
           env: {{- include "yoink.storeKindsEnv" $ | nindent 12 }}
           volumeMounts:
             - {name: right-holders, mountPath: /etc/yoink-rights, readOnly: true}
+            # the store kinds at /etc/yoink-store-kinds, beside the fleet's /etc/yoink, never inside a read-only mount
             {{- include "yoink.storeKindsMount" $ | nindent 12 }}
+            {{- if $fleet }}
+            - {name: fleet, mountPath: /etc/yoink, readOnly: true}
+            {{- else }}
             - {name: kube-ca, mountPath: /etc/yoink/kubernetes, readOnly: true}
+            {{- end }}
       volumes:
         {{- include "yoink.storeKindsVolume" $ | nindent 8 }}
         - {name: right-holders, configMap: {name: backup-web-right-holders}}
+        {{- if $fleet }}
+        - {name: fleet, configMap: {name: yoink-fleet}}
+        {{- else }}
         - name: kube-ca
           configMap:
             name: kube-root-ca.crt
             items: [{key: ca.crt, path: ca.crt}]
+        {{- end }}
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   name: backup-web
+  {{- with $ns }}
+  namespace: {{ . }}
+  {{- end }}
 spec:
   maxUnavailable: 1
   selector:
@@ -84,7 +155,10 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: backup-web
+  name: {{ $service }}
+  {{- with $ns }}
+  namespace: {{ . }}
+  {{- end }}
   labels: {app.kubernetes.io/name: backup-web}
 spec:
   selector: {app.kubernetes.io/name: backup-web}
@@ -97,7 +171,10 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: backup-web
+  name: {{ .name | default $service }}
+  {{- with $ns }}
+  namespace: {{ . }}
+  {{- end }}
   labels: {{- include "yoink.labels" $ | nindent 4 }}
   {{- with .annotations }}
   annotations: {{- toYaml . | nindent 4 }}
@@ -115,7 +192,7 @@ spec:
         paths:
           - path: /
             pathType: Prefix
-            backend: {service: {name: backup-web, port: {name: http}}}
+            backend: {service: {name: {{ $service }}, port: {name: http}}}
 {{- end }}
 {{- end }}
 {{- end }}

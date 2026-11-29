@@ -177,7 +177,27 @@ reader:
 # The web console: each person's own view and actions, with their own token (templates/web.yaml)
 web:
   enabled: true
+  # the console's own namespace, which the chart creates (with a copy of the store kinds), so that the sign-in in front
+  # of it and its ingress need no access to the platform's namespace; empty: the release's
+  namespace: ""
   replicas: 2
+  # one console for several clusters: it reads each cluster's API with the person's own token, so every cluster's API
+  # must accept the sign-in's tokens
+  fleet:
+    enabled: false
+    # each cluster: name, server (its API's HTTPS origin), caData (its API's base64 PEM CA bundle), and optionally
+    # kubeContext and logExplore, which override the ones below
+    clusters: []
+    #  - {name: region-a, server: "https://api.region-a.example.com:6443", caData: <base64 PEM>}
+    # the kubeconfig context people name a cluster by in the commands the console offers to copy, as a printf format of
+    # the cluster's name (such as ops-%s); empty: the cluster's name
+    kubeContextFormat: ""
+    # where the run pages link a cluster's archived logs: a Grafana origin and its Loki data source's UID, such as
+    # {origin: https://grafana.example.com, dataSource: loki}
+    logExplore: {}
+  # the Service the ingress and any other proxy in front of the console reach
+  service:
+    name: backup-web
   # offer the actions that start Backups and restore tests and stop runs, not only the views
   enableJobs: false
   # the console's external origin, which the actions' forms check requests against
@@ -191,6 +211,8 @@ web:
   # token for the Kubernetes API as Authorization: Bearer
   ingress:
     enabled: false
+    # the Ingress's name; empty: the Service's
+    name: ""
     className: ""
     host: ""
     annotations: {}
