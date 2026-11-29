@@ -46,7 +46,7 @@ func endCapture(t *testing.T, e *env, state core.ContainerState, report *api.Ste
 	}
 	pod := stepPod(job.Name+"-x1", func(p *core.Pod) {
 		p.Namespace, p.Labels = "shop", podLabels(job)
-		p.Status.ContainerStatuses[0].State = state
+		p.Status.ContainerStatuses[0].Name, p.Status.ContainerStatuses[0].State = stepContainer(job, "step"), state
 	})
 	if _, err := e.kube.CoreV1().Pods("shop").Create(t.Context(), &pod, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)

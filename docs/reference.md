@@ -531,7 +531,7 @@ a rollout's health check can require a recent pass.
   `/bindings/<bind>/` and as the format's variables. Neither the procedure nor the app operator names a Secret. A
   grant may also give `files` (groups of items of named Secrets and ConfigMaps of the namespace, which the coordinator
   copies into a Secret and a ConfigMap of the Job, mounted read-only per group), a `serviceAccountToken` (a projected
-  token of the step's own account for one audience, mounted in the tool container alone; the dispatcher and the claim
+  token of the step's own account for one audience, mounted in the step containers alone; the dispatcher and the claim
   admit no other token there, and the coordinator refuses the API server's audiences, which it reads from its own token)
   and a `volumeSnapshot` (a frozen copy of a claim of the subject: a VolumeSnapshot of the named class restored into a
   claim of the Job, mounted read-only). The format places them (`filePaths`, `tokenPath`, `volumePath`; by default
@@ -544,6 +544,16 @@ a rollout's health check can require a recent pass.
   the namespace's network policies can give one DataSet's steps what they reach and no other's. The step's result (its digest, stdout length and SHA-256, and scalar outputs) comes back as the
   container's termination message; the next step's request pins it. A run volume (`--storage-class`, `--run-volume`)
   holds `/point` and `/work` across the steps.
+- **Step Pods.** Consecutive steps of a phase (capture, prepare, restore, verify, into) that share their security
+  context (the same binding, account and network) run in one Job: after the claim and the install, each step runs in
+  an init container of its own, named after it (`capture-1`), in its own image, at its own size, with its own
+  writable directories, plan and attempt directory, and the platform's `done` container ends the Pod. Kubernetes runs
+  them in order and stops at the first that fails; the steps after it are recorded as not run. One ticket and one
+  approval cover the Job's steps in order. A step starts a new Pod at a change of binding, account or network, at a
+  materialize, and when it reads what a step of its group produces (a capture step's stdin from an earlier step's
+  stdout, or an earlier step's output): its document is frozen before the group starts. The seal, the fetch and the
+  target always run in Pods of their own. Each step's status, attempts, exit code, result and kept log come from its
+  own container.
 - **Seal.** Once every capture step succeeded (`Captured`), a seal Job runs the platform's program alone in the
   DataSet's namespace as `yoink-seal`, the only account the broker lets write procedure points, and only for a Backup
   that finished its capture. It checks every reported file against its step's length and SHA-256, then writes one
@@ -643,7 +653,7 @@ a rollout's health check can require a recent pass.
   fails as `InvalidDeclaration` and says which. `status.procedure` and each step's `procedure` record the generation
   that ran, the frozen one it replaced (`uid`, `generation`, `digest`) and the reason.
 - **Writable directories.** A step's root file system is read-only; besides `/work` and `/tmp`, a procedure action
-  may declare `writablePaths`, each an empty directory of the step's tool container (never one of the step runner's).
+  may declare `writablePaths`, each an empty directory of the step's own container (never one of the step runner's).
 - **Sizes.** A procedure action and a recovery service may declare `resources`: `limits` of `cpu` and `memory`,
   both required, and optional `requests`, none above its limit (an omitted request is its limit). The step's runtime
   container and the target service then run at exactly that size, which the dispatcher holds a step's Job to; without

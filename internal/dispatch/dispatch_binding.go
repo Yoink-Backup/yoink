@@ -3,6 +3,7 @@ package dispatch
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
@@ -65,35 +66,33 @@ func grantSecretKeys(p *core.PodSpec, pin *PinnedObject) (grantKeys, error) {
 			}
 		}
 	}
-	for _, group := range []struct {
-		native     bool
-		containers []core.Container
-	}{{false, p.InitContainers}, {true, p.Containers}} {
-		for _, c := range group.containers {
-			for _, e := range c.EnvFrom {
-				if e.SecretRef != nil {
-					return nil, errors.New("capture cannot import a whole Secret as its environment")
-				}
+	// only a step container receives the binding's credentials: never the claim, the install, a tool copy or the done
+	// container
+	for _, c := range append(slices.Clone(p.InitContainers), p.Containers...) {
+		native := runsStep(c) && c.RestartPolicy == nil && slices.ContainsFunc(p.InitContainers, func(i core.Container) bool { return i.Name == c.Name })
+		for _, e := range c.EnvFrom {
+			if e.SecretRef != nil {
+				return nil, errors.New("capture cannot import a whole Secret as its environment")
 			}
-			for _, e := range c.Env {
-				if e.ValueFrom == nil || e.ValueFrom.SecretKeyRef == nil {
-					continue
-				}
-				s := e.ValueFrom.SecretKeyRef
-				if !group.native {
-					return nil, errors.New("capture init containers cannot receive native binding credentials")
-				}
-				if err := keys.add(pin, s.Name, s.Key, s.Optional); err != nil {
-					return nil, err
-				}
+		}
+		for _, e := range c.Env {
+			if e.ValueFrom == nil || e.ValueFrom.SecretKeyRef == nil {
+				continue
 			}
-			for _, m := range c.VolumeMounts {
-				if _, isSecret := volumes[m.Name]; isSecret {
-					if !group.native || !m.ReadOnly {
-						return nil, errors.New("capture binding volume belongs only in a read-only native mount")
-					}
-					volumes[m.Name] = false
+			s := e.ValueFrom.SecretKeyRef
+			if !native {
+				return nil, errors.New("only step containers receive native binding credentials")
+			}
+			if err := keys.add(pin, s.Name, s.Key, s.Optional); err != nil {
+				return nil, err
+			}
+		}
+		for _, m := range c.VolumeMounts {
+			if _, isSecret := volumes[m.Name]; isSecret {
+				if !native || !m.ReadOnly {
+					return nil, errors.New("capture binding volume belongs only in a read-only step mount")
 				}
+				volumes[m.Name] = false
 			}
 		}
 	}
@@ -158,16 +157,6 @@ func (a *Approval) checkGrantSecret(ctx context.Context, client kubernetes.Inter
 		}
 	}
 	return nil
-}
-
-// grantedTokenInInit reports whether an init container other than the claim mounts the granted token: it is the tool
-// container's alone.
-func grantedTokenInInit(p core.PodSpec, audience string) bool {
-	if audience == "" || len(p.InitContainers) < 2 {
-		return false
-	}
-	spec := core.PodSpec{Volumes: p.Volumes, InitContainers: p.InitContainers[1:]}
-	return ExposesClaimCredentials(spec, audience)
 }
 
 // checkCopyMounts holds the Pod to the step's own objects: a ConfigMap only of its plan, the cluster's CA beside the

@@ -24,9 +24,10 @@ func stepJob() StepJob {
 	return StepJob{
 		Namespace: "shop", Name: "orders-run-c1", ServiceAccount: "yoink-step",
 		Owner:         metav1.OwnerReference{APIVersion: "backup.yoink-backup.org/v1alpha2", Kind: "Backup", Name: "orders-run", UID: "backup-uid"},
-		PlatformImage: "registry.example/yoink@sha256:" + strings.Repeat("c", 64), RuntimeImage: "registry.example/pg@" + runtimeDigest,
-		StepDigest: stepDigest, PlanConfigMap: "orders-run-c1", Journal: "yoink-journal", Ticket: "orders-run-c1",
-		RunVolumeClaim: "orders-run", Attempt: "c1-1", Deadline: time.Hour,
+		PlatformImage: "registry.example/yoink@sha256:" + strings.Repeat("c", 64),
+		PlanConfigMap: "orders-run-c1", Journal: "yoink-journal", Ticket: "orders-run-c1",
+		RunVolumeClaim: "orders-run", Deadline: time.Hour,
+		Steps:   []JobStep{{Container: "capture-1", RuntimeImage: "registry.example/pg@" + runtimeDigest, StepDigest: stepDigest, Attempt: "c1-1"}},
 		Binding: &Binding{Name: "sourceReader", Secret: "orders-run-c1-grant", Keys: []string{"host", "password"}, Env: map[string]string{"PGHOST": "host", "PGPASSWORD": "password"}},
 	}
 }
@@ -38,25 +39,26 @@ func TestBuiltStepJobPassesTheDispatcherAndBindsOnlyItsGrant(t *testing.T) {
 	}
 	job.UID, job.ResourceVersion = "job-uid", "1"
 	grant := GrantSecret("shop", map[string][]byte{"host": []byte("db"), "password": []byte("pw")}, GrantIdentity{
-		Name: "orders-run-c1-grant", JobName: job.Name, JobUID: job.UID, StepDigest: stepDigest, SourceUID: "subject-uid", GrantRef: "database-backup-reader", ConfigRef: "libpq-environment",
+		Name: "orders-run-c1-grant", JobName: job.Name, JobUID: job.UID, StepDigest: stepJob().Digest(), SourceUID: "subject-uid", GrantRef: "database-backup-reader", ConfigRef: "libpq-environment",
 	})
 	grant.UID, grant.ResourceVersion = "grant-uid", "7"
 	client := fake.NewClientset(job, grant)
 	a := dispatch.Approval{
-		Version: 1, Cluster: "east", SubjectUID: "subject-uid", Job: *job, StepDigest: stepDigest, Journal: "yoink-journal", Ticket: "orders-run-c1",
+		Version: 1, Cluster: "east", SubjectUID: "subject-uid", Job: *job, Journal: "yoink-journal", Ticket: "orders-run-c1",
+		Steps: []dispatch.ApprovedStep{{Container: "capture-1", StepDigest: stepDigest}}, StepDigest: stepJob().Digest(),
 		ExpiresAt: time.Now().Add(time.Minute), GrantSecret: &dispatch.PinnedObject{Name: grant.Name, UID: grant.UID, ResourceVersion: grant.ResourceVersion},
 	}
 	step := procedure.Step{
 		Version: 2, Phase: "capture", RuntimeDigest: runtimeDigest, DataSetNamespace: "shop", DataSetName: "orders", DataSetUID: "ds-uid", DataSetGeneration: 3,
 		Grant: procedure.Grant{From: "subjectRef", GrantRef: "database-backup-reader", ConfigRef: "libpq-environment"},
 	}
-	if err := a.Validate(step); err != nil {
+	if err := a.Validate([]procedure.Step{step}); err != nil {
 		t.Fatalf("dispatcher refuses the built Job: %v", err)
 	}
 	resolve := func(context.Context, string, string) (enrollment.RestoreSource, error) {
 		return enrollment.RestoreSource{Cluster: "east", SubjectUID: "subject-uid", DataSetUID: "ds-uid", DataSetGeneration: 3}, nil
 	}
-	if err := a.Release(t.Context(), client, "sha256:"+strings.Repeat("d", 64), step, resolve, time.Now); err != nil {
+	if err := a.Release(t.Context(), client, "sha256:"+strings.Repeat("d", 64), []procedure.Step{step}, resolve, time.Now); err != nil {
 		t.Fatalf("dispatcher does not release the built Job: %v", err)
 	}
 	released, err := client.BatchV1().Jobs("shop").Get(t.Context(), job.Name, metav1.GetOptions{})
@@ -67,7 +69,7 @@ func TestBuiltStepJobPassesTheDispatcherAndBindsOnlyItsGrant(t *testing.T) {
 
 func TestStepJobRefusesUnpinnedImagesAndForeignFormats(t *testing.T) {
 	s := stepJob()
-	s.RuntimeImage = "registry.example/pg:17"
+	s.Steps[0].RuntimeImage = "registry.example/pg:17"
 	if _, err := s.Build(); err == nil {
 		t.Fatal("built a step with a mutable image tag")
 	}
@@ -77,7 +79,7 @@ func TestStepJobRefusesUnpinnedImagesAndForeignFormats(t *testing.T) {
 		t.Fatal("built a step whose format reads an ungranted key")
 	}
 	s = stepJob()
-	s.Attempt = "../other"
+	s.Steps[0].Attempt = "../other"
 	if _, err := s.Build(); err == nil {
 		t.Fatal("built a step whose attempt escapes its directory")
 	}
@@ -99,20 +101,20 @@ func TestTheInstallContainerHoldsTheProgramInItsPageCache(t *testing.T) {
 	}
 }
 
-// A step's writable directories are empty directories of its tool container alone.
+// A step's writable directories are empty directories of its own container alone.
 func TestAStepJobMountsItsWritableDirectories(t *testing.T) {
 	s := stepJob()
-	s.WritablePaths = []string{"/srv/gitlab/config", "/home/git"}
+	s.Steps[0].WritablePaths = []string{"/srv/gitlab/config", "/home/git"}
 	job, err := s.Build()
 	if err != nil {
 		t.Fatal(err)
 	}
 	spec := job.Spec.Template.Spec
 	mounted := map[string]string{}
-	for _, m := range spec.Containers[0].VolumeMounts {
+	for _, m := range spec.InitContainers[2].VolumeMounts {
 		mounted[m.MountPath] = m.Name
 	}
-	for _, p := range s.WritablePaths {
+	for _, p := range s.Steps[0].WritablePaths {
 		name, ok := mounted[p]
 		if !ok {
 			t.Fatalf("%s is not mounted", p)
@@ -123,10 +125,10 @@ func TestAStepJobMountsItsWritableDirectories(t *testing.T) {
 			}
 		}
 	}
-	for _, c := range spec.InitContainers {
+	for _, c := range append(spec.InitContainers[:2:2], spec.Containers...) {
 		for _, m := range c.VolumeMounts {
 			if m.MountPath == "/home/git" {
-				t.Fatal("an init container mounts the tool's directory")
+				t.Fatal("a platform container mounts the step's directory")
 			}
 		}
 	}

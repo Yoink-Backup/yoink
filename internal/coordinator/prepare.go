@@ -62,16 +62,23 @@ func (r *Runner) prepareTarget(ctx context.Context, restore *unstructured.Unstru
 		return prepared, true, nil
 	}
 	uid := string(restore.GetUID())
+	outputs := make([][]string, len(proc.Actions.Prepare))
 	for i, action := range proc.Actions.Prepare {
-		index := i + 1
 		names := slices.Sorted(maps.Keys(action.Outputs))
 		for _, name := range names {
 			if _, taken := prepared[name]; taken {
 				return nil, false, failure.Classed(failure.InvalidDeclaration, fmt.Errorf("two prepare steps write the secret %s", name))
 			}
-			prepared[name] = PreparedSecret{Name: preparedSecretName(uid, index), Keys: names}
+			prepared[name] = PreparedSecret{Name: preparedSecretName(uid, i+1), Keys: names}
 		}
-		done, err := r.prepareStep(ctx, restore, c, catalog, proc, spec, index, action.Bind, names, status)
+		outputs[i] = names
+	}
+	groups, err := phaseGroups(c, "prepare", PrepareAccount)
+	if err != nil {
+		return nil, false, err
+	}
+	for _, g := range groups {
+		done, err := r.prepareGroup(ctx, restore, c, catalog, proc, spec, g, outputs, status)
 		if err != nil || !done {
 			return nil, false, err
 		}
@@ -79,15 +86,12 @@ func (r *Runner) prepareTarget(ctx context.Context, restore *unstructured.Unstru
 	return prepared, true, nil
 }
 
-// prepareStep releases and observes one prepare step and keeps its secret outputs once it succeeded.
-func (r *Runner) prepareStep(ctx context.Context, restore *unstructured.Unstructured, c enrollment.CaptureCatalog, catalog []byte, proc prepareActions,
-	spec restoreSpec, index int, bind string, outputs []string, status *restoreStatus) (bool, error) {
-	label := fmt.Sprintf("prepare-%d", index)
-	switch stepState(*status, label) {
-	case api.Succeeded:
-		return true, nil
-	case api.Failed:
-		return false, failure.Classed(failure.Class(stepReasonOf(*status, label)), fmt.Errorf("%s failed", label))
+// prepareGroup releases and observes one group of prepare steps in one Job and keeps each step's secret outputs
+// (outputs, by step index from 0) once it succeeded.
+func (r *Runner) prepareGroup(ctx context.Context, restore *unstructured.Unstructured, c enrollment.CaptureCatalog, catalog []byte, proc prepareActions,
+	spec restoreSpec, g stepGroupRange, outputs [][]string, status *restoreStatus) (bool, error) {
+	if groupSettled(*status, "prepare", g) {
+		return r.runRestoreGroup(ctx, restore, c, catalog, stepRelease{Steps: prepareSteps(g)}, status, nil)
 	}
 	ns, uid := restore.GetNamespace(), string(restore.GetUID())
 	if err := r.ensureClaimAccount(ctx, ns, PrepareAccount); err != nil {
@@ -97,11 +101,10 @@ func (r *Runner) prepareStep(ctx context.Context, restore *unstructured.Unstruct
 	if err != nil {
 		return false, err
 	}
-	name := shortName(uid, fmt.Sprintf("p%d", index))
-	request := map[string]any{"phase": "prepare", "stepIndex": index, "runID": uid, "timeout": r.StepDeadline.String(),
-		"recoveryPointID": spec.RecoveryPointRef.ID, "secretRecipient": identity.Recipient().String()}
-	release := stepRelease{Owner: restore, Name: name, Label: label, Attempt: label, Request: request, Account: PrepareAccount}
-	if bind != "" {
+	name := shortName(uid, fmt.Sprintf("p%d", g.Start+1))
+	release := stepRelease{Owner: restore, Name: name, Account: PrepareAccount}
+	var inherit []string
+	if bind := proc.Actions.Prepare[g.Start].Bind; bind != "" {
 		b, ok := proc.PrepareBindings[bind]
 		if !ok || b.From != "subjectRef" || b.GrantRef == "" || b.ConfigRef == "" {
 			return false, declaration(fmt.Errorf("prepare binding %q names no grant and format of the store", bind))
@@ -116,39 +119,34 @@ func (r *Runner) prepareStep(ctx context.Context, restore *unstructured.Unstruct
 		}
 		release.Granted = granted
 		release.SubjectUID = string(source.GetUID())
-		if len(granted.Binding.Env) > 0 {
-			request["inheritEnv"] = slices.Sorted(maps.Keys(granted.Binding.Env))
+		inherit = slices.Sorted(maps.Keys(granted.Binding.Env))
+	}
+	for i, st := range prepareSteps(g) {
+		request := map[string]any{"phase": "prepare", "stepIndex": g.Start + i + 1, "runID": uid, "timeout": r.StepDeadline.String(),
+			"recoveryPointID": spec.RecoveryPointRef.ID, "secretRecipient": identity.Recipient().String()}
+		if len(inherit) > 0 {
+			request["inheritEnv"] = inherit
 		}
+		st.Request = request
+		release.Steps = append(release.Steps, st)
 	}
-	released, err := r.release(ctx, c, catalog, release)
-	if err != nil {
-		return false, err
-	}
-	if stepState(*status, label) == "" {
-		setStep(status, label, api.Running, "", r.Now())
-	}
-	setStepReplacements(status, label, released.Runtime)
-	step := StepStatus{Job: name, Digest: released.Digest, Attempts: stepAttempts(*status, label)}
-	done, err := r.observe(ctx, restore, label, &step)
-	setAttempts(status, label, step.Attempts)
-	if err != nil || !done {
-		return false, err
-	}
-	// what the step was granted ends with the step
-	if err := r.releaseGranted(ctx, ns, name); err != nil {
-		return false, err
-	}
-	if step.State == StepFailed {
-		return false, failStep(status, label, failure.Class(step.Reason), errors.New(step.Message), r.Now())
-	}
-	if err := r.keepPrepared(ctx, restore, index, outputs, step.Secrets, identity); err != nil {
-		if transient(err) {
-			return false, err
+	return r.runRestoreGroup(ctx, restore, c, catalog, release, status, func(i int, step StepStatus) (string, error) {
+		index := g.Start + i + 1
+		if err := r.keepPrepared(ctx, restore, index, outputs[index-1], step.Secrets, identity); err != nil {
+			return "", err
 		}
-		return false, failStep(status, label, classOf(err, failure.PlatformError), err, r.Now())
+		return fmt.Sprintf("%d secrets for the target", len(outputs[index-1])), nil
+	})
+}
+
+// prepareSteps are the labels and attempt directories of a group of prepare steps.
+func prepareSteps(g stepGroupRange) []releaseStep {
+	var steps []releaseStep
+	for i := g.Start; i < g.End; i++ {
+		label := fmt.Sprintf("prepare-%d", i+1)
+		steps = append(steps, releaseStep{Label: label, Attempt: label})
 	}
-	setStep(status, label, api.Succeeded, fmt.Sprintf("%d secrets for the target", len(outputs)), r.Now())
-	return true, nil
+	return steps
 }
 
 // currentStore is the store the Restore restores into, as it is now: the binding source of its prepare steps.

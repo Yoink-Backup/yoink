@@ -81,7 +81,7 @@ func TestACaptureStepsLogIsKeptWithTheRun(t *testing.T) {
 	}
 	l := logs[0]
 	want := archive.StepLogSpec{Run: archive.RunReference{Kind: "Backup", Name: e.backup, UID: uid}, Step: "capture-1", Pod: a.Pod,
-		Node: "node-a", Container: "step", Bytes: int64(len("fake logs")), Original: int64(len("fake logs"))}
+		Node: "node-a", Container: "capture-1", Bytes: int64(len("fake logs")), Original: int64(len("fake logs"))}
 	if l.Name != archive.Name(uid, "capture-1", a.Pod) || l.Namespace != "shop" || l.Log != "fake logs" || l.Spec != want ||
 		l.Labels[archive.LabelRun] != uid || l.Labels[archive.LabelStep] != "capture-1" || l.Labels[archive.LabelAttempt] != a.Pod ||
 		len(l.OwnerReferences) != 0 || l.APIVersion != archive.GroupVersion.String() || l.Kind != "StepLog" {

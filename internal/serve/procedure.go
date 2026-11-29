@@ -77,3 +77,12 @@ func writeStepReport(attempt, message string, runErr error) error {
 	}
 	return os.WriteFile(message, out, 0o644)
 }
+
+// procedureDone is a step Pod's one container: its steps ran in its init containers, in order, and each one's report is
+// its own termination message, so it only ends the Pod.
+func procedureDone(args []string) error {
+	if len(args) != 0 {
+		return errors.New("procedure-done takes no arguments")
+	}
+	return nil
+}

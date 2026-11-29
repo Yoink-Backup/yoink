@@ -95,8 +95,12 @@ func (r *Runner) reconcileInto(ctx context.Context, restore *unstructured.Unstru
 	if err := api.Decode(c.Procedure.Object, &proc, "spec"); err != nil {
 		return err
 	}
-	for i, action := range proc.Actions.Into {
-		done, err := r.intoStep(ctx, restore, c, declared, proc, spec, point, i+1, action, &status)
+	groups, err := phaseGroups(c, "into", StepServiceAccount)
+	if err != nil {
+		return r.restoreError(ctx, restore, status, err)
+	}
+	for _, g := range groups {
+		done, err := r.intoGroup(ctx, restore, c, declared, proc, spec, point, g, &status)
 		if err != nil || !done {
 			return r.restoreError(ctx, restore, status, err)
 		}
@@ -194,76 +198,67 @@ func truncate(s string, n int) string {
 	return s[:n]
 }
 
-// intoStep releases and observes one into step: in the run volume with the fetched point, as yoink-step, writing into
-// the target through its into binding, a grant on the target as admission found it (targetUID).
-func (r *Runner) intoStep(ctx context.Context, restore *unstructured.Unstructured, c enrollment.CaptureCatalog, declared PointDeclarations, proc intoActions,
-	spec restoreSpec, point string, index int, action stepAction, status *restoreStatus) (bool, error) {
-	label := fmt.Sprintf("into-%d", index)
-	switch stepState(*status, label) {
-	case api.Succeeded:
-		return true, nil
-	case api.Failed:
-		return false, failure.Classed(failure.Class(stepReasonOf(*status, label)), fmt.Errorf("%s failed", label))
-	}
+// intoGroup releases and observes one group of into steps in one Job: in the run volume with the fetched point, as
+// yoink-step, writing into the target through their into binding, a grant on the target as admission found it
+// (targetUID).
+func (r *Runner) intoGroup(ctx context.Context, restore *unstructured.Unstructured, c enrollment.CaptureCatalog, declared PointDeclarations, proc intoActions,
+	spec restoreSpec, point string, g stepGroupRange, status *restoreStatus) (bool, error) {
 	ns, uid := restore.GetNamespace(), string(restore.GetUID())
-	name := shortName(uid, fmt.Sprintf("i%d", index))
-	request := map[string]any{"phase": "into", "stepIndex": index, "runID": uid, "timeout": r.StepDeadline.String(), "recoveryPointID": point}
-	if action.Stdin != nil {
-		artifact := proc.Artifacts[action.Stdin.Artifact]
-		i := slices.IndexFunc(declared.Evidence, func(e procedure.Input) bool { return e.Path == artifact.Path })
-		if i < 0 {
-			return false, failure.Classed(failure.InvalidDeclaration, fmt.Errorf("the point holds no evidence of %s", artifact.Path))
-		}
-		request["fileEvidence"] = map[string]any{action.Stdin.Artifact: map[string]any{"bytes": declared.Evidence[i].Bytes, "digest": declared.Evidence[i].Digest}}
-	}
-	release := stepRelease{Owner: restore, Name: name, Label: label, Attempt: label, RunVolume: runVolumeName(restore), Request: request}
-	if action.Bind != "" {
-		b, ok := proc.IntoBindings[action.Bind]
+	name := shortName(uid, fmt.Sprintf("i%d", g.Start+1))
+	release := stepRelease{Owner: restore, Name: name, RunVolume: runVolumeName(restore)}
+	var inherit []string
+	if bind := proc.Actions.Into[g.Start].Bind; bind != "" && !groupSettled(*status, "into", g) {
+		b, ok := proc.IntoBindings[bind]
 		if !ok || b.From != "target" || b.GrantRef == "" || b.ConfigRef == "" {
-			return false, declaration(fmt.Errorf("into binding %q names no grant and format of the target", action.Bind))
+			return false, declaration(fmt.Errorf("into binding %q names no grant and format of the target", bind))
 		}
 		t := spec.Authorization.Target
 		target, err := r.Registrations.BindingSource(ctx, ns, t.APIVersion, t.Kind, t.Name, types.UID(spec.Authorization.TargetUID))
 		if err != nil {
 			return false, failure.Classed(failure.InvalidDeclaration, fmt.Errorf("the target %s %s: %w", t.Kind, t.Name, err))
 		}
-		granted, err := r.grantBinding(ctx, ns, name, action.Bind, bindingRef{From: b.From, GrantRef: b.GrantRef, ConfigRef: b.ConfigRef}, target, target.GetUID())
+		granted, err := r.grantBinding(ctx, ns, name, bind, bindingRef{From: b.From, GrantRef: b.GrantRef, ConfigRef: b.ConfigRef}, target, target.GetUID())
 		if err != nil {
 			return false, err
 		}
 		release.Granted = granted
 		release.SubjectUID = string(target.GetUID())
-		if len(granted.Binding.Env) > 0 {
-			request["inheritEnv"] = slices.Sorted(maps.Keys(granted.Binding.Env))
+		inherit = slices.Sorted(maps.Keys(granted.Binding.Env))
+	}
+	for i := g.Start; i < g.End; i++ {
+		action, index := proc.Actions.Into[i], i+1
+		request := map[string]any{"phase": "into", "stepIndex": index, "runID": uid, "timeout": r.StepDeadline.String(), "recoveryPointID": point}
+		if action.Stdin != nil {
+			artifact := proc.Artifacts[action.Stdin.Artifact]
+			i := slices.IndexFunc(declared.Evidence, func(e procedure.Input) bool { return e.Path == artifact.Path })
+			if i < 0 {
+				return false, failure.Classed(failure.InvalidDeclaration, fmt.Errorf("the point holds no evidence of %s", artifact.Path))
+			}
+			request["fileEvidence"] = map[string]any{action.Stdin.Artifact: map[string]any{"bytes": declared.Evidence[i].Bytes, "digest": declared.Evidence[i].Digest}}
+		}
+		if len(inherit) > 0 {
+			request["inheritEnv"] = inherit
+		}
+		label := fmt.Sprintf("into-%d", index)
+		release.Steps = append(release.Steps, releaseStep{Label: label, Attempt: label, Request: request})
+	}
+	return r.runRestoreGroup(ctx, restore, c, declared.Catalog, release, status, func(_ int, step StepStatus) (string, error) {
+		for k, v := range step.Outputs {
+			if status.Checked == nil {
+				status.Checked = map[string]string{}
+			}
+			status.Checked[k] = v
+		}
+		return "", nil
+	})
+}
+
+// groupSettled reports whether every step of a group has a final state on the Restore: nothing of it runs again.
+func groupSettled(status restoreStatus, phase string, g stepGroupRange) bool {
+	for i := g.Start; i < g.End; i++ {
+		if s := stepState(status, fmt.Sprintf("%s-%d", phase, i+1)); s != api.Succeeded && s != api.Failed {
+			return false
 		}
 	}
-	released, err := r.release(ctx, c, declared.Catalog, release)
-	if err != nil {
-		return false, err
-	}
-	if stepState(*status, label) == "" {
-		setStep(status, label, api.Running, "", r.Now())
-	}
-	setStepReplacements(status, label, released.Runtime)
-	step := StepStatus{Job: name, Digest: released.Digest, Attempts: stepAttempts(*status, label)}
-	done, err := r.observe(ctx, restore, label, &step)
-	setAttempts(status, label, step.Attempts)
-	if err != nil || !done {
-		return false, err
-	}
-	// what the step was granted ends with the step
-	if err := r.releaseGranted(ctx, ns, name); err != nil {
-		return false, err
-	}
-	if step.State == StepFailed {
-		return false, failStep(status, label, failure.Class(step.Reason), errors.New(step.Message), r.Now())
-	}
-	for k, v := range step.Outputs {
-		if status.Checked == nil {
-			status.Checked = map[string]string{}
-		}
-		status.Checked[k] = v
-	}
-	setStep(status, label, api.Succeeded, "", r.Now())
-	return true, nil
+	return true
 }

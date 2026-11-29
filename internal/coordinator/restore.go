@@ -295,15 +295,19 @@ func (r *Runner) ReconcileRestore(ctx context.Context, restore *unstructured.Uns
 		name    string
 		actions []stepAction
 	}{{"restore", proc.Actions.Restore}, {"verify", proc.Actions.Verify}} {
-		for i, action := range phase.actions {
-			if action.Materialize != nil && phase.name == "restore" {
-				done, err := r.materializeStep(ctx, restore, c, proc, spec, outputs, i+1, *action.Materialize, &status)
+		groups, err := phaseGroups(c, phase.name, StepServiceAccount)
+		if err != nil {
+			return r.restoreError(ctx, restore, status, err)
+		}
+		for _, g := range groups {
+			if action := phase.actions[g.Start]; action.Materialize != nil && phase.name == "restore" {
+				done, err := r.materializeStep(ctx, restore, c, proc, spec, outputs, g.Start+1, *action.Materialize, &status)
 				if err != nil || !done {
 					return r.restoreError(ctx, restore, status, err)
 				}
 				continue
 			}
-			done, err := r.restoreStep(ctx, restore, c, catalog, proc, spec, declared.Evidence, outputs, phase.name, i+1, action, &status)
+			done, err := r.restoreGroup(ctx, restore, c, catalog, proc, spec, declared.Evidence, outputs, phase.name, g, phase.actions, &status)
 			if err != nil || !done {
 				return r.restoreError(ctx, restore, status, err)
 			}
@@ -965,16 +969,10 @@ func (r *Runner) ensureSecret(ctx context.Context, ns, name string, data map[str
 	return err
 }
 
-// restoreStep releases and observes one restore or verify step, bound to the target through its profile.
-func (r *Runner) restoreStep(ctx context.Context, restore *unstructured.Unstructured, c enrollment.CaptureCatalog, catalog []byte, proc restoreActions,
-	spec restoreSpec, evidence []procedure.Input, outputs targetOutputs, phase string, index int, action stepAction, status *restoreStatus) (bool, error) {
-	label := fmt.Sprintf("%s-%d", phase, index)
-	switch stepState(*status, label) {
-	case api.Succeeded:
-		return true, nil
-	case api.Failed:
-		return false, failure.Classed(failure.Class(stepReasonOf(*status, label)), fmt.Errorf("%s failed", label))
-	}
+// restoreGroup releases and observes one group of restore or verify steps in one Job, bound to the target through its
+// profile: steps of one binding (groupSteps).
+func (r *Runner) restoreGroup(ctx context.Context, restore *unstructured.Unstructured, c enrollment.CaptureCatalog, catalog []byte, proc restoreActions,
+	spec restoreSpec, evidence []procedure.Input, outputs targetOutputs, phase string, g stepGroupRange, actions []stepAction, status *restoreStatus) (bool, error) {
 	var profile profileSpec
 	if err := api.Decode(c.Profile.Object, &profile, "spec"); err != nil {
 		return false, err
@@ -985,24 +983,13 @@ func (r *Runner) restoreStep(ctx context.Context, restore *unstructured.Unstruct
 			scalars["target."+b] = v
 		}
 	}
-	request := map[string]any{"phase": phase, "stepIndex": index, "runID": string(restore.GetUID()), "timeout": r.StepDeadline.String(), "recoveryPointID": spec.RecoveryPointRef.ID}
-	if len(scalars) > 0 {
-		request["scalars"] = scalars
-	}
-	if action.Stdin != nil {
-		artifact := proc.Artifacts[action.Stdin.Artifact]
-		i := slices.IndexFunc(evidence, func(e procedure.Input) bool { return e.Path == artifact.Path })
-		if i < 0 {
-			return false, failure.Classed(failure.InvalidDeclaration, fmt.Errorf("the point holds no evidence of %s", artifact.Path))
-		}
-		request["fileEvidence"] = map[string]any{action.Stdin.Artifact: map[string]any{"bytes": evidence[i].Bytes, "digest": evidence[i].Digest}}
-	}
 	var binding *Binding
-	if action.Bind != "" {
-		b, ok := profile.Bindings[action.Bind]
+	var inherit []string
+	if bind := actions[g.Start].Bind; bind != "" {
+		b, ok := profile.Bindings[bind]
 		secret, found := outputs.Secrets[b.From]
 		if !ok || !found || b.ConfigRef == "" {
-			return false, failure.Classed(failure.InvalidDeclaration, fmt.Errorf("binding %s names no target connection", action.Bind))
+			return false, failure.Classed(failure.InvalidDeclaration, fmt.Errorf("binding %s names no target connection", bind))
 		}
 		obj, err := r.Platform.Resource(Formats).Get(ctx, b.ConfigRef, metav1.GetOptions{})
 		if err != nil {
@@ -1012,34 +999,33 @@ func (r *Runner) restoreStep(ctx context.Context, restore *unstructured.Unstruct
 		if err := api.Decode(obj.Object, &format, "spec"); err != nil {
 			return false, err
 		}
-		binding = &Binding{Name: action.Bind, Secret: secret.Name, Keys: secret.Keys, Env: format.Env}
-		if len(format.Env) > 0 {
-			request["inheritEnv"] = slices.Sorted(maps.Keys(format.Env))
+		binding = &Binding{Name: bind, Secret: secret.Name, Keys: secret.Keys, Env: format.Env}
+		inherit = slices.Sorted(maps.Keys(format.Env))
+	}
+	release := stepRelease{
+		Owner: restore, Name: shortName(string(restore.GetUID()), fmt.Sprintf("%s%d", phase[:1], g.Start+1)), RunVolume: runVolumeName(restore), Binding: binding,
+	}
+	for i := g.Start; i < g.End; i++ {
+		action, index := actions[i], i+1
+		request := map[string]any{"phase": phase, "stepIndex": index, "runID": string(restore.GetUID()), "timeout": r.StepDeadline.String(), "recoveryPointID": spec.RecoveryPointRef.ID}
+		if len(scalars) > 0 {
+			request["scalars"] = scalars
 		}
+		if action.Stdin != nil {
+			artifact := proc.Artifacts[action.Stdin.Artifact]
+			i := slices.IndexFunc(evidence, func(e procedure.Input) bool { return e.Path == artifact.Path })
+			if i < 0 {
+				return false, failure.Classed(failure.InvalidDeclaration, fmt.Errorf("the point holds no evidence of %s", artifact.Path))
+			}
+			request["fileEvidence"] = map[string]any{action.Stdin.Artifact: map[string]any{"bytes": evidence[i].Bytes, "digest": evidence[i].Digest}}
+		}
+		if len(inherit) > 0 {
+			request["inheritEnv"] = inherit
+		}
+		label := fmt.Sprintf("%s-%d", phase, index)
+		release.Steps = append(release.Steps, releaseStep{Label: label, Attempt: label, Request: request})
 	}
-	name := shortName(string(restore.GetUID()), fmt.Sprintf("%s%d", phase[:1], index))
-	// releasing is idempotent and the step's document deterministic: every pass gets the same digest back
-	released, err := r.release(ctx, c, catalog, stepRelease{
-		Owner: restore, Name: name, Label: label, Attempt: label, RunVolume: runVolumeName(restore), Request: request, Binding: binding,
-	})
-	if err != nil {
-		return false, err
-	}
-	if stepState(*status, label) == "" {
-		setStep(status, label, api.Running, "", r.Now())
-	}
-	setStepReplacements(status, label, released.Runtime)
-	step := StepStatus{Job: name, Digest: released.Digest, Attempts: stepAttempts(*status, label)}
-	done, err := r.observe(ctx, restore, label, &step)
-	setAttempts(status, label, step.Attempts)
-	if err != nil || !done {
-		return false, err
-	}
-	if step.State == StepFailed {
-		return false, failStep(status, label, failure.Class(step.Reason), errors.New(step.Message), r.Now())
-	}
-	setStep(status, label, api.Succeeded, "", r.Now())
-	return true, nil
+	return r.runRestoreGroup(ctx, restore, c, catalog, release, status, func(int, StepStatus) (string, error) { return "", nil })
 }
 
 // stopRestore honours a person's stop of a running procedure Restore: it removes the Jobs its steps run in, ends the

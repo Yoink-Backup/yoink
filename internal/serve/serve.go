@@ -36,15 +36,15 @@ import (
 )
 
 // Commands are the in-cluster commands' names.
-var Commands = []string{"broker", "worker", "install", "copier", "reader", "web", "restore-admission", "enrollment", "coordinator", "procedure-step", "procedure-claim", "procedure-dispatch", "freeze-capture", "prepare-step", "materialize-runtime", "isolation-check", "archive-drill", "point-files", "point-record", "api"}
+var Commands = []string{"broker", "worker", "install", "copier", "reader", "web", "restore-admission", "enrollment", "coordinator", "procedure-step", "procedure-done", "procedure-claim", "procedure-dispatch", "freeze-capture", "prepare-step", "materialize-runtime", "isolation-check", "archive-drill", "point-files", "point-record", "api"}
 
 // Subcommands are the commands whose first argument names what they do, each with its own flags.
 var Subcommands = map[string][]string{
 	"worker": {"seal", "fetch", "materialize"},
 }
 
-// Flagless are the commands that take no flags but arguments alone; `yoink check-deployment` never runs them.
-var Flagless = []string{"install"}
+// Flagless are the commands that take no flags, only arguments or none; `yoink check-deployment` never runs them.
+var Flagless = []string{"install", "procedure-done"}
 
 // DeploymentFiles are, per in-cluster command, the flags that name a file the deployment gives it, each with the check
 // the command runs on that file when it starts. `yoink check-deployment` runs it on the file the deployment renders,
@@ -85,6 +85,7 @@ const Usage = `  broker     [options]                      the broker: grants fo
   procedure-claim [options]                 claim one authorized Kubernetes step from its trusted init container
   materialize-runtime [options]             stage the approved runtime from its ordered registry and retained sources
   procedure-step --digest <sha256>          run a frozen native step inside its isolated tool container
+  procedure-done                            end a step Pod whose init containers ran its steps
   isolation-check --endpoint <name>=<host:port> [options]   prove from inside a restore test's target that it reaches nothing
   install    <path>                         copy this program to <path>, for an engine's image
   restore-admission [options]               validate isolated procedure restore requests as the API caller
@@ -128,6 +129,8 @@ func Main(ctx context.Context, args []string, stderr io.Writer, version string) 
 		err = materializeRuntime(ctx, args[1:], os.Stdout, stderr)
 	case "procedure-step":
 		err = runProcedureStep(ctx, args[1:])
+	case "procedure-done":
+		err = procedureDone(args[1:])
 	case "isolation-check":
 		err = runIsolationCheck(ctx, args[1:], os.Stdout, os.Getenv, nil)
 	case "restore-admission":

@@ -127,7 +127,7 @@ func TestADrillFetchesStartsTheTargetRunsItsStepsAndRemovesTheTarget(t *testing.
 		raw, _ := json.Marshal(map[string]any{"result": result})
 		if _, err := e.kube.CoreV1().Pods(ns).Create(t.Context(), &core.Pod{
 			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: job + "-pod", Labels: podLabels(j)},
-			Status:     core.PodStatus{ContainerStatuses: []core.ContainerStatus{{Name: container, State: core.ContainerState{Terminated: &core.ContainerStateTerminated{Message: string(raw)}}}}},
+			Status:     core.PodStatus{ContainerStatuses: []core.ContainerStatus{{Name: stepContainer(j, container), State: core.ContainerState{Terminated: &core.ContainerStateTerminated{Message: string(raw)}}}}},
 		}, metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
@@ -141,7 +141,7 @@ func TestADrillFetchesStartsTheTargetRunsItsStepsAndRemovesTheTarget(t *testing.
 		if err != nil {
 			t.Fatal(err)
 		}
-		return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(cm.Data[planFile])))
+		return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(stepPlan(cm))))
 	}
 	uid := string(restore.GetUID())
 
@@ -176,7 +176,7 @@ func TestADrillFetchesStartsTheTargetRunsItsStepsAndRemovesTheTarget(t *testing.
 	reconcile()
 	restoreJob := shortName(uid, "r1")
 	plan, err := e.kube.CoreV1().ConfigMaps(ns).Get(t.Context(), restoreJob, metav1.GetOptions{})
-	if err != nil || !strings.Contains(plan.Data[planFile], `"target.database":"restored"`) || !strings.Contains(plan.Data[planFile], point) {
+	if err != nil || !strings.Contains(stepPlan(plan), `"target.database":"restored"`) || !strings.Contains(stepPlan(plan), point) {
 		t.Fatalf("restore step plan must pin the target and the point: %v", err)
 	}
 	released, _ := e.kube.BatchV1().Jobs(ns).Get(t.Context(), restoreJob, metav1.GetOptions{})

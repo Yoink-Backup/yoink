@@ -237,7 +237,7 @@ func TestCaptureRunChainsStepsThroughTheDispatcherAndSurvivesRestarts(t *testing
 		raw, _ := json.Marshal(map[string]any{"result": result})
 		if _, err := kube.CoreV1().Pods("shop").Create(t.Context(), &core.Pod{
 			ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: step.Job + "-pod", Labels: podLabels(job)},
-			Status:     core.PodStatus{ContainerStatuses: []core.ContainerStatus{{Name: container, State: core.ContainerState{Terminated: &core.ContainerStateTerminated{Message: string(raw)}}}}},
+			Status:     core.PodStatus{ContainerStatuses: []core.ContainerStatus{{Name: stepContainer(job, container), State: core.ContainerState{Terminated: &core.ContainerStateTerminated{Message: string(raw)}}}}},
 		}, metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
@@ -246,7 +246,10 @@ func TestCaptureRunChainsStepsThroughTheDispatcherAndSurvivesRestarts(t *testing
 			t.Fatal(err)
 		}
 	}
-	finish := func(step StepStatus, result any) { t.Helper(); finishAs("step", step, result) }
+	finish := func(step StepStatus, result any) {
+		t.Helper()
+		finishAs(fmt.Sprintf("capture-%d", step.Index), step, result)
+	}
 
 	// the Job controller updates a new Job right after its creation: the first release meets a conflict
 	conflicted := false
@@ -290,7 +293,7 @@ func TestCaptureRunChainsStepsThroughTheDispatcherAndSurvivesRestarts(t *testing
 		t.Fatalf("after step 1: %+v", s)
 	}
 	plan, err := kube.CoreV1().ConfigMaps("shop").Get(t.Context(), s.Steps[1].Job, metav1.GetOptions{})
-	if err != nil || !strings.Contains(plan.Data[planFile], `"bytes":4711`) {
+	if err != nil || !strings.Contains(stepPlan(plan), `"bytes":4711`) {
 		t.Fatalf("step 2 must read step 1's pinned output: %v", err)
 	}
 	finish(s.Steps[1], map[string]any{"stepDigest": s.Steps[1].Digest})
@@ -348,7 +351,7 @@ func TestCaptureRunFailsOnAForeignResult(t *testing.T) {
 	raw, _ := json.Marshal(map[string]any{"result": map[string]any{"stepDigest": "sha256:" + strings.Repeat("0", 64)}})
 	_, _ = kube.CoreV1().Pods("shop").Create(t.Context(), &core.Pod{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: "p", Labels: podLabels(job)},
-		Status:     core.PodStatus{ContainerStatuses: []core.ContainerStatus{{Name: "step", State: core.ContainerState{Terminated: &core.ContainerStateTerminated{Message: string(raw)}}}}},
+		Status:     core.PodStatus{ContainerStatuses: []core.ContainerStatus{{Name: "capture-1", State: core.ContainerState{Terminated: &core.ContainerStateTerminated{Message: string(raw)}}}}},
 	}, metav1.CreateOptions{})
 	job.Status.Conditions = []batch.JobCondition{{Type: batch.JobComplete, Status: core.ConditionTrue}}
 	_, _ = kube.BatchV1().Jobs("shop").UpdateStatus(t.Context(), job, metav1.UpdateOptions{})

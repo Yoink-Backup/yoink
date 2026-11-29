@@ -380,7 +380,8 @@ func rawObject(object map[string]any) string {
 }
 
 // stepJobs reads what the cluster still holds of a procedure run's steps: its Jobs (labelled with the run's UID) by
-// step, oldest attempt first.
+// step, oldest attempt first. A Job that runs a group of steps, each in an init container named after it, stands for
+// each of them; a platform Job for the step its label names.
 func stepJobs(ctx context.Context, client kubernetes.Interface, namespace, uid string) (map[string][]batch.Job, error) {
 	list, err := client.BatchV1().Jobs(namespace).List(ctx, meta.ListOptions{LabelSelector: labelRun + "=" + uid})
 	if err != nil {
@@ -391,12 +392,29 @@ func stepJobs(ctx context.Context, client kubernetes.Interface, namespace, uid s
 		if owner := meta.GetControllerOf(&j); owner == nil || string(owner.UID) != uid {
 			continue
 		}
-		byStep[j.Labels[api.Key("step")]] = append(byStep[j.Labels[api.Key("step")]], j)
+		steps := stepContainers(j.Spec.Template.Spec)
+		if len(steps) == 0 {
+			steps = []string{j.Labels[api.Key("step")]}
+		}
+		for _, step := range steps {
+			byStep[step] = append(byStep[step], j)
+		}
 	}
 	for _, jobs := range byStep {
 		slices.SortFunc(jobs, func(a, b batch.Job) int { return a.CreationTimestamp.Compare(b.CreationTimestamp.Time) })
 	}
 	return byStep, nil
+}
+
+// stepContainers are the names of a Pod's init containers that run a procedure step, each named after its step.
+func stepContainers(p core.PodSpec) []string {
+	var names []string
+	for _, c := range p.InitContainers {
+		if len(c.Args) > 0 && c.Args[0] == "procedure-step" {
+			names = append(names, c.Name)
+		}
+	}
+	return names
 }
 
 // labelRun is the label the coordinator puts on every Job of a run: the run's UID.
@@ -448,6 +466,9 @@ func (s *stepView) attempts(ctx context.Context, client kubernetes.Interface, na
 		return
 	}
 	container := newest.Spec.Containers[0].Name
+	if slices.Contains(stepContainers(newest.Spec), s.Key) {
+		container = s.Key
+	}
 	lines := int64(300)
 	stream, err := client.CoreV1().Pods(namespace).GetLogs(newest.Name, &core.PodLogOptions{Container: container, Timestamps: true, TailLines: &lines}).Stream(ctx)
 	if err != nil {

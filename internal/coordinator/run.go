@@ -242,50 +242,78 @@ func (r *Runner) Reconcile(ctx context.Context, backup *unstructured.Unstructure
 		status.Phase, status.Message = PhaseCaptured, "every capture step succeeded; sealing the point"
 		return r.writeStatus(ctx, backup, status)
 	}
-	i := slices.IndexFunc(status.Steps, func(s StepStatus) bool { return s.Phase == "capture" && s.Index == index })
-	if i < 0 {
-		status.Steps = append(status.Steps, StepStatus{Phase: "capture", Index: index, Attempt: 1, Job: runName(backup.GetUID(), index, 1), State: StepPrepared})
-		i = len(status.Steps) - 1
+	traits, err := actionTraits("capture", proc.Actions.Capture, StepServiceAccount)
+	if err != nil {
+		return r.fail(ctx, backup, status, declaration(err))
+	}
+	// the step runs in one Pod with the steps around it that share its security context
+	g := groupOf(groupSteps(traits), index-1)
+	job := runName(backup.GetUID(), g.Start+1, 1)
+	added := false
+	for i := g.Start + 1; i <= g.End; i++ {
+		if !slices.ContainsFunc(status.Steps, func(s StepStatus) bool { return s.Phase == "capture" && s.Index == i }) {
+			status.Steps = append(status.Steps, StepStatus{Phase: "capture", Index: i, Attempt: 1, Job: job, State: StepPrepared})
+			added = true
+		}
+	}
+	if added {
 		if err := r.writeStatus(ctx, backup, status); err != nil {
 			return err
 		}
 	}
-	step := &status.Steps[i]
-	switch step.State {
-	case StepPrepared:
-		if err := r.prepare(ctx, backup, c, catalog, proc, status.Steps, step); err != nil {
+	var members []*StepStatus
+	for i := range status.Steps {
+		if s := &status.Steps[i]; s.Phase == "capture" && s.Index > g.Start && s.Index <= g.End {
+			members = append(members, s)
+		}
+	}
+	slices.SortFunc(members, func(a, b *StepStatus) int { return a.Index - b.Index })
+	if members[0].State == StepPrepared {
+		if err := r.prepare(ctx, backup, c, catalog, proc, status.Steps, members); err != nil {
 			if transient(err) {
-				// every object of the step is stored before it is used: the next pass continues with the same ones
-				return fmt.Errorf("capture step %d: %w", index, err)
+				// every object of the steps is stored before it is used: the next pass continues with the same ones
+				return fmt.Errorf("capture steps %d-%d: %w", g.Start+1, g.End, err)
 			}
-			step.failed(classOf(err, failure.PlatformError), err.Error(), r.Now())
-			return r.fail(ctx, backup, status, failure.Classed(failure.Class(step.Reason), fmt.Errorf("capture step %d: %w", index, err)))
+			class := classOf(err, failure.PlatformError)
+			for _, m := range members {
+				m.failed(class, err.Error(), r.Now())
+			}
+			return r.fail(ctx, backup, status, failure.Classed(class, fmt.Errorf("capture step %d: %w", members[0].Index, err)))
 		}
 		released := metav1.NewTime(r.Now())
-		step.State, step.StartedAt = StepReleased, &released
-		return r.writeStatus(ctx, backup, status)
-	case StepReleased:
-		seen := slices.Clone(step.Attempts)
-		done, err := r.observe(ctx, backup, fmt.Sprintf("capture-%d", step.Index), step)
-		if err != nil {
-			return err
-		}
-		if !done {
-			if reflect.DeepEqual(seen, step.Attempts) {
-				return nil
-			}
-			return r.writeStatus(ctx, backup, status)
-		}
-		// what the step was granted ends with the step, not with its retained Job
-		if err := r.releaseGranted(ctx, ns, step.Job); err != nil {
-			return err
-		}
-		if step.State == StepFailed {
-			return r.fail(ctx, backup, status, failure.Classed(failure.Class(step.Reason), fmt.Errorf("capture step %d: %s", index, step.Message)))
+		for _, m := range members {
+			m.State, m.StartedAt = StepReleased, &released
 		}
 		return r.writeStatus(ctx, backup, status)
 	}
-	return nil
+	seen := make([]StepStatus, len(members))
+	for i, m := range members {
+		seen[i] = *m
+	}
+	labels := make([]string, len(members))
+	for i, m := range members {
+		labels[i] = fmt.Sprintf("capture-%d", m.Index)
+	}
+	done, err := r.observe(ctx, backup, job, labels, members)
+	if err != nil {
+		return err
+	}
+	if !done {
+		if slices.EqualFunc(seen, members, func(a StepStatus, b *StepStatus) bool { return reflect.DeepEqual(a, *b) }) {
+			return nil
+		}
+		return r.writeStatus(ctx, backup, status)
+	}
+	// what the steps were granted ends with their Job's run, not with the retained Job
+	if err := r.releaseGranted(ctx, ns, job); err != nil {
+		return err
+	}
+	for _, m := range members {
+		if m.State == StepFailed {
+			return r.fail(ctx, backup, status, failure.Classed(failure.Class(m.Reason), fmt.Errorf("capture step %d: %s", m.Index, m.Message)))
+		}
+	}
+	return r.writeStatus(ctx, backup, status)
 }
 
 type procedureSpec struct {
@@ -298,9 +326,7 @@ type procedureSpec struct {
 		Path string `json:"path"`
 	} `json:"artifacts"`
 	Actions struct {
-		Capture []struct {
-			Bind string `json:"bind"`
-		} `json:"capture"`
+		Capture []json.RawMessage `json:"capture"`
 	} `json:"actions"`
 }
 
@@ -415,10 +441,17 @@ func (r *Runner) ensureClaimAccount(ctx context.Context, ns, account string) err
 	return nil
 }
 
-// prepare freezes the step, creates its suspended Job and credential, and releases it through the dispatcher.
-func (r *Runner) prepare(ctx context.Context, backup *unstructured.Unstructured, c enrollment.CaptureCatalog, catalog []byte, proc procedureSpec, done []StepStatus, step *StepStatus) error {
+// prepare freezes a group of capture steps, creates their suspended Job and credential, and releases it through the
+// dispatcher. The steps share their binding: groupSteps joins only steps of one.
+func (r *Runner) prepare(ctx context.Context, backup *unstructured.Unstructured, c enrollment.CaptureCatalog, catalog []byte, proc procedureSpec, done []StepStatus, members []*StepStatus) error {
 	ns := backup.GetNamespace()
-	action := proc.Actions.Capture[step.Index-1]
+	job := members[0].Job
+	var action struct {
+		Bind string `json:"bind"`
+	}
+	if err := json.Unmarshal(proc.Actions.Capture[members[0].Index-1], &action); err != nil {
+		return declaration(err)
+	}
 	var granted *grantedBinding
 	if action.Bind != "" {
 		b, ok := proc.CaptureBindings[action.Bind]
@@ -430,13 +463,9 @@ func (r *Runner) prepare(ctx context.Context, backup *unstructured.Unstructured,
 			return declaration(err)
 		}
 		ref := bindingRef{From: b.From, GrantRef: b.GrantRef, ConfigRef: b.ConfigRef}
-		if granted, err = r.grantBinding(ctx, ns, step.Job, action.Bind, ref, source, r.sourceUID(c, b.From)); err != nil {
+		if granted, err = r.grantBinding(ctx, ns, job, action.Bind, ref, source, r.sourceUID(c, b.From)); err != nil {
 			return err
 		}
-	}
-	request := map[string]any{"phase": "capture", "stepIndex": step.Index, "runID": string(backup.GetUID()), "timeout": r.StepDeadline.String()}
-	if granted != nil && len(granted.Binding.Env) > 0 {
-		request["inheritEnv"] = slices.Sorted(maps.Keys(granted.Binding.Env))
 	}
 	scalars, evidence := map[string]string{}, map[string]map[string]any{}
 	for _, d := range done {
@@ -454,33 +483,49 @@ func (r *Runner) prepare(ctx context.Context, backup *unstructured.Unstructured,
 			}
 		}
 	}
-	if len(scalars) > 0 {
-		request["scalars"] = scalars
+	release := stepRelease{Owner: backup, Name: job, RunVolume: runVolumeName(backup), Granted: granted}
+	for _, m := range members {
+		request := map[string]any{"phase": "capture", "stepIndex": m.Index, "runID": string(backup.GetUID()), "timeout": r.StepDeadline.String()}
+		if granted != nil && len(granted.Binding.Env) > 0 {
+			request["inheritEnv"] = slices.Sorted(maps.Keys(granted.Binding.Env))
+		}
+		if len(scalars) > 0 {
+			request["scalars"] = scalars
+		}
+		if len(evidence) > 0 {
+			request["fileEvidence"] = evidence
+		}
+		label := fmt.Sprintf("capture-%d", m.Index)
+		release.Steps = append(release.Steps, releaseStep{Label: label, Attempt: fmt.Sprintf("capture-%d-%d", m.Index, m.Attempt), Request: request})
 	}
-	if len(evidence) > 0 {
-		request["fileEvidence"] = evidence
+	released, err := r.release(ctx, c, catalog, release)
+	for i, rs := range released {
+		members[i].Digest = rs.Digest
 	}
-	released, err := r.release(ctx, c, catalog, stepRelease{
-		Owner: backup, Name: step.Job, Label: fmt.Sprintf("capture-%d", step.Index), Attempt: fmt.Sprintf("capture-%d-%d", step.Index, step.Attempt),
-		RunVolume: runVolumeName(backup), Request: request, Granted: granted,
-	})
-	step.Digest = released.Digest
 	return err
 }
 
-// stepRelease is one frozen step to release: the run that owns its plan and Job, its request and what binds it.
+// stepRelease is a group of frozen steps to release in one Job: the run that owns their plan and Job, the Job's name
+// (also its plan's, ticket's and approval's), each step's request, and what binds them all.
 type stepRelease struct {
-	Owner                *unstructured.Unstructured
-	Name, Label, Attempt string
-	RunVolume            string
-	Request              map[string]any
-	// Binding binds a restore or verify step to its target; Granted is a capture or prepare step's granted binding,
-	// whose copies are issued once its Job exists.
+	Owner     *unstructured.Unstructured
+	Name      string
+	RunVolume string
+	Steps     []releaseStep
+	// Binding binds restore or verify steps to their target; Granted is capture, prepare or into steps' granted
+	// binding, whose copies are issued once their Job exists.
 	Binding *Binding
 	Granted *grantedBinding
-	// Account runs the step, yoink-step unless set (a prepare step's yoink-prepare); SubjectUID is the binding
-	// source's UID its grant pins, the catalog's subject unless set (a prepare step's: the store as it is now).
+	// Account runs the steps, yoink-step unless set (prepare steps' yoink-prepare); SubjectUID is the binding source's
+	// UID their grant pins, the catalog's subject unless set (prepare steps': the store as it is now).
 	Account, SubjectUID string
+}
+
+// releaseStep is one step of a stepRelease: its label (capture-1, also its container's name), its attempt directory
+// and its request.
+type releaseStep struct {
+	Label, Attempt string
+	Request        map[string]any
 }
 
 // releasedStep is a released step's digest, which its result must carry, and the runtime it runs in place of the frozen
@@ -490,48 +535,64 @@ type releasedStep struct {
 	Runtime *api.StepRuntime
 }
 
-// release prepares a step from the frozen catalog, creates its plan and suspended Job, stores its approval in the
-// journal and releases it through the dispatcher. Every object is stored before it is used, so a retry continues with
-// the same ones. It returns the step's digest, which its result must carry.
-func (r *Runner) release(ctx context.Context, c enrollment.CaptureCatalog, catalog []byte, s stepRelease) (releasedStep, error) {
-	rawRequest, err := json.Marshal(s.Request)
-	if err != nil {
-		return releasedStep{}, err
-	}
+// release prepares a group of steps from the frozen catalog, creates their plan and suspended Job, stores its approval
+// in the journal and releases it through the dispatcher. Every object is stored before it is used, so a retry continues
+// with the same ones. It returns each step's digest, which its result must carry, as far as it got.
+func (r *Runner) release(ctx context.Context, c enrollment.CaptureCatalog, catalog []byte, s stepRelease) ([]releasedStep, error) {
 	replacements, err := r.runtimeReplacements(ctx, c)
 	if err != nil {
-		return releasedStep{}, err
-	}
-	doc, stepDigest, err := procedure.Prepare(catalog, digest(catalog), rawRequest, replacements)
-	if err != nil {
-		return releasedStep{}, declaration(err)
-	}
-	released := releasedStep{Digest: stepDigest}
-	frozen, err := procedure.Inspect(doc, stepDigest)
-	if err != nil {
-		return released, declaration(err)
-	}
-	// the step's writable directories are mounts of the same container as its binding's
-	if b := s.binding(); b != nil {
-		if err := distinctMounts(b, frozen.WritablePaths...); err != nil {
-			return released, declaration(err)
-		}
-	}
-	if err := r.ensurePlan(ctx, s.Owner, s.Name, planData(doc, frozen.Files)); err != nil {
-		return released, err
+		return nil, err
 	}
 	runtimes := slices.Clone(c.Runtimes)
 	for _, rp := range replacements {
 		runtimes = append(runtimes, rp.Runtime)
 	}
-	image, err := runtimeImage(runtimes, frozen.RuntimeDigest)
-	if err != nil {
-		return released, declaration(err)
+	var released []releasedStep
+	var frozenSteps []procedure.Step
+	var approved []dispatch.ApprovedStep
+	var jobSteps []JobStep
+	plan := map[string]string{}
+	for _, st := range s.Steps {
+		rawRequest, err := json.Marshal(st.Request)
+		if err != nil {
+			return released, err
+		}
+		doc, stepDigest, err := procedure.Prepare(catalog, digest(catalog), rawRequest, replacements)
+		if err != nil {
+			return released, declaration(err)
+		}
+		frozen, err := procedure.Inspect(doc, stepDigest)
+		if err != nil {
+			return released, declaration(err)
+		}
+		// the step's writable directories are mounts of the same container as its binding's
+		if b := s.binding(); b != nil {
+			if err := distinctMounts(b, frozen.WritablePaths...); err != nil {
+				return released, declaration(err)
+			}
+		}
+		image, err := runtimeImage(runtimes, frozen.RuntimeDigest)
+		if err != nil {
+			return released, declaration(err)
+		}
+		resources, err := stepBounds(frozen, r.StepResources)
+		if err != nil {
+			return released, declaration(err)
+		}
+		released = append(released, releasedStep{Digest: stepDigest, Runtime: stepRuntime(doc, frozen.RuntimeDigest, replacements)})
+		frozenSteps = append(frozenSteps, frozen)
+		approved = append(approved, dispatch.ApprovedStep{Container: st.Label, Step: doc, StepDigest: stepDigest})
+		jobSteps = append(jobSteps, JobStep{
+			Container: st.Label, RuntimeImage: image, StepDigest: stepDigest, Attempt: st.Attempt, Resources: resources,
+			WritablePaths: frozen.WritablePaths, Files: frozen.Files,
+		})
+		maps.Copy(plan, planData(st.Label, doc, frozen.Files))
 	}
-	released.Runtime = stepRuntime(doc, frozen.RuntimeDigest, replacements)
-	resources, err := stepBounds(frozen, r.StepResources)
-	if err != nil {
-		return released, declaration(err)
+	if len(jobSteps) == 0 {
+		return released, errors.New("a release needs a step")
+	}
+	if err := r.ensurePlan(ctx, s.Owner, s.Name, plan); err != nil {
+		return released, err
 	}
 	account := cmp.Or(s.Account, StepServiceAccount)
 	// the DataSet's name lets a namespace's network policies give its steps what they reach, and no other DataSet's
@@ -539,22 +600,21 @@ func (r *Runner) release(ctx context.Context, c enrollment.CaptureCatalog, catal
 	if errs := validation.IsValidLabelValue(dataSet); len(errs) != 0 {
 		return released, declaration(fmt.Errorf("DataSet name %q cannot label its steps: %s", dataSet, strings.Join(errs, "; ")))
 	}
-	job, err := r.ensureJob(ctx, StepJob{
+	spec := StepJob{
 		Namespace: s.Owner.GetNamespace(), Name: s.Name, Owner: owner(s.Owner), ServiceAccount: account,
-		Labels:        map[string]string{api.Key("run"): string(s.Owner.GetUID()), api.Key("step"): s.Label, api.Key("data-set"): dataSet},
-		PlatformImage: r.PlatformImage, RuntimeImage: image, StepDigest: stepDigest, PlanConfigMap: s.Name,
-		Journal: r.Journal, Ticket: s.Name, RunVolumeClaim: s.RunVolume, Attempt: s.Attempt,
-		Deadline: r.StepDeadline, Binding: s.binding(), Resources: resources, WritablePaths: frozen.WritablePaths,
-		Files: frozen.Files,
-	})
+		Labels:        map[string]string{api.Key("run"): string(s.Owner.GetUID()), api.Key("step"): s.Steps[0].Label, api.Key("data-set"): dataSet},
+		PlatformImage: r.PlatformImage, PlanConfigMap: s.Name, Journal: r.Journal, Ticket: s.Name, RunVolumeClaim: s.RunVolume,
+		Deadline: r.StepDeadline, Binding: s.binding(), Steps: jobSteps,
+	}
+	job, err := r.ensureJob(ctx, spec)
 	if err != nil {
 		return released, err
 	}
 	approval := dispatch.Approval{
 		Version: 1, Cluster: r.Cluster, SubjectUID: cmp.Or(s.SubjectUID, string(c.SubjectUID)), Job: *job, Journal: r.Journal, Ticket: s.Name,
-		Step: doc, StepDigest: stepDigest, ExpiresAt: r.Now().Add(10 * time.Minute).UTC(),
+		Steps: approved, StepDigest: spec.Digest(), ExpiresAt: r.Now().Add(10 * time.Minute).UTC(),
 	}
-	switch frozen.Phase {
+	switch frozenSteps[0].Phase {
 	case "capture":
 		approval.CaptureInputs = c.Inputs
 	case "prepare", "restore", "verify", "into":
@@ -565,7 +625,7 @@ func (r *Runner) release(ctx context.Context, c enrollment.CaptureCatalog, catal
 		approval.Identity = &identity
 	}
 	if g := s.Granted; g != nil {
-		pins, err := r.issue(ctx, g, job, stepDigest)
+		pins, err := r.issue(ctx, g, job, approval.StepDigest)
 		if err != nil {
 			return released, err
 		}
@@ -586,16 +646,16 @@ func (r *Runner) release(ctx context.Context, c enrollment.CaptureCatalog, catal
 	if err := json.Unmarshal(raw, &stored); err != nil {
 		return released, err
 	}
-	if err := stored.Validate(frozen); err != nil {
+	if err := stored.Validate(frozenSteps); err != nil {
 		return released, err
 	}
 	resolve := func(ctx context.Context, namespace, name string) (enrollment.RestoreSource, error) {
-		if frozen.Phase == "capture" {
+		if frozenSteps[0].Phase == "capture" {
 			return r.Registrations.CaptureSubject(ctx, namespace, name, stored.CaptureInputs)
 		}
 		return r.Registrations.RestoreSubject(ctx, namespace, name)
 	}
-	return released, stored.Release(ctx, r.Kube, digest(raw), frozen, resolve, r.Now)
+	return released, stored.Release(ctx, r.Kube, digest(raw), frozenSteps, resolve, r.Now)
 }
 
 // binding is the step's binding: its granted one, or its target's.
@@ -771,12 +831,13 @@ func runtimeImage(runtimes []*unstructured.Unstructured, digest string) (string,
 	return "", errors.New("the frozen runtime names no registry source for its image")
 }
 
-// planData is a step's plan: its document and its runtime's files, each under its own key (FileKey).
-func planData(doc []byte, files *procedure.Files) map[string]string {
-	data := map[string]string{planFile: string(doc)}
+// planData is a step's part of its group's plan: its document (PlanKey) and its runtime's files, each under its own
+// key (FileKey).
+func planData(container string, doc []byte, files *procedure.Files) map[string]string {
+	data := map[string]string{PlanKey(container): string(doc)}
 	if files != nil {
 		for name, content := range files.Items {
-			data[FileKey(name)] = content
+			data[FileKey(container, name)] = content
 		}
 	}
 	return data
@@ -878,49 +939,66 @@ func (r *Runner) withdrawExpiredApproval(ctx context.Context, job *batch.Job, na
 	return ignoreGone(r.Kube.CoreV1().Secrets(r.Journal).Delete(ctx, stored.Name, metav1.DeleteOptions{}))
 }
 
-// observe reads a released step's Job and brings its attempts up to date. A finished step's result comes from its
-// container's termination message, and the logs of its ended attempts are kept (keepLogs).
-func (r *Runner) observe(ctx context.Context, run *unstructured.Unstructured, label string, step *StepStatus) (bool, error) {
-	job, err := r.Kube.BatchV1().Jobs(run.GetNamespace()).Get(ctx, step.Job, metav1.GetOptions{})
+// observe reads a released group's Job and brings each of its steps (labels[i] is steps[i]'s, also its container's
+// name) up to date: its attempts, the attempts of its own container in the group's Pods, and once its container ended,
+// its result from that container's termination message. The logs of ended attempts are kept (keepLogs). When the Job
+// failed, the step whose container failed or never ended fails, and the steps after it end as never run. It reports
+// whether every step has ended.
+func (r *Runner) observe(ctx context.Context, run *unstructured.Unstructured, name string, labels []string, steps []*StepStatus) (bool, error) {
+	job, err := r.Kube.BatchV1().Jobs(run.GetNamespace()).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		return false, err
 	}
-	pods, attempts, err := r.jobAttempts(ctx, job, step.Attempts)
+	pods, err := r.jobPods(ctx, job)
 	if err != nil {
 		return false, err
 	}
-	step.Attempts = attempts
-	if err := r.keepLogs(ctx, run, label, "step", attempts, false); err != nil {
-		return false, err
-	}
-	var finished, failed bool
+	finished, failed := jobDone(job)
 	var jobMessage string
-	for _, c := range job.Status.Conditions {
-		if c.Status != core.ConditionTrue {
+	if i := slices.IndexFunc(job.Status.Conditions, func(c batch.JobCondition) bool { return c.Type == batch.JobFailed && c.Status == core.ConditionTrue }); i >= 0 {
+		jobMessage = job.Status.Conditions[i].Message
+	}
+	var stoppedBy string
+	for i, step := range steps {
+		label := labels[i]
+		if step.State == StepSucceeded || step.State == StepFailed || step.State == StepStopped {
 			continue
 		}
-		switch c.Type {
-		case batch.JobComplete:
-			finished = true
-		case batch.JobFailed:
-			finished, failed = true, true
-			jobMessage = c.Message
+		step.Attempts = endAttempts(mergeStepAttempts(step.Attempts, pods, label), job)
+		if err := r.keepLogs(ctx, run, label, label, step.Attempts, false); err != nil {
+			return false, err
+		}
+		if stoppedBy != "" {
+			step.end(StepStopped, "not run: "+stoppedBy+" failed before it", r.Now())
+			continue
+		}
+		report, reportErr := reportOf(pods, label)
+		ended := containerEnded(pods, label)
+		switch {
+		case ended && reportErr == nil && report.Error == "" && containerSucceeded(pods, label):
+			step.succeeded(report, r.Now())
+			if step.State == StepFailed {
+				stoppedBy = label
+			}
+		case ended:
+			step.failed(stepClass(job, step.Attempts, report.Class, failure.PlatformError), failureOf(report, reportErr, cmp.Or(jobMessage, "the step's container failed")), r.Now())
+			stoppedBy = label
+		case finished && failed:
+			// the Pod ended before this step's container did: an earlier container of the Pod, or the Job's deadline
+			step.failed(stepClass(job, step.Attempts, "", failure.PlatformError), failureOf(report, reportErr, jobMessage), r.Now())
+			stoppedBy = label
+		case finished:
+			step.failed(failure.PlatformError, "the step's container left no report", r.Now())
+			stoppedBy = label
+		default:
+			return false, nil
 		}
 	}
-	if !finished {
-		return false, nil
-	}
-	report, err := reportOf(pods, "step")
-	switch {
-	case err != nil && failed:
-		step.failed(stepClass(job, step.Attempts, "", failure.PlatformError), failureOf(report, err, jobMessage), r.Now())
-		return true, nil
-	case err != nil:
-		return false, err
-	case report.Error != "" || failed:
-		step.failed(stepClass(job, step.Attempts, report.Class, failure.PlatformError), cmp.Or(report.Error, jobMessage), r.Now())
-		return true, nil
-	}
+	return true, nil
+}
+
+// succeeded ends a step whose container reported a result: it must be the frozen step's, else the step fails.
+func (s *StepStatus) succeeded(report api.StepReport, now time.Time) {
 	var result struct {
 		StepDigest string            `json:"stepDigest"`
 		Stdout     *procedure.Input  `json:"stdout,omitempty"`
@@ -929,22 +1007,46 @@ func (r *Runner) observe(ctx context.Context, run *unstructured.Unstructured, la
 	}
 	dec := json.NewDecoder(bytes.NewReader(report.Result))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&result); err != nil || result.StepDigest != step.Digest {
-		step.failed(failure.PlatformError, "step result does not belong to the frozen step", r.Now())
-		return true, nil
+	if err := dec.Decode(&result); err != nil || result.StepDigest != s.Digest {
+		s.failed(failure.PlatformError, "step result does not belong to the frozen step", now)
+		return
 	}
-	step.Stdout, step.Outputs, step.Secrets = result.Stdout, result.Outputs, result.Secrets
-	step.end(StepSucceeded, "", r.Now())
-	return true, nil
+	s.Stdout, s.Outputs, s.Secrets = result.Stdout, result.Outputs, result.Secrets
+	s.end(StepSucceeded, "", now)
 }
 
-// reportOf reads the report a Job's container left in its termination message. A container the runtime could not start
+// containerStatus is the newest status of a container of the Pods: an init container's or a regular one's.
+func containerStatus(pods []core.Pod, container string) *core.ContainerStatus {
+	var found *core.ContainerStatus
+	for _, p := range pods {
+		for _, s := range append(slices.Clone(p.Status.InitContainerStatuses), p.Status.ContainerStatuses...) {
+			if s.Name == container {
+				found = &s
+			}
+		}
+	}
+	return found
+}
+
+// containerEnded reports whether a container of the Pods ended.
+func containerEnded(pods []core.Pod, container string) bool {
+	s := containerStatus(pods, container)
+	return s != nil && s.State.Terminated != nil
+}
+
+// containerSucceeded reports whether a container of the Pods ended with exit code 0.
+func containerSucceeded(pods []core.Pod, container string) bool {
+	s := containerStatus(pods, container)
+	return s != nil && s.State.Terminated != nil && s.State.Terminated.ExitCode == 0
+}
+
+// reportOf reads the report a Job's container (an init container's or a regular one's) left in its termination message. A container the runtime could not start
 // (reason StartError or ContainerCannotRun) holds the runtime's refusal there instead, and a process that died before
 // writing its report may hold anything: both are reported in their own words, never as the JSON decoder's complaint.
 func reportOf(pods []core.Pod, container string) (api.StepReport, error) {
 	var report api.StepReport
 	for _, p := range pods {
-		for _, s := range p.Status.ContainerStatuses {
+		for _, s := range append(slices.Clone(p.Status.InitContainerStatuses), p.Status.ContainerStatuses...) {
 			if s.Name != container || s.State.Terminated == nil || s.State.Terminated.Message == "" {
 				continue
 			}

@@ -95,7 +95,7 @@ func TestACaptureStepGetsItsGrantedFilesTokenAndFrozenVolume(t *testing.T) {
 		volumes[v.Name] = v
 	}
 	mounts := map[string]core.VolumeMount{}
-	for _, m := range spec.Containers[0].VolumeMounts {
+	for _, m := range spec.InitContainers[2].VolumeMounts {
 		mounts[m.MountPath] = m
 	}
 	config, ok := mounts["/etc/tool"]
@@ -114,10 +114,10 @@ func TestACaptureStepGetsItsGrantedFilesTokenAndFrozenVolume(t *testing.T) {
 	if !source.ReadOnly || !volumes[source.Name].PersistentVolumeClaim.ReadOnly || volumes[source.Name].PersistentVolumeClaim.ClaimName != job+"-source" {
 		t.Fatalf("volume: %+v %+v", source, volumes[source.Name])
 	}
-	for _, c := range spec.InitContainers {
+	for _, c := range append(spec.InitContainers[:2:2], spec.Containers...) {
 		for _, m := range c.VolumeMounts {
 			if m.Name == tokenMount.Name {
-				t.Fatalf("init container %s mounts the granted token", c.Name)
+				t.Fatalf("platform container %s mounts the granted token", c.Name)
 			}
 		}
 	}

@@ -29,17 +29,16 @@ func TestStepDispatchReconcilesOnlyTheOriginalApproval(t *testing.T) {
 	job.Spec.Suspend, job.Spec.ActiveDeadlineSeconds = &suspended, &deadline
 	job.Spec.Template.Spec = core.PodSpec{
 		ServiceAccountName: "attempt", AutomountServiceAccountToken: &token, RestartPolicy: core.RestartPolicyNever,
-		InitContainers: []core.Container{{Image: image, Command: []string{"/yoink"}, Args: []string{"procedure-claim", "--journal", "journal", "--ticket", "ticket", "--digest", pin}}},
-		Containers:     []core.Container{{Image: image, Command: []string{"/worker", "procedure-step", "--digest", pin}}},
+		InitContainers: stepInits(image, pin, core.ResourceRequirements{}), Containers: doneContainers(image),
 	}
-	a := Approval{Version: 1, Cluster: "cluster", SubjectUID: "subject", Job: job, StepDigest: pin, Journal: "journal", Ticket: "ticket", ExpiresAt: now.Add(time.Minute)}
+	a := Approval{Version: 1, Cluster: "cluster", SubjectUID: "subject", Job: job, Steps: oneStep(pin), StepDigest: GroupDigest(pin), Journal: "journal", Ticket: "ticket", ExpiresAt: now.Add(time.Minute)}
 	step := procedure.Step{Version: 2, RuntimeDigest: pin, DataSetName: "orders", DataSetNamespace: "shop", DataSetUID: "ds", DataSetGeneration: 7}
-	if err := a.Validate(step); err != nil {
+	if err := a.Validate([]procedure.Step{step}); err != nil {
 		t.Fatal(err)
 	}
 	other := step
 	other.RuntimeDigest = "sha256:" + strings.Repeat("b", 64)
-	if a.Validate(other) == nil {
+	if a.Validate([]procedure.Step{other}) == nil {
 		t.Fatal("accepted a different native runtime")
 	}
 	for _, scenario := range []string{"normal", "lost Job update", "unrelated ticket", "claimed ticket", "replaced Job", "template changed", "expired", "source replaced", "already running"} {
@@ -73,7 +72,7 @@ func TestStepDispatchReconcilesOnlyTheOriginalApproval(t *testing.T) {
 				return false, nil, nil
 			})
 			dispatch := func() error {
-				return a.Release(t.Context(), client, pin, step, func(_ context.Context, ns, name string) (enrollment.RestoreSource, error) {
+				return a.Release(t.Context(), client, pin, []procedure.Step{step}, func(_ context.Context, ns, name string) (enrollment.RestoreSource, error) {
 					if ns != "shop" || name != "orders" {
 						t.Fatal(ns, name)
 					}
@@ -138,24 +137,23 @@ func TestARestoreStepIsReleasedIntoTheCurrentDataSetOfItsPointsIdentity(t *testi
 	job.Spec.Suspend, job.Spec.ActiveDeadlineSeconds = &suspended, &deadline
 	job.Spec.Template.Spec = core.PodSpec{
 		ServiceAccountName: "attempt", AutomountServiceAccountToken: &token, RestartPolicy: core.RestartPolicyNever,
-		InitContainers: []core.Container{{Image: image, Command: []string{"/yoink"}, Args: []string{"procedure-claim", "--journal", "journal", "--ticket", "ticket", "--digest", pin}}},
-		Containers:     []core.Container{{Image: image, Command: []string{"/worker", "procedure-step", "--digest", pin}}},
+		InitContainers: stepInits(image, pin, core.ResourceRequirements{}), Containers: doneContainers(image),
 	}
 	identity := enrollment.Identity{Cluster: "cluster", Namespace: "shop", APIVersion: "platform.example/v1", Kind: "Database", Name: "orders"}
 	// the point's step froze the earlier registration: its DataSet and store UIDs and generation
-	a := Approval{Version: 1, Cluster: "cluster", SubjectUID: "earlier-store", Identity: &identity, Job: job, StepDigest: pin, Journal: "journal", Ticket: "ticket", ExpiresAt: now.Add(time.Minute)}
+	a := Approval{Version: 1, Cluster: "cluster", SubjectUID: "earlier-store", Identity: &identity, Job: job, Steps: oneStep(pin), StepDigest: GroupDigest(pin), Journal: "journal", Ticket: "ticket", ExpiresAt: now.Add(time.Minute)}
 	step := procedure.Step{Version: 2, Phase: "restore", RuntimeDigest: pin, DataSetName: "orders", DataSetNamespace: "shop", DataSetUID: "earlier", DataSetGeneration: 2}
-	if err := a.Validate(step); err != nil {
+	if err := a.Validate([]procedure.Step{step}); err != nil {
 		t.Fatal(err)
 	}
 	unnamed := a
 	unnamed.Identity = nil
-	if unnamed.Validate(step) == nil {
+	if unnamed.Validate([]procedure.Step{step}) == nil {
 		t.Fatal("a restore step's approval names its point's identity")
 	}
 	capture := step
 	capture.Phase = "capture"
-	if a.Validate(capture) == nil {
+	if a.Validate([]procedure.Step{capture}) == nil {
 		t.Fatal("a capture's approval names no point's identity")
 	}
 	for _, tc := range []struct {
@@ -172,7 +170,7 @@ func TestARestoreStepIsReleasedIntoTheCurrentDataSetOfItsPointsIdentity(t *testi
 		t.Run(tc.name, func(t *testing.T) {
 			client := fake.NewSimpleClientset(job.DeepCopy())
 			source := enrollment.RestoreSource{Cluster: tc.cluster, SubjectUID: "recreated-store", DataSetUID: "recreated", DataSetGeneration: 1, Identity: tc.current}
-			err := a.Release(t.Context(), client, pin, step, func(context.Context, string, string) (enrollment.RestoreSource, error) { return source, nil }, func() time.Time { return now })
+			err := a.Release(t.Context(), client, pin, []procedure.Step{step}, func(context.Context, string, string) (enrollment.RestoreSource, error) { return source, nil }, func() time.Time { return now })
 			if (err == nil) != tc.allowed {
 				t.Fatalf("want released=%v, got %v", tc.allowed, err)
 			}
@@ -180,38 +178,46 @@ func TestARestoreStepIsReleasedIntoTheCurrentDataSetOfItsPointsIdentity(t *testi
 	}
 }
 
-// A step's tool container may mount the one token its grant gives it: a volume of that token alone, for the approved
-// audience, read-only, in the Pod's containers. Any other projected token outside the claim, a writable mount, an init
-// container's mount or another audience exposes credentials.
-func TestOnlyTheGrantedTokenReachesTheTool(t *testing.T) {
+// A step's container may mount the one token its grant gives it: a volume of that token alone, for the approved
+// audience, read-only, in the init containers that run the steps. Any other projected token outside the claim, a
+// writable mount, another init container's or the done container's mount, or another audience exposes credentials.
+func TestOnlyTheGrantedTokenReachesTheSteps(t *testing.T) {
 	token := func(audience string) core.Volume {
 		expiry := int64(600)
 		return core.Volume{Name: "tool-token", VolumeSource: core.VolumeSource{Projected: &core.ProjectedVolumeSource{Sources: []core.VolumeProjection{
 			{ServiceAccountToken: &core.ServiceAccountTokenProjection{Audience: audience, ExpirationSeconds: &expiry, Path: "token"}},
 		}}}}
 	}
-	pod := func(v core.Volume, readOnly, inInit bool) core.PodSpec {
-		mount := core.VolumeMount{Name: v.Name, MountPath: "/run/store", ReadOnly: readOnly}
-		spec := core.PodSpec{Volumes: []core.Volume{v}, Containers: []core.Container{{Name: "step"}}, InitContainers: []core.Container{{Name: "claim"}, {Name: "install"}}}
-		if inInit {
-			spec.InitContainers[1].VolumeMounts = []core.VolumeMount{mount}
-		} else {
-			spec.Containers[0].VolumeMounts = []core.VolumeMount{mount}
+	step := func(name string) core.Container {
+		return core.Container{Name: name, Command: []string{"/tools/yoink"}, Args: []string{"procedure-step", "--digest", "sha256:x"}}
+	}
+	pod := func(v core.Volume, readOnly bool, in string) core.PodSpec {
+		mount := []core.VolumeMount{{Name: v.Name, MountPath: "/run/store", ReadOnly: readOnly}}
+		spec := core.PodSpec{Volumes: []core.Volume{v}, Containers: []core.Container{{Name: DoneContainer}},
+			InitContainers: []core.Container{{Name: ClaimContainer}, {Name: InstallContainer}, step("capture-1"), step("capture-2")}}
+		switch in {
+		case "steps":
+			spec.InitContainers[2].VolumeMounts, spec.InitContainers[3].VolumeMounts = mount, mount
+		case "install":
+			spec.InitContainers[1].VolumeMounts = mount
+		case "done":
+			spec.Containers[0].VolumeMounts = mount
 		}
 		return spec
 	}
-	if ExposesClaimCredentials(pod(token("store"), true, false), "store") {
+	if ExposesClaimCredentials(pod(token("store"), true, "steps"), "store") {
 		t.Fatal("the granted token was refused")
 	}
 	mixed := token("store")
 	mixed.Projected.Sources = append(mixed.Projected.Sources, core.VolumeProjection{ConfigMap: &core.ConfigMapProjection{LocalObjectReference: core.LocalObjectReference{Name: "kube-root-ca.crt"}}})
 	for name, spec := range map[string]core.PodSpec{
-		"no grant":            pod(token("store"), true, false),
-		"another audience":    pod(token("other"), true, false),
-		"the API server's":    pod(token(""), true, false),
-		"a writable mount":    pod(token("store"), false, false),
-		"an init container's": pod(token("store"), true, true),
-		"a token beside a CA": pod(mixed, true, false),
+		"no grant":             pod(token("store"), true, "steps"),
+		"another audience":     pod(token("other"), true, "steps"),
+		"the API server's":     pod(token(""), true, "steps"),
+		"a writable mount":     pod(token("store"), false, "steps"),
+		"the install's":        pod(token("store"), true, "install"),
+		"the done container's": pod(token("store"), true, "done"),
+		"a token beside a CA":  pod(mixed, true, "steps"),
 	} {
 		audience := "store"
 		if name == "no grant" {
@@ -223,21 +229,21 @@ func TestOnlyTheGrantedTokenReachesTheTool(t *testing.T) {
 	}
 }
 
-// The dispatcher refuses a granted token in an init container beside the claim, as the step's claim would.
-func TestTheGrantedTokenIsNoInitContainers(t *testing.T) {
+// Only the claim mounts the account's own token: no init container after it.
+func TestTheAccountsTokenIsTheClaimsAlone(t *testing.T) {
 	expiry := int64(600)
 	spec := core.PodSpec{
-		Volumes: []core.Volume{{Name: "tool-token", VolumeSource: core.VolumeSource{Projected: &core.ProjectedVolumeSource{Sources: []core.VolumeProjection{
-			{ServiceAccountToken: &core.ServiceAccountTokenProjection{Audience: "store", ExpirationSeconds: &expiry, Path: "token"}},
+		Volumes: []core.Volume{{Name: "token", VolumeSource: core.VolumeSource{Projected: &core.ProjectedVolumeSource{Sources: []core.VolumeProjection{
+			{ServiceAccountToken: &core.ServiceAccountTokenProjection{ExpirationSeconds: &expiry, Path: "token"}},
 		}}}}},
-		InitContainers: []core.Container{{Name: "claim"}, {Name: "install", VolumeMounts: []core.VolumeMount{{Name: "tool-token", MountPath: "/t", ReadOnly: true}}}},
-		Containers:     []core.Container{{Name: "step"}},
+		InitContainers: []core.Container{{Name: ClaimContainer, VolumeMounts: []core.VolumeMount{{Name: "token", MountPath: "/t", ReadOnly: true}}}, {Name: InstallContainer}},
+		Containers:     []core.Container{{Name: DoneContainer}},
 	}
-	if !grantedTokenInInit(spec, "store") {
-		t.Fatal("an init container's granted token passed")
+	if tokenBeyondClaim(spec, "store") {
+		t.Fatal("the claim's token was refused")
 	}
-	spec.InitContainers[1].VolumeMounts = nil
-	if grantedTokenInInit(spec, "store") {
-		t.Fatal("a Pod without it was refused")
+	spec.InitContainers[1].VolumeMounts = []core.VolumeMount{{Name: "token", MountPath: "/t", ReadOnly: true}}
+	if !tokenBeyondClaim(spec, "store") {
+		t.Fatal("an install's token passed")
 	}
 }

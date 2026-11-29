@@ -95,7 +95,7 @@ func finishJob(t *testing.T, e *env, ns, name, container string, report map[stri
 	raw, _ := json.Marshal(report)
 	if _, err := e.kube.CoreV1().Pods(ns).Create(t.Context(), &core.Pod{
 		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name + "-pod", Labels: podLabels(j)},
-		Status:     core.PodStatus{ContainerStatuses: []core.ContainerStatus{{Name: container, State: core.ContainerState{Terminated: &core.ContainerStateTerminated{Message: string(raw)}}}}},
+		Status:     core.PodStatus{ContainerStatuses: []core.ContainerStatus{{Name: stepContainer(j, container), State: core.ContainerState{Terminated: &core.ContainerStateTerminated{Message: string(raw)}}}}},
 	}, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}

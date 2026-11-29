@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/dispatch"
 	"github.com/Yoink-Backup/yoink/internal/procedure"
 
 	batch "k8s.io/api/batch/v1"
@@ -64,31 +65,56 @@ type BindingFile struct {
 	FromSecret bool
 }
 
-// StepJob describes one procedure step's native Job before it exists.
+// StepJob describes the native Job of a group of procedure steps before it exists: one Pod that claims the group's
+// ticket, installs the program and then runs each step in its own init container, in order, sharing the run volume (or
+// a prepare group's scratch volume) and the binding; the done container ends it. Kubernetes runs the init containers one
+// after the other and stops at the first that fails.
 type StepJob struct {
 	Namespace, Name string
 	Labels          map[string]string
 	Owner           metav1.OwnerReference
 	ServiceAccount  string
-	// PlatformImage runs the claim and copies the program into the tool image; RuntimeImage runs the step. Both are
-	// repository@sha256 references.
-	PlatformImage, RuntimeImage string
-	StepDigest, PlanConfigMap   string
-	Journal, Ticket             string
-	// RunVolumeClaim holds the step's point, work and attempt directories; a prepare step has none and gets an empty,
+	// PlatformImage runs the claim, installs the program for the steps' images and ends the Pod; a repository@sha256
+	// reference.
+	PlatformImage string
+	// PlanConfigMap holds each step's plan (PlanKey) and files (FileKey).
+	PlanConfigMap   string
+	Journal, Ticket string
+	// RunVolumeClaim holds the steps' point, work and attempt directories; a prepare group has none and gets an empty,
 	// small scratch volume for them, so it never sees the point.
-	RunVolumeClaim, Attempt string
-	Deadline                time.Duration
-	Binding                 *Binding
-	Resources               core.ResourceRequirements
-	// WritablePaths are the frozen step's own writable directories, each an empty directory of the tool container.
+	RunVolumeClaim string
+	// Deadline is each step's: the Job's is the sum of its steps'.
+	Deadline time.Duration
+	Binding  *Binding
+	Steps    []JobStep
+}
+
+// JobStep is one frozen step of a StepJob: its init container (named after the step, such as capture-1), the image it
+// runs in, its digest, its attempt directory, its resources and the files its runtime adds.
+type JobStep struct {
+	Container, RuntimeImage, StepDigest string
+	Attempt                             string
+	Resources                           core.ResourceRequirements
+	// WritablePaths are the frozen step's own writable directories, each an empty directory of its container.
 	WritablePaths []string
 	// Files are what the step's runtime adds to its image: the files of the step's plan, mounted read-only.
 	Files *procedure.Files
 }
 
-// FileKey is the key of a runtime's file in its step's plan ConfigMap, beside the step document.
-func FileKey(name string) string { return "file." + name }
+// Digest is the group digest of the Job's steps, which its ticket authorizes.
+func (s StepJob) Digest() string {
+	digests := make([]string, 0, len(s.Steps))
+	for _, st := range s.Steps {
+		digests = append(digests, st.StepDigest)
+	}
+	return dispatch.GroupDigest(digests...)
+}
+
+// PlanKey is the key of a step's document in its group's plan ConfigMap.
+func PlanKey(container string) string { return container + ".json" }
+
+// FileKey is the key of a step's runtime file in its group's plan ConfigMap, beside the step documents.
+func FileKey(container, name string) string { return container + ".file." + name }
 
 func (s StepJob) check() error {
 	for _, name := range []string{s.Namespace, s.Journal} {
@@ -104,14 +130,28 @@ func (s StepJob) check() error {
 	if s.RunVolumeClaim != "" && len(validation.IsDNS1123Subdomain(s.RunVolumeClaim)) != 0 {
 		return fmt.Errorf("invalid object name %q", s.RunVolumeClaim)
 	}
-	if !imageDigest.MatchString(s.PlatformImage) || !imageDigest.MatchString(s.RuntimeImage) || !digestPattern.MatchString(s.StepDigest) {
-		return errors.New("step Job needs digest-pinned images and a step digest")
+	if !imageDigest.MatchString(s.PlatformImage) {
+		return errors.New("step Job needs a digest-pinned platform image")
+	}
+	if len(s.Steps) == 0 || len(s.Steps) > dispatch.MaxSteps {
+		return fmt.Errorf("a step Job runs between 1 and %d steps", dispatch.MaxSteps)
+	}
+	containers := map[string]bool{}
+	for _, st := range s.Steps {
+		if len(validation.IsDNS1123Label(st.Container)) != 0 || containers[st.Container] || st.Container == dispatch.ClaimContainer ||
+			st.Container == dispatch.InstallContainer || st.Container == dispatch.DoneContainer {
+			return fmt.Errorf("invalid step container %q", st.Container)
+		}
+		containers[st.Container] = true
+		if !imageDigest.MatchString(st.RuntimeImage) || !digestPattern.MatchString(st.StepDigest) {
+			return errors.New("step Job needs digest-pinned images and step digests")
+		}
+		if a := st.Attempt; a == "" || strings.Contains(a, "/") || path.Clean(a) != a || a == "." || a == ".." {
+			return errors.New("invalid attempt directory")
+		}
 	}
 	if s.Deadline < time.Second || s.Owner.UID == "" {
 		return errors.New("step Job needs a deadline and an owning run")
-	}
-	if a := s.Attempt; a == "" || strings.Contains(a, "/") || path.Clean(a) != a || a == "." || a == ".." {
-		return errors.New("invalid attempt directory")
 	}
 	if b := s.Binding; b != nil {
 		if !bindName.MatchString(b.Name) || (b.Secret != "" && len(validation.IsDNS1123Subdomain(b.Secret)) != 0) ||
@@ -141,14 +181,14 @@ var (
 )
 
 // Build returns the suspended Job. Only the first init container holds a token, and only to claim its ticket; the
-// tool runs the frozen step without any Kubernetes identity.
+// steps run without any Kubernetes identity.
 func (s StepJob) Build() (*batch.Job, error) {
 	if err := s.check(); err != nil {
 		return nil, err
 	}
 	yes, no := true, false
 	user := StepUser
-	deadline := int64(s.Deadline / time.Second)
+	deadline := int64(s.Deadline/time.Second) * int64(len(s.Steps))
 	expiry := int64(600)
 	backoff := int32(0)
 	restricted := restrictedContainer()
@@ -160,34 +200,13 @@ func (s StepJob) Build() (*batch.Job, error) {
 		}}}},
 		{Name: "tools", VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{}}},
 		{Name: "tmp", VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{}}},
-		{Name: "plan", VolumeSource: core.VolumeSource{ConfigMap: &core.ConfigMapVolumeSource{
-			LocalObjectReference: core.LocalObjectReference{Name: s.PlanConfigMap}, Items: []core.KeyToPath{{Key: planFile, Path: planFile}},
-		}}},
 		s.runVolume(),
 	}
-	mounts := []core.VolumeMount{
+	shared := []core.VolumeMount{
 		{Name: "tools", MountPath: toolsPath, ReadOnly: true},
 		{Name: "tmp", MountPath: "/tmp"},
-		{Name: "plan", MountPath: planPath, ReadOnly: true},
 		{Name: "run", MountPath: "/point", SubPath: "point"},
 		{Name: "run", MountPath: "/work", SubPath: "work"},
-		{Name: "run", MountPath: api.AttemptDir, SubPath: "attempts/" + s.Attempt},
-	}
-	for i, p := range s.WritablePaths {
-		volume := fmt.Sprintf("writable-%d", i)
-		volumes = append(volumes, core.Volume{Name: volume, VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{}}})
-		mounts = append(mounts, core.VolumeMount{Name: volume, MountPath: p})
-	}
-	if f := s.Files; f != nil {
-		mode := int32(0o555)
-		items := make([]core.KeyToPath, 0, len(f.Items))
-		for _, name := range slices.Sorted(maps.Keys(f.Items)) {
-			items = append(items, core.KeyToPath{Key: FileKey(name), Path: name})
-		}
-		volumes = append(volumes, core.Volume{Name: "files", VolumeSource: core.VolumeSource{ConfigMap: &core.ConfigMapVolumeSource{
-			LocalObjectReference: core.LocalObjectReference{Name: s.PlanConfigMap}, Items: items, DefaultMode: &mode,
-		}}})
-		mounts = append(mounts, core.VolumeMount{Name: "files", MountPath: f.MountPath, ReadOnly: true})
 	}
 	var env []core.EnvVar
 	if b := s.Binding; b != nil {
@@ -197,7 +216,7 @@ func (s StepJob) Build() (*batch.Job, error) {
 		}
 		if len(items) > 0 {
 			volumes = append(volumes, core.Volume{Name: "binding", VolumeSource: core.VolumeSource{Secret: &core.SecretVolumeSource{SecretName: b.Secret, Items: items, Optional: &no}}})
-			mounts = append(mounts, core.VolumeMount{Name: "binding", MountPath: path.Join(bindingsPath, b.Name), ReadOnly: true})
+			shared = append(shared, core.VolumeMount{Name: "binding", MountPath: path.Join(bindingsPath, b.Name), ReadOnly: true})
 		}
 		for _, name := range slices.Sorted(maps.Keys(b.Env)) {
 			env = append(env, core.EnvVar{Name: name, ValueFrom: &core.EnvVarSource{SecretKeyRef: &core.SecretKeySelector{
@@ -207,19 +226,64 @@ func (s StepJob) Build() (*batch.Job, error) {
 		for i, group := range b.Files {
 			volume := fmt.Sprintf("binding-files-%d", i)
 			volumes = append(volumes, core.Volume{Name: volume, VolumeSource: core.VolumeSource{Projected: filesProjection(b, group)}})
-			mounts = append(mounts, core.VolumeMount{Name: volume, MountPath: group.Path, ReadOnly: true})
+			shared = append(shared, core.VolumeMount{Name: volume, MountPath: group.Path, ReadOnly: true})
 		}
 		if t := b.Token; t != nil {
 			expiry := t.ExpirationSeconds
 			volumes = append(volumes, core.Volume{Name: "binding-token", VolumeSource: core.VolumeSource{Projected: &core.ProjectedVolumeSource{Sources: []core.VolumeProjection{
 				{ServiceAccountToken: &core.ServiceAccountTokenProjection{Audience: t.Audience, ExpirationSeconds: &expiry, Path: "token"}},
 			}}}})
-			mounts = append(mounts, core.VolumeMount{Name: "binding-token", MountPath: b.TokenPath, ReadOnly: true})
+			shared = append(shared, core.VolumeMount{Name: "binding-token", MountPath: b.TokenPath, ReadOnly: true})
 		}
 		if b.Volume != "" {
 			volumes = append(volumes, core.Volume{Name: "binding-volume", VolumeSource: core.VolumeSource{PersistentVolumeClaim: &core.PersistentVolumeClaimVolumeSource{ClaimName: b.Volume, ReadOnly: true}}})
-			mounts = append(mounts, core.VolumeMount{Name: "binding-volume", MountPath: b.VolumePath, ReadOnly: true})
+			shared = append(shared, core.VolumeMount{Name: "binding-volume", MountPath: b.VolumePath, ReadOnly: true})
 		}
+	}
+	inits := []core.Container{
+		{
+			Name: dispatch.ClaimContainer, Image: s.PlatformImage, Command: []string{"/yoink"},
+			Args:            []string{"procedure-claim", "--journal", s.Journal, "--ticket", s.Ticket, "--digest", s.Digest()},
+			SecurityContext: restricted, Resources: CheckResources,
+			VolumeMounts: []core.VolumeMount{{Name: "token", MountPath: tokenPath, ReadOnly: true}},
+		},
+		{
+			Name: dispatch.InstallContainer, Image: s.PlatformImage, Command: []string{"/yoink"}, Args: []string{"install", toolsPath + "/yoink"},
+			SecurityContext: restricted, Resources: installResources,
+			VolumeMounts: []core.VolumeMount{{Name: "tools", MountPath: toolsPath}},
+		},
+	}
+	for i, st := range s.Steps {
+		plan := fmt.Sprintf("plan-%d", i)
+		volumes = append(volumes, core.Volume{Name: plan, VolumeSource: core.VolumeSource{ConfigMap: &core.ConfigMapVolumeSource{
+			LocalObjectReference: core.LocalObjectReference{Name: s.PlanConfigMap}, Items: []core.KeyToPath{{Key: PlanKey(st.Container), Path: planFile}},
+		}}})
+		mounts := append(slices.Clone(shared),
+			core.VolumeMount{Name: plan, MountPath: planPath, ReadOnly: true},
+			core.VolumeMount{Name: "run", MountPath: api.AttemptDir, SubPath: "attempts/" + st.Attempt})
+		for k, p := range st.WritablePaths {
+			volume := fmt.Sprintf("writable-%d-%d", i, k)
+			volumes = append(volumes, core.Volume{Name: volume, VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{}}})
+			mounts = append(mounts, core.VolumeMount{Name: volume, MountPath: p})
+		}
+		if f := st.Files; f != nil {
+			mode := int32(0o555)
+			items := make([]core.KeyToPath, 0, len(f.Items))
+			for _, name := range slices.Sorted(maps.Keys(f.Items)) {
+				items = append(items, core.KeyToPath{Key: FileKey(st.Container, name), Path: name})
+			}
+			volume := fmt.Sprintf("files-%d", i)
+			volumes = append(volumes, core.Volume{Name: volume, VolumeSource: core.VolumeSource{ConfigMap: &core.ConfigMapVolumeSource{
+				LocalObjectReference: core.LocalObjectReference{Name: s.PlanConfigMap}, Items: items, DefaultMode: &mode,
+			}}})
+			mounts = append(mounts, core.VolumeMount{Name: volume, MountPath: f.MountPath, ReadOnly: true})
+		}
+		inits = append(inits, core.Container{
+			Name: st.Container, Image: st.RuntimeImage, Command: []string{toolsPath + "/yoink"},
+			Args: []string{"procedure-step", "--digest", st.StepDigest}, Env: slices.Clone(env), VolumeMounts: mounts,
+			SecurityContext: restricted, Resources: st.Resources,
+			TerminationMessagePath: core.TerminationMessagePathDefault, TerminationMessagePolicy: core.TerminationMessageReadFile,
+		})
 	}
 	labels := accountLabels(s.Labels, s.ServiceAccount)
 	return &batch.Job{
@@ -238,24 +302,12 @@ func (s StepJob) Build() (*batch.Job, error) {
 						RunAsNonRoot: &yes, RunAsUser: &user, RunAsGroup: &user, FSGroup: &user,
 						SeccompProfile: &core.SeccompProfile{Type: core.SeccompProfileTypeRuntimeDefault},
 					},
-					InitContainers: []core.Container{
-						{
-							Name: "claim", Image: s.PlatformImage, Command: []string{"/yoink"},
-							Args:            []string{"procedure-claim", "--journal", s.Journal, "--ticket", s.Ticket, "--digest", s.StepDigest},
-							SecurityContext: restricted, Resources: CheckResources,
-							VolumeMounts: []core.VolumeMount{{Name: "token", MountPath: tokenPath, ReadOnly: true}},
-						},
-						{
-							Name: "install", Image: s.PlatformImage, Command: []string{"/yoink"}, Args: []string{"install", toolsPath + "/yoink"},
-							SecurityContext: restricted, Resources: installResources,
-							VolumeMounts: []core.VolumeMount{{Name: "tools", MountPath: toolsPath}},
-						},
-					},
+					InitContainers: inits,
+					// the steps ran in the init containers; this one only ends the Pod, and its requests count beside
+					// the largest step's, not the sum of the steps'
 					Containers: []core.Container{{
-						Name: "step", Image: s.RuntimeImage, Command: []string{toolsPath + "/yoink"},
-						Args: []string{"procedure-step", "--digest", s.StepDigest}, Env: env, VolumeMounts: mounts,
-						SecurityContext: restricted, Resources: s.Resources,
-						TerminationMessagePath: core.TerminationMessagePathDefault, TerminationMessagePolicy: core.TerminationMessageReadFile,
+						Name: dispatch.DoneContainer, Image: s.PlatformImage, Command: []string{"/yoink"}, Args: []string{"procedure-done"},
+						SecurityContext: restricted, Resources: CheckResources,
 					}},
 					Volumes: volumes,
 				},

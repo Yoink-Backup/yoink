@@ -16,7 +16,6 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/enrollment"
 	"github.com/Yoink-Backup/yoink/internal/flagset"
 	"github.com/Yoink-Backup/yoink/internal/offline"
-	"github.com/Yoink-Backup/yoink/internal/procedure"
 
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -71,11 +70,11 @@ func runProcedureDispatch(ctx context.Context, args []string) error {
 	if approval.Cluster != *cluster {
 		return errors.New("dispatch approval belongs to another cluster")
 	}
-	step, err := procedure.Inspect(approval.Step, approval.StepDigest)
+	steps, err := approval.Inspect()
 	if err != nil {
 		return err
 	}
-	if err := approval.Validate(step); err != nil {
+	if err := approval.Validate(steps); err != nil {
 		return err
 	}
 	if *follow && approval.RestoreRequest == nil {
@@ -104,7 +103,7 @@ func runProcedureDispatch(ctx context.Context, args []string) error {
 		return err
 	}
 	resolve := controller.RestoreSubject
-	if step.Phase == "capture" {
+	if steps[0].Phase == "capture" {
 		resolve = func(ctx context.Context, namespace, name string) (enrollment.RestoreSource, error) {
 			return controller.CaptureSubject(ctx, namespace, name, approval.CaptureInputs)
 		}
@@ -118,11 +117,11 @@ func runProcedureDispatch(ctx context.Context, args []string) error {
 			return source, dispatch.CheckStoredRequest(ctx, controller.Platform, *r)
 		}
 	}
-	if err := approval.Release(ctx, client, *pin, step, resolve, time.Now); err != nil {
+	if err := approval.Release(ctx, client, *pin, steps, resolve, time.Now); err != nil {
 		return err
 	}
 	if *follow {
-		if err := approval.Follow(ctx, client, controller.Platform, *pin, step); err != nil {
+		if err := approval.Follow(ctx, client, controller.Platform, *pin, steps); err != nil {
 			return fmt.Errorf("released Job outcome: %w", err)
 		}
 	}

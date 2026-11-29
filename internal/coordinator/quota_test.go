@@ -66,7 +66,7 @@ func TestADrillInAFullQuotaReadsWhatItHoldsBeforeItCreates(t *testing.T) {
 		raw, _ := json.Marshal(map[string]any{"result": result})
 		if _, err := e.kube.CoreV1().Pods(ns).Create(t.Context(), &core.Pod{
 			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: job + "-pod", Labels: podLabels(j)},
-			Status:     core.PodStatus{ContainerStatuses: []core.ContainerStatus{{Name: container, State: core.ContainerState{Terminated: &core.ContainerStateTerminated{Message: string(raw)}}}}},
+			Status:     core.PodStatus{ContainerStatuses: []core.ContainerStatus{{Name: stepContainer(j, container), State: core.ContainerState{Terminated: &core.ContainerStateTerminated{Message: string(raw)}}}}},
 		}, metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}

@@ -17,7 +17,7 @@ func TestEveryContainerTheCoordinatorStartsDeclaresItsLimitsAndRequests(t *testi
 	owner := metav1.OwnerReference{APIVersion: "backup.yoink-backup.org/v1alpha2", Kind: "Backup", Name: "orders-run", UID: "backup-uid"}
 	platform := "registry.example/yoink@sha256:" + strings.Repeat("c", 64)
 	step := stepJob()
-	step.Resources = DefaultStepResources
+	step.Steps[0].Resources = DefaultStepResources
 	stepBuilt, err := step.Build()
 	if err != nil {
 		t.Fatal(err)

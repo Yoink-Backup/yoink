@@ -191,7 +191,8 @@ func (r *Runner) keepLog(ctx context.Context, run *unstructured.Unstructured, st
 func (r *Runner) keepEndingLogs(ctx context.Context, backup *unstructured.Unstructured, steps []StepStatus) {
 	for _, s := range steps {
 		if s.Phase == "capture" && s.State == StepReleased {
-			_ = r.keepLogs(ctx, backup, fmt.Sprintf("capture-%d", s.Index), "step", s.Attempts, true)
+			label := fmt.Sprintf("capture-%d", s.Index)
+			_ = r.keepLogs(ctx, backup, label, label, s.Attempts, true)
 		}
 	}
 }
@@ -200,7 +201,8 @@ func (r *Runner) keepEndingLogs(ctx context.Context, backup *unstructured.Unstru
 // Pods go.
 func (r *Runner) keepEndingRestoreLogs(ctx context.Context, restore *unstructured.Unstructured, steps []api.Step) {
 	for _, s := range steps {
-		container := "step"
+		// a step's container is named after it
+		container := s.Name
 		switch {
 		case s.Name == "target":
 			container = "service"

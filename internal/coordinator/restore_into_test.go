@@ -111,7 +111,7 @@ func (r intoRun) finish(job, container string, result any) {
 	raw, _ := json.Marshal(map[string]any{"result": result})
 	if _, err := r.e.kube.CoreV1().Pods(ns).Create(r.t.Context(), &core.Pod{
 		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: job + "-pod", Labels: podLabels(j)},
-		Status:     core.PodStatus{ContainerStatuses: []core.ContainerStatus{{Name: container, State: core.ContainerState{Terminated: &core.ContainerStateTerminated{Message: string(raw)}}}}},
+		Status:     core.PodStatus{ContainerStatuses: []core.ContainerStatus{{Name: stepContainer(j, container), State: core.ContainerState{Terminated: &core.ContainerStateTerminated{Message: string(raw)}}}}},
 	}, metav1.CreateOptions{}); err != nil {
 		r.t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestAnIntoTakesTheFinalPointAndRestoresItIntoTheTarget(t *testing.T) {
 	}
 	into := shortName(uid, "i1")
 	plan, err := e.kube.CoreV1().ConfigMaps("shop").Get(t.Context(), into, metav1.GetOptions{})
-	if err != nil || !strings.Contains(plan.Data[planFile], `"phase":"into"`) || !strings.Contains(plan.Data[planFile], finalPointID) {
+	if err != nil || !strings.Contains(stepPlan(plan), `"phase":"into"`) || !strings.Contains(stepPlan(plan), finalPointID) {
 		t.Fatalf("the into step's plan pins its phase and the final point: %v", err)
 	}
 	grant, err := e.kube.CoreV1().Secrets("shop").Get(t.Context(), into+"-grant", metav1.GetOptions{})
@@ -175,7 +175,7 @@ func TestAnIntoTakesTheFinalPointAndRestoresItIntoTheTarget(t *testing.T) {
 		t.Fatal("the into step was not released")
 	}
 	cm, _ := e.kube.CoreV1().ConfigMaps("shop").Get(t.Context(), into, metav1.GetOptions{})
-	run.finish(into, "step", map[string]any{"stepDigest": fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(cm.Data[planFile])))})
+	run.finish(into, "step", map[string]any{"stepDigest": fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(stepPlan(cm))))})
 	run.reconcile()
 	s := run.status()
 	c := meta.FindStatusCondition(s.Conditions, Succeeded)
@@ -251,7 +251,7 @@ func TestAnIntoRecordsWhatItsStepsChecked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run.finish(into, "step", map[string]any{"stepDigest": fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(cm.Data[planFile]))),
+	run.finish(into, "step", map[string]any{"stepDigest": fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(stepPlan(cm)))),
 		"outputs": map[string]any{"tables": "19", "rows": "385687", "sequences": "3"}})
 	run.reconcile()
 	s := run.status()

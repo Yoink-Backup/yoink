@@ -61,7 +61,7 @@ target must not be able to use them. Four layers hold it:
   the DataSet protects. It stamps the data set's identity onto the request; the coordinator restores only points of that
   identity, and the dispatcher releases a step only while the current DataSet is of it.
 - **Step tickets.** A step's Job starts only after the coordinator issues a one-use ticket (a Lease in the journal
-  namespace). An admission policy lets a step account claim only a ticket issued to it, once, for its own Pod.
+  namespace) for the Job's steps in order. An admission policy lets a step account claim only a ticket issued to it, once, for its own Pod.
 - **Reserved accounts.** Admission policies reserve `yoink-step`, `yoink-seal`, `yoink-fetch`, `yoink-prepare` and
   `yoink-target`, their bindings, Jobs and Pods to the coordinator.
 - **Tiers.** Only platform admins may write tiers, plans, sites, stores and retention strategies; app operators choose a

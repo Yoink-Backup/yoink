@@ -87,8 +87,8 @@ func restoreStepImage(t *testing.T, live *unstructured.Unstructured) (string, ap
 			step = x
 		}
 	}
-	for _, c := range job.Spec.Template.Spec.Containers {
-		if c.Name == "step" {
+	for _, c := range job.Spec.Template.Spec.InitContainers {
+		if c.Name == "restore-1" {
 			return c.Image, step
 		}
 	}

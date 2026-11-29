@@ -119,11 +119,18 @@ func pollJobProgress(ctx context.Context, interval time.Duration, observe wait.C
 	})
 }
 
-func (a *Approval) Follow(ctx context.Context, coreClient kubernetes.Interface, platform dynamic.Interface, pin string, step procedure.Step) error {
+func (a *Approval) Follow(ctx context.Context, coreClient kubernetes.Interface, platform dynamic.Interface, pin string, steps []procedure.Step) error {
+	if len(steps) == 0 {
+		return errors.New("an approval follows at least one step")
+	}
+	step := steps[0]
 	jobs := coreClient.BatchV1().Jobs(a.Job.Namespace)
 	request := *a.RestoreRequest
 	restores := platform.Resource(api.Restores).Namespace(request.Metadata.Namespace)
 	label := fmt.Sprintf("%s step %d", step.Phase, step.Index)
+	if len(steps) > 1 {
+		label = fmt.Sprintf("%s steps %d-%d", step.Phase, step.Index, steps[len(steps)-1].Index)
+	}
 	var reported string
 	return pollJobProgress(ctx, 2*time.Second, func(ctx context.Context) (bool, error) {
 		j, err := jobs.Get(ctx, a.Job.Name, metav1.GetOptions{})

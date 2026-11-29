@@ -84,7 +84,7 @@ func TestADrillRunsItsTargetAndStepsAtTheFrozenSizes(t *testing.T) {
 		raw, _ := json.Marshal(map[string]any{"result": result})
 		if _, err := e.kube.CoreV1().Pods(ns).Create(t.Context(), &core.Pod{
 			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: job + "-pod", Labels: podLabels(j)},
-			Status:     core.PodStatus{ContainerStatuses: []core.ContainerStatus{{Name: container, State: core.ContainerState{Terminated: &core.ContainerStateTerminated{Message: string(raw)}}}}},
+			Status:     core.PodStatus{ContainerStatuses: []core.ContainerStatus{{Name: stepContainer(j, container), State: core.ContainerState{Terminated: &core.ContainerStateTerminated{Message: string(raw)}}}}},
 		}, metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
@@ -115,7 +115,7 @@ func TestADrillRunsItsTargetAndStepsAtTheFrozenSizes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sameBounds(t, "restore step", step.Spec.Template.Spec.Containers[0].Resources, bounds("100m", "128Mi", "1", "768Mi"))
+	sameBounds(t, "restore step", stepResources(step, "restore-1"), bounds("100m", "128Mi", "1", "768Mi"))
 	if *step.Spec.Suspend {
 		t.Fatal("the dispatcher refused the step at its declared size")
 	}
@@ -126,7 +126,7 @@ func TestADrillRunsItsTargetAndStepsAtTheFrozenSizes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sameBounds(t, "verify step", verify.Spec.Template.Spec.Containers[0].Resources, e.runner().StepResources)
+	sameBounds(t, "verify step", stepResources(verify, "verify-1"), e.runner().StepResources)
 }
 
 // A point sealed before catalogs froze their recovery services has none in its catalog: its drill reads the live
@@ -173,5 +173,15 @@ func planDigestOf(t *testing.T, e *env, ns, job string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(cm.Data[planFile])))
+	return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(stepPlan(cm))))
+}
+
+// stepResources are the resources of a step Job's container of the step.
+func stepResources(job *batch.Job, step string) core.ResourceRequirements {
+	for _, c := range job.Spec.Template.Spec.InitContainers {
+		if c.Name == step {
+			return c.Resources
+		}
+	}
+	return core.ResourceRequirements{}
 }

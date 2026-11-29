@@ -112,9 +112,9 @@ func restoreWithLive(t *testing.T, live func(frozen *unstructured.Unstructured) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range job.Spec.Template.Spec.Containers {
-		if c.Name == "step" {
-			return c.Image, plan.Data[planFile], s
+	for _, c := range job.Spec.Template.Spec.InitContainers {
+		if c.Name == "restore-1" {
+			return c.Image, plan.Data[PlanKey("restore-1")], s
 		}
 	}
 	t.Fatal("the step Job has no step container")

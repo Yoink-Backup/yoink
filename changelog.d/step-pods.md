@@ -1,0 +1,1 @@
+- Consecutive procedure steps of a phase that share their binding, account and network run in one Pod, each in an init container of its own in order, instead of a Job per step: a run starts, schedules and attaches its volume once per group of steps.

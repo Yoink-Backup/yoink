@@ -29,24 +29,23 @@ func TestTheDispatcherHoldsTheStepContainerToItsDeclaredResources(t *testing.T) 
 	}
 	job.Spec.Template.Spec = core.PodSpec{
 		ServiceAccountName: "attempt", AutomountServiceAccountToken: &token, RestartPolicy: core.RestartPolicyNever,
-		InitContainers: []core.Container{{Image: image, Command: []string{"/yoink"}, Args: []string{"procedure-claim", "--journal", "journal", "--ticket", "ticket", "--digest", pin}}},
-		Containers:     []core.Container{{Image: image, Command: []string{"/worker", "procedure-step", "--digest", pin}, Resources: bounds}},
+		InitContainers: stepInits(image, pin, bounds), Containers: doneContainers(image),
 	}
-	a := Approval{Version: 1, Cluster: "cluster", SubjectUID: "subject", Job: job, StepDigest: pin, Journal: "journal", Ticket: "ticket", ExpiresAt: time.Now().Add(time.Minute)}
+	a := Approval{Version: 1, Cluster: "cluster", SubjectUID: "subject", Job: job, Steps: oneStep(pin), StepDigest: GroupDigest(pin), Journal: "journal", Ticket: "ticket", ExpiresAt: time.Now().Add(time.Minute)}
 	step := procedure.Step{Version: 2, RuntimeDigest: pin, DataSetName: "orders", DataSetNamespace: "shop", DataSetUID: "ds", DataSetGeneration: 7, Resources: declared}
-	if err := a.Validate(step); err != nil {
+	if err := a.Validate([]procedure.Step{step}); err != nil {
 		t.Fatalf("refused the declared sizes: %v", err)
 	}
 	larger := a
 	larger.Job = *job.DeepCopy()
-	larger.Job.Spec.Template.Spec.Containers[0].Resources.Limits[core.ResourceMemory] = resource.MustParse("4Gi")
-	if larger.Validate(step) == nil {
+	larger.Job.Spec.Template.Spec.InitContainers[2].Resources.Limits[core.ResourceMemory] = resource.MustParse("4Gi")
+	if larger.Validate([]procedure.Step{step}) == nil {
 		t.Fatal("released a step container larger than its declaration")
 	}
 	unbounded := a
 	unbounded.Job = *job.DeepCopy()
-	unbounded.Job.Spec.Template.Spec.Containers[0].Resources = core.ResourceRequirements{}
-	if unbounded.Validate(step) == nil {
+	unbounded.Job.Spec.Template.Spec.InitContainers[2].Resources = core.ResourceRequirements{}
+	if unbounded.Validate([]procedure.Step{step}) == nil {
 		t.Fatal("released a step container without its declared bounds")
 	}
 }

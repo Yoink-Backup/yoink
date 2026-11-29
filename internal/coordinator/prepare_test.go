@@ -75,7 +75,7 @@ func (p prepared) complete(job, container string, result any) {
 	raw, _ := json.Marshal(map[string]any{"result": result})
 	if _, err := p.e.kube.CoreV1().Pods("shop").Create(p.t.Context(), &core.Pod{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: job + "-pod", Labels: podLabels(j)},
-		Status:     core.PodStatus{ContainerStatuses: []core.ContainerStatus{{Name: container, State: core.ContainerState{Terminated: &core.ContainerStateTerminated{Message: string(raw)}}}}},
+		Status:     core.PodStatus{ContainerStatuses: []core.ContainerStatus{{Name: stepContainer(j, container), State: core.ContainerState{Terminated: &core.ContainerStateTerminated{Message: string(raw)}}}}},
 	}, metav1.CreateOptions{}); err != nil {
 		p.t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func (p prepared) recipient() string {
 	var doc struct {
 		SecretRecipient string `json:"secretRecipient"`
 	}
-	if err := json.Unmarshal([]byte(cm.Data[planFile]), &doc); err != nil || doc.SecretRecipient == "" {
+	if err := json.Unmarshal([]byte(stepPlan(cm)), &doc); err != nil || doc.SecretRecipient == "" {
 		p.t.Fatalf("the prepare step names no recipient: %v", err)
 	}
 	return doc.SecretRecipient

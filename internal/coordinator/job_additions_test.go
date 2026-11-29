@@ -14,11 +14,11 @@ import (
 
 func additionsJob() StepJob {
 	s := stepJob()
-	s.Files = &procedure.Files{MountPath: "/procedure", Items: map[string]string{"check.py": "print('ok')\n"}}
+	s.Steps[0].Files = &procedure.Files{MountPath: "/procedure", Items: map[string]string{"check.py": "print('ok')\n"}}
 	return s
 }
 
-// A runtime's files come from the step's plan, mounted read-only in the step's container, beside no other init
+// A runtime's files come from the group's plan, mounted read-only in the step's container, beside no other init
 // container than the platform's own.
 func TestAStepJobRunsItsRuntimesFiles(t *testing.T) {
 	job, err := additionsJob().Build()
@@ -26,7 +26,7 @@ func TestAStepJobRunsItsRuntimesFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	spec := job.Spec.Template.Spec
-	if len(spec.InitContainers) != 2 {
+	if len(spec.InitContainers) != 3 {
 		t.Fatalf("init containers %d", len(spec.InitContainers))
 	}
 	volumes := map[string]core.Volume{}
@@ -40,10 +40,10 @@ func TestAStepJobRunsItsRuntimesFiles(t *testing.T) {
 		}
 		return out
 	}
-	step := mounts(spec.Containers[0])
+	step := mounts(spec.InitContainers[2])
 	files := step["/procedure"]
 	cm := volumes[files.Name].ConfigMap
-	if !files.ReadOnly || cm == nil || cm.Name != "orders-run-c1" || len(cm.Items) != 1 || cm.Items[0] != (core.KeyToPath{Key: "file.check.py", Path: "check.py"}) {
+	if !files.ReadOnly || cm == nil || cm.Name != "orders-run-c1" || len(cm.Items) != 1 || cm.Items[0] != (core.KeyToPath{Key: "capture-1.file.check.py", Path: "check.py"}) {
 		t.Fatalf("the step's files: %+v %+v", files, volumes[files.Name])
 	}
 	job.UID = "job-uid"
@@ -52,9 +52,9 @@ func TestAStepJobRunsItsRuntimesFiles(t *testing.T) {
 		built, _ := additionsJob().Build()
 		built.UID = "job-uid"
 		built.Spec.Template.Spec = j
-		return dispatch.Approval{Version: 1, Cluster: "east", SubjectUID: "subject-uid", Job: *built, StepDigest: stepDigest, Journal: "yoink-journal", Ticket: "orders-run-c1", ExpiresAt: time.Now().Add(time.Minute)}
+		return dispatch.Approval{Version: 1, Cluster: "east", SubjectUID: "subject-uid", Job: *built, Steps: []dispatch.ApprovedStep{{Container: "capture-1", StepDigest: stepDigest}}, StepDigest: additionsJob().Digest(), Journal: "yoink-journal", Ticket: "orders-run-c1", ExpiresAt: time.Now().Add(time.Minute)}
 	}
-	frozen := procedure.Step{Version: 2, Phase: "verify", RuntimeDigest: runtimeDigest}
+	frozen := []procedure.Step{{Version: 2, Phase: "verify", RuntimeDigest: runtimeDigest}}
 	a := approval(spec)
 	a.Identity = &enrollment.Identity{}
 	if err := a.Validate(frozen); err != nil {
@@ -62,10 +62,10 @@ func TestAStepJobRunsItsRuntimesFiles(t *testing.T) {
 	}
 }
 
-// The plan of a step whose runtime declares files carries them beside the step document, each under its own key.
+// A step's part of its group's plan carries its runtime's files beside its document, each under a key of the step.
 func TestAStepPlanCarriesItsRuntimesFiles(t *testing.T) {
-	data := planData([]byte(`{}`), &procedure.Files{MountPath: "/procedure", Items: map[string]string{"check.py": "x"}})
-	if len(data) != 2 || data[planFile] != "{}" || data["file.check.py"] != "x" {
+	data := planData("verify-1", []byte(`{}`), &procedure.Files{MountPath: "/procedure", Items: map[string]string{"check.py": "x"}})
+	if len(data) != 2 || data["verify-1.json"] != "{}" || data["verify-1.file.check.py"] != "x" {
 		t.Fatalf("%v", data)
 	}
 }

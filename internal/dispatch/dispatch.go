@@ -1,11 +1,13 @@
-// Package dispatch releases one frozen procedure step: it checks an approval that pins a suspended native Job and
-// issues the Job its one-use ticket.
+// Package dispatch releases a group of frozen procedure steps: it checks an approval that pins a suspended native Job,
+// whose init containers run the steps in order, and issues the Job its one-use ticket.
 package dispatch
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -40,21 +42,83 @@ type Approval struct {
 	// DataSet to be of it, whichever registration took the point. A capture has none and needs its own registration.
 	Identity      *enrollment.Identity           `json:"identity,omitempty"`
 	CaptureInputs map[string]enrollment.InputPin `json:"captureInputs,omitempty"`
-	// GrantAudience is the audience of the token the step's grant gives it, the one projected token its tool container
-	// may mount; empty when the grant gives none.
-	GrantAudience string    `json:"grantAudience,omitempty"`
-	Step          []byte    `json:"step"`
-	Version       int       `json:"version"`
-	Job           batch.Job `json:"job"`
-	Journal       string    `json:"journal"`
-	Ticket        string    `json:"ticket"`
-	StepDigest    string    `json:"stepDigest"`
-	ExpiresAt     time.Time `json:"expiresAt"`
+	// GrantAudience is the audience of the token the steps' grant gives them, the one projected token their step
+	// containers may mount; empty when the grant gives none.
+	GrantAudience string `json:"grantAudience,omitempty"`
+	// Steps are the frozen steps the Job runs, in order, each in its own init container.
+	Steps   []ApprovedStep `json:"steps"`
+	Version int            `json:"version"`
+	Job     batch.Job      `json:"job"`
+	Journal string         `json:"journal"`
+	Ticket  string         `json:"ticket"`
+	// StepDigest is the steps' GroupDigest, which the ticket and the claim name.
+	StepDigest string    `json:"stepDigest"`
+	ExpiresAt  time.Time `json:"expiresAt"`
+}
+
+// ApprovedStep is one frozen step of a Job: the init container that runs it, its document and the document's digest.
+type ApprovedStep struct {
+	Container  string `json:"container"`
+	Step       []byte `json:"step"`
+	StepDigest string `json:"stepDigest"`
+}
+
+// MaxSteps is the most steps one Job runs.
+const MaxSteps = 32
+
+// GroupDigest is the digest of a group of frozen steps, by their digests in order: what a Job's ticket authorizes.
+func GroupDigest(digests ...string) string {
+	return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte("yoink-step-group\n"+strings.Join(digests, "\n"))))
+}
+
+// Inspect validates the approval's frozen steps and returns them in order.
+func (a *Approval) Inspect() ([]procedure.Step, error) {
+	if len(a.Steps) == 0 || len(a.Steps) > MaxSteps {
+		return nil, fmt.Errorf("an approval names between 1 and %d steps", MaxSteps)
+	}
+	steps := make([]procedure.Step, 0, len(a.Steps))
+	digests := make([]string, 0, len(a.Steps))
+	seen := map[string]bool{}
+	for _, s := range a.Steps {
+		if len(validation.IsDNS1123Label(s.Container)) != 0 || seen[s.Container] || reservedContainer(s.Container) {
+			return nil, fmt.Errorf("invalid step container %q", s.Container)
+		}
+		seen[s.Container] = true
+		step, err := procedure.Inspect(s.Step, s.StepDigest)
+		if err != nil {
+			return nil, err
+		}
+		steps = append(steps, step)
+		digests = append(digests, s.StepDigest)
+	}
+	if a.StepDigest != GroupDigest(digests...) {
+		return nil, errors.New("the approval's digest is not its steps'")
+	}
+	return steps, nil
+}
+
+// The platform's containers of a step Job, beside one per step: the claim, the program's install and the container
+// that ends the Pod.
+const (
+	ClaimContainer   = "claim"
+	InstallContainer = "install"
+	DoneContainer    = "done"
+)
+
+func reservedContainer(name string) bool {
+	return name == ClaimContainer || name == InstallContainer || name == DoneContainer
 }
 
 func callsProcedure(c core.Container, args ...string) bool {
 	command := append(slices.Clone(c.Command), c.Args...)
 	return len(c.Command) > 0 && strings.HasPrefix(command[0], "/") && slices.Equal(command[1:], args)
+}
+
+// runsStep reports whether a container runs a frozen step: the program's procedure-step, the only container of a step
+// Job that may receive the steps' credentials.
+func runsStep(c core.Container) bool {
+	command := append(slices.Clone(c.Command), c.Args...)
+	return len(c.Command) > 0 && strings.HasPrefix(command[0], "/") && len(command) > 1 && command[1] == "procedure-step"
 }
 
 // ofRestore reports whether a step belongs to a Restore (it prepares the target, restores a point or verifies the
@@ -69,11 +133,31 @@ func granted(step procedure.Step) bool {
 	return step.Phase == "capture" || step.Phase == "prepare" || step.Phase == "into"
 }
 
-// Validate checks that the approval pins an isolated, suspended native Job that runs exactly the frozen step.
-func (a *Approval) Validate(step procedure.Step) error {
+// sameContext reports whether every step shares the first one's phase, data set, point, run and grant: what one Pod
+// and one ticket may run together.
+func sameContext(steps []procedure.Step) bool {
+	first := steps[0]
+	for _, s := range steps[1:] {
+		if s.Phase != first.Phase || s.DataSetNamespace != first.DataSetNamespace || s.DataSetName != first.DataSetName || s.DataSetUID != first.DataSetUID ||
+			s.DataSetGeneration != first.DataSetGeneration || s.RecoveryPointID != first.RecoveryPointID || s.RunID != first.RunID || !reflect.DeepEqual(s.Grant, first.Grant) {
+			return false
+		}
+	}
+	return true
+}
+
+// Validate checks that the approval pins an isolated, suspended native Job that runs exactly the frozen steps, each in
+// its own init container in order, and ends with the platform's done container.
+func (a *Approval) Validate(steps []procedure.Step) error {
+	if len(steps) == 0 || len(steps) != len(a.Steps) || !sameContext(steps) {
+		return errors.New("an approval's steps share one phase, data set, run and grant")
+	}
+	step := steps[0]
 	if a.RestoreRequest != nil {
-		if err := a.checkRequestSource(step); err != nil {
-			return err
+		for _, s := range steps {
+			if err := a.checkRequestSource(s); err != nil {
+				return err
+			}
 		}
 	}
 	if (step.Phase != "capture" && len(a.CaptureInputs) > 0) || (!granted(step) && a.GrantSecret != nil) {
@@ -83,12 +167,20 @@ func (a *Approval) Validate(step procedure.Step) error {
 		return errors.New("a Restore's step's approval names its point's data set identity, and only one")
 	}
 	j := &a.Job
-	if a.Version != 1 || a.Cluster == "" || a.SubjectUID == "" || step.Version != 2 || j.APIVersion != "batch/v1" || j.Kind != "Job" || j.UID == "" ||
+	if a.Version != 1 || a.Cluster == "" || a.SubjectUID == "" || slices.ContainsFunc(steps, func(s procedure.Step) bool { return s.Version != 2 }) ||
+		j.APIVersion != "batch/v1" || j.Kind != "Job" || j.UID == "" ||
 		len(validation.IsDNS1123Label(j.Namespace)) != 0 || len(validation.IsDNS1123Subdomain(j.Name)) != 0 ||
 		len(validation.IsDNS1123Label(a.Journal)) != 0 || len(validation.IsDNS1123Subdomain(a.Ticket)) != 0 ||
 		!digestPattern.MatchString(a.StepDigest) || a.ExpiresAt.IsZero() || j.DeletionTimestamp != nil ||
 		j.Spec.Suspend == nil || !*j.Spec.Suspend || j.Annotations[api.Key("dispatch-approval")] != "" {
 		return errors.New("expected an admitted suspended Job and a one-use step approval")
+	}
+	digests := make([]string, 0, len(a.Steps))
+	for _, s := range a.Steps {
+		digests = append(digests, s.StepDigest)
+	}
+	if a.StepDigest != GroupDigest(digests...) {
+		return errors.New("the approval's digest is not its steps'")
 	}
 	p := j.Spec.Template.Spec
 	if p.RestartPolicy != core.RestartPolicyNever || p.AutomountServiceAccountToken == nil || *p.AutomountServiceAccountToken ||
@@ -96,33 +188,24 @@ func (a *Approval) Validate(step procedure.Step) error {
 		j.Spec.ActiveDeadlineSeconds == nil || *j.Spec.ActiveDeadlineSeconds <= 0 {
 		return errors.New("expected an isolated native step with a claim init container and a Job deadline")
 	}
-	// Only the foreground claim init container needs the projected identity.
-	others := p
-	others.Containers = append(slices.Clone(p.Containers), p.InitContainers[1:]...)
 	if a.GrantAudience != "" && !granted(step) {
 		return errors.New("only capture and prepare steps are granted a token")
 	}
-	if ExposesClaimCredentials(others, a.GrantAudience) || grantedTokenInInit(p, a.GrantAudience) {
-		return errors.New("only the claim init container may mount a service account token, and the tool container its granted one")
+	if ExposesClaimCredentials(p, a.GrantAudience) || tokenBeyondClaim(p, a.GrantAudience) {
+		return errors.New("only the claim init container may mount a service account token, and the step containers their granted one")
 	}
 	if err := a.checkCopyMounts(p); err != nil {
 		return err
 	}
 	if !callsProcedure(p.InitContainers[0], "procedure-claim", "--journal", a.Journal, "--ticket", a.Ticket, "--digest", a.StepDigest) ||
-		p.InitContainers[0].RestartPolicy != nil || !callsProcedure(p.Containers[0], "procedure-step", "--digest", a.StepDigest) {
-		return errors.New("claim and worker must run the approved step")
+		p.InitContainers[0].RestartPolicy != nil {
+		return errors.New("the claim must claim the approved steps")
 	}
-	if !strings.HasSuffix(p.Containers[0].Image, "@"+step.RuntimeDigest) {
-		return errors.New("native Job image differs from the frozen runtime")
+	if done := p.Containers[0]; done.Name != DoneContainer || !callsProcedure(done, "procedure-done") || len(done.VolumeMounts) != 0 || len(done.Env) != 0 || len(done.EnvFrom) != 0 {
+		return errors.New("the Pod ends with the platform's done container alone")
 	}
-	if step.Resources != nil {
-		declared, err := step.Resources.Requirements()
-		if err != nil {
-			return err
-		}
-		if !equality.Semantic.DeepEqual(p.Containers[0].Resources, declared) {
-			return errors.New("the step container's resources differ from the frozen procedure's")
-		}
+	if err := a.checkSteps(p.InitContainers[1:], steps); err != nil {
+		return err
 	}
 	for _, c := range append(slices.Clone(p.InitContainers), p.Containers...) {
 		_, digest, ok := strings.Cut(c.Image, "@")
@@ -133,7 +216,44 @@ func (a *Approval) Validate(step procedure.Step) error {
 	return nil
 }
 
-func (a *Approval) Release(ctx context.Context, client kubernetes.Interface, pin string, step procedure.Step, resolve func(context.Context, string, string) (enrollment.RestoreSource, error), now func() time.Time) error {
+// checkSteps holds the init containers after the claim to the program's install, then each frozen step's own
+// container, in order, and nothing else.
+func (a *Approval) checkSteps(inits []core.Container, steps []procedure.Step) error {
+	if len(inits) == 0 || inits[0].Name != InstallContainer || runsStep(inits[0]) || inits[0].RestartPolicy != nil {
+		return errors.New("the program's install follows the claim")
+	}
+	rest := inits[1:]
+	for i, step := range steps {
+		approved := a.Steps[i]
+		if len(rest) == 0 {
+			return fmt.Errorf("the Job runs no step %s", approved.Container)
+		}
+		c := rest[0]
+		rest = rest[1:]
+		if c.Name != approved.Container || c.RestartPolicy != nil || !callsProcedure(c, "procedure-step", "--digest", approved.StepDigest) {
+			return fmt.Errorf("the step container %s must run its approved step", approved.Container)
+		}
+		if !strings.HasSuffix(c.Image, "@"+step.RuntimeDigest) {
+			return fmt.Errorf("the image of %s differs from the frozen runtime", approved.Container)
+		}
+		if step.Resources != nil {
+			declared, err := step.Resources.Requirements()
+			if err != nil {
+				return err
+			}
+			if !equality.Semantic.DeepEqual(c.Resources, declared) {
+				return fmt.Errorf("the resources of %s differ from the frozen procedure's", approved.Container)
+			}
+		}
+	}
+	if len(rest) != 0 {
+		return errors.New("the Job runs an init container that no approved step declares")
+	}
+	return nil
+}
+
+// Release issues the ticket of the approved steps and releases their Job.
+func (a *Approval) Release(ctx context.Context, client kubernetes.Interface, pin string, steps []procedure.Step, resolve func(context.Context, string, string) (enrollment.RestoreSource, error), now func() time.Time) error {
 	jobs := client.BatchV1().Jobs(a.Job.Namespace)
 	job, err := jobs.Get(ctx, a.Job.Name, metav1.GetOptions{})
 	if err != nil {
@@ -183,6 +303,10 @@ func (a *Approval) Release(ctx context.Context, client kubernetes.Interface, pin
 	if !now().Before(a.ExpiresAt) {
 		return errors.New("step approval expired")
 	}
+	if len(steps) == 0 {
+		return errors.New("an approval releases at least one step")
+	}
+	step := steps[0]
 	source, checkErr := resolve(ctx, step.DataSetNamespace, step.DataSetName)
 	if checkErr != nil {
 		return fmt.Errorf("check current DataSet registration: %w", checkErr)
@@ -227,25 +351,15 @@ func (a *Approval) Release(ctx context.Context, client kubernetes.Interface, pin
 	return err
 }
 
-// ExposesClaimCredentials reports whether a container other than the foreground claim mounts the projected token.
-// A projection authenticates the Pod's per-attempt service account. A tool must never inherit that identity, even when
-// it mounts a volume under another path. The one exception is the token a step's grant gives it (audience, never the
-// API server's): a volume of that token alone, which only the Pod's containers mount, and read-only.
+// ExposesClaimCredentials reports whether a container other than a plain init container (the claim) mounts the
+// projected token. A projection authenticates the Pod's per-attempt service account. A step must never inherit that
+// identity, even when it mounts a volume under another path. The one exception is the token a step's grant gives it
+// (audience, never the API server's): a volume of that token alone, which only the step containers mount, read-only.
 func ExposesClaimCredentials(spec core.PodSpec, audience string) bool {
-	tokenVolumes, grantedVolumes := map[string]bool{}, map[string]bool{}
-	for _, v := range spec.Volumes {
-		if v.Projected == nil || !slices.ContainsFunc(v.Projected.Sources, func(s core.VolumeProjection) bool { return s.ServiceAccountToken != nil }) {
-			continue
-		}
-		if s := v.Projected.Sources; audience != "" && len(s) == 1 && s[0].ServiceAccountToken.Audience == audience {
-			grantedVolumes[v.Name] = true
-			continue
-		}
-		tokenVolumes[v.Name] = true
-	}
+	tokenVolumes, grantedVolumes := tokenVolumes(spec, audience)
 	hasToken := func(m core.VolumeMount) bool { return tokenVolumes[m.Name] || grantedVolumes[m.Name] }
 	for _, c := range spec.Containers {
-		if slices.ContainsFunc(c.VolumeMounts, func(m core.VolumeMount) bool { return tokenVolumes[m.Name] || grantedVolumes[m.Name] && !m.ReadOnly }) {
+		if slices.ContainsFunc(c.VolumeMounts, hasToken) {
 			return true
 		}
 	}
@@ -258,8 +372,40 @@ func ExposesClaimCredentials(spec core.PodSpec, audience string) bool {
 		if c.RestartPolicy != nil && *c.RestartPolicy == core.ContainerRestartPolicyAlways && slices.ContainsFunc(c.VolumeMounts, hasToken) {
 			return true
 		}
-		// the granted token is the tool's alone, never an init container's
-		if slices.ContainsFunc(c.VolumeMounts, func(m core.VolumeMount) bool { return grantedVolumes[m.Name] }) {
+		step := runsStep(c)
+		// the granted token is the step containers' alone, read-only, and the account's never theirs
+		if slices.ContainsFunc(c.VolumeMounts, func(m core.VolumeMount) bool {
+			return grantedVolumes[m.Name] && (!step || !m.ReadOnly) || tokenVolumes[m.Name] && step
+		}) {
+			return true
+		}
+	}
+	return false
+}
+
+// tokenVolumes are the Pod's volumes that project a service account token: those of the account's own, and those of the
+// token a grant gives for audience alone.
+func tokenVolumes(spec core.PodSpec, audience string) (account, grantedToken map[string]bool) {
+	account, grantedToken = map[string]bool{}, map[string]bool{}
+	for _, v := range spec.Volumes {
+		if v.Projected == nil || !slices.ContainsFunc(v.Projected.Sources, func(s core.VolumeProjection) bool { return s.ServiceAccountToken != nil }) {
+			continue
+		}
+		if s := v.Projected.Sources; audience != "" && len(s) == 1 && s[0].ServiceAccountToken.Audience == audience {
+			grantedToken[v.Name] = true
+			continue
+		}
+		account[v.Name] = true
+	}
+	return account, grantedToken
+}
+
+// tokenBeyondClaim reports whether an init container after the claim mounts the account's token, any projected token
+// but the one a grant gives for audience: only the claim authenticates as the Pod.
+func tokenBeyondClaim(spec core.PodSpec, audience string) bool {
+	account, _ := tokenVolumes(spec, audience)
+	for i, c := range spec.InitContainers {
+		if i > 0 && slices.ContainsFunc(c.VolumeMounts, func(m core.VolumeMount) bool { return account[m.Name] }) {
 			return true
 		}
 	}

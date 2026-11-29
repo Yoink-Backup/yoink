@@ -76,14 +76,54 @@ func podAttempt(pod core.Pod) api.Attempt {
 	return a
 }
 
+// stepAttemptOf is what a group's Pod says of one step's run, the step's container: its start, end, exit code and
+// reason once it ran or while it runs, else why the Pod keeps it from running (an earlier container failed or waits),
+// as attemptOf says it. A step's report, its termination message, is its result and never its attempt's message.
+func stepAttemptOf(pod core.Pod, container string) api.Attempt {
+	a := podAttempt(pod)
+	for _, s := range append(slices.Clone(pod.Status.InitContainerStatuses), pod.Status.ContainerStatuses...) {
+		if s.Name != container {
+			continue
+		}
+		switch st := s.State; {
+		case st.Terminated != nil:
+			t := st.Terminated
+			exit := t.ExitCode
+			a.Container, a.ExitCode, a.Signal, a.Reason, a.Message, a.FinishedAt = container, &exit, t.Signal, t.Reason, "", nil
+			if !t.StartedAt.IsZero() {
+				a.StartedAt = t.StartedAt.DeepCopy()
+			}
+			if !t.FinishedAt.IsZero() {
+				a.FinishedAt = t.FinishedAt.DeepCopy()
+			}
+		case st.Running != nil:
+			a.Container, a.ExitCode, a.Signal, a.Reason, a.Message, a.FinishedAt = container, nil, 0, "", "", nil
+			a.StartedAt = st.Running.StartedAt.DeepCopy()
+		case st.Waiting != nil && !slices.Contains(startingReasons, st.Waiting.Reason):
+			a.Container, a.ExitCode, a.Signal, a.Reason, a.Message, a.FinishedAt = container, nil, 0, st.Waiting.Reason, st.Waiting.Message, nil
+		}
+	}
+	a.Reason, a.Message = fit(a.Reason, maxAttemptReason), fit(a.Message, maxAttemptMessage)
+	return a
+}
+
 // mergeAttempts brings a step's recorded attempts up to date with its Pods: a Pod's attempt is replaced by what it
 // says now, the attempt of a Pod that is gone stays as it was last seen, and a new Pod's attempt is added. The
 // attempts are in the order they started, those not started yet last, and only the newest MaxAttempts stay, so a pass
 // over the same Pods gives the same attempts.
 func mergeAttempts(prior []api.Attempt, pods []core.Pod) []api.Attempt {
+	return mergeAttemptsBy(prior, pods, attemptOf)
+}
+
+// mergeStepAttempts is mergeAttempts for one step of a group's Pods: each attempt as its own container saw it.
+func mergeStepAttempts(prior []api.Attempt, pods []core.Pod, container string) []api.Attempt {
+	return mergeAttemptsBy(prior, pods, func(p core.Pod) api.Attempt { return stepAttemptOf(p, container) })
+}
+
+func mergeAttemptsBy(prior []api.Attempt, pods []core.Pod, attempt func(core.Pod) api.Attempt) []api.Attempt {
 	out := slices.Clone(prior)
 	for _, p := range pods {
-		a := attemptOf(p)
+		a := attempt(p)
 		if i := slices.IndexFunc(out, func(x api.Attempt) bool { return x.Pod == p.Name }); i >= 0 {
 			out[i] = a
 		} else {
@@ -127,11 +167,20 @@ func endAttempts(attempts []api.Attempt, job *batch.Job) []api.Attempt {
 	return out
 }
 
-// jobAttempts lists a step Job's Pods and returns them with the step's attempts brought up to date.
+// jobAttempts lists a platform Job's Pods and returns them with its attempts brought up to date.
 func (r *Runner) jobAttempts(ctx context.Context, job *batch.Job, prior []api.Attempt) ([]core.Pod, []api.Attempt, error) {
-	pods, err := r.Kube.CoreV1().Pods(job.Namespace).List(ctx, metav1.ListOptions{LabelSelector: "batch.kubernetes.io/controller-uid=" + string(job.UID)})
+	pods, err := r.jobPods(ctx, job)
 	if err != nil {
 		return nil, prior, err
 	}
-	return pods.Items, endAttempts(mergeAttempts(prior, pods.Items), job), nil
+	return pods, endAttempts(mergeAttempts(prior, pods), job), nil
+}
+
+// jobPods lists a Job's Pods.
+func (r *Runner) jobPods(ctx context.Context, job *batch.Job) ([]core.Pod, error) {
+	pods, err := r.Kube.CoreV1().Pods(job.Namespace).List(ctx, metav1.ListOptions{LabelSelector: "batch.kubernetes.io/controller-uid=" + string(job.UID)})
+	if err != nil {
+		return nil, err
+	}
+	return pods.Items, nil
 }
