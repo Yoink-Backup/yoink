@@ -648,9 +648,20 @@ a rollout's health check can require a recent pass.
   straight into that bucket, which must exist and hold no object (an existing store is never written over), creates
   no bucket, and checks each object's size and metadata there; its later steps verify the store against its
   `writtenInventory`. `writtenInventory: /work/<file>` receives the inventory of what the step wrote, in the capture's
-  format, which the verify steps compare the destination against. `Restore.status.objectSets` records per step the
-  objects and bytes it checked, those it wrote, whether it wrote a sample, its time and its rate, and the step's
-  message says the same. The target, its credentials and the
+  format, which the verify steps compare the destination against. `keysFrom: /work/<file>` names a file an earlier
+  restore step wrote, `{"keys": [...]}`: the step writes exactly those keys into its destination, in every mode and
+  instead of the whole set or a sample (which it excludes), and still checks every object; a key the set lacks or one
+  listed twice fails it as `InvalidDeclaration`, naming no key. So a step that reads the capture's inventory can pick
+  the part of a large set a later step needs, such as one data set of an engine's repository. `verifyWithin: <hours>h`
+  (for example `720h`) lets the drills of a large set share the reading: a drill reads back every stored copy written
+  since the previous drill could see it (the tier's shortest restore-test interval and a day's margin before the
+  drill), and of the older copies the slice of its slot (the SHA-256 of the copy's ID modulo the slots, as many slots
+  as that interval fits into `verifyWithin`, the slot counted from the drill's creation), so that drills on schedule
+  read every copy at least once within `verifyWithin`; what it writes it always reads and checks, and a copy whose
+  index records no store time is always read. Without a restore-test rule in the tier, and in a restore, it reads
+  every object. `Restore.status.objectSets` records per step the objects and bytes it checked, those it wrote,
+  whether it wrote a sample or the chosen keys, how many copies it skipped as read within `verifyWithin`, its time
+  and its rate, and the step's message says the same. The target, its credentials and the
   run volume are removed before the Restore records `Succeeded` or `Failed`. A Restore is bound to its data set's
   identity, not to one registration: the cluster, the namespace and the store the DataSet protects (its subject's
   `apiVersion`, `kind` and `name`). A point an earlier registration took, before the store and its DataSet were

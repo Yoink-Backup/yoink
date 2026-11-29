@@ -282,6 +282,10 @@ func runWorker(ctx context.Context, args []string, log *slog.Logger, version str
 	sampleObjects := fs.Int("sample-objects", worker.DefaultSample.MaxObjects, "the objects a sample adds beyond one of each form")
 	sampleBytes := fs.Int64("sample-bytes", worker.DefaultSample.MaxBytes, "the bytes of the objects a sample adds beyond one of each form")
 	existingEmpty := fs.Bool("existing-empty", false, "a materialize step's target is an existing store's bucket, which must be empty (an into's)")
+	keysFrom := fs.String("keys-from", "", `a file an earlier step wrote, {"keys": [...]}: a materialize step writes exactly these keys and checks every object`)
+	verifySlices := fs.Int("verify-slices", 0, "a rotating restore test's number of slots: it reads back the older stored copies of its slot only")
+	verifySlot := fs.Int("verify-slot", 0, "a rotating restore test's slot")
+	verifyNewAfter := fs.String("verify-new-after", "", "a rotating restore test reads back every copy stored after this time (RFC 3339)")
 	objectWorkers := fs.Int("object-workers", worker.DefaultObjectWorkers, "how many objects a seal or a materialize moves at once")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
@@ -300,9 +304,16 @@ func runWorker(ctx context.Context, args []string, log *slog.Logger, version str
 	case "fetch":
 		return fetchPoint(ctx, job, *recoveryPoint, *point, *fetchOut)
 	}
-	in := worker.MaterializeInput{Point: *recoveryPoint, Artifact: *artifact, Indexes: *fetchOut, Dir: *materializeDir, Inventory: *inventory, Written: *written, ExistingEmpty: *existingEmpty}
+	in := worker.MaterializeInput{Point: *recoveryPoint, Artifact: *artifact, Indexes: *fetchOut, Dir: *materializeDir, Inventory: *inventory, Written: *written, ExistingEmpty: *existingEmpty, KeysFrom: *keysFrom}
 	if *sample {
 		in.Sample = &worker.Sample{MaxObjects: *sampleObjects, MaxBytes: *sampleBytes}
+	}
+	if *verifySlices > 1 {
+		after, err := time.Parse(time.RFC3339, *verifyNewAfter)
+		if err != nil || *verifySlot < 0 || *verifySlot >= *verifySlices {
+			return errors.New("--verify-slices needs --verify-slot below it and --verify-new-after as RFC 3339")
+		}
+		in.Verify = &worker.Rotation{Slices: *verifySlices, Slot: *verifySlot, NewAfter: after}
 	}
 	return materializePoint(ctx, job, in, *target)
 }

@@ -300,7 +300,8 @@ type RestoreObjectSet struct {
 	// +kubebuilder:validation:MaxLength=256
 	// +optional
 	Destination string `json:"destination,omitempty"`
-	// the objects read from the repository and checked against the point's index: every object of the set
+	// the objects read from the repository and checked against the point's index: every object of the set, but those
+	// a rotating restore test skipped (skippedObjects)
 	// +optional
 	VerifiedObjects int64 `json:"verifiedObjects,omitempty"`
 	// +optional
@@ -313,6 +314,16 @@ type RestoreObjectSet struct {
 	// whether the step wrote a restore test's sample, not the whole set
 	// +optional
 	Sampled bool `json:"sampled,omitempty"`
+	// whether the step wrote the keys an earlier step chose (keysFrom), not the whole set
+	// +optional
+	Chosen bool `json:"chosen,omitempty"`
+	// the stored copies a rotating restore test did not read back, since an earlier one read them within verifyWithin
+	// +optional
+	SkippedObjects int64 `json:"skippedObjects,omitempty"`
+	// the step's verifyWithin, when it skipped copies
+	// +kubebuilder:validation:MaxLength=32
+	// +optional
+	VerifyWithin string `json:"verifyWithin,omitempty"`
 	// how long the step's transfer took
 	// +optional
 	Milliseconds int64 `json:"milliseconds,omitempty"`

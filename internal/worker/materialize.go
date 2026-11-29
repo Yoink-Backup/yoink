@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -51,6 +52,35 @@ type MaterializeInput struct {
 	Written   string
 	// ExistingEmpty: Target is an existing store's bucket, which must be empty.
 	ExistingEmpty bool
+	// KeysFrom is a file an earlier restore step wrote, {"keys": [...]}: the step writes exactly these keys of the set
+	// (instead of all of them, or a sample) and still checks every object.
+	KeysFrom string
+	// Verify makes a restore test read back only the stored copies that are due (Rotation); nil reads every one.
+	Verify *Rotation
+}
+
+// Rotation is a restore test's share of a large set's stored copies: every copy stored after NewAfter (since the
+// previous restore test could have read it) or without a record of when it was stored, and of the older ones those
+// whose slice (VerifySlice over Slices) is Slot. Successive slots read every older copy once per Slices restore tests.
+// Objects the step writes are always read and checked.
+type Rotation struct {
+	NewAfter time.Time
+	Slot     int
+	Slices   int
+}
+
+// VerifySlice is the slice of a stored copy among slices: its ID's SHA-256, read as a number, modulo slices.
+func VerifySlice(id string, slices int) int {
+	if slices <= 1 {
+		return 0
+	}
+	sum := sha256.Sum256([]byte(id))
+	return int(binary.BigEndian.Uint64(sum[:8]) % uint64(slices))
+}
+
+// due says whether the rotation reads a stored copy back.
+func (r *Rotation) due(o repository.BucketObject) bool {
+	return r == nil || r.Slices <= 1 || o.StoredAt.IsZero() || o.StoredAt.After(r.NewAfter) || VerifySlice(o.ID, r.Slices) == r.Slot
 }
 
 // Materialized is what a materialize step did: how many objects and plaintext bytes it read from the repository and
@@ -62,7 +92,53 @@ type Materialized struct {
 	Written       int   `json:"written"`
 	WrittenBytes  int64 `json:"writtenBytes"`
 	Sampled       bool  `json:"sampled,omitempty"`
-	Milliseconds  int64 `json:"milliseconds"`
+	// Skipped counts the stored copies a rotating restore test did not read back, since an earlier one did.
+	Skipped      int   `json:"skipped,omitempty"`
+	Milliseconds int64 `json:"milliseconds"`
+}
+
+// maxKeysFrom bounds a keysFrom file: an inventory's limit.
+const maxKeysFrom = maxInventory
+
+// chosenKeys reads a keysFrom file and marks the objects of the index it names. Its errors name no key.
+func chosenKeys(path string, objects []repository.BucketObject) ([]bool, error) {
+	wrong := func(err error) error {
+		return failure.Classed(failure.InvalidDeclaration, fmt.Errorf("the keys to write (keysFrom): %w", err))
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, wrong(pathless(err))
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxKeysFrom+1))
+	if err != nil {
+		return nil, wrong(pathless(err))
+	}
+	var file struct {
+		Keys []string `json:"keys"`
+	}
+	if len(raw) > maxKeysFrom {
+		return nil, wrong(errors.New("the file is too large"))
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
+		return nil, wrong(errors.New(`the file is no {"keys": [...]}`))
+	}
+	position := make(map[string]int, len(objects))
+	for i, o := range objects {
+		position[o.Key] = i
+	}
+	write := make([]bool, len(objects))
+	for n, k := range file.Keys {
+		i, ok := position[k]
+		switch {
+		case !ok:
+			return nil, wrong(fmt.Errorf("key %d is not in the set", n))
+		case write[i]:
+			return nil, wrong(fmt.Errorf("key %d is listed twice", n))
+		}
+		write[i] = true
+	}
+	return write, nil
 }
 
 // maxObjectIndex bounds an object index a materialize step reads: an inventory's limit, with room for each object's
@@ -71,8 +147,8 @@ const maxObjectIndex = 4 * maxInventory
 
 // Materialize puts one object set of a fetched point back into its destination.
 func (j *Job) Materialize(ctx context.Context, in MaterializeInput) (Materialized, error) {
-	if (in.Dir == "") == (in.Target == nil) || !repository.IsArtifactName(in.Artifact) || (in.Sample != nil && in.Target == nil) {
-		return Materialized{}, errors.New("a materialize step needs an object set and one destination: a directory or a target bucket, which a sample needs")
+	if (in.Dir == "") == (in.Target == nil) || !repository.IsArtifactName(in.Artifact) || (in.Sample != nil && in.Target == nil) || (in.Sample != nil && in.KeysFrom != "") {
+		return Materialized{}, errors.New("a materialize step needs an object set and one destination: a directory or a target bucket, which a sample needs; it samples or writes the keys it is given, not both")
 	}
 	began := j.Now()
 	index, err := j.objectIndex(ctx, in)
@@ -85,7 +161,11 @@ func (j *Job) Materialize(ctx context.Context, in MaterializeInput) (Materialize
 		}
 	}
 	write := make([]bool, len(index.Objects))
-	if in.Sample != nil {
+	if in.KeysFrom != "" {
+		if write, err = chosenKeys(in.KeysFrom, index.Objects); err != nil {
+			return Materialized{}, err
+		}
+	} else if in.Sample != nil {
 		for _, i := range ChooseSample(index.Objects, *in.Sample) {
 			write[i] = true
 		}
@@ -107,6 +187,11 @@ func (j *Job) Materialize(ctx context.Context, in MaterializeInput) (Materialize
 		var err error
 		if write[i] {
 			err = put(ctx, o)
+		} else if !in.Verify.due(o) {
+			mu.Lock()
+			defer mu.Unlock()
+			done.Skipped++
+			return nil
 		} else {
 			err = j.readParts(ctx, in.Point, o, func(int, []byte) error { return nil })
 		}
@@ -132,7 +217,7 @@ func (j *Job) Materialize(ctx context.Context, in MaterializeInput) (Materialize
 		}
 	}
 	j.Log.Info("object set materialized", "dataSet", j.DataSet, "point", in.Point, "artifact", in.Artifact, "verified", done.Verified,
-		"verifiedBytes", done.VerifiedBytes, "written", done.Written, "writtenBytes", done.WrittenBytes, "sampled", done.Sampled, "milliseconds", done.Milliseconds)
+		"verifiedBytes", done.VerifiedBytes, "written", done.Written, "writtenBytes", done.WrittenBytes, "sampled", done.Sampled, "skipped", done.Skipped, "milliseconds", done.Milliseconds)
 	return done, nil
 }
 

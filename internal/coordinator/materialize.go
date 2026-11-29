@@ -36,6 +36,8 @@ type materializeAction struct {
 	Destination        string `json:"destination"`
 	PreserveObjectKeys bool   `json:"preserveObjectKeys"`
 	WrittenInventory   string `json:"writtenInventory"`
+	KeysFrom           string `json:"keysFrom"`
+	VerifyWithin       string `json:"verifyWithin"`
 	Sample             *struct {
 		MaxObjects *int64 `json:"maxObjects"`
 		MaxBytes   string `json:"maxBytes"`
@@ -86,6 +88,8 @@ type MaterializeJob struct {
 	Sample                *worker.Sample
 	Written               string
 	ExistingEmpty         bool
+	KeysFrom              string
+	Verify                *worker.Rotation
 	RunVolumeClaim        string
 	Deadline              time.Duration
 }
@@ -97,7 +101,8 @@ const MaterializeObjectWorkers = 8
 // Build returns the materialize Job.
 func (m MaterializeJob) Build() (*batch.Job, error) {
 	if m.Broker == "" || !digestPattern.MatchString(m.Point) || m.Artifact == "" || (m.Dir == "") == (m.TargetSecret == "") || (m.Sample != nil && m.TargetSecret == "") ||
-		!strings.HasPrefix(m.Inventory, "/point/") || (m.Written != "" && !strings.HasPrefix(m.Written, "/work/")) {
+		!strings.HasPrefix(m.Inventory, "/point/") || (m.Written != "" && !strings.HasPrefix(m.Written, "/work/")) ||
+		(m.KeysFrom != "" && (m.Sample != nil || !strings.HasPrefix(m.KeysFrom, "/work/"))) {
 		return nil, errors.New("a materialize Job needs the broker, a point, its object set with its inventory and one destination")
 	}
 	args := []string{"worker", "materialize", "--data-set", m.DataSet, "--broker", m.Broker, "--object-workers", fmt.Sprint(MaterializeObjectWorkers),
@@ -123,8 +128,17 @@ func (m MaterializeJob) Build() (*batch.Job, error) {
 	if m.ExistingEmpty {
 		args = append(args, "--existing-empty")
 	}
-	if m.Dir != "" || m.Written != "" {
+	if m.KeysFrom != "" {
+		args = append(args, "--keys-from", m.KeysFrom)
+	}
+	if v := m.Verify; v != nil {
+		args = append(args, "--verify-slices", fmt.Sprint(v.Slices), "--verify-slot", fmt.Sprint(v.Slot), "--verify-new-after", v.NewAfter.UTC().Format(time.RFC3339))
+	}
+	switch {
+	case m.Dir != "" || m.Written != "":
 		mounts = append(mounts, core.VolumeMount{Name: "run", MountPath: "/work", SubPath: "work"})
+	case m.KeysFrom != "":
+		mounts = append(mounts, core.VolumeMount{Name: "run", MountPath: "/work", SubPath: "work", ReadOnly: true})
 	}
 	return platformJob{
 		Namespace: m.Namespace, Name: m.Name, Labels: m.Labels, Owner: m.Owner, Image: m.PlatformImage, Account: FetchAccount, Process: "materialize",
@@ -180,18 +194,22 @@ func (r *Runner) materializeStep(ctx context.Context, restore *unstructured.Unst
 	}
 	// a drill samples a target bucket; a directory of the run volume is the input of later steps and holds the whole set
 	var sample *worker.Sample
-	if spec.Mode == api.ModeDrill && secret != "" {
+	if spec.Mode == api.ModeDrill && secret != "" && m.KeysFrom == "" {
 		bounds, err := m.sampleOf()
 		if err != nil {
 			return false, failStep(status, label, failure.InvalidDeclaration, err, r.Now())
 		}
 		sample = &bounds
 	}
+	verify, err := r.rotation(ctx, restore, spec, m)
+	if err != nil {
+		return false, failStep(status, label, failure.InvalidDeclaration, err, r.Now())
+	}
 	ns, uid := restore.GetNamespace(), string(restore.GetUID())
 	want, err := MaterializeJob{
 		Namespace: ns, Name: shortName(uid, fmt.Sprintf("r%d", index)), Owner: owner(restore), PlatformImage: r.PlatformImage, Broker: r.Broker,
 		DataSet: spec.DataSetRef.Name, Point: spec.RecoveryPointRef.ID, Artifact: m.Artifact, Inventory: proc.Artifacts[m.Artifact].Inventory,
-		Dir: dir, TargetSecret: secret, Sample: sample, Written: m.WrittenInventory,
+		Dir: dir, TargetSecret: secret, Sample: sample, Written: m.WrittenInventory, KeysFrom: m.KeysFrom, Verify: verify,
 		RunVolumeClaim: runVolumeName(restore), Deadline: r.StepDeadline,
 		Labels: map[string]string{api.Key("run"): uid, api.Key("step"): label, "app.kubernetes.io/name": FetchAccount},
 	}.Build()
@@ -203,6 +221,66 @@ func (r *Runner) materializeStep(ctx context.Context, restore *unstructured.Unst
 		return false, err
 	}
 	return r.observeMaterialize(ctx, job, label, m, status)
+}
+
+// rotation is a drill's share of the copies a step with verifyWithin reads back, from the tier's shortest restore-test
+// interval: as many slots as it fits into verifyWithin, this drill's slot by the time it was asked for, and the copies
+// stored since the previous drill could have read them (one interval and a day's margin before). Without verifyWithin,
+// a tier or a restore-test rule it reads every copy (nil).
+func (r *Runner) rotation(ctx context.Context, restore *unstructured.Unstructured, spec restoreSpec, m materializeAction) (*worker.Rotation, error) {
+	if spec.Mode != api.ModeDrill || m.VerifyWithin == "" {
+		return nil, nil
+	}
+	within, err := time.ParseDuration(m.VerifyWithin)
+	if err != nil || within <= 0 {
+		return nil, fmt.Errorf("verifyWithin %q is no duration", m.VerifyWithin)
+	}
+	interval := r.restoreTestInterval(ctx, restore.GetNamespace(), spec.DataSetRef.Name)
+	if interval <= 0 {
+		return nil, nil
+	}
+	slices := int((within + interval - 1) / interval)
+	if slices <= 1 {
+		return nil, nil
+	}
+	at := restore.GetCreationTimestamp().Time
+	if at.IsZero() {
+		at = r.Now()
+	}
+	return &worker.Rotation{Slices: slices, Slot: int((at.Unix() / int64(interval/time.Second)) % int64(slices)), NewAfter: at.Add(-interval - verifyMargin)}, nil
+}
+
+// verifyMargin is how much earlier than one restore-test interval a rotating drill still reads every copy stored then:
+// the time a drill takes and the clocks' skew.
+const verifyMargin = 24 * time.Hour
+
+// restoreTestInterval is the shortest restore-test interval of the data set's tier, or 0 where none is known.
+func (r *Runner) restoreTestInterval(ctx context.Context, namespace, dataSet string) time.Duration {
+	ds, err := r.Platform.Resource(api.DataSets).Namespace(namespace).Get(ctx, dataSet, metav1.GetOptions{})
+	if err != nil {
+		return 0
+	}
+	tier, _, _ := unstructured.NestedString(ds.Object, "status", "enrollment", "tier")
+	if tier == "" {
+		return 0
+	}
+	t, err := r.Platform.Resource(api.BackupTiers).Get(ctx, tier, metav1.GetOptions{})
+	if err != nil {
+		return 0
+	}
+	var rules struct {
+		RestoreTests []tierTest `json:"restoreTests"`
+	}
+	if api.Decode(t.Object, &rules, "spec") != nil {
+		return 0
+	}
+	var shortest time.Duration
+	for _, rule := range rules.RestoreTests {
+		if d, err := api.ParseCadence(rule.Every); err == nil && d > 0 && (shortest == 0 || d < shortest) {
+			shortest = d
+		}
+	}
+	return shortest
 }
 
 // observeMaterialize records a materialize Job's state on its step, and once it ended what it checked and wrote.
@@ -242,6 +320,9 @@ type RestoreObjectSet struct {
 	WrittenObjects  int64  `json:"writtenObjects,omitempty"`
 	WrittenBytes    int64  `json:"writtenBytes,omitempty"`
 	Sampled         bool   `json:"sampled,omitempty"`
+	Chosen          bool   `json:"chosen,omitempty"`
+	SkippedObjects  int64  `json:"skippedObjects,omitempty"`
+	VerifyWithin    string `json:"verifyWithin,omitempty"`
 	Milliseconds    int64  `json:"milliseconds,omitempty"`
 	BytesPerSecond  int64  `json:"bytesPerSecond,omitempty"`
 }
@@ -249,7 +330,10 @@ type RestoreObjectSet struct {
 // objectSetRecord is a materialize step's record of what its Job reported.
 func objectSetRecord(label string, m materializeAction, done worker.Materialized) RestoreObjectSet {
 	set := RestoreObjectSet{Step: label, Artifact: m.Artifact, Destination: m.Destination, VerifiedObjects: int64(done.Verified), VerifiedBytes: done.VerifiedBytes,
-		WrittenObjects: int64(done.Written), WrittenBytes: done.WrittenBytes, Sampled: done.Sampled, Milliseconds: done.Milliseconds}
+		WrittenObjects: int64(done.Written), WrittenBytes: done.WrittenBytes, Sampled: done.Sampled, Chosen: m.KeysFrom != "", Milliseconds: done.Milliseconds}
+	if done.Skipped > 0 {
+		set.SkippedObjects, set.VerifyWithin = int64(done.Skipped), m.VerifyWithin
+	}
 	if done.Milliseconds > 0 {
 		set.BytesPerSecond = done.VerifiedBytes * 1000 / done.Milliseconds
 	}
@@ -262,8 +346,14 @@ func (s RestoreObjectSet) message() string {
 	if s.BytesPerSecond > 0 {
 		checked += ", " + api.ByteSize(s.BytesPerSecond) + "/s"
 	}
+	if s.SkippedObjects > 0 {
+		checked += fmt.Sprintf("; skipped %d already checked within %s", s.SkippedObjects, s.VerifyWithin)
+	}
 	if s.Sampled {
 		return fmt.Sprintf("%s); wrote a sample of %d (%s) into %s and read it back", checked, s.WrittenObjects, api.ByteSize(s.WrittenBytes), s.Destination)
+	}
+	if s.Chosen {
+		return fmt.Sprintf("%s); wrote the %d chosen (%s) into %s", checked, s.WrittenObjects, api.ByteSize(s.WrittenBytes), s.Destination)
 	}
 	return fmt.Sprintf("%s); wrote all of them into %s", checked, s.Destination)
 }

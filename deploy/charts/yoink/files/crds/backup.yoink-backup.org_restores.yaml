@@ -444,6 +444,10 @@ spec:
                       description: the verified bytes per second of the transfer
                       format: int64
                       type: integer
+                    chosen:
+                      description: whether the step wrote the keys an earlier step
+                        chose (keysFrom), not the whole set
+                      type: boolean
                     destination:
                       description: work/<name> or target.<binding>, as the procedure
                         names it
@@ -457,6 +461,11 @@ spec:
                       description: whether the step wrote a restore test's sample,
                         not the whole set
                       type: boolean
+                    skippedObjects:
+                      description: the stored copies a rotating restore test did not
+                        read back, since an earlier one read them within verifyWithin
+                      format: int64
+                      type: integer
                     step:
                       description: the restore step, as in steps
                       maxLength: 63
@@ -465,10 +474,15 @@ spec:
                       format: int64
                       type: integer
                     verifiedObjects:
-                      description: 'the objects read from the repository and checked
-                        against the point''s index: every object of the set'
+                      description: |-
+                        the objects read from the repository and checked against the point's index: every object of the set, but those
+                        a rotating restore test skipped (skippedObjects)
                       format: int64
                       type: integer
+                    verifyWithin:
+                      description: the step's verifyWithin, when it skipped copies
+                      maxLength: 32
+                      type: string
                     writtenBytes:
                       format: int64
                       type: integer

@@ -377,3 +377,59 @@ func TestAProcedureThatRestoresBesideDeclaresTheIntoStepsThatWriteIntoItsNewStor
 		}
 	}
 }
+
+// TestAMaterializeStepSamplesOrWritesTheChosenKeys: a materialize step writes a sample or the keys an earlier step
+// chose, never both, reads that choice from /work, and names how often a restore test reads back each copy as a
+// duration, which the BackupProcedure CRD itself holds. Skipped without the binaries.
+func TestAMaterializeStepSamplesOrWritesTheChosenKeys(t *testing.T) {
+	assets := os.Getenv(assetsVariable)
+	if assets == "" {
+		t.Skip(assetsVariable + " names no directory with kube-apiserver and etcd")
+	}
+	crd := named(t, render(t), "CustomResourceDefinition", "backupprocedures."+api.Group)
+	client := apiServer(t, assets)
+	ctx := t.Context()
+	if _, err := client.Resource(crdResource).Create(ctx, &unstructured.Unstructured{Object: crd}, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("the API server refuses the BackupProcedure CRD: %v", err)
+	}
+	established(t, client, "backupprocedures."+api.Group)
+	procedure := func(materialize map[string]any) map[string]any {
+		m := map[string]any{"artifact": "blobs", "destination": "target.bucket", "preserveObjectKeys": true}
+		for k, v := range materialize {
+			m[k] = v
+		}
+		return map[string]any{"apiVersion": api.Group + "/v1alpha2", "kind": "BackupProcedure",
+			"metadata": map[string]any{"name": "p", "namespace": "default"},
+			"spec": map[string]any{
+				"subjectTypes": []any{map[string]any{"apiVersion": "v1", "kind": "ConfigMap"}},
+				"inputTypes":   map[string]any{"bucket": map[string]any{"apiVersion": "v1", "kind": "ConfigMap"}},
+				"runtimeRef":   map[string]any{"kind": "BackupRuntime", "name": "tools"}, "targetProfileRef": "target",
+				"artifacts": map[string]any{"blobs": map[string]any{"type": "versionedObjectSet", "inventory": "/point/objects.json", "source": "bucket"}},
+				"actions": map[string]any{
+					"capture": []any{map[string]any{"exec": []any{"list"}}},
+					"restore": []any{map[string]any{"exec": []any{"choose"}}, map[string]any{"materialize": m}},
+					"verify":  []any{map[string]any{"exec": []any{"check"}}},
+				},
+			}}
+	}
+	procedures := client.Resource(schema.GroupVersionResource{Group: api.Group, Version: "v1alpha2", Resource: "backupprocedures"}).Namespace("default")
+	for _, c := range []struct {
+		name   string
+		object map[string]any
+		ok     bool
+	}{
+		{"chosen keys", procedure(map[string]any{"keysFrom": "/work/chosen.json", "verifyWithin": "720h"}), true},
+		{"a sample", procedure(map[string]any{"sample": map[string]any{"maxObjects": int64(10)}}), true},
+		{"a sample and chosen keys", procedure(map[string]any{"keysFrom": "/work/chosen.json", "sample": map[string]any{"maxObjects": int64(10)}}), false},
+		{"chosen keys outside /work", procedure(map[string]any{"keysFrom": "/point/objects.json"}), false},
+		{"verifyWithin that is no duration", procedure(map[string]any{"verifyWithin": "a month"}), false},
+	} {
+		_, err := procedures.Create(ctx, &unstructured.Unstructured{Object: c.object}, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}})
+		if c.ok && err != nil {
+			t.Errorf("%s: refused: %v", c.name, err)
+		}
+		if !c.ok && err == nil {
+			t.Errorf("%s: accepted", c.name)
+		}
+	}
+}

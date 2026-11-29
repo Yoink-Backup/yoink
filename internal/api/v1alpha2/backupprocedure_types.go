@@ -536,7 +536,10 @@ type ProcedureIntoStep struct {
 // the bucket of an into binding (into.<binding>) of the existing store, which must be empty. A restore test
 // into a target bucket writes only a sample of the set (sample) and reads each sampled object back; it reads every
 // other object from the repository, checks it and discards it, so the target needs room for the sample only.
+// A step may instead write only the keys an earlier restore step chose (keysFrom), still checking every object; and a
+// restore test of a large set may read back only the stored copies that are due (verifyWithin).
 // +kubebuilder:validation:XValidation:rule=`!has(self.sample) || self.destination.startsWith('target.')`,message=`Only a target bucket takes a sample; a directory of the run volume is the input of later steps and holds the whole set.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.sample) || !has(self.keysFrom)`,message=`A step writes a sample or the keys an earlier step chose, not both.`
 type ProcedureRestoreStepMaterialize struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
@@ -563,6 +566,23 @@ type ProcedureRestoreStepMaterialize struct {
 	// +kubebuilder:validation:MaxLength=512
 	// +optional
 	WrittenInventory string `json:"writtenInventory,omitempty"`
+	// A file of /work an earlier restore step wrote, {"keys": [...]}: the step writes exactly these keys of the set into
+	// its destination, in every mode, instead of the whole set or a sample, and still checks every object. A key the
+	// set lacks or a key listed twice fails the step.
+	// +kubebuilder:validation:Pattern=`^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$`
+	// +kubebuilder:validation:MaxLength=512
+	// +optional
+	KeysFrom string `json:"keysFrom,omitempty"`
+	// How often a restore test reads back each stored copy of the set at least, for a set too large to read whole on
+	// every test (a Go duration, such as 720h). A restore test then reads back the copies stored since the previous
+	// test (by the tier's shortest restore-test interval and a day's margin) and a share of the older ones, so that
+	// successive tests read every copy within this time; the objects it writes are always read and checked. Absent,
+	// without a restore-test rule in the tier, or in a restore, every object is read.
+	// +kubebuilder:validation:Pattern=`^([0-9]+h)?([0-9]+m)?$`
+	// +kubebuilder:validation:MinLength=2
+	// +kubebuilder:validation:MaxLength=16
+	// +optional
+	VerifyWithin string `json:"verifyWithin,omitempty"`
 }
 
 // ProcedureRestoreStepMaterializeSample bounds the objects a restore test's sample takes beyond one of each form.

@@ -303,6 +303,14 @@ spec:
                               maxLength: 256
                               pattern: ^((target|into)\.[a-zA-Z][a-zA-Z0-9_-]*|work/[a-z0-9][a-z0-9-]*)$
                               type: string
+                            keysFrom:
+                              description: |-
+                                A file of /work an earlier restore step wrote, {"keys": [...]}: the step writes exactly these keys of the set into
+                                its destination, in every mode, instead of the whole set or a sample, and still checks every object. A key the
+                                set lacks or a key listed twice fails the step.
+                              maxLength: 512
+                              pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                              type: string
                             preserveObjectKeys:
                               enum:
                               - true
@@ -330,6 +338,17 @@ spec:
                                 rule: '!has(self.maxBytes) || (isQuantity(self.maxBytes)
                                   && quantity(self.maxBytes).compareTo(quantity(''0''))
                                   >= 0)'
+                            verifyWithin:
+                              description: |-
+                                How often a restore test reads back each stored copy of the set at least, for a set too large to read whole on
+                                every test (a Go duration, such as 720h). A restore test then reads back the copies stored since the previous
+                                test (by the tier's shortest restore-test interval and a day's margin) and a share of the older ones, so that
+                                successive tests read every copy within this time; the objects it writes are always read and checked. Absent,
+                                without a restore-test rule in the tier, or in a restore, every object is read.
+                              maxLength: 16
+                              minLength: 2
+                              pattern: ^([0-9]+h)?([0-9]+m)?$
+                              type: string
                             writtenInventory:
                               description: |-
                                 A file of /work the step writes the inventory of what it wrote into, in the format of a capture's inventory
@@ -348,6 +367,9 @@ spec:
                               of the run volume is the input of later steps and holds
                               the whole set.
                             rule: '!has(self.sample) || self.destination.startsWith(''target.'')'
+                          - message: A step writes a sample or the keys an earlier
+                              step chose, not both.
+                            rule: '!has(self.sample) || !has(self.keysFrom)'
                         outputs:
                           additionalProperties:
                             properties:
@@ -758,6 +780,14 @@ spec:
                               maxLength: 256
                               pattern: ^((target|into)\.[a-zA-Z][a-zA-Z0-9_-]*|work/[a-z0-9][a-z0-9-]*)$
                               type: string
+                            keysFrom:
+                              description: |-
+                                A file of /work an earlier restore step wrote, {"keys": [...]}: the step writes exactly these keys of the set into
+                                its destination, in every mode, instead of the whole set or a sample, and still checks every object. A key the
+                                set lacks or a key listed twice fails the step.
+                              maxLength: 512
+                              pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                              type: string
                             preserveObjectKeys:
                               enum:
                               - true
@@ -785,6 +815,17 @@ spec:
                                 rule: '!has(self.maxBytes) || (isQuantity(self.maxBytes)
                                   && quantity(self.maxBytes).compareTo(quantity(''0''))
                                   >= 0)'
+                            verifyWithin:
+                              description: |-
+                                How often a restore test reads back each stored copy of the set at least, for a set too large to read whole on
+                                every test (a Go duration, such as 720h). A restore test then reads back the copies stored since the previous
+                                test (by the tier's shortest restore-test interval and a day's margin) and a share of the older ones, so that
+                                successive tests read every copy within this time; the objects it writes are always read and checked. Absent,
+                                without a restore-test rule in the tier, or in a restore, every object is read.
+                              maxLength: 16
+                              minLength: 2
+                              pattern: ^([0-9]+h)?([0-9]+m)?$
+                              type: string
                             writtenInventory:
                               description: |-
                                 A file of /work the step writes the inventory of what it wrote into, in the format of a capture's inventory
@@ -803,6 +844,9 @@ spec:
                               of the run volume is the input of later steps and holds
                               the whole set.
                             rule: '!has(self.sample) || self.destination.startsWith(''target.'')'
+                          - message: A step writes a sample or the keys an earlier
+                              step chose, not both.
+                            rule: '!has(self.sample) || !has(self.keysFrom)'
                         resources:
                           description: |-
                             The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both

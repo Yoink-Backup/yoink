@@ -321,7 +321,7 @@ func (r *Runner) materializeInto(ctx context.Context, restore *unstructured.Unst
 	ns, uid := restore.GetNamespace(), string(restore.GetUID())
 	want := MaterializeJob{
 		Namespace: ns, Name: shortName(uid, fmt.Sprintf("i%d", index)), Owner: owner(restore), PlatformImage: r.PlatformImage, Broker: r.Broker,
-		DataSet: spec.DataSetRef.Name, Point: point, Artifact: m.Artifact, Inventory: artifact.Inventory, Written: m.WrittenInventory,
+		DataSet: spec.DataSetRef.Name, Point: point, Artifact: m.Artifact, Inventory: artifact.Inventory, Written: m.WrittenInventory, KeysFrom: m.KeysFrom,
 		RunVolumeClaim: runVolumeName(restore), Deadline: r.StepDeadline,
 		Labels: map[string]string{api.Key("run"): uid, api.Key("step"): label, "app.kubernetes.io/name": FetchAccount},
 	}
