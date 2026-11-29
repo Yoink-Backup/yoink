@@ -1,0 +1,1 @@
+- The PostgreSQL procedure's into check compares every table's rows and every sequence's value with the point and reports how many matched as the step's outputs, and its privilege check compares each ACL entry's grants in any order and leaves out the owner comments.

@@ -17,8 +17,8 @@ data, write a procedure of your own on the same pattern (docs/concepts.md "Proce
 | --- | --- |
 | capture | `postgres_snapshot.py capture` writes the database's roles, owner and extensions as metadata beside a custom-format `pg_dump`; `pg_restore --list` checks the archive |
 | restore | `postgres_snapshot.py bootstrap` creates the captured roles, owner and extensions in the empty target, then `pg_restore` |
-| verify | a `pg_dump` of the copy, `compare_relations.py` (every relation's row count against the archive's) and `postgres_snapshot.py verify` |
-| into | on a person's request only: the final point into another existing, empty store, as its owner |
+| verify | a `pg_dump` of the copy, `compare_relations.py` (relations, extensions and privileges, each ACL entry's grants in any order, against the archive's) and `postgres_snapshot.py verify` |
+| into | on a person's request only: the final point into another existing, empty store, as its owner; `compare_relations.py --contents` then checks its relations, every table's rows and every sequence's value against the point and reports how many matched |
 
 No captured name ever reaches SQL text: the scripts pass names to `psql` as variables, which the server quotes.
 

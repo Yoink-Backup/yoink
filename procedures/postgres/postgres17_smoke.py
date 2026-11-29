@@ -163,6 +163,8 @@ def restore_into_existing_store(dump: Path, metadata: Path) -> None:
     expect(sql(moved, "SELECT id FROM orders"), "42")
     expect(sql(moved, "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE relname = 'orders'"), "mo ver")
     run(contents, moved)
+    # what the check matched, the into step's outputs: the one table, its one row, no sequence
+    expect(" ".join((WORK / name).read_text() for name in ("tables", "rows", "sequences")), "1 1 0")
     # the full check compares owners and privileges, which an into leaves to the target's store
     refused([*RUNTIME, "python3", str(PROCEDURE / "compare_relations.py"), str(dump)], moved)
     # a database with relations is refused before anything is written
