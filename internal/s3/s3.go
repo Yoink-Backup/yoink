@@ -218,12 +218,17 @@ func errorOf(op string, resp *http.Response) error {
 
 // do signs a request with the key in its Authorization header and sends it.
 func (c *Client) do(ctx context.Context, method, rawURL string, body []byte, headers map[string]string) (*http.Response, error) {
+	digest := sha256.Sum256(body)
+	return c.send(ctx, method, rawURL, bytes.NewReader(body), int64(len(body)), hex.EncodeToString(digest[:]), headers)
+}
+
+// send signs and sends a request whose body has size bytes; payload is the body's SHA-256 in hex, or UNSIGNED-PAYLOAD
+// for a body streamed as it is read, which a checksum header then binds.
+func (c *Client) send(ctx context.Context, method, rawURL string, body io.Reader, size int64, payload string, headers map[string]string) (*http.Response, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, err
 	}
-	digest := sha256.Sum256(body)
-	payload := hex.EncodeToString(digest[:])
 	when := c.now()
 	signed := map[string]string{"host": u.Host, "x-amz-content-sha256": payload, "x-amz-date": when.Format(timeFormat)}
 	for name, value := range headers {
@@ -235,11 +240,14 @@ func (c *Client) do(ctx context.Context, method, rawURL string, body []byte, hea
 	}
 	path, _ := url.PathUnescape(u.EscapedPath())
 	signature, names := sign(c.Creds, c.Region, method, path, query, signed, payload, when)
-	req, err := http.NewRequestWithContext(ctx, method, u.Scheme+"://"+u.Host+Encode(path, true)+queryString(query), bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, method, u.Scheme+"://"+u.Host+Encode(path, true)+queryString(query), body)
 	if err != nil {
 		return nil, err
 	}
-	req.ContentLength = int64(len(body))
+	req.ContentLength = size
+	if size == 0 {
+		req.Body = http.NoBody
+	}
 	for name, value := range signed {
 		if name != "host" {
 			req.Header.Set(name, value)
@@ -275,6 +283,48 @@ func (c *Client) put(ctx context.Context, bucket, key string, body []byte, heade
 		return "", errorOf("put "+key, resp)
 	}
 	return resp.Header.Get(HeaderVersionID), nil
+}
+
+// PutStream writes an object of size bytes as it reads body, without holding it: the store verifies checksum, the
+// SHA-256 (base64) of the body, which the request carries instead of a signed payload hash. It returns the version it
+// wrote.
+func (c *Client) PutStream(ctx context.Context, bucket, key string, body io.Reader, size int64, checksum string, headers map[string]string) (string, error) {
+	h := map[string]string{HeaderChecksum: checksum}
+	for k, v := range headers {
+		h[k] = v
+	}
+	resp, err := c.send(ctx, http.MethodPut, c.ObjectURL(bucket, key), io.LimitReader(body, size), size, unsigned, h)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	if resp.StatusCode/100 != 2 {
+		return "", errorOf("put "+key, resp)
+	}
+	return resp.Header.Get(HeaderVersionID), nil
+}
+
+// OpenChecksum streams an object and answers its length and the SHA-256 (base64) it was stored with, "" when the
+// store keeps none for it or keeps one of its parts only (a composite checksum, -<parts>).
+func (c *Client) OpenChecksum(ctx context.Context, bucket, key string) (io.ReadCloser, int64, string, error) {
+	resp, err := c.do(ctx, http.MethodGet, c.ObjectURL(bucket, key), nil, map[string]string{"x-amz-checksum-mode": "ENABLED"})
+	if err != nil {
+		return nil, 0, "", err
+	}
+	if resp.StatusCode/100 != 2 {
+		defer resp.Body.Close()
+		return nil, 0, "", errorOf("get "+key, resp)
+	}
+	if resp.ContentLength < 0 {
+		resp.Body.Close()
+		return nil, 0, "", fmt.Errorf("get %s: object storage named no length", key)
+	}
+	checksum := resp.Header.Get(HeaderChecksum)
+	if strings.Contains(checksum, "-") {
+		checksum = ""
+	}
+	return resp.Body, resp.ContentLength, checksum, nil
 }
 
 // Delete removes an object; an object that is gone already counts as removed, as S3's DeleteObject answers.

@@ -54,6 +54,21 @@ func (b *Bucket) Get(ctx context.Context, key, version, tag string, limit int64)
 	return b.Client.GetIfMatch(ctx, b.Name, key, tag, limit)
 }
 
+// OpenChecked streams an object and answers its length and stored SHA-256 (base64), "" when it has none.
+func (b *Bucket) OpenChecked(ctx context.Context, key string) (io.ReadCloser, int64, string, error) {
+	return b.Client.OpenChecksum(ctx, b.Name, key)
+}
+
+// PutStream writes an object of size bytes as it reads body, under its x-amz-checksum-sha256 and, if ifAbsent,
+// If-None-Match: *.
+func (b *Bucket) PutStream(ctx context.Context, key string, body io.Reader, size int64, checksum string, ifAbsent bool) (string, error) {
+	var headers map[string]string
+	if ifAbsent {
+		headers = map[string]string{"If-None-Match": "*"}
+	}
+	return b.Client.PutStream(ctx, b.Name, key, body, size, checksum, headers)
+}
+
 // Open streams an object (a version of it).
 func (b *Bucket) Open(ctx context.Context, key, version string) (io.ReadCloser, error) {
 	body, _, err := b.Client.OpenVersionHeaders(ctx, b.Name, key, version)

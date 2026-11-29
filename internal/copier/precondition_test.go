@@ -125,3 +125,27 @@ func TestAnArchiveBatchMeetingAnUnlistedEarlierAttemptTakesTheNextRun(t *testing
 		t.Fatalf("the window's backup takes the next run and the leftover is logged: %v\n%s", srv.Keys("b-r397"), logs.String())
 	}
 }
+
+// A copy streams each object from its source into its copy, under the checksum the source stored it with, or one the
+// copier reads it once for when the source keeps none: no object is held whole, so many copies run at once.
+func TestACopyStreamsEachObjectUnderItsChecksum(t *testing.T) {
+	for _, keeps := range []bool{true, false} {
+		srv := stand(t)
+		srv.NoChecksumMode = !keeps
+		backup(t, srv, "20261124t040000z", true)
+		if _, err := newCopier(t, srv).Once(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := newCopier(t, srv).Once(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if srv.StreamedPuts == 0 {
+			t.Fatalf("checksums kept %v: no copy was streamed", keeps)
+		}
+		for _, k := range srv.Keys("a-r30") {
+			if o := srv.Object("b-r30", k); o == nil || !bytes.Equal(o.Body, srv.Object("a-r30", k).Body) {
+				t.Fatalf("checksums kept %v: %s was not copied whole", keeps, k)
+			}
+		}
+	}
+}

@@ -20,10 +20,14 @@ package copier
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -55,8 +59,9 @@ type Copier struct {
 	// snapshot repository, each plan's copy, the records) gets an equal share of the time left when it starts, so no
 	// backlog of one keeps the others from their copies; what a part leaves counts as deferred and the next pass takes it.
 	Deadline time.Time
-	// ObjectWorkers is how many objects the copier moves at once (DefaultObjectWorkers for 0).
-	ObjectWorkers int
+	// ObjectWorkers is how many objects the copier seals at once (DefaultObjectWorkers for 0); CopyWorkers how many
+	// stored objects it streams into their copies at once (DefaultCopyWorkers for 0).
+	ObjectWorkers, CopyWorkers int
 
 	until time.Time   // the current part's share ends
 	over  atomic.Bool // the current part's share is spent
@@ -411,15 +416,25 @@ var errPresent = errors.New("present")
 // failed, joined.
 func (c *Copier) copyObjects(ctx context.Context, src, dst *listing, keys []string) error {
 	errs := make([]error, len(keys))
-	each(len(keys), c.objectWorkers(), func(i int) { errs[i] = c.copyObject(ctx, src, dst, keys[i], nil) })
+	each(len(keys), c.copyWorkers(), func(i int) { errs[i] = c.copyObject(ctx, src, dst, keys[i], nil) })
 	return errors.Join(errs...)
 }
 
-// copyObject reads one object from a source (unless its body is given) and writes it into a store, whose bucket
-// locks it; an object the store holds already with the same bytes counts as written, as errPresent for a given body,
-// and one with other bytes fails the copy (putOnce).
+// copyObject writes one object into a store, whose bucket locks it: a given body as it is, else the source's object
+// streamed (streamObject). An object the store holds already with the same bytes counts as written, as errPresent for
+// a given body, and one with other bytes fails the copy (putOnce).
 func (c *Copier) copyObject(ctx context.Context, src, dst *listing, key string, body []byte) error {
 	given := body != nil
+	if !given {
+		switch err := c.streamObject(ctx, src, dst, key); {
+		case err == nil:
+			return nil
+		case store.StatusOf(err) != http.StatusPreconditionFailed:
+			c.Log.Warn("copy failed", "store", dst.store.Name, "key", key, "error", err.Error())
+			return err
+		}
+		// written already: whether with the same bytes, the object read whole tells (putOnce)
+	}
 	if body == nil {
 		var err error
 		body, err = src.client.Get(ctx, key, "", "", repository.PartSize+1<<20)
@@ -441,6 +456,40 @@ func (c *Copier) copyObject(ctx context.Context, src, dst *listing, key string, 
 			return errPresent
 		}
 		return nil
+	}
+	dst.add(key, before)
+	return nil
+}
+
+// streamObject streams an object from a source into a store without holding it: under the SHA-256 the source stored
+// it with, which the store verifies, or, when the source keeps none, one the copier reads the object once more for.
+// An object that changed between the two reads fails; one the store holds already answers its 412.
+func (c *Copier) streamObject(ctx context.Context, src, dst *listing, key string) error {
+	body, size, checksum, err := src.client.OpenChecked(ctx, key)
+	if err != nil {
+		c.Log.Warn("read failed", "store", src.store.Name, "key", key, "error", err.Error())
+		return err
+	}
+	defer func() { body.Close() }()
+	if checksum == "" {
+		h := sha256.New()
+		n, err := io.Copy(h, body)
+		if err != nil {
+			return err
+		}
+		body.Close()
+		checksum = base64.StdEncoding.EncodeToString(h.Sum(nil))
+		var again int64
+		if body, again, _, err = src.client.OpenChecked(ctx, key); err != nil {
+			return err
+		}
+		if n != size || again != size {
+			return fmt.Errorf("%s changed while it was copied", key)
+		}
+	}
+	before := c.now()
+	if _, err := dst.client.PutStream(ctx, key, body, size, checksum, true); err != nil {
+		return err
 	}
 	dst.add(key, before)
 	return nil
@@ -508,7 +557,7 @@ func (c *Copier) records(ctx context.Context) (Result, error) {
 			continue
 		}
 		errs := make([]error, len(keys))
-		each(len(keys), c.objectWorkers(), func(i int) { errs[i] = c.copyObject(ctx, src, dst, keys[i], nil) })
+		each(len(keys), c.copyWorkers(), func(i int) { errs[i] = c.copyObject(ctx, src, dst, keys[i], nil) })
 		failed := 0
 		for _, err := range errs {
 			if err != nil {

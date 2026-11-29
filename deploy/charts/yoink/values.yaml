@@ -177,9 +177,11 @@ copier:
   # repository, plan's copy and the records) gets an equal share of the time left, and the next pass takes what it
   # leaves, so a pass ends by itself and no backlog starves the others. The rest of the hour finishes the objects begun.
   passSeconds: 3000
-  # how many objects the copier moves at once; each holds a part and its sealed copy (about 64 MiB at most) in memory,
-  # which resources.limits must hold beside the listings
+  # how many objects the copier seals at once (archive batches, snapshot files); each holds a part and its sealed copy
+  # (about 64 MiB at most) in memory, which resources.limits must hold beside the listings
   objectWorkers: 2
+  # how many stored objects the copier streams into their copies at once; each holds a transfer buffer only
+  copyWorkers: 32
   resources:
     requests: {cpu: 50m, memory: 96Mi}
     limits: {memory: 256Mi}

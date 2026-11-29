@@ -50,7 +50,7 @@ func (c *Copier) copyReferences(ctx context.Context, cp, from placement.Copy, m 
 		}
 	}
 	errs := make([]error, len(keys))
-	each(len(keys), c.objectWorkers(), func(i int) { errs[i] = c.copyObject(ctx, src, dst, keys[i], nil) })
+	each(len(keys), c.copyWorkers(), func(i int) { errs[i] = c.copyObject(ctx, src, dst, keys[i], nil) })
 	for _, err := range errs {
 		if err != nil {
 			failed++

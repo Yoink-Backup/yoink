@@ -1,0 +1,1 @@
+- The copier streams each stored object into its copy under the SHA-256 its source stored it with (or one it reads the object once more for), holding no object whole, and copies 32 at once by default (`--copy-workers`, chart `copier.copyWorkers`); `--object-workers` now bounds only the objects it seals.

@@ -105,8 +105,12 @@ plan gets every point its sources still hold; a copy removed is no longer writte
 locks. Each pass logs, per plan copy and site, how many points it copied, found present, left waiting, failed and
 deferred, and how many seconds it took.
 
-A pass moves `--object-workers` objects at once (chart `copier.objectWorkers`), each holding at most a part and its
-sealed copy in memory, and starts work only for `--budget` (chart `copier.passSeconds`, below the Job's hour). Each part
+A pass seals `--object-workers` objects at once (chart `copier.objectWorkers`: an archive bucket's batches, a snapshot
+repository's files), each holding at most a part and its sealed copy in memory, and streams `--copy-workers` stored
+objects at once into their copies (chart `copier.copyWorkers`, default 32): a copy holds no object whole but sends it
+as it reads it, under the SHA-256 its source stored it with, or one it reads the object once more for when the source
+keeps none, which the second store verifies. A single stream between regions moves a few MB/s, so many at once fill the
+link. The pass starts work only for `--budget` (chart `copier.passSeconds`, below the Job's hour). Each part
 of the pass (each archive bucket, snapshot repository, plan copy and the records) gets an equal share of the time left
 when it starts, so a backlog in one does not keep the others from their copies; what a part does not start counts as
 deferred, not failed, and the next pass takes it. An archive bucket's late days wait while its windows are more than one

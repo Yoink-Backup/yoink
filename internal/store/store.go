@@ -164,6 +164,12 @@ type Store interface {
 	Put(ctx context.Context, key string, body []byte, ifAbsent bool) (string, error)
 	// Get reads an object whole, at most limit bytes; tag, unless empty, is a listing's ETag the object must still have.
 	Get(ctx context.Context, key, version, tag string, limit int64) ([]byte, error)
+	// OpenChecked streams an object's current version and answers its length and the SHA-256 (base64) the backend
+	// stored it with, "" when it keeps none; the caller closes it.
+	OpenChecked(ctx context.Context, key string) (io.ReadCloser, int64, string, error)
+	// PutStream writes an object of size bytes as it reads body, without holding it, under checksum (its SHA-256,
+	// base64), which the backend verifies; ifAbsent as Put's.
+	PutStream(ctx context.Context, key string, body io.Reader, size int64, checksum string, ifAbsent bool) (string, error)
 	// Open streams an object; the caller closes it.
 	Open(ctx context.Context, key, version string) (io.ReadCloser, error)
 	// Head reports an object without its bytes, its lock included.

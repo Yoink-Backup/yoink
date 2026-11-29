@@ -55,6 +55,8 @@ type Object struct {
 	DeleteMarker bool
 	// Metadata is what its upload gave it of its content headers and user metadata (s3.Metadata), which reads return.
 	Metadata map[string]string
+	// Checksum is the x-amz-checksum-sha256 its upload carried, which a read with x-amz-checksum-mode answers.
+	Checksum string
 }
 
 // Bucket is one bucket: its region, its default lock and who may do what.
@@ -87,6 +89,10 @@ type Server struct {
 	// Creators are the keys that may create buckets, in CreateRegion, each owning what it creates with every right.
 	Creators     map[string]bool
 	CreateRegion string
+	// NoChecksumMode answers no stored checksum to a read with x-amz-checksum-mode, as a store that keeps none does.
+	NoChecksumMode bool
+	// StreamedPuts counts the writes whose payload was streamed (UNSIGNED-PAYLOAD) rather than hashed whole.
+	StreamedPuts int
 	uploads      map[string]*upload
 }
 
@@ -353,6 +359,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set(name, value)
 		}
 		w.Header().Set(s3.HeaderVersionID, o.VersionID)
+		if r.Header.Get("x-amz-checksum-mode") == "ENABLED" && o.Checksum != "" && !s.NoChecksumMode {
+			w.Header().Set(s3.HeaderChecksum, o.Checksum)
+		}
 		w.Header().Set("Content-Length", fmt.Sprint(len(o.Body)))
 		if r.Method == http.MethodGet {
 			_, _ = w.Write(o.Body)
@@ -460,6 +469,9 @@ func (s *Server) stored(b *Bucket, body []byte) *Object {
 
 func (s *Server) put(w http.ResponseWriter, r *http.Request, b *Bucket, key string) {
 	body, _ := io.ReadAll(r.Body)
+	if r.Header.Get("x-amz-content-sha256") == "UNSIGNED-PAYLOAD" {
+		s.StreamedPuts++
+	}
 	if r.Header.Get("If-None-Match") == "*" && b.exists(key) {
 		fail(w, http.StatusPreconditionFailed, "PreconditionFailed")
 		return
@@ -470,6 +482,7 @@ func (s *Server) put(w http.ResponseWriter, r *http.Request, b *Bucket, key stri
 	}
 	o := s.stored(b, body)
 	o.Metadata = s3.Metadata(r.Header)
+	o.Checksum = r.Header.Get(s3.HeaderChecksum)
 	// the provider takes the lock headers of an upload as they come, signed or not
 	if mode := r.Header.Get(s3.HeaderLockMode); mode != "" {
 		o.LockMode = mode

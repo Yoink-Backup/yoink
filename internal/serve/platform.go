@@ -70,7 +70,8 @@ func runCopier(ctx context.Context, args []string, out io.Writer, log *slog.Logg
 	brokerURL := fs.String("broker", "", "the broker's address, which names the archive buckets' recipients; needed with them")
 	tokenFile := fs.String("token-file", "/var/run/secrets/backup-broker/token", "the copier's projected token of the broker's audience")
 	budget := fs.Duration("budget", 0, "how long the pass may start work, from its start (0: no limit); each part of it gets an equal share of the time left, and what it leaves is the next pass's. Set it below the Job's deadline by the longest object's copy, so a pass ends by itself")
-	workers := fs.Int("object-workers", copier.DefaultObjectWorkers, "how many objects the copier moves at once; each holds about twice the part size in memory")
+	workers := fs.Int("object-workers", copier.DefaultObjectWorkers, "how many objects the copier seals at once; each holds about twice the part size in memory")
+	copies := fs.Int("copy-workers", copier.DefaultCopyWorkers, "how many stored objects the copier streams into their copies at once; each holds a transfer buffer only")
 	check := fs.String("check-placement", "", "a dry run: read the placement from this file of the cluster's rendered manifests instead of the API server, print the planned work per site and write nothing; it fails when a plan or a source cannot be followed")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -90,7 +91,7 @@ func runCopier(ctx context.Context, args []string, out io.Writer, log *slog.Logg
 	if err != nil {
 		return err
 	}
-	c := &copier.Copier{Platform: p, Placement: pl, Store: openStore(*keyDir), Log: log, Program: version, ObjectWorkers: *workers}
+	c := &copier.Copier{Platform: p, Placement: pl, Store: openStore(*keyDir), Log: log, Program: version, ObjectWorkers: *workers, CopyWorkers: *copies}
 	if *budget > 0 {
 		c.Deadline = time.Now().Add(*budget)
 	}
