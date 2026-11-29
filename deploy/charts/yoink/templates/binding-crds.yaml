@@ -151,15 +151,15 @@ spec:
                   message: A variable is named like an environment variable, and PATH and YOINK_* belong to the step runner.
                 - rule: >-
                     !has(self.filePaths) || self.filePaths.all(g, !(self.filePaths[g].split('/').exists(s, s == '.' || s == '..') ||
-                    [self.filePaths[g]].exists(p, ['/point', '/work', '/tmp', '/tools', '/yoink', '/bindings'].exists(r, p == r || p.startsWith(r + '/')))))
-                  message: A path is a directory of its own, outside the step runner's /point, /work, /tmp, /tools, /yoink and /bindings.
+                    [self.filePaths[g]].exists(p, ['/point', '/work', '/tmp', '/tools', '/yoink', '/run/yoink', '/bindings'].exists(r, p == r || p.startsWith(r + '/')))))
+                  message: A path is a directory of its own, outside the step runner's /point, /work, /tmp, /tools, /yoink, /run/yoink and /bindings.
                 - rule: >-
                     !has(self.tokenPath) || !(self.tokenPath.split('/').exists(s, s == '.' || s == '..') ||
-                    [self.tokenPath].exists(p, ['/point', '/work', '/tmp', '/tools', '/yoink', '/bindings'].exists(r, p == r || p.startsWith(r + '/'))))
+                    [self.tokenPath].exists(p, ['/point', '/work', '/tmp', '/tools', '/yoink', '/run/yoink', '/bindings'].exists(r, p == r || p.startsWith(r + '/'))))
                   message: The token's directory is a directory of its own, outside the step runner's directories.
                 - rule: >-
                     !has(self.volumePath) || !(self.volumePath.split('/').exists(s, s == '.' || s == '..') ||
-                    [self.volumePath].exists(p, ['/point', '/work', '/tmp', '/tools', '/yoink', '/bindings'].exists(r, p == r || p.startsWith(r + '/'))))
+                    [self.volumePath].exists(p, ['/point', '/work', '/tmp', '/tools', '/yoink', '/run/yoink', '/bindings'].exists(r, p == r || p.startsWith(r + '/'))))
                   message: The volume's directory is a directory of its own, outside the step runner's directories.
               properties:
                 description: {type: string, maxLength: 1024}

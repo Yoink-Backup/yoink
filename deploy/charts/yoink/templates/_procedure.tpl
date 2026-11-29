@@ -93,7 +93,7 @@ items:
         # absolute, and no segment is . or ..
         pattern: '^(/(\.[-_A-Za-z0-9][-._A-Za-z0-9]*|\.\.[-._A-Za-z0-9]+|[-_A-Za-z0-9][-._A-Za-z0-9]*))+$'
         x-kubernetes-validations:
-          - rule: "!['/point', '/work', '/tmp', '/tools', '/yoink', '/bindings'].exists(r, self == r || self.startsWith(r + '/'))"
+          - rule: "!['/point', '/work', '/tmp', '/tools', '/yoink', '/run/yoink', '/bindings'].exists(r, self == r || self.startsWith(r + '/'))"
             message: A writable path is a directory of its own, outside the step runner's directories.
     resources: {{ include "yoink.resources" . | nindent 6 }}
     failures:
