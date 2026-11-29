@@ -39,17 +39,21 @@ metadata:
   name: {{ $bucket }}
 spec:
   backend:
-    driver: s3
+    driver: {{ $site.driver | default "s3" }}
     endpoint: {{ $endpoint }}
+    {{- if eq ($site.driver | default "s3") "s3" }}
     region: {{ $region }}
     addressing: {{ ternary "path" "virtualHosted" $.Values.storageCatalog.pathStyle }}
+    {{- else }}
+    credential: {{ $site.credential | default "identity" }}
+    {{- end }}
     provisionedBucketRef: {{ $bucket }}
   access:
     writerBindingRef: {{ .writerBindingRef | default $writer }}
     verifierBindingRef: {{ $reader }}
     restoreBindingRef: {{ $restore }}
   immutability:
-    mechanism: s3ObjectLock
+    mechanism: {{ ternary "azureVersionImmutability" "s3ObjectLock" (eq ($site.driver | default "s3") "azureBlob") }}
     versioning: Enabled
     mode: COMPLIANCE
     bucketDefault: {days: {{ int .days }}}

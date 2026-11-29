@@ -24,6 +24,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/archive/archiveserver"
+	"github.com/Yoink-Backup/yoink/internal/backend"
 	"github.com/Yoink-Backup/yoink/internal/broker"
 	"github.com/Yoink-Backup/yoink/internal/config"
 	"github.com/Yoink-Backup/yoink/internal/copier"
@@ -184,7 +185,7 @@ func brokerFlags(args []string) (c broker.Config, open func(string, store.Creden
 	fs := flagset.New("broker", flag.ContinueOnError)
 	var escrow list
 	fs.StringVar(&c.Cluster, "cluster", "", "the cluster's name, the repository's first path element")
-	fs.StringVar(&c.Region, "region", "", "the in-region repository's region")
+	fs.StringVar(&c.Region, "region", "", "the in-region repositories' region, which the s3 driver signs its requests for")
 	fs.StringVar(&c.Site, "site", "", "the capture site, whose directory of --key-dir holds the writer's key (default: --region, for a site named like its region)")
 	fs.StringVar(&c.BackupBucket, "backup-bucket", "", "the backups' repository")
 	fs.StringVar(&c.RecordBucket, "record-bucket", "", "the records' repository")
@@ -201,6 +202,10 @@ func brokerFlags(args []string) (c broker.Config, open func(string, store.Creden
 	var drillDataSets list
 	fs.Var(&drillDataSets, "drill-data-set", "<namespace>/<name>: an archive bucket's data set whose key and record the drill gets (repeatable)")
 	audienceFlag := fs.String("audience", "backup-broker", "the audience of the workers' tokens")
+	driver := fs.String("driver", s3.Driver, "the in-region repositories' backend: "+strings.Join(backend.Drivers, ", "))
+	endpoint := fs.String("endpoint", "", "the in-region repositories' object storage, its base URL (the s3 endpoint, the Azure storage account's blob endpoint, Google Cloud Storage's XML API); for s3 also --s3-endpoint <region>=<base URL>")
+	pathStyle := fs.Bool("path-style", false, "s3: address buckets by path (<base URL>/<bucket>) instead of by host name (<bucket>.<host>)")
+	accountKey := fs.Bool("account-key", false, "azureBlob: the writer's key is the storage account's key, which controls the whole account, instead of a client identity")
 	addresses := s3.AddressFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return c, nil, "", "", err
@@ -212,15 +217,28 @@ func brokerFlags(args []string) (c broker.Config, open func(string, store.Creden
 	if c.Cluster == "" || c.Region == "" || c.BackupBucket == "" || c.RecordBucket == "" || c.ObjectBucket == "" || len(escrow) == 0 {
 		return c, nil, "", "", errors.New("--cluster, --region, --backup-bucket, --record-bucket, --object-bucket and --escrow are required")
 	}
-	stores, err := addresses()
-	if err != nil {
-		return c, nil, "", "", err
+	spec := backend.Spec{Driver: *driver, Endpoint: *endpoint, Region: c.Region, PathStyle: *pathStyle, AccountKey: *accountKey}
+	if spec.Driver == s3.Driver && spec.Endpoint == "" {
+		// the s3 endpoint of the region as --s3-endpoint names it, with --s3-path-style
+		stores, err := addresses()
+		if err != nil {
+			return c, nil, "", "", err
+		}
+		if err := stores.Require(c.Region); err != nil {
+			return c, nil, "", "", err
+		}
+		spec.Endpoint, spec.PathStyle = stores[c.Region].Base(), spec.PathStyle || stores[c.Region].PathStyle()
 	}
-	if err := stores.Require(c.Region); err != nil {
-		return c, nil, "", "", err
+	for _, bucket := range []string{c.BackupBucket, c.RecordBucket, c.ObjectBucket} {
+		spec.Bucket = bucket
+		if err := backend.Check(spec); err != nil {
+			return c, nil, "", "", fmt.Errorf("the repository %s: %w", bucket, err)
+		}
 	}
 	open = func(bucket string, key store.Credentials) (store.Store, error) {
-		return s3.New(c.Region, stores[c.Region].Bucket, key).Bucket(bucket), nil
+		s := spec
+		s.Bucket = bucket
+		return backend.Open(s, key)
 	}
 	if _, err := repository.ParseRecipients(escrow); err != nil {
 		return c, nil, "", "", err

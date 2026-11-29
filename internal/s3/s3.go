@@ -439,7 +439,7 @@ func (c *Client) List(ctx context.Context, bucket, prefix string) ([]store.Objec
 		}
 		for _, o := range page.Contents {
 			modified, _ := time.Parse(time.RFC3339, o.LastModified)
-			out = append(out, store.Object{ETag: o.ETag, Key: o.Key, Size: o.Size, LastModified: modified.UTC()})
+			out = append(out, store.Object{ETag: o.ETag, MD5: md5Of(o.ETag), Key: o.Key, Size: o.Size, LastModified: modified.UTC()})
 		}
 		if !page.IsTruncated {
 			return out, nil
@@ -531,4 +531,14 @@ func (c *Client) CreateBucket(ctx context.Context, bucket string) error {
 		return nil
 	}
 	return e
+}
+
+// md5Of is an object's MD5 from its ETag: an object of one PUT has its body's MD5 as its ETag, one of a multipart upload
+// another value (with a dash), which names no MD5.
+func md5Of(etag string) string {
+	tag := strings.ToLower(strings.Trim(etag, `"`))
+	if len(tag) != 32 || strings.Trim(tag, "0123456789abcdef") != "" {
+		return ""
+	}
+	return tag
 }

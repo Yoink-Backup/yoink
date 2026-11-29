@@ -69,7 +69,7 @@ func TestTheDrillGetsTheKeyAndARecordGrantOfItsArchiveBucketsOnly(t *testing.T) 
 	}
 	run := repository.NewRun(now)
 	body := []byte(`{"result":"PASS"}`)
-	g, err := client("drill").Record(ctx, "logs", "archive", run, store.Checksum(body))
+	g, err := client("drill").Record(ctx, "logs", "archive", run, store.SumsOf(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestTheDrillGetsTheKeyAndARecordGrantOfItsArchiveBucketsOnly(t *testing.T) 
 		"another data set": func() error { _, err := client("drill").Identity(ctx, "logs", "other"); return err },
 		"another account":  func() error { _, err := client("copier").Identity(ctx, "logs", "archive"); return err },
 		"an old run": func() error {
-			_, err := client("drill").Record(ctx, "logs", "archive", repository.NewRun(now.Add(-48*time.Hour)), store.Checksum(body))
+			_, err := client("drill").Record(ctx, "logs", "archive", repository.NewRun(now.Add(-48*time.Hour)), store.SumsOf(body))
 			return err
 		},
 	} {

@@ -118,8 +118,9 @@ type BeginAnswer struct {
 type Upload struct {
 	DataSet string `json:"dataSet"`
 	Run     string `json:"run"`
-	Name    string `json:"name"`   // data/<nnnnn>.age or manifest.json; an object set's objects/<id>/<nnnnn>.age
-	SHA256  string `json:"sha256"` // base64, as x-amz-checksum-sha256
+	Name    string `json:"name"`          // data/<nnnnn>.age or manifest.json; an object set's objects/<id>/<nnnnn>.age
+	SHA256  string `json:"sha256"`        // base64, which the manifest records and an S3 grant binds
+	MD5     string `json:"md5,omitempty"` // base64, which a grant of a backend that verifies MD5 binds
 }
 
 // Read asks for a point: a seal its data set's newest, whose object sets it may reuse, and a fetch the one its open
@@ -310,12 +311,23 @@ func validSum(sum string) bool {
 	return err == nil && len(b) == 32
 }
 
-func (s *Server) grant(bucket, key, sum string) (store.Grant, error) {
+// validSums refuses an upload's checksums unless its SHA-256 is one and its MD5, if given, one too.
+func validSums(sums store.Sums) error {
+	if !validSum(sums.SHA256) {
+		return refuse(http.StatusBadRequest, "checksum", "sha256 is no base64 SHA-256")
+	}
+	if b, err := base64.StdEncoding.DecodeString(sums.MD5); sums.MD5 != "" && (err != nil || len(b) != 16) {
+		return refuse(http.StatusBadRequest, "checksum", "md5 is no base64 MD5")
+	}
+	return nil
+}
+
+func (s *Server) grant(bucket, key string, sums store.Sums) (store.Grant, error) {
 	st, err := s.writer(bucket)
 	if err != nil {
 		return store.Grant{}, err
 	}
-	return st.GrantPut(key, store.Sums{SHA256: sum}, s.Config.UploadFor)
+	return st.GrantPut(key, sums, s.Config.UploadFor)
 }
 
 func (s *Server) upload(ctx context.Context, namespace string, in Upload) (store.Grant, error) {
@@ -326,8 +338,9 @@ func (s *Server) upload(ctx context.Context, namespace string, in Upload) (store
 	if err := s.fresh(in.Run); err != nil {
 		return store.Grant{}, err
 	}
-	if !validSum(in.SHA256) {
-		return store.Grant{}, refuse(http.StatusBadRequest, "checksum", "sha256 is no base64 SHA-256")
+	sums := store.Sums{SHA256: in.SHA256, MD5: in.MD5}
+	if err := validSums(sums); err != nil {
+		return store.Grant{}, err
 	}
 	bucket := s.Config.BackupBucket
 	key, err := d.ObjectKey(in.Run, in.Name)
@@ -341,7 +354,7 @@ func (s *Server) upload(ctx context.Context, namespace string, in Upload) (store
 		return store.Grant{}, refuse(http.StatusBadRequest, "name", "%v", err)
 	}
 	s.Log.Info("upload", "dataSet", d.String(), "run", in.Run, "object", in.Name)
-	return s.grant(bucket, key, in.SHA256)
+	return s.grant(bucket, key, sums)
 }
 
 func (s *Server) read(ctx context.Context, namespace string, in Read) (ReadAnswer, error) {

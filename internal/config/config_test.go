@@ -37,6 +37,36 @@ func TestKeyReadsTheSitesDirectoryAsItIs(t *testing.T) {
 	}
 }
 
+func TestKeyReadsAClientIdentity(t *testing.T) {
+	dir := t.TempDir()
+	write := func(site string, files map[string]string) {
+		_ = os.MkdirAll(filepath.Join(dir, site), 0o700)
+		for name, value := range files {
+			_ = os.WriteFile(filepath.Join(dir, site, name), []byte(value+"\n"), 0o600)
+		}
+	}
+	write("secret", map[string]string{"tenant_id": "tenant", "client_id": "client", "client_secret": "s3cret"})
+	write("federated", map[string]string{"tenant_id": "tenant", "client_id": "client", "federated_token": "eyJ.token"})
+	write("half", map[string]string{"tenant_id": "tenant"})
+	write("access-only", map[string]string{"access_key": "KEY"})
+	for site, want := range map[string]store.Credentials{
+		"secret":    {Tenant: "tenant", Client: "client", ClientSecret: "s3cret"},
+		"federated": {Tenant: "tenant", Client: "client", FederatedToken: "eyJ.token"},
+	} {
+		if got, err := config.Key(dir, site); err != nil || got != want {
+			t.Errorf("%s: %+v %v", site, got, err)
+		}
+	}
+	for _, site := range []string{"half", "access-only"} {
+		if got, err := config.Key(dir, site); err == nil {
+			t.Errorf("%s: an incomplete key read as %v", site, got)
+		}
+	}
+	if s := (store.Credentials{Tenant: "tenant", Client: "client", ClientSecret: "s3cret"}).String(); strings.Contains(s, "s3cret") {
+		t.Errorf("String prints the secret: %s", s)
+	}
+}
+
 func TestLoadRefusesAnIncompletePlatform(t *testing.T) {
 	dir := t.TempDir()
 	head := `{"cluster":"lab","captureSite":"region-a","defaultTier":"t2","objectsClass":"r60"`

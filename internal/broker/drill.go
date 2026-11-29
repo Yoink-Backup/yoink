@@ -23,12 +23,13 @@ const (
 	DrillRecordPath   = "/v1/drill/record"
 )
 
-// DrillRequest names the data set a drill tests and, for its record, the run and the record's SHA-256.
+// DrillRequest names the data set a drill tests and, for its record, the run and the record's checksums.
 type DrillRequest struct {
 	Namespace string `json:"namespace"`
 	DataSet   string `json:"dataSet"`
 	Run       string `json:"run,omitempty"`
 	SHA256    string `json:"sha256,omitempty"`
+	MD5       string `json:"md5,omitempty"`
 }
 
 // DrillIdentity is the namespace's key, which decrypts the data set's copies.
@@ -106,8 +107,8 @@ func (s *Server) drillRecord(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		err = s.fresh(in.Run)
 	}
-	if err == nil && !validSum(in.SHA256) {
-		err = refuse(http.StatusBadRequest, "checksum", "sha256 is no base64 SHA-256")
+	if err == nil {
+		err = validSums(store.Sums{SHA256: in.SHA256, MD5: in.MD5})
 	}
 	var key string
 	if err == nil {
@@ -119,7 +120,7 @@ func (s *Server) drillRecord(w http.ResponseWriter, r *http.Request) {
 		s.answerDrill(w, nil, err)
 		return
 	}
-	g, err := s.grant(s.Config.RecordBucket, key, in.SHA256)
+	g, err := s.grant(s.Config.RecordBucket, key, store.Sums{SHA256: in.SHA256, MD5: in.MD5})
 	s.Log.Info("drill record", "dataSet", d.String(), "run", in.Run)
 	s.answerDrill(w, g, err)
 }
@@ -168,17 +169,17 @@ func (c *DrillClient) Identity(ctx context.Context, namespace, dataSet string) (
 	return age.ParseX25519Identity(answer.Identity)
 }
 
-// Record asks for the grant of the record of a drill's run, whose body has the given SHA-256 (base64).
-func (c *DrillClient) Record(ctx context.Context, namespace, dataSet, run, sha256 string) (store.Grant, error) {
+// Record asks for the grant of the record of a drill's run, whose body has the given checksums.
+func (c *DrillClient) Record(ctx context.Context, namespace, dataSet, run string, sums store.Sums) (store.Grant, error) {
 	var g store.Grant
-	err := c.call(ctx, DrillRecordPath, DrillRequest{Namespace: namespace, DataSet: dataSet, Run: run, SHA256: sha256}, &g)
+	err := c.call(ctx, DrillRecordPath, DrillRequest{Namespace: namespace, DataSet: dataSet, Run: run, SHA256: sums.SHA256, MD5: sums.MD5}, &g)
 	return g, err
 }
 
 // WriteRecord stores a drill's record of a run in the records' repository: the broker's grant, then the upload with
 // upload, which reaches the object storage.
 func (c *DrillClient) WriteRecord(ctx context.Context, upload *http.Client, namespace, dataSet, run string, body []byte) error {
-	g, err := c.Record(ctx, namespace, dataSet, run, store.Checksum(body))
+	g, err := c.Record(ctx, namespace, dataSet, run, store.SumsOf(body))
 	if err != nil {
 		return err
 	}

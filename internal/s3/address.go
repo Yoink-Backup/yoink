@@ -46,6 +46,9 @@ func (a Address) Bucket(bucket string) string {
 	return scheme + "://" + bucket + "." + host
 }
 
+// Base is the address's base URL, scheme and host.
+func (a Address) Base() string { return a.base }
+
 // Host is the address's host name, without its port: a network policy admits it and, unless buckets are addressed by
 // path, the names below it.
 func (a Address) Host() string { return a.host }

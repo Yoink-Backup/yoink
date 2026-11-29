@@ -2,20 +2,19 @@ package copier
 
 import (
 	"context"
-	"crypto/md5" //nolint:gosec // the ETag of a single PUT is its body's MD5, which the copier compares, never trusts for integrity alone
+	"crypto/md5" //nolint:gosec // the listed MD5 of an object, which the copier compares, never trusts for integrity alone
 	"encoding/hex"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
-// putOnce writes an object under its key unless the key holds it already. Every write sends If-None-Match: *, so it
+// putOnce writes an object under its key unless the key holds it already. Every write is a conditional create, so it
 // never replaces a version; a 412 means an earlier write, such as one of a pass that ended at its deadline, took the
 // key. The copier holds no read right on the stores it writes, so it checks that object in the bucket's listing: of the
-// body's size and with the body's MD5 as its ETag (a single PUT's), it counts as written and present is true; anything
-// else fails with both sizes and checksums, never silently.
+// body's size and with the body's MD5 as the listing names it (store.Object.MD5), it counts as written and present is
+// true; anything else fails with both sizes and checksums, never silently.
 func putOnce(ctx context.Context, st store.Store, key string, body []byte) (present bool, err error) {
 	_, err = st.Put(ctx, key, body, true)
 	if store.StatusOf(err) != http.StatusPreconditionFailed {
@@ -31,11 +30,11 @@ func putOnce(ctx context.Context, st store.Store, key string, body []byte) (pres
 		if o.Key != key {
 			continue
 		}
-		if got := strings.Trim(o.ETag, `"`); o.Size == int64(len(body)) && strings.EqualFold(got, want) {
+		if o.Size == int64(len(body)) && o.MD5 == want {
 			return true, nil
 		}
-		return false, &takenError{fmt.Sprintf("%s exists already with other bytes: it holds %d bytes of ETag %s, this write %d bytes of md5 %s and sha256 %s",
-			key, o.Size, o.ETag, len(body), want, store.Checksum(body))}
+		return false, &takenError{fmt.Sprintf("%s exists already with other bytes: it holds %d bytes of md5 %q, this write %d bytes of md5 %s and sha256 %s",
+			key, o.Size, o.MD5, len(body), want, store.Checksum(body))}
 	}
 	return false, fmt.Errorf("%s exists already (412), but its bucket does not list it yet", key)
 }

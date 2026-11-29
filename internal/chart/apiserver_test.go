@@ -90,6 +90,61 @@ func TestARealAPIServerTakesEveryCRDAndTheChartsOwnObjects(t *testing.T) {
 			t.Errorf("the API server refuses %s %v: %v", kind, name, err)
 		}
 	}
+	backendRules(t, client, plurals["BackupStore"])
+}
+
+// backendRules: a BackupStore's backend settings must fit its driver, which the CRD's rules hold at admission.
+func backendRules(t *testing.T, client dynamic.Interface, plural string) {
+	t.Helper()
+	stores := client.Resource(schema.GroupVersionResource{Group: api.Group, Version: "v1alpha2", Resource: plural})
+	store := func(backend map[string]any, mechanism string) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": api.Group + "/v1alpha2", "kind": "BackupStore", "metadata": map[string]any{"name": "rules"},
+			"spec": map[string]any{
+				"backend": backend,
+				"access":  map[string]any{"writerBindingRef": "w", "verifierBindingRef": "v", "restoreBindingRef": "r"},
+				"immutability": map[string]any{"mechanism": mechanism, "versioning": "Enabled", "mode": "COMPLIANCE",
+					"bucketDefault": map[string]any{"days": int64(30)}, "legalHold": "OFF", "verify": "EveryObjectVersion"},
+				"disposal": map[string]any{"authority": "providerLifecycle", "afterLockExpiry": true},
+			},
+		}}
+	}
+	s3 := map[string]any{"driver": "s3", "endpoint": "https://s3.example.com", "region": "region-a", "provisionedBucketRef": "b"}
+	azure := map[string]any{"driver": "azureBlob", "endpoint": "https://account.blob.example.com", "provisionedBucketRef": "c"}
+	with := func(m map[string]any, k string, v any) map[string]any {
+		out := map[string]any{}
+		for key, value := range m {
+			out[key] = value
+		}
+		if v == nil {
+			delete(out, k)
+		} else {
+			out[k] = v
+		}
+		return out
+	}
+	for name, c := range map[string]struct {
+		backend   map[string]any
+		mechanism string
+		refused   string
+	}{
+		"s3":                        {s3, "s3ObjectLock", ""},
+		"azure with an identity":    {azure, "azureVersionImmutability", ""},
+		"azure with an account key": {with(azure, "credential", "accountKey"), "azureVersionImmutability", ""},
+		"s3 without a region":       {with(s3, "region", nil), "s3ObjectLock", "signs for a region"},
+		"s3 with an account key":    {with(s3, "credential", "accountKey"), "s3ObjectLock", "Only the azureBlob driver takes an account key"},
+		"azure with addressing":     {with(azure, "addressing", "path"), "azureVersionImmutability", "Only the s3 driver has an addressing style"},
+		"azure with s3's lock":      {azure, "s3ObjectLock", "must be the driver's"},
+		"s3 with azure's lock":      {s3, "azureVersionImmutability", "must be the driver's"},
+	} {
+		_, err := stores.Create(t.Context(), store(c.backend, c.mechanism), metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}})
+		switch {
+		case c.refused == "" && err != nil:
+			t.Errorf("%s: refused: %v", name, err)
+		case c.refused != "" && (err == nil || !strings.Contains(err.Error(), c.refused)):
+			t.Errorf("%s: %v, want a refusal naming %q", name, err, c.refused)
+		}
+	}
 }
 
 // established waits until the API server serves a CRD.

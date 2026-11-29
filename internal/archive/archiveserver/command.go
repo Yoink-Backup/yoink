@@ -21,6 +21,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/archive"
+	"github.com/Yoink-Backup/yoink/internal/backend"
 	"github.com/Yoink-Backup/yoink/internal/config"
 	"github.com/Yoink-Backup/yoink/internal/flagset"
 	"github.com/Yoink-Backup/yoink/internal/repository"
@@ -51,6 +52,8 @@ func Run(ctx context.Context, args []string) error {
 	region := fs.String("region", "", "the bucket's region")
 	endpoints := fs.StringArray("s3-endpoint", nil, "<region>=<base URL>: the object storage of a region, of the log bucket's and of every repository's (repeatable)")
 	pathStyle := fs.Bool("s3-path-style", false, "address buckets by path (<base URL>/<bucket>) instead of by host name (<bucket>.<host>)")
+	drivers := fs.StringArray("driver", nil, "<site>=<driver>: the backend of a site's repositories, "+strings.Join(backend.Drivers, ", ")+" (default s3; repeatable)")
+	accountKeys := fs.StringArray("account-key", nil, "<site>: an azureBlob site whose catalog key is the storage account's key instead of a client identity (repeatable)")
 	logKeyDir := fs.String("log-key-dir", "", "the log bucket's key: a directory <region> (the log bucket's) with the files access_key and secret_key")
 	seedFile := fs.String("identity-seed", "", "the file of the seed the logs' age identity is derived from: at least 32 random characters")
 	cluster := fs.String("cluster", "", "the cluster's name, the first part of its points' keys in the repositories")
@@ -100,6 +103,10 @@ func Run(ctx context.Context, args []string) error {
 	}
 	if *catalogKeyDir == "" {
 		return errors.New("yoink api needs --catalog-key-dir")
+	}
+	backends, err := parseBackends(*drivers, *accountKeys, addresses, regionOf)
+	if err != nil {
+		return err
 	}
 	logKey, err := config.Key(*logKeyDir, *region)
 	if err != nil {
@@ -151,7 +158,7 @@ func Run(ctx context.Context, args []string) error {
 		return err
 	}
 	points := &archive.Points{Cluster: *cluster, Repositories: repos, DataSets: clusterDataSets{dyn},
-		Open: keyStores(addresses, regionOf, *catalogKeyDir)}
+		Open: keyStores(addresses, regionOf, backends, *catalogKeyDir)}
 	store := logStore(addresses, *region, *bucket, *logKeyDir, identity)
 	server, err := NewServer(generic, Config{Store: store, Points: points})
 	if err != nil {
@@ -172,14 +179,18 @@ func keyClients(addresses s3.Addresses, dir string) func(region string) (*s3.Cli
 	}
 }
 
-// keyStores opens the buckets of an identity whose keys lie in dir, per site a directory <site> with the files
-// access_key and secret_key, at the site's region. It reads the site's key again at every use, so a rotated key needs
-// no restart.
-func keyStores(addresses s3.Addresses, regionOf map[string]string, dir string) func(site, bucket string) (store.Store, error) {
+// keyStores opens the buckets of an identity whose keys lie in dir, per site a directory <site> with its key files
+// (config.Key): a site of backends by its driver, every other one as an S3 bucket at the site's region. It reads the
+// site's key again at every use, so a rotated key needs no restart.
+func keyStores(addresses s3.Addresses, regionOf map[string]string, backends map[string]backend.Spec, dir string) func(site, bucket string) (store.Store, error) {
 	return func(site, bucket string) (store.Store, error) {
 		key, err := config.Key(dir, site)
 		if err != nil {
 			return nil, err
+		}
+		if spec, ok := backends[site]; ok {
+			spec.Bucket = bucket
+			return backend.Open(spec, key)
 		}
 		c, err := addresses.Client(regionOf[site], key)
 		if err != nil {
@@ -278,4 +289,38 @@ func (c clusterDataSets) DataSet(ctx context.Context, namespace, name string) (s
 		return "", false, err
 	}
 	return string(ds.GetUID()), true, nil
+}
+
+// parseBackends reads --driver <site>=<driver> and --account-key <site>: the sites whose repositories another driver
+// than s3 reaches, at the endpoint of the site's region.
+func parseBackends(drivers, accountKeys []string, addresses s3.Addresses, regionOf map[string]string) (map[string]backend.Spec, error) {
+	out := map[string]backend.Spec{}
+	named := map[string]bool{}
+	for _, v := range drivers {
+		site, driver, ok := strings.Cut(v, "=")
+		if !ok || site == "" || !slices.Contains(backend.Drivers, driver) {
+			return nil, fmt.Errorf("--driver takes <site>=<driver> of %s, not %q", strings.Join(backend.Drivers, ", "), v)
+		}
+		if named[site] {
+			return nil, fmt.Errorf("--driver names the site %s twice", site)
+		}
+		named[site] = true
+		if driver == s3.Driver {
+			continue
+		}
+		a, ok := addresses[regionOf[site]]
+		if !ok {
+			return nil, fmt.Errorf("--driver %s: no endpoint of the site's region", site)
+		}
+		out[site] = backend.Spec{Driver: driver, Endpoint: a.Base(), Region: regionOf[site]}
+	}
+	for _, site := range accountKeys {
+		spec, ok := out[site]
+		if !ok {
+			return nil, fmt.Errorf("--account-key %s: no --driver of another backend than s3 names the site", site)
+		}
+		spec.AccountKey = true
+		out[site] = spec
+	}
+	return out, nil
 }

@@ -86,10 +86,89 @@ spec:
     maxLevel: 9   # higher levels cost seal CPU for little gain on dumps
 ```
 
+## Store backends
+
+Every repository is one bucket (or container) of a write-once object storage, its `BackupStore`, which names the driver
+that reaches it in `spec.backend.driver`. The broker, the copier, the reader, the drills and the archive API's catalog
+use only the drivers' common interface (`internal/store`), so the copies of one plan may lie on backends of different
+kinds: the capture copy on S3 and an off-site copy on Azure Blob, for example. The copier copies between any two drivers,
+streaming, with its bounded object workers.
+
+The platform asks five things of a backend, which each driver declares as its capabilities:
+
+| Capability | Why | `s3` | `azureBlob` |
+| --- | --- | --- | --- |
+| A compliance lock from each write, by the bucket's default | No key in a cluster can delete or shorten a backup | Object Lock, default retention in mode `COMPLIANCE` | Version-level immutability, the container's locked default policy (`locked` is compliance) |
+| Grants: one operation on one object for someone without a key | The seal and fetch Jobs never hold a key | Presigned requests (SigV4), at most 7 days | User delegation SAS (service SAS with an account key), at most 7 days |
+| A create that fails when the object exists, in a grant too | Nothing is ever replaced | `If-None-Match: *`, signed into the grant | The grant's only permission is create (`c`), which cannot overwrite; `If-None-Match: *` besides |
+| A checksum the backend verifies on upload | A part arrives as sealed | `x-amz-checksum-sha256` | `Content-MD5` (Azure verifies no SHA-256) |
+| Versions | A restore reads an object part by its version | Bucket versioning, which Object Lock requires | Blob versioning, which version-level immutability requires |
+| Largest object of one write | Parts are at most 32 MiB | 5 GiB | 5000 MiB |
+
+A BackupStore's `immutability.mechanism` must be its driver's (`s3ObjectLock`, `azureVersionImmutability`), only the
+`s3` driver takes a `region` and an `addressing`, and only `azureBlob` takes `credential: accountKey`: the API server
+refuses any other combination. A driver that lacked one of the five would fail every tier whose plan names its stores.
+
+!!! note
+    The drivers' tests run against emulators (Azurite for Azure Blob), which prove the requests, the grants' signatures
+    and the conditional creates, but enforce no retention lock and, for Azurite, keep no versions. The reader checks the
+    lock of every object on the real backend, so a lock that does not hold shows in `yoink_object_lock_wrong`.
+
+### S3-compatible backends
+
+The `s3` driver needs Object Lock in compliance mode, `If-None-Match: *` on PUT in presigned requests and
+`x-amz-checksum-sha256`. What the backends' own documentation says of them:
+
+| Backend | Compliance mode | Conditional create | SHA-256 checksum | Status |
+| --- | --- | --- | --- | --- |
+| AWS S3 | Yes | Yes | Yes | Verified |
+| MinIO | Yes | Yes | Yes | Verified |
+| VersityGW | Yes | Yes | Yes | Verified (the shipped recovery service's object store) |
+| Ceph RGW | Yes | Not documented for PutObject | Yes, with fixes that depend on the version | Unverified |
+| SeaweedFS | Claimed, set at bucket creation only | Not documented | Not documented | Unverified |
+| Backblaze B2 | Yes | Reported as refused | Reported as refused | Unverified |
+| Wasabi | Yes, set at bucket creation only | Not documented | Not documented | Unverified |
+| NetApp StorageGRID | Yes | Depends on its configuration (501 or ignored) | Yes | Unverified |
+| Dell ECS | Not documented here | Not documented | Not documented | Unverified |
+| Garage | No Object Lock, no versioning | | | Not usable |
+
+!!! warning
+    A backend that ignores `If-None-Match` lets a grant's holder replace an object it was granted, and one that ignores
+    the checksum takes a corrupted part. Before you place copies on an unverified backend, test those two requests and
+    its lock against it.
+
+### Keys of each driver
+
+Each identity's `--key-dir` holds one directory per site (see "The copier and the age reader"). The files depend on the
+site's driver:
+
+| Driver | Files | What the key is |
+| --- | --- | --- |
+| `s3` | `access_key`, `secret_key` | An access key whose policy grants the actions of "Storage permissions" on the site's buckets |
+| `azureBlob` (`credential: identity`, the default) | `tenant_id`, `client_id` and `client_secret` or `federated_token` | An Entra ID service principal or a workload identity (its projected token, read at each use), with a role scoped to the site's containers |
+| `azureBlob` (`credential: accountKey`) | `access_key` (the account's name), `secret_key` (its key) | The storage account's key: the weaker option, see below |
+
+The `azureBlob` driver signs its requests with a bearer token of the identity and its grants with a user delegation
+key, which it asks for with `generateUserDelegationKey` and keeps for up to seven days. A user delegation SAS acts with
+at most the identity's own rights, so give each identity a custom role scoped to the site's containers with only these
+data actions:
+
+| Identity | Data actions on the site's containers |
+| --- | --- |
+| The broker | `blobs/read`, `blobs/add/action`, `blobs/write`, and `generateUserDelegationKey/action` on the account |
+| The copier | `blobs/read` on the containers it reads from, `blobs/add/action` and `blobs/write` on the copies' containers |
+| The age reader, the catalog, the restore identity | `blobs/read` (versions included) |
+
+None of them has `blobs/delete`, `immutableStorage/runAsSuperUser` or any action on the container or its immutability
+policy. A locked policy cannot be shortened or removed by anyone, these identities included, and a container that holds
+a locked version cannot be deleted. An account key, by contrast, controls the whole account: whoever holds it can
+create containers, change their settings and delete everything the lock does not yet hold. Use `credential:
+accountKey` only where the hosting cannot issue identities.
+
 ## Storage permissions
 
 A hosting gives each of the platform's identities its own key and grants it only these actions on its buckets (S3
-action names). No key may delete a backup or change its retention: no `DeleteObject`, `DeleteObjectVersion`,
+action names; "Store backends" maps them to Azure's). No key may delete a backup or change its retention: no `DeleteObject`, `DeleteObjectVersion`,
 `PutObjectRetention` or `PutBucketPolicy` on a repository, whose locks keep every object. Every identity that reads a
 repository reads stored versions too, since the objects repository's parts are read by their version ID.
 
@@ -130,9 +209,12 @@ uploads it and writes the manifest last. No tool's output is printed or recorded
 
 ## The copier and the age reader
 
-The broker names its object storage by `--region` and `--s3-endpoint <region>=<base URL>` (its host, the names below it
-and its port, and `--s3-path-style`), and has no default; the copier and the age reader take each store's endpoint, region
-and addressing from its `BackupStore`.
+The broker names its in-region repositories' backend by `--driver` (default `s3`), `--endpoint <base URL>` and
+`--region` (the capture site, whose directory of `--key-dir` holds its key, and for `s3` the region it signs for), with
+`--path-style` for an `s3` store addressed by path and `--account-key` for an `azureBlob` store with an account key;
+the copier and the age reader take each store's driver, endpoint, region and addressing from its `BackupStore`. The
+archive API reads a region's repositories by `--driver <region>=<driver>` and `--account-key <region>` at the region's
+`--s3-endpoint`; its log bucket is an S3 bucket.
 
 The copier, the age reader and the drills follow the administrator's placement (`internal/placement`), which they read
 from the API server on every pass, so a changed plan needs no restart: each `BackupTier` names a `BackupPlan`, whose

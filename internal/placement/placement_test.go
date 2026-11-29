@@ -260,7 +260,7 @@ func TestReadNeedsTheCaptureSiteAndTheDefaultTier(t *testing.T) {
 	}
 }
 
-func TestAStoreMustBeAnS3BucketWithACompliantLock(t *testing.T) {
+func TestAStoreMustBeABucketOfAKnownDriverWithACompliantLock(t *testing.T) {
 	for name, mutate := range map[string]func(spec map[string]any){
 		"driver":   func(s map[string]any) { s["backend"].(map[string]any)["driver"] = "other" },
 		"endpoint": func(s map[string]any) { s["backend"].(map[string]any)["endpoint"] = "https://user@s3.example.com/path" },
@@ -284,6 +284,35 @@ func TestAStoreMustBeAnS3BucketWithACompliantLock(t *testing.T) {
 		if _, _, err := p.PlanOf("t1"); err == nil || !strings.Contains(err.Error(), "site-b-r30") {
 			t.Errorf("%s: PlanOf(t1) error = %v", name, err)
 		}
+	}
+}
+
+// The copies of one plan may lie on backends of different kinds: here the second site's points on Azure Blob, with an
+// account key the store allows.
+func TestAPlanMixesBackendKinds(t *testing.T) {
+	objects := fixture()
+	for _, o := range objects {
+		if u := o.(*unstructured.Unstructured); u.GetKind() == "BackupStore" && u.GetName() == "site-b-r30" {
+			spec := u.Object["spec"].(map[string]any)
+			spec["backend"] = map[string]any{"driver": "azureBlob", "endpoint": "https://account-b.blob.example.com",
+				"provisionedBucketRef": "points", "credential": "accountKey"}
+			spec["immutability"].(map[string]any)["mechanism"] = "azureVersionImmutability"
+		}
+	}
+	p, err := read(t, objects, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, _, err := p.PlanOf("t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, _ := plan.Copy("second")
+	if second.Store.Driver != "azureBlob" || !second.Store.AccountKey || second.Store.Bucket != "points" || second.Store.Region != "" {
+		t.Fatalf("second copy's store = %+v", second.Store)
+	}
+	if first := plan.Copies[0]; first.Store.Driver != "s3" || first.Store.AccountKey {
+		t.Fatalf("capture copy's store = %+v", first.Store)
 	}
 }
 

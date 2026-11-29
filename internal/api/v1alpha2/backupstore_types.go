@@ -28,6 +28,7 @@ type BackupStoreList struct {
 
 // ---
 // BackupStoreSpec is a part of the BackupStore schema.
+// +kubebuilder:validation:XValidation:rule=`self.backend.driver == 's3' ? self.immutability.mechanism == 's3ObjectLock' : self.backend.driver == 'azureBlob' ? self.immutability.mechanism == 'azureVersionImmutability' : true`,message=`The immutability mechanism must be the driver's: s3ObjectLock for s3, azureVersionImmutability for azureBlob.`
 type BackupStoreSpec struct {
 	// +required
 	Access BackupStoreAccess `json:"access"`
@@ -58,15 +59,28 @@ type BackupStoreAccess struct {
 }
 
 // ---
-// BackupStoreBackend is a part of the BackupStore schema.
+// BackupStoreBackend is a part of the BackupStore schema: which driver reaches the bucket and where.
+// +kubebuilder:validation:XValidation:rule=`self.driver == 's3' ? has(self.region) : true`,message=`The s3 driver signs for a region: name it.`
+// +kubebuilder:validation:XValidation:rule=`has(self.credential) && self.credential == 'accountKey' ? self.driver == 'azureBlob' : true`,message=`Only the azureBlob driver takes an account key.`
+// +kubebuilder:validation:XValidation:rule=`has(self.addressing) ? self.driver == 's3' : true`,message=`Only the s3 driver has an addressing style.`
 type BackupStoreBackend struct {
+	// How the s3 driver addresses the bucket: by path or by host name.
 	// +kubebuilder:validation:Enum="path";"virtualHosted"
 	// +optional
 	Addressing string `json:"addressing,omitempty"`
-	// +kubebuilder:validation:Enum="s3"
+	// The key the platform's identities hold for the store: a client identity scoped to the bucket (identity, the
+	// default: an Entra ID service principal or workload identity for azureBlob), or a key of the whole account
+	// (accountKey, azureBlob only), which controls every container and policy of the account and is the weaker option.
+	// +kubebuilder:validation:Enum="identity";"accountKey"
+	// +optional
+	Credential string `json:"credential,omitempty"`
+	// The backend kind: s3 for S3-compatible object storage with Object Lock, azureBlob for Azure Blob Storage with
+	// version-level immutability.
+	// +kubebuilder:validation:Enum="s3";"azureBlob"
 	// +required
 	Driver string `json:"driver,omitempty"`
-	// HTTPS origin for the generic S3 client. Bind and validate the endpoint when resolving the store.
+	// HTTPS origin of the object storage: the S3 endpoint, or the storage account's blob endpoint. Bind and validate the
+	// endpoint when resolving the store.
 	// +kubebuilder:validation:Pattern=`^https://([a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\])(:[0-9]{1,5})?$`
 	// +kubebuilder:validation:MaxLength=512
 	// +required
@@ -75,9 +89,10 @@ type BackupStoreBackend struct {
 	// +kubebuilder:validation:MaxLength=253
 	// +required
 	ProvisionedBucketRef string `json:"provisionedBucketRef,omitempty"`
+	// The region the s3 driver signs requests for.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
-	// +required
+	// +optional
 	Region string `json:"region,omitempty"`
 }
 
@@ -100,7 +115,9 @@ type BackupStoreImmutability struct {
 	// +kubebuilder:validation:Enum="OFF"
 	// +required
 	LegalHold string `json:"legalHold,omitempty"`
-	// +kubebuilder:validation:Enum="s3ObjectLock"
+	// The backend's lock that applies the bucket's default to every new object: S3 Object Lock's default retention, or
+	// a container's locked default policy of Azure's version-level immutability.
+	// +kubebuilder:validation:Enum="s3ObjectLock";"azureVersionImmutability"
 	// +required
 	Mechanism string `json:"mechanism,omitempty"`
 	// +kubebuilder:validation:Enum="COMPLIANCE"

@@ -78,6 +78,9 @@ storageCatalog:
   #    failureDomain: region-a
   #    region: region-a
   #    endpoint: https://s3.region-a.example.com
+  #    # the backend: s3 (the default) or azureBlob, whose endpoint is the storage account's blob endpoint and whose keys
+  #    # are a client identity (<site>_tenant_id, <site>_client_id, <site>_client_secret) unless credential: accountKey
+  #    driver: s3
   #    writerBindingRef: yoink-writer
   #    stores:
   #      - {class: points, days: 30, bucket: yoink-points-site-a}

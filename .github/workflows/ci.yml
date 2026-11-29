@@ -165,6 +165,22 @@ jobs:
       - name: the procedures
         run: go test -count=1 -v ./procedures/... ./internal/worker/
 
+  # the store drivers against their backends' emulators (internal/store/storetest): the runner's docker pulls each by
+  # digest; the emulators enforce no retention lock, which the reader checks on the real backends
+  emulators:
+    runs-on: ubuntu-24.04
+    env:
+      YOINK_STORE_EMULATORS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          # the Go of the jobs' golang image
+          go-version: 1.27.4
+          cache: false
+      - name: the store drivers
+        run: go test -count=1 -v ./internal/azblob/
+
   # the web console's browser tests on the linux/amd64 binary, in the Playwright image of the locked Playwright release
   browser:
     needs: build

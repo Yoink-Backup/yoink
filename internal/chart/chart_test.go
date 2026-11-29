@@ -739,3 +739,52 @@ func TestKeysLieInADirectoryPerSite(t *testing.T) {
 		}
 	}
 }
+
+// TestASiteMayLieOnAnotherBackend: a site of the azureBlob driver renders its stores as Azure containers with
+// version-level immutability and its keys as a client identity, and the archive API reads its repositories by that
+// driver; an account key only where the site says so.
+func TestASiteMayLieOnAnotherBackend(t *testing.T) {
+	objects := render(t, "storageCatalog.sites[1].driver=azureBlob", "storageCatalog.sites[1].endpoint=https://account-b.blob.example.com")
+	st := named(t, objects, "BackupStore", "yoink-points-site-b")
+	if dig(st, "spec", "backend", "driver") != "azureBlob" || dig(st, "spec", "backend", "credential") != "identity" ||
+		dig(st, "spec", "backend", "region") != nil || dig(st, "spec", "backend", "addressing") != nil ||
+		dig(st, "spec", "immutability", "mechanism") != "azureVersionImmutability" {
+		t.Errorf("site-b's store %v", dig(st, "spec"))
+	}
+	if a := named(t, objects, "BackupStore", "yoink-points-site-a"); dig(a, "spec", "backend", "driver") != "s3" ||
+		dig(a, "spec", "immutability", "mechanism") != "s3ObjectLock" {
+		t.Errorf("site-a's store %v", dig(a, "spec"))
+	}
+	copier := dig(named(t, objects, "CronJob", "backup-copier"), "spec", "jobTemplate", "spec", "template", "spec")
+	items := fmt.Sprint(dig(copier, "volumes"))
+	for _, want := range []string{"site-b/tenant_id", "site-b/client_id", "site-b/client_secret", "site-a/access_key"} {
+		if !strings.Contains(items, want) {
+			t.Errorf("copier key items %s lack %s", items, want)
+		}
+	}
+	if strings.Contains(items, "site-b/access_key") {
+		t.Errorf("copier key items %s hold an access key of the identity's site", items)
+	}
+	api := dig(named(t, objects, "Deployment", "yoink-api"), "spec", "template", "spec")
+	if got := args(t, container(t, api, "containers", "api"), "args"); !slices.Contains(got, "--driver=site-b=azureBlob") || slices.Contains(got, "--account-key=site-b") {
+		t.Errorf("archive API args %v", got)
+	}
+	broker := dig(named(t, objects, "Deployment", "backup-broker"), "spec", "template", "spec")
+	if got := args(t, container(t, broker, "containers", "broker"), "args"); !slices.Contains(got, "--driver=s3") || !slices.Contains(got, "--endpoint=https://s3.region-a.example.com") {
+		t.Errorf("broker args %v", got)
+	}
+
+	objects = render(t, "storageCatalog.sites[1].driver=azureBlob", "storageCatalog.sites[1].credential=accountKey", "storageCatalog.sites[1].endpoint=https://account-b.blob.example.com")
+	if st := named(t, objects, "BackupStore", "yoink-points-site-b"); dig(st, "spec", "backend", "credential") != "accountKey" {
+		t.Errorf("site-b's store %v", dig(st, "spec"))
+	}
+	api = dig(named(t, objects, "Deployment", "yoink-api"), "spec", "template", "spec")
+	if got := args(t, container(t, api, "containers", "api"), "args"); !slices.Contains(got, "--account-key=site-b") {
+		t.Errorf("archive API args %v", got)
+	}
+	out, err := exec.Command(helm(t), "template", "yoink", chartDir, "--kube-version", kubeVersion, "-f", chartDir+"/ci/example-values.yaml",
+		"--set", "storageCatalog.sites[1].credential=accountKey").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "only an azureBlob site") {
+		t.Errorf("an account key of an s3 site: %v %s", err, out)
+	}
+}

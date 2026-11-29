@@ -11,7 +11,7 @@ one of them privately ([SECURITY.md](../SECURITY.md)).
 
 | Boundary | Enforced by |
 | --- | --- |
-| No key in a cluster can delete a backup | Compliance locks on every bucket; writers only add objects (`If-None-Match: *`); the copier never deletes or replaces an object and sends no lock headers |
+| No key in a cluster can delete a backup | Compliance locks on every bucket; writers only add objects (`If-None-Match: *`, or an Azure grant that may only create); the copier never deletes or replaces an object and sends no lock headers |
 | Data is encrypted before it leaves its namespace | The seal Job encrypts each part with age in the data's namespace; the broker hands out presigned PUTs, never a key |
 | A namespace reaches only its own backups | The broker reads the namespace from the caller's ServiceAccount token (TokenReview) and grants only that namespace's objects, for one run |
 | A cluster reads and writes only its own backups | Each cluster's broker key writes only its own prefix and site; the copier and reader keys are per site |

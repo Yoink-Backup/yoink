@@ -59,6 +59,10 @@ PUBLIC_HOSTS = (
     "spdx.org",
     "cyclonedx.org",
     "keepachangelog.com",
+    # the Azure Blob driver's specifications, Entra ID's token endpoint and the storage service's token audience
+    "learn.microsoft.com",
+    "login.microsoftonline.com",
+    "storage.azure.com",
 )
 # names with a number that are standards, not references: algorithms, encodings, curves, standards' own numbers
 STANDARD_PREFIXES = frozenset(

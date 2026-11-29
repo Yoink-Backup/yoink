@@ -22,6 +22,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/archive"
 	"github.com/Yoink-Backup/yoink/internal/archive/archivetest"
+	"github.com/Yoink-Backup/yoink/internal/backend"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
 )
@@ -150,7 +151,7 @@ func TestTheKeysAreReadAtEveryUse(t *testing.T) {
 		t.Fatalf("with the rotated key: %v", err)
 	}
 	// the catalog's keys lie by site, each site's repositories at its region
-	catalog := keyStores(addresses, map[string]string{"site-b": "region-b", "site-a": "region-a"}, dir)
+	catalog := keyStores(addresses, map[string]string{"site-b": "region-b", "site-a": "region-a"}, nil, dir)
 	access := func(site string) (string, error) {
 		st, err := catalog(site, "points")
 		if err != nil {
@@ -224,4 +225,53 @@ func TestASiteDefaultsToTheRegionOfItsName(t *testing.T) {
 	if err != nil || got["region-a"] != "region-a" || got["site-b"] != "region-b" {
 		t.Fatalf("regions %v, %v", got, err)
 	}
+}
+
+// A region of another driver than s3 is opened by its driver at the region's endpoint; an account key only for a
+// region of such a driver.
+func TestBackendsNameTheDriversOfRegions(t *testing.T) {
+	addresses, err := s3.ParseAddresses([]string{"region-a=https://s3.region-a.example.com", "region-b=https://account-b.blob.example.com"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	regionOf := map[string]string{"site-a": "region-a", "site-b": "region-b"}
+	got, err := parseBackends([]string{"site-a=s3", "site-b=azureBlob"}, []string{"site-b"}, addresses, regionOf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := backend.Spec{Driver: "azureBlob", Endpoint: "https://account-b.blob.example.com", Region: "region-b", AccountKey: true}
+	if len(got) != 1 || got["site-b"] != want {
+		t.Fatalf("backends = %+v", got)
+	}
+	stores := keyStores(addresses, regionOf, got, keyDirOf(t, "site-b", map[string]string{"access_key": "account-b", "secret_key": "a2V5"}))
+	st, err := stores("site-b", "points")
+	if err != nil || st.Capabilities().Driver != "azureBlob" {
+		t.Fatalf("site-b opens %v, %v", st, err)
+	}
+	for _, c := range []struct {
+		drivers, accountKeys []string
+	}{
+		{[]string{"site-b=nfs"}, nil},
+		{[]string{"site-c=azureBlob"}, nil},
+		{[]string{"site-b=azureBlob", "site-b=azureBlob"}, nil},
+		{nil, []string{"site-a"}},
+	} {
+		if _, err := parseBackends(c.drivers, c.accountKeys, addresses, regionOf); err == nil {
+			t.Errorf("%v %v: accepted", c.drivers, c.accountKeys)
+		}
+	}
+}
+
+func keyDirOf(t *testing.T, site string, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, site), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range files {
+		if err := os.WriteFile(filepath.Join(dir, site, name), []byte(value), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
 }

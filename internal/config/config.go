@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -205,27 +206,39 @@ func (p Platform) Sources(pl placement.Placement) ([]Source, error) {
 	return out, errors.Join(errs...)
 }
 
-// Key reads an identity's key for one site from the files access_key and secret_key of dir/<site>: an identity's key
-// directory holds one directory per site, a site of its stores or an archive bucket's source site, each with the
-// files, as the hosting composes them; the program uses a key as it is. It is read at every use, so a rotated key needs
-// no restart.
+// Key reads an identity's key for one site from the files of dir/<site>: access_key and secret_key for a key of two
+// parts, or tenant_id, client_id and either client_secret or federated_token for a client identity (store.Credentials).
+// An identity's key directory holds one directory per site, a site of its stores or an archive bucket's source site,
+// each with the files, as the hosting composes them; the program uses a key as it is. It is read at every use, so a
+// rotated key or a renewed federated token needs no restart.
 func Key(dir, site string) (store.Credentials, error) {
 	if site == "" || strings.ContainsAny(site, `/\`) || site == "." || site == ".." {
 		return store.Credentials{}, fmt.Errorf("no key directory for site %q", site)
 	}
-	read := func(name string) (string, error) {
+	if _, err := os.Stat(filepath.Join(dir, site)); err != nil {
+		return store.Credentials{}, fmt.Errorf("the key of site %s: %w", site, err)
+	}
+	files := map[string]string{}
+	for _, name := range []string{"access_key", "secret_key", "tenant_id", "client_id", "client_secret", "federated_token"} {
 		b, err := os.ReadFile(filepath.Join(dir, site, name))
-		return strings.TrimSpace(string(b)), err
+		switch {
+		case err == nil:
+			files[name] = strings.TrimSpace(string(b))
+		case !errors.Is(err, fs.ErrNotExist):
+			return store.Credentials{}, fmt.Errorf("the key of site %s: %w", site, err)
+		}
 	}
-	access, err := read("access_key")
-	if err != nil {
-		return store.Credentials{}, fmt.Errorf("the key of site %s: %w", site, err)
+	c := store.Credentials{AccessKey: files["access_key"], SecretKey: files["secret_key"], Tenant: files["tenant_id"],
+		Client: files["client_id"], ClientSecret: files["client_secret"], FederatedToken: files["federated_token"]}
+	switch {
+	case c.Tenant != "" || c.Client != "":
+		if c.Tenant == "" || c.Client == "" || (c.ClientSecret == "") == (c.FederatedToken == "") || c.AccessKey != "" || c.SecretKey != "" {
+			return store.Credentials{}, fmt.Errorf("the key of site %s: a client identity needs tenant_id, client_id and either client_secret or federated_token, nothing else", site)
+		}
+	case c.AccessKey == "" || c.SecretKey == "":
+		return store.Credentials{}, fmt.Errorf("the key of site %s: it needs access_key and secret_key, or a client identity", site)
 	}
-	secret, err := read("secret_key")
-	if err != nil {
-		return store.Credentials{}, fmt.Errorf("the key of site %s: %w", site, err)
-	}
-	return store.Credentials{AccessKey: access, SecretKey: secret}, nil
+	return c, nil
 }
 
 // RetainUntil is the lock of an object written at t in a store that locks for days.

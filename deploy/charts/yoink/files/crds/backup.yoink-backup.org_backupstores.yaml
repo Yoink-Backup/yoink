@@ -64,17 +64,33 @@ spec:
               backend:
                 properties:
                   addressing:
+                    description: 'How the s3 driver addresses the bucket: by path
+                      or by host name.'
                     enum:
                     - path
                     - virtualHosted
                     type: string
+                  credential:
+                    description: |-
+                      The key the platform's identities hold for the store: a client identity scoped to the bucket (identity, the
+                      default: an Entra ID service principal or workload identity for azureBlob), or a key of the whole account
+                      (accountKey, azureBlob only), which controls every container and policy of the account and is the weaker option.
+                    enum:
+                    - identity
+                    - accountKey
+                    type: string
                   driver:
+                    description: |-
+                      The backend kind: s3 for S3-compatible object storage with Object Lock, azureBlob for Azure Blob Storage with
+                      version-level immutability.
                     enum:
                     - s3
+                    - azureBlob
                     type: string
                   endpoint:
-                    description: HTTPS origin for the generic S3 client. Bind and
-                      validate the endpoint when resolving the store.
+                    description: |-
+                      HTTPS origin of the object storage: the S3 endpoint, or the storage account's blob endpoint. Bind and validate the
+                      endpoint when resolving the store.
                     maxLength: 512
                     pattern: ^https://([a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\])(:[0-9]{1,5})?$
                     type: string
@@ -83,6 +99,7 @@ spec:
                     minLength: 1
                     type: string
                   region:
+                    description: The region the s3 driver signs requests for.
                     maxLength: 128
                     minLength: 1
                     type: string
@@ -90,8 +107,15 @@ spec:
                 - driver
                 - endpoint
                 - provisionedBucketRef
-                - region
                 type: object
+                x-kubernetes-validations:
+                - message: 'The s3 driver signs for a region: name it.'
+                  rule: 'self.driver == ''s3'' ? has(self.region) : true'
+                - message: Only the azureBlob driver takes an account key.
+                  rule: 'has(self.credential) && self.credential == ''accountKey''
+                    ? self.driver == ''azureBlob'' : true'
+                - message: Only the s3 driver has an addressing style.
+                  rule: 'has(self.addressing) ? self.driver == ''s3'' : true'
               disposal:
                 properties:
                   afterLockExpiry:
@@ -121,8 +145,12 @@ spec:
                     - "OFF"
                     type: string
                   mechanism:
+                    description: |-
+                      The backend's lock that applies the bucket's default to every new object: S3 Object Lock's default retention, or
+                      a container's locked default policy of Azure's version-level immutability.
                     enum:
                     - s3ObjectLock
+                    - azureVersionImmutability
                     type: string
                   mode:
                     enum:
@@ -150,6 +178,12 @@ spec:
             - disposal
             - immutability
             type: object
+            x-kubernetes-validations:
+            - message: 'The immutability mechanism must be the driver''s: s3ObjectLock
+                for s3, azureVersionImmutability for azureBlob.'
+              rule: 'self.backend.driver == ''s3'' ? self.immutability.mechanism ==
+                ''s3ObjectLock'' : self.backend.driver == ''azureBlob'' ? self.immutability.mechanism
+                == ''azureVersionImmutability'' : true'
         required:
         - spec
         type: object

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Yoink-Backup/yoink/internal/azblob"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/store"
 )
@@ -19,10 +20,13 @@ type Spec struct {
 	PathStyle bool   // address the bucket by path instead of by host name, where the backend can do both
 	Bucket    string // the bucket (or container)
 	Days      int    // the bucket's default lock
+	// AccountKey allows a key that controls the whole account (an Azure storage account key), where the driver's
+	// default is a client identity scoped to the bucket.
+	AccountKey bool
 }
 
 // Drivers are the backend kinds Open knows, sorted.
-var Drivers = []string{s3.Driver}
+var Drivers = []string{azblob.Driver, s3.Driver}
 
 // Open is the store of a bucket with a key.
 func Open(s Spec, key store.Credentials) (store.Store, error) {
@@ -36,6 +40,8 @@ func Open(s Spec, key store.Credentials) (store.Store, error) {
 			return nil, err
 		}
 		return s3.New(s.Region, addr.Bucket, key).Bucket(s.Bucket), nil
+	case azblob.Driver:
+		return azblob.New(azblob.Config{Endpoint: s.Endpoint, Container: s.Bucket, Key: key, AccountKey: s.AccountKey})
 	default:
 		return nil, fmt.Errorf("no driver %q, only %s", s.Driver, strings.Join(Drivers, ", "))
 	}
@@ -54,4 +60,14 @@ func Check(s Spec) error {
 	}
 	_, err := Open(s, store.Credentials{})
 	return err
+}
+
+// Capabilities are a driver's capabilities, false for a driver Open does not know.
+func Capabilities(driver string) (store.Capabilities, bool) {
+	s := Spec{Driver: driver, Endpoint: "https://account.example.com", Region: "region", Bucket: "bucket"}
+	st, err := Open(s, store.Credentials{})
+	if err != nil {
+		return store.Capabilities{}, false
+	}
+	return st.Capabilities(), true
 }

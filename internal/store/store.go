@@ -86,15 +86,30 @@ func (c Capabilities) Missing(mode string) []string {
 	return out
 }
 
-// Credentials are a key of two parts: an S3 access key and its secret, an Azure storage account and its key, a Google
-// Cloud Storage HMAC key's ID and its secret. String never prints the secret.
+// Credentials are an identity's key of one site: a key of two parts (an S3 access key and its secret, a Google Cloud
+// Storage HMAC key's ID and its secret, an Azure storage account's name and key), or an OAuth client identity (an
+// Entra ID service principal with its secret, or a workload identity with its federated token), with which a driver
+// asks for short-lived tokens and delegated grants. String never prints a secret.
 type Credentials struct {
 	AccessKey string
 	SecretKey string
+
+	Tenant         string
+	Client         string
+	ClientSecret   string
+	FederatedToken string
 }
 
-// String names the access key only.
-func (c Credentials) String() string { return "access key " + c.AccessKey }
+// Identity says whether the credentials are a client identity.
+func (c Credentials) Identity() bool { return c.Client != "" }
+
+// String names the access key or the client only.
+func (c Credentials) String() string {
+	if c.Identity() {
+		return "client " + c.Client + " of tenant " + c.Tenant
+	}
+	return "access key " + c.AccessKey
+}
 
 // Lock is an object's retention lock as its backend reports it.
 type Lock struct {
@@ -115,6 +130,7 @@ type Info struct {
 // Object is one entry of a listing.
 type Object struct {
 	ETag         string // opaque content validator, when the listing provides one
+	MD5          string // the body's MD5, hex, when the listing provides it (an object of one write)
 	Key          string
 	Size         int64
 	LastModified time.Time

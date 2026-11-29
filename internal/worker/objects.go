@@ -172,7 +172,8 @@ func (j *Job) storeObject(ctx context.Context, src *s3.Client, bucket string, be
 // returns the version the write made, by which a restore reads it.
 func (j *Job) uploadObjectPart(ctx context.Context, begin broker.BeginAnswer, part string, sealed []byte) (string, error) {
 	var g store.Grant
-	req := broker.Upload{DataSet: j.DataSet, Run: begin.Run, Name: part, SHA256: store.Checksum(sealed)}
+	sums := store.SumsOf(sealed)
+	req := broker.Upload{DataSet: j.DataSet, Run: begin.Run, Name: part, SHA256: sums.SHA256, MD5: sums.MD5}
 	if err := j.Broker.call(ctx, "/v1/upload", req, &g); err != nil {
 		return "", err
 	}

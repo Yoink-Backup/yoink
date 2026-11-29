@@ -5,6 +5,8 @@ package storetest
 import (
 	"bytes"
 	"context"
+	"crypto/md5"
+	"encoding/hex"
 	"io"
 	"net/http"
 	"slices"
@@ -106,7 +108,8 @@ func Run(t *testing.T, b Backend) {
 		var keys []string
 		for _, o := range objects {
 			keys = append(keys, o.Key)
-			if o.Size != int64(len(o.Key)) || o.LastModified.IsZero() {
+			sum := md5.Sum([]byte(o.Key))
+			if o.Size != int64(len(o.Key)) || o.LastModified.IsZero() || o.MD5 != hex.EncodeToString(sum[:]) {
 				t.Errorf("listed %+v", o)
 			}
 		}
@@ -144,6 +147,39 @@ func Run(t *testing.T, b Backend) {
 		}
 	})
 
+	t.Run("a streamed write lands whole under its checksum, once", func(t *testing.T) {
+		body := bytes.Repeat([]byte("streamed part "), 700_000) // more than one block of a backend that writes in blocks
+		sum := store.Checksum(body)
+		if _, err := s.PutStream(ctx, "stream/whole", bytes.NewReader(body), int64(len(body)), sum, true); err != nil {
+			t.Fatal(err)
+		}
+		r, size, checksum, err := s.OpenChecked(ctx, "stream/whole")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, _ := io.ReadAll(r)
+		r.Close()
+		if !bytes.Equal(got, body) || size != int64(len(body)) || (checksum != "" && checksum != sum) {
+			t.Fatalf("streamed object reads %d bytes, size %d, checksum %q", len(got), size, checksum)
+		}
+		objects, _ := s.List(ctx, "stream/whole")
+		m := md5.Sum(body)
+		if len(objects) != 1 || objects[0].MD5 != hex.EncodeToString(m[:]) {
+			t.Fatalf("the streamed object lists as %+v", objects)
+		}
+		_, err = s.PutStream(ctx, "stream/whole", bytes.NewReader(body), int64(len(body)), sum, true)
+		if store.StatusOf(err) != http.StatusPreconditionFailed {
+			t.Fatalf("a streamed write over an existing object: %v, want 412", err)
+		}
+		other := []byte("other bytes")
+		if _, err := s.PutStream(ctx, "stream/wrong", bytes.NewReader(other), int64(len(other)), sum, true); err == nil {
+			t.Fatal("a streamed write took a body its checksum does not match")
+		}
+		if _, err := s.Head(ctx, "stream/wrong", ""); store.StatusOf(err) != http.StatusNotFound {
+			t.Fatalf("a refused streamed write left an object: %v", err)
+		}
+	})
+
 	t.Run("a granted create writes once and names its version", func(t *testing.T) {
 		body := []byte("sealed part")
 		g, err := s.GrantPut("granted", store.SumsOf(body), time.Hour)
@@ -178,6 +214,44 @@ func Run(t *testing.T, b Backend) {
 		}
 		if got, _ := s.Get(ctx, "granted", "", "", 1<<20); !bytes.Equal(got, body) {
 			t.Fatalf("granted object reads %q after a second grant", got)
+		}
+	})
+
+	t.Run("a grant holder cannot replace an object or write another", func(t *testing.T) {
+		body := []byte("kept")
+		if _, err := s.Put(ctx, "kept", body, true); err != nil {
+			t.Fatal(err)
+		}
+		g, err := s.GrantPut("kept", store.SumsOf([]byte("replaced")), time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// the holder leaves out the conditional header it was given (If-None-Match, x-goog-if-generation-match)
+		for name := range g.Headers {
+			if lower := strings.ToLower(name); strings.HasPrefix(lower, "if-") || strings.Contains(lower, "-if-") {
+				delete(g.Headers, name)
+			}
+		}
+		resp, err := store.Send(ctx, b.HTTP, g, []byte("replaced"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if got, _ := s.Get(ctx, "kept", "", "", 1<<20); !bytes.Equal(got, body) {
+			t.Fatalf("a grant without its condition replaced the object: %q", got)
+		}
+		other, err := s.GrantPut("granted-key", store.SumsOf([]byte("x")), time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		other.URL = strings.Replace(other.URL, "granted-key", "another-key", 1)
+		resp, err = store.Send(ctx, b.HTTP, other, []byte("x"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode/100 == 2 {
+			t.Fatal("a grant wrote a key it was not given for")
 		}
 	})
 

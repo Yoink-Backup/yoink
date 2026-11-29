@@ -16,6 +16,9 @@ which cert-manager's cainjector writes into the APIService; the server reloads a
 {{- if .Values.archive.enabled }}
 {{- $cfg := .Values.archive }}
 {{- $capture := include "yoink.captureSite" $ | fromJson }}
+{{- if ne ($capture.driver | default "s3") "s3" }}
+{{- fail "archive.enabled: the log bucket is an S3 bucket at the capture site, whose driver is another" }}
+{{- end }}
 {{- $ns := .Release.Namespace }}
 {{- $service := "yoink-api" }}
 ---
@@ -140,7 +143,7 @@ spec:
             - api
             - {{ printf "--bucket=%s" (required "archive.bucket: the log bucket" $cfg.bucket) | quote }}
             - {{ printf "--region=%s" $capture.region | quote }}
-            {{- include "yoink.s3Flags" (dict "root" $) | nindent 12 }}
+            {{- include "yoink.storeFlags" (dict "root" $) | nindent 12 }}
             - --identity-seed=/etc/yoink-api/seed/seed
             - {{ printf "--cluster=%s" (required "cluster.name is required" .Values.cluster.name) | quote }}
             {{- range $site := include "yoink.sites" $ | fromJson }}

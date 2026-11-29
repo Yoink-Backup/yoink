@@ -100,6 +100,16 @@ other namespace. */ -}}
 {{- range required "storageCatalog.sites: the sites where copies lie" .Values.storageCatalog.sites }}
 {{- $name := required "storageCatalog.sites: a site's name" .name }}
 {{- $_ := required (printf "storageCatalog.sites.%s.region" $name) .region }}
+{{- $driver := .driver | default "s3" }}
+{{- if not (has $driver (list "s3" "azureBlob")) }}
+{{- fail (printf "storageCatalog.sites.%s.driver: s3 or azureBlob, not %s" $name $driver) }}
+{{- end }}
+{{- if not (has (.credential | default "identity") (list "identity" "accountKey")) }}
+{{- fail (printf "storageCatalog.sites.%s.credential: identity or accountKey" $name) }}
+{{- end }}
+{{- if and (eq (.credential | default "identity") "accountKey") (ne $driver "azureBlob") }}
+{{- fail (printf "storageCatalog.sites.%s.credential: only an azureBlob site takes an account key" $name) }}
+{{- end }}
 {{- if not (regexMatch "^https?://[^/]+/?$" (required (printf "storageCatalog.sites.%s.endpoint: its object storage's base URL" $name) .endpoint)) }}
 {{- fail (printf "storageCatalog.sites.%s.endpoint: a base URL such as https://s3.region-a.example.com" $name) }}
 {{- end }}
@@ -121,17 +131,40 @@ other namespace. */ -}}
 {{- required (printf "storageCatalog.sites.%s: no store of class %s" .site.name .class) $bucket }}
 {{- end -}}
 
-{{- /* --s3-endpoint=<region>=<base URL> of every region of the sites (only: the capture site's alone), and
---s3-path-style when storageCatalog.pathStyle; one argument per line, each a YAML list item. */ -}}
-{{- define "yoink.s3Flags" -}}
+{{- /* --s3-endpoint=<region>=<base URL> of every region of the sites, --s3-path-style when storageCatalog.pathStyle,
+and --driver=<site>=<driver> and --account-key=<site> of each site that another driver than s3 reaches;
+one argument per line, each a YAML list item. */ -}}
+{{- define "yoink.storeFlags" -}}
 {{- $regions := dict }}
-{{- $sites := ternary (list (include "yoink.captureSite" .root | fromJson)) (values (include "yoink.sites" .root | fromJson)) (eq (.only | default "") "capture") }}
-{{- range $sites }}{{ $_ := set $regions .region (trimSuffix "/" .endpoint) }}{{ end }}
+{{- $sites := include "yoink.sites" .root | fromJson }}
+{{- range values $sites }}{{ $_ := set $regions .region (trimSuffix "/" .endpoint) }}{{ end }}
 {{- range $region := keys $regions | sortAlpha }}
 - {{ printf "--s3-endpoint=%s=%s" $region (get $regions $region) | quote }}
 {{- end }}
 {{- if .root.Values.storageCatalog.pathStyle }}
 - --s3-path-style
+{{- end }}
+{{- range $name := keys $sites | sortAlpha }}
+{{- $site := get $sites $name }}
+{{- if ne ($site.driver | default "s3") "s3" }}
+- {{ printf "--driver=%s=%s" $name $site.driver | quote }}
+{{- if eq ($site.credential | default "identity") "accountKey" }}
+- {{ printf "--account-key=%s" $name | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end -}}
+
+{{- /* The broker's in-region repositories: the capture site's driver, endpoint and addressing, one argument per line. */ -}}
+{{- define "yoink.brokerStoreFlags" -}}
+{{- $capture := include "yoink.captureSite" .root | fromJson }}
+- {{ printf "--driver=%s" ($capture.driver | default "s3") | quote }}
+- {{ printf "--endpoint=%s" (trimSuffix "/" $capture.endpoint) | quote }}
+{{- if and .root.Values.storageCatalog.pathStyle (eq ($capture.driver | default "s3") "s3") }}
+- --path-style
+{{- end }}
+{{- if eq ($capture.credential | default "identity") "accountKey" }}
+- --account-key
 {{- end }}
 {{- end -}}
 
@@ -139,10 +172,19 @@ other namespace. */ -}}
 files access_key and secret_key, from the Secret's keys <site>_access_key and <site>_secret_key (dict "root" "only"). */ -}}
 {{- define "yoink.keyItems" -}}
 {{- $sites := ternary (list (include "yoink.captureSite" .root | fromJson)) (values (include "yoink.sites" .root | fromJson)) (eq (.only | default "") "capture") }}
+{{- $identity := dict }}
+{{- range $sites }}{{ $_ := set $identity .name (and (eq (.driver | default "s3") "azureBlob") (ne (.credential | default "identity") "accountKey")) }}{{ end }}
 items:
 {{- range $name := (include "yoink.siteNames" (dict "sites" $sites) | fromJsonArray) }}
+{{- if get $identity $name }}
+  {{- /* a client identity scoped to the site's containers: an Entra ID service principal and its secret */}}
+  - { key: {{ printf "%s_tenant_id" $name }}, path: {{ printf "%s/tenant_id" $name }} }
+  - { key: {{ printf "%s_client_id" $name }}, path: {{ printf "%s/client_id" $name }} }
+  - { key: {{ printf "%s_client_secret" $name }}, path: {{ printf "%s/client_secret" $name }} }
+{{- else }}
   - { key: {{ printf "%s_access_key" $name }}, path: {{ printf "%s/access_key" $name }} }
   - { key: {{ printf "%s_secret_key" $name }}, path: {{ printf "%s/secret_key" $name }} }
+{{- end }}
 {{- end }}
 {{- end -}}
 

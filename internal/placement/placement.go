@@ -296,6 +296,7 @@ func readStore(u unstructured.Unstructured) (Store, error) {
 			Region     string `json:"region"`
 			Addressing string `json:"addressing"`
 			Bucket     string `json:"provisionedBucketRef"`
+			Credential string `json:"credential"`
 		} `json:"backend"`
 		Immutability struct {
 			Mode          string `json:"mode"`
@@ -309,12 +310,16 @@ func readStore(u unstructured.Unstructured) (Store, error) {
 	}
 	b := spec.Backend
 	st := Store{Name: u.GetName(), Spec: backend.Spec{Driver: b.Driver, Bucket: b.Bucket, Endpoint: b.Endpoint, Region: b.Region,
-		PathStyle: b.Addressing == "path", Days: spec.Immutability.BucketDefault.Days}}
+		PathStyle: b.Addressing == "path", Days: spec.Immutability.BucketDefault.Days, AccountKey: b.Credential == "accountKey"}}
 	if err := backend.Check(st.Spec); err != nil {
 		return Store{}, fmt.Errorf("store %s: %w", u.GetName(), err)
 	}
 	if spec.Immutability.Mode != store.Compliance || st.Days < 1 {
 		return Store{}, fmt.Errorf("store %s needs a COMPLIANCE lock of at least a day", u.GetName())
+	}
+	caps, _ := backend.Capabilities(st.Driver)
+	if missing := caps.Missing(store.Compliance); len(missing) > 0 {
+		return Store{}, fmt.Errorf("store %s: the %s driver lacks %s, which a store of the platform needs", u.GetName(), st.Driver, strings.Join(missing, ", "))
 	}
 	return st, nil
 }

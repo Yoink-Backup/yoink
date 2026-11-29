@@ -106,7 +106,8 @@ func (j *Job) put(ctx context.Context, g store.Grant, body []byte) error {
 func (j *Job) uploader(begin broker.BeginAnswer) func(context.Context, string, []byte) error {
 	return func(ctx context.Context, name string, body []byte) error {
 		var g store.Grant
-		req := broker.Upload{DataSet: j.DataSet, Run: begin.Run, Name: name, SHA256: store.Checksum(body)}
+		sums := store.SumsOf(body)
+		req := broker.Upload{DataSet: j.DataSet, Run: begin.Run, Name: name, SHA256: sums.SHA256, MD5: sums.MD5}
 		if err := j.Broker.call(ctx, "/v1/upload", req, &g); err != nil {
 			return err
 		}
