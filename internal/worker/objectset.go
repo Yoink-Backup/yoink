@@ -118,7 +118,7 @@ type storedSet struct {
 }
 
 // storeObjectSets stores every set's versions, each set sorted by artifact, reusing what the previous point holds.
-func (j *Job) storeObjectSets(ctx context.Context, begin broker.BeginAnswer, recipients []age.Recipient, root *os.Root, sets []ObjectSet) ([]storedSet, error) {
+func (j *Job) storeObjectSets(ctx context.Context, begin broker.BeginAnswer, recipients []age.Recipient, root *os.Root, sets []ObjectSet, previous map[string]repository.BucketIndex) ([]storedSet, error) {
 	if len(sets) == 0 {
 		return nil, nil
 	}
@@ -128,10 +128,6 @@ func (j *Job) storeObjectSets(ctx context.Context, begin broker.BeginAnswer, rec
 		if !repository.IsArtifactName(s.Artifact) || (i > 0 && sets[i-1].Artifact == s.Artifact) || s.Source.Bucket == "" {
 			return nil, at("objects", fmt.Errorf("object set %q needs a unique artifact name and its source bucket", s.Artifact))
 		}
-	}
-	previous, err := j.previousObjectSets(ctx)
-	if err != nil {
-		return nil, at("objects", fmt.Errorf("the previous point's object sets: %w", err))
 	}
 	runStart, err := repository.RunTime(begin.Run)
 	if err != nil {
@@ -228,26 +224,26 @@ func (j *Job) storeObjectSets(ctx context.Context, begin broker.BeginAnswer, rec
 	return out, nil
 }
 
-// previousObjectSets reads the object indexes of the data set's newest point, which follow its catalog at the start of
-// its archive; none when the data set has no point yet.
-func (j *Job) previousObjectSets(ctx context.Context) (map[string]repository.BucketIndex, error) {
+// previousIndexes reads the object set indexes and the chunk index of the data set's newest point, which follow its
+// catalog at the start of its archive; none when the data set has no point yet.
+func (j *Job) previousIndexes(ctx context.Context) (map[string]repository.BucketIndex, *repository.ChunkIndex, error) {
 	var answer broker.ReadAnswer
 	if err := j.Broker.call(ctx, "/v1/read", broker.Read{DataSet: j.DataSet}, &answer); err != nil {
 		if strings.Contains(err.Error(), " 404 ") {
-			return nil, nil
+			return nil, nil, nil
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	m, err := repository.ReadManifest(answer.PointManifest)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if m.Payload.Format != repository.PointArchive {
-		return nil, fmt.Errorf("the newest point holds %s", m.Payload.Format)
+		return nil, nil, fmt.Errorf("the newest point holds %s", m.Payload.Format)
 	}
 	id, err := repository.ReadIdentity(answer.Identity)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	reader, writer := io.Pipe()
 	ctx, cancel := context.WithCancel(ctx)
@@ -258,18 +254,18 @@ func (j *Job) previousObjectSets(ctx context.Context) (map[string]repository.Buc
 		_ = writer.CloseWithError(err)
 		done <- err
 	}()
-	indexes, readErr := repository.ReadObjectSets(reader, m.Checks)
+	indexes, chunks, readErr := repository.ReadPointIndexes(reader, m.Checks)
 	_ = reader.CloseWithError(errors.New("read"))
 	cancel()
 	fetchErr := <-done
 	if readErr != nil {
-		return nil, readErr
+		return nil, nil, readErr
 	}
 	// reading stops after the indexes, so the fetch ends early by design; only a failure before them counts
 	if indexes == nil && fetchErr != nil {
-		return nil, fetchErr
+		return nil, nil, fetchErr
 	}
-	return indexes, nil
+	return indexes, chunks, nil
 }
 
 // nullVersion is the version S3 gives an object written while its bucket's versioning was off.
@@ -293,16 +289,18 @@ func (j *Job) nullVersion(ctx context.Context, src *s3.Client, bucket string, wa
 	return modified.UTC(), nil
 }
 
-// references are the IDs every set's objects lie under, sorted, with each one's part count.
-func references(sets []storedSet) ([]string, []int, error) {
-	counts := map[string]int{}
+// references are the IDs every set's objects and every chunk lie under, sorted, with each one's part count.
+func references(sets []storedSet, chunks []repository.BucketObject) ([]string, []int, error) {
+	all := slices.Clone(chunks)
 	for _, s := range sets {
-		for _, o := range s.objects {
-			if n, found := counts[o.ID]; found && n != len(o.Parts) {
-				return nil, nil, errors.New("inconsistent part counts for a shared object")
-			}
-			counts[o.ID] = len(o.Parts)
+		all = append(all, s.objects...)
+	}
+	counts := map[string]int{}
+	for _, o := range all {
+		if n, found := counts[o.ID]; found && n != len(o.Parts) {
+			return nil, nil, errors.New("inconsistent part counts for a shared object")
 		}
+		counts[o.ID] = len(o.Parts)
 	}
 	if len(counts) == 0 {
 		return nil, nil, nil

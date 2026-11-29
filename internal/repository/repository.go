@@ -47,8 +47,11 @@ const (
 	PointArchive = "yoink-point-tar"
 	// PartSize is the most plaintext one part holds: a part is read, encrypted and uploaded whole, so this bounds a
 	// worker's memory, and its grant binds the part's checksum.
-	PartSize  = 32 << 20
-	runLayout = "20060102t150405z"
+	PartSize = 32 << 20
+	// MaxManifest bounds a manifest every reader takes: a point's references, a chunk or an object each, about 40
+	// bytes apiece, so about 800,000 of them, some 800 GiB of distinct chunks.
+	MaxManifest = 32 << 20
+	runLayout   = "20060102t150405z"
 )
 
 var (

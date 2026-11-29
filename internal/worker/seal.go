@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash"
 	"io"
 	"io/fs"
 	"os"
@@ -32,18 +31,20 @@ type SealInput struct {
 	ObjectSets []ObjectSet
 	// Chain bounds a delta point of a chained procedure, which the manifest records; nil for any other point.
 	Chain *repository.Chain
+	// Compression is how the seal compresses the point's chunks (chunks.go); the zero value is the default.
+	Compression repository.Compression
 }
 
-// Sealed names the point a seal wrote: its ID (the manifest's SHA-256), its repository run and its payload's plaintext
-// size.
+// Sealed names the point a seal wrote: its ID (the manifest's SHA-256), its repository run and its files' size.
 type Sealed struct {
 	Point string `json:"id"`
 	Run   string `json:"run"`
 	Bytes int64  `json:"bytes"`
 }
 
-// Seal writes a captured point to the repository: one encrypted tar of the frozen catalog, the steps' evidence and
-// every file of the point, then the manifest. A file whose length or digest differs from its step's report, or a
+// Seal writes a captured point to the repository: every file of the point as chunks in the objects repository
+// (chunks.go), one encrypted tar of the frozen catalog, the object sets' and the chunks' indexes and the steps'
+// evidence, then the manifest. A file whose length or digest differs from its step's report, or a
 // reported file that is missing, ends the seal before the manifest, so no point exists.
 func (j *Job) Seal(ctx context.Context, in SealInput) (Sealed, error) {
 	started := j.Now().UTC()
@@ -81,47 +82,58 @@ func (j *Job) seal(ctx context.Context, begin broker.BeginAnswer, in SealInput, 
 		}
 		expected[rel] = e
 	}
-	sets, err := j.storeObjectSets(ctx, begin, recipients, root, in.ObjectSets)
+	compression := in.Compression
+	if compression.Algorithm == "" {
+		compression = repository.DefaultCompression
+	}
+	if err := compression.Validate(); err != nil {
+		return Sealed{}, at("chunks", err)
+	}
+	// the newest point's indexes name what this point may reference instead of storing it again; an object set needs
+	// them, while the chunks are only stored again without them
+	previousSets, previousChunks, err := j.previousIndexes(ctx)
+	if err != nil && len(in.ObjectSets) > 0 {
+		return Sealed{}, at("objects", fmt.Errorf("the previous point's indexes: %w", err))
+	}
+	if err != nil {
+		j.Log.Warn("the newest point's indexes are unreadable: every chunk is stored again", "dataSet", j.DataSet, "error", err)
+	}
+	sets, err := j.storeObjectSets(ctx, begin, recipients, root, in.ObjectSets, previousSets)
 	if err != nil {
 		return Sealed{}, err
 	}
-	var evidence []procedure.Input
+	stored, err := j.storeChunks(ctx, begin, recipients, root, files, expected, previousChunks, compression)
+	if err != nil {
+		return Sealed{}, err
+	}
+	chunkIndex, err := json.Marshal(stored.index)
+	if err != nil {
+		return Sealed{}, err
+	}
+	if len(chunkIndex) > repository.MaxChunkIndex {
+		return Sealed{}, at("chunks", fmt.Errorf("the chunk index exceeds %d bytes", repository.MaxChunkIndex))
+	}
+	evidence := stored.evidence
+	rawEvidence, err := json.Marshal(evidence)
+	if err != nil {
+		return Sealed{}, err
+	}
 	produce := func(_ context.Context, w io.Writer) error {
 		t := tar.NewWriter(w)
-		if err := t.WriteHeader(header("catalog.json", int64(len(in.Catalog)))); err != nil {
-			return err
-		}
-		if _, err := t.Write(in.Catalog); err != nil {
-			return err
-		}
-		// the object sets' indexes right after the catalog, so the next seal reads them from the first parts
+		// the object sets' and the chunks' indexes right after the catalog, so the next seal reads them from the first
+		// parts
+		entries := []archiveEntry{{repository.CatalogName, in.Catalog}}
 		for _, s := range sets {
-			if err := t.WriteHeader(header(repository.ObjectSetEntry(s.artifact), int64(len(s.index)))); err != nil {
+			entries = append(entries, archiveEntry{repository.ObjectSetEntry(s.artifact), s.index})
+		}
+		entries = append(entries, archiveEntry{repository.ChunkIndexEntry, chunkIndex}, archiveEntry{"evidence.json", rawEvidence})
+		for _, e := range entries {
+			if err := t.WriteHeader(header(e.name, int64(len(e.body)))); err != nil {
 				return err
 			}
-			if _, err := t.Write(s.index); err != nil {
+			if _, err := t.Write(e.body); err != nil {
 				return err
 			}
-		}
-		// every file with its length and SHA-256, checked against its step's report where a step made one; the
-		// evidence comes last, once each file has been hashed on its way into the archive
-		evidence = make([]procedure.Input, 0, len(files))
-		for _, rel := range files {
-			e, err := archiveFile(t, root, rel, expected)
-			if err != nil {
-				return err
-			}
-			evidence = append(evidence, e)
-		}
-		raw, err := json.Marshal(evidence)
-		if err != nil {
-			return err
-		}
-		if err := t.WriteHeader(header("evidence.json", int64(len(raw)))); err != nil {
-			return err
-		}
-		if _, err := t.Write(raw); err != nil {
-			return err
 		}
 		return t.Close()
 	}
@@ -139,14 +151,16 @@ func (j *Job) seal(ctx context.Context, begin broker.BeginAnswer, in SealInput, 
 	if in.Chain != nil {
 		m.Checks[repository.ChainFromCheck], m.Checks[repository.ChainToCheck] = in.Chain.From, in.Chain.To
 	}
-	if m.References, m.ReferencePartCounts, err = references(sets); err != nil {
+	m.Checks[repository.ChunksCheck] = repository.Digest(chunkIndex)
+	m.Checks["compression"] = compression.String()
+	m.Checks["chunkCount"] = fmt.Sprint(len(stored.index.Chunks))
+	m.Checks["chunksStored"] = fmt.Sprint(stored.stored)
+	m.Checks["chunkBytes"] = fmt.Sprint(stored.fileBytes)
+	m.Checks["storedBytes"] = fmt.Sprint(stored.storedBytes)
+	if m.References, m.ReferencePartCounts, err = references(sets, stored.index.Objects()); err != nil {
 		return Sealed{}, at("commit", err)
 	}
 	upload := j.uploader(begin)
-	rawEvidence, err := json.Marshal(evidence)
-	if err != nil {
-		return Sealed{}, err
-	}
 	// the catalog and the file list before the manifest: a published point always has what its restore steps need
 	// before anything is decrypted
 	if err := upload(ctx, repository.CatalogName, in.Catalog); err != nil {
@@ -166,8 +180,13 @@ func (j *Job) seal(ctx context.Context, begin broker.BeginAnswer, in SealInput, 
 	if err := repository.Commit(ctx, m, commit); err != nil {
 		return Sealed{}, at("commit", err)
 	}
-	j.Log.Info("point sealed", "dataSet", j.DataSet, "backup", in.Backup, "run", begin.Run, "point", point, "files", len(files), "bytes", payload.Size)
-	return Sealed{Point: point, Run: begin.Run, Bytes: payload.Size}, nil
+	j.Log.Info("point sealed", "dataSet", j.DataSet, "backup", in.Backup, "run", begin.Run, "point", point, "files", len(files),
+		"chunks", len(stored.index.Chunks), "chunksStored", stored.stored, "storedBytes", stored.storedBytes, "compression", compression.String())
+	var size int64
+	for _, e := range evidence {
+		size += e.Bytes
+	}
+	return Sealed{Point: point, Run: begin.Run, Bytes: size}, nil
 }
 
 // pointFiles lists the point's regular files in a stable order. Anything else (a link, a device) is refused: a point
@@ -193,31 +212,12 @@ func pointFiles(root *os.Root) ([]string, error) {
 	return files, err
 }
 
-func header(name string, size int64) *tar.Header {
-	return &tar.Header{Typeflag: tar.TypeReg, Name: name, Size: size, Mode: 0o644, ModTime: time.Unix(0, 0).UTC(), Format: tar.FormatPAX}
+// archiveEntry is one file of a point's archive.
+type archiveEntry struct {
+	name string
+	body []byte
 }
 
-func archiveFile(t *tar.Writer, root *os.Root, rel string, expected map[string]procedure.Input) (procedure.Input, error) {
-	f, err := root.Open(rel)
-	if err != nil {
-		return procedure.Input{}, err
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return procedure.Input{}, err
-	}
-	if err := t.WriteHeader(header("point/"+rel, info.Size())); err != nil {
-		return procedure.Input{}, err
-	}
-	var h hash.Hash = sha256.New()
-	n, err := io.Copy(io.MultiWriter(t, h), f)
-	if err != nil {
-		return procedure.Input{}, err
-	}
-	got := procedure.Input{Path: "/point/" + rel, Bytes: n, Digest: fmt.Sprintf("sha256:%x", h.Sum(nil))}
-	if e, ok := expected[rel]; ok && (got.Bytes != e.Bytes || got.Digest != e.Digest) {
-		return procedure.Input{}, step{"evidence", fmt.Errorf("%s differs from what its step reported", e.Path)}
-	}
-	return got, nil
+func header(name string, size int64) *tar.Header {
+	return &tar.Header{Typeflag: tar.TypeReg, Name: name, Size: size, Mode: 0o644, ModTime: time.Unix(0, 0).UTC(), Format: tar.FormatPAX}
 }

@@ -44,6 +44,10 @@ type DataSetList struct {
 // +kubebuilder:validation:XValidation:rule=`has(self.subjectRef) == has(self.procedureRef) && (!has(self.inputs) || has(self.subjectRef))`,message=`Bind a subject and procedure together before declaring inputs.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.subjectRef) || !(has(self.interval) || has(self.restoreTest))`,message=`A procedure-bound DataSet uses platform policy and procedure inputs.`
 type DataSetSpec struct {
+	// How the seal compresses this DataSet's points, within its tier's range; the procedure's, else the tier's default,
+	// when unset.
+	// +optional
+	Compression *Compression `json:"compression,omitempty"`
 	// +kubebuilder:validation:MaxProperties=64
 	// +optional
 	Inputs map[string]SubjectReference `json:"inputs,omitempty"`

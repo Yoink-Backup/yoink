@@ -14,6 +14,7 @@ class, locked in compliance mode, which is also its catalog (`internal/repositor
 <cluster>/<namespace>/<data set>/backups/<yyyy>/<mm>/<dd>/<run>/data/<nnnnn>.age   the payload in parts of at most 32 MiB
 <cluster>/<namespace>/<data set>/backups/<yyyy>/<mm>/<dd>/<run>/manifest.json     written last: what the backup is
 <cluster>/<namespace>/<data set>/records/<drill|restore>/<yyyy>/<mm>/<dd>/<run>.json
+<cluster>/<namespace>/<data set>/objects/<id>/<nnnnn>.age                          in the objects repository: chunks and object set objects
 ```
 
 A run is named after its start in UTC (`20261124t101500z`). A backup counts once its manifest exists; nothing is ever
@@ -23,6 +24,67 @@ escrow, and
 the namespace's key, which the broker derives from the cluster's restore master with HKDF-SHA-256 and which the
 scheduled restore tests use. The manifest holds no data and no secret: the data set, the run, the tier and schedule, the
 engine's and tool's versions, the recipients, and each part's size and SHA-256 with the plaintext's.
+
+### Chunks and compression
+
+A procedure point's payload is a tar of its frozen catalog, its object sets' indexes, its chunk index `chunks.json` and
+the steps' evidence; it holds no file's bytes. The seal cuts every file of the point into chunks by their content and
+stores each chunk as one object `objects/<id>/00000.age` of the data set's place in the objects repository: compressed,
+then encrypted to the point's recipients, under a random ID. The chunk index names every chunk once (its size and
+SHA-256 as captured, its compression, its stored copy's size, SHA-256, ID, version and write time) and each file's
+chunks in order. The manifest vouches for the index (check `chunks`), lists the chunks' IDs among its `references`,
+which the copier copies to every other site before the manifest and the reader counts, and records `compression`,
+`chunkCount`, `chunksStored`, `chunkBytes` (the distinct chunks' bytes) and `storedBytes` (the bytes the seal stored,
+after compression). A fetch, a restore test and `--offline restore` read each chunk by its version, check its stored
+copy, decompress it, check it and every file against the index, and hand over the files as before; a restore test
+reads every chunk. Points sealed before chunking hold their files in the tar and restore as they did.
+
+| Part | Choice | Why |
+| --- | --- | --- |
+| Chunker | FastCDC: a gear hash with normalized chunking | Finds the chunks after an insertion or deletion again, several times faster than a Rabin fingerprint |
+| Chunk sizes | at least 512 KiB, on average 1 MiB, at most 8 MiB | Each chunk costs one write, one age header and one index entry; 1 MiB keeps that near 0.05 % while a changed row still costs about one chunk |
+| Gear table | derived per namespace from the restore master (HKDF-SHA-256) | The stored sizes do not reveal a known file by its chunk boundaries; a restore needs no such key |
+| Compression | per chunk, before encryption: `zstd` at a level, or `none` | A chunk that compresses to no fewer bytes is stored as it is |
+
+A seal stores only the chunks its data set's newest point lacks. It references a chunk of that point only while the
+stored copy is reusable at the run's start (written at most `ReuseDays` less a day before it, as an object set's
+object), so the objects repository's lock outlasts the run's retention and no key needs a right to extend a lock.
+Extending locks instead would save the copy a seal stores again once per reuse window, but it needs a retention right
+(`PutObjectRetention`) that can lock any object for any time, in compliance mode beyond anyone's reach, at every site.
+Chunks are never shared between data sets: another data set's points may be encrypted to another namespace's key, and
+the broker grants a fetch only the objects of its own data set's points.
+
+The compression comes from the custom resources, the same for every procedure:
+
+| Field | Set by | Meaning |
+| --- | --- | --- |
+| `BackupTier.spec.compression.default` | platform admin | The compression of the tier's DataSets that choose none |
+| `BackupTier.spec.compression.algorithms` | platform admin | The algorithms a procedure or DataSet may choose (`zstd`, `none`); the default's alone when unset |
+| `BackupTier.spec.compression.minLevel`, `maxLevel` | platform admin | The zstd levels they may choose; 1 to 22 when unset |
+| `BackupProcedure.spec.compression` | procedure author | The compression of the procedure's DataSets, such as `none` for media that is compressed already |
+| `DataSet.spec.compression` | app operator | This DataSet's compression, over the procedure's |
+
+The DataSet's choice wins over the procedure's, which wins over the tier's default; without a tier `compression` the
+default is `zstd` at level 3. A choice of an algorithm the tier does not allow takes the tier's default, a level outside
+its range the nearest level within it. The program's zstd encoder offers four strengths and maps each zstd level to
+the nearest: 1 and 2, 3 to 5, 6 to 9, and 10 and above.
+
+```yaml
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: BackupTier
+metadata:
+  name: <tier>
+spec:
+  captureEvery: 6h
+  planRef: <plan>
+  retentionRef: <retention>
+  restoreTests: [...]
+  compression:
+    default: {algorithm: zstd, level: 3}
+    algorithms: [zstd, none]
+    minLevel: 1
+    maxLevel: 9   # higher levels cost seal CPU for little gain on dumps
+```
 
 ## Storage permissions
 
@@ -57,10 +119,10 @@ only those two accounts count. It answers:
 
 | Request | Answer |
 | --- | --- |
-| `POST /v1/begin` | for a seal of a `Backup` that finished its capture: the run's ID, the recipients (the escrow key and the namespace's) and the part size |
+| `POST /v1/begin` | for a seal of a `Backup` that finished its capture: the run's ID, the recipients (the escrow key and the namespace's), the part size and the namespace's chunker key |
 | `POST /v1/upload` | for a seal: one presigned PUT of a part or the manifest under the data set's place in the in-region repository (an object part of the point's object sets in the objects repository), signing `x-amz-checksum-sha256` and `If-None-Match: *`, never `Content-MD5`; only for a run of the last day |
-| `POST /v1/read` | for a seal its data set's newest point, whose object sets it may reuse; for a fetch the point an open `Restore` names: the manifest, a presigned GET per part and the namespace's key |
-| `POST /v1/objects` | for a fetch: a presigned GET per part of the objects the point its open `Restore` names references, in the objects repository (`--object-bucket`), by version, and the namespace's key |
+| `POST /v1/read` | for a seal its data set's newest point, whose chunks and object sets it may reuse; for a fetch the point an open `Restore` names: the manifest, a presigned GET per part and the namespace's key |
+| `POST /v1/objects` | for a fetch: a presigned GET per part of the chunks and objects the point its open `Restore` names references, in the objects repository (`--object-bucket`), by version, and the namespace's key |
 
 The broker signs nothing for the second region. The seal encrypts each part of the point before it leaves the namespace,
 uploads it and writes the manifest last. No tool's output is printed or recorded, since it may quote data.

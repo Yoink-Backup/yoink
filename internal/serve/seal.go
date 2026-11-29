@@ -42,7 +42,16 @@ func sealPoint(ctx context.Context, job *worker.Job, backup, point, dir string) 
 	if err != nil {
 		return err
 	}
-	sealed, sealErr := job.Seal(ctx, worker.SealInput{Backup: backup, Point: point, Catalog: catalog, Evidence: evidence, ObjectSets: sets, Chain: chain})
+	// the compression the coordinator chose for the run (coordinator.sealCompression)
+	var compression repository.Compression
+	raw, err = os.ReadFile(filepath.Join(dir, "compression.json"))
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(raw, &compression); err != nil {
+		return fmt.Errorf("compression.json: %w", err)
+	}
+	sealed, sealErr := job.Seal(ctx, worker.SealInput{Backup: backup, Point: point, Catalog: catalog, Evidence: evidence, ObjectSets: sets, Chain: chain, Compression: compression})
 	var report api.StepReport
 	if sealErr != nil {
 		report = failedReport(sealErr)

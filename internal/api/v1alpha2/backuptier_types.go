@@ -32,6 +32,9 @@ type BackupTierSpec struct {
 	// +kubebuilder:validation:Pattern=`^[1-9][0-9]{0,5}(m|h|d)$`
 	// +required
 	CaptureEvery string `json:"captureEvery,omitempty"`
+	// How the seal compresses the tier's points: zstd at level 3 for every DataSet when unset.
+	// +optional
+	Compression *BackupTierCompression `json:"compression,omitempty"`
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required

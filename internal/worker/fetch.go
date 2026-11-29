@@ -66,17 +66,30 @@ func (j *Job) Fetch(ctx context.Context, in FetchInput) (Fetched, error) {
 		return Fetched{}, err
 	}
 	defer out.Close()
-	reader, writer := io.Pipe()
-	done := make(chan error, 1)
+	// the archive, decrypted, then its chunk index expanded into the point's files, then unpacked
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	archive, archiveW := io.Pipe()
+	expanded, expandedW := io.Pipe()
+	fetched, expandDone := make(chan error, 1), make(chan error, 1)
 	go func() {
-		err := repository.Fetch(ctx, j.parts(answer), m, writer, id)
-		_ = writer.CloseWithError(err)
-		done <- err
+		err := repository.Fetch(ctx, j.parts(answer), m, archiveW, id)
+		_ = archiveW.CloseWithError(err)
+		fetched <- err
 	}()
-	files, unpackErr := unpackPoint(reader, dir, out, m.Checks)
-	_ = reader.CloseWithError(errors.New("unpacked"))
-	if fetchErr := <-done; unpackErr == nil && fetchErr != nil {
-		unpackErr = fetchErr
+	chunks := &chunkReader{job: j, point: in.Point}
+	go func() {
+		err := repository.Expand(ctx, archive, expandedW, m.Checks, chunks.read)
+		_ = archive.CloseWithError(errors.New("expanded"))
+		_ = expandedW.CloseWithError(err)
+		expandDone <- err
+	}()
+	files, unpackErr := unpackPoint(expanded, dir, out, m.Checks)
+	_ = expanded.CloseWithError(errors.New("unpacked"))
+	cancel()
+	expandErr, fetchErr := <-expandDone, <-fetched
+	if unpackErr == nil {
+		unpackErr = errors.Join(fetchErr, expandErr)
 	}
 	if unpackErr != nil {
 		return Fetched{}, unpackErr
@@ -85,7 +98,7 @@ func (j *Job) Fetch(ctx context.Context, in FetchInput) (Fetched, error) {
 	return Fetched{Point: in.Point, Run: m.Run, Files: files}, nil
 }
 
-// unpackPoint writes a point archive's files: catalog.json (checked against the manifest's digest) and evidence.json into
+// unpackPoint writes an expanded point archive's files (repository.Expand): catalog.json (checked against the manifest's digest) and evidence.json into
 // out, every point/ file into dir. A name outside these, a second copy of a file, a link or a special file ends the
 // fetch, and so does a file that is missing from the evidence, missing from the point or differs from its evidence.
 func unpackPoint(r io.Reader, dir, out *os.Root, checks map[string]string) (int, error) {

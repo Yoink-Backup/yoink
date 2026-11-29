@@ -149,26 +149,9 @@ func (j *Job) storeObject(ctx context.Context, src *s3.Client, bucket string, be
 		if _, err := fmt.Sscanf(name, "data/%05d.age", &n); err != nil {
 			return fmt.Errorf("part %q", name)
 		}
-		part := repository.ObjectPartName(id, n)
-		var g store.Grant
-		req := broker.Upload{DataSet: j.DataSet, Run: begin.Run, Name: part, SHA256: store.Checksum(data)}
-		if err := j.Broker.call(ctx, "/v1/upload", req, &g); err != nil {
-			return err
-		}
-		resp, err := store.Send(ctx, j.HTTP, g, data)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-		version := ""
-		if g.VersionHeader != "" {
-			version = resp.Header.Get(g.VersionHeader)
-		}
-		if resp.StatusCode/100 != 2 || version == "" {
-			return fmt.Errorf("upload %s: object storage answered %d without a version", part, resp.StatusCode)
-		}
+		version, err := j.uploadObjectPart(ctx, begin, repository.ObjectPartName(id, n), data)
 		versions[name] = version
-		return nil
+		return err
 	}
 	whole := sha256.New()
 	payload, err := repository.Write(ctx, io.TeeReader(body, whole), recipients, upload, begin.PartSize, objectFormat)
@@ -183,6 +166,29 @@ func (j *Job) storeObject(ctx context.Context, src *s3.Client, bucket string, be
 		o.Parts = append(o.Parts, repository.ObjectPart{Name: repository.ObjectPartName(id, i), VersionID: versions[p.Name], Size: p.Size, SHA256: p.SHA256})
 	}
 	return o, nil
+}
+
+// uploadObjectPart writes one sealed part of an object under the data set's place in the objects repository, once, and
+// returns the version the write made, by which a restore reads it.
+func (j *Job) uploadObjectPart(ctx context.Context, begin broker.BeginAnswer, part string, sealed []byte) (string, error) {
+	var g store.Grant
+	req := broker.Upload{DataSet: j.DataSet, Run: begin.Run, Name: part, SHA256: store.Checksum(sealed)}
+	if err := j.Broker.call(ctx, "/v1/upload", req, &g); err != nil {
+		return "", err
+	}
+	resp, err := store.Send(ctx, j.HTTP, g, sealed)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	version := ""
+	if g.VersionHeader != "" {
+		version = resp.Header.Get(g.VersionHeader)
+	}
+	if resp.StatusCode/100 != 2 || version == "" {
+		return "", fmt.Errorf("upload %s: object storage answered %d without a version", part, resp.StatusCode)
+	}
+	return version, nil
 }
 
 // objectGrants has the broker grant reads of the objects' parts by version, in batches it takes, and decodes the

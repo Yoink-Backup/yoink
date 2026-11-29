@@ -1271,7 +1271,18 @@ func (r *Runner) seal(ctx context.Context, backup *unstructured.Unstructured, da
 		}
 		return r.fail(ctx, backup, status, err)
 	}
-	data := map[string]string{"catalog.json": string(catalog), "evidence.json": string(rawEvidence)}
+	tier, every, compression, err := r.tierOf(ctx, c)
+	if err != nil {
+		if transient(err) {
+			return err
+		}
+		return r.fail(ctx, backup, status, declaration(err))
+	}
+	rawCompression, err := json.Marshal(compression)
+	if err != nil {
+		return err
+	}
+	data := map[string]string{"catalog.json": string(catalog), "evidence.json": string(rawEvidence), "compression.json": string(rawCompression)}
 	if proc.Chain != nil {
 		chain, err := r.sealChain(ctx, ns, dataSet, *proc.Chain, status)
 		if err != nil {
@@ -1297,13 +1308,6 @@ func (r *Runner) seal(ctx context.Context, backup *unstructured.Unstructured, da
 		Immutable:  &yes, Data: data,
 	}); err != nil {
 		return err
-	}
-	tier, every, err := r.tierOf(ctx, c)
-	if err != nil {
-		if transient(err) {
-			return err
-		}
-		return r.fail(ctx, backup, status, declaration(err))
 	}
 	want, err := SealJob{
 		Namespace: ns, Name: name, Owner: owner(backup), PlatformImage: r.PlatformImage, Broker: r.Broker, DataSet: dataSet, Backup: backup.GetName(),
@@ -1422,27 +1426,28 @@ func word(w string) string {
 }
 
 // tierOf reads the tier the enrollment assigns the DataSet now, from the live DataSet that the frozen one still is,
-// and the tier's capture cadence. The frozen catalog holds declarations only, never status.
-func (r *Runner) tierOf(ctx context.Context, c enrollment.CaptureCatalog) (string, time.Duration, error) {
+// the tier's capture cadence and the compression of the seal (sealCompression). The frozen catalog holds declarations only,
+// never status.
+func (r *Runner) tierOf(ctx context.Context, c enrollment.CaptureCatalog) (string, time.Duration, repository.Compression, error) {
 	live, err := r.Platform.Resource(api.DataSets).Namespace(c.DataSet.GetNamespace()).Get(ctx, c.DataSet.GetName(), metav1.GetOptions{})
 	if err != nil {
-		return "", 0, err
+		return "", 0, repository.Compression{}, err
 	}
 	if live.GetUID() != c.DataSet.GetUID() {
-		return "", 0, errors.New("the DataSet was replaced after its capture")
+		return "", 0, repository.Compression{}, errors.New("the DataSet was replaced after its capture")
 	}
 	tier, _, err := unstructured.NestedString(live.Object, "status", "enrollment", "tier")
 	if err != nil || tier == "" {
-		return "", 0, errors.New("the DataSet's enrollment names no tier")
+		return "", 0, repository.Compression{}, errors.New("the DataSet's enrollment names no tier")
 	}
 	t, err := r.Platform.Resource(api.BackupTiers).Get(ctx, tier, metav1.GetOptions{})
 	if err != nil {
-		return "", 0, fmt.Errorf("tier %s: %w", tier, err)
+		return "", 0, repository.Compression{}, fmt.Errorf("tier %s: %w", tier, err)
 	}
 	every, _, err := unstructured.NestedString(t.Object, "spec", "captureEvery")
 	if err != nil {
-		return "", 0, err
+		return "", 0, repository.Compression{}, err
 	}
 	d, err := api.ParseCadence(every)
-	return tier, d, err
+	return tier, d, sealCompression(c.DataSet, c.Procedure, t), err
 }

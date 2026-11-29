@@ -110,7 +110,7 @@ func (d *Drill) fetch(ctx context.Context, sel Selection, dir string, s *State) 
 		return failure("no point")
 	}
 	b := backups[len(backups)-1]
-	data, err := d.Points.Get(ctx, b.Dir+repository.ManifestName, "", "", 4<<20)
+	data, err := d.Points.Get(ctx, b.Dir+repository.ManifestName, "", "", repository.MaxManifest)
 	if err != nil {
 		return step("read the point's manifest", err)
 	}

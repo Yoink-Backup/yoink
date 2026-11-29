@@ -31,7 +31,7 @@ const PointsTTL = 60 * time.Second
 
 // Limits of what one point's clear objects may hold, as the broker reads them.
 const (
-	maxManifest = 4 << 20
+	maxManifest = repository.MaxManifest
 	maxCatalog  = 1 << 20
 	maxEvidence = 4 << 20
 )

@@ -48,8 +48,18 @@ which maps those keys to environment variables and files. Neither the procedure 
 The **coordinator** (`yoink coordinator`) runs the schedule. For every registered DataSet it creates one **Backup** per
 slot of its tier's interval, freezes the declarations the run uses (procedure, runtimes, grants, target profile) into
 an immutable catalog, runs each capture step as a Job in the data's namespace under the account `yoink-step`, and then
-seals the point: a seal Job (`yoink-seal`) encrypts what the steps wrote and writes it, with its manifest last, into
-the repository. The point is then immutable.
+seals the point: a seal Job (`yoink-seal`) cuts every file the steps wrote into content-defined chunks, stores each
+chunk the data set's newest point does not hold already, compressed and encrypted, in the objects repository, and
+writes the point's index of its files and chunks, with its manifest last, into the repository. The point is then
+immutable. Three backups of a database that changed a little need about one copy of it plus the changed chunks.
+
+!!! warning
+    Procedures must not compress backup data. Write dumps and archives uncompressed (`pg_dump --compress=0`, a plain
+    tar): the platform compresses each chunk itself, at the level the tier allows. A compressed file differs throughout
+    after a small change, so none of its chunks is found again in the next point and every backup stores a full copy.
+
+How chunks are compressed is CRD data: a tier's `compression` sets the default and the range (algorithm `zstd` with a
+level, or `none`), and a procedure or a DataSet chooses within it ([reference](reference.md#chunks-and-compression)).
 
 The **broker** is the one holder of the cluster's writer key. Steps hold no storage key: the seal and fetch Jobs ask the
 broker, which checks their ServiceAccount token and hands out presigned requests for exactly one run's objects.

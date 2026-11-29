@@ -543,8 +543,8 @@ func (e *Env) restoreCopy(ctx context.Context, c pointCopy, point selectedPoint,
 			if err := e.verifyArchive(m, func(w io.Writer) error { return repository.Fetch(ctx, get, m, w, id) }); err != nil {
 				return err
 			}
-		} else if m.Payload.Format == repository.PointArchive && len(m.References) > 0 {
-			if err := verifyPointObjectSets(ctx, get, sites, m, id); err != nil {
+		} else if m.Payload.Format == repository.PointArchive && (len(m.References) > 0 || m.Checks[repository.ChunksCheck] != "") {
+			if err := verifyPoint(ctx, get, sites, m, id); err != nil {
 				return err
 			}
 		} else if err := repository.Fetch(ctx, get, m, io.Discard, id); err != nil {
@@ -559,7 +559,16 @@ func (e *Env) restoreCopy(ctx context.Context, c pointCopy, point selectedPoint,
 	path := base + extensions[m.Payload.Format]
 	// the payload first and the manifest's copy only after it: a restore that fails leaves nothing behind, so the
 	// same command can run again into the same directory
-	if err := fetchFile(ctx, path, func(w io.Writer) error { return repository.Fetch(ctx, get, m, w, id) }); err != nil {
+	var sets map[string]repository.BucketIndex
+	write := func(w io.Writer) error { return repository.Fetch(ctx, get, m, w, id) }
+	if m.Payload.Format == repository.PointArchive && (len(m.References) > 0 || m.Checks[repository.ChunksCheck] != "") {
+		var err error
+		if sets, _, err = pointIndexes(ctx, get, m, id); err != nil {
+			return err
+		}
+		write = func(w io.Writer) error { return expandPoint(ctx, get, sites, m, w, id) }
+	}
+	if err := fetchFile(ctx, path, write); err != nil {
 		return err
 	}
 	if err := fetchFile(ctx, base+".manifest.json", func(w io.Writer) error { _, err := w.Write(point.data); return err }); err != nil {
@@ -590,8 +599,8 @@ func (e *Env) restoreCopy(ctx context.Context, c pointCopy, point selectedPoint,
 	case repository.PointArchive:
 		fmt.Fprintf(e.Out, "next: extract %s; point/ holds the captured files, catalog.json the frozen procedure whose restore and verify"+
 			" steps read them, evidence.json what each capture step reported\n", path)
-		if len(m.References) > 0 {
-			n, err := fetchPointObjectSets(ctx, sites, m, path, base+".objectsets", id)
+		if len(sets) > 0 {
+			n, err := fetchPointObjectSets(ctx, sites, m, sets, base+".objectsets", id)
 			if err != nil {
 				_ = os.Remove(path)
 				_ = os.Remove(base + ".manifest.json")

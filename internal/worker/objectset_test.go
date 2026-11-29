@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -148,14 +149,46 @@ func (s *objectSetSeal) sealedPoint(t *testing.T) (*repository.Manifest, []strin
 	return m, order, files
 }
 
+// objectParts are the object sets' parts in the objects repository, without the points' chunks.
 func objectParts(s *objectSetSeal) []string {
+	chunks := chunkIDs(s.p)
 	var parts []string
 	for _, k := range s.p.srv.Keys(siteAObjects) {
-		if repository.IsObjectKey(k) {
+		if id, ok := repository.ObjectIDOf(k); ok && repository.IsObjectKey(k) && !chunks[id] {
 			parts = append(parts, k)
 		}
 	}
 	return parts
+}
+
+// chunkIDs are the IDs of the chunks every point of the data set references.
+func chunkIDs(p *platform) map[string]bool {
+	out := map[string]bool{}
+	for _, b := range repository.Catalog(objects(p.srv, siteABackups))[repository.DataSet{Cluster: "steel", Namespace: "web-app", Name: "orders"}] {
+		m, err := repository.ReadManifest(p.srv.Object(siteABackups, b.Dir+"manifest.json").Body)
+		if err != nil {
+			continue
+		}
+		get := func(_ context.Context, name string) ([]byte, error) {
+			return p.srv.Object(siteABackups, b.Dir+name).Body, nil
+		}
+		var archive bytes.Buffer
+		if repository.Fetch(context.Background(), get, m, &archive, p.escrow) != nil {
+			continue
+		}
+		if _, x, err := repository.ReadPointIndexes(&archive, m.Checks); err == nil && x != nil {
+			for _, c := range x.Chunks {
+				out[c.ID] = true
+			}
+		}
+	}
+	return out
+}
+
+// setReferences is how many objects of its object sets a manifest references, besides its chunks.
+func setReferences(m *repository.Manifest) int {
+	n, _ := strconv.Atoi(m.Checks["chunkCount"])
+	return len(m.References) - n
 }
 
 func TestASealStoresTheInventoriedVersionsOfAnObjectSetAndIndexesThemInThePoint(t *testing.T) {
@@ -193,7 +226,7 @@ func TestASealStoresTheInventoriedVersionsOfAnObjectSetAndIndexesThemInThePoint(
 	if got.SourceVersion != a.VersionID || got.Size != 2500 || got.SHA256 != hex.EncodeToString(want[:]) || len(got.Parts) != 3 || got.StoredAt.IsZero() {
 		t.Fatalf("the exact inventoried version, hashed by the seal: %+v", got)
 	}
-	if len(m.References) != 2 || len(m.ReferencePartCounts) != 2 || m.Checks["objects"] != "2" || m.Checks["stored"] != "2" {
+	if setReferences(m) != 2 || len(m.ReferencePartCounts) != len(m.References) || m.Checks["objects"] != "2" || m.Checks["stored"] != "2" {
 		t.Fatalf("manifest references %v %v checks %v", m.References, m.ReferencePartCounts, m.Checks)
 	}
 	if n := len(objectParts(s)); n != 4 {
@@ -237,7 +270,7 @@ func TestALaterSealReusesACopyOnlyWithinTheReuseWindow(t *testing.T) {
 		t.Fatalf("a copy within the window is reused, got %d parts", n)
 	}
 	m, _, _ := s.sealedPoint(t)
-	if m.Checks["stored"] != "0" || len(m.References) != 1 {
+	if m.Checks["stored"] != "0" || setReferences(m) != 1 {
 		t.Fatalf("checks %v refs %v", m.Checks, m.References)
 	}
 	s.clock.t = s.clock.t.Add(3 * time.Hour)

@@ -24,7 +24,10 @@ one of them privately ([SECURITY.md](../SECURITY.md)).
 
 Every part of a point is an age file encrypted to two recipients: the trust zone's escrow key, whose private half is
 never in a cluster, and the namespace's key, which the broker derives (HKDF-SHA-256) from the cluster's restore master
-for the scheduled restore tests. The manifest holds no data and no secret, only sizes and SHA-256 digests. A disaster
+for the scheduled restore tests. The manifest holds no data and no secret, only sizes and SHA-256 digests. A point's
+files lie as chunks, each its own age file under a random ID; which chunk is which, and their plaintext digests, only
+the encrypted chunk index says. The chunk boundaries come from a gear table keyed per namespace (HKDF-SHA-256 of the
+restore master), so the stored sizes do not reveal a known file, and chunks are never shared across data sets. A disaster
 restore needs the escrow key, a reading key for the buckets and the binary: no cluster, no secret store, no sign-in.
 
 Steps hold no storage key. The broker holds the cluster's writer key and signs requests for one object at a time:

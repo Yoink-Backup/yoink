@@ -115,9 +115,12 @@ func TestASealWritesTheCapturedPointWithItsCatalogAndEvidence(t *testing.T) {
 		b, _ := io.ReadAll(r)
 		files[h.Name] = b
 	}
-	dump, _ := os.ReadFile(filepath.Join(point, "database.dump"))
-	if !bytes.Equal(files["point/database.dump"], dump) || string(files["catalog.json"]) != `{"version":1}` || files["evidence.json"] == nil || files["point/meta/database.json"] == nil {
+	// the files lie as chunks in the objects repository: the archive holds their index, never their bytes
+	if files["point/database.dump"] != nil || string(files["catalog.json"]) != `{"version":1}` || files["evidence.json"] == nil || files[repository.ChunkIndexEntry] == nil {
 		t.Fatalf("point archive holds %v", keys(files))
+	}
+	if m.Checks[repository.ChunksCheck] != repository.Digest(files[repository.ChunkIndexEntry]) || len(m.References) != 2 || m.Checks["compression"] != "zstd:3" {
+		t.Fatalf("the manifest does not vouch for the chunks: %+v", m)
 	}
 	// every file of the point has evidence, also one no step reported: a restore step may read any of them
 	var evidence []procedure.Input
@@ -128,7 +131,7 @@ func TestASealWritesTheCapturedPointWithItsCatalogAndEvidence(t *testing.T) {
 	for _, e := range evidence {
 		recorded[e.Path] = e
 	}
-	meta := files["point/meta/database.json"]
+	meta, _ := os.ReadFile(filepath.Join(point, "meta", "database.json"))
 	if e := recorded["/point/meta/database.json"]; e.Bytes != int64(len(meta)) || e.Digest != fmt.Sprintf("sha256:%x", sha256.Sum256(meta)) || len(recorded) != 2 {
 		t.Fatalf("evidence %+v", evidence)
 	}

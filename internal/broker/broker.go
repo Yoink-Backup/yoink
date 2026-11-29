@@ -104,13 +104,14 @@ type Begin struct {
 	Backup      string `json:"backup,omitempty"` // the seal's Backup, which must have finished its capture
 }
 
-// BeginAnswer names the run and the recipients.
+// BeginAnswer names the run, the recipients and the namespace's chunker key (repository.ChunkerKey).
 type BeginAnswer struct {
 	Cluster    string   `json:"cluster"`
 	Namespace  string   `json:"namespace"` // the seal's, from its token
 	Run        string   `json:"run"`
 	Recipients []string `json:"recipients"`
 	PartSize   int      `json:"partSize"`
+	ChunkKey   []byte   `json:"chunkKey"`
 }
 
 // Upload asks for the grant of one object of a run.
@@ -279,11 +280,15 @@ func (s *Server) begin(ctx context.Context, namespace string, in Begin) (BeginAn
 	if err != nil {
 		return BeginAnswer{}, err
 	}
+	chunkKey, err := repository.ChunkerKey(master, s.Config.Cluster, namespace)
+	if err != nil {
+		return BeginAnswer{}, err
+	}
 	run := repository.NewRun(s.Now())
 	s.Log.Info("begin", "dataSet", d.String(), "run", run)
 	return BeginAnswer{
 		Cluster: s.Config.Cluster, Namespace: namespace, Run: run, PartSize: s.Config.PartSize,
-		Recipients: append(append([]string(nil), s.Config.Escrow...), id.Recipient().String()),
+		Recipients: append(append([]string(nil), s.Config.Escrow...), id.Recipient().String()), ChunkKey: chunkKey,
 	}, nil
 }
 

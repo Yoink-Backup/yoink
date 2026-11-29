@@ -40,6 +40,69 @@ spec:
               captureEvery:
                 pattern: ^[1-9][0-9]{0,5}(m|h|d)$
                 type: string
+              compression:
+                description: 'How the seal compresses the tier''s points: zstd at
+                  level 3 for every DataSet when unset.'
+                properties:
+                  algorithms:
+                    description: The algorithms a DataSet or a procedure may choose;
+                      the default's alone when unset.
+                    items:
+                      description: CompressionAlgorithm is a compression algorithm
+                        a tier allows.
+                      enum:
+                      - none
+                      - zstd
+                      type: string
+                    maxItems: 2
+                    type: array
+                    x-kubernetes-list-type: set
+                  default:
+                    description: The compression of a DataSet that chooses none.
+                    properties:
+                      algorithm:
+                        enum:
+                        - none
+                        - zstd
+                        type: string
+                      level:
+                        format: int32
+                        maximum: 22
+                        minimum: 1
+                        type: integer
+                    required:
+                    - algorithm
+                    type: object
+                    x-kubernetes-validations:
+                    - message: zstd takes a level from 1 to 22, none takes no level.
+                      rule: 'self.algorithm == ''zstd'' ? has(self.level) : !has(self.level)'
+                  maxLevel:
+                    description: The highest zstd level a DataSet or a procedure may
+                      choose; 22 when unset.
+                    format: int32
+                    maximum: 22
+                    minimum: 1
+                    type: integer
+                  minLevel:
+                    description: The lowest zstd level a DataSet or a procedure may
+                      choose; 1 when unset.
+                    format: int32
+                    maximum: 22
+                    minimum: 1
+                    type: integer
+                required:
+                - default
+                type: object
+                x-kubernetes-validations:
+                - message: The default's algorithm must be allowed.
+                  rule: '!has(self.algorithms) || self.default.algorithm in self.algorithms'
+                - message: minLevel must not exceed maxLevel.
+                  rule: '!has(self.minLevel) || !has(self.maxLevel) || self.minLevel
+                    <= self.maxLevel'
+                - message: The default's level must lie within minLevel and maxLevel.
+                  rule: self.default.algorithm != 'zstd' || ((!has(self.minLevel)
+                    || self.default.level >= self.minLevel) && (!has(self.maxLevel)
+                    || self.default.level <= self.maxLevel))
               planRef:
                 maxLength: 253
                 minLength: 1

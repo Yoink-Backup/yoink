@@ -66,6 +66,27 @@ spec:
             type: object
           spec:
             properties:
+              compression:
+                description: |-
+                  How the seal compresses this DataSet's points, within its tier's range; the procedure's, else the tier's default,
+                  when unset.
+                properties:
+                  algorithm:
+                    enum:
+                    - none
+                    - zstd
+                    type: string
+                  level:
+                    format: int32
+                    maximum: 22
+                    minimum: 1
+                    type: integer
+                required:
+                - algorithm
+                type: object
+                x-kubernetes-validations:
+                - message: zstd takes a level from 1 to 22, none takes no level.
+                  rule: 'self.algorithm == ''zstd'' ? has(self.level) : !has(self.level)'
               inputs:
                 additionalProperties:
                   properties:

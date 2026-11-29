@@ -49,7 +49,7 @@ func serviceReadFailure(err error) bool {
 
 func (s *pointListing) manifest(ctx context.Context, b repository.Backup, cacheOnly bool) (*repository.Manifest, error) {
 	key := b.Dir + repository.ManifestName
-	if s.objects[key].Size > 4<<20 {
+	if s.objects[key].Size > repository.MaxManifest {
 		return nil, errors.New("manifest exceeds the supported size")
 	}
 	tag := s.objects[key].ETag

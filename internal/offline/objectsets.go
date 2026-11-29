@@ -1,6 +1,7 @@
 package offline
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -17,30 +18,13 @@ import (
 
 // A procedure point's object sets restore offline beside its archive: each set's objects under its key in the directory
 // <run>.objectsets/<artifact>, decrypted and checked against their size and SHA-256 from the set's index, which the
-// archive holds right after its catalog and the manifest vouches for.
+// archive holds right after its catalog and the manifest vouches for. A chunked point's files (repository/chunks.go)
+// are read from their chunks into the archive that is written, as point/<path>, so the archive holds them as an
+// earlier point's did.
 
-// pointObjectSets reads a point archive's object set indexes from r and checks that together they reference exactly
-// the manifest's References; r is read to its end.
-func pointObjectSets(r io.Reader, m *repository.Manifest) (map[string]repository.BucketIndex, error) {
-	sets, err := repository.ReadObjectSets(r, m.Checks)
-	if _, drain := io.Copy(io.Discard, r); err == nil {
-		err = drain
-	}
-	if err != nil {
-		return nil, err
-	}
-	var all []repository.BucketObject
-	for _, artifact := range slices.Sorted(maps.Keys(sets)) {
-		all = append(all, sets[artifact].Objects...)
-	}
-	if err := checkIndexParts(all, m); err != nil {
-		return nil, err
-	}
-	return sets, nil
-}
-
-// verifyPointObjectSets decrypts the point's archive in memory, then reads and checks every object of its sets.
-func verifyPointObjectSets(ctx context.Context, get repository.Getter, sites pointSites, m *repository.Manifest, id *age.X25519Identity) error {
+// pointIndexes decrypts a point's archive and reads its object set indexes and its chunk index, and checks that
+// together they reference exactly the manifest's References.
+func pointIndexes(ctx context.Context, get repository.Getter, m *repository.Manifest, id *age.X25519Identity) (map[string]repository.BucketIndex, *repository.ChunkIndex, error) {
 	r, w := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
@@ -48,9 +32,53 @@ func verifyPointObjectSets(ctx context.Context, get repository.Getter, sites poi
 		_ = w.CloseWithError(err)
 		done <- err
 	}()
-	sets, err := pointObjectSets(r, m)
+	sets, chunks, err := repository.ReadPointIndexes(r, m.Checks)
+	if _, drain := io.Copy(io.Discard, r); err == nil {
+		err = drain
+	}
 	_ = r.CloseWithError(err)
 	if err = errors.Join(err, <-done); err != nil {
+		return nil, nil, err
+	}
+	var all []repository.BucketObject
+	for _, artifact := range slices.Sorted(maps.Keys(sets)) {
+		all = append(all, sets[artifact].Objects...)
+	}
+	if chunks != nil {
+		all = append(all, chunks.Objects()...)
+	}
+	if err := checkIndexParts(all, m); err != nil {
+		return nil, nil, err
+	}
+	return sets, chunks, nil
+}
+
+// expandPoint writes a point's archive to w with its chunk index expanded into its files, each chunk read from the
+// sites, decrypted and checked.
+func expandPoint(ctx context.Context, get repository.Getter, sites pointSites, m *repository.Manifest, w io.Writer, id *age.X25519Identity) error {
+	r, pw := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		err := repository.Fetch(ctx, get, m, pw, id)
+		_ = pw.CloseWithError(err)
+		done <- err
+	}()
+	read := func(ctx context.Context, x *repository.ChunkIndex, i int) ([]byte, error) {
+		var b bytes.Buffer
+		if err := writeObject(ctx, sites, m.DataSet, x.Chunks[i].Object(), &b, id); err != nil {
+			return nil, keyless(err)
+		}
+		return b.Bytes(), nil
+	}
+	err := repository.Expand(ctx, r, w, m.Checks, read)
+	_ = r.CloseWithError(err)
+	return errors.Join(err, <-done)
+}
+
+// verifyPoint reads and checks every object of a point's sets and every chunk of its files, writing nothing.
+func verifyPoint(ctx context.Context, get repository.Getter, sites pointSites, m *repository.Manifest, id *age.X25519Identity) error {
+	sets, _, err := pointIndexes(ctx, get, m, id)
+	if err != nil {
 		return err
 	}
 	for _, artifact := range slices.Sorted(maps.Keys(sets)) {
@@ -63,20 +91,15 @@ func verifyPointObjectSets(ctx context.Context, get repository.Getter, sites poi
 			}
 		}
 	}
-	return nil
+	if m.Checks[repository.ChunksCheck] == "" {
+		return nil
+	}
+	return expandPoint(ctx, get, sites, m, io.Discard, id)
 }
 
-// fetchPointObjectSets writes the object sets of the point archive at archivePath into the new directory dir, one
-// directory per set. It removes dir on failure.
-func fetchPointObjectSets(ctx context.Context, sites pointSites, m *repository.Manifest, archivePath, dir string, id *age.X25519Identity) (int, error) {
-	f, err := os.Open(archivePath)
-	if err != nil {
-		return 0, err
-	}
-	sets, err := pointObjectSets(f, m)
-	if err = errors.Join(err, f.Close()); err != nil {
-		return 0, err
-	}
+// fetchPointObjectSets writes a point's object sets into the new directory dir, one directory per set. It removes dir
+// on failure.
+func fetchPointObjectSets(ctx context.Context, sites pointSites, m *repository.Manifest, sets map[string]repository.BucketIndex, dir string, id *age.X25519Identity) (int, error) {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return 0, err
 	}

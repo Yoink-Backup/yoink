@@ -19,6 +19,10 @@ Yoink! is built around a few rules:
 - **No key in a cluster can delete a backup.** Writers only add objects, and every copy carries the lock its retention
   needs.
 - **Backups are encrypted before they leave the data's namespace**, and a namespace reaches only its own backups.
+- **Procedures never compress.** The platform cuts every captured file into content-defined chunks, stores each chunk
+  once for the points of a data set that share it, and compresses and encrypts it. Write uncompressed backup data
+  (`pg_dump --compress=0`, a plain tar): a compressed file changes throughout when a little of its data changes, so no
+  chunk of it is shared with the previous point.
 - **Restore tests run the same steps as a real restore**, into targets that can reach nothing, and leave a dated record.
 - **Platform admins define tiers; app operators only choose one**, with the annotation `yoink-backup.org/tier`.
 - **No call-home.** The program makes no network request beyond the stores and APIs it is given.

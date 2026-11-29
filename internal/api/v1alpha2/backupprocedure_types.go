@@ -68,6 +68,10 @@ type BackupProcedureSpec struct {
 	// +kubebuilder:validation:MaxProperties=128
 	// +required
 	Artifacts map[string]BackupProcedureArtifactsValue `json:"artifacts,omitempty"`
+	// How the seal compresses the points of this procedure's DataSets, within their tier's range, unless a DataSet
+	// chooses; the tier's default when unset. Choose none for data that is compressed by nature, such as media.
+	// +optional
+	Compression *Compression `json:"compression,omitempty"`
 	// How a Restore in mode beside restores this kind next to the live data, where the namespace's apps reach it: the
 	// coordinator creates a new store of the subject's kind beside the subject and restores the point into it with
 	// the into steps (actions.into, through intoBindings from the target, which is the new store). Only data that

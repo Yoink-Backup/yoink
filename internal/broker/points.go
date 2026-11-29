@@ -35,7 +35,7 @@ type CatalogRequest struct {
 // Limits of what a catalog answer carries, as stored: a manifest, a catalog and a file list. MaxCatalogAnswer bounds
 // the encoded answer, whose byte fields JSON sends as base64.
 const (
-	maxManifest      = 4 << 20
+	maxManifest      = repository.MaxManifest
 	maxCatalog       = 1 << 20
 	maxEvidence      = 4 << 20
 	MaxCatalogAnswer = (maxManifest+maxCatalog+maxEvidence)*4/3 + 64<<10

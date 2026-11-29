@@ -166,47 +166,57 @@ func IsObjectSetEntry(entry string) bool {
 	return ok
 }
 
-// ReadObjectSets reads a point archive's object set indexes, which follow its catalog, each checked against the
-// manifest's checks, and stops at the first other entry; the rest of r stays unread. Every index the checks name must
-// be there.
-func ReadObjectSets(r io.Reader, checks map[string]string) (map[string]BucketIndex, error) {
+// ReadPointIndexes reads a point archive's object set indexes, which follow its catalog, and its chunk index, which
+// follows them, each checked against the manifest's checks, and stops at the first other entry; the rest of r stays
+// unread. Every index the checks name must be there; a point sealed before chunking has no chunk index (nil).
+func ReadPointIndexes(r io.Reader, checks map[string]string) (map[string]BucketIndex, *ChunkIndex, error) {
 	t := tar.NewReader(r)
 	out := map[string]BucketIndex{}
+	var chunks *ChunkIndex
 	for first := true; ; first = false {
 		h, err := t.Next()
 		if err != nil && err != io.EOF {
-			return nil, err
+			return nil, nil, err
 		}
 		if first {
 			if err == io.EOF || h.Name != CatalogName {
-				return nil, errors.New("the point's archive does not start with its catalog")
+				return nil, nil, errors.New("the point's archive does not start with its catalog")
+			}
+			continue
+		}
+		if err == nil && h.Name == ChunkIndexEntry && chunks == nil {
+			if chunks, err = readChunkIndex(t, checks); err != nil {
+				return nil, nil, err
 			}
 			continue
 		}
 		artifact, ok := "", false
-		if err == nil {
+		if err == nil && chunks == nil {
 			artifact, ok = ObjectSetArtifact(h.Name)
 		}
 		if !ok {
 			for check := range checks {
 				if a, isSet := strings.CutPrefix(check, "objectset/"); isSet {
 					if _, found := out[a]; !found {
-						return nil, fmt.Errorf("the point lacks the object index of %s", a)
+						return nil, nil, fmt.Errorf("the point lacks the object index of %s", a)
 					}
 				}
 			}
-			return out, nil
+			if chunks == nil && checks[ChunksCheck] != "" {
+				return nil, nil, errors.New("the point lacks its chunk index")
+			}
+			return out, chunks, nil
 		}
 		raw, err := io.ReadAll(io.LimitReader(t, MaxObjectIndex+1))
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if len(raw) > MaxObjectIndex || Digest(raw) != checks[ObjectSetCheck(artifact)] {
-			return nil, fmt.Errorf("the object index of %s differs from its manifest", artifact)
+			return nil, nil, fmt.Errorf("the object index of %s differs from its manifest", artifact)
 		}
 		var index BucketIndex
 		if err := json.Unmarshal(raw, &index); err != nil {
-			return nil, fmt.Errorf("the object index of %s: %w", artifact, err)
+			return nil, nil, fmt.Errorf("the object index of %s: %w", artifact, err)
 		}
 		out[artifact] = index
 	}

@@ -151,7 +151,7 @@ func (d *Drill) newest(ctx context.Context, a archive, ds repository.DataSet) (r
 		}
 		backups := repository.Catalog(objects)[ds]
 		for i := len(backups) - 1; i >= 0; i-- {
-			data, err := a.remote.Get(ctx, backups[i].Dir+repository.ManifestName, "", "", 4<<20)
+			data, err := a.remote.Get(ctx, backups[i].Dir+repository.ManifestName, "", "", repository.MaxManifest)
 			if err != nil {
 				return repository.Backup{}, nil, err
 			}
