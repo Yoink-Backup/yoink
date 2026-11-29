@@ -36,7 +36,7 @@ import (
 )
 
 // Commands are the in-cluster commands' names.
-var Commands = []string{"broker", "worker", "install", "seed-path", "copier", "reader", "web", "restore-admission", "enrollment", "coordinator", "procedure-step", "procedure-done", "procedure-claim", "procedure-dispatch", "freeze-capture", "prepare-step", "materialize-runtime", "isolation-check", "archive-drill", "point-files", "point-record", "api"}
+var Commands = []string{"broker", "worker", "install", "seed-path", "copier", "reader", "web", "restore-admission", "enrollment", "coordinator", "procedure-step", "procedure-done", "procedure-claim", "procedure-dispatch", "freeze-capture", "prepare-step", "materialize-runtime", "isolation-check", "api"}
 
 // Subcommands are the commands whose first argument names what they do, each with its own flags.
 var Subcommands = map[string][]string{
@@ -50,11 +50,8 @@ var Flagless = []string{"install", "seed-path", "procedure-done"}
 // the command runs on that file when it starts. `yoink check-deployment` runs it on the file the deployment renders,
 // with the path of the whole render, for a check that also reads what else the deployment declares.
 var DeploymentFiles = map[string]map[string]func(path, render string) error{
-	"copier":        {"config": followsPlacement},
-	"reader":        {"config": followsPlacement},
-	"archive-drill": {"config": followsPlacement},
-	"point-files":   {"config": followsPlacement},
-	"point-record":  {"config": followsPlacement},
+	"copier": {"config": followsPlacement},
+	"reader": {"config": followsPlacement},
 	"web": {
 		"fleet":         func(path, _ string) error { _, err := web.LoadFleet(path, web.Jobs{}); return err },
 		"right-holders": func(path, _ string) error { _, err := web.ReadRightHolders(path); return err },
@@ -62,7 +59,7 @@ var DeploymentFiles = map[string]map[string]func(path, render string) error{
 }
 
 // followsPlacement loads the cluster's part of the placement and resolves the whole placement from the render, as the
-// copier's dry run does (copier --check-placement): every plan and source the render declares must be one it can follow.
+// copier's dry run does (copier --check-placement): every plan the render declares must be one it can follow.
 func followsPlacement(path, render string) error {
 	p, err := config.Load(path)
 	if err != nil {
@@ -72,7 +69,7 @@ func followsPlacement(path, render string) error {
 	if err != nil {
 		return err
 	}
-	return copier.Check(p, pl, io.Discard)
+	return copier.Check(pl, io.Discard)
 }
 
 // Usage lists them.
@@ -93,9 +90,6 @@ const Usage = `  broker     [options]                      the broker: grants fo
   enrollment --cluster <name>               register subjects selected by backup enrollment policies
   copier     --config <file>                write every copy of each point that its tier's plan names
   reader     --config <file>                serve each data set's newest backup per site and each object's lock check
-  archive-drill --config <file> --broker <url>   restore each archive bucket's newest copy in memory and check it against its source
-  point-files --data-set <ns>/<name> --to <dir> [--top <prefix>] [--smallest <prefix>]   write a selection of a data set's newest point's files for an engine's drill
-  point-record --data-set <ns>/<name> --state <file> --result <file>   record that drill with the engine's checks
   web        --cluster <name> --region <r> --remote-region <r>   show this cluster's backup status
   api        --bucket <log bucket> --cluster <name> --points <region>=<bucket> [options]   serve the kept step logs and the
              recovery points as the aggregated API archive.yoink-backup.org`
@@ -141,13 +135,9 @@ func Main(ctx context.Context, args []string, stderr io.Writer, version string) 
 	case "enrollment":
 		err = runEnrollment(ctx, args[1:], log)
 	case "copier":
-		err = runCopier(ctx, args[1:], os.Stdout, log, version)
+		err = runCopier(ctx, args[1:], os.Stdout, log)
 	case "reader":
 		err = runReader(ctx, args[1:], log)
-	case "archive-drill":
-		err = runArchiveDrill(ctx, args[1:], os.Stdout, version)
-	case "point-files", "point-record":
-		err = runPointDrill(ctx, args[0], args[1:], os.Stdout, version)
 	case "web":
 		err = runWeb(ctx, args[1:])
 	case "api":
@@ -193,16 +183,11 @@ func runBroker(ctx context.Context, args []string, log *slog.Logger) error {
 	fs.DurationVar(&c.ReadFor, "read-grant", time.Hour, "how long a read grant lasts")
 	listen := fs.String("listen", ":8080", "the API's address")
 	fs.StringVar(&c.Coordinator, "coordinator", "", "the coordinator's ServiceAccount, <namespace>/<name>: the one reader of points' catalogs")
-	fs.StringVar(&c.Copier, "copier", "", "the copier's ServiceAccount, <namespace>/<name>: the one reader of namespaces' recipients")
-	fs.StringVar(&c.Drill, "drill", "", "the archive buckets' drill's ServiceAccount, <namespace>/<name>")
-	var drillDataSets list
-	fs.Var(&drillDataSets, "drill-data-set", "<namespace>/<name>: an archive bucket's data set whose key and record the drill gets (repeatable)")
 	audience := fs.String("audience", "backup-broker", "the audience of the workers' tokens")
 	addresses := s3.AddressFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	c.DrillDataSets = drillDataSets
 	if c.Cluster == "" || c.Region == "" || c.BackupBucket == "" || c.RecordBucket == "" || c.ObjectBucket == "" || len(escrow) == 0 {
 		return errors.New("--cluster, --region, --backup-bucket, --record-bucket, --object-bucket and --escrow are required")
 	}

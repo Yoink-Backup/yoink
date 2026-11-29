@@ -40,7 +40,7 @@ func TestTheReaderServesEachDataSetsPlannedSitesAndDomains(t *testing.T) {
 	}
 	spec := threeSites()
 	r.Placement = placementtest.Read(t, spec)
-	r.Locations = locations(t, srv, platform, spec)
+	r.Locations = locations(t, srv, spec)
 	r.CopyBudget = 2 * time.Hour
 	written := time.Date(2026, 11, 24, 4, 10, 0, 0, time.UTC)
 	older := "steel/web-app/web-app-postgresql/backups/2026/11/23/20261123t040000z/"

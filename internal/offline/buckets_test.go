@@ -33,6 +33,12 @@ var lfs = repository.DataSet{Cluster: "inner", Namespace: "gitlab", Name: "lfs"}
 // does not have: offline, a part is found by its key.
 func bucketRun(t *testing.T, f *fixture, region string, objects map[string]string) {
 	t.Helper()
+	bucketRunOf(t, f, region, "bucket", objects)
+}
+
+// bucketRunOf writes such a run whose manifest names the data set kind given.
+func bucketRunOf(t *testing.T, f *fixture, region, kind string, objects map[string]string) {
+	t.Helper()
 	ctx := context.Background()
 	recipients, _ := repository.ParseRecipients([]string{f.escrow.Recipient().String()})
 	c := f.srv.Client(region, "writer")
@@ -73,7 +79,7 @@ func bucketRun(t *testing.T, f *fixture, region string, objects map[string]strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &repository.Manifest{Kind: "bucket", DataSet: lfs, Run: "20261126t040000z", Tier: "T0",
+	m := &repository.Manifest{Kind: kind, DataSet: lfs, Run: "20261126t040000z", Tier: "T0",
 		Recipients: []string{f.escrow.Recipient().String()}, Payload: payload, Checks: map[string]string{"objects": fmt.Sprint(len(objects))}}
 	if err := repository.Commit(ctx, m, upload); err != nil {
 		t.Fatal(err)

@@ -1,8 +1,10 @@
 package offline_test
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,19 +17,22 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/s3"
 )
 
-// archiveBackup writes one backup of an archive bucket's data set into the second region's repository, holding the
-// versions given, and says in its checks how many it holds
+// archiveBackup writes one backup of an archive bucket's data set, as the copier of earlier versions made them, into the
+// second region's repository: a tar of the versions given, each with its source version in a PAX record, whose checks
+// say how many it holds
 func archiveBackup(t *testing.T, f *fixture, run string, objects int, claimed string) {
 	t.Helper()
 	archive := repository.DataSet{Cluster: "lab", Namespace: "logs", Name: "archive"}
 	var tarball bytes.Buffer
-	w := archivebucket.NewWriter(&tarball)
+	w := tar.NewWriter(&tarball)
 	for i := range objects {
 		body := strings.Repeat("e", i+1)
-		e := archivebucket.Entry{Key: "events/source=inner/2026/11/28/" + string(rune('a'+i)), Version: "v", Size: int64(len(body)), Modified: time.Now()}
-		if err := w.Add(e, strings.NewReader(body)); err != nil {
+		h := &tar.Header{Typeflag: tar.TypeReg, Name: "events/source=inner/2026/11/28/" + string(rune('a'+i)), Size: int64(len(body)),
+			Mode: 0o600, ModTime: time.Now(), Format: tar.FormatPAX, PAXRecords: map[string]string{archivebucket.VersionRecord: "v"}}
+		if err := w.WriteHeader(h); err != nil {
 			t.Fatal(err)
 		}
+		_, _ = io.WriteString(w, body)
 	}
 	_ = w.Close()
 	recipients, _ := repository.ParseRecipients([]string{f.escrow.Recipient().String()})

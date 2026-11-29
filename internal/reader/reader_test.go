@@ -29,9 +29,9 @@ var platform = config.Platform{Cluster: "steel", CaptureSite: "region-a", Defaul
 const dir = "steel/web-app/web-app-postgresql/backups/2026/11/24/20261124t040000z/"
 
 // locations are the reader's locations of a placement, each store read with the stand-in's reader key of its site.
-func locations(t *testing.T, srv *s3test.Server, p config.Platform, spec placementtest.Spec) []reader.Location {
+func locations(t *testing.T, srv *s3test.Server, spec placementtest.Spec) []reader.Location {
 	t.Helper()
-	l, err := reader.Locations(p, placementtest.Read(t, spec), func(site string, st placement.Store) (*s3.Client, error) {
+	l, err := reader.Locations(placementtest.Read(t, spec), func(site string, st placement.Store) (*s3.Client, error) {
 		return srv.Client(st.Region, "reader"), nil
 	})
 	if err != nil {
@@ -52,7 +52,7 @@ func setup(t *testing.T) (*s3test.Server, *reader.Reader, *metrics.Registry) {
 	}
 	r := &reader.Reader{
 		Platform: platform, Tolerance: 15 * time.Minute, Now: time.Now, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Locations: locations(t, srv, platform, placementtest.Pair()),
+		Locations: locations(t, srv, placementtest.Pair()),
 	}
 	reg := &metrics.Registry{}
 	r.Register(reg)
@@ -400,7 +400,7 @@ func TestASiteWithoutItsKeyIsUnlistedAndKeepsItsSeries(t *testing.T) {
 	}
 	r.Poll(context.Background())
 	srv.Refuse = nil
-	l, err := reader.Locations(platform, placementtest.Read(t, placementtest.Pair()), func(site string, st placement.Store) (*s3.Client, error) {
+	l, err := reader.Locations(placementtest.Read(t, placementtest.Pair()), func(site string, st placement.Store) (*s3.Client, error) {
 		if site == "region-b" {
 			return nil, errors.New("no key of site region-b")
 		}

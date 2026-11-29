@@ -471,61 +471,6 @@ func (c *Client) List(ctx context.Context, bucket, prefix string) ([]Object, err
 	}
 }
 
-type prefixResult struct {
-	XMLName               xml.Name `xml:"ListBucketResult"`
-	IsTruncated           bool     `xml:"IsTruncated"`
-	NextContinuationToken string   `xml:"NextContinuationToken"`
-	CommonPrefixes        []struct {
-		Prefix string `xml:"Prefix"`
-	} `xml:"CommonPrefixes"`
-}
-
-// Prefixes returns the directories directly below prefix (ListObjectsV2 with the delimiter /, all pages), each ending in
-// /: what a listing of the objects would group under them, without listing those objects.
-func (c *Client) Prefixes(ctx context.Context, bucket, prefix string) ([]string, error) {
-	var out []string
-	token := ""
-	seen := map[string]bool{}
-	for {
-		q := url.Values{"list-type": {"2"}, "prefix": {prefix}, "delimiter": {"/"}}
-		if token != "" {
-			q.Set("continuation-token", token)
-		}
-		resp, err := c.do(ctx, http.MethodGet, c.base(bucket)+"/?"+q.Encode(), nil, nil)
-		if err != nil {
-			return nil, err
-		}
-		if resp.StatusCode/100 != 2 {
-			err := errorOf("list "+bucket, resp)
-			resp.Body.Close()
-			return nil, err
-		}
-		body, err := ReadLimited(resp.Body, 64<<20)
-		resp.Body.Close()
-		if err != nil {
-			return nil, err
-		}
-		var page prefixResult
-		if err := xml.Unmarshal(body, &page); err != nil {
-			return nil, fmt.Errorf("list %s: no ListBucketResult: %w", bucket, err)
-		}
-		for _, p := range page.CommonPrefixes {
-			out = append(out, p.Prefix)
-		}
-		if !page.IsTruncated {
-			return out, nil
-		}
-		if page.NextContinuationToken == "" {
-			return nil, fmt.Errorf("list %s: truncated without a continuation token", bucket)
-		}
-		token = page.NextContinuationToken
-		if seen[token] {
-			return nil, fmt.Errorf("list %s: repeated continuation token", bucket)
-		}
-		seen[token] = true
-	}
-}
-
 // Checksum is the base64 SHA-256 of data, as x-amz-checksum-sha256 carries it.
 func Checksum(data []byte) string {
 	sum := sha256.Sum256(data)

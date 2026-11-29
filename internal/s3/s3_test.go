@@ -156,23 +156,6 @@ func TestDeleteRemovesAnObjectWithTheRightToDelete(t *testing.T) {
 	}
 }
 
-func TestPrefixesListsTheDirectoriesBelowAPrefix(t *testing.T) {
-	srv := s3test.New(map[string]string{"k": "s"})
-	defer srv.Close()
-	srv.AddBucket("b", "region-a", 30, map[string][]string{"k": {s3test.Put, s3test.List}})
-	c := srv.Client("region-a", "k")
-	ctx := context.Background()
-	for _, key := range []string{"events/a=1/x", "events/a=1/y", "events/b=2/z", "events/c=3/d/e", "events/f", "other/g/h"} {
-		if err := c.Put(ctx, "b", key, []byte(key), map[string]string{s3.HeaderChecksum: s3.Checksum([]byte(key))}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	got, err := c.Prefixes(ctx, "b", "events/")
-	if err != nil || strings.Join(got, ",") != "events/a=1/,events/b=2/,events/c=3/" {
-		t.Fatalf("prefixes across pages: %v %v", got, err)
-	}
-}
-
 // The stand-in of object storage knows each access key as it is: a key with anything added is another, unknown key, as
 // the program adds nothing to the keys the hosting composes.
 func TestTheStandInKnowsAKeyOnlyAsItIs(t *testing.T) {

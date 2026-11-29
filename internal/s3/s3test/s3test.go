@@ -549,22 +549,11 @@ func (s *Server) listVersions(w http.ResponseWriter, r *http.Request, b *Bucket)
 
 func (s *Server) list(w http.ResponseWriter, r *http.Request, b *Bucket) {
 	prefix := r.URL.Query().Get("prefix")
-	delimiter := r.URL.Query().Get("delimiter")
 	keys := []string{}
-	common := map[string]bool{}
 	for k, o := range b.Objects {
-		if !strings.HasPrefix(k, prefix) || o.DeleteMarker {
-			continue
+		if strings.HasPrefix(k, prefix) && !o.DeleteMarker {
+			keys = append(keys, k)
 		}
-		// with a delimiter, a key below a further directory is listed as that directory, once
-		if rest := k[len(prefix):]; delimiter != "" && strings.Contains(rest, delimiter) {
-			common[prefix+rest[:strings.Index(rest, delimiter)+len(delimiter)]] = true
-			continue
-		}
-		keys = append(keys, k)
-	}
-	for p := range common {
-		keys = append(keys, p)
 	}
 	sort.Strings(keys)
 	// pages of two, so that every listing in the tests follows a continuation token
@@ -579,24 +568,16 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request, b *Bucket) {
 		Size         int    `xml:"Size"`
 		LastModified string `xml:"LastModified"`
 	}
-	type commonPrefix struct {
-		Prefix string `xml:"Prefix"`
-	}
 	result := struct {
-		XMLName               xml.Name       `xml:"ListBucketResult"`
-		IsTruncated           bool           `xml:"IsTruncated"`
-		NextContinuationToken string         `xml:"NextContinuationToken,omitempty"`
-		Contents              []content      `xml:"Contents"`
-		CommonPrefixes        []commonPrefix `xml:"CommonPrefixes"`
+		XMLName               xml.Name  `xml:"ListBucketResult"`
+		IsTruncated           bool      `xml:"IsTruncated"`
+		NextContinuationToken string    `xml:"NextContinuationToken,omitempty"`
+		Contents              []content `xml:"Contents"`
 	}{IsTruncated: end < len(keys)}
 	if result.IsTruncated {
 		result.NextContinuationToken = fmt.Sprint(end)
 	}
 	for _, k := range keys[start:end] {
-		if common[k] {
-			result.CommonPrefixes = append(result.CommonPrefixes, commonPrefix{Prefix: k})
-			continue
-		}
 		o := b.Objects[k]
 		result.Contents = append(result.Contents, content{ETag: s3.Checksum(o.Body), Key: k, Size: len(o.Body), LastModified: o.LastModified.Format(time.RFC3339)})
 	}

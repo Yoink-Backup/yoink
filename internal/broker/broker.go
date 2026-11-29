@@ -21,13 +21,9 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"time"
-
-	"filippo.io/age"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/config"
@@ -61,11 +57,6 @@ type Config struct {
 	ReadFor      time.Duration // how long a read grant lasts
 	PartSize     int
 	Coordinator  string // the coordinator's ServiceAccount, <namespace>/<name>: the one reader of points' catalogs
-	Copier       string // the copier's ServiceAccount, <namespace>/<name>: the one reader of namespaces' recipients
-	// Drill is the archive buckets' drill's ServiceAccount, <namespace>/<name>, and DrillDataSets the data sets
-	// (<namespace>/<name>) whose key and record it gets
-	Drill         string
-	DrillDataSets []string
 }
 
 // Reviewer authenticates a worker's token: its namespace and ServiceAccount.
@@ -151,7 +142,7 @@ func refuse(status int, reason string, format string, args ...any) error {
 	return &refusal{status, reason, fmt.Errorf(format, args...)}
 }
 
-// Handler is the broker's HTTP API: POST /v1/begin, /v1/upload, /v1/read, /v1/objects, /v1/catalog, /v1/drill/identity and /v1/drill/record (the drill); GET /v1/recipients (the copier), /healthz.
+// Handler is the broker's HTTP API: POST /v1/begin, /v1/upload, /v1/read, /v1/objects and /v1/catalog; GET /healthz.
 func (s *Server) Handler(reg *metrics.Registry) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
@@ -163,9 +154,6 @@ func (s *Server) Handler(reg *metrics.Registry) http.Handler {
 	mux.HandleFunc("POST /v1/read", handle(s, s.read))
 	mux.HandleFunc("POST /v1/objects", handle(s, s.objects))
 	mux.HandleFunc("POST /v1/catalog", s.catalog)
-	mux.HandleFunc("GET "+RecipientsPath, s.recipients)
-	mux.HandleFunc("POST "+DrillIdentityPath, s.drillIdentity)
-	mux.HandleFunc("POST "+DrillRecordPath, s.drillRecord)
 	return mux
 }
 
@@ -365,87 +353,4 @@ func (s *Server) readAnswer(c *s3.Client, namespace string, d repository.DataSet
 	answer.Identity = id.String()
 	s.Log.Info("read", "dataSet", d.String(), "run", backup.Run, "parts", len(answer.Parts))
 	return answer, nil
-}
-
-// RecipientsPath is where the copier asks for a namespace's recipients.
-const RecipientsPath = "/v1/recipients"
-
-// Recipients answers which recipients a namespace's backups are encrypted to.
-type Recipients struct {
-	Recipients []string `json:"recipients"`
-}
-
-// recipients answers the copier, and only it, with a namespace's recipients: the trust zone's escrow recipients and the
-// namespace's own, derived from the restore master, as a worker's begin names them. The copier encrypts the archive
-// buckets' copies to them; they are public keys, and the namespace's key itself never leaves the broker here.
-func (s *Server) recipients(w http.ResponseWriter, r *http.Request) {
-	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !ok || token == "" {
-		http.Error(w, "no bearer token", http.StatusUnauthorized)
-		return
-	}
-	namespace, account, err := s.Reviewer.Review(r.Context(), token)
-	if err != nil {
-		http.Error(w, "the token is not valid for the broker", http.StatusUnauthorized)
-		return
-	}
-	if s.Config.Copier == "" || namespace+"/"+account != s.Config.Copier {
-		s.count(s.refused, "recipients-reader")
-		http.Error(w, namespace+"/"+account+" is not the copier", http.StatusForbidden)
-		return
-	}
-	of := r.URL.Query().Get("namespace")
-	if err := (repository.DataSet{Cluster: s.Config.Cluster, Namespace: of, Name: "recipients"}).Validate(); err != nil {
-		http.Error(w, "namespace "+strconv.Quote(of)+" is no Kubernetes name", http.StatusBadRequest)
-		return
-	}
-	master, err := s.master()
-	if err == nil {
-		var id *age.X25519Identity
-		if id, err = repository.NamespaceIdentity(master, s.Config.Cluster, of); err == nil {
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(Recipients{Recipients: append(append([]string(nil), s.Config.Escrow...), id.Recipient().String())})
-			return
-		}
-	}
-	s.Log.Error("recipients", "error", err.Error())
-	http.Error(w, "the broker failed", http.StatusInternalServerError)
-}
-
-// RecipientsClient asks the broker for a namespace's recipients with the copier's projected token (audience
-// backup-broker), read at every request.
-type RecipientsClient struct {
-	URL       string
-	TokenFile string
-	HTTP      *http.Client
-}
-
-// Recipients asks for one namespace's recipients.
-func (c *RecipientsClient) Recipients(ctx context.Context, namespace string) ([]string, error) {
-	token, err := os.ReadFile(c.TokenFile)
-	if err != nil {
-		return nil, fmt.Errorf("the copier's token: %w", err)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.URL+RecipientsPath+"?namespace="+url.QueryEscape(namespace), nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	body, err := s3.ReadLimited(resp.Body, 64<<10)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("the broker answers %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
-	}
-	var answer Recipients
-	if err := json.Unmarshal(body, &answer); err != nil {
-		return nil, fmt.Errorf("the broker's recipients: %w", err)
-	}
-	return answer.Recipients, nil
 }
