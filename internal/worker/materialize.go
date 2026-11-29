@@ -11,6 +11,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/broker"
@@ -54,7 +55,7 @@ func (j *Job) Materialize(ctx context.Context, in MaterializeInput) (Materialize
 		return Materialized{}, err
 	}
 	var done Materialized
-	var put func(repository.BucketObject) error
+	var put func(context.Context, repository.BucketObject) error
 	if in.Target != nil {
 		dst := in.Target.client()
 		dst.HTTP = j.targetHTTP()
@@ -62,7 +63,7 @@ func (j *Job) Materialize(ctx context.Context, in MaterializeInput) (Materialize
 		if err := dst.CreateBucket(ctx, in.Target.Bucket); err != nil {
 			return Materialized{}, fmt.Errorf("the target's bucket: %w", err)
 		}
-		put = func(o repository.BucketObject) error {
+		put = func(ctx context.Context, o repository.BucketObject) error {
 			if err := j.putObject(ctx, dst, in.Target.Bucket, in.Point, o, true); err != nil {
 				return err
 			}
@@ -85,14 +86,25 @@ func (j *Job) Materialize(ctx context.Context, in MaterializeInput) (Materialize
 			return Materialized{}, err
 		}
 		defer root.Close()
-		put = func(o repository.BucketObject) error { return pathless(j.writeObject(ctx, root, in.Point, o)) }
-	}
-	for i, o := range index.Objects {
-		// a key may name data: no error names one, only its position in the index
-		if err := put(o); err != nil {
-			return done, fmt.Errorf("object %d of set %s: %w", i, in.Artifact, err)
+		put = func(ctx context.Context, o repository.BucketObject) error {
+			return pathless(j.writeObject(ctx, root, in.Point, o))
 		}
+	}
+	// the objects move on the Job's workers, each one object at a time, which bounds the parts held in memory
+	var mu sync.Mutex
+	err = eachObject(ctx, len(index.Objects), j.objectWorkers(), func(ctx context.Context, i int) error {
+		o := index.Objects[i]
+		// a key may name data: no error names one, only its position in the index
+		if err := put(ctx, o); err != nil {
+			return fmt.Errorf("object %d of set %s: %w", i, in.Artifact, err)
+		}
+		mu.Lock()
 		done.Objects, done.Bytes = done.Objects+1, done.Bytes+o.Size
+		mu.Unlock()
+		return nil
+	})
+	if err != nil {
+		return done, err
 	}
 	j.Log.Info("object set materialized", "dataSet", j.DataSet, "point", in.Point, "artifact", in.Artifact, "objects", done.Objects, "bytes", done.Bytes)
 	return done, nil

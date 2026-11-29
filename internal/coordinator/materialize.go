@@ -75,7 +75,7 @@ func (m MaterializeJob) Build() (*batch.Job, error) {
 	}
 	return platformJob{
 		Namespace: m.Namespace, Name: m.Name, Labels: m.Labels, Owner: m.Owner, Image: m.PlatformImage, Account: FetchAccount, Process: "materialize",
-		Args: args, Mounts: mounts, Volumes: volumes, Deadline: m.Deadline,
+		Args: args, Mounts: mounts, Volumes: volumes, Deadline: m.Deadline, Resources: &ObjectSetTransferResources,
 	}.build()
 }
 

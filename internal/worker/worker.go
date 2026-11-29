@@ -64,8 +64,12 @@ type Job struct {
 	Interval   time.Duration
 	Version    string
 	TargetHTTP *http.Client // for a materialize step's target bucket
-	Now        func() time.Time
-	Log        *slog.Logger
+	// SourceHTTP reads an object set's source bucket; nil for a client whose transfers only the run's deadline bounds
+	SourceHTTP *http.Client
+	// ObjectWorkers is how many objects of a set a seal or a materialize moves at once (DefaultObjectWorkers for 0)
+	ObjectWorkers int
+	Now           func() time.Time
+	Log           *slog.Logger
 }
 
 // step is a seal's failure with the step it failed at.

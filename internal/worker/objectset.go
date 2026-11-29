@@ -149,20 +149,27 @@ func (j *Job) storeObjectSets(ctx context.Context, begin broker.BeginAnswer, rec
 			}
 		}
 		src := set.Source.client()
-		src.HTTP = &http.Client{} // the run's deadline bounds a transfer, which may be large
+		src.HTTP = j.SourceHTTP
+		if src.HTTP == nil {
+			src.HTTP = &http.Client{} // the run's deadline bounds a transfer, which may be large
+		}
 		stored := storedSet{artifact: set.Artifact}
-		index := repository.BucketIndex{Bucket: set.Source.Bucket}
-		for _, want := range inventory {
+		index := repository.BucketIndex{Bucket: set.Source.Bucket, Objects: make([]repository.BucketObject, len(inventory))}
+		fresh := make([]bool, len(inventory))
+		// the objects move on the Job's workers, each one object at a time, which bounds the parts held in memory
+		err = eachObject(ctx, len(inventory), j.objectWorkers(), func(ctx context.Context, i int) error {
+			want := inventory[i]
 			mismatch := failure.Classed(failure.VerifyMismatch, at("objects", fmt.Errorf("an object of set %s differs from its inventory", set.Artifact)))
 			// a null version (written while the bucket's versioning was off) is replaced in place by a later write: its
 			// Last-Modified tells one write from the next, so a copy counts only for the write it was made of
 			var nullModified time.Time
+			var err error
 			if want.VersionID == nullVersion {
 				if nullModified, err = j.nullVersion(ctx, src, set.Source.Bucket, want); err != nil {
 					if errors.Is(err, errChanged) {
-						return nil, mismatch
+						return mismatch
 					}
-					return nil, at("objects", fmt.Errorf("an object of set %s: %w", set.Artifact, s3.Keyless(err)))
+					return at("objects", fmt.Errorf("an object of set %s: %w", set.Artifact, s3.Keyless(err)))
 				}
 			}
 			o, ok := held[want.Key+"\x00"+want.VersionID]
@@ -170,25 +177,34 @@ func (j *Job) storeObjectSets(ctx context.Context, begin broker.BeginAnswer, rec
 				// a key may name data: no error names one
 				v := s3.Version{Key: want.Key, VersionID: want.VersionID, LastModified: nullModified}
 				if o, err = j.storeObject(ctx, src, set.Source.Bucket, begin, recipients, v); err != nil {
-					return nil, at("objects", fmt.Errorf("an object of set %s: %w", set.Artifact, s3.Keyless(err)))
+					return at("objects", fmt.Errorf("an object of set %s: %w", set.Artifact, s3.Keyless(err)))
 				}
 				if want.VersionID == nullVersion {
 					// written again while it was read: the copy may be of neither write
 					after, err := j.nullVersion(ctx, src, set.Source.Bucket, want)
 					if err != nil && !errors.Is(err, errChanged) {
-						return nil, at("objects", fmt.Errorf("an object of set %s: %w", set.Artifact, s3.Keyless(err)))
+						return at("objects", fmt.Errorf("an object of set %s: %w", set.Artifact, s3.Keyless(err)))
 					}
 					if err != nil || !after.Equal(nullModified) {
-						return nil, mismatch
+						return mismatch
 					}
 				}
-				stored.stored++
+				fresh[i] = true
 			}
 			if o.Size != *want.Size || (want.SHA256 != "" && o.SHA256 != want.SHA256) {
-				return nil, mismatch
+				return mismatch
+			}
+			index.Objects[i] = o
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		for i, o := range index.Objects {
+			if fresh[i] {
+				stored.stored++
 			}
 			stored.bytes += o.Size
-			index.Objects = append(index.Objects, o)
 		}
 		slices.SortFunc(index.Objects, func(a, b repository.BucketObject) int { return strings.Compare(a.Key, b.Key) })
 		if stored.index, err = json.Marshal(index); err != nil {

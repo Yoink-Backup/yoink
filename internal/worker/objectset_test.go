@@ -87,8 +87,15 @@ func (s *objectSetSeal) inventory(t *testing.T, entries ...inventoryEntry) {
 
 func (s *objectSetSeal) seal(t *testing.T) (worker.Sealed, error) {
 	t.Helper()
+	return s.sealWith(t, func(*worker.Job) {})
+}
+
+// sealWith seals as seal does, with the Job changed first.
+func (s *objectSetSeal) sealWith(t *testing.T, change func(*worker.Job)) (worker.Sealed, error) {
+	t.Helper()
 	job := s.p.job(t, "web-app-seal")
 	job.DataSet, job.Now = "orders", s.clock.now
+	change(job)
 	return job.Seal(context.Background(), worker.SealInput{
 		Backup: "orders-20261127t1200z", Point: s.point, Catalog: []byte(`{"version":1}`),
 		Evidence: []procedure.Input{evidenceOf(t, s.point, "objects.json")},

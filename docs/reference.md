@@ -542,6 +542,9 @@ a rollout's health check can require a recent pass.
   capture binding that reads that input (files `endpoint`, `region`, `bucket`, `access-key-id`, `secret-access-key`),
   stores each version in the objects repository like a bucket data set's object, or references the copy of the
   previous point while it is within the reuse window, and fails on a size or SHA-256 that differs from the inventory.
+  It moves four objects at once (`worker.DefaultObjectWorkers`), each one part at a time, and so does a materialize:
+  the workers bound what they hold in memory, and the Jobs of both get `ObjectSetTransferResources` (requests 250m CPU
+  and 512 MiB, limits 2 CPUs and 1 GiB) instead of a plain seal's or fetch's.
   Each set's index follows `catalog.json` in the point as `objectsets/<artifact>.json`, the manifest's check
   `objectset/<artifact>` holds its SHA-256 and its `references` list the stored objects. The broker lets the seal account
   read its data set's newest point for that reuse and nothing else. A fetch hands the indexes over beside the catalog;

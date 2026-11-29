@@ -64,3 +64,39 @@ func TestEveryContainerTheCoordinatorStartsDeclaresItsLimitsAndRequests(t *testi
 		}
 	}
 }
+
+// A seal of a point with object sets and a materialize move many objects at once (worker.DefaultObjectWorkers), each
+// holding a part and its sealed copy and encrypting or decrypting them: they get ObjectSetTransferResources, room for
+// the workers' memory and CPU for the cipher. A seal without object sets streams one archive and keeps TransferResources.
+func TestTheJobsThatMoveObjectSetsGetRoomForTheirWorkers(t *testing.T) {
+	owner := metav1.OwnerReference{APIVersion: "backup.yoink-backup.org/v1alpha2", Kind: "Backup", Name: "orders-run", UID: "backup-uid"}
+	platform := "registry.example/yoink@sha256:" + strings.Repeat("c", 64)
+	seal := SealJob{
+		Namespace: "shop", Name: "orders-run-seal", Owner: owner, PlatformImage: platform, Broker: "http://broker:8080",
+		DataSet: "orders", Backup: "orders-run", Tier: "t2", Interval: 24 * time.Hour, SealConfigMap: "orders-run-seal",
+		RunVolumeClaim: "orders-run", Deadline: time.Hour,
+	}
+	plain, err := seal.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameBounds(t, "seal without object sets", plain.Spec.Template.Spec.Containers[0].Resources, TransferResources)
+	seal.ObjectSets = []sealObjectSet{{SealObjectSet: SealObjectSet{Artifact: "blobs", Inventory: "blobs.json"}}}
+	sets, err := seal.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameBounds(t, "seal with object sets", sets.Spec.Template.Spec.Containers[0].Resources, ObjectSetTransferResources)
+	materialize, err := MaterializeJob{
+		Namespace: "shop", Name: "orders-drill-r1", Owner: owner, PlatformImage: platform, Broker: "http://broker:8080",
+		DataSet: "orders", Point: "sha256:" + strings.Repeat("e", 64), Artifact: "blobs", TargetSecret: "orders-drill-bucket",
+		RunVolumeClaim: "orders-drill", Deadline: time.Hour,
+	}.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameBounds(t, "materialize", materialize.Spec.Template.Spec.Containers[0].Resources, ObjectSetTransferResources)
+	if got := ObjectSetTransferResources.Limits[core.ResourceMemory]; got.Cmp(TransferResources.Limits[core.ResourceMemory]) <= 0 {
+		t.Fatal("the object workers need more memory than one streamed archive")
+	}
+}

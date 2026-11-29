@@ -320,6 +320,8 @@ type platformJob struct {
 	Mounts                  []core.VolumeMount
 	Volumes                 []core.Volume
 	Deadline                time.Duration
+	// Resources bound its container; TransferResources when unset
+	Resources *core.ResourceRequirements
 }
 
 func (p platformJob) build() (*batch.Job, error) {
@@ -335,6 +337,10 @@ func (p platformJob) build() (*batch.Job, error) {
 		{ServiceAccountToken: &core.ServiceAccountTokenProjection{Audience: "backup-broker", ExpirationSeconds: &expiry, Path: "token"}},
 	}}}}}, p.Volumes...)
 	mounts := append([]core.VolumeMount{{Name: "token", MountPath: brokerToken, ReadOnly: true}}, p.Mounts...)
+	resources := TransferResources
+	if p.Resources != nil {
+		resources = *p.Resources
+	}
 	return &batch.Job{
 		TypeMeta:   metav1.TypeMeta{APIVersion: "batch/v1", Kind: "Job"},
 		ObjectMeta: metav1.ObjectMeta{Namespace: p.Namespace, Name: p.Name, Labels: accountLabels(p.Labels, p.Account), OwnerReferences: []metav1.OwnerReference{p.Owner}},
@@ -351,7 +357,7 @@ func (p platformJob) build() (*batch.Job, error) {
 					Containers: []core.Container{{
 						Name: p.Process, Image: p.Image, Command: []string{"/yoink"}, Args: p.Args,
 						SecurityContext:        restrictedContainer(),
-						Resources:              TransferResources,
+						Resources:              resources,
 						VolumeMounts:           mounts,
 						TerminationMessagePath: core.TerminationMessagePathDefault, TerminationMessagePolicy: core.TerminationMessageReadFile,
 					}},
@@ -375,6 +381,13 @@ var (
 	TransferResources = core.ResourceRequirements{
 		Requests: core.ResourceList{core.ResourceCPU: resource.MustParse("100m"), core.ResourceMemory: resource.MustParse("128Mi")},
 		Limits:   core.ResourceList{core.ResourceCPU: resource.MustParse("500m"), core.ResourceMemory: resource.MustParse("512Mi")},
+	}
+	// ObjectSetTransferResources bound a seal of a point with object sets and a materialize, which move
+	// worker.DefaultObjectWorkers objects at once, each holding a part and its sealed copy, and encrypt or decrypt them:
+	// room for the workers' memory, and CPU so the cipher does not hold back the link.
+	ObjectSetTransferResources = core.ResourceRequirements{
+		Requests: core.ResourceList{core.ResourceCPU: resource.MustParse("250m"), core.ResourceMemory: resource.MustParse("512Mi")},
+		Limits:   core.ResourceList{core.ResourceCPU: resource.MustParse("2"), core.ResourceMemory: resource.MustParse("1Gi")},
 	}
 	// CheckResources bound the platform's small init containers: a step's claim and a target's isolation check.
 	CheckResources = core.ResourceRequirements{
@@ -424,6 +437,10 @@ func (s SealJob) Build() (*batch.Job, error) {
 		return nil, errors.New("a seal Job needs the broker and its Backup")
 	}
 	setMounts, setVolumes := objectSetVolumes(s.Name, s.ObjectSets)
+	var resources *core.ResourceRequirements
+	if len(s.ObjectSets) > 0 {
+		resources = &ObjectSetTransferResources
+	}
 	return platformJob{
 		Namespace: s.Namespace, Name: s.Name, Labels: s.Labels, Owner: s.Owner, Image: s.PlatformImage, Account: SealAccount, Process: "seal",
 		Args: []string{"worker", "seal", "--data-set", s.DataSet, "--tier", s.Tier, "--interval", s.Interval.String(),
@@ -433,7 +450,8 @@ func (s SealJob) Build() (*batch.Job, error) {
 			{Name: "seal", VolumeSource: core.VolumeSource{ConfigMap: &core.ConfigMapVolumeSource{LocalObjectReference: core.LocalObjectReference{Name: s.SealConfigMap}}}},
 			runVolume(s.RunVolumeClaim, true),
 		}, setVolumes...),
-		Deadline: s.Deadline,
+		Deadline:  s.Deadline,
+		Resources: resources,
 	}.build()
 }
 
