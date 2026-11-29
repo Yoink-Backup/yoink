@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -36,6 +37,7 @@ type materializeAction struct {
 	Destination        string `json:"destination"`
 	PreserveObjectKeys bool   `json:"preserveObjectKeys"`
 	WrittenInventory   string `json:"writtenInventory"`
+	Workers            int    `json:"workers"`
 	KeysFrom           string `json:"keysFrom"`
 	VerifyWithin       string `json:"verifyWithin"`
 	Sample             *struct {
@@ -88,10 +90,12 @@ type MaterializeJob struct {
 	Sample                *worker.Sample
 	Written               string
 	ExistingEmpty         bool
-	KeysFrom              string
-	Verify                *worker.Rotation
-	RunVolumeClaim        string
-	Deadline              time.Duration
+	// Workers is how many objects the Job moves or checks at once, MaterializeObjectWorkers for 0.
+	Workers        int
+	KeysFrom       string
+	Verify         *worker.Rotation
+	RunVolumeClaim string
+	Deadline       time.Duration
 }
 
 // MaterializeObjectWorkers is how many objects a materialize Job moves or checks at once: a drill reads every object of
@@ -105,7 +109,9 @@ func (m MaterializeJob) Build() (*batch.Job, error) {
 		(m.KeysFrom != "" && (m.Sample != nil || !strings.HasPrefix(m.KeysFrom, "/work/"))) {
 		return nil, errors.New("a materialize Job needs the broker, a point, its object set with its inventory and one destination")
 	}
-	args := []string{"worker", "materialize", "--data-set", m.DataSet, "--broker", m.Broker, "--object-workers", fmt.Sprint(MaterializeObjectWorkers),
+	workers := cmp.Or(m.Workers, MaterializeObjectWorkers)
+	resources := MaterializeResourcesFor(workers)
+	args := []string{"worker", "materialize", "--data-set", m.DataSet, "--broker", m.Broker, "--object-workers", fmt.Sprint(workers),
 		"--recovery-point", m.Point, "--artifact", m.Artifact, "--fetch-out", api.FetchDir, "--inventory", m.Inventory}
 	mounts := []core.VolumeMount{
 		{Name: "run", MountPath: api.FetchDir, SubPath: "fetch", ReadOnly: true},
@@ -142,7 +148,7 @@ func (m MaterializeJob) Build() (*batch.Job, error) {
 	}
 	return platformJob{
 		Namespace: m.Namespace, Name: m.Name, Labels: m.Labels, Owner: m.Owner, Image: m.PlatformImage, Account: FetchAccount, Process: "materialize",
-		Args: args, Mounts: mounts, Volumes: volumes, Deadline: m.Deadline, Resources: &MaterializeResources,
+		Args: args, Mounts: mounts, Volumes: volumes, Deadline: m.Deadline, Resources: &resources,
 	}.build()
 }
 
@@ -209,7 +215,7 @@ func (r *Runner) materializeStep(ctx context.Context, restore *unstructured.Unst
 	want, err := MaterializeJob{
 		Namespace: ns, Name: shortName(uid, fmt.Sprintf("r%d", index)), Owner: owner(restore), PlatformImage: r.PlatformImage, Broker: r.Broker,
 		DataSet: spec.DataSetRef.Name, Point: spec.RecoveryPointRef.ID, Artifact: m.Artifact, Inventory: proc.Artifacts[m.Artifact].Inventory,
-		Dir: dir, TargetSecret: secret, Sample: sample, Written: m.WrittenInventory, KeysFrom: m.KeysFrom, Verify: verify,
+		Dir: dir, TargetSecret: secret, Sample: sample, Written: m.WrittenInventory, Workers: m.Workers, KeysFrom: m.KeysFrom, Verify: verify,
 		RunVolumeClaim: runVolumeName(restore), Deadline: r.StepDeadline,
 		Labels: map[string]string{api.Key("run"): uid, api.Key("step"): label, "app.kubernetes.io/name": FetchAccount},
 	}.Build()

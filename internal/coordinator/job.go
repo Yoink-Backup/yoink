@@ -485,12 +485,8 @@ var (
 		Requests: core.ResourceList{core.ResourceCPU: resource.MustParse("250m"), core.ResourceMemory: resource.MustParse("512Mi")},
 		Limits:   core.ResourceList{core.ResourceCPU: resource.MustParse("2"), core.ResourceMemory: resource.MustParse("1Gi")},
 	}
-	// MaterializeResources bound a materialize Job, which moves or checks MaterializeObjectWorkers objects at once,
-	// each holding a part and its sealed copy, and decrypts them.
-	MaterializeResources = core.ResourceRequirements{
-		Requests: core.ResourceList{core.ResourceCPU: resource.MustParse("500m"), core.ResourceMemory: resource.MustParse("1Gi")},
-		Limits:   core.ResourceList{core.ResourceCPU: resource.MustParse("4"), core.ResourceMemory: resource.MustParse("2Gi")},
-	}
+	// MaterializeResources bound a materialize Job of MaterializeObjectWorkers workers (MaterializeResourcesFor).
+	MaterializeResources = MaterializeResourcesFor(MaterializeObjectWorkers)
 	// CheckResources bound the platform's small init containers: a step's claim and a target's isolation check.
 	CheckResources = core.ResourceRequirements{
 		Requests: core.ResourceList{core.ResourceCPU: resource.MustParse("10m"), core.ResourceMemory: resource.MustParse("32Mi")},
@@ -581,4 +577,21 @@ func (f FetchJob) Build() (*batch.Job, error) {
 		Volumes:  []core.Volume{runVolume(f.RunVolumeClaim, false)},
 		Deadline: f.Deadline,
 	}.build()
+}
+
+// MaterializeResourcesFor bounds a materialize Job of the given workers, which move or check that many objects at once:
+// each holds a part and its sealed copy (2 × repository.PartSize) and decrypts it. Measured 2026-11-29 on a set of 4943
+// objects (136 GB): 8 workers read 100 MB/s with 1.1 CPUs and 350 MiB. Memory: 128 MiB per worker and 1 GiB for the
+// program and the index; CPU: a quarter CPU per worker and 2 to spare, requests a quarter of the limits.
+func MaterializeResourcesFor(workers int) core.ResourceRequirements {
+	workers = max(workers, 1)
+	memory := resource.NewQuantity(int64(workers)*(128<<20)+(1<<30), resource.BinarySI)
+	cpu := resource.NewMilliQuantity(int64(workers)*250+2000, resource.DecimalSI)
+	return core.ResourceRequirements{
+		Requests: core.ResourceList{
+			core.ResourceCPU:    *resource.NewMilliQuantity(cpu.MilliValue()/4, resource.DecimalSI),
+			core.ResourceMemory: *resource.NewQuantity(memory.Value()/4, resource.BinarySI),
+		},
+		Limits: core.ResourceList{core.ResourceCPU: *cpu, core.ResourceMemory: *memory},
+	}
 }

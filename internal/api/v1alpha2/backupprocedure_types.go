@@ -595,6 +595,12 @@ type ProcedureRestoreStepMaterialize struct {
 	// +kubebuilder:validation:MaxLength=16
 	// +optional
 	VerifyWithin string `json:"verifyWithin,omitempty"`
+	// How many objects the step's Job moves or checks at once, 8 when unset. Its memory and CPU grow with the workers
+	// (128 MiB and a quarter CPU each); more workers reach more of the link to the repository and the target.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=64
+	// +optional
+	Workers *int32 `json:"workers,omitempty"`
 }
 
 // ProcedureRestoreStepMaterializeSample bounds the objects a restore test's sample takes beyond one of each form.

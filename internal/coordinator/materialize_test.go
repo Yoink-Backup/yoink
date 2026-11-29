@@ -9,9 +9,11 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/enrollment"
 	"github.com/Yoink-Backup/yoink/internal/failure"
+	"github.com/Yoink-Backup/yoink/internal/repository"
 
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -242,5 +244,30 @@ func TestAMaterializeStepWithoutABucketBindingOrFailingJobFailsTheDrill(t *testi
 		map[string]any{"error": "object 0 of set blobs: it does not match its size and SHA-256", "class": string(failure.VerifyMismatch)}, true)
 	if s := reconcile(); s.Phase != api.Failed || stepReasonOf(s, "restore-1") != string(failure.VerifyMismatch) {
 		t.Fatalf("a mismatched object fails the drill as a mismatch: %+v", s)
+	}
+}
+
+// A step may name how many objects its Job moves or checks at once; the Job's memory and CPU follow the workers, each
+// holding a part and its sealed copy and decrypting them.
+func TestAMaterializeStepsWorkersSizeItsJob(t *testing.T) {
+	e, restore, cat := materializeEnvWith(t, map[string]any{"artifact": "blobs", "destination": "target.replayBucket", "preserveObjectKeys": true,
+		"workers": int64(32)}, targetBucketKeys...)
+	untilMaterialize(t, e, restore, cat)()
+	job, err := e.kube.BatchV1().Jobs(restore.GetNamespace()).Get(t.Context(), shortName(string(restore.GetUID()), "r1"), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := job.Spec.Template.Spec.Containers[0]
+	if args := strings.Join(c.Args, " "); !strings.Contains(args, "--object-workers 32") {
+		t.Fatalf("args %s", args)
+	}
+	sameBounds(t, "32 workers", c.Resources, MaterializeResourcesFor(32))
+	small, large := MaterializeResourcesFor(MaterializeObjectWorkers), MaterializeResourcesFor(32)
+	if large.Limits.Memory().Cmp(*small.Limits.Memory()) <= 0 || large.Limits.Cpu().Cmp(*small.Limits.Cpu()) <= 0 {
+		t.Fatalf("more workers get more memory and CPU: %+v %+v", small, large)
+	}
+	perWorker := resource.NewQuantity(32*2*repository.PartSize, resource.BinarySI)
+	if large.Limits.Memory().Cmp(*perWorker) <= 0 {
+		t.Fatalf("32 workers need more than %s", perWorker)
 	}
 }

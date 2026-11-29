@@ -733,8 +733,9 @@ a rollout's health check can require a recent pass.
   previous point while it is within the reuse window, and fails on a size or SHA-256 that differs from the inventory.
   It moves four objects at once (`worker.DefaultObjectWorkers`), each one part at a time: the workers bound what they
   hold in memory, and its Job gets `ObjectSetTransferResources` (requests 250m CPU and 512 MiB, limits 2 CPUs and 1 GiB)
-  instead of a plain seal's. A materialize moves eight objects at once (`MaterializeObjectWorkers`) with
-  `MaterializeResources` (requests 500m CPU and 1 GiB, limits 4 CPUs and 2 GiB). The seal keeps each version's
+  instead of a plain seal's. A materialize moves eight objects at once (`MaterializeObjectWorkers`), or as many
+  as its step's `workers` (1 to 64), with resources that follow the workers (`MaterializeResourcesFor`: 128 MiB and a
+  quarter CPU each, 1 GiB and 2 CPUs besides, requests a quarter of the limits). The seal keeps each version's
   metadata from its source (its content headers and its `x-amz-meta-*` user metadata) in the index, and a restore
   writes it with the object.
   Each set's index follows `catalog.json` in the point as `objectsets/<artifact>.json`, the manifest's check
