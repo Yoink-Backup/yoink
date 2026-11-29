@@ -85,3 +85,32 @@ func TestGroupDigestDependsOnEveryStepAndItsOrder(t *testing.T) {
 		t.Fatal("the group digest does not pin its steps in order")
 	}
 }
+
+// A step's credentials stay in its own container: the dispatcher refuses a credential mounted at or below a
+// directory another step of the Pod shares (the run volume's /work and /point, /tmp, the program), where a step
+// without the binding could read it.
+func TestCredentialsNeverLandOnASharedDirectory(t *testing.T) {
+	pod := func(at string) core.PodSpec {
+		shared := []core.VolumeMount{{Name: "run", MountPath: "/work", SubPath: "work"}, {Name: "tmp", MountPath: "/tmp"}}
+		bound := append(slices.Clone(shared), core.VolumeMount{Name: "binding", MountPath: at, ReadOnly: true})
+		return core.PodSpec{
+			Volumes: []core.Volume{
+				{Name: "run", VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{}}},
+				{Name: "tmp", VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{}}},
+				{Name: "binding", VolumeSource: core.VolumeSource{Secret: &core.SecretVolumeSource{SecretName: "grant"}}},
+			},
+			InitContainers: []core.Container{
+				{Name: "capture-1", Command: []string{"/tools/yoink"}, Args: []string{"procedure-step"}, VolumeMounts: bound},
+				{Name: "capture-2", Command: []string{"/tools/yoink"}, Args: []string{"procedure-step"}, VolumeMounts: shared},
+			},
+		}
+	}
+	if err := credentialsApart(pod("/bindings/db")); err != nil {
+		t.Fatalf("refused a binding in its own directory: %v", err)
+	}
+	for _, at := range []string{"/work/db", "/tmp", "/tmp/db", "/work"} {
+		if credentialsApart(pod(at)) == nil {
+			t.Errorf("admitted a credential at %s", at)
+		}
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"path"
 	"reflect"
 	"regexp"
 	"slices"
@@ -216,6 +217,9 @@ func (a *Approval) Validate(steps []procedure.Step) error {
 	if err := a.checkCopyMounts(p); err != nil {
 		return err
 	}
+	if err := credentialsApart(p); err != nil {
+		return err
+	}
 	if !callsProcedure(p.InitContainers[0], "procedure-claim", "--journal", a.Journal, "--ticket", a.Ticket, "--digest", a.StepDigest) ||
 		p.InitContainers[0].RestartPolicy != nil {
 		return errors.New("the claim must claim the approved steps")
@@ -314,6 +318,45 @@ func credentialVolumes(p core.PodSpec) map[string]bool {
 		}
 	}
 	return out
+}
+
+// credentialsApart refuses a credential mounted at or below, or above, a directory that more than one container of
+// the Pod mounts (the run volume's /work and /point, /tmp, the program): a step without the binding could read it
+// there. A binding goes into its step's container as variables or a mount of its own.
+func credentialsApart(p core.PodSpec) error {
+	credentials := credentialVolumes(p)
+	users := map[string]int{}
+	containers := append(slices.Clone(p.InitContainers), p.Containers...)
+	for _, c := range containers {
+		seen := map[string]bool{}
+		for _, m := range c.VolumeMounts {
+			if !seen[m.Name] {
+				seen[m.Name], users[m.Name] = true, users[m.Name]+1
+			}
+		}
+	}
+	var shared []string
+	for _, c := range containers {
+		for _, m := range c.VolumeMounts {
+			if users[m.Name] > 1 && !credentials[m.Name] {
+				shared = append(shared, path.Clean(m.MountPath))
+			}
+		}
+	}
+	for _, c := range containers {
+		for _, m := range c.VolumeMounts {
+			if !credentials[m.Name] {
+				continue
+			}
+			at := path.Clean(m.MountPath)
+			for _, s := range shared {
+				if at == s || strings.HasPrefix(at, s+"/") || strings.HasPrefix(s, at+"/") {
+					return fmt.Errorf("the container %s mounts the credential %s at %s, beside the shared directory %s", c.Name, m.Name, at, s)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // receivesCredentials reports whether a container mounts a credential volume or takes a variable from a Secret.
