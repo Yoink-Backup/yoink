@@ -37,7 +37,9 @@ which the copier copies to every other site before the manifest and the reader c
 `chunkCount`, `chunksStored`, `chunkBytes` (the distinct chunks' bytes) and `storedBytes` (the bytes the seal stored,
 after compression). A fetch, a restore test and `--offline restore` read each chunk by its version, check its stored
 copy, decompress it, check it and every file against the index, and hand over the files as before; a restore test
-reads every chunk. Points sealed before chunking hold their files in the tar and restore as they did.
+reads every chunk. `--offline restore` of a chunked point needs the region's objects repository beside its
+backups (`--object-bucket <region>/<bucket>`) and writes the tar with the files as `point/<path>`, as an earlier
+point's. Points sealed before chunking hold their files in the tar and restore as they did.
 
 | Part | Choice | Why |
 | --- | --- | --- |

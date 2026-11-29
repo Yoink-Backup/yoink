@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -109,5 +110,113 @@ func TestAPointWithAnObjectSetRestoresAsItsArchiveAndItsObjects(t *testing.T) {
 	}
 	if code := offline.Main(context.Background(), withStores(append(args, "--verify-only")), f.env); code == 0 {
 		t.Fatal("a point verified although an object of its set is gone")
+	}
+}
+
+// chunkedRun writes a chunked procedure point as a seal does: each chunk of the file compressed and sealed as one part
+// in the objects repository, the chunk index in the point's archive, vouched for by the manifest.
+func chunkedRun(t *testing.T, f *fixture, region, name string, body []byte) {
+	t.Helper()
+	ctx := context.Background()
+	recipients, _ := repository.ParseRecipients([]string{f.escrow.Recipient().String()})
+	c := f.srv.Client(region, "writer")
+	x := repository.ChunkIndex{Chunker: repository.ChunkerName}
+	file := repository.ChunkedFile{Path: name, Size: int64(len(body)), Digest: fmt.Sprintf("sha256:%x", sha256.Sum256(body))}
+	var refs []string
+	var counts []int
+	chunker := repository.NewChunker(bytes.NewReader(body), []byte("key"))
+	for {
+		data, err := chunker.Next()
+		if err != nil {
+			break
+		}
+		stored, alg, err := repository.Compress(data, repository.DefaultCompression)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sealed, err := repository.Seal(stored, recipients)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := repository.NewObjectID()
+		part := repository.ObjectPartName(id, 0)
+		key, _ := blobs.ObjectPartKey(part)
+		if err := c.Put(ctx, "objects-"+region, key, sealed, map[string]string{s3.HeaderChecksum: store.Checksum(sealed)}); err != nil {
+			t.Fatal(err)
+		}
+		sum, storedSum := sha256.Sum256(data), sha256.Sum256(stored)
+		file.Chunks = append(file.Chunks, len(x.Chunks))
+		x.Chunks = append(x.Chunks, repository.Chunk{SHA256: hex.EncodeToString(sum[:]), Size: int64(len(data)), Compression: alg,
+			StoredSize: int64(len(stored)), StoredSHA256: hex.EncodeToString(storedSum[:]), ID: id,
+			Parts: []repository.ObjectPart{{Name: part, VersionID: "local", Size: int64(len(sealed)), SHA256: store.Checksum(sealed)}}})
+		refs, counts = append(refs, id), append(counts, 1)
+	}
+	x.Files = []repository.ChunkedFile{file}
+	rawIndex, _ := json.Marshal(x)
+	evidence := fmt.Sprintf(`[{"path":"/point/%s","bytes":%d,"digest":%q}]`, name, len(body), file.Digest)
+	var archive bytes.Buffer
+	tw := tar.NewWriter(&archive)
+	for _, e := range []struct {
+		name string
+		body []byte
+	}{{"catalog.json", []byte(`{}`)}, {repository.ChunkIndexEntry, rawIndex}, {"evidence.json", []byte(evidence)}} {
+		_ = tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: e.name, Size: int64(len(e.body)), Mode: 0o644})
+		_, _ = tw.Write(e.body)
+	}
+	_ = tw.Close()
+	run := "20261126t040000z"
+	upload := func(ctx context.Context, name string, body []byte) error {
+		key, _ := blobs.ObjectKey(run, name)
+		return c.Put(ctx, "repo-"+region, key, body, map[string]string{s3.HeaderChecksum: store.Checksum(body)})
+	}
+	payload, err := repository.Write(ctx, &archive, recipients, upload, 2048, repository.PointArchive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &repository.Manifest{Kind: "procedure", DataSet: blobs, Run: run, Tier: "T0", Recipients: []string{f.escrow.Recipient().String()},
+		Payload: payload, References: refs, ReferencePartCounts: counts,
+		Checks: map[string]string{repository.ChunksCheck: repository.Digest(rawIndex), "catalog": repository.Digest([]byte(`{}`))}}
+	if err := repository.Commit(ctx, m, upload); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAChunkedPointRestoresOfflineAsAnArchiveOfItsFiles(t *testing.T) {
+	body := bytes.Repeat([]byte("a snapshot's state, "), 200_000) // about 4 MiB, several chunks
+	f := setup(t)
+	chunkedRun(t, f, "region-b", "raft.snap", body)
+	args := []string{"restore", "registry/blobs", "--bucket", "region-b/repo-region-b"}
+	if code := offline.Main(context.Background(), withStores(append(args, "--verify-only")), f.env); code == 0 {
+		t.Fatal("a chunked point verified without its objects repository")
+	}
+	if !strings.Contains(f.errOut.String(), "--object-bucket") {
+		t.Fatalf("the refusal does not name --object-bucket: %s", f.errOut)
+	}
+	args = append(args, "--object-bucket", "region-b/objects-region-b")
+	if code := offline.Main(context.Background(), withStores(append(args, "--verify-only")), f.env); code != 0 {
+		t.Fatalf("verify: exit %d: %s", code, f.errOut)
+	}
+	dir := t.TempDir()
+	if code := offline.Main(context.Background(), withStores(append(args, "--to", dir)), f.env); code != 0 {
+		t.Fatalf("exit %d: %s", code, f.errOut)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "inner-registry-blobs-20261126t040000z.tar"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := tar.NewReader(bytes.NewReader(raw))
+	found := false
+	for {
+		h, err := r.Next()
+		if err != nil {
+			break
+		}
+		if h.Name == "point/raft.snap" {
+			got, _ := io.ReadAll(r)
+			found = bytes.Equal(got, body)
+		}
+	}
+	if !found {
+		t.Fatal("the archive does not hold the reassembled file")
 	}
 }
