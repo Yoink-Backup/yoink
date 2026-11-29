@@ -475,7 +475,8 @@ type ProcedureRestoreStep struct {
 // ProcedureIntoStep is a step of an into: a command, or a materialize step that writes a versioned object set of the
 // final point whole into the bucket of an into binding (into.<binding>), which must exist and be empty.
 // +kubebuilder:validation:XValidation:rule=`has(self.exec) != has(self.materialize)`,message=`Choose one command or materialization step.`
-// +kubebuilder:validation:XValidation:rule=`!has(self.materialize) || !(has(self.runtimeRef) || has(self.env) || has(self.bind) || has(self.stdin) || has(self.stdout) || has(self.outputs))`,message=`A materialization step takes only its own settings.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.materialize) || !(has(self.runtimeRef) || has(self.env) || has(self.bind) || has(self.stdin) || has(self.stdout) || has(self.outputs) || has(self.seedFromImage))`,message=`A materialization step takes only its own settings.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.seedFromImage) || (has(self.writablePaths) && self.seedFromImage.all(p, p in self.writablePaths))`,message=`A seeded directory is one of the step's writable paths.`
 type ProcedureIntoStep struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
@@ -518,6 +519,14 @@ type ProcedureIntoStep struct {
 	// +listType=set
 	// +optional
 	WritablePaths []ProcedureStepWritablePath `json:"writablePaths,omitempty"`
+	// Writable directories that start as a copy of what the step's own image holds there instead of empty (the
+	// configuration directory a tool renders into beside the files it ships, say), each one of writablePaths: before the
+	// step starts, the platform's program copies that directory of the step's image, files with their modes, directories
+	// and symbolic links, into the empty directory the step then mounts in its place.
+	// +kubebuilder:validation:MaxItems=8
+	// +listType=set
+	// +optional
+	SeedFromImage []ProcedureStepWritablePath `json:"seedFromImage,omitempty"`
 }
 
 // ---

@@ -425,6 +425,25 @@ spec:
                           - kind
                           - name
                           type: object
+                        seedFromImage:
+                          description: |-
+                            Writable directories that start as a copy of what the step's own image holds there instead of empty (the
+                            configuration directory a tool renders into beside the files it ships, say), each one of writablePaths: before the
+                            step starts, the platform's program copies that directory of the step's image, files with their modes, directories
+                            and symbolic links, into the empty directory the step then mounts in its place.
+                          items:
+                            maxLength: 512
+                            pattern: ^(/(\.[-_A-Za-z0-9][-._A-Za-z0-9]*|\.\.[-._A-Za-z0-9]+|[-_A-Za-z0-9][-._A-Za-z0-9]*))+$
+                            type: string
+                            x-kubernetes-validations:
+                            - message: A writable path is a directory of its own,
+                                outside the step runner's directories.
+                              rule: '![''/point'', ''/work'', ''/tmp'', ''/tools'',
+                                ''/yoink'', ''/run/yoink'', ''/bindings''].exists(r,
+                                self == r || self.startsWith(r + ''/''))'
+                          maxItems: 8
+                          type: array
+                          x-kubernetes-list-type: set
                         stdin:
                           properties:
                             artifact:
@@ -481,7 +500,11 @@ spec:
                       - message: A materialization step takes only its own settings.
                         rule: '!has(self.materialize) || !(has(self.runtimeRef) ||
                           has(self.env) || has(self.bind) || has(self.stdin) || has(self.stdout)
-                          || has(self.outputs))'
+                          || has(self.outputs) || has(self.seedFromImage))'
+                      - message: A seeded directory is one of the step's writable
+                          paths.
+                        rule: '!has(self.seedFromImage) || (has(self.writablePaths)
+                          && self.seedFromImage.all(p, p in self.writablePaths))'
                     maxItems: 64
                     minItems: 1
                     type: array
