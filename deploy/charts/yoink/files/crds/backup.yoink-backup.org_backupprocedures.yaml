@@ -245,6 +245,9 @@ spec:
                     x-kubernetes-list-type: atomic
                   into:
                     items:
+                      description: |-
+                        ProcedureIntoStep is a step of an into: a command, or a materialize step that writes a versioned object set of the
+                        final point whole into the bucket of an into binding (into.<binding>), which must exist and be empty.
                       properties:
                         bind:
                           maxLength: 128
@@ -290,6 +293,61 @@ spec:
                           maxItems: 32
                           type: array
                           x-kubernetes-list-type: atomic
+                        materialize:
+                          properties:
+                            artifact:
+                              maxLength: 128
+                              minLength: 1
+                              type: string
+                            destination:
+                              maxLength: 256
+                              pattern: ^((target|into)\.[a-zA-Z][a-zA-Z0-9_-]*|work/[a-z0-9][a-z0-9-]*)$
+                              type: string
+                            preserveObjectKeys:
+                              enum:
+                              - true
+                              type: boolean
+                            sample:
+                              description: |-
+                                The bounds of a restore test's sample in a target bucket: one object of each form the set holds (keys that start
+                                with @ or hold percent-encoded bytes, an object of several parts, objects with metadata, versions written with
+                                and without the source's versioning, an empty object and more), the smallest of each, and then objects in a
+                                fixed order as many as these bounds take. The same point always gives the same sample. Absent, at most 64 more
+                                objects of at most 512Mi.
+                              properties:
+                                maxBytes:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                                maxObjects:
+                                  format: int32
+                                  maximum: 100000
+                                  minimum: 0
+                                  type: integer
+                              type: object
+                              x-kubernetes-validations:
+                              - message: maxBytes is a quantity of bytes.
+                                rule: '!has(self.maxBytes) || (isQuantity(self.maxBytes)
+                                  && quantity(self.maxBytes).compareTo(quantity(''0''))
+                                  >= 0)'
+                            writtenInventory:
+                              description: |-
+                                A file of /work the step writes the inventory of what it wrote into, in the format of a capture's inventory
+                                ({"objects": [{"key", "versionId", "size", "sha256"}]}): every object of the set, or a restore test's sample.
+                                The verify steps that read the destination back compare it against this file.
+                              maxLength: 512
+                              pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                              type: string
+                          required:
+                          - artifact
+                          - destination
+                          - preserveObjectKeys
+                          type: object
+                          x-kubernetes-validations:
+                          - message: Only a target bucket takes a sample; a directory
+                              of the run volume is the input of later steps and holds
+                              the whole set.
+                            rule: '!has(self.sample) || self.destination.startsWith(''target.'')'
                         outputs:
                           additionalProperties:
                             properties:
@@ -367,25 +425,6 @@ spec:
                           - kind
                           - name
                           type: object
-                        seedFromImage:
-                          description: |-
-                            Writable directories that start as a copy of what the step's own image holds there instead of empty (the
-                            configuration directory a tool renders into beside the files it ships, say), each one of writablePaths: before the
-                            step starts, the platform's program copies that directory of the step's image, files with their modes, directories
-                            and symbolic links, into the empty directory the step then mounts in its place.
-                          items:
-                            maxLength: 512
-                            pattern: ^(/(\.[-_A-Za-z0-9][-._A-Za-z0-9]*|\.\.[-._A-Za-z0-9]+|[-_A-Za-z0-9][-._A-Za-z0-9]*))+$
-                            type: string
-                            x-kubernetes-validations:
-                            - message: A writable path is a directory of its own,
-                                outside the step runner's directories.
-                              rule: '![''/point'', ''/work'', ''/tmp'', ''/tools'',
-                                ''/yoink'', ''/run/yoink'', ''/bindings''].exists(r,
-                                self == r || self.startsWith(r + ''/''))'
-                          maxItems: 8
-                          type: array
-                          x-kubernetes-list-type: set
                         stdin:
                           properties:
                             artifact:
@@ -435,14 +474,14 @@ spec:
                           maxItems: 8
                           type: array
                           x-kubernetes-list-type: set
-                      required:
-                      - exec
                       type: object
                       x-kubernetes-validations:
-                      - message: A seeded directory is one of the step's writable
-                          paths.
-                        rule: '!has(self.seedFromImage) || (has(self.writablePaths)
-                          && self.seedFromImage.all(p, p in self.writablePaths))'
+                      - message: Choose one command or materialization step.
+                        rule: has(self.exec) != has(self.materialize)
+                      - message: A materialization step takes only its own settings.
+                        rule: '!has(self.materialize) || !(has(self.runtimeRef) ||
+                          has(self.env) || has(self.bind) || has(self.stdin) || has(self.stdout)
+                          || has(self.outputs))'
                     maxItems: 64
                     minItems: 1
                     type: array
@@ -694,7 +733,7 @@ spec:
                               type: string
                             destination:
                               maxLength: 256
-                              pattern: ^(target\.[a-zA-Z][a-zA-Z0-9_-]*|work/[a-z0-9][a-z0-9-]*)$
+                              pattern: ^((target|into)\.[a-zA-Z][a-zA-Z0-9_-]*|work/[a-z0-9][a-z0-9-]*)$
                               type: string
                             preserveObjectKeys:
                               enum:
@@ -1387,10 +1426,18 @@ spec:
             - message: A prepare step binds only a declared prepare binding.
               rule: '!has(self.actions.prepare) || self.actions.prepare.all(s, !has(s.bind)
                 || (has(self.prepareBindings) && s.bind in self.prepareBindings))'
-            - message: Materialize must name a declared versioned object set.
+            - message: Materialize must name a declared versioned object set; a restore
+                step writes into its target or the run volume.
               rule: self.actions.restore.all(s, !has(s.materialize) || (s.materialize.artifact
                 in self.artifacts && self.artifacts[s.materialize.artifact].type ==
-                'versionedObjectSet'))
+                'versionedObjectSet' && !s.materialize.destination.startsWith('into.')))
+            - message: An into's materialize names a declared versioned object set
+                and writes into one of its into bindings or the run volume.
+              rule: '!has(self.actions.into) || self.actions.into.all(s, !has(s.materialize)
+                || (s.materialize.artifact in self.artifacts && self.artifacts[s.materialize.artifact].type
+                == ''versionedObjectSet'' && (s.materialize.destination.startsWith(''work/'')
+                || (s.materialize.destination.startsWith(''into.'') && has(self.intoBindings)
+                && s.materialize.destination.substring(5) in self.intoBindings))))'
             - message: A versioned object set must name a declared input.
               rule: self.artifacts.all(k, self.artifacts[k].type != 'versionedObjectSet'
                 || (has(self.inputTypes) && has(self.artifacts[k].source) && self.artifacts[k].source

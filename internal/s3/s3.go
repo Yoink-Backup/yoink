@@ -383,6 +383,28 @@ func (c *Client) Head(ctx context.Context, bucket, key string) (http.Header, err
 	return resp.Header, nil
 }
 
+// Empty says whether a bucket holds no object, from a listing of at most one key.
+func (c *Client) Empty(ctx context.Context, bucket string) (bool, error) {
+	q := url.Values{"list-type": {"2"}, "max-keys": {"1"}}
+	resp, err := c.do(ctx, http.MethodGet, c.base(bucket)+"/?"+q.Encode(), nil, nil)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return false, errorOf("list "+bucket, resp)
+	}
+	body, err := ReadLimited(resp.Body, 1<<20)
+	if err != nil {
+		return false, err
+	}
+	var page listResult
+	if err := xml.Unmarshal(body, &page); err != nil {
+		return false, err
+	}
+	return len(page.Contents) == 0, nil
+}
+
 // Object is one entry of a listing.
 type Object struct {
 	ETag         string // opaque content validator, when provided by ListObjectsV2

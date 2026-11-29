@@ -219,3 +219,28 @@ func TestARestoreWritesTheWholeSetStraightIntoAnObjectStore(t *testing.T) {
 		sameObject(t, o, got[o.Key])
 	}
 }
+
+func TestAnIntoWritesTheWholeSetIntoAnExistingEmptyBucketOfAnObjectStore(t *testing.T) {
+	target := gateway(t)
+	endpoint := strings.TrimSuffix(target.Endpoint, "/")
+	c := s3.New(target.Region, func(bucket string) string { return endpoint + "/" + bucket }, s3.Credentials{AccessKey: target.AccessKey, SecretKey: target.SecretKey})
+	if err := c.CreateBucket(context.Background(), target.Bucket); err != nil {
+		t.Fatal(err)
+	}
+	m := fetchObjectsInParts(t, gatewayObjects(), gatewayPartSize)
+	index := m.index(t).Objects
+	in := worker.MaterializeInput{Point: m.point, Artifact: "blobs", Indexes: m.out, Target: target, ExistingEmpty: true, Inventory: filepath.Join(m.dir, "objects.json")}
+	if _, err := m.job.Materialize(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	got := stored(t, target)
+	if len(got) != len(index) {
+		t.Fatalf("the store holds %d of %d", len(got), len(index))
+	}
+	for _, o := range index {
+		sameObject(t, o, got[o.Key])
+	}
+	if _, err := m.job.Materialize(context.Background(), in); err == nil || !strings.Contains(err.Error(), "not empty") {
+		t.Fatalf("a bucket that holds objects already: %v", err)
+	}
+}

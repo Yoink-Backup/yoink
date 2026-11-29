@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
+	batch "k8s.io/api/batch/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -25,7 +27,9 @@ const FinalBackupStep = "final-backup"
 // intoActions are a frozen procedure's into steps and the bindings they write into the target through.
 type intoActions struct {
 	Artifacts map[string]struct {
-		Path string `json:"path"`
+		Type      string `json:"type"`
+		Path      string `json:"path"`
+		Inventory string `json:"inventory"`
 	} `json:"artifacts"`
 	IntoBindings map[string]struct {
 		From      string `json:"from"`
@@ -100,6 +104,13 @@ func (r *Runner) reconcileInto(ctx context.Context, restore *unstructured.Unstru
 		return r.restoreError(ctx, restore, status, err)
 	}
 	for _, g := range groups {
+		if action := proc.Actions.Into[g.Start]; action.Materialize != nil {
+			done, err := r.materializeInto(ctx, restore, proc, spec, point, g.Start+1, *action.Materialize, &status)
+			if err != nil || !done {
+				return r.restoreError(ctx, restore, status, err)
+			}
+			continue
+		}
 		done, err := r.intoGroup(ctx, restore, c, declared, proc, spec, point, g, &status)
 		if err != nil || !done {
 			return r.restoreError(ctx, restore, status, err)
@@ -261,4 +272,106 @@ func groupSettled(status restoreStatus, phase string, g stepGroupRange) bool {
 		}
 	}
 	return true
+}
+
+// materializeInto runs and observes an into's materialize step: a platform Job as yoink-fetch writes a versioned object
+// set of the final point whole into the bucket of an into binding of the target, which must exist and be empty, with
+// a job-owned copy of what the binding's grant gives for the target (or into a directory of the run volume).
+func (r *Runner) materializeInto(ctx context.Context, restore *unstructured.Unstructured, proc intoActions, spec restoreSpec, point string,
+	index int, m materializeAction, status *restoreStatus) (bool, error) {
+	label := fmt.Sprintf("into-%d", index)
+	switch stepState(*status, label) {
+	case api.Succeeded:
+		return true, nil
+	case api.Failed:
+		return false, failure.Classed(failure.Class(stepReasonOf(*status, label)), fmt.Errorf("%s failed", label))
+	}
+	artifact, ok := proc.Artifacts[m.Artifact]
+	if !ok || artifact.Type != "versionedObjectSet" || !m.PreserveObjectKeys || m.Sample != nil {
+		return false, failStep(status, label, failure.InvalidDeclaration, fmt.Errorf("an into's materialize writes the whole versioned object set %s under its keys", m.Artifact), r.Now())
+	}
+	ns, uid := restore.GetNamespace(), string(restore.GetUID())
+	want := MaterializeJob{
+		Namespace: ns, Name: shortName(uid, fmt.Sprintf("i%d", index)), Owner: owner(restore), PlatformImage: r.PlatformImage, Broker: r.Broker,
+		DataSet: spec.DataSetRef.Name, Point: point, Artifact: m.Artifact, Inventory: artifact.Inventory, Written: m.WrittenInventory,
+		RunVolumeClaim: runVolumeName(restore), Deadline: r.StepDeadline,
+		Labels: map[string]string{api.Key("run"): uid, api.Key("step"): label, "app.kubernetes.io/name": FetchAccount},
+	}
+	var copyGrant func(job *batch.Job) error
+	if w := workDestination.FindStringSubmatch(m.Destination); w != nil {
+		want.Dir = "/work/" + w[1]
+	} else {
+		bind, found := strings.CutPrefix(m.Destination, "into.")
+		b, ok := proc.IntoBindings[bind]
+		if !found || !ok || b.From != "target" || b.GrantRef == "" || b.ConfigRef == "" {
+			return false, failStep(status, label, failure.InvalidDeclaration, fmt.Errorf("destination %q names no into binding of the target", m.Destination), r.Now())
+		}
+		var err error
+		if copyGrant, err = r.intoBucketGrant(ctx, ns, spec, b.GrantRef, b.ConfigRef); err != nil {
+			return false, failStep(status, label, failure.ClassOf(err), err, r.Now())
+		}
+		want.TargetSecret, want.ExistingEmpty = want.Name+"-target", true
+	}
+	built, err := want.Build()
+	if err != nil {
+		return false, err
+	}
+	job, err := r.createOrGetJob(ctx, built, restore.GetUID())
+	if err != nil {
+		return false, err
+	}
+	if copyGrant != nil {
+		if err := copyGrant(job); err != nil {
+			return false, err
+		}
+	}
+	return r.observeMaterialize(ctx, job, label, m, status)
+}
+
+// intoBucketGrant resolves an into binding's grant for the target admission found (targetUID) to a Secret's keys that
+// name a bucket and its key, and returns how to copy them for the materialize Job, owned by it.
+func (r *Runner) intoBucketGrant(ctx context.Context, ns string, spec restoreSpec, grantRef, configRef string) (func(*batch.Job) error, error) {
+	t := spec.Authorization.Target
+	target, err := r.Registrations.BindingSource(ctx, ns, t.APIVersion, t.Kind, t.Name, types.UID(spec.Authorization.TargetUID))
+	if err != nil {
+		return nil, failure.Classed(failure.InvalidDeclaration, fmt.Errorf("the target %s %s: %w", t.Kind, t.Name, err))
+	}
+	g, f, err := r.bindingResources(ctx, grantRef, configRef)
+	if err != nil {
+		return nil, declaration(err)
+	}
+	granted, err := g.Resolve(ns, target)
+	if err == nil {
+		err = f.Check(granted)
+	}
+	if err != nil {
+		return nil, declaration(err)
+	}
+	if granted.Secret == "" || len(granted.Files) > 0 || granted.Token != nil || granted.Claim != "" {
+		return nil, declaration(fmt.Errorf("the into's grant %s gives a materialize a Secret's keys and nothing else", grantRef))
+	}
+	for _, k := range targetBucketKeys {
+		if !slices.Contains(granted.Keys, k) {
+			return nil, declaration(fmt.Errorf("the into's grant %s lacks %s: a bucket destination needs %s", grantRef, k, strings.Join(targetBucketKeys, ", ")))
+		}
+	}
+	return func(job *batch.Job) error {
+		secrets := r.Kube.CoreV1().Secrets(ns)
+		id := GrantIdentity{Name: job.Name + "-target", JobName: job.Name, JobUID: job.UID, SourceUID: target.GetUID(), GrantRef: grantRef, ConfigRef: configRef}
+		if _, err := secrets.Get(ctx, id.Name, metav1.GetOptions{}); err == nil || !apierrors.IsNotFound(err) {
+			return err
+		}
+		data, _, err := grantedData(granted, func(name string) (map[string][]byte, error) {
+			source, err := secrets.Get(ctx, name, metav1.GetOptions{})
+			if err != nil {
+				return nil, err
+			}
+			return source.Data, nil
+		}, nil)
+		if err != nil {
+			return declaration(err)
+		}
+		_, _, err = getOrCreate(ctx, secrets, GrantSecret(ns, data, id))
+		return err
+	}, nil
 }

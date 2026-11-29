@@ -56,7 +56,8 @@ type ClusterBackupProcedureList struct {
 // +kubebuilder:validation:XValidation:rule=`self.actions.restore.all(s, (!has(s.stdin) || (s.stdin.artifact in self.artifacts && self.artifacts[s.stdin.artifact].type == 'file')) && (!has(s.stdout) || !has(s.stdout.artifact) || (s.stdout.artifact in self.artifacts && self.artifacts[s.stdout.artifact].type == 'file')))`,message=`Command input and output streams must name declared file artifacts.`
 // +kubebuilder:validation:XValidation:rule=`self.actions.verify.all(s, (!has(s.stdin) || (s.stdin.artifact in self.artifacts && self.artifacts[s.stdin.artifact].type == 'file')) && (!has(s.stdout) || !has(s.stdout.artifact) || (s.stdout.artifact in self.artifacts && self.artifacts[s.stdout.artifact].type == 'file')))`,message=`Command input and output streams must name declared file artifacts.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.actions.prepare) || self.actions.prepare.all(s, !has(s.bind) || (has(self.prepareBindings) && s.bind in self.prepareBindings))`,message=`A prepare step binds only a declared prepare binding.`
-// +kubebuilder:validation:XValidation:rule=`self.actions.restore.all(s, !has(s.materialize) || (s.materialize.artifact in self.artifacts && self.artifacts[s.materialize.artifact].type == 'versionedObjectSet'))`,message=`Materialize must name a declared versioned object set.`
+// +kubebuilder:validation:XValidation:rule=`self.actions.restore.all(s, !has(s.materialize) || (s.materialize.artifact in self.artifacts && self.artifacts[s.materialize.artifact].type == 'versionedObjectSet' && !s.materialize.destination.startsWith('into.')))`,message=`Materialize must name a declared versioned object set; a restore step writes into its target or the run volume.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.actions.into) || self.actions.into.all(s, !has(s.materialize) || (s.materialize.artifact in self.artifacts && self.artifacts[s.materialize.artifact].type == 'versionedObjectSet' && (s.materialize.destination.startsWith('work/') || (s.materialize.destination.startsWith('into.') && has(self.intoBindings) && s.materialize.destination.substring(5) in self.intoBindings))))`,message=`An into's materialize names a declared versioned object set and writes into one of its into bindings or the run volume.`
 // +kubebuilder:validation:XValidation:rule=`self.artifacts.all(k, self.artifacts[k].type != 'versionedObjectSet' || (has(self.inputTypes) && has(self.artifacts[k].source) && self.artifacts[k].source in self.inputTypes))`,message=`A versioned object set must name a declared input.`
 type BackupProcedureSpec struct {
 	// +required
@@ -164,7 +165,7 @@ type ProcedureActions struct {
 	// +kubebuilder:validation:MaxItems=64
 	// +listType=atomic
 	// +optional
-	Into []ProcedureStep `json:"into,omitempty"`
+	Into []ProcedureIntoStep `json:"into,omitempty"`
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +listType=atomic
@@ -470,10 +471,59 @@ type ProcedureRestoreStep struct {
 	SeedFromImage []ProcedureStepWritablePath `json:"seedFromImage,omitempty"`
 }
 
+// ProcedureIntoStep is a step of an into: a command, or a materialize step that writes a versioned object set of the
+// final point whole into the bucket of an into binding (into.<binding>), which must exist and be empty.
+// +kubebuilder:validation:XValidation:rule=`has(self.exec) != has(self.materialize)`,message=`Choose one command or materialization step.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.materialize) || !(has(self.runtimeRef) || has(self.env) || has(self.bind) || has(self.stdin) || has(self.stdout) || has(self.outputs))`,message=`A materialization step takes only its own settings.`
+type ProcedureIntoStep struct {
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +optional
+	Bind string `json:"bind,omitempty"`
+	// +kubebuilder:validation:MaxProperties=128
+	// +optional
+	Env map[string]StringUpTo8192 `json:"env,omitempty"`
+	// Argument vector. An entire $(parameters.name[*]) argument expands a declared string list; $(env.NAME) becomes that
+	// variable of the step's own environment (its env or its binding's) when the program starts.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=256
+	// +kubebuilder:validation:XValidation:rule=`size(self[0]) > 0`,message=`A command requires an executable name.`
+	// +optional
+	Exec []StringUpTo8192 `json:"exec,omitempty"`
+	// The lines of the tool's standard error that mean a class of yoink's failure catalog, matched in order. The
+	// class must be one the catalog lets a procedure declare, or the procedure registers nothing (InvalidProcedure).
+	// +kubebuilder:validation:MaxItems=32
+	// +listType=atomic
+	// +optional
+	Failures []ProcedureStepFailure `json:"failures,omitempty"`
+	// +optional
+	Materialize *ProcedureRestoreStepMaterialize `json:"materialize,omitempty"`
+	// +kubebuilder:validation:MaxProperties=64
+	// +optional
+	Outputs map[string]ProcedureStepOutputsValue `json:"outputs,omitempty"`
+	// The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
+	// required, and optional requests within them. Without it, the coordinator's defaults apply.
+	// +optional
+	Resources *ProcedureStepResources `json:"resources,omitempty"`
+	// +optional
+	RuntimeRef *ProcedureStepRuntimeRef `json:"runtimeRef,omitempty"`
+	// +optional
+	Stdin *ProcedureStepStdin `json:"stdin,omitempty"`
+	// +optional
+	Stdout *ProcedureStepStdout `json:"stdout,omitempty"`
+	// Directories the tool writes besides /work and /tmp (its configuration it renders, its own temporary files):
+	// each is an empty directory of its own for the step's run, and the rest of its file system stays read-only.
+	// +kubebuilder:validation:MaxItems=8
+	// +listType=set
+	// +optional
+	WritablePaths []ProcedureStepWritablePath `json:"writablePaths,omitempty"`
+}
+
 // ---
 // ProcedureRestoreStepMaterialize puts a versioned object set of the point back, every version under its key with its
 // metadata, each checked against the point's index and the capture's inventory: into a directory of the run volume
-// (work/<name>, the input of later restore steps), or into a bucket of the target (target.<binding>). A restore test
+// (work/<name>, the input of later steps), into a bucket of the target (target.<binding>), or, as an into's step, into
+// the bucket of an into binding (into.<binding>) of the existing store, which must be empty. A restore test
 // into a target bucket writes only a sample of the set (sample) and reads each sampled object back; it reads every
 // other object from the repository, checks it and discards it, so the target needs room for the sample only.
 // +kubebuilder:validation:XValidation:rule=`!has(self.sample) || self.destination.startsWith('target.')`,message=`Only a target bucket takes a sample; a directory of the run volume is the input of later steps and holds the whole set.`
@@ -482,7 +532,7 @@ type ProcedureRestoreStepMaterialize struct {
 	// +kubebuilder:validation:MaxLength=128
 	// +required
 	Artifact string `json:"artifact,omitempty"`
-	// +kubebuilder:validation:Pattern=`^(target\.[a-zA-Z][a-zA-Z0-9_-]*|work/[a-z0-9][a-z0-9-]*)$`
+	// +kubebuilder:validation:Pattern=`^((target|into)\.[a-zA-Z][a-zA-Z0-9_-]*|work/[a-z0-9][a-z0-9-]*)$`
 	// +kubebuilder:validation:MaxLength=256
 	// +required
 	Destination string `json:"destination,omitempty"`

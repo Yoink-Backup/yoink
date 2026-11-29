@@ -85,6 +85,7 @@ type MaterializeJob struct {
 	TargetSecret          string
 	Sample                *worker.Sample
 	Written               string
+	ExistingEmpty         bool
 	RunVolumeClaim        string
 	Deadline              time.Duration
 }
@@ -118,6 +119,9 @@ func (m MaterializeJob) Build() (*batch.Job, error) {
 	}
 	if m.Written != "" {
 		args = append(args, "--written-inventory", m.Written)
+	}
+	if m.ExistingEmpty {
+		args = append(args, "--existing-empty")
 	}
 	if m.Dir != "" || m.Written != "" {
 		mounts = append(mounts, core.VolumeMount{Name: "run", MountPath: "/work", SubPath: "work"})
@@ -198,6 +202,11 @@ func (r *Runner) materializeStep(ctx context.Context, restore *unstructured.Unst
 	if err != nil {
 		return false, err
 	}
+	return r.observeMaterialize(ctx, job, label, m, status)
+}
+
+// observeMaterialize records a materialize Job's state on its step, and once it ended what it checked and wrote.
+func (r *Runner) observeMaterialize(ctx context.Context, job *batch.Job, label string, m materializeAction, status *restoreStatus) (bool, error) {
 	if stepState(*status, label) == "" {
 		setStep(status, label, api.Running, "", r.Now())
 	}

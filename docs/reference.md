@@ -639,7 +639,12 @@ a rollout's health check can require a recent pass.
   default), the same for every drill of a point. It reads each sampled object back whole and compares its bytes and
   metadata; every other object it reads from the repository, checks and discards, so the drill checks the whole set
   while its target holds the sample alone and needs room for it only. A directory of the run volume holds the whole set
-  in every mode. `writtenInventory: /work/<file>` receives the inventory of what the step wrote, in the capture's
+  in every mode. An into's steps (`actions.into`) may materialize a set too, into `into.<binding>`: the bucket of an
+  into binding of the target, whose grant gives a Secret's `endpoint`, `region`, `bucket`, `access-key-id` and
+  `secret-access-key` and nothing else; the Job gets a copy of them it owns, writes the final point's whole set
+  straight into that bucket, which must exist and hold no object (an existing store is never written over), creates
+  no bucket, and checks each object's size and metadata there; its later steps verify the store against its
+  `writtenInventory`. `writtenInventory: /work/<file>` receives the inventory of what the step wrote, in the capture's
   format, which the verify steps compare the destination against. `Restore.status.objectSets` records per step the
   objects and bytes it checked, those it wrote, whether it wrote a sample, its time and its rate, and the step's
   message says the same. The target, its credentials and the

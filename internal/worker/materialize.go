@@ -38,7 +38,8 @@ import (
 // indexes into, and the destination: Dir (a directory of the run volume, empty and the Job's own) or Target.
 // Inventory is the capture's inventory of the set in the fetched point, which the index must cover exactly; Sample
 // makes the step a restore test's, which writes only its sample into Target; Written is a file the step writes the
-// inventory of what it wrote into, for the steps that read the destination back.
+// inventory of what it wrote into, for the steps that read the destination back. ExistingEmpty names a Target of an
+// existing store (an into's): its bucket must exist already and hold no object, and the step creates none.
 type MaterializeInput struct {
 	Point     string
 	Artifact  string
@@ -48,6 +49,8 @@ type MaterializeInput struct {
 	Inventory string
 	Sample    *Sample
 	Written   string
+	// ExistingEmpty: Target is an existing store's bucket, which must be empty.
+	ExistingEmpty bool
 }
 
 // Materialized is what a materialize step did: how many objects and plaintext bytes it read from the repository and
@@ -151,8 +154,17 @@ func (j *Job) destination(ctx context.Context, in MaterializeInput) (func(contex
 	}
 	dst := in.Target.client()
 	dst.HTTP = j.targetHTTP()
-	// a fresh target's object store has no bucket yet: one it made already counts as made
-	if err := dst.CreateBucket(ctx, in.Target.Bucket); err != nil {
+	if in.ExistingEmpty {
+		// an existing store receives the set only while it holds nothing: the step writes over nothing of anyone's
+		empty, err := dst.Empty(ctx, in.Target.Bucket)
+		if err != nil {
+			return nil, nil, fmt.Errorf("the target's bucket: %w", err)
+		}
+		if !empty {
+			return nil, nil, failure.Classed(failure.InvalidDeclaration, errors.New("the target's bucket is not empty"))
+		}
+	} else if err := dst.CreateBucket(ctx, in.Target.Bucket); err != nil {
+		// a fresh target's object store has no bucket yet: one it made already counts as made
 		return nil, nil, fmt.Errorf("the target's bucket: %w", err)
 	}
 	return func(ctx context.Context, o repository.BucketObject) error {

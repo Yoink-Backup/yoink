@@ -13,6 +13,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/failure"
 	"github.com/Yoink-Backup/yoink/internal/repository"
+	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
 	"github.com/Yoink-Backup/yoink/internal/worker"
 )
 
@@ -194,5 +195,27 @@ func TestARestoreKeepsEachObjectsMetadataInItsTarget(t *testing.T) {
 		if o := m.s.p.srv.Object(targetBucket, key); o == nil || !maps.Equal(o.Metadata, want) {
 			t.Errorf("%s: %+v", key, o)
 		}
+	}
+}
+
+// An into writes the whole set into a bucket of an existing store, which must be empty: its key may create no bucket,
+// and a store that holds objects already is no target.
+func TestAnIntoWritesTheWholeSetIntoAnExistingEmptyBucketOnly(t *testing.T) {
+	m := fetchObjects(t, sampleSet())
+	target := m.target()
+	m.s.p.srv.Creators = nil
+	m.s.p.srv.AddBucket(targetBucket, "local", 0, map[string][]string{"target": {s3test.Put, s3test.Get, s3test.List}})
+	in := worker.MaterializeInput{Point: m.point, Artifact: "blobs", Indexes: m.out, Target: target, ExistingEmpty: true,
+		Inventory: filepath.Join(m.dir, "objects.json"), Written: filepath.Join(t.TempDir(), "written.json")}
+	done, err := m.job.Materialize(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if index := m.index(t).Objects; done.Written != len(index) || len(m.s.p.srv.Keys(targetBucket)) != len(index) || done.Sampled {
+		t.Fatalf("the whole set: %+v", done)
+	}
+	in.Written = filepath.Join(t.TempDir(), "again.json")
+	if _, err := m.job.Materialize(context.Background(), in); failure.ClassOf(err) != failure.InvalidDeclaration || !strings.Contains(err.Error(), "not empty") {
+		t.Fatalf("a bucket that holds objects already: %v", err)
 	}
 }

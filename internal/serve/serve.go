@@ -281,6 +281,7 @@ func runWorker(ctx context.Context, args []string, log *slog.Logger, version str
 	sample := fs.Bool("sample", false, "a restore test's materialize step: write only a sample of the set into the target, check every object")
 	sampleObjects := fs.Int("sample-objects", worker.DefaultSample.MaxObjects, "the objects a sample adds beyond one of each form")
 	sampleBytes := fs.Int64("sample-bytes", worker.DefaultSample.MaxBytes, "the bytes of the objects a sample adds beyond one of each form")
+	existingEmpty := fs.Bool("existing-empty", false, "a materialize step's target is an existing store's bucket, which must be empty (an into's)")
 	objectWorkers := fs.Int("object-workers", worker.DefaultObjectWorkers, "how many objects a seal or a materialize moves at once")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
@@ -299,7 +300,7 @@ func runWorker(ctx context.Context, args []string, log *slog.Logger, version str
 	case "fetch":
 		return fetchPoint(ctx, job, *recoveryPoint, *point, *fetchOut)
 	}
-	in := worker.MaterializeInput{Point: *recoveryPoint, Artifact: *artifact, Indexes: *fetchOut, Dir: *materializeDir, Inventory: *inventory, Written: *written}
+	in := worker.MaterializeInput{Point: *recoveryPoint, Artifact: *artifact, Indexes: *fetchOut, Dir: *materializeDir, Inventory: *inventory, Written: *written, ExistingEmpty: *existingEmpty}
 	if *sample {
 		in.Sample = &worker.Sample{MaxObjects: *sampleObjects, MaxBytes: *sampleBytes}
 	}
