@@ -699,8 +699,9 @@ func (r *Runner) recoveryService(ctx context.Context, c enrollment.CaptureCatalo
 	return nil, fmt.Errorf("the point's catalog froze no %s %s", ref.Kind, ref.Name)
 }
 
-// serviceImage is the image of the runtime a recovery service of kind runs: as the point's catalog froze it, else (a
-// point frozen before services' runtimes were) the live ClusterBackupRuntime, or BackupRuntime of the namespace.
+// serviceImage is the image of the runtime a recovery service of kind runs: as the point's catalog froze it, unless the
+// live runtime of its kind and name declares that image replaced, else (a point frozen before services' runtimes were)
+// the live ClusterBackupRuntime, or BackupRuntime of the namespace.
 func (r *Runner) serviceImage(ctx context.Context, c enrollment.CaptureCatalog, ns, kind string, svc ServiceSpec) (string, error) {
 	ref := svc.RuntimeRef
 	if ref.Name == "" {
@@ -717,6 +718,18 @@ func (r *Runner) serviceImage(ctx context.Context, c enrollment.CaptureCatalog, 
 	for _, frozen := range c.Runtimes {
 		if frozen != nil && frozen.GetKind() == ref.Kind && frozen.GetName() == ref.Name && frozen.GetNamespace() == runtimeNS {
 			rt = frozen
+		}
+	}
+	if rt != nil {
+		// the live runtime that declares the frozen image replaced, as for the point's steps
+		replacements, err := r.runtimeReplacements(ctx, enrollment.CaptureCatalog{Runtimes: []*unstructured.Unstructured{rt}})
+		if err != nil {
+			return "", err
+		}
+		for key, rp := range replacements {
+			if key.Kind == rt.GetKind() && key.Name == rt.GetName() && key.Namespace == rt.GetNamespace() && rp.Runtime != nil {
+				rt = rp.Runtime
+			}
 		}
 	}
 	if rt == nil {

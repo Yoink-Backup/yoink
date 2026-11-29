@@ -118,14 +118,14 @@ func TestARecoveryServiceRefusesARuntimeWithAdditions(t *testing.T) {
 	var svc ServiceSpec
 	svc.RuntimeRef.Kind, svc.RuntimeRef.Name = "ClusterBackupRuntime", "server"
 	c := enrollment.CaptureCatalog{Runtimes: []*unstructured.Unstructured{rt}}
-	if image, err := (&Runner{}).serviceImage(t.Context(), c, "shop", "ClusterRecoveryService", svc); err != nil || image != "registry.example/pg@"+runtimeDigest {
+	if image, err := (&Runner{Platform: dynfakeWith(t)}).serviceImage(t.Context(), c, "shop", "ClusterRecoveryService", svc); err != nil || image != "registry.example/pg@"+runtimeDigest {
 		t.Fatalf("%q %v", image, err)
 	}
 	for _, field := range []string{"tools", "files", "path"} {
 		with := rt.DeepCopy()
 		with.Object["spec"].(map[string]any)[field] = []any{"x"}
 		c := enrollment.CaptureCatalog{Runtimes: []*unstructured.Unstructured{with}}
-		if _, err := (&Runner{}).serviceImage(t.Context(), c, "shop", "ClusterRecoveryService", svc); err == nil {
+		if _, err := (&Runner{Platform: dynfakeWith(t)}).serviceImage(t.Context(), c, "shop", "ClusterRecoveryService", svc); err == nil {
 			t.Errorf("a service runs a runtime with %s", field)
 		}
 	}

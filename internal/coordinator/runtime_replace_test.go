@@ -147,3 +147,33 @@ func TestAReplacementIsItsRuntimesOwnAndProjected(t *testing.T) {
 		}
 	}
 }
+
+// A recovery service of a point runs the image its catalog froze, unless the live runtime of the same kind and name
+// declares that image replaced: then it runs the live runtime's image, as the point's steps do, so a replaced image
+// need not stay available for its points' services.
+func TestARecoveryServiceRunsTheImageThatReplacesItsFrozenOne(t *testing.T) {
+	frozen := object(g, "ClusterBackupRuntime", "", "postgres-client", map[string]any{"image": map[string]any{
+		"digest": frozenClient, "platform": "linux/amd64", "sources": []any{map[string]any{"registry": "registry.example/pg-old"}},
+	}})
+	var svc ServiceSpec
+	svc.RuntimeRef.Kind, svc.RuntimeRef.Name = "ClusterBackupRuntime", "postgres-client"
+	c := enrollment.CaptureCatalog{Runtimes: []*unstructured.Unstructured{frozen}}
+	for name, tc := range map[string]struct {
+		live *unstructured.Unstructured
+		want string
+	}{
+		"replaced":     {liveClient(frozenClient), "registry.example/pg-fixed@" + fixedClient},
+		"not replaced": {liveClient(), "registry.example/pg-old@" + frozenClient},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := &Runner{Platform: dynfakeWith(t, tc.live)}
+			if image, err := r.serviceImage(t.Context(), c, "shop", "ClusterRecoveryService", svc); err != nil || image != tc.want {
+				t.Fatalf("%q %v", image, err)
+			}
+		})
+	}
+	// without a live runtime the frozen image runs
+	if image, err := (&Runner{Platform: dynfakeWith(t)}).serviceImage(t.Context(), c, "shop", "ClusterRecoveryService", svc); err != nil || image != "registry.example/pg-old@"+frozenClient {
+		t.Fatalf("%q %v", image, err)
+	}
+}

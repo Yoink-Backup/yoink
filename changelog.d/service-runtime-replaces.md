@@ -1,0 +1,1 @@
+- A point's recovery services run the image of a runtime that declares their frozen image replaced (`spec.replaces`), as its steps do, so a replaced image need not stay available.

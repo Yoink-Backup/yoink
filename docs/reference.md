@@ -566,7 +566,8 @@ a rollout's health check can require a recent pass.
   restore-test`; restore admission accepts drills from the coordinator's identity (`restore-admission --scheduler`).
   A person's drill runs the same way. A point's steps run the runtimes its catalog froze, unless the runtime of the same
   kind, name and namespace now declares a frozen image replaced (`spec.replaces`: `digest`, `reason`, for an image with a
-  defect found later): then they run that runtime's image, and each step records it in `status.steps[].runtime`.
+  defect found later): then they run that runtime's image, and each step records it in `status.steps[].runtime`; the
+  point's recovery services run the replacing image too.
   The coordinator reads the point's frozen catalog from the broker (`/v1/catalog`,
   its own identity only), and a fetch Job as `yoink-fetch` restores the point onto a Restore-owned run volume: the
   broker grants the point only while an unfinished Restore of the DataSet names it, and the fetch checks the manifest,
