@@ -1,0 +1,1 @@
+- One Backup of a DataSet runs at a time: a person's request or any other Backup that would start beside a running one of the same DataSet waits, naming that run in its status message, and starts once it ended; the older of two unstarted Backups goes first.
