@@ -19,7 +19,7 @@ func TestThisBuildAcceptsTheChartsDeployment(t *testing.T) {
 	}
 	image := "ghcr.io/yoink-backup/yoink@sha256:" + strings.Repeat("1", 64)
 	var out, stderr bytes.Buffer
-	cmd := exec.Command(helm, "template", "yoink", "deploy/charts/yoink", "-n", "yoink",
+	cmd := exec.Command(helm, "template", "yoink", "deploy/charts/yoink", "-n", "yoink", "--kube-version", "1.37.0",
 		"-f", "deploy/charts/yoink/ci/example-values.yaml", "-f", "procedures/postgres/values.yaml", "-f", "procedures/object-sets/values.yaml",
 		"--set", "web.enableJobs=true",
 		"--set", "procedureCatalog.sharedRuntimes.postgres-client.image.digest=sha256:"+strings.Repeat("3", 64),

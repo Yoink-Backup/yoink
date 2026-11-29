@@ -18,6 +18,10 @@ import (
 
 const chartDir = "../../deploy/charts/yoink"
 
+// kubeVersion is the Kubernetes version the chart renders for, the envtest API server's (scripts/fetch_tools.py), since
+// a helm built without its release flags assumes an old one
+const kubeVersion = "1.37.0"
+
 // object is one rendered object, as generic JSON.
 type object = map[string]any
 
@@ -33,7 +37,7 @@ func helm(t *testing.T) string {
 // render renders the chart with its example values and sets, each a --set value or -f and a values file.
 func render(t *testing.T, sets ...string) []object {
 	t.Helper()
-	args := []string{"template", "yoink", chartDir, "-n", "yoink", "-f", chartDir + "/ci/example-values.yaml"}
+	args := []string{"template", "yoink", chartDir, "-n", "yoink", "--kube-version", kubeVersion, "-f", chartDir + "/ci/example-values.yaml"}
 	for i := 0; i < len(sets); i++ {
 		if sets[i] == "-f" {
 			args = append(args, "-f", sets[i+1])
@@ -182,7 +186,7 @@ func TestEveryImageIsPinnedByDigest(t *testing.T) {
 }
 
 func TestAMissingDigestFails(t *testing.T) {
-	out, err := exec.Command(helm(t), "template", "yoink", chartDir, "-f", chartDir+"/ci/example-values.yaml", "--set", "image.digest=").CombinedOutput()
+	out, err := exec.Command(helm(t), "template", "yoink", chartDir, "--kube-version", kubeVersion, "-f", chartDir+"/ci/example-values.yaml", "--set", "image.digest=").CombinedOutput()
 	if err == nil || !strings.Contains(string(out), "image.digest") {
 		t.Fatalf("rendered without a digest: %v %s", err, out)
 	}
@@ -204,7 +208,7 @@ func TestAnEmptyIsolationListFails(t *testing.T) {
 		if err := os.WriteFile(values, []byte(c.values), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		args := []string{"template", "yoink", chartDir, "-f", chartDir + "/ci/example-values.yaml", "-f", values,
+		args := []string{"template", "yoink", chartDir, "--kube-version", kubeVersion, "-f", chartDir + "/ci/example-values.yaml", "-f", values,
 			"--set", "networkPolicy.provider=" + c.provider}
 		out, err := exec.Command(helm(t), args...).CombinedOutput()
 		if err == nil || !strings.Contains(string(out), c.empty+":") {

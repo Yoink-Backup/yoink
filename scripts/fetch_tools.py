@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Fetch the chart tests' tools, each pinned by version and checksum: helm, which renders the chart, and the envtest
-binaries kube-apiserver and etcd, against which internal/chart applies every rendered CRD (KUBEBUILDER_ASSETS).
+"""Fetch the chart tests' tools, each pinned by version and checksum: the envtest binaries kube-apiserver and etcd,
+against which internal/chart applies every rendered CRD (KUBEBUILDER_ASSETS). helm, which renders the chart, is built
+from its Go module instead (tools/helm: go install -C tools/helm helm.sh/helm/v3/cmd/helm).
 
-Each tool comes from its project's download site, or from a mirror of it that the hosting names: HELM_BASE_URL for
-get.helm.sh and ENVTEST_BASE_URL for the release downloads of controller-tools. An archive whose checksum differs
-from the pinned one is refused before anything of it is unpacked.
+Each tool comes from its project's download site, or from a mirror of it that the hosting names: ENVTEST_BASE_URL for
+the release downloads of controller-tools. An archive whose checksum differs from the pinned one is refused before
+anything of it is unpacked.
 
-The tools land in --dir: helm and envtest/ with kube-apiserver and etcd. The exit code is 1 when a download fails or a
+The tools land in --dir: envtest/ with kube-apiserver and etcd. The exit code is 1 when a download fails or a
 checksum differs, 0 otherwise.
 
 Usage: scripts/fetch_tools.py [--dir .cache/tools]
@@ -45,14 +46,6 @@ class Tool:
 
 
 TOOLS = (
-    Tool(
-        "HELM_BASE_URL",
-        "https://get.helm.sh",
-        "helm-v3.18.4-linux-amd64.tar.gz",
-        "sha256",
-        "f8180838c23d7c7d797b208861fecb591d9ce1690d8704ed1e4cb8e2add966c1",
-        {"linux-amd64/helm": "helm"},
-    ),
     Tool(
         "ENVTEST_BASE_URL",
         "https://github.com/kubernetes-sigs/controller-tools/releases/download",

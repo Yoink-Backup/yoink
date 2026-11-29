@@ -161,9 +161,9 @@ jobs:
       - name: pytest
         run: pytest -n 2 tests/browser
 
-  # the chart's lint and its tests (internal/chart), which render it with helm for every isolation provider
   # the chart's lint and tests (internal/chart, the root package's deployment check): helm renders it for every isolation
-  # provider, and a real kube-apiserver (envtest) takes every CRD and the chart's own objects
+  # provider, and a real kube-apiserver (envtest) takes every CRD and the chart's own objects. helm is built from its Go
+  # module, pinned in tools/helm/go.sum, into the image's /go/bin, which is on its PATH
   chart:
     runs-on: ubuntu-24.04
     container: golang:1.27.4@sha256:5f1b98fa02fe396ebce2a0227a0e08309e11792915b9dd2e1f71053d7e7e6666
@@ -171,12 +171,12 @@ jobs:
       KUBEBUILDER_ASSETS: ${{ github.workspace }}/.cache/tools/envtest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: helm and the envtest binaries, pinned by checksum
+      - name: helm, from its Go module
+        run: go install -C tools/helm helm.sh/helm/v3/cmd/helm
+      - name: the envtest binaries, pinned by checksum
         run: python3 scripts/fetch_tools.py --dir .cache/tools
-      - name: helm on the path
-        run: echo "$GITHUB_WORKSPACE/.cache/tools" >> "$GITHUB_PATH"
       - name: helm lint
-        run: helm lint --strict deploy/charts/yoink -f deploy/charts/yoink/ci/example-values.yaml
+        run: helm lint --strict --kube-version 1.37.0 deploy/charts/yoink -f deploy/charts/yoink/ci/example-values.yaml
       - name: the chart's tests
         run: go test -count=1 ./internal/chart
       - name: the build accepts the chart's deployment
