@@ -164,6 +164,28 @@ func (r *Runner) abandonSeal(ctx context.Context, backup *unstructured.Unstructu
 	return r.revokeObjectSets(ctx, backup, seal, sets)
 }
 
+// sealJobName is the name of a run's seal Job and of its ConfigMap.
+func sealJobName(backup metav1.Object) string { return fmt.Sprintf("yk-%.12s-seal", backup.GetUID()) }
+
+// removeSeal removes a stopped run's seal Job, whether or not its start was recorded, and every credential copy made
+// for it: the copies are numbered from 0, so the first one missing ends them.
+func (r *Runner) removeSeal(ctx context.Context, backup *unstructured.Unstructured) error {
+	ns, seal := backup.GetNamespace(), sealJobName(backup)
+	background := metav1.DeletePropagationBackground
+	if err := ignoreGone(r.Kube.BatchV1().Jobs(ns).Delete(ctx, seal, metav1.DeleteOptions{PropagationPolicy: &background})); err != nil {
+		return err
+	}
+	for i := 0; ; i++ {
+		err := r.Kube.CoreV1().Secrets(ns).Delete(ctx, objectSetSecret(seal, i), metav1.DeleteOptions{})
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
 // revokeObjectSets removes a finished seal's credential copies.
 func (r *Runner) revokeObjectSets(ctx context.Context, backup *unstructured.Unstructured, seal string, sets []sealObjectSet) error {
 	for i := range sets {

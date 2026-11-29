@@ -548,20 +548,6 @@ func (e *env) get() *unstructured.Unstructured {
 	return b
 }
 
-func TestAStopOnceEveryCaptureStepSucceededLetsTheSealFinish(t *testing.T) {
-	e := newEnv(t)
-	b := e.get()
-	b.Object["status"] = map[string]any{"phase": PhaseCaptured, "catalog": "sha256:" + strings.Repeat("0", 64)}
-	if _, err := e.platform.Resource(Backups).Namespace("shop").UpdateStatus(t.Context(), b, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	e.stopBackup("too late")
-	_ = e.reconcile()
-	if s := e.status(); s.Phase == PhaseStopped {
-		t.Fatalf("a captured run seals its point: the seal may have committed it already: %+v", s)
-	}
-}
-
 func TestAPersonsBackupBecomesItsDataSetsChild(t *testing.T) {
 	e := newEnv(t)
 	if err := e.reconcile(); err != nil {

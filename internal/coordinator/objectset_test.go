@@ -217,3 +217,89 @@ func TestASealWhoseObjectSetCannotBeGrantedLeavesNoJobAndNoCredential(t *testing
 		})
 	}
 }
+
+// stopSeal starts the fixture's seal and then asks for the Backup's stop; it returns the seal Job's name.
+func stopSeal(t *testing.T, r *Runner, current func() *unstructured.Unstructured, before func(job string)) string {
+	t.Helper()
+	for range 3 {
+		if err := r.Reconcile(t.Context(), current()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var s RunStatus
+	if err := api.Decode(current().Object, &s, "status"); err != nil || len(s.Steps) != 1 || s.Steps[0].Phase != "seal" || s.Steps[0].State != StepReleased {
+		t.Fatalf("the seal must run: %+v %v", s, err)
+	}
+	job := s.Steps[0].Job
+	if before != nil {
+		before(job)
+	}
+	b := current()
+	_ = unstructured.SetNestedField(b.Object, map[string]any{"requestedBy": "oidc:jdoe", "reason": "duplicate"}, "spec", "stop")
+	if _, err := r.Platform.Resource(Backups).Namespace("shop").Update(t.Context(), b, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	return job
+}
+
+// A stop of a Backup whose seal runs ends the run: the seal Job and its credential copies go, no point is recorded and
+// no new seal Job is made. The objects the seal stored stay in the repository for the next run to reuse.
+func TestAStopWhileTheSealRunsEndsTheRunWithoutAPoint(t *testing.T) {
+	r, kube, current := objectSetFixture(t, sourceBucketBinding())
+	job := stopSeal(t, r, current, nil)
+	for range 2 {
+		if err := r.Reconcile(t.Context(), current()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var s RunStatus
+	if err := api.Decode(current().Object, &s, "status"); err != nil {
+		t.Fatal(err)
+	}
+	if s.Phase != PhaseStopped || s.Reason != string(failure.Stopped) || s.Point != nil || s.FinishedAt == nil {
+		t.Fatalf("the run is stopped without a point: %+v", s)
+	}
+	if st := s.Steps[0]; st.State != StepStopped || st.Message != "stopped by oidc:jdoe" {
+		t.Fatalf("the seal step ends as stopped: %+v", st)
+	}
+	if jobs, _ := kube.BatchV1().Jobs("shop").List(t.Context(), metav1.ListOptions{}); len(jobs.Items) != 0 {
+		t.Fatalf("the seal Job is removed and not made again: %d Jobs", len(jobs.Items))
+	}
+	if _, err := kube.CoreV1().Secrets("shop").Get(t.Context(), job+"-objects-0", metav1.GetOptions{}); err == nil {
+		t.Fatal("the seal's credential copy ends with the stop")
+	}
+	if _, err := kube.CoreV1().PersistentVolumeClaims("shop").Get(t.Context(), runVolumeName(current()), metav1.GetOptions{}); err == nil {
+		t.Fatal("the run volume is removed")
+	}
+}
+
+// A seal whose Job finished before the stop was seen has committed its point already: the run records that point
+// rather than claiming it was stopped.
+func TestAStopAfterTheSealCommittedRecordsThePoint(t *testing.T) {
+	r, kube, current := objectSetFixture(t, sourceBucketBinding())
+	stopSeal(t, r, current, func(name string) {
+		job, err := kube.BatchV1().Jobs("shop").Get(t.Context(), name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		job.Status.Conditions = []batch.JobCondition{{Type: batch.JobComplete, Status: core.ConditionTrue}}
+		_, _ = kube.BatchV1().Jobs("shop").UpdateStatus(t.Context(), job, metav1.UpdateOptions{})
+		raw, _ := json.Marshal(map[string]any{"result": map[string]any{"id": "sha256:" + strings.Repeat("9", 64), "run": "20261127t120000z", "bytes": 1}})
+		if _, err := kube.CoreV1().Pods("shop").Create(t.Context(), &core.Pod{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: name + "-pod", Labels: podLabels(job)},
+			Status:     core.PodStatus{ContainerStatuses: []core.ContainerStatus{{Name: "seal", State: core.ContainerState{Terminated: &core.ContainerStateTerminated{Message: string(raw)}}}}},
+		}, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err := r.Reconcile(t.Context(), current()); err != nil {
+		t.Fatal(err)
+	}
+	var s RunStatus
+	if err := api.Decode(current().Object, &s, "status"); err != nil {
+		t.Fatal(err)
+	}
+	if s.Phase != PhaseSucceeded || s.Point == nil {
+		t.Fatalf("a committed point is recorded: %+v", s)
+	}
+}

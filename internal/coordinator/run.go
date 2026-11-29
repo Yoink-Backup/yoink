@@ -197,10 +197,16 @@ func (r *Runner) Reconcile(ctx context.Context, backup *unstructured.Unstructure
 	if err := r.adopt(ctx, backup, spec.DataSetRef.Name); err != nil {
 		return err
 	}
-	// a stop ends a run that is still capturing; once every capture step succeeded the seal Job may have committed the
-	// point already, so it finishes and records the point
-	if spec.Stop != nil && status.Phase != PhaseCaptured {
-		return r.stop(ctx, backup, status, *spec.Stop)
+	// a stop ends a run in any phase, unless its seal Job has finished and so may have committed the point: then the run
+	// records it
+	if spec.Stop != nil {
+		committed, err := r.sealFinished(ctx, backup, status)
+		if err != nil {
+			return err
+		}
+		if !committed {
+			return r.stop(ctx, backup, status, *spec.Stop)
+		}
 	}
 	ns := backup.GetNamespace()
 	if status.Phase == "" {
@@ -972,14 +978,36 @@ func (r *Runner) adopt(ctx context.Context, backup *unstructured.Unstructured, d
 	return nil
 }
 
-// stop honours a person's stop of a Backup that is still capturing: it removes the Jobs of the steps that were prepared or running and
-// their credential copies, then the run's Pods and volume, ends those steps as stopped and records the run as Stopped
-// by the person. Nothing runs again: a stopped run is final.
+// sealFinished tells whether a captured run's seal Job has finished successfully, so its point may be committed.
+func (r *Runner) sealFinished(ctx context.Context, backup *unstructured.Unstructured, status RunStatus) (bool, error) {
+	if status.Phase != PhaseCaptured {
+		return false, nil
+	}
+	job, err := r.Kube.BatchV1().Jobs(backup.GetNamespace()).Get(ctx, sealJobName(backup), metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	finished, failed := jobDone(job)
+	return finished && !failed, nil
+}
+
+// stop honours a person's stop of a Backup in any phase: it removes the Jobs of the steps that were prepared or
+// running, the seal Job, and their credential copies, then the run's Pods and volume, ends those steps as stopped and
+// records the run as Stopped by the person, without a point. Nothing runs again: a stopped run is final. Objects a
+// seal stored already stay in the repository, where the next run's seal reuses them.
 func (r *Runner) stop(ctx context.Context, backup *unstructured.Unstructured, status RunStatus, stop api.RunStop) error {
 	ns := backup.GetNamespace()
 	background := metav1.DeletePropagationBackground
 	now := r.Now()
 	r.keepEndingLogs(ctx, backup, status.Steps)
+	if status.Phase == PhaseCaptured {
+		if err := r.removeSeal(ctx, backup); err != nil {
+			return err
+		}
+	}
 	for i := range status.Steps {
 		step := &status.Steps[i]
 		if step.State != StepPrepared && step.State != StepReleased {
@@ -1049,7 +1077,7 @@ func (r *Runner) writeStatus(ctx context.Context, backup *unstructured.Unstructu
 // the Backup is deleted.
 func (r *Runner) seal(ctx context.Context, backup *unstructured.Unstructured, dataSet string, c enrollment.CaptureCatalog, catalog []byte, status RunStatus) error {
 	ns := backup.GetNamespace()
-	name := fmt.Sprintf("yk-%.12s-seal", backup.GetUID())
+	name := sealJobName(backup)
 	no := false
 	if _, _, err := getOrCreate(ctx, r.Kube.CoreV1().ServiceAccounts(ns), &core.ServiceAccount{
 		ObjectMeta: metav1.ObjectMeta{Name: SealAccount, Namespace: ns, Labels: map[string]string{api.Key("component"): "seal"}}, AutomountServiceAccountToken: &no,
