@@ -78,6 +78,17 @@ spec:
             - {{ printf "--listen=:%v" .port | quote }}
             # a procedure point's frozen catalog (POST /v1/catalog), served to the coordinator's ServiceAccount only
             - {{ printf "--coordinator=%s/yoink-coordinator" $.Release.Namespace | quote }}
+            {{- if include "yoink.copySources" $ }}
+            # the copied buckets' recipients (GET /v1/recipients), served to the copier's ServiceAccount only
+            - {{ printf "--copier=%s/backup-copier" $.Release.Namespace | quote }}
+            {{- end }}
+            {{- with include "yoink.drillDataSets" $ | fromJsonArray }}
+            # the drilled data sets' keys and their records' grants, for their restore tests (templates/copier-reader.yaml)
+            - {{ printf "--drill=%s/backup-drill" $.Release.Namespace | quote }}
+            {{- range . }}
+            - {{ printf "--drill-data-set=%s" . | quote }}
+            {{- end }}
+            {{- end }}
           ports: [{ name: http, containerPort: {{ .port }} }]
           readinessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 10 }
           livenessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 30, failureThreshold: 5 }

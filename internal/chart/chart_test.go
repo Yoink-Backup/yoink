@@ -2,9 +2,7 @@ package chart
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -536,25 +534,58 @@ func container(t *testing.T, spec any, field, name string) any {
 	return nil
 }
 
-// TestTheCopierOnlyCopiesPoints: platform.json holds the cluster's part of the placement and nothing else, the copier
-// runs with its configuration, its keys, its budget and its object workers and holds no broker token, and the broker
-// serves the coordinator alone; no drill account or restore-test CronJob of the copier renders.
-func TestTheCopierOnlyCopiesPoints(t *testing.T) {
-	objects := render(t)
-	var platform map[string]any
-	if err := json.Unmarshal([]byte(dig(named(t, objects, "ConfigMap", "backup-platform"), "data", "platform.json").(string)), &platform); err != nil {
-		t.Fatal(err)
-	}
-	if keys := slices.Sorted(maps.Keys(platform)); !slices.Equal(keys, []string{"captureSite", "cluster", "copyBudgetSeconds", "defaultTier", "objectsClass"}) {
-		t.Errorf("platform.json keys %v", keys)
+const sources = chartDir + "/ci/copy-sources-values.yaml"
+
+// TestTheCopySourcesReachTheCopierAndTheBroker: other writers' buckets go into platform.json, the copier asks the broker
+// for their recipients with its token, and the broker names them to the copier's ServiceAccount only and hands the
+// drill's ServiceAccount the keys of the data sets whose restore tests run.
+func TestTheCopySourcesReachTheCopierAndTheBroker(t *testing.T) {
+	objects := render(t, "-f", sources)
+	platform := dig(named(t, objects, "ConfigMap", "backup-platform"), "data", "platform.json").(string)
+	for _, want := range []string{
+		`"archiveBuckets":[{"dataSet":"archive","namespace":"logs","prefix":"events/","tier":"log-archive"}]`,
+		`"snapshotRepositories":[{"dataSet":"snapshots","latest":"index.latest","namespace":"search","prefix":"snapshots/","tier":"search-snapshots"}]`,
+	} {
+		if !strings.Contains(platform, want) {
+			t.Errorf("platform.json %s lacks %s", platform, want)
+		}
 	}
 	copier := dig(named(t, objects, "CronJob", "backup-copier"), "spec", "jobTemplate", "spec", "template", "spec")
-	want := []string{"copier", "--config=/etc/yoink/platform.json", "--key-dir=/etc/yoink/copier", "--budget=3000s", "--object-workers=2"}
-	if got := args(t, container(t, copier, "containers", "copier"), "args"); !slices.Equal(got, want) {
+	if got := args(t, container(t, copier, "containers", "copier"), "args"); !slices.Contains(got, "--broker=http://backup-broker.yoink.svc:8080") ||
+		!slices.Contains(got, "--token-file=/var/run/secrets/backup-broker/token") {
 		t.Errorf("copier args %v", got)
 	}
-	if volumes, _ := dig(copier, "volumes").([]any); len(volumes) != 2 {
-		t.Errorf("copier volumes %v", volumes)
+	if dig(copier, "volumes", 2, "projected", "sources", 0, "serviceAccountToken", "audience") != "backup-broker" {
+		t.Errorf("copier volumes %v", dig(copier, "volumes"))
+	}
+	broker := dig(named(t, objects, "Deployment", "backup-broker"), "spec", "template", "spec")
+	got := args(t, container(t, broker, "containers", "broker"), "args")
+	for _, want := range []string{"--copier=yoink/backup-copier", "--drill=yoink/backup-drill", "--drill-data-set=logs/archive", "--drill-data-set=search/snapshots"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("broker args %v lack %s", got, want)
+		}
+	}
+	named(t, objects, "ServiceAccount", "backup-drill")
+	subjects, _ := dig(named(t, objects, "ClusterRoleBinding", "yoink-placement-read"), "subjects").([]any)
+	if len(subjects) != 3 || dig(subjects, 2, "name") != "backup-drill" {
+		t.Errorf("yoink-placement-read subjects %v", subjects)
+	}
+}
+
+// TestWithoutCopySourcesNothingAsksTheBroker: without other writers' buckets the copier holds no broker token and the
+// broker names no copier and no drill.
+func TestWithoutCopySourcesNothingAsksTheBroker(t *testing.T) {
+	objects := render(t)
+	for _, o := range objects {
+		if o["kind"] == "ServiceAccount" && dig(o, "metadata", "name") == "backup-drill" {
+			t.Error("a drill ServiceAccount without restore tests")
+		}
+	}
+	copier := dig(named(t, objects, "CronJob", "backup-copier"), "spec", "jobTemplate", "spec", "template", "spec")
+	for _, a := range args(t, container(t, copier, "containers", "copier"), "args") {
+		if strings.HasPrefix(a, "--broker") || strings.HasPrefix(a, "--token-file") {
+			t.Errorf("copier arg %s", a)
+		}
 	}
 	broker := dig(named(t, objects, "Deployment", "backup-broker"), "spec", "template", "spec")
 	for _, a := range args(t, container(t, broker, "containers", "broker"), "args") {
@@ -562,15 +593,70 @@ func TestTheCopierOnlyCopiesPoints(t *testing.T) {
 			t.Errorf("broker arg %s", a)
 		}
 	}
-	for _, o := range objects {
-		name, _ := dig(o, "metadata", "name").(string)
-		if name == "backup-drill" || strings.HasSuffix(name, "-restore-test") {
-			t.Errorf("%s %s renders", o["kind"], name)
+}
+
+// TestTheArchiveRestoreTestDrillsEveryArchiveBucket: one CronJob runs archive-drill with the reader's key and the drill's
+// token.
+func TestTheArchiveRestoreTestDrillsEveryArchiveBucket(t *testing.T) {
+	spec := dig(named(t, render(t, "-f", sources), "CronJob", "backup-archive-restore-test"), "spec", "jobTemplate", "spec", "template", "spec")
+	if dig(spec, "serviceAccountName") != "backup-drill" {
+		t.Errorf("account %v", dig(spec, "serviceAccountName"))
+	}
+	want := []string{"archive-drill", "--config=/etc/yoink/platform.json", "--key-dir=/etc/yoink/reader",
+		"--broker=http://backup-broker.yoink.svc:8080", "--token-file=/var/run/secrets/backup-broker/token"}
+	if got := args(t, container(t, spec, "containers", "drill"), "args"); !slices.Equal(got, want) {
+		t.Errorf("args %v", got)
+	}
+	if dig(spec, "volumes", 1, "secret", "secretName") != "yoink-reader-key" {
+		t.Errorf("volumes %v", dig(spec, "volumes"))
+	}
+}
+
+// TestTheSnapshotRestoreTestRunsTheEngineBesideTheFetch: a snapshot repository's restore test fetches the newest point's
+// metadata and smallest index of its tier's plan, starts the engine as a native sidecar on the fetched files, runs the
+// check, which the chart ships, and records its result.
+func TestTheSnapshotRestoreTestRunsTheEngineBesideTheFetch(t *testing.T) {
+	objects := render(t, "-f", sources)
+	spec := dig(named(t, objects, "CronJob", "backup-search-restore-test"), "spec", "jobTemplate", "spec", "template", "spec")
+	fetch := args(t, container(t, spec, "initContainers", "fetch"), "args")
+	for _, want := range []string{"point-files", "--data-set=search/snapshots", "--tier=search-snapshots", "--to=/work/files",
+		"--state=/work/state.json", "--top=snapshots/", "--smallest=snapshots/indices/"} {
+		if !slices.Contains(fetch, want) {
+			t.Errorf("fetch args %v lack %s", fetch, want)
 		}
 	}
-	subjects, _ := dig(named(t, objects, "ClusterRoleBinding", "yoink-placement-read"), "subjects").([]any)
-	if len(subjects) != 2 {
-		t.Errorf("yoink-placement-read subjects %v", subjects)
+	engine := container(t, spec, "initContainers", "search")
+	if dig(engine, "restartPolicy") != "Always" || dig(engine, "env", 2, "value") != "/work/files/snapshots" {
+		t.Errorf("engine %v", engine)
+	}
+	check := args(t, container(t, spec, "initContainers", "check"), "command")
+	if want := []string{"python3", "/scripts/snapshot_restore_check.py", "--repository=/work/files/snapshots", "--result=/work/result.json"}; !slices.Equal(check, want) {
+		t.Errorf("check command %v", check)
+	}
+	record := args(t, container(t, spec, "containers", "record"), "args")
+	for _, want := range []string{"point-record", "--data-set=search/snapshots", "--tier=search-snapshots", "--result=/work/result.json"} {
+		if !slices.Contains(record, want) {
+			t.Errorf("record args %v lack %s", record, want)
+		}
+	}
+	script, _ := dig(named(t, objects, "ConfigMap", "backup-search-restore-test"), "data", "snapshot_restore_check.py").(string)
+	if !strings.Contains(script, "def main(") {
+		t.Errorf("the check's script %q", script)
+	}
+}
+
+// TestACopySourceNeedsItsTierAndARestoreTestItsEngine: a source without its tier, or a snapshot repository's restore test
+// without its engine's image, fails the render and names the value.
+func TestACopySourceNeedsItsTierAndARestoreTestItsEngine(t *testing.T) {
+	for set, want := range map[string]string{
+		"copier.archiveBuckets[0].tier=":                               "copier.archiveBuckets.tier",
+		"copier.snapshotRepositories.search.restoreTest.engine.image=": "copier.snapshotRepositories.search.restoreTest.engine.image",
+	} {
+		args := []string{"template", "yoink", chartDir, "--kube-version", kubeVersion, "-f", chartDir + "/ci/example-values.yaml", "-f", sources, "--set", set}
+		out, err := exec.Command(helm(t), args...).CombinedOutput()
+		if err == nil || !strings.Contains(string(out), want) {
+			t.Errorf("rendered with %s: %v %s", set, err, out)
+		}
 	}
 }
 

@@ -148,9 +148,73 @@ items:
 {{- end }}
 {{- end -}}
 
-{{- /* platform.json of the copier and the reader (internal/config): the cluster, the capture site, the tier of a point
-whose tier is gone, the store class of the objects that points reference and the copier's delay budget per write. Every
-store, bucket and endpoint comes from the placement's kinds, which they read from the API server. */ -}}
+{{- /* The archive buckets of copier.archiveBuckets, each checked, as JSON: the program's archiveBuckets (internal/config). */ -}}
+{{- define "yoink.archiveBuckets" -}}
+{{- $out := list }}
+{{- range .Values.copier.archiveBuckets }}
+{{- $b := dict
+    "namespace" (required "copier.archiveBuckets.namespace: the data set's namespace" .namespace)
+    "dataSet" (required "copier.archiveBuckets.dataSet: the data set's name" .dataSet)
+    "tier" (required "copier.archiveBuckets.tier: the tier whose plan's capture copy is the bucket" .tier)
+    "prefix" (required "copier.archiveBuckets.prefix: the directory of the sources' directories, ending in /" .prefix) }}
+{{- with .sourceSite }}{{ $_ := set $b "sourceSite" . }}{{ end }}
+{{- $out = append $out $b }}
+{{- end }}
+{{- toJson $out }}
+{{- end -}}
+
+{{- /* The snapshot repositories of copier.snapshotRepositories by name, each checked, as a JSON list: the program's
+snapshotRepositories (internal/config) under "source", and the name and restore test (copier.snapshotRestoreTest with
+the repository's restoreTest over it) beside it. */ -}}
+{{- define "yoink.snapshotRepositories" -}}
+{{- $out := list }}
+{{- range $name := keys .Values.copier.snapshotRepositories | sortAlpha }}
+{{- $r := get $.Values.copier.snapshotRepositories $name }}
+{{- $at := printf "copier.snapshotRepositories.%s" $name }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]{0,30}[a-z0-9])?$" $name) }}
+{{- fail (printf "%s: its name, part of CronJob backup-<name>-restore-test, is a DNS label of at most 32 characters" $at) }}
+{{- end }}
+{{- $source := dict
+    "namespace" (required (printf "%s.namespace: the data set's namespace" $at) $r.namespace)
+    "dataSet" (required (printf "%s.dataSet: the data set's name" $at) $r.dataSet)
+    "tier" (required (printf "%s.tier: the tier whose plan's capture copy is the bucket" $at) $r.tier)
+    "prefix" (required (printf "%s.prefix: the repository's directory, ending in /" $at) $r.prefix)
+    "latest" (required (printf "%s.latest: the object below prefix that changes last with every new state" $at) $r.latest) }}
+{{- with $r.sourceSite }}{{ $_ := set $source "sourceSite" . }}{{ end }}
+{{- $test := mergeOverwrite (deepCopy $.Values.copier.snapshotRestoreTest) (deepCopy ($r.restoreTest | default dict)) }}
+{{- $out = append $out (dict "name" $name "source" $source "restoreTest" $test) }}
+{{- end }}
+{{- toJson $out }}
+{{- end -}}
+
+{{- /* whether the copier copies other writers' buckets, for which it asks the broker for the recipients */ -}}
+{{- define "yoink.copySources" -}}
+{{- if or .Values.copier.archiveBuckets .Values.copier.snapshotRepositories }}
+{{- if not .Values.copier.enabled }}{{ fail "copier.archiveBuckets and copier.snapshotRepositories need copier.enabled" }}{{ end }}
+{{- print "true" }}
+{{- end }}
+{{- end -}}
+
+{{- /* The data sets whose restore tests run, as a JSON list of <namespace>/<name>: the broker hands the drill's
+ServiceAccount their keys and their records' grants (broker --drill-data-set). */ -}}
+{{- define "yoink.drillDataSets" -}}
+{{- $_ := include "yoink.copySources" . }}
+{{- $out := list }}
+{{- if .Values.copier.archiveRestoreTest.enabled }}
+{{- $buckets := include "yoink.archiveBuckets" . | fromJsonArray }}
+{{- if not $buckets }}{{ fail "copier.archiveRestoreTest needs copier.archiveBuckets" }}{{ end }}
+{{- range $buckets }}{{ $out = append $out (printf "%s/%s" .namespace .dataSet) }}{{ end }}
+{{- end }}
+{{- range include "yoink.snapshotRepositories" . | fromJsonArray }}
+{{- if .restoreTest.enabled }}{{ $out = append $out (printf "%s/%s" .source.namespace .source.dataSet) }}{{ end }}
+{{- end }}
+{{- toJson $out }}
+{{- end -}}
+
+{{- /* platform.json of the copier, the reader and the drills (internal/config): the cluster, the capture site, the tier
+of a point whose tier is gone, the store class of the objects that points reference, the copier's delay budget per write
+and the other writers' buckets. Every store, bucket and endpoint comes from the placement's kinds, which they read from
+the API server. */ -}}
 {{- define "yoink.platformJson" -}}
 {{- $platform := dict
     "cluster" (required "cluster.name" .Values.cluster.name)
@@ -158,6 +222,10 @@ store, bucket and endpoint comes from the placement's kinds, which they read fro
     "defaultTier" (required "storageCatalog.defaultTier" .Values.storageCatalog.defaultTier)
     "objectsClass" (required "storageCatalog.objectsClass" .Values.storageCatalog.objectsClass)
     "copyBudgetSeconds" (int (required "copier.copyBudgetSeconds" .Values.copier.copyBudgetSeconds)) }}
+{{- with include "yoink.archiveBuckets" . | fromJsonArray }}{{ $_ := set $platform "archiveBuckets" . }}{{ end }}
+{{- $repositories := list }}
+{{- range include "yoink.snapshotRepositories" . | fromJsonArray }}{{ $repositories = append $repositories .source }}{{ end }}
+{{- with $repositories }}{{ $_ := set $platform "snapshotRepositories" . }}{{ end }}
 {{- toJson $platform }}
 {{- end -}}
 

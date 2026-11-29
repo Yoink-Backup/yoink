@@ -162,3 +162,26 @@ func Pair() Spec {
 		"r30": {"a-r30", "b-r30", 30}, "r60": {"a-r60", "b-r60", 60}, "r730": {"a-r730", "b-r730", 730},
 	})
 }
+
+// Source adds another writer's bucket, an archive bucket's or a snapshot repository's, with the plan of its tier,
+// named as the tier, to a placement of Two: the bucket is the plan's capture copy "bucket" at the capture site (store
+// class <tier>), which copy "remote" at the other site reads from, in its store of class class; made is that store,
+// added unless its Bucket is empty (a store the site has already). The plan keeps its records at the capture site's
+// r730.
+func (s Spec) Source(tier string, bucket Store, class string, made Store) Spec {
+	a := s.Options.CaptureSite
+	remote := s.Plans["pair"].Copies[1].Site
+	s.Sites[a][tier] = bucket
+	if made.Bucket != "" {
+		s.Sites[remote][class] = made
+	}
+	s.Plans[tier] = Plan{
+		Copies: []Copy{
+			{Name: "bucket", Site: a, Class: tier, From: []string{placement.Capture}},
+			{Name: "remote", Site: remote, Class: class, From: []string{"bucket"}},
+		},
+		Records: []Record{{a, "r730"}},
+		Tiers:   []string{tier},
+	}
+	return s
+}

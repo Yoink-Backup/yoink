@@ -101,7 +101,7 @@ func read(t *testing.T, objects []kruntime.Object, o Options) (Placement, error)
 	return Read(context.Background(), placementAPI.Dynamic(client), o)
 }
 
-// placementAPI records Read's requests, which the copier's and the age reader's accounts make with the
+// placementAPI records Read's requests, which the copier's, the age reader's and the drills' accounts make with the
 // role yoink-placement-read.
 var placementAPI = recorded.For("", "yoink-placement-read")
 

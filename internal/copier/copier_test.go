@@ -23,12 +23,23 @@ import (
 
 var ds = repository.DataSet{Cluster: "steel", Namespace: "web-app", Name: "web-app-postgresql"}
 
-// spec is the two-site placement (placementtest.Pair) whose plan pair the tiers t0, t1 and t2 name.
-func spec() placementtest.Spec {
+// spec is the two-site placement (placementtest.Pair) whose plan pair the tiers t0, t1 and t2 name, and the plans of
+// the sources named: "archive", the archive bucket's plan logs-archive (from its bucket archive at region-a to b-r397
+// at region-b), and "snapshots", the snapshot repository's plan logs-snapshots (from its bucket snaps at region-a into
+// region-b's points).
+func spec(sources ...string) placementtest.Spec {
 	s := placementtest.Pair()
 	pair := s.Plans["pair"]
 	pair.Tiers = []string{"t0", "t1", "t2"}
 	s.Plans["pair"] = pair
+	for _, source := range sources {
+		switch source {
+		case "archive":
+			s = s.Source("logs-archive", placementtest.Store{Bucket: "archive", Days: 397}, "r397", placementtest.Store{Bucket: "b-r397", Days: 397})
+		case "snapshots":
+			s = s.Source("logs-snapshots", placementtest.Store{Bucket: "snaps", Days: 30}, "r30", placementtest.Store{})
+		}
+	}
 	return s
 }
 

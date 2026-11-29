@@ -41,13 +41,20 @@ import (
 type Copier struct {
 	Platform  config.Platform
 	Placement placement.Placement
-	// Client is a client of a store with the copier's key of the store's site.
+	// Client is a client of a store with the copier's key of a site: the store's own site for the copies, an archive
+	// bucket's or a snapshot repository's source site for its source.
 	Client func(site string, store placement.Store) (*s3.Client, error)
 	Log    *slog.Logger
 	Now    func() time.Time // nil uses the current time
-	// Deadline is when the pass starts no more work (zero: none). Each part of the pass (each plan's copy, the records)
-	// gets an equal share of the time left when it starts, so no backlog of one keeps the others from their copies;
-	// what a part leaves counts as deferred and the next pass takes it.
+	// Recipients names the recipients of the archive buckets' and snapshot repositories' copies: the cluster's broker.
+	Recipients RecipientSource
+	// ScanDays is how far back an archive bucket's copy looks (0: archivebucket.ScanDays).
+	ScanDays int
+	// Program is this program's version, which the archive buckets' manifests name.
+	Program string
+	// Deadline is when the pass starts no more work (zero: none). Each part of the pass (each archive bucket, each
+	// snapshot repository, each plan's copy, the records) gets an equal share of the time left when it starts, so no
+	// backlog of one keeps the others from their copies; what a part leaves counts as deferred and the next pass takes it.
 	Deadline time.Time
 	// ObjectWorkers is how many objects the copier moves at once (DefaultObjectWorkers for 0).
 	ObjectWorkers int
@@ -57,7 +64,8 @@ type Copier struct {
 
 	listings  map[string]*listing // store name => its objects, as listed and as the copier wrote them
 	manifests map[string]*repository.Manifest
-	unplanned map[string]bool // manifest keys routed by the default tier in this pass
+	unplanned map[string]bool          // manifest keys routed by the default tier in this pass
+	sources   map[string]config.Source // plan name => the other writer's bucket its capture copy is
 }
 
 func (c *Copier) now() time.Time {
@@ -85,7 +93,8 @@ func (r *Result) merge(o Result) {
 	r.Unplanned += o.Unplanned
 }
 
-// Once writes what the plans' copies lack: every plan's copies in the plan's order, then the records.
+// Once writes what the plans' copies lack: first the points the copier makes itself from the archive buckets and
+// snapshot repositories, then every plan's copies in the plan's order, then the records.
 func (c *Copier) Once(ctx context.Context) (Result, error) {
 	c.listings, c.manifests, c.unplanned = map[string]*listing{}, map[string]*repository.Manifest{}, map[string]bool{}
 	var total Result
@@ -94,10 +103,19 @@ func (c *Copier) Once(ctx context.Context) (Result, error) {
 		total.merge(res)
 		errs = append(errs, err)
 	}
+	sources, err := c.Platform.Sources(c.Placement)
+	if err != nil {
+		total.Failed++
+		errs = append(errs, err)
+	}
+	c.sources = map[string]config.Source{}
+	for _, s := range sources {
+		c.sources[s.Plan.Name] = s
+	}
 	var copies []func()
 	for _, plan := range c.Placement.Plans() {
 		for _, cp := range plan.Copies {
-			if cp.Captured() {
+			if cp.Captured() || c.made(plan, cp) {
 				continue
 			}
 			copies = append(copies, func() {
@@ -108,7 +126,24 @@ func (c *Copier) Once(ctx context.Context) (Result, error) {
 			})
 		}
 	}
-	parts := len(copies) + 1
+	parts := len(sources) + len(copies) + 1
+	for _, s := range sources {
+		c.share(parts)
+		parts--
+		began := c.now()
+		var res Result
+		var err error
+		switch {
+		case s.Archive != nil:
+			res, err = c.archiveBucket(ctx, s)
+		case s.Snapshot != nil:
+			res, err = c.snapshotRepository(ctx, s)
+		}
+		c.logCopy(s.Plan.Name, s.Made.Name, s.Made.Site.Name, res, began)
+		add(res, err)
+		// the points made there are listed again by the copies that read from it
+		delete(c.listings, s.Made.Store.Name)
+	}
 	for _, copyPoints := range copies {
 		c.share(parts)
 		parts--
@@ -125,6 +160,21 @@ func (c *Copier) logCopy(plan, copyName, site string, r Result, began time.Time)
 	c.Log.Info("copy", "plan", plan, "copy", copyName, "site", site,
 		"copied", r.Copied, "present", r.Present, "waiting", r.Waiting, "failed", r.Failed, "deferred", r.Deferred,
 		"seconds", int(c.now().Sub(began).Seconds()))
+}
+
+// made reports whether the copier makes a copy's points itself from another writer's bucket.
+func (c *Copier) made(plan placement.Plan, cp placement.Copy) bool {
+	s, ok := c.sources[plan.Name]
+	return ok && s.Made.Name == cp.Name
+}
+
+// madeFrom is the copy a point is read from in place of a source: the copy the copier makes the points in, in place of
+// the other writer's bucket, which holds none.
+func (c *Copier) madeFrom(plan placement.Plan, from placement.Copy) placement.Copy {
+	if s, ok := c.sources[plan.Name]; ok && from.Name == s.Capture.Name {
+		return s.Made
+	}
+	return from
 }
 
 // listing is one store's objects below the cluster's prefix.
@@ -207,6 +257,7 @@ func (c *Copier) copyPoints(ctx context.Context, plan placement.Plan, cp placeme
 	var errs []error
 	for _, name := range cp.From {
 		from, _ := plan.Copy(name)
+		from = c.madeFrom(plan, from)
 		l, err := c.list(ctx, from.Site.Name, from.Store)
 		if err != nil {
 			// a source that cannot be listed holds back only the points no other source holds

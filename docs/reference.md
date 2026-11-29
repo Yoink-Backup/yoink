@@ -35,6 +35,7 @@ repository reads stored versions too, since the objects repository's parts are r
 | --- | --- | --- |
 | The broker (the cluster's writer) | the in-region repositories, the objects repository included | `PutObject`, `GetObject`, `GetObjectVersion`, `ListBucket` |
 | The copier | the repositories a copy reads from (earlier copies' sites) | `GetObject`, `GetObjectVersion`, `ListBucket` |
+| The copier | the archive and snapshot buckets it copies | `GetObject`, `GetObjectVersion`, `ListBucket`, `ListBucketVersions` |
 | The copier | every copy's bucket at its site | `PutObject`, `ListBucket` |
 | The age reader | every repository it measures, in each region | `GetObject`, `GetObjectVersion`, `ListBucket` |
 | The catalog (`yoink api`'s RecoveryPoints) | every repository, in each region | `GetObject`, `GetObjectVersion`, `ListBucket` |
@@ -71,18 +72,18 @@ The broker names its object storage by `--region` and `--s3-endpoint <region>=<b
 and its port, and `--s3-path-style`), and has no default; the copier and the age reader take each store's endpoint, region
 and addressing from its `BackupStore`.
 
-The copier and the age reader follow the administrator's placement (`internal/placement`), which they read
+The copier, the age reader and the drills follow the administrator's placement (`internal/placement`), which they read
 from the API server on every pass, so a changed plan needs no restart: each `BackupTier` names a `BackupPlan`, whose
 copies each name a `BackupSite` and a store class, which the site maps to a `BackupStore`, a bucket with its lock. A
 plan's one copy that reads from `capture` lies at the cluster's capture site, where the worker writes it; every other
 copy reads from earlier copies of the plan. A plan the runtime cannot follow (a missing site or store, no objects store
 at a copy's site, a retention longer than a store's lock) fails only the tiers that name it. The chart renders the
 cluster's part in `platform.json` (`internal/config`): the `cluster`, the `captureSite`, the `defaultTier` (for a point
-whose tier is gone), the `objectsClass` (the store class of the objects that points reference) and the copier's `copyBudgetSeconds`; a
-key it does not know fails the load. Their ServiceAccounts need `get` and `list` on `backuptiers`, `backupplans`, `backupsites`,
+whose tier is gone), the `objectsClass` (the store class of the objects that points reference) and the other writers'
+buckets below. Their ServiceAccounts need `get` and `list` on `backuptiers`, `backupplans`, `backupsites`,
 `backupstores` and `retentionstrategies`. `yoink copier --check-placement <manifests>` reads the placement from a
 file of the cluster's rendered manifests instead, prints the work it plans per site and writes nothing; it fails when a
-plan cannot be followed.
+plan or another writer's bucket cannot be followed.
 
 `yoink copier` (`internal/copier`, a CronJob) writes every copy of a point that its tier's plan names beyond the
 capture copy, unchanged, with its own key of the copy's site, its checksum and `If-None-Match: *`. It routes a point by
@@ -104,16 +105,80 @@ deferred, and how many seconds it took.
 
 A pass moves `--object-workers` objects at once (chart `copier.objectWorkers`), each holding at most a part and its
 sealed copy in memory, and starts work only for `--budget` (chart `copier.passSeconds`, below the Job's hour). Each part
-of the pass (each plan copy and the records) gets an equal share of the time left when it starts, so a backlog in one
-does not keep the others from their copies; what a part does not start counts as deferred, not failed, and the next
-pass takes it.
+of the pass (each archive bucket, snapshot repository, plan copy and the records) gets an equal share of the time left
+when it starts, so a backlog in one does not keep the others from their copies; what a part does not start counts as
+deferred, not failed, and the next pass takes it. An archive bucket's late days wait while its windows are more than one
+pass copies, and a pass lists only the event dates its windows need.
 
-The copier only copies points. A bucket of another writer, such as a log archive or a search engine's snapshot
-repository, is backed up like every store: as a DataSet whose procedure captures it, with restore tests of its own.
-`--offline restore` still restores the points the copier of earlier versions made of such buckets: an archive bucket's
-(kind `archive-bucket`) as its tar, each entry one version with its source version ID in the PAX record
-`YOINK.source-version`, counted against its manifest (`--verify-only` counts without writing), and a snapshot
-repository's (kind `snapshot-repository`) as its files, like a bucket point.
+The copier also copies archive buckets (`archiveBuckets` of the platform file, `internal/archivebucket`): locked buckets of
+another writer, such as a log archive, that only ever add objects below a prefix, one directory per source and one per
+event date (`<prefix><source>/<yyyy>/<mm>/<dd>/`). Such a bucket is its own in-region copy, so the copier writes its
+second copy straight into a remote bucket of its own (`remoteBucket`, locked `remoteDays` from each write), as backups of
+the platform's repository format with kind `archive-bucket`: one per 15-minute arrival window (the versions that arrived
+in it under the dates of its day, the day before and the day after, the window being closed for an interval first), and
+one per day for that day's late versions (dated up to 35 days earlier, or later than the day after). Each holds a tar of
+its versions, every entry with its source version ID in the PAX record `YOINK.source-version`, and its manifest names its
+scope, its window and how many versions it holds. A backup's run lies in its window's first half (a day's late one in the
+second half of the next day's first window), so the copier finds what it copied from a listing alone and needs no read
+right in the remote bucket; an attempt that failed takes the next run. The parts are encrypted to the recipients the
+cluster's broker names for the data set's namespace (`GET /v1/recipients`, which answers only `--copier`'s
+ServiceAccount, with the copier's projected token: `copier --broker`, `--token-file`): the escrow's and the namespace's,
+as a worker's. The copier reads the source with `ListBucket`, `ListBucketVersions`, `GetObject` and `GetObjectVersion`,
+and writes the remote bucket with `PutObject` and `ListBucket`; it reads at most four versions ahead of the tar. The
+reader measures both copies: in the main region, with its key of the source's site, when the source's newest object
+under today's and yesterday's dates arrived, beside the 15-minute window as its interval, and each of those versions'
+lock (a HEAD of the version) against `remoteDays`, and while nothing arrives there the newest it saw last, so its age
+grows; in the second region the backups like a repository's. `yoink --offline restore <namespace>/<data set> --bucket <region>/<remote bucket> --run <run>` writes a
+backup's tar and counts its versions against the manifest; `--verify-only` does the same without writing.
+
+The copier also copies snapshot repositories (`snapshotRepositories` of the platform file): another writer's locked
+bucket that holds, below `prefix`, the files its snapshots share, which the writer adds and deletes, and `latest`, the
+object it rewrites last with every new state. Each new state (its latest object written after the newest point, and
+unchanged while it was listed) becomes a point of the backups' repository in the second region, of kind
+`snapshot-repository`: its payload is a `bucket-index` of every current file, and each file is stored once, encrypted
+to the escrow's and the namespace's recipients (from the broker, as for archive buckets), under `objects/<id>/` of the
+data set's place in the second region's objects repository. A point references a stored copy only while
+`BucketObject.Reusable` says the copy's lock outlasts the point's and stores the file again otherwise, so no key needs a
+retention right. The copier holds no key that decrypts a copy: a copy's ID derives from the file's key and version, the
+day it was stored and an attempt number, and its parts, sizes and SHA-256 are in a clear description beside them
+(`objects/<id>/object.json`), which the copier reads back (`GetObject` on the data set's prefix in the objects
+repository) to reuse it. The reader measures the source's latest object in the main region (interval a day) and the
+points like every bucket point. `--offline restore <namespace>/<data set> --bucket <region>/<backups' bucket>
+--object-bucket <region>/<objects bucket>` writes each file at its key below `<run>.objects`, the repository as its
+writer reads it.
+
+An engine's restore test of a bucket point, such as a snapshot repository's, runs in two phases around the engine
+(`internal/pointdrill`), in one pod whose engine listens on its loopback only. `yoink point-files --data-set
+<namespace>/<name> --to <dir> --state <file> [--top <prefix>] [--smallest <prefix>]` writes a selection of the data
+set's newest point's files below `<dir>` at their keys, decrypted with the namespace's key from the broker (the drill's
+`POST /v1/drill/identity`) and each checked against its size and SHA-256, readable by the pod's group for an engine that runs as a user of its own: the
+files directly below each `--top` prefix,
+and below each `--smallest` prefix only the subdirectory whose files are the smallest together, so a throwaway target
+restores one of the engine's data sets from its metadata. The engine then checks what it restored and writes its checks
+into a file (`{"checks": [{"name", "result", "detail"}]}`, details only counts or short words), and `yoink
+point-record --data-set <namespace>/<name> --state <file> --result <file>` writes the drill record of both through the
+broker's grant; it passes only when the fetch and every check passed. Both read the first copy that the copier writes of
+the plan of the data set's tier (`--tier`, default: the cluster's default tier), with the reader's key of its site, and
+print only counts. A failed fetch writes its failure into the state and exits 0, so the pod goes on to
+`point-record`, which records the failed drill.
+
+`yoink archive-drill` (`internal/archivedrill`) is an archive bucket's restore test: it fetches the newest copy that
+holds a version (within three days) at every copy of its plan beyond the bucket, with the reader's key of the copy's
+site, one record per copy naming its `site`, decrypts it in memory with the
+namespace's key and checks every version of its tar against its source version by size and SHA-256, writing no
+decrypted byte. The broker hands the key and the grant of the drill's record only to `broker --drill`'s ServiceAccount and
+only for the data sets of `--drill-data-set` (`POST /v1/drill/identity`, `/v1/drill/record`). The record (type `drill`,
+with the copy's run, how long the test took and how old the copy's window was) lands in the data set's place of the
+records' repository, so the reader serves it as every restore test's; the drill prints only counts and exits non-zero
+when a version differs, is missing or the copy cannot be read.
+
+The chart renders the other writers' buckets from `copier.archiveBuckets` and `copier.snapshotRepositories` into
+platform.json, gives the copier `--broker` and its token, and the broker `--copier`. Their restore tests run as the
+ServiceAccount `backup-drill` (`broker --drill`, one `--drill-data-set` per tested data set): `copier.archiveRestoreTest`
+as the CronJob `backup-archive-restore-test`, which runs `archive-drill`, and each snapshot repository's `restoreTest`
+(over `copier.snapshotRestoreTest`) as the CronJob `backup-<name>-restore-test`: `point-files` as an init container, the
+engine of its image and environment as a native sidecar, the check (by default the chart's own for a snapshot API of the
+OpenSearch and Elasticsearch kind, `files/snapshot_restore_check.py`, in a Python image) and `point-record`.
 
 `yoink reader` (`internal/reader`) serves, from the stored backups, `yoink_newest_timestamp_seconds` and
 `yoink_interval_seconds` per data set and location (the site), and checks the lock of every new object of every
@@ -142,7 +207,8 @@ how many the plan requires (`yoink_required_domains`): an alert compares them wi
 
 Every identity's `--key-dir` (and `yoink api`'s `--log-key-dir` and `--catalog-key-dir`) holds one directory per site, each with the files
 `access_key` and `secret_key`: a directory per site of the plans (`<key-dir>/region-a/`, `<key-dir>/region-b/`;
-the broker's writer only its `--region`'s). The hosting composes each site's key as its object storage needs it,
+the broker's writer only its `--region`'s), and for an archive bucket or snapshot repository whose source another key reads, the directory its
+`sourceSite` names (default: the capture site's). The hosting composes each site's key as its object storage needs it,
 and the program uses it as it is, read at every use, so a rotated key needs no restart. A Kubernetes Secret mounted with
 `items` (`path: region-a/access_key`) gives that layout.
 
@@ -410,7 +476,7 @@ named with a `--store` profile each. `restore` takes the newest complete backup 
 `--identity <file>`), refuses a backup that is not encrypted to that key, and writes the plaintext (a procedure point's
 tar, `.tar`) and a copy of the manifest into the directory, readable only by you; it never overwrites a file. It refuses
 the earlier engine's payload formats (`pg_dump-custom`, `tar-tofu-state`, `artifact-keeper-tar`), which are retired with
-it. A bucket point (an object set's, or a snapshot repository's of earlier versions) writes its index
+it. A snapshot repository's backup writes its index
 (`.index.json`) and its objects into `<run>.objects/`, each file checked against its size and SHA-256; its objects come from
 the objects repository of the copy's region, named with `--object-bucket <region>/<bucket>` beside that region's
 `--bucket`, or as `objectBucket` of a store profile (also a signed inventory site's), on its endpoint and with its
