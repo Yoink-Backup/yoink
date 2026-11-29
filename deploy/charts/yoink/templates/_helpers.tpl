@@ -128,11 +128,17 @@ stop:
 
 
 {{- /* An image by repository and digest (dict "image" <values> "what" <values path>), required: every component runs a
-pinned build. */ -}}
+pinned build. An optional tag goes before the digest (<repository>:<tag>@<digest>), for whoever reads the manifests; the
+digest alone decides what runs. */ -}}
 {{- define "yoink.imageRef" -}}
 {{- $digest := required (printf "%s.digest: the image's sha256 digest" .what) .image.digest }}
 {{- if not (regexMatch "^sha256:[a-f0-9]{64}$" $digest) }}{{ fail (printf "%s.digest must be sha256:<64 hex>" .what) }}{{ end }}
-{{- printf "%s@%s" (required (printf "%s.repository" .what) .image.repository) $digest }}
+{{- $repository := required (printf "%s.repository" .what) .image.repository }}
+{{- with .image.tag }}
+{{- if not (regexMatch "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$" .) }}{{ fail (printf "%s.tag: %s is no image tag" $.what .) }}{{ end }}
+{{- $repository = printf "%s:%s" $repository . }}
+{{- end }}
+{{- printf "%s@%s" $repository $digest }}
 {{- end -}}
 
 {{- define "yoink.image" -}}

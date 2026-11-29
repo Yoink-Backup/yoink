@@ -6,12 +6,16 @@
 cluster:
   name: ""
 
-# the program's image and the archive API's, each by digest; a snapshot build of the chart names its own
+# the program's image and the archive API's, each by digest; a snapshot build of the chart names its own. A tag, if
+# given, is rendered before the digest (<repository>:<tag>@<digest>) for whoever reads the manifests; the digest alone
+# decides what runs
 image:
   repository: ghcr.io/yoink-backup/yoink
+  tag: ""
   digest: ""
 apiImage:
   repository: ghcr.io/yoink-backup/yoink-api
+  tag: ""
   digest: ""
 
 # the escrow's age recipients (age1…): every point is encrypted to them and to its namespace's key. Their private halves
@@ -260,6 +264,8 @@ networkPolicy:
   dns:
     namespace: kube-system
     podLabels: {k8s-app: kube-dns}
+    # addresses the Pods' DNS queries go to besides those Pods, such as the DNS Service's range or a node-local cache
+    cidrs: []
   # the object storage the seal and fetch Jobs reach through the broker's presigned requests: CIDRs, since portable
   # policies know no host names (the cilium provider takes host names instead)
   objectStorage:

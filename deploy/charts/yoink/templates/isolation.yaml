@@ -135,6 +135,9 @@ spec:
         - pods:
             namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $np.dns.namespace | quote }}}}
             podSelector: {matchLabels: {{ toJson $np.dns.podLabels }}}
+        {{- with $np.dns.cidrs }}
+        - networks: {{ toJson . }}
+        {{- end }}
       ports:
         - portNumber: {protocol: UDP, port: 53}
         - portNumber: {protocol: TCP, port: 53}
@@ -212,6 +215,8 @@ spec:
       - {{ toJson $outside }}
   egress:
     - toEntities: [kube-apiserver]
+      toPorts:
+        - ports: [{port: {{ $np.apiServer.port | quote }}, protocol: TCP}]
     {{- with $ports }}
     - toEndpoints:
         - matchLabels: {io.cilium.k8s.policy.serviceaccount: yoink-target}
@@ -256,6 +261,13 @@ spec:
         - ports: [{port: "53", protocol: UDP}, {port: "53", protocol: TCP}]
           rules:
             dns: [{matchPattern: "*"}]
+    {{- with $np.dns.cidrs }}
+    - toCIDR: {{ toJson . }}
+      toPorts:
+        - ports: [{port: "53", protocol: UDP}, {port: "53", protocol: TCP}]
+          rules:
+            dns: [{matchPattern: "*"}]
+    {{- end }}
 ---
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
@@ -347,6 +359,9 @@ spec:
     - to:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: {{ $np.dns.namespace | quote }}}}
           podSelector: {matchLabels: {{ toJson $np.dns.podLabels }}}
+        {{- range $np.dns.cidrs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
       ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
     {{- with $ports }}
     - to: [{podSelector: {matchLabels: {{ dict $label "yoink-target" | toJson }}}}]

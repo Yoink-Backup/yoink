@@ -361,3 +361,84 @@ func TestTheMetricsScraperReachesTheBroker(t *testing.T) {
 		t.Fatalf("cilium: second ingress rule %v", dig(cilium, "spec", "ingress", 1))
 	}
 }
+
+// TestAnImagesTagGoesBeforeItsDigest: an image's optional tag, which names the build for a person reading the
+// manifests, renders as <repository>:<tag>@<digest>; the digest alone still pins what runs, the coordinator's Jobs
+// included.
+func TestAnImagesTagGoesBeforeItsDigest(t *testing.T) {
+	objects := render(t, "image.tag=v1.2.3", "apiImage.tag=v1.2.3")
+	want := "ghcr.io/yoink-backup/yoink:v1.2.3@sha256:" + strings.Repeat("1", 64)
+	broker := named(t, objects, "Deployment", "backup-broker")
+	if got := dig(broker, "spec", "template", "spec", "containers", 0, "image"); got != want {
+		t.Fatalf("broker image %v, want %s", got, want)
+	}
+	coordinator := named(t, objects, "Deployment", "yoink-coordinator")
+	args, _ := dig(coordinator, "spec", "template", "spec", "containers", 0, "args").([]any)
+	if !slices.Contains(args, any("--image="+want)) {
+		t.Fatalf("coordinator args %v, want --image=%s", args, want)
+	}
+	api := named(t, objects, "Deployment", "yoink-api")
+	if got := dig(api, "spec", "template", "spec", "containers", 0, "image"); got != "ghcr.io/yoink-backup/yoink-api:v1.2.3@sha256:"+strings.Repeat("2", 64) {
+		t.Fatalf("archive API image %v", got)
+	}
+	out, err := exec.Command(helm(t), "template", "yoink", chartDir, "--kube-version", kubeVersion, "-f", chartDir+"/ci/example-values.yaml", "--set", "image.tag=a:b").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "image.tag") {
+		t.Fatalf("rendered a tag that is none: %v %s", err, out)
+	}
+}
+
+// TestTheArchiveAPINamesEveryPointsStoreBeforeTheObjectsStores: the archive API takes the points store of every site,
+// then the objects store of every site, each list in the sites' order.
+func TestTheArchiveAPINamesEveryPointsStoreBeforeTheObjectsStores(t *testing.T) {
+	api := named(t, render(t), "Deployment", "yoink-api")
+	args, _ := dig(api, "spec", "template", "spec", "containers", 0, "args").([]any)
+	var stores []string
+	for _, a := range args {
+		if s := a.(string); strings.HasPrefix(s, "--points=") || strings.HasPrefix(s, "--objects=") {
+			stores = append(stores, s)
+		}
+	}
+	want := []string{"--points=region-a=yoink-points-site-a", "--points=region-b=yoink-points-site-b",
+		"--objects=region-a=yoink-objects-site-a", "--objects=region-b=yoink-objects-site-b"}
+	if !slices.Equal(stores, want) {
+		t.Fatalf("stores %v, want %v", stores, want)
+	}
+}
+
+// TestCiliumStepsReachTheAPIServerOnItsPortOnly: the cilium provider's step and prepare Pods reach the API server
+// entity only on networkPolicy.apiServer.port, as the other providers' do.
+func TestCiliumStepsReachTheAPIServerOnItsPortOnly(t *testing.T) {
+	step := named(t, render(t, "networkPolicy.provider=cilium", "networkPolicy.apiServer.port=7443"), "CiliumClusterwideNetworkPolicy", "yoink-step")
+	if e := dig(step, "spec", "egress", 0, "toEntities", 0); e != "kube-apiserver" {
+		t.Fatalf("first egress rule %v", dig(step, "spec", "egress", 0))
+	}
+	if p := dig(step, "spec", "egress", 0, "toPorts", 0, "ports", 0); fmt.Sprint(p) != "map[port:7443 protocol:TCP]" {
+		t.Fatalf("API server port %v", p)
+	}
+}
+
+// TestSealAndFetchReachTheDNSAddresses: networkPolicy.dns.cidrs, the DNS servers' addresses outside its Pods (such as
+// the DNS Service's range or a node-local cache), are reachable on port 53 from seal and fetch Pods in every provider.
+func TestSealAndFetchReachTheDNSAddresses(t *testing.T) {
+	sets := []string{"networkPolicy.dns.cidrs={192.0.2.10/32}", "networkPolicy.namespaces={shop}"}
+	cilium := named(t, render(t, append(sets, "networkPolicy.provider=cilium")...), "CiliumClusterwideNetworkPolicy", "yoink-point-transfer")
+	rules, _ := dig(cilium, "spec", "egress").([]any)
+	last := rules[len(rules)-1]
+	if c := dig(last, "toCIDR", 0); c != "192.0.2.10/32" || dig(last, "toPorts", 0, "rules", "dns") == nil {
+		t.Fatalf("cilium: last egress rule %v", last)
+	}
+	admin := named(t, render(t, append(sets, "networkPolicy.provider=admin")...), "AdminNetworkPolicy", "yoink-point-transfer")
+	found := false
+	for _, r := range dig(admin, "spec", "egress").([]any) {
+		if dig(r, "name") == "dns" {
+			found = fmt.Sprint(dig(r, "to", 1, "networks")) == "[192.0.2.10/32]"
+		}
+	}
+	if !found {
+		t.Fatalf("admin: egress %v", dig(admin, "spec", "egress"))
+	}
+	np := named(t, render(t, append(sets, "networkPolicy.provider=kubernetes")...), "NetworkPolicy", "yoink-point-transfer")
+	if c := dig(np, "spec", "egress", 2, "to", 1, "ipBlock", "cidr"); c != "192.0.2.10/32" {
+		t.Fatalf("kubernetes: DNS rule %v", dig(np, "spec", "egress", 2))
+	}
+}

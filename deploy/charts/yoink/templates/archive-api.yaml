@@ -144,6 +144,8 @@ spec:
             - {{ printf "--cluster=%s" (required "cluster.name is required" .Values.cluster.name) | quote }}
             {{- range $site := include "yoink.sites" $ | fromJson }}
             - {{ printf "--points=%s=%s" $site.region (include "yoink.bucket" (dict "site" $site "class" $.Values.broker.pointsClass)) | quote }}
+            {{- end }}
+            {{- range $site := include "yoink.sites" $ | fromJson }}
             - {{ printf "--objects=%s=%s" $site.region (include "yoink.bucket" (dict "site" $site "class" $.Values.storageCatalog.objectsClass)) | quote }}
             {{- end }}
             - --catalog-key-dir=/etc/yoink-api/catalog
