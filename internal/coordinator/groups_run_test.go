@@ -13,6 +13,7 @@ import (
 
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -186,6 +187,13 @@ func TestADrillsVerifyStepsShareAPod(t *testing.T) {
 		_ = api.Decode(b.Object, &s, "status")
 		return s
 	}
+	// the run's message follows the step it is on, so the console explains the run as it goes
+	says := func(want string) {
+		t.Helper()
+		if c := meta.FindStatusCondition(status().Conditions, Succeeded); c == nil || c.Status != metav1.ConditionUnknown || c.Message != want {
+			t.Fatalf("the running drill says %+v, want %q", c, want)
+		}
+	}
 	digestOf := func(job, step string) string {
 		cm, err := e.kube.CoreV1().ConfigMaps(ns).Get(t.Context(), job, metav1.GetOptions{})
 		if err != nil {
@@ -194,9 +202,11 @@ func TestADrillsVerifyStepsShareAPod(t *testing.T) {
 		return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(cm.Data[PlanKey(step)])))
 	}
 	reconcile()
+	says("fetching the point")
 	fetch := shortName(uid, "fetch")
 	finishJob(t, e, ns, fetch, "fetch", map[string]any{"result": map[string]any{"point": cat.point, "run": "20261127t120000z", "files": 1}}, false)
 	reconcile()
+	says("starting the private target")
 	pod, err := e.kube.CoreV1().Pods(ns).Get(t.Context(), shortName(uid, "target-postgres"), metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -206,9 +216,11 @@ func TestADrillsVerifyStepsShareAPod(t *testing.T) {
 		t.Fatal(err)
 	}
 	reconcile()
+	says("running restore-1")
 	r1 := shortName(uid, "r1")
 	endGroup(t, e, r1, map[string]core.ContainerState{"restore-1": reported(t, digestOf(r1, "restore-1"))}, false)
 	reconcile()
+	says("running verify-1")
 	v1 := shortName(uid, "v1")
 	job, err := e.kube.BatchV1().Jobs(ns).Get(t.Context(), v1, metav1.GetOptions{})
 	if err != nil {

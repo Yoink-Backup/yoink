@@ -1,0 +1,1 @@
+- A running Restore's message follows the step it is on (fetching the point, starting the private target, running restore-2, …) instead of staying at "fetching the point" while its restore and verify steps run.

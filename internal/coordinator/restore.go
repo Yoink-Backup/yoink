@@ -1151,7 +1151,31 @@ func stopRunningSteps(status *restoreStatus, cause error, now time.Time) {
 }
 
 // writeRestore stores the Restore's status and reports what changed in it as Events.
+// stepMessages say what a running restore does during its steps that are not the procedure's own.
+var stepMessages = map[string]string{"fetch": "fetching the point", "target": "starting the private target"}
+
+// followStep has a running restore's message say the step it is on: the first one still running, since a Pod of several
+// steps runs them in order and each ends as its container ends. Without a running step the message stays.
+func (s *restoreStatus) followStep() {
+	c := meta.FindStatusCondition(s.Conditions, Succeeded)
+	i := slices.IndexFunc(s.Steps, func(st api.Step) bool { return st.State == api.Running })
+	if c == nil || c.Status != metav1.ConditionUnknown || i < 0 {
+		return
+	}
+	step := s.Steps[i]
+	switch {
+	case stepMessages[step.Name] != "":
+		c.Message = stepMessages[step.Name]
+	case step.Message != "":
+		c.Message = step.Message
+	default:
+		c.Message = "running " + step.Name
+	}
+}
+
 func (r *Runner) writeRestore(ctx context.Context, restore *unstructured.Unstructured, status restoreStatus) error {
+	status.Conditions = slices.Clone(status.Conditions)
+	status.followStep()
 	var spec restoreSpec
 	var before restoreStatus
 	if err := errors.Join(api.Decode(restore.Object, &spec, "spec"), api.Decode(restore.Object, &before, "status")); err != nil {
