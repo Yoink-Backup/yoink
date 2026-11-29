@@ -670,7 +670,7 @@ a rollout's health check can require a recent pass.
   so a deployment's pin step can read the declaration of exactly the version it pins and check its roles against it.
 - **Deployment check.** `yoink check-deployment --image <ref> [<file>]` checks a deployment's rendered manifests
   against the build before the deployment runs it. Every container of the image must run one of the in-cluster commands
-  (each subcommand of `worker` and `tofu-state` apart), with flags its flag set takes and values they parse: the set is
+  (each subcommand of `worker` apart), with flags its flag set takes and values they parse: the set is
   the one the command parses when asked for help (`internal/flagset`), so it is exactly the build's. Every file a
   command reads at start (`serve.DeploymentFiles`, such as the copier's and the reader's `platform.json`) must come from
   a ConfigMap or Secret of the render through the container's mounts and pass the check the command runs on it, which
@@ -729,17 +729,6 @@ The in-cluster `restore-admission --cluster <installation> --cert <serving-cert>
 A restore `beside` puts a copy next to the live data, where the namespace's apps may reach it. That is safe only for a kind whose data is inert without its app (a PostgreSQL database, a bucket, a state file), so a procedure declares it: `spec.beside: allowed`, or `refused`, which is also what a procedure that declares nothing gets. A kind whose restore runs the restored service itself (a secrets store, an identity provider, a source code host) restores only as a drill, into a target proven unreachable, or by a switch of the store's owner. The webhook refuses a new Restore in mode `beside` whose DataSet's procedure does not allow it with "<procedure kind> <name> does not declare beside allowed: beside restores only kinds whose data is inert without its app; restore this kind as a drill or a switch", and the coordinator fails one it meets anyway as `InvalidDeclaration`, by the point's frozen procedure. A procedure whose `beside` is neither value registers nothing (`InvalidProcedure`). The coordinator runs only drills of procedure points so far: a `beside` its procedure allows fails as not available yet.
 
 The webhook identity needs reads of DataSets, procedures, enrollment policies, namespace and subject metadata, and permission to create SubjectAccessReviews. Restrict reachability to the API server and configure its validating webhook with a trusted service certificate and fail-closed admission. Admission records permission to request recovery. Execution must separately verify the selected point, grants and frozen procedure, recheck authorization, and provision an isolated target. Cutover requires its own confirmation.
-
-## The tofu-state procedure's steps
-
-A procedure step's container holds this program at `/tools/yoink`, so a procedure can run its commands. The
-tofu-state procedure backs up a GitLab project's OpenTofu states with three of them. `tofu-state capture --url <GitLab>
---project <path> [--exclude <expression>]` writes the archive a `tofu-state` backup holds (every state's latest version
-and `index.json`) to standard output, read with the binding's `GITLAB_TOKEN`. `tofu-state load-sql` and `tofu-state
-verify-sql` read that archive from standard input, check every state against its index and write a psql script: one
-loads the states into the table `terraform_remote_state.states`, as OpenTofu's pg backend keeps them, the other fails
-unless that table holds exactly the archive's states with their SHA-256. The capture keeps both scripts in the point, so
-a drill restores into an empty PostgreSQL target with nothing but psql.
 
 ## Run a frozen procedure step
 

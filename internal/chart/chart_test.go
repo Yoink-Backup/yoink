@@ -364,6 +364,28 @@ func TestThePostgresRuntimeEmbedsTheProcedureScripts(t *testing.T) {
 	t.Fatal("no runtime postgres-client")
 }
 
+// TestTheOpenTofuStatesRuntimeEmbedsItsScript: the runtime opentofu-states declares tofu_states.py as its file, byte
+// for byte the one procedures/opentofu-states holds and tests, and runs the upstream Python image.
+func TestTheOpenTofuStatesRuntimeEmbedsItsScript(t *testing.T) {
+	objects := render(t, "-f", "../../procedures/postgres/values.yaml", "-f", "../../procedures/opentofu-states/values.yaml")
+	want, err := os.ReadFile("../../procedures/opentofu-states/tofu_states.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range objects {
+		if o["kind"] == "ClusterBackupRuntime" && dig(o, "metadata", "name") == "opentofu-states" {
+			if dig(o, "spec", "files", "items", "tofu_states.py") != string(want) {
+				t.Error("procedures/opentofu-states/values.yaml embeds another tofu_states.py than procedures/opentofu-states holds")
+			}
+			if r := dig(o, "spec", "image", "sources", 0, "registry"); r != "docker.io/library/python" {
+				t.Errorf("the runtime runs %v", r)
+			}
+			return
+		}
+	}
+	t.Fatal("no runtime opentofu-states")
+}
+
 // TestNoObjectRendersTwice: every object the chart renders is one of its kind, namespace and name.
 func TestNoObjectRendersTwice(t *testing.T) {
 	seen := map[string]bool{}

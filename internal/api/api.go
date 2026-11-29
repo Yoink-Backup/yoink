@@ -21,7 +21,6 @@ package api
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 
@@ -77,30 +76,11 @@ type RestoreTest struct {
 }
 
 // DataSetSpec is one data set's overrides of its tier's defaults; an empty spec keeps them. A DataSet of Group that names
-// a Kind declares a data set of its own: it is then also the data set's store, and its Source says where the
-// worker reads it.
+// a Kind declares a data set of its own: it is then also the data set's store.
 type DataSetSpec struct {
 	Interval    string      `json:"interval,omitempty"`
 	RestoreTest RestoreTest `json:"restoreTest,omitempty"`
 	Kind        string      `json:"kind,omitempty"`
-	Source      *Source     `json:"source,omitempty"`
-}
-
-// Source is where a declared data set's worker reads it: for tofu-state, the base URL of a GitLab API that its namespace's
-// network policy lets the worker reach, the path of the project whose OpenTofu states it reads, and the names of the
-// states it leaves to another data set (an RE2 expression a whole name matches; ExcludeExpression).
-type Source struct {
-	URL     string `json:"url"`
-	Project string `json:"project"`
-	Exclude string `json:"exclude,omitempty"`
-}
-
-// ExcludeExpression compiles Exclude as an expression a whole name must match; nil when it excludes nothing.
-func (s Source) ExcludeExpression() (*regexp.Regexp, error) {
-	if s.Exclude == "" {
-		return nil, nil
-	}
-	return regexp.Compile("^(?:" + s.Exclude + ")$")
 }
 
 // Phases of a data set's job.

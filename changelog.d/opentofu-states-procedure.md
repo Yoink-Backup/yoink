@@ -1,0 +1,1 @@
+- The OpenTofu states procedure is data like any other (procedures/opentofu-states: tofu_states.py in the upstream Python image, its restore with psql), and the program's `tofu-state` command is gone.

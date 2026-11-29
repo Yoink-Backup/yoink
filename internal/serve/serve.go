@@ -36,12 +36,11 @@ import (
 )
 
 // Commands are the in-cluster commands' names.
-var Commands = []string{"broker", "worker", "install", "copy-tool", "copier", "reader", "web", "restore-admission", "enrollment", "coordinator", "procedure-step", "tofu-state", "procedure-claim", "procedure-dispatch", "freeze-capture", "prepare-step", "materialize-runtime", "isolation-check", "archive-drill", "point-files", "point-record", "api"}
+var Commands = []string{"broker", "worker", "install", "copy-tool", "copier", "reader", "web", "restore-admission", "enrollment", "coordinator", "procedure-step", "procedure-claim", "procedure-dispatch", "freeze-capture", "prepare-step", "materialize-runtime", "isolation-check", "archive-drill", "point-files", "point-record", "api"}
 
 // Subcommands are the commands whose first argument names what they do, each with its own flags.
 var Subcommands = map[string][]string{
-	"worker":     {"seal", "fetch", "materialize"},
-	"tofu-state": {"capture", "load-sql", "verify-sql"},
+	"worker": {"seal", "fetch", "materialize"},
 }
 
 // Flagless are the commands that take no flags but arguments alone; `yoink check-deployment` never runs them.
@@ -87,7 +86,6 @@ const Usage = `  broker     [options]                      the broker: grants fo
   materialize-runtime [options]             stage the approved runtime from its ordered registry and retained sources
   procedure-step --digest <sha256>          run a frozen native step inside its isolated tool container
   isolation-check --endpoint <name>=<host:port> [options]   prove from inside a restore test's target that it reaches nothing
-  tofu-state capture|load-sql|verify-sql     a step of the tofu-state procedure: capture a project's OpenTofu states, or the psql scripts of its drill
   install    <path>                         copy this program to <path>, for an engine's image
   copy-tool  <from> <to>                    copy a runtime tool's directory out of its image, for a step's mount
   restore-admission [options]               validate isolated procedure restore requests as the API caller
@@ -135,8 +133,6 @@ func Main(ctx context.Context, args []string, stderr io.Writer, version string) 
 		err = runProcedureStep(ctx, args[1:])
 	case "isolation-check":
 		err = runIsolationCheck(ctx, args[1:], os.Stdout, os.Getenv, nil)
-	case "tofu-state":
-		err = tofuState(ctx, args[1:])
 	case "restore-admission":
 		err = runRestoreAdmission(ctx, args[1:])
 	case "enrollment":
