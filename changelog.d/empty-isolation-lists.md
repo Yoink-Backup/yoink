@@ -1,0 +1,1 @@
+- The chart refuses to render the admin or kubernetes isolation provider with an empty `networkPolicy.apiServer.cidrs` or `networkPolicy.objectStorage.cidrs`, or the kubernetes provider with no `networkPolicy.namespaces`: an empty list rendered a rule without destinations, which a NetworkPolicy reads as every destination.

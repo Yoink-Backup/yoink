@@ -3,7 +3,9 @@ package chart
 import (
 	"bytes"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -183,6 +185,31 @@ func TestAMissingDigestFails(t *testing.T) {
 	out, err := exec.Command(helm(t), "template", "yoink", chartDir, "-f", chartDir+"/ci/example-values.yaml", "--set", "image.digest=").CombinedOutput()
 	if err == nil || !strings.Contains(string(out), "image.digest") {
 		t.Fatalf("rendered without a digest: %v %s", err, out)
+	}
+}
+
+// TestAnEmptyIsolationListFails: an empty list of the API server's or the object storage's addresses would render a
+// policy rule without destinations, which allows every destination (NetworkPolicy) or which the API server rejects
+// (AdminNetworkPolicy), and the kubernetes provider without namespaces would isolate nothing; each fails the render.
+func TestAnEmptyIsolationListFails(t *testing.T) {
+	// a values file, since --set renders {} as a list of one empty string
+	for _, c := range []struct{ provider, empty, values string }{
+		{"admin", "networkPolicy.apiServer.cidrs", "networkPolicy: {apiServer: {cidrs: []}}"},
+		{"admin", "networkPolicy.objectStorage.cidrs", "networkPolicy: {objectStorage: {cidrs: []}}"},
+		{"kubernetes", "networkPolicy.apiServer.cidrs", "networkPolicy: {namespaces: [shop], apiServer: {cidrs: []}}"},
+		{"kubernetes", "networkPolicy.objectStorage.cidrs", "networkPolicy: {namespaces: [shop], objectStorage: {cidrs: []}}"},
+		{"kubernetes", "networkPolicy.namespaces", "networkPolicy: {namespaces: []}"},
+	} {
+		values := filepath.Join(t.TempDir(), "values.yaml")
+		if err := os.WriteFile(values, []byte(c.values), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		args := []string{"template", "yoink", chartDir, "-f", chartDir + "/ci/example-values.yaml", "-f", values,
+			"--set", "networkPolicy.provider=" + c.provider}
+		out, err := exec.Command(helm(t), args...).CombinedOutput()
+		if err == nil || !strings.Contains(string(out), c.empty+":") {
+			t.Errorf("%s rendered with an empty %s: %v %s", c.provider, c.empty, err, out)
+		}
 	}
 }
 

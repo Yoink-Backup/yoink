@@ -31,11 +31,17 @@ The step, prepare, seal and fetch Pods never run in the system's or the platform
 {{- $capture := include "yoink.captureSite" . | fromJson }}
 {{- $s3host := regexReplaceAll "^https?://([^/:]+).*$" $capture.endpoint "${1}" }}
 {{- $s3hosts := concat (list $s3host) ($np.objectStorage.hosts | default list) | uniq }}
+{{- /* an empty list would leave a rule without destinations, which allows every destination (NetworkPolicy) or which the
+API server rejects (AdminNetworkPolicy); `required` lets an empty list through */ -}}
+{{- $apiServer := $np.apiServer.cidrs }}
+{{- $objectStorage := $np.objectStorage.cidrs }}
+{{- if has $provider (list "admin" "kubernetes") }}
+{{- if not $apiServer }}{{ fail "networkPolicy.apiServer.cidrs: the API server's endpoints, which step and prepare Pods reach" }}{{ end }}
+{{- if not $objectStorage }}{{ fail "networkPolicy.objectStorage.cidrs: the object storage the seal and fetch Pods reach" }}{{ end }}
+{{- end }}
 
 {{- if eq $provider "admin" }}
 {{- $jobNamespaces := dict "matchExpressions" (list (dict "key" "kubernetes.io/metadata.name" "operator" "NotIn" "values" $free)) }}
-{{- $apiServer := required "networkPolicy.apiServer.cidrs: the API server's endpoints, which step and prepare Pods reach" $np.apiServer.cidrs }}
-{{- $objectStorage := required "networkPolicy.objectStorage.cidrs: the object storage the seal and fetch Pods reach" $np.objectStorage.cidrs }}
 ---
 apiVersion: policy.networking.k8s.io/v1alpha1
 kind: AdminNetworkPolicy
@@ -278,9 +284,8 @@ spec:
 {{- end }}
 
 {{- if eq $provider "kubernetes" }}
-{{- $apiServer := required "networkPolicy.apiServer.cidrs: the API server's endpoints, which step and prepare Pods reach" $np.apiServer.cidrs }}
-{{- $objectStorage := required "networkPolicy.objectStorage.cidrs: the object storage the seal and fetch Pods reach" $np.objectStorage.cidrs }}
-{{- range $ns := required "networkPolicy.namespaces: the namespaces the kubernetes provider's policies go into" $np.namespaces }}
+{{- if not $np.namespaces }}{{ fail "networkPolicy.namespaces: the namespaces the kubernetes provider's policies go into" }}{{ end }}
+{{- range $ns := $np.namespaces }}
 {{- if has $ns $free }}{{ fail (printf "networkPolicy.namespaces: %s is a namespace where no DataSet's Jobs run" $ns) }}{{ end }}
 ---
 apiVersion: networking.k8s.io/v1
