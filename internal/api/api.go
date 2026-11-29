@@ -276,6 +276,37 @@ type Step struct {
 	// Runtime is set when the step ran another image than the point's catalog froze: the runtime of the same name
 	// declared the frozen one replaced (RuntimeReplacement).
 	Runtime *StepRuntime `json:"runtime,omitempty"`
+	// Procedure is set when the step ran another procedure generation's action than the point's catalog froze: the
+	// procedure of the same name declared the frozen one replaced (ProcedureReplacement).
+	Procedure *StepProcedure `json:"procedure,omitempty"`
+}
+
+// StepProcedure is the procedure generation a step ran in place of the point's frozen one, and why.
+type StepProcedure struct {
+	Generation int64            `json:"generation"`
+	Replaces   *FrozenProcedure `json:"replaces"`
+	Reason     string           `json:"reason"`
+}
+
+// FrozenProcedure names the procedure a point's catalog froze: its object's UID and generation and the digest of its
+// spec (procedure.SpecDigest).
+type FrozenProcedure struct {
+	UID        string `json:"uid"`
+	Generation int64  `json:"generation"`
+	Digest     string `json:"digest"`
+}
+
+// ProcedureReplacement is a frozen procedure a BackupProcedure or ClusterBackupProcedure declares replaced
+// (spec.replaces), by its UID and generation, by its UID alone for every generation before the declaring one, by the
+// digest of its spec, or every earlier generation of its name (AllEarlier): a point frozen with it restores with the declaring procedure's actions instead. Reason says why.
+type ProcedureReplacement struct {
+	// AllEarlier replaces every older frozen generation of a procedure of the declaring one's kind, namespace and name:
+	// of the same object, or of one gone before it was created.
+	AllEarlier bool   `json:"allEarlier,omitempty"`
+	UID        string `json:"uid,omitempty"`
+	Generation int64  `json:"generation,omitempty"`
+	Digest     string `json:"digest,omitempty"`
+	Reason     string `json:"reason"`
 }
 
 // StepRuntime is the image a step ran in place of the frozen one, and why.

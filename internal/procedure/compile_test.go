@@ -68,3 +68,28 @@ func TestAFrozenRegistrationOfAnEarlierGroupCompiles(t *testing.T) {
 		})
 	}
 }
+
+// An action's stdout may name a file of /work in every phase but prepare; the step carries it, apart from a point file.
+func TestAnActionsStdoutMayNameAWorkFile(t *testing.T) {
+	ds := json.RawMessage(`{"apiVersion":"backup.yoink-backup.org/v1alpha2","kind":"DataSet","metadata":{"name":"db","namespace":"app","uid":"ds-1","generation":1},"spec":{"subjectRef":{"apiVersion":"apps/v1","kind":"StatefulSet","name":"server"},"procedureRef":{"kind":"BackupProcedure","name":"native"}}}`)
+	withStdout := func(phase, stdout string) launch {
+		proc := json.RawMessage(`{"apiVersion":"backup.yoink-backup.org/v1alpha2","kind":"BackupProcedure","metadata":{"name":"native","namespace":"app","uid":"proc-1","generation":1},"spec":{"subjectTypes":[{"apiVersion":"apps/v1","kind":"StatefulSet"}],"runtimeRef":{"kind":"BackupRuntime","name":"tools"},"artifacts":{"dump":{"type":"file","path":"/point/dump"}},"actions":{"` + phase + `":[{"exec":["tool"],"stdout":` + stdout + `}]}}}`)
+		return launch{Version: 1, RunID: "r", Phase: phase, Index: 1, Timeout: "5s", DataSet: ds, Procedure: proc, Runtime: runtimeSelection{Kind: "BackupRuntime", Name: "tools", Digest: digest([]byte("image"))}}
+	}
+	for _, phase := range []string{"capture", "restore", "verify"} {
+		step, err := withStdout(phase, `{"file":"/work/target.list"}`).compile()
+		if err != nil || step.StdoutFile != "/work/target.list" || step.Stdout != "" {
+			t.Fatalf("%s: %+v %v", phase, step, err)
+		}
+	}
+	for name, l := range map[string]launch{
+		"point file":        withStdout("verify", `{"file":"/point/dump"}`),
+		"file and discard":  withStdout("verify", `{"file":"/work/x","discard":true}`),
+		"file and artifact": withStdout("capture", `{"file":"/work/x","artifact":"dump"}`),
+		"prepare":           withStdout("prepare", `{"file":"/work/x"}`),
+	} {
+		if _, err := l.compile(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

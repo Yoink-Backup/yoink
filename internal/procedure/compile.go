@@ -71,6 +71,7 @@ type action struct {
 	Stdout *struct {
 		Artifact string `json:"artifact"`
 		Discard  bool   `json:"discard"`
+		File     string `json:"file"`
 	} `json:"stdout"`
 	Outputs map[string]struct {
 		Type   string `json:"type"`
@@ -216,7 +217,7 @@ func (l launch) compile() (Step, error) {
 		if err := json.Unmarshal(l.RuntimeResource, &rt); err != nil {
 			return Step{}, errors.New("invalid frozen runtime additions")
 		}
-		if s.Tools, s.Files, s.Path, err = rt.Spec.compile(a.WritablePaths); err != nil {
+		if s.Files, err = rt.Spec.compile(a.WritablePaths); err != nil {
 			return Step{}, err
 		}
 	}
@@ -370,10 +371,21 @@ func (l launch) compileStreams(s *Step, a action, spec recipe) error {
 		s.Stdin = &Input{Path: artifact.Path, Bytes: *e.Bytes, Digest: e.Digest}
 	}
 	if a.Stdout != nil {
-		if a.Stdout.Discard == (a.Stdout.Artifact != "") {
+		destinations := 0
+		for _, set := range []bool{a.Stdout.Discard, a.Stdout.Artifact != "", a.Stdout.File != ""} {
+			if set {
+				destinations++
+			}
+		}
+		if destinations != 1 {
 			return errors.New("expected a single stdout destination")
 		}
-		if !a.Stdout.Discard {
+		if a.Stdout.File != "" {
+			if !workPath.MatchString(a.Stdout.File) {
+				return errors.New("stdout names no file of /work")
+			}
+			s.StdoutFile = a.Stdout.File
+		} else if !a.Stdout.Discard {
 			art := spec.Artifacts[a.Stdout.Artifact]
 			if art.Type != "file" || !pointPath.MatchString(art.Path) {
 				return errors.New("stdout refers to an invalid file")

@@ -61,12 +61,6 @@ type BackupRuntimeSpec struct {
 	Files *BackupRuntimeFiles `json:"files,omitempty"`
 	// +required
 	Image BackupRuntimeImage `json:"image"`
-	// The PATH a step's command is found on and runs with, which replaces the image's own: list the image's
-	// directories and the tools' (/opt/python/bin, say) in the order to search. Absent, the image's PATH applies.
-	// +kubebuilder:validation:MaxItems=32
-	// +listType=atomic
-	// +optional
-	Path []BackupRuntimePathItem `json:"path,omitempty"`
 	// Earlier images of this runtime that are replaced, such as one whose tools had a defect found later: every step
 	// of a point frozen with one runs this runtime's image instead, and records it.
 	// +kubebuilder:validation:MaxItems=64
@@ -74,18 +68,6 @@ type BackupRuntimeSpec struct {
 	// +listMapKey=digest
 	// +optional
 	Replaces []BackupRuntimeReplace `json:"replaces,omitempty"`
-	// Directories of other images this runtime adds to its steps, such as an interpreter from its project's own
-	// image beside the target's upstream image: before a step starts, the platform's program copies each tool's
-	// directory `from` out of the tool's image into an empty directory, which the step's container mounts read-only
-	// at `mountPath`. The copy runs on the image's C library and system libraries, so a tool works only when its
-	// image is built on the same libc and distribution release as this runtime's image (python:<version>-slim-trixie
-	// beside an image of Debian trixie, say); pin both by digest and move them together. A runtime that replaces an
-	// earlier image brings its tools to that image's points.
-	// +kubebuilder:validation:MaxItems=8
-	// +listType=map
-	// +listMapKey=name
-	// +optional
-	Tools []BackupRuntimeTool `json:"tools,omitempty"`
 }
 
 // Files this runtime adds to its steps, declared inline (a procedure's scripts, say): the step's container
@@ -149,12 +131,6 @@ type BackupRuntimeImageSource struct {
 }
 
 // ---
-// BackupRuntimePathItem is a part of the BackupRuntime schema.
-// +kubebuilder:validation:Pattern=`^(/(\.[-_A-Za-z0-9][-._A-Za-z0-9]*|\.\.[-._A-Za-z0-9]+|[-_A-Za-z0-9][-._A-Za-z0-9]*))+$`
-// +kubebuilder:validation:MaxLength=512
-type BackupRuntimePathItem string
-
-// ---
 // BackupRuntimeReplace is a part of the BackupRuntime schema.
 type BackupRuntimeReplace struct {
 	// +kubebuilder:validation:Pattern=`^sha256:[0-9a-f]{64}$`
@@ -165,28 +141,6 @@ type BackupRuntimeReplace struct {
 	// +kubebuilder:validation:MaxLength=1024
 	// +required
 	Reason string `json:"reason,omitempty"`
-}
-
-// ---
-// BackupRuntimeTool is a part of the BackupRuntime schema.
-type BackupRuntimeTool struct {
-	// The absolute directory of the tool's image to copy, such as /usr/local.
-	// +kubebuilder:validation:Pattern=`^(/(\.[-_A-Za-z0-9][-._A-Za-z0-9]*|\.\.[-._A-Za-z0-9]+|[-_A-Za-z0-9][-._A-Za-z0-9]*))+$`
-	// +kubebuilder:validation:MaxLength=512
-	// +required
-	From string `json:"from,omitempty"`
-	// +required
-	Image BackupRuntimeImage `json:"image"`
-	// The absolute directory of the step's container the copy is mounted at, read-only.
-	// +kubebuilder:validation:Pattern=`^(/(\.[-_A-Za-z0-9][-._A-Za-z0-9]*|\.\.[-._A-Za-z0-9]+|[-_A-Za-z0-9][-._A-Za-z0-9]*))+$`
-	// +kubebuilder:validation:MaxLength=512
-	// +kubebuilder:validation:XValidation:rule=`!['/point', '/work', '/tmp', '/tools', '/yoink', '/run/yoink', '/bindings'].exists(r, self == r || self.startsWith(r + '/'))`,message=`A mount path is a directory of its own, outside the step runner's directories.`
-	// +required
-	MountPath string `json:"mountPath,omitempty"`
-	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]{0,30}[a-z0-9])?$`
-	// +kubebuilder:validation:MaxLength=32
-	// +required
-	Name string `json:"name,omitempty"`
 }
 
 func init() {

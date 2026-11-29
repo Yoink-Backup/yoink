@@ -77,10 +77,6 @@ func TestFixtureTool(t *testing.T) {
 		}
 	case "slow":
 		time.Sleep(30 * time.Second)
-	case "path":
-		if os.Getenv("PATH") != os.Getenv("YOINK_WANT_PATH") {
-			os.Exit(17)
-		}
 	case "fail":
 		fmt.Print("partial")
 		os.Exit(12)
@@ -426,5 +422,67 @@ func TestAStepsArgumentNamesAVariableOfItsEnvironment(t *testing.T) {
 	bad.Argv = append([]string{"$(env.KEY_ID)"}, s.Argv[1:]...)
 	if err := runStep(t.Context(), bad, digest(nil), t.TempDir(), t.TempDir(), t.TempDir()); err == nil {
 		t.Fatal("a program named by a variable ran")
+	}
+}
+
+// A step of any phase but prepare may write its standard output to a file of /work, which later steps of its run read:
+// the file appears whole only after the program succeeds, never beside an earlier one of the same name, and never when
+// the program fails.
+func TestAStepWritesItsStandardOutputToAWorkFile(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, phase := range []string{"capture", "restore", "verify", "into"} {
+		t.Run(phase, func(t *testing.T) {
+			point, work := t.TempDir(), t.TempDir()
+			plan := Step{RunID: "run", Index: 1, DataSetGeneration: 1, ProcedureGeneration: 1, Version: 1, DataSetUID: "data", ProcedureUID: "proc",
+				RuntimeDigest: digest([]byte("runtime")), Phase: phase, Timeout: "10s", StdoutFile: "/work/lists/target.list",
+				Argv: []string{exe, "-test.run=^TestFixtureTool$", "--", "output", "the listing"}, Env: map[string]string{"YOINK_FIXTURE": "yes"}}
+			if phase == "into" {
+				plan.Version, plan.RecoveryPointID = 2, digest([]byte("point"))
+			}
+			if err := os.Mkdir(filepath.Join(work, "lists"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := runStep(t.Context(), plan, digest([]byte("step")), point, work, t.TempDir()); err != nil {
+				t.Fatal(err)
+			}
+			if b, err := os.ReadFile(filepath.Join(work, "lists", "target.list")); err != nil || string(b) != "the listing" {
+				t.Fatalf("%q %v", b, err)
+			}
+			if entries, _ := os.ReadDir(filepath.Join(work, "lists")); len(entries) != 1 {
+				t.Fatalf("a temporary file stayed: %v", entries)
+			}
+			// an existing file is never replaced
+			if err := runStep(t.Context(), plan, digest([]byte("step")), point, work, t.TempDir()); err == nil {
+				t.Fatal("replaced an existing work file")
+			}
+			// a failed program leaves no file
+			failed := plan
+			failed.StdoutFile = "/work/failed"
+			failed.Argv = []string{exe, "-test.run=^TestFixtureTool$", "--", "fail"}
+			if err := runStep(t.Context(), failed, digest([]byte("step")), point, work, t.TempDir()); err == nil {
+				t.Fatal("a failing program succeeded")
+			}
+			if _, err := os.Lstat(filepath.Join(work, "failed")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("a failed program left its output: %v", err)
+			}
+		})
+	}
+	// a work file is no point file, and a prepare step has no streams
+	for name, change := range map[string]func(*Step){
+		"point path":    func(s *Step) { s.StdoutFile = "/point/dump" },
+		"escaping path": func(s *Step) { s.StdoutFile = "/work/../point/dump" },
+		"both outputs":  func(s *Step) { s.Stdout = "/point/dump" },
+		"prepare step":  func(s *Step) { s.Phase = "prepare" },
+		"allow empty":   func(s *Step) { s.AllowEmpty = true },
+	} {
+		s := Step{RunID: "run", Index: 1, DataSetGeneration: 1, ProcedureGeneration: 1, Version: 1, DataSetUID: "data", ProcedureUID: "proc",
+			RuntimeDigest: digest([]byte("runtime")), Phase: "capture", Timeout: "10s", StdoutFile: "/work/out", Argv: []string{exe}}
+		change(&s)
+		if _, err := s.validate(); err == nil {
+			t.Errorf("%s: accepted %+v", name, s)
+		}
 	}
 }

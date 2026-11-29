@@ -95,6 +95,17 @@ type BackupProcedureSpec struct {
 	// +kubebuilder:validation:MaxProperties=64
 	// +optional
 	PrepareBindings map[string]BackupProcedurePrepareBindingsValue `json:"prepareBindings,omitempty"`
+	// Earlier generations of this procedure, as points froze them, that this one replaces: a point frozen with one
+	// restores, verifies and moves into a store with this procedure's actions, artifacts and runtimes instead of its
+	// frozen ones, and each step and the Restore record it. Name a frozen generation by its object's uid and
+	// generation, every generation of the object before this one by its uid alone, a generation of an object since
+	// deleted by the digest of its frozen spec, or every frozen generation of this name with allEarlier. A replacement applies only when declared, and only when every artifact
+	// this procedure declares is one the point holds, of the same type and path, and it names the same target profile;
+	// otherwise the Restore fails and says why.
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=atomic
+	// +optional
+	Replaces []BackupProcedureReplace `json:"replaces,omitempty"`
 	// +required
 	RuntimeRef ProcedureStepRuntimeRef `json:"runtimeRef"`
 	// +kubebuilder:validation:MinItems=1
@@ -108,6 +119,37 @@ type BackupProcedureSpec struct {
 	// +kubebuilder:validation:MaxLength=253
 	// +required
 	TargetProfileRef string `json:"targetProfileRef,omitempty"`
+}
+
+// ---
+// BackupProcedureReplace is a frozen generation of the procedure that the declaring generation replaces, and why.
+// +kubebuilder:validation:XValidation:rule=`[has(self.digest), has(self.uid), has(self.allEarlier)].filter(x, x).size() == 1`,message=`Name frozen generations by their digest, by their uid (and generation), or as allEarlier.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.generation) || has(self.uid)`,message=`A generation comes with its uid.`
+type BackupProcedureReplace struct {
+	// Every older generation of a procedure of this kind, namespace and name that a point froze: of this object, or of
+	// one deleted before this one was created (such as with a reinstall of the CRDs), which a point whose run started
+	// before this object's creation shows. Another procedure, or a generation not older, is never replaced.
+	// +kubebuilder:validation:Enum=true
+	// +optional
+	AllEarlier bool `json:"allEarlier,omitempty"`
+	// The SHA-256 of the frozen procedure's spec as JSON with sorted keys, which a Restore that replaced it records.
+	// +kubebuilder:validation:Pattern=`^sha256:[0-9a-f]{64}$`
+	// +kubebuilder:validation:MaxLength=71
+	// +optional
+	Digest string `json:"digest,omitempty"`
+	// The frozen procedure's generation, with its uid; absent, every generation of the uid before the declaring one.
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	Generation int64 `json:"generation,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=1024
+	// +required
+	Reason string `json:"reason,omitempty"`
+	// The frozen procedure object's uid.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +optional
+	UID string `json:"uid,omitempty"`
 }
 
 // ---
@@ -269,7 +311,7 @@ type ProcedureStepStdin struct {
 
 // ---
 // ProcedureStepStdout is a part of the BackupProcedure schema.
-// +kubebuilder:validation:XValidation:rule=`has(self.artifact) != has(self.discard)`,message=`Choose one output artifact or discard.`
+// +kubebuilder:validation:XValidation:rule=`[has(self.artifact), has(self.discard), has(self.file)].filter(x, x).size() == 1`,message=`Choose one output artifact, one file of /work or discard.`
 type ProcedureStepStdout struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
@@ -278,6 +320,12 @@ type ProcedureStepStdout struct {
 	// +kubebuilder:validation:Enum=true
 	// +optional
 	Discard bool `json:"discard,omitempty"`
+	// A file of /work the standard output becomes, which the later steps of the run read, such as a listing another
+	// image compares: it appears whole only after the program succeeded, and never replaces an existing file.
+	// +kubebuilder:validation:Pattern=`^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$`
+	// +kubebuilder:validation:MaxLength=512
+	// +optional
+	File string `json:"file,omitempty"`
 }
 
 // ---

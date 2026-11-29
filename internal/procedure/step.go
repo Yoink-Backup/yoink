@@ -65,8 +65,11 @@ type Step struct {
 	InheritEnv          []string
 	Stdin               *Input
 	Stdout              string
-	AllowEmpty          bool
-	Outputs             map[string]string
+	// StdoutFile is a file of /work the program's standard output becomes, for the steps after it in its run; it appears
+	// whole only after the program succeeded.
+	StdoutFile string
+	AllowEmpty bool
+	Outputs    map[string]string
 	// SecretOutputs are a prepare step's: the files of /work it writes key material to, which the runner encrypts to
 	// SecretRecipient, the run's age recipient, so that only the coordinator reads them.
 	SecretOutputs map[string]string
@@ -80,11 +83,8 @@ type Step struct {
 	Resources *api.Resources
 	// Failures are the lines of the tool's standard error that mean a class of the failure catalog.
 	Failures []failure.Declared
-	// Tools, Files and Path are what the step's runtime adds to its image: directories of other images, files declared
-	// inline and the PATH its command is found on (the container's own when empty).
-	Tools []Tool
+	// Files are what the step's runtime adds to its image: files declared inline.
 	Files *Files
-	Path  []string
 }
 
 // toolStderr is where a step's native tool writes its standard error: the step container's own.
@@ -115,7 +115,7 @@ func (s Step) validate() (time.Duration, error) {
 	}
 	if s.Phase == "prepare" {
 		// a prepare step never sees the point: it reads a live credential and hands its target key material
-		if s.Stdin != nil || s.Stdout != "" || s.SecretRecipient == "" {
+		if s.Stdin != nil || s.Stdout != "" || s.StdoutFile != "" || s.SecretRecipient == "" {
 			return 0, errors.New("a prepare step has no streams of the point and encrypts to the run's recipient")
 		}
 		if _, err := age.ParseX25519Recipient(s.SecretRecipient); err != nil {
@@ -149,6 +149,9 @@ func (s Step) validate() (time.Duration, error) {
 	}
 	if (s.Stdout != "" && (!pointPath.MatchString(s.Stdout) || s.Phase != "capture")) || (s.AllowEmpty && s.Stdout == "") {
 		return 0, errors.New("only capture can publish stdout to a declared point file")
+	}
+	if s.StdoutFile != "" && (!workPath.MatchString(s.StdoutFile) || s.Stdout != "") {
+		return 0, errors.New("stdout goes to one point file or one file of /work")
 	}
 	for name, path := range s.Outputs {
 		if (s.Phase != "capture" && s.Phase != "into") || name == "" || !workPath.MatchString(path) {
@@ -195,9 +198,6 @@ func (s Step) arguments(env []string) ([]string, error) {
 func (s Step) environment() ([]string, error) {
 	values := make(map[string]string, len(s.Env)+len(s.InheritEnv)+1)
 	values["PATH"] = os.Getenv("PATH")
-	if len(s.Path) > 0 {
-		values["PATH"] = strings.Join(s.Path, ":")
-	}
 	for k, v := range s.Env {
 		if !envName.MatchString(k) || k == "PATH" || strings.ContainsRune(v, 0) {
 			return nil, errors.New("invalid procedure environment")
@@ -321,13 +321,6 @@ func execute(ctx context.Context, s Step, pin, point, work, attempt string) erro
 		return err
 	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	if len(s.Path) > 0 {
-		executable, err := lookPath(argv[0], s.Path)
-		if err != nil {
-			return err
-		}
-		cmd.Path, cmd.Err = executable, nil
-	}
 	cmd.Env, cmd.Dir, cmd.WaitDelay = env, work, 3*time.Second
 	inputHash := sha256.New()
 	var input *os.File
@@ -381,6 +374,19 @@ func execute(ctx context.Context, s Step, pin, point, work, attempt string) erro
 	if s.StdoutSecret != "" {
 		printed = &boundedBuffer{limit: maxSecret}
 		cmd.Stdout = printed
+	}
+	var workOutput *os.File
+	if s.StdoutFile != "" {
+		if _, err := workFiles.Lstat(strings.TrimPrefix(s.StdoutFile, "/work/")); !errors.Is(err, os.ErrNotExist) {
+			return errors.New("stdout's work file exists or cannot be inspected")
+		}
+		workOutput, err = workFiles.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			return err
+		}
+		defer workFiles.Remove(tmp)
+		defer workOutput.Close()
+		cmd.Stdout = workOutput
 	}
 	classes, err := newClassifier(s.Failures)
 	if err != nil {
@@ -461,6 +467,15 @@ func execute(ctx context.Context, s Step, pin, point, work, attempt string) erro
 			return err
 		}
 		record.Stdout = &Input{Path: s.Stdout, Bytes: info.Size(), Digest: fmt.Sprintf("sha256:%x", outputHash.Sum(nil))}
+	}
+	if workOutput != nil {
+		name := strings.TrimPrefix(s.StdoutFile, "/work/")
+		if err := errors.Join(workOutput.Sync(), workFiles.Link(tmp, name)); err != nil {
+			return fmt.Errorf("publish stdout's work file: %w", err)
+		}
+		if err := syncDirectory(workFiles, path.Dir(name)); err != nil {
+			return err
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err

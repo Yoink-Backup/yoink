@@ -1,0 +1,1 @@
+- A procedure step's `stdout` may name a `file` of `/work` in every phase but `prepare`, which the later steps of its run read; it appears whole only after the command succeeded.

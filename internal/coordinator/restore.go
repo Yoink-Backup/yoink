@@ -90,8 +90,11 @@ type restoreStatus struct {
 	FinalPoint  string `json:"finalPoint,omitempty"`
 	// Checked is what an into's steps reported as they checked the target: their string outputs by name, such as how
 	// many tables, rows and sequences matched the point.
-	Checked    map[string]string  `json:"checked,omitempty"`
-	Steps      []api.Step         `json:"steps,omitempty"`
+	Checked map[string]string `json:"checked,omitempty"`
+	Steps   []api.Step        `json:"steps,omitempty"`
+	// Procedure is the procedure generation the steps run in place of the point's frozen one, which it declares
+	// replaced (replacedProcedure); nil when they run the frozen one.
+	Procedure  *api.StepProcedure `json:"procedure,omitempty"`
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 	// Isolation is what the target's isolation checks showed, before any restore step ran.
 	Isolation *RestoreIsolation `json:"isolation,omitempty"`
@@ -249,6 +252,9 @@ func (r *Runner) ReconcileRestore(ctx context.Context, restore *unstructured.Uns
 	if err != nil {
 		return r.finishRestore(ctx, restore, status, err)
 	}
+	if c, catalog, status.Procedure, err = r.replacedProcedure(ctx, c, catalog, run); err != nil {
+		return r.restoreError(ctx, restore, status, err)
+	}
 	if spec.Mode == api.ModeBeside {
 		// the reviewer admits beside only for a kind whose procedure allows it; the point's frozen procedure decides
 		allowed, err := enrollment.AllowsBeside(c.Procedure)
@@ -317,14 +323,18 @@ func (r *Runner) restoreError(ctx context.Context, restore *unstructured.Unstruc
 	return r.finishRestore(ctx, restore, status, err)
 }
 
-// setStepRuntime records on a step the runtime it runs in place of its frozen one; nil leaves the step as it is.
-func setStepRuntime(status *restoreStatus, name string, ran *api.StepRuntime) {
-	if ran == nil {
-		return
-	}
+// setStepReplacements records on a step the runtime it runs in place of its frozen one and the procedure generation
+// whose action it runs in place of the frozen one (status.Procedure); nil leaves the step as it is.
+func setStepReplacements(status *restoreStatus, name string, ran *api.StepRuntime) {
 	for i := range status.Steps {
-		if status.Steps[i].Name == name {
+		if status.Steps[i].Name != name {
+			continue
+		}
+		if ran != nil {
 			status.Steps[i].Runtime = ran
+		}
+		if status.Procedure != nil {
+			status.Steps[i].Procedure = status.Procedure
 		}
 	}
 }
@@ -750,15 +760,13 @@ func (r *Runner) serviceImage(ctx context.Context, c enrollment.CaptureCatalog, 
 				Registry string `json:"registry"`
 			} `json:"sources"`
 		} `json:"image"`
-		Tools any `json:"tools"`
 		Files any `json:"files"`
-		Path  any `json:"path"`
 	}
 	if err := api.Decode(rt.Object, &spec, "spec"); err != nil {
 		return "", err
 	}
-	if spec.Tools != nil || spec.Files != nil || spec.Path != nil {
-		return "", fmt.Errorf("the recovery service's runtime %s adds tools, files or a PATH, which only procedure steps take: a service runs its image alone", ref.Name)
+	if spec.Files != nil {
+		return "", fmt.Errorf("the recovery service's runtime %s adds files, which only procedure steps take: a service runs its image alone", ref.Name)
 	}
 	for _, s := range spec.Image.Sources {
 		if s.Registry != "" && digestPattern.MatchString(spec.Image.Digest) {
@@ -1020,7 +1028,7 @@ func (r *Runner) restoreStep(ctx context.Context, restore *unstructured.Unstruct
 	if stepState(*status, label) == "" {
 		setStep(status, label, api.Running, "", r.Now())
 	}
-	setStepRuntime(status, label, released.Runtime)
+	setStepReplacements(status, label, released.Runtime)
 	step := StepStatus{Job: name, Digest: released.Digest, Attempts: stepAttempts(*status, label)}
 	done, err := r.observe(ctx, restore, label, &step)
 	setAttempts(status, label, step.Attempts)

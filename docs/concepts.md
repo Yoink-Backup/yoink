@@ -36,9 +36,10 @@ A **procedure** (`BackupProcedure` in a namespace, `ClusterBackupProcedure` for 
 up and restore one kind of store: its `capture` steps, its `restore` and `verify` steps, optional `prepare` steps,
 whether a restore `beside` the live data is safe, and which failures its tool's error output reveals. A step is a
 command in a **runtime** (`BackupRuntime`, `ClusterBackupRuntime`): a container image pinned by digest, the store's own
-project's upstream image, and what the runtime adds to it for its steps: directories of other upstream images such as an
-interpreter (`tools`), files declared inline such as the procedure's scripts (`files`) and the `path` its commands are
-found on. Yoink builds no image for a store: everything a procedure needs is declared in these resources.
+project's upstream image or another project's, such as an interpreter's, unchanged, with files declared inline such as
+the procedure's scripts (`files`). Each step names the one runtime it runs in, and steps hand each other files in
+`/work`. Yoink builds no image for a store: everything a procedure needs is declared in these resources. A procedure
+that changes may declare the earlier generations its points froze replaced (`replaces`), so they restore with it.
 
 A step gets credentials only through a **grant** (`ClusterBackupGrant`), which says per subject kind which Secret of the
 namespace holds the credential and which keys the step receives, and a **binding format** (`ClusterBindingFormat`),

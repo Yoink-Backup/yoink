@@ -115,21 +115,6 @@ func (a *Approval) Validate(step procedure.Step) error {
 	if !strings.HasSuffix(p.Containers[0].Image, "@"+step.RuntimeDigest) {
 		return errors.New("native Job image differs from the frozen runtime")
 	}
-	// the runtime's tools, each copied out of the image the frozen step pins, and no other
-	var tools []core.Container
-	for _, c := range p.InitContainers {
-		if strings.HasPrefix(c.Name, "tool-") {
-			tools = append(tools, c)
-		}
-	}
-	if len(tools) != len(step.Tools) {
-		return errors.New("the Job's tools differ from the frozen runtime's")
-	}
-	for i, t := range step.Tools {
-		if tools[i].Name != "tool-"+t.Name || !strings.HasSuffix(tools[i].Image, "@"+t.Digest) {
-			return fmt.Errorf("the Job's tool %s differs from the frozen runtime's", t.Name)
-		}
-	}
 	if step.Resources != nil {
 		declared, err := step.Resources.Requirements()
 		if err != nil {

@@ -545,7 +545,7 @@ func (r *Runner) release(ctx context.Context, c enrollment.CaptureCatalog, catal
 		PlatformImage: r.PlatformImage, RuntimeImage: image, StepDigest: stepDigest, PlanConfigMap: s.Name,
 		Journal: r.Journal, Ticket: s.Name, RunVolumeClaim: s.RunVolume, Attempt: s.Attempt,
 		Deadline: r.StepDeadline, Binding: s.binding(), Resources: resources, WritablePaths: frozen.WritablePaths,
-		Tools: frozen.Tools, Files: frozen.Files,
+		Files: frozen.Files,
 	})
 	if err != nil {
 		return released, err

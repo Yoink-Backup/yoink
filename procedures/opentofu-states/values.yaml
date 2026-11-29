@@ -1,7 +1,7 @@
 # The procedure opentofu-states for the Yoink! chart (README.md): a GitLab project's OpenTofu states, each state's latest
 # version with an index of their serials and SHA-256, restored into the schema of OpenTofu's pg backend in an empty,
 # isolated PostgreSQL server and checked there state by state. Install it with the chart, after the PostgreSQL procedure,
-# whose runtime postgres-client, recovery service and target profile empty-compatible-postgres its restore uses:
+# whose runtime postgres-17, recovery service and target profile empty-compatible-postgres its restore uses:
 #
 #   helm install yoink oci://ghcr.io/yoink-backup/charts/yoink -f procedures/postgres/values.yaml \
 #     -f procedures/opentofu-states/values.yaml -f <your values>
@@ -312,11 +312,11 @@ procedureCatalog:
             stdout: {artifact: verifyScript}
         restore:
           - bind: targetWriter
-            runtimeRef: {kind: ClusterBackupRuntime, name: postgres-client}
+            runtimeRef: {kind: ClusterBackupRuntime, name: postgres-17}
             stdin: {artifact: loadScript}
             exec: [psql, --no-password, --quiet, --set=ON_ERROR_STOP=1, --file=-]
         verify:
           - bind: targetReader
-            runtimeRef: {kind: ClusterBackupRuntime, name: postgres-client}
+            runtimeRef: {kind: ClusterBackupRuntime, name: postgres-17}
             stdin: {artifact: verifyScript}
             exec: [psql, --no-password, --quiet, --set=ON_ERROR_STOP=1, --file=-]

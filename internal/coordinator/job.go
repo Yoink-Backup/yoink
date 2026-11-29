@@ -83,14 +83,9 @@ type StepJob struct {
 	Resources               core.ResourceRequirements
 	// WritablePaths are the frozen step's own writable directories, each an empty directory of the tool container.
 	WritablePaths []string
-	// Tools and Files are what the step's runtime adds to its image: each tool's directory, copied out of its image
-	// before the step starts, and the files of the step's plan, both mounted read-only.
-	Tools []procedure.Tool
+	// Files are what the step's runtime adds to its image: the files of the step's plan, mounted read-only.
 	Files *procedure.Files
 }
-
-// ToolDir is where a tool's init container copies the tool's directory to: the empty directory the step mounts.
-const ToolDir = api.JobDir + "/tool"
 
 // FileKey is the key of a runtime's file in its step's plan ConfigMap, beside the step document.
 func FileKey(name string) string { return "file." + name }
@@ -111,11 +106,6 @@ func (s StepJob) check() error {
 	}
 	if !imageDigest.MatchString(s.PlatformImage) || !imageDigest.MatchString(s.RuntimeImage) || !digestPattern.MatchString(s.StepDigest) {
 		return errors.New("step Job needs digest-pinned images and a step digest")
-	}
-	for _, t := range s.Tools {
-		if !imageDigest.MatchString(t.Image) || !strings.HasSuffix(t.Image, "@"+t.Digest) || len(validation.IsDNS1123Label(t.Name)) != 0 {
-			return fmt.Errorf("tool %q needs an image pinned by its digest", t.Name)
-		}
 	}
 	if s.Deadline < time.Second || s.Owner.UID == "" {
 		return errors.New("step Job needs a deadline and an owning run")
@@ -188,17 +178,6 @@ func (s StepJob) Build() (*batch.Job, error) {
 		volumes = append(volumes, core.Volume{Name: volume, VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{}}})
 		mounts = append(mounts, core.VolumeMount{Name: volume, MountPath: p})
 	}
-	var tools []core.Container
-	for i, t := range s.Tools {
-		volume := fmt.Sprintf("tool-%d", i)
-		volumes = append(volumes, core.Volume{Name: volume, VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{}}})
-		mounts = append(mounts, core.VolumeMount{Name: volume, MountPath: t.MountPath, ReadOnly: true})
-		tools = append(tools, core.Container{
-			Name: "tool-" + t.Name, Image: t.Image, Command: []string{toolsPath + "/yoink"}, Args: []string{"copy-tool", t.From, ToolDir},
-			SecurityContext: restricted, Resources: installResources,
-			VolumeMounts: []core.VolumeMount{{Name: "tools", MountPath: toolsPath, ReadOnly: true}, {Name: volume, MountPath: ToolDir}},
-		})
-	}
 	if f := s.Files; f != nil {
 		mode := int32(0o555)
 		items := make([]core.KeyToPath, 0, len(f.Items))
@@ -259,7 +238,7 @@ func (s StepJob) Build() (*batch.Job, error) {
 						RunAsNonRoot: &yes, RunAsUser: &user, RunAsGroup: &user, FSGroup: &user,
 						SeccompProfile: &core.SeccompProfile{Type: core.SeccompProfileTypeRuntimeDefault},
 					},
-					InitContainers: append([]core.Container{
+					InitContainers: []core.Container{
 						{
 							Name: "claim", Image: s.PlatformImage, Command: []string{"/yoink"},
 							Args:            []string{"procedure-claim", "--journal", s.Journal, "--ticket", s.Ticket, "--digest", s.StepDigest},
@@ -271,7 +250,7 @@ func (s StepJob) Build() (*batch.Job, error) {
 							SecurityContext: restricted, Resources: installResources,
 							VolumeMounts: []core.VolumeMount{{Name: "tools", MountPath: toolsPath}},
 						},
-					}, tools...),
+					},
 					Containers: []core.Container{{
 						Name: "step", Image: s.RuntimeImage, Command: []string{toolsPath + "/yoink"},
 						Args: []string{"procedure-step", "--digest", s.StepDigest}, Env: env, VolumeMounts: mounts,

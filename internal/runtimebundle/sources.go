@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"regexp"
-	"slices"
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
@@ -31,22 +30,14 @@ type runtimeImage struct {
 var registrySource = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*|\[[a-f0-9:]+\])(:[0-9]+)?(/[a-z0-9]+(([.]|_{1,2}|-+)[a-z0-9]+)*)+$`)
 var linuxPlatform = regexp.MustCompile(`^linux/[a-z0-9]+(/[a-z0-9][a-z0-9._-]*)?$`)
 
-// declaredImage is the image of a frozen runtime that tool names: its own when tool is empty, else the image of its tool of
-// that name.
-func declaredImage(raw []byte, pin, tool string) (runtimeImage, error) {
+func declaredImage(raw []byte, pin string) (runtimeImage, error) {
 	var decl struct {
 		APIVersion, Kind string
 		Metadata         struct {
 			Name, Namespace, UID string
 			Generation           int64
 		}
-		Spec struct {
-			Image runtimeImage
-			Tools []struct {
-				Name  string
-				Image runtimeImage
-			}
-		}
+		Spec struct{ Image runtimeImage }
 	}
 	if len(raw) > 1<<20 || fmt.Sprintf("sha256:%x", sha256.Sum256(raw)) != pin {
 		return runtimeImage{}, errors.New("frozen runtime size or digest mismatch")
@@ -59,18 +50,6 @@ func declaredImage(raw []byte, pin, tool string) (runtimeImage, error) {
 		return runtimeImage{}, errors.New("expected a frozen namespaced or shared backup runtime")
 	}
 	image := decl.Spec.Image
-	if tool != "" {
-		i := slices.IndexFunc(decl.Spec.Tools, func(t struct {
-			Name  string
-			Image runtimeImage
-		}) bool {
-			return t.Name == tool
-		})
-		if i < 0 {
-			return runtimeImage{}, fmt.Errorf("the runtime declares no tool %q", tool)
-		}
-		image = decl.Spec.Tools[i].Image
-	}
 	if _, err := digestHex(image.Digest); err != nil {
 		return image, err
 	}
@@ -94,11 +73,10 @@ func declaredImage(raw []byte, pin, tool string) (runtimeImage, error) {
 	return image, nil
 }
 
-// Materialize tries the approved declaration's sources in order and returns a private, verified OCI layout: of the
-// runtime's image, or of the image of its tool named tool. pull fetches one repository by the supplied digest into an
-// empty private directory. It never executes the image.
-func Materialize(ctx context.Context, raw []byte, pin, tool string, media []string, parent string, timeout time.Duration, pull PullImage, diagnostics io.Writer) (string, error) {
-	image, err := declaredImage(raw, pin, tool)
+// Materialize tries the approved declaration's sources in order and returns a private, verified OCI layout.
+// pull fetches one repository by the supplied digest into an empty private directory. It never executes the image.
+func Materialize(ctx context.Context, raw []byte, pin string, media []string, parent string, timeout time.Duration, pull PullImage, diagnostics io.Writer) (string, error) {
+	image, err := declaredImage(raw, pin)
 	if err != nil {
 		return "", err
 	}

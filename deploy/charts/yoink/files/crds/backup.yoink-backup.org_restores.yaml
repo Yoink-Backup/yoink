@@ -438,6 +438,31 @@ spec:
                   from
                 maxLength: 128
                 type: string
+              procedure:
+                description: the procedure generation the restore ran in place of
+                  its point's frozen one, which it declares replaced
+                properties:
+                  generation:
+                    description: the generation that ran
+                    format: int64
+                    type: integer
+                  reason:
+                    maxLength: 1024
+                    type: string
+                  replaces:
+                    description: the frozen generation it replaced
+                    properties:
+                      digest:
+                        maxLength: 71
+                        type: string
+                      generation:
+                        format: int64
+                        type: integer
+                      uid:
+                        maxLength: 128
+                        type: string
+                    type: object
+                type: object
               record:
                 description: the record's key in the records' repository
                 type: string
@@ -497,6 +522,32 @@ spec:
                     name:
                       maxLength: 63
                       type: string
+                    procedure:
+                      description: the procedure generation whose action the step
+                        ran in place of its point's frozen one, which it declares
+                        replaced
+                      properties:
+                        generation:
+                          description: the generation that ran
+                          format: int64
+                          type: integer
+                        reason:
+                          maxLength: 1024
+                          type: string
+                        replaces:
+                          description: the frozen generation it replaced
+                          properties:
+                            digest:
+                              maxLength: 71
+                              type: string
+                            generation:
+                              format: int64
+                              type: integer
+                            uid:
+                              maxLength: 128
+                              type: string
+                          type: object
+                      type: object
                     reason:
                       maxLength: 64
                       pattern: ^[A-Z][A-Za-z]*$

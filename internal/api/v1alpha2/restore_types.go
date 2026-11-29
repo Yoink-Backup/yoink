@@ -236,6 +236,9 @@ type RestoreStatus struct {
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 	// +optional
 	Phase string `json:"phase,omitempty"`
+	// the procedure generation the restore ran in place of its point's frozen one, which it declares replaced
+	// +optional
+	Procedure *RestoreProcedure `json:"procedure,omitempty"`
 	// the registration (DataSet UID) the restored point came from
 	// +kubebuilder:validation:MaxLength=128
 	// +optional
@@ -318,6 +321,9 @@ type RestoreStep struct {
 	// +kubebuilder:validation:MaxLength=64
 	// +optional
 	Reason string `json:"reason,omitempty"`
+	// the procedure generation whose action the step ran in place of its point's frozen one, which it declares replaced
+	// +optional
+	Procedure *RestoreProcedure `json:"procedure,omitempty"`
 	// the image the step ran in place of its point's frozen one, which its runtime declares replaced
 	// +optional
 	Runtime *RestoreStepRuntime `json:"runtime,omitempty"`
@@ -327,6 +333,32 @@ type RestoreStep struct {
 	// +kubebuilder:validation:Enum="Running";"Succeeded";"Failed";"Stopped"
 	// +required
 	State string `json:"state,omitempty"`
+}
+
+// RestoreProcedure is the procedure generation a Restore's steps ran in place of the point's frozen one, which it
+// declares replaced, and why.
+type RestoreProcedure struct {
+	// the generation that ran
+	// +optional
+	Generation int64 `json:"generation,omitempty"`
+	// +kubebuilder:validation:MaxLength=1024
+	// +optional
+	Reason string `json:"reason,omitempty"`
+	// the frozen generation it replaced
+	// +optional
+	Replaces *RestoreProcedureFrozen `json:"replaces,omitempty"`
+}
+
+// RestoreProcedureFrozen names the point's frozen procedure: its object's uid and generation and the digest of its spec.
+type RestoreProcedureFrozen struct {
+	// +kubebuilder:validation:MaxLength=71
+	// +optional
+	Digest string `json:"digest,omitempty"`
+	// +optional
+	Generation int64 `json:"generation,omitempty"`
+	// +kubebuilder:validation:MaxLength=128
+	// +optional
+	UID string `json:"uid,omitempty"`
 }
 
 // the image the step ran in place of its point's frozen one, which its runtime declares replaced

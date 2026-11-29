@@ -6,7 +6,7 @@
 latest version, with an index of their serials, sizes and SHA-256. Its restore test loads them into the schema of
 OpenTofu's `pg` backend (`terraform_remote_state.states`) in an empty PostgreSQL server that runs isolated beside the
 Restore, and checks every state's SHA-256 there. `values.yaml` holds the procedure as chart values; its capture runs in
-the upstream Python image with `tofu_states.py`, its restore in the PostgreSQL procedure's runtime `postgres-client`.
+the upstream Python image with `tofu_states.py`, its restore in the PostgreSQL procedure's runtime `postgres-17`.
 
 Use it when your OpenTofu or Terraform states live in GitLab and you want them in your backups' points beside the
 infrastructure they describe. Restoring a state for real stays a person's `tofu state push` of a state fetched from a
@@ -23,7 +23,7 @@ point.
 ## Install
 
 1. Install the PostgreSQL procedure (`procedures/postgres/values.yaml`): this procedure restores with its runtime
-   `postgres-client`, its recovery service and its target profile `empty-compatible-postgres`.
+   `postgres-17`, its recovery service and its target profile `empty-compatible-postgres`.
 2. Replace `stores.example.com/v1 GitLabProjectToken` with the kind your hosting keeps a project's `read_api` token as,
    and the parameter `source` with your GitLab's address and project.
 3. Install the chart with both files before your own values:

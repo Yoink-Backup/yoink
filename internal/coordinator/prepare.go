@@ -127,7 +127,7 @@ func (r *Runner) prepareStep(ctx context.Context, restore *unstructured.Unstruct
 	if stepState(*status, label) == "" {
 		setStep(status, label, api.Running, "", r.Now())
 	}
-	setStepRuntime(status, label, released.Runtime)
+	setStepReplacements(status, label, released.Runtime)
 	step := StepStatus{Job: name, Digest: released.Digest, Attempts: stepAttempts(*status, label)}
 	done, err := r.observe(ctx, restore, label, &step)
 	setAttempts(status, label, step.Attempts)

@@ -112,7 +112,7 @@ func TestAPointsStatesRestoreIntoTheUpstreamImages(t *testing.T) {
 		t.Skip("set YOINK_PROCEDURE_IMAGES=1 to run the procedure in its images")
 	}
 	python := runtimeImage(t, "values.yaml", "opentofu-states").ref()
-	postgres := runtimeImage(t, "../postgres/values.yaml", "postgres-client").ref()
+	postgres := runtimeImage(t, "../postgres/values.yaml", "postgres-17").ref()
 	script, err := filepath.Abs("tofu_states.py")
 	if err != nil {
 		t.Fatal(err)

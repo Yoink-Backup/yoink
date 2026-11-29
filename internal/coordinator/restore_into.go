@@ -68,6 +68,9 @@ func (r *Runner) reconcileInto(ctx context.Context, restore *unstructured.Unstru
 	if err != nil {
 		return r.finishRestore(ctx, restore, status, err)
 	}
+	if c, declared.Catalog, status.Procedure, err = r.replacedProcedure(ctx, c, declared.Catalog, declared.Run); err != nil {
+		return r.restoreError(ctx, restore, status, err)
+	}
 	// the final point's frozen procedure decides, which the reviewer checked against the live one
 	targets, err := enrollment.IntoTargets(c.Procedure)
 	kind := enrollment.StoreType{APIVersion: auth.Target.APIVersion, Kind: auth.Target.Kind}
@@ -241,7 +244,7 @@ func (r *Runner) intoStep(ctx context.Context, restore *unstructured.Unstructure
 	if stepState(*status, label) == "" {
 		setStep(status, label, api.Running, "", r.Now())
 	}
-	setStepRuntime(status, label, released.Runtime)
+	setStepReplacements(status, label, released.Runtime)
 	step := StepStatus{Job: name, Digest: released.Digest, Attempts: stepAttempts(*status, label)}
 	done, err := r.observe(ctx, restore, label, &step)
 	setAttempts(status, label, step.Attempts)

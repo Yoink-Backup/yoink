@@ -165,3 +165,17 @@ func replaces(live, frozen *unstructured.Unstructured, digest string) error {
 	}
 	return nil
 }
+
+// SpecDigest is the SHA-256 of a frozen declaration's spec as JSON with sorted keys: the name of a procedure generation
+// that outlives its object, which a replacing procedure may declare (spec.replaces digest).
+func SpecDigest(declaration *unstructured.Unstructured) (string, error) {
+	spec, ok := declaration.Object["spec"].(map[string]any)
+	if !ok {
+		return "", errors.New("the declaration has no spec")
+	}
+	raw, err := json.Marshal(spec)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("sha256:%x", sha256.Sum256(raw)), nil
+}

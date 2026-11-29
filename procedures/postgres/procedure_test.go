@@ -1,7 +1,8 @@
-// Package postgres_test runs the procedure postgres-logical (values.yaml) in the images its runtime declares, composed as
-// a step's Job composes them: the upstream PostgreSQL image, the upstream Python image's directory copied out by the
-// program's copy-tool and mounted read-only, the scripts mounted read-only and the runtime's PATH. postgres17_smoke.py
-// then exercises capture, restore, verify and into against a real server, and the image as the recovery service's server.
+// Package postgres_test runs the procedures postgres-logical-v2 and -v1 (values.yaml) as their steps' Jobs run them:
+// each step in its own runtime's unchanged upstream image, as the step's user on a read-only root file system, with the
+// runtime's files mounted read-only, the run's /point and /work, its binding's libpq variables and its declared stdin
+// and stdout. A source PostgreSQL server and the recovery service's server (the image with its own entrypoint and the
+// service's environment) run beside them on a private network.
 //
 // It needs a container engine with a docker-compatible CLI and pulls the images from their registries, so it runs only
 // with YOINK_PROCEDURE_IMAGES=1 (the pipeline's procedures job); DOCKER names another CLI, such as podman.
@@ -10,11 +11,17 @@ package postgres_test
 import (
 	"bytes"
 	"cmp"
+	"crypto/rand"
+	"fmt"
+	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"sigs.k8s.io/yaml"
 )
@@ -37,113 +44,447 @@ func (i image) ref() string {
 
 type runtimeSpec struct {
 	Image image `json:"image"`
-	Tools []struct {
-		Name      string `json:"name"`
-		Image     image  `json:"image"`
-		From      string `json:"from"`
-		MountPath string `json:"mountPath"`
-	} `json:"tools"`
-	Files struct {
+	Files *struct {
 		MountPath string            `json:"mountPath"`
 		Items     map[string]string `json:"items"`
 	} `json:"files"`
-	Path []string `json:"path"`
 }
 
-// clientRuntime is the runtime postgres-client as values.yaml declares it.
-func clientRuntime(t *testing.T) runtimeSpec {
+type ref struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+}
+
+type action struct {
+	Bind    string   `json:"bind"`
+	Runtime *ref     `json:"runtimeRef"`
+	Exec    []string `json:"exec"`
+	Stdin   *struct {
+		Artifact string `json:"artifact"`
+	} `json:"stdin"`
+	Stdout *struct {
+		Artifact string `json:"artifact"`
+		Discard  bool   `json:"discard"`
+		File     string `json:"file"`
+	} `json:"stdout"`
+	Outputs map[string]struct {
+		File string `json:"file"`
+	} `json:"outputs"`
+}
+
+type procedureSpec struct {
+	Runtime   ref `json:"runtimeRef"`
+	Artifacts map[string]struct {
+		Type string `json:"type"`
+		Path string `json:"path"`
+	} `json:"artifacts"`
+	Actions map[string][]action `json:"actions"`
+}
+
+type serviceSpec struct {
+	Runtime   ref               `json:"runtimeRef"`
+	DataPath  string            `json:"dataPath"`
+	Writable  []string          `json:"writablePaths"`
+	Env       map[string]string `json:"env"`
+	Readiness struct {
+		Exec []string `json:"exec"`
+	} `json:"readiness"`
+}
+
+type catalog struct {
+	Runtimes   map[string]runtimeSpec   `json:"sharedRuntimes"`
+	Procedures map[string]procedureSpec `json:"sharedProcedures"`
+	Services   map[string]serviceSpec   `json:"sharedRecoveryServices"`
+}
+
+func readCatalog(t *testing.T) catalog {
 	t.Helper()
 	raw, err := os.ReadFile("values.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var values struct {
-		ProcedureCatalog struct {
-			SharedRuntimes map[string]runtimeSpec `json:"sharedRuntimes"`
-		} `json:"procedureCatalog"`
+		ProcedureCatalog catalog `json:"procedureCatalog"`
 	}
 	if err := yaml.Unmarshal(raw, &values); err != nil {
 		t.Fatal(err)
 	}
-	rt, ok := values.ProcedureCatalog.SharedRuntimes["postgres-client"]
-	if !ok || rt.Image.ref() == "" || len(rt.Tools) != 1 || rt.Tools[0].Image.ref() == "" || len(rt.Path) == 0 {
-		t.Fatalf("values.yaml declares no complete runtime postgres-client: %+v", rt)
-	}
-	return rt
+	return values.ProcedureCatalog
 }
+
+func dockerCLI() string { return cmp.Or(os.Getenv("DOCKER"), "docker") }
 
 func docker(t *testing.T, args ...string) string {
 	t.Helper()
-	var stdout, stderr bytes.Buffer
-	cmd := exec.Command(cmp.Or(os.Getenv("DOCKER"), "docker"), args...)
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("docker %s: %v\n%s\n%s", strings.Join(args, " "), err, stdout.String(), stderr.String())
+	out, err := tryDocker(nil, args...)
+	if err != nil {
+		t.Fatalf("docker %s: %v", strings.Join(args, " "), err)
 	}
-	return strings.TrimSpace(stdout.String())
+	return out
 }
 
-// platform is what the copied tool runs on: the image's C library and its distribution release.
-func platform(t *testing.T, ref string) string {
+func tryDocker(stdin io.Reader, args ...string) (string, error) {
+	var stdout, stderr bytes.Buffer
+	cmd := exec.Command(dockerCLI(), args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("%w\n%s\n%s", err, stdout.String(), stderr.String())
+	}
+	return strings.TrimSpace(stdout.String()), nil
+}
+
+// lab is the procedure's runtimes and the servers its steps reach, on one private network.
+type lab struct {
+	t        *testing.T
+	catalog  catalog
+	network  string
+	dir      string
+	files    map[string]string // runtime name: the host directory its files are mounted from
+	password string
+}
+
+func newLab(t *testing.T) *lab {
 	t.Helper()
-	release := docker(t, "run", "--rm", "--entrypoint", "sh", ref, "-c", ". /etc/os-release && echo $ID $VERSION_CODENAME")
-	return release + ", " + docker(t, "run", "--rm", "--entrypoint", "getconf", ref, "GNU_LIBC_VERSION")
+	l := &lab{t: t, catalog: readCatalog(t), dir: t.TempDir(), files: map[string]string{}, password: rand.Text()}
+	for name, rt := range l.catalog.Runtimes {
+		if rt.Image.ref() == "" {
+			t.Fatalf("runtime %s names no registry", name)
+		}
+		docker(t, "pull", "--quiet", rt.Image.ref())
+		if rt.Files == nil {
+			continue
+		}
+		dir := filepath.Join(l.dir, "files", name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for file, content := range rt.Files.Items {
+			if err := os.WriteFile(filepath.Join(dir, file), []byte(content), 0o444); err != nil {
+				t.Fatal(err)
+			}
+		}
+		l.files[name] = dir
+	}
+	l.network = "yoink-procedure-" + strings.ToLower(rand.Text()[:10])
+	docker(t, "network", "create", l.network)
+	t.Cleanup(func() { _, _ = tryDocker(nil, "network", "rm", "-f", l.network) })
+	return l
 }
 
-func TestTheProcedureRunsInTheUpstreamImages(t *testing.T) {
+// scratch is a directory of the run's volume, as the step's user may write it; whatever a container wrote there, a
+// container removes.
+func (l *lab) scratch(name string) string {
+	dir := filepath.Join(l.dir, name)
+	if err := os.Mkdir(dir, 0o777); err != nil {
+		l.t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o777); err != nil {
+		l.t.Fatal(err)
+	}
+	server := l.catalog.Runtimes["postgres-17"].Image.ref()
+	l.t.Cleanup(func() {
+		_, _ = tryDocker(nil, "run", "--rm", "--network", "none", "-v", dir+":/d", "--entrypoint", "find", server, "/d", "-mindepth", "1", "-delete")
+	})
+	return dir
+}
+
+// server starts a PostgreSQL container of the runtime's image on the lab's network and waits until it is ready.
+func (l *lab) server(name string, user string, env map[string]string, readiness []string, tmpfs ...string) string {
+	host := name + "-" + strings.ToLower(rand.Text()[:6])
+	args := []string{"run", "-d", "--name", host, "--network", l.network}
+	if user != "" {
+		args = append(args, "--read-only", "--user", user)
+	}
+	for _, p := range tmpfs {
+		args = append(args, "--tmpfs", p+":mode=1777")
+	}
+	for _, k := range slices.Sorted(maps.Keys(env)) {
+		args = append(args, "-e", k+"="+env[k])
+	}
+	docker(l.t, append(args, l.catalog.Runtimes["postgres-17-server"].Image.ref())...)
+	l.t.Cleanup(func() { _, _ = tryDocker(nil, "rm", "-f", "-v", host) })
+	deadline := time.Now().Add(2 * time.Minute)
+	for {
+		// the readiness command, then a query: the image's entrypoint restarts the server once after initdb
+		_, err := tryDocker(nil, append([]string{"exec", host}, readiness...)...)
+		if err == nil {
+			time.Sleep(time.Second)
+			if _, err = tryDocker(nil, append([]string{"exec", host}, readiness...)...); err == nil {
+				return host
+			}
+		}
+		if time.Now().After(deadline) {
+			logs, _ := tryDocker(nil, "logs", host)
+			l.t.Fatalf("server %s did not become ready: %v\n%s", host, err, logs)
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+// recoveryService starts the server of ClusterRecoveryService source-compatible-postgres as its runtime's image runs
+// it: its own entrypoint as the step's user on a read-only root file system, the service's environment with its
+// credential, its data and writable paths on private scratch. It returns the binding's libpq variables.
+func (l *lab) recoveryService() map[string]string {
+	svc := l.catalog.Services["source-compatible-postgres"]
+	env := map[string]string{}
+	for k, v := range svc.Env {
+		env[k] = strings.ReplaceAll(v, "$(credentials.password)", l.password)
+	}
+	host := l.server("target", "65532:65532", env, svc.Readiness.Exec, append([]string{svc.DataPath}, svc.Writable...)...)
+	return map[string]string{"PGHOST": host, "PGPORT": "5432", "PGDATABASE": "restored", "PGUSER": "restore", "PGPASSWORD": l.password, "PGSSLMODE": "disable"}
+}
+
+// sql runs statements as the source server's superuser in one session, psql variables set from vars.
+func (l *lab) sql(host, database, statements string, vars ...string) string {
+	args := []string{"exec", "-i", host, "psql", "-X", "-At", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", database}
+	for i := 0; i+1 < len(vars); i += 2 {
+		args = append(args, "--set", vars[i]+"="+vars[i+1])
+	}
+	out, err := tryDocker(strings.NewReader(statements), args...)
+	if err != nil {
+		l.t.Fatalf("sql on %s/%s: %v", host, database, err)
+	}
+	return out
+}
+
+// query runs one query through libpq's variables from a client container, as a binding's login.
+func (l *lab) query(binding map[string]string, query string) string {
+	args := []string{"run", "--rm", "--network", l.network}
+	for _, k := range slices.Sorted(maps.Keys(binding)) {
+		args = append(args, "-e", k+"="+binding[k])
+	}
+	args = append(args, "--entrypoint", "psql", l.catalog.Runtimes["postgres-17"].Image.ref(), "-X", "-At", "-v", "ON_ERROR_STOP=1", "-c", query)
+	return docker(l.t, args...)
+}
+
+// run is a step's run: its /point and /work and its target's database name.
+type run struct {
+	point, work string
+	scalars     map[string]string
+}
+
+// step runs one action as its Job runs it: in its runtime's image, as user 65532 on a read-only root file system, the
+// runtime's files read-only at their mount path, the run's /point and /work, a private /tmp, the binding's libpq
+// variables, its declared stdin and stdout; the image's PATH finds the command.
+func (l *lab) step(proc procedureSpec, a action, r run, binding map[string]string) error {
+	rtName := proc.Runtime.Name
+	if a.Runtime != nil {
+		rtName = a.Runtime.Name
+	}
+	rt, ok := l.catalog.Runtimes[rtName]
+	if !ok {
+		l.t.Fatalf("no runtime %s", rtName)
+	}
+	args := []string{"run", "--rm", "-i", "--read-only", "--user", "65532:65532", "--network", l.network, "--tmpfs", "/tmp",
+		"-v", r.point + ":/point", "-v", r.work + ":/work", "-w", "/work"}
+	if rt.Files != nil {
+		args = append(args, "-v", l.files[rtName]+":"+rt.Files.MountPath+":ro")
+	}
+	if a.Bind != "" {
+		if binding == nil {
+			l.t.Fatalf("step %v binds %s, which the test gives no login", a.Exec, a.Bind)
+		}
+		for _, k := range slices.Sorted(maps.Keys(binding)) {
+			args = append(args, "-e", k+"="+binding[k])
+		}
+	}
+	argv := make([]string, len(a.Exec))
+	for i, arg := range a.Exec {
+		for k, v := range r.scalars {
+			arg = strings.ReplaceAll(arg, "$("+k+")", v)
+		}
+		argv[i] = arg
+	}
+	args = append(args, "--entrypoint", argv[0], rt.Image.ref())
+	args = append(args, argv[1:]...)
+	var stdin io.Reader = bytes.NewReader(nil)
+	if a.Stdin != nil {
+		f, err := os.Open(l.hostPath(r, proc.Artifacts[a.Stdin.Artifact].Path))
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		stdin = f
+	}
+	var stdout, stderr bytes.Buffer
+	cmd := exec.Command(dockerCLI(), args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%v: %w\n%s", a.Exec, err, stderr.String())
+	}
+	if stderr.Len() > 0 {
+		l.t.Logf("%v: %s", a.Exec, stderr.String())
+	}
+	if a.Stdout != nil && !a.Stdout.Discard {
+		target := a.Stdout.File
+		if a.Stdout.Artifact != "" {
+			target = proc.Artifacts[a.Stdout.Artifact].Path
+		}
+		if err := os.WriteFile(l.hostPath(r, target), stdout.Bytes(), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (l *lab) hostPath(r run, p string) string {
+	if rest, ok := strings.CutPrefix(p, "/point/"); ok {
+		return filepath.Join(r.point, rest)
+	}
+	if rest, ok := strings.CutPrefix(p, "/work/"); ok {
+		return filepath.Join(r.work, rest)
+	}
+	l.t.Fatalf("%s is neither in /point nor in /work", p)
+	return ""
+}
+
+// phase runs a procedure's phase step by step, each binding's login from bindings; the first failure ends it.
+func (l *lab) phase(proc procedureSpec, name string, r run, bindings map[string]map[string]string) error {
+	steps := proc.Actions[name]
+	if len(steps) == 0 {
+		l.t.Fatalf("the procedure has no %s steps", name)
+	}
+	for i, a := range steps {
+		if err := l.step(proc, a, r, bindings[a.Bind]); err != nil {
+			return fmt.Errorf("%s step %d: %w", name, i+1, err)
+		}
+	}
+	return nil
+}
+
+func (l *lab) newRun(name string) run {
+	return run{point: l.scratch(name + "-point"), work: l.scratch(name + "-work"), scalars: map[string]string{"target.database": "restored"}}
+}
+
+func expect(t *testing.T, found, wanted string) {
+	t.Helper()
+	if found != wanted {
+		t.Fatalf("expected %q, found %q", wanted, found)
+	}
+}
+
+// the source database's owner: quotes, a semicolon and a comment, which only quoting keeps out of SQL; the store's
+// read-only login, which captures it, and another role with a column grant and default privileges
+const (
+	owner   = `own'er"; DROP DATABASE postgres; --`
+	reader  = "shop_readonly"
+	auditor = "audit'or"
+)
+
+func TestTheProceduresRunEachStepInItsUpstreamImage(t *testing.T) {
 	if os.Getenv("YOINK_PROCEDURE_IMAGES") != "1" {
 		t.Skip("set YOINK_PROCEDURE_IMAGES=1 to run the procedure in its images")
 	}
-	rt := clientRuntime(t)
-	server, tool := rt.Image.ref(), rt.Tools[0]
-	for _, ref := range []string{server, tool.Image.ref()} {
-		docker(t, "pull", "--quiet", ref)
-	}
-	// the copy runs on the server image's libraries: a tool from another libc or release may fail at any call
-	if s, p := platform(t, server), platform(t, tool.Image.ref()); s != p {
-		t.Fatalf("the tool %s is built for %s, the runtime's image for %s: pin images of the same release", tool.Name, p, s)
-	}
-
-	dir := t.TempDir()
-	program := filepath.Join(dir, "yoink")
-	build := exec.Command("go", "build", "-buildvcs=false", "-o", program, "github.com/Yoink-Backup/yoink")
-	build.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build the program: %v\n%s", err, out)
-	}
-	// the tool's init container: the program copies the directory as the step's user into an empty directory
-	copied := filepath.Join(dir, "tool")
-	if err := os.Mkdir(copied, 0o777); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(copied, 0o777); err != nil {
-		t.Fatal(err)
-	}
-	// the copy belongs to the step's user, whose files only a container removes
-	t.Cleanup(func() {
-		docker(t, "run", "--rm", "--network", "none", "-v", copied+":/tool", "--entrypoint", "find", server, "/tool", "-mindepth", "1", "-delete")
-	})
-	docker(t, "run", "--rm", "--read-only", "--user", "65532:65532", "--network", "none",
-		"-v", program+":/tools/yoink:ro", "-v", copied+":/run/yoink/tool",
-		"--entrypoint", "/tools/yoink", tool.Image.ref(), "copy-tool", tool.From, "/run/yoink/tool")
-	files := filepath.Join(dir, "files")
-	if err := os.Mkdir(files, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for name, content := range rt.Files.Items {
-		if err := os.WriteFile(filepath.Join(files, name), []byte(content), 0o555); err != nil {
-			t.Fatal(err)
+	l := newLab(t)
+	v2, v1 := l.catalog.Procedures["postgres-logical-v2"], l.catalog.Procedures["postgres-logical-v1"]
+	// every step runs in the PostgreSQL image or, reading and writing files only, in the Python image
+	for name, proc := range map[string]procedureSpec{"v2": v2, "v1": v1} {
+		for phase, steps := range proc.Actions {
+			for i, a := range steps {
+				rt := cmp.Or(a.Runtime, &proc.Runtime).Name
+				if rt != "postgres-17" && rt != "python-3" || rt == "python-3" && (a.Bind != "" || a.Stdin != nil) {
+					t.Errorf("%s %s step %d runs in %s with binding %q", name, phase, i+1, rt, a.Bind)
+				}
+			}
 		}
 	}
-	smoke, err := filepath.Abs("postgres17_smoke.py")
-	if err != nil {
+
+	source := l.server("source", "", map[string]string{"POSTGRES_PASSWORD": l.password}, []string{"pg_isready", "-U", "postgres", "-h", "127.0.0.1"})
+	l.sql(source, "postgres", `
+CREATE ROLE :"owner" LOGIN;
+CREATE ROLE :"reader" LOGIN PASSWORD :'password';
+CREATE ROLE :"auditor" NOLOGIN;
+GRANT pg_read_all_data TO :"reader";
+CREATE DATABASE shop OWNER :"owner";
+GRANT CONNECT ON DATABASE shop TO :"reader";
+CREATE ROLE "web owner" LOGIN PASSWORD :'password';
+CREATE DATABASE web OWNER "web owner";
+REVOKE ALL ON DATABASE web FROM PUBLIC;
+CREATE ROLE restore LOGIN;
+CREATE DATABASE legacy OWNER restore;
+`, "owner", owner, "reader", reader, "auditor", auditor, "password", l.password)
+	l.sql(source, "shop", `
+SET ROLE :"owner";
+CREATE EXTENSION hstore VERSION '1.7';
+CREATE TABLE items (id serial PRIMARY KEY, tags hstore, note text);
+INSERT INTO items (tags, note) VALUES ('colour => blue', 'first'), ('colour => red', E'tab\tand newline\n');
+GRANT SELECT (id) ON items TO :"auditor";
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO :"auditor";
+RESET ROLE;
+CREATE TABLE migrations (version integer PRIMARY KEY);
+INSERT INTO migrations VALUES (1), (2);
+`, "owner", owner, "auditor", auditor)
+	l.sql(source, "legacy", `SET ROLE restore; CREATE TABLE notes (id integer PRIMARY KEY, body text); INSERT INTO notes VALUES (1, 'kept');`)
+	login := func(database, user string) map[string]string {
+		return map[string]string{"PGHOST": source, "PGPORT": "5432", "PGDATABASE": database, "PGUSER": user, "PGPASSWORD": l.password, "PGSSLMODE": "disable"}
+	}
+
+	// v2: capture by the read-only login, restore into the recovery service's empty server, verify
+	point := l.newRun("capture")
+	if err := l.phase(v2, "capture", point, map[string]map[string]string{"sourceReader": login("shop", reader)}); err != nil {
 		t.Fatal(err)
 	}
-	// the step's container: a read-only image with the tool and the files mounted read-only, the runtime's PATH, and
-	// the smoke test's source server and recovery service on private scratch
-	docker(t, "run", "--rm", "--read-only", "--network", "none",
-		"--tmpfs", "/work", "--tmpfs", "/tmp", "--tmpfs", "/var/run/postgresql",
-		"-v", copied+":"+tool.MountPath+":ro", "-v", files+":"+rt.Files.MountPath+":ro", "-v", smoke+":/smoke/postgres17_smoke.py:ro",
-		"-e", "PATH="+strings.Join(rt.Path, ":"), "--entrypoint", tool.MountPath+"/bin/python3",
-		server, "-I", "/smoke/postgres17_smoke.py")
+	for _, artifact := range v2.Artifacts {
+		if info, err := os.Stat(l.hostPath(point, artifact.Path)); err != nil || info.Size() == 0 {
+			t.Fatalf("the capture left no %s: %v", artifact.Path, err)
+		}
+	}
+	target := l.recoveryService()
+	target2 := map[string]map[string]string{"targetWriter": target, "targetReader": target}
+	restore := run{point: point.point, work: l.scratch("restore-work"), scalars: point.scalars}
+	if err := l.phase(v2, "restore", restore, target2); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.phase(v2, "verify", restore, target2); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, l.query(target, "SELECT tags -> 'colour' FROM items ORDER BY id"), "blue\nred")
+	expect(t, l.query(target, "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = 'restored'"), owner)
+	expect(t, l.query(target, "SELECT extversion FROM pg_extension WHERE extname = 'hstore'"), "1.7")
+	expect(t, l.query(target, "SELECT count(*) FROM pg_roles WHERE rolname IN ('shop_readonly', 'audit''or') AND NOT rolcanlogin"), "2")
+	// a copy whose privileges differ from the point's fails the verify
+	l.query(target, `GRANT SELECT (note) ON items TO "audit'or"`)
+	if err := l.phase(v2, "verify", run{point: point.point, work: l.scratch("verify-work"), scalars: point.scalars}, target2); err == nil {
+		t.Fatal("the verify passed a copy with another column grant")
+	}
+
+	// into: the point into another existing, empty store as its owner login; then the check of its contents
+	owned := map[string]map[string]string{"targetOwner": login("web", "web owner")}
+	into := run{point: point.point, work: l.scratch("into-work"), scalars: point.scalars}
+	if err := l.phase(v2, "into", into, owned); err != nil {
+		t.Fatal(err)
+	}
+	checked := []string{}
+	for _, name := range []string{"tables", "rows", "sequences"} {
+		b, err := os.ReadFile(filepath.Join(into.work, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		checked = append(checked, string(b))
+	}
+	expect(t, strings.Join(checked, " "), "2 4 1")
+	expect(t, l.query(login("web", "web owner"), "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE relname = 'items'"), "web owner")
+	// a store that holds relations is refused before anything is written
+	if err := l.step(v2, v2.Actions["into"][0], run{point: point.point, work: l.scratch("into-again"), scalars: point.scalars}, owned["targetOwner"]); err == nil {
+		t.Fatal("the into's first step accepted a store with relations")
+	}
+
+	// v1: a point of the archive alone restores without a bootstrap and verifies without metadata
+	legacy := l.newRun("legacy")
+	if err := l.phase(v1, "capture", legacy, map[string]map[string]string{"sourceReader": login("legacy", reader)}); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(legacy.point); len(entries) != 1 {
+		t.Fatalf("a v1 point holds the archive alone: %v", entries)
+	}
+	old := l.recoveryService()
+	oldTarget := map[string]map[string]string{"targetWriter": old, "targetReader": old}
+	legacy.work = l.scratch("legacy-restore")
+	if err := l.phase(v1, "restore", legacy, oldTarget); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.phase(v1, "verify", legacy, oldTarget); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, l.query(old, "SELECT body FROM notes"), "kept")
 }

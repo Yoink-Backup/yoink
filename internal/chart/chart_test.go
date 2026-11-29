@@ -294,7 +294,7 @@ func TestTheBrokerTakesThePlatformsOwnComponents(t *testing.T) {
 // bundle exactly once among its sources, as the ClusterBackupRuntime CRD requires, so an offline restore has the image.
 func TestTheShippedRuntimesKeepTheirRecoveryBundle(t *testing.T) {
 	objects := render(t, "-f", "../../procedures/postgres/values.yaml", "-f", "../../procedures/object-sets/values.yaml",
-		"procedureCatalog.sharedRuntimes.postgres-client.image.digest=sha256:"+strings.Repeat("3", 64),
+		"procedureCatalog.sharedRuntimes.postgres-17.image.digest=sha256:"+strings.Repeat("3", 64),
 		"procedureCatalog.sharedRuntimes.postgres-17-server.image.digest=sha256:"+strings.Repeat("3", 64),
 		"procedureCatalog.sharedRuntimes.object-store-server.image.digest=sha256:"+strings.Repeat("4", 64))
 	runtimes := 0
@@ -313,55 +313,54 @@ func TestTheShippedRuntimesKeepTheirRecoveryBundle(t *testing.T) {
 		if bundles != 1 {
 			t.Errorf("runtime %v names the recovery bundle %d times: %v", dig(o, "metadata", "name"), bundles, sources)
 		}
-		tools, _ := dig(o, "spec", "tools").([]any)
-		for i := range tools {
-			sources, _ := dig(tools, i, "image", "sources").([]any)
-			bundles := 0
-			for j := range sources {
-				if dig(sources, j, "recoveryBundle") == true {
-					bundles++
-				}
-			}
-			if bundles != 1 {
-				t.Errorf("tool %v of runtime %v names the recovery bundle %d times", dig(tools, i, "name"), dig(o, "metadata", "name"), bundles)
-			}
-		}
 	}
-	if runtimes != 3 {
-		t.Fatalf("%d runtimes, want postgres-client, postgres-17-server and object-store-server", runtimes)
+	if runtimes != 4 {
+		t.Fatalf("%d runtimes, want postgres-17, python-3, postgres-17-server and object-store-server", runtimes)
 	}
 }
 
-// TestThePostgresRuntimeEmbedsTheProcedureScripts: the runtime postgres-client declares the procedure's scripts as its
-// files, byte for byte the ones procedures/postgres holds and tests; after a change to a script, copy it into
-// procedures/postgres/values.yaml. Its steps run upstream images only, each pinned by digest.
-func TestThePostgresRuntimeEmbedsTheProcedureScripts(t *testing.T) {
+// TestThePostgresRuntimesEmbedTheProcedureScripts: the runtimes postgres-17 and python-3 declare the procedure's SQL
+// and Python files, byte for byte the ones procedures/postgres holds and tests; after a change to a file, copy it into
+// procedures/postgres/values.yaml. Each runs its project's own upstream image, pinned by digest.
+func TestThePostgresRuntimesEmbedTheProcedureScripts(t *testing.T) {
 	objects := render(t, "-f", "../../procedures/postgres/values.yaml")
+	held, err := filepath.Glob("../../procedures/postgres/*.[ps][yq]*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	embedded := map[string]bool{}
 	for _, o := range objects {
-		if o["kind"] != "ClusterBackupRuntime" || dig(o, "metadata", "name") != "postgres-client" {
+		name := dig(o, "metadata", "name")
+		if o["kind"] != "ClusterBackupRuntime" || (name != "postgres-17" && name != "python-3") {
 			continue
 		}
 		items, _ := dig(o, "spec", "files", "items").(map[string]any)
-		for _, name := range []string{"compare_relations.py", "postgres_snapshot.py"} {
-			want, err := os.ReadFile("../../procedures/postgres/" + name)
+		if len(items) == 0 || dig(o, "spec", "files", "mountPath") != "/procedure" {
+			t.Errorf("runtime %v files %v", name, dig(o, "spec", "files"))
+		}
+		for file, content := range items {
+			want, err := os.ReadFile("../../procedures/postgres/" + file)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if items[name] != string(want) {
-				t.Errorf("procedures/postgres/values.yaml embeds another %s than procedures/postgres holds", name)
+			if content != string(want) {
+				t.Errorf("procedures/postgres/values.yaml embeds another %s than procedures/postgres holds", file)
 			}
+			embedded[file] = true
 		}
-		if len(items) != 2 || dig(o, "spec", "files", "mountPath") != "/procedure" {
-			t.Errorf("files %v", dig(o, "spec", "files"))
+		project := map[any]string{"postgres-17": "docker.io/library/postgres", "python-3": "docker.io/library/python"}[name]
+		if r := dig(o, "spec", "image", "sources", 0, "registry"); r != project {
+			t.Errorf("runtime %v runs %v, not its project's upstream image", name, r)
 		}
-		for _, registry := range []any{dig(o, "spec", "image", "sources", 0, "registry"), dig(o, "spec", "tools", 0, "image", "sources", 0, "registry")} {
-			if r, _ := registry.(string); !strings.HasPrefix(r, "docker.io/library/") {
-				t.Errorf("a step image of another project than the target's own: %v", registry)
-			}
-		}
-		return
 	}
-	t.Fatal("no runtime postgres-client")
+	for _, path := range held {
+		if file := filepath.Base(path); (strings.HasSuffix(file, ".sql") || file == "bootstrap.py" || file == "compare.py") && !embedded[file] {
+			t.Errorf("no runtime embeds procedures/postgres/%s", file)
+		}
+	}
+	if len(embedded) == 0 {
+		t.Fatal("no runtime postgres-17 or python-3 with files")
+	}
 }
 
 // TestTheOpenTofuStatesRuntimeEmbedsItsScript: the runtime opentofu-states declares tofu_states.py as its file, byte
@@ -659,9 +658,9 @@ func TestACopySourceNeedsItsTierAndARestoreTestItsEngine(t *testing.T) {
 	}
 }
 
-// TestARuntimesPathsAreAbsoluteDirectories: the patterns of a runtime's tool directories, mount paths and PATH entries
-// take an absolute path whose segments may start with a dot, and refuse . and .. segments and other characters.
-func TestARuntimesPathsAreAbsoluteDirectories(t *testing.T) {
+// TestARuntimesFilesMountAtAnAbsoluteDirectory: the pattern of a runtime's files' mount path takes an absolute path
+// whose segments may start with a dot, and refuses . and .. segments and other characters.
+func TestARuntimesFilesMountAtAnAbsoluteDirectory(t *testing.T) {
 	var crd object
 	for _, o := range render(t) {
 		if o["kind"] == "CustomResourceDefinition" && dig(o, "metadata", "name") == "clusterbackupruntimes.backup.yoink-backup.org" {
@@ -669,27 +668,24 @@ func TestARuntimesPathsAreAbsoluteDirectories(t *testing.T) {
 		}
 	}
 	spec := dig(crd, "spec", "versions", 0, "schema", "openAPIV3Schema", "properties", "spec", "properties")
-	patterns := map[string]any{
-		"from":      dig(spec, "tools", "items", "properties", "from", "pattern"),
-		"mountPath": dig(spec, "tools", "items", "properties", "mountPath", "pattern"),
-		"files":     dig(spec, "files", "properties", "mountPath", "pattern"),
-		"path":      dig(spec, "path", "items", "pattern"),
+	pattern, ok := dig(spec, "files", "properties", "mountPath", "pattern").(string)
+	if !ok {
+		t.Fatal("files.mountPath has no pattern")
 	}
-	for field, p := range patterns {
-		pattern, ok := p.(string)
-		if !ok {
-			t.Fatalf("%s has no pattern", field)
+	re := regexp.MustCompile(pattern)
+	for _, good := range []string{"/procedure", "/opt/.venv", "/usr/lib/postgresql/17/bin", "/a/..b"} {
+		if !re.MatchString(good) {
+			t.Errorf("refuses %s", good)
 		}
-		re := regexp.MustCompile(pattern)
-		for _, good := range []string{"/opt/python", "/opt/.venv", "/usr/lib/postgresql/17/bin", "/a/..b"} {
-			if !re.MatchString(good) {
-				t.Errorf("%s refuses %s", field, good)
-			}
+	}
+	for _, bad := range []string{"/", "opt", "/opt/..", "/opt/.", `/\x`, "/opt python", "/opt//python"} {
+		if re.MatchString(bad) {
+			t.Errorf("accepts %q", bad)
 		}
-		for _, bad := range []string{"/", "opt", "/opt/..", "/opt/.", `/\x`, "/opt python", "/opt//python"} {
-			if re.MatchString(bad) {
-				t.Errorf("%s accepts %q", field, bad)
-			}
+	}
+	for _, field := range []string{"tools", "path"} {
+		if dig(spec, field) != nil {
+			t.Errorf("a runtime still declares %s", field)
 		}
 	}
 }

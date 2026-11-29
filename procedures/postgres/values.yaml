@@ -4,14 +4,15 @@
 #   helm install yoink oci://ghcr.io/yoink-backup/charts/yoink -f procedures/postgres/values.yaml -f <your values>
 #
 # Replace stores.example.com/v1 PostgreSQLDatabase with the kind your hosting provisions PostgreSQL databases as, and
-# the Secret suffixes with the names its read-only and owner logins have. The steps run in the upstream PostgreSQL image,
-# with the upstream Python image's /usr/local beside it for the procedure's scripts (procedures/postgres/*.py, embedded
-# below; a test keeps the copies equal); point the registries at your mirror of Docker Hub if you run one.
+# the Secret suffixes with the names its read-only and owner logins have. Each step runs in one unchanged upstream image:
+# everything that touches a database or an archive in the PostgreSQL image, with the procedure's SQL files (*.sql), and
+# the checks that only read and write files in the Python image, with its scripts (bootstrap.py, compare.py); the files
+# are embedded below, and a test keeps the copies equal. Steps hand each other files in /work. Point the registries at
+# your mirror of Docker Hub if you run one.
 procedureCatalog:
   sharedRuntimes:
-    # The procedure's steps: PostgreSQL's client tools, Python at /opt/python and the scripts at /procedure. Both
-    # images are builds of Debian trixie: the copied Python runs on the PostgreSQL image's C library, so move them together.
-    postgres-client:
+    # PostgreSQL's client tools and the procedure's SQL files at /procedure
+    postgres-17:
       image: &postgres17
         platform: linux/amd64
         # postgres:17.12-trixie
@@ -20,310 +21,58 @@ procedureCatalog:
           - registry: docker.io/library/postgres
           # the copy of the image an offline restore takes from the retained recovery bundle
           - recoveryBundle: true
-      tools:
-        - name: python
-          image:
-            platform: linux/amd64
-            # python:3.15.2-slim-trixie
-            digest: sha256:3c5426211a36454d7a58b31e306cfefaac2c63b016e9f1a067b652ec602a4d15
-            sources:
-              - registry: docker.io/library/python
-              - recoveryBundle: true
-          from: /usr/local
-          mountPath: /opt/python
-      path: [/opt/python/bin, /usr/local/sbin, /usr/local/bin, /usr/sbin, /usr/bin, /sbin, /bin, /usr/lib/postgresql/17/bin]
       files:
         mountPath: /procedure
         items:
-          compare_relations.py: |
-            """Verify relation identity, extension names and schema privileges from a captured pg_dump archive.
-
-            A Restore into another existing store (mode into) restores with pg_restore --no-owner --no-acl into a database another
-            role owns, whose rights its store applies: --empty checks first that the database holds no relation, and --contents
-            compares the relations and extensions alone, without their owners or the privileges, and then every table's rows and every
-            sequence's value with the point's, and says how many matched. pg_restore --list prints an entry's owner unquoted after its
-            name, and a role's name may hold spaces, so --contents strips only an owner it knows: on the captured side one of the
-            roles the capture's metadata names (--metadata), on the target's the role it connects as, which owns everything
-            pg_restore --no-owner made. An entry that ends with no known owner fails the check. A point an earlier procedure froze
-            calls --contents without --metadata: each entry's last word is its owner then."""
-
-            # This standalone runtime asset executes the pinned image's pg_restore and pg_dump via its PATH.
-            # ruff: noqa: INP001, S603, S607
-
-            from __future__ import annotations
-
-            import hashlib
-            import json
-            import secrets
-            import subprocess
-            import sys
-            import tempfile
-            from collections import Counter
-            from pathlib import Path
-            from typing import TYPE_CHECKING
-
-            if TYPE_CHECKING:
-                from collections.abc import Iterable, Iterator
-
-            WORK = Path("/work")
-
-            # the relations of a database outside the system's schemas: what an into's target must not hold before it restores
-            USER_RELATIONS = (
-                "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
-                " WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\\_toast%'"
-                " AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')"
-            )
-
-
-            def without_owner(description: bytes, owners: frozenset[bytes] | None) -> bytes:
-                # pg_restore --list ends an entry's description with its owner, empty for one without: TABLE public items owner.
-                # The longest known owner first, so that one named as another's suffix ("a b" and "b") is stripped whole; without
-                # known owners (a point frozen before --metadata) the last word.
-                if owners is None:
-                    return description.rpartition(b" ")[0]
-                for owner in sorted(owners, key=len, reverse=True):
-                    if description.endswith(b" " + owner):
-                        return description[: -len(owner) - 1]
-                if description.endswith(b" "):
-                    return description[:-1]
-                raise ValueError("an archive entry ends with no owner the check knows")
-
-
-            def inventory(
-                archive: Path, *, contents: bool = False, owners: frozenset[bytes] | None = None
-            ) -> tuple[Counter[bytes], list[bytes]]:
-                # contents: compare the entries without their owners, which owners names (all of them when None)
-                # Ask pg_restore for the schema section on both sides. Data entries, including
-                # large object ACLs, do not belong to the target's schema-only verification dump.
-                listing = subprocess.run(["pg_restore", "--schema-only", "--list", str(archive)], stdout=subprocess.PIPE, check=True)
-                objects: Counter[bytes] = Counter()
-                privileges: list[tuple[bytes, bytes]] = []
-                for line in listing.stdout.split(b"\n"):
-                    if not line or line.startswith(b";"):
-                        continue
-                    dump_id, sep, entry = line.partition(b"; ")
-                    class_oid, _, rest = entry.partition(b" ")
-                    object_oid, _, description = rest.partition(b" ")
-                    if not sep or not dump_id.isdigit() or not class_oid.isdigit() or not object_oid.isdigit() or not description:
-                        raise ValueError("unrecognized archive table of contents")
-                    if class_oid in {b"1259", b"3079"}:  # pg_class and pg_extension
-                        objects[without_owner(description, owners) if contents else description] += 1
-                    if description.startswith((b"ACL ", b"DEFAULT ACL ")):
-                        privileges.append((description, dump_id))
-                # IDs change after restore. Request the same logical order and give the native
-                # list reader only numeric IDs. Identifiers in descriptions may contain spaces.
-                return objects, [dump_id for _, dump_id in sorted(privileges)]
-
-
-            def privilege_digest(archive: Path, ids: list[bytes], scratch: Path, key: str) -> bytes:
-                selection = scratch / "selected.list"
-                selection.write_bytes(b"".join(dump_id + b";\n" for dump_id in ids))
-                script = scratch / "privileges.sql"
-                subprocess.run(
-                    ["pg_restore", "--schema-only", "--use-list", str(selection), "--restrict-key", key, "--file", str(script), str(archive)],
-                    check=True,
-                )
-                # The pinned client writes version comments before its first SET. Hash the
-                # statements after it verbatim, including grant options, grantors and quoted
-                # identifiers. The SQL is never executed. Comment lines are left out: above
-                # each ACL they name its object's owner, and an extension's objects belong to
-                # the server's bootstrap superuser, whose name differs between a managed
-                # source and its restore target and which no restore can change.
-                with script.open("rb") as stream:
-                    for line in stream:
-                        if line == b"SET statement_timeout = 0;\n":
-                            digest = hashlib.sha256()
-                            for statement in grants_in_order(stream):
-                                digest.update(statement)
-                            return digest.digest()
-                raise ValueError("unrecognized pg_restore script preamble")
-
-
-            def grants_in_order(lines: Iterable[bytes]) -> Iterator[bytes]:
-                """The statements of a privileges script, those of each ACL entry sorted. PostgreSQL keeps an object's grants in
-                the order they were made, which a restore does not keep, so pg_dump writes the same grants of one entry (a table's,
-                a role's default privileges) in another order; the comment above each entry ends it. A grantor's statements stay
-                behind the SET SESSION AUTHORIZATION that names it, so each run between two of them is sorted on its own."""
-                run: list[bytes] = []
-                for line in lines:
-                    if line.startswith((b"--", b"SET SESSION AUTHORIZATION ", b"RESET SESSION AUTHORIZATION")):
-                        yield from sorted(run)
-                        run = []
-                        if not line.startswith(b"--"):
-                            yield line
-                    else:
-                        run.append(line)
-                yield from sorted(run)
-
-
-            # a table's rows as a count and an order-independent digest (the sum of the rows' SHA-256 modulo 2**256), so a restored
-            # table whose rows lie in another physical order still matches and memory stays flat whatever its size
-            TableRows = tuple[int, int]
-
-
-            def data_summary(lines: Iterable[bytes]) -> tuple[dict[bytes, TableRows], Counter[bytes]]:
-                """Every table's rows and every sequence's value of a plain data-only dump; comments, and with them owners, aside."""
-                tables: dict[bytes, TableRows] = {}
-                sequences: Counter[bytes] = Counter()
-                table: bytes | None = None
-                rows = digest = 0
-                for line in lines:
-                    if table is not None:
-                        if line == b"\\.\n":
-                            tables[table] = (rows, digest)
-                            table = None
-                        else:
-                            rows += 1
-                            digest = (digest + int.from_bytes(hashlib.sha256(line).digest())) % (1 << 256)
-                    elif line.startswith(b"COPY ") and line.endswith(b" FROM stdin;\n"):
-                        # the whole statement: a quoted name may hold spaces, and both sides write it the same way
-                        table, rows, digest = line.removeprefix(b"COPY ").removesuffix(b" FROM stdin;\n"), 0, 0
-                    elif line.startswith(b"SELECT pg_catalog.setval("):
-                        sequences[line.removeprefix(b"SELECT pg_catalog.setval(").removesuffix(b");\n")] += 1
-                if table is not None:
-                    raise ValueError("unterminated table data in dump")
-                return tables, sequences
-
-
-            def dumped_data(argv: list[str]) -> Iterator[bytes]:
-                """The lines a data-only dump writes to its standard output, as it writes them."""
-                with subprocess.Popen(argv, stdout=subprocess.PIPE) as dump:
-                    if dump.stdout is None:
-                        raise RuntimeError("missing dump pipe")
-                    yield from dump.stdout
-                if dump.returncode != 0:
-                    raise subprocess.CalledProcessError(dump.returncode, argv)
-
-
-            def compare_data(archive: Path) -> None:
-                point_tables, point_sequences = data_summary(dumped_data(["pg_restore", "--data-only", "--file=-", str(archive)]))
-                tables, sequences = data_summary(dumped_data(["pg_dump", "--no-password", "--data-only"]))
-                if tables.keys() != point_tables.keys():
-                    raise ValueError("restored database tables with data differ from the point")
-                for name, rows in point_tables.items():
-                    if tables[name] != rows:
-                        raise ValueError(f"rows of {name.decode(errors='replace')} differ from the point")
-                if sequences != point_sequences:
-                    raise ValueError("restored sequence values differ from the point")
-                total = sum(rows for rows, _ in tables.values())
-                count = sum(sequences.values())
-                print(f"{len(tables)} tables, {total} rows and {count} sequence{'' if count == 1 else 's'} match the point", file=sys.stderr)
-                # the into step's outputs, which the Restore records (status.checked)
-                for output, value in (("tables", len(tables)), ("rows", total), ("sequences", count)):
-                    (WORK / output).write_text(str(value))
-
-
-            def captured_owners(metadata: Path) -> frozenset[bytes]:
-                """The roles the capture's metadata (postgres_snapshot.py capture) names: the database's owner, the roles its
-                objects refer to (format 2), and its privileges' grantors and grantees and its extensions' owners, which are all a
-                format-1 capture, without a list of roles, names."""
-                evidence = json.loads(metadata.read_text(encoding="utf-8"))
-                roles = evidence.get("roles", [])
-                if not isinstance(roles, list) or (evidence.get("format") != 1 and "roles" not in evidence):
-                    raise TypeError("the capture's metadata lacks the roles its objects refer to")
-                named = [*roles, evidence.get("owner")]
-                named += [entry[i] for entry in evidence.get("privileges", []) if isinstance(entry, list) for i in (0, 1) if len(entry) > i]
-                named += [entry[3] for entry in evidence.get("extensions", []) if isinstance(entry, list) and len(entry) > 3]  # noqa: PLR2004
-                return frozenset(role.encode() for role in named if isinstance(role, str) and role)
-
-
-            def connected_role() -> bytes:
-                """The role the check connects as: an into's target owner, which owns what pg_restore --no-owner made."""
-                answer = subprocess.run(
-                    [
-                        "psql",
-                        "--no-password",
-                        "--no-psqlrc",
-                        "--tuples-only",
-                        "--no-align",
-                        "--set=ON_ERROR_STOP=1",
-                        "--command",
-                        "SELECT current_user",
-                    ],
-                    stdout=subprocess.PIPE,
-                    check=True,
-                )
-                return answer.stdout.rstrip(b"\n")
-
-
-            def verify(archive: Path, *, contents: bool = False, metadata: Path | None = None) -> None:
-                expected, expected_acls = inventory(archive, contents=contents, owners=captured_owners(metadata) if metadata else None)
-                with tempfile.TemporaryDirectory(dir=WORK) as directory:
-                    scratch = Path(directory)
-                    target = scratch / "schema.dump"
-                    subprocess.run(["pg_dump", "--no-password", "--schema-only", "--format=custom", "--file", str(target)], check=True)
-                    actual, actual_acls = inventory(target, contents=contents, owners=frozenset({connected_role()}) if metadata else None)
-                    if actual != expected:
-                        raise ValueError("restored database relation or extension inventory differs from capture")
-                    if contents:
-                        compare_data(archive)
-                        return
-                    key = secrets.token_hex(32)
-                    if privilege_digest(archive, expected_acls, scratch, key) != privilege_digest(target, actual_acls, scratch, key):
-                        raise ValueError("restored database schema privileges differ from capture")
-
-
-            def require_empty() -> None:
-                count = subprocess.run(
-                    [
-                        "psql",
-                        "--no-password",
-                        "--no-psqlrc",
-                        "--tuples-only",
-                        "--no-align",
-                        "--set=ON_ERROR_STOP=1",
-                        "--command",
-                        USER_RELATIONS,
-                    ],
-                    stdout=subprocess.PIPE,
-                    check=True,
-                )
-                if count.stdout.strip() != b"0":
-                    raise ValueError("the target database is not empty: an into restores only into a database without relations")
-
-
-            def main(argv: list[str]) -> None:
-                if argv == ["--empty"]:
-                    require_empty()
-                elif len(argv) == 4 and argv[0] == "--contents" and argv[2] == "--metadata":  # noqa: PLR2004
-                    verify(Path(argv[1]), contents=True, metadata=Path(argv[3]))
-                elif len(argv) == 2 and argv[0] == "--contents":  # noqa: PLR2004
-                    # a point frozen before --metadata
-                    verify(Path(argv[1]), contents=True)
-                elif len(argv) == 1:
-                    verify(Path(argv[0]))
-                else:
-                    raise SystemExit("usage: compare_relations.py <archive> | --contents <archive> [--metadata <capture metadata>] | --empty")
-
-
-            if __name__ == "__main__":
-                main(sys.argv[1:])
-          postgres_snapshot.py: |
-            """Capture a native PostgreSQL archive and its database metadata at the same exported snapshot, prepare an empty
-            target database from that metadata before the archive is restored into it, and verify the restored database against it."""
-
-            # The pinned runtime supplies psql and pg_dump. No source or captured value becomes SQL text: bootstrap hands the
-            # captured names to psql as variables, which it quotes as literals, and the server quotes them as identifiers (format %I).
-            # ruff: noqa: INP001, S603, S607
-
-            from __future__ import annotations
-
-            import json
-            import os
-            import subprocess
-            import sys
-            from dataclasses import dataclass
-            from graphlib import TopologicalSorter
-            from pathlib import Path
-
-            # Compare role names rather than cluster-local OIDs. A null grantee denotes PUBLIC. A null extension owner denotes the
-            # server's bootstrap superuser (OID 10 on every server), which owns what initdb installs, such as plpgsql, and whose
-            # name differs between a source and its restore target, which no restore can change (an extension has no ALTER OWNER).
-            # roles lists every role the archive's objects refer to, so that the target has them before pg_restore: the owners of
-            # the objects outside the system schemas, the bootstrap superuser too when it owns one, the grantors and grantees of
-            # their privileges (columns, default privileges and large objects included) and the roles of row security policies.
-            # verify leaves it out of the comparison, which compare_relations makes object by object.
-            METADATA = """
+          capture.sql: |
+            -- A capture of postgres-logical-v2: the database's metadata (metadata.sql) to /point/database.json and a custom-format
+            -- pg_dump to psql's standard output, the step's artifact, both at the same exported snapshot. The session that exports
+            -- the snapshot stays open until pg_dump has finished; ROLLBACK ends its read-only transaction. Run by
+            -- psql --quiet --tuples-only --no-align --set=ON_ERROR_STOP=1, so nothing but the dump reaches standard output.
+            BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+            SET LOCAL search_path = pg_catalog;
+            SELECT pg_export_snapshot() AS snapshot \gset
+            \setenv YOINK_SNAPSHOT :snapshot
+            \o /point/database.json
+            \i /procedure/metadata.sql
+            \o
+            \! pg_dump --no-password --format=custom --snapshot="$YOINK_SNAPSHOT"
+            \if :SHELL_ERROR
+            DO $$ BEGIN RAISE EXCEPTION 'pg_dump failed'; END $$;
+            \endif
+            ROLLBACK;
+          empty.sql: |
+            -- An into restores only into a database without relations outside the system's schemas: refuse any other before
+            -- anything is written.
+            DO $$
+            BEGIN
+              IF EXISTS (SELECT FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                         WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\_toast%'
+                           AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')) THEN
+                RAISE EXCEPTION 'the target database is not empty: an into restores only into a database without relations';
+              END IF;
+            END
+            $$;
+          here.sql: |
+            -- What the empty target offers the captured extensions, as one JSON document bootstrap.py reads: the extensions
+            -- installed, the schemas that exist, and every available extension version with the extensions it requires. Run by
+            -- psql --tuples-only --no-align on the target before bootstrap.py.
+            SET search_path = pg_catalog;
+            SET client_encoding = 'UTF8';
+            SELECT jsonb_build_object(
+              'installed', (SELECT coalesce(jsonb_agg(extname ORDER BY extname), '[]') FROM pg_extension),
+              'schemas', (SELECT coalesce(jsonb_agg(nspname ORDER BY nspname), '[]') FROM pg_namespace),
+              'available', (SELECT coalesce(jsonb_agg(jsonb_build_array(name, version, to_jsonb(coalesce(requires, '{}'::name[])))
+                                                      ORDER BY name, version), '[]')
+                            FROM pg_available_extension_versions));
+          metadata.sql: |
+            -- The database's metadata as one JSON document (format 2): its owner and privileges, its extensions and every role its
+            -- objects refer to, which bootstrap.py creates in the empty target before pg_restore. Role names rather than
+            -- cluster-local OIDs; a null grantee denotes PUBLIC, a null extension owner the server's bootstrap superuser (OID 10),
+            -- whose name differs between a source and its target. capture.sql runs it at the dump's snapshot, a verify step on the
+            -- restored database. Run by psql --tuples-only --no-align.
+            SET search_path = pg_catalog;
+            SET client_encoding = 'UTF8';
             SELECT jsonb_build_object(
               'format', 2,
               'owner', pg_get_userbyid(d.datdba),
@@ -383,64 +132,50 @@ procedureCatalog:
                                UNION SELECT g.grantee FROM kept CROSS JOIN LATERAL aclexplode(kept.acl) g)
                         SELECT coalesce(jsonb_agg(r.rolname ORDER BY r.rolname), '[]')
                           FROM pg_roles r WHERE r.oid IN (SELECT role FROM referred))
-            ) FROM pg_database d WHERE d.datname = current_database()
-            """
-            PSQL = ["psql", "--no-psqlrc", "--no-password", "--quiet", "--tuples-only", "--no-align", "--set", "ON_ERROR_STOP=1"]
-            BEGIN = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL search_path = pg_catalog; SET LOCAL client_encoding = 'UTF8';"
+            ) FROM pg_database d WHERE d.datname = current_database();
+    # the procedure's checks, which only read and write files, at /procedure: Python's standard library alone
+    python-3:
+      image:
+        platform: linux/amd64
+        # python:3.15.2-slim-trixie
+        digest: sha256:3c5426211a36454d7a58b31e306cfefaac2c63b016e9f1a067b652ec602a4d15
+        sources:
+          - registry: docker.io/library/python
+          - recoveryBundle: true
+      files:
+        mountPath: /procedure
+        items:
+          bootstrap.py: |
+            """Write the psql script that prepares an empty target database for a point's archive, from the metadata the capture
+            wrote (/point/database.json, format 1 or 2) and what the target offers (here.sql's answer):
 
+              bootstrap.py <capture metadata> <target offer> <script>
 
-            def capture(metadata: Path) -> None:
-                # The exporter must remain connected until pg_dump imports the snapshot.
-                # Keep it open until the entire archive succeeds. EOF rolls back this read-only transaction.
-                with subprocess.Popen(PSQL, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8") as session:
-                    if session.stdin is None or session.stdout is None:
-                        raise RuntimeError("missing snapshot session pipes")
-                    session.stdin.write(f"{BEGIN}\nSELECT pg_export_snapshot();\n{METADATA};\n")
-                    session.stdin.flush()
-                    snapshot = session.stdout.readline().strip()
-                    if not snapshot:
-                        raise ValueError("PostgreSQL did not export a snapshot")
-                    evidence = json.loads(session.stdout.readline())
-                    subprocess.run(["pg_dump", "--no-password", "--format=custom", f"--snapshot={snapshot}"], check=True)
-                    session.stdin.close()
-                    if session.wait() != 0:
-                        raise ValueError("snapshot session failed")
-                # The enclosing step seals both artifacts only after success.
-                with os.fdopen(os.open(metadata, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as out:
-                    json.dump(evidence, out, ensure_ascii=False, separators=(",", ":"))
-                    out.write("\n")
+            The script creates the roles the metadata names that do not exist yet (NOLOGIN, no password), makes the captured owner
+            own the database, gives the database exactly the captured privileges and creates the captured extensions at their
+            versions in their schemas, each after the listed ones it requires, where the target offers them; the others are left to
+            the archive and named on standard error. It runs in the upstream Python image and only reads and writes files: the next
+            step runs the script with psql against the target.
 
+            No captured value becomes SQL text: each statement hands the captured values to the server as one dollar-quoted JSON
+            literal, whose tag the content does not hold, and the server quotes every name it takes from it (format %I, %L)."""
 
-            def verify(metadata: Path) -> None:
-                with metadata.open(encoding="utf-8") as source:
-                    captured = parse_metadata(json.load(source))
-                answer = subprocess.run(
-                    PSQL, input=f"{BEGIN}\n{METADATA};\nROLLBACK;\n", capture_output=True, text=True, encoding="utf-8", check=True
-                )
-                current = parse_metadata(json.loads(answer.stdout))
-                # the roles the objects refer to are compared object by object, by compare_relations; an extension's owner only
-                # where both name one, since format 1 named the bootstrap superuser, whom format 2 records as None
-                if (
-                    current.owner != captured.owner
-                    or sorted(current.privileges, key=repr) != sorted(captured.privileges, key=repr)
-                    or not same_extensions(current.extensions, captured.extensions)
-                ):
-                    raise ValueError("restored database owner, database privileges or installed extension details differ from capture")
+            # ruff: noqa: INP001
 
+            from __future__ import annotations
 
-            def same_extensions(current: tuple[Extension, ...], captured: tuple[Extension, ...]) -> bool:
-                """Whether two databases have the same extensions at the same versions in the same schemas, with the same owners
-                where both name one."""
-                if sorted((e.name, e.version, e.schema) for e in current) != sorted((e.name, e.version, e.schema) for e in captured):
-                    return False
-                owners = {e.name: e.owner for e in captured}
-                return all(e.owner is None or owners[e.name] is None or e.owner == owners[e.name] for e in current)
-
+            import json
+            import secrets
+            import sys
+            from dataclasses import dataclass
+            from graphlib import TopologicalSorter
+            from pathlib import Path
 
             # a database privilege is [grantor, grantee, privilege, grantable], an extension [name, version, schema, owner]
             ENTRY_FIELDS = 4
             # the privileges a database has (aclexplode's names), the only ones bootstrap grants
             DATABASE_PRIVILEGES = frozenset({"CONNECT", "CREATE", "TEMPORARY"})
+            FORMAT_2 = 2
 
 
             @dataclass(frozen=True)
@@ -480,7 +215,7 @@ procedureCatalog:
 
 
             def parse_metadata(evidence: object) -> Metadata:
-                """The metadata capture wrote, checked against its format, 1 or 2; anything else is refused rather than guessed."""
+                """The metadata a capture wrote, checked against its format, 1 or 2; anything else is refused rather than guessed."""
                 if not isinstance(evidence, dict) or evidence.get("format") not in {1, 2}:
                     raise ValueError("captured metadata is not of format 1 or 2")
                 privileges = evidence.get("privileges")
@@ -499,10 +234,10 @@ procedureCatalog:
                 for entry in extensions:
                     if not isinstance(entry, list) or len(entry) != ENTRY_FIELDS:
                         raise ValueError("captured extension is not [name, version, schema, owner]")
-                    owner = None if entry[3] is None and evidence["format"] == 2 else _text(entry[3])  # noqa: PLR2004
+                    owner = None if entry[3] is None and evidence["format"] == FORMAT_2 else _text(entry[3])
                     parsed_extensions.append(Extension(_text(entry[0]), _text(entry[1]), _text(entry[2]), owner))
                 referred: list[str] = []
-                if evidence["format"] == 2:  # noqa: PLR2004
+                if evidence["format"] == FORMAT_2:
                     roles = evidence.get("roles")
                     if not isinstance(roles, list):
                         raise TypeError("captured metadata of format 2 lacks the roles its objects refer to")
@@ -535,6 +270,38 @@ procedureCatalog:
                 requires: list[str] | None
 
 
+            @dataclass(frozen=True)
+            class Offer:
+                """What the target offers (here.sql's answer): its installed extensions, its schemas and the extensions each
+                available extension version requires."""
+
+                installed: frozenset[str]
+                schemas: frozenset[str]
+                available: dict[tuple[str, str], list[str]]
+
+                def here(self, extension: Extension) -> Here:
+                    return Here(
+                        extension.name in self.installed,
+                        extension.schema in self.schemas,
+                        self.available.get((extension.name, extension.version)),
+                    )
+
+
+            def parse_offer(answer: object) -> Offer:
+                """here.sql's answer, checked against its shape."""
+                if not isinstance(answer, dict):
+                    raise TypeError("the target's offer is not a JSON object")
+                installed, schemas, available = answer.get("installed"), answer.get("schemas"), answer.get("available")
+                if not isinstance(installed, list) or not isinstance(schemas, list) or not isinstance(available, list):
+                    raise TypeError("the target's offer lacks its installed extensions, schemas or available versions")
+                versions: dict[tuple[str, str], list[str]] = {}
+                for entry in available:
+                    if not isinstance(entry, list) or len(entry) != 3 or not isinstance(entry[2], list):  # noqa: PLR2004
+                        raise ValueError("an available extension version is not [name, version, requires]")
+                    versions[_text(entry[0]), _text(entry[1])] = [_text(r) for r in entry[2]]
+                return Offer(frozenset(_text(e) for e in installed), frozenset(_text(s) for s in schemas), versions)
+
+
             def extension_plan(
                 extensions: tuple[Extension, ...], here: dict[str, Here], installed: set[str]
             ) -> tuple[list[Extension], list[str]]:
@@ -564,100 +331,336 @@ procedureCatalog:
                 return create, skipped
 
 
-            # Each statement psql runs is generated by the server from psql variables (:'roles' and the others are quoted literals),
-            # with every captured name quoted by format(): %I for identifiers, %L for the version.
-            CREATE_ROLES = """SET search_path = pg_catalog;
-            SELECT format('CREATE ROLE %I NOLOGIN', wanted.name)
-              FROM jsonb_array_elements_text(:'roles'::jsonb) AS wanted(name)
+            # Each statement selects the statements to run (\gexec) from the captured values, :'doc' below, which literal() replaces
+            # by one dollar-quoted JSON literal; every captured name is quoted by format(): %I for identifiers, %L for the version.
+            CREATE_ROLES = """SELECT format('CREATE ROLE %I NOLOGIN', wanted.name)
+              FROM jsonb_array_elements_text(:'doc'::jsonb -> 'roles') AS wanted(name)
               WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = wanted.name)
               ORDER BY wanted.name COLLATE "C" \\gexec
-            SELECT format('ALTER DATABASE %I OWNER TO %I', current_database(), :'owner') \\gexec
+            SELECT format('ALTER DATABASE %I OWNER TO %I', current_database(), :'doc'::jsonb ->> 'owner') \\gexec
             """
             # The database's own privileges (datacl), which the archive of its contents does not hold and pg_restore does not set: the
             # provider grants each login of a store CONNECT on its database. The target's database keeps exactly the captured ones:
             # PUBLIC's defaults are revoked, and each captured privilege is granted again as its captured grantor, the owner's first,
             # since another grantor holds its grant option from one of them. The privilege's name is one of a database's, which
-            # parse_metadata checked.
-            GRANT_DATABASE = """SET search_path = pg_catalog;
-            SELECT format('REVOKE ALL ON DATABASE %I FROM PUBLIC', current_database()) \\gexec
+            # parse_metadata checked and the query checks again.
+            GRANT_DATABASE = """SELECT format('REVOKE ALL ON DATABASE %I FROM PUBLIC', current_database()) \\gexec
             SELECT format('SET ROLE %I; GRANT %s ON DATABASE %I TO %s%s; RESET ROLE', p.entry->>0, p.entry->>2, current_database(),
                           CASE WHEN p.entry->1 = 'null'::jsonb THEN 'PUBLIC' ELSE quote_ident(p.entry->>1) END,
                           CASE WHEN (p.entry->>3)::boolean THEN ' WITH GRANT OPTION' ELSE '' END)
-              FROM jsonb_array_elements(:'privileges'::jsonb) WITH ORDINALITY AS p(entry, position)
+              FROM jsonb_array_elements(:'doc'::jsonb -> 'privileges') WITH ORDINALITY AS p(entry, position)
               WHERE p.entry->>2 IN ('CONNECT', 'CREATE', 'TEMPORARY')
-              ORDER BY p.entry->>0 <> :'owner', p.position \\gexec
-            """
-            EXTENSIONS_HERE = """SET search_path = pg_catalog;
-            SELECT jsonb_build_object(
-              'installed', (SELECT coalesce(jsonb_agg(extname), '[]') FROM pg_extension),
-              'listed', (SELECT coalesce(jsonb_object_agg(e.entry->>0, jsonb_build_object(
-                  'installed', EXISTS (SELECT FROM pg_extension WHERE extname = e.entry->>0),
-                  'schema', EXISTS (SELECT FROM pg_namespace WHERE nspname = e.entry->>2),
-                  'requires', (SELECT to_jsonb(coalesce(v.requires, '{}'::name[])) FROM pg_available_extension_versions v
-                               WHERE v.name = e.entry->>0 AND v.version = e.entry->>1))), '{}')
-                FROM jsonb_array_elements(:'extensions'::jsonb) AS e(entry)));
+              ORDER BY p.entry->>0 <> :'doc'::jsonb ->> 'owner', p.position \\gexec
             """
             # An extension is created as its captured owner when that role may create it here (a trusted extension, CREATE on the
             # database and the schema), so that it owns it as at capture, else, and for the bootstrap superuser's, as the session's
             # user, this server's bootstrap superuser.
-            CREATE_EXTENSIONS = """SET search_path = pg_catalog;
-            SELECT CASE WHEN x.owner IS NOT NULL AND v.trusted AND has_database_privilege(x.owner, current_database(), 'CREATE')
+            CREATE_EXTENSIONS = """SELECT CASE WHEN x.owner IS NOT NULL AND v.trusted
+                             AND has_database_privilege(x.owner, current_database(), 'CREATE')
                              AND has_schema_privilege(x.owner, x.schema, 'CREATE')
                         THEN format('SET ROLE %I; CREATE EXTENSION %I WITH SCHEMA %I VERSION %L; RESET ROLE',
                                     x.owner, x.name, x.schema, x.version)
                         ELSE format('CREATE EXTENSION %I WITH SCHEMA %I VERSION %L', x.name, x.schema, x.version) END
-              FROM jsonb_array_elements(:'extensions'::jsonb) WITH ORDINALITY AS e(entry, position)
+              FROM jsonb_array_elements(:'doc'::jsonb -> 'extensions') WITH ORDINALITY AS e(entry, position)
               CROSS JOIN LATERAL (SELECT e.entry->>0 AS name, e.entry->>1 AS version, e.entry->>2 AS schema, e.entry->>3 AS owner) x
               JOIN pg_available_extension_versions v ON v.name = x.name AND v.version = x.version
               ORDER BY e.position \\gexec
             """
 
 
-            def _psql(script: str, **variables: str) -> str:
-                settings = [f"--set={name}={value}" for name, value in sorted(variables.items())]
-                answer = subprocess.run([*PSQL, *settings], input=script, capture_output=True, text=True, encoding="utf-8", check=False)
-                if answer.returncode != 0:
-                    sys.stderr.write(answer.stderr)
-                    raise subprocess.CalledProcessError(answer.returncode, PSQL[0])
-                return answer.stdout
+            def literal(document: object) -> str:
+                """The document as a dollar-quoted JSON literal whose tag it does not hold; ASCII only, so the session's encoding
+                never changes it."""
+                text = json.dumps(document, ensure_ascii=True, separators=(",", ":"))
+                while True:
+                    tag = f"$yoink_{secrets.token_hex(8)}$"
+                    if tag not in text:
+                        return f"{tag}{text}{tag}"
 
 
-            def _json(value: object) -> str:
-                return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-
-
-            def _listed(extensions: list[Extension]) -> str:
-                return _json([[e.name, e.version, e.schema, e.owner] for e in extensions])
-
-
-            def bootstrap(metadata: Path) -> None:
-                """Prepare the target database, to which libpq's environment connects as a superuser, for the archive's restore:
-                create the roles the metadata names that do not exist yet (NOLOGIN, no password), make the captured owner own the
-                database, give the database the captured privileges, and create the captured extensions at their versions in their
-                schemas where available."""
-                with metadata.open(encoding="utf-8") as source:
-                    captured = parse_metadata(json.load(source))
-                _psql(CREATE_ROLES, roles=_json(captured.roles()), owner=captured.owner)
-                _psql(GRANT_DATABASE, privileges=_json([list(p) for p in captured.privileges]), owner=captured.owner)
-                answer = json.loads(_psql(EXTENSIONS_HERE, extensions=_listed(list(captured.extensions))))
-                here = {name: Here(found["installed"], found["schema"], found["requires"]) for name, found in answer["listed"].items()}
-                create, skipped = extension_plan(captured.extensions, here, set(answer["installed"]))
-                for note in skipped:
-                    print(note, file=sys.stderr)
+            def script(captured: Metadata, offer: Offer) -> tuple[str, list[str]]:
+                """The psql script that prepares the target for the archive, and the notes on the extensions it leaves to it."""
+                here = {e.name: offer.here(e) for e in captured.extensions}
+                create, skipped = extension_plan(captured.extensions, here, set(offer.installed))
+                doc = literal(
+                    {
+                        "roles": captured.roles(),
+                        "owner": captured.owner,
+                        "privileges": [list(p) for p in captured.privileges],
+                        "extensions": [[e.name, e.version, e.schema, e.owner] for e in create],
+                    }
+                )
+                parts = ["SET search_path = pg_catalog;\n", CREATE_ROLES, GRANT_DATABASE]
                 if create:
-                    _psql(CREATE_EXTENSIONS, extensions=_listed(create))
+                    parts.append(CREATE_EXTENSIONS)
+                return "".join(parts).replace(":'doc'", doc), skipped
 
 
             def main(args: list[str]) -> None:
-                match args:
-                    case ["capture", path]:
-                        capture(Path(path))
-                    case ["bootstrap", path]:
-                        bootstrap(Path(path))
-                    case ["verify", path]:
-                        verify(Path(path))
-                    case _:
-                        raise SystemExit("expected capture, bootstrap or verify followed by the metadata artifact path")
+                if len(args) != 3:  # noqa: PLR2004
+                    raise SystemExit("usage: bootstrap.py <capture metadata> <target offer> <script>")
+                captured = parse_metadata(json.loads(Path(args[0]).read_text(encoding="utf-8")))
+                offer = parse_offer(json.loads(Path(args[1]).read_text(encoding="utf-8")))
+                text, skipped = script(captured, offer)
+                for note in skipped:
+                    print(note, file=sys.stderr)
+                Path(args[2]).write_text(text, encoding="utf-8")
+
+
+            if __name__ == "__main__":
+                main(sys.argv[1:])
+          compare.py: |
+            """Compare a restored database with its point, from the files the PostgreSQL steps before it wrote to /work:
+
+              compare.py verify --point-list <file> --target-list <file> --point-schema <file> --target-schema <file>
+                                [--metadata <capture metadata> --target-metadata <file>]
+              compare.py contents --point-list <file> --target-list <file> --point-data <file> --target-data <file>
+                                  --role <file> [--metadata <capture metadata>] --outputs <directory>
+
+            The lists are pg_restore --schema-only --list of the point's archive and of a schema-only archive of the target; the
+            schemas their plain scripts (pg_restore --schema-only --file); the data the point's pg_restore --data-only and the
+            target's pg_dump --data-only; the target metadata metadata.sql's answer on the target; the role the role the target's
+            login connects as.
+
+            verify, a restore test's check, compares the relations and extensions with their owners, every ACL and DEFAULT ACL
+            entry's grants in any order (owners in the comments aside) and, with --metadata, the database's owner, privileges and
+            extensions. contents, an into's check (pg_restore --no-owner --no-acl into a database another role owns, whose rights
+            its store applies), compares the relations and extensions without their owners and every table's rows and every
+            sequence's value, and writes how many matched to tables, rows and sequences in the outputs directory. pg_restore --list
+            prints an entry's owner unquoted after its name, and a role's name may hold spaces, so contents strips only an owner it
+            knows: on the point's side one of the roles the capture's metadata names, on the target's the connected role, which owns
+            everything pg_restore --no-owner made. An entry that ends with no known owner fails the check. Without --metadata (a
+            point of postgres-logical-v1) each entry's last word is its owner.
+
+            It runs in the upstream Python image and only reads files and writes its outputs."""
+
+            # ruff: noqa: INP001
+
+            from __future__ import annotations
+
+            import argparse
+            import hashlib
+            import json
+            import sys
+            from collections import Counter
+            from pathlib import Path
+            from typing import TYPE_CHECKING
+
+            from bootstrap import Extension, parse_metadata
+
+            if TYPE_CHECKING:
+                from collections.abc import Iterable, Iterator
+
+
+            def without_owner(description: bytes, owners: frozenset[bytes] | None) -> bytes:
+                # pg_restore --list ends an entry's description with its owner, empty for one without: TABLE public items owner.
+                # The longest known owner first, so that one named as another's suffix ("a b" and "b") is stripped whole; without
+                # known owners (a point frozen before --metadata) the last word.
+                if owners is None:
+                    return description.rpartition(b" ")[0]
+                for owner in sorted(owners, key=len, reverse=True):
+                    if description.endswith(b" " + owner):
+                        return description[: -len(owner) - 1]
+                if description.endswith(b" "):
+                    return description[:-1]
+                raise ValueError("an archive entry ends with no owner the check knows")
+
+
+            def inventory(listing: bytes, *, contents: bool = False, owners: frozenset[bytes] | None = None) -> Counter[bytes]:
+                """The relations (pg_class) and extensions (pg_extension) of a schema-only table of contents; with contents, without
+                their owners, which owners names (all of them when None)."""
+                objects: Counter[bytes] = Counter()
+                for line in listing.split(b"\n"):
+                    if not line or line.startswith(b";"):
+                        continue
+                    dump_id, sep, entry = line.partition(b"; ")
+                    class_oid, _, rest = entry.partition(b" ")
+                    object_oid, _, description = rest.partition(b" ")
+                    if not sep or not dump_id.isdigit() or not class_oid.isdigit() or not object_oid.isdigit() or not description:
+                        raise ValueError("unrecognized archive table of contents")
+                    if class_oid in {b"1259", b"3079"}:  # pg_class and pg_extension
+                        objects[without_owner(description, owners) if contents else description] += 1
+                return objects
+
+
+            HEADER = b"-- Name: "
+            PRIVILEGE_TYPES = (b"; Type: ACL; ", b"; Type: DEFAULT ACL; ")
+
+
+            def grants_in_order(lines: Iterable[bytes]) -> Iterator[bytes]:
+                """The statements of one ACL entry, sorted. PostgreSQL keeps an object's grants in the order they were made, which a
+                restore does not keep, so pg_dump writes the same grants of one entry (a table's, a role's default privileges) in
+                another order. A grantor's statements stay behind the SET SESSION AUTHORIZATION that names it, so each run between
+                two of them is sorted on its own."""
+                run: list[bytes] = []
+                for line in lines:
+                    if line.startswith((b"SET SESSION AUTHORIZATION ", b"RESET SESSION AUTHORIZATION")):
+                        yield from sorted(run)
+                        run = []
+                        yield line
+                    else:
+                        run.append(line)
+                yield from sorted(run)
+
+
+            def privileges(script: bytes) -> list[tuple[bytes, tuple[bytes, ...]]]:
+                """The ACL and DEFAULT ACL entries of a plain schema script, sorted: each entry's comment header without its owner
+                (an extension's objects belong to the server's bootstrap superuser, whose name differs between a source and its
+                target and which no restore can change) and its statements, grants in any order. The script is never executed;
+                psql's meta-commands (\\restrict) and comments are left out."""
+                entries: list[tuple[bytes, tuple[bytes, ...]]] = []
+                header: bytes | None = None
+                statements: list[bytes] = []
+
+                def close() -> None:
+                    if header is not None and any(kind in header for kind in PRIVILEGE_TYPES):
+                        entries.append((header, tuple(grants_in_order(statements))))
+
+                for line in script.split(b"\n"):
+                    if line.startswith(HEADER):
+                        close()
+                        header, statements = line.rpartition(b"; Owner: ")[0] or line, []
+                    elif line and not line.startswith((b"--", b"\\")):
+                        statements.append(line)
+                close()
+                return sorted(entries)
+
+
+            # a table's rows as a count and an order-independent digest (the sum of the rows' SHA-256 modulo 2**256), so a restored
+            # table whose rows lie in another physical order still matches and memory stays flat whatever its size
+            TableRows = tuple[int, int]
+
+
+            def data_summary(lines: Iterable[bytes]) -> tuple[dict[bytes, TableRows], Counter[bytes]]:
+                """Every table's rows and every sequence's value of a plain data-only dump; comments, and with them owners, aside."""
+                tables: dict[bytes, TableRows] = {}
+                sequences: Counter[bytes] = Counter()
+                table: bytes | None = None
+                rows = digest = 0
+                for line in lines:
+                    if table is not None:
+                        if line == b"\\.\n":
+                            tables[table] = (rows, digest)
+                            table = None
+                        else:
+                            rows += 1
+                            digest = (digest + int.from_bytes(hashlib.sha256(line).digest())) % (1 << 256)
+                    elif line.startswith(b"COPY ") and line.endswith(b" FROM stdin;\n"):
+                        # the whole statement: a quoted name may hold spaces, and both sides write it the same way
+                        table, rows, digest = line.removeprefix(b"COPY ").removesuffix(b" FROM stdin;\n"), 0, 0
+                    elif line.startswith(b"SELECT pg_catalog.setval("):
+                        sequences[line.removeprefix(b"SELECT pg_catalog.setval(").removesuffix(b");\n")] += 1
+                if table is not None:
+                    raise ValueError("unterminated table data in dump")
+                return tables, sequences
+
+
+            def compare_data(point: Path, target: Path) -> tuple[int, int, int]:
+                """The tables, rows and sequences that match between the two data-only dumps; any difference raises."""
+                with point.open("rb") as p, target.open("rb") as t:
+                    point_tables, point_sequences = data_summary(p)
+                    tables, sequences = data_summary(t)
+                if tables.keys() != point_tables.keys():
+                    raise ValueError("restored database tables with data differ from the point")
+                for name, rows in point_tables.items():
+                    if tables[name] != rows:
+                        raise ValueError(f"rows of {name.decode(errors='replace')} differ from the point")
+                if sequences != point_sequences:
+                    raise ValueError("restored sequence values differ from the point")
+                return len(tables), sum(rows for rows, _ in tables.values()), sum(sequences.values())
+
+
+            def captured_owners(evidence: object) -> frozenset[bytes]:
+                """The roles the capture's metadata names: the database's owner, the roles its objects refer to (format 2), and its
+                privileges' grantors and grantees and its extensions' owners, which are all a format-1 capture, without a list of
+                roles, names."""
+                if not isinstance(evidence, dict):
+                    raise TypeError("the capture's metadata is not a JSON object")
+                roles = evidence.get("roles", [])
+                if not isinstance(roles, list) or (evidence.get("format") != 1 and "roles" not in evidence):
+                    raise TypeError("the capture's metadata lacks the roles its objects refer to")
+                named = [*roles, evidence.get("owner")]
+                named += [entry[i] for entry in evidence.get("privileges", []) if isinstance(entry, list) for i in (0, 1) if len(entry) > i]
+                named += [entry[3] for entry in evidence.get("extensions", []) if isinstance(entry, list) and len(entry) > 3]  # noqa: PLR2004
+                return frozenset(role.encode() for role in named if isinstance(role, str) and role)
+
+
+            def same_extensions(current: tuple[Extension, ...], captured: tuple[Extension, ...]) -> bool:
+                """Whether two databases have the same extensions at the same versions in the same schemas, with the same owners
+                where both name one."""
+                if sorted((e.name, e.version, e.schema) for e in current) != sorted((e.name, e.version, e.schema) for e in captured):
+                    return False
+                owners = {e.name: e.owner for e in captured}
+                return all(e.owner is None or owners[e.name] is None or e.owner == owners[e.name] for e in current)
+
+
+            def compare_metadata(captured_evidence: object, current_evidence: object) -> None:
+                """The restored database's owner, privileges and extensions against the captured ones; the roles the objects refer
+                to are compared object by object, by the inventory and the privileges. An extension's owner only where both name
+                one, since format 1 named the bootstrap superuser, whom format 2 records as None."""
+                captured, current = parse_metadata(captured_evidence), parse_metadata(current_evidence)
+                if (
+                    current.owner != captured.owner
+                    or sorted(current.privileges, key=repr) != sorted(captured.privileges, key=repr)
+                    or not same_extensions(current.extensions, captured.extensions)
+                ):
+                    raise ValueError("restored database owner, database privileges or installed extension details differ from capture")
+
+
+            def read_json(path: Path) -> object:
+                return json.loads(path.read_text(encoding="utf-8"))
+
+
+            def verify(args: argparse.Namespace) -> None:
+                if inventory(args.target_list.read_bytes()) != inventory(args.point_list.read_bytes()):
+                    raise ValueError("restored database relation or extension inventory differs from capture")
+                if privileges(args.target_schema.read_bytes()) != privileges(args.point_schema.read_bytes()):
+                    raise ValueError("restored database schema privileges differ from capture")
+                if args.metadata is not None:
+                    compare_metadata(read_json(args.metadata), read_json(args.target_metadata))
+
+
+            def contents(args: argparse.Namespace) -> None:
+                owners = captured_owners(read_json(args.metadata)) if args.metadata is not None else None
+                role = frozenset({args.role.read_bytes().rstrip(b"\n")}) if owners is not None else None
+                expected = inventory(args.point_list.read_bytes(), contents=True, owners=owners)
+                if inventory(args.target_list.read_bytes(), contents=True, owners=role) != expected:
+                    raise ValueError("restored database relation or extension inventory differs from capture")
+                tables, rows, count = compare_data(args.point_data, args.target_data)
+                print(f"{tables} tables, {rows} rows and {count} sequence{'' if count == 1 else 's'} match the point", file=sys.stderr)
+                # the into step's outputs, which the Restore records (status.checked)
+                for output, value in (("tables", tables), ("rows", rows), ("sequences", count)):
+                    (args.outputs / output).write_text(str(value), encoding="utf-8")
+
+
+            def parser() -> argparse.ArgumentParser:
+                top = argparse.ArgumentParser(prog="compare.py")
+                modes = top.add_subparsers(dest="mode", required=True)
+                for mode in ("verify", "contents"):
+                    p = modes.add_parser(mode)
+                    p.add_argument("--point-list", type=Path, required=True)
+                    p.add_argument("--target-list", type=Path, required=True)
+                    p.add_argument("--metadata", type=Path)
+                    if mode == "verify":
+                        p.add_argument("--point-schema", type=Path, required=True)
+                        p.add_argument("--target-schema", type=Path, required=True)
+                        p.add_argument("--target-metadata", type=Path)
+                    else:
+                        p.add_argument("--point-data", type=Path, required=True)
+                        p.add_argument("--target-data", type=Path, required=True)
+                        p.add_argument("--role", type=Path, required=True)
+                        p.add_argument("--outputs", type=Path, required=True)
+                return top
+
+
+            def main(argv: list[str]) -> None:
+                args = parser().parse_args(argv)
+                if args.mode == "verify":
+                    if (args.metadata is None) != (args.target_metadata is None):
+                        raise SystemExit("--metadata and --target-metadata go together")
+                    verify(args)
+                else:
+                    contents(args)
 
 
             if __name__ == "__main__":
@@ -729,16 +732,15 @@ procedureCatalog:
             {host: $(service.host), port: "5432", dbname: restored, username: restore, password: $(credentials.password), sslmode: disable}
         readerConnection:
           binding: *restoreConnection
-  # The size of every step's runtime container, measured with the runtime image against a 985 KB dump, each step in its
-  # own container by its cgroup's memory.peak (page cache included): the largest step peaked at 21.4 MiB, so 512 MiB
-  # leaves room for larger databases.
+  # The size of every step's container, measured against a 985 KB dump, each step in its own container by its cgroup's
+  # memory.peak (page cache included): the largest step peaked at 21.4 MiB, so 512 MiB leaves room for larger databases.
   sharedProcedures:
-    postgres-logical-v1: &postgresProcedure
+    postgres-logical-v2:
       # a database is inert without its app, so a person may restore it beside the live one
       beside: allowed
       subjectTypes:
         - {apiVersion: stores.example.com/v1, kind: PostgreSQLDatabase}
-      runtimeRef: {kind: ClusterBackupRuntime, name: postgres-client}
+      runtimeRef: {kind: ClusterBackupRuntime, name: postgres-17}
       targetProfileRef: empty-compatible-postgres
       captureBindings:
         sourceReader: {from: subjectRef, grantRef: database-backup-reader, configRef: libpq-environment}
@@ -747,74 +749,100 @@ procedureCatalog:
         databaseBootstrap: {from: subjectRef, exportRef: roles-grants-extensions-without-secrets}
       artifacts:
         dump: {type: file, path: /point/database.dump}
-      actions: &postgresActions
+        databaseMetadata: {type: file, path: /point/database.json}
+      actions:
+        # the database's metadata and a custom-format archive at one exported snapshot (capture.sql), then a check that
+        # the archive reads
         capture:
           - bind: sourceReader
-            exec: [pg_dump, --no-password, --format=custom]
+            exec: &psqlFile [psql, --no-psqlrc, --no-password, --quiet, --tuples-only, --no-align, --set=ON_ERROR_STOP=1, --file=/procedure/capture.sql]
             stdout: {artifact: dump}
             resources: &stepSize
               requests: {cpu: 100m, memory: 128Mi}
               limits: {cpu: 500m, memory: 512Mi}
           - &listDump {exec: [pg_restore, --list, /point/database.dump], stdout: {discard: true}, resources: *stepSize}
+        # what the empty target offers (here.sql), the script that creates the source's roles, the database's owner
+        # and privileges and its extensions there (bootstrap.py), that script, then the archive
         restore:
           - bind: targetWriter
+            exec: [psql, --no-psqlrc, --no-password, --quiet, --tuples-only, --no-align, --set=ON_ERROR_STOP=1, --file=/procedure/here.sql]
+            stdout: {file: /work/offer.json}
+            resources: *stepSize
+          - runtimeRef: &python {kind: ClusterBackupRuntime, name: python-3}
+            exec: [python3, /procedure/bootstrap.py, /point/database.json, /work/offer.json, /work/bootstrap.sql]
+            resources: *stepSize
+          - bind: targetWriter
+            exec: [psql, --no-psqlrc, --no-password, --quiet, --set=ON_ERROR_STOP=1, --file=/work/bootstrap.sql]
+            resources: *stepSize
+          - &restoreDump
+            bind: targetWriter
             stdin: {artifact: dump}
             exec: [pg_restore, --no-password, --exit-on-error, '--dbname=$(target.database)']
             resources: *stepSize
-        verify:
+        # every row of the copy reads; the tables of contents and the schema scripts of the point's archive and of the
+        # copy's; the copy's metadata; then compare.py compares them
+        verify: &verify
           - &readRestoredDatabase
             bind: targetReader
             exec: [pg_dump, --no-password, --format=custom]
             stdout: {discard: true}
             resources: *stepSize
-          - &verifyRelations
+          - &pointList
+            exec: [pg_restore, --schema-only, --list, /point/database.dump]
+            stdout: {file: /work/point.list}
+            resources: *stepSize
+          - &pointSchema
+            exec: [pg_restore, --schema-only, --file=/work/point.sql, /point/database.dump]
+            resources: *stepSize
+          - &targetSchemaArchive
             bind: targetReader
-            exec: [python3, /procedure/compare_relations.py, /point/database.dump]
+            exec: [pg_dump, --no-password, --schema-only, --format=custom, --file=/work/target.dump]
             resources: *stepSize
-    postgres-logical-v2:
-      <<: *postgresProcedure
-      artifacts:
-        dump: {type: file, path: /point/database.dump}
-        databaseMetadata: {type: file, path: /point/database.json}
-      actions:
-        <<: *postgresActions
-        capture:
-          - bind: sourceReader
-            exec: [python3, /procedure/postgres_snapshot.py, capture, /point/database.json]
-            stdout: {artifact: dump}
+          - &targetList
+            exec: [pg_restore, --schema-only, --list, /work/target.dump]
+            stdout: {file: /work/target.list}
             resources: *stepSize
-          - *listDump
-        # the source's roles, the database's owner and its extensions from the captured metadata, then the archive
-        restore:
-          - bind: targetWriter
-            stdin: {artifact: databaseMetadata}
-            exec: [python3, /procedure/postgres_snapshot.py, bootstrap, /dev/stdin]
+          - &targetSchema
+            exec: [pg_restore, --schema-only, --file=/work/target.sql, /work/target.dump]
             resources: *stepSize
-          - bind: targetWriter
-            stdin: {artifact: dump}
-            exec: [pg_restore, --no-password, --exit-on-error, '--dbname=$(target.database)']
-            resources: *stepSize
-        verify:
-          - *readRestoredDatabase
-          - *verifyRelations
           - bind: targetReader
-            stdin: {artifact: databaseMetadata}
-            exec: [python3, /procedure/postgres_snapshot.py, verify, /dev/stdin]
+            exec: [psql, --no-psqlrc, --no-password, --quiet, --tuples-only, --no-align, --set=ON_ERROR_STOP=1, --file=/procedure/metadata.sql]
+            stdout: {file: /work/target.json}
+            resources: *stepSize
+          - runtimeRef: *python
+            exec: [python3, /procedure/compare.py, verify, --point-list=/work/point.list, --target-list=/work/target.list,
+              --point-schema=/work/point.sql, --target-schema=/work/target.sql, --metadata=/point/database.json, --target-metadata=/work/target.json]
             resources: *stepSize
         # mode into: the final point into another existing, empty store as its owner, without the captured owners and
         # privileges, which the target's provisioner applies, in one transaction, so a failed restore leaves the store
-        # empty and retryable; then its contents as captured. The libpq environment names
-        # the database: the conninfo only names the client.
+        # empty and retryable; then its contents as captured, every table's rows and every sequence's value. The libpq
+        # environment names the database: the conninfo only names the client.
         into:
           - bind: targetOwner
-            exec: [python3, /procedure/compare_relations.py, --empty]
+            exec: [psql, --no-psqlrc, --no-password, --quiet, --set=ON_ERROR_STOP=1, --file=/procedure/empty.sql]
             resources: *stepSize
           - bind: targetOwner
             stdin: {artifact: dump}
             exec: [pg_restore, --no-password, --exit-on-error, --single-transaction, --no-owner, --no-acl, --dbname=application_name=yoink-into]
             resources: *stepSize
+          - *pointList
+          - exec: [pg_restore, --data-only, --file=/work/point-data.sql, /point/database.dump]
+            resources: *stepSize
           - bind: targetOwner
-            exec: [python3, /procedure/compare_relations.py, --contents, /point/database.dump, --metadata, /point/database.json]
+            exec: [pg_dump, --no-password, --schema-only, --format=custom, --file=/work/target.dump]
+            resources: *stepSize
+          - *targetList
+          - bind: targetOwner
+            exec: [pg_dump, --no-password, --data-only, --file=/work/target-data.sql]
+            resources: *stepSize
+          - bind: targetOwner
+            exec: [psql, --no-psqlrc, --no-password, --quiet, --tuples-only, --no-align, --set=ON_ERROR_STOP=1, --command=SELECT current_user]
+            stdout: {file: /work/role}
+            resources: *stepSize
+          - runtimeRef: *python
+            exec: [python3, /procedure/compare.py, contents, --point-list=/work/point.list, --target-list=/work/target.list,
+              --point-data=/work/point-data.sql, --target-data=/work/target-data.sql, --role=/work/role,
+              --metadata=/point/database.json, --outputs=/work]
             resources: *stepSize
             # how many tables, rows and sequences matched the point, which the Restore records (status.checked)
             outputs:
@@ -826,6 +854,41 @@ procedureCatalog:
           - {apiVersion: stores.example.com/v1, kind: PostgreSQLDatabase}
       intoBindings:
         targetOwner: {from: target, grantRef: database-owner-writer, configRef: libpq-environment}
+    # The first generation's points hold the archive alone: they restore it without a bootstrap and verify it without
+    # the metadata. New DataSets take postgres-logical-v2 (enrollment policy postgres above).
+    postgres-logical-v1:
+      beside: allowed
+      subjectTypes:
+        - {apiVersion: stores.example.com/v1, kind: PostgreSQLDatabase}
+      runtimeRef: {kind: ClusterBackupRuntime, name: postgres-17}
+      targetProfileRef: empty-compatible-postgres
+      captureBindings:
+        sourceReader: {from: subjectRef, grantRef: database-backup-reader, configRef: libpq-environment}
+      captureMetadata:
+        databaseMajor: {from: sourceReader, field: serverMajor}
+        databaseBootstrap: {from: subjectRef, exportRef: roles-grants-extensions-without-secrets}
+      artifacts:
+        dump: {type: file, path: /point/database.dump}
+      actions:
+        capture:
+          - bind: sourceReader
+            exec: [pg_dump, --no-password, --format=custom]
+            stdout: {artifact: dump}
+            resources: *stepSize
+          - *listDump
+        restore:
+          - *restoreDump
+        verify:
+          - *readRestoredDatabase
+          - *pointList
+          - *pointSchema
+          - *targetSchemaArchive
+          - *targetList
+          - *targetSchema
+          - runtimeRef: *python
+            exec: [python3, /procedure/compare.py, verify, --point-list=/work/point.list, --target-list=/work/target.list,
+              --point-schema=/work/point.sql, --target-schema=/work/target.sql]
+            resources: *stepSize
   sharedTargetProfiles:
     empty-compatible-postgres:
       isolation: private
