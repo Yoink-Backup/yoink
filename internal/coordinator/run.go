@@ -901,7 +901,7 @@ func (r *Runner) observe(ctx context.Context, run *unstructured.Unstructured, la
 	report, err := reportOf(pods, "step")
 	switch {
 	case err != nil && failed:
-		step.failed(stepClass(job, step.Attempts, "", failure.PlatformError), jobMessage, r.Now())
+		step.failed(stepClass(job, step.Attempts, "", failure.PlatformError), failureOf(report, err, jobMessage), r.Now())
 		return true, nil
 	case err != nil:
 		return false, err
@@ -926,18 +926,50 @@ func (r *Runner) observe(ctx context.Context, run *unstructured.Unstructured, la
 	return true, nil
 }
 
-// reportOf reads the report a Job's container left in its termination message.
+// reportOf reads the report a Job's container left in its termination message. A container the runtime could not start
+// (reason StartError or ContainerCannotRun) holds the runtime's refusal there instead, and a process that died before
+// writing its report may hold anything: both are reported in their own words, never as the JSON decoder's complaint.
 func reportOf(pods []core.Pod, container string) (api.StepReport, error) {
 	var report api.StepReport
 	for _, p := range pods {
 		for _, s := range p.Status.ContainerStatuses {
-			if s.Name == container && s.State.Terminated != nil && s.State.Terminated.Message != "" {
-				err := json.Unmarshal([]byte(s.State.Terminated.Message), &report)
-				return report, err
+			if s.Name != container || s.State.Terminated == nil || s.State.Terminated.Message == "" {
+				continue
 			}
+			t := s.State.Terminated
+			if t.Reason == "StartError" || t.Reason == "ContainerCannotRun" {
+				return report, unreadableReport{fmt.Errorf("the %s container did not start: %s", container, clip(t.Message))}
+			}
+			if err := json.Unmarshal([]byte(t.Message), &report); err != nil {
+				return api.StepReport{}, unreadableReport{fmt.Errorf("the %s container ended (exit %d) without a report: %s", container, t.ExitCode, clip(t.Message))}
+			}
+			return report, nil
 		}
 	}
 	return report, fmt.Errorf("%s container left no report", container)
+}
+
+// unreadableReport is a container's termination message that holds no report: it says more about the failure than the
+// Job's own condition, so a failed step reports it.
+type unreadableReport struct{ error }
+
+// failureOf is what a failed Job's step reports: its report's error, else why its container left no readable report,
+// else the given fallback.
+func failureOf(report api.StepReport, err error, fallback string) string {
+	var unreadable unreadableReport
+	if report.Error == "" && errors.As(err, &unreadable) {
+		return unreadable.Error()
+	}
+	return cmp.Or(report.Error, fallback)
+}
+
+// clip keeps a termination message short enough for a status message.
+func clip(message string) string {
+	const most = 512
+	if len(message) <= most {
+		return message
+	}
+	return message[:most] + "…"
 }
 
 func (r *Runner) fail(ctx context.Context, backup *unstructured.Unstructured, status RunStatus, cause error) error {
@@ -1176,8 +1208,9 @@ func (r *Runner) seal(ctx context.Context, backup *unstructured.Unstructured, da
 	report, reportErr := reportOf(pods, "seal")
 	var sealed PointStatus
 	if reportErr != nil || failed || report.Error != "" || json.Unmarshal(report.Result, &sealed) != nil || sealed.Run == "" || sealed.ID == "" {
-		step.failed(stepClass(job, step.Attempts, report.Class, failure.PlatformError), report.Error, r.Now())
-		return r.fail(ctx, backup, status, failure.Classed(failure.Class(step.Reason), fmt.Errorf("seal: %s", cmp.Or(report.Error, "the seal Job failed"))))
+		message := failureOf(report, reportErr, "the seal Job failed")
+		step.failed(stepClass(job, step.Attempts, report.Class, failure.PlatformError), message, r.Now())
+		return r.fail(ctx, backup, status, failure.Classed(failure.Class(step.Reason), fmt.Errorf("seal: %s", message)))
 	}
 	if err := r.releaseRun(ctx, backup); err != nil {
 		return err
