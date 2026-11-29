@@ -29,9 +29,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [format, vet, staticcheck, unit, licenses]
+        check: [format, vet, staticcheck, unit, licenses, crd-compat]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # crd-compat reads the CRDs of the change's base
+          fetch-depth: ${{ matrix.check == 'crd-compat' && '0' || '1' }}
       - name: the checkout belongs to another user than the container's
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: format
@@ -43,6 +46,9 @@ jobs:
       - name: staticcheck
         if: matrix.check == 'staticcheck'
         run: go tool staticcheck ./...
+      - name: the CRDs take every object of the base's (cmd/crd-compat)
+        if: matrix.check == 'crd-compat'
+        run: go run ./cmd/crd-compat --base ${{ github.event.pull_request.base.sha || github.event.before }}
       - name: unit tests with the race detector
         if: matrix.check == 'unit'
         env:

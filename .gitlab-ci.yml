@@ -84,6 +84,15 @@ format:
   script:
     - python3 scripts/check_format.py
 
+# the CRDs still take every object of the previous main commit's (cmd/crd-compat), as the change's base on GitHub
+crd-compat:
+  extends: .go
+  stage: validate
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - go run ./cmd/crd-compat --base $CI_COMMIT_BEFORE_SHA
+
 vet:
   extends: .go
   stage: validate

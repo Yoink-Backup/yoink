@@ -1,0 +1,1 @@
+- The pipeline refuses a change of the generated CRDs that objects of the base's schema may no longer fit (a field's new type, a removed field, a narrowed enum, a newly required field) unless it comes as a new version or `internal/api/v1alpha2/compat.allow` names its migration (`cmd/crd-compat`).

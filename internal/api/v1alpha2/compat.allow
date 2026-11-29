@@ -1,0 +1,3 @@
+# Breaking changes of the generated CRDs that come with an explicit migration of the live objects (cmd/crd-compat): one
+# line per change, "<crd> <version> <path> <migration>", the path as crd-compat prints it. Remove a line once the
+# change has shipped.
