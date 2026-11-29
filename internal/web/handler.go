@@ -24,6 +24,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/transport"
 
+	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/failure"
 	"github.com/Yoink-Backup/yoink/internal/statusview"
 )
@@ -91,7 +92,7 @@ func pages(p place) *template.Template {
 		"join":      strings.Join,
 		"everyOf":   everyOf,
 		"ref":       func(t metav1.Time) *metav1.Time { return &t },
-		"bytes":     byteSize,
+		"bytes":     api.ByteSize,
 		"instant": func(t *metav1.Time) string {
 			if t == nil {
 				return ""

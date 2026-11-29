@@ -700,11 +700,47 @@ spec:
                               enum:
                               - true
                               type: boolean
+                            sample:
+                              description: |-
+                                The bounds of a restore test's sample in a target bucket: one object of each form the set holds (keys that start
+                                with @ or hold percent-encoded bytes, an object of several parts, objects with metadata, versions written with
+                                and without the source's versioning, an empty object and more), the smallest of each, and then objects in a
+                                fixed order as many as these bounds take. The same point always gives the same sample. Absent, at most 64 more
+                                objects of at most 512Mi.
+                              properties:
+                                maxBytes:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                                maxObjects:
+                                  format: int32
+                                  maximum: 100000
+                                  minimum: 0
+                                  type: integer
+                              type: object
+                              x-kubernetes-validations:
+                              - message: maxBytes is a quantity of bytes.
+                                rule: '!has(self.maxBytes) || (isQuantity(self.maxBytes)
+                                  && quantity(self.maxBytes).compareTo(quantity(''0''))
+                                  >= 0)'
+                            writtenInventory:
+                              description: |-
+                                A file of /work the step writes the inventory of what it wrote into, in the format of a capture's inventory
+                                ({"objects": [{"key", "versionId", "size", "sha256"}]}): every object of the set, or a restore test's sample.
+                                The verify steps that read the destination back compare it against this file.
+                              maxLength: 512
+                              pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                              type: string
                           required:
                           - artifact
                           - destination
                           - preserveObjectKeys
                           type: object
+                          x-kubernetes-validations:
+                          - message: Only a target bucket takes a sample; a directory
+                              of the run volume is the input of later steps and holds
+                              the whole set.
+                            rule: '!has(self.sample) || self.destination.startsWith(''target.'')'
                         resources:
                           description: |-
                             The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both

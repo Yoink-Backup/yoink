@@ -428,6 +428,64 @@ spec:
                     - NotIsolated
                     type: string
                 type: object
+              objectSets:
+                description: |-
+                  What each materialize step did with its object set: the objects and bytes it read from the repository and
+                  checked (every object of the set), those it wrote into its destination (all of them, or a restore test's
+                  sample) and how fast. Counts, never keys.
+                items:
+                  description: RestoreObjectSet is what one materialize step of a
+                    Restore did with its object set.
+                  properties:
+                    artifact:
+                      maxLength: 128
+                      type: string
+                    bytesPerSecond:
+                      description: the verified bytes per second of the transfer
+                      format: int64
+                      type: integer
+                    destination:
+                      description: work/<name> or target.<binding>, as the procedure
+                        names it
+                      maxLength: 256
+                      type: string
+                    milliseconds:
+                      description: how long the step's transfer took
+                      format: int64
+                      type: integer
+                    sampled:
+                      description: whether the step wrote a restore test's sample,
+                        not the whole set
+                      type: boolean
+                    step:
+                      description: the restore step, as in steps
+                      maxLength: 63
+                      type: string
+                    verifiedBytes:
+                      format: int64
+                      type: integer
+                    verifiedObjects:
+                      description: 'the objects read from the repository and checked
+                        against the point''s index: every object of the set'
+                      format: int64
+                      type: integer
+                    writtenBytes:
+                      format: int64
+                      type: integer
+                    writtenObjects:
+                      description: 'the objects written into the destination and checked
+                        there: all of them, or a restore test''s sample'
+                      format: int64
+                      type: integer
+                  required:
+                  - artifact
+                  - step
+                  type: object
+                maxItems: 64
+                type: array
+                x-kubernetes-list-map-keys:
+                - step
+                x-kubernetes-list-type: map
               observedGeneration:
                 format: int64
                 type: integer

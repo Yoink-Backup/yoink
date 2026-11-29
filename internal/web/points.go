@@ -19,6 +19,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
+	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/archive"
 	"github.com/Yoink-Backup/yoink/internal/placement"
 	"github.com/Yoink-Backup/yoink/internal/repository"
@@ -65,7 +66,7 @@ func (p pointView) When() time.Time {
 func (p pointView) Label() string { return p.When().UTC().Format("2 Jan 2006 15:04") + " UTC" }
 
 // Size is the payload's plain size in words.
-func (p pointView) Size() string { return byteSize(p.Spec.Size) }
+func (p pointView) Size() string { return api.ByteSize(p.Spec.Size) }
 
 // MadeByHref is the page of the run that made the point; "" when the manifest names none.
 func (p pointView) MadeByHref() string {

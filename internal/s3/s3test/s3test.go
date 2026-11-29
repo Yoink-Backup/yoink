@@ -50,6 +50,8 @@ type Object struct {
 	LockUntil    time.Time
 	LegalHold    string
 	DeleteMarker bool
+	// Metadata is what its upload gave it of its content headers and user metadata (s3.Metadata), which reads return.
+	Metadata map[string]string
 }
 
 // Bucket is one bucket: its region, its default lock and who may do what.
@@ -89,6 +91,7 @@ type Server struct {
 type upload struct {
 	bucket, key string
 	parts       map[int][]byte
+	metadata    map[string]string
 }
 
 // New starts a stand-in with the given access keys and their secrets.
@@ -313,7 +316,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotImplemented, "NotImplemented")
 	case r.Method == http.MethodPost && create:
 		id := fmt.Sprintf("upload-%d", len(s.uploads)+s.Methods[http.MethodPost])
-		s.uploads[id] = &upload{bucket: name, key: key, parts: map[int][]byte{}}
+		s.uploads[id] = &upload{bucket: name, key: key, parts: map[int][]byte{}, metadata: s3.Metadata(r.Header)}
 		fmt.Fprintf(w, "<InitiateMultipartUploadResult><UploadId>%s</UploadId></InitiateMultipartUploadResult>", id)
 	case uploadID != "":
 		s.multipart(w, r, b, name, key, uploadID)
@@ -342,6 +345,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		if tag := r.Header.Get("If-Match"); tag != "" && tag != s3.Checksum(o.Body) {
 			w.WriteHeader(http.StatusPreconditionFailed)
 			return
+		}
+		for name, value := range o.Metadata {
+			w.Header().Set(name, value)
 		}
 		w.Header().Set(s3.HeaderVersionID, o.VersionID)
 		w.Header().Set("Content-Length", fmt.Sprint(len(o.Body)))
@@ -428,6 +434,7 @@ func (s *Server) multipart(w http.ResponseWriter, r *http.Request, b *Bucket, bu
 		}
 		delete(s.uploads, id)
 		o := s.stored(b, whole)
+		o.Metadata = u.metadata
 		s.keep(b, key, o)
 		w.Header().Set(s3.HeaderVersionID, o.VersionID)
 		fmt.Fprint(w, "<CompleteMultipartUploadResult></CompleteMultipartUploadResult>")
@@ -459,6 +466,7 @@ func (s *Server) put(w http.ResponseWriter, r *http.Request, b *Bucket, key stri
 		return
 	}
 	o := s.stored(b, body)
+	o.Metadata = s3.Metadata(r.Header)
 	// the provider takes the lock headers of an upload as they come, signed or not
 	if mode := r.Header.Get(s3.HeaderLockMode); mode != "" {
 		o.LockMode = mode

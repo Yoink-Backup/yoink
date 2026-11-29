@@ -5,11 +5,12 @@
 # your hosting's bucket kind and its read-only key's Secret.
 procedureCatalog:
   sharedRuntimes:
-    # versitygw's POSIX gateway (github.com/versity/versitygw, Apache-2.0); pin the digest of the release you run
+    # versitygw's POSIX gateway (github.com/versity/versitygw, Apache-2.0), by the digest of its release
     object-store-server:
       image:
         platform: linux/amd64
-        digest: ""
+        # versitygw v1.11.0
+        digest: sha256:5da5e2cd887eec7ae6ab1cd6f5099207c754964358ab6351da2a9d6b80507e4e
         sources:
           - registry: ghcr.io/versity/versitygw
           # the copy of the image an offline restore takes from the retained recovery bundle

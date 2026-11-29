@@ -471,7 +471,12 @@ type ProcedureRestoreStep struct {
 }
 
 // ---
-// ProcedureRestoreStepMaterialize is a part of the BackupProcedure schema.
+// ProcedureRestoreStepMaterialize puts a versioned object set of the point back, every version under its key with its
+// metadata, each checked against the point's index and the capture's inventory: into a directory of the run volume
+// (work/<name>, the input of later restore steps), or into a bucket of the target (target.<binding>). A restore test
+// into a target bucket writes only a sample of the set (sample) and reads each sampled object back; it reads every
+// other object from the repository, checks it and discards it, so the target needs room for the sample only.
+// +kubebuilder:validation:XValidation:rule=`!has(self.sample) || self.destination.startsWith('target.')`,message=`Only a target bucket takes a sample; a directory of the run volume is the input of later steps and holds the whole set.`
 type ProcedureRestoreStepMaterialize struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
@@ -484,6 +489,33 @@ type ProcedureRestoreStepMaterialize struct {
 	// +kubebuilder:validation:Enum=true
 	// +required
 	PreserveObjectKeys bool `json:"preserveObjectKeys,omitempty"`
+	// The bounds of a restore test's sample in a target bucket: one object of each form the set holds (keys that start
+	// with @ or hold percent-encoded bytes, an object of several parts, objects with metadata, versions written with
+	// and without the source's versioning, an empty object and more), the smallest of each, and then objects in a
+	// fixed order as many as these bounds take. The same point always gives the same sample. Absent, at most 64 more
+	// objects of at most 512Mi.
+	// +optional
+	Sample *ProcedureRestoreStepMaterializeSample `json:"sample,omitempty"`
+	// A file of /work the step writes the inventory of what it wrote into, in the format of a capture's inventory
+	// ({"objects": [{"key", "versionId", "size", "sha256"}]}): every object of the set, or a restore test's sample.
+	// The verify steps that read the destination back compare it against this file.
+	// +kubebuilder:validation:Pattern=`^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$`
+	// +kubebuilder:validation:MaxLength=512
+	// +optional
+	WrittenInventory string `json:"writtenInventory,omitempty"`
+}
+
+// ProcedureRestoreStepMaterializeSample bounds the objects a restore test's sample takes beyond one of each form.
+// +kubebuilder:validation:XValidation:rule=`!has(self.maxBytes) || (isQuantity(self.maxBytes) && quantity(self.maxBytes).compareTo(quantity('0')) >= 0)`,message=`maxBytes is a quantity of bytes.`
+type ProcedureRestoreStepMaterializeSample struct {
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=100000
+	// +optional
+	MaxObjects *int32 `json:"maxObjects,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=32
+	// +optional
+	MaxBytes string `json:"maxBytes,omitempty"`
 }
 
 // ---

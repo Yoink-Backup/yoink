@@ -790,7 +790,7 @@ func (v *runPage) keptLogs(ctx context.Context, dyn dynamic.Interface) {
 				s.LogNote = "The platform kept this step's log; its container wrote nothing to it."
 			}
 			if kept.Spec.Original > kept.Spec.Bytes {
-				s.Cut = byteSize(kept.Spec.Bytes) + " of its " + byteSize(kept.Spec.Original)
+				s.Cut = api.ByteSize(kept.Spec.Bytes) + " of its " + api.ByteSize(kept.Spec.Original)
 			}
 		}
 	}

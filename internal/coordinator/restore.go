@@ -98,6 +98,8 @@ type restoreStatus struct {
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 	// Isolation is what the target's isolation checks showed, before any restore step ran.
 	Isolation *RestoreIsolation `json:"isolation,omitempty"`
+	// ObjectSets are what the materialize steps did with their object sets.
+	ObjectSets []RestoreObjectSet `json:"objectSets,omitempty"`
 }
 
 // Succeeded is a procedure Restore's outcome condition: Unknown while it runs, False with the cause as soon as it is
@@ -181,8 +183,9 @@ type FileSource struct {
 
 type restoreActions struct {
 	Artifacts map[string]struct {
-		Type string `json:"type"`
-		Path string `json:"path"`
+		Type      string `json:"type"`
+		Path      string `json:"path"`
+		Inventory string `json:"inventory"`
 	} `json:"artifacts"`
 	Actions struct {
 		Restore []stepAction `json:"restore"`

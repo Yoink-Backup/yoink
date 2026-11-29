@@ -185,7 +185,7 @@ func (r dataSetRecord) NextBackupAt() *metav1.Time {
 // NewestPoint is when the data set's newest complete backup ended, and its size where the platform reports it.
 func (r dataSetRecord) NewestPoint() (*metav1.Time, string) {
 	if s := r.Procedure.Sealed; s != nil && s.Point != nil {
-		return s.Finished, byteSize(s.Point.Bytes)
+		return s.Finished, api.ByteSize(s.Point.Bytes)
 	}
 	return nil, ""
 }

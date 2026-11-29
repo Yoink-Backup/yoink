@@ -23,16 +23,43 @@ type materialized struct {
 	s     *objectSetSeal
 	point string
 	out   string
+	dir   string // the fetched point's files, the capture's inventory objects.json among them
 	job   *worker.Job
+}
+
+// sourceObject is an object of the source with the headers its app wrote it with.
+type sourceObject struct {
+	key, body string
+	headers   map[string]string
 }
 
 // fetchObjectSet seals the given objects of the source as the point's object set "blobs" and fetches the point.
 func fetchObjectSet(t *testing.T, objects map[string]string) *materialized {
 	t.Helper()
-	s := newObjectSetSeal(t)
-	var entries []inventoryEntry
+	var list []sourceObject
 	for k, v := range objects {
-		entries = append(entries, s.put(t, k, v))
+		list = append(list, sourceObject{key: k, body: v})
+	}
+	return fetchObjects(t, list)
+}
+
+// fetchObjects seals the given objects of the source, written with their headers, as the point's object set "blobs"
+// and fetches the point.
+func fetchObjects(t *testing.T, objects []sourceObject) *materialized {
+	t.Helper()
+	return fetchObjectsInParts(t, objects, 0)
+}
+
+// fetchObjectsInParts is fetchObjects with the broker's part size, or the test platform's 1000 bytes for 0.
+func fetchObjectsInParts(t *testing.T, objects []sourceObject, partSize int) *materialized {
+	t.Helper()
+	s := newObjectSetSeal(t)
+	if partSize > 0 {
+		s.p.server.Config.PartSize = partSize
+	}
+	var entries []inventoryEntry
+	for _, o := range objects {
+		entries = append(entries, s.putWith(t, o.key, o.body, o.headers))
 	}
 	s.inventory(t, entries...)
 	sealed, err := s.seal(t)
@@ -43,11 +70,11 @@ func fetchObjectSet(t *testing.T, objects map[string]string) *materialized {
 	s.p.server.Fetchable = restorable{"web-app/orders/" + sealed.Point: true}
 	job := s.p.job(t, "web-app-fetch")
 	job.DataSet, job.Now = "orders", s.clock.now
-	out := t.TempDir()
-	if _, err := job.Fetch(context.Background(), worker.FetchInput{Point: sealed.Point, Dir: t.TempDir(), Out: out}); err != nil {
+	out, dir := t.TempDir(), t.TempDir()
+	if _, err := job.Fetch(context.Background(), worker.FetchInput{Point: sealed.Point, Dir: dir, Out: out}); err != nil {
 		t.Fatal(err)
 	}
-	return &materialized{s: s, point: sealed.Point, out: out, job: job}
+	return &materialized{s: s, point: sealed.Point, out: out, dir: dir, job: job}
 }
 
 // target is a fresh recovery target's object store: its bucket does not exist until the materialize step creates it.
@@ -78,7 +105,7 @@ func TestAMaterializeWritesAnObjectSetUnderItsKeysIntoADirectory(t *testing.T) {
 		}
 		size += int64(len(body))
 	}
-	if done.Objects != len(setObjects) || done.Bytes != size {
+	if done.Written != len(setObjects) || done.WrittenBytes != size || done.Verified != len(setObjects) || done.VerifiedBytes != size {
 		t.Fatalf("result %+v", done)
 	}
 }

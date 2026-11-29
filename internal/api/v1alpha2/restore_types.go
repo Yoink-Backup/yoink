@@ -232,6 +232,14 @@ type RestoreStatus struct {
 	// fails the Restore as TargetNotIsolated. Names and addresses, never tool output.
 	// +optional
 	Isolation *RestoreIsolation `json:"isolation,omitempty"`
+	// What each materialize step did with its object set: the objects and bytes it read from the repository and
+	// checked (every object of the set), those it wrote into its destination (all of them, or a restore test's
+	// sample) and how fast. Counts, never keys.
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=map
+	// +listMapKey=step
+	// +optional
+	ObjectSets []RestoreObjectSet `json:"objectSets,omitempty"`
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 	// +optional
@@ -257,6 +265,40 @@ type RestoreStatus struct {
 	// the database beside the live one
 	// +optional
 	Target string `json:"target,omitempty"`
+}
+
+// RestoreObjectSet is what one materialize step of a Restore did with its object set.
+type RestoreObjectSet struct {
+	// the restore step, as in steps
+	// +kubebuilder:validation:MaxLength=63
+	// +required
+	Step string `json:"step,omitempty"`
+	// +kubebuilder:validation:MaxLength=128
+	// +required
+	Artifact string `json:"artifact,omitempty"`
+	// work/<name> or target.<binding>, as the procedure names it
+	// +kubebuilder:validation:MaxLength=256
+	// +optional
+	Destination string `json:"destination,omitempty"`
+	// the objects read from the repository and checked against the point's index: every object of the set
+	// +optional
+	VerifiedObjects int64 `json:"verifiedObjects,omitempty"`
+	// +optional
+	VerifiedBytes int64 `json:"verifiedBytes,omitempty"`
+	// the objects written into the destination and checked there: all of them, or a restore test's sample
+	// +optional
+	WrittenObjects int64 `json:"writtenObjects,omitempty"`
+	// +optional
+	WrittenBytes int64 `json:"writtenBytes,omitempty"`
+	// whether the step wrote a restore test's sample, not the whole set
+	// +optional
+	Sampled bool `json:"sampled,omitempty"`
+	// how long the step's transfer took
+	// +optional
+	Milliseconds int64 `json:"milliseconds,omitempty"`
+	// the verified bytes per second of the transfer
+	// +optional
+	BytesPerSecond int64 `json:"bytesPerSecond,omitempty"`
 }
 
 // ---

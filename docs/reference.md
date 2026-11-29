@@ -570,9 +570,12 @@ a rollout's health check can require a recent pass.
   capture binding that reads that input (files `endpoint`, `region`, `bucket`, `access-key-id`, `secret-access-key`),
   stores each version in the objects repository like a bucket data set's object, or references the copy of the
   previous point while it is within the reuse window, and fails on a size or SHA-256 that differs from the inventory.
-  It moves four objects at once (`worker.DefaultObjectWorkers`), each one part at a time, and so does a materialize:
-  the workers bound what they hold in memory, and the Jobs of both get `ObjectSetTransferResources` (requests 250m CPU
-  and 512 MiB, limits 2 CPUs and 1 GiB) instead of a plain seal's or fetch's.
+  It moves four objects at once (`worker.DefaultObjectWorkers`), each one part at a time: the workers bound what they
+  hold in memory, and its Job gets `ObjectSetTransferResources` (requests 250m CPU and 512 MiB, limits 2 CPUs and 1 GiB)
+  instead of a plain seal's. A materialize moves eight objects at once (`MaterializeObjectWorkers`) with
+  `MaterializeResources` (requests 500m CPU and 1 GiB, limits 4 CPUs and 2 GiB). The seal keeps each version's
+  metadata from its source (its content headers and its `x-amz-meta-*` user metadata) in the index, and a restore
+  writes it with the object.
   Each set's index follows `catalog.json` in the point as `objectsets/<artifact>.json`, the manifest's check
   `objectset/<artifact>` holds its SHA-256 and its `references` list the stored objects. The broker lets the seal account
   read its data set's newest point for that reuse and nothing else. A fetch hands the indexes over beside the catalog;
@@ -622,12 +625,24 @@ a rollout's health check can require a recent pass.
   capture. A profile without services starts no target: its restore and verify steps work on the run volume alone.
   A restore step `materialize: {artifact, destination,
   preserveObjectKeys: true}` runs no procedure command: a platform Job as `yoink-fetch` reads the object index the fetch
-  wrote, checks it against the point's manifest and puts every object of the set back under its key, fetched by version
-  from the objects repository, checked against the index's size and SHA-256 and decrypted, into `work/<name>` (the run
-  volume's `/work/<name>/<key>`, which later steps read; a key that is no relative path fails the step) or into the
-  bucket of a target binding `target.<binding>` whose output Secret holds `endpoint`, `region`, `bucket`,
+  wrote, checks it against the point's manifest and against the capture's inventory in the point (every inventoried
+  version there, nothing else), and puts every object of the set back under its key with its metadata, fetched by
+  version from the objects repository, checked against the index's size and SHA-256 and decrypted, into `work/<name>`
+  (the run volume's `/work/<name>/<key>`, which later steps read; a key that is no relative path fails the step) or
+  into the bucket of a target binding `target.<binding>` whose output Secret holds `endpoint`, `region`, `bucket`,
   `access-key-id` and `secret-access-key`, which it creates first on a fresh target (one it owns already counts as
-  made). It writes over no existing key. The target, its credentials and the
+  made), checking each object's size and metadata there. It writes over no existing key. A drill writes only a sample
+  of the set into a target bucket: the smallest object of each form the set holds (keys that start with `@`, keys with
+  `%`, spaces, plus signs or bytes beyond ASCII, nested and flat keys, an object of several parts, objects with
+  metadata beyond their type, an empty object, versions written with and without the source's versioning), then
+  objects in the order of their keys' SHA-256 within `sample: {maxObjects, maxBytes}` (64 objects and 512 MiB by
+  default), the same for every drill of a point. It reads each sampled object back whole and compares its bytes and
+  metadata; every other object it reads from the repository, checks and discards, so the drill checks the whole set
+  while its target holds the sample alone and needs room for it only. A directory of the run volume holds the whole set
+  in every mode. `writtenInventory: /work/<file>` receives the inventory of what the step wrote, in the capture's
+  format, which the verify steps compare the destination against. `Restore.status.objectSets` records per step the
+  objects and bytes it checked, those it wrote, whether it wrote a sample, its time and its rate, and the step's
+  message says the same. The target, its credentials and the
   run volume are removed before the Restore records `Succeeded` or `Failed`. A Restore is bound to its data set's
   identity, not to one registration: the cluster, the namespace and the store the DataSet protects (its subject's
   `apiVersion`, `kind` and `name`). A point an earlier registration took, before the store and its DataSet were

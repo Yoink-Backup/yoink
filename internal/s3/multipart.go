@@ -14,9 +14,10 @@ import (
 // in the platform's part size, which object storage's minimum part size (5 MiB) never exceeds. None of these errors names
 // the key: callers name it if they may.
 
-// CreateUpload begins a multipart upload of key and returns its upload ID.
-func (c *Client) CreateUpload(ctx context.Context, bucket, key string) (string, error) {
-	resp, err := c.do(ctx, http.MethodPost, c.ObjectURL(bucket, key)+"?uploads=", nil, nil)
+// CreateUpload begins a multipart upload of key and returns its upload ID; headers are sent and signed (the object's
+// metadata, which the completed object keeps).
+func (c *Client) CreateUpload(ctx context.Context, bucket, key string, headers map[string]string) (string, error) {
+	resp, err := c.do(ctx, http.MethodPost, c.ObjectURL(bucket, key)+"?uploads=", nil, headers)
 	if err != nil {
 		return "", err
 	}

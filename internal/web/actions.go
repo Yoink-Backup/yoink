@@ -137,7 +137,7 @@ func (f *actionForm) choosePoint(sealed []sealedPoint, point string) string {
 		chosen = sealed[0].ID
 	}
 	for i, p := range sealed {
-		label := p.Finished.UTC().Format("2 Jan 2006 15:04") + " UTC · " + byteSize(p.Bytes)
+		label := p.Finished.UTC().Format("2 Jan 2006 15:04") + " UTC · " + api.ByteSize(p.Bytes)
 		if i == 0 {
 			label += " · newest"
 		}

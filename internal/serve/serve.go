@@ -276,6 +276,12 @@ func runWorker(ctx context.Context, args []string, log *slog.Logger, version str
 	artifact := fs.String("artifact", "", "a materialize step's object set")
 	materializeDir := fs.String("materialize-dir", "", "a materialize step's directory of the run volume")
 	target := fs.String("target", "", "a materialize step's target bucket credential directory (endpoint, region, bucket, access-key-id, secret-access-key)")
+	inventory := fs.String("inventory", "", "a materialize step's capture inventory of its set in the fetched point, which the set's index must cover")
+	written := fs.String("written-inventory", "", "a new file a materialize step writes the inventory of what it wrote into")
+	sample := fs.Bool("sample", false, "a restore test's materialize step: write only a sample of the set into the target, check every object")
+	sampleObjects := fs.Int("sample-objects", worker.DefaultSample.MaxObjects, "the objects a sample adds beyond one of each form")
+	sampleBytes := fs.Int64("sample-bytes", worker.DefaultSample.MaxBytes, "the bytes of the objects a sample adds beyond one of each form")
+	objectWorkers := fs.Int("object-workers", worker.DefaultObjectWorkers, "how many objects a seal or a materialize moves at once")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -285,7 +291,7 @@ func runWorker(ctx context.Context, args []string, log *slog.Logger, version str
 	job := &worker.Job{
 		Broker: &worker.Client{URL: *brokerURL, TokenFile: *tokenFile, HTTP: &http.Client{Timeout: 2 * time.Minute}},
 		HTTP:   &http.Client{Timeout: 30 * time.Minute}, DataSet: *dataSet, Tier: *tier,
-		Interval: *interval, Version: version, Now: time.Now, Log: log,
+		Interval: *interval, Version: version, Now: time.Now, Log: log, ObjectWorkers: *objectWorkers,
 	}
 	switch args[0] {
 	case "seal":
@@ -293,7 +299,11 @@ func runWorker(ctx context.Context, args []string, log *slog.Logger, version str
 	case "fetch":
 		return fetchPoint(ctx, job, *recoveryPoint, *point, *fetchOut)
 	}
-	return materializePoint(ctx, job, *recoveryPoint, *artifact, *fetchOut, *materializeDir, *target)
+	in := worker.MaterializeInput{Point: *recoveryPoint, Artifact: *artifact, Indexes: *fetchOut, Dir: *materializeDir, Inventory: *inventory, Written: *written}
+	if *sample {
+		in.Sample = &worker.Sample{MaxObjects: *sampleObjects, MaxBytes: *sampleBytes}
+	}
+	return materializePoint(ctx, job, in, *target)
 }
 
 // install copies the running program to a path, so that an engine's image (PostgreSQL's) runs it from a shared volume.

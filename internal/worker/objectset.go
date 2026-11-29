@@ -190,6 +190,13 @@ func (j *Job) storeObjectSets(ctx context.Context, begin broker.BeginAnswer, rec
 					}
 				}
 				fresh[i] = true
+			} else if o.Metadata == nil {
+				// a copy stored before the seal kept metadata: the version's metadata, which never changes, from its source
+				h, err := src.HeadVersion(ctx, set.Source.Bucket, want.Key, want.VersionID)
+				if err != nil {
+					return at("objects", fmt.Errorf("an object of set %s: %w", set.Artifact, s3.Keyless(err)))
+				}
+				o.Metadata = s3.Metadata(h)
 			}
 			if o.Size != *want.Size || (want.SHA256 != "" && o.SHA256 != want.SHA256) {
 				return mismatch

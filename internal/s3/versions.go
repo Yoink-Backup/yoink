@@ -143,15 +143,26 @@ func (c *Client) GetVersion(ctx context.Context, bucket, key, versionID string, 
 
 // OpenVersion streams one version of an object; the caller closes it.
 func (c *Client) OpenVersion(ctx context.Context, bucket, key, versionID string) (io.ReadCloser, error) {
-	resp, err := c.do(ctx, http.MethodGet, c.VersionURL(bucket, key, versionID), nil, nil)
+	body, _, err := c.OpenVersionHeaders(ctx, bucket, key, versionID)
+	return body, err
+}
+
+// OpenVersionHeaders streams one version of an object with its response headers, among them its metadata (Metadata);
+// versionID "" means the current one. The caller closes it.
+func (c *Client) OpenVersionHeaders(ctx context.Context, bucket, key, versionID string) (io.ReadCloser, http.Header, error) {
+	u := c.ObjectURL(bucket, key)
+	if versionID != "" {
+		u = c.VersionURL(bucket, key, versionID)
+	}
+	resp, err := c.do(ctx, http.MethodGet, u, nil, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if resp.StatusCode/100 != 2 {
 		defer resp.Body.Close()
-		return nil, errorOf("get "+key, resp)
+		return nil, nil, errorOf("get "+key, resp)
 	}
-	return resp.Body, nil
+	return resp.Body, resp.Header, nil
 }
 
 // HeadVersion reads the metadata of one version of an object, among them its lock; versionID "" means the current one.

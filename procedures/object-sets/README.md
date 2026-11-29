@@ -6,8 +6,10 @@
 which a capture step reads a versioned bucket through its read-only key, the binding format `s3-reader`, which hands
 that key to the AWS SDK's variables, and the recovery service `private-s3`, a private S3 gateway per Restore into which a
 materialize step writes the point's exact object versions. Use them when you back up buckets: the platform seals the
-object versions the capture inventoried, and a restore test restores them into the private store, never into a live
-bucket.
+object versions the capture inventoried, and a restore test checks every one of them against the point and writes a
+sample of them into the private store, never into a live bucket. The store needs room for the sample only, so give
+the recovery service a small volume; a procedure's verify steps compare the store against the step's
+`writtenInventory`, which lists the sample.
 
 ## Install
 

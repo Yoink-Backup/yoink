@@ -2,6 +2,8 @@ package worker
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +11,8 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,24 +25,41 @@ import (
 )
 
 // A Restore's materialize step puts one object set of its point back: every version the point's object index names,
-// fetched from the objects repository by version, checked against the index and decrypted, under its original key. Its
-// destination is a directory of the Restore's run volume, where the key is a relative path, or a bucket of the
-// recovery target, written with the target's own credential. It never overwrites: a key that exists already fails it.
+// fetched from the objects repository by version, checked against the index and decrypted, under its original key with
+// its metadata. Its destination is a directory of the Restore's run volume, where the key is a relative path, or a
+// bucket written with its own credential: a restore test's private target or the store a restore writes into. It
+// never overwrites: a key that exists already fails it.
+//
+// A restore test writes only a sample of the set into its private target (ChooseSample) and reads each sampled object
+// back; every other object it reads from the repository, checks and discards, so it checks the whole set without a
+// target that holds it.
 
 // MaterializeInput names the point and the object set to put back, the directory the fetch wrote the point's object
 // indexes into, and the destination: Dir (a directory of the run volume, empty and the Job's own) or Target.
+// Inventory is the capture's inventory of the set in the fetched point, which the index must cover exactly; Sample
+// makes the step a restore test's, which writes only its sample into Target; Written is a file the step writes the
+// inventory of what it wrote into, for the steps that read the destination back.
 type MaterializeInput struct {
-	Point    string
-	Artifact string
-	Indexes  string
-	Dir      string
-	Target   *BucketSource
+	Point     string
+	Artifact  string
+	Indexes   string
+	Dir       string
+	Target    *BucketSource
+	Inventory string
+	Sample    *Sample
+	Written   string
 }
 
-// Materialized is what a materialize step put back: how many objects and their plaintext bytes.
+// Materialized is what a materialize step did: how many objects and plaintext bytes it read from the repository and
+// checked (every object of the set), how many of them it wrote into its destination (all, or a restore test's sample)
+// and how long it took.
 type Materialized struct {
-	Objects int   `json:"objects"`
-	Bytes   int64 `json:"bytes"`
+	Verified      int   `json:"verified"`
+	VerifiedBytes int64 `json:"verifiedBytes"`
+	Written       int   `json:"written"`
+	WrittenBytes  int64 `json:"writtenBytes"`
+	Sampled       bool  `json:"sampled,omitempty"`
+	Milliseconds  int64 `json:"milliseconds"`
 }
 
 // maxObjectIndex bounds an object index a materialize step reads: an inventory's limit, with room for each object's
@@ -47,67 +68,217 @@ const maxObjectIndex = 4 * maxInventory
 
 // Materialize puts one object set of a fetched point back into its destination.
 func (j *Job) Materialize(ctx context.Context, in MaterializeInput) (Materialized, error) {
-	if (in.Dir == "") == (in.Target == nil) || !repository.IsArtifactName(in.Artifact) {
-		return Materialized{}, errors.New("a materialize step needs an object set and one destination: a directory or a target bucket")
+	if (in.Dir == "") == (in.Target == nil) || !repository.IsArtifactName(in.Artifact) || (in.Sample != nil && in.Target == nil) {
+		return Materialized{}, errors.New("a materialize step needs an object set and one destination: a directory or a target bucket, which a sample needs")
 	}
+	began := j.Now()
 	index, err := j.objectIndex(ctx, in)
 	if err != nil {
 		return Materialized{}, err
 	}
-	var done Materialized
-	var put func(context.Context, repository.BucketObject) error
-	if in.Target != nil {
-		dst := in.Target.client()
-		dst.HTTP = j.targetHTTP()
-		// a fresh target's object store has no bucket yet: one it made already counts as made
-		if err := dst.CreateBucket(ctx, in.Target.Bucket); err != nil {
-			return Materialized{}, fmt.Errorf("the target's bucket: %w", err)
-		}
-		put = func(ctx context.Context, o repository.BucketObject) error {
-			if err := j.putObject(ctx, dst, in.Target.Bucket, in.Point, o, true); err != nil {
-				return err
-			}
-			h, err := dst.Head(ctx, in.Target.Bucket, o.Key)
-			if err != nil {
-				return s3.Keyless(err)
-			}
-			if n, err := strconv.ParseInt(h.Get("Content-Length"), 10, 64); err != nil || n != o.Size {
-				return failure.Classed(failure.VerifyMismatch, errors.New("the target holds it at another size"))
-			}
-			return nil
-		}
-	} else {
-		// work/<name> is a directory of the run volume that no earlier step made
-		if err := os.MkdirAll(in.Dir, 0o750); err != nil {
-			return Materialized{}, err
-		}
-		root, err := os.OpenRoot(in.Dir)
-		if err != nil {
-			return Materialized{}, err
-		}
-		defer root.Close()
-		put = func(ctx context.Context, o repository.BucketObject) error {
-			return pathless(j.writeObject(ctx, root, in.Point, o))
+	if in.Inventory != "" {
+		if err := coversInventory(in.Inventory, index); err != nil {
+			return Materialized{}, fmt.Errorf("set %s: %w", in.Artifact, err)
 		}
 	}
+	write := make([]bool, len(index.Objects))
+	if in.Sample != nil {
+		for _, i := range ChooseSample(index.Objects, *in.Sample) {
+			write[i] = true
+		}
+	} else {
+		for i := range write {
+			write[i] = true
+		}
+	}
+	put, closeDestination, err := j.destination(ctx, in)
+	if err != nil {
+		return Materialized{}, err
+	}
+	defer closeDestination()
+	done := Materialized{Sampled: in.Sample != nil}
 	// the objects move on the Job's workers, each one object at a time, which bounds the parts held in memory
 	var mu sync.Mutex
 	err = eachObject(ctx, len(index.Objects), j.objectWorkers(), func(ctx context.Context, i int) error {
 		o := index.Objects[i]
+		var err error
+		if write[i] {
+			err = put(ctx, o)
+		} else {
+			err = j.readParts(ctx, in.Point, o, func(int, []byte) error { return nil })
+		}
 		// a key may name data: no error names one, only its position in the index
-		if err := put(ctx, o); err != nil {
+		if err != nil {
 			return fmt.Errorf("object %d of set %s: %w", i, in.Artifact, err)
 		}
 		mu.Lock()
-		done.Objects, done.Bytes = done.Objects+1, done.Bytes+o.Size
-		mu.Unlock()
+		defer mu.Unlock()
+		done.Verified, done.VerifiedBytes = done.Verified+1, done.VerifiedBytes+o.Size
+		if write[i] {
+			done.Written, done.WrittenBytes = done.Written+1, done.WrittenBytes+o.Size
+		}
 		return nil
 	})
+	done.Milliseconds = j.Now().Sub(began).Milliseconds()
 	if err != nil {
 		return done, err
 	}
-	j.Log.Info("object set materialized", "dataSet", j.DataSet, "point", in.Point, "artifact", in.Artifact, "objects", done.Objects, "bytes", done.Bytes)
+	if in.Written != "" {
+		if err := writeInventory(in.Written, index.Objects, write); err != nil {
+			return done, fmt.Errorf("the inventory of what it wrote: %w", err)
+		}
+	}
+	j.Log.Info("object set materialized", "dataSet", j.DataSet, "point", in.Point, "artifact", in.Artifact, "verified", done.Verified,
+		"verifiedBytes", done.VerifiedBytes, "written", done.Written, "writtenBytes", done.WrittenBytes, "sampled", done.Sampled, "milliseconds", done.Milliseconds)
 	return done, nil
+}
+
+// destination is how the step writes one object into its destination and checks what it wrote: a sample of a restore
+// test is read back whole, any other object into a bucket by its size and metadata.
+func (j *Job) destination(ctx context.Context, in MaterializeInput) (func(context.Context, repository.BucketObject) error, func(), error) {
+	if in.Target == nil {
+		// work/<name> is a directory of the run volume that no earlier step made
+		if err := os.MkdirAll(in.Dir, 0o750); err != nil {
+			return nil, nil, err
+		}
+		root, err := os.OpenRoot(in.Dir)
+		if err != nil {
+			return nil, nil, err
+		}
+		return func(ctx context.Context, o repository.BucketObject) error {
+			return pathless(j.writeObject(ctx, root, in.Point, o))
+		}, func() { _ = root.Close() }, nil
+	}
+	dst := in.Target.client()
+	dst.HTTP = j.targetHTTP()
+	// a fresh target's object store has no bucket yet: one it made already counts as made
+	if err := dst.CreateBucket(ctx, in.Target.Bucket); err != nil {
+		return nil, nil, fmt.Errorf("the target's bucket: %w", err)
+	}
+	return func(ctx context.Context, o repository.BucketObject) error {
+		if err := j.putObject(ctx, dst, in.Target.Bucket, in.Point, o, true); err != nil {
+			return err
+		}
+		if in.Sample != nil {
+			return readBack(ctx, dst, in.Target.Bucket, o)
+		}
+		h, err := dst.Head(ctx, in.Target.Bucket, o.Key)
+		if err != nil {
+			return s3.Keyless(err)
+		}
+		return holds(o, h, -1)
+	}, func() {}, nil
+}
+
+// readBack reads a written object whole from the target and checks its size, SHA-256 and metadata against the index.
+func readBack(ctx context.Context, dst *s3.Client, bucket string, o repository.BucketObject) error {
+	body, h, err := dst.OpenVersionHeaders(ctx, bucket, o.Key, "")
+	if err != nil {
+		return s3.Keyless(err)
+	}
+	defer body.Close()
+	whole := sha256.New()
+	n, err := io.Copy(whole, body)
+	if err != nil {
+		return err
+	}
+	if err := holds(o, h, n); err != nil {
+		return err
+	}
+	if hex.EncodeToString(whole.Sum(nil)) != o.SHA256 {
+		return failure.Classed(failure.VerifyMismatch, errors.New("the target holds other bytes"))
+	}
+	return nil
+}
+
+// holds checks a target's answer for an object against the index: its size (read, or its Content-Length when read is
+// negative) and every metadata header the index records.
+func holds(o repository.BucketObject, h http.Header, read int64) error {
+	size := read
+	if read < 0 {
+		var err error
+		if size, err = strconv.ParseInt(h.Get("Content-Length"), 10, 64); err != nil {
+			size = -1
+		}
+	}
+	if size != o.Size {
+		return failure.Classed(failure.VerifyMismatch, errors.New("the target holds it at another size"))
+	}
+	got := s3.Metadata(h)
+	for name, value := range o.Metadata {
+		if got[name] != value {
+			// a header's name is no data; its value may be
+			return failure.Classed(failure.VerifyMismatch, fmt.Errorf("the target holds it with another %s", name))
+		}
+	}
+	return nil
+}
+
+// coversInventory checks the set's index against the capture's inventory: every inventoried version there, of its
+// size and SHA-256, and nothing else. Its error counts what differs and names no key, which may name data.
+func coversInventory(path string, index repository.BucketIndex) error {
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	inventory, err := readInventory(root, filepath.Base(path))
+	if err != nil {
+		return err
+	}
+	indexed := make(map[string]repository.BucketObject, len(index.Objects))
+	for _, o := range index.Objects {
+		indexed[o.Key] = o
+	}
+	var missing, other int
+	for _, want := range inventory {
+		o, ok := indexed[want.Key]
+		switch {
+		case !ok:
+			missing++
+		case o.SourceVersion != want.VersionID || o.Size != *want.Size || (want.SHA256 != "" && o.SHA256 != want.SHA256):
+			other++
+		}
+		delete(indexed, want.Key)
+	}
+	if missing > 0 || other > 0 || len(indexed) > 0 {
+		return failure.Classed(failure.VerifyMismatch, fmt.Errorf("its index differs from its inventory: %d missing, %d of another version, %d not inventoried", missing, other, len(indexed)))
+	}
+	return nil
+}
+
+// writeInventory writes the inventory of the objects the step wrote, in the capture's format and sorted by key, to a
+// new file.
+func writeInventory(path string, objects []repository.BucketObject, written []bool) error {
+	type entry struct {
+		Key       string `json:"key"`
+		VersionID string `json:"versionId"`
+		Size      int64  `json:"size"`
+		SHA256    string `json:"sha256"`
+	}
+	entries := []entry{}
+	for i, o := range objects {
+		if written[i] {
+			entries = append(entries, entry{Key: o.Key, VersionID: o.SourceVersion, Size: o.Size, SHA256: o.SHA256})
+		}
+	}
+	slices.SortFunc(entries, func(a, b entry) int { return strings.Compare(a.Key, b.Key) })
+	raw, err := json.Marshal(map[string]any{"objects": entries})
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return pathless(err)
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
+	if err != nil {
+		return pathless(err)
+	}
+	if _, err := f.Write(raw); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // objectIndex reads the object set's index the fetch wrote and checks it against the point's manifest, which the broker

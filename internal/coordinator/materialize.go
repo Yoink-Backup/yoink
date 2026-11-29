@@ -13,24 +13,52 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/enrollment"
 	"github.com/Yoink-Backup/yoink/internal/failure"
+	"github.com/Yoink-Backup/yoink/internal/worker"
 
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 // A restore step {materialize: {artifact, destination, preserveObjectKeys}} puts a versionedObjectSet of the point back:
 // the platform runs it, not a procedure runtime, as a Job of the fetch account that reads the point's object index from
-// the fetch's output and every object from the objects repository through the broker. Its destination is a directory
-// of the Restore's run volume (work/<name>, which later steps see as /work/<name>) or a binding of the recovery target
-// whose output Secret names a bucket and its writer key (target.<binding>).
+// the fetch's output, checks it against the capture's inventory in the point and reads every object from the objects
+// repository through the broker. Its destination is a directory of the Restore's run volume (work/<name>, which later
+// steps see as /work/<name>) or a binding of the recovery target whose output Secret names a bucket and its writer key
+// (target.<binding>). A drill writes only a sample of the set into a target bucket and checks every other object
+// without writing it, so its target needs room for the sample alone.
 
 // materializeAction is a materialize step of a frozen procedure.
 type materializeAction struct {
 	Artifact           string `json:"artifact"`
 	Destination        string `json:"destination"`
 	PreserveObjectKeys bool   `json:"preserveObjectKeys"`
+	WrittenInventory   string `json:"writtenInventory"`
+	Sample             *struct {
+		MaxObjects *int64 `json:"maxObjects"`
+		MaxBytes   string `json:"maxBytes"`
+	} `json:"sample"`
+}
+
+// sampleOf is the bounds of a drill's sample the step declares, the default where it declares none.
+func (m materializeAction) sampleOf() (worker.Sample, error) {
+	out := worker.DefaultSample
+	if m.Sample == nil {
+		return out, nil
+	}
+	if m.Sample.MaxObjects != nil {
+		out.MaxObjects = int(*m.Sample.MaxObjects)
+	}
+	if m.Sample.MaxBytes != "" {
+		q, err := resource.ParseQuantity(m.Sample.MaxBytes)
+		if err != nil || q.Sign() < 0 {
+			return out, fmt.Errorf("the sample's maxBytes %q is no quantity of bytes", m.Sample.MaxBytes)
+		}
+		out.MaxBytes = q.Value()
+	}
+	return out, nil
 }
 
 var (
@@ -42,7 +70,9 @@ var (
 var targetBucketKeys = []string{"endpoint", "region", "bucket", "access-key-id", "secret-access-key"}
 
 // MaterializeJob describes the Job that puts one object set of a fetched point back into its destination: a directory
-// of the run volume (Dir, below /work) or the bucket a target Secret names (TargetSecret, mounted read-only).
+// of the run volume (Dir, below /work) or the bucket a target Secret names (TargetSecret, mounted read-only). Inventory
+// is the capture's inventory of the set in the point (/point/...), Sample a drill's sample of a target bucket and
+// Written the file of /work that receives the inventory of what the Job wrote.
 type MaterializeJob struct {
 	Namespace, Name       string
 	Labels                map[string]string
@@ -50,32 +80,51 @@ type MaterializeJob struct {
 	PlatformImage, Broker string
 	DataSet, Point        string
 	Artifact              string
+	Inventory             string
 	Dir                   string
 	TargetSecret          string
+	Sample                *worker.Sample
+	Written               string
 	RunVolumeClaim        string
 	Deadline              time.Duration
 }
 
+// MaterializeObjectWorkers is how many objects a materialize Job moves or checks at once: a drill reads every object of
+// a set, so its time is the set's size over what these workers read together. Each holds one part and its sealed copy.
+const MaterializeObjectWorkers = 8
+
 // Build returns the materialize Job.
 func (m MaterializeJob) Build() (*batch.Job, error) {
-	if m.Broker == "" || !digestPattern.MatchString(m.Point) || m.Artifact == "" || (m.Dir == "") == (m.TargetSecret == "") {
-		return nil, errors.New("a materialize Job needs the broker, a point, its object set and one destination")
+	if m.Broker == "" || !digestPattern.MatchString(m.Point) || m.Artifact == "" || (m.Dir == "") == (m.TargetSecret == "") || (m.Sample != nil && m.TargetSecret == "") ||
+		!strings.HasPrefix(m.Inventory, "/point/") || (m.Written != "" && !strings.HasPrefix(m.Written, "/work/")) {
+		return nil, errors.New("a materialize Job needs the broker, a point, its object set with its inventory and one destination")
 	}
-	args := []string{"worker", "materialize", "--data-set", m.DataSet, "--broker", m.Broker,
-		"--recovery-point", m.Point, "--artifact", m.Artifact, "--fetch-out", api.FetchDir}
-	mounts := []core.VolumeMount{{Name: "run", MountPath: api.FetchDir, SubPath: "fetch", ReadOnly: true}}
+	args := []string{"worker", "materialize", "--data-set", m.DataSet, "--broker", m.Broker, "--object-workers", fmt.Sprint(MaterializeObjectWorkers),
+		"--recovery-point", m.Point, "--artifact", m.Artifact, "--fetch-out", api.FetchDir, "--inventory", m.Inventory}
+	mounts := []core.VolumeMount{
+		{Name: "run", MountPath: api.FetchDir, SubPath: "fetch", ReadOnly: true},
+		{Name: "run", MountPath: "/point", SubPath: "point", ReadOnly: true},
+	}
 	volumes := []core.Volume{runVolume(m.RunVolumeClaim, false)}
 	if m.Dir != "" {
 		args = append(args, "--materialize-dir", m.Dir)
-		mounts = append(mounts, core.VolumeMount{Name: "run", MountPath: "/work", SubPath: "work"})
 	} else {
 		args = append(args, "--target", api.TargetDir)
 		mounts = append(mounts, core.VolumeMount{Name: "target", MountPath: api.TargetDir, ReadOnly: true})
 		volumes = append(volumes, core.Volume{Name: "target", VolumeSource: core.VolumeSource{Secret: &core.SecretVolumeSource{SecretName: m.TargetSecret}}})
 	}
+	if m.Sample != nil {
+		args = append(args, "--sample", "--sample-objects", fmt.Sprint(m.Sample.MaxObjects), "--sample-bytes", fmt.Sprint(m.Sample.MaxBytes))
+	}
+	if m.Written != "" {
+		args = append(args, "--written-inventory", m.Written)
+	}
+	if m.Dir != "" || m.Written != "" {
+		mounts = append(mounts, core.VolumeMount{Name: "run", MountPath: "/work", SubPath: "work"})
+	}
 	return platformJob{
 		Namespace: m.Namespace, Name: m.Name, Labels: m.Labels, Owner: m.Owner, Image: m.PlatformImage, Account: FetchAccount, Process: "materialize",
-		Args: args, Mounts: mounts, Volumes: volumes, Deadline: m.Deadline, Resources: &ObjectSetTransferResources,
+		Args: args, Mounts: mounts, Volumes: volumes, Deadline: m.Deadline, Resources: &MaterializeResources,
 	}.build()
 }
 
@@ -125,10 +174,20 @@ func (r *Runner) materializeStep(ctx context.Context, restore *unstructured.Unst
 	if err != nil {
 		return false, failStep(status, label, failure.InvalidDeclaration, err, r.Now())
 	}
+	// a drill samples a target bucket; a directory of the run volume is the input of later steps and holds the whole set
+	var sample *worker.Sample
+	if spec.Mode == api.ModeDrill && secret != "" {
+		bounds, err := m.sampleOf()
+		if err != nil {
+			return false, failStep(status, label, failure.InvalidDeclaration, err, r.Now())
+		}
+		sample = &bounds
+	}
 	ns, uid := restore.GetNamespace(), string(restore.GetUID())
 	want, err := MaterializeJob{
 		Namespace: ns, Name: shortName(uid, fmt.Sprintf("r%d", index)), Owner: owner(restore), PlatformImage: r.PlatformImage, Broker: r.Broker,
-		DataSet: spec.DataSetRef.Name, Point: spec.RecoveryPointRef.ID, Artifact: m.Artifact, Dir: dir, TargetSecret: secret,
+		DataSet: spec.DataSetRef.Name, Point: spec.RecoveryPointRef.ID, Artifact: m.Artifact, Inventory: proc.Artifacts[m.Artifact].Inventory,
+		Dir: dir, TargetSecret: secret, Sample: sample, Written: m.WrittenInventory,
 		RunVolumeClaim: runVolumeName(restore), Deadline: r.StepDeadline,
 		Labels: map[string]string{api.Key("run"): uid, api.Key("step"): label, "app.kubernetes.io/name": FetchAccount},
 	}.Build()
@@ -152,14 +211,50 @@ func (r *Runner) materializeStep(ctx context.Context, restore *unstructured.Unst
 		return false, nil
 	}
 	report, err := reportOf(pods, "materialize")
-	var done struct {
-		Objects int   `json:"objects"`
-		Bytes   int64 `json:"bytes"`
-	}
+	var done worker.Materialized
 	if err != nil || failed || report.Error != "" || json.Unmarshal(report.Result, &done) != nil {
 		class := stepClass(job, attempts, report.Class, failure.PlatformError)
 		return false, failStep(status, label, class, errors.New(cmpOrError(report.Error, err, "the materialize Job failed")), r.Now())
 	}
-	setStep(status, label, api.Succeeded, fmt.Sprintf("%d objects, %d bytes", done.Objects, done.Bytes), r.Now())
+	set := objectSetRecord(label, m, done)
+	status.ObjectSets = append(slices.DeleteFunc(status.ObjectSets, func(s RestoreObjectSet) bool { return s.Step == label }), set)
+	setStep(status, label, api.Succeeded, set.message(), r.Now())
 	return true, nil
+}
+
+// RestoreObjectSet is what one materialize step of a Restore did with its object set (status.objectSets): counts and
+// a rate, never keys.
+type RestoreObjectSet struct {
+	Step            string `json:"step"`
+	Artifact        string `json:"artifact"`
+	Destination     string `json:"destination,omitempty"`
+	VerifiedObjects int64  `json:"verifiedObjects,omitempty"`
+	VerifiedBytes   int64  `json:"verifiedBytes,omitempty"`
+	WrittenObjects  int64  `json:"writtenObjects,omitempty"`
+	WrittenBytes    int64  `json:"writtenBytes,omitempty"`
+	Sampled         bool   `json:"sampled,omitempty"`
+	Milliseconds    int64  `json:"milliseconds,omitempty"`
+	BytesPerSecond  int64  `json:"bytesPerSecond,omitempty"`
+}
+
+// objectSetRecord is a materialize step's record of what its Job reported.
+func objectSetRecord(label string, m materializeAction, done worker.Materialized) RestoreObjectSet {
+	set := RestoreObjectSet{Step: label, Artifact: m.Artifact, Destination: m.Destination, VerifiedObjects: int64(done.Verified), VerifiedBytes: done.VerifiedBytes,
+		WrittenObjects: int64(done.Written), WrittenBytes: done.WrittenBytes, Sampled: done.Sampled, Milliseconds: done.Milliseconds}
+	if done.Milliseconds > 0 {
+		set.BytesPerSecond = done.VerifiedBytes * 1000 / done.Milliseconds
+	}
+	return set
+}
+
+// message is the step's message: what it checked, how fast, and what it wrote where.
+func (s RestoreObjectSet) message() string {
+	checked := fmt.Sprintf("checked %d objects (%s", s.VerifiedObjects, api.ByteSize(s.VerifiedBytes))
+	if s.BytesPerSecond > 0 {
+		checked += ", " + api.ByteSize(s.BytesPerSecond) + "/s"
+	}
+	if s.Sampled {
+		return fmt.Sprintf("%s); wrote a sample of %d (%s) into %s and read it back", checked, s.WrittenObjects, api.ByteSize(s.WrittenBytes), s.Destination)
+	}
+	return fmt.Sprintf("%s); wrote all of them into %s", checked, s.Destination)
 }

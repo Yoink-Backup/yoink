@@ -5,7 +5,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Yoink-Backup/yoink/internal/repository"
+
 	core "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -89,14 +92,19 @@ func TestTheJobsThatMoveObjectSetsGetRoomForTheirWorkers(t *testing.T) {
 	sameBounds(t, "seal with object sets", sets.Spec.Template.Spec.Containers[0].Resources, ObjectSetTransferResources)
 	materialize, err := MaterializeJob{
 		Namespace: "shop", Name: "orders-drill-r1", Owner: owner, PlatformImage: platform, Broker: "http://broker:8080",
-		DataSet: "orders", Point: "sha256:" + strings.Repeat("e", 64), Artifact: "blobs", TargetSecret: "orders-drill-bucket",
+		DataSet: "orders", Point: "sha256:" + strings.Repeat("e", 64), Artifact: "blobs", Inventory: "/point/blobs.json", TargetSecret: "orders-drill-bucket",
 		RunVolumeClaim: "orders-drill", Deadline: time.Hour,
 	}.Build()
 	if err != nil {
 		t.Fatal(err)
 	}
-	sameBounds(t, "materialize", materialize.Spec.Template.Spec.Containers[0].Resources, ObjectSetTransferResources)
+	sameBounds(t, "materialize", materialize.Spec.Template.Spec.Containers[0].Resources, MaterializeResources)
 	if got := ObjectSetTransferResources.Limits[core.ResourceMemory]; got.Cmp(TransferResources.Limits[core.ResourceMemory]) <= 0 {
 		t.Fatal("the object workers need more memory than one streamed archive")
+	}
+	// each of the materialize's workers holds a part and its sealed copy
+	perWorker := resource.NewQuantity(int64(MaterializeObjectWorkers)*2*repository.PartSize, resource.BinarySI)
+	if got := MaterializeResources.Limits[core.ResourceMemory]; got.Cmp(*perWorker) <= 0 {
+		t.Fatalf("the materialize's %d workers need more than %s", MaterializeObjectWorkers, perWorker)
 	}
 }

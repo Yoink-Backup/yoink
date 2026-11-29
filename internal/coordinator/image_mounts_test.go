@@ -119,7 +119,7 @@ func TestNoContainerOfThePlatformImageMountsBeneathOneOfItsFiles(t *testing.T) {
 	}
 	materialize, err := MaterializeJob{
 		Namespace: "shop", Name: "orders-drill-r1", Owner: owner, PlatformImage: platform, Broker: "http://broker:8080",
-		DataSet: "orders", Point: "sha256:" + strings.Repeat("e", 64), Artifact: "blobs", TargetSecret: "orders-drill-bucket",
+		DataSet: "orders", Point: "sha256:" + strings.Repeat("e", 64), Artifact: "blobs", Inventory: "/point/blobs.json", TargetSecret: "orders-drill-bucket",
 		RunVolumeClaim: "orders-drill", Deadline: time.Hour,
 	}.Build()
 	if err != nil {

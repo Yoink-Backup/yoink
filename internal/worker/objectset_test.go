@@ -57,8 +57,14 @@ type inventoryEntry struct {
 // put writes an object of the source as its app does and returns its inventory entry.
 func (s *objectSetSeal) put(t *testing.T, key, body string) inventoryEntry {
 	t.Helper()
+	return s.putWith(t, key, body, nil)
+}
+
+// putWith writes an object of the source with headers, such as its metadata, and returns its inventory entry.
+func (s *objectSetSeal) putWith(t *testing.T, key, body string, headers map[string]string) inventoryEntry {
+	t.Helper()
 	c := s.p.srv.Client("region-a", "app")
-	if err := c.Put(context.Background(), setSource, key, []byte(body), nil); err != nil {
+	if err := c.Put(context.Background(), setSource, key, []byte(body), headers); err != nil {
 		t.Fatal(err)
 	}
 	versions, err := c.ListVersions(context.Background(), setSource, key)

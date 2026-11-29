@@ -11,13 +11,12 @@ import (
 )
 
 // materializePoint runs a coordinator's materialize Job: it puts one object set of the fetched point back into a
-// directory of the run volume or, with a target credential directory, into the recovery target's bucket, and reports
-// what it wrote as the container's termination message.
-func materializePoint(ctx context.Context, job *worker.Job, point, artifact, indexes, dir, target string) error {
-	if point == "" || artifact == "" || (dir == "") == (target == "") {
+// directory of the run volume or, with a target credential directory, into a bucket (all of it, or a restore test's
+// sample after it checked every object), and reports what it did as the container's termination message.
+func materializePoint(ctx context.Context, job *worker.Job, in worker.MaterializeInput, target string) error {
+	if in.Point == "" || in.Artifact == "" || (in.Dir == "") == (target == "") {
 		return errors.New("worker materialize needs --recovery-point, --artifact and one of --materialize-dir and --target")
 	}
-	in := worker.MaterializeInput{Point: point, Artifact: artifact, Indexes: indexes, Dir: dir}
 	if target != "" {
 		src, err := bucketSource(target)
 		if err != nil {

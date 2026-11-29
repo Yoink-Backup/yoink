@@ -15,7 +15,7 @@ import (
 func TestAMultipartUploadMakesOneVersionOnceCompleted(t *testing.T) {
 	srv, c := versioned(t)
 	ctx := context.Background()
-	id, err := c.CreateUpload(ctx, "repo", "big")
+	id, err := c.CreateUpload(ctx, "repo", "big", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestAMultipartUploadMakesOneVersionOnceCompleted(t *testing.T) {
 	if n := srv.OpenUploads(); n != 0 {
 		t.Fatalf("%d uploads still open", n)
 	}
-	aborted, err := c.CreateUpload(ctx, "repo", "gone")
+	aborted, err := c.CreateUpload(ctx, "repo", "gone", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestACompletionWithIfNoneMatchReplacesNothing(t *testing.T) {
 	if err := c.Put(ctx, "repo", "a", []byte("live"), nil); err != nil {
 		t.Fatal(err)
 	}
-	id, err := c.CreateUpload(ctx, "repo", "a")
+	id, err := c.CreateUpload(ctx, "repo", "a", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

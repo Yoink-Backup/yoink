@@ -20,6 +20,12 @@ import (
 // destination, and whose target service also offers a bucket binding "replayBucket" with the given keys.
 func materializeEnv(t *testing.T, destination string, bucketKeys ...string) (*env, *unstructured.Unstructured, catalogs) {
 	t.Helper()
+	return materializeEnvWith(t, map[string]any{"artifact": "blobs", "destination": destination, "preserveObjectKeys": true}, bucketKeys...)
+}
+
+// materializeEnvWith is materializeEnv with the materialize step's settings as given.
+func materializeEnvWith(t *testing.T, step map[string]any, bucketKeys ...string) (*env, *unstructured.Unstructured, catalogs) {
+	t.Helper()
 	e, restore, cat := restoreEnv(t)
 	var c enrollment.CaptureCatalog
 	if err := json.Unmarshal(cat.raw, &c); err != nil {
@@ -28,7 +34,7 @@ func materializeEnv(t *testing.T, destination string, bucketKeys ...string) (*en
 	proc := c.Procedure
 	_ = unstructured.SetNestedField(proc.Object, map[string]any{"type": "versionedObjectSet", "inventory": "/point/objects.json", "source": "blobs"}, "spec", "artifacts", "blobs")
 	steps, _, _ := unstructured.NestedSlice(proc.Object, "spec", "actions", "restore")
-	steps = append([]any{map[string]any{"materialize": map[string]any{"artifact": "blobs", "destination": destination, "preserveObjectKeys": true}}}, steps...)
+	steps = append([]any{map[string]any{"materialize": step}}, steps...)
 	_ = unstructured.SetNestedSlice(proc.Object, steps, "spec", "actions", "restore")
 	_ = unstructured.SetNestedField(c.Profile.Object, map[string]any{"from": "postgres.bucket"}, "spec", "bindings", "replayBucket")
 	raw, err := json.Marshal(c)
@@ -121,24 +127,32 @@ func TestADrillMaterializesAnObjectSetIntoARunVolumeDirectoryBeforeItsNextStep(t
 	pod := job.Spec.Template.Spec
 	args := strings.Join(pod.Containers[0].Args, " ")
 	if pod.ServiceAccountName != FetchAccount || !strings.Contains(args, "worker materialize") || !strings.Contains(args, "--artifact blobs") ||
-		!strings.Contains(args, "--materialize-dir /work/repositories") || !strings.Contains(args, "--recovery-point "+point) {
+		!strings.Contains(args, "--materialize-dir /work/repositories") || !strings.Contains(args, "--recovery-point "+point) ||
+		!strings.Contains(args, "--inventory /point/objects.json") || strings.Contains(args, "--sample") {
 		t.Fatalf("materialize Job: %s as %s", args, pod.ServiceAccountName)
 	}
 	mounts := pod.Containers[0].VolumeMounts
 	if !slices.ContainsFunc(mounts, func(m core.VolumeMount) bool { return m.MountPath == "/work" && m.SubPath == "work" && !m.ReadOnly }) ||
 		!slices.ContainsFunc(mounts, func(m core.VolumeMount) bool {
 			return m.MountPath == "/run/yoink/fetch" && m.SubPath == "fetch" && m.ReadOnly
-		}) {
+		}) ||
+		!slices.ContainsFunc(mounts, func(m core.VolumeMount) bool { return m.MountPath == "/point" && m.SubPath == "point" && m.ReadOnly }) {
 		t.Fatalf("mounts %+v", mounts)
 	}
 	if _, err := e.kube.CoreV1().ConfigMaps(ns).Get(t.Context(), shortName(uid, "r2"), metav1.GetOptions{}); err == nil {
 		t.Fatal("the next restore step was released before the object set was materialized")
 	}
-	finishJob(t, e, ns, shortName(uid, "r1"), "materialize", map[string]any{"result": map[string]any{"objects": 3, "bytes": 3505}}, false)
+	finishJob(t, e, ns, shortName(uid, "r1"), "materialize", map[string]any{"result": map[string]any{
+		"verified": 3, "verifiedBytes": 3505, "written": 3, "writtenBytes": 3505, "milliseconds": 500}}, false)
 	s := reconcile()
 	i := slices.IndexFunc(s.Steps, func(st api.Step) bool { return st.Name == "restore-1" })
-	if i < 0 || s.Steps[i].State != api.Succeeded || s.Steps[i].Message != "3 objects, 3505 bytes" {
+	if i < 0 || s.Steps[i].State != api.Succeeded || s.Steps[i].Message != "checked 3 objects (3.5 kB, 7.0 kB/s); wrote all of them into work/repositories" {
 		t.Fatalf("steps %+v", s.Steps)
+	}
+	want := RestoreObjectSet{Step: "restore-1", Artifact: "blobs", Destination: "work/repositories", VerifiedObjects: 3, VerifiedBytes: 3505,
+		WrittenObjects: 3, WrittenBytes: 3505, Milliseconds: 500, BytesPerSecond: 7010}
+	if len(s.ObjectSets) != 1 || s.ObjectSets[0] != want {
+		t.Fatalf("object sets %+v", s.ObjectSets)
 	}
 	if _, err := e.kube.CoreV1().ConfigMaps(ns).Get(t.Context(), shortName(uid, "r2"), metav1.GetOptions{}); err != nil {
 		t.Fatalf("the next restore step follows the materialized set: %v", err)
@@ -163,6 +177,54 @@ func TestADrillMaterializesAnObjectSetIntoATargetBucketWithItsBindingsSecret(t *
 		!slices.ContainsFunc(pod.Volumes, func(v core.Volume) bool { return v.Secret != nil && v.Secret.SecretName == secret }) ||
 		slices.ContainsFunc(pod.Containers[0].VolumeMounts, func(m core.VolumeMount) bool { return m.MountPath == "/work" }) {
 		t.Fatalf("a bucket destination mounts its binding's Secret %s: %+v", secret, pod.Volumes)
+	}
+}
+
+// A restore test into a target bucket writes the step's sample, after it checked every object of the set, and records
+// what it checked and wrote; the inventory of the sample goes to a file of /work for the verify steps.
+func TestADrillWritesASampleOfAnObjectSetIntoItsTargetBucketAndRecordsWhatItChecked(t *testing.T) {
+	e, restore, cat := materializeEnvWith(t, map[string]any{"artifact": "blobs", "destination": "target.replayBucket", "preserveObjectKeys": true,
+		"writtenInventory": "/work/blobs-written.json", "sample": map[string]any{"maxObjects": int64(10), "maxBytes": "1Mi"}}, targetBucketKeys...)
+	reconcile := untilMaterialize(t, e, restore, cat)
+	reconcile()
+	ns, uid := restore.GetNamespace(), string(restore.GetUID())
+	job, err := e.kube.BatchV1().Jobs(ns).Get(t.Context(), shortName(uid, "r1"), metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("materialize Job: %v", err)
+	}
+	pod := job.Spec.Template.Spec
+	args := strings.Join(pod.Containers[0].Args, " ")
+	for _, want := range []string{"--sample --sample-objects 10 --sample-bytes 1048576", "--written-inventory /work/blobs-written.json", "--inventory /point/objects.json"} {
+		if !strings.Contains(args, want) {
+			t.Errorf("materialize Job without %q: %s", want, args)
+		}
+	}
+	if !slices.ContainsFunc(pod.Containers[0].VolumeMounts, func(m core.VolumeMount) bool { return m.MountPath == "/work" && m.SubPath == "work" && !m.ReadOnly }) {
+		t.Fatalf("the written inventory's directory: %+v", pod.Containers[0].VolumeMounts)
+	}
+	finishJob(t, e, ns, shortName(uid, "r1"), "materialize", map[string]any{"result": map[string]any{
+		"verified": 4940, "verifiedBytes": 214_000_000_000, "written": 37, "writtenBytes": 412_000_000, "sampled": true, "milliseconds": 900_000}}, false)
+	s := reconcile()
+	i := slices.IndexFunc(s.Steps, func(st api.Step) bool { return st.Name == "restore-1" })
+	if i < 0 || s.Steps[i].State != api.Succeeded ||
+		s.Steps[i].Message != "checked 4940 objects (214 GB, 238 MB/s); wrote a sample of 37 (412 MB) into target.replayBucket and read it back" {
+		t.Fatalf("steps %+v", s.Steps)
+	}
+	if len(s.ObjectSets) != 1 || !s.ObjectSets[0].Sampled || s.ObjectSets[0].WrittenObjects != 37 || s.ObjectSets[0].BytesPerSecond != 237_777_777 {
+		t.Fatalf("object sets %+v", s.ObjectSets)
+	}
+}
+
+// A drill's sample needs no default in the procedure; a real restore writes the whole set.
+func TestADrillSamplesATargetBucketByDefault(t *testing.T) {
+	e, restore, cat := materializeEnv(t, "target.replayBucket", targetBucketKeys...)
+	untilMaterialize(t, e, restore, cat)()
+	job, err := e.kube.BatchV1().Jobs(restore.GetNamespace()).Get(t.Context(), shortName(string(restore.GetUID()), "r1"), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if args := strings.Join(job.Spec.Template.Spec.Containers[0].Args, " "); !strings.Contains(args, "--sample --sample-objects 64 --sample-bytes 536870912") {
+		t.Fatalf("a drill's default sample: %s", args)
 	}
 }
 

@@ -465,12 +465,18 @@ var (
 		Requests: core.ResourceList{core.ResourceCPU: resource.MustParse("100m"), core.ResourceMemory: resource.MustParse("128Mi")},
 		Limits:   core.ResourceList{core.ResourceCPU: resource.MustParse("500m"), core.ResourceMemory: resource.MustParse("512Mi")},
 	}
-	// ObjectSetTransferResources bound a seal of a point with object sets and a materialize, which move
+	// ObjectSetTransferResources bound a seal of a point with object sets, which moves
 	// worker.DefaultObjectWorkers objects at once, each holding a part and its sealed copy, and encrypt or decrypt them:
 	// room for the workers' memory, and CPU so the cipher does not hold back the link.
 	ObjectSetTransferResources = core.ResourceRequirements{
 		Requests: core.ResourceList{core.ResourceCPU: resource.MustParse("250m"), core.ResourceMemory: resource.MustParse("512Mi")},
 		Limits:   core.ResourceList{core.ResourceCPU: resource.MustParse("2"), core.ResourceMemory: resource.MustParse("1Gi")},
+	}
+	// MaterializeResources bound a materialize Job, which moves or checks MaterializeObjectWorkers objects at once,
+	// each holding a part and its sealed copy, and decrypts them.
+	MaterializeResources = core.ResourceRequirements{
+		Requests: core.ResourceList{core.ResourceCPU: resource.MustParse("500m"), core.ResourceMemory: resource.MustParse("1Gi")},
+		Limits:   core.ResourceList{core.ResourceCPU: resource.MustParse("4"), core.ResourceMemory: resource.MustParse("2Gi")},
 	}
 	// CheckResources bound the platform's small init containers: a step's claim and a target's isolation check.
 	CheckResources = core.ResourceRequirements{

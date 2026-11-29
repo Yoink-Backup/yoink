@@ -92,7 +92,7 @@ func TestAMaterializeWritesAnObjectSetWithItsWorkersAtOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if done.Objects != 8 {
+	if done.Written != 8 {
 		t.Fatalf("result %+v", done)
 	}
 	if target.most < 2 || target.most > 4 {

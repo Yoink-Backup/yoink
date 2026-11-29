@@ -35,6 +35,9 @@ type BucketObject struct {
 	// StoredAt is when the copy was written, taken before its first part's upload, so no part's lock began earlier.
 	// An index written before the objects repository records none, and its objects are never reused.
 	StoredAt time.Time `json:"storedAt,omitzero"`
+	// Metadata is the version's metadata as its source answered it (s3.Metadata: content headers and user metadata by
+	// lower-case name), which a restore writes with it; none in an index written before the seal kept it.
+	Metadata map[string]string `json:"metadata,omitempty"`
 }
 
 // The objects repository (class r60) holds every stored object, locked in compliance mode for ObjectDays from each

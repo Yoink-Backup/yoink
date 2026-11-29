@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -28,6 +29,7 @@ func (j *Job) putObject(ctx context.Context, dst *s3.Client, bucket, point strin
 		headers["If-None-Match"] = "*"
 	}
 	if len(o.Parts) <= 1 {
+		maps.Copy(headers, o.Metadata)
 		var plain []byte
 		if err := j.readParts(ctx, point, o, func(_ int, p []byte) error { plain = p; return nil }); err != nil {
 			return err
@@ -35,7 +37,7 @@ func (j *Job) putObject(ctx context.Context, dst *s3.Client, bucket, point strin
 		headers[s3.HeaderChecksum] = s3.Checksum(plain)
 		return s3.Keyless(dst.Put(ctx, bucket, o.Key, plain, headers))
 	}
-	upload, err := dst.CreateUpload(ctx, bucket, o.Key)
+	upload, err := dst.CreateUpload(ctx, bucket, o.Key, o.Metadata)
 	if err != nil {
 		return s3.Keyless(err)
 	}
@@ -132,7 +134,7 @@ func (b BucketSource) client() *s3.Client {
 // storeObject stores one version of an object of bucket under a new ID in the objects repository: its parts encrypted,
 // each written once.
 func (j *Job) storeObject(ctx context.Context, src *s3.Client, bucket string, begin broker.BeginAnswer, recipients []age.Recipient, v s3.Version) (repository.BucketObject, error) {
-	body, err := src.OpenVersion(ctx, bucket, v.Key, v.VersionID)
+	body, h, err := src.OpenVersionHeaders(ctx, bucket, v.Key, v.VersionID)
 	if err != nil {
 		return repository.BucketObject{}, err
 	}
@@ -170,7 +172,7 @@ func (j *Job) storeObject(ctx context.Context, src *s3.Client, bucket string, be
 	}
 	o := repository.BucketObject{
 		Key: v.Key, SourceVersion: v.VersionID, Size: payload.Size, SHA256: hex.EncodeToString(whole.Sum(nil)), LastModified: v.LastModified,
-		ID: id, StoredAt: written.UTC().Truncate(time.Second),
+		ID: id, StoredAt: written.UTC().Truncate(time.Second), Metadata: s3.Metadata(h),
 	}
 	for i, p := range payload.Parts {
 		o.Parts = append(o.Parts, repository.ObjectPart{Name: repository.ObjectPartName(id, i), VersionID: versions[p.Name], Size: p.Size, SHA256: p.SHA256})
