@@ -121,6 +121,21 @@ func TestPermissionsPrintsEveryRolesRulesWithTheVersion(t *testing.T) {
 	}
 }
 
+// crds prints the CRDs the build embeds, which the coordinator compares the cluster's with; the image's build runs it, so
+// an image whose binary lacks them is never published.
+func TestCRDsPrintsEveryEmbeddedCRD(t *testing.T) {
+	code, out, errs := execute(t, "0.25.0", "crds")
+	if code != 0 || errs != "" {
+		t.Fatalf("code %d, stderr %q", code, errs)
+	}
+	if n := strings.Count(out, "kind: CustomResourceDefinition\n"); n < 19 {
+		t.Errorf("%d CRDs", n)
+	}
+	if code, _, _ := execute(t, "0.25.0", "crds", "extra"); code != exitUsage {
+		t.Errorf("an argument: code %d", code)
+	}
+}
+
 // Every in-cluster command line gives check-deployment the flag set it parses, so a render's arguments are checked
 // against exactly that set.
 func TestCheckDeploymentKnowsEveryInClusterCommandsFlags(t *testing.T) {

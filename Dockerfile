@@ -14,7 +14,8 @@ ARG VERSION
 ENV GOTOOLCHAIN=local
 WORKDIR /src
 COPY go.mod go.sum ./
-COPY main.go ./
+COPY *.go ./
+COPY deploy/charts/yoink/files/crds ./deploy/charts/yoink/files/crds
 COPY internal ./internal
 COPY scripts/build_release.py scripts/check_licenses.py ./scripts/
 COPY LICENSE NOTICE ./
@@ -22,6 +23,8 @@ RUN python3 scripts/build_release.py --only linux/amd64 --output /out --version 
  && mv /out/yoink_*_linux_amd64 /out/yoink
 # fails the build if the binary does not start
 RUN ["/out/yoink", "version"]
+# fails the build if the binary lacks the CRDs it was generated with, which the coordinator checks the cluster's against
+RUN /out/yoink crds > /dev/null
 # every component's API requests by role with this version, which a deployment's pin step reads out of the image to
 # check its roles against (README "Permissions")
 RUN /out/yoink permissions > /out/permissions.yaml

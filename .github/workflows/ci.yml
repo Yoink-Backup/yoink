@@ -132,6 +132,9 @@ jobs:
       - name: the binary starts
         if: matrix.platform == 'linux/amd64'
         run: ./dist/yoink_0.0.0-ci_linux_amd64 version
+      - name: the binary carries the CRDs the coordinator checks the cluster's against
+        if: matrix.platform == 'linux/amd64'
+        run: ./dist/yoink_0.0.0-ci_linux_amd64 crds > /dev/null
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.platform == 'linux/amd64'
         with:

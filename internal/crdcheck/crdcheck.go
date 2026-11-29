@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"reflect"
 	"sort"
+	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -80,8 +81,11 @@ func Check(ctx context.Context, client dynamic.Interface, expected fs.FS) (Resul
 	return r, nil
 }
 
-// load reads every *.yaml of dir as one CRD.
+// load reads every *.yaml of dir as one CRD; a nil dir, a binary built without its CRDs, is an error.
 func load(dir fs.FS) ([]map[string]any, error) {
+	if dir == nil {
+		return nil, fmt.Errorf("this binary embeds no CRDs: it was built without crds.go and deploy/charts/yoink/files/crds")
+	}
 	files, err := fs.Glob(dir, "*.yaml")
 	if err != nil {
 		return nil, err
@@ -105,6 +109,29 @@ func load(dir fs.FS) ([]map[string]any, error) {
 		return nil, fmt.Errorf("no CRD in the build")
 	}
 	return crds, nil
+}
+
+// Bundle is every CRD of dir as one stream of YAML documents, in the order of their file names, each unchanged; an
+// error when dir holds none (a binary built without its CRDs).
+func Bundle(dir fs.FS) ([]byte, error) {
+	if _, err := load(dir); err != nil {
+		return nil, err
+	}
+	files, err := fs.Glob(dir, "*.yaml")
+	if err != nil {
+		return nil, err
+	}
+	var out []byte
+	for _, f := range files {
+		raw, err := fs.ReadFile(dir, f)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, "---\n"...)
+		out = append(out, strings.TrimSuffix(strings.TrimPrefix(string(raw), "---\n"), "\n")...)
+		out = append(out, '\n')
+	}
+	return out, nil
 }
 
 func versions(crd map[string]any) []map[string]any {

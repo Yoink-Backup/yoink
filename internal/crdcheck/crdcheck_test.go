@@ -3,6 +3,7 @@ package crdcheck
 import (
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -109,5 +110,28 @@ func TestNumbersCompareByValue(t *testing.T) {
 	}
 	if !same(a, b) {
 		t.Fatal("253 and 253.0 differ")
+	}
+}
+
+// A binary built without its CRDs (the image's build once left out crds.go) gets a nil set: Check and Bundle say so
+// instead of panicking, and the coordinator stops at start with that message.
+func TestABuildWithoutCRDsFailsWithAMessage(t *testing.T) {
+	if _, err := Check(t.Context(), served(t, nil), nil); err == nil || !strings.Contains(err.Error(), "embeds no CRDs") {
+		t.Fatalf("Check without CRDs: %v", err)
+	}
+	if _, err := Bundle(nil); err == nil || !strings.Contains(err.Error(), "embeds no CRDs") {
+		t.Fatalf("Bundle without CRDs: %v", err)
+	}
+}
+
+// Bundle writes every generated CRD, each its own document, as scripts/bundle_crds.py does for the publish run.
+func TestBundleHoldsEveryGeneratedCRD(t *testing.T) {
+	out, err := Bundle(generated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	crds, _ := load(generated)
+	if n := strings.Count(string(out), "kind: CustomResourceDefinition\n"); n != len(crds) {
+		t.Fatalf("%d CRDs in the bundle, %d generated", n, len(crds))
 	}
 }

@@ -23,6 +23,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/Yoink-Backup/yoink/internal/cli"
+	"github.com/Yoink-Backup/yoink/internal/crdcheck"
 	"github.com/Yoink-Backup/yoink/internal/deploycheck"
 	"github.com/Yoink-Backup/yoink/internal/flagset"
 	"github.com/Yoink-Backup/yoink/internal/memlimit"
@@ -48,6 +49,7 @@ the backup platform's own, in a cluster:
 ` + serve.Usage + `
 
   version      print the version, the system and the newest backup format it reads
+  crds         print the CustomResourceDefinitions this build was generated with, one YAML document each
   permissions  print the Kubernetes API requests of each component, as RBAC rules by role, with this version
   check-deployment --image <ref> [<file>]   check a deployment's rendered manifests (a file, or standard input)
                against this build: every container of the image runs one of its commands with flags it takes, and
@@ -96,6 +98,18 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return exitFailed
 		}
 		_, _ = stdout.Write(document)
+		return exitOK
+	case "crds":
+		if len(args) > 1 {
+			fmt.Fprintf(stderr, "yoink: crds takes no arguments\n%s\n", usage)
+			return exitUsage
+		}
+		bundle, err := crdcheck.Bundle(serve.CRDs)
+		if err != nil {
+			fmt.Fprintf(stderr, "yoink crds: %v\n", err)
+			return exitFailed
+		}
+		_, _ = stdout.Write(bundle)
 		return exitOK
 	case "check-deployment":
 		return checkDeployment(ctx, args[1:], os.Stdin, stdout, stderr)

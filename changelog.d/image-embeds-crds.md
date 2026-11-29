@@ -1,0 +1,1 @@
+- The image's binary embeds the generated CRDs again: the coordinator of the image no longer panics at start in its CRD check. A binary without them now fails with a message, `yoink crds` prints the CRDs a build embeds, and the image's build and CI run it.
