@@ -40,6 +40,7 @@ Yoink! is built around a few rules:
 | [Security model](docs/security-model.md) | The boundaries Yoink! keeps and how it proves them |
 | [Chart](deploy/charts/yoink/values.yaml) | The Helm chart's values, each documented where it is set |
 | [Procedures](procedures/postgres/README.md) | The shipped PostgreSQL procedure and the [object-set definitions](procedures/object-sets/README.md) |
+| [Cluster switchover](docs/switchover.md) | Move a cluster's state and data to a new cluster without fighting its configuration management |
 | [Reference](docs/reference.md) | Every component, command and format in detail |
 | [Recovery asset approvals](docs/recovery-asset-approval.md) | Verify retained boot and runtime assets offline |
 | [Builds](docs/releasing.md) | How builds are made and published |
