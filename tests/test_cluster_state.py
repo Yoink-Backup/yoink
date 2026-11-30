@@ -490,7 +490,14 @@ def test_capture_leaves_out_what_it_is_told_to_and_starts_an_expired_list_again(
     url, store = server
     seed(store)
     store.expire_once.add("secrets")
-    names = members(capture(url, "--exclude", "core/configmaps", "--keep-status", "apps/deployments"))
+    store.objects["apps", "deployments", "app", "web"]["metadata"]["annotations"] = {"agent/last-updated": "now", "keep": "me"}
+    names = members(
+        capture(
+            url, "--exclude", "core/configmaps", "--keep-status", "apps/deployments", "--drop-annotation", "agent/last-updated"
+        )
+    )
+    assert json.loads(names["objects/apps/deployments/app/web.json"])["metadata"]["annotations"] == {"keep": "me"}
+    assert json.loads(names[cs.INDEX])["excluded"]["droppedAnnotations"] == ["agent/last-updated"]
     assert json.loads(names["objects/apps/deployments/app/web.json"])["status"] == {"readyReplicas": 2}
     assert not any("/configmaps/" in n for n in names)
     assert "objects/core/secrets/app/data-conn.json" in names
