@@ -1677,6 +1677,7 @@ def freeze(api: API, resources: list[Resource], guards: Guards, only: list[str],
     undoes the rest, then dormant workloads, then pauses. Each object's changes of one kind are one patch, recorded on
     the object and in the record before the next. With only, just the changes of the named waves. An object already
     changed is left as it is, so a freeze can run again after an interruption."""
+    require_waves(guards, only)
     items = [i for i in live_items(api, candidates(resources, guards)) if not i.obj["metadata"].get("deletionTimestamp")]
     counts = {"hold": 0, "dormant": 0, "pause": 0, "missing": 0}
     for kind in ("hold", "dormant", "pause"):
@@ -1726,15 +1727,20 @@ def release(
     return release_items(api, items, guards, waves)
 
 
-def release_items(api: API, items: list[Item], guards: Guards, waves: list[str]) -> dict[str, int]:
-    """Takes back, on the live objects given, the changes their annotation FROZEN_KEY lists: of the named waves, or
-    all of them."""
+def require_waves(guards: Guards, waves: list[str]) -> None:
+    """Refuses wave names the policy's release does not declare: a misspelt one would select no change at all."""
     known = [w.name for w in guards.waves]
     unknown = [w for w in waves if w not in known]
     if unknown:
         raise SystemExit(f"the policy has no release wave {', '.join(unknown)}")
+
+
+def release_items(api: API, items: list[Item], guards: Guards, waves: list[str]) -> dict[str, int]:
+    """Takes back, on the live objects given, the changes their annotation FROZEN_KEY lists: of the named waves, or
+    all of them."""
+    require_waves(guards, waves)
     if waves:
-        rank = {w: n for n, w in enumerate(known)}
+        rank = {w.name: n for n, w in enumerate(guards.waves)}
         passes: list[tuple[str | None, str]] = [(w, k) for w in sorted(set(waves), key=rank.__getitem__) for k in RELEASE_ORDER]
     else:
         passes = [(None, k) for k in RELEASE_ORDER]

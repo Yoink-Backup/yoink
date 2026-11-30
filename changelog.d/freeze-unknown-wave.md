@@ -1,0 +1,1 @@
+- The cluster-state procedure's `freeze --only` refuses a wave the policy's release does not declare, as `release --wave` does, instead of freezing nothing.

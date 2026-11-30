@@ -1,0 +1,1 @@
+- The switchover's end-to-end rig moves the shop's alias with `dns-alias` in `activate` and back in the rollback, checks it with `dns-await`, and discards the target's database and role through the target's own Argo CD with `git-commit-and-wait`.

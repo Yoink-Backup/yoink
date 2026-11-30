@@ -7,6 +7,8 @@ repositories:
 bindings:
   sourceApi            kubernetes-api           --bind
   targetApi            kubernetes-api           --bind
+  dnsKey               dns-tsig                 --bind
+  configRepository     git-https                --bind
 
 object policy (unmatched: fail):
   /procedure/policy-base.json
@@ -25,9 +27,17 @@ restore:
 precheck:
   1. external-names               compare of yoink/cluster-state, point latest, expect=--expect disjoint (undo: none)
 
+activate:
+  1. shop-alias                   action dns-alias, network <network> (undo: the action's undo)
+
 verify:
-  1. carried-intact               verify of yoink/cluster-state, point latest, checks=--stamp-check (undo: none)
-  2. target-still-synced          action argo-await-synced, network <network> (undo: none)
+  1. shop-alias-answers           action dns-await, network <network> (undo: none)
+  2. carried-intact               verify of yoink/cluster-state, point latest, checks=--stamp-check (undo: none)
+  3. target-still-synced          action argo-await-synced, network <network> (undo: none)
+
+discard:
+  1. database                     action git-commit-and-wait, network <network> (undo: the action's undo)
+  2. role                         action git-commit-and-wait, network <network> (undo: the action's undo)
 
 confirmations:
   before the first step of freeze (the first write to the source)
@@ -39,10 +49,13 @@ steps without an undo:
   provision.target-stores
   restore.carried
   precheck.external-names
+  verify.shop-alias-answers
   verify.carried-intact
   verify.target-still-synced
 
 bindings to give with --bind:
   sourceApi
   targetApi
+  dnsKey
+  configRepository
 
