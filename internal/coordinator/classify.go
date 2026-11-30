@@ -82,14 +82,17 @@ func classOf(err error, fallback failure.Class) failure.Class {
 	return fallback
 }
 
-// declaration classes err as a declaration that is missing or does not fit, unless the read itself failed: the API
-// server refused or failed it for another reason than a missing object, or the request never got an answer (the
-// network, a canceled or expired context). That is the platform's own failure, or a transient one.
+// declaration classes err as a declaration that is missing or does not fit, unless it is classed already (a granted
+// input that does not exist yet is InputMissing) or the read itself failed: the API server refused or failed it for
+// another reason than a missing object, or the request never got an answer (the network, a canceled or expired
+// context). That is the platform's own failure, or a transient one.
 func declaration(err error) error {
 	var status apierrors.APIStatus
 	switch {
 	case err == nil:
 		return nil
+	case failure.ClassOf(err) != "":
+		return err
 	case errors.As(err, &status):
 		if !apierrors.IsNotFound(err) {
 			return err

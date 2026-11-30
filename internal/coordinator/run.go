@@ -390,6 +390,19 @@ func (r *Runner) Reconcile(ctx context.Context, backup *unstructured.Unstructure
 				return fmt.Errorf("capture steps %d-%d: %w", g.Start+1, g.End, err)
 			}
 			class := classOf(err, failure.PlatformError)
+			// a granted input that does not exist yet, such as the Secret a store's provisioner writes once the store
+			// is ready, is waited for within the step deadline from when the steps became due; each pass looks again
+			if class == failure.InputMissing {
+				if r.Now().Sub(due(status)) <= r.StepDeadline {
+					message := fmt.Sprintf("capture step %d waits for its input: %v", members[0].Index, err)
+					if status.Message == message {
+						return nil
+					}
+					status.Message = message
+					return r.writeStatus(ctx, backup, status)
+				}
+				err = fmt.Errorf("did not appear within %s: %w", r.StepDeadline, err)
+			}
 			for _, m := range members {
 				m.failed(class, err.Error(), r.Now())
 			}
@@ -399,6 +412,7 @@ func (r *Runner) Reconcile(ctx context.Context, backup *unstructured.Unstructure
 		for _, m := range members {
 			m.State, m.StartedAt = StepReleased, &released
 		}
+		status.Message = ""
 		return r.writeStatus(ctx, backup, status)
 	}
 	seen := make([]StepStatus, len(members))
@@ -429,6 +443,20 @@ func (r *Runner) Reconcile(ctx context.Context, backup *unstructured.Unstructure
 		}
 	}
 	return r.writeStatus(ctx, backup, status)
+}
+
+// due is when the run's next capture steps became due: when the last of its finished steps ended, else when it started.
+func due(status RunStatus) time.Time {
+	var since time.Time
+	if status.StartedAt != nil {
+		since = status.StartedAt.Time
+	}
+	for _, s := range status.Steps {
+		if s.FinishedAt != nil && s.FinishedAt.After(since) {
+			since = s.FinishedAt.Time
+		}
+	}
+	return since
 }
 
 type procedureSpec struct {

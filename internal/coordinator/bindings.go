@@ -13,8 +13,10 @@ import (
 	"strings"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/failure"
 
 	core "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
@@ -349,7 +351,8 @@ func readOnce[V any](read func(string) (V, error)) func(string) (V, error) {
 
 // grantedData collects what a step is granted from the namespace's Secrets (secret) and ConfigMaps (config): the
 // granted keys and every file item under its fileKey. A nil reader leaves its side out, so a copy is built from its own
-// sources alone. A missing object or key fails.
+// sources alone. A missing object or key fails as InputMissing: whatever writes it, such as the provisioner of a store
+// that is not ready yet, may not have written it so far, which says nothing of the declaration.
 func grantedData(granted Granted, secret func(string) (map[string][]byte, error), config func(string) (map[string]string, error)) (map[string][]byte, map[string]string, error) {
 	secrets, configs := map[string][]byte{}, map[string]string{}
 	// each source object is read once, so every key and item of it comes from one version of it
@@ -362,12 +365,12 @@ func grantedData(granted Granted, secret func(string) (map[string][]byte, error)
 	if granted.Secret != "" && secret != nil {
 		data, err := secret(granted.Secret)
 		if err != nil {
-			return nil, nil, fmt.Errorf("granted Secret %s: %w", granted.Secret, err)
+			return nil, nil, missing(fmt.Errorf("granted Secret %s: %w", granted.Secret, err))
 		}
 		for _, k := range granted.Keys {
 			v, ok := data[k]
 			if !ok {
-				return nil, nil, fmt.Errorf("secret %s/%s lacks granted key %q", granted.Namespace, granted.Secret, k)
+				return nil, nil, missing(fmt.Errorf("secret %s/%s lacks granted key %q", granted.Namespace, granted.Secret, k))
 			}
 			secrets[k] = v
 		}
@@ -381,26 +384,36 @@ func grantedData(granted Granted, secret func(string) (map[string][]byte, error)
 				if src.Secret != "" {
 					data, err := secret(src.Secret)
 					if err != nil {
-						return nil, nil, fmt.Errorf("file group %s: Secret %s: %w", group, src.Secret, err)
+						return nil, nil, missing(fmt.Errorf("file group %s: Secret %s: %w", group, src.Secret, err))
 					}
 					v, ok := data[item.Key]
 					if !ok {
-						return nil, nil, fmt.Errorf("file group %s: Secret %s lacks %q", group, src.Secret, item.Key)
+						return nil, nil, missing(fmt.Errorf("file group %s: Secret %s lacks %q", group, src.Secret, item.Key))
 					}
 					secrets[fileKey(group, i, item.Key)] = v
 					continue
 				}
 				data, err := config(src.ConfigMap)
 				if err != nil {
-					return nil, nil, fmt.Errorf("file group %s: ConfigMap %s: %w", group, src.ConfigMap, err)
+					return nil, nil, missing(fmt.Errorf("file group %s: ConfigMap %s: %w", group, src.ConfigMap, err))
 				}
 				v, ok := data[item.Key]
 				if !ok {
-					return nil, nil, fmt.Errorf("file group %s: ConfigMap %s lacks %q", group, src.ConfigMap, item.Key)
+					return nil, nil, missing(fmt.Errorf("file group %s: ConfigMap %s lacks %q", group, src.ConfigMap, item.Key))
 				}
 				configs[fileKey(group, i, item.Key)] = v
 			}
 		}
 	}
 	return secrets, configs, nil
+}
+
+// missing classes a granted object that does not exist, or a granted key its object does not hold, as InputMissing;
+// any other failure to read the object, or a read that got no answer, stays as it is.
+func missing(err error) error {
+	var status apierrors.APIStatus
+	if (errors.As(err, &status) && !apierrors.IsNotFound(err)) || unanswered(err) {
+		return err
+	}
+	return failure.Classed(failure.InputMissing, err)
 }
