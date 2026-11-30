@@ -192,6 +192,7 @@ func TestTheSchedulerRequestsDrillsWithoutASubjectAccessReview(t *testing.T) {
 	const scheduler = "system:serviceaccount:backup:yoink-coordinator"
 	source := enrollment.RestoreSource{ResourceAttributes: authorizationv1.ResourceAttributes{Verb: "update", Resource: "configmaps", Namespace: "shop", Name: "source"}, Cluster: "lab", DataSetUID: "set-uid", DataSetGeneration: 3, SubjectUID: "source-uid", Identity: shopOrders, BesideAllowed: true}
 	rule := map[string]any{"slot": "2026-11-27T00:00:00Z", "tier": "t1", "rule": 2, "every": "24h", "select": "latest"}
+	check := map[string]any{"kind": "ClusterBackupProcedure", "name": "postgres", "generation": 4, "replaced": "generation 3", "which": "oldest"}
 	for _, tc := range []struct {
 		name, user, mode string
 		extra            map[string]any
@@ -207,6 +208,11 @@ func TestTheSchedulerRequestsDrillsWithoutASubjectAccessReview(t *testing.T) {
 		{"a person's drill posing as the tier rule", "requester", "drill", map[string]any{"schedule": rule}, true, false},
 		{"a person's restore beside with a reason", "requester", "beside", map[string]any{"reason": "a deleted row"}, true, true},
 		{"a person's restore beside without a reason", "requester", "beside", nil, true, false},
+		// a replacement check: the coordinator's drill of a point that a procedure's or runtime's replacement takes over
+		{"the scheduler's replacement check", scheduler, "drill", map[string]any{"replacementCheck": check}, false, true},
+		{"the scheduler's replacement check beside", scheduler, "beside", map[string]any{"replacementCheck": check, "reason": "r"}, false, false},
+		{"the scheduler's drill with both records", scheduler, "drill", map[string]any{"replacementCheck": check, "schedule": rule}, false, false},
+		{"a person's drill posing as a replacement check", "requester", "drill", map[string]any{"replacementCheck": check}, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client := fake.NewClientset()

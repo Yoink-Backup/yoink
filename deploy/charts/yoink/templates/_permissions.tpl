@@ -163,6 +163,22 @@ rewrites this file. */ -}}
 - apiGroups:
   - backup.yoink-backup.org
   resources:
+  - backupprocedures
+  - clusterbackupprocedures
+  verbs:
+  - list
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - backupprocedures/status
+  - clusterbackupprocedures/status
+  - backupruntimes/status
+  - clusterbackupruntimes/status
+  verbs:
+  - update
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
   - clusterbackupgrants
   - clusterbindingformats
   - clusterrecoveryservices

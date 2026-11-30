@@ -69,22 +69,7 @@ func ReplaceProcedure(ctx context.Context, c enrollment.CaptureCatalog, catalog 
 	if err := api.Decode(live.Object, &spec, "spec"); err != nil {
 		return c, catalog, nil, failure.Classed(failure.InvalidDeclaration, err)
 	}
-	// allEarlier replaces a generation of this object older than the current one, or one of an object of this kind,
-	// namespace and name that was gone before the current one was created: the point's run started before that
-	older := frozen.GetGeneration() < live.GetGeneration()
-	if live.GetUID() != frozen.GetUID() {
-		started, err := repository.RunTime(run)
-		older = err == nil && started.Before(live.GetCreationTimestamp().Time)
-	}
-	i := slices.IndexFunc(spec.Replaces, func(rp api.ProcedureReplacement) bool {
-		switch {
-		case rp.AllEarlier:
-			return older
-		case rp.Digest != "":
-			return rp.Digest == digest
-		}
-		return rp.UID == string(frozen.GetUID()) && (rp.Generation == frozen.GetGeneration() || rp.Generation == 0 && frozen.GetGeneration() < live.GetGeneration())
-	})
+	i := ReplacementIndex(spec.Replaces, live, string(frozen.GetUID()), frozen.GetGeneration(), digest, run)
 	if i < 0 {
 		return c, catalog, nil, nil
 	}
@@ -214,4 +199,25 @@ func RuntimeReplacements(ctx context.Context, c enrollment.CaptureCatalog, curre
 		}
 	}
 	return found, nil
+}
+
+// ReplacementIndex is the index of the current procedure's replacement (spec.replaces) that takes over a point frozen
+// with the generation (frozenUID, frozenGeneration, digest of its spec) in the repository run run, -1 for none.
+// allEarlier replaces a generation of this object older than the current one, or one of an object of its kind,
+// namespace and name that was gone before the current one was created: the point's run started before that.
+func ReplacementIndex(replaces []api.ProcedureReplacement, current *unstructured.Unstructured, frozenUID string, frozenGeneration int64, digest, run string) int {
+	older := frozenGeneration < current.GetGeneration()
+	if string(current.GetUID()) != frozenUID {
+		started, err := repository.RunTime(run)
+		older = err == nil && started.Before(current.GetCreationTimestamp().Time)
+	}
+	return slices.IndexFunc(replaces, func(rp api.ProcedureReplacement) bool {
+		switch {
+		case rp.AllEarlier:
+			return older
+		case rp.Digest != "":
+			return rp.Digest == digest
+		}
+		return rp.UID == frozenUID && (rp.Generation == frozenGeneration || rp.Generation == 0 && frozenGeneration < current.GetGeneration())
+	})
 }

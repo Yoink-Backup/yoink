@@ -39,7 +39,10 @@ command in a **runtime** (`BackupRuntime`, `ClusterBackupRuntime`): a container 
 project's upstream image or another project's, such as an interpreter's, unchanged, with files declared inline such as
 the procedure's scripts (`files`). Each step names the one runtime it runs in, and steps hand each other files in
 `/work`. Yoink builds no image for a store: everything a procedure needs is declared in these resources. A procedure
-that changes may declare the earlier generations its points froze replaced (`replaces`), so they restore with it.
+that changes may declare the earlier generations its points froze replaced (`replaces`), so they restore with it, and a
+runtime may declare an earlier image replaced. The coordinator proves each such replacement: it runs a restore test of
+the oldest and the newest retained point of every replaced generation or image of every data set, one at a time in the
+cluster, and records the results on the declaration's status (condition `ReplacementsVerified`).
 
 A step gets credentials only through a **grant** (`ClusterBackupGrant`), which says per subject kind which Secret of the
 namespace holds the credential and which keys the step receives, and a **binding format** (`ClusterBindingFormat`),

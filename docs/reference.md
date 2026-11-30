@@ -1075,6 +1075,22 @@ a rollout's health check can require a recent pass.
   every step with its Job, digest, state, output evidence and failure message, and the sealed point's repository run.
   A restarted coordinator continues from these records.
 
+- **Replacement checks.** A replacement (`spec.replaces` of a procedure or a runtime) is checked structurally when a
+  point restores (its artifacts, its target profile), and the coordinator also proves that it restores the points it
+  takes over. Each succeeded Backup records what its catalog froze (`status.procedure`: kind, namespace, name, UID,
+  generation and spec SHA-256; `status.runtimeImages`). Whenever a procedure or runtime declares replacements, new or
+  changed (its generation), the coordinator lists per data set the retained points (succeeded Backups) whose frozen
+  generation or image the declaration replaces, as a restore would decide it, and starts a drill `Restore` of the
+  oldest and of the newest of each replaced generation or image (`spec.replacementCheck`: the declaration's kind,
+  namespace, name and generation, what it replaces and which point; the restore reviewer admits it from the
+  coordinator only, never beside a tier rule). One check runs at a time in the cluster. A data set whose tier runs no
+  restore tests (`restoreTests` empty) is skipped, as its tier decides. The declaration's status records each check
+  (`status.replacementChecks`: `replaced`, `dataSet`, `point`, `which`, `restore`, `result` Pending, Running,
+  Succeeded, Failed or Skipped, `message`) and the condition `ReplacementsVerified`: True once every check passed (or
+  none was needed), False naming the failed ones, Unknown while some still run. The leader serves
+  `yoink_replacement_checks_failed{kind, namespace, name}`, and the chart's alert `YoinkReplacementCheckFailed`
+  (`metrics.prometheusRules`) fires while one is above zero. A point the check restored stays as it was: the drill
+  restores into the isolated target as every restore test does.
 - **Restores and restore tests.** For every tier rule `restoreTests: [{every, select: [latest]}]` the scheduler creates
   one drill `Restore` per slot for the DataSet's newest sealed point, labelled `yoink-backup.org/scheduled:
   restore-test`; restore admission accepts drills from the coordinator's identity (`restore-admission --scheduler`).

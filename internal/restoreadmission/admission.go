@@ -47,9 +47,12 @@ func Handler(resolve func(context.Context, string, string) (enrollment.RestoreSo
 				}
 				// the scheduler, and only it, records a tier rule when it requests a drill; an update keeps the spec, so
 				// whoever may restore the data set may change a scheduled drill's metadata
+				// the same for a replacement check (replacements.go of the coordinator): a drill that records the
+				// procedure or runtime whose replacement it proves, and never besides a tier rule
 				byScheduler := scheduler != "" && req.UserInfo.Username == scheduler
-				scheduled := byScheduler && obj.spec.Mode == api.ModeDrill && obj.spec.Schedule != (tierRule{})
-				recorded := req.Operation != admissionv1.Create || byScheduler == (obj.spec.Schedule != (tierRule{}))
+				ruled, checked := obj.spec.Schedule != (tierRule{}), obj.spec.ReplacementCheck != (replacementCheck{})
+				scheduled := byScheduler && obj.spec.Mode == api.ModeDrill && ruled != checked
+				recorded := req.Operation != admissionv1.Create || byScheduler == (ruled || checked)
 				if err == nil && recorded &&
 					(scheduled || (!byScheduler && mayRestore(ctx, reviews, req, source.ResourceAttributes))) && explained(obj.spec, req.Operation) {
 					target, refused := intoTarget(ctx, obj.spec, req, source, targets, reviews)
@@ -189,7 +192,15 @@ type procedureSpec struct {
 	Mode             string
 	Reason           string
 	Schedule         tierRule
+	ReplacementCheck replacementCheck
 	Stop             runStop
+}
+
+// replacementCheck is the procedure or runtime generation a replacement check's drill proves (api's
+// RestoreReplacementCheck): only the scheduler writes one.
+type replacementCheck struct {
+	Kind, Namespace, Name, Replaced, Which string
+	Generation                             int64
 }
 
 // runStop is a person's stop of a running procedure Restore (api.RunStop): added once, by an update, which the API

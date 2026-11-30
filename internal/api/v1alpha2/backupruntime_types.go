@@ -7,12 +7,16 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Namespaced,path=backupruntimes,singular=backupruntime
+// +kubebuilder:subresource:status
 type BackupRuntime struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
 	// +required
 	Spec BackupRuntimeSpec `json:"spec"`
+	// What the coordinator found of its replacements (spec.replaces).
+	// +optional
+	Status ReplacementStatus `json:"status,omitempty"`
 }
 
 // BackupRuntimeList is a list of BackupRuntime objects.
@@ -31,12 +35,16 @@ type BackupRuntimeList struct {
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Cluster,path=clusterbackupruntimes,singular=clusterbackupruntime
+// +kubebuilder:subresource:status
 type ClusterBackupRuntime struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
 	// +required
 	Spec BackupRuntimeSpec `json:"spec"`
+	// What the coordinator found of its replacements (spec.replaces).
+	// +optional
+	Status ReplacementStatus `json:"status,omitempty"`
 }
 
 // ClusterBackupRuntimeList is a list of ClusterBackupRuntime objects.

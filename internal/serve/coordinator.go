@@ -122,9 +122,12 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	passed := reg.New("yoink_coordinator_pass_timestamp_seconds", "gauge", "When the coordinator last completed a pass over every run.")
 	refused := reg.New("yoink_restore_test_refused", "gauge", "1 for a DataSet whose scheduled restore test the cluster refused to create in the last pass.")
 	scheduler := &coordinator.Scheduler{Platform: platform, Now: time.Now, Log: log, Events: recorder, Refused: refused}
-	var bundler *coordinator.Bundler
+	// the moves beside the runs': the replacement checks, and the recovery bundle where the deployment keeps one
+	replacements := &coordinator.Replacements{Runner: runner, Failed: coordinator.NewReplacementMetrics(reg)}
+	extras := []extraPass{{"replacement checks", replacements.Pass}}
 	if bundle != nil {
-		bundler = &coordinator.Bundler{Runner: runner, Config: *bundle, Metrics: coordinator.NewBundleMetrics(reg)}
+		bundler := &coordinator.Bundler{Runner: runner, Config: *bundle, Metrics: coordinator.NewBundleMetrics(reg)}
+		extras = append(extras, extraPass{"recovery bundle", bundler.Pass})
 	}
 	if err := metricsServer(ctx, *listen, reg, log, nil); err != nil {
 		return err
@@ -143,7 +146,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 					// the interval's passes carry on alone
 					log.Error("the watch of the runs did not start", "error", err)
 				}
-				coordinate(ctx, scheduler, runner, bundler, *every, passed, log, wake)
+				coordinate(ctx, scheduler, runner, extras, *every, passed, log, wake)
 			},
 			OnStoppedLeading: func() { log.Info("coordinator stopped leading") },
 		},
@@ -198,19 +201,25 @@ func targetIsolation(apiServer string, probes []coordinator.Endpoint) coordinato
 }
 
 // coordinate runs a pass every interval, and at once on a wake, until ctx ends, and records the end of every complete
-// one in passed; with a bundler, each pass also moves the recovery bundle.
-func coordinate(ctx context.Context, scheduler *coordinator.Scheduler, runner *coordinator.Runner, bundler *coordinator.Bundler, every time.Duration, passed *metrics.Family, log *slog.Logger, wake <-chan struct{}) {
+// one in passed; each pass also makes the extra moves.
+func coordinate(ctx context.Context, scheduler *coordinator.Scheduler, runner *coordinator.Runner, extras []extraPass, every time.Duration, passed *metrics.Family, log *slog.Logger, wake <-chan struct{}) {
 	coordinateEvery(ctx, func() {
 		if coordinatorPass(ctx, scheduler, runner, log) {
 			passed.Set(nil, float64(runner.Now().Unix()))
 		}
-		// the recovery bundle's move never holds back the runs, nor makes their pass incomplete
-		if bundler != nil {
-			if err := bundler.Pass(ctx); err != nil {
-				log.Error("recovery bundle pass failed", "error", err)
+		// a move beside the runs' never holds them back, nor makes their pass incomplete
+		for _, extra := range extras {
+			if err := extra.pass(ctx); err != nil {
+				log.Error(extra.name+" pass failed", "error", err)
 			}
 		}
 	}, every, wake)
+}
+
+// extraPass is a move of the leader's beside the runs': the replacement checks, the recovery bundle.
+type extraPass struct {
+	name string
+	pass func(context.Context) error
 }
 
 // passGap is the shortest time between two passes that wakes start: a burst of changes runs one pass, not one each.

@@ -40,6 +40,13 @@ func TestTheChartGivesTheCoordinatorTheRecoveryBundle(t *testing.T) {
 	}
 }
 
+func TestTheReplacementChecksAlertOnAFailure(t *testing.T) {
+	rules := named(t, render(t, "metrics.prometheusRules=true"), "PrometheusRule", "yoink-replacements")
+	if !strings.Contains(toJSON(t, rules), "YoinkReplacementCheckFailed") {
+		t.Fatal("no alert for a failed replacement check")
+	}
+}
+
 func TestWithoutTheBundleTheCoordinatorKeepsNone(t *testing.T) {
 	for _, o := range render(t) {
 		if dig(o, "metadata", "name") == "yoink-recovery-bundle-config" || o["kind"] == "PrometheusRule" {

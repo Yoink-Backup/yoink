@@ -134,6 +134,9 @@ type BackupStatus struct {
 	// +listType=atomic
 	// +optional
 	RuntimeImages []BackupFrozenImage `json:"runtimeImages,omitempty"`
+	// The procedure the run's frozen catalog names, which a later generation may replace (spec.replaces).
+	// +optional
+	Procedure *BackupFrozenProcedure `json:"procedure,omitempty"`
 	// +kubebuilder:validation:Format=date-time
 	// +optional
 	StartedAt string `json:"startedAt,omitempty"`
@@ -144,6 +147,28 @@ type BackupStatus struct {
 	// +listMapKey=attempt
 	// +optional
 	Steps []BackupStep `json:"steps,omitempty"`
+}
+
+// BackupFrozenProcedure is the procedure a run froze: its kind, namespace, name, UID, generation and spec's SHA-256.
+type BackupFrozenProcedure struct {
+	// +kubebuilder:validation:Enum="BackupProcedure";"ClusterBackupProcedure"
+	// +required
+	Kind string `json:"kind"`
+	// +kubebuilder:validation:MaxLength=63
+	// +optional
+	Namespace string `json:"namespace,omitempty"`
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	Name string `json:"name"`
+	// +kubebuilder:validation:MaxLength=64
+	// +required
+	UID string `json:"uid"`
+	// +kubebuilder:validation:Minimum=1
+	// +required
+	Generation int64 `json:"generation"`
+	// +kubebuilder:validation:Pattern=`^sha256:[0-9a-f]{64}$`
+	// +required
+	Digest string `json:"digest"`
 }
 
 // BackupFrozenImage is one runtime image a run froze, by its pinned manifest digest and platform.

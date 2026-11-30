@@ -198,6 +198,43 @@ spec:
                 required:
                 - id
                 type: object
+              replacementCheck:
+                description: |-
+                  A replacement check's: the procedure or runtime whose replacement (spec.replaces) the restore test proves on a
+                  point it takes over, which only the coordinator records.
+                properties:
+                  generation:
+                    format: int64
+                    minimum: 1
+                    type: integer
+                  kind:
+                    enum:
+                    - BackupProcedure
+                    - ClusterBackupProcedure
+                    - BackupRuntime
+                    - ClusterBackupRuntime
+                    type: string
+                  name:
+                    maxLength: 253
+                    type: string
+                  namespace:
+                    maxLength: 63
+                    type: string
+                  replaced:
+                    maxLength: 128
+                    type: string
+                  which:
+                    enum:
+                    - oldest
+                    - newest
+                    type: string
+                required:
+                - generation
+                - kind
+                - name
+                - replaced
+                - which
+                type: object
               requestedBy:
                 description: |-
                   The earlier engine's store request's requester, kept on its retained Restores only. A procedure Restore
@@ -298,6 +335,8 @@ spec:
                 self.from == oldSelf.from : !has(oldSelf.from)) && (has(self.at) ?
                 has(oldSelf.at) && self.at == oldSelf.at : !has(oldSelf.at)) && (has(self.schedule)
                 ? has(oldSelf.schedule) && self.schedule == oldSelf.schedule : !has(oldSelf.schedule))
+                && (has(self.replacementCheck) ? has(oldSelf.replacementCheck) &&
+                self.replacementCheck == oldSelf.replacementCheck : !has(oldSelf.replacementCheck))
                 && (!has(oldSelf.stop) || (has(self.stop) && self.stop == oldSelf.stop))'
             - message: only a procedure Restore, which the coordinator runs, can be
                 stopped

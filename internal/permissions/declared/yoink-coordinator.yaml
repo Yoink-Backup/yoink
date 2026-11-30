@@ -15,6 +15,11 @@ cluster:
     verbs: [get]
   # the recovery bundle's input: every runtime of the cluster (bundle.go)
   - {apiGroups: [backup.yoink-backup.org], resources: [backupruntimes, clusterbackupruntimes], verbs: [list]}
+  # the replacement checks (replacements.go): every procedure and runtime, and the checks recorded on their status
+  - {apiGroups: [backup.yoink-backup.org], resources: [backupprocedures, clusterbackupprocedures], verbs: [list]}
+  - apiGroups: [backup.yoink-backup.org]
+    resources: [backupprocedures/status, clusterbackupprocedures/status, backupruntimes/status, clusterbackupruntimes/status]
+    verbs: [update]
   - {apiGroups: [backup.yoink-backup.org], resources: [clusterbackupgrants, clusterbindingformats, clusterrecoveryservices, recoveryservices], verbs: [get]}
   - {apiGroups: [""], resources: [namespaces], verbs: [get]}
   - {apiGroups: [""], resources: [serviceaccounts], verbs: [create]}

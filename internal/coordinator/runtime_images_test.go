@@ -19,3 +19,17 @@ func TestARunRecordsTheRuntimeImagesItFroze(t *testing.T) {
 		t.Fatalf("runtimeImages = %+v, want [%+v]", s.RuntimeImages, want)
 	}
 }
+
+// A run records which generation of its procedure it froze, so a later replacement of that generation knows the points
+// it takes over (replacements.go).
+func TestARunRecordsTheProcedureGenerationItFroze(t *testing.T) {
+	e := newEnv(t)
+	if err := e.reconcile(); err != nil {
+		t.Fatal(err)
+	}
+	s := e.status()
+	if s.Procedure == nil || s.Procedure.Kind != "ClusterBackupProcedure" || s.Procedure.Name != "postgres" || s.Procedure.UID == "" ||
+		s.Procedure.Generation < 1 || !strings.HasPrefix(s.Procedure.Digest, "sha256:") {
+		t.Fatalf("procedure = %+v", s.Procedure)
+	}
+}

@@ -129,14 +129,41 @@ type RunStatus struct {
 	// RuntimeImages are the images of the runtimes the run's frozen catalog names: what its point needs to replay,
 	// which the recovery bundle must hold (bundle.go).
 	RuntimeImages []RuntimeImage `json:"runtimeImages,omitempty"`
-	StartedAt     *metav1.Time   `json:"startedAt,omitempty"`
-	FinishedAt    *metav1.Time   `json:"finishedAt,omitempty"`
+	// Procedure is the generation of the procedure the run's catalog froze, which a later procedure may replace
+	// (replacements.go).
+	Procedure  *FrozenProcedure `json:"procedure,omitempty"`
+	StartedAt  *metav1.Time     `json:"startedAt,omitempty"`
+	FinishedAt *metav1.Time     `json:"finishedAt,omitempty"`
 }
 
 // RuntimeImage is one runtime image by its pinned manifest digest and platform.
 type RuntimeImage struct {
 	Digest   string `json:"digest"`
 	Platform string `json:"platform"`
+}
+
+// FrozenProcedure is the procedure a run froze: its kind, namespace, name, UID, generation and the SHA-256 of its spec.
+type FrozenProcedure struct {
+	Kind       string `json:"kind"`
+	Namespace  string `json:"namespace,omitempty"`
+	Name       string `json:"name"`
+	UID        string `json:"uid"`
+	Generation int64  `json:"generation"`
+	Digest     string `json:"digest"`
+}
+
+// frozenProcedure is the procedure of a frozen catalog, nil when it names none.
+func frozenProcedure(raw []byte) *FrozenProcedure {
+	var c enrollment.CaptureCatalog
+	if json.Unmarshal(raw, &c) != nil || c.Procedure == nil {
+		return nil
+	}
+	digest, err := procedure.SpecDigest(c.Procedure)
+	if err != nil {
+		return nil
+	}
+	p := c.Procedure
+	return &FrozenProcedure{Kind: p.GetKind(), Namespace: p.GetNamespace(), Name: p.GetName(), UID: string(p.GetUID()), Generation: p.GetGeneration(), Digest: digest}
 }
 
 // runtimeImages are the images of a frozen catalog's runtimes, once each, sorted.
@@ -428,7 +455,7 @@ func (r *Runner) catalog(ctx context.Context, backup *unstructured.Unstructured,
 		return nil, err
 	}
 	status.Catalog = digest(raw)
-	status.RuntimeImages = runtimeImages(raw)
+	status.RuntimeImages, status.Procedure = runtimeImages(raw), frozenProcedure(raw)
 	return raw, r.writeStatus(ctx, backup, *status)
 }
 

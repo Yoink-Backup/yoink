@@ -169,8 +169,110 @@ spec:
             required:
             - image
             type: object
+          status:
+            description: What the coordinator found of its replacements (spec.replaces).
+            properties:
+              conditions:
+                description: |-
+                  ReplacementsVerified: True once a restore test of the oldest and the newest retained point of each replaced
+                  generation or image of each data set passed, False naming the failed ones, Unknown while they run.
+                items:
+                  properties:
+                    lastTransitionTime:
+                      format: date-time
+                      type: string
+                    message:
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      maxLength: 1024
+                      type: string
+                    status:
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      maxLength: 316
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              observedGeneration:
+                description: 'The replacement declaration the checks are of: the object''s
+                  generation.'
+                format: int64
+                type: integer
+              replacementChecks:
+                description: One restore test per replaced generation or image, data
+                  set and point.
+                items:
+                  description: ReplacementCheck is one restore test of a point that
+                    a replacement takes over.
+                  properties:
+                    dataSet:
+                      description: The data set, <namespace>/<name>.
+                      maxLength: 317
+                      type: string
+                    message:
+                      maxLength: 1024
+                      type: string
+                    point:
+                      description: The point, by its ID.
+                      pattern: ^sha256:[0-9a-f]{64}$
+                      type: string
+                    replaced:
+                      description: 'What is replaced: "generation <n>" of a procedure
+                        (of its UID), or a runtime''s image digest.'
+                      maxLength: 128
+                      type: string
+                    restore:
+                      description: The Restore that tests it, in the data set's namespace.
+                      maxLength: 253
+                      type: string
+                    result:
+                      enum:
+                      - Pending
+                      - Running
+                      - Succeeded
+                      - Failed
+                      - Skipped
+                      type: string
+                    which:
+                      description: oldest or newest of the replaced generation's or
+                        image's retained points.
+                      enum:
+                      - oldest
+                      - newest
+                      type: string
+                  required:
+                  - dataSet
+                  - point
+                  - replaced
+                  - result
+                  - which
+                  type: object
+                maxItems: 256
+                type: array
+                x-kubernetes-list-type: atomic
+            type: object
         required:
         - spec
         type: object
     served: true
     storage: true
+    subresources:
+      status: {}

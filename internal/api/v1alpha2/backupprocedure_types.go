@@ -7,12 +7,16 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Namespaced,path=backupprocedures,singular=backupprocedure
+// +kubebuilder:subresource:status
 type BackupProcedure struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
 	// +required
 	Spec BackupProcedureSpec `json:"spec"`
+	// What the coordinator found of its replacements (spec.replaces).
+	// +optional
+	Status ReplacementStatus `json:"status,omitempty"`
 }
 
 // BackupProcedureList is a list of BackupProcedure objects.
@@ -31,12 +35,16 @@ type BackupProcedureList struct {
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Cluster,path=clusterbackupprocedures,singular=clusterbackupprocedure
+// +kubebuilder:subresource:status
 type ClusterBackupProcedure struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
 	// +required
 	Spec BackupProcedureSpec `json:"spec"`
+	// What the coordinator found of its replacements (spec.replaces).
+	// +optional
+	Status ReplacementStatus `json:"status,omitempty"`
 }
 
 // ClusterBackupProcedureList is a list of ClusterBackupProcedure objects.

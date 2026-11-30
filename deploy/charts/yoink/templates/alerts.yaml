@@ -1,8 +1,25 @@
 {{- /*
-The platform's alerts (metrics.prometheusRules) for the cluster's Prometheus. The recovery bundle's: the coordinator's
-leader serves its state (internal/coordinator bundle.go), so each takes the maximum over the coordinators.
+The platform's alerts (metrics.prometheusRules) for the cluster's Prometheus. The coordinator's leader serves what they
+read (internal/coordinator replacements.go and bundle.go), so each takes the maximum over the coordinators.
 */ -}}
+{{- if .Values.metrics.prometheusRules }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: yoink-replacements
+spec:
+  groups:
+    - name: yoink-replacements
+      rules:
+        - alert: YoinkReplacementCheckFailed
+          expr: max by (kind, namespace, name) (yoink_replacement_checks_failed) > 0
+          labels: {severity: warning}
+          annotations:
+            summary: "A restore test of a point that {{`{{ $labels.kind }} {{ $labels.name }}`}} takes over failed"
+            description: "Its replacement (spec.replaces) does not restore every point it takes over; its status names the failed restore tests (condition ReplacementsVerified, replacementChecks)."
+{{- end }}
 {{- if and .Values.metrics.prometheusRules .Values.recoveryBundle.enabled }}
+---
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
