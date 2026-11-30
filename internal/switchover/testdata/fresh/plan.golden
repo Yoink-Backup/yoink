@@ -1,5 +1,5 @@
 SwitchoverPlan cluster-a-to-cluster-b-drill (fresh): cluster-a -> cluster-b
-digest sha256:68bfc4165f337a2ee37efb77d074f3ff78f4c11930a577b45597d409afabc3aa
+digest sha256:8dda7c16e73f41c6962f04fde0e5215e7de8079b2288c52d83d8431073450dad
 
 repositories:
   site-a: region-a/backups-a, objects region-a/backups-a-objects at https://s3.region-a.example.com
@@ -47,7 +47,7 @@ activate:
   1. nothing-to-switch            a person confirms (undo: -)
 
 verify:
-  1. shop-answers                 action smoke-http in the target cluster (undo: none)
+  1. shop-answers                 action smoke-http in the target cluster (namespace yoink-switchover) (undo: none)
   2. stamped-objects-untouched    verify of cluster-state/cluster-state, point latest, checks=--stamp-check (undo: none)
   3. first-backups                action wait-condition, network default (undo: none)
 

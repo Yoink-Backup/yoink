@@ -1,0 +1,1 @@
+- A switchover's `backup` steps ask the source for Backups with the person's binding, wait until they are sealed and record the run's final points, and action steps with `where: target` or `source` run as a Pod in that cluster (a step's new `namespace`), for steps that need the cluster's network.

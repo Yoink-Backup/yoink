@@ -143,7 +143,7 @@ func runs(b *Bundle, s v1alpha2.SwitchoverPlanStep) string {
 	case "action":
 		out := "action " + s.ActionRef
 		if s.Where != "" && s.Where != "workstation" {
-			out += " in the " + s.Where + " cluster"
+			out += fmt.Sprintf(" in the %s cluster (namespace %s)", s.Where, s.Namespace)
 		}
 		if s.Network != "" && s.Network != "none" {
 			out += ", network " + s.Network

@@ -54,11 +54,6 @@ func (e *Engine) action(ctx context.Context, ref StepRef, s v1alpha2.SwitchoverP
 	if err := e.takeLeases(ctx); err != nil {
 		return err
 	}
-	if s.Where != "" && s.Where != "workstation" {
-		if e.o.Procedures == nil {
-			return fmt.Errorf("this program runs no step in a cluster here (where: %s)", s.Where)
-		}
-	}
 	action := e.o.Bundle.Actions[s.ActionRef]
 	if action == nil {
 		return fmt.Errorf("no SwitchoverAction %s", s.ActionRef)
@@ -81,6 +76,9 @@ func (e *Engine) action(ctx context.Context, ref StepRef, s v1alpha2.SwitchoverP
 	argv, err := expand(command.Exec, params)
 	if err != nil {
 		return err
+	}
+	if s.Where == "target" || s.Where == "source" {
+		return e.inCluster(ctx, ref, s, rec, kind, action, runtime, argv)
 	}
 	image, err := e.image(ctx, runtime)
 	if err != nil {

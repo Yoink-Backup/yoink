@@ -119,7 +119,8 @@ spec:
           type: action
           actionRef: smoke-http
           where: target
-          with: {namespace: yoink-switchover, url: https://shop.cluster-b.example.com/healthz, expectStatus: 200}
+          namespace: yoink-switchover
+          with: {url: https://shop.cluster-b.example.com/healthz, expectStatus: 200}
           bind: {api: targetApi}
         - name: stamped-objects-untouched
           type: procedure
