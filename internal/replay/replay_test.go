@@ -603,3 +603,91 @@ func TestAReplayStartsAServicesFurtherContainersCertificatesAndCredentialFiles(t
 		t.Fatalf("the binding differs from the service's credentials")
 	}
 }
+
+// withExtraActions gives the frozen procedure a parameter and two named extra actions: count, whose step binds nothing
+// and expands the parameter, and probe, whose step binds the target.
+func withExtraActions(objs []*unstructured.Unstructured) {
+	for _, o := range objs {
+		if o.GetKind() == "ClusterBackupProcedure" && o.GetName() == "postgres-logical-v2" {
+			_ = unstructured.SetNestedStringSlice(o.Object, []string{"--all"}, "spec", "parameters", "scope")
+			_ = unstructured.SetNestedField(o.Object, map[string]any{
+				"count": []any{map[string]any{"exec": []any{"/usr/bin/env", "$(parameters.scope[*])"}}},
+				"probe": []any{map[string]any{"bind": "targetWriter", "exec": []any{"/usr/bin/env"}}},
+			}, "spec", "actions", "extra")
+		}
+	}
+}
+
+// An extra action runs alone, with its procedure's parameters as --set replaces them: one that binds nothing works on
+// the point without a target, one that binds the target starts it.
+func TestAReplayRunsANamedExtraActionWithParametersReplacedForTheRun(t *testing.T) {
+	f := newFixture(t, withExtraActions)
+	engine := &fakeEngine{}
+	code, out, _ := f.replay(t, engine, "--action", "count", "--set", `scope=["--namespace","shop"]`, "--keep")
+	report := readReport(t, out)
+	if code != 0 || report.Target != "none" || report.Action != "count" || len(engine.started) != 0 || len(engine.networks) != 0 {
+		t.Fatalf("exit %d, %+v\n%s", code, report, out)
+	}
+	if len(report.Steps) != 1 || report.Steps[0].Phase != "extra.count" || report.Steps[0].Index != 1 || engine.runs[0].Network != "none" {
+		t.Fatalf("steps %+v, container %+v", report.Steps, engine.runs)
+	}
+	if !reflect.DeepEqual(report.Set, map[string][]string{"scope": {"--namespace", "shop"}}) {
+		t.Fatalf("the report records %v", report.Set)
+	}
+	raw, err := os.ReadFile(filepath.Join(report.Directory, "plans", "extra.count-1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan struct {
+		Phase     string                     `json:"phase"`
+		Procedure *unstructured.Unstructured `json:"procedure"`
+	}
+	if err := json.Unmarshal(raw, &plan); err != nil {
+		t.Fatal(err)
+	}
+	scope, _, _ := unstructured.NestedStringSlice(plan.Procedure.Object, "spec", "parameters", "scope")
+	if plan.Phase != "extra.count" || !slices.Equal(scope, []string{"--namespace", "shop"}) {
+		t.Fatalf("the step's plan: phase %s, scope %v", plan.Phase, scope)
+	}
+
+	engine = &fakeEngine{}
+	code, out, _ = f.replay(t, engine, "--action", "probe")
+	report = readReport(t, out)
+	if code != 0 || report.Target != "services" || len(engine.started) != 1 || len(report.Steps) != 1 || report.Steps[0].Phase != "extra.probe" {
+		t.Fatalf("exit %d, %+v\n%s", code, report, out)
+	}
+	if _, bound := mountsOf(engine.runs[0])["/bindings/targetWriter"]; !bound {
+		t.Fatalf("the probe does not bind the target: %+v", engine.runs[0].Mounts)
+	}
+}
+
+// A replay runs one phase alone when --action names it, and refuses an action or a parameter the procedure lacks.
+func TestAReplayRefusesAnUndeclaredActionOrParameter(t *testing.T) {
+	f := newFixture(t, withExtraActions)
+	code, out, _ := f.replay(t, &fakeEngine{}, "--action", "verify")
+	if report := readReport(t, out); code != 0 || len(report.Steps) == 0 || slices.ContainsFunc(report.Steps, func(s replay.StepReport) bool { return s.Phase != "verify" }) {
+		t.Fatalf("exit %d, %+v", code, report)
+	}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--action", "compare"}, "declares no action compare (restore, verify, or one of its extra actions: count, probe)"},
+		{[]string{"--action", "count", "--set", `depth=["1"]`}, "declares no parameter depth"},
+		{[]string{"--action", "count", "--set", `scope="--all"`}, "no JSON list of strings"},
+	} {
+		engine := &fakeEngine{}
+		code, out, _ := f.replay(t, engine, c.args...)
+		if code == 0 || !strings.Contains(out, c.want) || len(engine.runs) != 0 {
+			t.Fatalf("%v: exit %d\n%s", c.args, code, out)
+		}
+	}
+}
+
+func mountsOf(c replay.Container) map[string]replay.Mount {
+	out := map[string]replay.Mount{}
+	for _, m := range c.Mounts {
+		out[m.Target] = m
+	}
+	return out
+}

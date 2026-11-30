@@ -111,9 +111,9 @@ func frozenCatalog(t *testing.T, objs []*unstructured.Unstructured, dataSet, pro
 		} `json:"subjectTypes"`
 		Runtime enrollment.Procedure `json:"runtimeRef"`
 		Target  string               `json:"targetProfileRef"`
-		Actions map[string][]struct {
+		Actions api.Actions[struct {
 			Runtime *enrollment.Procedure `json:"runtimeRef"`
-		} `json:"actions"`
+		}] `json:"actions"`
 	}
 	if err := api.Decode(proc.Object, &spec, "spec"); err != nil {
 		t.Fatal(err)
@@ -824,9 +824,9 @@ func namespacedCatalog(t *testing.T, objs []*unstructured.Unstructured, ns, data
 		} `json:"subjectTypes"`
 		Runtime enrollment.Procedure `json:"runtimeRef"`
 		Target  string               `json:"targetProfileRef"`
-		Actions map[string][]struct {
+		Actions api.Actions[struct {
 			Runtime *enrollment.Procedure `json:"runtimeRef"`
-		} `json:"actions"`
+		}] `json:"actions"`
 	}
 	if err := api.Decode(proc.Object, &spec, "spec"); err != nil {
 		t.Fatal(err)
@@ -998,6 +998,26 @@ func TestAClusterStatePointReplaysIntoAThrowawayAPIServerWithItsEtcd(t *testing.
 	report := readReport(t, out)
 	if code != 0 || report.Outcome != replay.Succeeded || report.Target != "services" || len(report.Services) != 1 || phases(report)["restore"] != 1 || phases(report)["verify"] != 1 {
 		t.Fatalf("replay: exit %d, %+v", code, report)
+	}
+
+	// the procedure's extra action classify, through the program: the dry run of a fresh restore, from the point alone
+	code, out = rp.offline(t, "replay", tarPath, "--in", t.TempDir(), "--catalog", manifests, "--worker", l.worker, "--engine", filepath.Base(l.engine.Program),
+		"--action", "classify", "--keep", "--set", `mode=["--mode","fresh"]`, "--set", `unmatched=["--unmatched","fail"]`)
+	t.Log(out)
+	report = readReport(t, out)
+	if code != 0 || report.Outcome != replay.Succeeded || report.Target != "none" || len(report.Services) != 0 || phases(report)["extra.classify"] != 1 {
+		t.Fatalf("classify: exit %d, %+v", code, report)
+	}
+	var classified struct {
+		Mode      string   `json:"mode"`
+		Restore   []string `json:"restore"`
+		Unmatched []string `json:"unmatched"`
+	}
+	if err := json.Unmarshal(mustRead(t, filepath.Join(report.Directory, "work", "classify.json")), &classified); err != nil {
+		t.Fatal(err)
+	}
+	if classified.Mode != "fresh" || !slices.Equal(classified.Restore, []string{"carried"}) || !slices.Contains(classified.Unmatched, "core/secrets app/db") {
+		t.Fatalf("classify: %+v", classified)
 	}
 }
 

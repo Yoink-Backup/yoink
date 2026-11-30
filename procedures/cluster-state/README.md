@@ -185,6 +185,16 @@ After a disaster, build the new cluster and let it run its base components. Then
 3. Check the cluster. Then run `cluster_state.py unpause` with the same policy arguments, from the point's runtime,
    against the same API server.
 
+Before the restore, the procedure's extra action `classify` shows what it would do, from the point alone:
+
+```shell
+yoink --offline replay <point>.tar --in <private dir> --catalog <declarations> --action classify --keep \
+  --set 'mode=["--mode","fresh"]' --set 'unmatched=["--unmatched","fail"]'
+```
+
+It writes the report to `classify.json` in the replay's work directory (`work/` of the directory `report.json` names).
+The same `--set` values choose the mode of a replayed restore.
+
 To restore only some namespaces, pass `--namespace <name>` once per namespace. The restore then takes their objects,
 their Namespace objects and the custom resource definitions of the kinds they hold.
 

@@ -43,7 +43,8 @@ const Usage = `  --offline stage-runtime --layout <dir> [--layout <fallback>] --
                                                              with the escrowed key, then write it into <dir> or discard the verified plaintext
   --offline replay <point>.tar --in <private dir> [--catalog <declarations>] [--bundle <OCI layout>] ...
                    [--bind <binding>=<file>] [--value <binding>=<value>] [--config-map|--secret <name>=<dir>] [--keep]
-                                                             run a restored point's restore and verify steps here, each in
+                   [--action restore|verify|<extra action>] [--set <parameter>=<JSON list>]...
+                                                             run a restored point's restore and verify steps (or --action) here, each in
                                                              its runtime's image (podman or docker), into the target
                                                              profile's services or an existing target; report.json records it
 

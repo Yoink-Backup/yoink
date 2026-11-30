@@ -17,6 +17,7 @@ import (
 	"path"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -123,9 +124,7 @@ func (s Step) validate() (time.Duration, error) {
 	if s.Phase == "into" && s.RecoveryPointID == "" {
 		return 0, errors.New("an into step pins the point it restores")
 	}
-	switch s.Phase {
-	case "prepare", "capture", "restore", "verify", "into":
-	default:
+	if _, extra := api.ExtraAction(s.Phase); !extra && !slices.Contains([]string{"prepare", "capture", "restore", "verify", "into"}, s.Phase) {
 		return 0, errors.New("unknown procedure phase")
 	}
 	if s.Phase == "prepare" {

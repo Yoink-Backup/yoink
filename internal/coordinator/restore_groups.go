@@ -16,7 +16,7 @@ import (
 // phaseGroups groups a phase's actions of the frozen procedure as their steps run, each run as account (groupSteps).
 func phaseGroups(c enrollment.CaptureCatalog, phase, account string) ([]stepGroupRange, error) {
 	var spec struct {
-		Actions map[string][]json.RawMessage `json:"actions"`
+		Actions api.Actions[json.RawMessage] `json:"actions"`
 	}
 	if err := api.Decode(c.Procedure.Object, &spec, "spec"); err != nil {
 		return nil, err

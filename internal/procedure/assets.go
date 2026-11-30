@@ -85,7 +85,7 @@ func (l launch) validateAssets(namespace, procedureKind, profileName string) err
 	if target.Isolation != "private" || target.Storage.Encryption != "required" || target.Storage.Lifetime != "request" {
 		return errors.New("expected a private recovery target with encrypted request-scoped storage")
 	}
-	if (l.Phase == "restore" || l.Phase == "verify") && l.Binding != "" && !target.hasBinding(l.Binding) {
+	if api.TargetPhase(l.Phase) && l.Binding != "" && !target.hasBinding(l.Binding) {
 		return errors.New("requested binding is absent from the frozen target profile")
 	}
 	for k := range l.Scalars {

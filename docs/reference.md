@@ -838,6 +838,17 @@ binding format maps to variables, never the variables themselves),
 and `--value <binding>=<value>` for a scalar one; `--network <name>` names the engine network that reaches it. The
 replay then starts no service.
 
+**One action.** `--action <name>` runs that alone instead of the restore and its verify: `restore` or `verify`, or a
+named extra action of the procedure (`spec.actions.extra.<name>`, at most 16 of up to 16 steps each, each step like a
+verify step). An extra action does what its procedure declares with the point at `/point`, such as a dry run of a
+restore or a change to a live system it binds; the platform never runs one on its own. Its steps bind the target
+profile's bindings like the restore's: when none of them binds one, the replay starts no target and the steps run
+without a network; otherwise the target comes from the services or the bindings you name, as for a restore. A point
+whose frozen procedure lacks the action runs it only from a current declaration that declares the frozen generation
+replaced (`--catalog`). `--set <parameter>=<JSON list of strings>` replaces a declared parameter's value for this run,
+such as `--set 'scope=["--namespace","shop"]'`; a parameter the procedure does not declare is refused, and `report.json`
+records the action and each value set.
+
 **Prepare steps** run before the target, on the engine's default network (or `--network`), with the binding the person
 names with `--bind`, and hand their secret outputs to the target encrypted to an identity that exists only in the
 replay's memory.

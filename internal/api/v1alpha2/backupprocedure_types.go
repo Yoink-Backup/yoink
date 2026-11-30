@@ -182,6 +182,14 @@ type ProcedureActions struct {
 	// +listType=atomic
 	// +required
 	Capture []ProcedureStep `json:"capture,omitempty"`
+	// Named actions beside the phases, each a list of steps like a verify phase's: they work on a point's files at
+	// /point and bind the target profile's bindings. No platform component runs them on its own; a person runs one with
+	// the offline replay's --action <name>, or a switchover plan's procedure step names it.
+	// +kubebuilder:validation:MinProperties=1
+	// +kubebuilder:validation:MaxProperties=16
+	// +kubebuilder:validation:XValidation:rule=`self.all(k, k.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$') && size(k) <= 63)`,message=`An action's name is a DNS label.`
+	// +optional
+	Extra map[string]ExtraActionSteps `json:"extra,omitempty"`
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +listType=atomic
@@ -203,6 +211,11 @@ type ProcedureActions struct {
 	// +required
 	Verify []VerifyStep `json:"verify,omitempty"`
 }
+
+// ExtraActionSteps are the steps of a procedure's named extra action, each like a verify phase's step.
+// +kubebuilder:validation:MinItems=1
+// +kubebuilder:validation:MaxItems=16
+type ExtraActionSteps []VerifyStep
 
 // ---
 // ProcedureStep is a part of the BackupProcedure schema.

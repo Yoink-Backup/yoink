@@ -130,3 +130,35 @@ func TestEveryGeneratedCRDIsAValidDefinition(t *testing.T) {
 		}
 	}
 }
+
+// A procedure's named extra actions are checked as the API server checks them: each name a DNS label, each action with
+// at least one step.
+func TestAProceduresExtraActionsAreValidated(t *testing.T) {
+	v, s := validator(t, "backup.yoink-backup.org_backupprocedures.yaml")
+	base := `
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: BackupProcedure
+metadata: {name: p, namespace: shop}
+spec:
+  subjectTypes: [{apiVersion: v1, kind: ServiceAccount}]
+  runtimeRef: {kind: BackupRuntime, name: r}
+  targetProfileRef: t
+  artifacts: {objects: {type: file, path: /point/objects.tar}}
+  actions:
+    capture: [{exec: [capture]}]
+    restore: [{exec: [restore]}]
+    verify: [{exec: [verify]}]
+`
+	if msg := validate(t, v, s, base+"    extra: {classify: [{exec: [classify]}], freeze-source: [{bind: target, exec: [freeze]}]}\n"); msg != "" {
+		t.Fatalf("valid extra actions are refused: %s", msg)
+	}
+	for name, c := range map[string]struct{ doc, message string }{
+		"a name that is no DNS label": {base + "    extra: {Classify: [{exec: [classify]}]}\n", "DNS label"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if msg := validate(t, v, s, c.doc); !strings.Contains(msg, c.message) {
+				t.Fatalf("got %q, want %q", msg, c.message)
+			}
+		})
+	}
+}

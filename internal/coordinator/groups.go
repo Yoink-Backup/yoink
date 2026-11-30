@@ -7,6 +7,8 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+
+	"github.com/Yoink-Backup/yoink/internal/api"
 )
 
 // stepTraits are what decides whether a procedure step may share its Pod with the step before it: the Pod's security
@@ -68,9 +70,10 @@ func groupOf(groups []stepGroupRange, i int) stepGroupRange {
 // networkClass is what the network policies of a step's namespace give a step of the phase: a capture reaches its
 // source, a prepare the live store, a restore or verify only its isolated target, and an into the store it writes into.
 func networkClass(phase string) string {
-	switch phase {
-	case "restore", "verify":
+	if api.TargetPhase(phase) {
 		return "target"
+	}
+	switch phase {
 	case "prepare", "into":
 		return "store"
 	}

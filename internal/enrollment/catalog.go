@@ -96,9 +96,9 @@ func (c Controller) freezeCatalog(ctx context.Context, ds *unstructured.Unstruct
 	var recipe struct {
 		Runtime Procedure `json:"runtimeRef"`
 		Target  string    `json:"targetProfileRef"`
-		Actions map[string][]struct {
+		Actions api.Actions[struct {
 			Runtime *Procedure `json:"runtimeRef"`
-		} `json:"actions"`
+		}] `json:"actions"`
 	}
 	if err := api.Decode(proc.Object, &recipe, "spec"); err != nil {
 		return CaptureCatalog{}, err
@@ -146,11 +146,14 @@ func (c Controller) freezeCatalog(ctx context.Context, ds *unstructured.Unstruct
 		catalog.RecoveryServices = append(catalog.RecoveryServices, svc)
 	}
 	// every phase but the optional prepare and into needs steps
-	for _, phase := range []string{"prepare", "capture", "restore", "verify", "into"} {
-		if len(recipe.Actions[phase]) == 0 && phase != "prepare" && phase != "into" {
+	for _, phase := range []string{"capture", "restore", "verify"} {
+		if len(recipe.Actions[phase]) == 0 {
 			return CaptureCatalog{}, fmt.Errorf("procedure has no %s steps", phase)
 		}
-		for _, step := range recipe.Actions[phase] {
+	}
+	// the runtimes of every phase's steps and every extra action's
+	for _, steps := range recipe.Actions {
+		for _, step := range steps {
 			if step.Runtime != nil {
 				refs[*step.Runtime] = true
 			}
