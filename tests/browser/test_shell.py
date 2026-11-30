@@ -20,6 +20,7 @@ PAGES = [
     ("/runs", "", ""),
     ("/runs?cluster=east", "east", ""),
     (RUN, "east", "idp"),
+    ("/switchovers?cluster=east", "east", ""),
 ]
 
 
@@ -48,7 +49,7 @@ def test_every_page_has_the_sidebar_and_one_sticky_scope_bar(page: Page, path: s
     page.goto(path)
     menu = page.get_by_role("navigation", name="Main navigation")
     # only the sections that exist
-    expect(menu.get_by_role("link")).to_have_text(["Overview", "Data sets", "Runs", "Recovery points"])
+    expect(menu.get_by_role("link")).to_have_text(["Overview", "Data sets", "Runs", "Recovery points", "Switchovers"])
     scope = page.get_by_role("region", name="Scope")
     expect(scope).to_have_count(1)
     assert scope.evaluate("element => getComputedStyle(element).position") == "sticky"
