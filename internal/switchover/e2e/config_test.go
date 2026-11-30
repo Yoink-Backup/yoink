@@ -237,7 +237,8 @@ kind: Service
 metadata:
   name: shop
   namespace: shop
-  annotations: {external-dns.alpha.kubernetes.io/hostname: {{.Def.Host}}}
+  # external-dns reads only external-dns.kubernetes.io/ since v0.24 (--annotation-prefix)
+  annotations: {external-dns.kubernetes.io/hostname: {{.Def.Host}}}
 spec:
   selector: {app: shop}
   ports: [{name: http, port: 80, targetPort: 8080}]
@@ -291,7 +292,7 @@ spec:
             - --rfc2136-tsig-keyname={{.Out.DNSKeyName}}
             - --rfc2136-tsig-secret={{.Out.DNSKey}}
             - --rfc2136-tsig-secret-alg=hmac-sha256
-            - --rfc2136-tsig-axfr
+            - --rfc2136-axfr
             - --domain-filter={{.Zone}}
             - --registry=txt
             - --txt-owner-id={{.Def.Cluster}}
