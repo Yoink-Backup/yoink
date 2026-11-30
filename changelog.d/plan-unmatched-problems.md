@@ -1,0 +1,1 @@
+- `switchover plan --point` counts every object the policy leaves unmatched under `unmatched: fail`, and every failed transform, as a problem, so the review no longer says "none" for a plan whose object restore would refuse to start.

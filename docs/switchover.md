@@ -117,7 +117,9 @@ nothing reaches no network.
 The procedure of the plan's `source.clusterState` data set receives the plan's object settings as its parameters
 `policy` (the policy documents), `mode`, `unmatched` (`fail` by default) and `run` (the run's ID, for the stamp), and
 the step's `set` over them. With `--point <cluster-state point>.tar`, `switchover plan` runs that procedure's
-`classify` and adds the object classes, every unmatched object and every transform's changes to the review.
+`classify` and adds the object classes, every unmatched object and every transform's changes to the review. Under
+`unmatched: fail` every unmatched object is a problem, and so is a transform that failed in any case: the plan cannot
+run until the policy classes them.
 
 ## End a switchover
 
