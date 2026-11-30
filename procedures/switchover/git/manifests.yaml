@@ -1,0 +1,585 @@
+# The switchover action that asks a configuration manager for a change through its Git repository (README.md):
+# cluster-scoped, so that every SwitchoverPlan can name it. It runs git_change.py and the shared kube.py
+# (procedures/switchover/kubernetes) with git in the upstream Python image that ships git, by digest. It reaches the
+# repository over HTTPS with a binding of the format git-https, declared here, and the cluster that applies the change
+# with a binding of the format kubernetes-api (procedures/cluster-state/manifests.yaml).
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ClusterBindingFormat
+metadata:
+  name: git-https
+spec:
+  description: >-
+    A Git repository over HTTPS, as files of /bindings/<binding>: url (the clone URL), username and password (a token
+    of an account that may push to the branches the action pushes to).
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverAction
+metadata:
+  name: git-commit-and-wait
+spec:
+  description: >-
+    Renders the template (${name} takes a value) into the file at path and commits it to branch, or to reviewBranch
+    for a person to merge into branch by any merge method, then waits until branch holds the content and the cluster
+    object waitResource names reports in revisionField a commit of branch that holds the change (an Argo CD
+    Application's status.sync.revision, a Flux Kustomization's status.lastAppliedRevision). Commits nothing when branch
+    holds the content already. Undo commits the file's earlier content, from the record run writes before its push,
+    and waits alike; it refuses when someone changed the file since.
+  runtimeRef: {kind: ClusterBackupRuntime, name: switchover-git}
+  parameters:
+    branch: {type: string, default: main, description: The branch the configuration manager reads}
+    path: {type: string, description: The file in the repository}
+    template: {type: string, description: "The file's new content; ${name} takes the value of name"}
+    values: {type: list, default: [], description: "<name>=<value> for the template"}
+    message: {type: string, default: "", description: "The commit message; Switchover: change <path> when empty"}
+    reviewBranch: {type: string, default: "", description: "A branch to push to instead, for a person to merge"}
+    waitResource: {type: string, default: "", description: "<group>/<resource> of the object that reports what is applied; no wait when empty"}
+    waitNamespace: {type: string, default: ""}
+    waitName: {type: string, default: ""}
+    revisionField: {type: string, default: status.sync.revision, description: The field that holds the applied commit}
+    timeout: {type: string, default: 15m}
+  bindings:
+    repository: {formatRef: git-https}
+    api: {formatRef: kubernetes-api}
+  run:
+    exec: [python3, /procedure/git_change.py, run, --repository, /bindings/repository, --credentials, /bindings/api, --branch,
+           $(parameters.branch), --path, $(parameters.path), --template, $(parameters.template), --value, '$(parameters.values[*])',
+           --message, $(parameters.message), --review-branch, $(parameters.reviewBranch), --wait-resource,
+           $(parameters.waitResource), --wait-namespace, $(parameters.waitNamespace), --wait-name, $(parameters.waitName),
+           --revision-field, $(parameters.revisionField), --timeout, $(parameters.timeout)]
+  check:
+    exec: [python3, /procedure/git_change.py, check, --repository, /bindings/repository, --credentials, /bindings/api, --branch,
+           $(parameters.branch), --path, $(parameters.path), --template, $(parameters.template), --value, '$(parameters.values[*])',
+           --wait-resource, $(parameters.waitResource), --wait-namespace, $(parameters.waitNamespace), --wait-name,
+           $(parameters.waitName), --revision-field, $(parameters.revisionField), --timeout, 0s]
+  undo:
+    exec: [python3, /procedure/git_change.py, undo, --repository, /bindings/repository, --credentials, /bindings/api,
+           --message, $(parameters.message), --review-branch, $(parameters.reviewBranch), --wait-resource,
+           $(parameters.waitResource), --wait-namespace, $(parameters.waitNamespace), --wait-name, $(parameters.waitName),
+           --revision-field, $(parameters.revisionField), --timeout, $(parameters.timeout)]
+  outputs:
+    - {name: summary, path: /work/out/summary.json}
+  idempotent: true
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ClusterBackupRuntime
+metadata:
+  name: switchover-git
+spec:
+  image:
+    platform: linux/amd64
+    # python:3.15.2-trixie: the Python of the cluster-state procedure's image, on the Debian image that ships git
+    digest: sha256:b0324797f49f7818b9e40434ef74815bd82a2e16d5fa13e2bd7bfa69dc0e0f58
+    sources:
+      - registry: docker.io/library/python
+      - recoveryBundle: true
+  files:
+    mountPath: /procedure
+    items:
+      kube.py: |
+        """What the switchover actions that read or write a Kubernetes API share (procedures/switchover/README.md): the API server
+        of a binding of the format kubernetes-api, resources by <group>/<resource>, field paths, durations, waiting with a
+        deadline, and the files an action leaves for the switchover: its summary (/work/out/summary.json) and the record its
+        undo reads (/work/record.json). Standard library only; every runtime of procedures/switchover that drives a
+        Kubernetes API carries a copy of this file beside its own script."""
+
+        # the API server is a binding's https URL
+        # ruff: noqa: S310
+        # a script of a runtime, not a package
+        # ruff: noqa: INP001
+
+        from __future__ import annotations
+
+        import json
+        import re
+        import ssl
+        import sys
+        import time
+        import urllib.error
+        import urllib.request
+        from dataclasses import dataclass, field
+        from pathlib import Path
+        from typing import TYPE_CHECKING, Any
+        from urllib.parse import quote, urlencode
+
+        if TYPE_CHECKING:
+            from collections.abc import Callable, Iterator
+
+        CORE = "core"
+        TIMEOUT = 60
+        SUMMARY = Path("/work/out/summary.json")
+        RECORD = Path("/work/record.json")
+        NOT_FOUND, CONFLICT = 404, 409
+
+
+        class APIError(Exception):
+            def __init__(self, status: int, reason: str) -> None:
+                super().__init__(f"{status} {reason}")
+                self.status, self.reason = status, reason
+
+
+        @dataclass
+        class Resource:
+            group: str
+            version: str
+            resource: str
+            kind: str
+            namespaced: bool
+            categories: list[str] = field(default_factory=list)
+
+            @property
+            def key(self) -> str:
+                return f"{self.group or CORE}/{self.resource}"
+
+            @property
+            def api_version(self) -> str:
+                return f"{self.group}/{self.version}" if self.group else self.version
+
+            def path(self, namespace: str = "", name: str = "") -> str:
+                base = f"/apis/{self.group}/{self.version}" if self.group else f"/api/{self.version}"
+                if self.namespaced and namespace:
+                    base += f"/namespaces/{quote(namespace, safe='')}"
+                base += f"/{self.resource}"
+                return base + (f"/{quote(name, safe='')}" if name else "")
+
+
+        class API:
+            """A Kubernetes API server, signed in to with a bearer token."""
+
+            def __init__(self, server: str, token: str, ca_file: str | None) -> None:
+                self.server, self.token = server.rstrip("/"), token
+                self.context = ssl.create_default_context(cafile=ca_file) if ca_file else ssl.create_default_context()
+                self.resources: list[Resource] | None = None
+
+            @classmethod
+            def from_binding(cls, directory: str) -> API:
+                """The API server of a binding's directory: the files server, token and optionally ca.crt."""
+                d = Path(directory)
+                server = (d / "server").read_text(encoding="utf-8").strip()
+                token = (d / "token").read_text(encoding="utf-8").strip()
+                ca = d / "ca.crt"
+                return cls(server, token, str(ca) if ca.is_file() else None)
+
+            def request(self, method: str, path: str, body: Any = None, content_type: str = "application/json") -> Any:
+                data = json.dumps(body).encode() if body is not None else None
+                headers = {"Authorization": f"Bearer {self.token}", "Accept": "application/json"}
+                if data is not None:
+                    headers["Content-Type"] = content_type
+                req = urllib.request.Request(self.server + path, data=data, headers=headers, method=method)
+                try:
+                    with urllib.request.urlopen(req, timeout=TIMEOUT, context=self.context) as answer:
+                        return json.loads(answer.read() or b"{}")
+                except urllib.error.HTTPError as e:
+                    # the answer's message only: it names the object and the reason, never the object's data
+                    try:
+                        reason = json.loads(e.read()).get("message", e.reason)
+                    except ValueError:
+                        reason = str(e.reason)
+                    raise APIError(e.code, reason) from None
+
+            def get(self, path: str) -> Any:
+                return self.request("GET", path)
+
+            def find(self, path: str) -> dict[str, Any] | None:
+                """The object at path, None when it does not exist."""
+                try:
+                    obj: dict[str, Any] = self.get(path)
+                except APIError as e:
+                    if e.status == NOT_FOUND:
+                        return None
+                    raise
+                return obj
+
+            def list_objects(self, res: Resource, namespace: str = "", selector: str = "") -> list[dict[str, Any]]:
+                """Every object of a resource, in one namespace or all, paginated, matching a label selector."""
+                items: list[dict[str, Any]] = []
+                token = ""
+                while True:
+                    query = {"limit": "500"} | ({"continue": token} if token else {}) | ({"labelSelector": selector} if selector else {})
+                    page = self.get(res.path(namespace) + "?" + urlencode(query))
+                    for item in page.get("items") or []:
+                        item.setdefault("apiVersion", res.api_version)
+                        item.setdefault("kind", res.kind)
+                        items.append(item)
+                    token = (page.get("metadata") or {}).get("continue") or ""
+                    if not token:
+                        return items
+
+            def discover(self) -> list[Resource]:
+                """The resources the API server serves, in each group's preferred version."""
+                if self.resources is not None:
+                    return self.resources
+                versions = [("", "v1")]
+                versions += [(g["name"], g["preferredVersion"]["version"]) for g in self.get("/apis").get("groups") or []]
+                found: list[Resource] = []
+                for group, version in versions:
+                    path = f"/apis/{group}/{version}" if group else "/api/v1"
+                    try:
+                        listing = self.get(path)
+                    except APIError:
+                        continue  # an aggregated API whose server is down serves nothing
+                    for r in listing.get("resources") or []:
+                        if "/" in r["name"]:
+                            continue
+                        found.append(Resource(group, version, r["name"], r["kind"], r["namespaced"], list(r.get("categories") or [])))
+                self.resources = found
+                return found
+
+            def resource(self, spec: str) -> Resource:
+                """A resource by <group>/<resource> (core/<resource> for the core group), by <group>/<Kind>, or by a bare
+                resource or kind of the core group."""
+                group, _, name = spec.rpartition("/")
+                group = "" if group in {"", CORE} else group
+                for r in self.discover():
+                    if r.group == group and name in {r.resource, r.kind}:
+                        return r
+                raise SystemExit(f"the API server serves no resource {spec}")
+
+            def resource_of(self, api_version: str, kind: str) -> Resource:
+                """The resource of an object's apiVersion and kind, in that version."""
+                group, _, version = api_version.rpartition("/")
+                for r in self.discover():
+                    if r.group == group and r.kind == kind:
+                        return Resource(group, version, r.resource, kind, r.namespaced, r.categories)
+                raise SystemExit(f"the API server serves no kind {kind} of {api_version}")
+
+
+        def object_name(obj: dict[str, Any]) -> str:
+            """<group>/<Kind> <namespace>/<name>, the name an action's summary gives an object."""
+            group = obj.get("apiVersion", "").rpartition("/")[0] or CORE
+            meta = obj.get("metadata") or {}
+            ns = meta.get("namespace")
+            return f"{group}/{obj.get('kind', '')} " + (f"{ns}/" if ns else "") + str(meta.get("name", ""))
+
+
+        # ---- field paths ----
+
+        _STEP = re.compile(r"\[([^\]]*)\]|([^.\[\]]+)")
+
+
+        def split_path(path: str) -> list[str]:
+            """A field path's keys: dots separate them, and a key that holds dots goes in brackets, as in
+            metadata.annotations[example.org/name]; an index of a list is a number."""
+            return [m.group(1) if m.group(1) is not None else m.group(2) for m in _STEP.finditer(path)]
+
+
+        def lookup(obj: Any, path: str) -> tuple[bool, Any]:
+            """Whether the field exists, and its value."""
+            for key in split_path(path):
+                if isinstance(obj, dict) and key in obj:
+                    obj = obj[key]
+                elif isinstance(obj, list) and key.isdigit() and int(key) < len(obj):
+                    obj = obj[int(key)]
+                else:
+                    return False, None
+            return True, obj
+
+
+        def as_text(value: Any) -> str:
+            """A field's value as a parameter compares it: a string as it is, anything else as JSON."""
+            return value if isinstance(value, str) else json.dumps(value, sort_keys=True)
+
+
+        def condition(obj: dict[str, Any], kind: str) -> dict[str, Any] | None:
+            """The condition of a type in status.conditions."""
+            for c in (obj.get("status") or {}).get("conditions") or []:
+                if isinstance(c, dict) and c.get("type") == kind:
+                    return c
+            return None
+
+
+        # ---- durations and waiting ----
+
+        _DURATION = re.compile(r"(\d+(?:\.\d+)?)(ms|s|m|h)")
+        _UNITS = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
+
+
+        def duration(text: str) -> float:
+            """Seconds of a duration as Kubernetes and Go write it: 90s, 15m, 1h30m, 0s."""
+            if text in {"0", ""}:
+                return 0.0
+            parts = _DURATION.findall(text)
+            if not parts or "".join(n + u for n, u in parts) != text:
+                raise SystemExit(f"not a duration: {text!r} (write it as 30s, 15m or 1h30m)")
+            return sum(float(n) * _UNITS[u] for n, u in parts)
+
+
+        def wait[T](timeout: float, attempt: Callable[[], tuple[bool, T]], interval: float = 2.0) -> tuple[bool, T]:
+            """Runs attempt until it reports done or the timeout passes, at least once; returns whether it was done and its
+            last result. An API that does not answer counts as not done until the deadline."""
+            deadline = time.monotonic() + timeout
+            while True:
+                done, result = attempt()
+                if done or time.monotonic() >= deadline:
+                    return done, result
+                time.sleep(min(interval, max(deadline - time.monotonic(), 0.0)))
+
+
+        # ---- the files an action leaves ----
+
+
+        def write_json(path: Path, value: Any) -> None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+        def write_record(value: Any) -> None:
+            """The record of what a run is about to change, for its undo."""
+            write_json(RECORD, value)
+
+
+        def read_record() -> dict[str, Any]:
+            """The record a run left for its undo."""
+            path = RECORD
+            if not path.is_file():
+                raise SystemExit(f"no record at {path}: the run did not get as far as changing anything")
+            record: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+            return record
+
+
+        def finish(summary: dict[str, Any], *, ok: bool) -> int:
+            """Writes the summary, prints it and returns the exit code: 0 when ok."""
+            summary["ok"] = ok
+            write_json(SUMMARY, summary)
+            json.dump(summary, sys.stdout, indent=2, sort_keys=True)
+            sys.stdout.write("\n")
+            return 0 if ok else 1
+
+
+        def manifests(text: str) -> Iterator[dict[str, Any]]:
+            """The objects of a manifest in JSON: one object, an array of objects or a List."""
+            try:
+                doc = json.loads(text)
+            except ValueError as e:
+                raise SystemExit(f"the manifest is not JSON (write YAML as JSON): {e}") from None
+            docs = doc if isinstance(doc, list) else [doc]
+            for d in docs:
+                if not isinstance(d, dict):
+                    raise SystemExit("every object of the manifest is a JSON object")
+                if d.get("kind", "").endswith("List") and isinstance(d.get("items"), list):
+                    yield from manifests(json.dumps(d["items"]))
+                elif d:
+                    yield d
+      git_change.py: |
+        """The switchover action git-commit-and-wait of procedures/switchover/git (manifests.yaml): asks a configuration manager
+        for a change where it reads its desired state, as a commit to its Git repository, and waits until the manager reports
+        it applied. It runs git in the upstream Python image that ships it, reaches the repository over HTTPS with a binding of
+        the format git-https (--repository <directory>: the files url, username and password) and the cluster with a binding
+        of the format kubernetes-api (--credentials <directory>).
+
+          run|check|undo --repository <dir> --credentials <dir> --branch <branch> --path <path> [--template <text>]
+                         [--value <name>=<value>...] [--message <text>] [--review-branch <branch>]
+                         [--wait-resource <group>/<resource> --wait-namespace <ns> --wait-name <name> --revision-field <path>]
+                         --timeout <duration>
+
+        run renders the template (string.Template: ${name} takes a --value) into the file at --path, and commits and pushes it
+        to --branch, or to --review-branch for a person to merge (by any merge method) into --branch, and then waits until
+        --branch holds the content. It records the file's content before, ahead of the push, at /work/record.json. Then it
+        waits until the cluster object --wait-resource names reports, in --revision-field, a commit of --branch that holds the
+        change (the commit itself or a later one): an Argo CD Application's status.sync.revision, a Flux Kustomization's
+        status.lastAppliedRevision. check exits 0 when --branch holds the content and the cluster reports it applied. undo puts
+        the content before back the same way, unless someone changed the file since run.
+
+        It writes its summary to /work/out/summary.json and exits 1 when the change was not applied in time."""
+
+        # a script of a runtime, not a package, which runs the image's git
+        # ruff: noqa: INP001, S603, S607
+
+        from __future__ import annotations
+
+        import argparse
+        import base64
+        import os
+        import re
+        import shutil
+        import subprocess
+        import sys
+        import time
+        from pathlib import Path
+        from string import Template
+
+        from kube import API, duration, finish, lookup, read_record, wait, write_record
+
+        CHECKOUT = Path("/tmp/repository")  # noqa: S108 (the step's own scratch directory)
+        SHA = re.compile(r"\b[0-9a-f]{40}\b")
+        PUSH_ATTEMPTS = 5
+
+
+        class Repository:
+            """A partial clone of the repository's branch, every git command authenticated by an HTTP header."""
+
+            def __init__(self, binding: str, branch: str) -> None:
+                d = Path(binding)
+                self.url = (d / "url").read_text(encoding="utf-8").strip()
+                user = (d / "username").read_text(encoding="utf-8").strip()
+                password = (d / "password").read_text(encoding="utf-8").strip()
+                token = base64.b64encode(f"{user}:{password}".encode()).decode()
+                self.header = f"http.extraHeader=Authorization: Basic {token}"
+                self.branch = branch
+                self.env = os.environ | {"HOME": "/tmp", "GIT_TERMINAL_PROMPT": "0"}  # noqa: S108
+                shutil.rmtree(CHECKOUT, ignore_errors=True)
+                self.git("clone", "--quiet", "--filter=blob:none", "--branch", branch, self.url, str(CHECKOUT), cwd=Path("/tmp"))  # noqa: S108
+                self.git("config", "user.name", "Yoink switchover")
+                self.git("config", "user.email", "switchover@yoink.invalid")
+
+            def git(self, *args: str, cwd: Path | None = None, check: bool = True) -> subprocess.CompletedProcess[str]:
+                done = subprocess.run(
+                    ["git", "-c", self.header, *args], cwd=cwd or CHECKOUT, env=self.env, capture_output=True, text=True, check=False
+                )
+                if check and done.returncode:
+                    # git's own message only: the header never reaches standard error
+                    raise SystemExit(f"git {args[0]}: {done.stderr.strip()}")
+                return done
+
+            def fetch(self, branch: str) -> str:
+                """Fetches a branch and returns its head."""
+                self.git("fetch", "--quiet", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
+                return self.git("rev-parse", f"origin/{branch}").stdout.strip()
+
+            def content(self, rev: str, path: str) -> str | None:
+                done = self.git("show", f"{rev}:{path}", check=False)
+                return done.stdout if done.returncode == 0 else None
+
+            def contains(self, ancestor: str, rev: str) -> bool:
+                """Whether rev is ancestor or a later commit of it, fetching rev when the clone lacks it."""
+                if self.git("cat-file", "-e", f"{rev}^{{commit}}", check=False).returncode:
+                    self.git("fetch", "--quiet", "origin", rev, check=False)
+                return self.git("merge-base", "--is-ancestor", ancestor, rev, check=False).returncode == 0
+
+            def commit_and_push(self, path: str, content: str | None, message: str, to: str) -> str:
+                """Commits the file's new content (None removes it) on top of the branch and pushes it to the branch to,
+                rebasing onto a branch that moved meanwhile; returns the commit."""
+                for _ in range(PUSH_ATTEMPTS):
+                    base = self.fetch(self.branch)
+                    self.git("checkout", "--quiet", "--force", "-B", "switchover", base)
+                    file = CHECKOUT / path
+                    if content is None:
+                        self.git("rm", "--quiet", "--", path)
+                    else:
+                        file.parent.mkdir(parents=True, exist_ok=True)
+                        file.write_text(content, encoding="utf-8")
+                        self.git("add", "--", path)
+                    self.git("commit", "--quiet", "--message", message)
+                    commit = self.git("rev-parse", "HEAD").stdout.strip()
+                    force = ["--force"] if to != self.branch else []
+                    if self.git("push", "--quiet", *force, "origin", f"HEAD:refs/heads/{to}", check=False).returncode == 0:
+                        return commit
+                    time.sleep(2)
+                raise SystemExit(f"the push to {to} was rejected {PUSH_ATTEMPTS} times")
+
+
+        def render(args: argparse.Namespace) -> str:
+            values = {}
+            for pair in args.value:
+                name, sep, value = pair.partition("=")
+                if not sep:
+                    raise SystemExit(f"--value takes <name>=<value>, not {pair!r}")
+                values[name] = value
+            try:
+                return Template(args.template).substitute(values)
+            except (KeyError, ValueError) as e:
+                raise SystemExit(f"the template names a value that is not given or is malformed: {e}") from None
+
+
+        def holding(repo: Repository, path: str, content: str | None, timeout: float) -> tuple[bool, str]:
+            """Waits until the branch holds the content at path; returns whether it did and the branch's head then."""
+
+            def attempt() -> tuple[bool, str]:
+                head = repo.fetch(repo.branch)
+                return repo.content(head, path) == content, head
+
+            return wait(timeout, attempt, interval=5)
+
+
+        def reported(api: API | None, repo: Repository, revision: str, args: argparse.Namespace) -> tuple[bool, str]:
+            """Whether the cluster object reports a commit that holds revision, and what it reports."""
+            if not args.wait_resource:
+                return True, "(no wait)"
+            if api is None:
+                raise SystemExit("--wait-resource needs --credentials")
+            res = api.resource(args.wait_resource)
+            obj = api.find(res.path(args.wait_namespace, args.wait_name)) or {}
+            _, value = lookup(obj, args.revision_field)
+            found = SHA.findall(str(value or ""))
+            return bool(found) and repo.contains(revision, found[-1]), str(value)
+
+
+        def change(api: API | None, args: argparse.Namespace, content: str | None, deadline: float) -> tuple[bool, dict[str, str]]:
+            """Asks for the file's new content and waits until the branch holds it and the cluster applied it."""
+            repo = Repository(args.repository, args.branch)
+            head = repo.fetch(args.branch)
+            summary = {"branch": args.branch, "path": args.path}
+            if repo.content(head, args.path) != content:
+                to = args.review_branch or args.branch
+                summary["commit"] = repo.commit_and_push(args.path, content, args.message, to)
+                summary["pushedTo"] = to
+            held, head = holding(repo, args.path, content, max(deadline - time.monotonic(), 0))
+            if not held:
+                return False, summary | {"waiting": f"{args.branch} does not hold the change yet (merge {args.review_branch})"}
+            summary["revision"] = head
+
+            def attempt() -> tuple[bool, str]:
+                return reported(api, repo, head, args)
+
+            applied, seen = wait(max(deadline - time.monotonic(), 0), attempt, interval=5)
+            summary["reported"] = seen
+            if not applied:
+                summary["waiting"] = f"{args.wait_resource} {args.wait_namespace}/{args.wait_name} reports {seen}, not {head} or later"
+            return applied, summary
+
+
+        def main(argv: list[str]) -> int:
+            args = command_line().parse_args(argv)
+            if args.mode != "undo" and not args.path:
+                raise SystemExit("run and check need --path")
+            deadline = time.monotonic() + duration(args.timeout)
+            api = API.from_binding(args.credentials) if args.wait_resource else None
+            if args.mode == "check":
+                repo = Repository(args.repository, args.branch)
+                head = repo.fetch(args.branch)
+                held = repo.content(head, args.path) == render(args)
+                applied, seen = reported(api, repo, head, args) if held else (False, "")
+                return finish({"action": "git-commit-and-wait", "holds": held, "reported": seen}, ok=held and applied)
+            if args.mode == "run":
+                args.message = args.message or f"Switchover: change {args.path}"
+                content = render(args)
+                repo = Repository(args.repository, args.branch)
+                before = repo.content(repo.fetch(args.branch), args.path)
+                if before != content:
+                    write_record({"branch": args.branch, "path": args.path, "before": before, "after": content})
+                ok, summary = change(api, args, content, deadline)
+                return finish({"action": "git-commit-and-wait"} | summary, ok=ok)
+            record = read_record()
+            repo = Repository(args.repository, record["branch"])
+            now = repo.content(repo.fetch(record["branch"]), record["path"])
+            if now not in {record["after"], record["before"]}:
+                summary = {"action": "git-commit-and-wait", "refused": f"{record['path']} changed since the run; put it back by hand"}
+                return finish(summary, ok=False)
+            message = args.message or f"Switchover: change {record['path']}"
+            args.branch, args.path, args.message = record["branch"], record["path"], f"Undo: {message}"
+            ok, summary = change(api, args, record["before"], deadline)
+            return finish({"action": "git-commit-and-wait", "undo": True} | summary, ok=ok)
+
+
+        def command_line() -> argparse.ArgumentParser:
+            parser = argparse.ArgumentParser(
+                prog="git_change.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+            )
+            parser.add_argument("mode", choices=("run", "check", "undo"))
+            parser.add_argument("--repository", required=True)
+            parser.add_argument("--credentials", default="")
+            parser.add_argument("--branch", default="main")
+            parser.add_argument("--path", default="")
+            parser.add_argument("--template", default="")
+            parser.add_argument("--value", nargs="*", action="extend", default=[])
+            parser.add_argument("--message", default="")
+            parser.add_argument("--review-branch", default="")
+            parser.add_argument("--wait-resource", default="")
+            parser.add_argument("--wait-namespace", default="")
+            parser.add_argument("--wait-name", default="")
+            parser.add_argument("--revision-field", default="")
+            parser.add_argument("--timeout", default="15m")
+            return parser
+
+
+        if __name__ == "__main__":
+            sys.exit(main(sys.argv[1:]))
