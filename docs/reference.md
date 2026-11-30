@@ -859,6 +859,11 @@ a rollout's health check can require a recent pass.
   `objectset/<artifact>` holds its SHA-256 and its `references` list the stored objects. The broker lets the seal account
   read its data set's newest point for that reuse and nothing else. A fetch hands the indexes over beside the catalog;
   `--offline restore` writes each set's objects under their keys into `<run>.objectsets/<artifact>/`.
+- **Point outputs.** A capture step's string `outputs` (`{type: string, file: /work/<name>}`) are its later capture
+  steps' `$(point.outputs.<name>)`, and the seal records them in the point's manifest as the checks `output/<name>`,
+  so every restore, verify and into step of the point reads them too, such as the ID of the native run a tool's own
+  restore needs. The manifest is not encrypted: an output is a short word (up to 128 letters, digits and `:._+-`),
+  never data, and the seal refuses any other. A point sealed before points recorded outputs has none.
 - **Chains.** A procedure whose points are deltas, such as the objects an append-only store added since the last
   point, declares `chain: {from, to}`, two outputs of its capture steps. A capture step reads where the data set's
   newest point ends as `$(chain.previousTo)` (empty before the first point), which the coordinator reads from the

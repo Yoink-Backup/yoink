@@ -1,0 +1,1 @@
+- A point records its capture steps' string outputs in its manifest (short words only), and its restore, verify and into steps read them as `$(point.outputs.<name>)`, which was unbound outside the capture before.

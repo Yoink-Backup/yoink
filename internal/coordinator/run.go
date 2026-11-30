@@ -1303,6 +1303,20 @@ func (r *Runner) seal(ctx context.Context, backup *unstructured.Unstructured, da
 		return err
 	}
 	data := map[string]string{"catalog.json": string(catalog), "evidence.json": string(rawEvidence), "compression.json": string(rawCompression)}
+	// the capture's string outputs, which the manifest records for the point's restores (repository.OutputCheckPrefix)
+	captured := map[string]string{}
+	for _, st := range status.Steps {
+		if st.Phase == "capture" && st.State == StepSucceeded {
+			maps.Copy(captured, st.Outputs)
+		}
+	}
+	if len(captured) > 0 {
+		raw, err := json.Marshal(captured)
+		if err != nil {
+			return err
+		}
+		data["outputs.json"] = string(raw)
+	}
 	if proc.Chain != nil {
 		chain, err := r.sealChain(ctx, ns, dataSet, *proc.Chain, status)
 		if err != nil {

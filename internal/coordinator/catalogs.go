@@ -52,7 +52,7 @@ func (b BrokerCatalogs) PointCatalog(ctx context.Context, namespace, dataSet, po
 	if err := json.Unmarshal(answer.Evidence, &evidence); err != nil {
 		return PointDeclarations{}, fmt.Errorf("the point's file list: %w", err)
 	}
-	return PointDeclarations{Run: answer.Run, Catalog: answer.Catalog, Evidence: evidence}, nil
+	return PointDeclarations{Run: answer.Run, Catalog: answer.Catalog, Evidence: evidence, Outputs: repository.OutputsOf(m)}, nil
 }
 
 // Chain returns a chained data set's links around a point (broker.ChainAnswer): with no point, where its newest point

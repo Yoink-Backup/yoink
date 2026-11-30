@@ -38,7 +38,7 @@ func (c catalogs) PointCatalog(_ context.Context, namespace, dataSet, point stri
 	if namespace != "shop" || dataSet != "orders" || point != c.point {
 		return PointDeclarations{}, fmt.Errorf("no point %s of %s/%s", point, namespace, dataSet)
 	}
-	return PointDeclarations{Run: "20261127t120000z", Catalog: c.raw, Evidence: []procedure.Input{dumpEvidence}}, nil
+	return PointDeclarations{Run: "20261127t120000z", Catalog: c.raw, Evidence: []procedure.Input{dumpEvidence}, Outputs: map[string]string{"nativeID": "run-7"}}, nil
 }
 
 var point = "sha256:" + strings.Repeat("5", 64)
@@ -57,8 +57,12 @@ func restoreEnv(t *testing.T) (*env, *unstructured.Unstructured, catalogs) {
 	})
 	proc := c.Procedure.DeepCopy()
 	_ = unstructured.SetNestedSlice(proc.Object, []any{
-		map[string]any{"bind": "targetWriter", "stdin": map[string]any{"artifact": "dump"}, "exec": []any{"pg_restore", "--dbname=$(target.database)"}},
+		map[string]any{"bind": "targetWriter", "stdin": map[string]any{"artifact": "dump"}, "exec": []any{"pg_restore", "--dbname=$(target.database)", "--native=$(point.outputs.nativeID)"}},
 	}, "spec", "actions", "restore")
+	// the capture reports the native run's ID, which the point records and its restores read (repository.OutputsOf)
+	capture, _, _ := unstructured.NestedSlice(proc.Object, "spec", "actions", "capture")
+	capture[0].(map[string]any)["outputs"] = map[string]any{"nativeID": map[string]any{"type": "string", "file": "/work/native-id"}}
+	_ = unstructured.SetNestedSlice(proc.Object, capture, "spec", "actions", "capture")
 	_ = unstructured.SetNestedSlice(proc.Object, []any{map[string]any{"bind": "targetWriter", "exec": []any{"psql", "-c", "select 1"}}}, "spec", "actions", "verify")
 	c.Procedure = proc
 	raw, err := json.Marshal(c)
@@ -178,6 +182,9 @@ func TestADrillFetchesStartsTheTargetRunsItsStepsAndRemovesTheTarget(t *testing.
 	plan, err := e.kube.CoreV1().ConfigMaps(ns).Get(t.Context(), restoreJob, metav1.GetOptions{})
 	if err != nil || !strings.Contains(stepPlan(plan), `"target.database":"restored"`) || !strings.Contains(stepPlan(plan), point) {
 		t.Fatalf("restore step plan must pin the target and the point: %v", err)
+	}
+	if !strings.Contains(stepPlan(plan), `"point.outputs.nativeID":"run-7"`) {
+		t.Fatalf("a restore step reads the capture outputs the point records: %s", stepPlan(plan))
 	}
 	released, _ := e.kube.BatchV1().Jobs(ns).Get(t.Context(), restoreJob, metav1.GetOptions{})
 	if *released.Spec.Suspend {
