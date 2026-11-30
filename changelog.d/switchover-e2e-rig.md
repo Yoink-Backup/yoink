@@ -1,0 +1,1 @@
+- The switchover has an end-to-end rig (`internal/switchover/e2e`, `YOINK_SWITCHOVER_E2E=1`): two k3s clusters, PostgreSQL, an object store, a DNS server and a Git server as containers, and a fresh switchover with Argo CD checked against the API servers' audit logs and the outside world's own logs, a pipeline job for changes to what a switchover runs.

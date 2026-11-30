@@ -15,9 +15,6 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/containertest"
 )
 
-// K3s is the upstream k3s image the tests' throwaway clusters run: rancher/k3s:v1.37.1-k3s1.
-const K3s = "docker.io/rancher/k3s@sha256:8d298cb81ca94e875d31e804e5aa10b56355d1d7d95d7e1ef8a8d9239f15ada0"
-
 // Cluster is a throwaway Kubernetes cluster: one k3s server container on the test's network.
 type Cluster struct {
 	t    *testing.T
@@ -45,7 +42,7 @@ func Kubernetes(t *testing.T, p *containertest.Platform, network string) *Cluste
 	}
 	args := []string{"run", "--detach", "--name", name, "--network", network, "--network-alias", name,
 		"--tmpfs", "/var/lib/rancher", "--tmpfs", "/run", "--tmpfs", "/var/run",
-		"--volume", filepath.Join(dir, "tokens.csv") + ":/tokens.csv:ro", K3s,
+		"--volume", filepath.Join(dir, "tokens.csv") + ":/tokens.csv:ro", containertest.K3s,
 		"server", "--disable-agent", "--disable-helm-controller", "--disable=traefik,metrics-server,local-storage,servicelb,coredns",
 		"--kube-apiserver-arg=token-auth-file=/tokens.csv", "--tls-san", name}
 	if out, err := exec.Command(p.Engine.Program, args...).CombinedOutput(); err != nil {

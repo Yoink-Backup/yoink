@@ -885,6 +885,44 @@ def test_a_policy_classes_each_object_by_its_first_matching_rule() -> None:
         assert policy.classify(it, categories) == want, it.ref
 
 
+def test_the_shipped_kubernetes_policy_classes_what_every_api_server_makes_as_derived() -> None:
+    policy = cs.Policy.load([json.loads((POLICIES / "kubernetes.json").read_text())])
+    automanaged = {"kube-aggregator.kubernetes.io/automanaged": "onstart"}
+    for want, it in (
+        (
+            "derived",
+            item("apiregistration.k8s.io", "apiservices", "APIService", {"metadata": {"name": "v1.apps", "labels": automanaged}}),
+        ),
+        ("derived", item("", "endpoints", "Endpoints", {"metadata": {"name": "kubernetes", "namespace": "default"}})),
+        (
+            "derived",
+            item(
+                "discovery.k8s.io",
+                "endpointslices",
+                "EndpointSlice",
+                {"metadata": {"name": "kubernetes", "namespace": "default"}},
+            ),
+        ),
+        ("derived", item("networking.k8s.io", "servicecidrs", "ServiceCIDR", {"metadata": {"name": "kubernetes"}})),
+        (
+            "derived",
+            item(
+                "certificates.k8s.io",
+                "clustertrustbundles",
+                "ClusterTrustBundle",
+                {"metadata": {"name": "kubernetes.io:kube-apiserver-serving:1e3c94b0"}},
+            ),
+        ),
+        # an aggregated API a person or a manager registered is theirs
+        (
+            cs.UNMATCHED,
+            item("apiregistration.k8s.io", "apiservices", "APIService", {"metadata": {"name": "v1beta1.metrics.k8s.io"}}),
+        ),
+        (cs.UNMATCHED, item("", "endpoints", "Endpoints", {"metadata": {"name": "kubernetes", "namespace": "app"}})),
+    ):
+        assert policy.classify(it, {}) == want, it.ref
+
+
 def test_a_policy_document_is_checked_and_the_documents_merge_in_order() -> None:
     for bad, message in (
         ({"format": "other"}, "format"),
