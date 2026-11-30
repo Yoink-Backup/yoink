@@ -1,0 +1,1 @@
+- Switchover actions for Flux under `procedures/switchover/flux`: `flux-await-ready` and `flux-diff-gate`, which fails on a protected object of a held Kustomization's inventory that its release would create anew, recreate (`spec.force`) or might prune (a source revision not applied yet); the Argo CD and Flux gates now share their protection rules in `kube.py`.

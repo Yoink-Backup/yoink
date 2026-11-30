@@ -14,6 +14,7 @@ exactly as you would write your own.
 | [`argo-cd`](./argo-cd/README.md) | `argo-await-synced`, `argo-diff-gate`, `argo-register-cluster` |
 | [`crossplane`](./crossplane/README.md) | `crossplane-await-ready`, `crossplane-external-names`, `crossplane-observe-check` |
 | [`git`](./git/README.md) | `git-commit-and-wait` |
+| [`flux`](./flux/README.md) | `flux-await-ready`, `flux-diff-gate` |
 
 ## Conventions
 
