@@ -100,7 +100,8 @@ type MaterializeJob struct {
 
 // MaterializeObjectWorkers is how many objects a materialize Job moves or checks at once: a drill reads every object of
 // a set, so its time is the set's size over what these workers read together. Each holds one part and its sealed copy.
-const MaterializeObjectWorkers = 8
+// On a set of 4943 objects (136 GB) 8 workers read 100 MB/s, 16 read 150 MB/s and 32 no more: 16 reach the link.
+const MaterializeObjectWorkers = 16
 
 // Build returns the materialize Job.
 func (m MaterializeJob) Build() (*batch.Job, error) {

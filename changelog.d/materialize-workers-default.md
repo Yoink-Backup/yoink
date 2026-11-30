@@ -1,0 +1,1 @@
+- A materialize step moves 16 objects at once by default instead of 8, where measured drills stop reading faster, and its Job's CPU follows the workers by a tenth of a CPU each instead of a quarter, with requests at half the limits instead of a quarter.

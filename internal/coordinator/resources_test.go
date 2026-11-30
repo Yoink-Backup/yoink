@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -106,5 +107,29 @@ func TestTheJobsThatMoveObjectSetsGetRoomForTheirWorkers(t *testing.T) {
 	perWorker := resource.NewQuantity(int64(MaterializeObjectWorkers)*2*repository.PartSize, resource.BinarySI)
 	if got := MaterializeResources.Limits[core.ResourceMemory]; got.Cmp(*perWorker) <= 0 {
 		t.Fatalf("the materialize's %d workers need more than %s", MaterializeObjectWorkers, perWorker)
+	}
+}
+
+// A materialize Job that names no workers moves 16 objects at once: on a set of 4943 objects (136 GB) 8 workers read
+// 100 MB/s, 16 read 150 MB/s and 32 no more. CPU follows the bytes read rather than the workers (1.1, 1.2 and 1.2
+// CPUs), memory the workers (350, 871 and 1671 MiB); the requests cover what the Job uses, the limits leave headroom.
+func TestAMaterializeJobsDefaultWorkersAndBounds(t *testing.T) {
+	if MaterializeObjectWorkers != 16 {
+		t.Fatalf("default workers %d, want 16", MaterializeObjectWorkers)
+	}
+	for _, c := range []struct {
+		workers               int
+		reqCPU, reqMem        string
+		limitCPU, limitMemory string
+	}{
+		{8, "1400m", "1Gi", "2800m", "2Gi"},
+		{16, "1800m", "1536Mi", "3600m", "3Gi"},
+		{32, "2600m", "2560Mi", "5200m", "5Gi"},
+	} {
+		want := core.ResourceRequirements{
+			Requests: core.ResourceList{core.ResourceCPU: resource.MustParse(c.reqCPU), core.ResourceMemory: resource.MustParse(c.reqMem)},
+			Limits:   core.ResourceList{core.ResourceCPU: resource.MustParse(c.limitCPU), core.ResourceMemory: resource.MustParse(c.limitMemory)},
+		}
+		sameBounds(t, fmt.Sprintf("%d workers", c.workers), MaterializeResourcesFor(c.workers), want)
 	}
 }
