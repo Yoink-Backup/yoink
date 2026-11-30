@@ -1,6 +1,6 @@
 """A fake Kubernetes API for the console's browser tests: an HTTPS server, in the test's own process, that serves the objects
 of a fixture file the way the API server does for the reads the console makes with its caller's bearer token: lists and gets
-of DataSets, Restores, Jobs and Pods, short watches, label selectors and pod logs.
+of DataSets, Restores, Switchovers, Jobs and Pods, short watches, label selectors and pod logs.
 
 It answers only what the console asks and refuses the rest with the API server's Status errors, so a test sees the console's
 own handling of 401, 403 and 404. A token may be limited to some namespaces, like a namespace-only operator whose role
@@ -41,6 +41,7 @@ RESOURCES = {
     ("v1", "Event"): "events",
     ("archive.yoink-backup.org/v1alpha1", "StepLog"): "steplogs",
     ("archive.yoink-backup.org/v1alpha1", "RecoveryPoint"): "recoverypoints",
+    ("backup.yoink-backup.org/v1alpha2", "Switchover"): "switchovers",
 }
 # /api/v1/... or /apis/<group>/<version>/..., then [namespaces/<namespace>/]<resource>[/<name>[/<subresource>]]
 PATH = re.compile(
