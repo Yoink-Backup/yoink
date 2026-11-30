@@ -44,7 +44,8 @@ func (c *Copier) copyReferences(ctx context.Context, cp, from placement.Copy, m 
 	for _, id := range m.References {
 		dir := m.DataSet.Prefix() + "objects/" + id + "/"
 		for _, key := range src.below(dir) {
-			if !dst.has(key) {
+			// an object's parts; its record serves only a seal's retry in the capture site
+			if repository.IsObjectKey(key) && !dst.has(key) {
 				keys = append(keys, key)
 			}
 		}

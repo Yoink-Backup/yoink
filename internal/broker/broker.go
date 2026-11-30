@@ -113,6 +113,9 @@ type BeginAnswer struct {
 	Recipients []string `json:"recipients"`
 	PartSize   int      `json:"partSize"`
 	ChunkKey   []byte   `json:"chunkKey"`
+	// ObjectKey is the namespace's key of its stored objects' IDs (repository.ObjectIDKey), from which a seal derives
+	// the ID of each object it stores, so a retry finds the objects an unsealed attempt wrote (Stored).
+	ObjectKey []byte `json:"objectKey"`
 }
 
 // Upload asks for the grant of one object of a run.
@@ -178,7 +181,7 @@ func refuse(status int, reason string, format string, args ...any) error {
 	return &refusal{status, reason, fmt.Errorf(format, args...)}
 }
 
-// Handler is the broker's HTTP API: POST /v1/begin, /v1/upload, /v1/uploads, /v1/read, /v1/objects, /v1/catalog, /v1/drill/identity and /v1/drill/record (the drill); GET /v1/recipients (the copier), /healthz.
+// Handler is the broker's HTTP API: POST /v1/begin, /v1/upload, /v1/uploads, /v1/stored, /v1/read, /v1/objects, /v1/catalog, /v1/drill/identity and /v1/drill/record (the drill); GET /v1/recipients (the copier), /healthz.
 func (s *Server) Handler(reg *metrics.Registry) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
@@ -188,6 +191,7 @@ func (s *Server) Handler(reg *metrics.Registry) http.Handler {
 	mux.HandleFunc("POST /v1/begin", handle(s, s.begin))
 	mux.HandleFunc("POST /v1/upload", handle(s, s.upload))
 	mux.HandleFunc("POST /v1/uploads", handle(s, s.uploads))
+	mux.HandleFunc("POST /v1/stored", handle(s, s.stored))
 	mux.HandleFunc("POST /v1/read", handle(s, s.read))
 	mux.HandleFunc("POST /v1/objects", handle(s, s.objects))
 	mux.HandleFunc("POST /v1/catalog", s.catalog)
@@ -218,7 +222,7 @@ func handle[In, Out any](s *Server, f func(context.Context, string, In) (Out, er
 			}
 			ctx := r.Context()
 			switch {
-			case account == SealWorker && s.Sealable != nil && (kind == "begin" || kind == "upload" || kind == "uploads" || kind == "read"):
+			case account == SealWorker && s.Sealable != nil && (kind == "begin" || kind == "upload" || kind == "uploads" || kind == "read" || kind == "stored"):
 				ctx = context.WithValue(ctx, sealWorkerContextKey{}, true)
 			case account == FetchWorker && s.Fetchable != nil && (kind == "read" || kind == "objects"):
 				ctx = context.WithValue(ctx, fetchWorkerContextKey{}, true)
@@ -333,11 +337,15 @@ func (s *Server) begin(ctx context.Context, namespace string, in Begin) (BeginAn
 	if err != nil {
 		return BeginAnswer{}, err
 	}
+	objectKey, err := repository.ObjectIDKey(master, s.Config.Cluster, namespace)
+	if err != nil {
+		return BeginAnswer{}, err
+	}
 	run := repository.NewRun(s.Now())
 	s.Log.Info("begin", "dataSet", d.String(), "run", run)
 	return BeginAnswer{
 		Cluster: s.Config.Cluster, Namespace: namespace, Run: run, PartSize: s.Config.PartSize,
-		Recipients: append(append([]string(nil), s.Config.Escrow...), id.Recipient().String()), ChunkKey: chunkKey,
+		Recipients: append(append([]string(nil), s.Config.Escrow...), id.Recipient().String()), ChunkKey: chunkKey, ObjectKey: objectKey,
 	}, nil
 }
 
@@ -417,11 +425,16 @@ func (s *Server) uploadGrant(d repository.DataSet, run string, o UploadObject) (
 	}
 	bucket := s.Config.BackupBucket
 	key, err := d.ObjectKey(run, o.Name)
-	if repository.IsObjectPartName(o.Name) {
+	switch {
+	case repository.IsObjectPartName(o.Name):
 		// an object of one of the point's object sets or a chunk, outside its runs, in the objects repository
 		// (objects.go); the run's freshness bounds the grant
 		bucket = s.Config.ObjectBucket
 		key, err = d.ObjectPartKey(o.Name)
+	case repository.IsObjectRecordName(o.Name):
+		// the record of a stored object, written after its last part, beside its parts
+		bucket = s.Config.ObjectBucket
+		key, err = d.ObjectRecordKey(strings.Split(o.Name, "/")[1])
 	}
 	if err != nil {
 		return store.Grant{}, refuse(http.StatusBadRequest, "name", "%v", err)

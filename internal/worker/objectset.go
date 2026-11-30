@@ -133,6 +133,10 @@ func (j *Job) storeObjectSets(ctx context.Context, begin broker.BeginAnswer, rec
 	if err != nil {
 		return nil, at("objects", err)
 	}
+	objects, err := j.newObjectStore(begin, recipients, runStart)
+	if err != nil {
+		return nil, at("objects", err)
+	}
 	out := make([]storedSet, 0, len(sets))
 	for _, set := range sets {
 		inventory, err := readInventory(root, set.Inventory)
@@ -173,10 +177,11 @@ func (j *Job) storeObjectSets(ctx context.Context, begin broker.BeginAnswer, rec
 			if !ok || !o.Reusable(runStart) || (want.VersionID == nullVersion && !o.LastModified.Equal(nullModified)) {
 				// a key may name data: no error names one
 				v := store.Version{Key: want.Key, VersionID: want.VersionID, LastModified: nullModified}
-				if o, err = j.storeObject(ctx, src, set.Source.Bucket, begin, recipients, v); err != nil {
+				var reused bool
+				if o, reused, err = objects.put(ctx, src, set.Source.Bucket, v, *want.Size, want.SHA256); err != nil {
 					return at("objects", fmt.Errorf("an object of set %s: %w", set.Artifact, store.Keyless(err)))
 				}
-				if want.VersionID == nullVersion {
+				if !reused && want.VersionID == nullVersion {
 					// written again while it was read: the copy may be of neither write
 					after, err := j.nullVersion(ctx, src, set.Source.Bucket, want)
 					if err != nil && !errors.Is(err, errChanged) {
@@ -186,7 +191,7 @@ func (j *Job) storeObjectSets(ctx context.Context, begin broker.BeginAnswer, rec
 						return mismatch
 					}
 				}
-				fresh[i] = true
+				fresh[i] = !reused
 			} else if o.Metadata == nil {
 				// a copy stored before the seal kept metadata: the version's metadata, which never changes, from its source
 				h, err := src.HeadVersion(ctx, set.Source.Bucket, want.Key, want.VersionID)

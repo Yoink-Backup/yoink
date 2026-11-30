@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash"
@@ -11,6 +12,7 @@ import (
 	"maps"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"filippo.io/age"
@@ -124,29 +126,154 @@ func (b BucketSource) client() *s3.Client {
 	return s3.New(b.Region, func(bucket string) string { return endpoint + "/" + bucket }, store.Credentials{AccessKey: b.AccessKey, SecretKey: b.SecretKey})
 }
 
-// storeObject stores one version of an object of bucket under a new ID in the objects repository: its parts encrypted,
-// each written once.
-func (j *Job) storeObject(ctx context.Context, src *s3.Client, bucket string, begin broker.BeginAnswer, recipients []age.Recipient, v store.Version) (repository.BucketObject, error) {
+// objectAttempts is how many derived IDs a seal tries for one version before it names its copy at random: a later
+// attempt's ID serves when an earlier one's parts exist without a record or its record does not match.
+const objectAttempts = 4
+
+// objectStore stores the versions of a seal's object sets in the objects repository, each under an ID derived from the
+// namespace's object key (repository.DerivedObjectID), and reuses a copy an earlier, unsealed attempt completed. Its
+// grants and its questions to the broker go a batch at a time, shared by the object workers.
+type objectStore struct {
+	job        *Job
+	begin      broker.BeginAnswer
+	recipients []age.Recipient
+	runStart   time.Time
+	grants     *batcher[broker.UploadObject, store.Grant]
+	stored     *batcher[string, broker.StoredObject]
+
+	mu       sync.Mutex
+	identity *age.X25519Identity
+}
+
+// batchWait is how long an object worker's request waits for the others' to join its batch.
+const batchWait = 20 * time.Millisecond
+
+func (j *Job) newObjectStore(begin broker.BeginAnswer, recipients []age.Recipient, runStart time.Time) (*objectStore, error) {
+	if len(begin.ObjectKey) == 0 {
+		return nil, errors.New("the broker named no object key")
+	}
+	s := &objectStore{job: j, begin: begin, recipients: recipients, runStart: runStart}
+	s.grants = &batcher[broker.UploadObject, store.Grant]{max: broker.MaxUploads, wait: batchWait, flush: s.askGrants}
+	s.stored = &batcher[string, broker.StoredObject]{max: broker.MaxUploads, wait: batchWait, flush: s.askStored}
+	return s, nil
+}
+
+// askGrants asks the broker for one batch of upload grants.
+func (s *objectStore) askGrants(ctx context.Context, objects []broker.UploadObject) (map[broker.UploadObject]store.Grant, error) {
+	var answer broker.UploadsAnswer
+	req := broker.Uploads{DataSet: s.job.DataSet, Run: s.begin.Run, Objects: objects}
+	if err := s.job.Broker.Post(ctx, "/v1/uploads", req, &answer, answerLimit); err != nil {
+		return nil, err
+	}
+	out := make(map[broker.UploadObject]store.Grant, len(objects))
+	for _, o := range objects {
+		g, ok := answer.Grants[o.Name]
+		if !ok {
+			return nil, errors.New("the broker granted no upload of a stored object's part")
+		}
+		out[o] = g
+	}
+	return out, nil
+}
+
+// askStored asks the broker what the objects repository holds of one batch of IDs, and keeps the namespace's identity
+// that opens their records.
+func (s *objectStore) askStored(ctx context.Context, ids []string) (map[string]broker.StoredObject, error) {
+	var answer broker.StoredAnswer
+	if err := s.job.Broker.Post(ctx, "/v1/stored", broker.Stored{DataSet: s.job.DataSet, Run: s.begin.Run, IDs: ids}, &answer, answerLimit); err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		if _, ok := answer.Objects[id]; !ok {
+			return nil, errors.New("the broker said nothing of a stored object")
+		}
+	}
+	identity, err := repository.ReadIdentity(answer.Identity)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	s.identity = identity
+	s.mu.Unlock()
+	return answer.Objects, nil
+}
+
+// put stores one version of bucket, or references the complete copy an earlier attempt stored of it in this epoch,
+// and says which. want is the version as the inventory names it: a reused copy must have its size and, where it names
+// one, its SHA-256.
+func (s *objectStore) put(ctx context.Context, src *s3.Client, bucket string, v store.Version, size int64, sha string) (repository.BucketObject, bool, error) {
+	version := repository.ObjectVersion{DataSet: s.job.DataSet, Key: v.Key, VersionID: v.VersionID, LastModified: v.LastModified}
+	for attempt := range objectAttempts {
+		id := repository.DerivedObjectID(s.begin.ObjectKey, version, s.runStart, attempt)
+		held, err := s.stored.do(ctx, id)
+		if err != nil {
+			return repository.BucketObject{}, false, err
+		}
+		if held.Record != nil {
+			if o, ok := s.complete(held.Record, id, v, size, sha); ok {
+				return o, true, nil
+			}
+			continue
+		}
+		if held.Used {
+			// parts of an attempt that stopped before its record: not proven complete, and their names are taken
+			continue
+		}
+		o, err := s.store(ctx, src, bucket, v, id)
+		return o, false, err
+	}
+	o, err := s.store(ctx, src, bucket, v, repository.NewObjectID())
+	return o, false, err
+}
+
+// complete opens a stored object's record and says whether it proves a complete copy of v that this run may reference:
+// the same ID, version and write, the inventory's size and SHA-256, parts named as its own, and stored recently enough.
+func (s *objectStore) complete(record []byte, id string, v store.Version, size int64, sha string) (repository.BucketObject, bool) {
+	s.mu.Lock()
+	identity := s.identity
+	s.mu.Unlock()
+	plain, err := repository.Open(record, identity)
+	if err != nil {
+		return repository.BucketObject{}, false
+	}
+	var o repository.BucketObject
+	if json.Unmarshal(plain, &o) != nil {
+		return repository.BucketObject{}, false
+	}
+	if o.ID != id || o.Key != v.Key || o.SourceVersion != v.VersionID || !o.LastModified.Equal(v.LastModified) ||
+		o.Size != size || (sha != "" && o.SHA256 != sha) || len(o.Parts) == 0 || !o.Reusable(s.runStart) {
+		return repository.BucketObject{}, false
+	}
+	for i, p := range o.Parts {
+		if p.Name != repository.ObjectPartName(id, i) || p.VersionID == "" {
+			return repository.BucketObject{}, false
+		}
+	}
+	return o, true
+}
+
+// store stores one version of bucket under id in the objects repository: its parts encrypted, each written once, then
+// its record, which proves it complete to a later attempt.
+func (s *objectStore) store(ctx context.Context, src *s3.Client, bucket string, v store.Version, id string) (repository.BucketObject, error) {
 	body, h, err := src.OpenVersionHeaders(ctx, bucket, v.Key, v.VersionID)
 	if err != nil {
 		return repository.BucketObject{}, err
 	}
 	defer body.Close()
-	id := repository.NewObjectID()
 	// each part's lock runs from its own write: the time before the first part's bounds them all
-	written := j.Now()
+	written := s.job.Now()
 	versions := map[string]string{}
 	upload := func(ctx context.Context, name string, data []byte) error {
 		var n int
 		if _, err := fmt.Sscanf(name, "data/%05d.age", &n); err != nil {
 			return fmt.Errorf("part %q", name)
 		}
-		version, err := j.uploadObjectPart(ctx, begin, repository.ObjectPartName(id, n), data)
+		version, err := s.upload(ctx, repository.ObjectPartName(id, n), data)
 		versions[name] = version
 		return err
 	}
 	whole := sha256.New()
-	payload, err := repository.Write(ctx, io.TeeReader(body, whole), recipients, upload, begin.PartSize, objectFormat)
+	payload, err := repository.Write(ctx, io.TeeReader(body, whole), s.recipients, upload, s.begin.PartSize, objectFormat)
 	if err != nil {
 		return repository.BucketObject{}, err
 	}
@@ -157,19 +284,29 @@ func (j *Job) storeObject(ctx context.Context, src *s3.Client, bucket string, be
 	for i, p := range payload.Parts {
 		o.Parts = append(o.Parts, repository.ObjectPart{Name: repository.ObjectPartName(id, i), VersionID: versions[p.Name], Size: p.Size, SHA256: p.SHA256})
 	}
+	record, err := json.Marshal(o)
+	if err != nil {
+		return repository.BucketObject{}, err
+	}
+	sealed, err := repository.Seal(record, s.recipients)
+	if err != nil {
+		return repository.BucketObject{}, err
+	}
+	if _, err := s.upload(ctx, repository.ObjectRecordName(id), sealed); err != nil {
+		return repository.BucketObject{}, err
+	}
 	return o, nil
 }
 
-// uploadObjectPart writes one sealed part of an object under the data set's place in the objects repository, once, and
-// returns the version the write made, by which a restore reads it.
-func (j *Job) uploadObjectPart(ctx context.Context, begin broker.BeginAnswer, part string, sealed []byte) (string, error) {
-	var g store.Grant
+// upload writes one sealed object of the objects repository, once, with a grant of a batch, and returns the version the
+// write made, by which a restore reads it.
+func (s *objectStore) upload(ctx context.Context, name string, sealed []byte) (string, error) {
 	sums := store.SumsOf(sealed)
-	req := broker.Upload{DataSet: j.DataSet, Run: begin.Run, Name: part, SHA256: sums.SHA256, MD5: sums.MD5}
-	if err := j.Broker.Post(ctx, "/v1/upload", req, &g, answerLimit); err != nil {
+	g, err := s.grants.do(ctx, broker.UploadObject{Name: name, SHA256: sums.SHA256, MD5: sums.MD5})
+	if err != nil {
 		return "", err
 	}
-	return j.putGranted(ctx, g, part, sealed)
+	return s.job.putGranted(ctx, g, name, sealed)
 }
 
 // putGranted writes one sealed part with its grant and returns the version the write made.

@@ -72,13 +72,16 @@ type ObjectPart struct {
 }
 
 // A bucket data set stores each version of a source object under objects/<id>/<part> of its place in the
-// objects repository, once per reuse window (ReuseDays), where id is random and of no meaning: a run's plaintext manifest
-// lists the IDs it references (References), which the copier copies to the second region before the run's manifest, so
-// no name may tell what an object holds. A run's index, its payload, maps the source's keys and versions to these
+// objects repository, once per reuse window (ReuseDays), where id is random (a chunk) or derived under the namespace's
+// key (an object set's object, DerivedObjectID) and of no meaning: a run's plaintext manifest lists the IDs it
+// references (References), which the copier copies to the second region before the run's manifest, so no name may
+// tell what an object holds. A run's index, its payload, maps the source's keys and versions to these
 // objects.
 var (
-	objectPartRE = regexp.MustCompile(`^objects/[0-9a-f]{32}/\d{5}\.age$`)
-	objectKeyRE  = regexp.MustCompile(`/objects/([0-9a-f]{32})/\d{5}\.age$`)
+	objectPartRE   = regexp.MustCompile(`^objects/[0-9a-f]{32}/\d{5}\.age$`)
+	objectRecordRE = regexp.MustCompile(`^objects/[0-9a-f]{32}/record\.age$`)
+	objectIDRE     = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	objectKeyRE    = regexp.MustCompile(`/objects/([0-9a-f]{32})/\d{5}\.age$`)
 )
 
 // NewObjectID is a random object ID: 128 bits, hex.
@@ -103,6 +106,28 @@ func (d DataSet) ObjectPartKey(name string) (string, error) {
 		return "", fmt.Errorf("%q is no part objects/<id>/<nnnnn>.age", name)
 	}
 	return d.Prefix() + name, nil
+}
+
+// ObjectRecordName is the name of a stored object's record within its data set's place: its BucketObject, encrypted to
+// the run's recipients, which a seal writes after the object's last part, so a record proves the object complete to
+// a later attempt that derives the same ID (DerivedObjectID). No restore reads it.
+func ObjectRecordName(id string) string { return "objects/" + id + "/record.age" }
+
+// IsObjectRecordName says whether name is a stored object's record within a place: objects/<id>/record.age.
+func IsObjectRecordName(name string) bool { return objectRecordRE.MatchString(name) }
+
+// IsObjectID says whether id is an object ID: 32 lower-case hex digits.
+func IsObjectID(id string) bool { return objectIDRE.MatchString(id) }
+
+// ObjectRecordKey is the key of a stored object's record: objects/<id>/record.age within the data set's place.
+func (d DataSet) ObjectRecordKey(id string) (string, error) {
+	if err := d.Validate(); err != nil {
+		return "", err
+	}
+	if !IsObjectID(id) {
+		return "", fmt.Errorf("%q is no object ID", id)
+	}
+	return d.Prefix() + ObjectRecordName(id), nil
 }
 
 // ObjectIDOf is the object ID of an object part's key, false for any other key.

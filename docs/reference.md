@@ -15,6 +15,7 @@ class, locked in compliance mode, which is also its catalog (`internal/repositor
 <cluster>/<namespace>/<data set>/backups/<yyyy>/<mm>/<dd>/<run>/manifest.json     written last: what the backup is
 <cluster>/<namespace>/<data set>/records/<drill|restore>/<yyyy>/<mm>/<dd>/<run>.json
 <cluster>/<namespace>/<data set>/objects/<id>/<nnnnn>.age                          in the objects repository: chunks and object set objects
+<cluster>/<namespace>/<data set>/objects/<id>/record.age                           an object set object's record, written after its last part
 ```
 
 A run is named after its start in UTC (`20261124t101500z`). A backup counts once its manifest exists; nothing is ever
@@ -309,9 +310,10 @@ each. It answers:
 
 | Request | Answer |
 | --- | --- |
-| `POST /v1/begin` | for a seal of a `Backup` that finished its capture: the run's ID, the recipients (the escrow key and the namespace's), the part size and the namespace's chunker key |
+| `POST /v1/begin` | for a seal of a `Backup` that finished its capture: the run's ID, the recipients (the escrow key and the namespace's), the part size and the namespace's chunker and object keys |
 | `POST /v1/upload` | for a seal: one presigned PUT of a part or the manifest under the data set's place in the in-region repository (an object part of the point's object sets in the objects repository), signing `x-amz-checksum-sha256` and `If-None-Match: *`, never `Content-MD5`; only for a run of the last day |
-| `POST /v1/uploads` | for a seal: the same grants for up to 64 objects of the run in one request, which the seal asks for its chunks a batch at a time |
+| `POST /v1/uploads` | for a seal: the same grants for up to 64 objects of the run in one request, which the seal asks for its chunks and its object sets' parts and records a batch at a time |
+| `POST /v1/stored` | for a seal of its current run: for up to 64 derived object IDs, each one's record in the objects repository, or whether its first part exists without one, and the namespace's key, which opens the records |
 | `POST /v1/read` | for a seal its data set's newest point, whose chunks and object sets it may reuse; for a fetch the point an open `Restore` names: the manifest, a presigned GET per part and the namespace's key |
 | `POST /v1/objects` | for a fetch: a presigned GET per part of the chunks and objects the point its open `Restore` names references, in the objects repository (`--object-bucket`), by version, and the namespace's key |
 
@@ -848,6 +850,14 @@ a rollout's health check can require a recent pass.
   capture binding that reads that input (files `endpoint`, `region`, `bucket`, `access-key-id`, `secret-access-key`),
   stores each version in the objects repository like a bucket data set's object, or references the copy of the
   previous point while it is within the reuse window, and fails on a size or SHA-256 that differs from the inventory.
+  A stored object's ID derives from the namespace's object key (HKDF-SHA-256 from the restore master, like the chunker's
+  key), the data set, the version and its 28-day epoch (`repository.DerivedObjectID`), so the names tell nothing
+  without the key. After an object's last part the seal writes its record `objects/<id>/record.age` (its index entry,
+  encrypted to the point's recipients); a later attempt that derives the same ID asks the broker what is stored
+  (`POST /v1/stored`) and references a copy whose record matches the inventory's size and SHA-256 and is within the
+  reuse window, so a seal that stopped, failed or met a rollout is not stored again; parts without a record are no
+  complete copy, and the attempt stores the version anew under the next derived ID. The parts' and the records' grants
+  go a batch of up to 64 at a time (`POST /v1/uploads`), shared by the object workers.
   It moves four objects at once (`worker.DefaultObjectWorkers`), each one part at a time: the workers bound what they
   hold in memory, and its Job gets `ObjectSetTransferResources` (requests 250m CPU and 512 MiB, limits 2 CPUs and 1 GiB)
   instead of a plain seal's. A materialize moves eight objects at once (`MaterializeObjectWorkers`), or as many
