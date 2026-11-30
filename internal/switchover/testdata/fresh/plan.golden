@@ -1,0 +1,84 @@
+SwitchoverPlan cluster-a-to-cluster-b-drill (fresh): cluster-a -> cluster-b
+digest sha256:68bfc4165f337a2ee37efb77d074f3ff78f4c11930a577b45597d409afabc3aa
+
+repositories:
+  site-a: region-a/backups-a, objects region-a/backups-a-objects at https://s3.region-a.example.com
+  site-b: region-b/backups-a, objects region-b/backups-a-objects at https://s3.region-b.example.com
+
+bindings:
+  sourceApi            kubernetes-api           --bind (optional)
+  targetApi            kubernetes-api           output api of provision.kubeconfig
+  repositoryReader     s3-key                   --bind
+  restoreMaster        restore-master           --bind
+  cloud                cloud-credentials        --bind
+  forge                git-token                --bind
+
+object policy (unmatched: fail):
+  /procedure/policy-base.json
+  /procedure/policy-kubernetes.json
+  /procedure/policy-argo-cd.json
+  /procedure/policy-helm.json
+  /procedure/policy-crossplane.json
+  policy-hosting.yaml
+
+data:
+  shop/orders -> shop/orders (point latest, via cluster)
+  shop/images -> shop/images (point latest, via cluster)
+  unmapped source data sets: skip
+
+provision:
+  1. definition-applied           action forge-pipeline-await, network default (undo: none)
+  2. kubeconfig                   action cluster-kubeconfig, network default (undo: none)
+  3. apps-synced                  action argo-await-synced, network default (undo: none)
+  4. stores-ready                 action crossplane-await-ready, network default (undo: none)
+  5. datasets-registered          action wait-condition, network default (undo: none)
+
+restore:
+  1. objects                      restore of cluster-state/cluster-state, point latest (undo: none)
+  2. objects-verified             verify of cluster-state/cluster-state, point latest (undo: none)
+  3. data                         restore every pair of spec.data.map (undo: none)
+
+precheck:
+  1. no-shared-external-names     compare of cluster-state/cluster-state, point latest, expect=--expect disjoint (undo: none)
+  2. apps-still-synced            action argo-await-synced, network default (undo: none)
+  3. shop-up                      action wait-rollouts, network default (undo: none)
+
+activate:
+  1. nothing-to-switch            a person confirms (undo: -)
+
+verify:
+  1. shop-answers                 action smoke-http in the target cluster (undo: none)
+  2. stamped-objects-untouched    verify of cluster-state/cluster-state, point latest, checks=--stamp-check (undo: none)
+  3. first-backups                action wait-condition, network default (undo: none)
+
+confirmations:
+  activate.nothing-to-switch: A drill moves no traffic. Confirm to go on to the checks.
+  before the first step of freeze (the first write to the source)
+  before every procedure step of the action release (a wave of the restored objects starts acting)
+  before retire and discard
+
+steps without an undo:
+  provision.definition-applied
+  provision.kubeconfig
+  provision.apps-synced
+  provision.stores-ready
+  provision.datasets-registered
+  restore.objects
+  restore.objects-verified
+  restore.data
+  precheck.no-shared-external-names
+  precheck.apps-still-synced
+  precheck.shop-up
+  verify.shop-answers
+  verify.stamped-objects-untouched
+  verify.first-backups
+
+bindings to give with --bind:
+  sourceApi
+  repositoryReader
+  restoreMaster
+  cloud
+  forge
+
+problems:
+  none

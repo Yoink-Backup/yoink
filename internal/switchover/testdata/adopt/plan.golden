@@ -1,0 +1,99 @@
+SwitchoverPlan prod-to-new-zone (adopt): prod -> prod
+digest sha256:1735ffea9762203d24ae74547c227250a299d4fbf869bf75c4a608d57b2d2c72
+
+repositories:
+  site-a: region-a/backups-prod, objects region-a/backups-prod-objects at https://s3.region-a.example.com
+
+bindings:
+  sourceApi            kubernetes-api           --bind
+  targetApi            kubernetes-api           output api of provision.cluster
+  cloud                cloud-credentials        --bind
+  forge                git-token                --bind
+  repositoryReader     s3-key                   --bind
+
+object policy (unmatched: carry):
+  /procedure/policy-base.json
+  /procedure/policy-flux.json
+  /procedure/policy-helm.json
+  /procedure/policy-crossplane.json
+  /procedure/policy-cert-manager.json
+
+data:
+  search/index-volume -> search/index-volume (point final, via cluster)
+  unmapped source data sets: skip
+
+provision:
+  1. plan-cluster                 action tofu-plan, network default (undo: none)
+  2. cluster                      action tofu-apply-plan, network default (undo: none, confirmed before)
+
+restore:
+  1. objects-cold                 restore of cluster-state/cluster-state, point latest (undo: none)
+
+precheck:
+  1. target-is-cold               verify of cluster-state/cluster-state, point latest, checks=--expect-cold (undo: none)
+  2. external-names-match         compare of cluster-state/cluster-state, point latest, expect=--expect subset (undo: none)
+  3. definition-names-new-cluster action flux-diff-gate, network default (undo: none)
+
+freeze:
+  1. freeze-source                freeze of cluster-state/cluster-state, point latest (undo: release from the objects' record)
+  2. final-points                 final backups of cluster-state/cluster-state, search/index-volume (undo: none)
+  3. source-platform-dormant      freeze of cluster-state/cluster-state, point final, only=--only platform (undo: release from the objects' record)
+  4. objects-final-round          reconcile of cluster-state/cluster-state, point final (undo: none)
+
+activate:
+  1. volumes                      restore every pair of spec.data.map (undo: none)
+  2. release-stores               release of cluster-state/cluster-state, point final, waves=--wave stores (undo: none, confirmed before)
+  3. stores-observed              action crossplane-observe-check, network default (undo: none)
+  4. release-side-effects         release of cluster-state/cluster-state, point final, waves=--wave side-effects (undo: none)
+  5. names-moved                  action dns-await, network default (undo: none)
+  6. release-apps                 release of cluster-state/cluster-state, point final, waves=--wave apps (undo: none)
+  7. release-flux                 release of cluster-state/cluster-state, point final, waves=--wave config-management (undo: none, confirmed before)
+
+verify:
+  1. flux-ready                   action flux-await-ready, network default (undo: none)
+
+retire:
+  1. plan-destroy                 action tofu-destroy-plan, network default (undo: none)
+  2. destroy                      action tofu-apply-plan, network default (undo: none, confirmed before)
+
+rollback:
+  1. unfreeze-source              release of cluster-state/cluster-state, point latest (undo: none)
+
+confirmations:
+  provision.cluster: before the step
+  activate.release-stores: before the step
+  activate.release-flux: before the step
+  retire.destroy: before the step
+  before the first step of freeze (the first write to the source)
+  before every procedure step of the action release (a wave of the restored objects starts acting)
+  before retire and discard
+
+steps without an undo:
+  provision.plan-cluster
+  provision.cluster
+  restore.objects-cold
+  precheck.target-is-cold
+  precheck.external-names-match
+  precheck.definition-names-new-cluster
+  freeze.final-points
+  freeze.objects-final-round
+  activate.volumes
+  activate.release-stores
+  activate.stores-observed
+  activate.release-side-effects
+  activate.names-moved
+  activate.release-apps
+  activate.release-flux
+  verify.flux-ready
+  retire.plan-destroy
+  retire.destroy
+  rollback.unfreeze-source
+
+bindings to give with --bind:
+  sourceApi
+  cloud
+  forge
+  repositoryReader
+
+problems:
+  none

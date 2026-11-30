@@ -1,0 +1,178 @@
+# A planned move of cluster prod to a new cluster in another zone: the databases and buckets are managed resources
+# outside the cluster and stay; the target takes them over.
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverPlan
+metadata:
+  name: prod-to-new-zone
+spec:
+  mode: adopt
+  source:
+    cluster: prod
+    apiBinding: sourceApi
+    clusterState: {dataSet: cluster-state/cluster-state}
+  target:
+    cluster: prod
+    apiBinding: targetApi
+  repositories:
+    - {site: site-a, bucket: region-a/backups-prod, objectBucket: region-a/backups-prod-objects, endpoint: https://s3.region-a.example.com}
+  bindings:
+    - {name: sourceApi, formatRef: kubernetes-api}
+    - {name: targetApi, formatRef: kubernetes-api, from: {phase: provision, step: cluster, output: api}}
+    - {name: cloud, formatRef: cloud-credentials}
+    - {name: forge, formatRef: git-token}
+    - {name: repositoryReader, formatRef: s3-key}
+  objects:
+    policy:
+      - /procedure/policy-base.json
+      - /procedure/policy-flux.json
+      - /procedure/policy-helm.json
+      - /procedure/policy-crossplane.json
+      - /procedure/policy-cert-manager.json
+    unmatched: carry
+  data:
+    via: cluster
+    defaults: {point: final}
+    map:
+      - {from: search/index-volume, to: search/index-volume}
+    unmapped: skip
+  phases:
+    provision:
+      steps:
+        - name: plan-cluster
+          type: action
+          actionRef: tofu-plan
+          with: {repository: https://git.example.com/platform/infrastructure.git, dir: clusters/prod-b, out: cluster.tfplan}
+          bind: {cloud: cloud, forge: forge}
+          network: default
+        - name: cluster
+          type: action
+          actionRef: tofu-apply-plan
+          confirm: before
+          with: {plan: cluster.tfplan}
+          bind: {cloud: cloud}
+          network: default
+    restore:
+      steps:
+        - name: objects-cold
+          type: procedure
+          dataSet: cluster-state/cluster-state
+          action: restore
+          bind: {targetWriter: targetApi}
+    precheck:
+      steps:
+        - name: target-is-cold
+          type: procedure
+          dataSet: cluster-state/cluster-state
+          action: verify
+          set: {checks: [--expect-cold]}
+          bind: {targetWriter: targetApi}
+        - name: external-names-match
+          type: procedure
+          dataSet: cluster-state/cluster-state
+          action: compare
+          set: {expect: [--expect, subset]}
+          bind: {targetWriter: targetApi}
+        - name: definition-names-new-cluster
+          type: action
+          actionRef: flux-diff-gate
+          with: {failOnClasses: [binding, identity]}
+          bind: {api: targetApi, forge: forge}
+          network: default
+    freeze:
+      steps:
+        - name: freeze-source
+          type: procedure
+          dataSet: cluster-state/cluster-state
+          action: freeze
+          bind: {targetWriter: sourceApi}
+        - name: final-points
+          type: backup
+          dataSets: [cluster-state/cluster-state, search/index-volume]
+          final: true
+        - name: source-platform-dormant
+          type: procedure
+          dataSet: cluster-state/cluster-state
+          point: final
+          action: freeze
+          set: {only: [--only, platform]}
+          bind: {targetWriter: sourceApi}
+        - name: objects-final-round
+          type: procedure
+          dataSet: cluster-state/cluster-state
+          point: final
+          action: reconcile
+          bind: {targetWriter: targetApi}
+    activate:
+      steps:
+        - name: volumes
+          type: data
+        - name: release-stores
+          type: procedure
+          dataSet: cluster-state/cluster-state
+          point: final
+          action: release
+          set: {waves: [--wave, stores]}
+          confirm: before
+          bind: {targetWriter: targetApi}
+        - name: stores-observed
+          type: action
+          actionRef: crossplane-observe-check
+          bind: {api: targetApi}
+          network: default
+        - name: release-side-effects
+          type: procedure
+          dataSet: cluster-state/cluster-state
+          point: final
+          action: release
+          set: {waves: [--wave, side-effects]}
+          bind: {targetWriter: targetApi}
+        - name: names-moved
+          type: action
+          actionRef: dns-await
+          with: {names: [app.example.com], expectFrom: targetIngress, resolvers: [192.0.2.53]}
+          bind: {api: targetApi}
+          network: default
+        - name: release-apps
+          type: procedure
+          dataSet: cluster-state/cluster-state
+          point: final
+          action: release
+          set: {waves: [--wave, apps]}
+          bind: {targetWriter: targetApi}
+        - name: release-flux
+          type: procedure
+          dataSet: cluster-state/cluster-state
+          point: final
+          action: release
+          set: {waves: [--wave, config-management]}
+          confirm: before
+          bind: {targetWriter: targetApi}
+    verify:
+      steps:
+        - name: flux-ready
+          type: action
+          actionRef: flux-await-ready
+          bind: {api: targetApi}
+          network: default
+    retire:
+      steps:
+        - name: plan-destroy
+          type: action
+          actionRef: tofu-destroy-plan
+          with: {repository: https://git.example.com/platform/infrastructure.git, dir: clusters/prod-a, out: destroy.tfplan}
+          bind: {cloud: cloud, forge: forge}
+          network: default
+        - name: destroy
+          type: action
+          actionRef: tofu-apply-plan
+          confirm: before
+          with: {plan: destroy.tfplan}
+          bind: {cloud: cloud}
+          network: default
+    rollback:
+      steps:
+        - name: unfreeze-source
+          type: procedure
+          dataSet: cluster-state/cluster-state
+          action: release
+          bind: {targetWriter: sourceApi}
