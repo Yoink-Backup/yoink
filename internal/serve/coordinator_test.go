@@ -30,7 +30,7 @@ func TestTheCoordinatorRecordsOnlyCompletePasses(t *testing.T) {
 	now := time.Date(2026, 11, 29, 7, 0, 0, 0, time.UTC)
 	listed := map[schema.GroupVersionResource]string{
 		coordinator.Tiers: "BackupTierList", coordinator.BoundSets: "DataSetList",
-		coordinator.Backups: "BackupList", coordinator.Restores: "RestoreList",
+		coordinator.Backups: "BackupList", coordinator.Restores: "RestoreList", api.Imports: "ClusterBackupImportList",
 	}
 	for name, tc := range map[string]struct {
 		fail     string
@@ -39,6 +39,7 @@ func TestTheCoordinatorRecordsOnlyCompletePasses(t *testing.T) {
 		"every run reached":   {complete: true},
 		"runs not listed":     {fail: "backups"},
 		"restores not listed": {fail: "restores"},
+		"imports not listed":  {fail: "clusterbackupimports"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), listed)

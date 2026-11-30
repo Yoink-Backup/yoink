@@ -34,10 +34,21 @@ rewrites this file. */ -}}
   - backuptiers
   verbs:
   - get
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - clusterbackupimports
+  verbs:
+  - get
 {{- end -}}
 
 {{- define "yoink.rules.backup-broker.namespace" -}}
-[]
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - get
 {{- end -}}
 
 {{- define "yoink.rules.backup-broker.subjects" -}}
@@ -142,6 +153,19 @@ rewrites this file. */ -}}
   - backupenrollmentpolicies
   verbs:
   - list
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - clusterbackupimports
+  verbs:
+  - get
+  - list
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - clusterbackupimports/status
+  verbs:
+  - update
 - apiGroups:
   - backup.yoink-backup.org
   resources:
@@ -487,6 +511,12 @@ rewrites this file. */ -}}
   resources:
   - backupprocedures
   - clusterbackupprocedures
+  verbs:
+  - get
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - clusterbackupimports
   verbs:
   - get
 - apiGroups:

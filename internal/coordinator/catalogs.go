@@ -28,7 +28,18 @@ type BrokerCatalogs struct {
 // PointCatalog returns the point's run, catalog and file list, after checking the manifest against the point's ID and
 // the catalog and the file list against the manifest.
 func (b BrokerCatalogs) PointCatalog(ctx context.Context, namespace, dataSet, point string) (PointDeclarations, error) {
-	raw, err := b.post(ctx, "/v1/catalog", broker.CatalogRequest{Namespace: namespace, DataSet: dataSet, Point: point}, broker.MaxCatalogAnswer)
+	return b.catalog(ctx, broker.CatalogRequest{Namespace: namespace, DataSet: dataSet, Point: point})
+}
+
+// ImportCatalog returns the point of another cluster's data set through a ClusterBackupImport, checked as PointCatalog
+// checks a point of the cluster's own.
+func (b BrokerCatalogs) ImportCatalog(ctx context.Context, name, namespace, dataSet, point string) (PointDeclarations, error) {
+	return b.catalog(ctx, broker.CatalogRequest{Namespace: namespace, DataSet: dataSet, Point: point, Import: name})
+}
+
+func (b BrokerCatalogs) catalog(ctx context.Context, in broker.CatalogRequest) (PointDeclarations, error) {
+	point := in.Point
+	raw, err := b.post(ctx, "/v1/catalog", in, broker.MaxCatalogAnswer)
 	if err != nil {
 		return PointDeclarations{}, err
 	}

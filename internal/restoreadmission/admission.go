@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -16,6 +17,7 @@ import (
 	authorizationv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/client-go/dynamic"
 	authorizationclient "k8s.io/client-go/kubernetes/typed/authorization/v1"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
@@ -24,8 +26,9 @@ import (
 
 // Handler serves the admission routes for isolated, point-pinned Restores. A person may restore what they may update.
 // The scheduler (the coordinator's ServiceAccount, empty for none) requests the tiers' restore tests under its own
-// authority: drills only, which restore into a private target and never touch the live data.
-func Handler(resolve func(context.Context, string, string) (enrollment.RestoreSource, error), targets TargetResolver, reviews authorizationclient.SubjectAccessReviewInterface, requireBinding bool, scheduler string) http.Handler {
+// authority: drills only, which restore into a private target and never touch the live data. imports resolves the
+// ClusterBackupImports a Restore into from another cluster's backups names; nil refuses every such Restore.
+func Handler(resolve func(context.Context, string, string) (enrollment.RestoreSource, error), targets TargetResolver, imports ImportResolver, reviews authorizationclient.SubjectAccessReviewInterface, requireBinding bool, scheduler string) http.Handler {
 	reviewRequest := func(mutate bool) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			var review admissionv1.AdmissionReview
@@ -56,6 +59,9 @@ func Handler(resolve func(context.Context, string, string) (enrollment.RestoreSo
 				if err == nil && recorded &&
 					(scheduled || (!byScheduler && mayRestore(ctx, reviews, req, source.ResourceAttributes))) && explained(obj.spec, req.Operation) {
 					target, refused := intoTarget(ctx, obj.spec, req, source, targets, reviews)
+					if obj.spec.Import != (importRef{}) {
+						target, refused = importTarget(ctx, obj.spec, req, source, imports, reviews)
+					}
 					if refused == nil {
 						refused = refusedBeside(ctx, obj.spec, req, source, reviews)
 					}
@@ -102,6 +108,10 @@ func bindRequest(req *admissionv1.AdmissionRequest, source enrollment.RestoreSou
 	}
 	if spec.Mode == api.ModeInto {
 		expected.Target, expected.TargetUID = spec.Target, string(target.UID)
+		if spec.Import != (importRef{}) {
+			// an import restores into the DataSet's own store
+			expected.Target = api.StoreRef{APIVersion: id.APIVersion, Kind: id.Kind, Name: id.Name}
+		}
 	}
 	if req.Operation == admissionv1.Update {
 		// The authenticated updater may differ from the original requester. requestedRestore enforces immutability.
@@ -194,6 +204,13 @@ type procedureSpec struct {
 	Schedule         tierRule
 	ReplacementCheck replacementCheck
 	Stop             runStop
+	Import           importRef
+}
+
+// importRef is a Restore's import (api.RestoreImport): the ClusterBackupImport, the other cluster's data set it lists
+// and that data set's point.
+type importRef struct {
+	Name, DataSet, Point string
 }
 
 // replacementCheck is the procedure or runtime generation a replacement check's drill proves (api's
@@ -275,9 +292,13 @@ func decodeRequest(raw []byte, r *admissionv1.AdmissionRequest) (boundRequest, b
 		len(spec.RecoveryPointRef.ID) > 256 || (spec.Mode != api.ModeDrill && spec.Mode != api.ModeBeside && spec.Mode != api.ModeInto) {
 		return boundRequest{}, false
 	}
-	// a restore into another store names its target and no point, since the coordinator takes the final one first
-	into := spec.Mode == api.ModeInto
-	if into != (strings.TrimSpace(spec.RecoveryPointRef.ID) == "") || into != (spec.Target != api.StoreRef{}) {
+	// a restore into another store names its target and no point, since the coordinator takes the final one first; one
+	// from another cluster's backups names its import instead of a target, and restores into the DataSet's own store
+	into, imported := spec.Mode == api.ModeInto, spec.Import != (importRef{})
+	if into != (strings.TrimSpace(spec.RecoveryPointRef.ID) == "") || (into && !imported) != (spec.Target != api.StoreRef{}) || (imported && !into) {
+		return boundRequest{}, false
+	}
+	if imported && (len(validation.IsDNS1123Subdomain(spec.Import.Name)) != 0 || !api.ValidRecoveryPointID(spec.Import.Point) || !validDataSetPath(spec.Import.DataSet)) {
 		return boundRequest{}, false
 	}
 	return boundRequest{spec: spec, uid: string(object.Metadata.UID)}, true
@@ -314,4 +335,61 @@ func intoTarget(ctx context.Context, spec procedureSpec, req *admissionv1.Admiss
 		return enrollment.TargetStore{}, errNoTarget
 	}
 	return target, nil
+}
+
+// ImportResolver resolves a ClusterBackupImport by name: its spec and when it was created.
+type ImportResolver func(context.Context, string) (api.ImportSpec, time.Time, error)
+
+// errNoImport refuses a restore from another cluster's backups through an import its requester may not use, that does
+// not list the pair, that has expired or that is gone.
+var errNoImport = errors.New("the restore names no import its requester may use for this data set")
+
+// importTarget checks a new restore from another cluster's backups: only a person asks for it, the import exists, has not
+// expired and lists the other cluster's data set with this one, the requester may use it (verb use on its
+// clusterbackupimports object), and the DataSet's own store, which it restores into, is of a kind the procedure restores
+// into. The requester's right to update that store was checked with the DataSet. A retained request was checked when it
+// was made and keeps its stamped target.
+func importTarget(ctx context.Context, spec procedureSpec, req *admissionv1.AdmissionRequest, source enrollment.RestoreSource, imports ImportResolver, reviews authorizationclient.SubjectAccessReviewInterface) (enrollment.TargetStore, error) {
+	if req.Operation != admissionv1.Create {
+		return enrollment.TargetStore{}, nil
+	}
+	if imports == nil {
+		return enrollment.TargetStore{}, errNoImport
+	}
+	kind := enrollment.StoreType{APIVersion: source.Identity.APIVersion, Kind: source.Identity.Kind}
+	if !slices.Contains(source.IntoTargets, kind) {
+		return enrollment.TargetStore{}, enrollment.IntoRefusedError{Procedure: source.Procedure, Target: kind}
+	}
+	imp, created, err := imports(ctx, spec.Import.Name)
+	if err != nil {
+		return enrollment.TargetStore{}, errNoImport
+	}
+	if err := imp.Usable(created, time.Now()); err != nil {
+		return enrollment.TargetStore{}, fmt.Errorf("the import %s: %w", spec.Import.Name, err)
+	}
+	if !imp.Lists(spec.Import.DataSet, req.Namespace+"/"+spec.DataSetRef.Name) {
+		return enrollment.TargetStore{}, errNoImport
+	}
+	use := authorizationv1.ResourceAttributes{Verb: "use", Group: api.Group, Version: api.Version, Resource: api.Imports.Resource, Name: spec.Import.Name}
+	if !mayRestore(ctx, reviews, req, use) {
+		return enrollment.TargetStore{}, errNoImport
+	}
+	return enrollment.TargetStore{ResourceAttributes: source.ResourceAttributes, UID: source.SubjectUID}, nil
+}
+
+// validDataSetPath reports whether s is <namespace>/<name> of a data set.
+func validDataSetPath(s string) bool {
+	ns, name, ok := strings.Cut(s, "/")
+	return ok && len(validation.IsDNS1123Label(ns)) == 0 && len(validation.IsDNS1123Subdomain(name)) == 0
+}
+
+// KubeImports resolves ClusterBackupImports from the API server (the reviewer's ClusterRole: get clusterbackupimports).
+func KubeImports(dyn dynamic.Interface) ImportResolver {
+	return func(ctx context.Context, name string) (api.ImportSpec, time.Time, error) {
+		obj, err := dyn.Resource(api.Imports).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return api.ImportSpec{}, time.Time{}, err
+		}
+		return api.ImportOf(obj)
+	}
 }

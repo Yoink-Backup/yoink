@@ -20,16 +20,19 @@ const FetchWorker = "yoink-fetch"
 
 type fetchWorkerContextKey struct{}
 
-// FetchablePoints resolves the procedure-bound DataSet whose point an open Restore of the namespace asks for.
+// FetchablePoints resolves the procedure-bound DataSet whose point an open Restore of the namespace asks for, and
+// where that point lies.
 type FetchablePoints interface {
-	Fetchable(ctx context.Context, namespace, dataSet, point string) error
+	Fetchable(ctx context.Context, namespace, dataSet, point string) (Source, error)
 }
 
-// CatalogRequest asks for the frozen catalog of one procedure point.
+// CatalogRequest asks for the frozen catalog of one procedure point: of the cluster's own data set, or with Import of
+// the data set of another cluster that the import lists (Namespace and DataSet then name that data set).
 type CatalogRequest struct {
 	Namespace string `json:"namespace"`
 	DataSet   string `json:"dataSet"`
 	Point     string `json:"point"`
+	Import    string `json:"import,omitempty"`
 }
 
 // Limits of what a catalog answer carries, as stored: a manifest, a catalog and a file list. MaxCatalogAnswer bounds
@@ -92,8 +95,12 @@ func (s *Server) readPoint(ctx context.Context, namespace string, in Read) (Read
 	if err := d.Validate(); err != nil {
 		return ReadAnswer{}, refuse(http.StatusBadRequest, "name", "%v", err)
 	}
-	if err := s.fetchable(ctx, namespace, in.DataSet, in.Point); err != nil {
+	src, err := s.fetchable(ctx, namespace, in.DataSet, in.Point)
+	if err != nil {
 		return ReadAnswer{}, refuse(http.StatusForbidden, "data-set", "no open Restore of %s asks for %s: %v", d, in.Point, err)
+	}
+	if src.Import != "" {
+		return s.readImported(ctx, src, in.Point)
 	}
 	c, err := s.writer(s.Config.BackupBucket)
 	if err != nil {
@@ -222,13 +229,31 @@ func (s *Server) pointCatalog(ctx context.Context, in CatalogRequest) (CatalogAn
 	if err := d.Validate(); err != nil {
 		return CatalogAnswer{}, refuse(http.StatusBadRequest, "name", "%v", err)
 	}
-	c, err := s.writer(s.Config.BackupBucket)
-	if err != nil {
-		return CatalogAnswer{}, err
-	}
-	b, data, m, err := s.findPoint(ctx, c, d, in.Point)
-	if err != nil {
-		return CatalogAnswer{}, err
+	var (
+		c    store.Store
+		b    repository.Backup
+		data []byte
+		m    *repository.Manifest
+		err  error
+	)
+	if in.Import != "" {
+		// another cluster's point, through an import that lists its data set
+		place, err := s.importPlace(ctx, in.Import, in.Namespace+"/"+in.DataSet, "")
+		if err != nil {
+			return CatalogAnswer{}, err
+		}
+		p, err := s.importedPoint(ctx, place, in.Namespace+"/"+in.DataSet, in.Point)
+		if err != nil {
+			return CatalogAnswer{}, err
+		}
+		c, b, data, m, d = p.backups, p.backup, p.manifest, p.m, p.dataSet
+	} else {
+		if c, err = s.writer(s.Config.BackupBucket); err != nil {
+			return CatalogAnswer{}, err
+		}
+		if b, data, m, err = s.findPoint(ctx, c, d, in.Point); err != nil {
+			return CatalogAnswer{}, err
+		}
 	}
 	catalog, err := c.Get(ctx, b.Dir+repository.CatalogName, "", "", maxCatalog)
 	if err != nil {

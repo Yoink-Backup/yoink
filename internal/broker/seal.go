@@ -96,11 +96,12 @@ type KubeFetchable struct {
 }
 
 // Fetchable resolves a registered procedure-bound DataSet with an unfinished Restore that asks for the point: by its
-// recoveryPointRef, or, for an into, as the final point the coordinator recorded in its status.
-func (k KubeFetchable) Fetchable(ctx context.Context, namespace, dataSet, point string) error {
+// recoveryPointRef, for an into as the final point the coordinator recorded in its status, or for an into from another
+// cluster's backups as its import's point, which the import's repositories serve (Source).
+func (k KubeFetchable) Fetchable(ctx context.Context, namespace, dataSet, point string) (Source, error) {
 	ds, err := k.Dyn.Resource(api.DataSets).Namespace(namespace).Get(ctx, dataSet, metav1.GetOptions{})
 	if err != nil {
-		return err
+		return Source{}, err
 	}
 	var spec struct {
 		ProcedureRef struct {
@@ -114,12 +115,12 @@ func (k KubeFetchable) Fetchable(ctx context.Context, namespace, dataSet, point 
 	}
 	if api.Decode(ds.Object, &spec, "spec") != nil || api.Decode(ds.Object, &status, "status") != nil ||
 		ds.GetDeletionTimestamp() != nil || spec.ProcedureRef.Name == "" || status.Enrollment.State != "Registered" {
-		return errors.New("no registered procedure-bound DataSet")
+		return Source{}, errors.New("no registered procedure-bound DataSet")
 	}
 	restores := api.DataSets.GroupVersion().WithResource("restores")
 	list, err := k.Dyn.Resource(restores).Namespace(namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return err
+		return Source{}, err
 	}
 	for _, r := range list.Items {
 		var rs api.RestoreSpec
@@ -127,12 +128,20 @@ func (k KubeFetchable) Fetchable(ctx context.Context, namespace, dataSet, point 
 		if api.Decode(r.Object, &rs, "spec") != nil || api.Decode(r.Object, &st, "status") != nil || r.GetDeletionTimestamp() != nil {
 			continue
 		}
-		open := !api.RestoreFinished(st.Phase)
+		if api.RestoreFinished(st.Phase) || rs.DataSetRef == nil || rs.DataSetRef.Name != dataSet {
+			continue
+		}
+		if rs.Import != nil {
+			// an into from another cluster's backups restores its import's point, never one of this cluster
+			if rs.Mode == api.ModeInto && rs.Import.Point == point {
+				return Source{Import: rs.Import.Name, DataSet: rs.Import.DataSet, To: namespace + "/" + dataSet}, nil
+			}
+			continue
+		}
 		// an into names no point: it restores the final one the coordinator took and recorded in its status
-		asked := rs.RecoveryPointRef != nil && rs.RecoveryPointRef.ID == point || rs.Mode == api.ModeInto && rs.RecoveryPointRef == nil && st.FinalPoint == point
-		if open && rs.DataSetRef != nil && rs.DataSetRef.Name == dataSet && asked {
-			return nil
+		if rs.RecoveryPointRef != nil && rs.RecoveryPointRef.ID == point || rs.Mode == api.ModeInto && rs.RecoveryPointRef == nil && st.FinalPoint == point {
+			return Source{}, nil
 		}
 	}
-	return fmt.Errorf("no unfinished Restore of %s/%s asks for %s", namespace, dataSet, point)
+	return Source{}, fmt.Errorf("no unfinished Restore of %s/%s asks for %s", namespace, dataSet, point)
 }

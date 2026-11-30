@@ -14,7 +14,7 @@ one of them privately ([SECURITY.md](../SECURITY.md)).
 | No key in a cluster can delete a backup | Compliance locks on every bucket; writers only add objects (`If-None-Match: *`, or an Azure grant that may only create); the copier never deletes or replaces an object and sends no lock headers |
 | Data is encrypted before it leaves its namespace | The seal Job encrypts each part with age in the data's namespace; the broker hands out presigned PUTs, never a key |
 | A namespace reaches only its own backups | The broker reads the namespace from the caller's ServiceAccount token (TokenReview) and grants only that namespace's objects, for one run |
-| A cluster reads and writes only its own backups | Each cluster's broker key writes only its own prefix and site; the copier and reader keys are per site |
+| A cluster reads and writes only its own backups, but for a switchover | Each cluster's broker key writes only its own prefix and site; the copier and reader keys are per site. A `ClusterBackupImport` lets a successor read named data sets of its predecessor's repositories for at most a day, with a reader credential issued for it and the mapped namespaces' keys only |
 | Restore targets change nothing | Zero-egress network policy, no ServiceAccount token, and a fail-closed isolation check from inside the target |
 | Only the coordinator runs the platform's Jobs | Admission policies reserve the step, seal, fetch, prepare and target accounts, their bindings, Jobs and Pods |
 | A step never signs in to the cluster, with one exception | Steps run without a ServiceAccount token, and the coordinator refuses a grant's projected token for the API server's audiences; only an `apiServerToken` grant gives a step a token for the cluster, when the platform's grant, the platform's list of accounts and the account's own annotation all name it (see below) |
@@ -64,6 +64,12 @@ target must not be able to use them. Four layers hold it:
 - **Restore admission** lets a person create a `Restore` only if Kubernetes allows that same person to update the store
   the DataSet protects. It stamps the data set's identity onto the request; the coordinator restores only points of that
   identity, and the dispatcher releases a step only while the current DataSet is of it.
+- **Imports.** A `Restore` from another cluster's backups (`spec.import`) needs, besides the right to update the store,
+  the right to `use` its `ClusterBackupImport`, which only a person with the platform admins' role should hold. The
+  import lasts at most a day, lists every pair of data sets it serves, and its Secrets hold a reader credential for the
+  other cluster's repositories that never writes or deletes and the keys of the mapped namespaces only. The broker,
+  which reads those Secrets in the platform's namespace, checks the import before every read and keeps no verdict on
+  it.
 - **Step tickets.** A step's Job starts only after the coordinator issues a one-use ticket (a Lease in the journal
   namespace) for the Job's steps in order. An admission policy lets a step account claim only a ticket issued to it, once, for its own Pod.
 - **Reserved accounts.** Admission policies reserve `yoink-step`, `yoink-seal`, `yoink-fetch`, `yoink-prepare` and

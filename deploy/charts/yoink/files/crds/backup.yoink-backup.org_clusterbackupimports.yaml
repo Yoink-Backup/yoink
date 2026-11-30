@@ -1,0 +1,227 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: clusterbackupimports.backup.yoink-backup.org
+spec:
+  group: backup.yoink-backup.org
+  names:
+    kind: ClusterBackupImport
+    listKind: ClusterBackupImportList
+    plural: clusterbackupimports
+    singular: clusterbackupimport
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.sourceCluster
+      name: Source
+      type: string
+    - jsonPath: .spec.expires
+      name: Expires
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha2
+    schema:
+      openAPIV3Schema:
+        description: |-
+          The right, for at most a day, to restore named data sets of another cluster's repositories into stores of this
+          cluster: a person creates it with their own identity when this cluster succeeds the other in a switchover. It names
+          the other cluster's repositories, a Secret of the platform's namespace with a reader credential for them, a Secret
+          with the decryption keys of the mapped namespaces only, and each pair of the other cluster's data set and this
+          cluster's data set it may restore into. A Restore into a data set's store names it (spec.import); the broker serves
+          that Restore's reads of the other cluster's point with the import's credential and keys until it expires, and
+          refuses every read after that, for a pair it does not list, and once it is gone.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              ClusterBackupImportSpec names the other cluster's repositories, the Secrets that read and decrypt them, the pairs of
+              data sets it serves and when it expires.
+            properties:
+              credentialsRef:
+                description: |-
+                  A Secret of the platform's namespace with the keys access_key and secret_key: a reader credential for the
+                  repositories, issued for this import, which never writes or deletes.
+                properties:
+                  name:
+                    maxLength: 253
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                    type: string
+                required:
+                - name
+                type: object
+              dataSets:
+                description: |-
+                  Each pair of the other cluster's data set and this cluster's data set a Restore may restore into through the
+                  import, each as <namespace>/<name>.
+                items:
+                  description: 'ClusterBackupImportDataSet is one pair of data sets:
+                    the other cluster''s and this cluster''s, each <namespace>/<name>.'
+                  properties:
+                    from:
+                      maxLength: 317
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                      type: string
+                    to:
+                      maxLength: 317
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                      type: string
+                  required:
+                  - from
+                  - to
+                  type: object
+                maxItems: 256
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: atomic
+              expires:
+                description: 'When the import ends: at most a day after it was created.
+                  After it, the broker serves no read through it.'
+                format: date-time
+                type: string
+              keysRef:
+                description: |-
+                  A Secret of the platform's namespace whose keys are the other cluster's namespaces of the mapped data sets and
+                  whose values are each namespace's decryption key (an age identity), and no other namespace's.
+                properties:
+                  name:
+                    maxLength: 253
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                    type: string
+                required:
+                - name
+                type: object
+              repositories:
+                description: 'The other cluster''s repositories, read in this order:
+                  the first that holds a point serves it.'
+                items:
+                  description: ClusterBackupImportRepository is one of the other cluster's
+                    repositories, as yoink --offline restore takes it.
+                  properties:
+                    bucket:
+                      description: 'The backups'' repository, <region>/<bucket>: its
+                        region signs the requests.'
+                      maxLength: 128
+                      pattern: ^[a-z0-9][-a-z0-9]*/[a-z0-9][-.a-z0-9]*[a-z0-9]$
+                      type: string
+                    endpoint:
+                      description: The object storage's S3 endpoint, an HTTPS base
+                        URL.
+                      maxLength: 512
+                      pattern: ^https://[^/?#\s]+/?$
+                      type: string
+                    objectBucket:
+                      description: 'The objects repository of the same region, <region>/<bucket>:
+                        where the objects that points reference lie.'
+                      maxLength: 128
+                      pattern: ^[a-z0-9][-a-z0-9]*/[a-z0-9][-.a-z0-9]*[a-z0-9]$
+                      type: string
+                    pathStyle:
+                      description: Address buckets by path (<endpoint>/<bucket>) instead
+                        of by host name (<bucket>.<host>).
+                      type: boolean
+                    site:
+                      description: The site the repository belongs to, a name for
+                        messages.
+                      maxLength: 63
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                  required:
+                  - bucket
+                  - endpoint
+                  - site
+                  type: object
+                maxItems: 8
+                minItems: 1
+                type: array
+              sourceCluster:
+                description: 'The other cluster, as its repositories name it: the
+                  first path element of its points'' keys.'
+                maxLength: 63
+                pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                type: string
+            required:
+            - credentialsRef
+            - dataSets
+            - expires
+            - keysRef
+            - repositories
+            - sourceCluster
+            type: object
+            x-kubernetes-validations:
+            - message: An import does not change once it is made; make a new one.
+              rule: self == oldSelf
+          status:
+            description: 'ClusterBackupImportStatus is what the coordinator found
+              of the import: Ready while it serves, Expired once it ended.'
+            properties:
+              conditions:
+                items:
+                  properties:
+                    lastTransitionTime:
+                      format: date-time
+                      type: string
+                    message:
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      maxLength: 1024
+                      type: string
+                    status:
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      maxLength: 316
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              observedGeneration:
+                format: int64
+                type: integer
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

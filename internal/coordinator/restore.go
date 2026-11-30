@@ -50,6 +50,9 @@ const (
 // Catalogs reads what a point declares in clear from the repository, through the broker.
 type Catalogs interface {
 	PointCatalog(ctx context.Context, namespace, dataSet, point string) (PointDeclarations, error)
+	// ImportCatalog reads the point of another cluster's data set (namespace and dataSet as that cluster names them)
+	// through the ClusterBackupImport name, which lists it.
+	ImportCatalog(ctx context.Context, name, namespace, dataSet, point string) (PointDeclarations, error)
 }
 
 // Chains reads a chained data set's links around a point from the repository's manifests, through the broker.
@@ -83,6 +86,8 @@ type restoreSpec struct {
 	Authorization api.RestoreAuthorization `json:"authorization"`
 	Reason        string                   `json:"reason"`
 	Stop          *api.RunStop             `json:"stop"`
+	// Import is an into's from another cluster's backups: the import, its data set and the point.
+	Import api.RestoreImport `json:"import"`
 }
 
 // identity is the data set identity the restore reviewer stamped: the Restore's namespace and the cluster and store
@@ -1253,8 +1258,12 @@ func (r *Runner) finishRestore(ctx context.Context, restore *unstructured.Unstru
 		stopRunningSteps(&status, cause, r.Now())
 	case requestOf(restore).Mode == api.ModeInto:
 		status.Phase = api.Succeeded
-		t := requestOf(restore).Authorization.Target
+		req := requestOf(restore)
+		t := req.Authorization.Target
 		message := fmt.Sprintf("restored the final point %s into %s %s and checked it there", status.FinalPoint, t.Kind, t.Name) + checkedSuffix(status)
+		if req.Import.Name != "" {
+			message = fmt.Sprintf("restored point %s of %s through import %s into %s %s and checked it there", req.Import.Point, req.Import.DataSet, req.Import.Name, t.Kind, t.Name) + checkedSuffix(status)
+		}
 		status.outcome(metav1.ConditionTrue, "Restored", message, restore.GetGeneration(), r.Now())
 	case requestOf(restore).Mode == api.ModeBeside && status.Target != nil:
 		status.Phase = api.Succeeded

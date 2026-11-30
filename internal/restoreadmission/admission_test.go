@@ -11,13 +11,17 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	admissionv1 "k8s.io/api/admission/v1"
 	authenticationv1 "k8s.io/api/authentication/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	dynfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
 
@@ -75,7 +79,7 @@ func TestAdmissionUsesTheAuthenticatedCallerAndResolvedResource(t *testing.T) {
 				t.Fatal(err)
 			}
 			w := httptest.NewRecorder()
-			Handler(resolve, nil, reviewerAPI.Kube(client).AuthorizationV1().SubjectAccessReviews(), false, "").ServeHTTP(w, httptest.NewRequest("POST", "/validate-restore", bytes.NewReader(raw)))
+			Handler(resolve, nil, nil, reviewerAPI.Kube(client).AuthorizationV1().SubjectAccessReviews(), false, "").ServeHTTP(w, httptest.NewRequest("POST", "/validate-restore", bytes.NewReader(raw)))
 			var reply admissionv1.AdmissionReview
 			if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil {
 				t.Fatal(err)
@@ -127,7 +131,7 @@ func TestBindAndValidateKeepAuthenticatedSourceAndActor(t *testing.T) {
 	client.PrependReactor("create", "subjectaccessreviews", func(ktesting.Action) (bool, runtime.Object, error) {
 		return true, &authorizationv1.SubjectAccessReview{Status: authorizationv1.SubjectAccessReviewStatus{Allowed: true}}, nil
 	})
-	handler := Handler(func(context.Context, string, string) (enrollment.RestoreSource, error) { return source, nil }, nil, reviewerAPI.Kube(client).AuthorizationV1().SubjectAccessReviews(), true, "")
+	handler := Handler(func(context.Context, string, string) (enrollment.RestoreSource, error) { return source, nil }, nil, nil, reviewerAPI.Kube(client).AuthorizationV1().SubjectAccessReviews(), true, "")
 	obj := map[string]any{"apiVersion": api.Group + "/v1alpha2", "kind": "Restore", "metadata": map[string]any{"name": "drill", "namespace": "shop", "uid": "request"}}
 	spec := map[string]any{"mode": "drill", "dataSetRef": map[string]string{"name": "orders"}, "recoveryPointRef": map[string]string{"id": "sealed"}}
 	obj["spec"] = spec
@@ -219,7 +223,7 @@ func TestTheSchedulerRequestsDrillsWithoutASubjectAccessReview(t *testing.T) {
 			client.PrependReactor("create", "subjectaccessreviews", func(ktesting.Action) (bool, runtime.Object, error) {
 				return true, &authorizationv1.SubjectAccessReview{Status: authorizationv1.SubjectAccessReviewStatus{Allowed: tc.permitted}}, nil
 			})
-			handler := Handler(func(context.Context, string, string) (enrollment.RestoreSource, error) { return source, nil }, nil, reviewerAPI.Kube(client).AuthorizationV1().SubjectAccessReviews(), true, scheduler)
+			handler := Handler(func(context.Context, string, string) (enrollment.RestoreSource, error) { return source, nil }, nil, nil, reviewerAPI.Kube(client).AuthorizationV1().SubjectAccessReviews(), true, scheduler)
 			spec := map[string]any{"mode": tc.mode, "dataSetRef": map[string]string{"name": "orders"}, "recoveryPointRef": map[string]string{"id": "sealed"}}
 			for k, v := range tc.extra {
 				spec[k] = v
@@ -257,7 +261,7 @@ func TestAScheduledDrillTakesMetadataUpdatesFromWhoeverMayRestoreIt(t *testing.T
 			client.PrependReactor("create", "subjectaccessreviews", func(ktesting.Action) (bool, runtime.Object, error) {
 				return true, &authorizationv1.SubjectAccessReview{Status: authorizationv1.SubjectAccessReviewStatus{Allowed: tc.permitted}}, nil
 			})
-			handler := Handler(func(context.Context, string, string) (enrollment.RestoreSource, error) { return source, nil }, nil, reviewerAPI.Kube(client).AuthorizationV1().SubjectAccessReviews(), true, scheduler)
+			handler := Handler(func(context.Context, string, string) (enrollment.RestoreSource, error) { return source, nil }, nil, nil, reviewerAPI.Kube(client).AuthorizationV1().SubjectAccessReviews(), true, scheduler)
 			req := &admissionv1.AdmissionRequest{UID: "call", Operation: admissionv1.Update, Name: "test", Namespace: "shop", UserInfo: authenticationv1.UserInfo{Username: "operator"},
 				Kind: metav1.GroupVersionKind{Group: api.Group, Version: "v1alpha2", Kind: "Restore"}, Resource: metav1.GroupVersionResource{Group: api.Group, Version: "v1alpha2", Resource: "restores"}}
 			req.Object.Raw, _ = json.Marshal(updated)
@@ -306,7 +310,7 @@ func TestWhoeverMayRestoreADataSetMayStopItsRestoreOnce(t *testing.T) {
 			client.PrependReactor("create", "subjectaccessreviews", func(ktesting.Action) (bool, runtime.Object, error) {
 				return true, &authorizationv1.SubjectAccessReview{Status: authorizationv1.SubjectAccessReviewStatus{Allowed: tc.permitted}}, nil
 			})
-			handler := Handler(func(context.Context, string, string) (enrollment.RestoreSource, error) { return source, nil }, nil, reviewerAPI.Kube(client).AuthorizationV1().SubjectAccessReviews(), true, scheduler)
+			handler := Handler(func(context.Context, string, string) (enrollment.RestoreSource, error) { return source, nil }, nil, nil, reviewerAPI.Kube(client).AuthorizationV1().SubjectAccessReviews(), true, scheduler)
 			req := &admissionv1.AdmissionRequest{UID: "call", Operation: admissionv1.Update, Name: "test", Namespace: "shop", UserInfo: authenticationv1.UserInfo{Username: "operator"},
 				Kind: metav1.GroupVersionKind{Group: api.Group, Version: "v1alpha2", Kind: "Restore"}, Resource: metav1.GroupVersionResource{Group: api.Group, Version: "v1alpha2", Resource: "restores"}}
 			req.Object.Raw, _ = json.Marshal(restore(tc.new))
@@ -378,7 +382,7 @@ func TestAPointOfAnEarlierRegistrationIsAdmittedForWhoeverMayUpdateTheRecreatedS
 				reviewed = a.(ktesting.CreateAction).GetObject().(*authorizationv1.SubjectAccessReview).Spec.ResourceAttributes
 				return true, &authorizationv1.SubjectAccessReview{Status: authorizationv1.SubjectAccessReviewStatus{Allowed: tc.permitted}}, nil
 			})
-			handler := Handler(func(context.Context, string, string) (enrollment.RestoreSource, error) { return tc.source, nil }, nil, reviewerAPI.Kube(client).AuthorizationV1().SubjectAccessReviews(), true, "")
+			handler := Handler(func(context.Context, string, string) (enrollment.RestoreSource, error) { return tc.source, nil }, nil, nil, reviewerAPI.Kube(client).AuthorizationV1().SubjectAccessReviews(), true, "")
 			reply := review(t, handler, "/bind-restore", "requester", spec())
 			if reply.Allowed != tc.allowed {
 				t.Fatalf("want allowed=%v, got %+v", tc.allowed, reply)
@@ -412,7 +416,7 @@ func TestARestoreOfAMissingStoreIsRefusedSayingWhichStoreToRecreate(t *testing.T
 	for _, missing := range []enrollment.MissingStoreError{{Namespace: "shop", Kind: "Database", Name: "orders"}, {Namespace: "shop", DataSet: "orders"}} {
 		handler := Handler(func(context.Context, string, string) (enrollment.RestoreSource, error) {
 			return enrollment.RestoreSource{}, fmt.Errorf("resolve: %w", missing)
-		}, nil, reviewerAPI.Kube(client).AuthorizationV1().SubjectAccessReviews(), true, "")
+		}, nil, nil, reviewerAPI.Kube(client).AuthorizationV1().SubjectAccessReviews(), true, "")
 		for _, path := range []string{"/bind-restore", "/validate-restore"} {
 			reply := review(t, handler, path, "requester", map[string]any{"mode": "drill", "dataSetRef": map[string]string{"name": "orders"}, "recoveryPointRef": map[string]string{"id": "point"}})
 			if reply.Allowed || reply.Result == nil || reply.Result.Message != missing.Error() {
@@ -451,7 +455,7 @@ func TestARestoreBesideIsRefusedUnlessItsProcedureAllowsBeside(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := source
 			s.BesideAllowed = tc.allows
-			handler := Handler(func(context.Context, string, string) (enrollment.RestoreSource, error) { return s, nil }, nil, reviewerAPI.Kube(client).AuthorizationV1().SubjectAccessReviews(), true, "")
+			handler := Handler(func(context.Context, string, string) (enrollment.RestoreSource, error) { return s, nil }, nil, nil, reviewerAPI.Kube(client).AuthorizationV1().SubjectAccessReviews(), true, "")
 			for _, path := range []string{"/bind-restore", "/validate-restore"} {
 				reply := review(t, handler, path, "requester", spec(tc.mode))
 				if path == "/validate-restore" && tc.allowed {
@@ -492,7 +496,7 @@ func TestARestoreBesideNeedsTheRightToCreateTheStoresKind(t *testing.T) {
 				allowed := attrs == update || (attrs == create && tc.mayCreate)
 				return true, &authorizationv1.SubjectAccessReview{Status: authorizationv1.SubjectAccessReviewStatus{Allowed: allowed}}, nil
 			})
-			handler := Handler(func(context.Context, string, string) (enrollment.RestoreSource, error) { return source, nil }, nil, reviewerAPI.Kube(client).AuthorizationV1().SubjectAccessReviews(), true, "")
+			handler := Handler(func(context.Context, string, string) (enrollment.RestoreSource, error) { return source, nil }, nil, nil, reviewerAPI.Kube(client).AuthorizationV1().SubjectAccessReviews(), true, "")
 			reply := review(t, handler, "/bind-restore", "requester", map[string]any{"mode": tc.mode, "dataSetRef": map[string]string{"name": "orders"},
 				"recoveryPointRef": map[string]string{"id": "sealed"}, "reason": "a deleted row"})
 			if reply.Allowed != tc.allowed {
@@ -567,7 +571,7 @@ func TestARestoreIntoAnotherStoreIsAPersonsRequestWithAReasonAndRightsOnBothStor
 				allowed := *attrs == source.ResourceAttributes || (target == targetAttrs && tc.mayUpdateDest)
 				return true, &authorizationv1.SubjectAccessReview{Status: authorizationv1.SubjectAccessReviewStatus{Allowed: allowed}}, nil
 			})
-			handler := Handler(func(context.Context, string, string) (enrollment.RestoreSource, error) { return source, nil }, targets, reviewerAPI.Kube(client).AuthorizationV1().SubjectAccessReviews(), true, scheduler)
+			handler := Handler(func(context.Context, string, string) (enrollment.RestoreSource, error) { return source, nil }, targets, nil, reviewerAPI.Kube(client).AuthorizationV1().SubjectAccessReviews(), true, scheduler)
 			reply := review(t, handler, "/bind-restore", tc.user, spec(tc.change))
 			if reply.Allowed != tc.allowed {
 				t.Fatalf("want allowed=%v, got %+v", tc.allowed, reply)
@@ -590,5 +594,115 @@ func TestARestoreIntoAnotherStoreIsAPersonsRequestWithAReasonAndRightsOnBothStor
 				t.Fatalf("the binding names the target: %+v", auth)
 			}
 		})
+	}
+}
+
+// A Restore into from another cluster's backups names an import and no target: it restores the other cluster's point
+// into its DataSet's own store, which must be of a kind the procedure restores into. Only a person with a reason asks
+// for it, who may update the store and use the import (verb use on its clusterbackupimports object), and only for a
+// pair the import lists, while it has not expired. The reviewer stamps the DataSet's own store as the target.
+func TestARestoreFromAnImportNeedsTheRightToUseItAndAPairItLists(t *testing.T) {
+	const scheduler = "system:serviceaccount:backup:yoink-coordinator"
+	now := time.Now()
+	source := enrollment.RestoreSource{ResourceAttributes: authorizationv1.ResourceAttributes{Verb: "update", Group: "platform.example", Resource: "databases", Namespace: "shop", Name: "orders"},
+		Cluster: "lab", DataSetUID: "set-uid", DataSetGeneration: 3, SubjectUID: "source-uid", Identity: shopOrders,
+		Procedure: enrollment.Procedure{Kind: "ClusterBackupProcedure", Name: "postgres-logical-v2"}, IntoTargets: []enrollment.StoreType{{APIVersion: "platform.example/v1", Kind: "Database"}}}
+	use := authorizationv1.ResourceAttributes{Verb: "use", Group: api.Group, Version: api.Version, Resource: "clusterbackupimports", Name: "sw-1"}
+	imports := func(_ context.Context, name string) (api.ImportSpec, time.Time, error) {
+		spec := api.ImportSpec{SourceCluster: "old", DataSets: []api.ImportPair{{From: "app/orders", To: "shop/orders"}}, Expires: now.Add(time.Hour).Format(time.RFC3339)}
+		switch name {
+		case "sw-1":
+			return spec, now.Add(-time.Hour), nil
+		case "ended":
+			spec.Expires = now.Add(-time.Minute).Format(time.RFC3339)
+			return spec, now.Add(-2 * time.Hour), nil
+		}
+		return api.ImportSpec{}, time.Time{}, errors.New("not found")
+	}
+	point := "sha256:" + strings.Repeat("a", 64)
+	spec := func(change map[string]any) map[string]any {
+		s := map[string]any{"mode": "into", "dataSetRef": map[string]string{"name": "orders"}, "reason": "the cluster takes over",
+			"import": map[string]any{"name": "sw-1", "dataSet": "app/orders", "point": point}}
+		for k, v := range change {
+			if v == nil {
+				delete(s, k)
+			} else {
+				s[k] = v
+			}
+		}
+		return s
+	}
+	for _, tc := range []struct {
+		name     string
+		user     string
+		change   map[string]any
+		mayUse   bool
+		noKind   bool
+		resolver bool
+		allowed  bool
+	}{
+		{"a person with a reason, the store's and the import's right", "requester", nil, true, false, true, true},
+		{"without the right to use the import", "requester", nil, false, false, true, false},
+		{"without a reason", "requester", map[string]any{"reason": nil}, true, false, true, false},
+		{"by the scheduler", scheduler, nil, true, false, true, false},
+		{"a pair the import does not list", "requester", map[string]any{"import": map[string]any{"name": "sw-1", "dataSet": "app/other", "point": point}}, true, false, true, false},
+		{"an expired import", "requester", map[string]any{"import": map[string]any{"name": "ended", "dataSet": "app/orders", "point": point}}, true, false, true, false},
+		{"an absent import", "requester", map[string]any{"import": map[string]any{"name": "gone", "dataSet": "app/orders", "point": point}}, true, false, true, false},
+		{"with a target besides", "requester", map[string]any{"target": shopOrdersRef}, true, false, true, false},
+		{"naming a point besides", "requester", map[string]any{"recoveryPointRef": map[string]string{"id": point}}, true, false, true, false},
+		{"into a kind the procedure does not restore into", "requester", nil, true, true, true, false},
+		{"by a reviewer without imports", "requester", nil, true, false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := fake.NewClientset()
+			client.PrependReactor("create", "subjectaccessreviews", func(a ktesting.Action) (bool, runtime.Object, error) {
+				attrs := *a.(ktesting.CreateAction).GetObject().(*authorizationv1.SubjectAccessReview).Spec.ResourceAttributes
+				allowed := attrs == source.ResourceAttributes || (attrs == use && tc.mayUse)
+				return true, &authorizationv1.SubjectAccessReview{Status: authorizationv1.SubjectAccessReviewStatus{Allowed: allowed}}, nil
+			})
+			s := source
+			if tc.noKind {
+				s.IntoTargets = nil
+			}
+			var resolver ImportResolver
+			if tc.resolver {
+				resolver = imports
+			}
+			handler := Handler(func(context.Context, string, string) (enrollment.RestoreSource, error) { return s, nil }, nil, resolver, reviewerAPI.Kube(client).AuthorizationV1().SubjectAccessReviews(), true, scheduler)
+			reply := review(t, handler, "/bind-restore", tc.user, spec(tc.change))
+			if reply.Allowed != tc.allowed {
+				t.Fatalf("want allowed=%v, got %+v", tc.allowed, reply)
+			}
+			if !tc.allowed {
+				return
+			}
+			var patch []struct {
+				Path  string
+				Value json.RawMessage
+			}
+			var auth api.RestoreAuthorization
+			if err := json.Unmarshal(reply.Patch, &patch); err != nil || patch[0].Path != "/spec/authorization" || json.Unmarshal(patch[0].Value, &auth) != nil {
+				t.Fatalf("patch %s", reply.Patch)
+			}
+			if auth.Target != (api.StoreRef{APIVersion: "platform.example/v1", Kind: "Database", Name: "orders"}) || auth.TargetUID != "source-uid" {
+				t.Fatalf("the binding names the DataSet's own store as the target: %+v", auth)
+			}
+		})
+	}
+}
+
+// The reviewer reads an import from the API server with its creation time.
+func TestTheReviewerReadsAnImportFromTheAPIServer(t *testing.T) {
+	created := metav1.NewTime(time.Now().Add(-time.Hour).Truncate(time.Second))
+	obj := &unstructured.Unstructured{Object: map[string]any{"apiVersion": api.Group + "/" + api.Version, "kind": "ClusterBackupImport",
+		"metadata": map[string]any{"name": "sw-1", "creationTimestamp": created.Format(time.RFC3339)},
+		"spec":     map[string]any{"sourceCluster": "old", "dataSets": []any{map[string]any{"from": "app/orders", "to": "shop/orders"}}, "expires": "2030-01-01T00:00:00Z"}}}
+	dyn := reviewerAPI.Dynamic(dynfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{api.Imports: "ClusterBackupImportList"}, obj))
+	spec, at, err := KubeImports(dyn)(t.Context(), "sw-1")
+	if err != nil || !spec.Lists("app/orders", "shop/orders") || !at.Equal(created.Time) {
+		t.Fatalf("%+v %v %v", spec, at, err)
+	}
+	if _, _, err := KubeImports(dyn)(t.Context(), "gone"); err == nil {
+		t.Fatal("an absent import resolved")
 	}
 }

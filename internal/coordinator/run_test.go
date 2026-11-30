@@ -203,6 +203,7 @@ func TestCaptureRunChainsStepsThroughTheDispatcherAndSurvivesRestarts(t *testing
 	scheme := kruntime.NewScheme()
 	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(scheme, map[schema.GroupVersionResource]string{
 		Backups: "BackupList", Grants: "ClusterBackupGrantList", Formats: "ClusterBindingFormatList", api.BackupTiers: "BackupTierList", api.DataSets: "DataSetList",
+		api.Imports: "ClusterBackupImportList",
 	}, platformObjects...)
 	newRunner := func() *Runner {
 		return &Runner{
@@ -388,6 +389,7 @@ func newEnv(t *testing.T) *env {
 	assignUIDs(kube)
 	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
 		Backups: "BackupList", Grants: "ClusterBackupGrantList", Formats: "ClusterBindingFormatList", api.BackupTiers: "BackupTierList", api.DataSets: "DataSetList",
+		api.Imports: "ClusterBackupImportList",
 	}, platformObjects...)
 	events := record.NewFakeRecorder(256)
 	events.IncludeObject = true

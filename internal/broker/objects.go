@@ -55,6 +55,20 @@ func (s *Server) refs(d repository.DataSet, objects []ObjectRef) ([]string, erro
 }
 
 func (s *Server) objects(ctx context.Context, namespace string, in Objects) (ObjectsAnswer, error) {
+	d := repository.DataSet{Cluster: s.Config.Cluster, Namespace: namespace, Name: in.DataSet}
+	if err := d.Validate(); err != nil {
+		return ObjectsAnswer{}, refuse(http.StatusBadRequest, "name", "%v", err)
+	}
+	if in.Point == "" {
+		return ObjectsAnswer{}, refuse(http.StatusBadRequest, "point", "the fetch account names the point whose objects it reads")
+	}
+	src, err := s.fetchable(ctx, namespace, in.DataSet, in.Point)
+	if err != nil {
+		return ObjectsAnswer{}, refuse(http.StatusForbidden, "data-set", "no open Restore of %s asks for %s: %v", d, in.Point, err)
+	}
+	if src.Import != "" {
+		return s.importedObjects(ctx, src, in)
+	}
 	c, err := s.writer(s.Config.BackupBucket)
 	if err != nil {
 		return ObjectsAnswer{}, err
@@ -63,8 +77,11 @@ func (s *Server) objects(ctx context.Context, namespace string, in Objects) (Obj
 	if err != nil {
 		return ObjectsAnswer{}, err
 	}
-	d, err := s.pointObjects(ctx, c, namespace, in)
+	_, _, m, err := s.findPoint(ctx, c, d, in.Point)
 	if err != nil {
+		return ObjectsAnswer{}, err
+	}
+	if err := referencedParts(m, in); err != nil {
 		return ObjectsAnswer{}, err
 	}
 	keys, err := s.refs(d, in.Objects)
@@ -91,25 +108,51 @@ func (s *Server) objects(ctx context.Context, namespace string, in Objects) (Obj
 	return answer, nil
 }
 
-// pointObjects admits a fetch account's request for the parts of the point an open Restore of its namespace asks for:
-// every part must be one the point's manifest references, within its recorded part count.
-func (s *Server) pointObjects(ctx context.Context, c store.Store, namespace string, in Objects) (repository.DataSet, error) {
-	d := repository.DataSet{Cluster: s.Config.Cluster, Namespace: namespace, Name: in.DataSet}
-	if err := d.Validate(); err != nil {
-		return d, refuse(http.StatusBadRequest, "name", "%v", err)
-	}
-	if in.Point == "" {
-		return d, refuse(http.StatusBadRequest, "point", "the fetch account names the point whose objects it reads")
-	}
-	if err := s.fetchable(ctx, namespace, in.DataSet, in.Point); err != nil {
-		return d, refuse(http.StatusForbidden, "data-set", "no open Restore of %s asks for %s: %v", d, in.Point, err)
-	}
-	_, _, m, err := s.findPoint(ctx, c, d, in.Point)
+// importedObjects grants the reads of an imported point's referenced parts from the objects repository of the
+// import's repository that holds the point, with the import's credential, and hands over the namespace's key from it.
+func (s *Server) importedObjects(ctx context.Context, src Source, in Objects) (ObjectsAnswer, error) {
+	place, err := s.importPlace(ctx, src.Import, src.DataSet, src.To)
 	if err != nil {
-		return d, err
+		return ObjectsAnswer{}, err
 	}
+	p, err := s.importedPoint(ctx, place, src.DataSet, in.Point)
+	if err != nil {
+		return ObjectsAnswer{}, err
+	}
+	if err := referencedParts(p.m, in); err != nil {
+		return ObjectsAnswer{}, err
+	}
+	keys, err := s.refs(p.dataSet, in.Objects)
+	if err != nil {
+		return ObjectsAnswer{}, err
+	}
+	if p.repo.ObjectBucket == "" {
+		return ObjectsAnswer{}, refuse(http.StatusConflict, "objects", "the import names no objects repository of %s", p.repo.Bucket)
+	}
+	objects, err := s.openImport(p.repo, p.repo.ObjectBucket, place.Credentials)
+	if err != nil {
+		return ObjectsAnswer{}, err
+	}
+	id, err := importIdentity(place, p.dataSet.Namespace)
+	if err != nil {
+		return ObjectsAnswer{}, err
+	}
+	answer := ObjectsAnswer{Grants: map[string]store.Grant{}, Identity: id}
+	for i, key := range keys {
+		g, err := objects.GrantGet(key, in.Objects[i].VersionID, s.Config.ReadFor)
+		if err != nil {
+			return ObjectsAnswer{}, err
+		}
+		answer.Grants[in.Objects[i].Name] = g
+	}
+	return answer, nil
+}
+
+// referencedParts admits a fetch account's request for the parts of the point an open Restore of its namespace asks
+// for: every part must be one the point's manifest references, within its recorded part count.
+func referencedParts(m *repository.Manifest, in Objects) error {
 	if len(m.ReferencePartCounts) != len(m.References) {
-		return d, refuse(http.StatusConflict, "objects", "point %s records no part counts of its objects", in.Point)
+		return refuse(http.StatusConflict, "objects", "point %s records no part counts of its objects", in.Point)
 	}
 	counts := make(map[string]int, len(m.References))
 	for i, id := range m.References {
@@ -119,14 +162,14 @@ func (s *Server) pointObjects(ctx context.Context, c store.Store, namespace stri
 		id, ok := repository.ObjectIDOf("/" + o.Name)
 		var n int
 		if !ok || !repository.IsObjectPartName(o.Name) {
-			return d, refuse(http.StatusBadRequest, "name", "%q is no object part", o.Name)
+			return refuse(http.StatusBadRequest, "name", "%q is no object part", o.Name)
 		}
 		if _, err := fmt.Sscanf(path.Base(o.Name), "%05d.age", &n); err != nil {
-			return d, refuse(http.StatusBadRequest, "name", "%q is no object part", o.Name)
+			return refuse(http.StatusBadRequest, "name", "%q is no object part", o.Name)
 		}
 		if count, ok := counts[id]; !ok || n >= count {
-			return d, refuse(http.StatusForbidden, "objects", "point %s references no part %s", in.Point, o.Name)
+			return refuse(http.StatusForbidden, "objects", "point %s references no part %s", in.Point, o.Name)
 		}
 	}
-	return d, nil
+	return nil
 }
