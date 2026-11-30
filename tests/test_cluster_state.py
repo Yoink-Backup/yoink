@@ -1282,6 +1282,17 @@ def test_a_freeze_holds_the_manager_first_and_a_release_returns_every_object_byt
             live(url, "release", "--wave", "unknown")
 
 
+def test_a_freeze_of_an_unknown_wave_changes_nothing_and_fails(tmp_path: Path) -> None:
+    """A misspelt wave would filter out every change: the freeze refuses it before it changes anything, as a release
+    does, so that a switchover never goes on with the source still acting."""
+    for url, store in serve(Store(LIVE_RESOURCES)):
+        live_cluster(store)
+        before = snapshot(store)
+        with pytest.raises(SystemExit, match="no release wave strores"):
+            live(url, "freeze", "--record", str(tmp_path / "record.json"), "--only", "strores")
+        assert snapshot(store) == before
+
+
 def test_a_freeze_interrupted_halfway_releases_exactly_what_it_changed(tmp_path: Path) -> None:
     for url, store in serve(Store(LIVE_RESOURCES)):
         live_cluster(store)
