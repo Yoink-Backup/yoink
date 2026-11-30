@@ -254,7 +254,7 @@ func (s *chunkStore) storeBatch(batch []pendingChunk) ([]repository.Chunk, error
 	// each part's lock runs from its write: the time before the grants bounds them all
 	written := s.job.Now().UTC().Truncate(time.Second)
 	var answer broker.UploadsAnswer
-	if err := s.job.Broker.call(s.ctx, "/v1/uploads", req, &answer); err != nil {
+	if err := s.job.Broker.Post(s.ctx, "/v1/uploads", req, &answer, answerLimit); err != nil {
 		return nil, err
 	}
 	for k := range chunks {
