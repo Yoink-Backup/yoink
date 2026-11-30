@@ -860,9 +860,10 @@ a rollout's health check can require a recent pass.
   go a batch of up to 64 at a time (`POST /v1/uploads`), shared by the object workers.
   It moves four objects at once (`worker.DefaultObjectWorkers`), each one part at a time: the workers bound what they
   hold in memory, and its Job gets `ObjectSetTransferResources` (requests 250m CPU and 512 MiB, limits 2 CPUs and 1 GiB)
-  instead of a plain seal's. A materialize moves eight objects at once (`MaterializeObjectWorkers`), or as many
-  as its step's `workers` (1 to 64), with resources that follow the workers (`MaterializeResourcesFor`: 128 MiB and a
-  quarter CPU each, 1 GiB and 2 CPUs besides, requests a quarter of the limits). The seal keeps each version's
+  instead of a plain seal's. A materialize moves sixteen objects at once (`MaterializeObjectWorkers`, where a
+  136 GB set reached the link's limit at 150 MB/s), or as many as its step's `workers` (1 to 64), with resources that
+  follow the workers (`MaterializeResourcesFor`: requests of a tenth of a CPU and 64 MiB each and 0.5 CPU and 512 MiB
+  besides, limits of twice that CPU and 128 MiB each and 1 GiB besides). The seal keeps each version's
   metadata from its source (its content headers and its `x-amz-meta-*` user metadata) in the index, and a restore
   writes it with the object.
   Each set's index follows `catalog.json` in the point as `objectsets/<artifact>.json`, the manifest's check

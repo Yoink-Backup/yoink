@@ -271,3 +271,27 @@ func TestAMaterializeStepsWorkersSizeItsJob(t *testing.T) {
 		t.Fatalf("32 workers need more than %s", perWorker)
 	}
 }
+
+// Measured 2026-11-30 on a set of 4943 objects (136 GB) with read grants in batches: 16 workers read 150 MB/s with 1.3
+// CPUs and 1.0 GiB at most, 32 workers 149 MB/s with 1.4 CPUs and 1.7 GiB, so the link's limit came at 16. A step
+// without workers gets 16, and the Job's requests hold what they used, its limits room above it.
+func TestAMaterializeDefaultsToTheWorkersThatReachTheLinksLimit(t *testing.T) {
+	if MaterializeObjectWorkers != 16 {
+		t.Fatalf("default workers %d", MaterializeObjectWorkers)
+	}
+	for workers, used := range map[int][2]string{16: {"1300m", "1Gi"}, 32: {"1400m", "1700Mi"}} {
+		r := MaterializeResourcesFor(workers)
+		cpu, memory := resource.MustParse(used[0]), resource.MustParse(used[1])
+		if r.Requests.Cpu().Cmp(cpu) < 0 && workers == 16 {
+			t.Errorf("%d workers request %s CPU, used %s", workers, r.Requests.Cpu(), &cpu)
+		}
+		if r.Requests.Memory().Cmp(memory) < 0 {
+			t.Errorf("%d workers request %s, used %s", workers, r.Requests.Memory(), &memory)
+		}
+		twice := cpu.DeepCopy()
+		twice.Add(cpu)
+		if r.Limits.Cpu().Cmp(twice) < 0 || r.Limits.Memory().Cmp(memory) <= 0 {
+			t.Errorf("%d workers' limits %s and %s leave no room above %s and %s", workers, r.Limits.Cpu(), r.Limits.Memory(), &cpu, &memory)
+		}
+	}
+}

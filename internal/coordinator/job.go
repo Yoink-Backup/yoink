@@ -583,19 +583,22 @@ func (f FetchJob) Build() (*batch.Job, error) {
 }
 
 // MaterializeResourcesFor bounds a materialize Job of the given workers, which move or check that many objects at once:
-// each holds a part and its sealed copy (2 × repository.PartSize) and decrypts it. Measured 2026-11-29 on a set of 4943
-// objects (136 GB): 8 workers read 100 MB/s with 1.1 CPUs and 350 MiB. Memory: 128 MiB per worker and 1 GiB for the
-// program and the index; CPU: a quarter CPU per worker and 2 to spare, requests a quarter of the limits.
+// each holds a part and its sealed copy (2 × repository.PartSize) and decrypts it. Measured 2026-11-30 on a set of 4943
+// objects (136 GB): 16 workers used 1.3 CPUs and 1.0 GiB at most, 32 workers 1.4 CPUs and 1.7 GiB. The requests hold
+// that (a tenth of a CPU and 64 MiB per worker, 0.5 CPU and 512 MiB besides), the limits twice the requests' CPU and
+// room for every worker's part (128 MiB per worker and 1 GiB besides).
 func MaterializeResourcesFor(workers int) core.ResourceRequirements {
 	workers = max(workers, 1)
-	memory := resource.NewQuantity(int64(workers)*(128<<20)+(1<<30), resource.BinarySI)
-	cpu := resource.NewMilliQuantity(int64(workers)*250+2000, resource.DecimalSI)
+	cpu := int64(workers)*100 + 500
 	return core.ResourceRequirements{
 		Requests: core.ResourceList{
-			core.ResourceCPU:    *resource.NewMilliQuantity(cpu.MilliValue()/4, resource.DecimalSI),
-			core.ResourceMemory: *resource.NewQuantity(memory.Value()/4, resource.BinarySI),
+			core.ResourceCPU:    *resource.NewMilliQuantity(cpu, resource.DecimalSI),
+			core.ResourceMemory: *resource.NewQuantity(int64(workers)*(64<<20)+(512<<20), resource.BinarySI),
 		},
-		Limits: core.ResourceList{core.ResourceCPU: *cpu, core.ResourceMemory: *memory},
+		Limits: core.ResourceList{
+			core.ResourceCPU:    *resource.NewMilliQuantity(2*cpu, resource.DecimalSI),
+			core.ResourceMemory: *resource.NewQuantity(int64(workers)*(128<<20)+(1<<30), resource.BinarySI),
+		},
 	}
 }
 

@@ -1,0 +1,1 @@
+- A materialize step without `workers` moves sixteen objects at once, where a 136 GB set reached the link's limit (150 MB/s; 32 workers read no faster), and its Job's requests and limits follow what the workers were measured to use.
