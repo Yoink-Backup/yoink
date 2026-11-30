@@ -177,3 +177,30 @@ func TestARecoveryServiceRunsTheImageThatReplacesItsFrozenOne(t *testing.T) {
 		t.Fatalf("%q %v", image, err)
 	}
 }
+
+// A runtime whose image stayed but whose declaration changed (its files, its path) replaces its own earlier
+// declarations when it names its own image in spec.replaces: a point frozen with the same image and another spec runs
+// the live declaration, files included, and records it; a point frozen with exactly the live spec runs as frozen.
+func TestARuntimeReplacesItsEarlierSpecsOfTheSameImage(t *testing.T) {
+	live := object(g, "ClusterBackupRuntime", "", "postgres-client", map[string]any{
+		"image":    map[string]any{"digest": frozenClient, "platform": "linux/amd64", "sources": []any{map[string]any{"registry": "registry.example/pg"}, map[string]any{"recoveryBundle": true}}},
+		"files":    map[string]any{"mountPath": "/procedure", "items": map[string]any{"restore.sh": "#!/bin/sh\necho fixed\n"}},
+		"replaces": []any{map[string]any{"digest": frozenClient, "reason": "the restore script reads the run's ID from the point"}},
+	})
+	image, step := restoreStepImage(t, live)
+	if image != "registry.example/pg@"+frozenClient {
+		t.Fatalf("the same image runs: %s", image)
+	}
+	if r := step.Runtime; r == nil || r.Digest != frozenClient || r.Replaces != frozenClient || !strings.Contains(r.Reason, "run's ID") {
+		t.Fatalf("the step records that the live declaration replaced the frozen one: %+v", step.Runtime)
+	}
+	r := &Runner{Platform: coordinatorAPI.Dynamic(dynfakeWith(t, live.DeepCopy()))}
+	same, err := enrollment.ProjectDeclaration(live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, err := r.runtimeReplacements(t.Context(), enrollment.CaptureCatalog{Runtimes: []*unstructured.Unstructured{same}})
+	if err != nil || len(found) != 0 {
+		t.Fatalf("a point frozen with the live spec itself needs no replacement: %v %v", found, err)
+	}
+}

@@ -816,12 +816,17 @@ func (r *Runner) runtimeReplacements(ctx context.Context, c enrollment.CaptureCa
 			continue
 		}
 		for _, rp := range liveSpec.Replaces {
-			if rp.Digest != frozenSpec.Image.Digest || liveSpec.Image.Digest == rp.Digest {
+			if rp.Digest != frozenSpec.Image.Digest {
 				continue
 			}
 			projected, err := enrollment.ProjectDeclaration(live)
 			if err != nil {
 				return nil, fmt.Errorf("the runtime %s %s: %w", frozen.GetKind(), frozen.GetName(), err)
+			}
+			// naming its own image, the runtime replaces its earlier declarations of that image: only a point frozen
+			// with another spec (its files, its path) runs the live one
+			if liveSpec.Image.Digest == rp.Digest && !procedure.SpecsDiffer(projected, frozen) {
+				continue
 			}
 			key := procedure.ReplacementKey{Kind: frozen.GetKind(), Namespace: frozen.GetNamespace(), Name: frozen.GetName(), Digest: rp.Digest}
 			found[key] = procedure.Replacement{Runtime: projected, Reason: rp.Reason}

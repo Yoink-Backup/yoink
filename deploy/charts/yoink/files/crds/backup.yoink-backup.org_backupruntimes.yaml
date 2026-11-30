@@ -120,7 +120,9 @@ spec:
               replaces:
                 description: |-
                   Earlier images of this runtime that are replaced, such as one whose tools had a defect found later: every step
-                  of a point frozen with one runs this runtime's image instead, and records it.
+                  of a point frozen with one runs this runtime's image instead, and records it. Naming its own image, the runtime
+                  replaces its earlier declarations of that image (other files or path): a point frozen with one runs this
+                  declaration.
                 items:
                   properties:
                     digest:
@@ -143,9 +145,6 @@ spec:
             required:
             - image
             type: object
-            x-kubernetes-validations:
-            - message: A runtime cannot replace its own image.
-              rule: '!has(self.replaces) || self.replaces.all(r, r.digest != self.image.digest)'
         required:
         - spec
         type: object
