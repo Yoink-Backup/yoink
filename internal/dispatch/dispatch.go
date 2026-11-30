@@ -266,6 +266,9 @@ func (a *Approval) checkSteps(inits []core.Container, steps []procedure.Step) er
 				!strings.HasSuffix(seed.Image, "@"+step.RuntimeDigest) || len(seed.Env) != 0 || len(seed.EnvFrom) != 0 || len(seed.VolumeMounts) != 2 {
 				return fmt.Errorf("the seed of %s's directory %s must copy it out of the step's image alone", approved.Container, p)
 			}
+			if !runsAs(seed, step.User) {
+				return fmt.Errorf("the seed of %s's directory %s must run as the step's runtime's user", approved.Container, p)
+			}
 			seeds = append(seeds, seed)
 		}
 		if len(rest) == 0 {
@@ -284,6 +287,9 @@ func (a *Approval) checkSteps(inits []core.Container, steps []procedure.Step) er
 		}
 		if !strings.HasSuffix(c.Image, "@"+step.RuntimeDigest) {
 			return fmt.Errorf("the image of %s differs from the frozen runtime", approved.Container)
+		}
+		if !runsAs(c, step.User) {
+			return fmt.Errorf("the step container %s must run as its runtime's user", approved.Container)
 		}
 		if step.Resources != nil {
 			declared, err := step.Resources.Requirements()
@@ -548,3 +554,15 @@ func tokenBeyondClaim(spec core.PodSpec, audience string) bool {
 }
 
 var digestPattern = regexp.MustCompile("^sha256:[0-9a-f]{64}$")
+
+// runsAs reports whether c runs as user, the user a step's runtime names, or as the Pod's step user for none (0).
+func runsAs(c core.Container, user int64) bool {
+	var set *int64
+	if c.SecurityContext != nil {
+		set = c.SecurityContext.RunAsUser
+	}
+	if user == 0 {
+		return set == nil
+	}
+	return set != nil && *set == user
+}

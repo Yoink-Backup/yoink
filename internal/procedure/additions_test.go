@@ -151,3 +151,32 @@ func TestAStepChecksItsFiles(t *testing.T) {
 		t.Fatal("ran without a declared file")
 	}
 }
+
+// A runtime whose upstream image keeps its program to its own user (such as one whose home is that user's alone) names
+// that user: every step that runs the runtime carries it in its document; root, or no user, is refused or the
+// platform's.
+func TestARuntimesUserReachesItsSteps(t *testing.T) {
+	catalog, req := additionsCatalog(t, map[string]any{"user": 1000})
+	raw, pin, err := Prepare(catalog, digest(catalog), req, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step, err := Inspect(raw, pin)
+	if err != nil || step.User != 1000 {
+		t.Fatalf("user %d %v", step.User, err)
+	}
+	catalog, req = additionsCatalog(t, nil)
+	raw, pin, err = Prepare(catalog, digest(catalog), req, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if step, err := Inspect(raw, pin); err != nil || step.User != 0 {
+		t.Fatalf("a runtime without a user: %d %v", step.User, err)
+	}
+	for _, bad := range []any{0, -1, 1 << 31} {
+		catalog, req = additionsCatalog(t, map[string]any{"user": bad})
+		if _, _, err := Prepare(catalog, digest(catalog), req, nil); err == nil {
+			t.Fatalf("user %v prepared", bad)
+		}
+	}
+}

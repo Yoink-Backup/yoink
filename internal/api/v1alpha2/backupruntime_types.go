@@ -60,6 +60,13 @@ type BackupRuntimeSpec struct {
 	Files *BackupRuntimeFiles `json:"files,omitempty"`
 	// +required
 	Image BackupRuntimeImage `json:"image"`
+	// The user the image runs its program as, for an upstream image that keeps its program to its own user (its
+	// installation directory that user's alone): every container of the runtime's steps, their seeds included, runs as
+	// this user, in the step group that owns the run volume. Unset, they run as the platform's step user.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=2147483647
+	// +optional
+	User *int64 `json:"user,omitempty"`
 	// Earlier images of this runtime that are replaced, such as one whose tools had a defect found later: every step
 	// of a point frozen with one runs this runtime's image instead, and records it. Naming its own image, the runtime
 	// replaces its earlier declarations of that image (other files or path): a point frozen with one runs this

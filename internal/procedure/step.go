@@ -44,6 +44,10 @@ type Grant struct {
 }
 
 // Step holds a compiled procedure action. The launcher supplies frozen CRs and resolved
+// stepFileMode is the mode of the files a step's runner writes: the step group reads them, whichever user the step's
+// runtime runs as (Step.User), as the platform's containers and the later steps do.
+const stepFileMode = 0o640
+
 // bindings. Only the procedure itself defines the executable and its arguments.
 type Step struct {
 	Grant Grant
@@ -90,6 +94,9 @@ type Step struct {
 	Failures []failure.Declared
 	// Files are what the step's runtime adds to its image: files declared inline.
 	Files *Files
+	// User is the user the step's runtime runs its image as, 0 for the platform's step user: an upstream image whose
+	// program only its own user may reach. The step stays in the step group, which owns the run volume.
+	User int64
 }
 
 // toolStderr is where a step's native tool writes its standard error: the step container's own.
@@ -314,7 +321,7 @@ func execute(ctx context.Context, s Step, pin, point, work, attempt string) erro
 		return err
 	}
 	// A replacement container must reconcile an interrupted command before starting a fresh attempt.
-	claim, err := lease.OpenFile("started", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	claim, err := lease.OpenFile("started", os.O_CREATE|os.O_EXCL|os.O_WRONLY, stepFileMode)
 	if err != nil {
 		return fmt.Errorf("claim procedure attempt: %w", err)
 	}
@@ -365,7 +372,7 @@ func execute(ctx context.Context, s Step, pin, point, work, attempt string) erro
 		if _, err := files.Lstat(strings.TrimPrefix(s.Stdout, "/point/")); !errors.Is(err, os.ErrNotExist) {
 			return errors.New("capture destination exists or cannot be inspected")
 		}
-		output, err = files.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		output, err = files.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, stepFileMode)
 		if err != nil {
 			return err
 		}
@@ -385,7 +392,7 @@ func execute(ctx context.Context, s Step, pin, point, work, attempt string) erro
 		if _, err := workFiles.Lstat(strings.TrimPrefix(s.StdoutFile, "/work/")); !errors.Is(err, os.ErrNotExist) {
 			return errors.New("stdout's work file exists or cannot be inspected")
 		}
-		workOutput, err = workFiles.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		workOutput, err = workFiles.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, stepFileMode)
 		if err != nil {
 			return err
 		}
@@ -494,7 +501,7 @@ func execute(ctx context.Context, s Step, pin, point, work, attempt string) erro
 
 func publishResult(root *os.Root, data []byte) error {
 	tmp := ".result-" + rand.Text()
-	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, stepFileMode)
 	if err != nil {
 		return err
 	}

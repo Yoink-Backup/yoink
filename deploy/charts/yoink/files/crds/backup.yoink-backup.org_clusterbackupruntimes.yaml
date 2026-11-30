@@ -142,6 +142,15 @@ spec:
                 x-kubernetes-list-map-keys:
                 - digest
                 x-kubernetes-list-type: map
+              user:
+                description: |-
+                  The user the image runs its program as, for an upstream image that keeps its program to its own user (its
+                  installation directory that user's alone): every container of the runtime's steps, their seeds included, runs as
+                  this user, in the step group that owns the run volume. Unset, they run as the platform's step user.
+                format: int64
+                maximum: 2147483647
+                minimum: 1
+                type: integer
             required:
             - image
             type: object

@@ -196,6 +196,56 @@ func TestAStepJobSeedsAWritableDirectoryFromTheStepsOwnImage(t *testing.T) {
 	}
 }
 
+// A step whose runtime names its user runs as that user, its seed too, in the step group that owns the run volume; the
+// platform's containers and other steps stay the step user. The dispatcher admits exactly that.
+func TestAStepRunsAsTheUserItsRuntimeNames(t *testing.T) {
+	s := stepJob()
+	s.Binding, s.Steps[0].Bound = nil, false
+	s.Steps[0].WritablePaths = []string{"/usr/share/engine/config"}
+	s.Steps[0].SeedFromImage = []string{"/usr/share/engine/config"}
+	s.Steps[0].User = 1000
+	job, err := s.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := job.Spec.Template.Spec
+	user := func(c core.Container) int64 {
+		if c.SecurityContext == nil || c.SecurityContext.RunAsUser == nil {
+			return *spec.SecurityContext.RunAsUser
+		}
+		return *c.SecurityContext.RunAsUser
+	}
+	seed, step := spec.InitContainers[2], spec.InitContainers[3]
+	if user(seed) != 1000 || user(step) != 1000 || user(spec.InitContainers[0]) != StepUser || user(spec.Containers[0]) != StepUser {
+		t.Fatalf("users: seed %d step %d claim %d done %d", user(seed), user(step), user(spec.InitContainers[0]), user(spec.Containers[0]))
+	}
+	if *spec.SecurityContext.RunAsGroup != StepUser || *step.SecurityContext.RunAsNonRoot != true || *step.SecurityContext.ReadOnlyRootFilesystem != true {
+		t.Fatal("the step leaves the step group or the restricted context")
+	}
+	job.UID, job.ResourceVersion = "job-uid", "1"
+	a := dispatch.Approval{
+		Version: 1, Cluster: "east", SubjectUID: "subject-uid", Job: *job, Journal: "yoink-journal", Ticket: "orders-run-c1",
+		Steps: []dispatch.ApprovedStep{{Container: "capture-1", StepDigest: stepDigest}}, StepDigest: s.Digest(),
+		ExpiresAt: time.Now().Add(time.Minute),
+	}
+	frozen := procedure.Step{Version: 2, Phase: "capture", RuntimeDigest: runtimeDigest, WritablePaths: s.Steps[0].WritablePaths, SeedFromImage: s.Steps[0].SeedFromImage, User: 1000}
+	if err := a.Validate([]procedure.Step{frozen}); err != nil {
+		t.Fatalf("dispatcher refuses the step as its runtime's user: %v", err)
+	}
+	platform := frozen
+	platform.User = 0
+	if err := a.Validate([]procedure.Step{platform}); err == nil {
+		t.Fatal("dispatcher admits a user the frozen step does not name")
+	}
+	other := a
+	other.Job = *job.DeepCopy()
+	root := int64(0)
+	other.Job.Spec.Template.Spec.InitContainers[2].SecurityContext.RunAsUser = &root
+	if err := other.Validate([]procedure.Step{frozen}); err == nil {
+		t.Fatal("dispatcher admits a seed as another user")
+	}
+}
+
 // TestJobPodsNameTheirAccountInAPodLabel: every Pod the coordinator starts carries its reserved account as
 // app.kubernetes.io/name, which portable network policies (AdminNetworkPolicy, NetworkPolicy) select it by, since they
 // cannot select by ServiceAccount; the admission policy yoink-coordinator-identities reserves the label to the account.

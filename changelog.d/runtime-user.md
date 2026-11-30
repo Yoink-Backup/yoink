@@ -1,0 +1,1 @@
+- A runtime may name the user its image runs its program as (`spec.user`, non-root), for an upstream image that keeps its program to its own user: its steps and their seeds run as that user in the step group, and a step's runner writes its files group readable.

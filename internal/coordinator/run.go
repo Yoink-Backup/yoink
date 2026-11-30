@@ -661,7 +661,7 @@ func (r *Runner) release(ctx context.Context, c enrollment.CaptureCatalog, catal
 		approved = append(approved, dispatch.ApprovedStep{Container: st.Label, Step: doc, StepDigest: stepDigest})
 		jobSteps = append(jobSteps, JobStep{
 			Container: st.Label, RuntimeImage: image, StepDigest: stepDigest, Attempt: st.Attempt, Resources: resources, Bound: frozen.Binding != "",
-			WritablePaths: frozen.WritablePaths, SeedFromImage: frozen.SeedFromImage, Files: frozen.Files,
+			WritablePaths: frozen.WritablePaths, SeedFromImage: frozen.SeedFromImage, Files: frozen.Files, User: frozen.User,
 		})
 		maps.Copy(plan, planData(st.Label, doc, frozen.Files))
 	}

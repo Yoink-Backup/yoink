@@ -227,6 +227,9 @@ func (l launch) compile() (Step, error) {
 		if s.Files, err = rt.Spec.compile(a.WritablePaths); err != nil {
 			return Step{}, err
 		}
+		if s.User, err = rt.Spec.user(); err != nil {
+			return Step{}, err
+		}
 	}
 	if err := failure.CheckDeclared(a.Failures); err != nil {
 		return Step{}, err

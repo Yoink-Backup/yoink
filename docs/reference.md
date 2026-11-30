@@ -1175,6 +1175,11 @@ a rollout's health check can require a recent pass.
   (`status.steps[].runtime`: `digest`, `replaces`, `reason`, `spec`, `replacesSpec`). A recovery service runs its
   runtime's image alone and refuses a runtime with files. A procedure that needs more than one image runs each step in
   the one it needs (`runtimeRef` per step) and hands the next step files in `/work`.
+- **Runtime user.** Every container of a step runs as the step user 65532 in its group, which owns the run volume,
+  unless its runtime names another non-root user (`user`): an upstream image that keeps its program to its own user,
+  such as one whose installation directory is that user's alone. Then the step's container and its seeds run as that
+  user, still in the step group, and the dispatcher admits the step only so. A step's runner writes its files group
+  readable (0640), and the platform's materialized files are too, so steps of different users read each other's.
 - **Step output to `/work`.** A step's `stdout` names one artifact (capture only), `discard: true`, or a `file` of
   `/work` (every phase but `prepare`), which the later steps of its run read: the file appears whole only after the
   command succeeded, and never replaces an existing one.

@@ -946,6 +946,11 @@ func (in *BackupRuntimeSpec) DeepCopyInto(out *BackupRuntimeSpec) {
 		(*in).DeepCopyInto(*out)
 	}
 	in.Image.DeepCopyInto(&out.Image)
+	if in.User != nil {
+		in, out := &in.User, &out.User
+		*out = new(int64)
+		**out = **in
+	}
 	if in.Replaces != nil {
 		in, out := &in.Replaces, &out.Replaces
 		*out = make([]BackupRuntimeReplace, len(*in))

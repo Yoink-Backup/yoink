@@ -23,6 +23,21 @@ type additions struct {
 		MountPath string            `json:"mountPath"`
 		Items     map[string]string `json:"items"`
 	} `json:"files"`
+	User *int64 `json:"user"`
+}
+
+// maxUser is the largest user a runtime may name, Kubernetes' bound.
+const maxUser = 1<<31 - 1
+
+// user is the user the runtime's image runs its program as, 0 for the platform's step user.
+func (a additions) user() (int64, error) {
+	if a.User == nil {
+		return 0, nil
+	}
+	if *a.User < 1 || *a.User > maxUser {
+		return 0, fmt.Errorf("a runtime's user is a non-root user ID up to %d", maxUser)
+	}
+	return *a.User, nil
 }
 
 // maxFiles bounds the bytes of a runtime's files.
