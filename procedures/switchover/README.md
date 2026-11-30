@@ -16,6 +16,7 @@ exactly as you would write your own.
 | [`git`](./git/README.md) | `git-commit-and-wait` |
 | [`flux`](./flux/README.md) | `flux-await-ready`, `flux-diff-gate` |
 | [`opentofu`](./opentofu/README.md) | `tofu-plan`, `tofu-destroy-plan`, `tofu-apply-plan` |
+| [`dns`](./dns/README.md) | `dns-await`, `dns-alias` |
 
 ## Conventions
 

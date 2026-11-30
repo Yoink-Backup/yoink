@@ -1,0 +1,7 @@
+$TTL 300
+@       IN SOA  ns.example.test. admin.example.test. 1 3600 600 86400 300
+@       IN NS   ns.example.test.
+ns      IN A    192.0.2.53
+source  IN A    192.0.2.10
+target  IN A    192.0.2.20
+www     IN CNAME source.example.test.

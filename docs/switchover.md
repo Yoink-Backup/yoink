@@ -32,6 +32,9 @@ All are cluster-scoped, in `backup.yoink-backup.org/v1alpha2`. The program reads
 | `SwitchoverAction` | One reusable step: a runtime, a command, its parameters, the bindings it needs, its outputs, and optionally `check` and `undo` |
 | `Switchover` | The record of one run, which the run writes into its target when it ends: its phases and steps, who confirmed what, its outcome |
 
+The actions that ship with the project, for Kubernetes, Argo CD, Flux, crossplane.io, Git, OpenTofu and DNS, are in
+[`procedures/switchover`](../procedures/switchover/README.md); a hosting's own actions are written the same way.
+
 A plan's phases are `provision`, `restore`, `precheck`, `freeze` (adopt only), `activate` and `verify`, which a run
 takes in order, and `retire`, `rollback` and `discard` (fresh only), which are commands of their own. A step is one of five types:
 
