@@ -804,7 +804,9 @@ a rollout's health check can require a recent pass.
   and a `volumeSnapshot` (a frozen copy of a claim of the subject: a VolumeSnapshot of the named class restored into a
   claim of the Job, mounted read-only). The format places them (`filePaths`, `tokenPath`, `volumePath`; by default
   `/bindings/<bind>.files/<group>`, `/bindings/<bind>.token`, `/bindings/<bind>.volume`), never in the step runner's
-  own directories. What a step was granted goes when the step ends.
+  own directories. What a step was granted goes when the step ends. A volume restored from a snapshot can only be
+  attached where its source is, so a run that binds a `volumeSnapshot` requires its source volume's node affinity for
+  every step Pod, from the first: the run volume is provisioned where that Pod lands, beside the frozen copy.
 - **Steps.** Each capture step is prepared from the frozen catalog (`prepare-step`), stored as an immutable ConfigMap,
   built as a suspended Job and released through the dispatcher with an approval kept in the journal. The Job runs in
   the DataSet's namespace with the service account `yoink-step`, which may only read its own Pod and claim the one

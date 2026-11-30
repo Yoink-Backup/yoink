@@ -89,6 +89,9 @@ type StepJob struct {
 	Deadline time.Duration
 	Binding  *Binding
 	Steps    []JobStep
+	// RequiredNodes are the nodes the run's Pods must run on, if any: those that can attach the volume a step of the
+	// run gets a frozen copy of, so that the run volume, provisioned where the run's first Pod lands, is there too.
+	RequiredNodes *core.NodeSelector
 }
 
 // JobStep is one frozen step of a StepJob: its init container (named after the step, such as capture-1), the image it
@@ -322,7 +325,7 @@ func (s StepJob) Build() (*batch.Job, error) {
 				ObjectMeta: metav1.ObjectMeta{Labels: maps.Clone(labels)},
 				Spec: core.PodSpec{
 					RestartPolicy: core.RestartPolicyNever, ServiceAccountName: s.ServiceAccount, AutomountServiceAccountToken: &no,
-					EnableServiceLinks: &no,
+					EnableServiceLinks: &no, Affinity: requireNodes(s.RequiredNodes),
 					SecurityContext: &core.PodSecurityContext{
 						RunAsNonRoot: &yes, RunAsUser: &user, RunAsGroup: &user, FSGroup: &user,
 						SeccompProfile: &core.SeccompProfile{Type: core.SeccompProfileTypeRuntimeDefault},
@@ -594,4 +597,12 @@ func MaterializeResourcesFor(workers int) core.ResourceRequirements {
 		},
 		Limits: core.ResourceList{core.ResourceCPU: *cpu, core.ResourceMemory: *memory},
 	}
+}
+
+// requireNodes is an affinity that requires these nodes, or none.
+func requireNodes(nodes *core.NodeSelector) *core.Affinity {
+	if nodes == nil {
+		return nil
+	}
+	return &core.Affinity{NodeAffinity: &core.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: nodes.DeepCopy()}}
 }

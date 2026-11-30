@@ -1,0 +1,1 @@
+- A run whose capture binds a frozen copy of a claim (`volumeSnapshot`) requires the source volume's node affinity for every step Pod, so its run volume is provisioned where the copy can be attached; the coordinator reads PersistentVolumes for it.

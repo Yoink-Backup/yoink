@@ -8,6 +8,7 @@ import (
 
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
+	equality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -314,5 +315,66 @@ func TestNestedWritablePathsOfABoundStepAreAllowed(t *testing.T) {
 		if err := distinctMounts(b, writable); err == nil {
 			t.Errorf("%s: no refusal", writable)
 		}
+	}
+}
+
+// A run that binds a frozen copy of a claim runs where that copy can be attached: a volume restored from a snapshot
+// stays in the source volume's zone, and the run volume is provisioned where the run's first Pod lands. So every step
+// Pod of such a run, from the first, requires the source volume's node affinity, even a step that binds nothing; the
+// Job of a run without a frozen copy requires nothing.
+func TestARunThatFreezesAClaimRunsInTheClaimsZone(t *testing.T) {
+	e := newEnv(t)
+	withToolGrant(t, e, "store")
+	zone := core.NodeSelectorTerm{MatchExpressions: []core.NodeSelectorRequirement{{Key: "topology.kubernetes.io/zone", Operator: core.NodeSelectorOpIn, Values: []string{"zone-b"}}}}
+	if _, err := e.kube.CoreV1().PersistentVolumes().Create(t.Context(), &core.PersistentVolume{
+		ObjectMeta: metav1.ObjectMeta{Name: "pv-orders"},
+		Spec:       core.PersistentVolumeSpec{NodeAffinity: &core.VolumeNodeAffinity{Required: &core.NodeSelector{NodeSelectorTerms: []core.NodeSelectorTerm{zone}}}},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	claim, err := e.kube.CoreV1().PersistentVolumeClaims("shop").Get(t.Context(), "data-orders-0", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim.Spec.VolumeName = "pv-orders"
+	if _, err := e.kube.CoreV1().PersistentVolumeClaims("shop").Update(t.Context(), claim, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	// the first step binds nothing; the second binds the grant with the frozen copy
+	capture, _, _ := unstructured.NestedSlice(e.reg.catalog.Procedure.Object, "spec", "actions", "capture")
+	first, second := capture[0].(map[string]any), capture[1].(map[string]any)
+	delete(first, "bind")
+	second["bind"] = "sourceReader"
+	_ = unstructured.SetNestedSlice(e.reg.catalog.Procedure.Object, []any{first, second}, "spec", "actions", "capture")
+	for range 3 {
+		if err := e.reconcile(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	j, err := e.kube.BatchV1().Jobs("shop").Get(t.Context(), runName(e.get().GetUID(), 1, 1), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := j.Spec.Template.Spec.Affinity
+	if a == nil || a.NodeAffinity == nil || a.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution == nil ||
+		!equality.Semantic.DeepEqual(a.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms, []core.NodeSelectorTerm{zone}) {
+		t.Fatalf("the run's first Job does not require the frozen claim's zone: %+v", a)
+	}
+}
+
+// Without a frozen copy a run's Jobs require no node.
+func TestARunWithoutAFrozenClaimRequiresNoNode(t *testing.T) {
+	e := newEnv(t)
+	for range 3 {
+		if err := e.reconcile(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	j, err := e.kube.BatchV1().Jobs("shop").Get(t.Context(), runName(e.get().GetUID(), 1, 1), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := j.Spec.Template.Spec.Affinity; a != nil && a.NodeAffinity != nil && a.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution != nil {
+		t.Fatalf("a run without a frozen claim requires a node: %+v", a)
 	}
 }
