@@ -24,13 +24,12 @@ from __future__ import annotations
 
 import argparse
 import base64
-import fnmatch
 import json
 import sys
 from pathlib import Path
 from typing import Any
 
-from kube import API, NOT_FOUND, APIError, Resource, duration, finish, read_record, wait, write_record
+from kube import API, NOT_FOUND, APIError, Protection, duration, finish, read_record, wait, write_record
 
 APPLICATIONS = "argoproj.io/applications"
 CLUSTER_SECRET = "argocd.argoproj.io/secret-type"  # noqa: S105 (a label key)
@@ -99,33 +98,8 @@ def await_synced(api: API, args: argparse.Namespace) -> int:
 # ---- diff-gate ----
 
 
-class Protection:
-    """What the gate protects: kinds by <group>/<Kind> glob, kinds of protected categories, and stamped objects."""
-
-    def __init__(self, api: API, args: argparse.Namespace) -> None:
-        self.api, self.stamp, self.kinds = api, args.stamp_label, args.protected_kind
-        self.categories = set(args.protected_category)
-        self.by_kind: dict[tuple[str, str], Resource] = {(r.group, r.kind): r for r in api.discover()}
-
-    def resource(self, r: dict[str, Any]) -> Resource | None:
-        return self.by_kind.get((r.get("group") or "", r.get("kind") or ""))
-
-    def live(self, r: dict[str, Any]) -> dict[str, Any] | None:
-        res = self.resource(r)
-        return self.api.find(res.path(r.get("namespace") or "", r.get("name") or "")) if res else None
-
-    def why(self, r: dict[str, Any]) -> str | None:
-        """Why a resource is protected, None when it is not."""
-        kind = f"{r.get('group') or 'core'}/{r.get('kind')}"
-        if any(fnmatch.fnmatchcase(kind, k) for k in self.kinds):
-            return f"kind {kind}"
-        res = self.resource(r)
-        if res and self.categories & set(res.categories):
-            return "category " + ",".join(sorted(self.categories & set(res.categories)))
-        live = self.live(r)
-        if live and self.stamp in ((live.get("metadata") or {}).get("labels") or {}):
-            return f"stamped {self.stamp}"
-        return None
+def live(protection: Protection, r: dict[str, Any]) -> dict[str, Any] | None:
+    return protection.live(r.get("group") or "", r.get("kind") or "", r.get("namespace") or "", r.get("name") or "")
 
 
 def sync_options(app: dict[str, Any], live: dict[str, Any] | None) -> list[str]:
@@ -142,13 +116,13 @@ def change(app: dict[str, Any], r: dict[str, Any], protection: Protection) -> st
         return None
     if (r.get("health") or {}).get("status") == "Missing":
         return "created anew"
-    if any(o in sync_options(app, protection.live(r)) for o in RECREATING_OPTIONS):
+    if any(o in sync_options(app, live(protection, r)) for o in RECREATING_OPTIONS):
         return "recreated (Replace or Force)"
     return None
 
 
 def diff_gate(api: API, args: argparse.Namespace) -> int:
-    protection = Protection(api, args)
+    protection = Protection(api, args.stamp_label, args.protected_kind, args.protected_category)
     blocked: dict[str, dict[str, str]] = {}
     differences: dict[str, dict[str, str]] = {}
     for app in applications(api, args):
@@ -158,7 +132,7 @@ def diff_gate(api: API, args: argparse.Namespace) -> int:
             continue
         for r in (app.get("status") or {}).get("resources") or []:
             what = change(app, r, protection)
-            reason = protection.why(r) if what else None
+            reason = protection.why(r.get("group") or "", r.get("kind") or "", live(protection, r)) if what else None
             if what and reason:
                 blocked.setdefault(name, {})[resource_name(r)] = f"would be {what}, protected by {reason}"
             elif what or r.get("status") == "OutOfSync":

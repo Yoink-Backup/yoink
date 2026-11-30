@@ -154,6 +154,7 @@ spec:
 
         from __future__ import annotations
 
+        import fnmatch
         import json
         import re
         import ssl
@@ -314,6 +315,33 @@ spec:
             meta = obj.get("metadata") or {}
             ns = meta.get("namespace")
             return f"{group}/{obj.get('kind', '')} " + (f"{ns}/" if ns else "") + str(meta.get("name", ""))
+
+
+        class Protection:
+            """What a diff gate protects from being pruned, deleted or recreated: kinds by <group>/<Kind> glob (core/<Kind> for
+            the core group), the kinds of resources in protected categories (the binding class), and live objects that carry
+            the restore's stamp label."""
+
+            def __init__(self, api: API, stamp: str, kinds: list[str], categories: list[str]) -> None:
+                self.api, self.stamp, self.kinds, self.categories = api, stamp, kinds, set(categories)
+                self.by_kind = {(r.group, r.kind): r for r in api.discover()}
+
+            def live(self, group: str, kind: str, namespace: str, name: str) -> dict[str, Any] | None:
+                """The live object, None when it is gone or its kind is not served."""
+                res = self.by_kind.get((group, kind))
+                return self.api.find(res.path(namespace, name)) if res else None
+
+            def why(self, group: str, kind: str, live: dict[str, Any] | None) -> str | None:
+                """Why an object is protected, None when it is not."""
+                spec = f"{group or CORE}/{kind}"
+                if any(fnmatch.fnmatchcase(spec, k) for k in self.kinds):
+                    return f"kind {spec}"
+                res = self.by_kind.get((group, kind))
+                if res and self.categories & set(res.categories):
+                    return "category " + ",".join(sorted(self.categories & set(res.categories)))
+                if live and self.stamp in ((live.get("metadata") or {}).get("labels") or {}):
+                    return f"stamped {self.stamp}"
+                return None
 
 
         # ---- field paths ----

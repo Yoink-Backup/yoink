@@ -69,6 +69,8 @@ PUBLIC_HOSTS = (
     # S3-compatible backends whose stores the chart warns of (storageCatalog.unverifiedBackends)
     "backblazeb2.com",
     "wasabisys.com",
+    # the Git project's documentation, which the vendored Flux definitions of the switchover actions' tests link
+    "git-scm.com",
 )
 # names with a number that are standards, not references: algorithms, encodings, curves, standards' own numbers
 STANDARD_PREFIXES = frozenset(
