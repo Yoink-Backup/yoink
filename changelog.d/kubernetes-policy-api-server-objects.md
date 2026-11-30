@@ -1,0 +1,1 @@
+- The shipped `kubernetes` policy document classes what every API server makes as `derived`: the `default/kubernetes` Endpoints and EndpointSlice, the `kubernetes` ServiceCIDR, the API server's serving ClusterTrustBundles and the automatically registered APIServices, so a fresh restore no longer finds them unmatched.

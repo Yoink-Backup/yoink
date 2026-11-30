@@ -48,10 +48,33 @@ func (l *lab) steps(engine string) []string {
 	return []string{"--catalog", clusterStateManifests, "--worker", l.worker, "--engine", engine}
 }
 
-// scrubbed is the plan's review without what differs between runs: the plan's digest and the lab's network.
-func (l *lab) scrubbed(out string) string {
-	out = regexp.MustCompile(`sha256:[0-9a-f]{64}`).ReplaceAllString(out, "sha256:<digest>")
-	return strings.ReplaceAll(out, l.network, "<network>")
+// review splits the output of switchover plan into the review document, without what differs between runs (the
+// classify replay's log before it, digests and the lab's network), and its object classes, whose counts of what the
+// clusters' controllers made vary with their timing: class name to the fields of its line.
+func (l *lab) review(out string) (string, map[string][]string) {
+	l.t.Helper()
+	start := strings.Index(out, "SwitchoverPlan ")
+	if start < 0 {
+		l.t.Fatalf("no review in the output:\n%s", out)
+	}
+	out = regexp.MustCompile(`sha256:[0-9a-f]{64}`).ReplaceAllString(out[start:], "sha256:<digest>")
+	out = strings.ReplaceAll(out, l.network, "<network>")
+	head, classes, found := strings.Cut(out, "object classes (classify):\n")
+	if !found {
+		l.t.Fatalf("no object classes in the review:\n%s", out)
+	}
+	byClass := map[string][]string{}
+	for _, line := range strings.Split(classes, "\n") {
+		if strings.HasPrefix(line, "    ") || strings.TrimSpace(line) == "" {
+			continue
+		}
+		if !strings.HasPrefix(line, "  ") {
+			break
+		}
+		f := strings.Fields(line)
+		byClass[f[0]] = f[1:]
+	}
+	return head, byClass
 }
 
 func golden(t *testing.T, name, got string) {
@@ -126,7 +149,23 @@ func TestAFreshSwitchoverFillsATargetItsOwnArgoCDBuiltWithoutFightingIt(t *testi
 	if code != 0 {
 		t.Fatalf("switchover plan: exit %d\n%s", code, review)
 	}
-	golden(t, "fresh/plan.golden", l.scrubbed(review))
+	head, classes := l.review(review)
+	golden(t, "fresh/plan.golden", head)
+	// the restore takes the signing key alone, the source's database and role are bindings the target makes anew, and
+	// the rig's policy leaves no object nobody's
+	for class, want := range map[string]string{
+		"carried":   "1 core/secrets=1",
+		"binding":   "2 postgresql.sql.crossplane.io/databases=1 postgresql.sql.crossplane.io/roles=1",
+		"identity":  "0",
+		"unmatched": "0",
+	} {
+		if got := strings.Join(classes[class], " "); got != want {
+			t.Errorf("class %s is %q, not %q\n%s", class, got, want, review)
+		}
+	}
+	if t.Failed() {
+		t.FailNow()
+	}
 
 	// the run, up to verify
 	dnsBefore := len(w.dns.changes())
