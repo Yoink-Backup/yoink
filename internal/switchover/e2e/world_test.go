@@ -203,7 +203,23 @@ zone %q { type primary; file "/zones/zone"; allow-update { key %q; }; allow-tran
 	}
 	d.container = l.start("dns", "--volume", dir+":/zones", "--entrypoint", "named", dnsImage, "-g", "-c", "/zones/named.conf", "-u", "bind")
 	d.IP = l.ip(d.container)
+	l.t.Cleanup(func() {
+		if l.t.Failed() {
+			l.t.Logf("dns's last log lines without zone transfers:\n%s", lastLines(withoutTransfers(l.logs(d.container)), 40))
+		}
+	})
 	return d
+}
+
+// withoutTransfers drops the zone transfers external-dns asks for at every interval from a log of the DNS server.
+func withoutTransfers(log string) string {
+	var kept []string
+	for _, line := range strings.Split(log, "\n") {
+		if !strings.Contains(line, "transfer of ") {
+			kept = append(kept, line)
+		}
+	}
+	return strings.Join(kept, "\n")
 }
 
 func (d *dnsServer) ready(ctx context.Context) error {

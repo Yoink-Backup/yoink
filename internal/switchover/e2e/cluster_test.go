@@ -86,6 +86,7 @@ func (l *lab) startCluster(name string) *cluster {
 			pods, _ := c.tryKubectl("", "get", "pods", "--all-namespaces", "-o", "wide")
 			apps, _ := c.tryKubectl("", "get", "applications.argoproj.io", "--namespace", "argocd", "-o", "yaml")
 			l.t.Logf("%s's Pods:\n%s\n%s's Applications:\n%s", name, pods, name, lastLines(apps, 200))
+			c.logWorkloads()
 		}
 	})
 	c.CaptureKeys = map[string]string{"server": c.Server, "token": captureToken}
@@ -129,6 +130,23 @@ func (c *cluster) ready(ctx context.Context) error {
 }
 
 // tryKubectl runs kubectl in the cluster's container as its administrator.
+// logWorkloads logs the last lines of every Pod outside kube-system and argocd, the controllers a scenario installs.
+func (c *cluster) logWorkloads() {
+	list, err := c.tryKubectl("", "get", "pods", "--all-namespaces", "--no-headers",
+		"-o", "custom-columns=NS:.metadata.namespace,NAME:.metadata.name")
+	if err != nil {
+		return
+	}
+	for _, line := range strings.Split(list, "\n") {
+		f := strings.Fields(line)
+		if len(f) != 2 || f[0] == "kube-system" || f[0] == "argocd" {
+			continue
+		}
+		out, _ := c.tryKubectl("", "logs", "--namespace", f[0], f[1], "--all-containers", "--tail", "30")
+		c.l.t.Logf("%s's Pod %s/%s, last log lines:\n%s", c.name, f[0], f[1], out)
+	}
+}
+
 func (c *cluster) tryKubectl(stdin string, args ...string) (string, error) {
 	out, err := c.l.try(stdin, append([]string{"exec", "-i", c.container, "kubectl"}, args...)...)
 	return strings.TrimSpace(out), err
