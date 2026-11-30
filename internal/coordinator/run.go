@@ -522,7 +522,11 @@ func (r *Runner) prepare(ctx context.Context, backup *unstructured.Unstructured,
 			}
 		}
 	}
-	release := stepRelease{Owner: backup, Name: job, RunVolume: runVolumeName(backup), Granted: granted}
+	nodes, err := r.frozenClaimNodes(ctx, c, proc)
+	if err != nil {
+		return err
+	}
+	release := stepRelease{Owner: backup, Name: job, RunVolume: runVolumeName(backup), Granted: granted, RequiredNodes: nodes}
 	for i, m := range members {
 		request := map[string]any{"phase": "capture", "stepIndex": m.Index, "runID": string(backup.GetUID()), "timeout": r.StepDeadline.String()}
 		if binds[i] != "" && len(granted.Binding.Env) > 0 {
@@ -558,6 +562,8 @@ type stepRelease struct {
 	// Account runs the steps, yoink-step unless set (prepare steps' yoink-prepare); SubjectUID is the binding source's
 	// UID their grant pins, the catalog's subject unless set (prepare steps': the store as it is now).
 	Account, SubjectUID string
+	// RequiredNodes are the nodes the run's Pods must run on (StepJob.RequiredNodes), if any.
+	RequiredNodes *core.NodeSelector
 }
 
 // releaseStep is one step of a stepRelease: its label (capture-1, also its container's name), its attempt directory
@@ -643,7 +649,7 @@ func (r *Runner) release(ctx context.Context, c enrollment.CaptureCatalog, catal
 		Namespace: s.Owner.GetNamespace(), Name: s.Name, Owner: owner(s.Owner), ServiceAccount: account,
 		Labels:        map[string]string{api.Key("run"): string(s.Owner.GetUID()), api.Key("step"): s.Steps[0].Label, api.Key("data-set"): dataSet},
 		PlatformImage: r.PlatformImage, PlanConfigMap: s.Name, Journal: r.Journal, Ticket: s.Name, RunVolumeClaim: s.RunVolume,
-		Deadline: r.StepDeadline, Binding: s.binding(), Steps: jobSteps,
+		Deadline: r.StepDeadline, Binding: s.binding(), Steps: jobSteps, RequiredNodes: s.RequiredNodes,
 	}
 	job, err := r.ensureJob(ctx, spec)
 	if err != nil {

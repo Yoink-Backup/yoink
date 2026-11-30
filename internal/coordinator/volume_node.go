@@ -2,10 +2,12 @@ package coordinator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/enrollment"
 
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
@@ -92,4 +94,51 @@ func preferNode(spec *core.PodSpec, node string) {
 	a.PreferredDuringSchedulingIgnoredDuringExecution = append(a.PreferredDuringSchedulingIgnoredDuringExecution, core.PreferredSchedulingTerm{
 		Weight: 100, Preference: core.NodeSelectorTerm{MatchFields: []core.NodeSelectorRequirement{{Key: "metadata.name", Operator: core.NodeSelectorOpIn, Values: []string{node}}}},
 	})
+}
+
+// frozenClaimNodes are the nodes that can attach the claim a capture step of the run gets a frozen copy of (a grant's
+// volumeSnapshot), as its bound volume's node affinity says, or none. A volume restored from a snapshot stays where its
+// source is, and the run volume is provisioned where the run's first Pod lands, so every Pod of such a run requires
+// these nodes from the first step on. The first bound action's claim decides; an unbound claim requires nothing.
+func (r *Runner) frozenClaimNodes(ctx context.Context, c enrollment.CaptureCatalog, proc procedureSpec) (*core.NodeSelector, error) {
+	for _, raw := range proc.Actions.Capture {
+		var action struct {
+			Bind string `json:"bind"`
+		}
+		if err := json.Unmarshal(raw, &action); err != nil {
+			return nil, declaration(err)
+		}
+		b, ok := proc.CaptureBindings[action.Bind]
+		if action.Bind == "" || !ok || b.GrantRef == "" || b.ConfigRef == "" {
+			continue
+		}
+		g, _, err := r.bindingResources(ctx, b.GrantRef, b.ConfigRef)
+		if err != nil {
+			return nil, declaration(err)
+		}
+		source, err := r.bindingSource(ctx, c, b.From)
+		if err != nil {
+			return nil, declaration(err)
+		}
+		granted, err := g.Resolve(c.DataSet.GetNamespace(), source)
+		if err != nil {
+			return nil, declaration(err)
+		}
+		if granted.Claim == "" {
+			continue
+		}
+		claim, err := r.Kube.CoreV1().PersistentVolumeClaims(c.DataSet.GetNamespace()).Get(ctx, granted.Claim, metav1.GetOptions{})
+		if err != nil || claim.Spec.VolumeName == "" {
+			return nil, err
+		}
+		pv, err := r.Kube.CoreV1().PersistentVolumes().Get(ctx, claim.Spec.VolumeName, metav1.GetOptions{})
+		if err != nil {
+			return nil, err
+		}
+		if a := pv.Spec.NodeAffinity; a != nil && a.Required != nil {
+			return a.Required.DeepCopy(), nil
+		}
+		return nil, nil
+	}
+	return nil, nil
 }
