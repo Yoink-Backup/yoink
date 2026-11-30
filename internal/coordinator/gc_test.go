@@ -184,3 +184,27 @@ func TestAPrunedRunTakesItsStepLogs(t *testing.T) {
 		}
 	}
 }
+
+// A scheduled run of the current slot is what keeps the scheduler from starting that slot again: the scheduler starts a
+// slot's Backup under the slot's name and takes an existing one as started. So the history never prunes a run of a slot
+// still current, however many runs ended after it; a stopped slot run does not come back.
+func TestTheHistoryKeepsTheRunOfTheCurrentSlot(t *testing.T) {
+	now := time.Now()
+	slot := Slot(now, 24*time.Hour)
+	current := run(BackupName("orders", slot), PhaseStopped, now.Add(-4*time.Hour))
+	current.Object["spec"].(map[string]any)["trigger"] = "schedule"
+	current.Object["spec"].(map[string]any)["schedule"] = map[string]any{"slot": slot.UTC().Format(time.RFC3339), "tier": "t2", "every": "24h"}
+	objs := []kruntime.Object{current}
+	for i := range 3 {
+		objs = append(objs, run(fmt.Sprintf("orders-r%d", i), PhaseStopped, now.Add(-time.Duration(3-i)*time.Hour)))
+	}
+	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
+		Backups: "BackupList", Tiers: "BackupTierList", BoundSets: "DataSetList", Restores: "RestoreList",
+	}, objs...)
+	if err := (&Scheduler{Platform: coordinatorAPI.Dynamic(platform), Now: time.Now}).Pass(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := platform.Resource(Backups).Namespace("shop").Get(t.Context(), current.GetName(), metav1.GetOptions{}); err != nil {
+		t.Fatalf("the current slot's stopped run was pruned, so the scheduler would start the slot again: %v", err)
+	}
+}

@@ -14,7 +14,9 @@ import (
 )
 
 // History is how many finished Backups of each outcome the scheduler keeps per DataSet. Their sealed points stay in
-// the repository by its own retention; a deleted Backup takes its Jobs, plans and run volume with it.
+// the repository by its own retention; a deleted Backup takes its Jobs, plans and run volume with it. A scheduled run of
+// a slot that is still current is kept beyond History: the scheduler starts a slot's run under the slot's name and takes
+// an existing one as started, so a pruned one would start its slot again.
 const History = 3
 
 // CollectJournal deletes the journal's catalogs, approvals and tickets whose Backup or Restore no longer exists. Kubernetes
@@ -74,7 +76,8 @@ func (s *Scheduler) prune(ctx context.Context, runs []unstructured.Unstructured)
 	return s.pruneRuns(ctx, Backups, runs, func(b unstructured.Unstructured) (string, string, bool) {
 		var spec runSpec
 		var status RunStatus
-		if api.Decode(b.Object, &spec, "spec") != nil || api.Decode(b.Object, &status, "status") != nil || !terminal(status.Phase) {
+		if api.Decode(b.Object, &spec, "spec") != nil || api.Decode(b.Object, &status, "status") != nil || !terminal(status.Phase) ||
+			s.currentSlot(b) {
 			return "", "", false
 		}
 		return spec.DataSetRef.Name, kept(status.Phase), true
@@ -92,7 +95,7 @@ func (s *Scheduler) pruneTests(ctx context.Context) error {
 		var spec restoreSpec
 		var status restoreStatus
 		if api.Decode(r.Object, &spec, "spec") != nil || api.Decode(r.Object, &status, "status") != nil ||
-			!api.RestoreFinished(status.Phase) {
+			!api.RestoreFinished(status.Phase) || s.currentSlot(r) {
 			return "", "", false
 		}
 		return spec.DataSetRef.Name, kept(status.Phase), true
@@ -121,4 +124,17 @@ func (s *Scheduler) pruneRuns(ctx context.Context, resource schema.GroupVersionR
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// currentSlot says whether a scheduled run is of a slot that has not passed: its slot and cadence, as the scheduler
+// recorded them, reach beyond now.
+func (s *Scheduler) currentSlot(run unstructured.Unstructured) bool {
+	var schedule struct {
+		Schedule *api.RunSchedule `json:"schedule"`
+	}
+	if api.Decode(run.Object, &schedule, "spec") != nil || schedule.Schedule == nil {
+		return false
+	}
+	every, err := api.ParseCadence(schedule.Schedule.Every)
+	return err == nil && schedule.Schedule.Slot.Add(every).After(s.Now())
 }
