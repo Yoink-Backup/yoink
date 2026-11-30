@@ -1,6 +1,6 @@
 {{- /*
 The platform's alerts (metrics.prometheusRules) for the cluster's Prometheus. The coordinator's leader serves what they
-read (internal/coordinator replacements.go and bundle.go), so each takes the maximum over the coordinators.
+read (internal/coordinator replacements.go, coverage.go and bundle.go), so each takes the maximum over the coordinators.
 */ -}}
 {{- if .Values.metrics.prometheusRules }}
 apiVersion: monitoring.coreos.com/v1
@@ -17,6 +17,29 @@ spec:
           annotations:
             summary: "A restore test of a point that {{`{{ $labels.kind }} {{ $labels.name }}`}} takes over failed"
             description: "Its replacement (spec.replaces) does not restore every point it takes over; its status names the failed restore tests (condition ReplacementsVerified, replacementChecks)."
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: yoink-enrollment
+spec:
+  groups:
+    - name: yoink-enrollment
+      rules:
+        - alert: YoinkSubjectUnprotected
+          expr: max by (dataset, subject_kind, subject_name, policy, state) (yoink_enrollment_subject{state!~"Registered|Disabled"}) > 0
+          for: 1h
+          labels: {severity: warning}
+          annotations:
+            summary: "{{`{{ $labels.subject_kind }} {{ $labels.subject_name }}`}} has no Registered DataSet ({{`{{ $labels.state }}`}})"
+            description: "The enrollment policy {{`{{ $labels.policy }}`}} selects it, but no backup runs for it: its DataSet {{`{{ $labels.dataset }}`}} is {{`{{ $labels.state }}`}} (WouldRegister: the enrollment runner has not registered it). The DataSet's status.enrollment, or yoink preview-enrollment, says why."
+        - alert: YoinkEnrollmentCoverageStale
+          expr: time() - max(yoink_enrollment_coverage_timestamp_seconds) > 3600
+          for: 15m
+          labels: {severity: warning}
+          annotations:
+            summary: "The coordinator has not read the enrollment's coverage for an hour"
+            description: "YoinkSubjectUnprotected sees no newly unprotected subject meanwhile; the leading coordinator's log names the failed enrollment coverage pass."
 {{- end }}
 {{- if and .Values.metrics.prometheusRules .Values.recoveryBundle.enabled }}
 ---

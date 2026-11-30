@@ -8,12 +8,14 @@ import (
 
 // The roles whose code runs the Controller's methods, which each test names for the method it calls: the enrollment
 // runner reconciles, the restore reviewer and the coordinator resolve a Restore's source, the reviewer an into's
-// target, and the coordinator freezes a capture's catalog and checks its inputs.
+// target, the coordinator freezes a capture's catalog and checks its inputs, and it previews the enrollment's
+// coverage.
 var (
 	runnerAPI   = recorded.For("", "yoink-enrollment")
 	resolverAPI = recorded.For("", "yoink-restore-admission", "yoink-coordinator")
 	targetAPI   = recorded.For("", "yoink-restore-admission")
 	captureAPI  = recorded.For("", "yoink-coordinator")
+	coverageAPI = recorded.For("", "yoink-coordinator")
 )
 
 // as is the Controller with its clients recorded for the roles of r.

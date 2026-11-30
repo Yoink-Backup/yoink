@@ -1,0 +1,1 @@
+- The coordinator's leader serves the enrollment's coverage, `yoink_enrollment_subject{dataset, subject_kind, subject_name, policy, tier, state}` per subject an enrollment policy selects, and the chart alerts (`YoinkSubjectUnprotected`) on a subject that stays without a Registered DataSet for an hour.

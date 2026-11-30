@@ -19,6 +19,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/coordinator"
+	"github.com/Yoink-Backup/yoink/internal/enrollment"
 	"github.com/Yoink-Backup/yoink/internal/flagset"
 	"github.com/Yoink-Backup/yoink/internal/isolation"
 	"github.com/Yoink-Backup/yoink/internal/metrics"
@@ -122,9 +123,16 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	passed := reg.New("yoink_coordinator_pass_timestamp_seconds", "gauge", "When the coordinator last completed a pass over every run.")
 	refused := reg.New("yoink_restore_test_refused", "gauge", "1 for a DataSet whose scheduled restore test the cluster refused to create in the last pass.")
 	scheduler := &coordinator.Scheduler{Platform: platform, Now: time.Now, Log: log, Events: recorder, Refused: refused}
-	// the moves beside the runs': the replacement checks, and the recovery bundle where the deployment keeps one
+	// the moves beside the runs': the replacement checks, the enrollment's coverage, and the recovery bundle where the
+	// deployment keeps one
 	replacements := &coordinator.Replacements{Runner: runner, Failed: coordinator.NewReplacementMetrics(reg)}
-	extras := []extraPass{{"replacement checks", replacements.Pass}}
+	// the enrollment's coverage: every subject a policy selects, with its registration state, read without writing
+	coverage := &coordinator.Coverage{Now: time.Now, Preview: func(ctx context.Context) ([]enrollment.Result, error) {
+		report, err := registrations.Preview(ctx, nil)
+		return report.Results, err
+	}}
+	coverage.Register(reg)
+	extras := []extraPass{{"replacement checks", replacements.Pass}, {"enrollment coverage", coverage.Pass}}
 	if bundle != nil {
 		bundler := &coordinator.Bundler{Runner: runner, Config: *bundle, Metrics: coordinator.NewBundleMetrics(reg)}
 		extras = append(extras, extraPass{"recovery bundle", bundler.Pass})
@@ -216,7 +224,8 @@ func coordinate(ctx context.Context, scheduler *coordinator.Scheduler, runner *c
 	}, every, wake)
 }
 
-// extraPass is a move of the leader's beside the runs': the replacement checks, the recovery bundle.
+// extraPass is a move of the leader's beside the runs': the replacement checks, the enrollment coverage, the recovery
+// bundle.
 type extraPass struct {
 	name string
 	pass func(context.Context) error

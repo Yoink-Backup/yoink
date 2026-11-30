@@ -62,7 +62,7 @@ func TestReconcileRetainsIdentityAndRefusesAmbiguousOrReplacedSubjects(t *testin
 	}
 	disco.Resources = append(disco.Resources, &metav1.APIResourceList{GroupVersion: sets.GroupVersion().String(), APIResources: []metav1.APIResource{{Name: "datasets", Kind: "DataSet", Namespaced: true}}})
 	platform.ClearActions()
-	preview, err := c.Preview(t.Context(), nil)
+	preview, err := as(c, coverageAPI).Preview(t.Context(), nil)
 	if err != nil || !preview.BindingAPIServed || len(preview.Results) != 1 || preview.Results[0].State != "WouldRegister" {
 		t.Fatalf("active policy preview: %+v, %v", preview, err)
 	}
@@ -73,7 +73,7 @@ func TestReconcileRetainsIdentityAndRefusesAmbiguousOrReplacedSubjects(t *testin
 	if err := unstructured.SetNestedField(replacement.Object, "disabled", "spec", "defaultEnrollment", "otherwise"); err != nil {
 		t.Fatal(err)
 	}
-	preview, err = c.Preview(t.Context(), replacement)
+	preview, err = as(c, coverageAPI).Preview(t.Context(), replacement)
 	if err != nil || len(preview.Results) != 1 || preview.Results[0].State != "Disabled" {
 		t.Fatalf("replacement preview: %+v, %v", preview, err)
 	}

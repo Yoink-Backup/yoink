@@ -884,6 +884,13 @@ An instance annotation wins over a namespace annotation and the cluster default.
 
 `status.enrollment` records the decision, policy, tier and source UID where applicable. The registration controller starts no jobs. An executor must independently check current policy, resource identity, procedure and binding grants before acting.
 
+The coordinator's leader serves the coverage: each pass it reads the same decisions as `preview-enrollment` and serves
+`yoink_enrollment_subject{dataset, subject_kind, subject_name, policy, tier, state}` (1 per subject a policy selects;
+`dataset` is `<namespace>/<name>`) and `yoink_enrollment_coverage_timestamp_seconds`. Only a `Registered` subject has a
+DataSet the coordinator runs; `Disabled` is an opt-out. The chart's alert `YoinkSubjectUnprotected`
+(`metrics.prometheusRules`) fires when a subject stays in any other state for an hour, such as `WouldRegister` while no
+enrollment runner registers it, or `NameConflict`; `YoinkEnrollmentCoverageStale` fires when the coverage is an hour old.
+
 ## Coordinate procedure runs
 
 `yoink coordinator --cluster <name> --journal <namespace> --image <repository@sha256:…> --isolation-probe
