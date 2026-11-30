@@ -158,7 +158,7 @@ func managersClean(c *cluster) []string {
 var sqlObject = regexp.MustCompile(`(?i)^\s*(CREATE|ALTER|DROP)\s+(DATABASE|ROLE|USER)\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?"?([A-Za-z0-9_]+)"?`)
 
 // externalWrites are PostgreSQL's schema changes of databases and roles by clients other than the test, by
-// "<DATABASE|ROLE> <name>": each change's verb and client.
+// "<DATABASE|ROLE> <name>": each change's verb, "(refused)" after it when PostgreSQL refused it, and client.
 func externalWrites(ddl []ddlStatement, clients map[string]string) map[string][]string {
 	out := map[string][]string{}
 	for _, s := range ddl {
@@ -171,7 +171,11 @@ func externalWrites(ddl []ddlStatement, clients map[string]string) map[string][]
 		if kind == "USER" {
 			kind = "ROLE"
 		}
-		out[kind+" "+m[3]] = append(out[kind+" "+m[3]], strings.ToUpper(m[1])+" by "+who)
+		verb := strings.ToUpper(m[1])
+		if s.Refused {
+			verb += " (refused)"
+		}
+		out[kind+" "+m[3]] = append(out[kind+" "+m[3]], verb+" by "+who)
 	}
 	return out
 }
@@ -205,13 +209,55 @@ func createdOnceEach(ddl []ddlStatement, clients map[string]string, want map[str
 	return out
 }
 
-// dnsStable: every A record name of the zone was changed by at most max update messages since the first change the
-// index names, and no message deleted a name without adding it again.
+// changedOnce: the name was changed by exactly one update message since the first change the index names, which
+// left it with the value.
+func changedOnce(changes []dnsChange, from int, name, value string) []string {
+	messages := map[string]bool{}
+	last := ""
+	for _, c := range changes[min(from, len(changes)):] {
+		if c.Name != name {
+			continue
+		}
+		messages[c.Message] = true
+		if c.Op == "add" {
+			last = c.Value
+		}
+	}
+	if len(messages) != 1 || !strings.HasSuffix(last, value) {
+		return []string{fmt.Sprintf("%s was changed by %d messages, last to %q, not once to %s", name, len(messages), last, value)}
+	}
+	return nil
+}
+
+// droppedOnceBy: each of the external resources was dropped exactly once, by the cluster that owns it, and none of
+// the kept ones was dropped; names are "<DATABASE|ROLE> <name>".
+func droppedOnceBy(ddl []ddlStatement, clients map[string]string, dropped map[string]string, kept ...string) []string {
+	writes := externalWrites(ddl, clients)
+	var out []string
+	for name, owner := range dropped {
+		if n := slices.Index(writes[name], "DROP by "+owner); n < 0 || slices.Contains(writes[name][n+1:], "DROP by "+owner) {
+			out = append(out, fmt.Sprintf("%s was not dropped once by %s: %s", name, owner, strings.Join(writes[name], ", ")))
+		}
+	}
+	for _, name := range kept {
+		for _, w := range writes[name] {
+			if strings.HasPrefix(w, "DROP ") {
+				out = append(out, fmt.Sprintf("%s, which stays, was dropped (%s)", name, w))
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// dnsStable: every name of the zone was changed by at most max update messages since the first change the index
+// names, and no message deleted a name without adding it again. The TXT records of external-dns's registry change
+// with the names they own and are left out.
 func dnsStable(changes []dnsChange, from, maxChanges int) []string {
 	messages := map[string]map[string][]dnsChange{} // name -> message -> its changes
 	var order []string
 	for _, c := range changes[min(from, len(changes)):] {
-		if c.Type != "A" {
+		if c.Type == "TXT" {
 			continue
 		}
 		if messages[c.Name] == nil {
