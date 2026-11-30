@@ -173,7 +173,7 @@ func NewBundleMetrics(reg *metrics.Registry) BundleMetrics {
 	return BundleMetrics{
 		Succeeded:    reg.New("yoink_recovery_bundle_success_timestamp_seconds", "gauge", "When a recovery bundle run last succeeded."),
 		Missing:      reg.New("yoink_recovery_bundle_images_missing", "gauge", "The declared runtime images the last recovery bundle run could not pull."),
-		PointMissing: reg.New("yoink_recovery_bundle_point_images_missing", "gauge", "Per data set, the runtime images its points froze that the bundle stores lack."),
+		PointMissing: reg.New("yoink_recovery_bundle_point_images_missing", "gauge", "Per data set (<namespace>/<name>), the runtime images its points froze that the bundle stores lack."),
 	}
 }
 
@@ -497,8 +497,9 @@ func (b *Bundler) record(ctx context.Context, s bundlestore.State, needed map[st
 				missing = append(missing, image)
 			}
 		}
-		namespace, name, _ := strings.Cut(key, "/")
-		values[key], labelSets[key] = float64(len(missing)), map[string]string{"namespace": namespace, "data_set": name}
+		// the data set as every per-data-set series names it: <namespace>/<name>, never a label "namespace", which the
+		// scrape's own target label would shadow
+		values[key], labelSets[key] = float64(len(missing)), map[string]string{"dataset": key}
 		if len(missing) > 0 {
 			s.Needed[key] = missing
 		}

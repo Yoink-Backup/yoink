@@ -152,7 +152,7 @@ func TestAnEndedRunIsRecordedAndTheNextRunsOnlyOnAChangeOrWhenDue(t *testing.T) 
 	if !s.Succeeded || s.SucceededAt == nil || s.Summary == nil || s.Summary.Images != 2 || !slices.Equal(s.Needed["shop/orders"], []string{frozenImage}) {
 		t.Fatalf("state %+v", s)
 	}
-	if v, _ := e.bundler.Metrics.PointMissing.Value(map[string]string{"namespace": "shop", "data_set": "orders"}); v != 1 {
+	if v, _ := e.bundler.Metrics.PointMissing.Value(map[string]string{"dataset": "shop/orders"}); v != 1 {
 		t.Fatalf("point images missing = %v, want 1", v)
 	}
 	if v, _ := e.bundler.Metrics.Succeeded.Value(nil); v != float64(e.now.Unix()) {

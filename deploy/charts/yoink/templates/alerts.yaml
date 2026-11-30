@@ -12,11 +12,11 @@ spec:
     - name: yoink-recovery-bundle
       rules:
         - alert: YoinkRecoveryBundlePointImagesMissing
-          expr: max by (namespace, data_set) (yoink_recovery_bundle_point_images_missing) > 0
+          expr: max by (dataset) (yoink_recovery_bundle_point_images_missing) > 0
           for: 1h
           labels: {severity: warning}
           annotations:
-            summary: "Points of {{`{{ $labels.namespace }}/{{ $labels.data_set }}`}} need runtime images the recovery bundle stores lack"
+            summary: "Points of {{`{{ $labels.dataset }}`}} need runtime images the recovery bundle stores lack"
             description: "A restore of these points without the cluster's registry has no image to run their steps in. The ConfigMap yoink-recovery-bundle of the journal names the images."
         - alert: YoinkRecoveryBundleImagesMissing
           expr: max(yoink_recovery_bundle_images_missing) > 0

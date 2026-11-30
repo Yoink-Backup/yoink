@@ -619,7 +619,7 @@ each such DataSet (`False`, reason `ImagesMissing`, naming the images, which its
 | --- | --- |
 | `yoink_recovery_bundle_success_timestamp_seconds` | When a bundle run last succeeded |
 | `yoink_recovery_bundle_images_missing` | Declared runtime images the last run could not pull |
-| `yoink_recovery_bundle_point_images_missing{namespace, data_set}` | Images the data set's points froze that the stores lack |
+| `yoink_recovery_bundle_point_images_missing{dataset}` | Images the data set's (`<namespace>/<name>`) points froze that the stores lack |
 
 With `metrics.prometheusRules` the chart adds the alerts `YoinkRecoveryBundlePointImagesMissing`,
 `YoinkRecoveryBundleImagesMissing` and `YoinkRecoveryBundleStale` (no success for two days).

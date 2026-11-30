@@ -1,0 +1,1 @@
+- The recovery bundle metric `yoink_recovery_bundle_point_images_missing` names the data set as `dataset="<namespace>/<name>"`, as the reader's per-data-set series do, instead of labels the scrape's own `namespace` shadowed.
