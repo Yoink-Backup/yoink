@@ -259,7 +259,13 @@ func TestAPointRestoresIntoAThrowawayAPIServerInTheUpstreamImages(t *testing.T) 
 	source, target := "source-"+suffix, "target-"+suffix
 	credentials(t, dir, "token-"+suffix, source, target)
 	sourceURL, targetURL := apiServer(t, p, network, source, dir), apiServer(t, p, network, target, dir)
-	mounts := []replay.Mount{{Source: script, Target: "/procedure/cluster_state.py", ReadOnly: true}, {Source: dir, Target: "/bindings/api", ReadOnly: true}}
+	// the steps' root is read-only, as the platform runs them: /work is where a step writes
+	work := t.TempDir()
+	if err := os.Chmod(work, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	mounts := []replay.Mount{{Source: script, Target: "/procedure/cluster_state.py", ReadOnly: true}, {Source: dir, Target: "/bindings/api", ReadOnly: true},
+		{Source: work, Target: "/work"}}
 	policies, err := filepath.Glob("policies/*.json")
 	if err != nil {
 		t.Fatal(err)
@@ -358,7 +364,7 @@ func TestAPointRestoresIntoAThrowawayAPIServerInTheUpstreamImages(t *testing.T) 
 	waves := append([]string{"--policy-json", `{"format": "cluster-state-policy/v1",
 	 "adopt": {"dormant": {"workloads": "all"}, "release": [{"name": "stores", "pause": ["managed"]}, {"name": "apps", "dormant": "rest"}]}}`}, holds...)
 	before := pointObjects(t, []byte(step(nil, targetURL, "capture")))
-	step(nil, targetURL, append([]string{"freeze", "--record", "/tmp/record.json"}, waves...)...)
+	step(nil, targetURL, append([]string{"freeze", "--record", "/work/record.json"}, waves...)...)
 	frozen := pointObjects(t, []byte(step(nil, targetURL, "capture")))
 	if !strings.Contains(frozen["objects/apps/deployments/app/web.json"], `"replicas": 0`) || !strings.Contains(frozen["objects/example.org/buckets/app/data.json"], `"crossplane.io/paused": "true"`) {
 		t.Fatalf("the freeze left the workload or the binding as it was:\n%s\n%s", frozen["objects/apps/deployments/app/web.json"], frozen["objects/example.org/buckets/app/data.json"])
