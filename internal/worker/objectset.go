@@ -228,7 +228,7 @@ func (j *Job) storeObjectSets(ctx context.Context, begin broker.BeginAnswer, rec
 // catalog at the start of its archive; none when the data set has no point yet.
 func (j *Job) previousIndexes(ctx context.Context) (map[string]repository.BucketIndex, *repository.ChunkIndex, error) {
 	var answer broker.ReadAnswer
-	if err := j.Broker.call(ctx, "/v1/read", broker.Read{DataSet: j.DataSet}, &answer); err != nil {
+	if err := j.Broker.Post(ctx, "/v1/read", broker.Read{DataSet: j.DataSet}, &answer, answerLimit); err != nil {
 		if strings.Contains(err.Error(), " 404 ") {
 			return nil, nil, nil
 		}

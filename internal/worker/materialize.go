@@ -385,7 +385,7 @@ func writeInventory(path string, objects []repository.BucketObject, written []bo
 // hands the fetch account for the point an open Restore asks for.
 func (j *Job) objectIndex(ctx context.Context, in MaterializeInput) (repository.BucketIndex, error) {
 	var answer broker.ReadAnswer
-	if err := j.Broker.call(ctx, "/v1/read", broker.Read{DataSet: j.DataSet, Point: in.Point}, &answer); err != nil {
+	if err := j.Broker.Post(ctx, "/v1/read", broker.Read{DataSet: j.DataSet, Point: in.Point}, &answer, answerLimit); err != nil {
 		return repository.BucketIndex{}, err
 	}
 	if repository.PointID(answer.PointManifest) != in.Point {

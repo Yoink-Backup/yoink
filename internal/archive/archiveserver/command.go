@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"filippo.io/age"
 	"github.com/spf13/pflag"
@@ -40,7 +41,10 @@ import (
 // The API server's own options add their flags to a pflag set; the command parses them with the set of
 // internal/flagset, which takes the same values, so `yoink check-deployment` checks a deployment's arguments with exactly
 // the flags the command parses.
-func Run(ctx context.Context, args []string) error {
+//
+// When ctx ends, the server fails /readyz and keeps serving for --stop-delay (stopDelay by default) before it stops
+// listening (the API server library's shutdown delay), so the endpoints drop it first and a rollout refuses no request.
+func Run(ctx context.Context, args []string, stopDelay time.Duration) error {
 	fs := pflag.NewFlagSet("api", pflag.ContinueOnError)
 	secure := options.NewSecureServingOptions().WithLoopback()
 	secure.BindPort = 8443
@@ -63,6 +67,7 @@ func Run(ctx context.Context, args []string) error {
 	objectRepos := fs.StringArray("objects", nil, "the objects repository of a site of --points, <site>=<bucket>: where the objects that points reference lie; without it such a point's copy there is Unverified")
 	siteRegions := fs.StringArray("site", nil, "<site>=<region>: the region of a site of --points, whose --s3-endpoint serves its repositories (repeatable; default: the region named like the site)")
 	catalogKeyDir := fs.String("catalog-key-dir", "", "the catalog identity's keys, which may only list and read the repositories: per site of --points a directory <site> with the files access_key and secret_key")
+	stop := fs.Duration("stop-delay", stopDelay, "how long the server keeps taking requests, its readiness failing, after it is told to stop and before it drains")
 	selfSigned := fs.StringSlice("self-signed-for", nil, "a lab's: serve a self-signed certificate for these names instead of --tls-cert-file")
 	parsed := flagset.New("api", flag.ContinueOnError)
 	fs.VisitAll(func(f *pflag.Flag) { parsed.Var(f.Value, f.Name, f.Usage) })
@@ -151,6 +156,7 @@ func Run(ctx context.Context, args []string) error {
 		return errors.Join(errs...)
 	}
 	generic := genericapiserver.NewRecommendedConfig(Codecs)
+	generic.ShutdownDelayDuration = *stop
 	if err := secure.ApplyTo(&generic.SecureServing, &generic.LoopbackClientConfig); err != nil {
 		return err
 	}

@@ -81,7 +81,7 @@ func TestTheProgramNeedsItsStoreAndIdentity(t *testing.T) {
 	logs := slices.Clip(append([]string{"--bucket", "b", "--region", "region-a", "--identity-seed", file, "--log-key-dir", logKey}, stores...))
 	sites := []string{"--site", "site-a=region-a", "--site", "site-b=region-b"}
 	points := append([]string{"--cluster", "inner", "--points", "site-a=points-a", "--points", "site-b=points-b", "--catalog-key-dir", catalog}, sites...)
-	if err := Run(context.Background(), []string{"--help"}); !errors.Is(err, flag.ErrHelp) {
+	if err := Run(context.Background(), []string{"--help"}, 0); !errors.Is(err, flag.ErrHelp) {
 		t.Fatalf("--help: %v", err)
 	}
 	withLogKey := func(dir string, args ...string) []string {
@@ -112,7 +112,7 @@ func TestTheProgramNeedsItsStoreAndIdentity(t *testing.T) {
 		// a key in the environment is no key of the program's
 		t.Setenv("AWS_ACCESS_KEY_ID", "env-key")
 		t.Setenv("AWS_SECRET_ACCESS_KEY", "env-secret")
-		if err := Run(context.Background(), c.args); err == nil || !strings.Contains(err.Error(), c.want) {
+		if err := Run(context.Background(), c.args, 0); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%v: %v, want an error naming %s", c.args, err, c.want)
 		}
 	}

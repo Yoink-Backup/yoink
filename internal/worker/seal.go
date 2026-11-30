@@ -49,7 +49,7 @@ type Sealed struct {
 func (j *Job) Seal(ctx context.Context, in SealInput) (Sealed, error) {
 	started := j.Now().UTC()
 	var begin broker.BeginAnswer
-	if err := j.Broker.call(ctx, "/v1/begin", broker.Begin{DataSet: j.DataSet, Kind: api.KindBackup, DataSetKind: repository.KindProcedure, Backup: in.Backup}, &begin); err != nil {
+	if err := j.Broker.Post(ctx, "/v1/begin", broker.Begin{DataSet: j.DataSet, Kind: api.KindBackup, DataSetKind: repository.KindProcedure, Backup: in.Backup}, &begin, answerLimit); err != nil {
 		return Sealed{}, err
 	}
 	return j.seal(ctx, begin, in, started)

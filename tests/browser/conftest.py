@@ -132,7 +132,8 @@ def console(binary: Path, tmp_path: Path) -> Iterator[Console]:
         url = f"http://127.0.0.1:{free_port()}"
         holders = tmp_path / "holders.json"
         holders.write_text(json.dumps(RIGHT_HOLDERS), encoding="utf-8")
-        command = [str(binary), "web", "--fleet", str(inventory), "--listen", url.removeprefix("http://")]
+        # no Service sends it connections: it stops at once instead of serving on for the platform's stop delay
+        command = [str(binary), "web", "--fleet", str(inventory), "--listen", url.removeprefix("http://"), "--stop-delay=0s"]
         command += ["--enable-jobs", "--job-origin", JOB_ORIGIN, "--right-holders", str(holders)]
         running = Console(url, clusters, command)
         try:

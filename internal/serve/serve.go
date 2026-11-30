@@ -16,6 +16,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"k8s.io/client-go/dynamic"
@@ -186,7 +187,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, log *slog.Logger,
 	case "web":
 		err = runWeb(ctx, args[1:])
 	case "api":
-		err = archiveserver.Run(ctx, args[1:])
+		err = archiveserver.Run(ctx, args[1:], StopDelay)
 	}
 	return err
 }
@@ -220,7 +221,13 @@ func inCluster() (kubernetes.Interface, dynamic.Interface, error) {
 
 // brokerFlags reads the broker's flags: its configuration, how it opens its repositories, its tokens' audience and its
 // address.
-func brokerFlags(args []string) (c broker.Config, open func(string, store.Credentials) (store.Store, error), audience, listen string, err error) {
+// brokerServing is how the broker serves: its workers' token audience, its address and its stop delay.
+type brokerServing struct {
+	audience, listen string
+	stopDelay        time.Duration
+}
+
+func brokerFlags(args []string) (c broker.Config, open func(string, store.Credentials) (store.Store, error), serving brokerServing, err error) {
 	fs := flagset.New("broker", flag.ContinueOnError)
 	var escrow list
 	fs.StringVar(&c.Cluster, "cluster", "", "the cluster's name, the repository's first path element")
@@ -235,6 +242,7 @@ func brokerFlags(args []string) (c broker.Config, open func(string, store.Creden
 	fs.DurationVar(&c.UploadFor, "upload-grant", 15*time.Minute, "how long an upload grant lasts")
 	fs.DurationVar(&c.ReadFor, "read-grant", time.Hour, "how long a read grant lasts")
 	listenFlag := fs.String("listen", ":8080", "the API's address")
+	stopDelay := fs.Duration("stop-delay", StopDelay, "how long the server keeps taking requests, its readiness failing, after it is told to stop and before it drains")
 	fs.StringVar(&c.Coordinator, "coordinator", "", "the coordinator's ServiceAccount, <namespace>/<name>: the one reader of points' catalogs")
 	fs.StringVar(&c.Copier, "copier", "", "the copier's ServiceAccount, <namespace>/<name>: the one reader of namespaces' recipients")
 	fs.StringVar(&c.Drill, "drill", "", "the archive buckets' drill's ServiceAccount, <namespace>/<name>")
@@ -247,31 +255,31 @@ func brokerFlags(args []string) (c broker.Config, open func(string, store.Creden
 	accountKey := fs.Bool("account-key", false, "azureBlob: the writer's key is the storage account's key, which controls the whole account, instead of a client identity")
 	addresses := s3.AddressFlags(fs)
 	if err := fs.Parse(args); err != nil {
-		return c, nil, "", "", err
+		return c, nil, serving, err
 	}
 	c.DrillDataSets = drillDataSets
 	if c.Site == "" {
 		c.Site = c.Region
 	}
 	if c.Cluster == "" || c.Region == "" || c.BackupBucket == "" || c.RecordBucket == "" || c.ObjectBucket == "" || len(escrow) == 0 {
-		return c, nil, "", "", errors.New("--cluster, --region, --backup-bucket, --record-bucket, --object-bucket and --escrow are required")
+		return c, nil, serving, errors.New("--cluster, --region, --backup-bucket, --record-bucket, --object-bucket and --escrow are required")
 	}
 	spec := backend.Spec{Driver: *driver, Endpoint: *endpoint, Region: c.Region, PathStyle: *pathStyle, AccountKey: *accountKey}
 	if spec.Driver == s3.Driver && spec.Endpoint == "" {
 		// the s3 endpoint of the region as --s3-endpoint names it, with --s3-path-style
 		stores, err := addresses()
 		if err != nil {
-			return c, nil, "", "", err
+			return c, nil, serving, err
 		}
 		if err := stores.Require(c.Region); err != nil {
-			return c, nil, "", "", err
+			return c, nil, serving, err
 		}
 		spec.Endpoint, spec.PathStyle = stores[c.Region].Base(), spec.PathStyle || stores[c.Region].PathStyle()
 	}
 	for _, bucket := range []string{c.BackupBucket, c.RecordBucket, c.ObjectBucket} {
 		spec.Bucket = bucket
 		if err := backend.Check(spec); err != nil {
-			return c, nil, "", "", fmt.Errorf("the repository %s: %w", bucket, err)
+			return c, nil, serving, fmt.Errorf("the repository %s: %w", bucket, err)
 		}
 	}
 	open = func(bucket string, key store.Credentials) (store.Store, error) {
@@ -280,14 +288,14 @@ func brokerFlags(args []string) (c broker.Config, open func(string, store.Creden
 		return backend.Open(s, key)
 	}
 	if _, err := repository.ParseRecipients(escrow); err != nil {
-		return c, nil, "", "", err
+		return c, nil, serving, err
 	}
 	c.Escrow, c.PartSize = escrow, repository.PartSize
-	return c, open, *audienceFlag, *listenFlag, nil
+	return c, open, brokerServing{audience: *audienceFlag, listen: *listenFlag, stopDelay: *stopDelay}, nil
 }
 
 func runBroker(ctx context.Context, args []string, log *slog.Logger) error {
-	c, open, audience, listen, err := brokerFlags(args)
+	c, open, serving, err := brokerFlags(args)
 	if err != nil {
 		return err
 	}
@@ -299,7 +307,7 @@ func runBroker(ctx context.Context, args []string, log *slog.Logger) error {
 		return err
 	}
 	s := &broker.Server{
-		Config: c, Reviewer: broker.KubeReviewer{Core: core, Audience: audience},
+		Config: c, Reviewer: broker.KubeReviewer{Core: core, Audience: serving.audience},
 		// the captured procedure runs the coordinator's seal Jobs write
 		Sealable: broker.KubeSealable{Dyn: dyn},
 		// the procedure points an open Restore asks for, which the coordinator's fetch Jobs read
@@ -308,20 +316,37 @@ func runBroker(ctx context.Context, args []string, log *slog.Logger) error {
 	}
 	reg := &metrics.Registry{}
 	s.Register(reg)
-	ln, err := net.Listen("tcp", listen)
+	ln, err := net.Listen("tcp", serving.listen)
 	if err != nil {
 		return err
 	}
-	log.Info("broker listening", "address", listen, "cluster", c.Cluster, "repository", c.BackupBucket)
-	return Serve(ctx, &http.Server{Handler: s.Handler(reg), ReadHeaderTimeout: 10 * time.Second}, ln, 10*time.Second)
+	log.Info("broker listening", "address", serving.listen, "cluster", c.Cluster, "repository", c.BackupBucket)
+	return Serve(ctx, &http.Server{Handler: s.Handler(reg), ReadHeaderTimeout: 10 * time.Second}, ln, serving.stopDelay, 10*time.Second)
 }
 
-// Serve serves until ctx ends, then stops taking requests and lets the ones in flight finish for up to drain before it
-// returns, so a rollout cuts off no worker's grant.
-func Serve(ctx context.Context, server *http.Server, ln net.Listener, drain time.Duration) error {
+// StopDelay is how long a platform server keeps taking new connections after it is told to stop, while its Service
+// still sends it some: longer than the endpoints take to drop a terminating Pod, well within the Pod's grace period.
+const StopDelay = 10 * time.Second
+
+// Serve serves until ctx ends, then keeps taking requests for delay while it answers GET /healthz and /readyz 503, so
+// its readiness fails and the endpoints drop it before it stops listening, and then stops taking requests and lets the
+// ones in flight finish for up to drain before it returns: a rollout refuses no connection and cuts off no request.
+func Serve(ctx context.Context, server *http.Server, ln net.Listener, delay, drain time.Duration) error {
+	var stopping atomic.Bool
+	if next := server.Handler; next != nil {
+		server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if stopping.Load() && r.Method == http.MethodGet && (r.URL.Path == "/healthz" || r.URL.Path == "/readyz") {
+				http.Error(w, "stopping", http.StatusServiceUnavailable)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 	done := make(chan error, 1)
 	go func() {
 		<-ctx.Done()
+		stopping.Store(true)
+		time.Sleep(delay)
 		shutdown, cancel := context.WithTimeout(context.Background(), drain)
 		defer cancel()
 		done <- server.Shutdown(shutdown)
@@ -368,7 +393,7 @@ func runWorker(ctx context.Context, args []string, log *slog.Logger, version str
 		return errors.New("--data-set is required")
 	}
 	job := &worker.Job{
-		Broker: &worker.Client{URL: *brokerURL, TokenFile: *tokenFile, HTTP: &http.Client{Timeout: 2 * time.Minute}},
+		Broker: &broker.Client{URL: *brokerURL, TokenFile: *tokenFile, HTTP: &http.Client{Timeout: 2 * time.Minute}},
 		HTTP:   &http.Client{Timeout: 30 * time.Minute}, DataSet: *dataSet, Tier: *tier,
 		Interval: *interval, Version: version, Now: time.Now, Log: log, ObjectWorkers: *objectWorkers,
 	}

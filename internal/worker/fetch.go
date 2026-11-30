@@ -39,7 +39,7 @@ type Fetched struct {
 // on a failed fetch.
 func (j *Job) Fetch(ctx context.Context, in FetchInput) (Fetched, error) {
 	var answer broker.ReadAnswer
-	if err := j.Broker.call(ctx, "/v1/read", broker.Read{DataSet: j.DataSet, Point: in.Point}, &answer); err != nil {
+	if err := j.Broker.Post(ctx, "/v1/read", broker.Read{DataSet: j.DataSet, Point: in.Point}, &answer, answerLimit); err != nil {
 		return Fetched{}, err
 	}
 	if repository.PointID(answer.PointManifest) != in.Point {

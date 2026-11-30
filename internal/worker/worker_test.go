@@ -128,7 +128,7 @@ func (p *platform) job(t *testing.T, token string) *worker.Job {
 	tokenFile := filepath.Join(t.TempDir(), "token")
 	_ = os.WriteFile(tokenFile, []byte(token), 0o600)
 	return &worker.Job{
-		Broker: &worker.Client{URL: p.broker.URL, TokenFile: tokenFile, HTTP: p.broker.Client()},
+		Broker: &broker.Client{URL: p.broker.URL, TokenFile: tokenFile, HTTP: p.broker.Client()},
 		HTTP:   p.srv.Server.Client(), DataSet: "orders", Tier: "t1", Interval: 6 * time.Hour,
 		Version: "test", Now: time.Now, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}

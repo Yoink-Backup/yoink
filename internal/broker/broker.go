@@ -505,40 +505,14 @@ func (s *Server) recipients(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "the broker failed", http.StatusInternalServerError)
 }
 
-// RecipientsClient asks the broker for a namespace's recipients with the copier's projected token (audience
-// backup-broker), read at every request.
-type RecipientsClient struct {
-	URL       string
-	TokenFile string
-	HTTP      *http.Client
-}
+// RecipientsClient asks the broker for a namespace's recipients with the copier's projected token, as a Client.
+type RecipientsClient Client
 
 // Recipients asks for one namespace's recipients.
 func (c *RecipientsClient) Recipients(ctx context.Context, namespace string) ([]string, error) {
-	token, err := os.ReadFile(c.TokenFile)
-	if err != nil {
-		return nil, fmt.Errorf("the copier's token: %w", err)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.URL+RecipientsPath+"?namespace="+url.QueryEscape(namespace), nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	body, err := store.ReadLimited(resp.Body, 64<<10)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("the broker answers %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
-	}
 	var answer Recipients
-	if err := json.Unmarshal(body, &answer); err != nil {
-		return nil, fmt.Errorf("the broker's recipients: %w", err)
+	if err := (*Client)(c).Get(ctx, RecipientsPath+"?namespace="+url.QueryEscape(namespace), &answer, 64<<10); err != nil {
+		return nil, err
 	}
 	return answer.Recipients, nil
 }

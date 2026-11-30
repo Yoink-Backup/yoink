@@ -21,6 +21,7 @@ func runRestoreAdmission(ctx context.Context, args []string) error {
 	requireBinding := fs.Bool("bind-requests", false, "record and validate the original source identities on new Restore requests")
 	cluster := fs.String("cluster", "", "installation cluster identity")
 	address := fs.String("listen", ":8443", "HTTPS listen address")
+	stopDelay := fs.Duration("stop-delay", StopDelay, "how long the server keeps taking requests, its readiness failing, after it is told to stop and before it drains")
 	cert := fs.String("cert", "", "mounted webhook TLS certificate")
 	key := fs.String("key", "", "mounted webhook TLS private key")
 	scheduler := fs.String("scheduler", "", "the coordinator's user name, which may request drills for the tiers' restore tests")
@@ -59,5 +60,5 @@ func runRestoreAdmission(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	return Serve(ctx, &http.Server{Handler: mux, ReadTimeout: 8 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 1 << 16}, listener, 5*time.Second)
+	return Serve(ctx, &http.Server{Handler: mux, ReadTimeout: 8 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 1 << 16}, listener, *stopDelay, 5*time.Second)
 }

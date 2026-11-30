@@ -1,13 +1,11 @@
 package broker
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"slices"
 	"strings"
 
@@ -125,39 +123,11 @@ func (s *Server) drillRecord(w http.ResponseWriter, r *http.Request) {
 	s.answerDrill(w, g, err)
 }
 
-// DrillClient asks the broker for a drill's key and its record's grant with the drill's projected token (audience
-// backup-broker), read at every request.
-type DrillClient struct {
-	URL       string
-	TokenFile string
-	HTTP      *http.Client
-}
+// DrillClient asks the broker for a drill's key and its record's grant with the drill's projected token, as a Client.
+type DrillClient Client
 
 func (c *DrillClient) call(ctx context.Context, path string, in DrillRequest, out any) error {
-	token, err := os.ReadFile(c.TokenFile)
-	if err != nil {
-		return fmt.Errorf("the drill's token: %w", err)
-	}
-	body, _ := json.Marshal(in)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(c.URL, "/")+path, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		return fmt.Errorf("the broker: %w", err)
-	}
-	defer resp.Body.Close()
-	data, err := store.ReadLimited(resp.Body, 1<<20)
-	if err != nil {
-		return err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("the broker refused %s: %d %s", path, resp.StatusCode, strings.TrimSpace(string(data)))
-	}
-	return json.Unmarshal(data, out)
+	return (*Client)(c).Post(ctx, path, in, out, 1<<20)
 }
 
 // Identity asks for the namespace's key of a data set the drill tests.

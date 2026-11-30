@@ -166,7 +166,7 @@ func (j *Job) uploadObjectPart(ctx context.Context, begin broker.BeginAnswer, pa
 	var g store.Grant
 	sums := store.SumsOf(sealed)
 	req := broker.Upload{DataSet: j.DataSet, Run: begin.Run, Name: part, SHA256: sums.SHA256, MD5: sums.MD5}
-	if err := j.Broker.call(ctx, "/v1/upload", req, &g); err != nil {
+	if err := j.Broker.Post(ctx, "/v1/upload", req, &g, answerLimit); err != nil {
 		return "", err
 	}
 	return j.putGranted(ctx, g, part, sealed)
@@ -206,7 +206,7 @@ func (j *Job) objectGrants(ctx context.Context, point string, objects []reposito
 	for start := 0; start < len(refs); start += broker.MaxObjects {
 		var answer broker.ObjectsAnswer
 		req := broker.Objects{DataSet: j.DataSet, Point: point, Objects: refs[start:min(start+broker.MaxObjects, len(refs))]}
-		if err := j.Broker.call(ctx, "/v1/objects", req, &answer); err != nil {
+		if err := j.Broker.Post(ctx, "/v1/objects", req, &answer, answerLimit); err != nil {
 			return nil, nil, err
 		}
 		for k, g := range answer.Grants {

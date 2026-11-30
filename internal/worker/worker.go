@@ -8,56 +8,23 @@
 package worker
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
-	"os"
-	"strings"
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/broker"
 	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
-// Client calls the broker with the worker's token, which it reads at every call (the kubelet renews it).
-type Client struct {
-	URL       string
-	TokenFile string
-	HTTP      *http.Client
-}
-
-func (c *Client) call(ctx context.Context, path string, in, out any) error {
-	token, err := os.ReadFile(c.TokenFile)
-	if err != nil {
-		return fmt.Errorf("the ServiceAccount token: %w", err)
-	}
-	body, _ := json.Marshal(in)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(c.URL, "/")+path, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		return fmt.Errorf("the broker: %w", err)
-	}
-	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("the broker refused %s: %d %s", path, resp.StatusCode, strings.TrimSpace(string(data)))
-	}
-	return json.Unmarshal(data, out)
-}
+// answerLimit bounds what a worker reads of one broker answer.
+const answerLimit = 64 << 20
 
 // Job is one run of a worker.
 type Job struct {
-	Broker     *Client
+	Broker     *broker.Client
 	HTTP       *http.Client // for the grants: object storage, without a key
 	DataSet    string
 	Tier       string
@@ -108,7 +75,7 @@ func (j *Job) uploader(begin broker.BeginAnswer) func(context.Context, string, [
 		var g store.Grant
 		sums := store.SumsOf(body)
 		req := broker.Upload{DataSet: j.DataSet, Run: begin.Run, Name: name, SHA256: sums.SHA256, MD5: sums.MD5}
-		if err := j.Broker.call(ctx, "/v1/upload", req, &g); err != nil {
+		if err := j.Broker.Post(ctx, "/v1/upload", req, &g, answerLimit); err != nil {
 			return err
 		}
 		if err := j.put(ctx, g, body); err != nil {

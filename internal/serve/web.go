@@ -23,6 +23,7 @@ func runWeb(ctx context.Context, args []string) error {
 	jobOrigin := fs.String("job-origin", "", "the exact HTTPS origin allowed to submit browser job forms")
 	holders := fs.String("right-holders", "/etc/yoink-rights/holders.json", "the platform's JSON map from a right the actions need to the group that holds it (optional)")
 	listen := fs.String("listen", ":8080", "the web and status API listen address")
+	stopDelay := fs.Duration("stop-delay", StopDelay, "how long the server keeps taking requests, its readiness failing, after it is told to stop and before it drains")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -62,5 +63,5 @@ func runWeb(ctx context.Context, args []string) error {
 		BaseContext: func(net.Listener) context.Context { return web.StreamsEnd(context.Background(), streamsEnd) },
 	}
 	server.RegisterOnShutdown(func() { close(streamsEnd) })
-	return Serve(ctx, server, ln, 10*time.Second)
+	return Serve(ctx, server, ln, *stopDelay, 10*time.Second)
 }

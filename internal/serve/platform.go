@@ -50,7 +50,7 @@ func metricsServer(ctx context.Context, addr string, reg *metrics.Registry, log 
 		mux.Handle("GET "+path, h)
 	}
 	go func() {
-		if err := Serve(ctx, &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}, ln, 5*time.Second); err != nil {
+		if err := Serve(ctx, &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}, ln, StopDelay, 5*time.Second); err != nil {
 			log.Error("metrics server", "error", err.Error())
 		}
 	}()
