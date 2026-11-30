@@ -83,6 +83,8 @@ class Store:
         # the definitions created but not yet read once, with the status they get then
         self.establishing: dict[str, Any] = {}
         self.custom = {("example.org", "buckets"), ("argoproj.io", "applications"), ("example.org", "configs")}
+        # how many more merge patches the server takes (None: any number)
+        self.patch_budget: int | None = None
 
     def read(self, group: str, resource: str, namespace: str, name: str) -> dict[str, Any] | None:
         """One object as a get answers; a definition read for the first time after its create has a null status."""
@@ -112,6 +114,19 @@ class Store:
             }
         self.objects[group, resource, meta.get("namespace", ""), meta["name"]] = obj
         return obj
+
+
+def merge_patch(a: Any, b: Any) -> Any:
+    """A JSON merge patch (RFC 7386): null removes a field."""
+    if not isinstance(b, dict):
+        return b
+    out = dict(a) if isinstance(a, dict) else {}
+    for k, v in b.items():
+        if v is None:
+            out.pop(k, None)
+        else:
+            out[k] = merge_patch(out.get(k), v)
+    return out
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -246,18 +261,17 @@ class Handler(BaseHTTPRequestHandler):
         if key not in s.objects:
             return self.status(404, "not found")
 
-        def merge(a: Any, b: Any) -> Any:
-            if not isinstance(b, dict):
-                return b
-            out = dict(a) if isinstance(a, dict) else {}
-            for k, v in b.items():
-                if v is None:
-                    out.pop(k, None)
-                else:
-                    out[k] = merge(out.get(k), v)
-            return out
-
-        s.objects[key] = merge(s.objects[key], self.body())
+        if s.patch_budget is not None:
+            if s.patch_budget <= 0:
+                return self.status(500, "the server refuses further writes")
+            s.patch_budget -= 1
+        s.calls.append(f"PATCH {key[0]}/{key[1]} {key[2]}/{key[3]}")
+        merged = merge_patch(s.objects[key], self.body())
+        # an empty map of labels or annotations is dropped, as the API server drops it
+        for field_name in ("labels", "annotations"):
+            if merged["metadata"].get(field_name) == {}:
+                del merged["metadata"][field_name]
+        s.objects[key] = merged
         self.answer(200, s.objects[key])
 
 
@@ -562,7 +576,12 @@ def test_restore_creates_in_dependency_order_owners_first_paused_and_held(server
                 "controller": True,
             }
         ]
-        assert bucket["metadata"]["annotations"] == {"crossplane.io/external-name": "bucket-123", "crossplane.io/paused": "true"}
+        annotations = dict(bucket["metadata"]["annotations"])
+        # what the restore changed is recorded on the object, with the value before, for its release
+        assert json.loads(annotations.pop(cs.FROZEN_KEY)) == [
+            {"absent": True, "kind": "pause", "path": ["metadata", "annotations", "crossplane.io/paused"], "wave": ""}
+        ]
+        assert annotations == {"crossplane.io/external-name": "bucket-123", "crossplane.io/paused": "true"}
         assert "automated" not in tstore.objects["argoproj.io", "applications", "app", "web"]["spec"]["syncPolicy"]
         web = tstore.objects["", "services", "app", "web"]["spec"]
         assert "clusterIP" not in web
@@ -1052,3 +1071,205 @@ def test_a_seed_restore_takes_only_the_seeded_objects(server: tuple[str, Store])
         report = restore(turl, archive, *args)
         assert report["created"] == ["core/secrets app/db"]
         assert report["existing"] == ["core/namespaces app", "core/secrets app/api-key"]
+
+
+# ---- adopt: dormant workloads, freeze, release in waves ----
+
+LIVE_RESOURCES = [
+    *RESOURCES,
+    ("apps", "v1", "statefulsets", "StatefulSet", True, []),
+    ("apps", "v1", "daemonsets", "DaemonSet", True, []),
+    ("batch", "v1", "cronjobs", "CronJob", True, []),
+]
+
+WAVES = doc(
+    adopt={
+        "dormant": {"workloads": "all", "except": [{"namespace": "kube-system"}]},
+        "release": [
+            {"name": "stores", "pause": ["managed"], "gate": "observed"},
+            {"name": "side-effects", "dormant": [{"namespace": "dns"}]},
+            {"name": "apps", "dormant": "rest"},
+            {"name": "config-management", "hold": "all"},
+        ],
+    }
+)
+
+
+def live_cluster(store: Store) -> None:
+    """A running cluster: workloads of every kind, one a controller owns and one the policy excepts, a managed
+    resource and an Application that syncs by itself."""
+    a = store.add
+    for ns in ("app", "dns", "kube-system"):
+        a("", "namespaces", {"metadata": {"name": ns}})
+    a("apps", "deployments", {"metadata": {"name": "web", "namespace": "app"}, "spec": {"replicas": 3}})
+    a("apps", "deployments", {"metadata": {"name": "external-dns", "namespace": "dns"}, "spec": {}})
+    a("apps", "deployments", {"metadata": {"name": "coredns", "namespace": "kube-system"}, "spec": {"replicas": 2}})
+    a(
+        "apps",
+        "statefulsets",
+        {
+            "metadata": {
+                "name": "db",
+                "namespace": "app",
+                "ownerReferences": [
+                    {"apiVersion": "example.org/v1", "kind": "Cluster", "name": "db", "uid": "u", "controller": True}
+                ],
+            },
+            "spec": {"replicas": 1},
+        },
+    )
+    a(
+        "apps",
+        "daemonsets",
+        {"metadata": {"name": "agent", "namespace": "app"}, "spec": {"template": {"spec": {"containers": []}}}},
+    )
+    a(
+        "batch",
+        "cronjobs",
+        {"metadata": {"name": "report", "namespace": "app", "annotations": {"keep": "me"}}, "spec": {"suspend": False}},
+    )
+    a(
+        "apiextensions.k8s.io",
+        "customresourcedefinitions",
+        {"metadata": {"name": "buckets.example.org"}, "spec": {"group": "example.org", "names": {"plural": "buckets"}}},
+    )
+    a(
+        "apiextensions.k8s.io",
+        "customresourcedefinitions",
+        {"metadata": {"name": "applications.argoproj.io"}, "spec": {"group": "argoproj.io", "names": {"plural": "applications"}}},
+    )
+    a("example.org", "buckets", {"metadata": {"name": "data", "namespace": "app"}, "spec": {}})
+    a(
+        "argoproj.io",
+        "applications",
+        {"metadata": {"name": "web", "namespace": "app"}, "spec": {"syncPolicy": {"automated": {"prune": True}}}},
+    )
+
+
+def snapshot(store: Store) -> dict[Any, str]:
+    return {k: json.dumps(v, sort_keys=True) for k, v in store.objects.items()}
+
+
+def live(url: str, command: str, *args: str) -> None:
+    cs.main(
+        [command, "--server", url, "--qps", "0", *PAUSE, "--policy-json", json.dumps(WAVES), *args],
+        io.BytesIO(),
+        io.BytesIO(),
+        {"KUBE_TOKEN": TOKEN},
+    )
+
+
+def test_a_freeze_holds_the_manager_first_and_a_release_returns_every_object_byte_for_byte(tmp_path: Path) -> None:
+    for url, store in serve(Store(LIVE_RESOURCES)):
+        live_cluster(store)
+        before = snapshot(store)
+        record = tmp_path / "record.json"
+        live(url, "freeze", "--record", str(record))
+        o = store.objects
+        assert "automated" not in o["argoproj.io", "applications", "app", "web"]["spec"]["syncPolicy"]
+        assert o["apps", "deployments", "app", "web"]["spec"]["replicas"] == 0
+        assert o["apps", "deployments", "dns", "external-dns"]["spec"]["replicas"] == 0
+        assert o["batch", "cronjobs", "app", "report"]["spec"]["suspend"] is True
+        assert o["apps", "daemonsets", "app", "agent"]["spec"]["template"]["spec"]["nodeSelector"] == {
+            cs.DORMANT_NODE_LABEL: "true"
+        }
+        assert o["example.org", "buckets", "app", "data"]["metadata"]["annotations"]["crossplane.io/paused"] == "true"
+        # what the policy excepts and what a controller owns stay as they are
+        assert (
+            snapshot(store)["apps", "deployments", "kube-system", "coredns"]
+            == before["apps", "deployments", "kube-system", "coredns"]
+        )
+        assert snapshot(store)["apps", "statefulsets", "app", "db"] == before["apps", "statefulsets", "app", "db"]
+        patches = [c for c in store.calls if c.startswith("PATCH ")]
+        # the configuration manager is held before anything else changes, the bindings are paused last
+        assert patches[0] == "PATCH argoproj.io/applications app/web"
+        assert patches[-1] == "PATCH example.org/buckets app/data"
+        assert len(json.loads(record.read_text())["entries"]) == len(patches)
+        # a second freeze finds everything frozen and changes nothing
+        live(url, "freeze", "--record", str(tmp_path / "again.json"))
+        assert len([c for c in store.calls if c.startswith("PATCH ")]) == len(patches)
+        # the release in its waves: the bindings first, the configuration manager last
+        live(url, "release", "--wave", "stores")
+        assert "crossplane.io/paused" not in (o["example.org", "buckets", "app", "data"]["metadata"].get("annotations") or {})
+        assert o["apps", "deployments", "app", "web"]["spec"]["replicas"] == 0
+        live(url, "release", "--wave", "side-effects")
+        assert "replicas" not in o["apps", "deployments", "dns", "external-dns"]["spec"]
+        assert o["apps", "deployments", "app", "web"]["spec"]["replicas"] == 0
+        live(url, "release", "--wave", "apps", "--record", str(record))
+        assert o["apps", "deployments", "app", "web"]["spec"]["replicas"] == 3
+        assert "automated" not in o["argoproj.io", "applications", "app", "web"]["spec"]["syncPolicy"]
+        live(url, "release", "--wave", "config-management")
+        assert snapshot(store) == before
+        with pytest.raises(SystemExit, match="no release wave unknown"):
+            live(url, "release", "--wave", "unknown")
+
+
+def test_a_freeze_interrupted_halfway_releases_exactly_what_it_changed(tmp_path: Path) -> None:
+    for url, store in serve(Store(LIVE_RESOURCES)):
+        live_cluster(store)
+        before = snapshot(store)
+        record = tmp_path / "record.json"
+        store.patch_budget = 3
+        with pytest.raises(SystemExit, match="stopped at"):
+            live(url, "freeze", "--record", str(record))
+        entries = json.loads(record.read_text())["entries"]
+        assert len(entries) == 3
+        changed = {(e["resource"]["group"], e["resource"]["resource"], e["namespace"], e["name"]) for e in entries}
+        assert {k for k, v in snapshot(store).items() if v != before[k]} == changed
+        store.patch_budget = None
+        live(url, "release", "--record", str(record))
+        assert snapshot(store) == before
+
+
+def test_an_adopt_restore_makes_workloads_dormant_and_verify_proves_the_target_cold(
+    server: tuple[str, Store], tmp_path: Path
+) -> None:
+    url, store = server
+    seed(store)
+    archive = capture(url)
+    for turl, tstore in serve(Store(RESOURCES)):
+        report = restore(turl, archive, "--policy-json", json.dumps(WAVES))
+        assert report["failed"] == {}
+        web = tstore.objects["apps", "deployments", "app", "web"]
+        assert web["spec"]["replicas"] == 0
+        assert json.loads(web["metadata"]["annotations"][cs.FROZEN_KEY]) == [
+            {"before": 2, "kind": "dormant", "path": ["spec", "replicas"], "wave": "apps"}
+        ]
+        path = tmp_path / "report.json"
+        path.write_text(json.dumps(report))
+        args = ["--server", turl, "--qps", "0", "--report", str(path), *PAUSE, "--policy-json", json.dumps(WAVES)]
+        cs.main(["verify", *args, "--expect-cold"], io.BytesIO(archive), io.BytesIO(), {"KUBE_TOKEN": TOKEN})
+        # a workload someone scaled up is no longer cold
+        web["spec"]["replicas"] = 1
+        with pytest.raises(SystemExit, match=r"apps/deployments app/web: not cold, dormant spec.replicas"):
+            cs.main(["verify", *args, "--expect-cold"], io.BytesIO(archive), io.BytesIO(), {"KUBE_TOKEN": TOKEN})
+        web["spec"]["replicas"] = 0
+        # unpause releases every wave
+        cs.main(
+            ["unpause", "--server", turl, "--qps", "0", *PAUSE, "--policy-json", json.dumps(WAVES)],
+            io.BytesIO(archive),
+            io.BytesIO(),
+            {"KUBE_TOKEN": TOKEN},
+        )
+        web = tstore.objects["apps", "deployments", "app", "web"]
+        assert web["spec"]["replicas"] == 2
+        assert cs.FROZEN_KEY not in (web["metadata"].get("annotations") or {})
+
+
+def test_the_stamp_check_finds_a_restored_object_another_writer_changed(server: tuple[str, Store], tmp_path: Path) -> None:
+    url, store = server
+    seed(store)
+    archive = capture(url)
+    document = fresh_document()
+    args = ["--policy-json", json.dumps(document), "--mode", "fresh", "--unmatched", "skip", "--run-id", "sw-2"]
+    for turl, tstore in serve(Store(RESOURCES)):
+        report = restore(turl, archive, *args)
+        path = tmp_path / "report.json"
+        path.write_text(json.dumps(report))
+        check = ["verify", "--server", turl, "--qps", "0", "--report", str(path), *PAUSE, *args, "--stamp-check"]
+        secret = tstore.objects["", "secrets", "app", "db"]
+        secret["metadata"]["managedFields"] = [{"manager": cs.FIELD_MANAGER, "operation": "Update"}]
+        cs.main(check, io.BytesIO(archive), io.BytesIO(), {"KUBE_TOKEN": TOKEN})
+        secret["metadata"]["managedFields"].append({"manager": "argocd-controller", "operation": "Apply"})
+        with pytest.raises(SystemExit, match="core/secrets app/db: written by argocd-controller"):
+            cs.main(check, io.BytesIO(archive), io.BytesIO(), {"KUBE_TOKEN": TOKEN})

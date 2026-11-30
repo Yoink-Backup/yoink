@@ -134,10 +134,38 @@ An object takes the class of the first rule that matches, in document order. One
   is left as it is or fails the restore. A restore never overwrites an object.
 - `stamp` names a label (`{"label": "<key>"}`) that every object the restore creates carries, with `--run-id` as its
   value, so that you can tell them apart later.
+- `adopt.dormant` makes workloads dormant until release: `{"workloads": "all"}` or a list of selectors, and
+  `except` selectors. A Deployment, StatefulSet or ReplicaSet is scaled to zero, a CronJob suspended, and a
+  DaemonSet's Pods kept off every node (the node label `yoink-backup.org/dormant`). A workload a controller owns is
+  left to its owner, which is dormant itself.
+- `adopt.release` lists the waves in which a release takes the changes back, in order: each names which pauses
+  (`pause`: categories or selectors, or `all`), holds (`hold`: selectors or `all`) and dormant workloads (`dormant`:
+  selectors, or `rest` for whatever no earlier wave took) it releases, and a `gate` the switchover checks after it.
 
 The shipped documents in `policies/` cover the tools they are named after; the runtime carries each as
 `/procedure/policy-<name>.json`. The procedure's default is `base.json`, `crossplane.json` and `argo-cd.json`. Add the
 others your cluster runs, and a document of your own for what only your cluster knows.
+
+## Freeze and release
+
+An adopt restore records every change it makes so that no controller acts on an object (a pause, a hold, a dormant
+workload) on the object itself, in the annotation `yoink-backup.org/switchover-frozen`, with the value before. The same
+changes can be made to a live cluster and taken back exactly:
+
+- `cluster_state.py freeze --record <file>` changes the live cluster in this order: every hold first, so that the
+  configuration manager does not undo the rest, then dormant workloads, then pauses. Each object's changes are
+  recorded on the object and in the record file before the next, so an interrupted freeze is released exactly.
+  `--only <wave>` freezes just what the named release waves take back. Running it again changes only what is not
+  frozen yet.
+- `cluster_state.py release` takes the changes back: `--wave <name>` those of the named waves, without it all of them,
+  in the reverse order of a freeze (pauses, dormant workloads, holds last). It reads what to take back from the
+  objects, so it needs neither the point nor, unless you want only the objects a freeze changed, its record.
+- `cluster_state.py verify --expect-cold` checks that every restored object is paused, held and dormant as the policy
+  wants. `--stamp-check` checks that every created object keeps its stamp and that no field manager but the
+  procedure's own (`yoink-cluster-state`) wrote it.
+
+The procedure declares `freeze` and `release` as extra actions, with the parameters `only` and `waves`, and the
+verify's further checks as the parameter `checks`.
 
 ## What is left out
 

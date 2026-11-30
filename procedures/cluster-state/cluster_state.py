@@ -24,12 +24,22 @@ as one archive and restored in dependency order into an empty API server.
       It takes the objects of the classes the mode restores (with the Namespace objects and definitions they need);
       in adopt mode the policy's pauses are set and its holds applied until unpause. An object that exists already is
       left as it is. Writes a JSON report to standard output.
-  verify --report <file> [policy options]
+  verify --report <file> [--expect-cold] [--stamp-check] [policy options]
       reads the archive from standard input and checks that every object the report says the restore created exists with
-      the archive's content (labels, annotations, data and spec; what the API server defaults may be added).
+      the archive's content (labels, annotations, data and spec; what the API server defaults may be added); with
+      --expect-cold that every restored object is paused, held and dormant as the policy wants, and with --stamp-check
+      that every created object keeps its stamp and no other field manager wrote it.
   unpause [policy options]
-      reads the archive from standard input and takes back what an adopt restore added: the pause annotations the
-      captured objects did not carry and the held paths, set to their captured values.
+      reads the archive from standard input and takes back what an adopt restore changed on the point's objects:
+      pauses, holds and dormant workloads, set back to the values the objects record (FROZEN_KEY).
+  freeze --record <file> [--only <wave>]... [policy options]
+      changes a live cluster so that nothing in it acts: every hold first (the configuration manager), then dormant
+      workloads, then pauses; each change is recorded on the object (FROZEN_KEY) and in the record file before the
+      next. With --only, just what the named release waves take back. What is frozen already is left as it is.
+  release [--wave <name>]... [--record <file>] [policy options]
+      takes back on a live cluster what a restore or a freeze changed, as the objects record it: the named waves in
+      the policy's order, or everything (pauses, dormant workloads, holds last); the objects come from the record or
+      from listing the resources the policy may change.
 
 Policy options: --policy <file> and --policy-json <document> name policy documents (format cluster-state-policy/v1,
 README.md), merged in order, files first; --mode fresh|adopt (default adopt); --unmatched fail|skip|carry (default
@@ -205,6 +215,8 @@ class API:
         headers = {"Authorization": f"Bearer {self.token}", "Accept": accept}
         if data is not None:
             headers["Content-Type"] = content_type
+        if method != "GET":
+            path += ("&" if "?" in path else "?") + "fieldManager=" + FIELD_MANAGER
         req = urllib.request.Request(self.server + path, data=data, headers=headers, method=method)
         try:
             with urllib.request.urlopen(req, timeout=TIMEOUT, context=self.context) as answer:
@@ -514,6 +526,23 @@ POLICY_FORMAT = "cluster-state-policy/v1"
 CLASSES = ("binding", "declared", "derived", "identity", "carried")
 UNMATCHED = "unmatched"
 MODES = ("fresh", "adopt")
+# the annotation that records, on the object itself, what an adopt restore or a freeze changed and the values before
+FROZEN_KEY = "yoink-backup.org/switchover-frozen"
+RECORD_FORMAT = "cluster-state-record/v1"
+# the node label no node carries, which keeps a dormant DaemonSet's Pods off every node
+DORMANT_NODE_LABEL = "yoink-backup.org/dormant"
+# how a workload of each resource is made dormant: the field and its value
+DORMANT_PATHS: dict[str, tuple[list[str], Any]] = {
+    "apps/deployments": (["spec", "replicas"], 0),
+    "apps/statefulsets": (["spec", "replicas"], 0),
+    "apps/replicasets": (["spec", "replicas"], 0),
+    "batch/cronjobs": (["spec", "suspend"], True),
+    "apps/daemonsets": (["spec", "template", "spec", "nodeSelector", DORMANT_NODE_LABEL], "true"),
+}
+# a release takes back bindings' pauses first and the configuration manager's holds last, the reverse of a freeze
+RELEASE_ORDER = ("pause", "dormant", "hold")
+# the field manager of every write, which the stamp check tells from other writers
+FIELD_MANAGER = "yoink-cluster-state"
 # the label the API server gives every namespace, its name
 NAME_LABEL = "kubernetes.io/metadata.name"
 # a hold that leaves its path out, rather than setting a value
@@ -523,7 +552,7 @@ SELECTOR_KEYS = frozenset(
 )
 MODE_KEYS = {
     "fresh": frozenset({"restore", "seed", "transforms", "onExisting"}),
-    "adopt": frozenset({"restore", "pause", "hold"}),
+    "adopt": frozenset({"restore", "pause", "hold", "dormant", "release"}),
 }
 
 
@@ -767,6 +796,202 @@ class Transform:
 
 
 @dataclass
+class Change:
+    """One field an adopt restore or a freeze changes so that no controller acts on the object: a pause annotation, a
+    held field or a workload made dormant, with the value before (ABSENT: the field was not set) and after."""
+
+    kind: str
+    path: list[str]
+    before: Any
+    after: Any
+    wave: str = ""
+
+    def entry(self) -> dict[str, Any]:
+        """As the object's annotation FROZEN_KEY and a record keep it."""
+        out: dict[str, Any] = {"kind": self.kind, "path": self.path, "wave": self.wave}
+        if self.before is ABSENT:
+            out["absent"] = True
+        else:
+            out["before"] = self.before
+        return out
+
+    @staticmethod
+    def of_entry(entry: dict[str, Any]) -> Change:
+        return Change(
+            str(entry["kind"]),
+            list(entry["path"]),
+            ABSENT if entry.get("absent") else entry.get("before"),
+            None,
+            entry.get("wave", ""),
+        )
+
+
+def frozen_entries(obj: dict[str, Any]) -> list[dict[str, Any]]:
+    """What the object's annotation FROZEN_KEY says a restore or freeze changed."""
+    raw = ((obj.get("metadata") or {}).get("annotations") or {}).get(FROZEN_KEY)
+    try:
+        entries = json.loads(raw) if raw else []
+    except ValueError:
+        return []
+    return [e for e in entries if isinstance(e, dict) and "path" in e and "kind" in e]
+
+
+def controller_owned(obj: dict[str, Any]) -> bool:
+    return any(o.get("controller") for o in (obj.get("metadata") or {}).get("ownerReferences") or [])
+
+
+@dataclass
+class Wave:
+    """One wave of a release: which pauses (categories or selectors), holds (all or selectors) and dormant workloads
+    (selectors, or rest: whatever no earlier wave took) it takes back, and the gate the switchover checks after it."""
+
+    name: str
+    pause: list[Selector]
+    hold: list[Selector] | None
+    dormant: list[Selector] | None
+    gate: str = ""
+
+    @staticmethod
+    def parse(entry: Any, where: str) -> Wave:
+        if not isinstance(entry, dict) or not entry.get("name"):
+            raise SystemExit(f"{where}: a release wave names itself")
+        for key in entry:
+            if key not in {"name", "pause", "hold", "dormant", "gate"}:
+                raise SystemExit(f"{where}: unknown release key {key}")
+
+        def selectors(value: Any, everything: str) -> list[Selector] | None:
+            if value == everything:
+                return None
+            return [Selector({"category": v}) if isinstance(v, str) else Selector.parse(v, where) for v in value or []]
+
+        pause = selectors(entry.get("pause"), "all")
+        return Wave(
+            str(entry["name"]),
+            pause if pause is not None else [Selector({"category": "*"})],
+            selectors(entry.get("hold"), "all") if "hold" in entry else [],
+            selectors(entry.get("dormant"), "rest") if "dormant" in entry else [],
+            str(entry.get("gate", "")),
+        )
+
+    def takes(self, kind: str, item: Item, categories: dict[tuple[str, str], list[str]]) -> bool:
+        if kind == "pause":
+            return any(self.category_or(s, item, categories) for s in self.pause)
+        chosen = self.hold if kind == "hold" else self.dormant
+        return chosen is None or any(s.matches(item, categories) for s in chosen)
+
+    @staticmethod
+    def category_or(s: Selector, item: Item, categories: dict[tuple[str, str], list[str]]) -> bool:
+        if set(s.spec) == {"category"}:
+            return any(fnmatch.fnmatchcase(c, str(s.spec["category"])) for c in item.res.categories)
+        return s.matches(item, categories)
+
+
+@dataclass
+class Dormant:
+    """Which workloads an adopt restore or a freeze makes dormant (scaled to zero, suspended, or kept off every node)
+    until release: all, or those the selectors match, but none an except selector matches and none a controller owns
+    (its owner's controller is dormant itself)."""
+
+    workloads: list[Selector] | None = field(default_factory=list)
+    exceptions: list[Selector] = field(default_factory=list)
+
+    def selects(self, item: Item, categories: dict[tuple[str, str], list[str]]) -> bool:
+        if item.res.key not in DORMANT_PATHS or controller_owned(item.obj):
+            return False
+        if self.workloads is not None and not any(s.matches(item, categories) for s in self.workloads):
+            return False
+        return not any(s.matches(item, categories) for s in self.exceptions)
+
+
+@dataclass
+class Guards:
+    """What a restore adds to what it creates: in adopt mode the policy's pauses, holds and dormant workloads, so that
+    no controller acts on it (with the categories of the point's kinds, which their selectors match against), each
+    change recorded on the object (FROZEN_KEY) for its release in the policy's waves, and in either mode the policy's
+    stamp label with the run's ID. A freeze applies the same changes to a live cluster."""
+
+    pauses: list[Pause] = field(default_factory=list)
+    holds: list[Hold] = field(default_factory=list)
+    categories: dict[tuple[str, str], list[str]] = field(default_factory=dict)
+    # the label every object the restore creates carries, and its value: the run's ID
+    stamp: tuple[str, str] | None = None
+    dormant: Dormant = field(default_factory=Dormant)
+    waves: list[Wave] = field(default_factory=list)
+
+    @staticmethod
+    def of(policy: Policy, mode: str, items: list[Item], run_id: str = "") -> Guards:
+        stamp = (policy.stamp, run_id) if policy.stamp and run_id else None
+        return Guards(
+            policy.pauses(mode), policy.holds(mode), categories_of(items), stamp, policy.dormant(mode), policy.waves(mode)
+        )
+
+    def pause(self, item: Item) -> list[Pause]:
+        return [p for p in self.pauses if p.selector.matches(item, self.categories)]
+
+    def hold(self, item: Item) -> list[Hold]:
+        return [h for h in self.holds if h.selector.matches(item, self.categories)]
+
+    def wave(self, kind: str, item: Item) -> str:
+        """The first wave that releases the change, or an empty string: only a release of everything takes it."""
+        return next((w.name for w in self.waves if w.takes(kind, item, self.categories)), "")
+
+    def changes(self, item: Item) -> list[Change]:
+        """The changes that keep controllers off the object as it is now, in the order a freeze makes them: holds (the
+        configuration manager first), dormant workloads, pauses. A field already as wanted needs no change."""
+        out = []
+        for h in self.hold(item):
+            found, before = lookup(item.obj, h.path)
+            if h.value is ABSENT and found:
+                out.append(Change("hold", h.path, before, ABSENT))
+            elif h.value is not ABSENT and (not found or before != h.value):
+                out.append(setting(item.obj, "hold", h.path, h.value))
+        if self.dormant.selects(item, self.categories):
+            path, value = DORMANT_PATHS[item.res.key]
+            found, before = lookup(item.obj, path)
+            if not found or before != value:
+                out.append(setting(item.obj, "dormant", path, value))
+        for p in self.pause(item):
+            path = ["metadata", "annotations", p.annotation]
+            found, before = lookup(item.obj, path)
+            if not found or before != p.value:
+                out.append(setting(item.obj, "pause", path, p.value))
+        for c in out:
+            c.wave = self.wave(c.kind, item)
+        return out
+
+
+def setting(obj: dict[str, Any], kind: str, path: list[str], value: Any) -> Change:
+    """The change that sets the path to the value, made at the first field of the path the object lacks, so that
+    taking it back leaves no empty parent behind. An annotation is set by its own key: the record of the change lives
+    beside it, and the API server drops an empty map of annotations itself."""
+    for n in range(3 if path[:2] == ["metadata", "annotations"] else 1, len(path)):
+        found, _ = lookup(obj, path[:n])
+        if not found:
+            return Change(kind, path[:n], ABSENT, nested(path[n:], value))
+    found, before = lookup(obj, path)
+    return Change(kind, path, before if found else ABSENT, value)
+
+
+def put(obj: dict[str, Any], path: list[str], value: Any) -> None:
+    """Sets the path to the value in place, or removes it for ABSENT."""
+    if value is ABSENT:
+        found, parent = lookup(obj, path[:-1])
+        if found and isinstance(parent, dict):
+            parent.pop(path[-1], None)
+    else:
+        set_path(obj, path, value)
+
+
+def frozen_annotation(obj: dict[str, Any], changes: list[Change]) -> str:
+    """The annotation FROZEN_KEY with the changes added to what it already lists; a path listed already keeps the
+    value it had before the first change."""
+    entries = frozen_entries(obj)
+    known = {json.dumps(e["path"]) for e in entries}
+    entries += [c.entry() for c in changes if json.dumps(c.path) not in known]
+    return json.dumps(entries, sort_keys=True, separators=(",", ":"))
+
+
+@dataclass
 class Policy:
     """The merged policy documents (format cluster-state-policy/v1, README.md "Policy documents"): rules that put
     each object into one class, the first that matches in document order, and per mode the classes a restore takes,
@@ -782,7 +1007,17 @@ class Policy:
     def load(documents: list[Any]) -> Policy:
         policy = Policy(
             modes={
-                m: {"restore": None, "pause": [], "hold": [], "seed": [], "transforms": [], "onExisting": "skip"} for m in MODES
+                m: {
+                    "restore": None,
+                    "pause": [],
+                    "hold": [],
+                    "seed": [],
+                    "transforms": [],
+                    "onExisting": "skip",
+                    "dormant": Dormant(),
+                    "release": [],
+                }
+                for m in MODES
             }
         )
         for n, d in enumerate(documents, 1):
@@ -836,6 +1071,18 @@ class Policy:
                 Hold(Selector.parse(spec, f"{where}, {mode}.hold"), split_path(str(entry["path"])), entry.get("value", ABSENT))
             )
         into["seed"] += [Selector.parse(e, f"{where}, {mode}.seed") for e in section.get("seed") or []]
+        if "dormant" in section:
+            spec = section["dormant"] if isinstance(section["dormant"], dict) else {}
+            for key in spec:
+                if key not in {"workloads", "except"}:
+                    raise SystemExit(f"{where}: unknown key {mode}.dormant.{key}")
+            if "workloads" in spec:
+                w = spec["workloads"]
+                into["dormant"].workloads = (
+                    None if w == "all" else [Selector.parse(e, f"{where}, {mode}.dormant") for e in w or []]
+                )
+            into["dormant"].exceptions += [Selector.parse(e, f"{where}, {mode}.dormant.except") for e in spec.get("except") or []]
+        into["release"] += [Wave.parse(e, f"{where}, {mode}.release") for e in section.get("release") or []]
         into["transforms"] += [Transform.parse(e, f"{where}, {mode}.transforms") for e in section.get("transforms") or []]
 
     @staticmethod
@@ -878,6 +1125,13 @@ class Policy:
 
     def on_existing(self, mode: str) -> str:
         return str(self.modes[mode]["onExisting"])
+
+    def dormant(self, mode: str) -> Dormant:
+        d: Dormant = self.modes[mode]["dormant"]
+        return d
+
+    def waves(self, mode: str) -> list[Wave]:
+        return list(self.modes[mode]["release"])
 
 
 def categories_of(items: list[Item]) -> dict[tuple[str, str], list[str]]:
@@ -1086,33 +1340,10 @@ def plan(items: list[Item], namespaces: list[str], refs: set[str] | None = None)
     )
 
 
-@dataclass
-class Guards:
-    """What a restore adds to what it creates: in adopt mode the policy's pauses and holds, so that no controller acts
-    on it (with the categories of the point's kinds, which their selectors match against), and in either mode the
-    policy's stamp label with the run's ID."""
-
-    pauses: list[Pause] = field(default_factory=list)
-    holds: list[Hold] = field(default_factory=list)
-    categories: dict[tuple[str, str], list[str]] = field(default_factory=dict)
-    # the label every object the restore creates carries, and its value: the run's ID
-    stamp: tuple[str, str] | None = None
-
-    @staticmethod
-    def of(policy: Policy, mode: str, items: list[Item], run_id: str = "") -> Guards:
-        stamp = (policy.stamp, run_id) if policy.stamp and run_id else None
-        return Guards(policy.pauses(mode), policy.holds(mode), categories_of(items), stamp)
-
-    def pause(self, item: Item) -> list[Pause]:
-        return [p for p in self.pauses if p.selector.matches(item, self.categories)]
-
-    def hold(self, item: Item) -> list[Hold]:
-        return [h for h in self.holds if h.selector.matches(item, self.categories)]
-
-
 def prepared(item: Item, uids: dict[str, str], guards: Guards) -> dict[str, Any]:
     """The object as a create takes it: without what the API server sets, its status or the old cluster's addresses and
-    volume bindings, with ownerReferences to the restored owners only, paused and held."""
+    volume bindings, with ownerReferences to the restored owners only, stamped, and in adopt mode paused, held and
+    dormant, each change recorded on the object."""
     obj = copy.deepcopy(item.obj)
     obj.pop("status", None)
     meta = obj["metadata"]
@@ -1140,15 +1371,11 @@ def prepared(item: Item, uids: dict[str, str], guards: Guards) -> dict[str, Any]
             annotations.pop(key, None)
     if guards.stamp:
         meta.setdefault("labels", {})[guards.stamp[0]] = guards.stamp[1]
-    for p in guards.pause(item):
-        meta.setdefault("annotations", {})[p.annotation] = p.value
-    for h in guards.hold(item):
-        if h.value is ABSENT:
-            parent_found, parent = lookup(obj, h.path[:-1])
-            if parent_found and isinstance(parent, dict):
-                parent.pop(h.path[-1], None)
-        else:
-            set_path(obj, h.path, h.value)
+    changes = guards.changes(item)
+    for c in changes:
+        put(obj, c.path, c.after)
+    if changes:
+        meta.setdefault("annotations", {})[FROZEN_KEY] = frozen_annotation(item.obj, changes)
     if meta.get("annotations") == {}:
         meta.pop("annotations")
     return obj
@@ -1265,7 +1492,12 @@ def contains(live: Any, expected: Any) -> bool:
     return bool(live == expected)
 
 
-def verify(api: API, items: list[Item], report: dict[str, Any], guards: Guards) -> list[str]:
+def verify(
+    api: API, items: list[Item], report: dict[str, Any], guards: Guards, *, expect_cold: bool = False, stamp_check: bool = False
+) -> list[str]:
+    """Checks every object the report says the restore created against the point; with expect_cold, that every
+    created or existing object is paused, held and dormant as the policy wants, so nothing acts on it; with
+    stamp_check, that every created object still carries the run's stamp and no other writer changed it."""
     created = set(report.get("created") or [])
     # an owner that existed already maps to its live UID as in the restore, so its dependents keep their reference
     existing = set(report.get("existing") or [])
@@ -1281,8 +1513,12 @@ def verify(api: API, items: list[Item], report: dict[str, Any], guards: Guards) 
             continue
         if item.uid:
             uids[item.uid] = live["metadata"]["uid"]
+        if expect_cold:
+            problems.extend(f"{item.ref}: not cold, {c.kind} {'.'.join(c.path)}" for c in guards.changes(Item(item.res, live)))
         if item.ref not in created:
             continue
+        if stamp_check:
+            problems.extend(stamp_problems(item, live, guards))
         expected = prepared(item, uids, guards)
         parts = ("data", "stringData", "binaryData", "spec", "rules", "roleRef", "subjects", "type")
         problems.extend(f"{item.ref}: {p} differs" for p in parts if p in expected and not contains(live.get(p), expected[p]))
@@ -1297,37 +1533,40 @@ def verify(api: API, items: list[Item], report: dict[str, Any], guards: Guards) 
     return problems
 
 
+def stamp_problems(item: Item, live: dict[str, Any], guards: Guards) -> list[str]:
+    """Whether a created object still carries the run's stamp and only this procedure wrote it: any other writer of
+    its content (a manager entry without a subresource) took it over."""
+    meta = live.get("metadata") or {}
+    problems = []
+    if guards.stamp and (meta.get("labels") or {}).get(guards.stamp[0]) != guards.stamp[1]:
+        problems.append(f"{item.ref}: the stamp {guards.stamp[0]} is gone")
+    others = sorted(
+        {
+            str(m.get("manager", ""))
+            for m in meta.get("managedFields") or []
+            if m.get("manager") != FIELD_MANAGER and not m.get("subresource")
+        }
+    )
+    if others:
+        problems.append(f"{item.ref}: written by {', '.join(others)}")
+    return problems
+
+
 def unpause(api: API, items: list[Item], guards: Guards) -> dict[str, int]:
-    """Takes back, on the live objects, what restore added: each pause annotation the captured object lacked, removed,
-    and each held path, set to its captured value (or removed, where a hold set a value the capture lacked). An object
-    that is gone is left out."""
-    counts = {"unpaused": 0, "released": 0, "missing": 0}
+    """Takes back, on the live objects of the point, everything an adopt restore changed so that no controller acts on
+    them, as a release of every wave. An object that is gone is left out."""
+    live, missing = [], 0
     for item in items:
-        patch: dict[str, Any] = {}
-        captured = item.obj["metadata"].get("annotations") or {}
-        for p in guards.pause(item):
-            if p.annotation not in captured:
-                patch.setdefault("metadata", {}).setdefault("annotations", {})[p.annotation] = None
-        released = False
-        for h in guards.hold(item):
-            found, value = lookup(item.obj, h.path)
-            if found:
-                patch = merge(patch, nested(h.path, value))
-                released = True
-            elif h.value is not ABSENT:
-                patch = merge(patch, nested(h.path, None))
-                released = True
-        if not patch:
+        if not guards.changes(item) and not frozen_entries(item.obj):
             continue
         try:
-            api.request("PATCH", item.res.path(item.namespace, item.name), patch, "application/merge-patch+json")
+            live.append(Item(item.res, api.get(item.res.path(item.namespace, item.name))))
         except APIError as e:
             if e.status != NOT_FOUND:
                 raise
-            counts["missing"] += 1
-            continue
-        counts["unpaused"] += "metadata" in patch
-        counts["released"] += released
+            missing += 1
+    counts = release_items(api, live, guards, [])
+    counts["missing"] += missing
     return counts
 
 
@@ -1336,6 +1575,172 @@ def merge(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
     for k, v in b.items():
         out[k] = merge(out[k], v) if isinstance(out.get(k), dict) and isinstance(v, dict) else v
     return out
+
+
+# ---- freeze and release ----
+
+
+def might_match(s: Selector, res: Resource) -> bool:
+    """Whether a selector can match objects of the resource, judged by its resource, group, kind and category keys."""
+    spec = s.spec
+    if "resource" in spec and not fnmatch.fnmatchcase(res.key, str(spec["resource"])):
+        return False
+    if "group" in spec and not fnmatch.fnmatchcase(res.group or CORE, str(spec["group"])):
+        return False
+    if "kind" in spec and (f"{res.group or CORE}/{res.kind}" if "/" in str(spec["kind"]) else res.kind) != str(spec["kind"]):
+        return False
+    return "category" not in spec or any(fnmatch.fnmatchcase(c, str(spec["category"])) for c in res.categories)
+
+
+def candidates(resources: list[Resource], guards: Guards) -> list[Resource]:
+    """The resources whose objects a freeze or release may change."""
+    out = []
+    for res in resources:
+        selectors = [p.selector for p in guards.pauses] + [h.selector for h in guards.holds]
+        if any(might_match(s, res) for s in selectors) or (res.key in DORMANT_PATHS and guards.dormant.workloads != []):
+            out.append(res)
+    return out
+
+
+@dataclass
+class Record:
+    """The record of a freeze, written after every change so that an interrupted freeze is released exactly: each
+    object changed, its resource, and the changes, in the order they were made."""
+
+    path: Path | None
+    entries: list[dict[str, Any]] = field(default_factory=list)
+
+    def add(self, item: Item, changes: list[Change]) -> None:
+        self.entries.append(
+            {
+                "resource": asdict(item.res),
+                "namespace": item.namespace,
+                "name": item.name,
+                "changes": [c.entry() for c in changes],
+            }
+        )
+        if self.path is not None:
+            tmp = self.path.with_name(self.path.name + ".tmp")
+            tmp.write_text(json.dumps({"format": RECORD_FORMAT, "entries": self.entries}, indent=1, sort_keys=True))
+            tmp.replace(self.path)
+
+    @staticmethod
+    def read(path: str) -> list[dict[str, Any]]:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        if data.get("format") != RECORD_FORMAT:
+            raise SystemExit(f"{path} is not a record of the format {RECORD_FORMAT}")
+        return list(data.get("entries") or [])
+
+
+def patch_object(api: API, item: Item, body: dict[str, Any]) -> bool:
+    """A merge patch of one object; False if it is gone. Any other refusal stops the freeze or release there: what it
+    changed so far is on the objects and in the record."""
+    try:
+        api.request("PATCH", item.res.path(item.namespace, item.name), body, "application/merge-patch+json")
+    except APIError as e:
+        if e.status != NOT_FOUND:
+            raise SystemExit(f"stopped at {item.ref}: {e}; what was changed before is recorded") from None
+        return False
+    return True
+
+
+def live_items(api: API, resources: list[Resource], page_size: int = 500) -> list[Item]:
+    return [Item(res, obj) for res in resources for obj in list_objects(api, res, page_size)]
+
+
+def freeze(api: API, resources: list[Resource], guards: Guards, only: list[str], record: Record) -> dict[str, int]:
+    """Makes the guards' changes on the live cluster, in order: every hold first, so that no configuration manager
+    undoes the rest, then dormant workloads, then pauses. Each object's changes of one kind are one patch, recorded on
+    the object and in the record before the next. With only, just the changes of the named waves. An object already
+    changed is left as it is, so a freeze can run again after an interruption."""
+    items = [i for i in live_items(api, candidates(resources, guards)) if not i.obj["metadata"].get("deletionTimestamp")]
+    counts = {"hold": 0, "dormant": 0, "pause": 0, "missing": 0}
+    for kind in ("hold", "dormant", "pause"):
+        for item in items:
+            done = {json.dumps(e["path"]) for e in frozen_entries(item.obj)}
+            changes = [
+                c
+                for c in guards.changes(item)
+                if c.kind == kind and json.dumps(c.path) not in done and (not only or c.wave in only)
+            ]
+            if not changes:
+                continue
+            body: dict[str, Any] = {}
+            for c in changes:
+                body = merge(body, nested(c.path, None if c.after is ABSENT else c.after))
+            annotation = frozen_annotation(item.obj, changes)
+            body = merge(body, {"metadata": {"annotations": {FROZEN_KEY: annotation}}})
+            if not patch_object(api, item, body):
+                counts["missing"] += 1
+                continue
+            for c in changes:
+                put(item.obj, c.path, c.after)
+            item.obj["metadata"].setdefault("annotations", {})[FROZEN_KEY] = annotation
+            record.add(item, changes)
+            counts[kind] += 1
+    return counts
+
+
+def release(
+    api: API, resources: list[Resource], guards: Guards, waves: list[str], record: list[dict[str, Any]] | None
+) -> dict[str, int]:
+    """Takes back what a restore or a freeze changed, as the objects' annotation FROZEN_KEY lists it: the changes of
+    the named waves, in the policy's order of waves, or all of them without --wave, in reverse order of a freeze
+    (pauses, dormant workloads, holds last). Objects come from the record, else from listing the resources the policy
+    may change."""
+    if record is not None:
+        items = []
+        for e in record:
+            res = Resource(**e["resource"])
+            try:
+                items.append(Item(res, api.get(res.path(e["namespace"], e["name"]))))
+            except APIError as err:
+                if err.status != NOT_FOUND:
+                    raise
+    else:
+        items = live_items(api, candidates(resources, guards))
+    return release_items(api, items, guards, waves)
+
+
+def release_items(api: API, items: list[Item], guards: Guards, waves: list[str]) -> dict[str, int]:
+    """Takes back, on the live objects given, the changes their annotation FROZEN_KEY lists: of the named waves, or
+    all of them."""
+    known = [w.name for w in guards.waves]
+    unknown = [w for w in waves if w not in known]
+    if unknown:
+        raise SystemExit(f"the policy has no release wave {', '.join(unknown)}")
+    if waves:
+        rank = {w: n for n, w in enumerate(known)}
+        passes: list[tuple[str | None, str]] = [(w, k) for w in sorted(set(waves), key=rank.__getitem__) for k in RELEASE_ORDER]
+    else:
+        passes = [(None, k) for k in RELEASE_ORDER]
+    counts = {"pause": 0, "dormant": 0, "hold": 0, "missing": 0}
+    for wave, kind in passes:
+        for item in items:
+            entries = frozen_entries(item.obj)
+            taken = [e for e in entries if e["kind"] == kind and (wave is None or e.get("wave", "") == wave)]
+            if not taken:
+                continue
+            body: dict[str, Any] = {}
+            for e in taken:
+                c = Change.of_entry(e)
+                body = merge(body, nested(c.path, None if c.before is ABSENT else c.before))
+            left = [e for e in entries if e not in taken]
+            annotation = json.dumps(left, sort_keys=True, separators=(",", ":")) if left else None
+            body = merge(body, {"metadata": {"annotations": {FROZEN_KEY: annotation}}})
+            if not patch_object(api, item, body):
+                counts["missing"] += 1
+                continue
+            for e in taken:
+                c = Change.of_entry(e)
+                put(item.obj, c.path, c.before)
+            annotations = item.obj["metadata"].setdefault("annotations", {})
+            if left:
+                annotations[FROZEN_KEY] = annotation
+            else:
+                annotations.pop(FROZEN_KEY, None)
+            counts[kind] += 1
+    return counts
 
 
 # ---- command line ----
@@ -1380,7 +1785,7 @@ def command_line() -> argparse.ArgumentParser:
         prog="cluster_state.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("capture", "classify", "restore", "verify", "unpause"):
+    for name in ("capture", "classify", "restore", "verify", "unpause", "freeze", "release"):
         command = commands.add_parser(name)
         if name != "capture":
             command.add_argument("--policy", action="append", default=[])
@@ -1410,6 +1815,14 @@ def command_line() -> argparse.ArgumentParser:
             command.add_argument("--namespace", action="append", default=[])
         if name == "verify":
             command.add_argument("--report", required=True)
+            command.add_argument("--expect-cold", action="store_true")
+            command.add_argument("--stamp-check", action="store_true")
+        if name == "freeze":
+            command.add_argument("--record", required=True)
+            command.add_argument("--only", action="append", default=[])
+        if name == "release":
+            command.add_argument("--wave", action="append", default=[])
+            command.add_argument("--record")
     return parser
 
 
@@ -1438,8 +1851,19 @@ def main(argv: list[str], stdin: IO[bytes], stdout: IO[bytes], environ: dict[str
         print(f"captured {len(index['objects'])} objects of {len(index['resources'])} resources", file=sys.stderr)
         print(f"left out: {json.dumps(index['excluded'], sort_keys=True)}", file=sys.stderr)
         return
-    index, items = read_archive(stdin)
     policy = Policy.read(args.policy, args.policy_json)
+    if args.command in {"freeze", "release"}:
+        # a live cluster's objects: no archive
+        resources = discover(api)
+        guards = Guards.of(policy, args.mode, [], args.run_id)
+        guards.categories = {(r.group, r.kind): r.categories for r in resources}
+        if args.command == "freeze":
+            counts = freeze(api, resources, guards, args.only, Record(Path(args.record)))
+        else:
+            counts = release(api, resources, guards, args.wave, Record.read(args.record) if args.record else None)
+        print(f"{args.command}: {json.dumps(counts, sort_keys=True)}", file=sys.stderr)
+        return
+    index, items = read_archive(stdin)
     guards = Guards.of(policy, args.mode, items, args.run_id)
     if args.command == "restore":
         # what the point left out, so that a restore shows it
@@ -1461,7 +1885,14 @@ def main(argv: list[str], stdin: IO[bytes], stdout: IO[bytes], environ: dict[str
     elif args.command == "verify":
         report = json.loads(Path(args.report).read_text(encoding="utf-8"))
         # the objects as the restore transformed them, which the report names
-        problems = verify(api, Selection.of(items, policy, args.mode, args.unmatched).items, report, guards)
+        problems = verify(
+            api,
+            Selection.of(items, policy, args.mode, args.unmatched).items,
+            report,
+            guards,
+            expect_cold=args.expect_cold,
+            stamp_check=args.stamp_check,
+        )
         if problems:
             raise SystemExit("; ".join(problems[:50]))
         print(f"verified {len(report.get('created', []))} restored objects", file=sys.stderr)
