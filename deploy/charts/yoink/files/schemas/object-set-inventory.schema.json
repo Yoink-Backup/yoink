@@ -1,5 +1,4 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/Yoink-Backup/yoink/deploy/charts/yoink/files/schemas/object-set-inventory.schema.json",
   "title": "A versioned object set's inventory",
   "description": "The exact object versions a capture step writes for an artifact of type versionedObjectSet, as the seal reads them. Every key appears once, which JSON Schema cannot express; the seal refuses a repeated key.",
