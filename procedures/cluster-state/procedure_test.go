@@ -86,13 +86,35 @@ func runtime(t *testing.T, name string) runtimeSpec {
 
 func (r runtimeSpec) ref() string { return r.Image.Sources[0].Registry + "@" + r.Image.Digest }
 
-func TestTheManifestsEmbedTheScript(t *testing.T) {
+func TestTheManifestsEmbedTheScriptAndThePolicies(t *testing.T) {
+	items := runtime(t, "cluster-state").Files.Items
 	script, err := os.ReadFile("cluster_state.py")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if runtime(t, "cluster-state").Files.Items["cluster_state.py"] != string(script) {
+	if items["cluster_state.py"] != string(script) {
 		t.Fatal("manifests.yaml embeds another cluster_state.py: copy the script into the runtime cluster-state's files")
+	}
+	policies, err := filepath.Glob("policies/*.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"cluster_state.py": true}
+	for _, path := range policies {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := "policy-" + filepath.Base(path)
+		want[name] = true
+		if items[name] != string(data) {
+			t.Fatalf("manifests.yaml embeds another %s: copy %s into the runtime cluster-state's files", name, path)
+		}
+	}
+	for name := range items {
+		if !want[name] {
+			t.Fatalf("the runtime cluster-state's file %s has no source in this directory", name)
+		}
 	}
 }
 
@@ -237,17 +259,32 @@ func TestAPointRestoresIntoAThrowawayAPIServerInTheUpstreamImages(t *testing.T) 
 	source, target := "source-"+suffix, "target-"+suffix
 	credentials(t, dir, "token-"+suffix, source, target)
 	sourceURL, targetURL := apiServer(t, p, network, source, dir), apiServer(t, p, network, target, dir)
-	step := func(stdin []byte, server string, args ...string) string {
-		t.Helper()
-		argv := append([]string{"/procedure/cluster_state.py", args[0], "--server", server, "--credentials", "/bindings/api", "--ready-timeout", "120"}, args[1:]...)
-		out, err := p.Run(replay.Container{Image: python, Network: network, Entrypoint: "python3", Args: argv, Mounts: []replay.Mount{
-			{Source: script, Target: "/procedure/cluster_state.py", ReadOnly: true}, {Source: dir, Target: "/bindings/api", ReadOnly: true}}}, stdin)
+	mounts := []replay.Mount{{Source: script, Target: "/procedure/cluster_state.py", ReadOnly: true}, {Source: dir, Target: "/bindings/api", ReadOnly: true}}
+	policies, err := filepath.Glob("policies/*.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range policies {
+		source, err := filepath.Abs(path)
 		if err != nil {
-			t.Fatalf("cluster_state.py %s: %v", args[0], err)
+			t.Fatal(err)
+		}
+		mounts = append(mounts, replay.Mount{Source: source, Target: "/procedure/policy-" + filepath.Base(path), ReadOnly: true})
+	}
+	run := func(stdin []byte, argv ...string) string {
+		t.Helper()
+		out, err := p.Run(replay.Container{Image: python, Network: network, Entrypoint: "python3", Args: append([]string{"/procedure/cluster_state.py"}, argv...), Mounts: mounts}, stdin)
+		if err != nil {
+			t.Fatalf("cluster_state.py %s: %v", argv[0], err)
 		}
 		return out
 	}
-	holds := []string{"--pause", "managed=crossplane.io/paused=true"}
+	step := func(stdin []byte, server string, args ...string) string {
+		t.Helper()
+		return run(stdin, append([]string{args[0], "--server", server, "--credentials", "/bindings/api", "--ready-timeout", "120"}, args[1:]...)...)
+	}
+	// the procedure's default policy: managed resources paused
+	holds := []string{"--policy", "/procedure/policy-base.json", "--policy", "/procedure/policy-crossplane.json"}
 	// the seed, restored into the source, which a webhook restored before the rest would have refused
 	var seeded map[string]any
 	if err := json.Unmarshal([]byte(step(seed(t), sourceURL, append([]string{"restore"}, holds...)...)), &seeded); err != nil {
@@ -257,6 +294,16 @@ func TestAPointRestoresIntoAThrowawayAPIServerInTheUpstreamImages(t *testing.T) 
 	index := pointIndex(t, point)
 	if !strings.Contains(string(index), `"objects/core/secrets/app/data-conn.json"`) || !strings.Contains(string(index), `"flowcontrol.apiserver.k8s.io/flowschemas"`) {
 		t.Fatalf("the point lacks the connection Secret or the record of its exclusions:\n%s", index)
+	}
+	// the dry run, which signs in nowhere: the bucket binds a cloud resource, its connection Secret derives from it
+	var classes struct {
+		Classes map[string]map[string]int `json:"classes"`
+	}
+	if err := json.Unmarshal([]byte(run(point, append([]string{"classify", "--mode", "fresh"}, holds...)...)), &classes); err != nil {
+		t.Fatal(err)
+	}
+	if classes.Classes["binding"]["example.org/buckets"] != 1 || classes.Classes["derived"]["core/secrets"] != 1 {
+		t.Fatalf("classify: %v", classes.Classes)
 	}
 	reportJSON := step(point, targetURL, append([]string{"restore"}, holds...)...)
 	var report struct {

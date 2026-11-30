@@ -1,0 +1,5 @@
+{
+ "format": "cluster-state-policy/v1",
+ "fresh": {"restore": ["carried"]},
+ "adopt": {"restore": ["binding", "declared", "derived", "identity", "carried"]}
+}

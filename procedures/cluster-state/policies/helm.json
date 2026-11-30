@@ -1,0 +1,9 @@
+{
+ "format": "cluster-state-policy/v1",
+ "classes": [
+  {"name": "declared", "match": [
+   {"resource": "core/secrets", "field": "type=helm.sh/release.v1"},
+   {"label": "app.kubernetes.io/managed-by=Helm", "annotation": "meta.helm.sh/release-name"}
+  ]}
+ ]
+}

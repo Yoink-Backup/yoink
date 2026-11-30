@@ -1,0 +1,16 @@
+{
+ "format": "cluster-state-policy/v1",
+ "classes": [
+  {"name": "declared", "match": [
+   {"label": "kustomize.toolkit.fluxcd.io/name"},
+   {"label": "helm.toolkit.fluxcd.io/name"},
+   {"group": "*.toolkit.fluxcd.io"}
+  ]}
+ ],
+ "adopt": {
+  "hold": [
+   {"kind": "kustomize.toolkit.fluxcd.io/Kustomization", "path": "spec.suspend", "value": true},
+   {"kind": "helm.toolkit.fluxcd.io/HelmRelease", "path": "spec.suspend", "value": true}
+  ]
+ }
+}

@@ -435,7 +435,10 @@ def members(archive: bytes) -> dict[str, bytes]:
         return {m.name: tar.extractfile(m).read() for m in tar if m.isfile()}  # type: ignore[union-attr]
 
 
-PAUSE = ["--pause", "managed=crossplane.io/paused=true", "--hold", "argoproj.io/Application:spec.syncPolicy.automated"]
+# the shipped policy documents of the procedure's parameter policy, which pause managed resources and hold Argo CD's
+# automated syncs in an adopt restore, the default mode
+POLICIES = Path(__file__).resolve().parents[1] / "procedures/cluster-state/policies"
+PAUSE = [a for name in ("base", "crossplane", "argo-cd") for a in ("--policy", str(POLICIES / f"{name}.json"))]
 
 
 def restore(url: str, archive: bytes, *extra: str) -> dict[str, Any]:
@@ -696,3 +699,215 @@ def test_exclusions_of_the_platform_and_of_a_namespace_reach_only_as_far_as_they
             "core/configmaps/app/ns-owned",
             "core/secrets/app/db",
         ]
+
+
+# ---- policy documents and classify ----
+
+
+def item(group: str, resource: str, kind: str, obj: dict[str, Any], categories: list[str] | None = None) -> Any:
+    namespaced = bool(obj["metadata"].get("namespace"))
+    return cs.Item(cs.Resource(group, "v1", resource, kind, namespaced, categories or []), obj)
+
+
+def doc(**sections: Any) -> dict[str, Any]:
+    return {"format": cs.POLICY_FORMAT, **sections}
+
+
+def test_a_policy_classes_each_object_by_its_first_matching_rule() -> None:
+    policy = cs.Policy.load(
+        [
+            doc(
+                classes=[
+                    {"name": "identity", "match": [{"namespace": "kube-system", "resource": "core/secrets", "name": "mesh-*"}]}
+                ]
+            ),
+            doc(
+                classes=[
+                    {"name": "binding", "match": [{"category": "managed"}]},
+                    {"name": "declared", "match": [{"annotation": "argocd.argoproj.io/tracking-id"}, {"group": "argoproj.io"}]},
+                    {
+                        "name": "declared",
+                        "match": [{"label": "app.kubernetes.io/managed-by=Helm", "annotation": "meta.helm.sh/release-name"}],
+                    },
+                    {"name": "declared", "match": [{"resource": "core/secrets", "field": "type=helm.sh/release.v1"}]},
+                    {"name": "derived", "match": [{"owner": "cert-manager.io/Certificate"}, {"ownerCategory": "managed"}]},
+                    {"name": "derived", "match": [{"kind": "ServiceAccount", "name": "default"}]},
+                    {"name": "carried", "match": [{"kind": "core/Secret", "namespace": "app", "name": "keep"}]},
+                ]
+            ),
+        ]
+    )
+    categories = {("example.org", "Bucket"): ["managed"]}
+    cases = [
+        ("identity", item("", "secrets", "Secret", {"metadata": {"name": "mesh-ca", "namespace": "kube-system"}})),
+        ("binding", item("example.org", "buckets", "Bucket", {"metadata": {"name": "b", "namespace": "app"}}, ["managed"])),
+        (
+            "declared",
+            item(
+                "apps",
+                "deployments",
+                "Deployment",
+                {"metadata": {"name": "w", "namespace": "app", "annotations": {"argocd.argoproj.io/tracking-id": "x"}}},
+            ),
+        ),
+        ("declared", item("argoproj.io", "applications", "Application", {"metadata": {"name": "a", "namespace": "argocd"}})),
+        (
+            "declared",
+            item(
+                "",
+                "configmaps",
+                "ConfigMap",
+                {
+                    "metadata": {
+                        "name": "c",
+                        "namespace": "app",
+                        "labels": {"app.kubernetes.io/managed-by": "Helm"},
+                        "annotations": {"meta.helm.sh/release-name": "r"},
+                    }
+                },
+            ),
+        ),
+        # a label without the annotation the same rule asks for matches nothing
+        (
+            cs.UNMATCHED,
+            item(
+                "",
+                "configmaps",
+                "ConfigMap",
+                {"metadata": {"name": "d", "namespace": "app", "labels": {"app.kubernetes.io/managed-by": "Helm"}}},
+            ),
+        ),
+        (
+            "declared",
+            item(
+                "",
+                "secrets",
+                "Secret",
+                {"metadata": {"name": "sh.helm.release.v1.r.v1", "namespace": "app"}, "type": "helm.sh/release.v1"},
+            ),
+        ),
+        (
+            "derived",
+            item(
+                "",
+                "secrets",
+                "Secret",
+                {
+                    "metadata": {
+                        "name": "tls",
+                        "namespace": "app",
+                        "ownerReferences": [{"apiVersion": "cert-manager.io/v1", "kind": "Certificate", "uid": "u"}],
+                    }
+                },
+            ),
+        ),
+        (
+            "derived",
+            item(
+                "",
+                "secrets",
+                "Secret",
+                {
+                    "metadata": {
+                        "name": "conn",
+                        "namespace": "app",
+                        "ownerReferences": [{"apiVersion": "example.org/v1", "kind": "Bucket", "uid": "u"}],
+                    }
+                },
+            ),
+        ),
+        ("derived", item("", "serviceaccounts", "ServiceAccount", {"metadata": {"name": "default", "namespace": "app"}})),
+        ("carried", item("", "secrets", "Secret", {"metadata": {"name": "keep", "namespace": "app"}})),
+        (cs.UNMATCHED, item("", "secrets", "Secret", {"metadata": {"name": "keep", "namespace": "other"}})),
+        # a namespace pattern never matches a cluster-scoped object
+        (cs.UNMATCHED, item("", "secrets", "Secret", {"metadata": {"name": "mesh-ca"}})),
+    ]
+    for want, it in cases:
+        assert policy.classify(it, categories) == want, it.ref
+
+
+def test_a_policy_document_is_checked_and_the_documents_merge_in_order() -> None:
+    for bad, message in (
+        ({"format": "other"}, "format"),
+        (doc(colors=[]), "unknown key colors"),
+        (doc(classes=[{"name": "precious", "match": [{"kind": "Secret"}]}]), "class precious"),
+        (doc(classes=[{"name": "carried", "match": [{"colour": "red"}]}]), "selector key colour"),
+        (doc(classes=[{"name": "carried", "match": [{}]}]), "empty selector"),
+        (doc(fresh={"restore": ["everything"]}), "class everything"),
+        (doc(adopt={"hold": [{"kind": "argoproj.io/Application"}]}), "path"),
+        (doc(adopt={"pause": [{"category": "managed", "annotation": "x"}]}), "value"),
+    ):
+        with pytest.raises(SystemExit, match=message):
+            cs.Policy.load([bad])
+    merged = cs.Policy.load(
+        [
+            doc(fresh={"restore": ["carried"]}, adopt={"restore": ["carried"], "hold": [{"kind": "a.io/A", "path": "spec.x"}]}),
+            doc(adopt={"restore": ["binding", "carried"], "hold": [{"kind": "b.io/B", "path": "spec.y", "value": True}]}),
+        ]
+    )
+    # a later document's restore set replaces an earlier one's, lists add up
+    assert merged.restore("fresh") == {"carried"}
+    assert merged.restore("adopt") == {"binding", "carried"}
+    assert [(h.path, h.value) for h in merged.holds("adopt")] == [(["spec", "x"], cs.ABSENT), (["spec", "y"], True)]
+    assert merged.holds("fresh") == []
+
+
+def classify(archive: bytes, *args: str) -> dict[str, Any]:
+    out = io.BytesIO()
+    # classify reads only the point: it needs no API server
+    cs.main(["classify", *args], io.BytesIO(archive), out, {})
+    report: dict[str, Any] = json.loads(out.getvalue())
+    return report
+
+
+def fresh_policy(tmp_path: Path) -> list[str]:
+    path = tmp_path / "carry.json"
+    path.write_text(
+        json.dumps(doc(classes=[{"name": "carried", "match": [{"resource": "core/secrets", "namespace": "app", "name": "db"}]}]))
+    )
+    return [*PAUSE, "--policy", str(path)]
+
+
+def test_classify_reports_each_class_per_resource_the_unmatched_objects_and_what_a_mode_restores(
+    server: tuple[str, Store], tmp_path: Path
+) -> None:
+    url, store = server
+    seed(store)
+    archive = capture(url)
+    report = classify(archive, *fresh_policy(tmp_path), "--mode", "fresh", "--unmatched", "fail")
+    assert report["mode"] == "fresh"
+    assert report["restore"] == ["carried"]
+    assert report["classes"]["binding"] == {"example.org/buckets": 1}
+    assert report["classes"]["derived"] == {"core/secrets": 1}
+    assert report["classes"]["declared"] == {"argoproj.io/applications": 1}
+    assert report["classes"]["carried"] == {"core/secrets": 1}
+    assert "core/secrets app/db" not in report["unmatched"]
+    assert "core/configmaps other/settings" in report["unmatched"]
+    assert report["counts"]["restored"] == 1
+    assert report["counts"]["unmatched"] == len(report["unmatched"])
+    # without a decision on them, unmatched objects are carried, as every object is in today's restore
+    assert classify(archive, *fresh_policy(tmp_path), "--mode", "fresh")["counts"]["restored"] == 1 + len(report["unmatched"])
+    # an adopt restore takes every class, as today's restore does
+    adopt = classify(archive, *fresh_policy(tmp_path))
+    assert adopt["mode"] == "adopt"
+    assert adopt["restore"] == ["binding", "carried", "declared", "derived", "identity"]
+
+
+def test_a_fresh_restore_takes_only_carried_objects_and_refuses_unmatched_ones_before_any_write(
+    server: tuple[str, Store], tmp_path: Path
+) -> None:
+    url, store = server
+    seed(store)
+    archive = capture(url)
+    for turl, tstore in serve(Store(RESOURCES)):
+        with pytest.raises(SystemExit, match=r"unmatched objects.*core/configmaps other/settings"):
+            restore(turl, archive, *fresh_policy(tmp_path), "--mode", "fresh", "--unmatched", "fail")
+        assert not [c for c in tstore.calls if c.startswith("POST ")]
+        report = restore(turl, archive, *fresh_policy(tmp_path), "--mode", "fresh", "--unmatched", "skip")
+        assert report["failed"] == {}
+        # the carried Secret's namespace is created with it, so that it has somewhere to go
+        assert report["created"] == ["core/namespaces app", "core/secrets app/db"]
+        assert report["skipped"]["binding"] == 1
+        assert report["skipped"]["declared"] == 1
+        assert report["skipped"][cs.UNMATCHED] >= 1
+        assert ("example.org", "buckets", "app", "data") not in tstore.objects

@@ -12,22 +12,32 @@ as one archive and restored in dependency order into an empty API server.
       own namespace (the annotation or label EXCLUDE_KEY, see Exclusions) unless --force-include names it. Lists are
       paginated, consistent reads (no resourceVersion, so the API server serves them from its watch cache where it can),
       at most --qps requests a second.
-  restore [--namespace <name>]... [--pause <category>=<annotation>=<value>]... [--hold <group>/<Kind>:<path>]...
+  classify [policy options]
+      reads the archive from standard input and writes the dry run of a restore to standard output: each object's
+      class under the policy, counted per resource, every object no class takes (unmatched), and the classes the mode
+      restores. It signs in to no API server.
+  restore [--namespace <name>]... [policy options]
       reads the archive from standard input, checks it against its index and creates its objects in dependency order:
       custom resource definitions (waiting until they are established), namespaces, the other cluster-scoped objects,
       service accounts, Secrets and ConfigMaps, the other namespaced objects, workloads, and admission configuration
       and aggregated APIs last. Owners come before their dependents, whose ownerReferences take the owners' new UIDs.
-      Objects of a --pause category get the annotation (a controller then leaves them as they are), and a --hold path is
-      left out, until unpause. An object that exists already is left as it is. Writes a JSON report to standard output.
-  verify --report <file>
+      It takes the objects of the classes the mode restores (with the Namespace objects and definitions they need);
+      in adopt mode the policy's pauses are set and its holds applied until unpause. An object that exists already is
+      left as it is. Writes a JSON report to standard output.
+  verify --report <file> [policy options]
       reads the archive from standard input and checks that every object the report says the restore created exists with
       the archive's content (labels, annotations, data and spec; what the API server defaults may be added).
-  unpause [--pause ...]... [--hold ...]...
-      reads the archive from standard input and takes back what restore added: the pause annotations the captured
-      objects did not carry and the held paths, set to their captured values.
+  unpause [policy options]
+      reads the archive from standard input and takes back what an adopt restore added: the pause annotations the
+      captured objects did not carry and the held paths, set to their captured values.
 
-Every command signs in with --credentials, a binding's directory of the keys token, ca.crt and optionally server (else
---token-file or KUBE_TOKEN, and --ca-file), and waits up to --ready-timeout seconds for the API server to be ready.
+Policy options: --policy <file> and --policy-json <document> name policy documents (format cluster-state-policy/v1,
+README.md), merged in order, files first; --mode fresh|adopt (default adopt); --unmatched fail|skip|carry (default
+carry) says what happens to an object no class takes: a restore refuses to start, leaves it out, or takes it.
+
+Every command but classify signs in with --credentials, a binding's directory of the keys token, ca.crt and optionally
+server (else --token-file or KUBE_TOKEN, and --ca-file), and waits up to --ready-timeout seconds for the API server to be
+ready.
 Standard library only: the steps run in the upstream Python image."""
 
 # The API server's address is the step's own argument and the step's own target.
@@ -39,6 +49,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import fnmatch
 import hashlib
 import io
 import json
@@ -494,36 +505,255 @@ def read_archive(source: IO[bytes]) -> tuple[dict[str, Any], list[Item]]:
     return index, items
 
 
-# ---- restore ----
+# ---- policy ----
+
+POLICY_FORMAT = "cluster-state-policy/v1"
+CLASSES = ("binding", "declared", "derived", "identity", "carried")
+UNMATCHED = "unmatched"
+MODES = ("fresh", "adopt")
+# a hold that leaves its path out, rather than setting a value
+ABSENT: Any = object()
+SELECTOR_KEYS = frozenset(
+    {"resource", "group", "kind", "category", "namespace", "name", "label", "annotation", "field", "owner", "ownerCategory"}
+)
+MODE_KEYS = {"fresh": frozenset({"restore"}), "adopt": frozenset({"restore", "pause", "hold"})}
+
+
+def split_path(path: str) -> list[str]:
+    """A field path: names separated by dots, a dot inside a name escaped as a backslash and a dot."""
+    parts, current, escaped = [], "", False
+    for c in path:
+        if escaped:
+            current, escaped = current + c, False
+        elif c == "\\":
+            escaped = True
+        elif c == ".":
+            parts.append(current)
+            current = ""
+        else:
+            current += c
+    return [*parts, current]
+
+
+def as_list(value: Any) -> list[str]:
+    return [str(v) for v in value] if isinstance(value, list) else [str(value)]
+
+
+def has_pair(pairs: dict[str, Any], spec: str) -> bool:
+    """Whether a label or annotation exists (key) or has a value (key=value)."""
+    key, sep, value = spec.partition("=")
+    return key in pairs and (not sep or str(pairs[key]) == value)
+
+
+def owner_key(ref: dict[str, Any]) -> tuple[str, str]:
+    return str(ref.get("apiVersion", "")).rpartition("/")[0], str(ref.get("kind", ""))
+
+
+@dataclass
+class Selector:
+    """Which objects a rule means: every key given must match. resource is <group>/<resource> (core for the core
+    group), kind is <Kind> or <group>/<Kind>, owner is <group>/<Kind> of an owner reference; resource, namespace and
+    name are glob patterns; label and annotation are a key or key=value (or a list of them, each of which must hold);
+    field is <path>=<value>; ownerCategory is a category of an owner's kind. A namespace pattern never matches a
+    cluster-scoped object."""
+
+    spec: dict[str, Any]
+
+    @staticmethod
+    def parse(spec: Any, where: str) -> Selector:
+        if not isinstance(spec, dict) or not spec:
+            raise SystemExit(f"{where}: an empty selector matches nothing; name at least one key")
+        for key in spec:
+            if key not in SELECTOR_KEYS:
+                raise SystemExit(f"{where}: unknown selector key {key}")
+        return Selector(dict(spec))
+
+    def matches(self, item: Item, categories: dict[tuple[str, str], list[str]]) -> bool:
+        s, res, meta = self.spec, item.res, item.obj.get("metadata") or {}
+        checks = {
+            "resource": lambda v: fnmatch.fnmatchcase(res.key, str(v)),
+            "group": lambda v: fnmatch.fnmatchcase(res.group or CORE, str(v)),
+            "kind": lambda v: (f"{res.group or CORE}/{res.kind}" if "/" in str(v) else res.kind) == str(v),
+            "category": lambda v: str(v) in res.categories,
+            "namespace": lambda v: bool(item.namespace) and fnmatch.fnmatchcase(item.namespace, str(v)),
+            "name": lambda v: fnmatch.fnmatchcase(item.name, str(v)),
+            "label": lambda v: all(has_pair(meta.get("labels") or {}, x) for x in as_list(v)),
+            "annotation": lambda v: all(has_pair(meta.get("annotations") or {}, x) for x in as_list(v)),
+            "field": lambda v: self.field(item.obj, str(v)),
+            "owner": lambda v: any(
+                "/".join(owner_key(o)).removeprefix("/") in (str(v), str(v).removeprefix(CORE + "/"))
+                for o in meta.get("ownerReferences") or []
+            ),
+            "ownerCategory": lambda v: any(str(v) in categories.get(owner_key(o), []) for o in meta.get("ownerReferences") or []),
+        }
+        return all(checks[k](v) for k, v in s.items())
+
+    @staticmethod
+    def field(obj: dict[str, Any], spec: str) -> bool:
+        path, _, value = spec.partition("=")
+        found, live = lookup(obj, split_path(path))
+        return found and (str(live).lower() if isinstance(live, bool) else str(live)) == value
+
+
+@dataclass
+class Rule:
+    name: str
+    selectors: list[Selector]
 
 
 @dataclass
 class Pause:
-    category: str
+    """A pause the owner documents as an annotation: set on every object of an adopt restore the selector matches."""
+
+    selector: Selector
     annotation: str
     value: str
 
 
-def parse_pause(spec: str) -> Pause:
-    category, annotation, value = spec.split("=", 2)
-    return Pause(category, annotation, value)
+@dataclass
+class Hold:
+    """A field held until release: left out, or set to value, on every object of an adopt restore the selector
+    matches; release sets it back to its captured value."""
+
+    selector: Selector
+    path: list[str]
+    value: Any = ABSENT
 
 
 @dataclass
-class Hold:
-    group: str
-    kind: str
-    path: list[str]
+class Policy:
+    """The merged policy documents (format cluster-state-policy/v1, README.md "Policy documents"): rules that put
+    each object into one class, the first that matches in document order, and per mode the classes a restore takes
+    and how it pauses and holds what it creates. Later documents' rules come after earlier ones'; a later restore set
+    replaces an earlier one; pause and hold entries add up."""
 
-    def matches(self, item: Item) -> bool:
-        return item.res.group == self.group and item.res.kind == self.kind
+    rules: list[Rule] = field(default_factory=list)
+    modes: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    @staticmethod
+    def load(documents: list[Any]) -> Policy:
+        policy = Policy(modes={m: {"restore": None, "pause": [], "hold": []} for m in MODES})
+        for n, d in enumerate(documents, 1):
+            where = f"policy document {n}"
+            if not isinstance(d, dict) or d.get("format") != POLICY_FORMAT:
+                raise SystemExit(f"{where}: the format is not {POLICY_FORMAT}")
+            for key in d:
+                if key not in {"format", "classes", *MODES}:
+                    raise SystemExit(f"{where}: unknown key {key}")
+            for rule in d.get("classes") or []:
+                name = rule.get("name") if isinstance(rule, dict) else None
+                if name not in CLASSES:
+                    raise SystemExit(f"{where}: class {name} is not one of {', '.join(CLASSES)}")
+                policy.rules.append(Rule(name, [Selector.parse(m, f"{where}, class {name}") for m in rule.get("match") or []]))
+            for mode in MODES:
+                section = d.get(mode) or {}
+                for key in section:
+                    if key not in MODE_KEYS[mode]:
+                        raise SystemExit(f"{where}: unknown key {mode}.{key}")
+                if "restore" in section:
+                    unknown = [c for c in section["restore"] if c not in CLASSES]
+                    if unknown:
+                        raise SystemExit(f"{where}: {mode}.restore names class {unknown[0]}, not one of {', '.join(CLASSES)}")
+                    policy.modes[mode]["restore"] = set(section["restore"])
+                for entry in section.get("pause") or []:
+                    spec = {k: v for k, v in entry.items() if k not in {"annotation", "value"}}
+                    if "annotation" not in entry or "value" not in entry:
+                        raise SystemExit(f"{where}: a {mode}.pause entry names its annotation and value")
+                    policy.modes[mode]["pause"].append(
+                        Pause(Selector.parse(spec, f"{where}, {mode}.pause"), str(entry["annotation"]), str(entry["value"]))
+                    )
+                for entry in section.get("hold") or []:
+                    spec = {k: v for k, v in entry.items() if k not in {"path", "value"}}
+                    if not entry.get("path"):
+                        raise SystemExit(f"{where}: a {mode}.hold entry names its path")
+                    policy.modes[mode]["hold"].append(
+                        Hold(
+                            Selector.parse(spec, f"{where}, {mode}.hold"),
+                            split_path(str(entry["path"])),
+                            entry.get("value", ABSENT),
+                        )
+                    )
+        return policy
+
+    @staticmethod
+    def read(paths: list[str], inline: list[str]) -> Policy:
+        """The documents of --policy (files) and --policy-json (inline), each in the order given, files first."""
+        documents = []
+        for path in paths:
+            try:
+                documents.append(json.loads(Path(path).read_text(encoding="utf-8")))
+            except (OSError, ValueError) as e:
+                raise SystemExit(f"the policy document {path} cannot be read: {e}") from None
+        for text in inline:
+            try:
+                documents.append(json.loads(text))
+            except ValueError as e:
+                raise SystemExit(f"an inline policy document is not JSON: {e}") from None
+        return Policy.load(documents)
+
+    def classify(self, item: Item, categories: dict[tuple[str, str], list[str]]) -> str:
+        for rule in self.rules:
+            if any(s.matches(item, categories) for s in rule.selectors):
+                return rule.name
+        return UNMATCHED
+
+    def restore(self, mode: str) -> set[str]:
+        chosen = self.modes[mode]["restore"]
+        return set(CLASSES) if chosen is None and mode == "adopt" else set(chosen or ())
+
+    def pauses(self, mode: str) -> list[Pause]:
+        return list(self.modes[mode]["pause"])
+
+    def holds(self, mode: str) -> list[Hold]:
+        return list(self.modes[mode]["hold"])
 
 
-def parse_hold(spec: str) -> Hold:
-    """<group>/<Kind>:<path>, the path as dot-separated field names, such as spec.syncPolicy.automated."""
-    kind, path = spec.split(":", 1)
-    group, kind = kind.rsplit("/", 1) if "/" in kind else ("", kind)
-    return Hold(group, kind, path.split("."))
+def categories_of(items: list[Item]) -> dict[tuple[str, str], list[str]]:
+    """Each kind's categories, as the point's index records them."""
+    return {(i.res.group, i.res.kind): i.res.categories for i in items}
+
+
+@dataclass
+class Classified:
+    """Each object's class under a policy, and which of them a mode's restore takes."""
+
+    classes: dict[str, str]
+    restored: set[str]
+
+    @staticmethod
+    def of(items: list[Item], policy: Policy, mode: str, unmatched: str) -> Classified:
+        categories = categories_of(items)
+        classes = {i.ref: policy.classify(i, categories) for i in items}
+        taken = policy.restore(mode) | ({UNMATCHED} if unmatched == "carry" else set())
+        return Classified(classes, {ref for ref, c in classes.items() if c in taken})
+
+    def unmatched(self) -> list[str]:
+        return sorted(ref for ref, c in self.classes.items() if c == UNMATCHED)
+
+
+def classify_report(items: list[Item], policy: Policy, mode: str, unmatched: str) -> dict[str, Any]:
+    """The dry run of a restore: each class's objects counted per resource, every unmatched object, and what the
+    mode's restore takes."""
+    result = Classified.of(items, policy, mode, unmatched)
+    by_ref = {i.ref: i for i in items}
+    classes: dict[str, dict[str, int]] = {c: {} for c in (*CLASSES, UNMATCHED)}
+    for ref, c in result.classes.items():
+        key = by_ref[ref].res.key
+        classes[c][key] = classes[c].get(key, 0) + 1
+    return {
+        "mode": mode,
+        "restore": sorted(policy.restore(mode)),
+        "unmatchedPolicy": unmatched,
+        "classes": {c: dict(sorted(v.items())) for c, v in classes.items() if c != UNMATCHED},
+        "unmatched": result.unmatched(),
+        "counts": {
+            **{c: sum(v.values()) for c, v in classes.items()},
+            "restored": len(result.restored),
+        },
+    }
+
+
+# ---- restore ----
 
 
 def lookup(obj: Any, path: list[str]) -> tuple[bool, Any]:
@@ -560,22 +790,41 @@ def base_phase(item: Item) -> int:
     return NAMESPACED
 
 
-def plan(items: list[Item], namespaces: list[str]) -> list[tuple[int, Item]]:
+def with_needs(chosen: list[Item], kept: list[Item]) -> list[Item]:
+    """The kept objects with the Namespace objects of their namespaces and the custom resource definitions of their
+    kinds, which they need to be created."""
+    names = {i.namespace for i in kept}
+    kinds = {(i.res.group, i.res.resource) for i in kept}
+    refs = {i.ref for i in kept}
+    needs = [
+        i
+        for i in chosen
+        if i.ref not in refs
+        and (
+            (i.res.key == "core/namespaces" and i.name in names)
+            or (
+                i.res.key == "apiextensions.k8s.io/customresourcedefinitions"
+                and ((i.obj.get("spec") or {}).get("group"), ((i.obj.get("spec") or {}).get("names") or {}).get("plural"))
+                in kinds
+            )
+        )
+    ]
+    return needs + kept
+
+
+def plan(items: list[Item], namespaces: list[str], refs: set[str] | None = None) -> list[tuple[int, Item]]:
     """The objects a restore creates, in order: by phase, owners before their dependents (an object's phase is never
     before its owners'), then by resource, namespace and name. A selection of namespaces takes their objects, their
-    Namespace objects and the custom resource definitions of the kinds they hold."""
+    Namespace objects and the custom resource definitions of the kinds they hold; a selection of objects (refs, the
+    classes a mode restores) takes them, with the same Namespace objects and definitions."""
     chosen = [i for i in items if i.res.key not in RESTORE_SKIP]
     if namespaces:
         wanted = set(namespaces)
-        kept = [i for i in chosen if i.namespace in wanted or (i.res.key == "core/namespaces" and i.name in wanted)]
-        kinds = {(i.res.group, i.res.resource) for i in kept}
-        crds = [
-            i
-            for i in chosen
-            if i.res.key == "apiextensions.k8s.io/customresourcedefinitions"
-            and ((i.obj.get("spec") or {}).get("group"), ((i.obj.get("spec") or {}).get("names") or {}).get("plural")) in kinds
-        ]
-        chosen = crds + kept
+        chosen = with_needs(
+            chosen, [i for i in chosen if i.namespace in wanted or (i.res.key == "core/namespaces" and i.name in wanted)]
+        )
+    if refs is not None:
+        chosen = with_needs(chosen, [i for i in chosen if i.ref in refs])
     by_uid = {i.uid: i for i in chosen if i.uid}
     phases: dict[str, int] = {}
 
@@ -616,7 +865,27 @@ def plan(items: list[Item], namespaces: list[str]) -> list[tuple[int, Item]]:
     )
 
 
-def prepared(item: Item, uids: dict[str, str], pauses: list[Pause], holds: list[Hold]) -> dict[str, Any]:
+@dataclass
+class Guards:
+    """What an adopt restore adds so that no controller acts on what it creates: the policy's pauses and holds, and
+    the categories of the point's kinds that their selectors match against."""
+
+    pauses: list[Pause] = field(default_factory=list)
+    holds: list[Hold] = field(default_factory=list)
+    categories: dict[tuple[str, str], list[str]] = field(default_factory=dict)
+
+    @staticmethod
+    def of(policy: Policy, mode: str, items: list[Item]) -> Guards:
+        return Guards(policy.pauses(mode), policy.holds(mode), categories_of(items))
+
+    def pause(self, item: Item) -> list[Pause]:
+        return [p for p in self.pauses if p.selector.matches(item, self.categories)]
+
+    def hold(self, item: Item) -> list[Hold]:
+        return [h for h in self.holds if h.selector.matches(item, self.categories)]
+
+
+def prepared(item: Item, uids: dict[str, str], guards: Guards) -> dict[str, Any]:
     """The object as a create takes it: without what the API server sets, its status or the old cluster's addresses and
     volume bindings, with ownerReferences to the restored owners only, paused and held."""
     obj = copy.deepcopy(item.obj)
@@ -644,14 +913,15 @@ def prepared(item: Item, uids: dict[str, str], pauses: list[Pause], holds: list[
         annotations = meta.get("annotations") or {}
         for key in PVC_BINDING:
             annotations.pop(key, None)
-    for p in pauses:
-        if p.category in item.res.categories:
-            meta.setdefault("annotations", {})[p.annotation] = p.value
-    for h in holds:
-        if h.matches(item):
+    for p in guards.pause(item):
+        meta.setdefault("annotations", {})[p.annotation] = p.value
+    for h in guards.hold(item):
+        if h.value is ABSENT:
             parent_found, parent = lookup(obj, h.path[:-1])
             if parent_found and isinstance(parent, dict):
                 parent.pop(h.path[-1], None)
+        else:
+            set_path(obj, h.path, h.value)
     if meta.get("annotations") == {}:
         meta.pop("annotations")
     return obj
@@ -695,12 +965,33 @@ def wait_established(api: API, names: list[str], timeout: float) -> list[str]:
     return pending
 
 
+def set_path(obj: dict[str, Any], path: list[str], value: Any) -> None:
+    for key in path[:-1]:
+        child = obj.get(key)
+        if not isinstance(child, dict):
+            child = obj[key] = {}
+        obj = child
+    obj[path[-1]] = value
+
+
 def restore(
-    api: API, items: list[Item], namespaces: list[str], pauses: list[Pause], holds: list[Hold], crd_timeout: float = 120
+    api: API,
+    items: list[Item],
+    namespaces: list[str],
+    guards: Guards,
+    classified: Classified | None = None,
+    crd_timeout: float = 120,
 ) -> dict[str, Any]:
     uids: dict[str, str] = {}
     report: dict[str, Any] = {"created": [], "existing": [], "failed": {}}
-    order = plan(items, namespaces)
+    order = plan(items, namespaces, classified.restored if classified else None)
+    if classified is not None:
+        taken = {i.ref for _, i in order}
+        skipped: dict[str, int] = {}
+        for ref, c in classified.classes.items():
+            if ref not in taken:
+                skipped[c] = skipped.get(c, 0) + 1
+        report["skipped"] = skipped
     current = -1
     crds: list[str] = []
     for phase, item in order:
@@ -708,7 +999,7 @@ def restore(
             for name in wait_established(api, crds, crd_timeout):
                 report["failed"][f"apiextensions.k8s.io/customresourcedefinitions {name}"] = "not established"
         current = phase
-        outcome, live = create(api, item, prepared(item, uids, pauses, holds))
+        outcome, live = create(api, item, prepared(item, uids, guards))
         if live is not None and item.uid:
             uids[item.uid] = live["metadata"]["uid"]
         if outcome == "created":
@@ -738,7 +1029,7 @@ def contains(live: Any, expected: Any) -> bool:
     return bool(live == expected)
 
 
-def verify(api: API, items: list[Item], report: dict[str, Any], pauses: list[Pause], holds: list[Hold]) -> list[str]:
+def verify(api: API, items: list[Item], report: dict[str, Any], guards: Guards) -> list[str]:
     created = set(report.get("created") or [])
     # an owner that existed already maps to its live UID as in the restore, so its dependents keep their reference
     existing = set(report.get("existing") or [])
@@ -756,7 +1047,7 @@ def verify(api: API, items: list[Item], report: dict[str, Any], pauses: list[Pau
             uids[item.uid] = live["metadata"]["uid"]
         if item.ref not in created:
             continue
-        expected = prepared(item, uids, pauses, holds)
+        expected = prepared(item, uids, guards)
         parts = ("data", "stringData", "binaryData", "spec", "rules", "roleRef", "subjects", "type")
         problems.extend(f"{item.ref}: {p} differs" for p in parts if p in expected and not contains(live.get(p), expected[p]))
         meta, live_meta = expected["metadata"], live["metadata"]
@@ -770,21 +1061,25 @@ def verify(api: API, items: list[Item], report: dict[str, Any], pauses: list[Pau
     return problems
 
 
-def unpause(api: API, items: list[Item], pauses: list[Pause], holds: list[Hold]) -> dict[str, int]:
+def unpause(api: API, items: list[Item], guards: Guards) -> dict[str, int]:
     """Takes back, on the live objects, what restore added: each pause annotation the captured object lacked, removed,
-    and each held path, set to its captured value. An object that is gone is left out."""
+    and each held path, set to its captured value (or removed, where a hold set a value the capture lacked). An object
+    that is gone is left out."""
     counts = {"unpaused": 0, "released": 0, "missing": 0}
     for item in items:
         patch: dict[str, Any] = {}
         captured = item.obj["metadata"].get("annotations") or {}
-        for p in pauses:
-            if p.category in item.res.categories and p.annotation not in captured:
+        for p in guards.pause(item):
+            if p.annotation not in captured:
                 patch.setdefault("metadata", {}).setdefault("annotations", {})[p.annotation] = None
         released = False
-        for h in holds:
+        for h in guards.hold(item):
             found, value = lookup(item.obj, h.path)
-            if h.matches(item) and found:
+            if found:
                 patch = merge(patch, nested(h.path, value))
+                released = True
+            elif h.value is not ABSENT:
+                patch = merge(patch, nested(h.path, None))
                 released = True
         if not patch:
             continue
@@ -844,13 +1139,20 @@ def wait_ready(api: API, timeout: float) -> None:
             return
 
 
-def main(argv: list[str], stdin: IO[bytes], stdout: IO[bytes], environ: dict[str, str]) -> None:
+def command_line() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="cluster_state.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("capture", "restore", "verify", "unpause"):
+    for name in ("capture", "classify", "restore", "verify", "unpause"):
         command = commands.add_parser(name)
+        if name != "capture":
+            command.add_argument("--policy", action="append", default=[])
+            command.add_argument("--policy-json", action="append", default=[])
+            command.add_argument("--mode", choices=MODES, default="adopt")
+            command.add_argument("--unmatched", choices=("fail", "skip", "carry"), default="carry")
+        if name == "classify":
+            continue
         command.add_argument("--server", default="")
         command.add_argument("--credentials")
         command.add_argument("--ready-timeout", type=float, default=0)
@@ -869,10 +1171,17 @@ def main(argv: list[str], stdin: IO[bytes], stdout: IO[bytes], environ: dict[str
             command.add_argument("--namespace", action="append", default=[])
         if name == "verify":
             command.add_argument("--report", required=True)
-        if name != "capture":
-            command.add_argument("--pause", action="append", default=[], type=parse_pause)
-            command.add_argument("--hold", action="append", default=[], type=parse_hold)
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str], stdin: IO[bytes], stdout: IO[bytes], environ: dict[str, str]) -> None:
+    args = command_line().parse_args(argv)
+    if args.command == "classify":
+        index, items = read_archive(stdin)
+        report = classify_report(items, Policy.read(args.policy, args.policy_json), args.mode, args.unmatched)
+        stdout.write(json.dumps(report, indent=1, sort_keys=True).encode())
+        print(f"classify ({args.mode}): {json.dumps(report['counts'], sort_keys=True)}", file=sys.stderr)
+        return
     api = connect(args, environ)
     if args.ready_timeout:
         wait_ready(api, args.ready_timeout)
@@ -891,10 +1200,18 @@ def main(argv: list[str], stdin: IO[bytes], stdout: IO[bytes], environ: dict[str
         print(f"left out: {json.dumps(index['excluded'], sort_keys=True)}", file=sys.stderr)
         return
     index, items = read_archive(stdin)
+    policy = Policy.read(args.policy, args.policy_json)
+    guards = Guards.of(policy, args.mode, items)
     if args.command == "restore":
         # what the point left out, so that a restore shows it
         print(f"the point left out: {json.dumps(index.get('excluded', {}), sort_keys=True)}", file=sys.stderr)
-        report = restore(api, items, args.namespace, args.pause, args.hold)
+        classified = Classified.of(items, policy, args.mode, args.unmatched)
+        unmatched = classified.unmatched()
+        if unmatched and args.unmatched == "fail":
+            raise SystemExit(
+                f"{len(unmatched)} unmatched objects, which no class of the policy takes: {', '.join(unmatched[:50])}"
+            )
+        report = restore(api, items, args.namespace, guards, classified)
         report["excluded"] = index.get("excluded") or {}
         stdout.write(json.dumps(report, indent=1, sort_keys=True).encode())
         print(f"restore: {report['counts']}", file=sys.stderr)
@@ -904,12 +1221,12 @@ def main(argv: list[str], stdin: IO[bytes], stdout: IO[bytes], environ: dict[str
             raise SystemExit(f"{len(report['failed'])} objects were not restored")
     elif args.command == "verify":
         report = json.loads(Path(args.report).read_text(encoding="utf-8"))
-        problems = verify(api, items, report, args.pause, args.hold)
+        problems = verify(api, items, report, guards)
         if problems:
             raise SystemExit("; ".join(problems[:50]))
         print(f"verified {len(report.get('created', []))} restored objects", file=sys.stderr)
     else:
-        print(f"unpause: {unpause(api, items, args.pause, args.hold)}", file=sys.stderr)
+        print(f"unpause: {unpause(api, items, guards)}", file=sys.stderr)
 
 
 if __name__ == "__main__":
