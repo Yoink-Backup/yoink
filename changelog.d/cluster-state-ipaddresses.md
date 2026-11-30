@@ -1,0 +1,1 @@
+- The cluster-state capture leaves out the API server's IPAddresses of Services' cluster IPs, which it allocates again for the restored Services.

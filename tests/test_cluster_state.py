@@ -62,6 +62,7 @@ RESOURCES = [
     ("apiregistration.k8s.io", "v1", "apiservices", "APIService", False, []),
     ("metrics.k8s.io", "v1beta1", "pods", "PodMetrics", True, []),
     ("example.org", "v1", "buckets", "Bucket", True, ["managed", "example"]),
+    ("networking.k8s.io", "v1", "ipaddresses", "IPAddress", False, []),
     ("example.org", "v1", "revisions", "Revision", False, []),
     ("example.org", "v1", "configs", "Config", False, []),
     ("argoproj.io", "v1alpha1", "applications", "Application", True, []),
@@ -325,6 +326,12 @@ def seed(store: Store) -> None:
     )
     a("", "services", {"metadata": meta("headless", "app"), "spec": {"clusterIP": "None", "ports": [{"port": 80}]}})
     a("", "pods", {"metadata": meta("web-1", "app")})
+    # the API server's allocation of a Service's cluster IP, which it makes again for the restored Service
+    a(
+        "networking.k8s.io",
+        "ipaddresses",
+        {"metadata": meta("198.18.0.9"), "spec": {"parentRef": {"resource": "services", "name": "web"}}},
+    )
     a("", "events", {"metadata": meta("e1", "app")})
     a("", "endpoints", {"metadata": meta("web", "app", annotations={cs.ENDPOINT_CHANGE: "now"})})
     a("", "endpoints", {"metadata": meta("manual", "app"), "subsets": [{"addresses": [{"ip": "192.0.2.1"}]}]})
@@ -459,6 +466,7 @@ def test_capture_keeps_every_stored_object_but_what_controllers_make_again(serve
         "kube-root-ca.crt",
         "metrics.k8s.io/",
         "backup.yoink-backup.org/",
+        "networking.k8s.io/ipaddresses/",
     ):
         assert not any(left_out in n for n in names), left_out
     db = json.loads(files["objects/core/secrets/app/db.json"])
