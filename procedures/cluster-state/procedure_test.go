@@ -353,6 +353,48 @@ func TestAPointRestoresIntoAThrowawayAPIServerInTheUpstreamImages(t *testing.T) 
 	step(point, targetURL, append([]string{"verify", "--report", "/bindings/api/report.json"}, holds...)...)
 	step(point, targetURL, append([]string{"unpause"}, holds...)...)
 
+	// a freeze of the restored, live target makes its workloads dormant and pauses its bindings; the release returns
+	// every object to what it held before, as a capture shows it
+	waves := append([]string{"--policy-json", `{"format": "cluster-state-policy/v1",
+	 "adopt": {"dormant": {"workloads": "all"}, "release": [{"name": "stores", "pause": ["managed"]}, {"name": "apps", "dormant": "rest"}]}}`}, holds...)
+	before := pointObjects(t, []byte(step(nil, targetURL, "capture")))
+	step(nil, targetURL, append([]string{"freeze", "--record", "/tmp/record.json"}, waves...)...)
+	frozen := pointObjects(t, []byte(step(nil, targetURL, "capture")))
+	if !strings.Contains(frozen["objects/apps/deployments/app/web.json"], `"replicas": 0`) || !strings.Contains(frozen["objects/example.org/buckets/app/data.json"], `"crossplane.io/paused": "true"`) {
+		t.Fatalf("the freeze left the workload or the binding as it was:\n%s\n%s", frozen["objects/apps/deployments/app/web.json"], frozen["objects/example.org/buckets/app/data.json"])
+	}
+	step(nil, targetURL, append([]string{"release", "--wave", "stores"}, waves...)...)
+	step(nil, targetURL, append([]string{"release"}, waves...)...)
+	after := pointObjects(t, []byte(step(nil, targetURL, "capture")))
+	for path, content := range before {
+		if after[path] != content {
+			t.Fatalf("the release left %s changed:\nbefore %s\nafter %s", path, content, after[path])
+		}
+	}
+
+}
+
+// pointObjects are the object files of a point, by path.
+func pointObjects(t *testing.T, point []byte) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	tr := tar.NewReader(bytes.NewReader(point))
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return out
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasPrefix(h.Name, "objects/") {
+			data, err := io.ReadAll(tr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out[h.Name] = string(data)
+		}
+	}
 }
 
 func pointIndex(t *testing.T, point []byte) []byte {
