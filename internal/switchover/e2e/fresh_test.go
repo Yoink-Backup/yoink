@@ -225,9 +225,6 @@ func TestAFreshSwitchoverFillsATargetItsOwnArgoCDBuiltWithoutFightingIt(t *testi
 	)
 	afterRun := len(w.dns.changes())
 
-	t.Run("the target's apps read what the source wrote", func(t *testing.T) {
-		t.Skip("TODO: the data step (design step 11, data and backup steps) is not on main yet")
-	})
 	t.Run("activate moves the shop's alias in DNS once", func(t *testing.T) {
 		if got := w.dns.records(alias, "CNAME"); !slices.Equal(got, []string{targetDef.Host + "."}) {
 			t.Errorf("after the run %s is %v, not the target's name", alias, got)
