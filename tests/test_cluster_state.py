@@ -116,6 +116,12 @@ class Store:
         return obj
 
 
+def labelled(obj: dict[str, Any], selector: str) -> bool:
+    """Whether the object has the label key=value."""
+    key, _, value = selector.partition("=")
+    return bool((obj["metadata"].get("labels") or {}).get(key) == value)
+
+
 def merge_patch(a: Any, b: Any) -> Any:
     """A JSON merge patch (RFC 7386): null removes a field."""
     if not isinstance(b, dict):
@@ -207,6 +213,7 @@ class Handler(BaseHTTPRequestHandler):
             (o for k, o in s.objects.items() if k[:2] == (group, resource) and (not namespace or k[2] == namespace)),
             key=lambda o: (o["metadata"].get("namespace", ""), o["metadata"]["name"]),
         )
+        items = [o for o in items if all(labelled(o, selector) for selector in query.get("labelSelector", []))]
         start = int(query.get("continue", ["0"])[0])
         limit = int(query.get("limit", [str(len(items))])[0])
         more = start + limit < len(items)
@@ -249,6 +256,39 @@ class Handler(BaseHTTPRequestHandler):
             s.establishing[meta["name"]] = created.pop("status")
             created["status"] = None
         self.answer(201, created)
+
+    def do_PUT(self) -> None:
+        s = self.store
+        if not self.authorized():
+            return
+        key = self.route()
+        assert key is not None
+        if key not in s.objects:
+            return self.status(404, "not found")
+        obj = self.body()
+        current = s.objects[key]
+        if obj["metadata"].get("resourceVersion") != current["metadata"]["resourceVersion"]:
+            return self.status(409, "the object has been modified")
+        s.calls.append(f"PUT {key[0]}/{key[1]} {key[2]}/{key[3]}")
+        obj["metadata"] = {
+            **obj["metadata"],
+            "uid": current["metadata"]["uid"],
+            "resourceVersion": str(int(current["metadata"]["resourceVersion"]) + 1),
+        }
+        s.objects[key] = obj
+        self.answer(200, obj)
+
+    def do_DELETE(self) -> None:
+        s = self.store
+        if not self.authorized():
+            return
+        key = self.route()
+        assert key is not None
+        if key not in s.objects:
+            return self.status(404, "not found")
+        s.calls.append(f"DELETE {key[0]}/{key[1]} {key[2]}/{key[3]}")
+        del s.objects[key]
+        self.answer(200, {"kind": "Status", "status": "Success"})
 
     def do_PATCH(self) -> None:
         s = self.store
@@ -1273,3 +1313,91 @@ def test_the_stamp_check_finds_a_restored_object_another_writer_changed(server: 
         secret["metadata"]["managedFields"].append({"manager": "argocd-controller", "operation": "Apply"})
         with pytest.raises(SystemExit, match="core/secrets app/db: written by argocd-controller"):
             cs.main(check, io.BytesIO(archive), io.BytesIO(), {"KUBE_TOKEN": TOKEN})
+
+
+# ---- compare and reconcile ----
+
+
+def compare(url: str, archive: bytes, expect: str) -> dict[str, Any]:
+    out = io.BytesIO()
+    try:
+        cs.main(
+            ["compare", "--server", url, "--qps", "0", *PAUSE, "--expect", expect],
+            io.BytesIO(archive),
+            out,
+            {"KUBE_TOKEN": TOKEN},
+        )
+    finally:
+        result: dict[str, Any] = json.loads(out.getvalue() or b"{}")
+    return result
+
+
+def test_compare_finds_a_shared_external_name_in_fresh_mode_and_a_stranger_in_adopt_mode(server: tuple[str, Store]) -> None:
+    url, store = server
+    seed(store)
+    archive = capture(url)
+    definition = store.objects["apiextensions.k8s.io", "customresourcedefinitions", "", "buckets.example.org"]
+
+    def target(name: str | None) -> Iterator[tuple[str, Store]]:
+        for turl, tstore in serve(Store(RESOURCES)):
+            tstore.add("apiextensions.k8s.io", "customresourcedefinitions", definition)
+            annotations = {"crossplane.io/external-name": name} if name else {}
+            tstore.add(
+                "example.org",
+                "buckets",
+                {"metadata": {"name": "new", "namespace": "app", "annotations": annotations}, "spec": {}},
+            )
+            yield turl, tstore
+
+    for turl, _ in target("bucket-123"):
+        with pytest.raises(
+            SystemExit, match=r"example.org/buckets app/new has bucket-123, as example.org/buckets app/data in the point"
+        ):
+            compare(turl, archive, "disjoint")
+        assert compare(turl, archive, "subset")["problems"] == []
+    for turl, _ in target("bucket-456"):
+        assert compare(turl, archive, "disjoint")["problems"] == []
+        with pytest.raises(SystemExit, match="has bucket-456, which the point does not hold"):
+            compare(turl, archive, "subset")
+    for turl, _ in target(None):
+        with pytest.raises(SystemExit, match=r"compare \(subset\): example.org/buckets app/new"):
+            compare(turl, archive, "subset")
+
+
+def test_reconcile_brings_the_target_up_to_a_newer_point_and_touches_only_what_the_run_stamped(server: tuple[str, Store]) -> None:
+    url, store = server
+    seed(store)
+    stamp = ["--policy-json", json.dumps(doc(stamp={"label": "yoink-backup.org/switchover"})), "--run-id", "sw-3"]
+    first = capture(url)
+    for turl, tstore in serve(Store(RESOURCES)):
+        # an object the target had before the run, which the run never touches
+        tstore.add("", "namespaces", {"metadata": {"name": "other"}})
+        tstore.add("", "configmaps", {"metadata": {"name": "settings", "namespace": "other"}, "data": {"k": "mine"}})
+        report = restore(turl, first, *stamp)
+        assert report["failed"] == {}
+        # the source moves on: a changed Secret, a new ConfigMap, a removed one, and a change to the target's own object
+        store.objects["", "secrets", "app", "db"]["data"] = {"password": "bmV3"}
+        store.add("", "configmaps", {"metadata": meta("added", "app"), "data": {"k": "v"}})
+        del store.objects["", "configmaps", "app", "ns-owned"]
+        store.objects["", "configmaps", "other", "settings"]["data"] = {"k": "theirs"}
+        second = capture(url)
+        out = io.BytesIO()
+        cs.main(["reconcile", "--server", turl, "--qps", "0", *PAUSE, *stamp], io.BytesIO(second), out, {"KUBE_TOKEN": TOKEN})
+        result = json.loads(out.getvalue())
+        assert result["failed"] == {}
+        assert result["created"] == ["core/configmaps app/added"]
+        assert result["updated"] == ["core/secrets app/db"]
+        assert result["deleted"] == ["core/configmaps app/ns-owned"]
+        assert "core/configmaps other/settings" in result["foreign"]
+        assert tstore.objects["", "secrets", "app", "db"]["data"] == {"password": "bmV3"}
+        assert tstore.objects["", "configmaps", "other", "settings"]["data"] == {"k": "mine"}
+        assert ("", "configmaps", "app", "ns-owned") not in tstore.objects
+        # the paused binding stays paused: the newer point's object, as the policy restores it
+        assert (
+            tstore.objects["example.org", "buckets", "app", "data"]["metadata"]["annotations"]["crossplane.io/paused"] == "true"
+        )
+        # a second reconcile finds nothing to do
+        out = io.BytesIO()
+        cs.main(["reconcile", "--server", turl, "--qps", "0", *PAUSE, *stamp], io.BytesIO(second), out, {"KUBE_TOKEN": TOKEN})
+        again = json.loads(out.getvalue())["counts"]
+        assert (again["created"], again["updated"], again["deleted"]) == (0, 0, 0)

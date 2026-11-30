@@ -335,6 +335,19 @@ func TestAPointRestoresIntoAThrowawayAPIServerInTheUpstreamImages(t *testing.T) 
 	// verify checks the stamp and the namespace the Secret moved to
 	step(point, targetURL, append([]string{"verify", "--report", "/bindings/api/fresh.json"}, freshArgs...)...)
 
+	// a reconcile of the same point finds what the run stamped as it should be, and the external names of the
+	// target's objects (none) are not the point's
+	var reconciled struct {
+		Counts map[string]int `json:"counts"`
+	}
+	if err := json.Unmarshal([]byte(step(point, targetURL, append([]string{"reconcile"}, freshArgs...)...)), &reconciled); err != nil {
+		t.Fatal(err)
+	}
+	if reconciled.Counts["unchanged"] != 2 || reconciled.Counts["created"]+reconciled.Counts["updated"]+reconciled.Counts["deleted"] != 0 {
+		t.Fatalf("reconcile: %v", reconciled.Counts)
+	}
+	step(point, targetURL, append([]string{"compare", "--expect", "disjoint"}, holds...)...)
+
 	// then the adopt restore, which takes every object
 	reportJSON := step(point, targetURL, append([]string{"restore"}, holds...)...)
 	var report struct {
