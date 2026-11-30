@@ -101,6 +101,14 @@ spec:
               It takes the objects of the classes the mode restores (with the Namespace objects and definitions they need);
               in adopt mode the policy's pauses are set and its holds applied until unpause. An object that exists already is
               left as it is. Writes a JSON report to standard output.
+          compare --expect disjoint|subset [policy options]
+              reads the archive from standard input and compares the external names its objects hold (the policy's
+              identities) with the live cluster's: disjoint fails on a name both hold, subset on a live object with no name or
+              one the point does not hold. Writes a JSON report to standard output.
+          reconcile [--namespace <name>]... [policy options]
+              reads a newer archive from standard input and brings a cluster restored from an older one up to it, touching
+              only objects that carry the policy's stamp with --run-id: a missing object is created, a changed one replaced
+              with the point's content, and one the point no longer holds deleted. Writes a JSON report to standard output.
           verify --report <file> [--expect-cold] [--stamp-check] [policy options]
               reads the archive from standard input and checks that every object the report says the restore created exists with
               the archive's content (labels, annotations, data and spec; what the API server defaults may be added); with
@@ -1069,6 +1077,15 @@ spec:
 
 
         @dataclass
+        class Identity:
+            """Where the objects a selector matches keep their external name: the field that binds them to a resource outside
+            the cluster, which compare checks for sharing."""
+
+            selector: Selector
+            path: list[str]
+
+
+        @dataclass
         class Policy:
             """The merged policy documents (format cluster-state-policy/v1, README.md "Policy documents"): rules that put
             each object into one class, the first that matches in document order, and per mode the classes a restore takes,
@@ -1079,6 +1096,7 @@ spec:
             rules: list[Rule] = field(default_factory=list)
             modes: dict[str, dict[str, Any]] = field(default_factory=dict)
             stamp: str = ""
+            identities: list[Identity] = field(default_factory=list)
 
             @staticmethod
             def load(documents: list[Any]) -> Policy:
@@ -1102,7 +1120,7 @@ spec:
                     if not isinstance(d, dict) or d.get("format") != POLICY_FORMAT:
                         raise SystemExit(f"{where}: the format is not {POLICY_FORMAT}")
                     for key in d:
-                        if key not in {"format", "classes", "stamp", *MODES}:
+                        if key not in {"format", "classes", "stamp", "identities", *MODES}:
                             raise SystemExit(f"{where}: unknown key {key}")
                     for rule in d.get("classes") or []:
                         name = rule.get("name") if isinstance(rule, dict) else None
@@ -1114,6 +1132,12 @@ spec:
                         if not label:
                             raise SystemExit(f"{where}: stamp names its label")
                         policy.stamp = str(label)
+                    for entry in d.get("identities") or []:
+                        if not isinstance(entry, dict) or not entry.get("field") or not isinstance(entry.get("match"), dict):
+                            raise SystemExit(f"{where}: an identity names its match and its field")
+                        policy.identities.append(
+                            Identity(Selector.parse(entry["match"], f"{where}, identities"), split_path(str(entry["field"])))
+                        )
                     for mode in MODES:
                         policy.section(mode, d.get(mode) or {}, where)
                 return policy
@@ -1820,6 +1844,156 @@ spec:
             return counts
 
 
+        # ---- compare and reconcile ----
+
+
+        def identities(
+            items: list[Item], policy: Policy, categories: dict[tuple[str, str], list[str]]
+        ) -> dict[str, tuple[str, str | None]]:
+            """Each object's external name under the policy's identities, by reference: (its kind's key, the name, or None
+            when the object has the field's rule but no name yet)."""
+            out: dict[str, tuple[str, str | None]] = {}
+            for item in items:
+                for rule in policy.identities:
+                    if rule.selector.matches(item, categories):
+                        found, value = lookup(item.obj, rule.path)
+                        out[item.ref] = (item.res.key, str(value) if found and value not in (None, "") else None)
+                        break
+            return out
+
+
+        def compare(api: API, items: list[Item], policy: Policy, expect: str) -> dict[str, Any]:
+            """The external names of the point's objects against those of the live cluster's: in fresh mode (disjoint) no
+            name may be shared, in adopt mode (subset) every live object must have a name the point holds."""
+            if not policy.identities:
+                raise SystemExit("the policy declares no identities, so there is nothing to compare")
+            resources = discover(api)
+            categories = {(r.group, r.kind): r.categories for r in resources} | categories_of(items)
+            wanted = [r for r in resources if any(might_match(rule.selector, r) for rule in policy.identities)]
+            source = identities(items, policy, categories)
+            target = identities(live_items(api, wanted), policy, categories)
+            names = {(key, name): ref for ref, (key, name) in source.items() if name}
+            shared = sorted(
+                f"{ref} has {name}, as {names[key, name]} in the point"
+                for ref, (key, name) in target.items()
+                if name and (key, name) in names
+            )
+            unnamed = sorted(ref for ref, (_, name) in target.items() if name is None)
+            extra = sorted(
+                f"{ref} has {name}, which the point does not hold"
+                for ref, (key, name) in target.items()
+                if name and (key, name) not in names
+            )
+            problems = shared if expect == "disjoint" else unnamed + extra
+            return {
+                "expect": expect,
+                "source": len(source),
+                "target": len(target),
+                "shared": shared,
+                "unnamed": unnamed,
+                "extra": extra,
+                "problems": problems,
+            }
+
+
+        def stamped(api: API, resources: list[Resource], label: str, run_id: str) -> list[Item]:
+            """The live objects that carry the run's stamp."""
+            out = []
+            for res in resources:
+                query = f"?labelSelector={quote(f'{label}={run_id}', safe='')}"
+                try:
+                    page = api.get(res.path() + query)
+                except APIError as e:
+                    if e.status == NOT_FOUND:
+                        continue
+                    raise
+                out += [Item(res, obj) for obj in page.get("items") or []]
+            return out
+
+
+        def reconcile(api: API, namespaces: list[str], guards: Guards, selection: Selection) -> dict[str, Any]:
+            """Brings a target up to a newer point of the same data set, touching only what this run stamped: an object the
+            point holds that is missing is created, one this run created that changed is replaced by the point's content,
+            and one this run created that the point no longer holds is deleted. Everything else is left as it is."""
+            if guards.stamp is None:
+                raise SystemExit("a reconcile needs the policy's stamp and the run's ID (--run-id)")
+            label, run_id = guards.stamp
+            report: dict[str, Any] = {
+                "created": [],
+                "updated": [],
+                "unchanged": [],
+                "deleted": [],
+                "foreign": [],
+                "failed": dict(selection.failed),
+            }
+            order = plan(selection.items, namespaces, selection.refs)
+            uids: dict[str, str] = {}
+            for _, item in order:
+                path = item.res.path(item.namespace, item.name)
+                try:
+                    live: dict[str, Any] | None = api.get(path)
+                except APIError as e:
+                    if e.status != NOT_FOUND:
+                        report["failed"][item.ref] = f"{e.status} {e.reason}"
+                        continue
+                    live = None
+                body = prepared(item, uids, guards)
+                if live is None:
+                    outcome, created = create(api, item, body)
+                    if created is not None and item.uid:
+                        uids[item.uid] = created["metadata"]["uid"]
+                    if outcome == "created":
+                        report["created"].append(item.ref)
+                    elif outcome != "existing":
+                        report["failed"][item.ref] = outcome.removeprefix("failed: ")
+                    continue
+                if item.uid:
+                    uids[item.uid] = live["metadata"]["uid"]
+                if (live["metadata"].get("labels") or {}).get(label) != run_id:
+                    report["foreign"].append(item.ref)
+                    continue
+                if same_content(live, body):
+                    report["unchanged"].append(item.ref)
+                    continue
+                body["metadata"]["resourceVersion"] = live["metadata"].get("resourceVersion")
+                try:
+                    api.request("PUT", path, body)
+                except APIError as e:
+                    report["failed"][item.ref] = f"{e.status} {e.reason}"
+                    continue
+                report["updated"].append(item.ref)
+            kept = {i.ref for _, i in order}
+            gone = [
+                i
+                for i in stamped(api, sorted({i.res.key: i.res for _, i in order}.values(), key=lambda r: r.key), label, run_id)
+                if i.ref not in kept
+            ]
+            for item in sorted(gone, key=base_phase, reverse=True):
+                try:
+                    api.request("DELETE", item.res.path(item.namespace, item.name))
+                except APIError as e:
+                    if e.status != NOT_FOUND:
+                        report["failed"][item.ref] = f"{e.status} {e.reason}"
+                        continue
+                report["deleted"].append(item.ref)
+            report["counts"] = {k: len(report[k]) for k in ("created", "updated", "unchanged", "deleted", "foreign", "failed")}
+            return report
+
+
+        CONTENT = ("data", "stringData", "binaryData", "spec", "rules", "roleRef", "subjects", "type")
+
+
+        def same_content(live: dict[str, Any], body: dict[str, Any]) -> bool:
+            """Whether the live object holds the body's content, labels and annotations: a Secret's or ConfigMap's data
+            exactly, everything else with what the API server or a controller adds allowed."""
+            if any(live.get(p) != body.get(p) for p in ("data", "binaryData")):
+                return False
+            if any(p in body and not contains(live.get(p), body[p]) for p in CONTENT):
+                return False
+            meta, live_meta = body["metadata"], live["metadata"]
+            return all(contains(live_meta.get(p) or {}, meta.get(p) or {}) for p in ("labels", "annotations"))
+
+
         # ---- command line ----
 
 
@@ -1862,7 +2036,7 @@ spec:
                 prog="cluster_state.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
             )
             commands = parser.add_subparsers(dest="command", required=True)
-            for name in ("capture", "classify", "restore", "verify", "unpause", "freeze", "release"):
+            for name in ("capture", "classify", "restore", "verify", "unpause", "freeze", "release", "compare", "reconcile"):
                 command = commands.add_parser(name)
                 if name != "capture":
                     command.add_argument("--policy", action="append", default=[])
@@ -1888,8 +2062,10 @@ spec:
                     command.add_argument("--page-size", type=int, default=500)
                     command.add_argument("--keep-status", action="append", default=[])
                     command.add_argument("--drop-annotation", action="append", default=[])
-                if name == "restore":
+                if name in {"restore", "reconcile"}:
                     command.add_argument("--namespace", action="append", default=[])
+                if name == "compare":
+                    command.add_argument("--expect", choices=("disjoint", "subset"), required=True)
                 if name == "verify":
                     command.add_argument("--report", required=True)
                     command.add_argument("--expect-cold", action="store_true")
@@ -1903,12 +2079,73 @@ spec:
             return parser
 
 
+        def emit(stdout: IO[bytes], report: dict[str, Any]) -> None:
+            stdout.write(json.dumps(report, indent=1, sort_keys=True).encode())
+
+
+        def on_live_cluster(api: API, args: argparse.Namespace, policy: Policy) -> None:
+            """freeze and release: a live cluster's objects, no archive."""
+            resources = discover(api)
+            guards = Guards.of(policy, args.mode, [], args.run_id)
+            guards.categories = {(r.group, r.kind): r.categories for r in resources}
+            if args.command == "freeze":
+                counts = freeze(api, resources, guards, args.only, Record(Path(args.record)))
+            else:
+                counts = release(api, resources, guards, args.wave, Record.read(args.record) if args.record else None)
+            print(f"{args.command}: {json.dumps(counts, sort_keys=True)}", file=sys.stderr)
+
+
+        def with_point(api: API, args: argparse.Namespace, policy: Policy, stdin: IO[bytes], stdout: IO[bytes]) -> None:
+            """restore, verify, unpause, compare and reconcile: the point's archive on standard input against a cluster."""
+            index, items = read_archive(stdin)
+            guards = Guards.of(policy, args.mode, items, args.run_id)
+            if args.command == "restore":
+                # what the point left out, so that a restore shows it
+                print(f"the point left out: {json.dumps(index.get('excluded', {}), sort_keys=True)}", file=sys.stderr)
+                selection = Selection.of(items, policy, args.mode, args.unmatched, seed=args.seed)
+                unmatched = selection.unmatched()
+                if unmatched and args.unmatched == "fail":
+                    raise SystemExit(
+                        f"{len(unmatched)} unmatched objects, which no class of the policy takes: {', '.join(unmatched[:50])}"
+                    )
+                report = restore(api, items, args.namespace, guards, selection, policy.on_existing(args.mode))
+                report["excluded"] = index.get("excluded") or {}
+                emit(stdout, report)
+                print(f"restore: {report['counts']}", file=sys.stderr)
+                if report["failed"]:
+                    for ref, reason in sorted(report["failed"].items())[:50]:
+                        print(f"failed: {ref}: {reason}", file=sys.stderr)
+                    raise SystemExit(f"{len(report['failed'])} objects were not restored")
+            elif args.command == "compare":
+                result = compare(api, items, policy, args.expect)
+                emit(stdout, result)
+                if result["problems"]:
+                    raise SystemExit(f"compare ({args.expect}): " + "; ".join(result["problems"][:50]))
+                print(f"compare ({args.expect}): {result['source']} names in the point, {result['target']} live", file=sys.stderr)
+            elif args.command == "reconcile":
+                result = reconcile(api, args.namespace, guards, Selection.of(items, policy, args.mode, args.unmatched))
+                emit(stdout, result)
+                print(f"reconcile: {result['counts']}", file=sys.stderr)
+                if result["failed"]:
+                    raise SystemExit(f"{len(result['failed'])} objects were not reconciled: " + "; ".join(sorted(result["failed"])[:50]))
+            elif args.command == "verify":
+                report = json.loads(Path(args.report).read_text(encoding="utf-8"))
+                # the objects as the restore transformed them, which the report names
+                selected = Selection.of(items, policy, args.mode, args.unmatched).items
+                problems = verify(api, selected, report, guards, expect_cold=args.expect_cold, stamp_check=args.stamp_check)
+                if problems:
+                    raise SystemExit("; ".join(problems[:50]))
+                print(f"verified {len(report.get('created', []))} restored objects", file=sys.stderr)
+            else:
+                print(f"unpause: {unpause(api, items, guards)}", file=sys.stderr)
+
+
         def main(argv: list[str], stdin: IO[bytes], stdout: IO[bytes], environ: dict[str, str]) -> None:
             args = command_line().parse_args(argv)
             if args.command == "classify":
-                index, items = read_archive(stdin)
+                _, items = read_archive(stdin)
                 report = classify_report(items, Policy.read(args.policy, args.policy_json), args.mode, args.unmatched, seed=args.seed)
-                stdout.write(json.dumps(report, indent=1, sort_keys=True).encode())
+                emit(stdout, report)
                 print(f"classify ({args.mode}): {json.dumps(report['counts'], sort_keys=True)}", file=sys.stderr)
                 return
             api = connect(args, environ)
@@ -1930,51 +2167,9 @@ spec:
                 return
             policy = Policy.read(args.policy, args.policy_json)
             if args.command in {"freeze", "release"}:
-                # a live cluster's objects: no archive
-                resources = discover(api)
-                guards = Guards.of(policy, args.mode, [], args.run_id)
-                guards.categories = {(r.group, r.kind): r.categories for r in resources}
-                if args.command == "freeze":
-                    counts = freeze(api, resources, guards, args.only, Record(Path(args.record)))
-                else:
-                    counts = release(api, resources, guards, args.wave, Record.read(args.record) if args.record else None)
-                print(f"{args.command}: {json.dumps(counts, sort_keys=True)}", file=sys.stderr)
-                return
-            index, items = read_archive(stdin)
-            guards = Guards.of(policy, args.mode, items, args.run_id)
-            if args.command == "restore":
-                # what the point left out, so that a restore shows it
-                print(f"the point left out: {json.dumps(index.get('excluded', {}), sort_keys=True)}", file=sys.stderr)
-                selection = Selection.of(items, policy, args.mode, args.unmatched, seed=args.seed)
-                unmatched = selection.unmatched()
-                if unmatched and args.unmatched == "fail":
-                    raise SystemExit(
-                        f"{len(unmatched)} unmatched objects, which no class of the policy takes: {', '.join(unmatched[:50])}"
-                    )
-                report = restore(api, items, args.namespace, guards, selection, policy.on_existing(args.mode))
-                report["excluded"] = index.get("excluded") or {}
-                stdout.write(json.dumps(report, indent=1, sort_keys=True).encode())
-                print(f"restore: {report['counts']}", file=sys.stderr)
-                if report["failed"]:
-                    for ref, reason in sorted(report["failed"].items())[:50]:
-                        print(f"failed: {ref}: {reason}", file=sys.stderr)
-                    raise SystemExit(f"{len(report['failed'])} objects were not restored")
-            elif args.command == "verify":
-                report = json.loads(Path(args.report).read_text(encoding="utf-8"))
-                # the objects as the restore transformed them, which the report names
-                problems = verify(
-                    api,
-                    Selection.of(items, policy, args.mode, args.unmatched).items,
-                    report,
-                    guards,
-                    expect_cold=args.expect_cold,
-                    stamp_check=args.stamp_check,
-                )
-                if problems:
-                    raise SystemExit("; ".join(problems[:50]))
-                print(f"verified {len(report.get('created', []))} restored objects", file=sys.stderr)
+                on_live_cluster(api, args, policy)
             else:
-                print(f"unpause: {unpause(api, items, guards)}", file=sys.stderr)
+                with_point(api, args, policy, stdin, stdout)
 
 
         if __name__ == "__main__":
@@ -2029,6 +2224,9 @@ spec:
            {"owner": "apiextensions.crossplane.io/CompositeResourceDefinition"},
            {"owner": "apiextensions.crossplane.io/Composition"}
           ]}
+         ],
+         "identities": [
+          {"match": {"category": "managed"}, "field": "metadata.annotations.crossplane\\.io/external-name"}
          ],
          "adopt": {
           "pause": [
@@ -2253,6 +2451,8 @@ spec:
     only: []
     waves: []
     checks: []
+    # what compare expects of the external names: --expect disjoint (fresh) or --expect subset (adopt)
+    expect: [--expect, disjoint]
   actions:
     capture:
       - bind: clusterReader
@@ -2297,6 +2497,28 @@ spec:
         - bind: targetWriter
           exec: [python3, /procedure/cluster_state.py, freeze, --credentials, /bindings/targetWriter, --ready-timeout, "300",
                  --record, /work/freeze-record.json, '$(parameters.policy[*])', '$(parameters.only[*])']
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 1Gi}
+      # the external names (the policy's identities) of the point's objects against those of the live cluster's:
+      # none shared (--expect disjoint, a fresh switchover) or every live one the point's (--expect subset, adopt)
+      compare:
+        - bind: targetWriter
+          stdin: {artifact: objects}
+          exec: [python3, /procedure/cluster_state.py, compare, --credentials, /bindings/targetWriter, --ready-timeout, "300",
+                 '$(parameters.policy[*])', '$(parameters.expect[*])']
+          stdout: {file: /work/compare.json}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 1Gi}
+      # brings a target restored from an older point up to this one, touching only what the run (the parameter run)
+      # stamped: missing objects created, changed ones replaced, ones the point no longer holds deleted
+      reconcile:
+        - bind: targetWriter
+          stdin: {artifact: objects}
+          exec: [python3, /procedure/cluster_state.py, reconcile, --credentials, /bindings/targetWriter, --ready-timeout, "300",
+                 '$(parameters.policy[*])', '$(parameters.mode[*])', '$(parameters.unmatched[*])', '$(parameters.run[*])']
+          stdout: {file: /work/reconcile-report.json}
           resources:
             requests: {cpu: 100m, memory: 256Mi}
             limits: {cpu: "1", memory: 1Gi}
