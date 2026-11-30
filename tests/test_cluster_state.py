@@ -294,7 +294,7 @@ def meta(name: str, namespace: str = "", **extra: Any) -> dict[str, Any]:
 
 def seed(store: Store) -> None:
     a = store.add
-    a("", "namespaces", {"metadata": meta("app")})
+    a("", "namespaces", {"metadata": meta("app", labels={cs.NAME_LABEL: "app"})})
     a("", "namespaces", {"metadata": meta("other")})
     a("", "secrets", {"metadata": meta("db", "app"), "type": "Opaque", "data": {"password": "c2VjcmV0"}})
     a("", "secrets", {"metadata": meta("sa-token", "app"), "type": "kubernetes.io/service-account-token", "data": {}})
@@ -911,3 +911,144 @@ def test_a_fresh_restore_takes_only_carried_objects_and_refuses_unmatched_ones_b
         assert report["skipped"]["declared"] == 1
         assert report["skipped"][cs.UNMATCHED] >= 1
         assert ("example.org", "buckets", "app", "data") not in tstore.objects
+
+
+# ---- fresh restores: transforms, seed, stamp, onExisting ----
+
+
+def fresh_document(**fresh: Any) -> dict[str, Any]:
+    return doc(
+        classes=[{"name": "carried", "match": [{"resource": "core/secrets", "namespace": "app", "name": "db"}]}],
+        fresh={"restore": ["carried"], **fresh},
+        stamp={"label": "yoink-backup.org/switchover"},
+    )
+
+
+def test_a_fresh_restore_transforms_what_it_carries_stamps_it_and_reports_each_change(
+    server: tuple[str, Store], tmp_path: Path
+) -> None:
+    url, store = server
+    seed(store)
+    store.objects["", "secrets", "app", "db"]["metadata"]["annotations"] = {
+        "kubectl.kubernetes.io/last-applied-configuration": "{}"
+    }
+    store.objects["", "secrets", "app", "db"]["data"] = {"endpoint": "aHR0cHM6Ly9vbGQuZXhhbXBsZS5jb20=", "password": "c2VjcmV0"}
+    archive = capture(url)
+    document = fresh_document(
+        transforms=[
+            {
+                "match": {"class": "carried"},
+                "dropAnnotations": ["kubectl.kubernetes.io/last-applied-configuration"],
+                "dropLabels": ["absent"],
+            },
+            {"match": {"namespace": "app"}, "namespace": "moved"},
+            {
+                "match": {"resource": "core/secrets", "name": "db"},
+                "patch": [
+                    {"op": "test", "path": "/data/endpoint", "value": "https://old.example.com"},
+                    {"op": "replace", "path": "/data/endpoint", "value": "https://new.example.com"},
+                ],
+            },
+            # a guard that does not hold leaves its patch out
+            {
+                "match": {"name": "db"},
+                "patch": [{"op": "test", "path": "/data/password", "value": "other"}, {"op": "remove", "path": "/data/password"}],
+            },
+        ]
+    )
+    args = ["--policy-json", json.dumps(document), "--mode", "fresh", "--unmatched", "skip", "--run-id", "sw-1"]
+    dry = classify(archive, *args)
+    want = [
+        "annotation kubectl.kubernetes.io/last-applied-configuration dropped",
+        "namespace app to moved",
+        "replace /data/endpoint",
+        "patch skipped: test /data/password failed",
+    ]
+    assert dry["transformed"] == {"core/secrets moved/db": want}
+    for turl, tstore in serve(Store(RESOURCES)):
+        report = restore(turl, archive, *args)
+        assert report["failed"] == {}
+        assert report["transformed"] == {"core/secrets moved/db": want}
+        # the namespace the objects moved to is the one they came from under its new name
+        assert report["created"] == ["core/namespaces moved", "core/secrets moved/db"]
+        secret = tstore.objects["", "secrets", "moved", "db"]
+        assert secret["data"] == {"endpoint": "aHR0cHM6Ly9uZXcuZXhhbXBsZS5jb20=", "password": "c2VjcmV0"}
+        assert "annotations" not in secret["metadata"]
+        assert secret["metadata"]["labels"] == {"yoink-backup.org/switchover": "sw-1"}
+        assert ("", "secrets", "app", "db") not in tstore.objects
+        assert tstore.objects["", "namespaces", "", "moved"]["metadata"]["labels"] == {
+            cs.NAME_LABEL: "moved",
+            "yoink-backup.org/switchover": "sw-1",
+        }
+        # verify checks the objects as the restore changed them
+        report_file = tmp_path / "report.json"
+        report_file.write_text(json.dumps(report))
+        cs.main(
+            ["verify", "--server", turl, "--qps", "0", "--report", str(report_file), *args],
+            io.BytesIO(archive),
+            io.BytesIO(),
+            {"KUBE_TOKEN": TOKEN},
+        )
+
+
+def test_a_transform_that_cannot_apply_fails_its_object_and_on_existing_fail_refuses_what_exists(
+    server: tuple[str, Store],
+) -> None:
+    url, store = server
+    seed(store)
+    archive = capture(url)
+    broken = fresh_document(
+        transforms=[{"match": {"name": "db"}, "patch": [{"op": "replace", "path": "/data/absent", "value": "x"}]}]
+    )
+    for turl, tstore in serve(Store(RESOURCES)):
+        with pytest.raises(SystemExit, match="1 objects were not restored"):
+            restore(turl, archive, "--policy-json", json.dumps(broken), "--mode", "fresh", "--unmatched", "skip")
+        assert ("", "secrets", "app", "db") not in tstore.objects
+    strict = fresh_document(onExisting="fail")
+    for turl, tstore in serve(Store(RESOURCES)):
+        tstore.add("", "namespaces", {"metadata": {"name": "app"}})
+        tstore.add("", "secrets", {"metadata": {"name": "db", "namespace": "app"}, "data": {}})
+        out = io.BytesIO()
+        with pytest.raises(SystemExit, match="1 objects were not restored"):
+            cs.main(
+                [
+                    "restore",
+                    "--server",
+                    turl,
+                    "--qps",
+                    "0",
+                    "--policy-json",
+                    json.dumps(strict),
+                    "--mode",
+                    "fresh",
+                    "--unmatched",
+                    "skip",
+                ],
+                io.BytesIO(archive),
+                out,
+                {"KUBE_TOKEN": TOKEN},
+            )
+        assert json.loads(out.getvalue())["failed"] == {
+            "core/secrets app/db": "exists already, and the policy says onExisting: fail"
+        }
+        assert tstore.objects["", "secrets", "app", "db"]["data"] == {}
+
+
+def test_a_seed_restore_takes_only_the_seeded_objects(server: tuple[str, Store]) -> None:
+    url, store = server
+    seed(store)
+    store.add("", "secrets", {"metadata": meta("api-key", "app"), "type": "Opaque", "data": {"key": "aw=="}})
+    archive = capture(url)
+    document = doc(
+        classes=[{"name": "carried", "match": [{"resource": "core/secrets", "namespace": "app"}]}],
+        fresh={"restore": ["carried"], "seed": [{"namespace": "app", "name": "api-key"}]},
+    )
+    args = ["--policy-json", json.dumps(document), "--mode", "fresh", "--unmatched", "skip"]
+    for turl, tstore in serve(Store(RESOURCES)):
+        report = restore(turl, archive, *args, "--seed")
+        assert report["created"] == ["core/namespaces app", "core/secrets app/api-key"]
+        assert ("", "secrets", "app", "db") not in tstore.objects
+        # the full restore afterwards takes the rest and skips what the seed made
+        report = restore(turl, archive, *args)
+        assert report["created"] == ["core/secrets app/db"]
+        assert report["existing"] == ["core/namespaces app", "core/secrets app/api-key"]

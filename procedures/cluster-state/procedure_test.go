@@ -305,6 +305,31 @@ func TestAPointRestoresIntoAThrowawayAPIServerInTheUpstreamImages(t *testing.T) 
 	if classes.Classes["binding"]["example.org/buckets"] != 1 || classes.Classes["derived"]["core/secrets"] != 1 {
 		t.Fatalf("classify: %v", classes.Classes)
 	}
+	// a fresh restore of the point into the empty target first: only the carried Secret arrives, in the namespace it moved
+	// to, stamped with the run's ID, and the declared and binding objects stay out
+	fresh := `{"format": "cluster-state-policy/v1",
+	 "classes": [{"name": "carried", "match": [{"resource": "core/secrets", "namespace": "app", "name": "db"}]}],
+	 "fresh": {"restore": ["carried"], "transforms": [{"match": {"namespace": "app"}, "namespace": "fresh"}]},
+	 "stamp": {"label": "example.org/run"}}`
+	freshArgs := append([]string{"--policy-json", fresh, "--mode", "fresh", "--unmatched", "skip", "--run-id", "run-1"}, holds...)
+	freshJSON := step(point, targetURL, append([]string{"restore"}, freshArgs...)...)
+	var freshReport struct {
+		Created     []string            `json:"created"`
+		Transformed map[string][]string `json:"transformed"`
+	}
+	if err := json.Unmarshal([]byte(freshJSON), &freshReport); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(freshReport.Created, ",") != "core/namespaces fresh,core/secrets fresh/db" || len(freshReport.Transformed["core/secrets fresh/db"]) != 1 {
+		t.Fatalf("the fresh restore: %s", freshJSON)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "fresh.json"), []byte(freshJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// verify checks the stamp and the namespace the Secret moved to
+	step(point, targetURL, append([]string{"verify", "--report", "/bindings/api/fresh.json"}, freshArgs...)...)
+
+	// then the adopt restore, which takes every object
 	reportJSON := step(point, targetURL, append([]string{"restore"}, holds...)...)
 	var report struct {
 		Created  []string          `json:"created"`
@@ -327,6 +352,7 @@ func TestAPointRestoresIntoAThrowawayAPIServerInTheUpstreamImages(t *testing.T) 
 	}
 	step(point, targetURL, append([]string{"verify", "--report", "/bindings/api/report.json"}, holds...)...)
 	step(point, targetURL, append([]string{"unpause"}, holds...)...)
+
 }
 
 func pointIndex(t *testing.T, point []byte) []byte {
