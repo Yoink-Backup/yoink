@@ -1,0 +1,2 @@
+# a test literal of a digest-shaped image reference, never a key (internal/serve/validate_test.go, since replaced)
+bd7bf4c7a4b655a1482770c2d2658a98a7b386e5:internal/serve/validate_test.go:generic-api-key:57

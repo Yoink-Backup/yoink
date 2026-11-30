@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -47,7 +48,7 @@ func TestValidateRefusesACommandThatDoesNotValidate(t *testing.T) {
 	}
 }
 
-const sixtyFour = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+var sixtyFour = strings.Repeat("ab", 32)
 
 // The archive API and the broker refuse a line that misses what they require, as a build that newly requires a flag
 // refuses the deployment of an older chart.
