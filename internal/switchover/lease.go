@@ -88,3 +88,17 @@ func (l KubernetesLease) Release(ctx context.Context, binding, runID string) err
 	}
 	return c.CoordinationV1().Leases(l.Namespace).Delete(ctx, LeaseName, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &live.UID}})
 }
+
+// RESTConfig is a client configuration for a binding's keys: server, token and ca.crt.
+func RESTConfig(keys map[string]string) (*rest.Config, error) {
+	cfg := &rest.Config{
+		Host:            strings.TrimSpace(keys["server"]),
+		BearerToken:     strings.TrimSpace(keys["token"]),
+		TLSClientConfig: rest.TLSClientConfig{CAData: []byte(keys["ca.crt"])},
+		Timeout:         30 * time.Second,
+	}
+	if cfg.Host == "" {
+		return nil, fmt.Errorf("the binding names no server")
+	}
+	return cfg, nil
+}

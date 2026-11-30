@@ -84,7 +84,7 @@ func (r *run) materializeInto(raw json.RawMessage) error {
 		if !ok {
 			return fmt.Errorf("keysFrom %s is no file of /work", m.KeysFrom)
 		}
-		if write, err = worker.ChosenKeys(filepath.Join(r.dir, "work", filepath.FromSlash(local)), idx.Objects); err != nil {
+		if write, err = worker.ChosenKeys(filepath.Join(r.work, filepath.FromSlash(local)), idx.Objects); err != nil {
 			return err
 		}
 	} else {
@@ -100,7 +100,7 @@ func (r *run) materializeInto(raw json.RawMessage) error {
 		return fmt.Errorf("the object set %s the offline restore wrote: %w", m.Artifact, err)
 	}
 	defer source.Close()
-	dir := filepath.Join(r.dir, "work", w[1])
+	dir := filepath.Join(r.work, w[1])
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -123,7 +123,7 @@ func (r *run) materializeInto(raw json.RawMessage) error {
 		if !ok {
 			return fmt.Errorf("writtenInventory %s is no file of /work", m.WrittenInventory)
 		}
-		if err := worker.WriteInventory(filepath.Join(r.dir, "work", filepath.FromSlash(local)), idx.Objects, write); err != nil {
+		if err := worker.WriteInventory(filepath.Join(r.work, filepath.FromSlash(local)), idx.Objects, write); err != nil {
 			return fmt.Errorf("the inventory of what it wrote: %w", err)
 		}
 	}

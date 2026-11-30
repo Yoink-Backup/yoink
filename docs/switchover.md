@@ -96,3 +96,21 @@ yoink --offline switchover run --plan <plan>.yaml --plan <actions>.yaml --in <pr
 `switchover status --in <dir>` prints the run's journal. `switchover rollback --plan ... --in <dir>` takes back what
 ran, newest first, through each action's `undo` (a step without one is left as it is and reported), then runs the
 plan's `rollback` steps; a rolled-back run does not run again.
+
+## Procedure steps
+
+A `procedure` step runs an action of a point's frozen procedure (or the current declaration that replaces it, from
+`--catalog`), as `yoink --offline replay --action` does: `restore`, `verify` or an extra action such as `compare`,
+`freeze`, `release` or `reconcile`. Its point is fetched once per run with the offline restore from the plan's
+repositories (`latest`, `final`, the point the run's final backup took, or a run's ID), with the escrowed key from
+`--identity` or asked for, and the object storage key from `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, as for
+`--offline restore`. `--point <namespace>/<data set>=<point>.tar` takes a point you restored before instead.
+
+The step's `bind` maps the procedure's bindings (such as `targetWriter`) to the plan's, so its steps act on that
+cluster. A step that binds a cluster joins the engine's default network unless it names another; one that binds
+nothing reaches no network.
+
+The procedure of the plan's `source.clusterState` data set receives the plan's object settings as its parameters
+`policy` (the policy documents), `mode`, `unmatched` (`fail` by default) and `run` (the run's ID, for the stamp), and
+the step's `set` over them. With `--point <cluster-state point>.tar`, `switchover plan` runs that procedure's
+`classify` and adds the object classes, every unmatched object and every transform's changes to the review.

@@ -8,11 +8,15 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"os/user"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/flagset"
+	"github.com/Yoink-Backup/yoink/internal/replay"
 	"github.com/Yoink-Backup/yoink/internal/switchover"
 )
 
@@ -38,6 +42,10 @@ func (e *Env) switchoverPlan(args []string) error {
 	var plans stringList
 	fs.Var(&plans, "plan", "a file of the plan, its actions, runtimes and binding formats (YAML or JSON; repeatable)")
 	asJSON := fs.Bool("json", false, "print the report as JSON")
+	point := fs.String("point", "", "the source's cluster-state point (an offline restore's .tar): classify its objects under the plan's policy")
+	catalog := fs.String("catalog", "", "the current declarations (JSON or YAML): procedures' extra actions and replacements")
+	worker := fs.String("worker", "", "the Linux yoink program the classify step runs; by default this one, on Linux")
+	engine := fs.String("engine", "", "podman or docker; by default podman, else docker, on PATH")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || len(plans) == 0 {
 		return usageError{errors.New("switchover plan needs --plan <file> (repeatable)")}
 	}
@@ -46,6 +54,11 @@ func (e *Env) switchoverPlan(args []string) error {
 		return err
 	}
 	r := switchover.Report(b)
+	if *point != "" {
+		if r.Classification, err = e.classify(b, *point, *catalog, *worker, *engine); err != nil {
+			r.Problems = append(r.Problems, "classify: "+err.Error())
+		}
+	}
 	if *asJSON {
 		enc := json.NewEncoder(e.Out)
 		enc.SetIndent("", " ")
@@ -76,6 +89,11 @@ func (e *Env) switchoverRun(ctx context.Context, command string, args []string) 
 	engine := fs.String("engine", "", "podman or docker; by default podman, else docker, on PATH")
 	accept := fs.Bool("accept-plan-change", false, "take a plan that changed in phases the run has not started")
 	leaseNamespace := fs.String("lease-namespace", "kube-system", "the namespace of the Lease that holds each cluster for the run; empty takes none")
+	points := pairs{}
+	fs.Var(points, "point", "<namespace>/<data set>=<point>.tar: a point restored before (--offline restore), taken instead of fetching it (repeatable)")
+	identity := fs.String("identity", "", "a file with the escrowed key the points are fetched with; without it the key is asked for")
+	catalog := fs.String("catalog", "", "the current declarations (JSON or YAML): procedures' extra actions and replacements")
+	worker := fs.String("worker", "", "the Linux yoink program the procedure steps run; by default this one, on Linux")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || len(plans) == 0 || *in == "" {
 		return usageError{fmt.Errorf("switchover %s needs --plan <file> and --in <private directory>", command)}
 	}
@@ -100,9 +118,20 @@ func (e *Env) switchoverRun(ctx context.Context, command string, args []string) 
 	}
 	o := switchover.Options{
 		Bundle: b, Dir: *in, Until: *until, Bind: binds, Engine: cli, Bundles: bundles, Out: e.Out, Err: e.Err,
-		Confirm: &terminal{in: bufio.NewReader(e.In), out: e.Err, given: confirms, who: who}, Person: who, Now: now,
+		Confirm: &terminal{in: bufio.NewReader(cmpReader(e.In)), out: e.Err, given: confirms, who: who}, Person: who, Now: now,
 		Resolve: resolves, AcceptPlanChange: *accept,
 	}
+	steps := &SwitchoverSteps{Env: e, Points: points, Identity: *identity, Stores: StoreArgs(b.Plan.Spec.Repositories), Worker: *worker, Bundles: bundles, Engine: cli}
+	if *catalog != "" {
+		raw, err := os.ReadFile(*catalog)
+		if err != nil {
+			return err
+		}
+		if steps.Current, err = replay.ParseDeclarations(raw, now()); err != nil {
+			return fmt.Errorf("--catalog %s: %w", *catalog, err)
+		}
+	}
+	o.Procedures = steps
 	if *leaseNamespace != "" {
 		o.Leases = switchover.KubernetesLease{Namespace: *leaseNamespace, Now: now}
 	}
@@ -179,4 +208,63 @@ func (t *terminal) Confirm(ref, message string, show []string, phrase string) (s
 		return "", fmt.Errorf("%s was not confirmed", ref)
 	}
 	return t.who, nil
+}
+
+// classify runs the extra action classify of the point's procedure with the plan's object settings, as a procedure
+// step of the run would, and returns its report.
+func (e *Env) classify(b *switchover.Bundle, point, catalog, worker, engine string) (map[string]any, error) {
+	dir, err := os.MkdirTemp("", "yoink-classify-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	set := map[string][]string{ModeParameter: {"--mode", b.Plan.Spec.Mode}, UnmatchedParameter: {"--unmatched", "fail"}}
+	if b.Plan.Spec.Objects != nil && b.Plan.Spec.Objects.Unmatched != "" {
+		set[UnmatchedParameter] = []string{"--unmatched", b.Plan.Spec.Objects.Unmatched}
+	}
+	policy, err := b.PolicyArgs()
+	if err != nil {
+		return nil, err
+	}
+	if len(policy) > 0 {
+		set[PolicyParameter] = policy
+	}
+	cli, err := NewEngine(engine)
+	if err != nil {
+		return nil, err
+	}
+	program, err := e.stepProgram(runtime.GOOS, worker, nil, dir)
+	if err != nil {
+		return nil, err
+	}
+	o := replay.Options{Point: point, Parent: dir, Worker: program, Action: "classify", Set: set, Keep: true, Engine: cli, Out: e.Err, Err: e.Err, StepTimeout: time.Hour}
+	if catalog != "" {
+		raw, err := os.ReadFile(catalog)
+		if err != nil {
+			return nil, err
+		}
+		if o.Current, err = replay.ParseDeclarations(raw, time.Now()); err != nil {
+			return nil, err
+		}
+	}
+	report, err := replay.Replay(context.Background(), o)
+	if err != nil {
+		return nil, err
+	}
+	if report.Outcome != replay.Succeeded {
+		return nil, errors.New(report.Message)
+	}
+	raw, err := os.ReadFile(filepath.Join(report.Directory, "work", "classify.json"))
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	return out, json.Unmarshal(raw, &out)
+}
+
+func cmpReader(r io.Reader) io.Reader {
+	if r == nil {
+		return strings.NewReader("")
+	}
+	return r
 }
