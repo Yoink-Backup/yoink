@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -329,6 +330,7 @@ func (p *Points) read(ctx context.Context, listings []*listing, copies []reposit
 	s := &point.Spec
 	point.Labels[LabelKind] = m.Kind
 	s.ID, s.Kind, s.Tier, s.Program, s.Engine, s.Size = repository.PointID(raw), m.Kind, m.Tier, m.Program, m.Engine, m.Payload.Size
+	s.DataBytes = checkBytes(m.Checks["chunkBytes"]) + checkBytes(m.Checks["objectBytes"])
 	s.Started, s.Finished = &metav1.Time{Time: m.Started.UTC()}, &metav1.Time{Time: m.Finished.UTC()}
 	point.CreationTimestamp = *s.Finished
 	if sum, err := base64.StdEncoding.DecodeString(m.Payload.SHA256); err == nil && len(sum) > 0 {
@@ -373,4 +375,13 @@ func registration(raw []byte) *PointRegistration {
 	ref, _, _ := unstructured.NestedStringMap(c.DataSet.Object, "spec", "subjectRef")
 	r.Subject = PointSubject{APIVersion: ref["apiVersion"], Kind: ref["kind"], Name: ref["name"]}
 	return r
+}
+
+// checkBytes is a manifest check's byte count, 0 when it has none or none that reads as one.
+func checkBytes(check string) int64 {
+	n, err := strconv.ParseInt(check, 10, 64)
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
 }

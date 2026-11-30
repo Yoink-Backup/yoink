@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	genericapirequest "k8s.io/apiserver/pkg/endpoints/request"
 
+	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/archive"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 )
@@ -84,7 +85,8 @@ func (r *RecoveryPointREST) ConvertToTable(_ context.Context, object runtime.Obj
 		{Name: "Data Set", Type: "string"},
 		{Name: "Exists", Type: "boolean", Description: "a DataSet of that name exists now"},
 		{Name: "Run", Type: "string"},
-		{Name: "Size", Type: "integer", Description: "the payload's plaintext bytes"},
+		{Name: "Data", Type: "string", Description: "the point's data bytes as captured: its files' and its object sets' objects'"},
+		{Name: "Index", Type: "string", Description: "the point archive's plaintext bytes: its catalog, indexes and evidence"},
 		{Name: "Copies", Type: "string", Description: "visible copies of the repositories"},
 		{Name: "Age", Type: "date"},
 	}}
@@ -107,7 +109,7 @@ func (r *RecoveryPointREST) ConvertToTable(_ context.Context, object runtime.Obj
 			}
 		}
 		table.Rows = append(table.Rows, metav1.TableRow{
-			Cells: []any{p.Name, p.Spec.DataSet.Name, p.Spec.DataSet.Exists, p.Spec.Run, p.Spec.Size,
+			Cells: []any{p.Name, p.Spec.DataSet.Name, p.Spec.DataSet.Exists, p.Spec.Run, api.ByteSize(p.Spec.DataBytes), api.ByteSize(p.Spec.Size),
 				fmt.Sprintf("%d/%d", visible, len(r.Points.Repositories)), p.CreationTimestamp.Time},
 			Object: runtime.RawExtension{Object: p},
 		})

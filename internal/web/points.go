@@ -65,8 +65,17 @@ func (p pointView) When() time.Time {
 // Label names the point by its time: "27 Nov 2026 08:01 UTC".
 func (p pointView) Label() string { return p.When().UTC().Format("2 Jan 2006 15:04") + " UTC" }
 
-// Size is the payload's plain size in words.
+// Size is the payload's plain size in words: a procedure point's index archive, not its data.
 func (p pointView) Size() string { return api.ByteSize(p.Spec.Size) }
+
+// Data is the point's data bytes as captured in words, the chunks' and object sets' it references; "Not recorded"
+// for a point whose manifest names none.
+func (p pointView) Data() string {
+	if p.Spec.DataBytes == 0 {
+		return "Not recorded"
+	}
+	return api.ByteSize(p.Spec.DataBytes)
+}
 
 // MadeByHref is the page of the run that made the point; "" when the manifest names none.
 func (p pointView) MadeByHref() string {

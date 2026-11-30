@@ -99,6 +99,8 @@ type Point struct {
 	DataSetUID string
 	Backup     string
 	Files      []archive.PointFile
+	// Checks are further checks of the manifest, such as the point's data bytes (chunkBytes, objectBytes)
+	Checks map[string]string
 }
 
 // Seed writes the point into the bucket, its one part first and its manifest last, and returns its ID.
@@ -119,6 +121,10 @@ func Seed(t *testing.T, srv *s3test.Server, bucket string, p Point) string {
 			Parts: []repository.Part{{Name: repository.PartName(0), Size: int64(len(part)), SHA256: store.Checksum(part)}}},
 		Checks: map[string]string{},
 	}
+	for k, v := range p.Checks {
+		m.Checks[k] = v
+	}
+
 	at := started.Add(2 * time.Minute)
 	srv.Store(bucket, dir+repository.PartName(0), part, at, nil)
 	if p.Kind == "procedure" {

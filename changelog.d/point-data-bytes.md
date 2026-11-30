@@ -1,0 +1,1 @@
+- A recovery point shows its data bytes as captured (its files' in the chunks it references and its object sets' objects, reused ones included; RecoveryPoint `spec.dataBytes`, the `Data` column of `kubectl get recoverypoints` and of the console) beside its index archive's size, so a chunked point no longer looks almost empty.
