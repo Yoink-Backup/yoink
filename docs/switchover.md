@@ -182,3 +182,39 @@ target's store, through the target's own platform:
 
 The reader credential should read the source's repositories only, and only for the switchover's duration: the target
 holds it while the step runs. This program restores data via the cluster only (`via: cluster`).
+
+## Actions and policies for your tools
+
+The actions under [`procedures/switchover`](../procedures/switchover/README.md) drive Kubernetes, Git, Argo CD, Flux,
+crossplane.io resources, OpenTofu and DNS; the cluster-state procedure's `policies/` classify the objects of the tools they are
+named after. They are written the same way as your own: a tool the repository does not know takes a policy document
+and a few `SwitchoverAction`s with their `ClusterBackupRuntime`, and no change to the program. An action that changes
+something a configuration manager owns asks that manager, with a commit and a wait (`git-commit-and-wait`), its
+documented pause, or a person's confirmation; it never patches a live object the manager would revert.
+
+## Move names between clusters
+
+In `fresh` mode both clusters run at once, so a name that moves needs one owner at every moment. Let each cluster
+publish only names that carry its own label (`app.cluster-a.example.com`), each with its own DNS registry owner, and
+make every name that moves an alias that your infrastructure code owns and points at one cluster's name. The switch
+is then one reviewed change (`git-commit-and-wait`, or `dns-alias` where the zone takes signed updates), and its undo
+is the revert. Where your DNS provider has weighted records, a weighted record set per cluster shifts traffic
+gradually instead. Do not hand a record over between two DNS controllers or migrate a registry owner in a shared
+zone: the records gap or flap during the handover. Certificates for an alias must exist in both clusters before the
+switch.
+
+## Limits
+
+- A `fresh` switchover loses what the source wrote after the restored points. A `backup` step right before the
+  `data` step shrinks that to the restore's duration; a write stop through the apps' owner, then a `backup` step
+  with `final: true`, makes it zero at the cost of downtime for the backup and the restore. The switchover does not
+  replicate; a store's own replication, set up and cut over by actions you write, is the way to shorter downtime.
+- From the restored points on, the two clusters' data diverge; the switchover merges nothing.
+- `adopt` is down from the freeze until the release wave that moves the traffic, and its rollback cannot undo what
+  the target did to the external stores.
+- A pause is cooperative: a controller that ignores it, or a person with credentials, can still act on an external
+  resource. The freeze also scales controllers down; only revoking their credentials, a step you add, closes it.
+- The classification is only as good as the policy. Review `switchover plan`'s classes and unmatched objects
+  against a real point before the first run.
+- Systems outside both clusters that know the source (allow lists, a peer's VPN, monitoring) and DNS caches are
+  outside every restore: add a step for each one you know.

@@ -1,0 +1,1 @@
+- The switchover guide explains the shipped actions and policies, how names move between clusters and what a switchover cannot guarantee; the README links it.
