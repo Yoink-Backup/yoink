@@ -89,7 +89,16 @@ An object takes the class of the first rule that matches, in document order. One
   {"name": "declared", "match": [{"label": "app.kubernetes.io/managed-by=Helm", "annotation": "meta.helm.sh/release-name"}]},
   {"name": "carried", "match": [{"resource": "core/secrets", "namespace": "<namespace>", "name": "<name>"}]}
  ],
- "fresh": {"restore": ["carried"]},
+ "fresh": {
+  "restore": ["carried"],
+  "transforms": [
+   {"match": {"class": "carried"}, "dropAnnotations": ["argocd.argoproj.io/tracking-id"]},
+   {"match": {"resource": "core/secrets", "name": "<name>"},
+    "patch": [{"op": "test", "path": "/data/endpoint", "value": "https://old.example.com"},
+              {"op": "replace", "path": "/data/endpoint", "value": "https://new.example.com"}]}
+  ]
+ },
+ "stamp": {"label": "example.org/restore"},
  "adopt": {
   "restore": ["binding", "declared", "derived", "identity", "carried"],
   "pause": [{"category": "managed", "annotation": "crossplane.io/paused", "value": "true"}],
@@ -113,6 +122,18 @@ An object takes the class of the first rule that matches, in document order. One
 - In `adopt` mode, a **pause** sets the annotation an owner documents as its pause on every object its selector
   matches, and a **hold** leaves a field out, or sets it to `value`, until unpause sets it back to its captured value.
   Pause and hold entries of all documents apply.
+- In `fresh` mode, **transforms** change the objects the restore takes, in order: each names a `match` (a selector,
+  and optionally the `class`) and any of `dropAnnotations`, `dropLabels`, `namespace` (the namespace the object moves
+  to; the Namespace object of the one it came from moves along, unless the point holds one of the new name) and
+  `patch`, a JSON patch (RFC 6902) whose `test` operations guard it: when one fails, nothing of that patch applies. In
+  a Secret, `/data/<key>` addresses the decoded value. A transform that cannot apply fails its object. `classify` and
+  the restore's report list each object's changes, never a value.
+- `fresh.seed` selects the objects a restore with `--seed` takes, the few that must exist before a new cluster's
+  configuration management starts; the restore afterwards skips them as existing.
+- `fresh.onExisting` is `skip` (the default) or `fail`: whether an object the restore would take that exists already
+  is left as it is or fails the restore. A restore never overwrites an object.
+- `stamp` names a label (`{"label": "<key>"}`) that every object the restore creates carries, with `--run-id` as its
+  value, so that you can tell them apart later.
 
 The shipped documents in `policies/` cover the tools they are named after; the runtime carries each as
 `/procedure/policy-<name>.json`. The procedure's default is `base.json`, `crossplane.json` and `argo-cd.json`. Add the

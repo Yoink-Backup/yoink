@@ -110,7 +110,9 @@ spec:
 
         Policy options: --policy <file> and --policy-json <document> name policy documents (format cluster-state-policy/v1,
         README.md), merged in order, files first; --mode fresh|adopt (default adopt); --unmatched fail|skip|carry (default
-        carry) says what happens to an object no class takes: a restore refuses to start, leaves it out, or takes it.
+        carry) says what happens to an object no class takes: a restore refuses to start, leaves it out, or takes it;
+        --run-id <id> (the parameter run) is the value of the policy's stamp label on every object a restore creates; with
+        --seed a fresh restore (and its classify) takes only the objects the policy's fresh.seed selects.
 
         Every command but classify signs in with --credentials, a binding's directory of the keys token, ca.crt and optionally
         server (else --token-file or KUBE_TOKEN, and --ca-file), and waits up to --ready-timeout seconds for the API server to be
@@ -125,6 +127,7 @@ spec:
         from __future__ import annotations
 
         import argparse
+        import base64
         import copy
         import fnmatch
         import hashlib
@@ -588,12 +591,17 @@ spec:
         CLASSES = ("binding", "declared", "derived", "identity", "carried")
         UNMATCHED = "unmatched"
         MODES = ("fresh", "adopt")
+        # the label the API server gives every namespace, its name
+        NAME_LABEL = "kubernetes.io/metadata.name"
         # a hold that leaves its path out, rather than setting a value
         ABSENT: Any = object()
         SELECTOR_KEYS = frozenset(
             {"resource", "group", "kind", "category", "namespace", "name", "label", "annotation", "field", "owner", "ownerCategory"}
         )
-        MODE_KEYS = {"fresh": frozenset({"restore"}), "adopt": frozenset({"restore", "pause", "hold"})}
+        MODE_KEYS = {
+            "fresh": frozenset({"restore", "seed", "transforms", "onExisting"}),
+            "adopt": frozenset({"restore", "pause", "hold"}),
+        }
 
 
         def split_path(path: str) -> list[str]:
@@ -697,60 +705,215 @@ spec:
             value: Any = ABSENT
 
 
+        class TransformError(Exception):
+            """A transform that cannot apply to an object: a patch path that does not exist, say."""
+
+
+        def pointer(path: str) -> list[str]:
+            """The reference tokens of a JSON pointer (RFC 6901)."""
+            if not path.startswith("/"):
+                raise TransformError(f"{path!r} is not a JSON pointer")
+            return [t.replace("~1", "/").replace("~0", "~") for t in path[1:].split("/")]
+
+
+        def pointed(doc: Any, tokens: list[str]) -> tuple[bool, Any]:
+            for t in tokens:
+                if isinstance(doc, dict) and t in doc:
+                    doc = doc[t]
+                elif isinstance(doc, list) and t.isdigit() and int(t) < len(doc):
+                    doc = doc[int(t)]
+                else:
+                    return False, None
+            return True, doc
+
+
+        def patch_op(doc: Any, op: dict[str, Any]) -> None:
+            """Applies one add, remove or replace operation (RFC 6902) in place."""
+            tokens = pointer(str(op.get("path", "")))
+            found, parent = pointed(doc, tokens[:-1])
+            last, kind = tokens[-1], op.get("op")
+            if not found or not isinstance(parent, (dict, list)):
+                raise TransformError(f"{kind} {op.get('path')}: the parent does not exist")
+            if isinstance(parent, dict):
+                if kind in {"remove", "replace"} and last not in parent:
+                    raise TransformError(f"{kind} {op.get('path')}: the field does not exist")
+                if kind == "remove":
+                    del parent[last]
+                else:
+                    parent[last] = copy.deepcopy(op.get("value"))
+                return
+            index = len(parent) if last == "-" and kind == "add" else int(last) if last.isdigit() else -1
+            if not 0 <= index <= len(parent) - (kind != "add"):
+                raise TransformError(f"{kind} {op.get('path')}: no such index")
+            if kind == "add":
+                parent.insert(index, copy.deepcopy(op.get("value")))
+            elif kind == "remove":
+                del parent[index]
+            else:
+                parent[index] = copy.deepcopy(op.get("value"))
+
+
+        def apply_patch(obj: dict[str, Any], ops: list[dict[str, Any]], *, secret: bool) -> list[str]:
+            """Applies a guarded JSON patch to the object in place and says what it changed. Its test operations guard it:
+            when one fails, nothing of the patch applies. In a Secret, data/<key> addresses the decoded value."""
+            decoded = secret and isinstance(obj.get("data"), dict)
+            if decoded:
+                try:
+                    obj["data"] = {k: base64.b64decode(v).decode() for k, v in obj["data"].items()}
+                except (ValueError, UnicodeDecodeError) as e:
+                    raise TransformError(f"the Secret's data is not text: {e}") from None
+            try:
+                for op in ops:
+                    if op.get("op") == "test":
+                        found, value = pointed(obj, pointer(str(op.get("path", ""))))
+                        if not found or value != op.get("value"):
+                            return [f"patch skipped: test {op.get('path')} failed"]
+                changes = []
+                for op in ops:
+                    if op.get("op") != "test":
+                        patch_op(obj, op)
+                        changes.append(f"{op.get('op')} {op.get('path')}")
+                return changes
+            finally:
+                if decoded:
+                    obj["data"] = {k: base64.b64encode(str(v).encode()).decode() for k, v in obj["data"].items()}
+
+
+        TRANSFORM_KEYS = frozenset({"match", "dropAnnotations", "dropLabels", "namespace", "patch"})
+        PATCH_OPS = frozenset({"add", "remove", "replace", "test"})
+
+
+        @dataclass
+        class Transform:
+            """A change a fresh restore makes to the objects it takes that the transform's match selects (a selector, and
+            optionally the class): annotations and labels dropped, the namespace changed, a guarded JSON patch applied."""
+
+            selector: Selector | None
+            cls: str | None
+            drop_annotations: list[str] = field(default_factory=list)
+            drop_labels: list[str] = field(default_factory=list)
+            namespace: str | None = None
+            patch: list[dict[str, Any]] = field(default_factory=list)
+
+            @staticmethod
+            def parse(entry: Any, where: str) -> Transform:
+                if not isinstance(entry, dict) or not isinstance(entry.get("match"), dict):
+                    raise SystemExit(f"{where}: a transform names its match")
+                for key in entry:
+                    if key not in TRANSFORM_KEYS:
+                        raise SystemExit(f"{where}: unknown transform key {key}")
+                match = dict(entry["match"])
+                cls = match.pop("class", None)
+                if cls is not None and cls not in (*CLASSES, UNMATCHED):
+                    raise SystemExit(f"{where}: class {cls} is not one of {', '.join(CLASSES)}")
+                if not match and cls is None:
+                    raise SystemExit(f"{where}: an empty match selects nothing; name at least one key")
+                ops = list(entry.get("patch") or [])
+                for op in ops:
+                    if not isinstance(op, dict) or op.get("op") not in PATCH_OPS or not str(op.get("path", "")).startswith("/"):
+                        raise SystemExit(f"{where}: a patch operation is one of {', '.join(sorted(PATCH_OPS))} with a JSON pointer")
+                return Transform(
+                    Selector.parse(match, where) if match else None,
+                    cls,
+                    as_list(entry.get("dropAnnotations") or []),
+                    as_list(entry.get("dropLabels") or []),
+                    entry.get("namespace"),
+                    ops,
+                )
+
+            def matches(self, item: Item, cls: str, categories: dict[tuple[str, str], list[str]]) -> bool:
+                return (self.cls is None or self.cls == cls) and (self.selector is None or self.selector.matches(item, categories))
+
+            def apply(self, obj: dict[str, Any], *, secret: bool) -> list[str]:
+                """Changes the object in place and says what changed."""
+                meta, changes = obj["metadata"], []
+                for kind, keys in (("annotation", self.drop_annotations), ("label", self.drop_labels)):
+                    pairs = meta.get(kind + "s") or {}
+                    for key in keys:
+                        if key in pairs:
+                            del pairs[key]
+                            changes.append(f"{kind} {key} dropped")
+                    if kind + "s" in meta and not pairs:
+                        del meta[kind + "s"]
+                if self.namespace and meta.get("namespace") and meta["namespace"] != self.namespace:
+                    changes.append(f"namespace {meta['namespace']} to {self.namespace}")
+                    meta["namespace"] = self.namespace
+                if self.patch:
+                    changes += apply_patch(obj, self.patch, secret=secret)
+                return changes
+
+
         @dataclass
         class Policy:
             """The merged policy documents (format cluster-state-policy/v1, README.md "Policy documents"): rules that put
-            each object into one class, the first that matches in document order, and per mode the classes a restore takes
-            and how it pauses and holds what it creates. Later documents' rules come after earlier ones'; a later restore set
-            replaces an earlier one; pause and hold entries add up."""
+            each object into one class, the first that matches in document order, and per mode the classes a restore takes,
+            how it changes them (fresh) and how it pauses and holds what it creates (adopt). Later documents' rules come after
+            earlier ones'; a later restore set, onExisting or stamp replaces an earlier one; seed, transform, pause and hold
+            entries add up."""
 
             rules: list[Rule] = field(default_factory=list)
             modes: dict[str, dict[str, Any]] = field(default_factory=dict)
+            stamp: str = ""
 
             @staticmethod
             def load(documents: list[Any]) -> Policy:
-                policy = Policy(modes={m: {"restore": None, "pause": [], "hold": []} for m in MODES})
+                policy = Policy(
+                    modes={
+                        m: {"restore": None, "pause": [], "hold": [], "seed": [], "transforms": [], "onExisting": "skip"} for m in MODES
+                    }
+                )
                 for n, d in enumerate(documents, 1):
                     where = f"policy document {n}"
                     if not isinstance(d, dict) or d.get("format") != POLICY_FORMAT:
                         raise SystemExit(f"{where}: the format is not {POLICY_FORMAT}")
                     for key in d:
-                        if key not in {"format", "classes", *MODES}:
+                        if key not in {"format", "classes", "stamp", *MODES}:
                             raise SystemExit(f"{where}: unknown key {key}")
                     for rule in d.get("classes") or []:
                         name = rule.get("name") if isinstance(rule, dict) else None
                         if name not in CLASSES:
                             raise SystemExit(f"{where}: class {name} is not one of {', '.join(CLASSES)}")
                         policy.rules.append(Rule(name, [Selector.parse(m, f"{where}, class {name}") for m in rule.get("match") or []]))
+                    if "stamp" in d:
+                        label = (d["stamp"] or {}).get("label") if isinstance(d["stamp"], dict) else None
+                        if not label:
+                            raise SystemExit(f"{where}: stamp names its label")
+                        policy.stamp = str(label)
                     for mode in MODES:
-                        section = d.get(mode) or {}
-                        for key in section:
-                            if key not in MODE_KEYS[mode]:
-                                raise SystemExit(f"{where}: unknown key {mode}.{key}")
-                        if "restore" in section:
-                            unknown = [c for c in section["restore"] if c not in CLASSES]
-                            if unknown:
-                                raise SystemExit(f"{where}: {mode}.restore names class {unknown[0]}, not one of {', '.join(CLASSES)}")
-                            policy.modes[mode]["restore"] = set(section["restore"])
-                        for entry in section.get("pause") or []:
-                            spec = {k: v for k, v in entry.items() if k not in {"annotation", "value"}}
-                            if "annotation" not in entry or "value" not in entry:
-                                raise SystemExit(f"{where}: a {mode}.pause entry names its annotation and value")
-                            policy.modes[mode]["pause"].append(
-                                Pause(Selector.parse(spec, f"{where}, {mode}.pause"), str(entry["annotation"]), str(entry["value"]))
-                            )
-                        for entry in section.get("hold") or []:
-                            spec = {k: v for k, v in entry.items() if k not in {"path", "value"}}
-                            if not entry.get("path"):
-                                raise SystemExit(f"{where}: a {mode}.hold entry names its path")
-                            policy.modes[mode]["hold"].append(
-                                Hold(
-                                    Selector.parse(spec, f"{where}, {mode}.hold"),
-                                    split_path(str(entry["path"])),
-                                    entry.get("value", ABSENT),
-                                )
-                            )
+                        policy.section(mode, d.get(mode) or {}, where)
                 return policy
+
+            def section(self, mode: str, section: dict[str, Any], where: str) -> None:
+                """Merges one document's section of a mode."""
+                into = self.modes[mode]
+                for key in section:
+                    if key not in MODE_KEYS[mode]:
+                        raise SystemExit(f"{where}: unknown key {mode}.{key}")
+                if "restore" in section:
+                    unknown = [c for c in section["restore"] if c not in CLASSES]
+                    if unknown:
+                        raise SystemExit(f"{where}: {mode}.restore names class {unknown[0]}, not one of {', '.join(CLASSES)}")
+                    into["restore"] = set(section["restore"])
+                if "onExisting" in section:
+                    if section["onExisting"] not in {"skip", "fail"}:
+                        raise SystemExit(f"{where}: {mode}.onExisting is skip or fail")
+                    into["onExisting"] = section["onExisting"]
+                for entry in section.get("pause") or []:
+                    spec = {k: v for k, v in entry.items() if k not in {"annotation", "value"}}
+                    if "annotation" not in entry or "value" not in entry:
+                        raise SystemExit(f"{where}: a {mode}.pause entry names its annotation and value")
+                    into["pause"].append(
+                        Pause(Selector.parse(spec, f"{where}, {mode}.pause"), str(entry["annotation"]), str(entry["value"]))
+                    )
+                for entry in section.get("hold") or []:
+                    spec = {k: v for k, v in entry.items() if k not in {"path", "value"}}
+                    if not entry.get("path"):
+                        raise SystemExit(f"{where}: a {mode}.hold entry names its path")
+                    into["hold"].append(
+                        Hold(Selector.parse(spec, f"{where}, {mode}.hold"), split_path(str(entry["path"])), entry.get("value", ABSENT))
+                    )
+                into["seed"] += [Selector.parse(e, f"{where}, {mode}.seed") for e in section.get("seed") or []]
+                into["transforms"] += [Transform.parse(e, f"{where}, {mode}.transforms") for e in section.get("transforms") or []]
 
             @staticmethod
             def read(paths: list[str], inline: list[str]) -> Policy:
@@ -784,6 +947,15 @@ spec:
             def holds(self, mode: str) -> list[Hold]:
                 return list(self.modes[mode]["hold"])
 
+            def transforms(self, mode: str) -> list[Transform]:
+                return list(self.modes[mode]["transforms"])
+
+            def seed(self, mode: str) -> list[Selector]:
+                return list(self.modes[mode]["seed"])
+
+            def on_existing(self, mode: str) -> str:
+                return str(self.modes[mode]["onExisting"])
+
 
         def categories_of(items: list[Item]) -> dict[tuple[str, str], list[str]]:
             """Each kind's categories, as the point's index records them."""
@@ -791,27 +963,77 @@ spec:
 
 
         @dataclass
-        class Classified:
-            """Each object's class under a policy, and which of them a mode's restore takes."""
+        class Selection:
+            """Which objects of a point a restore takes under a policy and a mode: each object's class, the point's objects
+            with the taken ones transformed (a fresh restore's transforms), the references of those it takes after the
+            transforms, and what each transform changed."""
 
             classes: dict[str, str]
-            restored: set[str]
+            items: list[Item]
+            refs: set[str]
+            renamed: dict[str, str]
+            changes: dict[str, list[str]]
+            failed: dict[str, str]
 
             @staticmethod
-            def of(items: list[Item], policy: Policy, mode: str, unmatched: str) -> Classified:
+            def of(items: list[Item], policy: Policy, mode: str, unmatched: str, *, seed: bool = False) -> Selection:
                 categories = categories_of(items)
                 classes = {i.ref: policy.classify(i, categories) for i in items}
                 taken = policy.restore(mode) | ({UNMATCHED} if unmatched == "carry" else set())
-                return Classified(classes, {ref for ref, c in classes.items() if c in taken})
+                chosen = {i.ref for i in items if classes[i.ref] in taken}
+                if seed:
+                    seeds = policy.seed(mode)
+                    chosen = {i.ref for i in items if i.ref in chosen and any(s.matches(i, categories) for s in seeds)}
+                out: list[Item] = []
+                refs: set[str] = set()
+                renamed: dict[str, str] = {}
+                changes: dict[str, list[str]] = {}
+                failed: dict[str, str] = {}
+                moved: dict[str, str] = {}
+                for item in items:
+                    if item.ref not in chosen:
+                        out.append(item)
+                        continue
+                    obj: dict[str, Any] = copy.deepcopy(item.obj)
+                    done: list[str] = []
+                    try:
+                        for t in policy.transforms(mode):
+                            if t.matches(Item(item.res, obj), classes[item.ref], categories):
+                                done += t.apply(obj, secret=item.res.key == "core/secrets")
+                    except TransformError as e:
+                        failed[item.ref] = f"transform: {e}"
+                        continue
+                    new = Item(item.res, obj)
+                    if new.namespace != item.namespace:
+                        moved[item.namespace] = new.namespace
+                    out.append(new)
+                    refs.add(new.ref)
+                    renamed[item.ref] = new.ref
+                    if done:
+                        changes[new.ref] = done
+                # a namespace the objects moved to takes the Namespace object of the one they came from, under its new name,
+                # unless the point holds one of that name
+                names = {i.name for i in items if i.res.key == "core/namespaces"}
+                for item in items:
+                    if item.res.key == "core/namespaces" and item.name in moved and moved[item.name] not in names:
+                        ns = copy.deepcopy(item.obj)
+                        ns["metadata"]["name"] = moved[item.name]
+                        ns["metadata"].pop("uid", None)
+                        # the label the API server sets to every namespace's name
+                        labels = ns["metadata"].get("labels") or {}
+                        if NAME_LABEL in labels:
+                            labels[NAME_LABEL] = moved[item.name]
+                        out.append(Item(item.res, ns))
+                return Selection(classes, out, refs, renamed, changes, failed)
 
             def unmatched(self) -> list[str]:
                 return sorted(ref for ref, c in self.classes.items() if c == UNMATCHED)
 
 
-        def classify_report(items: list[Item], policy: Policy, mode: str, unmatched: str) -> dict[str, Any]:
-            """The dry run of a restore: each class's objects counted per resource, every unmatched object, and what the
-            mode's restore takes."""
-            result = Classified.of(items, policy, mode, unmatched)
+        def classify_report(items: list[Item], policy: Policy, mode: str, unmatched: str, *, seed: bool = False) -> dict[str, Any]:
+            """The dry run of a restore: each class's objects counted per resource, every unmatched object, what the mode's
+            restore takes and what its transforms change in each object."""
+            result = Selection.of(items, policy, mode, unmatched, seed=seed)
             by_ref = {i.ref: i for i in items}
             classes: dict[str, dict[str, int]] = {c: {} for c in (*CLASSES, UNMATCHED)}
             for ref, c in result.classes.items():
@@ -823,14 +1045,13 @@ spec:
                 "unmatchedPolicy": unmatched,
                 "classes": {c: dict(sorted(v.items())) for c, v in classes.items() if c != UNMATCHED},
                 "unmatched": result.unmatched(),
+                "transformed": dict(sorted(result.changes.items())),
+                "failed": dict(sorted(result.failed.items())),
                 "counts": {
                     **{c: sum(v.values()) for c, v in classes.items()},
-                    "restored": len(result.restored),
+                    "restored": len(result.refs),
                 },
             }
-
-
-        # ---- restore ----
 
 
         def lookup(obj: Any, path: list[str]) -> tuple[bool, Any]:
@@ -944,16 +1165,20 @@ spec:
 
         @dataclass
         class Guards:
-            """What an adopt restore adds so that no controller acts on what it creates: the policy's pauses and holds, and
-            the categories of the point's kinds that their selectors match against."""
+            """What a restore adds to what it creates: in adopt mode the policy's pauses and holds, so that no controller acts
+            on it (with the categories of the point's kinds, which their selectors match against), and in either mode the
+            policy's stamp label with the run's ID."""
 
             pauses: list[Pause] = field(default_factory=list)
             holds: list[Hold] = field(default_factory=list)
             categories: dict[tuple[str, str], list[str]] = field(default_factory=dict)
+            # the label every object the restore creates carries, and its value: the run's ID
+            stamp: tuple[str, str] | None = None
 
             @staticmethod
-            def of(policy: Policy, mode: str, items: list[Item]) -> Guards:
-                return Guards(policy.pauses(mode), policy.holds(mode), categories_of(items))
+            def of(policy: Policy, mode: str, items: list[Item], run_id: str = "") -> Guards:
+                stamp = (policy.stamp, run_id) if policy.stamp and run_id else None
+                return Guards(policy.pauses(mode), policy.holds(mode), categories_of(items), stamp)
 
             def pause(self, item: Item) -> list[Pause]:
                 return [p for p in self.pauses if p.selector.matches(item, self.categories)]
@@ -990,6 +1215,8 @@ spec:
                 annotations = meta.get("annotations") or {}
                 for key in PVC_BINDING:
                     annotations.pop(key, None)
+            if guards.stamp:
+                meta.setdefault("labels", {})[guards.stamp[0]] = guards.stamp[1]
             for p in guards.pause(item):
                 meta.setdefault("annotations", {})[p.annotation] = p.value
             for h in guards.hold(item):
@@ -1056,17 +1283,24 @@ spec:
             items: list[Item],
             namespaces: list[str],
             guards: Guards,
-            classified: Classified | None = None,
+            selection: Selection | None = None,
+            on_existing: str = "skip",
             crd_timeout: float = 120,
         ) -> dict[str, Any]:
+            """Creates the objects in order and reports each as created, existing or failed (an existing one fails too with
+            on_existing fail); with a selection, only the objects it takes and what they need, as it transformed them."""
             uids: dict[str, str] = {}
             report: dict[str, Any] = {"created": [], "existing": [], "failed": {}}
-            order = plan(items, namespaces, classified.restored if classified else None)
-            if classified is not None:
+            if selection is not None:
+                items = selection.items
+                report["failed"].update(selection.failed)
+                report["transformed"] = dict(sorted(selection.changes.items()))
+            order = plan(items, namespaces, selection.refs if selection else None)
+            if selection is not None:
                 taken = {i.ref for _, i in order}
                 skipped: dict[str, int] = {}
-                for ref, c in classified.classes.items():
-                    if ref not in taken:
+                for ref, c in selection.classes.items():
+                    if selection.renamed.get(ref, ref) not in taken and ref not in selection.failed:
                         skipped[c] = skipped.get(c, 0) + 1
                 report["skipped"] = skipped
             current = -1
@@ -1083,6 +1317,8 @@ spec:
                     report["created"].append(item.ref)
                     if phase == CRDS:
                         crds.append(item.name)
+                elif outcome == "existing" and on_existing == "fail" and selection is not None and item.ref in selection.refs:
+                    report["failed"][item.ref] = "exists already, and the policy says onExisting: fail"
                 elif outcome == "existing":
                     report["existing"].append(item.ref)
                 else:
@@ -1228,6 +1464,9 @@ spec:
                     command.add_argument("--policy-json", action="append", default=[])
                     command.add_argument("--mode", choices=MODES, default="adopt")
                     command.add_argument("--unmatched", choices=("fail", "skip", "carry"), default="carry")
+                    command.add_argument("--run-id", default="")
+                if name in {"classify", "restore"}:
+                    command.add_argument("--seed", action="store_true")
                 if name == "classify":
                     continue
                 command.add_argument("--server", default="")
@@ -1255,7 +1494,7 @@ spec:
             args = command_line().parse_args(argv)
             if args.command == "classify":
                 index, items = read_archive(stdin)
-                report = classify_report(items, Policy.read(args.policy, args.policy_json), args.mode, args.unmatched)
+                report = classify_report(items, Policy.read(args.policy, args.policy_json), args.mode, args.unmatched, seed=args.seed)
                 stdout.write(json.dumps(report, indent=1, sort_keys=True).encode())
                 print(f"classify ({args.mode}): {json.dumps(report['counts'], sort_keys=True)}", file=sys.stderr)
                 return
@@ -1278,17 +1517,17 @@ spec:
                 return
             index, items = read_archive(stdin)
             policy = Policy.read(args.policy, args.policy_json)
-            guards = Guards.of(policy, args.mode, items)
+            guards = Guards.of(policy, args.mode, items, args.run_id)
             if args.command == "restore":
                 # what the point left out, so that a restore shows it
                 print(f"the point left out: {json.dumps(index.get('excluded', {}), sort_keys=True)}", file=sys.stderr)
-                classified = Classified.of(items, policy, args.mode, args.unmatched)
-                unmatched = classified.unmatched()
+                selection = Selection.of(items, policy, args.mode, args.unmatched, seed=args.seed)
+                unmatched = selection.unmatched()
                 if unmatched and args.unmatched == "fail":
                     raise SystemExit(
                         f"{len(unmatched)} unmatched objects, which no class of the policy takes: {', '.join(unmatched[:50])}"
                     )
-                report = restore(api, items, args.namespace, guards, classified)
+                report = restore(api, items, args.namespace, guards, selection, policy.on_existing(args.mode))
                 report["excluded"] = index.get("excluded") or {}
                 stdout.write(json.dumps(report, indent=1, sort_keys=True).encode())
                 print(f"restore: {report['counts']}", file=sys.stderr)
@@ -1298,7 +1537,8 @@ spec:
                     raise SystemExit(f"{len(report['failed'])} objects were not restored")
             elif args.command == "verify":
                 report = json.loads(Path(args.report).read_text(encoding="utf-8"))
-                problems = verify(api, items, report, guards)
+                # the objects as the restore transformed them, which the report names
+                problems = verify(api, Selection.of(items, policy, args.mode, args.unmatched).items, report, guards)
                 if problems:
                     raise SystemExit("; ".join(problems[:50]))
                 print(f"verified {len(report.get('created', []))} restored objects", file=sys.stderr)
@@ -1574,6 +1814,8 @@ spec:
     # takes (--unmatched fail|skip|carry); a replay or a switchover plan sets them for its run (--set)
     mode: [--mode, adopt]
     unmatched: [--unmatched, carry]
+    # the run's ID (--run-id <id>), which the policy's stamp label carries on every object a restore creates
+    run: []
   actions:
     capture:
       - bind: clusterReader
@@ -1587,7 +1829,7 @@ spec:
       - bind: targetWriter
         stdin: {artifact: objects}
         exec: [python3, /procedure/cluster_state.py, restore, --credentials, /bindings/targetWriter, --ready-timeout, "300",
-               '$(parameters.policy[*])', '$(parameters.mode[*])', '$(parameters.unmatched[*])']
+               '$(parameters.policy[*])', '$(parameters.mode[*])', '$(parameters.unmatched[*])', '$(parameters.run[*])']
         stdout: {file: /work/restore-report.json}
         resources:
           requests: {cpu: 100m, memory: 256Mi}
@@ -1596,7 +1838,8 @@ spec:
       - bind: targetWriter
         stdin: {artifact: objects}
         exec: [python3, /procedure/cluster_state.py, verify, --credentials, /bindings/targetWriter, --ready-timeout, "300",
-               --report, /work/restore-report.json, '$(parameters.policy[*])', '$(parameters.mode[*])']
+               --report, /work/restore-report.json, '$(parameters.policy[*])', '$(parameters.mode[*])',
+               '$(parameters.unmatched[*])', '$(parameters.run[*])']
         resources:
           requests: {cpu: 100m, memory: 256Mi}
           limits: {cpu: "1", memory: 1Gi}
