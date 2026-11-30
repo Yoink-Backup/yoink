@@ -28,6 +28,8 @@ func TestTheRulesOfASwitchoverPlan(t *testing.T) {
 		{strings.Replace(fresh, "cluster: cluster-b", "cluster: cluster-a", 1), "its name differs from the source's"},
 		{strings.Replace(fresh, "    activate:\n", "    freeze:\n      steps: []\n    activate:\n", 1), "A fresh switchover freezes nothing"},
 		{strings.Replace(fresh, "mode: fresh", "mode: adopt", 1), "it takes the source's cluster name"},
+		{strings.Replace(strings.Replace(strings.Replace(fresh, "mode: fresh", "mode: adopt", 1), "cluster: cluster-b", "cluster: cluster-a", 1),
+			"    rollback:\n", "    discard:\n      steps: []\n    rollback:\n", 1), "Only a fresh switchover discards its target"},
 		{strings.Replace(fresh, "          actionRef: forge-pipeline-await\n", "", 1), "An action step names its action"},
 		{strings.Replace(fresh, "          action: compare\n", "", 1), "A procedure step names its data set and the procedure's action"},
 		{strings.Replace(fresh, "          message: A drill moves no traffic. Confirm to go on to the checks.\n", "", 1), "A confirm step says what the person confirms"},

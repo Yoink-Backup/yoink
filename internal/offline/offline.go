@@ -50,9 +50,9 @@ const Usage = `  --offline stage-runtime --layout <dir> [--layout <fallback>] --
   --offline switchover plan --plan <file>... [--json]
                                                              the review document of a cluster switchover: its steps, confirmations,
                                                              bindings and every problem that keeps it from running
-  --offline switchover run|rollback --plan <file>... --in <private dir> [--until <phase>] [--bind <binding>=<dir>]...
+  --offline switchover run|rollback|retire|discard --plan <file>... --in <private dir> [--until <phase>] [--bind <binding>=<dir>]...
                    [--confirm <phase>.<step>=<phrase>]... [--resolve <phase>.<step>=done|redo] [--bundle <OCI layout>]...
-                                                             run the plan's phases (resuming the run in --in), or take back what ran
+                                                             run the plan's phases (resuming the run in --in), take back what ran, remove the source or discard the target
   --offline switchover status --in <run dir> [--json]        the run's journal
 
   --offline plan-retention <namespace>/<data set> --cluster <cluster> --dataset-uid <uid> --cutoff <RFC3339>

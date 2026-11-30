@@ -1,0 +1,69 @@
+{{/* Switchovers: the record each switchover run wrote into its target cluster when it ended, newest first. Switchovers
+     belong to a cluster, so the namespace does not narrow them. */}}
+{{define "switchovers"}}<!doctype html><html lang="en"><head>{{template "head" "Switchovers · Yoink!"}}</head>
+<body>{{template "frame" (frame "switchovers" .Selected .Namespace nil .Viewer)}}
+<main id="main" class="page" tabindex="-1"><div class="heading"><h1>Switchovers</h1></div>
+{{range .Results}}{{with .Notice}}<p class="banner warn">{{.}}</p>{{end}}{{end}}
+{{$all := .Switchovers}}<p class="note" role="status">{{.Count}}. A switchover run writes its record into its target cluster when it succeeds, is rolled back or retires its source.{{if .Namespace}} Switchovers belong to a cluster, not a namespace: every one of the cluster is listed.{{end}}</p>
+{{if $all}}<div class="table-wrap"><table class="records switchovers-table" id="switchovers" aria-label="Switchovers"><thead><tr><th scope="col">Run</th><th scope="col">Outcome</th><th scope="col">Mode</th><th scope="col">From → to</th><th scope="col">Run by</th><th scope="col">Started</th><th scope="col">Took</th></tr></thead><tbody>
+{{range $all}}<tr class="record-row{{if eq .Tone "fail"}} problem{{end}}" id="switchover-{{.Cluster}}/{{.Name}}" data-key="{{.Cluster}}/{{.Name}}">
+<th scope="row"><span class="record-name"><a href="{{.Href}}">{{with .Spec.RunID}}{{.}}{{else}}{{.Name}}{{end}}</a><small class="reason">plan {{.Spec.Plan}} · record in {{.Cluster}}</small></span></th>
+<td data-label="Outcome"><span class="badge {{.Tone}}">{{.Word}}</span>{{range .Failures}}<small class="reason cause">{{.Phase}} · {{.Name}}: {{.Error}}</small>{{end}}</td>
+<td data-label="Mode">{{.Spec.Mode}}</td>
+<td data-label="From → to">{{.Spec.Source}} → {{.Spec.Target}}</td>
+<td data-label="Run by">{{with .Spec.RunBy}}{{.}}{{else}}<span class="muted">Not recorded</span>{{end}}</td>
+<td data-label="Started">{{with .Started}}{{template "when" .}}{{else}}<span class="muted">Not recorded</span>{{end}}</td>
+<td data-label="Took">{{with .Took}}{{.}}{{else}}<span class="muted">Not recorded</span>{{end}}</td></tr>{{end}}
+</tbody></table></div>
+{{else if .Refused}}<p class="empty-state">No switchover is listed: the clusters above did not let you list theirs.</p>
+{{else}}<p class="empty-state">No switchover has written its record into {{with .Selected}}cluster {{.}}{{else}}these clusters{{end}} yet.</p>{{end}}
+</main></body></html>{{end}}
+
+{{/* A switchover's page: its outcome, what ran where and by whom, the points it took, and every phase and step with its
+     state, its error in full, its plain outputs and who confirmed it when. Every step stays open: nothing is hidden. */}}
+{{define "switchover"}}<!doctype html><html lang="en"><head>{{template "head" .Title}}</head><body>
+{{template "frame" (frame "switchovers" .Cluster "" nil .Viewer)}}
+<main id="main" class="page run-page switchover-page" tabindex="-1">
+{{template "breadcrumbs" (crumbs "switchovers" .Cluster "" (crumb .Name ""))}}
+{{with .Switchover}}{{$s := .}}
+<div class="heading"><div><h1>{{.Name}}</h1><p class="sub">Switchover {{.Spec.Mode}} from {{.Spec.Source}} to {{.Spec.Target}} · record in {{.Cluster}}</p></div></div>
+{{$failures := .Failures}}<div class="banner {{.Tone}}" role="status" id="outcome"><h2><span class="badge {{.Tone}}">{{.Word}}</span>{{with .Took}} in {{.}}{{end}}</h2>
+{{if eq .Spec.Outcome "Succeeded"}}<p>The run took its phases to their end; the target runs.</p>
+{{else if eq .Spec.Outcome "Retired"}}<p>The run succeeded and then retired its source.</p>
+{{else if eq .Spec.Outcome "RolledBack"}}<p>The run was rolled back: what ran was taken back, newest first, through each action's undo, then the plan's rollback steps ran.</p>{{end}}
+{{range $failures}}<p><b>{{.Phase}} step <a href="#{{.ID}}">{{.Name}}</a> failed{{if gt .Attempts 1}} after {{.Attempts}} attempts{{end}}:</b></p>{{with .Error}}<pre class="cause">{{.}}</pre>{{else}}<p class="gap">The run recorded no message for this failure.</p>{{end}}{{end}}</div>
+<div class="grid two">
+<section class="card" id="run" aria-labelledby="run-title"><h2 id="run-title">The run</h2><dl class="kv">
+<dt>Run ID</dt><dd><code>{{.Spec.RunID}}</code></dd>
+<dt>Mode</dt><dd>{{.Spec.Mode}}{{with .ModeWords}}<small class="reason"> {{.}}</small>{{end}}</dd>
+<dt>Plan</dt><dd><code>{{.Spec.Plan}}</code>{{with .Spec.PlanDigest}}<small class="reason"> digest <code class="wrap">{{.}}</code></small>{{end}}</dd>
+<dt>Source</dt><dd>{{.Spec.Source}}</dd>
+<dt>Target</dt><dd>{{.Spec.Target}}</dd>
+<dt>Run by</dt><dd>{{with .Spec.RunBy}}{{.}}{{else}}<span class="gap-inline">Not recorded: the workstation named no one.</span>{{end}}</dd>
+<dt>Started</dt><dd>{{with .Spec.Started}}{{template "when" .}}{{else}}Not recorded{{end}}</dd>
+<dt>Ended</dt><dd>{{with .Spec.Ended}}{{template "when" .}}{{else}}Not recorded{{end}}</dd>
+</dl></section>
+<section class="card" id="points" aria-labelledby="points-title"><h2 id="points-title">Points it took</h2>
+{{with .PointNames}}<div class="table-wrap"><table class="records"><thead><tr><th scope="col">Data set</th><th scope="col">Point</th></tr></thead><tbody>
+{{range .}}<tr class="record-row"><th scope="row"><code>{{.}}</code></th><td data-label="Point"><code class="wrap">{{$s.Point .}}</code></td></tr>{{end}}
+</tbody></table></div>{{else}}<p class="gap">The run recorded no point.</p>{{end}}</section>
+</div>
+<section id="phases" aria-labelledby="phases-title"><h2 id="phases-title">Phases and steps</h2>
+<p class="note">Succeeded: done. Failed: it stopped the run. Skipped: its condition did not hold. Undone: a rollback took it back through its action's undo. Pending: the run did not reach it. Outputs marked secret are never recorded.</p>
+{{range .Phases}}<h3 class="phase" id="phase-{{.Name}}">{{.Name}} <span class="badge {{.Tone}}">{{.Word}}</span></h3>
+{{if .Steps}}<ol class="step-list">{{range .Steps}}<li><details class="step {{.Tone}}" id="{{.ID}}" open>
+<summary><span class="step-title">{{.Name}}</span><span class="muted">{{.Type}}{{with .Action}} · {{.}}{{end}}</span><span class="badge {{.Tone}}">{{.Word}}</span></summary>
+<div class="step-body">
+{{with .Error}}<p><b>What the run said:</b></p><pre class="cause">{{.}}</pre>{{end}}
+<dl class="kv">
+<dt>Type</dt><dd>{{.Type}}</dd>
+{{with .Action}}<dt>Action</dt><dd><code>{{.}}</code></dd>{{end}}
+<dt>Attempts</dt><dd>{{.Attempts}}</dd>
+{{$step := .}}{{with .OutputNames}}<dt>Outputs</dt><dd><dl class="kv">{{range .}}<dt><code>{{.}}</code></dt><dd><code class="wrap">{{$step.Output .}}</code></dd>{{end}}</dl></dd>{{end}}
+{{with .Confirmations}}<dt>Confirmed</dt><dd><ul class="confirmations">{{range .}}<li>{{confirmed .Point}} by <strong>{{.By}}</strong>, {{template "when" (ref .At)}}</li>{{end}}</ul></dd>{{end}}
+</dl></div></details></li>{{end}}</ol>{{else}}<p class="gap">The phase recorded no step.</p>{{end}}
+{{else}}<p class="gap">The run recorded no phase.</p>{{end}}
+</section>
+<details class="card" data-key="terminal"><summary>The same from a terminal</summary><pre class="terminal">{{.Terminal}}</pre></details>
+{{else}}<div class="heading"><h1>{{.Name}}</h1></div><div class="banner off"><h2>{{.Heading}}</h2><p>{{.Missing}}</p><p><a href="{{.List}}">The switchovers of {{.Cluster}}</a></p></div>{{end}}
+</main></body></html>{{end}}

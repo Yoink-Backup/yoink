@@ -42,6 +42,8 @@ type Options struct {
 	Procedures StepRunner
 	// Leases takes and gives back the run's lease in a cluster; nil takes none.
 	Leases LeaseKeeper
+	// Records writes the run's Switchover into its target when it ends; nil writes none.
+	Records RecordWriter
 	// Hook is called at every step boundary with where the run is (started:<step>, done:<step>); an error stops
 	// the run there as a killed program would stop, which the tests use.
 	Hook func(at string) error
@@ -56,6 +58,11 @@ type Confirmer interface {
 // StepRunner runs the steps that act on a point or on data: procedure, data and backup.
 type StepRunner interface {
 	RunStep(ctx context.Context, e *Engine, ref StepRef, s v1alpha2.SwitchoverPlanStep, rec *StepRecord) error
+}
+
+// RecordWriter writes a run's Switchover record into a cluster, signed in with a binding's keys.
+type RecordWriter interface {
+	Write(ctx context.Context, keys map[string]string, r *v1alpha2.Switchover) error
 }
 
 // LeaseKeeper holds a cluster's lease for the run: one run per cluster.
@@ -128,7 +135,7 @@ func checkPlan(j *Journal, b *Bundle, accept bool) error {
 	}
 	now := phaseDigests(b)
 	var changed []string
-	for _, phase := range append(append([]string{}, Phases...), "retire", "rollback") {
+	for _, phase := range append(append([]string{}, Phases...), "retire", "rollback", "discard") {
 		if now[phase] == j.Plan.Phases[phase] {
 			continue
 		}
@@ -197,6 +204,7 @@ func (e *Engine) Run(ctx context.Context) error {
 		j.Outcome = Succeeded
 		end := e.o.Now().UTC()
 		j.Ended = &end
+		e.record(ctx)
 		e.releaseLeases(ctx)
 	} else {
 		j.Outcome = Stopped
@@ -215,7 +223,7 @@ func (e *Engine) runPhase(ctx context.Context, phase string, steps []v1alpha2.Sw
 	}
 	for i, s := range steps {
 		ref := StepRef{phase, s.Name}
-		builtIn := (phase == "freeze" && i == 0) || (s.Type == "procedure" && s.Action == "release")
+		builtIn := (i == 0 && (phase == "freeze" || phase == "retire" || phase == "discard")) || (s.Type == "procedure" && s.Action == "release")
 		if err := e.runStep(ctx, ref, s, builtIn); err != nil {
 			p.State = Failed
 			e.Journal.Outcome = Failed
@@ -425,7 +433,7 @@ func (e *Engine) Rollback(ctx context.Context) error {
 	}
 	for pi := len(j.Phases) - 1; pi >= 0; pi-- {
 		p := &j.Phases[pi]
-		if p.Name == "rollback" || p.Name == "retire" {
+		if p.Name == "rollback" || p.Name == "retire" || p.Name == "discard" {
 			continue
 		}
 		for si := len(p.Steps) - 1; si >= 0; si-- {
@@ -469,6 +477,70 @@ func (e *Engine) Rollback(ctx context.Context) error {
 	if len(j.Rolled) == 0 {
 		j.Rolled = []string{}
 	}
+	e.record(ctx)
+	e.releaseLeases(ctx)
+	return e.save()
+}
+
+// Discarded is the outcome of a fresh run whose target was removed instead of taking over.
+const Discarded = "Discarded"
+
+// Retire runs the plan's retire steps, which remove the source: only after the run succeeded, never after a
+// rollback, and in adopt mode only once the run froze the source. It is never part of Run.
+func (e *Engine) Retire(ctx context.Context) error {
+	j := e.Journal
+	switch {
+	case j.Retired:
+		return fmt.Errorf("the run %s retired its source already", j.ID)
+	case len(j.Rolled) > 0 || j.Outcome == RolledBack || j.Outcome == Discarded:
+		return fmt.Errorf("the run %s ended %s: there is nothing to retire", j.ID, j.Outcome)
+	case j.Outcome != Succeeded:
+		return fmt.Errorf("the run %s has not succeeded (%s): run it to the end first", j.ID, j.Outcome)
+	}
+	if j.Mode == "adopt" {
+		if p := j.findPhase("freeze"); p == nil || p.State != Succeeded {
+			return fmt.Errorf("the run %s did not freeze its source: retiring it now could let it act on what the target took over", j.ID)
+		}
+	}
+	steps := PhaseSteps(e.o.Bundle.Plan, "retire")
+	if len(steps) == 0 {
+		return fmt.Errorf("the plan has no retire steps")
+	}
+	if err := e.takeLeases(ctx); err != nil {
+		return err
+	}
+	if err := e.runPhase(ctx, "retire", steps); err != nil {
+		return err
+	}
+	j.Retired, j.Outcome = true, Succeeded
+	e.record(ctx)
+	e.releaseLeases(ctx)
+	return e.save()
+}
+
+// Discard runs a fresh plan's discard steps, which remove the target instead of letting it take over; the source
+// was never touched. Never after the source was retired.
+func (e *Engine) Discard(ctx context.Context) error {
+	j := e.Journal
+	if j.Mode != "fresh" {
+		return fmt.Errorf("only a fresh run discards its target: an adopt target is the source's successor (roll back instead)")
+	}
+	if j.Retired {
+		return fmt.Errorf("the run %s retired its source: its target is all there is", j.ID)
+	}
+	steps := PhaseSteps(e.o.Bundle.Plan, "discard")
+	if len(steps) == 0 {
+		return fmt.Errorf("the plan has no discard steps")
+	}
+	if err := e.takeLeases(ctx); err != nil {
+		return err
+	}
+	if err := e.runPhase(ctx, "discard", steps); err != nil {
+		return err
+	}
+	j.Outcome = Discarded
+	end := e.o.Now().UTC()
+	j.Ended = &end
 	e.releaseLeases(ctx)
 	return e.save()
 }

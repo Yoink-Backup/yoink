@@ -30,9 +30,10 @@ All are cluster-scoped, in `backup.yoink-backup.org/v1alpha2`. The program reads
 | --- | --- |
 | `SwitchoverPlan` | One switchover: mode, source, target, repositories, bindings, object policy, data mapping and the steps of each phase |
 | `SwitchoverAction` | One reusable step: a runtime, a command, its parameters, the bindings it needs, its outputs, and optionally `check` and `undo` |
+| `Switchover` | The record of one run, which the run writes into its target when it ends: its phases and steps, who confirmed what, its outcome |
 
 A plan's phases are `provision`, `restore`, `precheck`, `freeze` (adopt only), `activate` and `verify`, which a run
-takes in order, and `retire` and `rollback`, which are commands of their own. A step is one of five types:
+takes in order, and `retire`, `rollback` and `discard` (fresh only), which are commands of their own. A step is one of five types:
 
 | Type | What runs |
 | --- | --- |
@@ -114,3 +115,18 @@ The procedure of the plan's `source.clusterState` data set receives the plan's o
 `policy` (the policy documents), `mode`, `unmatched` (`fail` by default) and `run` (the run's ID, for the stamp), and
 the step's `set` over them. With `--point <cluster-state point>.tar`, `switchover plan` runs that procedure's
 `classify` and adds the object classes, every unmatched object and every transform's changes to the review.
+
+## End a switchover
+
+- `switchover retire --plan ... --in <dir>` runs the plan's `retire` steps, which remove the source, behind their own
+  confirmation. It runs only after the run succeeded and was not rolled back, and in `adopt` mode only once the run
+  froze the source, so the source cannot act on what the target took over on its way out. Delete a cluster as a
+  whole, through its provisioning owner, never its objects one by one: their finalizers would delete external
+  resources and records.
+- `switchover discard --plan ... --in <dir>` runs a `fresh` plan's `discard` steps, which remove the target instead,
+  behind their own confirmation; the source was never touched. A discarded run, like a retired one, does not run
+  again.
+
+When a run succeeds, is rolled back or retires its source, it writes its record, a `Switchover` named after the run's
+ID, into the target with the target's API binding, so the target's console lists it under
+[**Switchovers**](reference.md). A target without the kind gets no record; the journal stays the run's record.

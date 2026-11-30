@@ -1721,6 +1721,107 @@
    "spec": {
     "captureEvery": "4h"
    }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "Switchover",
+   "metadata": {
+    "name": "20261127t090000z-m4x2",
+    "creationTimestamp": "2026-11-27T09:40:00Z"
+   },
+   "spec": {
+    "runID": "20261127t090000z-m4x2",
+    "mode": "fresh",
+    "plan": "move-to-region-b",
+    "planDigest": "sha256:5e1a",
+    "source": "west",
+    "target": "east",
+    "runBy": "oidc:operator",
+    "outcome": "RolledBack",
+    "started": "2026-11-27T09:00:00Z",
+    "ended": "2026-11-27T09:40:00Z",
+    "points": {
+     "shop/payments": "sha256:4f1d0c2a9b8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a392817065f4e"
+    },
+    "phases": [
+     {
+      "name": "provision",
+      "state": "Succeeded",
+      "steps": [
+       {
+        "name": "create-cluster",
+        "type": "action",
+        "action": "cluster-create",
+        "state": "Undone",
+        "attempts": 1,
+        "outputs": {
+         "apiServer": "https://east.example.com:6443"
+        },
+        "confirmations": [
+         {
+          "point": "before",
+          "by": "oidc:operator",
+          "at": "2026-11-27T09:01:00Z"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "name": "restore",
+      "state": "Failed",
+      "steps": [
+       {
+        "name": "cluster-state",
+        "type": "procedure",
+        "state": "Succeeded",
+        "attempts": 1
+       },
+       {
+        "name": "payments",
+        "type": "data",
+        "state": "Failed",
+        "attempts": 2,
+        "error": "restore of shop/payments: connection refused\nthe target's store did not become ready within 10m"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "Switchover",
+   "metadata": {
+    "name": "20261126t080000z-a7b3",
+    "creationTimestamp": "2026-11-26T09:00:00Z"
+   },
+   "spec": {
+    "runID": "20261126t080000z-a7b3",
+    "mode": "adopt",
+    "plan": "adopt-east",
+    "source": "east",
+    "target": "east",
+    "runBy": "oidc:operator",
+    "outcome": "Succeeded",
+    "started": "2026-11-26T08:00:00Z",
+    "ended": "2026-11-26T08:55:00Z",
+    "phases": [
+     {
+      "name": "verify",
+      "state": "Succeeded",
+      "steps": [
+       {
+        "name": "smoke",
+        "type": "action",
+        "action": "http-check",
+        "state": "Succeeded",
+        "attempts": 1
+       }
+      ]
+     }
+    ]
+   }
   }
  ],
  "logs": {

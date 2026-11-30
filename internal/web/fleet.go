@@ -113,6 +113,7 @@ func NewFleet(targets []FleetCluster, jobs Jobs) (http.Handler, error) {
 	mux.HandleFunc("GET /restores", restoresRedirect(""))
 	mux.HandleFunc("GET /runs", listing)
 	mux.HandleFunc("GET /points", listing)
+	mux.HandleFunc("GET /switchovers", serveSwitchovers(names, consoles, pages(place{Fleet: true, Clusters: names})))
 	mux.HandleFunc("GET /api/v1/status", listing)
 	mux.HandleFunc("GET /events", serveEvents(names, followers, logs))
 	mux.HandleFunc("GET /access", func(w http.ResponseWriter, r *http.Request) {

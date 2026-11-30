@@ -1,0 +1,1 @@
+- Switchover actions for OpenTofu under `procedures/switchover/opentofu`: `tofu-plan` (refuses a plan that destroys or replaces unless `allowDestroy`), `tofu-destroy-plan` and `tofu-apply-plan`, which applies exactly the plan file a planning step left as a binding output, in the OpenTofu project's image.

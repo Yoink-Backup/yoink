@@ -1,0 +1,1 @@
+- Switchover action `git-commit-and-wait` under `procedures/switchover/git`: commits a change rendered from a template to the repository a configuration manager reads (straight to its branch or for review), records the content before for an exact undo, and waits until the manager reports a commit that holds the change, in the upstream Python image that ships git.

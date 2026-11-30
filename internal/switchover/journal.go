@@ -153,7 +153,7 @@ func (p *PhaseRecord) step(name, typ string) *StepRecord {
 // changed in a phase it has not.
 func phaseDigests(b *Bundle) map[string]string {
 	out := map[string]string{}
-	for _, phase := range append(append([]string{}, Phases...), "retire", "rollback") {
+	for _, phase := range append(append([]string{}, Phases...), "retire", "rollback", "discard") {
 		raw, _ := json.Marshal(PhaseSteps(b.Plan, phase))
 		out[phase] = digest(raw)
 	}
