@@ -168,6 +168,36 @@ jobs:
       - name: the procedures
         run: go test -count=1 -v ./procedures/... ./internal/worker/ ./internal/replay/ ./internal/switchover/
 
+  # the switchover's end-to-end rig (internal/switchover/e2e): two privileged k3s clusters, PostgreSQL, an object store,
+  # a DNS server and a Git server in the runner's docker, and the design's scenarios with Argo CD against them; it runs
+  # only for changes to what a switchover runs (scripts/changed_paths.py), in about ten minutes
+  switchover-e2e:
+    runs-on: ubuntu-24.04
+    env:
+      YOINK_SWITCHOVER_E2E: "1"
+      YOINK_ENGINE: docker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # the change's files, from its base
+          fetch-depth: 0
+      - name: whether the change touches what a switchover runs
+        id: paths
+        run: >-
+          python3 scripts/changed_paths.py --output "$GITHUB_OUTPUT"
+          "${{ github.event.pull_request.base.sha || github.event.before }}"
+          internal/switchover/ internal/offline/switchover internal/replay/ procedures/cluster-state/ procedures/switchover/
+          .github/workflows/ci.yml
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        if: steps.paths.outputs.run == 'true'
+        with:
+          # the Go of the jobs' golang image
+          go-version: 1.27.4
+          cache: false
+      - name: the switchover's scenarios
+        if: steps.paths.outputs.run == 'true'
+        run: go test -count=1 -v -timeout 20m ./internal/switchover/e2e/
+
   # the store drivers against their backends' emulators (internal/store/storetest): the runner's docker pulls each by
   # digest; the emulators enforce no retention lock, which the reader checks on the real backends
   emulators:

@@ -1,0 +1,76 @@
+# Scenario 1 of the design's end-to-end tests: a fresh switchover with Argo CD. The target is built by its own Argo CD
+# from its own definition; the run restores only what nothing there makes (the shop's signing key), checks that the
+# two clusters share no external name, and verifies that nothing changed the restored objects since.
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverPlan
+metadata:
+  name: fresh-argo-cd
+spec:
+  mode: fresh
+  source:
+    cluster: source
+    apiBinding: sourceApi
+    clusterState: {dataSet: yoink/cluster-state}
+  target:
+    cluster: target
+    apiBinding: targetApi
+  repositories:
+    - {site: site-a, bucket: region-a/repo-region-a, endpoint: "http://objects:7070"}
+  bindings:
+    - {name: sourceApi, formatRef: kubernetes-api}
+    - {name: targetApi, formatRef: kubernetes-api}
+  objects:
+    policy:
+      - /procedure/policy-base.json
+      - /procedure/policy-kubernetes.json
+      - /procedure/policy-crossplane.json
+      - /procedure/policy-argo-cd.json
+      - policy-rig.yaml
+    unmatched: fail
+  phases:
+    provision:
+      steps:
+        - name: target-synced
+          type: action
+          actionRef: argo-await-synced
+          with: {timeout: 10m}
+          bind: {api: targetApi}
+          network: $(NETWORK)
+        - name: target-stores
+          type: action
+          actionRef: wait-condition
+          with: {resource: postgresql.sql.crossplane.io/databases, condition: Ready=True}
+          bind: {api: targetApi}
+          network: $(NETWORK)
+    restore:
+      steps:
+        - name: carried
+          type: procedure
+          dataSet: yoink/cluster-state
+          action: restore
+          bind: {targetWriter: targetApi}
+          network: $(NETWORK)
+    precheck:
+      steps:
+        - name: external-names
+          type: procedure
+          dataSet: yoink/cluster-state
+          action: compare
+          set: {expect: [--expect, disjoint]}
+          bind: {targetWriter: targetApi}
+          network: $(NETWORK)
+    verify:
+      steps:
+        - name: carried-intact
+          type: procedure
+          dataSet: yoink/cluster-state
+          action: verify
+          set: {checks: [--stamp-check]}
+          bind: {targetWriter: targetApi}
+          network: $(NETWORK)
+        - name: target-still-synced
+          type: action
+          actionRef: argo-await-synced
+          with: {failOn: [pendingPrune], timeout: 5m}
+          bind: {api: targetApi}
+          network: $(NETWORK)

@@ -22,6 +22,9 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/replay"
 )
 
+// K3s is the upstream k3s image of the tests' throwaway Kubernetes clusters: rancher/k3s:v1.37.1-k3s1.
+const K3s = "docker.io/rancher/k3s@sha256:8d298cb81ca94e875d31e804e5aa10b56355d1d7d95d7e1ef8a8d9239f15ada0"
+
 // Platform runs containers as the coordinator does, with its engine.
 type Platform struct {
 	t      *testing.T

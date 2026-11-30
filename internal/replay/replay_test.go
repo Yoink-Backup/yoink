@@ -27,6 +27,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/offline"
 	"github.com/Yoink-Backup/yoink/internal/procedure"
 	"github.com/Yoink-Backup/yoink/internal/replay"
+	"github.com/Yoink-Backup/yoink/internal/replay/replaytest"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 )
 
@@ -529,8 +530,8 @@ func mustJSON(t *testing.T, v any) []byte {
 func TestAReplayStartsAServicesFurtherContainersCertificatesAndCredentialFiles(t *testing.T) {
 	const ns = "yoink"
 	manifests := "../../procedures/cluster-state/manifests.yaml"
-	objs := platformDeclarations(t, manifests, ns)
-	catalog := namespacedCatalog(t, objs, ns, "cluster-state", "cluster-state-v1", nil)
+	objs := replaytest.PlatformDeclarations(t, manifests, ns)
+	catalog := replaytest.Catalog(t, objs, "region-a-cluster", ns, "cluster-state", "cluster-state-v1", nil)
 	dir := t.TempDir()
 	point := filepath.Join(dir, "point")
 	if err := os.Mkdir(point, 0o700); err != nil || os.WriteFile(filepath.Join(point, "cluster-state.tar"), []byte("stand-in"), 0o600) != nil {
