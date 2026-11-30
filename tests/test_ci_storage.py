@@ -46,3 +46,16 @@ def test_unit_caches_no_go_build_cache() -> None:
     the job was evicted while saving it, with every test passed."""
     assert "cache:" in job("unit")
     assert ".cache/go-build" not in job("unit").split("cache:")[1].split("script:")[0]
+
+
+def test_a_saved_build_cache_holds_only_what_the_job_used() -> None:
+    # vet's build cache grew with every main commit until archiving it outgrew the pod's 16Gi (2026-11-30): before the
+    # runner saves a job's cache, the entries this job neither used nor wrote leave it
+    template = job(".go")
+    assert "after_script:" in template
+    assert "python3 scripts/trim_go_cache.py" in template
+
+
+def test_unit_may_hold_the_race_detectors_links_in_memory() -> None:
+    # four parallel links of race-instrumented test binaries outgrew the runner's default 2Gi and were OOM-killed
+    assert "KUBERNETES_MEMORY_LIMIT: 8Gi" in job("unit")

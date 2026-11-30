@@ -65,6 +65,10 @@ variables:
     key: go-$CI_JOB_NAME-$CI_DEFAULT_BRANCH
     paths: [.cache/go-mod, .cache/go-build]
     policy: $GO_CACHE_POLICY
+  # the build cache the runner saves holds only what this job used or wrote: restored from main and saved again, it grew
+  # with every commit until vet's archive outgrew its 16Gi (scripts/trim_go_cache.py)
+  after_script:
+    - python3 scripts/trim_go_cache.py
 
 # the image's Python with the development lock installed by hash through the hosting's package proxy (its PIP_INDEX_URL)
 .python:
@@ -205,6 +209,9 @@ unit:
     KUBERNETES_EPHEMERAL_STORAGE_REQUEST: 11Gi
     # the race detector's build outgrew the template's 16Gi; 20Gi is the runner's maximum
     KUBERNETES_EPHEMERAL_STORAGE_LIMIT: 20Gi
+    # four parallel links of race-instrumented test binaries outgrew the runner's default 2Gi and were OOM-killed
+    KUBERNETES_MEMORY_REQUEST: 3Gi
+    KUBERNETES_MEMORY_LIMIT: 8Gi
   cache:
     key: go-$CI_JOB_NAME-$CI_DEFAULT_BRANCH
     # the modules only: archiving the race detector's build cache beside the build itself outgrew the runner's 20Gi
