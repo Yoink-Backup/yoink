@@ -306,24 +306,7 @@ func (s *objectStore) upload(ctx context.Context, name string, sealed []byte) (s
 	if err != nil {
 		return "", err
 	}
-	return s.job.putGranted(ctx, g, name, sealed)
-}
-
-// putGranted writes one sealed part with its grant and returns the version the write made.
-func (j *Job) putGranted(ctx context.Context, g store.Grant, part string, sealed []byte) (string, error) {
-	resp, err := store.Send(ctx, j.HTTP, g, sealed)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	version := ""
-	if g.VersionHeader != "" {
-		version = resp.Header.Get(g.VersionHeader)
-	}
-	if resp.StatusCode/100 != 2 || version == "" {
-		return "", fmt.Errorf("upload %s: object storage answered %d without a version", part, resp.StatusCode)
-	}
-	return version, nil
+	return s.job.upload(ctx, g, s.begin.Run, name, sealed)
 }
 
 // objectGrants has the broker grant reads of the objects' parts by version, in batches it takes, and decodes the

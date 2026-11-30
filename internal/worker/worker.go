@@ -10,7 +10,6 @@ package worker
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
@@ -57,18 +56,6 @@ func at(name string, err error) error {
 	return step{name, err}
 }
 
-func (j *Job) put(ctx context.Context, g store.Grant, body []byte) error {
-	resp, err := store.Send(ctx, j.HTTP, g, body)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("object storage answered %d", resp.StatusCode)
-	}
-	return nil
-}
-
 // uploader uploads the objects of the run begin began, each with its own grant.
 func (j *Job) uploader(begin broker.BeginAnswer) func(context.Context, string, []byte) error {
 	return func(ctx context.Context, name string, body []byte) error {
@@ -78,8 +65,8 @@ func (j *Job) uploader(begin broker.BeginAnswer) func(context.Context, string, [
 		if err := j.Broker.Post(ctx, "/v1/upload", req, &g, answerLimit); err != nil {
 			return err
 		}
-		if err := j.put(ctx, g, body); err != nil {
-			return fmt.Errorf("upload %s: %w", name, err)
+		if _, err := j.upload(ctx, g, begin.Run, name, body); err != nil {
+			return err
 		}
 		return nil
 	}

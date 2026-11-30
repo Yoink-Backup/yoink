@@ -1,0 +1,1 @@
+- A seal sends an object again when object storage answers 408, 429 or 5xx or the connection is lost, after a growing pause, instead of failing the run; a create-only upload that answers 412 after such an attempt counts as written only if the broker finds the object with the body's size and SHA-256 (`POST /v1/written`).

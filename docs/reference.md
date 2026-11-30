@@ -314,11 +314,14 @@ each. It answers:
 | `POST /v1/upload` | for a seal: one presigned PUT of a part or the manifest under the data set's place in the in-region repository (an object part of the point's object sets in the objects repository), signing `x-amz-checksum-sha256` and `If-None-Match: *`, never `Content-MD5`; only for a run of the last day |
 | `POST /v1/uploads` | for a seal: the same grants for up to 64 objects of the run in one request, which the seal asks for its chunks and its object sets' parts and records a batch at a time |
 | `POST /v1/stored` | for a seal of its current run: for up to 64 derived object IDs, each one's record in the objects repository, or whether its first part exists without one, and the namespace's key, which opens the records |
+| `POST /v1/written` | for a seal of its current run: whether an object it uploaded exists with the given size and SHA-256 (the backend's stored checksum, or the object read back), and its version: a create-only upload that answered 412 after an attempt whose answer was lost, which then counts as written |
 | `POST /v1/read` | for a seal its data set's newest point, whose chunks and object sets it may reuse; for a fetch the point an open `Restore` names: the manifest, a presigned GET per part and the namespace's key |
 | `POST /v1/objects` | for a fetch: a presigned GET per part of the chunks and objects the point its open `Restore` names references, in the objects repository (`--object-bucket`), by version, and the namespace's key |
 
 The broker signs nothing for the second region. The seal encrypts each part of the point before it leaves the namespace,
-uploads it and writes the manifest last. No tool's output is printed or recorded, since it may quote data.
+uploads it and writes the manifest last. An upload that object storage answers 408, 429 or 5xx, or whose connection is
+lost, is sent again after a growing pause (six attempts); a 412 to such a retry counts as written only if
+`POST /v1/written` finds the object with the body's size and SHA-256. No tool's output is printed or recorded, since it may quote data.
 `yoink install <path>` copies the program into a volume, so a step's tool image runs it.
 
 ## The copier and the age reader

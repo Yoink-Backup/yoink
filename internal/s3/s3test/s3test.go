@@ -86,6 +86,9 @@ type Server struct {
 	// Refuse, when set, answers 403 to the requests it names (method, bucket, key): an object a test makes unreadable.
 	Refuse       func(method, bucket, key string) bool
 	RefuseStatus int // HTTP status for a refused fixture request, default 403
+	// Interrupt, when set, answers the status it returns (0: none) to the request it names instead of the request's
+	// own answer: done says whether the request takes effect first, as a write whose answer is lost does.
+	Interrupt func(method, bucket, key string) (status int, done bool)
 	// Creators are the keys that may create buckets, in CreateRegion, each owning what it creates with every right.
 	Creators     map[string]bool
 	CreateRegion string
@@ -267,6 +270,20 @@ func (s *Server) createBucket(w http.ResponseWriter, r *http.Request, name strin
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.Interrupt != nil {
+		name, key := s3.PathKey(r.URL)
+		if status, done := s.Interrupt(r.Method, name, key); status != 0 {
+			if done {
+				s.handle(httptest.NewRecorder(), r)
+			}
+			fail(w, status, http.StatusText(status))
+			return
+		}
+	}
+	s.handle(w, r)
+}
+
+func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	s.Methods[r.Method]++
 	name, key := s3.PathKey(r.URL)
 	b := s.Buckets[name]
