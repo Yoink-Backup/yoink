@@ -296,6 +296,17 @@ def seed(store: Store) -> None:
     a("", "secrets", {"metadata": meta("sa-token", "app"), "type": "kubernetes.io/service-account-token", "data": {}})
     a("", "configmaps", {"metadata": meta("kube-root-ca.crt", "app"), "data": {"ca.crt": "x"}})
     a("", "configmaps", {"metadata": meta("settings", "other"), "data": {"k": "v"}})
+    # owned by a Namespace that exists already in a restore's target
+    a(
+        "",
+        "configmaps",
+        {
+            "metadata": meta(
+                "ns-owned", "app", ownerReferences=[{"apiVersion": "v1", "kind": "Namespace", "name": "app", "uid": "old--app"}]
+            ),
+            "data": {"k": "v"},
+        },
+    )
     a(
         "",
         "services",
@@ -635,10 +646,14 @@ def test_exclusions_of_the_platform_and_of_a_namespace_reach_only_as_far_as_they
     assert excluded["namespaceRules"] == {
         "app": sorted(["core/configmaps", "core/secrets/db", "core/secrets/data-conn", "core/namespaces/app"])
     }
-    assert excluded["byNamespace"] == ["core/configmaps/app/cache", "core/secrets/app/db"]
+    assert excluded["byNamespace"] == ["core/configmaps/app/cache", "core/configmaps/app/ns-owned", "core/secrets/app/db"]
     assert excluded["byLabel"] == ["core/configmaps/other/tmp"]
     assert excluded["regenerated"] == {"core/configmaps": 1, "core/secrets": 1, "apps/replicasets": 1}
     # a restore shows what the point left out
     for turl, _ in serve(Store(RESOURCES)):
         archive = capture(url, "--force-include", "core/secrets@managed")
-        assert restore(turl, archive)["excluded"]["byNamespace"] == ["core/configmaps/app/cache", "core/secrets/app/db"]
+        assert restore(turl, archive)["excluded"]["byNamespace"] == [
+            "core/configmaps/app/cache",
+            "core/configmaps/app/ns-owned",
+            "core/secrets/app/db",
+        ]

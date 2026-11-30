@@ -724,10 +724,12 @@ def contains(live: Any, expected: Any) -> bool:
 
 def verify(api: API, items: list[Item], report: dict[str, Any], pauses: list[Pause], holds: list[Hold]) -> list[str]:
     created = set(report.get("created") or [])
+    # an owner that existed already maps to its live UID as in the restore, so its dependents keep their reference
+    existing = set(report.get("existing") or [])
     problems = list(report.get("failed") or {})
     uids: dict[str, str] = {}
     for _, item in plan(items, []):
-        if item.ref not in created:
+        if item.ref not in created and item.ref not in existing:
             continue
         try:
             live = api.get(item.res.path(item.namespace, item.name))
@@ -736,6 +738,8 @@ def verify(api: API, items: list[Item], report: dict[str, Any], pauses: list[Pau
             continue
         if item.uid:
             uids[item.uid] = live["metadata"]["uid"]
+        if item.ref not in created:
+            continue
         expected = prepared(item, uids, pauses, holds)
         parts = ("data", "stringData", "binaryData", "spec", "rules", "roleRef", "subjects", "type")
         problems.extend(f"{item.ref}: {p} differs" for p in parts if p in expected and not contains(live.get(p), expected[p]))
