@@ -806,6 +806,9 @@ runtime's upstream image, by digest, through the program's `procedure-step`, wit
 `/bindings/<name>/` and its environment, as the cluster's step user (65532) on a read-only root file system without
 capabilities. Steps that share a Pod in the cluster share their `/tmp`. It needs podman (preferred) or docker; nothing
 else of the platform.
+The containers run the program itself (or `--worker`), so it must be a static Linux build: a release binary,
+`scripts/build_release.py`, or `CGO_ENABLED=0 go build`. A cgo build fails its first step with `exec container process
+... /tools/yoink: No such file or directory`.
 
 ```shell
 yoink --offline restore <namespace>/<data set> $stores --bucket region-a/<bucket> --to <dir on an encrypted disk>
