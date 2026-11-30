@@ -25,7 +25,7 @@ func (r *Runner) createOrGetJob(ctx context.Context, want *batch.Job, ownerUID a
 			if nodeErr != nil {
 				return nil, nodeErr
 			}
-			want.Spec.Template.Spec.Affinity = preferNode(node)
+			preferNode(&want.Spec.Template.Spec, node)
 		}
 		job, err = jobs.Create(ctx, want, metav1.CreateOptions{})
 		if apierrors.IsAlreadyExists(err) {
@@ -76,12 +76,20 @@ func (r *Runner) runVolumeNode(ctx context.Context, namespace, run, claim string
 	return newest.Spec.NodeName, nil
 }
 
-// preferNode is an affinity for the node of this name, a preference only: a Pod that cannot run there runs elsewhere.
-func preferNode(node string) *core.Affinity {
+// preferNode adds to a Pod's affinity a preference for the node of this name, a preference only: a Pod that cannot run
+// there runs elsewhere. What the Pod requires already, a zone for one, stays: a preference never loosens a requirement.
+func preferNode(spec *core.PodSpec, node string) {
 	if node == "" {
-		return nil
+		return
 	}
-	return &core.Affinity{NodeAffinity: &core.NodeAffinity{PreferredDuringSchedulingIgnoredDuringExecution: []core.PreferredSchedulingTerm{{
+	if spec.Affinity == nil {
+		spec.Affinity = &core.Affinity{}
+	}
+	if spec.Affinity.NodeAffinity == nil {
+		spec.Affinity.NodeAffinity = &core.NodeAffinity{}
+	}
+	a := spec.Affinity.NodeAffinity
+	a.PreferredDuringSchedulingIgnoredDuringExecution = append(a.PreferredDuringSchedulingIgnoredDuringExecution, core.PreferredSchedulingTerm{
 		Weight: 100, Preference: core.NodeSelectorTerm{MatchFields: []core.NodeSelectorRequirement{{Key: "metadata.name", Operator: core.NodeSelectorOpIn, Values: []string{node}}}},
-	}}}}
+	})
 }
