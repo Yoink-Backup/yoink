@@ -106,7 +106,7 @@ The platform asks five things of a backend, which each driver declares as its ca
 | A checksum the backend verifies on upload | A part arrives as sealed | `x-amz-checksum-sha256` | `Content-MD5` (Azure verifies no SHA-256) | `x-goog-hash: md5=` (no SHA-256 either) |
 | Versions | A restore reads an object part by its version | Bucket versioning, which Object Lock requires | Blob versioning, which version-level immutability requires | Generations, with Object Versioning on |
 | Largest object of one write | Parts are at most 32 MiB | 5 GiB | 5000 MiB | 5 TiB |
-| The copier's streamed copy | An object moves without being held | Streamed under the source's SHA-256, which the store verifies | Block by block, each under its MD5, committed once the whole matches the SHA-256 | Held whole (at most 256 MiB), checked against the SHA-256, written under its MD5 |
+| The copier's streamed copy | An object moves without being held | Streamed under the source's SHA-256, which the store verifies | Block by block, each under its MD5, committed once the whole matches the SHA-256 | A resumable upload in chunks of 8 MiB, its last chunk sent once the whole matches the SHA-256, with the whole's MD5 |
 
 A BackupStore's `immutability.mechanism` must be its driver's (`s3ObjectLock`, `azureVersionImmutability`,
 `gcsObjectRetention`), only the
@@ -254,7 +254,7 @@ data actions:
 | The copier | `blobs/read` on the containers it reads from, `blobs/add/action` and `blobs/write` on the copies' containers |
 | The age reader, the catalog, the restore identity | `blobs/read` (versions included) |
 
-None of them has `blobs/delete`, `immutableStorage/runAsSuperUser` or any action on the container or its immutability
+None of them has `blobs/delete` on a repository, `immutableStorage/runAsSuperUser` or any action on the container or its immutability
 policy. A locked policy cannot be shortened or removed by anyone, these identities included, and a container that holds
 a locked version cannot be deleted. An account key, by contrast, controls the whole account: whoever holds it can
 create containers, change their settings and delete everything the lock does not yet hold. Use `credential:
@@ -269,7 +269,7 @@ granted a custom role on the site's bucket alone (an IAM condition or a bucket-l
 | The copier | `storage.objects.get` and `storage.objects.list` where a copy reads from, `storage.objects.create` and `storage.objects.list` on the copies' buckets |
 | The age reader, the catalog, the restore identity | `storage.objects.get`, `storage.objects.list` |
 
-None of them has `storage.objects.delete`, `storage.objects.setRetention`, `storage.objects.overrideUnlockedRetention`
+None of them has `storage.objects.delete` on a repository, `storage.objects.setRetention`, `storage.objects.overrideUnlockedRetention`
 or any `storage.buckets.*` permission. A `COMPLIANCE` retention can be extended but neither shortened nor removed by
 anyone. Create the bucket with object retention enabled (only its creation can) and Object Versioning on; a locked
 bucket retention policy of the store's days besides is a floor that holds even an object written without a lock.
@@ -290,7 +290,7 @@ repository reads stored versions too, since the objects repository's parts are r
 | The age reader | every repository it measures, in each region | `GetObject`, `GetObjectVersion`, `ListBucket` |
 | The catalog (`yoink api`'s RecoveryPoints) | every repository, in each region | `GetObject`, `GetObjectVersion`, `ListBucket` |
 | The restore identity (`--offline restore`) | every repository, in each region | `GetObject`, `GetObjectVersion`, `ListBucket` |
-| The archive API (`yoink api`'s StepLogs) | the cluster's log bucket only | `PutObject`, `GetObject`, `ListBucket`, `DeleteObject` |
+| The archive API (`yoink api`'s StepLogs) | the cluster's log bucket only, on any driver (Azure `blobs/read`, `blobs/write`, `blobs/delete`; Google Cloud Storage `storage.objects.create`, `get`, `list`, `delete`) | `PutObject`, `GetObject`, `ListBucket`, `DeleteObject` |
 
 The broker's presigned requests act with the broker's key, so a seal's upload and a fetch's read of an object part
 need the broker's actions above: a fetch without `GetObjectVersion` on the objects repository fails its materialize
@@ -322,8 +322,8 @@ The broker names its in-region repositories' backend by `--driver` (default `s3`
 `--region` (the capture site, whose directory of `--key-dir` holds its key, and for `s3` the region it signs for), with
 `--path-style` for an `s3` store addressed by path and `--account-key` for an `azureBlob` store with an account key;
 the copier and the age reader take each store's driver, endpoint, region and addressing from its `BackupStore`. The
-archive API reads a region's repositories by `--driver <region>=<driver>` and `--account-key <region>` at the region's
-`--s3-endpoint`; its log bucket is an S3 bucket.
+archive API reads a site's repositories by `--driver <site>=<driver>` and `--account-key <site>` at the endpoint of the
+site's region, and its log bucket, which may lie on any driver, at `--log-site` (default: `--region`).
 
 The copier, the age reader and the drills follow the administrator's placement (`internal/placement`), which they read
 from the API server on every pass, so a changed plan needs no restart: each `BackupTier` names a `BackupPlan`, whose
@@ -470,7 +470,7 @@ Every identity's `--key-dir` (and `yoink api`'s `--catalog-key-dir`) holds one d
 each with the files `access_key` and `secret_key`: a directory per site of the plans (`<key-dir>/site-a/`,
 `<key-dir>/site-b/`; the broker's writer only its `--site`'s, the capture site; the archive API's catalog one per site of
 its `--points`, whose region `--site <site>=<region>` names), while `--log-key-dir` holds the log bucket's key in the
-directory of its `--region`, and for an archive bucket or snapshot repository whose source another key reads, the directory its
+directory of its `--log-site`, and for an archive bucket or snapshot repository whose source another key reads, the directory its
 `sourceSite` names (default: the capture site's). The hosting composes each site's key as its object storage needs it,
 and the program uses it as it is, read at every use, so a rotated key needs no restart. A Kubernetes Secret mounted with
 `items` (`path: site-a/access_key`) gives that layout.
@@ -1074,7 +1074,8 @@ backup run's point in the cluster's repositories.
   --site site-a=region-a --site site-b=region-b --s3-endpoint region-a=<base URL> --s3-endpoint region-b=<base URL>
   --log-key-dir <dir> --catalog-key-dir <dir> --tls-cert-file <cert> --tls-private-key-file <key>`, every region's object
   storage named by `--s3-endpoint` (`--s3-path-style` for one that addresses buckets by path), with the log bucket's key
-  in `--log-key-dir`, a directory of its `--region` with the files `access_key` and `secret_key`, and the catalog
+  in `--log-key-dir`, a directory of its `--log-site` (default: `--region`) with the key files of that site's driver
+  (`--driver <site>=<driver>`; the bucket lies in `--region`), and the catalog
   identity's in `--catalog-key-dir`, one such directory per site, named after it; both are read at every use, so a
   rotated key needs no restart, and no key comes from the environment; the delegation flags are
   the Kubernetes API server library's (`--authentication-kubeconfig`, `--requestheader-*`, …), which default to the

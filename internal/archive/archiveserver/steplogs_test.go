@@ -131,11 +131,11 @@ func TestALogGoesWithoutBeingRead(t *testing.T) {
 		}
 	}
 	other, _ := age.GenerateX25519Identity()
-	r := &StepLogREST{Store: archive.Store{Client: store.Client, Bucket: store.Bucket, Identity: other}}
+	r := &StepLogREST{Store: archive.Store{Open: store.Open, Identity: other}}
 	if _, _, err := r.Delete(in("shop"), archive.Name("uid-1", "capture-1", "a"), nil, &metav1.DeleteOptions{}); err != nil {
 		t.Fatalf("a log of another identity: %v", err)
 	}
-	if err := srv.Client("region-a", "logs").Delete(context.Background(), store.Bucket, "logs/shop/uid-1/capture-1/b.age"); err != nil {
+	if err := srv.Client("region-a", "logs").Delete(context.Background(), archivetest.Bucket, "logs/shop/uid-1/capture-1/b.age"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.DeleteCollection(in("shop"), nil, &metav1.DeleteOptions{}, &metainternalversion.ListOptions{}); err != nil {

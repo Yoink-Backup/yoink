@@ -57,7 +57,7 @@ func TestAStepLogIsKeptEncryptedInItsRunsPlace(t *testing.T) {
 		t.Fatalf("another namespace's log is not found: %v", err)
 	}
 	other, _ := age.GenerateX25519Identity()
-	if _, err := (archive.Store{Client: store.Client, Bucket: store.Bucket, Identity: other}).Get(ctx, "shop", shop[0].Name); err == nil {
+	if _, err := (archive.Store{Open: store.Open, Identity: other}).Get(ctx, "shop", shop[0].Name); err == nil {
 		t.Fatal("another identity reads the log")
 	}
 	if err := store.Delete(ctx, "shop", shop[0].Name); err != nil {

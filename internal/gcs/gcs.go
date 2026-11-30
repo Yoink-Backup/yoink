@@ -238,8 +238,12 @@ func encodeQuery(q url.Values) string {
 }
 
 // lockHeaders are the lock a write sets: compliance until the write's latest moment plus the store's days, so the lock
-// never ends before its write plus the days and outlasts it by at most margin.
+// never ends before its write plus the days and outlasts it by at most margin; none for a bucket of no days (a log
+// bucket, whose objects the platform removes).
 func (b *Bucket) lockHeaders(margin time.Duration) map[string]string {
+	if b.cfg.Days <= 0 {
+		return map[string]string{}
+	}
 	return map[string]string{
 		HeaderLockMode:  store.Compliance,
 		HeaderLockUntil: b.now().Add(margin).AddDate(0, 0, b.cfg.Days).Format(time.RFC3339),
@@ -276,6 +280,19 @@ func generation(version string) url.Values {
 	return url.Values{"generation": {version}}
 }
 
+// Delete removes an object's live generation; an object that is gone counts as removed.
+func (b *Bucket) Delete(ctx context.Context, key string) error {
+	resp, err := b.do(ctx, http.MethodDelete, key, nil, nil, nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 && resp.StatusCode != http.StatusNotFound {
+		return errorOf("delete "+key, resp)
+	}
+	return nil
+}
+
 // Get reads an object (a generation of it), at most limit bytes, under its listing's ETag unless tag is empty.
 func (b *Bucket) Get(ctx context.Context, key, version, tag string, limit int64) ([]byte, error) {
 	var headers map[string]string
@@ -307,27 +324,126 @@ func (b *Bucket) OpenChecked(ctx context.Context, key string) (io.ReadCloser, in
 	return resp.Body, resp.ContentLength, "", nil
 }
 
-// MaxStream is the largest object PutStream writes: it holds the object, since the XML API takes the MD5 it verifies
-// only with the request and takes no precondition on a multipart upload.
-const MaxStream = 256 << 20
+// chunkSize is how much of a streamed object one request of a resumable upload carries, and so all the driver holds of
+// it at once: a multiple of 256 KiB, as the service requires of every chunk but the last.
+const chunkSize = 8 << 20
 
-// PutStream writes an object of size bytes from body under checksum, its SHA-256: it reads the object whole (at most
-// MaxStream), checks the SHA-256 and writes it as Put does, under the MD5 the service verifies.
+// PutStream writes an object of size bytes as it reads body, without holding it, as a resumable upload: its initiation
+// carries the conditional create and the lock, each chunk goes as it is read, and the last one, which completes the
+// object, goes only once the whole's SHA-256 is checksum, with the whole's MD5 for the service to verify; an upload
+// whose bytes do not match is cancelled, so no object comes of it.
 func (b *Bucket) PutStream(ctx context.Context, key string, body io.Reader, size int64, checksum string, ifAbsent bool) (string, error) {
-	if size > MaxStream {
-		return "", fmt.Errorf("put %s: %d bytes, more than the %d the gcs driver streams", key, size, MaxStream)
+	headers := b.lockHeaders(time.Minute)
+	headers["x-goog-resumable"] = "start"
+	if ifAbsent {
+		headers["x-goog-if-generation-match"] = "0"
 	}
-	data, err := store.ReadLimited(body, size)
+	resp, err := b.do(ctx, http.MethodPost, key, nil, nil, headers)
 	if err != nil {
 		return "", err
 	}
-	if int64(len(data)) != size {
-		return "", fmt.Errorf("put %s: read %d bytes, not %d", key, len(data), size)
+	resp.Body.Close()
+	if resp.StatusCode/100 != 2 || resp.Header.Get("Location") == "" {
+		return "", &store.Error{Op: "put " + key, Status: resp.StatusCode}
 	}
-	if store.Checksum(data) != checksum {
-		return "", &store.Error{Op: "put " + key, Status: http.StatusBadRequest, Code: "BadDigest"}
+	session := resp.Header.Get("Location")
+	cancel := func() {
+		req, err := http.NewRequestWithContext(context.WithoutCancel(ctx), http.MethodDelete, session, nil)
+		if err == nil {
+			if resp, err := b.cfg.HTTP.Do(req); err == nil {
+				resp.Body.Close()
+			}
+		}
 	}
-	return b.Put(ctx, key, data, ifAbsent)
+	whole, wholeMD5 := sha256.New(), md5.New()
+	current, next := make([]byte, chunkSize), make([]byte, chunkSize)
+	n, err := io.ReadFull(body, current)
+	var offset int64
+	for {
+		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+			cancel()
+			return "", err
+		}
+		chunk := current[:n]
+		whole.Write(chunk)
+		wholeMD5.Write(chunk)
+		// read ahead, so the chunk that completes the object is known before it is sent
+		m := 0
+		var nextErr error
+		if err == nil {
+			m, nextErr = io.ReadFull(body, next)
+		}
+		last := err != nil || m == 0
+		if !last {
+			if code, err := b.chunk(ctx, session, chunk, offset, -1, ""); err != nil || code != http.StatusPermanentRedirect {
+				cancel()
+				return "", chunkError(key, code, err)
+			}
+			offset += int64(len(chunk))
+			current, next, n, err = next, current, m, nextErr
+			continue
+		}
+		total := offset + int64(len(chunk))
+		if total != size {
+			cancel()
+			return "", fmt.Errorf("put %s: read %d bytes, not %d", key, total, size)
+		}
+		if base64.StdEncoding.EncodeToString(whole.Sum(nil)) != checksum {
+			cancel()
+			return "", &store.Error{Op: "put " + key, Status: http.StatusBadRequest, Code: "BadDigest"}
+		}
+		resp, err := b.send(ctx, session, chunk, offset, total, "md5="+base64.StdEncoding.EncodeToString(wholeMD5.Sum(nil)))
+		if err != nil {
+			cancel()
+			return "", err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode/100 != 2 {
+			return "", errorOf("put "+key, resp)
+		}
+		return resp.Header.Get(HeaderGeneration), nil
+	}
+}
+
+// chunk sends one chunk that does not complete the upload and answers its status.
+func (b *Bucket) chunk(ctx context.Context, session string, data []byte, offset, total int64, hash string) (int, error) {
+	resp, err := b.send(ctx, session, data, offset, total, hash)
+	if err != nil {
+		return 0, err
+	}
+	resp.Body.Close()
+	return resp.StatusCode, nil
+}
+
+// send sends a chunk of a resumable upload to its session (which needs no signature: it is the upload's own grant);
+// total -1 for a chunk that does not complete it.
+func (b *Bucket) send(ctx context.Context, session string, data []byte, offset, total int64, hash string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, session, bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	req.ContentLength = int64(len(data))
+	of := "*"
+	if total >= 0 {
+		of = strconv.FormatInt(total, 10)
+	}
+	switch {
+	case len(data) == 0:
+		req.Header.Set("Content-Range", "bytes */"+of)
+	default:
+		req.Header.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%s", offset, offset+int64(len(data))-1, of))
+	}
+	if hash != "" {
+		req.Header.Set("x-goog-hash", hash)
+	}
+	return b.cfg.HTTP.Do(req)
+}
+
+func chunkError(key string, code int, err error) error {
+	if err != nil {
+		return err
+	}
+	return &store.Error{Op: "put " + key, Status: code}
 }
 
 // Open streams an object (a generation of it).

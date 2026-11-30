@@ -318,3 +318,34 @@ func Run(t *testing.T, b Backend) {
 		}
 	})
 }
+
+// RunRemover runs the checks of a store whose driver removes objects (store.Remover), against a bucket that locks
+// nothing: a removed object is gone, and one that was gone already counts as removed.
+func RunRemover(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	r, ok := s.(store.Remover)
+	if !ok {
+		t.Fatalf("the %s driver removes no object", s.Capabilities().Driver)
+	}
+	if _, err := s.Put(ctx, "logs/a.json", []byte("a"), false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Put(ctx, "logs/a.json", []byte("b"), false); err != nil {
+		t.Fatalf("an unconditional write over an object: %v", err)
+	}
+	if got, _ := s.Get(ctx, "logs/a.json", "", "", 1<<10); string(got) != "b" {
+		t.Fatalf("the object reads %q after an unconditional write", got)
+	}
+	if err := r.Delete(ctx, "logs/a.json"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Head(ctx, "logs/a.json", ""); store.StatusOf(err) != http.StatusNotFound {
+		t.Fatalf("a removed object: %v", err)
+	}
+	if objects, _ := s.List(ctx, "logs/"); len(objects) != 0 {
+		t.Fatalf("a removed object is listed: %v", objects)
+	}
+	if err := r.Delete(ctx, "logs/never"); err != nil {
+		t.Fatalf("removing an object that is gone: %v", err)
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/xml"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -36,16 +37,20 @@ type Object struct {
 // Server is the stand-in, path-style: <URL>/<bucket>/<key>.
 type Server struct {
 	*httptest.Server
-	mu      sync.Mutex
-	secrets map[string]string               // HMAC key ID => secret
-	buckets map[string]map[string][]*Object // bucket => key => generations, oldest first
-	next    int64
-	Now     func() time.Time
+	mu        sync.Mutex
+	secrets   map[string]string               // HMAC key ID => secret
+	buckets   map[string]map[string][]*Object // bucket => key => generations, oldest first
+	uploads   map[string]*upload              // a resumable upload's ID => its upload
+	uploadIDs int                             // the last resumable upload's ID
+	// ChunkBytes is the largest chunk a resumable upload sent, so a test can bound what its client held at once.
+	ChunkBytes int
+	next       int64
+	Now        func() time.Time
 }
 
 // New starts a stand-in with HMAC keys and buckets with object retention enabled.
 func New(secrets map[string]string, buckets ...string) *Server {
-	s := &Server{secrets: secrets, buckets: map[string]map[string][]*Object{}, next: 1700000000000000, Now: time.Now}
+	s := &Server{secrets: secrets, buckets: map[string]map[string][]*Object{}, uploads: map[string]*upload{}, next: 1700000000000000, Now: time.Now}
 	for _, b := range buckets {
 		s.buckets[b] = map[string][]*Object{}
 	}
@@ -137,7 +142,19 @@ func (s *Server) authorized(r *http.Request) bool {
 	return gcs.Signature(secret, when, canonical) == signature
 }
 
+// upload is a resumable upload's session: its object, the headers its initiation carried, and what it received.
+type upload struct {
+	bucket, key string
+	headers     http.Header
+	body        []byte
+}
+
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
+	if id := r.URL.Query().Get("upload_id"); id != "" {
+		// a resumable upload's session URI is its own grant: no signature
+		s.resume(w, r, id)
+		return
+	}
 	if !s.authorized(r) {
 		fail(w, http.StatusForbidden, "SignatureDoesNotMatch")
 		return
@@ -156,8 +173,22 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.Method {
+	case http.MethodPost:
+		if r.Header.Get("x-goog-resumable") != "start" {
+			fail(w, http.StatusBadRequest, "InvalidArgument")
+			return
+		}
+		if m := r.Header.Get("x-goog-if-generation-match"); m == "0" && find(bucket[key], "") != nil {
+			fail(w, http.StatusPreconditionFailed, "PreconditionFailed")
+			return
+		}
+		s.uploadIDs++
+		id := strconv.Itoa(s.uploadIDs)
+		s.uploads[id] = &upload{bucket: bucketName, key: key, headers: r.Header.Clone()}
+		w.Header().Set("Location", s.URL+"/"+bucketName+"/"+key+"?upload_id="+id)
+		w.WriteHeader(http.StatusCreated)
 	case http.MethodPut:
-		s.put(w, r, bucket, key)
+		s.put(w, bucket, key, r.Header, readAll(r))
 	case http.MethodGet, http.MethodHead:
 		o := find(bucket[key], r.URL.Query().Get("generation"))
 		if o == nil {
@@ -181,6 +212,18 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			_, _ = w.Write(o.Body)
 		}
+	case http.MethodDelete:
+		o := find(bucket[key], "")
+		if o == nil {
+			fail(w, http.StatusNotFound, "NoSuchKey")
+			return
+		}
+		if o.LockMode != "" && s.Now().Before(o.LockUntil) {
+			fail(w, http.StatusForbidden, "ObjectUnderActiveRetention")
+			return
+		}
+		o.Live = false
+		w.WriteHeader(http.StatusNoContent)
 	default:
 		fail(w, http.StatusMethodNotAllowed, "MethodNotAllowed")
 	}
@@ -200,18 +243,68 @@ func etag(body []byte) string {
 	return `"` + hex.EncodeToString(sum[:]) + `"`
 }
 
-func (s *Server) put(w http.ResponseWriter, r *http.Request, bucket map[string][]*Object, key string) {
+func readAll(r *http.Request) []byte {
 	body := make([]byte, 0, r.ContentLength)
 	buf := make([]byte, 32<<10)
 	for {
 		n, err := r.Body.Read(buf)
 		body = append(body, buf[:n]...)
 		if err != nil {
-			break
+			return body
 		}
 	}
+}
+
+// resume takes a chunk of a resumable upload, or its cancellation; the chunk that completes the object writes it as a
+// PUT with the initiation's headers would, checking the final request's x-goog-hash.
+func (s *Server) resume(w http.ResponseWriter, r *http.Request, id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u, ok := s.uploads[id]
+	if !ok {
+		fail(w, http.StatusNotFound, "NoSuchUpload")
+		return
+	}
+	if r.Method == http.MethodDelete {
+		delete(s.uploads, id)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	chunk := readAll(r)
+	s.ChunkBytes = max(s.ChunkBytes, len(chunk))
+	var first, last, total int64 = 0, -1, -1
+	rng := strings.TrimPrefix(r.Header.Get("Content-Range"), "bytes ")
+	span, of, _ := strings.Cut(rng, "/")
+	if of != "*" {
+		total, _ = strconv.ParseInt(of, 10, 64)
+	}
+	if span != "*" {
+		a, b, _ := strings.Cut(span, "-")
+		first, _ = strconv.ParseInt(a, 10, 64)
+		last, _ = strconv.ParseInt(b, 10, 64)
+	}
+	if first != int64(len(u.body)) || last-first+1 != int64(len(chunk)) {
+		fail(w, http.StatusBadRequest, "InvalidRange")
+		return
+	}
+	u.body = append(u.body, chunk...)
+	if total < 0 || int64(len(u.body)) != total {
+		w.Header().Set("Range", fmt.Sprintf("bytes=0-%d", len(u.body)-1))
+		w.WriteHeader(http.StatusPermanentRedirect)
+		return
+	}
+	delete(s.uploads, id)
+	headers := u.headers.Clone()
+	headers.Del("x-goog-hash")
+	if h := r.Header.Get("x-goog-hash"); h != "" {
+		headers.Set("x-goog-hash", h)
+	}
+	s.put(w, s.buckets[u.bucket], u.key, headers, u.body)
+}
+
+func (s *Server) put(w http.ResponseWriter, bucket map[string][]*Object, key string, header http.Header, body []byte) {
 	live := find(bucket[key], "")
-	if m := r.Header.Get("x-goog-if-generation-match"); m == "0" && live != nil {
+	if m := header.Get("x-goog-if-generation-match"); m == "0" && live != nil {
 		fail(w, http.StatusPreconditionFailed, "PreconditionFailed")
 		return
 	}
@@ -219,7 +312,7 @@ func (s *Server) put(w http.ResponseWriter, r *http.Request, bucket map[string][
 		fail(w, http.StatusForbidden, "ObjectUnderActiveRetention")
 		return
 	}
-	for _, part := range strings.Split(r.Header.Get("x-goog-hash"), ",") {
+	for _, part := range strings.Split(header.Get("x-goog-hash"), ",") {
 		if want, ok := strings.CutPrefix(strings.TrimSpace(part), "md5="); ok {
 			sum := md5.Sum(body)
 			if want != base64.StdEncoding.EncodeToString(sum[:]) {
@@ -230,7 +323,7 @@ func (s *Server) put(w http.ResponseWriter, r *http.Request, bucket map[string][
 	}
 	o := &Object{Body: body, Generation: s.next, Modified: s.Now().UTC(), Live: true}
 	s.next++
-	mode, until := r.Header.Get(gcs.HeaderLockMode), r.Header.Get(gcs.HeaderLockUntil)
+	mode, until := header.Get(gcs.HeaderLockMode), header.Get(gcs.HeaderLockUntil)
 	if (mode == "") != (until == "") {
 		fail(w, http.StatusBadRequest, "InvalidArgument")
 		return

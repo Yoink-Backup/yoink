@@ -416,6 +416,19 @@ func (c *Container) grant(ctx context.Context, method, key, version, permissions
 	return store.Grant{Method: method, URL: c.blobURL(key, q), Headers: sent, Expires: expiry, VersionHeader: HeaderVersionID}, nil
 }
 
+// Delete removes a blob's current version; a blob that is gone counts as removed.
+func (c *Container) Delete(ctx context.Context, key string) error {
+	resp, err := c.do(ctx, http.MethodDelete, c.blobURL(key, nil), nil, nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 && resp.StatusCode != http.StatusNotFound {
+		return errorOf("delete "+key, resp)
+	}
+	return nil
+}
+
 // Create makes the container; one that exists already counts as made. A hosting provisions its containers with their
 // immutability policies; the platform calls this only to set up an emulator's.
 func (c *Container) Create(ctx context.Context) error {

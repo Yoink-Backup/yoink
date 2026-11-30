@@ -68,6 +68,15 @@ func TestAContainerIsAStoreWithAnAccountKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	storetest.Run(t, storetest.Backend{Store: c, HTTP: http.DefaultClient})
+	logs, err := azblob.New(azblob.Config{Endpoint: base + "/" + devAccount, Container: "logs", AccountKey: true,
+		Key: store.Credentials{AccessKey: devAccount, SecretKey: devKey}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := logs.Create(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	storetest.RunRemover(t, logs)
 }
 
 // TestAContainerIsAStoreWithAClientIdentity signs with a client identity: a bearer token from the identity's token

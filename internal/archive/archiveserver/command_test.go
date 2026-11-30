@@ -23,6 +23,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/archive"
 	"github.com/Yoink-Backup/yoink/internal/archive/archivetest"
 	"github.com/Yoink-Backup/yoink/internal/backend"
+	"github.com/Yoink-Backup/yoink/internal/gcs/gcstest"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
 )
@@ -137,7 +138,7 @@ func TestTheKeysAreReadAtEveryUse(t *testing.T) {
 		}
 	}
 	id, _ := age.GenerateX25519Identity()
-	store := logStore(addresses, "region-a", archivetest.Bucket, dir, id)
+	store := logStore(keyStores(addresses, map[string]string{"region-a": "region-a"}, nil, dir), "region-a", archivetest.Bucket, id)
 	ctx := context.Background()
 	if err := store.Put(ctx, archivetest.StepLog("shop", "uid-1", "capture-1", "a", "first")); err != nil {
 		t.Fatalf("with the first key: %v", err)
@@ -274,4 +275,37 @@ func keyDirOf(t *testing.T, site string, files map[string]string) string {
 		}
 	}
 	return dir
+}
+
+// The log bucket may lie on any driver that removes objects: here on the Google Cloud Storage stand-in, by the log
+// site's --driver, with that site's key.
+func TestTheLogBucketLiesOnAnyDriver(t *testing.T) {
+	srv := gcstest.New(map[string]string{"GOOG1LOGS": "logs-secret"}, archivetest.Bucket)
+	t.Cleanup(srv.Close)
+	addresses, err := s3.ParseAddresses([]string{"region-c=" + srv.URL}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	regionOf := map[string]string{"site-c": "region-c"}
+	backends, err := parseBackends([]string{"site-c=gcs"}, nil, addresses, regionOf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := keyDirOf(t, "site-c", map[string]string{"access_key": "GOOG1LOGS", "secret_key": "logs-secret"})
+	id, _ := age.GenerateX25519Identity()
+	logs := logStore(keyStores(addresses, regionOf, backends, dir), "site-c", archivetest.Bucket, id)
+	ctx := context.Background()
+	log := archivetest.StepLog("shop", "uid-1", "capture-1", "a", "kept on gcs")
+	if err := logs.Put(ctx, log); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := logs.Get(ctx, "shop", log.Name); err != nil || got.Log != "kept on gcs" {
+		t.Fatalf("Get = %v, %v", got, err)
+	}
+	if err := logs.Delete(ctx, "shop", log.Name); err != nil {
+		t.Fatal(err)
+	}
+	if listed, err := logs.List(ctx, "shop"); err != nil || len(listed) != 0 {
+		t.Fatalf("after its removal: %v, %v", listed, err)
+	}
 }

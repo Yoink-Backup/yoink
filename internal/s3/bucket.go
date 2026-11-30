@@ -94,6 +94,11 @@ func InfoOf(h http.Header) store.Info {
 	return info
 }
 
+// Delete removes an object (its current version: a versioned bucket keeps the earlier ones).
+func (b *Bucket) Delete(ctx context.Context, key string) error {
+	return b.Client.Delete(ctx, b.Name, key)
+}
+
 // List returns every object under prefix.
 func (b *Bucket) List(ctx context.Context, prefix string) ([]store.Object, error) {
 	return b.Client.List(ctx, b.Name, prefix)

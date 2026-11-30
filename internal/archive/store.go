@@ -17,7 +17,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/uuid"
 
-	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
@@ -36,9 +35,9 @@ const metaLimit = 64 << 10
 // Store keeps StepLogs in one bucket: each log's object in clear without the log, and the log encrypted to the
 // identity's recipient. It never replaces a kept log.
 type Store struct {
-	// Client is the log bucket's client, made at each request, so a rotated key needs no restart.
-	Client   func() (*s3.Client, error)
-	Bucket   string
+	// Open opens the log bucket, of any backend whose driver can remove an object (store.Remover), at each request,
+	// so a rotated key needs no restart.
+	Open     func() (store.Store, error)
 	Identity *age.X25519Identity
 	Now      func() time.Time
 }
@@ -66,11 +65,11 @@ func (s Store) Put(ctx context.Context, log *StepLog) error {
 	if err != nil {
 		return err
 	}
-	c, err := s.Client()
+	c, err := s.Open()
 	if err != nil {
 		return err
 	}
-	if _, err := c.Head(ctx, s.Bucket, base+".json"); err == nil {
+	if _, err := c.Head(ctx, base+".json", ""); err == nil {
 		return ErrExists
 	} else if store.StatusOf(err) != http.StatusNotFound {
 		return err
@@ -96,10 +95,10 @@ func (s Store) Put(ctx context.Context, log *StepLog) error {
 	if err != nil {
 		return err
 	}
-	if err := c.Put(ctx, s.Bucket, base+".age", sealed.Bytes(), nil); err != nil {
+	if _, err := c.Put(ctx, base+".age", sealed.Bytes(), false); err != nil {
 		return err
 	}
-	if err := c.Put(ctx, s.Bucket, base+".json", clear, map[string]string{s3.HeaderIfNoneMatch: "*"}); err != nil {
+	if _, err := c.Put(ctx, base+".json", clear, true); err != nil {
 		if store.StatusOf(err) == http.StatusPreconditionFailed {
 			return ErrExists
 		}
@@ -116,7 +115,7 @@ func (s Store) Meta(ctx context.Context, namespace, name string) (*StepLog, erro
 	if err != nil {
 		return nil, ErrNotFound
 	}
-	c, err := s.Client()
+	c, err := s.Open()
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +128,7 @@ func (s Store) Get(ctx context.Context, namespace, name string) (*StepLog, error
 	if err != nil {
 		return nil, ErrNotFound
 	}
-	c, err := s.Client()
+	c, err := s.Open()
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +136,7 @@ func (s Store) Get(ctx context.Context, namespace, name string) (*StepLog, error
 	if err != nil {
 		return nil, err
 	}
-	sealed, err := c.Get(ctx, s.Bucket, base+".age", 2*MaxLog)
+	sealed, err := c.Get(ctx, base+".age", "", "", 2*MaxLog)
 	if err != nil {
 		return nil, notFound(err)
 	}
@@ -153,8 +152,8 @@ func (s Store) Get(ctx context.Context, namespace, name string) (*StepLog, error
 	return log, nil
 }
 
-func (s Store) object(ctx context.Context, c *s3.Client, key string) (*StepLog, error) {
-	raw, err := c.Get(ctx, s.Bucket, key, metaLimit)
+func (s Store) object(ctx context.Context, c store.Store, key string) (*StepLog, error) {
+	raw, err := c.Get(ctx, key, "", "", metaLimit)
 	if err != nil {
 		return nil, notFound(err)
 	}
@@ -196,11 +195,11 @@ func (s Store) List(ctx context.Context, namespace string) ([]StepLog, error) {
 	if namespace != "" {
 		where += namespace + "/"
 	}
-	c, err := s.Client()
+	c, err := s.Open()
 	if err != nil {
 		return nil, err
 	}
-	objects, err := c.List(ctx, s.Bucket, where)
+	objects, err := c.List(ctx, where)
 	if err != nil {
 		return nil, err
 	}
@@ -230,12 +229,16 @@ func (s Store) Delete(ctx context.Context, namespace, name string) error {
 	if err != nil {
 		return ErrNotFound
 	}
-	c, err := s.Client()
+	c, err := s.Open()
 	if err != nil {
 		return err
 	}
-	if err := c.Delete(ctx, s.Bucket, base+".json"); err != nil {
+	r, ok := c.(store.Remover)
+	if !ok {
+		return fmt.Errorf("the log bucket's driver %s removes no object", c.Capabilities().Driver)
+	}
+	if err := r.Delete(ctx, base+".json"); err != nil {
 		return err
 	}
-	return c.Delete(ctx, s.Bucket, base+".age")
+	return r.Delete(ctx, base+".age")
 }

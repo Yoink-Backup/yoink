@@ -203,6 +203,12 @@ type Store interface {
 	GrantGet(key, version string, expires time.Duration) (Grant, error)
 }
 
+// Remover is a store whose driver can remove an object: a bucket the platform keeps mutable data in, such as the
+// archive API's log bucket, never a repository, whose lock refuses it. An object that is gone counts as removed.
+type Remover interface {
+	Delete(ctx context.Context, key string) error
+}
+
 // Error is an answer of object storage that is no success: its status and the backend's error code, never a body that
 // might quote data.
 type Error struct {

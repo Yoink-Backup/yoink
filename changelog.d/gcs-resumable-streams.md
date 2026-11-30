@@ -1,0 +1,1 @@
+- The gcs driver streams a copy as a resumable upload in chunks of 8 MiB instead of holding the object: the initiation carries the conditional create and the lock, and the chunk that completes the object goes only once the whole matches the source's SHA-256, with its MD5 for the service to verify; an upload that does not match is cancelled.

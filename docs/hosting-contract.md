@@ -50,7 +50,8 @@ Each key is a Secret of the chart's namespace, named in the chart's `keys` value
 `<site>_access_key` and `<site>_secret_key` for each site it reaches, by the site's name (the writer's only the capture
 site's); the chart mounts them as one directory per site holding `access_key` and `secret_key`, which the components
 read at every use, so a rotated key needs no restart. The restore master (`master`, at least 32 bytes), the archive
-API's identity seed (`seed`) and its log bucket key (`access_key`, `secret_key`) are Secrets of their own. How the
+API's identity seed (`seed`) and its log bucket key (`access_key`, `secret_key`, or an Azure identity's `tenant_id`,
+`client_id`, `client_secret`, as the capture site's driver needs) are Secrets of their own. How the
 Secrets get there is yours: an external secrets operator, a sealed secret or your provisioning tool.
 
 ## Store kinds

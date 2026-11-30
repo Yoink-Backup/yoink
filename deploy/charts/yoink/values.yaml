@@ -33,8 +33,9 @@ escrow:
 
 # The keys, each a Secret of the release's namespace that the hosting provides (docs/hosting-contract.md "Keys"). A
 # site key Secret holds <site>_access_key and <site>_secret_key per site it reaches, by the site's name; the writer's
-# only the capture site's. master holds the key `master` (32 bytes or more); archiveSeed the key `seed`; archive
-# access_key and secret_key of the log bucket's region.
+# only the capture site's. master holds the key `master` (32 bytes or more); archiveSeed the key `seed`; archive the
+# log bucket's key as the capture site's driver needs it (access_key and secret_key, or an azureBlob identity's
+# tenant_id, client_id and client_secret).
 keys:
   writer: yoink-writer-key        # the broker's: adds and reads in the capture site's stores, never deletes
   copier: yoink-copier-key        # reads every site's stores, writes copies, never deletes
@@ -167,7 +168,7 @@ restoreAdmission:
 # aggregated API. Its serving certificate comes from cert-manager, as the reviewer's.
 archive:
   enabled: true
-  # the log bucket, at the capture site's region
+  # the log bucket, at the capture site, on its driver (a bucket that locks nothing: the platform removes its logs)
   bucket: ""
   replicas: 2
   resources:

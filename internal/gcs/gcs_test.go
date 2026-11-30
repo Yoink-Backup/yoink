@@ -1,6 +1,7 @@
 package gcs_test
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"strings"
@@ -79,5 +80,32 @@ func TestInfoReadsTheObjectsLock(t *testing.T) {
 func TestAClientIdentityIsRefused(t *testing.T) {
 	if _, err := gcs.New(gcs.Config{Bucket: "b", Key: store.Credentials{Tenant: "t", Client: "c", ClientSecret: "s"}}); err == nil {
 		t.Fatal("a client identity was taken")
+	}
+}
+
+// A bucket of no days, such as the archive API's log bucket, locks nothing and removes objects.
+func TestABucketOfNoDaysRemoves(t *testing.T) {
+	srv := gcstest.New(map[string]string{"GOOG1LOGS": "secret"}, "logs")
+	defer srv.Close()
+	b, _ := gcs.New(gcs.Config{Endpoint: srv.URL, Bucket: "logs", Key: store.Credentials{AccessKey: "GOOG1LOGS", SecretKey: "secret"}})
+	storetest.RunRemover(t, b)
+}
+
+// A streamed write holds at most one chunk at once, however large the object: the resumable upload's chunks are each
+// at most 8 MiB, and an object of several chunks lands whole, locked and only once.
+func TestAStreamedWriteHoldsOneChunkAtOnce(t *testing.T) {
+	srv := gcstest.New(map[string]string{"GOOG1COPIER": "secret"}, "repository")
+	defer srv.Close()
+	b, _ := gcs.New(gcs.Config{Endpoint: srv.URL, Bucket: "repository", Days: 30, Key: store.Credentials{AccessKey: "GOOG1COPIER", SecretKey: "secret"}})
+	body := bytes.Repeat([]byte("0123456789abcdef"), 3<<20) // 48 MiB, six chunks
+	if _, err := b.PutStream(context.Background(), "big", bytes.NewReader(body), int64(len(body)), store.Checksum(body), true); err != nil {
+		t.Fatal(err)
+	}
+	if srv.ChunkBytes > 8<<20 {
+		t.Fatalf("a chunk of %d bytes", srv.ChunkBytes)
+	}
+	o := srv.Live("repository", "big")
+	if o == nil || !bytes.Equal(o.Body, body) || o.LockMode != store.Compliance {
+		t.Fatal("the streamed object did not land whole and locked")
 	}
 }

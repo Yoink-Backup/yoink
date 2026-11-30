@@ -21,7 +21,6 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/enrollment"
 	"github.com/Yoink-Backup/yoink/internal/procedure"
 	"github.com/Yoink-Backup/yoink/internal/repository"
-	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
 	"github.com/Yoink-Backup/yoink/internal/store"
 )
@@ -40,7 +39,7 @@ func Store(t *testing.T) (archive.Store, *s3test.Server) {
 		t.Fatal(err)
 	}
 	client := srv.Client("region-a", "logs")
-	return archive.Store{Client: func() (*s3.Client, error) { return client, nil }, Bucket: Bucket, Identity: id}, srv
+	return archive.Store{Open: func() (store.Store, error) { return client.Bucket(Bucket), nil }, Identity: id}, srv
 }
 
 // StepLog is the kept log of a Backup's step attempt, kept 30 days.

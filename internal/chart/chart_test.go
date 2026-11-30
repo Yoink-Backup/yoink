@@ -725,7 +725,7 @@ func TestKeysLieInADirectoryPerSite(t *testing.T) {
 		if !strings.Contains(volumes, "site-a/access_key") || !strings.Contains(volumes, "site-a_access_key") {
 			t.Errorf("%s's key items %s lack site-a's", name, volumes)
 		}
-		if strings.Contains(volumes, "region-a/access_key") && name != "archive API" {
+		if strings.Contains(volumes, "region-a/access_key") {
 			t.Errorf("%s's key items %s lie by region", name, volumes)
 		}
 	}
@@ -795,5 +795,26 @@ func TestASiteMayLieOnAnotherBackend(t *testing.T) {
 		"--set", "storageCatalog.sites[1].credential=accountKey").CombinedOutput()
 	if err == nil || !strings.Contains(string(out), "only an azureBlob site") {
 		t.Errorf("an account key of an s3 site: %v %s", err, out)
+	}
+}
+
+// TestTheLogBucketLiesAtTheCaptureSiteOnItsDriver: the archive API's log bucket lies at the capture site, of whatever
+// driver, its key laid out under the site's name as the driver's key files.
+func TestTheLogBucketLiesAtTheCaptureSiteOnItsDriver(t *testing.T) {
+	objects := render(t, "storageCatalog.sites[0].driver=azureBlob", "storageCatalog.sites[0].endpoint=https://account-a.blob.example.com")
+	api := dig(named(t, objects, "Deployment", "yoink-api"), "spec", "template", "spec")
+	if got := args(t, container(t, api, "containers", "api"), "args"); !slices.Contains(got, "--log-site=site-a") || !slices.Contains(got, "--driver=site-a=azureBlob") {
+		t.Errorf("archive API args %v", got)
+	}
+	volumes := fmt.Sprint(dig(api, "volumes"))
+	for _, want := range []string{"site-a/tenant_id", "site-a/client_id", "site-a/client_secret"} {
+		if !strings.Contains(volumes, want) {
+			t.Errorf("the log key's items %s lack %s", volumes, want)
+		}
+	}
+	objects = render(t)
+	api = dig(named(t, objects, "Deployment", "yoink-api"), "spec", "template", "spec")
+	if volumes := fmt.Sprint(dig(api, "volumes")); !strings.Contains(volumes, "key:access_key path:site-a/access_key") {
+		t.Errorf("an s3 capture site's log key items %s", volumes)
 	}
 }

@@ -32,7 +32,7 @@ import (
 
 // Run is the in-cluster command `yoink api`: the archive API server, authenticated and authorized by the cluster's API server
 // (delegation: the front proxy's client certificate, TokenReview and SubjectAccessReview), keeping its logs in one
-// bucket with the key in --log-key-dir/<region> and decrypting them with the age identity derived from the
+// bucket of any driver at --log-site with the key in --log-key-dir/<log site> and decrypting them with the age identity derived from the
 // seed in --identity-seed, and reading the cluster's recovery points from the repositories of --points with the
 // read-only catalog identity's key in --catalog-key-dir, which is never the log bucket's. Both keys are read from their
 // files at every use, so a rotated key needs no restart. Asked for help, it returns flag.ErrHelp.
@@ -55,7 +55,8 @@ func Run(ctx context.Context, args []string) error {
 	pathStyle := fs.Bool("s3-path-style", false, "address buckets by path (<base URL>/<bucket>) instead of by host name (<bucket>.<host>)")
 	drivers := fs.StringArray("driver", nil, "<site>=<driver>: the backend of a site's repositories, "+strings.Join(backend.Drivers, ", ")+" (default s3; repeatable)")
 	accountKeys := fs.StringArray("account-key", nil, "<site>: an azureBlob site whose catalog key is the storage account's key instead of a client identity (repeatable)")
-	logKeyDir := fs.String("log-key-dir", "", "the log bucket's key: a directory <region> (the log bucket's) with the files access_key and secret_key")
+	logKeyDir := fs.String("log-key-dir", "", "the log bucket's key: a directory <site> (--log-site's) with its key files")
+	logSite := fs.String("log-site", "", "the log bucket's site, whose --driver reaches it (default: --region, a site named like its region); the bucket lies in --region")
 	seedFile := fs.String("identity-seed", "", "the file of the seed the logs' age identity is derived from: at least 32 random characters")
 	cluster := fs.String("cluster", "", "the cluster's name, the first part of its points' keys in the repositories")
 	pointRepos := fs.StringArray("points", nil, "a repository of the cluster's points, <site>=<bucket>; once per site")
@@ -95,6 +96,12 @@ func Run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if *logSite == "" {
+		*logSite = *region
+	}
+	if _, ok := regionOf[*logSite]; !ok {
+		regionOf[*logSite] = *region
+	}
 	regions := []string{*region}
 	for _, r := range repos {
 		regions = append(regions, regionOf[r.Site])
@@ -112,7 +119,7 @@ func Run(ctx context.Context, args []string) error {
 	if err := validate.Stop(ctx); err != nil {
 		return err
 	}
-	logKey, err := config.Key(*logKeyDir, *region)
+	logKey, err := config.Key(*logKeyDir, *logSite)
 	if err != nil {
 		return fmt.Errorf("the log bucket's key: %w", err)
 	}
@@ -121,7 +128,7 @@ func Run(ctx context.Context, args []string) error {
 		if err != nil {
 			return fmt.Errorf("the catalog identity's key: %w", err)
 		}
-		if catalogKey.AccessKey == logKey.AccessKey {
+		if sameIdentity(catalogKey, logKey) {
 			return errors.New("the catalog identity of --catalog-key-dir must be another identity than the log bucket's")
 		}
 	}
@@ -163,24 +170,12 @@ func Run(ctx context.Context, args []string) error {
 	}
 	points := &archive.Points{Cluster: *cluster, Repositories: repos, DataSets: clusterDataSets{dyn},
 		Open: keyStores(addresses, regionOf, backends, *catalogKeyDir)}
-	store := logStore(addresses, *region, *bucket, *logKeyDir, identity)
+	store := logStore(keyStores(addresses, regionOf, backends, *logKeyDir), *logSite, *bucket, identity)
 	server, err := NewServer(generic, Config{Store: store, Points: points})
 	if err != nil {
 		return err
 	}
 	return server.PrepareRun().RunWithContext(ctx)
-}
-
-// keyClients makes the clients of an identity whose keys lie in dir, per region a directory <region> with the files
-// access_key and secret_key. It reads the region's key again at every use, so a rotated key needs no restart.
-func keyClients(addresses s3.Addresses, dir string) func(region string) (*s3.Client, error) {
-	return func(region string) (*s3.Client, error) {
-		key, err := config.Key(dir, region)
-		if err != nil {
-			return nil, err
-		}
-		return addresses.Client(region, key)
-	}
 }
 
 // keyStores opens the buckets of an identity whose keys lie in dir, per site a directory <site> with its key files
@@ -226,10 +221,15 @@ func parseSites(values []string, repos []archive.Repository) (map[string]string,
 	return out, nil
 }
 
-// logStore is the store of the log bucket in region, with the key in dir/<region> read again at every request.
-func logStore(addresses s3.Addresses, region, bucket, dir string, identity *age.X25519Identity) archive.Store {
-	clients := keyClients(addresses, dir)
-	return archive.Store{Bucket: bucket, Identity: identity, Client: func() (*s3.Client, error) { return clients(region) }}
+// logStore is the store of the log bucket at its site, opened by the site's driver with the site's key, read again at
+// every request.
+func logStore(open func(site, bucket string) (store.Store, error), site, bucket string, identity *age.X25519Identity) archive.Store {
+	return archive.Store{Identity: identity, Open: func() (store.Store, error) { return open(site, bucket) }}
+}
+
+// sameIdentity says whether two keys are one identity's: the same access key or the same client.
+func sameIdentity(a, b store.Credentials) bool {
+	return (a.AccessKey != "" && a.AccessKey == b.AccessKey) || (a.Client != "" && a.Client == b.Client && a.Tenant == b.Tenant)
 }
 
 // readSeedIdentity derives the log store's age identity from the seed in a file, its line end left out.
