@@ -1,0 +1,24 @@
+{
+ "format": "cluster-state-policy/v1",
+ "classes": [
+  {"name": "binding", "match": [{"category": "managed"}, {"category": "composite"}, {"category": "claim"}]},
+  {"name": "derived", "match": [
+   {"ownerCategory": "managed"},
+   {"owner": "pkg.crossplane.io/Provider"},
+   {"owner": "pkg.crossplane.io/ProviderRevision"},
+   {"owner": "pkg.crossplane.io/Function"},
+   {"owner": "pkg.crossplane.io/FunctionRevision"},
+   {"owner": "pkg.crossplane.io/Configuration"},
+   {"owner": "pkg.crossplane.io/ConfigurationRevision"},
+   {"owner": "apiextensions.crossplane.io/CompositeResourceDefinition"},
+   {"owner": "apiextensions.crossplane.io/Composition"}
+  ]}
+ ],
+ "adopt": {
+  "pause": [
+   {"category": "managed", "annotation": "crossplane.io/paused", "value": "true"},
+   {"category": "composite", "annotation": "crossplane.io/paused", "value": "true"},
+   {"category": "claim", "annotation": "crossplane.io/paused", "value": "true"}
+  ]
+ }
+}

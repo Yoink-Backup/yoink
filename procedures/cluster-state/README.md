@@ -22,6 +22,7 @@ project's `kube-apiserver` and `etcd` images.
 | --- | --- |
 | capture | `cluster_state.py capture` lists every resource with paginated, consistent reads and writes the archive and its index |
 | restore | `cluster_state.py restore` checks the archive against its index and creates its objects in order |
+| (dry run) | `cluster_state.py classify` prints each object's class under the policy and what a restore would take |
 | verify | `cluster_state.py verify` checks each object the restore created, as it is in the target |
 
 The restore creates the objects in this order:
@@ -45,19 +46,77 @@ The restore also changes some objects:
 - It leaves PersistentVolumes out: storage is provisioned again, and the data comes back through its own DataSets.
 - It skips an object that exists already and lists it in its report.
 
-Two parameters stop controllers from acting on what is restored before you check it:
+What a restore takes and how it keeps controllers from acting on what it creates is decided by
+[policy documents](#policy-documents), the procedure's parameter `policy`. In the default mode, `adopt`, a restore
+takes every object, and the shipped documents stop controllers from acting on them before you check them:
 
-- `--pause`: objects of a category get an annotation. The shipped procedure sets `crossplane.io/paused: "true"` on
-  the resources of the categories `managed`, `composite` and `claim`. Restored with their `crossplane.io/external-name`, they then
-  attach to the existing cloud resources instead of creating new ones.
-- `--hold`: a field is left out until unpause. The shipped procedure holds the automated sync of Argo CD's
-  Applications and ApplicationSets. Their tracking annotations stay, so Argo CD adopts the restored objects.
+- `crossplane.json` sets `crossplane.io/paused: "true"` on the resources of the categories `managed`, `composite` and
+  `claim`. Restored with their `crossplane.io/external-name`, they then attach to the existing cloud resources instead
+  of creating new ones.
+- `argo-cd.json` holds the automated sync of Argo CD's Applications and ApplicationSets: the field is left out until
+  unpause. Their tracking annotations stay, so Argo CD adopts the restored objects.
 
 `cluster_state.py unpause` takes back exactly what the restore added.
 
 !!! warning
     A Job or Pod is never captured, so a restore never runs a finished job again. Workloads come back as their
     controllers, which start their Pods once the cluster runs controllers.
+
+## Policy documents
+
+A policy document (format `cluster-state-policy/v1`, JSON) sorts every object of a point into one class and says, per
+mode, which classes a restore takes. The procedure merges the documents of its parameter `policy` in order
+(`--policy <file>` for each, or `--policy-json <document>` inline). `cluster_state.py classify` prints the dry run of
+a restore under them: each class's objects counted per resource, and every object no class takes.
+
+| Class | Meaning |
+| --- | --- |
+| `binding` | Binds an external resource by a name the provider assigned, such as a managed cloud resource |
+| `declared` | A configuration manager renders it from a source it owns: a GitOps tool, Helm |
+| `derived` | A controller of the cluster makes it again from another object, such as an issued certificate's Secret |
+| `identity` | Is the cluster's own identity towards others, such as its mesh settings or a provider credential |
+| `carried` | Exists only in the cluster and nothing makes it again, such as a key an app generated |
+
+An object takes the class of the first rule that matches, in document order. One that no rule matches is unmatched:
+`--unmatched fail` refuses the restore before it writes anything and names each one, `skip` leaves them out and
+`carry` (the default) takes them.
+
+```json
+{
+ "format": "cluster-state-policy/v1",
+ "classes": [
+  {"name": "binding", "match": [{"category": "managed"}]},
+  {"name": "declared", "match": [{"label": "app.kubernetes.io/managed-by=Helm", "annotation": "meta.helm.sh/release-name"}]},
+  {"name": "carried", "match": [{"resource": "core/secrets", "namespace": "<namespace>", "name": "<name>"}]}
+ ],
+ "fresh": {"restore": ["carried"]},
+ "adopt": {
+  "restore": ["binding", "declared", "derived", "identity", "carried"],
+  "pause": [{"category": "managed", "annotation": "crossplane.io/paused", "value": "true"}],
+  "hold": [
+   {"kind": "argoproj.io/Application", "path": "spec.syncPolicy.automated"},
+   {"kind": "kustomize.toolkit.fluxcd.io/Kustomization", "path": "spec.suspend", "value": true}
+  ]
+ }
+}
+```
+
+- A **selector** matches when every key it names matches: `resource` (`<group>/<resource>`, `core` for the core
+  group), `group`, `namespace` and `name` (glob patterns), `kind` (`<Kind>` or `<group>/<Kind>`), `category`, `label`
+  and `annotation` (a key, or `key=value`; a list where each must hold), `field` (`<path>=<value>`, the path's names
+  separated by dots), `owner` (`<group>/<Kind>` of an owner reference) and `ownerCategory` (a category of an owner's
+  kind). A `namespace` pattern never matches a cluster-scoped object.
+- The **modes**: `adopt` (the default) restores objects to take over what the point's cluster ran, paused and held;
+  `fresh` restores only what a new cluster built by its own configuration management lacks. Each mode's `restore`
+  lists its classes; a later document's list replaces an earlier one's. A restore also creates the Namespace objects
+  and custom resource definitions the objects it takes need.
+- In `adopt` mode, a **pause** sets the annotation an owner documents as its pause on every object its selector
+  matches, and a **hold** leaves a field out, or sets it to `value`, until unpause sets it back to its captured value.
+  Pause and hold entries of all documents apply.
+
+The shipped documents in `policies/` cover the tools they are named after; the runtime carries each as
+`/procedure/policy-<name>.json`. The procedure's default is `base.json`, `crossplane.json` and `argo-cd.json`. Add the
+others your cluster runs, and a document of your own for what only your cluster knows.
 
 ## What is left out
 
@@ -123,14 +182,14 @@ After a disaster, build the new cluster and let it run its base components. Then
    `targetWriter` is a directory holding the keys `server`, `token` and `ca.crt` of an account that may create every
    object. The restore skips what the new cluster already has.
 2. Restore the stores' data through their own DataSets.
-3. Check the cluster. Then run `cluster_state.py unpause` with the same `--pause` and `--hold` arguments, from the
-   point's runtime, against the same API server.
+3. Check the cluster. Then run `cluster_state.py unpause` with the same policy arguments, from the point's runtime,
+   against the same API server.
 
 To restore only some namespaces, pass `--namespace <name>` once per namespace. The restore then takes their objects,
 their Namespace objects and the custom resource definitions of the kinds they hold.
 
 !!! note
-    `manifests.yaml` embeds `cluster_state.py`. After you change the script, copy it there too; `procedure_test.go`
-    checks that the copies are equal. Its unit tests are `tests/test_cluster_state.py`. With `YOINK_PROCEDURE_IMAGES=1`,
+    `manifests.yaml` embeds `cluster_state.py` and the documents of `policies/`. After you change one, copy it there
+    too; `procedure_test.go` checks that the copies are equal. Its unit tests are `tests/test_cluster_state.py`. With `YOINK_PROCEDURE_IMAGES=1`,
     `procedure_test.go` also restores, captures, restores again and verifies between two throwaway API servers in the
     upstream images.

@@ -1,0 +1,17 @@
+{
+ "format": "cluster-state-policy/v1",
+ "classes": [
+  {"name": "derived", "match": [
+   {"resource": "core/namespaces", "name": "default"},
+   {"resource": "core/namespaces", "name": "kube-*"},
+   {"namespace": "kube-public"},
+   {"namespace": "kube-node-lease"},
+   {"resource": "core/services", "namespace": "default", "name": "kubernetes"},
+   {"resource": "core/serviceaccounts", "name": "default"},
+   {"label": "kubernetes.io/bootstrapping=rbac-defaults"},
+   {"group": "rbac.authorization.k8s.io", "name": "system:*"},
+   {"group": "flowcontrol.apiserver.k8s.io", "annotation": "apf.kubernetes.io/autoupdate-spec=true"},
+   {"resource": "scheduling.k8s.io/priorityclasses", "name": "system-*"}
+  ]}
+ ]
+}

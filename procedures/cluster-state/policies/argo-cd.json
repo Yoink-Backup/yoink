@@ -1,0 +1,17 @@
+{
+ "format": "cluster-state-policy/v1",
+ "classes": [
+  {"name": "identity", "match": [{"resource": "core/secrets", "label": "argocd.argoproj.io/secret-type=cluster"}]},
+  {"name": "declared", "match": [
+   {"annotation": "argocd.argoproj.io/tracking-id"},
+   {"label": "argocd.argoproj.io/instance"},
+   {"group": "argoproj.io"}
+  ]}
+ ],
+ "adopt": {
+  "hold": [
+   {"kind": "argoproj.io/Application", "path": "spec.syncPolicy.automated"},
+   {"kind": "argoproj.io/ApplicationSet", "path": "spec.template.spec.syncPolicy.automated"}
+  ]
+ }
+}

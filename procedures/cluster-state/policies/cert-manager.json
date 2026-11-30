@@ -1,0 +1,9 @@
+{
+ "format": "cluster-state-policy/v1",
+ "classes": [
+  {"name": "derived", "match": [
+   {"owner": "cert-manager.io/Certificate"},
+   {"resource": "core/secrets", "annotation": "cert-manager.io/certificate-name"}
+  ]}
+ ]
+}
