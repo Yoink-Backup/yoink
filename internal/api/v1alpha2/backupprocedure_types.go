@@ -85,7 +85,7 @@ type BackupProcedureSpec struct {
 	// Makes each point a delta that continues the one before it, such as the objects an append-only store added
 	// since: the capture steps read the previous point's end as $(chain.previousTo) and report where this point
 	// starts and ends as two of their outputs. Every point's manifest records both, the capture fails unless it
-	// starts where the previous point ends, and every Restore of a point fails unless the point before it in the
+	// starts where the previous point ends (the first point starts where its capture says), and every Restore of a point fails unless the point before it in the
 	// repository ends where it starts, so a gap or an overlap in the chain is never silent.
 	// +optional
 	Chain *BackupProcedureChain `json:"chain,omitempty"`

@@ -37,7 +37,7 @@ func chainedEnv(t *testing.T, c chains) (*env, func() *Runner) {
 	return e, func() *Runner { r := e.runner(); r.Chains = c; return r }
 }
 
-func captureChained(t *testing.T, e *env, runner func() *Runner, from, to string) {
+func captureChained(t *testing.T, e *env, runner func() *Runner, previous, from, to string) {
 	t.Helper()
 	reconcile := func() {
 		t.Helper()
@@ -53,7 +53,7 @@ func captureChained(t *testing.T, e *env, runner func() *Runner, from, to string
 		t.Fatalf("the capture step is released: %+v", s.Steps)
 	}
 	plan, err := e.kube.CoreV1().ConfigMaps("shop").Get(t.Context(), s.Steps[0].Job, metav1.GetOptions{})
-	if err != nil || !strings.Contains(stepPlan(plan), `"chain.previousTo":"1000"`) {
+	if err != nil || !strings.Contains(stepPlan(plan), `"chain.previousTo":"`+previous+`"`) {
 		t.Fatalf("the capture reads where the newest point ends: %v %s", err, stepPlan(plan))
 	}
 	outputs, _ := json.Marshal(map[string]string{"from": from, "to": to})
@@ -66,7 +66,7 @@ func captureChained(t *testing.T, e *env, runner func() *Runner, from, to string
 
 func TestADeltaPointContinuesWhereTheNewestPointEndsAndItsSealRecordsItsBounds(t *testing.T) {
 	e, runner := chainedEnv(t, chains{"": {Previous: &broker.ChainLink{Run: "20261127t120000z", From: "0", To: "1000"}}})
-	captureChained(t, e, runner, "1000", "2000")
+	captureChained(t, e, runner, "1000", "1000", "2000")
 	s := e.status()
 	if s.Phase != PhaseCaptured || len(s.Steps) != 2 || s.Steps[1].Phase != "seal" {
 		t.Fatalf("the capture ends and its seal starts: %+v", s)
@@ -79,10 +79,25 @@ func TestADeltaPointContinuesWhereTheNewestPointEndsAndItsSealRecordsItsBounds(t
 
 func TestADeltaPointThatDoesNotStartWhereTheNewestEndsFailsLoudly(t *testing.T) {
 	e, runner := chainedEnv(t, chains{"": {Previous: &broker.ChainLink{Run: "20261127t120000z", From: "0", To: "1000"}}})
-	captureChained(t, e, runner, "900", "2000")
+	captureChained(t, e, runner, "1000", "900", "2000")
 	s := e.status()
 	if s.Phase != PhaseFailed || s.Reason != string(failure.VerifyMismatch) || !strings.Contains(s.Message, "starts at 900") || !strings.Contains(s.Message, "ends at 1000") {
 		t.Fatalf("an overlap fails the Backup and says where: %+v", s)
+	}
+}
+
+// The first point of a chained data set has no point before it: it starts wherever its capture says, such as the day
+// the data set's history begins, since a step's output is never empty; the next point continues where it ends.
+func TestTheFirstDeltaPointStartsWhereItsCaptureSays(t *testing.T) {
+	e, runner := chainedEnv(t, chains{})
+	captureChained(t, e, runner, "", "2026-11-29T00:00:00Z", "2000")
+	s := e.status()
+	if s.Phase != PhaseCaptured || len(s.Steps) != 2 || s.Steps[1].Phase != "seal" {
+		t.Fatalf("the first delta point's capture ends and its seal starts: %+v", s)
+	}
+	seal, err := e.kube.CoreV1().ConfigMaps("shop").Get(t.Context(), s.Steps[1].Job, metav1.GetOptions{})
+	if err != nil || seal.Data["chain.json"] != `{"from":"2026-11-29T00:00:00Z","to":"2000"}` {
+		t.Fatalf("the seal records the first point's bounds: %v %q", err, seal.Data["chain.json"])
 	}
 }
 

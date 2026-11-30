@@ -1410,7 +1410,8 @@ func (r *Runner) previousEnd(ctx context.Context, namespace, dataSet string) (st
 }
 
 // sealChain is a captured delta point's bounds from its capture outputs, which must start where the newest point of
-// the data set ends: a gap or an overlap fails the Backup before anything is sealed.
+// the data set ends: a gap or an overlap fails the Backup before anything is sealed. The first point has no point before
+// it and starts where its capture says (a step's output is never empty), as the oldest point a retention keeps does.
 func (r *Runner) sealChain(ctx context.Context, namespace, dataSet string, chain chainSpec, status RunStatus) (repository.Chain, error) {
 	outputs := map[string]string{}
 	for _, st := range status.Steps {
@@ -1431,7 +1432,7 @@ func (r *Runner) sealChain(ctx context.Context, namespace, dataSet string, chain
 	if err != nil {
 		return bounds, err
 	}
-	if from != previous {
+	if previous != "" && from != previous {
 		return bounds, failure.Classed(failure.VerifyMismatch, fmt.Errorf("the delta point starts at %s, but the newest point ends at %s: a gap or an overlap in the chain", word(from), word(previous)))
 	}
 	return bounds, nil

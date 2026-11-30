@@ -1,0 +1,1 @@
+- The first point of a chained data set seals: it has no point before it and starts where its capture says, since a step's output is never empty; before, its capture had to report an empty start, which every step refuses, so a chained data set never got its first point.

@@ -14,6 +14,7 @@ import (
 
 	"sigs.k8s.io/yaml"
 
+	"github.com/Yoink-Backup/yoink/internal/procedure"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/store"
@@ -154,5 +155,41 @@ func TestChunksSealIntoARealObjectStoreAndFetchBackFromIt(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(filepath.Join(dir, "database.dump")); !bytes.Equal(got, dump) {
 		t.Fatal("the fetch from the real store did not reassemble the file")
+	}
+}
+
+// A chained data set's first point, which starts where its capture says, and the next one, which continues it, seal into
+// a real object store, and the broker reads their chain back from it: the next capture starts at the second's end.
+func TestAChainedDataSetsPointsSealIntoARealObjectStoreAndTheBrokerReadsTheirChain(t *testing.T) {
+	p, point := sealPlatform(t)
+	realStore(t, p)
+	p.server.Config.Coordinator = "backup/yoink-coordinator"
+	p.server.Reviewer = reviewer{"web-app-seal": "web-app/yoink-seal", "coordinator": "backup/yoink-coordinator"}
+	day := time.Now().UTC().Truncate(time.Hour)
+	seal := func(at time.Time, from, to string) worker.Sealed {
+		t.Helper()
+		p.server.Now = func() time.Time { return at }
+		job := p.job(t, "web-app-seal")
+		job.HTTP = &http.Client{}
+		job.Now = func() time.Time { return at }
+		sealed, err := job.Seal(context.Background(), worker.SealInput{
+			Backup: "orders-20261127t1200z", Point: point, Catalog: []byte(`{"version":1}`),
+			Evidence: []procedure.Input{evidenceOf(t, point, "database.dump")}, Chain: &repository.Chain{From: from, To: to},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sealed
+	}
+	first := seal(day.Add(-2*time.Hour), "2026-11-28T23:59:59Z", "2026-11-30T00:00:00Z")
+	second := seal(day.Add(-time.Hour), "2026-11-30T00:00:00Z", "2026-12-01T00:00:00Z")
+	p.server.Now = time.Now
+	code, answer := chainOf(t, p, "coordinator", "")
+	if code != http.StatusOK || answer.Previous == nil || answer.Previous.To != "2026-12-01T00:00:00Z" || answer.Previous.Run != second.Run {
+		t.Fatalf("the next capture starts at the second point's end: %d %+v", code, answer)
+	}
+	code, answer = chainOf(t, p, "coordinator", first.Point)
+	if code != http.StatusOK || answer.Point == nil || answer.Point.From != "2026-11-28T23:59:59Z" || answer.Previous != nil {
+		t.Fatalf("the first point starts where its capture said, with none before it: %d %+v", code, answer)
 	}
 }
