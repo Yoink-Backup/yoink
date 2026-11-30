@@ -91,9 +91,10 @@ type Server struct {
 	CreateRegion string
 	// NoChecksumMode answers no stored checksum to a read with x-amz-checksum-mode, as a store that keeps none does.
 	NoChecksumMode bool
-	// StreamedPuts counts the writes whose payload was streamed (UNSIGNED-PAYLOAD) rather than hashed whole.
-	StreamedPuts int
-	uploads      map[string]*upload
+	// StreamedPuts counts the writes whose payload was streamed (UNSIGNED-PAYLOAD) rather than hashed whole;
+	// RangedGets the reads of a range.
+	StreamedPuts, RangedGets int
+	uploads                  map[string]*upload
 }
 
 // upload is an open multipart upload: its key and the parts uploaded so far.
@@ -362,9 +363,23 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("x-amz-checksum-mode") == "ENABLED" && o.Checksum != "" && !s.NoChecksumMode {
 			w.Header().Set(s3.HeaderChecksum, o.Checksum)
 		}
-		w.Header().Set("Content-Length", fmt.Sprint(len(o.Body)))
+		body := o.Body
+		if rng := r.Header.Get("Range"); rng != "" && r.Method == http.MethodGet {
+			var from, to int
+			if _, err := fmt.Sscanf(rng, "bytes=%d-%d", &from, &to); err != nil || from > to || from >= len(body) {
+				fail(w, http.StatusRequestedRangeNotSatisfiable, "InvalidRange")
+				return
+			}
+			s.RangedGets++
+			body = body[from:min(to+1, len(body))]
+			w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write(body)
+			return
+		}
+		w.Header().Set("Content-Length", fmt.Sprint(len(body)))
 		if r.Method == http.MethodGet {
-			_, _ = w.Write(o.Body)
+			_, _ = w.Write(body)
 		}
 	default:
 		fail(w, http.StatusForbidden, "AccessDenied")

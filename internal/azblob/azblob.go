@@ -500,6 +500,22 @@ func (c *Container) Get(ctx context.Context, key, version, tag string, limit int
 	return store.ReadLimited(resp.Body, limit)
 }
 
+// GetRange reads length bytes of a blob (a version of it) from offset, fewer at its end, in a request of its own.
+func (c *Container) GetRange(ctx context.Context, key, version string, offset, length int64) ([]byte, error) {
+	if offset < 0 || length < 1 {
+		return nil, fmt.Errorf("get %s: an invalid range", key)
+	}
+	resp, err := c.do(ctx, http.MethodGet, c.blobURL(key, versionQuery(version)), nil, map[string]string{"x-ms-range": fmt.Sprintf("bytes=%d-%d", offset, offset+length-1)})
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusPartialContent {
+		return nil, errorOf("get "+key, resp)
+	}
+	return store.ReadLimited(resp.Body, length)
+}
+
 // OpenChecked streams a blob's current version with its length; Azure keeps no SHA-256 of it, so the checksum is "".
 func (c *Container) OpenChecked(ctx context.Context, key string) (io.ReadCloser, int64, string, error) {
 	resp, err := c.do(ctx, http.MethodGet, c.blobURL(key, nil), nil, nil)

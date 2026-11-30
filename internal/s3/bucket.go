@@ -69,6 +69,11 @@ func (b *Bucket) PutStream(ctx context.Context, key string, body io.Reader, size
 	return b.Client.PutStream(ctx, b.Name, key, body, size, checksum, headers)
 }
 
+// GetRange reads length bytes of a version of an object from offset, fewer at its end.
+func (b *Bucket) GetRange(ctx context.Context, key, version string, offset, length int64) ([]byte, error) {
+	return b.Client.GetRange(ctx, b.Name, key, version, offset, length)
+}
+
 // Open streams an object (a version of it).
 func (b *Bucket) Open(ctx context.Context, key, version string) (io.ReadCloser, error) {
 	body, _, err := b.Client.OpenVersionHeaders(ctx, b.Name, key, version)

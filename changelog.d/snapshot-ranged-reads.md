@@ -1,0 +1,1 @@
+- The copier reads a snapshot repository's file part by part, a ranged request per part (every store driver takes `GetRange`), instead of in one request that a large file at many workers outlived: such a file failed its pass with the client's timeout.

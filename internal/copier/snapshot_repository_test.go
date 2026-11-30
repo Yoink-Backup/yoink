@@ -199,3 +199,26 @@ func TestAStateWrittenJustBeforeAPointsRunIsCopiedByTheNextRun(t *testing.T) {
 		t.Fatalf("points %v", contents)
 	}
 }
+
+// A file larger than a part is read part by part, a ranged request of its own per part, so a large file does not
+// depend on one request outliving the client's timeout; its point restores it whole.
+func TestALargeFileIsReadPartByPart(t *testing.T) {
+	srv := snapshotStand(t)
+	r := newRecipients()
+	day := time.Date(2026, 11, 28, 2, 0, 0, 0, time.UTC)
+	large := bytes.Repeat([]byte("snapshot"), (2*repository.PartSize+5)/8+1)
+	srv.Store("snaps", "repo/big.dat", large, day, nil)
+	srv.Store("snaps", "repo/index.latest", []byte("1"), day.Add(time.Minute), nil)
+	if _, err := snapshotCopier(t, srv, r, day.Add(time.Hour)).Once(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if srv.RangedGets < 3 {
+		t.Fatalf("%d ranged reads for a file of three parts", srv.RangedGets)
+	}
+	contents, _ := points(t, srv, r.ids["logs"])
+	for _, run := range sortedRuns(contents) {
+		if contents[run]["repo/big.dat"] != string(large) {
+			t.Fatal("the large file was not stored whole")
+		}
+	}
+}

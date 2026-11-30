@@ -186,6 +186,9 @@ type Store interface {
 	// PutStream writes an object of size bytes as it reads body, without holding it, under checksum (its SHA-256,
 	// base64), which the backend verifies; ifAbsent as Put's.
 	PutStream(ctx context.Context, key string, body io.Reader, size int64, checksum string, ifAbsent bool) (string, error)
+	// GetRange reads length bytes of an object (of its version, unless "") from offset, fewer at its end: a request of
+	// its own per range, so a large object is read in requests that each end soon.
+	GetRange(ctx context.Context, key, version string, offset, length int64) ([]byte, error)
 	// Open streams an object; the caller closes it.
 	Open(ctx context.Context, key, version string) (io.ReadCloser, error)
 	// Head reports an object without its bytes, its lock included.

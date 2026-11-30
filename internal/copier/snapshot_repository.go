@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 	"sync"
@@ -257,11 +256,6 @@ func (c *Copier) storeFile(ctx context.Context, ds repository.DataSet, sr snapsh
 	}
 	// taken before the first part's upload, so no part's lock began earlier
 	storedAt := c.now().UTC()
-	body, err := sr.source.Open(ctx, v.Key, v.VersionID)
-	if err != nil {
-		return repository.BucketObject{}, fmt.Errorf("read a source version: %w", err)
-	}
-	defer body.Close()
 	put := func(ctx context.Context, name string, data []byte) error {
 		_, err := putOnce(ctx, sr.objects, ds.Prefix()+name, data)
 		return err
@@ -269,18 +263,22 @@ func (c *Copier) storeFile(ctx context.Context, ds repository.DataSet, sr snapsh
 	whole := sha256.New()
 	var parts []repository.ObjectPart
 	var size int64
-	buf := make([]byte, repository.PartSize)
-	for n := 0; ; n++ {
-		read, err := io.ReadFull(body, buf)
-		if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-			return repository.BucketObject{}, fmt.Errorf("read a source version: %w", err)
+	// part by part, each a ranged read of its own, so a large file never needs one request that outlives the client's
+	// timeout while the parts before it are sealed and stored
+	for n := 0; n == 0 || size < v.Size; n++ {
+		var data []byte
+		if v.Size > 0 {
+			var err error
+			if data, err = sr.source.GetRange(ctx, v.Key, v.VersionID, size, min(repository.PartSize, v.Size-size)); err != nil {
+				return repository.BucketObject{}, fmt.Errorf("read a source version: %w", err)
+			}
+			if len(data) == 0 {
+				return repository.BucketObject{}, fmt.Errorf("a version ends at %d bytes, its listing at %d", size, v.Size)
+			}
 		}
-		if read == 0 && n > 0 {
-			break
-		}
-		whole.Write(buf[:read])
-		size += int64(read)
-		sealed, err := repository.Seal(buf[:read], recipients)
+		whole.Write(data)
+		size += int64(len(data))
+		sealed, err := repository.Seal(data, recipients)
 		if err != nil {
 			return repository.BucketObject{}, err
 		}
@@ -289,9 +287,6 @@ func (c *Copier) storeFile(ctx context.Context, ds repository.DataSet, sr snapsh
 			return repository.BucketObject{}, fmt.Errorf("store a part: %w", err)
 		}
 		parts = append(parts, repository.ObjectPart{Name: name, Size: int64(len(sealed)), SHA256: store.Checksum(sealed)})
-		if read < len(buf) {
-			break
-		}
 	}
 	if size != v.Size {
 		return repository.BucketObject{}, fmt.Errorf("a version holds %d bytes, its listing %d", size, v.Size)
