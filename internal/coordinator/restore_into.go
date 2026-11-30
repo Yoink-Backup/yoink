@@ -122,7 +122,7 @@ func (r *Runner) runInto(ctx context.Context, restore *unstructured.Unstructured
 	}
 	for _, g := range groups {
 		if action := proc.Actions.Into[g.Start]; action.Materialize != nil {
-			done, err := r.materializeInto(ctx, restore, proc, spec, point, g.Start+1, *action.Materialize, status)
+			done, err := r.materializeInto(ctx, restore, proc, spec, point, declared, g.Start+1, *action.Materialize, status)
 			if err != nil || !done {
 				return false, err
 			}
@@ -314,7 +314,7 @@ func groupSettled(status restoreStatus, phase string, g stepGroupRange) bool {
 // set of the final point whole into the bucket of an into binding of the target, which must exist and be empty, with
 // a job-owned copy of what the binding's grant gives for the target (or into a directory of the run volume).
 func (r *Runner) materializeInto(ctx context.Context, restore *unstructured.Unstructured, proc intoActions, spec restoreSpec, point string,
-	index int, m materializeAction, status *restoreStatus) (bool, error) {
+	declared PointDeclarations, index int, m materializeAction, status *restoreStatus) (bool, error) {
 	label := fmt.Sprintf("into-%d", index)
 	switch stepState(*status, label) {
 	case api.Succeeded:
@@ -329,7 +329,7 @@ func (r *Runner) materializeInto(ctx context.Context, restore *unstructured.Unst
 	ns, uid := restore.GetNamespace(), string(restore.GetUID())
 	want := MaterializeJob{
 		Namespace: ns, Name: shortName(uid, fmt.Sprintf("i%d", index)), Owner: owner(restore), PlatformImage: r.PlatformImage, Broker: r.Broker,
-		DataSet: spec.DataSetRef.Name, Point: point, Artifact: m.Artifact, Inventory: artifact.Inventory, Written: m.WrittenInventory, Workers: m.Workers, KeysFrom: m.KeysFrom,
+		DataSet: spec.DataSetRef.Name, Point: point, Artifact: m.Artifact, Inventory: artifact.Inventory, Written: m.WrittenInventory, Workers: ObjectWorkersFor(m.Workers, MaterializeObjectWorkers, declared.Objects, declared.ObjectBytes), KeysFrom: m.KeysFrom,
 		RunVolumeClaim: runVolumeName(restore), Deadline: r.StepDeadline,
 		Labels: map[string]string{api.Key("run"): uid, api.Key("step"): label, "app.kubernetes.io/name": FetchAccount},
 	}

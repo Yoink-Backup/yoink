@@ -484,7 +484,7 @@ var (
 		Limits:   core.ResourceList{core.ResourceCPU: resource.MustParse("500m"), core.ResourceMemory: resource.MustParse("512Mi")},
 	}
 	// MaterializeResources bound a materialize Job of MaterializeObjectWorkers workers (ObjectWorkerResources).
-	MaterializeResources = ObjectWorkerResources(MaterializeObjectWorkers)
+	MaterializeResources = MaterializeResourcesFor(MaterializeObjectWorkers)
 	// CheckResources bound the platform's small init containers: a step's claim and a target's isolation check.
 	CheckResources = core.ResourceRequirements{
 		Requests: core.ResourceList{core.ResourceCPU: resource.MustParse("10m"), core.ResourceMemory: resource.MustParse("32Mi")},
@@ -544,7 +544,7 @@ func (s SealJob) Build() (*batch.Job, error) {
 		}
 		workers = cmp.Or(workers, worker.DefaultObjectWorkers)
 		args = append(args, "--object-workers", fmt.Sprint(workers))
-		r := ObjectWorkerResources(workers)
+		r := SealResourcesFor(workers)
 		resources = &r
 	}
 	return platformJob{
@@ -586,24 +586,53 @@ func (f FetchJob) Build() (*batch.Job, error) {
 	}.build()
 }
 
-// ObjectWorkerResources bounds a Job of the given object workers, a materialize's or a seal's of object sets, which move
-// or check that many objects at once: each holds a part and its sealed copy (2 × repository.PartSize) and decrypts it. Measured 2026-11-30 on a set of 4943
-// objects (136 GB): 16 workers used 1.3 CPUs and 1.0 GiB at most, 32 workers 1.4 CPUs and 1.7 GiB. The requests hold
-// that (a tenth of a CPU and 64 MiB per worker, 0.5 CPU and 512 MiB besides), the limits twice the requests' CPU and
-// room for every worker's part (128 MiB per worker and 1 GiB besides).
-func ObjectWorkerResources(workers int) core.ResourceRequirements {
+// MaterializeResourcesFor bounds a materialize Job of the given workers, which read, check and decrypt that many
+// objects at once: each holds a part and its sealed copy (2 × repository.PartSize). Measured 2026-11-30 on a set of
+// 4943 objects (136 GB): 16 workers used 1.3 CPUs and 1.0 GiB at most, 32 workers 1.4 CPUs and 1.7 GiB. The requests
+// hold that (65m CPU and 38 MiB per worker, 300m and 512 MiB besides), the limits twice the requests' CPU and room for
+// every worker's part (128 MiB per worker and 1 GiB besides).
+func MaterializeResourcesFor(workers int) core.ResourceRequirements {
 	workers = max(workers, 1)
-	cpu := int64(workers)*100 + 500
+	cpu := int64(workers)*65 + 300
+	return workerResources(cpu, 2*cpu, int64(workers)*(38<<20)+(512<<20), int64(workers)*(128<<20)+(1<<30))
+}
+
+// SealResourcesFor bounds a seal Job of object sets with the given workers, which mostly wait on the source and the
+// repository while each holds a part and its sealed copy. Measured 2026-11-30: 16 workers used 0.23 CPUs and about
+// 2 GiB. The requests hold that (10m CPU and 96 MiB per worker, 100m and 512 MiB besides), so 32 workers still fit a
+// 4-CPU node; the limits give the cipher a CPU and more (50m per worker and 1 CPU besides) and room for every worker's
+// part (160 MiB per worker and 1 GiB besides).
+func SealResourcesFor(workers int) core.ResourceRequirements {
+	workers = max(workers, 1)
+	return workerResources(int64(workers)*10+100, int64(workers)*50+1000, int64(workers)*(96<<20)+(512<<20), int64(workers)*(160<<20)+(1<<30))
+}
+
+// workerResources are requests and limits of CPU (millicores) and memory (bytes).
+func workerResources(cpuRequest, cpuLimit, memoryRequest, memoryLimit int64) core.ResourceRequirements {
 	return core.ResourceRequirements{
 		Requests: core.ResourceList{
-			core.ResourceCPU:    *resource.NewMilliQuantity(cpu, resource.DecimalSI),
-			core.ResourceMemory: *resource.NewQuantity(int64(workers)*(64<<20)+(512<<20), resource.BinarySI),
+			core.ResourceCPU:    *resource.NewMilliQuantity(cpuRequest, resource.DecimalSI),
+			core.ResourceMemory: *resource.NewQuantity(memoryRequest, resource.BinarySI),
 		},
 		Limits: core.ResourceList{
-			core.ResourceCPU:    *resource.NewMilliQuantity(2*cpu, resource.DecimalSI),
-			core.ResourceMemory: *resource.NewQuantity(int64(workers)*(128<<20)+(1<<30), resource.BinarySI),
+			core.ResourceCPU:    *resource.NewMilliQuantity(cpuLimit, resource.DecimalSI),
+			core.ResourceMemory: *resource.NewQuantity(memoryLimit, resource.BinarySI),
 		},
 	}
+}
+
+// ObjectWorkersFor is how many object workers a Job of a set gets: the step's own number or the default, but no more
+// than the set's objects and about one per 64 MiB of its bytes, so a small set's Job asks for little; a count of 0 is
+// unknown and bounds nothing.
+func ObjectWorkersFor(declared, defaultWorkers, objects int, bytes int64) int {
+	workers := cmp.Or(declared, defaultWorkers)
+	if objects > 0 {
+		workers = min(workers, objects)
+	}
+	if bytes > 0 {
+		workers = min(workers, int(bytes/(64<<20))+1)
+	}
+	return max(workers, 1)
 }
 
 // requireNodes is an affinity that requires these nodes, or none.

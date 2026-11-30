@@ -66,6 +66,10 @@ type PointDeclarations struct {
 	// Outputs are the capture outputs the point's manifest records (repository.OutputsOf), which its restore, verify
 	// and into steps read as $(point.outputs.<name>).
 	Outputs map[string]string
+	// Objects and ObjectBytes are how many objects the point's object sets hold and their plaintext bytes, as its
+	// manifest counts them (checks objects and objectBytes); 0 for a point without object sets.
+	Objects     int
+	ObjectBytes int64
 }
 
 type restoreSpec struct {
@@ -342,7 +346,7 @@ func (r *Runner) ReconcileRestore(ctx context.Context, restore *unstructured.Uns
 		}
 		for _, g := range groups {
 			if action := phase.actions[g.Start]; action.Materialize != nil && phase.name == "restore" {
-				done, err := r.materializeStep(ctx, restore, c, proc, spec, outputs, g.Start+1, *action.Materialize, &status)
+				done, err := r.materializeStep(ctx, restore, c, proc, spec, outputs, declared, g.Start+1, *action.Materialize, &status)
 				if err != nil || !done {
 					return r.restoreError(ctx, restore, status, err)
 				}

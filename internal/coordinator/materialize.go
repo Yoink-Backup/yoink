@@ -112,7 +112,7 @@ func (m MaterializeJob) Build() (*batch.Job, error) {
 		return nil, errors.New("a materialize Job needs the broker, a point, its object set with its inventory and one destination")
 	}
 	workers := cmp.Or(m.Workers, MaterializeObjectWorkers)
-	resources := ObjectWorkerResources(workers)
+	resources := MaterializeResourcesFor(workers)
 	args := []string{"worker", "materialize", "--data-set", m.DataSet, "--broker", m.Broker, "--object-workers", fmt.Sprint(workers),
 		"--recovery-point", m.Point, "--artifact", m.Artifact, "--fetch-out", api.FetchDir, "--inventory", m.Inventory}
 	mounts := []core.VolumeMount{
@@ -185,7 +185,7 @@ func materializeDestination(c enrollment.CaptureCatalog, outputs targetOutputs, 
 
 // materializeStep runs and observes one materialize step of a Restore, recorded as its restore step's label.
 func (r *Runner) materializeStep(ctx context.Context, restore *unstructured.Unstructured, c enrollment.CaptureCatalog, proc restoreActions, spec restoreSpec,
-	outputs targetOutputs, index int, m materializeAction, status *restoreStatus) (bool, error) {
+	outputs targetOutputs, declared PointDeclarations, index int, m materializeAction, status *restoreStatus) (bool, error) {
 	label := fmt.Sprintf("restore-%d", index)
 	switch stepState(*status, label) {
 	case api.Succeeded:
@@ -217,7 +217,7 @@ func (r *Runner) materializeStep(ctx context.Context, restore *unstructured.Unst
 	want, err := MaterializeJob{
 		Namespace: ns, Name: shortName(uid, fmt.Sprintf("r%d", index)), Owner: owner(restore), PlatformImage: r.PlatformImage, Broker: r.Broker,
 		DataSet: spec.DataSetRef.Name, Point: spec.RecoveryPointRef.ID, Artifact: m.Artifact, Inventory: proc.Artifacts[m.Artifact].Inventory,
-		Dir: dir, TargetSecret: secret, Sample: sample, Written: m.WrittenInventory, Workers: m.Workers, KeysFrom: m.KeysFrom, Verify: verify,
+		Dir: dir, TargetSecret: secret, Sample: sample, Written: m.WrittenInventory, Workers: ObjectWorkersFor(m.Workers, MaterializeObjectWorkers, declared.Objects, declared.ObjectBytes), KeysFrom: m.KeysFrom, Verify: verify,
 		RunVolumeClaim: runVolumeName(restore), Deadline: r.StepDeadline,
 		Labels: map[string]string{api.Key("run"): uid, api.Key("step"): label, "app.kubernetes.io/name": FetchAccount},
 	}.Build()

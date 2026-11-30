@@ -861,9 +861,12 @@ a rollout's health check can require a recent pass.
   It moves four objects at once (`worker.DefaultObjectWorkers`), or as many as the object set artifact's `workers`
   (1 to 64; the most any of the point's sets names), each one part at a time: the workers bound what they hold in
   memory. A materialize moves sixteen objects at once (`MaterializeObjectWorkers`, where a 136 GB set reached the
-  link's limit at 150 MB/s), or as many as its step's `workers` (1 to 64). Both Jobs get resources that follow the
-  workers (`ObjectWorkerResources`: requests of a tenth of a CPU and 64 MiB each and 0.5 CPU and 512 MiB
-  besides, limits of twice that CPU and 128 MiB each and 1 GiB besides). The seal keeps each version's
+  link's limit at 150 MB/s), or as many as its step's `workers` (1 to 64), but no more than the point's objects and about one per
+  64 MiB of their bytes (the manifest's checks `objects` and `objectBytes`; `ObjectWorkersFor`), so a small set's Job
+  asks for little. Each Job's resources follow its workers and what they were measured to use: a materialize's
+  (`MaterializeResourcesFor`) requests 65m CPU and 38 MiB per worker and 300m and 512 MiB besides, a seal's
+  (`SealResourcesFor`), whose workers mostly wait on the stores, 10m CPU and 96 MiB per worker and 100m and 512 MiB
+  besides; their limits leave room above that and for every worker's part. The seal keeps each version's
   metadata from its source (its content headers and its `x-amz-meta-*` user metadata) in the index, and a restore
   writes it with the object.
   Each set's index follows `catalog.json` in the point as `objectsets/<artifact>.json`, the manifest's check

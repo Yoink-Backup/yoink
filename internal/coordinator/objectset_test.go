@@ -327,5 +327,21 @@ func TestAnObjectSetsWorkersSizeItsSeal(t *testing.T) {
 	if !strings.Contains(strings.Join(c.Args, " "), "--object-workers 16") {
 		t.Fatalf("the seal moves 16 objects at once: %v", c.Args)
 	}
-	sameBounds(t, "seal of 16 workers", c.Resources, ObjectWorkerResources(16))
+	sameBounds(t, "seal of 16 workers", c.Resources, SealResourcesFor(16))
+}
+
+// A seal's object workers mostly wait on the source and the repository: measured 2026-11-30 in a cluster of 4-CPU
+// nodes, 16 workers used 0.23 CPUs and about 2 GiB. A seal's requests follow that, so even 32 workers fit a node, and
+// its memory requests hold what 16 used.
+func TestASealsRequestsFollowWhatItsWorkersUse(t *testing.T) {
+	sixteen, thirtyTwo := SealResourcesFor(16), SealResourcesFor(32)
+	if sixteen.Requests.Cpu().Cmp(resource.MustParse("230m")) < 0 || sixteen.Requests.Cpu().Cmp(resource.MustParse("500m")) > 0 {
+		t.Errorf("16 workers request %s CPU, used 230m", sixteen.Requests.Cpu())
+	}
+	if sixteen.Requests.Memory().Cmp(resource.MustParse("2Gi")) < 0 || sixteen.Limits.Memory().Cmp(*sixteen.Requests.Memory()) <= 0 {
+		t.Errorf("16 workers request %s and limit %s, used 2Gi", sixteen.Requests.Memory(), sixteen.Limits.Memory())
+	}
+	if thirtyTwo.Requests.Cpu().Cmp(resource.MustParse("1")) >= 0 {
+		t.Errorf("32 workers request %s CPU: a seal must fit a 4-CPU node", thirtyTwo.Requests.Cpu())
+	}
 }

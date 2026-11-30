@@ -261,8 +261,8 @@ func TestAMaterializeStepsWorkersSizeItsJob(t *testing.T) {
 	if args := strings.Join(c.Args, " "); !strings.Contains(args, "--object-workers 32") {
 		t.Fatalf("args %s", args)
 	}
-	sameBounds(t, "32 workers", c.Resources, ObjectWorkerResources(32))
-	small, large := ObjectWorkerResources(MaterializeObjectWorkers), ObjectWorkerResources(32)
+	sameBounds(t, "32 workers", c.Resources, MaterializeResourcesFor(32))
+	small, large := MaterializeResourcesFor(MaterializeObjectWorkers), MaterializeResourcesFor(32)
 	if large.Limits.Memory().Cmp(*small.Limits.Memory()) <= 0 || large.Limits.Cpu().Cmp(*small.Limits.Cpu()) <= 0 {
 		t.Fatalf("more workers get more memory and CPU: %+v %+v", small, large)
 	}
@@ -280,7 +280,7 @@ func TestAMaterializeDefaultsToTheWorkersThatReachTheLinksLimit(t *testing.T) {
 		t.Fatalf("default workers %d", MaterializeObjectWorkers)
 	}
 	for workers, used := range map[int][2]string{16: {"1300m", "1Gi"}, 32: {"1400m", "1700Mi"}} {
-		r := ObjectWorkerResources(workers)
+		r := MaterializeResourcesFor(workers)
 		cpu, memory := resource.MustParse(used[0]), resource.MustParse(used[1])
 		if r.Requests.Cpu().Cmp(cpu) < 0 && workers == 16 {
 			t.Errorf("%d workers request %s CPU, used %s", workers, r.Requests.Cpu(), &cpu)
@@ -294,4 +294,37 @@ func TestAMaterializeDefaultsToTheWorkersThatReachTheLinksLimit(t *testing.T) {
 			t.Errorf("%d workers' limits %s and %s leave no room above %s and %s", workers, r.Limits.Cpu(), r.Limits.Memory(), &cpu, &memory)
 		}
 	}
+}
+
+// A set's own size bounds its Job's workers: no more workers than objects, and about one per 64 MiB, so a drill of a
+// handful of small objects asks for the resources of one worker and schedules where a large set's Job would not.
+func TestAMaterializesWorkersFollowItsSetsSize(t *testing.T) {
+	for _, c := range []struct {
+		declared, objects int
+		bytes             int64
+		want              int
+	}{
+		{0, 0, 0, MaterializeObjectWorkers},            // no counts in the point: the default
+		{0, 4943, 136 << 30, MaterializeObjectWorkers}, // a large set: the default
+		{32, 4943, 136 << 30, 32},                      // the step's own number
+		{0, 9, 2 << 20, 1},                             // a few small objects: one worker
+		{0, 3, 10 << 30, 3},                            // fewer objects than workers
+		{0, 1000, 300 << 20, 5},                        // about one worker per 64 MiB
+	} {
+		if got := ObjectWorkersFor(c.declared, MaterializeObjectWorkers, c.objects, c.bytes); got != c.want {
+			t.Errorf("%d declared, %d objects, %d bytes: %d workers, want %d", c.declared, c.objects, c.bytes, got, c.want)
+		}
+	}
+	e, restore, cat := materializeEnv(t, "target.replayBucket", targetBucketKeys...)
+	cat.objects, cat.objectBytes = 9, 2<<20
+	untilMaterialize(t, e, restore, cat)()
+	job, err := e.kube.BatchV1().Jobs(restore.GetNamespace()).Get(t.Context(), shortName(string(restore.GetUID()), "r1"), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := job.Spec.Template.Spec.Containers[0]
+	if args := strings.Join(c.Args, " "); !strings.Contains(args, "--object-workers 1 ") {
+		t.Fatalf("a small set's Job: %s", args)
+	}
+	sameBounds(t, "one worker", c.Resources, MaterializeResourcesFor(1))
 }

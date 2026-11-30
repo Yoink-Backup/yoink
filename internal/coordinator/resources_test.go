@@ -91,7 +91,7 @@ func TestTheJobsThatMoveObjectSetsGetRoomForTheirWorkers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sameBounds(t, "seal with object sets", sets.Spec.Template.Spec.Containers[0].Resources, ObjectWorkerResources(worker.DefaultObjectWorkers))
+	sameBounds(t, "seal with object sets", sets.Spec.Template.Spec.Containers[0].Resources, SealResourcesFor(worker.DefaultObjectWorkers))
 	if args := strings.Join(sets.Spec.Template.Spec.Containers[0].Args, " "); !strings.Contains(args, fmt.Sprintf("--object-workers %d", worker.DefaultObjectWorkers)) {
 		t.Fatalf("the seal moves the default workers' objects at once: %s", args)
 	}
@@ -101,7 +101,7 @@ func TestTheJobsThatMoveObjectSetsGetRoomForTheirWorkers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sameBounds(t, "seal of 16 workers", wide.Spec.Template.Spec.Containers[0].Resources, ObjectWorkerResources(16))
+	sameBounds(t, "seal of 16 workers", wide.Spec.Template.Spec.Containers[0].Resources, SealResourcesFor(16))
 	if args := strings.Join(wide.Spec.Template.Spec.Containers[0].Args, " "); !strings.Contains(args, "--object-workers 16") {
 		t.Fatalf("the seal moves 16 objects at once: %s", args)
 	}
@@ -114,7 +114,7 @@ func TestTheJobsThatMoveObjectSetsGetRoomForTheirWorkers(t *testing.T) {
 		t.Fatal(err)
 	}
 	sameBounds(t, "materialize", materialize.Spec.Template.Spec.Containers[0].Resources, MaterializeResources)
-	if got := ObjectWorkerResources(worker.DefaultObjectWorkers).Limits[core.ResourceMemory]; got.Cmp(TransferResources.Limits[core.ResourceMemory]) <= 0 {
+	if got := SealResourcesFor(worker.DefaultObjectWorkers).Limits[core.ResourceMemory]; got.Cmp(TransferResources.Limits[core.ResourceMemory]) <= 0 {
 		t.Fatal("the object workers need more memory than one streamed archive")
 	}
 	// each of the materialize's workers holds a part and its sealed copy
