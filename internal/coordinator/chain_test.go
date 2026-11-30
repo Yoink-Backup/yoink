@@ -149,6 +149,15 @@ func TestARestoreOfADeltaPointGoesOnWhenItsChainHolds(t *testing.T) {
 	}
 }
 
+// The first point of a chain, or the oldest a retention kept, has no point before it in the repository: a restore
+// test of it goes on wherever it starts.
+func TestARestoreOfTheFirstDeltaPointGoesOnWhereverItStarts(t *testing.T) {
+	s, jobs := chainedRestore(t, chains{point: {Point: &broker.ChainLink{Run: "20261127t120000z", From: "2026-11-28T23:59:59Z", To: "2000"}}})
+	if s.Phase == api.Failed || jobs == 0 {
+		t.Fatalf("the first point is restored: %+v (%d Jobs)", s, jobs)
+	}
+}
+
 // An into moves one point into another store, and a delta point holds only what changed since the one before it: an
 // into of a chained data set fails and says how to restore it whole.
 func TestAnIntoOfAChainedDataSetFailsAndNamesTheWayToRestoreItWhole(t *testing.T) {
@@ -164,5 +173,26 @@ func TestAnIntoOfAChainedDataSetFailsAndNamesTheWayToRestoreItWhole(t *testing.T
 	run.reconcile()
 	if s := run.status(); s.Phase != api.Failed || !strings.Contains(s.cause(), "--since") {
 		t.Fatalf("an into of deltas fails: %+v", s)
+	}
+}
+
+// A seal that has written its point leaves that point as the data set's newest while its Job still runs: the chain
+// was decided before the seal began, and a later pass does not hold the point against itself.
+func TestASealingDeltaPointIsNotCheckedAgainstItself(t *testing.T) {
+	links := chains{"": {Previous: &broker.ChainLink{Run: "20261127t120000z", From: "0", To: "1000"}}}
+	e, runner := chainedEnv(t, links)
+	captureChained(t, e, runner, "1000", "1000", "2000")
+	if s := e.status(); s.Phase != PhaseCaptured {
+		t.Fatalf("the seal starts: %+v", s)
+	}
+	// the seal wrote the point: the broker now answers it as the newest
+	links[""] = broker.ChainAnswer{Previous: &broker.ChainLink{Run: "20261128t120000z", From: "1000", To: "2000"}}
+	for range 3 {
+		if err := runner().Reconcile(t.Context(), e.get()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s := e.status(); s.Phase != PhaseCaptured || len(s.Steps) != 2 || s.Steps[1].Phase != "seal" {
+		t.Fatalf("the sealing point is held against itself: %+v", s)
 	}
 }

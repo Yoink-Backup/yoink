@@ -77,3 +77,19 @@ func TestARestoreSinceADateRefusesAChainWithAGapAndWritesNothing(t *testing.T) {
 		t.Fatalf("a refused chain writes nothing: %v", entries)
 	}
 }
+
+// The first point of a chain, or the oldest a retention kept, starts where its capture said, with no point before it.
+func TestARestoreSinceADateTakesAChainWhoseFirstPointStartsLater(t *testing.T) {
+	f := setup(t)
+	addDelta(t, f, "20261125t040000z", "2026-11-24T23:59:59Z", "100")
+	addDelta(t, f, "20261126t040000z", "100", "200")
+	dir := t.TempDir()
+	if code := since(t, f, dir, "2026-11-25T00:00:00Z"); code != 0 {
+		t.Fatalf("exit %d: %s", code, f.errOut)
+	}
+	for _, run := range []string{"20261125t040000z", "20261126t040000z"} {
+		if _, err := os.Stat(filepath.Join(dir, "steel-web-app-web-app-postgresql-"+run+".tar")); err != nil {
+			t.Fatalf("%s: %v", run, err)
+		}
+	}
+}

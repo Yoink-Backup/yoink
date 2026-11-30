@@ -215,8 +215,9 @@ type stepAction struct {
 }
 
 // checkChain checks a delta point of a chained procedure (spec.chain) against the point before it in the repository:
-// the point must start where that one ends, the first point at the beginning. A gap or an overlap fails the Restore
-// before it fetches anything, whatever its mode.
+// the point must start where that one ends; the first point the repository holds, with none before it (the chain's
+// first, or the oldest a retention kept), starts where its capture said. A gap or an overlap fails the Restore before
+// it fetches anything, whatever its mode.
 func (r *Runner) checkChain(ctx context.Context, namespace, dataSet, point string, c enrollment.CaptureCatalog) error {
 	var proc procedureSpec
 	if err := api.Decode(c.Procedure.Object, &proc, "spec"); err != nil || proc.Chain == nil {
@@ -232,12 +233,8 @@ func (r *Runner) checkChain(ctx context.Context, namespace, dataSet, point strin
 	if answer.Point == nil {
 		return failure.Classed(failure.VerifyMismatch, errors.New("the repository names no chain of the point"))
 	}
-	previous := ""
-	if answer.Previous != nil {
-		previous = answer.Previous.To
-	}
-	if answer.Point.From != previous {
-		return failure.Classed(failure.VerifyMismatch, fmt.Errorf("the delta point starts at %s, but the point before it ends at %s: a gap or an overlap in the chain", word(answer.Point.From), word(previous)))
+	if answer.Previous != nil && answer.Point.From != answer.Previous.To {
+		return failure.Classed(failure.VerifyMismatch, fmt.Errorf("the delta point starts at %s, but the point before it ends at %s: a gap or an overlap in the chain", word(answer.Point.From), word(answer.Previous.To)))
 	}
 	return nil
 }

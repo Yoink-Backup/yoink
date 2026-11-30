@@ -880,9 +880,11 @@ a rollout's health check can require a recent pass.
   newest point ends as `$(chain.previousTo)` (empty before the first point), which the coordinator reads from the
   manifests through the broker (`POST /v1/chain`, its own identity only). The seal records both bounds in the
   manifest's checks `chain/from` and `chain/to` (short words of letters, digits and `:._+-`, never data), and the
-  Backup fails (`VerifyMismatch`) unless the point starts where the newest point ends. Every Restore of such a point,
-  in every mode, fails the same way before it fetches anything unless the point before it in the repository ends
-  where it starts, so a gap or an overlap in the chain is never silent. An `into` of such a data set fails, since it
+  Backup fails (`VerifyMismatch`) unless the point starts where the newest point ends; the coordinator decides that
+  once, before the seal begins. Every Restore of such a point, in every mode, fails the same way before it fetches
+  anything unless the point before it in the repository ends where it starts, so a gap or an overlap in the chain is
+  never silent. The first point, with none before it, starts where its capture says (the day its history begins, say),
+  as does the oldest point a retention keeps. An `into` of such a data set fails, since it
   moves one point. To restore the whole of such a data set, write
   every point from a date on with `--offline restore --since <time>`, oldest first.
 - **One run at a time.** One Backup of a DataSet runs at a time: a Backup that would start while another of the same

@@ -1334,18 +1334,28 @@ func (r *Runner) seal(ctx context.Context, backup *unstructured.Unstructured, da
 		data["outputs.json"] = string(raw)
 	}
 	if proc.Chain != nil {
-		chain, err := r.sealChain(ctx, ns, dataSet, *proc.Chain, status)
-		if err != nil {
-			if transient(err) {
+		// the chain is decided once, before the seal begins: once it has written the point, that point is the data
+		// set's newest, and a later pass would hold it against itself
+		decided, err := r.Kube.CoreV1().ConfigMaps(ns).Get(ctx, name, metav1.GetOptions{})
+		switch {
+		case err == nil && decided.Data["chain.json"] != "":
+			data["chain.json"] = decided.Data["chain.json"]
+		case err != nil && !apierrors.IsNotFound(err):
+			return err
+		default:
+			chain, err := r.sealChain(ctx, ns, dataSet, *proc.Chain, status)
+			if err != nil {
+				if transient(err) {
+					return err
+				}
+				return r.fail(ctx, backup, status, err)
+			}
+			raw, err := json.Marshal(chain)
+			if err != nil {
 				return err
 			}
-			return r.fail(ctx, backup, status, err)
+			data["chain.json"] = string(raw)
 		}
-		raw, err := json.Marshal(chain)
-		if err != nil {
-			return err
-		}
-		data["chain.json"] = string(raw)
 	}
 	if len(sets) > 0 {
 		if data["objectsets.json"], err = objectSetConfig(sets); err != nil {

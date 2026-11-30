@@ -490,18 +490,20 @@ func (e *Env) restoreSince(ctx context.Context, locations []site, namespace, nam
 	return nil
 }
 
-// continues checks that a delta point starts where the point before it ends (the beginning without one); a point that
-// records no chain continues anything.
+// continues checks that a delta point starts where the point before it ends; the first point of the chain the
+// repository holds, with no chained point before it (the chain's first, or the oldest a retention kept), starts where
+// its capture said. A point that records no chain continues anything.
 func continues(previous *selectedPoint, point selectedPoint) error {
 	chain, ok := repository.ChainOf(point.manifest)
-	if !ok {
+	if !ok || previous == nil {
 		return nil
 	}
-	end := ""
-	if previous != nil {
-		prev, _ := repository.ChainOf(previous.manifest)
-		end = prev.To
+	prev, chained := repository.ChainOf(previous.manifest)
+	if !chained {
+		// a point of an earlier procedure, before the chain began
+		return nil
 	}
+	end := prev.To
 	if chain.From != end {
 		name := func(w string) string {
 			if w == "" {
