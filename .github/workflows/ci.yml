@@ -242,7 +242,13 @@ jobs:
           file: ${{ matrix.file }}
           platforms: linux/amd64
           push: false
+          load: true
+          tags: ${{ matrix.image }}:ci
           build-args: |
             SOURCE_COMMIT=${{ github.sha }}
             SOURCE_URL=${{ github.server_url }}/${{ github.repository }}
-            VERSION=0.0.0-ci
+      # every pipeline that builds a commit builds the same binary, so a hosting's own image holds the bytes this
+      # project's snapshot attests: two builds of the commit in other places and the image's are the same bytes
+      - name: the binary is reproducible
+        if: matrix.image == 'yoink'
+        run: python3 scripts/check_reproducible.py --rebuild --commit ${{ github.sha }} --image ${{ matrix.image }}:ci

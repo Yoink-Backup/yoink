@@ -4,10 +4,11 @@ SHA256SUMS file. The build is the same every time: no cgo, no build paths, no VC
 source with the same Go is the same bytes. The release image's Dockerfile runs this very script for linux/amd64, so the image
 holds the binary the release publishes.
 
-The version is the release tag's (CI_COMMIT_TAG, `vX.Y.Z`), or `--version`; a build of a merge request or main, which is no
-release, takes `0.0.0-ci`, and a snapshot build of main `--version 0.0.0-main.g<short commit>`.
+The version is `--version`, else the release tag's (CI_COMMIT_TAG, `vX.Y.Z`), else that of the commit it builds
+(`--commit`): `0.0.0-main.g<short commit>`, whichever pipeline builds it, so that every pipeline that builds a commit builds
+the same bytes; `0.0.0-ci` only without any of them.
 
-Usage: scripts/build_release.py [--version X.Y.Z] [--output dist] [--only os/arch]
+Usage: scripts/build_release.py [--version X.Y.Z] [--commit <sha>] [--output dist] [--only os/arch]
 """
 
 from __future__ import annotations
@@ -46,10 +47,16 @@ def sums_name(version: str) -> str:
     return f"{PROGRAM}_{version}_SHA256SUMS"
 
 
-def release_version(tag: str | None, explicit: str | None) -> str:
-    """The version to build: the explicit one, else the tag's, else the unreleased one."""
-    version = explicit or (tag.removeprefix("v") if tag else UNRELEASED)
-    if version != UNRELEASED and not SEMVER.match(version) and not (explicit and SNAPSHOT.match(version)):
+COMMIT = re.compile(r"^[0-9a-f]{7,40}$")
+
+
+def release_version(tag: str | None, explicit: str | None, commit: str | None = None) -> str:
+    """The version to build: the explicit one, else the tag's, else the commit's snapshot, else the unreleased one."""
+    if commit and not COMMIT.match(commit):
+        raise ValueError(f"{commit!r} is no commit")
+    snapshot = f"0.0.0-main.g{commit[:7]}" if commit else None
+    version = explicit or (tag.removeprefix("v") if tag else snapshot or UNRELEASED)
+    if version != UNRELEASED and not SEMVER.match(version) and not ((explicit or snapshot) and SNAPSHOT.match(version)):
         raise ValueError(f"{version!r} is no X.Y.Z version")
     return version
 
@@ -87,11 +94,12 @@ def platforms(only: str | None) -> tuple[tuple[str, str], ...]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n", maxsplit=1)[0])
     parser.add_argument("--version", help="the version to build, X.Y.Z (default: the tag's)")
+    parser.add_argument("--commit", help="the commit it builds, which names a build that is no release")
     parser.add_argument("--output", type=Path, default=ROOT / "dist", help="where the binaries go")
     parser.add_argument("--only", help="build one platform, os/arch, and write no checksum file")
     args = parser.parse_args(argv)
     try:
-        version = release_version(os.environ.get("CI_COMMIT_TAG"), args.version)
+        version = release_version(os.environ.get("CI_COMMIT_TAG"), args.version, args.commit)
         chosen = platforms(args.only)
     except ValueError as error:
         print(f"ERROR {error}", file=sys.stderr)

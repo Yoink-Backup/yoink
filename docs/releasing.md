@@ -25,7 +25,15 @@ gh attestation verify oci://ghcr.io/yoink-backup/yoink:main-<short commit> --own
 ```
 
 Only the pipeline builds: no binary is built on a notebook for use or kept in Git. The build is reproducible (no cgo, no
-build paths, no VCS stamp), so anyone can rebuild a snapshot from its commit and compare it with the published checksums.
+build paths, no VCS stamp, the Go of the Dockerfile's pinned image, and a version that names the commit: a build that
+is no release is `0.0.0-main.g<short commit>` wherever it is built), so a hosting's own pipeline that builds the image from
+the same commit holds the same bytes as the snapshot. Every pull request's `the binary is reproducible`
+(`scripts/check_reproducible.py`) builds the commit twice in other places and compares both with the image's `/yoink`,
+and every snapshot attests its binaries' provenance, so a binary of any build of the commit is checked with:
+
+```shell
+gh attestation verify ./yoink --owner Yoink-Backup
+```
 
 ## Versions
 

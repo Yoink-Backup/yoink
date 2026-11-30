@@ -42,6 +42,10 @@ jobs:
   binaries:
     needs: snapshot
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     container: golang:1.27.4@sha256:5f1b98fa02fe396ebce2a0227a0e08309e11792915b9dd2e1f71053d7e7e6666
     env:
       VERSION: ${{ needs.snapshot.outputs.version }}
@@ -57,6 +61,12 @@ jobs:
         run: python3 scripts/sbom.py "dist/yoink_${VERSION}_linux_amd64" --name yoink --version "$VERSION" --output sbom/yoink.cdx.json
       - name: the notices of yoink
         run: python3 scripts/check_licenses.py --packages . --notices dist/THIRD_PARTY_NOTICES
+      # the binaries' provenance, so a binary built anywhere from this commit (reproducibly: scripts/check_reproducible.py),
+      # such as a hosting's own image's, is checked with `gh attestation verify <binary> --owner Yoink-Backup`
+      - name: attest the binaries' provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/yoink_*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: yoink-${{ needs.snapshot.outputs.version }}
@@ -129,6 +139,9 @@ jobs:
           docker run --rm -v "$PWD:/src" -w /src -e YOINK_IMAGE_FILES=/src/image-files.txt -e GOFLAGS=-mod=readonly -e GOTOOLCHAIN=local \
             golang:1.27.4@sha256:5f1b98fa02fe396ebce2a0227a0e08309e11792915b9dd2e1f71053d7e7e6666 \
             go test -count=1 -run TestNoContainerOfThePlatformImageMountsBeneathOneOfItsFiles ./internal/coordinator/
+      - name: the image holds the binary the snapshot attests
+        if: matrix.image == 'yoink'
+        run: python3 scripts/check_reproducible.py --image "${{ env.REGISTRY }}/${{ env.OWNER }}/${{ matrix.image }}@${{ steps.push.outputs.digest }}" --binary "artifact/dist/yoink_${{ needs.snapshot.outputs.version }}_linux_amd64"
       - name: the image's digest, for the chart
         env:
           DIGEST: ${{ steps.push.outputs.digest }}

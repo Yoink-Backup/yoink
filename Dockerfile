@@ -11,6 +11,9 @@ ARG GOPROXY
 ARG GOSUMDB
 ARG GOFLAGS=-mod=readonly
 ARG VERSION
+# the commit names a build that is no release (scripts/build_release.py), so that this image holds the bytes of the
+# snapshot build of the same commit wherever it is built (scripts/check_reproducible.py)
+ARG SOURCE_COMMIT
 ENV GOTOOLCHAIN=local
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -19,7 +22,7 @@ COPY deploy/charts/yoink/files/crds ./deploy/charts/yoink/files/crds
 COPY internal ./internal
 COPY scripts/build_release.py scripts/check_licenses.py ./scripts/
 COPY LICENSE NOTICE ./
-RUN python3 scripts/build_release.py --only linux/amd64 --output /out --version "${VERSION#v}" \
+RUN python3 scripts/build_release.py --only linux/amd64 --output /out --version "${VERSION#v}" --commit "${SOURCE_COMMIT}" \
  && mv /out/yoink_*_linux_amd64 /out/yoink
 # fails the build if the binary does not start
 RUN ["/out/yoink", "version"]

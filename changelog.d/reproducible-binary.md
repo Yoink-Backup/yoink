@@ -1,0 +1,1 @@
+- Every pipeline builds the same binary of a commit: the image names the build by its commit (`0.0.0-main.g<short commit>`) instead of `0.0.0-ci`, a check rebuilds it in other places and compares it with the image's, and each snapshot attests its binaries, so `gh attestation verify` checks a hosting's own build.

@@ -53,6 +53,26 @@ def test_the_version_of_a_build(tag: str | None, explicit: str | None, want: str
     assert build_release.release_version(tag, explicit) == want
 
 
+@pytest.mark.parametrize(
+    ("tag", "explicit", "commit", "want"),
+    [
+        # a build of a commit names it, whichever pipeline builds it, so that every pipeline builds the same bytes
+        (None, None, "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567", "0.0.0-main.g0a1b2c3"),
+        ("v1.2.3", None, "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567", "1.2.3"),
+        (None, "0.0.0-main.g0a1b2c3", "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567", "0.0.0-main.g0a1b2c3"),
+        (None, None, "", "0.0.0-ci"),
+    ],
+)
+def test_a_build_of_a_commit_is_named_by_the_commit(tag: str | None, explicit: str | None, commit: str, want: str) -> None:
+    assert build_release.release_version(tag, explicit, commit) == want
+
+
+@pytest.mark.parametrize("commit", ["0A1B2C3", "xyz1234", "0a1b2c"])
+def test_a_commit_that_is_none_is_refused(commit: str) -> None:
+    with pytest.raises(ValueError, match="commit"):
+        build_release.release_version(None, None, commit)
+
+
 @pytest.mark.parametrize("tag", ["v1.2", "1.2.3.4", "vx", "v01.2.3", "v1.2.3-main.0a1b2c3", "v0.0.0-main.xyz"])
 def test_a_version_that_is_none_is_refused(tag: str) -> None:
     with pytest.raises(ValueError, match=r"no X\.Y\.Z"):
