@@ -1,0 +1,1 @@
+- The cluster-state verify maps the owners a restore found existing, as the restore does, so their dependents' references check out.
