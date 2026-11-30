@@ -1,0 +1,163 @@
+package switchover
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// JournalFile is the run's journal in its directory.
+const JournalFile = "switchover.json"
+
+// Step and run states.
+const (
+	Pending    = "Pending"
+	Running    = "Running"
+	Succeeded  = "Succeeded"
+	Failed     = "Failed"
+	Skipped    = "Skipped"
+	Undone     = "Undone"
+	Stopped    = "Stopped"
+	RolledBack = "RolledBack"
+)
+
+// Journal is a run's record: what ran, when, with which result, who confirmed what. A run resumes from it; outputs
+// marked secret are never in it.
+type Journal struct {
+	Version int    `json:"version"`
+	ID      string `json:"id"`
+	Mode    string `json:"mode"`
+	Plan    struct {
+		Name   string            `json:"name"`
+		Digest string            `json:"digest"`
+		Phases map[string]string `json:"phases"`
+	} `json:"plan"`
+	Source  ClusterRecord   `json:"source"`
+	Target  ClusterRecord   `json:"target"`
+	Phases  []PhaseRecord   `json:"phases"`
+	Rolled  []string        `json:"rolledBack,omitempty"`
+	Retired bool            `json:"retired,omitempty"`
+	Outcome string          `json:"outcome"`
+	Started time.Time       `json:"started"`
+	Ended   *time.Time      `json:"ended,omitempty"`
+	Leases  []string        `json:"leases,omitempty"`
+	Extra   json.RawMessage `json:"extra,omitempty"`
+}
+
+// ClusterRecord is a cluster of the run.
+type ClusterRecord struct {
+	Cluster string            `json:"cluster"`
+	Points  map[string]string `json:"points,omitempty"`
+}
+
+// PhaseRecord is one phase's steps as they ran.
+type PhaseRecord struct {
+	Name  string       `json:"name"`
+	State string       `json:"state"`
+	Steps []StepRecord `json:"steps"`
+}
+
+// StepRecord is one step as it ran.
+type StepRecord struct {
+	Name         string            `json:"name"`
+	Type         string            `json:"type"`
+	Action       string            `json:"action,omitempty"`
+	Image        string            `json:"image,omitempty"`
+	State        string            `json:"state"`
+	Attempts     []Attempt         `json:"attempts,omitempty"`
+	Outputs      map[string]string `json:"outputs,omitempty"`
+	Undo         string            `json:"undo,omitempty"`
+	Confirmation []Confirmation    `json:"confirmations,omitempty"`
+	Error        string            `json:"error,omitempty"`
+}
+
+// Attempt is one try of a step.
+type Attempt struct {
+	Kind     string     `json:"kind,omitempty"`
+	Started  time.Time  `json:"started"`
+	Ended    *time.Time `json:"ended,omitempty"`
+	ExitCode *int       `json:"exitCode,omitempty"`
+}
+
+// Confirmation is who confirmed what and when.
+type Confirmation struct {
+	Point  string    `json:"point"`
+	By     string    `json:"by"`
+	At     time.Time `json:"at"`
+	Phrase string    `json:"phrase"`
+}
+
+// NewRunID is a run's ID: the time it started and four random hex digits.
+func NewRunID(now time.Time) string {
+	var b [2]byte
+	_, _ = rand.Read(b[:])
+	return "sw-" + strings.ToLower(now.UTC().Format("20060102t150405z")) + "-" + hex.EncodeToString(b[:])
+}
+
+// ReadJournal reads a run's journal from its directory; os.ErrNotExist when the directory holds none.
+func ReadJournal(dir string) (*Journal, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, JournalFile))
+	if err != nil {
+		return nil, err
+	}
+	var j Journal
+	if err := json.Unmarshal(raw, &j); err != nil {
+		return nil, fmt.Errorf("the journal %s: %w", filepath.Join(dir, JournalFile), err)
+	}
+	if j.Version != 1 {
+		return nil, fmt.Errorf("the journal is of version %d, which this program does not know", j.Version)
+	}
+	return &j, nil
+}
+
+// write saves the journal atomically, so that an interrupted write leaves the previous one.
+func (j *Journal) write(dir string) error {
+	raw, err := json.MarshalIndent(j, "", " ")
+	if err != nil {
+		return err
+	}
+	tmp := filepath.Join(dir, JournalFile+".tmp")
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(dir, JournalFile))
+}
+
+func (j *Journal) phase(name string) *PhaseRecord {
+	for i := range j.Phases {
+		if j.Phases[i].Name == name {
+			return &j.Phases[i]
+		}
+	}
+	j.Phases = append(j.Phases, PhaseRecord{Name: name, State: Pending})
+	return &j.Phases[len(j.Phases)-1]
+}
+
+func (p *PhaseRecord) step(name, typ string) *StepRecord {
+	for i := range p.Steps {
+		if p.Steps[i].Name == name {
+			return &p.Steps[i]
+		}
+	}
+	p.Steps = append(p.Steps, StepRecord{Name: name, Type: typ, State: Pending})
+	return &p.Steps[len(p.Steps)-1]
+}
+
+// phaseDigests are the digests of each phase's steps, which tell a plan changed in a phase a run started from one
+// changed in a phase it has not.
+func phaseDigests(b *Bundle) map[string]string {
+	out := map[string]string{}
+	for _, phase := range append(append([]string{}, Phases...), "retire", "rollback", "discard") {
+		raw, _ := json.Marshal(PhaseSteps(b.Plan, phase))
+		out[phase] = digest(raw)
+	}
+	return out
+}
+
+var errInterrupted = errors.New("interrupted")

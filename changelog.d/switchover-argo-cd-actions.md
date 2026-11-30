@@ -1,0 +1,1 @@
+- Switchover actions for Argo CD under `procedures/switchover/argo-cd`: `argo-await-synced` (with `failOn: [pendingPrune]`), `argo-diff-gate`, which fails on any resource of a protected kind, category or stamp that a sync would prune, create anew or recreate, and `argo-register-cluster`, a declarative cluster Secret with an exact undo.

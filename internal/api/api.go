@@ -44,6 +44,7 @@ var (
 	DataSets       = schema.GroupVersionResource{Group: Group, Version: Version, Resource: "datasets"}
 	Restores       = schema.GroupVersionResource{Group: Group, Version: Version, Resource: "restores"}
 	Imports        = schema.GroupVersionResource{Group: Group, Version: Version, Resource: "clusterbackupimports"}
+	Switchovers    = schema.GroupVersionResource{Group: Group, Version: Version, Resource: "switchovers"}
 )
 
 // Key is the platform's label or annotation name under its domain: <Domain>/<name>.

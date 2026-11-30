@@ -1,0 +1,132 @@
+# Cluster switchover
+
+## Overview
+
+A cluster switchover moves a cluster's state and data from a source cluster to a target cluster. It runs outside both
+clusters, on a workstation, with the identity and credentials of the person who starts it: `yoink --offline
+switchover`. Its steps run in upstream images by digest, as a replay's do, and are declared in custom resources, so
+the program knows no tool it drives.
+
+There are two modes:
+
+- **`fresh`**: the target is a cluster of its own, built by its own configuration management from its own
+  definition, with new external resources. The switchover restores only the data and the few objects nothing else
+  makes. The source is untouched, and both run in parallel.
+- **`adopt`**: the target becomes the source. Its objects come from the source's cluster-state point, paused and
+  held; the source is frozen; the target then takes over the surviving external resources by their names.
+
+The hard requirement is that a switchover never fights configuration management: it writes no object a manager
+declares or a controller derives in `fresh` mode, restores before any manager runs in `adopt` mode, and never lets
+two controllers act on one external resource. The cluster-state procedure's [policy
+documents](../procedures/cluster-state/README.md#policy-documents) say what each object is; its `freeze`, `release`,
+`compare` and `reconcile` actions do the work on the clusters.
+
+## Resources
+
+All are cluster-scoped, in `backup.yoink-backup.org/v1alpha2`. The program reads them from files (a rendered chart,
+`kubectl get -o yaml`, a directory of manifests); applying them to a cluster only validates them.
+
+| Kind | What it is |
+| --- | --- |
+| `SwitchoverPlan` | One switchover: mode, source, target, repositories, bindings, object policy, data mapping and the steps of each phase |
+| `SwitchoverAction` | One reusable step: a runtime, a command, its parameters, the bindings it needs, its outputs, and optionally `check` and `undo` |
+| `Switchover` | The record of one run, which the run writes into its target when it ends: its phases and steps, who confirmed what, its outcome |
+
+A plan's phases are `provision`, `restore`, `precheck`, `freeze` (adopt only), `activate` and `verify`, which a run
+takes in order, and `retire`, `rollback` and `discard` (fresh only), which are commands of their own. A step is one of five types:
+
+| Type | What runs |
+| --- | --- |
+| `action` | A `SwitchoverAction` in its runtime, with the step's parameters (`with`) and bindings (`bind`) |
+| `procedure` | An action of a point's frozen procedure (`restore`, `verify` or an extra action such as `compare`), with parameters set for the step (`set`, each a list of arguments as the procedure declares it) |
+| `data` | A restore of each mapped data set's point into the target's store |
+| `backup` | Backups on request in the source, awaited until they are sealed and copied |
+| `confirm` | Stops until a person confirms |
+
+A plan's `objects.policy` lists the object restore's policy documents in order: a path inside the procedure's runtime
+(beginning with `/`, such as `/procedure/policy-argo-cd.json`), a file beside the plan, or a document inline.
+
+## Review a plan
+
+`switchover plan` changes nothing. It checks the plan against its actions, runtimes and binding formats and prints the
+review document: every step with what it runs and its undo, every confirmation point, the bindings to give with
+`--bind`, and every problem that keeps the plan from running.
+
+```shell
+yoink --offline switchover plan --plan <plan>.yaml --plan <actions>.yaml [--json]
+```
+
+It exits 1 when the plan cannot run, naming each problem: an action, runtime or binding format the files do not
+declare, a step that binds too little or a binding of another format, a parameter the action lacks or of the wrong
+type, a binding used before the step that provides it, or a mode's rule broken (a `fresh` target takes a name of its
+own and freezes nothing; an `adopt` target takes the source's).
+
+## Run a switchover
+
+`switchover run` takes the plan's phases in order, up to `--until` (`verify` by default), in a private directory on an
+encrypted disk that you name with `--in`:
+
+```shell
+yoink --offline switchover run --plan <plan>.yaml --plan <actions>.yaml --in <private dir> \
+  --bind <binding>=<directory of key files>... [--until precheck]
+```
+
+- **Action steps** run in their runtime's image as the platform runs a step: a read-only root, every capability
+  dropped but the runtime's, the runtime's files read-only at their mount path, the step's work directory at `/work`
+  (its outputs in `/work/out`, its record for the undo in `/work/record.json`), a private `/tmp`, and each binding's
+  keys at `/bindings/<name>` with its format's environment variables. A step reaches no network unless it names one
+  (`network: default` or an engine network).
+- **Outputs**: a plain output goes into the journal; a binding output becomes the plan binding that names it as `from`;
+  a secret output stays in the program's memory only and is removed from the disk.
+- **Journal**: `switchover.json` in `--in` records every step, attempt, exit code, output and confirmation. Each step's
+  output goes to `logs/<phase>-<n>-<step>.log`.
+- **Resume**: run again with the same `--in`. A finished step never runs again. A step the program was interrupted in
+  runs its action's `check` (exit 0: done); without one it runs again if the action is `idempotent`, and otherwise the
+  run stops until you say what happened with `--resolve <phase>.<step>=done` or `=redo`. Bindings that came from a
+  secret output are gone with the program: give them again with `--bind`.
+- **One plan per run**: the journal pins the plan's digest. A plan that changed in a phase the run started is refused;
+  one that changed only in phases it has not started needs `--accept-plan-change`.
+- **One run per cluster**: the run holds a Lease `yoink-switchover` in the namespace `--lease-namespace` (default
+  `kube-system`) of each cluster whose API binding it has, with the person's identity; a second run is refused and told
+  who holds it. The run gives the Leases back when it ends.
+- **Confirmations**: a `confirm` step, a step's `confirm: before|after`, and three built-in points (before the first
+  step of `freeze`, before every procedure step of the action `release`, and before `retire` or `discard`) print
+  their message and the outputs they name, and wait for the phrase (the run's ID unless the step sets one). A tool that
+  drives the run gives it ahead with `--confirm <phase>.<step>=<phrase>`. The journal records who confirmed and when.
+
+`switchover status --in <dir>` prints the run's journal. `switchover rollback --plan ... --in <dir>` takes back what
+ran, newest first, through each action's `undo` (a step without one is left as it is and reported), then runs the
+plan's `rollback` steps; a rolled-back run does not run again.
+
+## Procedure steps
+
+A `procedure` step runs an action of a point's frozen procedure (or the current declaration that replaces it, from
+`--catalog`), as `yoink --offline replay --action` does: `restore`, `verify` or an extra action such as `compare`,
+`freeze`, `release` or `reconcile`. Its point is fetched once per run with the offline restore from the plan's
+repositories (`latest`, `final`, the point the run's final backup took, or a run's ID), with the escrowed key from
+`--identity` or asked for, and the object storage key from `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, as for
+`--offline restore`. `--point <namespace>/<data set>=<point>.tar` takes a point you restored before instead.
+
+The step's `bind` maps the procedure's bindings (such as `targetWriter`) to the plan's, so its steps act on that
+cluster. A step that binds a cluster joins the engine's default network unless it names another; one that binds
+nothing reaches no network.
+
+The procedure of the plan's `source.clusterState` data set receives the plan's object settings as its parameters
+`policy` (the policy documents), `mode`, `unmatched` (`fail` by default) and `run` (the run's ID, for the stamp), and
+the step's `set` over them. With `--point <cluster-state point>.tar`, `switchover plan` runs that procedure's
+`classify` and adds the object classes, every unmatched object and every transform's changes to the review.
+
+## End a switchover
+
+- `switchover retire --plan ... --in <dir>` runs the plan's `retire` steps, which remove the source, behind their own
+  confirmation. It runs only after the run succeeded and was not rolled back, and in `adopt` mode only once the run
+  froze the source, so the source cannot act on what the target took over on its way out. Delete a cluster as a
+  whole, through its provisioning owner, never its objects one by one: their finalizers would delete external
+  resources and records.
+- `switchover discard --plan ... --in <dir>` runs a `fresh` plan's `discard` steps, which remove the target instead,
+  behind their own confirmation; the source was never touched. A discarded run, like a retired one, does not run
+  again.
+
+When a run succeeds, is rolled back or retires its source, it writes its record, a `Switchover` named after the run's
+ID, into the target with the target's API binding, so the target's console lists it under
+[**Switchovers**](reference.md). A target without the kind gets no record; the journal stays the run's record.

@@ -138,6 +138,9 @@ An object takes the class of the first rule that matches, in document order. One
   `except` selectors. A Deployment, StatefulSet or ReplicaSet is scaled to zero, a CronJob suspended, and a
   DaemonSet's Pods kept off every node (the node label `yoink-backup.org/dormant`). A workload a controller owns is
   left to its owner, which is dormant itself.
+- `identities` say where objects keep their external name, the field that binds them to a resource outside the
+  cluster: `{"match": {"category": "managed"}, "field": "metadata.annotations.crossplane\\.io/external-name"}` (a dot
+  inside a field name is escaped with a backslash). `compare` checks them.
 - `adopt.release` lists the waves in which a release takes the changes back, in order: each names which pauses
   (`pause`: categories or selectors, or `all`), holds (`hold`: selectors or `all`) and dormant workloads (`dormant`:
   selectors, or `rest` for whatever no earlier wave took) it releases, and a `gate` the switchover checks after it.
@@ -166,6 +169,19 @@ changes can be made to a live cluster and taken back exactly:
 
 The procedure declares `freeze` and `release` as extra actions, with the parameters `only` and `waves`, and the
 verify's further checks as the parameter `checks`.
+
+## Compare and reconcile
+
+- `cluster_state.py compare --expect disjoint|subset` compares the external names of the point's objects with those of
+  a live cluster's. A new cluster that must not touch the old one's resources needs `disjoint`: the run fails on every
+  name both hold, so a resource a new cluster derived from the same inputs is found before anything uses it. A cluster
+  that takes over the old one's resources needs `subset`: every live object has a name, and the point holds it.
+- `cluster_state.py reconcile --run-id <id>` brings a cluster restored from an older point up to a newer one of the
+  same data set, as a last round after the old cluster stopped. It touches only objects that carry the policy's stamp
+  with the run's ID: a missing object is created, a changed one replaced with the point's content, and one the point no
+  longer holds deleted. Objects the run did not create are listed as foreign and left as they are.
+
+The procedure declares both as extra actions; `compare` takes the parameter `expect`.
 
 ## What is left out
 

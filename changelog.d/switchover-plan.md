@@ -1,0 +1,1 @@
+- The custom resources `SwitchoverPlan` and `SwitchoverAction` declare a cluster switchover in `fresh` or `adopt` mode, and `yoink --offline switchover plan` checks a plan against its actions, runtimes and binding formats and prints its review document: every step with what it runs and its undo, the confirmation points, the bindings to give and every problem (docs/switchover.md).

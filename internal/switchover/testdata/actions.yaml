@@ -1,0 +1,246 @@
+# Stand-ins for the actions the example plans name: each runs a stock shell image, as the engine's tests do.
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ClusterBackupRuntime
+metadata:
+  name: shell
+spec:
+  image:
+    platform: linux/amd64
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000001
+    sources:
+      - registry: docker.io/library/busybox
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ClusterBindingFormat
+metadata:
+  name: kubernetes-api
+spec:
+  description: The keys server, token and ca.crt.
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ClusterBindingFormat
+metadata:
+  name: s3-key
+spec:
+  description: An object store's access key.
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ClusterBindingFormat
+metadata:
+  name: git-token
+spec:
+  description: A forge's token.
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ClusterBindingFormat
+metadata:
+  name: cloud-credentials
+spec:
+  description: A cloud's credentials.
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ClusterBindingFormat
+metadata:
+  name: restore-master
+spec:
+  description: The source's restore master key.
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverAction
+metadata:
+  name: forge-pipeline-await
+spec:
+  description: Waits until the forge's pipeline of a ref passed for the named paths.
+  runtimeRef: {kind: ClusterBackupRuntime, name: shell}
+  parameters:
+    project: {type: string}
+    ref: {type: string, default: main}
+    paths: {type: list, default: []}
+  bindings:
+    forge: {formatRef: git-token}
+  run: {exec: [/bin/true]}
+  idempotent: true
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverAction
+metadata:
+  name: cluster-kubeconfig
+spec:
+  description: Writes a cluster's API binding.
+  runtimeRef: {kind: ClusterBackupRuntime, name: shell}
+  parameters:
+    cluster: {type: string}
+  bindings:
+    cloud: {formatRef: cloud-credentials}
+  run: {exec: [/bin/true]}
+  outputs:
+    - {name: api, path: /work/out/api, binding: true, secret: true}
+  idempotent: true
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverAction
+metadata:
+  name: argo-await-synced
+spec:
+  runtimeRef: {kind: ClusterBackupRuntime, name: shell}
+  parameters:
+    timeout: {type: string, default: 15m}
+    failOn: {type: list, default: []}
+  bindings:
+    api: {formatRef: kubernetes-api}
+  run: {exec: [/bin/true]}
+  idempotent: true
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverAction
+metadata:
+  name: crossplane-await-ready
+spec:
+  runtimeRef: {kind: ClusterBackupRuntime, name: shell}
+  parameters:
+    categories: {type: list}
+    timeout: {type: string, default: 15m}
+  bindings:
+    api: {formatRef: kubernetes-api}
+  run: {exec: [/bin/true]}
+  idempotent: true
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverAction
+metadata:
+  name: crossplane-observe-check
+spec:
+  runtimeRef: {kind: ClusterBackupRuntime, name: shell}
+  bindings:
+    api: {formatRef: kubernetes-api}
+  run: {exec: [/bin/true]}
+  idempotent: true
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverAction
+metadata:
+  name: wait-condition
+spec:
+  runtimeRef: {kind: ClusterBackupRuntime, name: shell}
+  parameters:
+    resources: {type: list}
+    condition: {type: string}
+    timeout: {type: string, default: 15m}
+  bindings:
+    api: {formatRef: kubernetes-api}
+  run: {exec: [/bin/true]}
+  idempotent: true
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverAction
+metadata:
+  name: wait-rollouts
+spec:
+  runtimeRef: {kind: ClusterBackupRuntime, name: shell}
+  parameters:
+    namespaces: {type: list}
+  bindings:
+    api: {formatRef: kubernetes-api}
+  run: {exec: [/bin/true]}
+  idempotent: true
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverAction
+metadata:
+  name: smoke-http
+spec:
+  runtimeRef: {kind: ClusterBackupRuntime, name: shell}
+  parameters:
+    url: {type: string}
+    namespace: {type: string, default: ""}
+    expectStatus: {type: number, default: 200}
+  bindings:
+    api: {formatRef: kubernetes-api}
+  run: {exec: [/bin/true]}
+  idempotent: true
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverAction
+metadata:
+  name: tofu-plan
+spec:
+  runtimeRef: {kind: ClusterBackupRuntime, name: shell}
+  parameters:
+    repository: {type: string}
+    dir: {type: string}
+    out: {type: string}
+  bindings:
+    cloud: {formatRef: cloud-credentials}
+    forge: {formatRef: git-token}
+  run: {exec: [/bin/true]}
+  idempotent: true
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverAction
+metadata:
+  name: tofu-apply-plan
+spec:
+  runtimeRef: {kind: ClusterBackupRuntime, name: shell}
+  parameters:
+    plan: {type: string}
+  bindings:
+    cloud: {formatRef: cloud-credentials}
+  run: {exec: [/bin/true]}
+  outputs:
+    - {name: api, path: /work/out/api, binding: true, secret: true}
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverAction
+metadata:
+  name: tofu-destroy-plan
+spec:
+  runtimeRef: {kind: ClusterBackupRuntime, name: shell}
+  parameters:
+    repository: {type: string}
+    dir: {type: string}
+    out: {type: string}
+  bindings:
+    cloud: {formatRef: cloud-credentials}
+    forge: {formatRef: git-token}
+  run: {exec: [/bin/true]}
+  idempotent: true
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverAction
+metadata:
+  name: flux-diff-gate
+spec:
+  runtimeRef: {kind: ClusterBackupRuntime, name: shell}
+  parameters:
+    failOnClasses: {type: list}
+  bindings:
+    api: {formatRef: kubernetes-api}
+    forge: {formatRef: git-token}
+  run: {exec: [/bin/true]}
+  idempotent: true
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverAction
+metadata:
+  name: flux-await-ready
+spec:
+  runtimeRef: {kind: ClusterBackupRuntime, name: shell}
+  bindings:
+    api: {formatRef: kubernetes-api}
+  run: {exec: [/bin/true]}
+  idempotent: true
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverAction
+metadata:
+  name: dns-await
+spec:
+  runtimeRef: {kind: ClusterBackupRuntime, name: shell}
+  parameters:
+    names: {type: list}
+    expectFrom: {type: string}
+    resolvers: {type: list}
+  bindings:
+    api: {formatRef: kubernetes-api}
+  run: {exec: [/bin/true]}
+  idempotent: true

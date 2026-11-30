@@ -19,11 +19,11 @@ func TestTheMainMenuKeepsThePagesScope(t *testing.T) {
 		cluster, namespace string
 		want               []string
 	}{
-		{"the fleet's lists", fleetPlace, "", "", []string{"/", "/datasets", "/runs", "/points"}},
+		{"the fleet's lists", fleetPlace, "", "", []string{"/", "/datasets", "/runs", "/points", "/switchovers"}},
 		{"a namespace of a cluster", fleetPlace, "east", "idp", []string{
 			"/?cluster=east&namespace=idp", "/datasets?cluster=east&namespace=idp",
-			"/runs?cluster=east&namespace=idp", "/points?cluster=east&namespace=idp"}},
-		{"a single cluster's console", place{Clusters: []string{"east"}, Cluster: "east"}, "east", "", []string{"/", "/datasets", "/runs?cluster=east", "/points?cluster=east"}},
+			"/runs?cluster=east&namespace=idp", "/points?cluster=east&namespace=idp", "/switchovers?cluster=east&namespace=idp"}},
+		{"a single cluster's console", place{Clusters: []string{"east"}, Cluster: "east"}, "east", "", []string{"/", "/datasets", "/runs?cluster=east", "/points?cluster=east", "/switchovers?cluster=east"}},
 	} {
 		var got []string
 		for _, link := range tc.here.frameOf("overview", tc.cluster, tc.namespace, nil, viewer{}).Links {

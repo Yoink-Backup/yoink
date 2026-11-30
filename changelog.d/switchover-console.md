@@ -1,0 +1,1 @@
+- The web console lists the switchover records under **Switchovers** (`/switchovers`), newest first with each run's outcome and failed steps, and shows each run on a page of its own (`/clusters/<cluster>/switchovers/<run ID>`) with every phase and step, its state, error, outputs and confirmations, read with the viewer's own sign-in; a viewer who may not list them is told so.

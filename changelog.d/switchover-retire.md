@@ -1,0 +1,1 @@
+- `yoink --offline switchover retire` removes a switchover's source behind its own confirmation, only after the run succeeded and, in adopt mode, froze the source; `discard` removes a fresh run's target instead (the plan's new `discard` phase). A run that ends writes its record, the new cluster-scoped kind `Switchover`, into its target.

@@ -166,7 +166,7 @@ jobs:
           go-version: 1.27.4
           cache: false
       - name: the procedures
-        run: go test -count=1 -v ./procedures/... ./internal/worker/ ./internal/replay/
+        run: go test -count=1 -v ./procedures/... ./internal/worker/ ./internal/replay/ ./internal/switchover/
 
   # the store drivers against their backends' emulators (internal/store/storetest): the runner's docker pulls each by
   # digest; the emulators enforce no retention lock, which the reader checks on the real backends
