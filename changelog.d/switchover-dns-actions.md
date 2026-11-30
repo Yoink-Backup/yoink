@@ -1,0 +1,1 @@
+- Switchover actions for DNS under `procedures/switchover/dns`: `dns-await`, which waits until named resolvers answer exactly the expected values, and `dns-alias`, one TSIG-signed RFC 2136 update with a prerequisite on the record set it read, recorded for an undo that never overwrites a later change; DNS from the Python standard library in the upstream Python image.
