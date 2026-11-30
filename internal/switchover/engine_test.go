@@ -390,3 +390,67 @@ func apiKeys(t *testing.T) string {
 	}
 	return dir
 }
+
+type records struct{ written []*v1alpha2.Switchover }
+
+func (r *records) Write(_ context.Context, keys map[string]string, s *v1alpha2.Switchover) error {
+	if keys["server"] != "https://target.example.com" {
+		return errors.New("the record goes to another cluster")
+	}
+	r.written = append(r.written, s)
+	return nil
+}
+
+const retirePhases = `
+    retire:
+      steps:
+        - {name: remove-source, type: action, actionRef: touch, with: {what: retired}, bind: {api: targetApi}}
+    discard:
+      steps:
+        - {name: remove-target, type: action, actionRef: touch, with: {what: discarded}, bind: {api: targetApi}}
+`
+
+// A run that ended writes its record into the target; retire and discard are commands of their own, each behind a
+// built-in confirmation, retire only after the run succeeded and discard never after the source was retired.
+func TestRetireAndDiscardEndARunAndTheTargetGetsItsRecord(t *testing.T) {
+	plan := enginePlan + retirePhases
+	b, f, p, dir := engineBundle(t, plan), &fakeEngine{}, &person{}, t.TempDir()
+	rec := &records{}
+	given := func(o *Options) { o.Records = rec; o.Bind = map[string]string{"targetApi": apiKeys(t)} }
+	if err := open(t, b, dir, f, p, func(o *Options) { given(o); o.Until = "precheck" }).Retire(context.Background()); err == nil || !strings.Contains(err.Error(), "has not succeeded") {
+		t.Fatalf("a retire before the run ended: %v", err)
+	}
+	if err := open(t, b, dir, f, p, given).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.written) != 1 || rec.written[0].Spec.Outcome != Succeeded || len(rec.written[0].Spec.Phases) != 5 || rec.written[0].Spec.RunBy != "a person" {
+		t.Fatalf("records %+v", rec.written)
+	}
+	if c := rec.written[0].Spec.Phases[1].Steps[0].Confirmations; len(c) != 1 || c[0].By != "a person" {
+		t.Fatalf("the record's confirmation %+v", c)
+	}
+	asked := len(p.asked)
+	if err := open(t, b, dir, f, p, given).Retire(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.asked) != asked+1 || f.called("act retired") != 1 || rec.written[1].Spec.Outcome != "Retired" {
+		t.Fatalf("retire: asked %v, calls %v", p.asked, f.calls)
+	}
+	if err := open(t, b, dir, f, p, given).Discard(context.Background()); err == nil || !strings.Contains(err.Error(), "retired its source") {
+		t.Fatalf("a discard after the retire: %v", err)
+	}
+	if err := open(t, b, dir, f, p, given).Rollback(context.Background()); err == nil {
+		t.Fatal("a rollback after the retire")
+	}
+	// a fresh run discards its target instead
+	dir = t.TempDir()
+	if err := open(t, b, dir, f, p, func(o *Options) { given(o); o.Until = "precheck" }).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := open(t, b, dir, f, p, given).Discard(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if j, _ := ReadJournal(dir); j.Outcome != Discarded || f.called("act discarded") != 1 {
+		t.Fatalf("discard: %s", j.Outcome)
+	}
+}

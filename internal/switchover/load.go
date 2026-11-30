@@ -142,7 +142,7 @@ func PhaseSteps(p *v1alpha2.SwitchoverPlan, phase string) []v1alpha2.SwitchoverP
 	ph := map[string]*v1alpha2.SwitchoverPlanPhase{
 		"provision": p.Spec.Phases.Provision, "restore": p.Spec.Phases.Restore, "precheck": p.Spec.Phases.Precheck,
 		"freeze": p.Spec.Phases.Freeze, "activate": p.Spec.Phases.Activate, "verify": p.Spec.Phases.Verify,
-		"retire": p.Spec.Phases.Retire, "rollback": p.Spec.Phases.Rollback,
+		"retire": p.Spec.Phases.Retire, "rollback": p.Spec.Phases.Rollback, "discard": p.Spec.Phases.Discard,
 	}[phase]
 	if ph == nil {
 		return nil

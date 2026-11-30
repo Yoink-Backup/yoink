@@ -36,6 +36,7 @@ type SwitchoverPlanList struct {
 // +kubebuilder:validation:XValidation:rule=`self.mode != 'fresh' || self.target.cluster != self.source.cluster`,message=`A fresh switchover's target is a cluster of its own: its name differs from the source's.`
 // +kubebuilder:validation:XValidation:rule=`self.mode != 'adopt' || self.target.cluster == self.source.cluster`,message=`An adopt switchover's target becomes the source: it takes the source's cluster name.`
 // +kubebuilder:validation:XValidation:rule=`self.mode != 'fresh' || !has(self.phases.freeze)`,message=`A fresh switchover freezes nothing: the source keeps running untouched.`
+// +kubebuilder:validation:XValidation:rule=`self.mode != 'adopt' || !has(self.phases.discard)`,message=`Only a fresh switchover discards its target: an adopt target is the source's successor.`
 type SwitchoverPlanSpec struct {
 	// fresh: the target is a cluster of its own, built by its own configuration management; adopt: the target takes
 	// over the source's objects and external resources.
@@ -152,7 +153,7 @@ type SwitchoverPlanBinding struct {
 // ---
 // SwitchoverPlanOutputRef is a part of the SwitchoverPlan schema.
 type SwitchoverPlanOutputRef struct {
-	// +kubebuilder:validation:Enum=provision;restore;precheck;freeze;activate;verify;retire;rollback
+	// +kubebuilder:validation:Enum=provision;restore;precheck;freeze;activate;verify;retire;rollback;discard
 	// +required
 	Phase string `json:"phase,omitempty"`
 	// +kubebuilder:validation:MinLength=1
@@ -242,6 +243,9 @@ type SwitchoverPlanPhases struct {
 	// Further steps after the automatic undo of what ran.
 	// +optional
 	Rollback *SwitchoverPlanPhase `json:"rollback,omitempty"`
+	// fresh only: removes the target instead of moving on; never part of run, its own command.
+	// +optional
+	Discard *SwitchoverPlanPhase `json:"discard,omitempty"`
 }
 
 // ---
@@ -474,4 +478,137 @@ type SwitchoverActionOutput struct {
 
 func init() {
 	knownTypes = append(knownTypes, &SwitchoverPlan{}, &SwitchoverPlanList{}, &SwitchoverAction{}, &SwitchoverActionList{})
+}
+
+// ---
+// Switchover is the record of one switchover run, which the run writes into its target cluster when it ends: its
+// phases and steps as they ran, who confirmed what, and its outcome, without any output marked secret. The console
+// lists it as it lists restores.
+//
+// +kubebuilder:object:root=true
+// +kubebuilder:resource:scope=Cluster,path=switchovers,singular=switchover
+// +kubebuilder:printcolumn:name="Mode",type=string,JSONPath=`.spec.mode`
+// +kubebuilder:printcolumn:name="Source",type=string,JSONPath=`.spec.source`
+// +kubebuilder:printcolumn:name="Target",type=string,JSONPath=`.spec.target`
+// +kubebuilder:printcolumn:name="Outcome",type=string,JSONPath=`.spec.outcome`
+type Switchover struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	// +required
+	Spec SwitchoverSpec `json:"spec"`
+}
+
+// SwitchoverList is a list of Switchover objects.
+//
+// +kubebuilder:object:root=true
+type SwitchoverList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+
+	// Items are the listed objects.
+	Items []Switchover `json:"items"`
+}
+
+// ---
+// SwitchoverSpec is a part of the Switchover schema.
+type SwitchoverSpec struct {
+	// +kubebuilder:validation:MaxLength=64
+	// +required
+	RunID string `json:"runID,omitempty"`
+	// +kubebuilder:validation:Enum=fresh;adopt
+	// +required
+	Mode string `json:"mode,omitempty"`
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	Plan string `json:"plan,omitempty"`
+	// +kubebuilder:validation:MaxLength=71
+	// +optional
+	PlanDigest string `json:"planDigest,omitempty"`
+	// +kubebuilder:validation:MaxLength=63
+	// +required
+	Source string `json:"source,omitempty"`
+	// +kubebuilder:validation:MaxLength=63
+	// +required
+	Target string `json:"target,omitempty"`
+	// The person who ran it, as the workstation names them.
+	// +kubebuilder:validation:MaxLength=256
+	// +optional
+	RunBy string `json:"runBy,omitempty"`
+	// +kubebuilder:validation:MaxLength=32
+	// +required
+	Outcome string `json:"outcome,omitempty"`
+	// +optional
+	Started *metav1.Time `json:"started,omitempty"`
+	// +optional
+	Ended *metav1.Time `json:"ended,omitempty"`
+	// The points the run took, by data set.
+	// +kubebuilder:validation:MaxProperties=256
+	// +optional
+	Points map[string]string `json:"points,omitempty"`
+	// +kubebuilder:validation:MaxItems=10
+	// +optional
+	Phases []SwitchoverPhaseRecord `json:"phases,omitempty"`
+}
+
+// ---
+// SwitchoverPhaseRecord is a part of the Switchover schema.
+type SwitchoverPhaseRecord struct {
+	// +kubebuilder:validation:MaxLength=32
+	// +required
+	Name string `json:"name,omitempty"`
+	// +kubebuilder:validation:MaxLength=32
+	// +required
+	State string `json:"state,omitempty"`
+	// +kubebuilder:validation:MaxItems=32
+	// +optional
+	Steps []SwitchoverStepRecord `json:"steps,omitempty"`
+}
+
+// ---
+// SwitchoverStepRecord is a part of the Switchover schema.
+type SwitchoverStepRecord struct {
+	// +kubebuilder:validation:MaxLength=63
+	// +required
+	Name string `json:"name,omitempty"`
+	// +kubebuilder:validation:MaxLength=32
+	// +required
+	Type string `json:"type,omitempty"`
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	Action string `json:"action,omitempty"`
+	// +kubebuilder:validation:MaxLength=32
+	// +required
+	State string `json:"state,omitempty"`
+	// +kubebuilder:validation:MaxLength=4096
+	// +optional
+	Error string `json:"error,omitempty"`
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	Attempts int `json:"attempts,omitempty"`
+	// Its plain outputs.
+	// +kubebuilder:validation:MaxProperties=16
+	// +optional
+	Outputs map[string]StringUpTo8192 `json:"outputs,omitempty"`
+	// +kubebuilder:validation:MaxItems=4
+	// +optional
+	Confirmations []SwitchoverConfirmation `json:"confirmations,omitempty"`
+}
+
+// ---
+// SwitchoverConfirmation is a part of the Switchover schema.
+type SwitchoverConfirmation struct {
+	// before, after or step.
+	// +kubebuilder:validation:MaxLength=16
+	// +required
+	Point string `json:"point,omitempty"`
+	// +kubebuilder:validation:MaxLength=256
+	// +required
+	By string `json:"by,omitempty"`
+	// +required
+	At metav1.Time `json:"at"`
+}
+
+func init() {
+	knownTypes = append(knownTypes, &Switchover{}, &SwitchoverList{})
 }

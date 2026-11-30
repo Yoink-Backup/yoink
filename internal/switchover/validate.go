@@ -71,7 +71,7 @@ func Validate(b *Bundle) []string {
 	// the order steps run in, so that a binding from an output is checked to come from an earlier step
 	position := map[StepRef]int{}
 	n := 0
-	for _, phase := range append(slices.Clone(Phases), "retire", "rollback") {
+	for _, phase := range append(slices.Clone(Phases), "retire", "rollback", "discard") {
 		for _, s := range PhaseSteps(b.Plan, phase) {
 			position[StepRef{phase, s.Name}] = n
 			n++
@@ -100,7 +100,7 @@ func Validate(b *Bundle) []string {
 		}
 		provided[bd.Name] = from
 	}
-	for _, phase := range append(slices.Clone(Phases), "retire", "rollback") {
+	for _, phase := range append(slices.Clone(Phases), "retire", "rollback", "discard") {
 		for _, s := range PhaseSteps(b.Plan, phase) {
 			ref := StepRef{phase, s.Name}
 			for own, planName := range s.Bind {

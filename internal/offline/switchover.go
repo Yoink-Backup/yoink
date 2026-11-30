@@ -23,12 +23,12 @@ import (
 // switchoverCommand runs one switchover command (internal/switchover): plan, run, status or rollback.
 func (e *Env) switchoverCommand(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return usageError{errors.New("switchover needs a command: plan, run, status or rollback")}
+		return usageError{errors.New("switchover needs a command: plan, run, status, rollback, retire or discard")}
 	}
 	switch args[0] {
 	case "plan":
 		return e.switchoverPlan(args[1:])
-	case "run", "rollback":
+	case "run", "rollback", "retire", "discard":
 		return e.switchoverRun(ctx, args[0], args[1:])
 	case "status":
 		return e.switchoverStatus(args[1:])
@@ -119,7 +119,7 @@ func (e *Env) switchoverRun(ctx context.Context, command string, args []string) 
 	o := switchover.Options{
 		Bundle: b, Dir: *in, Until: *until, Bind: binds, Engine: cli, Bundles: bundles, Out: e.Out, Err: e.Err,
 		Confirm: &terminal{in: bufio.NewReader(cmpReader(e.In)), out: e.Err, given: confirms, who: who}, Person: who, Now: now,
-		Resolve: resolves, AcceptPlanChange: *accept,
+		Resolve: resolves, AcceptPlanChange: *accept, Records: switchover.KubernetesRecords{},
 	}
 	steps := &SwitchoverSteps{Env: e, Points: points, Identity: *identity, Stores: StoreArgs(b.Plan.Spec.Repositories), Worker: *worker, Bundles: bundles, Engine: cli}
 	if *catalog != "" {
@@ -140,9 +140,14 @@ func (e *Env) switchoverRun(ctx context.Context, command string, args []string) 
 		return err
 	}
 	fmt.Fprintf(e.Out, "run %s of the plan %s in %s\n", run.Journal.ID, b.Plan.Name, *in)
-	if command == "rollback" {
+	switch command {
+	case "rollback":
 		err = run.Rollback(ctx)
-	} else {
+	case "retire":
+		err = run.Retire(ctx)
+	case "discard":
+		err = run.Discard(ctx)
+	default:
 		err = run.Run(ctx)
 	}
 	fmt.Fprintf(e.Out, "run %s: %s\n", run.Journal.ID, run.Journal.Outcome)
