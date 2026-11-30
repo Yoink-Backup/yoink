@@ -72,7 +72,7 @@ func (l *lab) startCluster(name string) *cluster {
 			l.t.Fatal(err)
 		}
 	}
-	c := &cluster{l: l, name: name, Server: "https://" + name + ":6443", Binding: filepath.Join(dir, "binding")}
+	c := &cluster{l: l, name: name, Binding: filepath.Join(dir, "binding")}
 	c.container = l.start(name, "--privileged", "--tmpfs", "/run", "--tmpfs", "/var/run", "--volume", "/var/lib/rancher/k3s",
 		"--volume", dir+":/rig:ro", containertest.K3s,
 		"server", "--disable=traefik,metrics-server,servicelb", "--tls-san", name, "--node-name", name,
@@ -81,6 +81,10 @@ func (l *lab) startCluster(name string) *cluster {
 		"--kube-apiserver-arg=audit-log-path=/var/log/kube-audit.log",
 		"--kube-apiserver-arg=audit-log-maxsize=0")
 	c.IP = l.ip(c.container)
+	// by address, not by the container's name, which only the engine's network resolves: the program signs in from
+	// the workstation (its lease), the steps from containers on the network; k3s's serving certificate names the node's
+	// address
+	c.Server = "https://" + c.IP + ":6443"
 	l.t.Cleanup(func() {
 		if l.t.Failed() {
 			pods, _ := c.tryKubectl("", "get", "pods", "--all-namespaces", "-o", "wide")
