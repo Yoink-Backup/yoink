@@ -33,3 +33,17 @@ func TestARunRecordsTheProcedureGenerationItFroze(t *testing.T) {
 		t.Fatalf("procedure = %+v", s.Procedure)
 	}
 }
+
+// A run records which runtimes its frozen catalog names, with the image each froze, so a later runtime that replaces an
+// image takes over only the points of that runtime, not every point that shares its image (replacements.go).
+func TestARunRecordsTheRuntimesItFroze(t *testing.T) {
+	e := newEnv(t)
+	if err := e.reconcile(); err != nil {
+		t.Fatal(err)
+	}
+	s := e.status()
+	if len(s.Runtimes) != 1 || s.Runtimes[0].Kind == "" || s.Runtimes[0].Name == "" ||
+		s.Runtimes[0].Digest != "sha256:"+strings.Repeat("e", 64) {
+		t.Fatalf("runtimes = %+v", s.Runtimes)
+	}
+}

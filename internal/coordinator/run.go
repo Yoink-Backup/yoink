@@ -129,6 +129,9 @@ type RunStatus struct {
 	// RuntimeImages are the images of the runtimes the run's frozen catalog names: what its point needs to replay,
 	// which the recovery bundle must hold (bundle.go).
 	RuntimeImages []RuntimeImage `json:"runtimeImages,omitempty"`
+	// Runtimes are the runtimes the run's catalog froze, each with its image, which a later runtime of the same kind,
+	// namespace and name may replace (replacements.go).
+	Runtimes []FrozenRuntime `json:"runtimes,omitempty"`
 	// Procedure is the generation of the procedure the run's catalog froze, which a later procedure may replace
 	// (replacements.go).
 	Procedure  *FrozenProcedure `json:"procedure,omitempty"`
@@ -140,6 +143,14 @@ type RunStatus struct {
 type RuntimeImage struct {
 	Digest   string `json:"digest"`
 	Platform string `json:"platform"`
+}
+
+// FrozenRuntime is a runtime a run froze: its kind, namespace (a BackupRuntime's), name and image digest.
+type FrozenRuntime struct {
+	Kind      string `json:"kind"`
+	Namespace string `json:"namespace,omitempty"`
+	Name      string `json:"name"`
+	Digest    string `json:"digest"`
 }
 
 // FrozenProcedure is the procedure a run froze: its kind, namespace, name, UID, generation and the SHA-256 of its spec.
@@ -164,6 +175,32 @@ func frozenProcedure(raw []byte) *FrozenProcedure {
 	}
 	p := c.Procedure
 	return &FrozenProcedure{Kind: p.GetKind(), Namespace: p.GetNamespace(), Name: p.GetName(), UID: string(p.GetUID()), Generation: p.GetGeneration(), Digest: digest}
+}
+
+// frozenRuntimes are a frozen catalog's runtimes with their images, sorted.
+func frozenRuntimes(raw []byte) []FrozenRuntime {
+	var c enrollment.CaptureCatalog
+	if json.Unmarshal(raw, &c) != nil {
+		return nil
+	}
+	var out []FrozenRuntime
+	for _, rt := range c.Runtimes {
+		if rt == nil {
+			continue
+		}
+		digest, _, _ := unstructured.NestedString(rt.Object, "spec", "image", "digest")
+		if digest == "" {
+			continue
+		}
+		f := FrozenRuntime{Kind: rt.GetKind(), Namespace: rt.GetNamespace(), Name: rt.GetName(), Digest: digest}
+		if !slices.Contains(out, f) {
+			out = append(out, f)
+		}
+	}
+	slices.SortFunc(out, func(a, b FrozenRuntime) int {
+		return strings.Compare(a.Kind+"/"+a.Namespace+"/"+a.Name+"@"+a.Digest, b.Kind+"/"+b.Namespace+"/"+b.Name+"@"+b.Digest)
+	})
+	return out
 }
 
 // runtimeImages are the images of a frozen catalog's runtimes, once each, sorted.
@@ -455,7 +492,7 @@ func (r *Runner) catalog(ctx context.Context, backup *unstructured.Unstructured,
 		return nil, err
 	}
 	status.Catalog = digest(raw)
-	status.RuntimeImages, status.Procedure = runtimeImages(raw), frozenProcedure(raw)
+	status.RuntimeImages, status.Runtimes, status.Procedure = runtimeImages(raw), frozenRuntimes(raw), frozenProcedure(raw)
 	return raw, r.writeStatus(ctx, backup, *status)
 }
 

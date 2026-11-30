@@ -37,6 +37,7 @@ func succeededBackup(name, dataSet string, gen int64, image, run string, started
 		"point":         map[string]any{"id": "sha256:" + strings.Repeat(name[len(name)-1:], 64), "run": run, "bytes": int64(1)},
 		"procedure":     map[string]any{"kind": "ClusterBackupProcedure", "name": "postgres", "uid": "uid-postgres", "generation": gen, "digest": frozenDigest},
 		"runtimeImages": []any{map[string]any{"digest": image, "platform": "linux/amd64"}},
+		"runtimes":      []any{map[string]any{"kind": "ClusterBackupRuntime", "name": "postgres-client", "digest": image}},
 	}
 	return b
 }
@@ -219,5 +220,38 @@ func TestARuntimeReplacementIsTestedOnThePointsFrozenWithTheReplacedImage(t *tes
 	}
 	if len(e.restores()) != 1 {
 		t.Fatal("no check started")
+	}
+}
+
+// A runtime takes over only the points frozen with that runtime: another runtime with the same image, a namespaced one
+// of another namespace above all, replaces nothing of them, since a restore runs each point with its own runtime.
+func TestARuntimeReplacementLeavesThePointsOfOtherRuntimesThatShareTheImage(t *testing.T) {
+	e := newReplacementEnv(t)
+	proc, _ := e.platform.Resource(ClusterProcedures).Get(t.Context(), "postgres", metav1.GetOptions{})
+	unstructured.RemoveNestedField(proc.Object, "spec", "replaces")
+	if _, err := e.platform.Resource(ClusterProcedures).Update(t.Context(), proc, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	spec := map[string]any{
+		"image":    map[string]any{"digest": "sha256:" + strings.Repeat("f", 64), "platform": "linux/amd64"},
+		"replaces": []any{map[string]any{"digest": oldImage, "reason": "another runtime's compare"}},
+	}
+	other := object(g, "ClusterBackupRuntime", "", "other-client", spec)
+	if _, err := e.platform.Resource(Runtimes).Create(t.Context(), other, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	elsewhere := object(g, "BackupRuntime", "search", "postgres-client", spec)
+	if _, err := e.platform.Resource(NamespacedRuntimes).Namespace("search").Create(t.Context(), elsewhere, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	e.pass()
+	if s := e.status(Runtimes, "", "other-client"); len(s.ReplacementChecks) != 0 {
+		t.Fatalf("another cluster runtime took over the points: %+v", s.ReplacementChecks)
+	}
+	if s := e.status(NamespacedRuntimes, "search", "postgres-client"); len(s.ReplacementChecks) != 0 {
+		t.Fatalf("a runtime of another namespace took over the points: %+v", s.ReplacementChecks)
+	}
+	if len(e.restores()) != 0 {
+		t.Fatal("a check started")
 	}
 }

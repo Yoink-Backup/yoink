@@ -1016,9 +1016,11 @@ a rollout's health check can require a recent pass.
 - **Replacement checks.** A replacement (`spec.replaces` of a procedure or a runtime) is checked structurally when a
   point restores (its artifacts, its target profile), and the coordinator also proves that it restores the points it
   takes over. Each succeeded Backup records what its catalog froze (`status.procedure`: kind, namespace, name, UID,
-  generation and spec SHA-256; `status.runtimeImages`). Whenever a procedure or runtime declares replacements, new or
-  changed (its generation), the coordinator lists per data set the retained points (succeeded Backups) whose frozen
-  generation or image the declaration replaces, as a restore would decide it, and starts a drill `Restore` of the
+  generation and spec SHA-256; `status.runtimes`: each frozen runtime's kind, namespace, name and image digest;
+  `status.runtimeImages`). Whenever a procedure or runtime declares replacements, new or changed (its generation), the
+  coordinator lists per data set the retained points (succeeded Backups) whose frozen generation or image the
+  declaration replaces, as a restore would decide it: a runtime takes over only the points frozen with itself (its kind,
+  namespace and name), never those of another runtime that shares the image. It starts a drill `Restore` of the
   oldest and of the newest of each replaced generation or image (`spec.replacementCheck`: the declaration's kind,
   namespace, name and generation, what it replaces and which point; the restore reviewer admits it from the
   coordinator only, never beside a tier rule). One check runs at a time in the cluster. A data set whose tier runs no

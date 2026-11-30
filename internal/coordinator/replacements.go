@@ -248,9 +248,14 @@ func (r *Replacements) replaced(d replacer, p frozenPoint) string {
 		if api.Decode(d.obj.Object, &spec, "spec") != nil {
 			return ""
 		}
-		for _, image := range p.status.RuntimeImages {
-			if slices.ContainsFunc(spec.Replaces, func(rp api.RuntimeReplacement) bool { return rp.Digest == image.Digest }) {
-				return image.Digest
+		// only the points frozen with this runtime: a restore runs each point with its own runtime (procedure
+		// RuntimeReplacements), so another runtime that shares the image, or one of another namespace, takes over nothing
+		for _, rt := range p.status.Runtimes {
+			if rt.Kind != d.obj.GetKind() || rt.Namespace != d.obj.GetNamespace() || rt.Name != d.obj.GetName() {
+				continue
+			}
+			if slices.ContainsFunc(spec.Replaces, func(rp api.RuntimeReplacement) bool { return rp.Digest == rt.Digest }) {
+				return rt.Digest
 			}
 		}
 	default:

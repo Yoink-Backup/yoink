@@ -134,6 +134,12 @@ type BackupStatus struct {
 	// +listType=atomic
 	// +optional
 	RuntimeImages []BackupFrozenImage `json:"runtimeImages,omitempty"`
+	// The runtimes the run's frozen catalog names, each with its image, which a later runtime of the same kind,
+	// namespace and name may replace (spec.replaces).
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=atomic
+	// +optional
+	Runtimes []BackupFrozenRuntime `json:"runtimes,omitempty"`
 	// The procedure the run's frozen catalog names, which a later generation may replace (spec.replaces).
 	// +optional
 	Procedure *BackupFrozenProcedure `json:"procedure,omitempty"`
@@ -166,6 +172,22 @@ type BackupFrozenProcedure struct {
 	// +kubebuilder:validation:Minimum=1
 	// +required
 	Generation int64 `json:"generation"`
+	// +kubebuilder:validation:Pattern=`^sha256:[0-9a-f]{64}$`
+	// +required
+	Digest string `json:"digest"`
+}
+
+// BackupFrozenRuntime is one runtime a run froze: its kind, namespace (a BackupRuntime's), name and image digest.
+type BackupFrozenRuntime struct {
+	// +kubebuilder:validation:Enum="BackupRuntime";"ClusterBackupRuntime"
+	// +required
+	Kind string `json:"kind"`
+	// +kubebuilder:validation:MaxLength=63
+	// +optional
+	Namespace string `json:"namespace,omitempty"`
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	Name string `json:"name"`
 	// +kubebuilder:validation:Pattern=`^sha256:[0-9a-f]{64}$`
 	// +required
 	Digest string `json:"digest"`
