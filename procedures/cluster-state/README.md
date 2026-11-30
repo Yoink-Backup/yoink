@@ -72,9 +72,10 @@ The capture leaves out:
 - Objects being deleted.
 - Aggregated APIs, which the API server does not store.
 
-Each object is stored without its `managedFields`, `resourceVersion` and `status`, which change with every write
+Each object is stored without its `managedFields`, `resourceVersion`, `generation` and `status`, which change with every write
 while a restore sets none of them, so an unchanged object stores as before. `--keep-status <group>/<resource>` keeps
-the status of a resource whose status you want in the point.
+the status of a resource whose status you want in the point. `--drop-annotation <key>` leaves out an annotation that changes
+without the object changing, such as a controller's heartbeat; the index records it.
 
 Exclusions work at two levels, and every exclusion is recorded in the point's index (`excluded`):
 

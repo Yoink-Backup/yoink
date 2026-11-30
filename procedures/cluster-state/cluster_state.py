@@ -4,9 +4,10 @@ as one archive and restored in dependency order into an empty API server.
   capture [--exclude|--include <group>/<resource>|*/<resource>]... [--force-include <group>/<resource>[@<owner category>]]...
       writes the archive to standard output: every object of every listable resource the API server stores itself
       (aggregated APIs are left out), each as objects/<group>/<resource>/<namespace>/<name>.json without its
-      managedFields, resourceVersion and status (but for a resource --keep-status <group>/<resource> names), then
+      managedFields, resourceVersion, generation and status (but for a resource --keep-status <group>/<resource> names), then
       index.json with the resources' kinds, scopes and categories, what was left out and why, and each file's size and
-      SHA-256. Left out are the platform's resources (DEFAULT_EXCLUDE, plus
+      SHA-256; --drop-annotation <key> leaves an annotation out that changes without the object changing (a
+      controller's heartbeat). Left out are the platform's resources (DEFAULT_EXCLUDE, plus
       --exclude, minus --include), objects controllers make again, and what a namespace's operators exclude for their
       own namespace (the annotation or label EXCLUDE_KEY, see Exclusions) unless --force-include names it. Lists are
       paginated, consistent reads (no resourceVersion, so the API server serves them from its watch cache where it can),
@@ -355,6 +356,7 @@ def capture(
     page_size: int,
     out: IO[bytes],
     keep_status: frozenset[str] = frozenset(),
+    drop_annotations: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     started = int(time.time())
     discovered = discover(api)
@@ -390,6 +392,11 @@ def capture(
                 # point keeps one only for a resource --keep-status names
                 obj["metadata"].pop("managedFields", None)
                 obj["metadata"].pop("resourceVersion", None)
+                # some kinds raise it with every write of their status or operation (Argo CD's Applications)
+                obj["metadata"].pop("generation", None)
+                annotations = obj["metadata"].get("annotations") or {}
+                for key in drop_annotations:
+                    annotations.pop(key, None)
                 if res.key not in keep_status:
                     obj.pop("status", None)
                 objects.append(obj)
@@ -402,6 +409,7 @@ def capture(
         version = api.get("/version")
         excluded = {
             "resources": sorted(rules.platform),
+            "droppedAnnotations": sorted(drop_annotations),
             "forceIncluded": sorted(f"{f.resource}@{f.owner_category}" if f.owner_category else f.resource for f in force),
             "namespaceRules": {ns: sorted(r) for ns, r in sorted(rules.namespaces.items())},
             "regenerated": left["regenerated"],
@@ -854,6 +862,7 @@ def main(argv: list[str], stdin: IO[bytes], stdout: IO[bytes], environ: dict[str
             command.add_argument("--force-include", action="append", default=[], type=parse_force_include)
             command.add_argument("--page-size", type=int, default=500)
             command.add_argument("--keep-status", action="append", default=[])
+            command.add_argument("--drop-annotation", action="append", default=[])
         if name == "restore":
             command.add_argument("--namespace", action="append", default=[])
         if name == "verify":
@@ -867,7 +876,14 @@ def main(argv: list[str], stdin: IO[bytes], stdout: IO[bytes], environ: dict[str
         wait_ready(api, args.ready_timeout)
     if args.command == "capture":
         index = capture(
-            api, set(args.exclude), set(args.include), args.force_include, args.page_size, stdout, frozenset(args.keep_status)
+            api,
+            set(args.exclude),
+            set(args.include),
+            args.force_include,
+            args.page_size,
+            stdout,
+            frozenset(args.keep_status),
+            frozenset(args.drop_annotation),
         )
         print(f"captured {len(index['objects'])} objects of {len(index['resources'])} resources", file=sys.stderr)
         print(f"left out: {json.dumps(index['excluded'], sort_keys=True)}", file=sys.stderr)

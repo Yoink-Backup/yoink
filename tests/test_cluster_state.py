@@ -281,6 +281,7 @@ def meta(name: str, namespace: str = "", **extra: Any) -> dict[str, Any]:
         "name": name,
         "uid": f"old-{namespace}-{name}",
         "resourceVersion": "7",
+        "generation": 3,
         "creationTimestamp": "2025-01-01T00:00:00Z",
         "managedFields": [{"manager": "x"}],
     }
@@ -467,6 +468,8 @@ def test_capture_keeps_every_stored_object_but_what_controllers_make_again(serve
     assert "managedFields" not in db["metadata"]
     # what changes with every write stays out, so that an unchanged object stores as before
     assert "resourceVersion" not in db["metadata"]
+    # nor the generation, which some kinds raise with every write of their status
+    assert "generation" not in json.loads(files["objects/apps/deployments/app/web.json"])["metadata"]
     web = json.loads(files["objects/apps/deployments/app/web.json"])
     assert "status" not in web
     assert web["spec"] == {"replicas": 2}
@@ -487,7 +490,14 @@ def test_capture_leaves_out_what_it_is_told_to_and_starts_an_expired_list_again(
     url, store = server
     seed(store)
     store.expire_once.add("secrets")
-    names = members(capture(url, "--exclude", "core/configmaps", "--keep-status", "apps/deployments"))
+    store.objects["apps", "deployments", "app", "web"]["metadata"]["annotations"] = {"agent/last-updated": "now", "keep": "me"}
+    names = members(
+        capture(
+            url, "--exclude", "core/configmaps", "--keep-status", "apps/deployments", "--drop-annotation", "agent/last-updated"
+        )
+    )
+    assert json.loads(names["objects/apps/deployments/app/web.json"])["metadata"]["annotations"] == {"keep": "me"}
+    assert json.loads(names[cs.INDEX])["excluded"]["droppedAnnotations"] == ["agent/last-updated"]
     assert json.loads(names["objects/apps/deployments/app/web.json"])["status"] == {"readyReplicas": 2}
     assert not any("/configmaps/" in n for n in names)
     assert "objects/core/secrets/app/data-conn.json" in names
