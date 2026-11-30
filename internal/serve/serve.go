@@ -40,7 +40,7 @@ import (
 )
 
 // Commands are the in-cluster commands' names.
-var Commands = []string{"broker", "worker", "install", "seed-path", "copier", "reader", "web", "restore-admission", "enrollment", "coordinator", "procedure-step", "procedure-done", "procedure-claim", "procedure-dispatch", "freeze-capture", "prepare-step", "materialize-runtime", "isolation-check", "archive-drill", "point-files", "point-record", "api"}
+var Commands = []string{"broker", "worker", "install", "seed-path", "copier", "reader", "web", "restore-admission", "enrollment", "coordinator", "procedure-step", "procedure-done", "procedure-claim", "procedure-dispatch", "freeze-capture", "prepare-step", "materialize-runtime", "bundle", "isolation-check", "archive-drill", "point-files", "point-record", "api"}
 
 // Subcommands are the commands whose first argument names what they do, each with its own flags.
 var Subcommands = map[string][]string{
@@ -88,6 +88,8 @@ const Usage = `  broker     [options]                      the broker: grants fo
   procedure-dispatch [options]              issue one ticket and release its approved suspended native Job
   procedure-claim [options]                 claim one authorized Kubernetes step from its trusted init container
   materialize-runtime [options]             stage the approved runtime from its ordered registry and retained sources
+  bundle --cluster <name> --bucket <region>/<bucket> ... --stage-in <dir>   publish the cluster's recovery bundle: every
+             runtime image its procedures declare and this program, for a restore without registry, forge or cluster
   procedure-step --digest <sha256>          run a frozen native step inside its isolated tool container
   procedure-done                            end a step Pod whose init containers ran its steps
   isolation-check --endpoint <name>=<host:port> [options]   prove from inside a restore test's target that it reaches nothing
@@ -166,6 +168,9 @@ func run(ctx context.Context, args []string, stderr io.Writer, log *slog.Logger,
 		err = runProcedureClaim(ctx, args[1:])
 	case "materialize-runtime":
 		err = materializeRuntime(ctx, args[1:], os.Stdout, stderr)
+	case "bundle":
+		err = runBundle(ctx, args[1:], os.Stdout, stderr, bundleDeps{runtimes: clusterRuntimes, pull: pullRegistry, executable: os.Executable,
+			client: s3.New, getenv: os.Getenv, now: time.Now})
 	case "procedure-step":
 		err = runProcedureStep(ctx, args[1:])
 	case "procedure-done":

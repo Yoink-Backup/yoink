@@ -1,0 +1,1 @@
+- Recovery bundles: `yoink bundle` publishes every runtime image a cluster declares and the program itself as one OCI layout into locked bundle stores, pulling only what a store lacks and relocking what is about to be unlocked; `--offline fetch-bundle` and `--offline verify-bundle` get and check it without the cluster, its registry or its forge.

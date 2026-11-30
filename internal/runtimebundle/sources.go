@@ -106,9 +106,7 @@ func Materialize(ctx context.Context, raw []byte, pin string, media []string, pa
 			}
 			continue
 		}
-		attempt, cancel := context.WithTimeout(ctx, timeout)
-		path, err := stageRegistry(attempt, source.Registry, image, parent, pull)
-		cancel()
+		path, err := pullVerified(ctx, source.Registry, image.Digest, image.Platform, parent, timeout, pull)
 		if err == nil {
 			fmt.Fprintf(diagnostics, "verified runtime source %d, registry %s\n", i+1, source.Registry)
 			return path, nil
@@ -119,6 +117,38 @@ func Materialize(ctx context.Context, raw []byte, pin string, media []string, pa
 		return "", ctx.Err()
 	}
 	return "", errors.New("no declared source supplied the complete pinned runtime")
+}
+
+// MaterializeImage pulls a pinned image from the registries in order (pull, which never executes it) and returns a
+// private, verified OCI layout of the first complete copy.
+func MaterializeImage(ctx context.Context, digest, platform string, registries []string, parent string, timeout time.Duration, pull PullImage, diagnostics io.Writer) (string, error) {
+	if _, err := digestHex(digest); err != nil {
+		return "", err
+	}
+	if !linuxPlatform.MatchString(platform) || timeout <= 0 {
+		return "", errors.New("invalid platform or source timeout")
+	}
+	for i, registry := range registries {
+		if len(registry) > 512 || !registrySource.MatchString(registry) {
+			return "", fmt.Errorf("invalid registry repository %q", registry)
+		}
+		path, err := pullVerified(ctx, registry, digest, platform, parent, timeout, pull)
+		if err == nil {
+			fmt.Fprintf(diagnostics, "verified image %s from source %d, registry %s\n", digest, i+1, registry)
+			return path, nil
+		}
+		fmt.Fprintf(diagnostics, "image %s, source %d, registry %s: %v\n", digest, i+1, registry, err)
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+	}
+	return "", fmt.Errorf("no registry supplied the complete pinned image %s", digest)
+}
+
+func pullVerified(ctx context.Context, registry, digest, platform, parent string, timeout time.Duration, pull PullImage) (string, error) {
+	attempt, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return stageRegistry(attempt, registry, runtimeImage{Digest: digest, Platform: platform}, parent, pull)
 }
 
 func stageRegistry(ctx context.Context, registry string, image runtimeImage, parent string, pull PullImage) (path string, err error) {

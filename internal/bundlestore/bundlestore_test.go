@@ -1,0 +1,152 @@
+package bundlestore_test
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Yoink-Backup/yoink/internal/bundlestore"
+	"github.com/Yoink-Backup/yoink/internal/runtimebundle"
+	"github.com/Yoink-Backup/yoink/internal/runtimebundle/bundletest"
+	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
+)
+
+type stand struct {
+	srv    *s3test.Server
+	stores []bundlestore.Store
+	now    time.Time
+}
+
+// setup is two regions' bundle buckets, each locking every write for 730 days; the writer may put, get and list but
+// not delete, and the reader only get and list.
+func setup(t *testing.T) *stand {
+	t.Helper()
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	srv := s3test.New(map[string]string{"writer": "w", "reader": "r"})
+	t.Cleanup(srv.Close)
+	srv.Now = func() time.Time { return now }
+	s := &stand{srv: srv, now: now}
+	for region, bucket := range map[string]string{"region-a": "bundles-a", "region-b": "bundles-b"} {
+		srv.AddBucket(bucket, region, 730, map[string][]string{
+			"writer": {s3test.Put, s3test.Get, s3test.List},
+			"reader": {s3test.Get, s3test.List},
+		})
+		s.stores = append(s.stores, bundlestore.S3{Client: srv.Client(region, "writer"), Region: region, Bucket: bucket})
+	}
+	return s
+}
+
+// assemble builds a bundle of the images (layer contents) and a binary in a new directory.
+func assemble(t *testing.T, created time.Time, layers ...string) (string, runtimebundle.Bundle) {
+	t.Helper()
+	dir := t.TempDir()
+	b := runtimebundle.Bundle{Version: 1, Cluster: "staging", Created: created}
+	for _, layer := range layers {
+		layout, digest := bundletest.Image(t, layer)
+		image, err := runtimebundle.AddImage(t.Context(), dir, layout, digest, "linux/amd64", "registry.example/library/tool")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.Images = append(b.Images, image)
+	}
+	var err error
+	if b.Binary, err = runtimebundle.AddBinary(dir, bundletest.Binary(t, "the program"), "linux/amd64"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtimebundle.Write(dir, b); err != nil {
+		t.Fatal(err)
+	}
+	return dir, b
+}
+
+func TestAPublishedBundleIsFetchedAndVerifiedFromEitherRegion(t *testing.T) {
+	s := setup(t)
+	dir, b := assemble(t, s.now, "layer a", "layer b")
+	var log bytes.Buffer
+	prefix, _, err := bundlestore.Publish(t.Context(), dir, b, b.Images, s.stores, s.now, 365*24*time.Hour, &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prefix != "bundles/staging/20261130T120000Z/" || !strings.Contains(log.String(), "7 blobs written") {
+		t.Fatalf("prefix %s, log %s", prefix, &log)
+	}
+	// every write carries the bucket's lock
+	for _, key := range s.srv.Keys("bundles-b") {
+		if o := s.srv.Object("bundles-b", key); o.LockMode != "COMPLIANCE" || !o.LockUntil.After(s.now.AddDate(1, 11, 0)) {
+			t.Fatalf("%s locked %s until %s", key, o.LockMode, o.LockUntil)
+		}
+	}
+	reader := bundlestore.S3{Client: s.srv.Client("region-b", "reader"), Region: "region-b", Bucket: "bundles-b"}
+	newest, err := bundlestore.Newest(t.Context(), reader, "staging")
+	if err != nil || newest != prefix {
+		t.Fatalf("Newest = %s, %v", newest, err)
+	}
+	raw, _ := runtimebundle.Write(t.TempDir(), b) // the digest a person recorded: the same bundle.json
+	got, digest, err := bundlestore.Fetch(t.Context(), reader, newest, t.TempDir(), raw)
+	if err != nil || digest != raw || len(got.Images) != 2 {
+		t.Fatalf("Fetch = %+v, %s, %v", got, digest, err)
+	}
+}
+
+func TestASecondRunWritesOnlyWhatChangedAndRelocksWhatIsAboutToBeUnlocked(t *testing.T) {
+	s := setup(t)
+	dir, b := assemble(t, s.now, "layer a")
+	if _, _, err := bundlestore.Publish(t.Context(), dir, b, b.Images, s.stores, s.now, 365*24*time.Hour, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := bundlestore.ImageFresh(t.Context(), s.stores, b.Images[0].Digest, s.now, 365*24*time.Hour)
+	if err != nil || !fresh {
+		t.Fatalf("ImageFresh after publish = %v, %v", fresh, err)
+	}
+	// an hour later nothing changed: nothing goes up, and the newest bundle stays the one
+	later := s.now.Add(time.Hour)
+	var log bytes.Buffer
+	if _, _, err := bundlestore.Publish(t.Context(), dir, b, nil, s.stores, later, 365*24*time.Hour, &log); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(log.String(), "bundle bundles/staging/20261130T120000Z/ unchanged, 0 blobs written, 1 already held") {
+		t.Fatalf("log %s", &log)
+	}
+	// 400 days on, the image's lock ends within the relock window: it is no longer fresh, and its blobs go up again
+	far := s.now.AddDate(0, 0, 400)
+	if fresh, _ := bundlestore.ImageFresh(t.Context(), s.stores, b.Images[0].Digest, far, 365*24*time.Hour); fresh {
+		t.Fatal("an image locked for less than the relock window counted as fresh")
+	}
+	s.srv.Now = func() time.Time { return far }
+	log.Reset()
+	if _, _, err := bundlestore.Publish(t.Context(), dir, b, b.Images, s.stores, far, 365*24*time.Hour, &log); err != nil {
+		t.Fatal(err)
+	}
+	// the bundle's own files are relocked as a new bundle too
+	if !strings.Contains(log.String(), "written, 4 blobs written, 0 already held") {
+		t.Fatalf("log %s", &log)
+	}
+}
+
+func TestAStoredImageIsNamedFromItsManifestWithoutPullingIt(t *testing.T) {
+	s := setup(t)
+	dir, b := assemble(t, s.now, "layer a")
+	if _, _, err := bundlestore.Publish(t.Context(), dir, b, b.Images, s.stores, s.now, time.Hour, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := bundlestore.StoredImage(t.Context(), s.stores[0], b.Images[0].Digest, "linux/amd64", "registry.example/library/tool")
+	if err != nil || got != b.Images[0] {
+		t.Fatalf("StoredImage = %+v, %v; want %+v", got, err, b.Images[0])
+	}
+}
+
+func TestAFetchRefusesAnotherRecordAndAPrefixOutsideTheBundles(t *testing.T) {
+	s := setup(t)
+	dir, b := assemble(t, s.now, "layer a")
+	prefix, _, err := bundlestore.Publish(t.Context(), dir, b, b.Images, s.stores, s.now, time.Hour, &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := bundlestore.Fetch(t.Context(), s.stores[0], prefix, t.TempDir(), "sha256:"+strings.Repeat("0", 64)); err == nil {
+		t.Fatal("a bundle that differs from the record was fetched")
+	}
+	if _, _, err := bundlestore.Fetch(t.Context(), s.stores[0], "blobs/", t.TempDir(), ""); err == nil {
+		t.Fatal("a prefix outside bundles/ was fetched")
+	}
+}

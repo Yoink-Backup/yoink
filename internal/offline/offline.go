@@ -33,6 +33,10 @@ const Usage = `  --offline stage-runtime --layout <dir> [--layout <fallback>] --
                                                        print the path of the first complete verified local copy
   --offline verify-runtime --layout <dir> --digest sha256:<manifest> --platform linux/<arch>
                                                              verify the bytes of a recovered procedure image
+  --offline fetch-bundle (--cluster <cluster> | --bundle bundles/<cluster>/<time>/) --to <empty dir> [--digest sha256:<bundle.json>] <recovery stores>
+                                                             fetch a recovery bundle (the program and every runtime image) and verify it
+  --offline verify-bundle --bundle <dir> [--digest sha256:<bundle.json>]
+                                                             verify a recovery bundle's binary and images
   --offline status  --bucket <region>/<bucket> ...           what the buckets hold: every data set's newest backup
   --offline restore <namespace>/<data set> --bucket <region>/<bucket> ... (--to <dir> | --verify-only) [--at <time> | --run <run>] [--since <time>] [--cluster <cluster>]
                                                              fetch a backup, check it against its manifest, decrypt it
@@ -167,6 +171,10 @@ func Main(ctx context.Context, args []string, e *Env) int {
 		err = e.status(ctx, args[1:])
 	case "verify-runtime", "stage-runtime":
 		err = e.runtime(ctx, args[0], args[1:])
+	case "verify-bundle":
+		err = e.verifyBundle(ctx, args[1:])
+	case "fetch-bundle":
+		err = e.fetchBundle(ctx, args[1:])
 	case "restore":
 		err = e.restore(ctx, args[1:])
 	default:

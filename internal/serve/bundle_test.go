@@ -1,0 +1,172 @@
+package serve
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Yoink-Backup/yoink/internal/bundlestore"
+	"github.com/Yoink-Backup/yoink/internal/runtimebundle/bundletest"
+	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
+	"github.com/Yoink-Backup/yoink/internal/store"
+)
+
+func runtimeJSON(t *testing.T, kind, namespace, name, digest, registry string) []byte {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{
+		"apiVersion": "backup.yoink-backup.org/v1alpha2", "kind": kind,
+		"metadata": map[string]any{"name": name, "namespace": namespace, "uid": "uid-" + name, "generation": 1},
+		"spec": map[string]any{"image": map[string]any{"digest": digest, "platform": "linux/amd64",
+			"sources": []any{map[string]any{"registry": registry}, map[string]any{"recoveryBundle": true}}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// copyLayout copies an OCI layout's files, as crane pull writes them.
+func copyLayout(t *testing.T, from, to string) error {
+	t.Helper()
+	return filepath.WalkDir(from, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(from, path)
+		if d.IsDir() {
+			return os.MkdirAll(filepath.Join(to, rel), 0700)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(to, rel), data, 0600)
+	})
+}
+
+func TestTheBundleHoldsEveryDeclaredImageOnceAndPullsOnlyWhatTheStoresLack(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	srv := s3test.New(map[string]string{"bundler": "b"})
+	t.Cleanup(srv.Close)
+	srv.Now = func() time.Time { return now }
+	for region, bucket := range map[string]string{"region-a": "bundles-a", "region-b": "bundles-b"} {
+		srv.AddBucket(bucket, region, 730, map[string][]string{"bundler": {s3test.Put, s3test.Get, s3test.List}})
+	}
+	postgres, postgresDigest := bundletest.Image(t, "a database")
+	python, pythonDigest := bundletest.Image(t, "an interpreter")
+	images := map[string]string{"registry.example/library/postgres": postgres, "registry.example/library/python": python}
+	raws := [][]byte{
+		runtimeJSON(t, "ClusterBackupRuntime", "", "postgres-17", postgresDigest, "registry.example/library/postgres"),
+		// the same image under another name: one entry
+		runtimeJSON(t, "ClusterBackupRuntime", "", "postgres-17-server", postgresDigest, "registry.example/library/postgres"),
+		runtimeJSON(t, "BackupRuntime", "shop", "tools", pythonDigest, "registry.example/library/python"),
+	}
+	pulls := 0
+	deps := bundleDeps{
+		runtimes: func(context.Context) ([][]byte, error) { return raws, nil },
+		pull: func(_ context.Context, registry, _, _, dest string) error {
+			pulls++
+			layout, ok := images[registry]
+			if !ok {
+				return errors.New("no such repository")
+			}
+			return copyLayout(t, layout, dest)
+		},
+		executable: func() (string, error) { return bundletest.Binary(t, "the program"), nil },
+		client: func(region string, endpoint func(string) string, creds store.Credentials) *s3.Client {
+			return srv.Client(region, creds.AccessKey)
+		},
+		getenv: func(k string) string { return map[string]string{s3.EnvAccessKey: "bundler", s3.EnvSecretKey: "b"}[k] },
+		now:    func() time.Time { return now },
+	}
+	args := []string{"--cluster", "staging", "--bucket", "region-a/bundles-a", "--bucket", "region-b/bundles-b",
+		"--s3-endpoint", "region-a=" + srv.URL, "--s3-endpoint", "region-b=" + srv.URL, "--s3-path-style", "--stage-in", t.TempDir()}
+	var out, diagnostics bytes.Buffer
+	if err := runBundle(t.Context(), args, &out, &diagnostics, deps); err != nil {
+		t.Fatalf("%v\n%s", err, &diagnostics)
+	}
+	if pulls != 2 || !strings.HasPrefix(out.String(), "bundles/staging/20261130T120000Z/bundle.json sha256:") {
+		t.Fatalf("pulls %d, out %s", pulls, &out)
+	}
+	recorded := strings.Fields(out.String())[1]
+	reader := bundlestore.S3{Client: srv.Client("region-b", "bundler"), Region: "region-b", Bucket: "bundles-b"}
+	b, _, err := bundlestore.Fetch(t.Context(), reader, "bundles/staging/20261130T120000Z/", t.TempDir(), recorded)
+	if err != nil || len(b.Images) != 2 || b.Binary.Size != int64(len("the program")) {
+		t.Fatalf("Fetch = %+v, %v", b, err)
+	}
+
+	// an hour later nothing changed: no pull, no new bundle
+	now = now.Add(time.Hour)
+	pulls = 0
+	out.Reset()
+	if err := runBundle(t.Context(), args, &out, &diagnostics, deps); err != nil || pulls != 0 {
+		t.Fatalf("second run: %v, %d pulls", err, pulls)
+	}
+	if got := out.String(); got != "bundles/staging/20261130T120000Z/bundle.json "+recorded+"\n" {
+		t.Fatalf("second run printed %q, want the unchanged bundle", got)
+	}
+
+	// a runtime no source supplies is reported, and the rest is published all the same
+	now = now.Add(time.Hour)
+	_, brokenDigest := bundletest.Image(t, "gone from every registry")
+	raws = append(raws, runtimeJSON(t, "BackupRuntime", "shop", "gone", brokenDigest, "registry.example/library/gone"))
+	out.Reset()
+	diagnostics.Reset()
+	err = runBundle(t.Context(), args, &out, &diagnostics, deps)
+	if err == nil || !strings.Contains(err.Error(), "lacks 1 of 3 images") || !strings.Contains(err.Error(), brokenDigest) {
+		t.Fatalf("run with an unpullable image = %v", err)
+	}
+	fields := strings.Fields(out.String())
+	partial, _, err := bundlestore.Fetch(t.Context(), reader, strings.TrimSuffix(fields[0], "bundle.json"), t.TempDir(), fields[1])
+	if err != nil || len(partial.Images) != 2 {
+		t.Fatalf("partial bundle = %+v, %v", partial, err)
+	}
+}
+
+func TestAnImageArgumentIsKeptFromItsFirstSourceThatSuppliesIt(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	srv := s3test.New(map[string]string{"bundler": "b"})
+	t.Cleanup(srv.Close)
+	srv.Now = func() time.Time { return now }
+	srv.AddBucket("bundles-a", "region-a", 730, map[string][]string{"bundler": {s3test.Put, s3test.Get, s3test.List}})
+	platform, digest := bundletest.Image(t, "the platform's image")
+	var tried []string
+	deps := bundleDeps{
+		runtimes: func(context.Context) ([][]byte, error) { return nil, nil },
+		pull: func(_ context.Context, registry, _, _, dest string) error {
+			tried = append(tried, registry)
+			if registry != "mirror.example/platform/yoink" {
+				return errors.New("the registry is gone")
+			}
+			return copyLayout(t, platform, dest)
+		},
+		executable: func() (string, error) { return bundletest.Binary(t, "the program"), nil },
+		client: func(region string, _ func(string) string, creds store.Credentials) *s3.Client {
+			return srv.Client(region, creds.AccessKey)
+		},
+		getenv: func(k string) string { return map[string]string{s3.EnvAccessKey: "bundler", s3.EnvSecretKey: "b"}[k] },
+		now:    func() time.Time { return now },
+	}
+	args := []string{"--cluster", "staging", "--bucket", "region-a/bundles-a", "--s3-endpoint", "region-a=" + srv.URL, "--s3-path-style",
+		"--image", "registry.example/platform/yoink:main-abc@" + digest, "--image", "mirror.example/platform/yoink:main-abc@" + digest,
+		"--image-platform", "linux/amd64", "--stage-in", t.TempDir()}
+	var out, diagnostics bytes.Buffer
+	if err := runBundle(t.Context(), args, &out, &diagnostics, deps); err != nil {
+		t.Fatalf("%v\n%s", err, &diagnostics)
+	}
+	if len(tried) != 2 || tried[0] != "registry.example/platform/yoink" {
+		t.Fatalf("tried %v: want the first source, then the second", tried)
+	}
+	reader := bundlestore.S3{Client: srv.Client("region-a", "bundler"), Region: "region-a", Bucket: "bundles-a"}
+	b, _, err := bundlestore.Fetch(t.Context(), reader, "bundles/staging/20261130T120000Z/", t.TempDir(), strings.Fields(out.String())[1])
+	if err != nil || len(b.Images) != 1 || b.Images[0].Digest != digest || b.Images[0].Ref != "registry.example/platform/yoink" {
+		t.Fatalf("bundle %+v, %v", b, err)
+	}
+}

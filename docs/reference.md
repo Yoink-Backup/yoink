@@ -568,6 +568,79 @@ The command prints the new OCI layout path after it has copied and checked the p
 
 For a guest that imports OCI archives, add `--format oci-archive` to the same command. The returned directory contains a private `image.tar`. The binary writes each distinct blob directly into the archive as it verifies the bytes, so scratch space only needs to hold the archive. A failed source leaves no archive. Import the archive by its pinned manifest digest. Guest boot media, native replay commands and target isolation are supplied separately.
 
+## Recovery bundles
+
+A restore without the platform needs the program, and replaying a point needs the runtime images its procedures froze.
+In a disaster the cluster, its registry and its forge may be gone with them. A recovery bundle keeps both beside the
+backups: one OCI image layout that holds every runtime image the cluster's `BackupRuntime` and `ClusterBackupRuntime`
+objects declare, each by its pinned platform-specific manifest digest, and the `yoink` binary that made it as a plain
+blob. `bundle.json` lists them:
+
+```json
+{"version": 1, "cluster": "staging", "created": "2026-11-30T12:00:00Z",
+ "binary": {"platform": "linux/amd64", "digest": "sha256:<hex>", "size": 61234567},
+ "images": [{"digest": "sha256:<hex>", "mediaType": "application/vnd.oci.image.manifest.v1+json", "size": 1234,
+             "platform": "linux/amd64", "ref": "registry.example/library/postgres"}]}
+```
+
+`index.json` lists the same images with their platform and the annotation `org.opencontainers.image.ref.name`, so
+`--offline verify-runtime`, `--offline stage-runtime` and any OCI tool read the bundle as an ordinary layout.
+
+### Publish the bundle
+
+Run `yoink bundle` in the cluster on a schedule and after every change of a runtime, in an image that has `crane` on
+PATH (as `materialize-runtime`), with a ServiceAccount that may list `backupruntimes` and `clusterbackupruntimes`, the
+registry credentials of the runtimes' sources, and a key that may put, get and list in each bundle store:
+
+```shell
+yoink bundle --cluster staging --bucket region-a/<bundle bucket> --bucket region-b/<bundle bucket> \
+  --s3-endpoint region-a=https://s3.region-a.example.com --s3-endpoint region-b=https://s3.region-b.example.com \
+  --stage-in /work
+```
+
+Use one bucket per failure domain, with versioning and a default S3 Object Lock retention in compliance mode at least
+as long as the longest retention of the points, and no lifecycle rule that expires current versions. Every blob lies
+once under `blobs/sha256/<hex>`, shared by all bundles and clusters; each bundle's `bundle.json`, `index.json` and
+`oci-layout` lie under `bundles/<cluster>/<yyyymmddThhmmssZ>/`. An image goes up config and layers first and its
+manifest last, every blob before the bundle's files, so a store that holds a manifest holds its image. A run pulls only
+the images a store lacks (by their manifest) and writes a blob again when its lock ends within `--relock-within`
+(default a year), which locks the new version anew: a blob stays locked for as long as bundles name it. It writes a new
+bundle directory only when the binary or the images changed, or when the newest bundle's own lock ends within that
+window; otherwise it prints the newest one. An image no
+declared source supplies is left out of the bundle and named; the run then fails after publishing the rest. The command
+prints the bundle's `bundle.json` key and its SHA-256: record it with the recovery instructions.
+
+Add `--image <repository>[:tag]@sha256:<digest>` for every further image to keep, such as the image of the platform
+itself: its manifest is the digest the deployment pins, so a person who has only `sha256sum` and `tar` checks the
+binary against that pin (the manifest's SHA-256, then each layer's against the manifest) and extracts it. Repeat the
+same digest with another repository for a fallback source; `--image-platform` names their platform (default the
+running binary's Linux architecture).
+
+### Get and verify the bundle without the platform
+
+The binary is the first thing a person needs and the only one they check without it. Download it from a bundle store
+with any S3 client and the restore key, and compare its SHA-256 with an independent record of the binary's digest, for
+example the checksums of the build that the deployment pins:
+
+```shell
+aws s3 cp s3://<bundle bucket>/bundles/<cluster>/ . --recursive --exclude '*' --include '*/bundle.json'   # pick the newest
+digest=$(jq -r .binary.digest bundle.json)
+aws s3 cp "s3://<bundle bucket>/blobs/sha256/${digest#sha256:}" yoink
+echo "${digest#sha256:}  yoink" | sha256sum -c && chmod +x yoink
+```
+
+Then fetch the whole bundle and verify every image with that binary:
+
+```shell
+yoink --offline fetch-bundle --cluster <cluster> --to ./bundle --digest sha256:<recorded bundle.json digest> \
+  --bucket region-b/<bundle bucket> --s3-endpoint region-b=https://s3.region-b.example.com
+yoink --offline verify-bundle --bundle ./bundle --digest sha256:<recorded bundle.json digest>
+```
+
+`fetch-bundle` tries each store in turn until one supplies a bundle that verifies; `--bundle bundles/<cluster>/<time>/`
+fetches an earlier one. Without `--digest` both commands verify the bundle's own consistency and print its digest to
+compare by hand. A bundle in a newer format is checked as far as the program knows it, with a warning.
+
 ## Generic S3 recovery stores
 
 For disaster recovery, escrow a signed site inventory and keep the inventory signing public key in an independent recovery kit. Both status and restore accept the same inventory.

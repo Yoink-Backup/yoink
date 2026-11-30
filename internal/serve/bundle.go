@@ -1,0 +1,240 @@
+package serve
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/bundlestore"
+	"github.com/Yoink-Backup/yoink/internal/flagset"
+	"github.com/Yoink-Backup/yoink/internal/runtimebundle"
+	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// bundleDeps is what the bundle command takes from outside: tests replace it.
+type bundleDeps struct {
+	// runtimes are the JSON of every BackupRuntime and ClusterBackupRuntime of the cluster.
+	runtimes   func(context.Context) ([][]byte, error)
+	pull       runtimebundle.PullImage
+	executable func() (string, error)
+	client     func(region string, endpoint func(bucket string) string, creds store.Credentials) *s3.Client
+	getenv     func(string) string
+	now        func() time.Time
+}
+
+// runBundle assembles the cluster's recovery bundle (runtimebundle.Bundle): every runtime image the cluster's
+// procedures declare and every --image, pulled in its declared registry order (crane, as materialize-runtime) unless every store holds
+// it already, and this program itself, and publishes it into each --bucket (bundlestore). It prints the bundle's
+// directory in the stores and the SHA-256 of its bundle.json. An image no source supplies is left out and reported,
+// and the command then fails after publishing the rest, so one broken declaration never holds back the others.
+func runBundle(ctx context.Context, args []string, out, diagnostics io.Writer, deps bundleDeps) error {
+	fs := flagset.New("bundle", flag.ContinueOnError)
+	fs.SetOutput(diagnostics)
+	cluster := fs.String("cluster", "", "the cluster's name, the bundles' directory in the stores")
+	var buckets list
+	fs.Var(&buckets, "bucket", "a bundle store as <region>/<bucket>, at the region's --s3-endpoint (repeatable)")
+	addresses := s3.AddressFlags(fs)
+	parent := fs.String("stage-in", "", "private scratch directory for the pulled images and the assembled bundle")
+	timeout := fs.Duration("source-timeout", 10*time.Minute, "maximum time to acquire and verify one image from one source")
+	relock := fs.Duration("relock-within", 365*24*time.Hour, "write a blob again when its lock ends within this window")
+	var extra list
+	fs.Var(&extra, "image", "a further image to keep, <repository>[:tag]@sha256:<digest>, such as the platform's own; the same digest again names another source, tried in order (repeatable)")
+	imagePlatform := fs.String("image-platform", "linux/"+runtime.GOARCH, "the platform of the --image images")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 || *cluster == "" || len(buckets) == 0 || *parent == "" || *relock < 0 {
+		return errors.New("bundle requires --cluster, --bucket and --stage-in")
+	}
+	addr, err := addresses()
+	if err != nil {
+		return err
+	}
+	creds, ok := s3.EnvCredentials(deps.getenv)
+	if !ok {
+		return s3.ErrNoEnvCredentials
+	}
+	var stores []bundlestore.Store
+	for _, b := range buckets {
+		region, bucket, ok := strings.Cut(b, "/")
+		if !ok || region == "" || bucket == "" || strings.Contains(bucket, "/") {
+			return fmt.Errorf("--bucket %q is no <region>/<bucket>", b)
+		}
+		if err := addr.Require(region); err != nil {
+			return err
+		}
+		stores = append(stores, bundlestore.S3{Client: deps.client(region, addr[region].Bucket, creds), Region: region, Bucket: bucket})
+	}
+	raws, err := deps.runtimes(ctx)
+	if err != nil {
+		return fmt.Errorf("the cluster's runtimes: %w", err)
+	}
+	declared, err := declaredImages(raws, extra, *imagePlatform)
+	if err != nil {
+		return err
+	}
+	dir, err := os.MkdirTemp(*parent, "yoink-bundle-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	now := deps.now().UTC()
+	b := runtimebundle.Bundle{Version: 1, Cluster: *cluster, Created: now}
+	var pulled []runtimebundle.BundleImage
+	var missing []string
+	for _, d := range declared {
+		fresh, err := bundlestore.ImageFresh(ctx, stores, d.digest, now, *relock)
+		if err != nil {
+			return err
+		}
+		if fresh {
+			image, err := bundlestore.StoredImage(ctx, stores[0], d.digest, d.platform, d.ref())
+			if err != nil {
+				return err
+			}
+			b.Images = append(b.Images, image)
+			continue
+		}
+		image, err := pullImage(ctx, dir, *parent, d, *timeout, deps.pull, diagnostics)
+		if err != nil {
+			fmt.Fprintf(diagnostics, "image %s (%s): %v\n", d.digest, d.ref(), err)
+			missing = append(missing, d.digest)
+			continue
+		}
+		b.Images = append(b.Images, image)
+		pulled = append(pulled, image)
+	}
+	exe, err := deps.executable()
+	if err != nil {
+		return err
+	}
+	if b.Binary, err = runtimebundle.AddBinary(dir, exe, runtime.GOOS+"/"+runtime.GOARCH); err != nil {
+		return err
+	}
+	if _, err := runtimebundle.Write(dir, b); err != nil {
+		return err
+	}
+	prefix, digest, err := bundlestore.Publish(ctx, dir, b, pulled, stores, now, *relock, diagnostics)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "%s%s %s\n", prefix, runtimebundle.BundleName, digest)
+	if len(missing) > 0 {
+		return fmt.Errorf("the bundle lacks %d of %d images that no declared source supplied: %s", len(missing), len(declared), strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+// declaredImage is one image the bundle keeps: its digest, platform and registries in the order they are tried.
+type declaredImage struct {
+	digest, platform string
+	registries       []string
+}
+
+// declaredImages are the images of the cluster's runtimes (their registry sources, in order) and the --image images,
+// once each, sorted.
+func declaredImages(raws [][]byte, extra []string, extraPlatform string) ([]declaredImage, error) {
+	byKey := map[string]*declaredImage{}
+	add := func(digest, platform, registry string) {
+		key := digest + " " + platform
+		d := byKey[key]
+		if d == nil {
+			d = &declaredImage{digest: digest, platform: platform}
+			byKey[key] = d
+		}
+		if registry != "" && !slices.Contains(d.registries, registry) {
+			d.registries = append(d.registries, registry)
+		}
+	}
+	for _, raw := range raws {
+		var r struct {
+			Spec struct {
+				Image struct {
+					Digest, Platform string
+					Sources          []struct{ Registry string }
+				}
+			}
+		}
+		if err := json.Unmarshal(raw, &r); err != nil {
+			return nil, err
+		}
+		image := r.Spec.Image
+		if image.Digest == "" {
+			continue
+		}
+		add(image.Digest, image.Platform, "")
+		for _, s := range image.Sources {
+			add(image.Digest, image.Platform, s.Registry)
+		}
+	}
+	for _, ref := range extra {
+		name, digest, ok := strings.Cut(ref, "@")
+		if !ok || !strings.HasPrefix(digest, "sha256:") {
+			return nil, fmt.Errorf("--image %q is no <repository>[:tag]@sha256:<digest>", ref)
+		}
+		// a tag beside the digest is informational: the digest pins the image
+		if i := strings.LastIndex(name, ":"); i > strings.LastIndex(name, "/") {
+			name = name[:i]
+		}
+		add(digest, extraPlatform, name)
+	}
+	out := make([]declaredImage, 0, len(byKey))
+	for _, d := range byKey {
+		out = append(out, *d)
+	}
+	slices.SortFunc(out, func(a, b declaredImage) int { return strings.Compare(a.digest+" "+a.platform, b.digest+" "+b.platform) })
+	return out, nil
+}
+
+func (d declaredImage) ref() string {
+	if len(d.registries) == 0 {
+		return ""
+	}
+	return d.registries[0]
+}
+
+// pullImage stages one image through its registries (runtimebundle.MaterializeImage, which verifies every byte) and
+// adds it to the bundle directory.
+func pullImage(ctx context.Context, dir, parent string, d declaredImage, timeout time.Duration, pull runtimebundle.PullImage, diagnostics io.Writer) (runtimebundle.BundleImage, error) {
+	staged, err := runtimebundle.MaterializeImage(ctx, d.digest, d.platform, d.registries, parent, timeout, pull, diagnostics)
+	if err != nil {
+		return runtimebundle.BundleImage{}, err
+	}
+	defer os.RemoveAll(staged)
+	return runtimebundle.AddImage(ctx, dir, staged, d.digest, d.platform, d.ref())
+}
+
+// clusterRuntimes lists every BackupRuntime and ClusterBackupRuntime of the cluster as JSON.
+func clusterRuntimes(ctx context.Context) ([][]byte, error) {
+	_, dyn, err := inCluster()
+	if err != nil {
+		return nil, err
+	}
+	var raws [][]byte
+	for _, resource := range []string{"backupruntimes", "clusterbackupruntimes"} {
+		list, err := dyn.Resource(api.DataSets.GroupVersion().WithResource(resource)).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range list.Items {
+			raw, err := item.MarshalJSON()
+			if err != nil {
+				return nil, err
+			}
+			raws = append(raws, raw)
+		}
+	}
+	return raws, nil
+}
