@@ -64,6 +64,13 @@ type Options struct {
 	Network string
 	// StepTimeout bounds each step; ReadyTimeout caps a service's declared readiness timeout, when shorter.
 	StepTimeout time.Duration
+	// Action is what the replay runs: empty for the restore steps and then the verify steps, restore or verify for
+	// that phase alone, else the procedure's extra action of that name (spec.actions.extra.<name>). An extra action whose
+	// steps bind no target binding runs without a target.
+	Action string
+	// Set replaces declared parameters' values for this run, each a list of strings as the procedure declares
+	// parameters; an undeclared parameter is refused. The report records them.
+	Set map[string][]string
 	// Keep keeps the target running and the run's files after the replay, for a person to inspect or use them.
 	Keep   bool
 	Engine Engine
@@ -79,6 +86,10 @@ type Report struct {
 	Run       string             `json:"run"`
 	Procedure string             `json:"procedure"`
 	Replaced  *api.StepProcedure `json:"replaced,omitempty"`
+	// Action is the extra action or the phase the person named (--action); empty for a restore with its verify.
+	Action string `json:"action,omitempty"`
+	// Set are the parameters the person replaced for this run (--set), with their values.
+	Set map[string][]string `json:"set,omitempty"`
 	// Target is services (the profile's recovery services, started here), existing (an endpoint the person named)
 	// or none (steps that work on the point alone).
 	Target   string          `json:"target"`
@@ -134,7 +145,7 @@ type procedureSpec struct {
 	CaptureBindings map[string]struct {
 		ConfigRef string `json:"configRef"`
 	} `json:"captureBindings"`
-	Actions map[string][]struct {
+	Actions api.Actions[struct {
 		Bind  string `json:"bind"`
 		Stdin *struct {
 			Artifact string `json:"artifact"`
@@ -143,7 +154,7 @@ type procedureSpec struct {
 		Outputs     map[string]struct {
 			Type string `json:"type"`
 		} `json:"outputs"`
-	} `json:"actions"`
+	}] `json:"actions"`
 }
 
 // profileSpec is what a replay reads of a frozen target profile.
@@ -289,6 +300,12 @@ func (r *run) load(ctx context.Context) error {
 		return err
 	}
 	r.report.Replaced = replaced
+	if len(r.o.Set) > 0 {
+		if r.c, r.catalog, err = setParameters(r.c, r.o.Set); err != nil {
+			return err
+		}
+		r.report.Set = r.o.Set
+	}
 	r.report.Procedure = fmt.Sprintf("%s %s generation %d", r.c.Procedure.GetKind(), r.c.Procedure.GetName(), r.c.Procedure.GetGeneration())
 	if r.replacements, err = procedure.RuntimeReplacements(ctx, r.c, r.o.Current.Find); err != nil {
 		return err
@@ -303,6 +320,10 @@ func (r *run) load(ctx context.Context) error {
 	if err := api.Decode(r.c.Profile.Object, &r.profile, "spec"); err != nil {
 		return err
 	}
+	if _, err := r.phases(); err != nil {
+		return err
+	}
+	r.report.Action = r.o.Action
 	fmt.Fprintf(r.o.Out, "replaying run %s of %s (%d files): %s\n", m.Run, r.report.DataSet, files, r.report.Procedure)
 	if replaced != nil {
 		fmt.Fprintf(r.o.Out, "the procedure's generation %d replaces the point's frozen generation %d: %s\n", replaced.Generation, replaced.Replaces.Generation, replaced.Reason)
@@ -310,22 +331,81 @@ func (r *run) load(ctx context.Context) error {
 	return nil
 }
 
-// replay runs the prepare steps, starts the target and runs the restore and verify steps, the first failure ending it.
+// phases are the phases the replay runs: restore and verify, the one --action names, or its extra action.
+func (r *run) phases() ([]string, error) {
+	switch r.o.Action {
+	case "":
+		return []string{"restore", "verify"}, nil
+	case "restore", "verify":
+		return []string{r.o.Action}, nil
+	}
+	phase := api.ExtraPhase(r.o.Action)
+	if _, ok := api.ExtraAction(phase); !ok || len(r.proc.Actions[phase]) == 0 {
+		var names []string
+		for p := range r.proc.Actions {
+			if name, ok := api.ExtraAction(p); ok {
+				names = append(names, name)
+			}
+		}
+		slices.Sort(names)
+		return nil, fmt.Errorf("the point's procedure declares no action %s (restore, verify, or one of its extra actions: %s)", r.o.Action, strings.Join(names, ", "))
+	}
+	return []string{phase}, nil
+}
+
+// replay runs the prepare steps, starts the target and runs the phases, the first failure ending it. An extra action
+// whose steps bind nothing works on the point alone: no prepare step and no target.
 func (r *run) replay(ctx context.Context) error {
-	prepared, err := r.prepare(ctx)
+	phases, err := r.phases()
 	if err != nil {
 		return err
 	}
-	target, err := r.target(ctx, prepared)
-	if err != nil {
-		return err
+	bound := false
+	for _, phase := range phases {
+		for _, a := range r.proc.Actions[phase] {
+			bound = bound || a.Bind != ""
+		}
 	}
-	for _, phase := range []string{"restore", "verify"} {
-		if err := r.phase(ctx, phase, target); err != nil {
+	t := target{values: map[string]string{}, bindings: map[string]map[string]string{}, network: "none"}
+	if _, extra := api.ExtraAction(phases[0]); extra && !bound {
+		r.report.Target = "none"
+	} else {
+		prepared, err := r.prepare(ctx)
+		if err != nil {
+			return err
+		}
+		if t, err = r.target(ctx, prepared); err != nil {
+			return err
+		}
+	}
+	for _, phase := range phases {
+		if err := r.phase(ctx, phase, t); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// setParameters replaces declared parameters of the catalog's procedure with the values given, and returns the catalog
+// with the procedure changed and its bytes; a parameter the procedure does not declare is refused.
+func setParameters(c enrollment.CaptureCatalog, set map[string][]string) (enrollment.CaptureCatalog, []byte, error) {
+	proc := c.Procedure.DeepCopy()
+	declared, _, err := unstructured.NestedMap(proc.Object, "spec", "parameters")
+	if err != nil {
+		return c, nil, err
+	}
+	for _, name := range slices.Sorted(maps.Keys(set)) {
+		if _, ok := declared[name]; !ok {
+			return c, nil, fmt.Errorf("--set %s: the procedure declares no parameter %s", name, name)
+		}
+		if err := unstructured.SetNestedStringSlice(proc.Object, set[name], "spec", "parameters", name); err != nil {
+			return c, nil, err
+		}
+	}
+	out := c
+	out.Procedure = proc
+	raw, err := json.Marshal(out)
+	return out, raw, err
 }
 
 // target is what the restore and verify steps reach: the scalars of the profile's bindings, the keys of its

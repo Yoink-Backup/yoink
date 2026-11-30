@@ -111,9 +111,9 @@ func frozenCatalog(t *testing.T, objs []*unstructured.Unstructured, dataSet, pro
 		} `json:"subjectTypes"`
 		Runtime enrollment.Procedure `json:"runtimeRef"`
 		Target  string               `json:"targetProfileRef"`
-		Actions map[string][]struct {
+		Actions api.Actions[struct {
 			Runtime *enrollment.Procedure `json:"runtimeRef"`
-		} `json:"actions"`
+		}] `json:"actions"`
 	}
 	if err := api.Decode(proc.Object, &spec, "spec"); err != nil {
 		t.Fatal(err)

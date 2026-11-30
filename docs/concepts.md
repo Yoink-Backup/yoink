@@ -34,6 +34,7 @@ annotation, else its namespace's, else the policy's cluster default. A value tha
 
 A **procedure** (`BackupProcedure` in a namespace, `ClusterBackupProcedure` for the whole cluster) describes how to back
 up and restore one kind of store: its `capture` steps, its `restore` and `verify` steps, optional `prepare` steps,
+optional named extra actions that work on a point (`actions.extra.<name>`, run by a person's replay),
 whether a restore `beside` the live data is safe, and which failures its tool's error output reveals. A step is a
 command in a **runtime** (`BackupRuntime`, `ClusterBackupRuntime`): a container image pinned by digest, the store's own
 project's upstream image or another project's, such as an interpreter's, unchanged, with files declared inline such as

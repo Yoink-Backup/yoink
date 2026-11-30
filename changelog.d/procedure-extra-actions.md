@@ -1,0 +1,1 @@
+- A procedure may declare named extra actions (`spec.actions.extra.<name>`, steps like a verify step's) that work on a point, and `yoink --offline replay --action <name>` runs one alone (or `restore` or `verify` alone), without a target when no step binds one; `--set <parameter>=<JSON list>` replaces a declared parameter's value for the run, and the report records both.

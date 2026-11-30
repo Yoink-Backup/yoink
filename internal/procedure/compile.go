@@ -59,7 +59,7 @@ type recipe struct {
 		Path       string `json:"path"`
 		AllowEmpty bool   `json:"allowEmpty"`
 	} `json:"artifacts"`
-	Actions map[string][]json.RawMessage `json:"actions"`
+	Actions api.Actions[json.RawMessage] `json:"actions"`
 }
 type action struct {
 	Bind    string            `json:"bind"`
@@ -311,7 +311,7 @@ func (s *Step) compileCommand(a action, spec recipe, supplied map[string]string)
 		switch scope[0] {
 		case "target":
 			// a target exists for restore and verify steps only: a prepare step runs before it starts
-			if s.Phase == "restore" || s.Phase == "verify" {
+			if api.TargetPhase(s.Phase) {
 				scalars[key] = v
 			}
 		case "inputs":

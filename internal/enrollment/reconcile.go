@@ -84,9 +84,9 @@ func acceptedInputs(obj *unstructured.Unstructured, apiVersion, kind string) (ma
 	var spec struct {
 		SubjectTypes []subject          `json:"subjectTypes"`
 		InputTypes   map[string]subject `json:"inputTypes"`
-		Actions      map[string][]struct {
+		Actions      api.Actions[struct {
 			Failures []failure.Declared `json:"failures"`
-		} `json:"actions"`
+		}] `json:"actions"`
 	}
 	if err := api.Decode(obj.Object, &spec, "spec"); err != nil {
 		return nil, restoreModes{}, err

@@ -62,9 +62,9 @@ func ReplaceProcedure(ctx context.Context, c enrollment.CaptureCatalog, catalog 
 		Runtime   enrollment.Procedure       `json:"runtimeRef"`
 		Target    string                     `json:"targetProfileRef"`
 		Artifacts map[string]artifactDecl    `json:"artifacts"`
-		Actions   map[string][]struct {
+		Actions   api.Actions[struct {
 			Runtime *enrollment.Procedure `json:"runtimeRef"`
-		} `json:"actions"`
+		}] `json:"actions"`
 	}
 	if err := api.Decode(live.Object, &spec, "spec"); err != nil {
 		return c, catalog, nil, failure.Classed(failure.InvalidDeclaration, err)

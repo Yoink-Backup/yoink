@@ -3,6 +3,7 @@ package offline
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -56,6 +57,9 @@ func (e *Env) replayPoint(ctx context.Context, args []string) error {
 	network := fs.String("network", "", "the engine network the steps join when they reach an existing target")
 	timeout := fs.Duration("step-timeout", time.Hour, "each step's deadline")
 	keep := fs.Bool("keep", false, "keep the target running and the run's files, to inspect or use them")
+	action := fs.String("action", "", "what to run instead of the restore and its verify: restore, verify or an extra action of the procedure (spec.actions.extra.<name>)")
+	sets := pairs{}
+	fs.Var(sets, "set", "<parameter>=<JSON list of strings>: a declared parameter's value for this run, recorded in the report (repeatable)")
 	// the point first: --keep takes no value, so the point cannot follow the options
 	var point string
 	rest := args
@@ -71,9 +75,12 @@ func (e *Env) replayPoint(ctx context.Context, args []string) error {
 	opts := replay.Options{
 		Point: point, Manifest: *manifest, Parent: *in, Bundles: bundles, Worker: *worker, Values: values,
 		ConfigMaps: configMaps, Secrets: secrets, Network: *network, StepTimeout: *timeout, Keep: *keep, Out: e.Out, Err: e.Err,
-		Bindings: map[string]map[string]string{},
+		Bindings: map[string]map[string]string{}, Action: *action,
 	}
 	var err error
+	if opts.Set, err = parameterValues(sets); err != nil {
+		return usageError{err}
+	}
 	if opts.Worker, err = e.stepProgram(runtime.GOOS, opts.Worker, bundles, *in); err != nil {
 		return err
 	}
@@ -202,4 +209,20 @@ func readKeys(path string) (map[string]string, error) {
 		keys[k] = v
 	}
 	return keys, nil
+}
+
+// parameterValues are the --set values: each a JSON list of strings, the shape a procedure's parameters have.
+func parameterValues(sets pairs) (map[string][]string, error) {
+	if len(sets) == 0 {
+		return nil, nil
+	}
+	out := map[string][]string{}
+	for name, raw := range sets {
+		var values []string
+		if err := json.Unmarshal([]byte(raw), &values); err != nil {
+			return nil, fmt.Errorf("--set %s: the value is no JSON list of strings: %w", name, err)
+		}
+		out[name] = values
+	}
+	return out, nil
 }

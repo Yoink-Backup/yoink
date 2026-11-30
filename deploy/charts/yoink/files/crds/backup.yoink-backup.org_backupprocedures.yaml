@@ -243,6 +243,207 @@ spec:
                     minItems: 1
                     type: array
                     x-kubernetes-list-type: atomic
+                  extra:
+                    additionalProperties:
+                      description: ExtraActionSteps are the steps of a procedure's
+                        named extra action, each like a verify phase's step.
+                      items:
+                        properties:
+                          bind:
+                            maxLength: 128
+                            minLength: 1
+                            type: string
+                          env:
+                            additionalProperties:
+                              maxLength: 8192
+                              type: string
+                            maxProperties: 128
+                            type: object
+                          exec:
+                            description: |-
+                              Argument vector. An entire $(parameters.name[*]) argument expands a declared string list; $(env.NAME) becomes that
+                              variable of the step's own environment (its env or its binding's) when the program starts.
+                            items:
+                              maxLength: 8192
+                              type: string
+                            maxItems: 256
+                            minItems: 1
+                            type: array
+                            x-kubernetes-validations:
+                            - message: A command requires an executable name.
+                              rule: size(self[0]) > 0
+                          failures:
+                            description: |-
+                              The lines of the tool's standard error that mean a class of yoink's failure catalog, matched in order. The
+                              class must be one the catalog lets a procedure declare, or the procedure registers nothing (InvalidProcedure).
+                            items:
+                              properties:
+                                class:
+                                  maxLength: 64
+                                  pattern: ^[A-Z][A-Za-z]*$
+                                  type: string
+                                pattern:
+                                  maxLength: 512
+                                  minLength: 1
+                                  type: string
+                              required:
+                              - class
+                              - pattern
+                              type: object
+                            maxItems: 32
+                            type: array
+                            x-kubernetes-list-type: atomic
+                          resources:
+                            description: |-
+                              The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
+                              required, and optional requests within them. Without it, the coordinator's defaults apply.
+                            properties:
+                              limits:
+                                properties:
+                                  cpu:
+                                    maxLength: 32
+                                    minLength: 1
+                                    type: string
+                                  memory:
+                                    maxLength: 32
+                                    minLength: 1
+                                    type: string
+                                required:
+                                - cpu
+                                - memory
+                                type: object
+                              requests:
+                                properties:
+                                  cpu:
+                                    maxLength: 32
+                                    minLength: 1
+                                    type: string
+                                  memory:
+                                    maxLength: 32
+                                    minLength: 1
+                                    type: string
+                                type: object
+                            required:
+                            - limits
+                            type: object
+                            x-kubernetes-validations:
+                            - message: The limits of cpu and memory are positive quantities.
+                              rule: isQuantity(self.limits.cpu) && isQuantity(self.limits.memory)
+                                && quantity(self.limits.cpu).isGreaterThan(quantity('0'))
+                                && quantity(self.limits.memory).isGreaterThan(quantity('0'))
+                            - message: A request is a quantity no larger than its
+                                limit.
+                              rule: '!has(self.requests) || ((!has(self.requests.cpu)
+                                || (isQuantity(self.requests.cpu) && isQuantity(self.limits.cpu)
+                                && quantity(self.requests.cpu).compareTo(quantity(self.limits.cpu))
+                                <= 0)) && (!has(self.requests.memory) || (isQuantity(self.requests.memory)
+                                && isQuantity(self.limits.memory) && quantity(self.requests.memory).compareTo(quantity(self.limits.memory))
+                                <= 0)))'
+                          runtimeRef:
+                            properties:
+                              kind:
+                                enum:
+                                - BackupRuntime
+                                - ClusterBackupRuntime
+                                type: string
+                              name:
+                                maxLength: 253
+                                minLength: 1
+                                type: string
+                            required:
+                            - kind
+                            - name
+                            type: object
+                          seedFromImage:
+                            description: |-
+                              Writable directories that start as a copy of what the step's own image holds there instead of empty (the
+                              configuration directory a tool renders into beside the files it ships, say), each one of writablePaths: before the
+                              step starts, the platform's program copies that directory of the step's image, files with their modes, directories
+                              and symbolic links, into the empty directory the step then mounts in its place.
+                            items:
+                              maxLength: 512
+                              pattern: ^(/(\.[-_A-Za-z0-9][-._A-Za-z0-9]*|\.\.[-._A-Za-z0-9]+|[-_A-Za-z0-9][-._A-Za-z0-9]*))+$
+                              type: string
+                              x-kubernetes-validations:
+                              - message: A writable path is a directory of its own,
+                                  outside the step runner's directories.
+                                rule: '![''/point'', ''/work'', ''/tmp'', ''/tools'',
+                                  ''/yoink'', ''/run/yoink'', ''/bindings''].exists(r,
+                                  self == r || self.startsWith(r + ''/''))'
+                            maxItems: 8
+                            type: array
+                            x-kubernetes-list-type: set
+                          stdin:
+                            properties:
+                              artifact:
+                                maxLength: 128
+                                minLength: 1
+                                type: string
+                            required:
+                            - artifact
+                            type: object
+                          stdout:
+                            properties:
+                              artifact:
+                                maxLength: 128
+                                minLength: 1
+                                type: string
+                              discard:
+                                enum:
+                                - true
+                                type: boolean
+                              file:
+                                description: |-
+                                  A file of /work the standard output becomes, which the later steps of the run read, such as a listing another
+                                  image compares: it appears whole only after the program succeeded, and never replaces an existing file.
+                                maxLength: 512
+                                pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                                type: string
+                            type: object
+                            x-kubernetes-validations:
+                            - message: Choose one output artifact, one file of /work
+                                or discard.
+                              rule: '[has(self.artifact), has(self.discard), has(self.file)].filter(x,
+                                x).size() == 1'
+                          writablePaths:
+                            description: |-
+                              Directories the tool writes besides /work and /tmp (its configuration it renders, its own temporary files):
+                              each is an empty directory of its own for the step's run, and the rest of its file system stays read-only.
+                            items:
+                              maxLength: 512
+                              pattern: ^(/(\.[-_A-Za-z0-9][-._A-Za-z0-9]*|\.\.[-._A-Za-z0-9]+|[-_A-Za-z0-9][-._A-Za-z0-9]*))+$
+                              type: string
+                              x-kubernetes-validations:
+                              - message: A writable path is a directory of its own,
+                                  outside the step runner's directories.
+                                rule: '![''/point'', ''/work'', ''/tmp'', ''/tools'',
+                                  ''/yoink'', ''/run/yoink'', ''/bindings''].exists(r,
+                                  self == r || self.startsWith(r + ''/''))'
+                            maxItems: 8
+                            type: array
+                            x-kubernetes-list-type: set
+                        required:
+                        - exec
+                        type: object
+                        x-kubernetes-validations:
+                        - message: A seeded directory is one of the step's writable
+                            paths.
+                          rule: '!has(self.seedFromImage) || (has(self.writablePaths)
+                            && self.seedFromImage.all(p, p in self.writablePaths))'
+                      maxItems: 16
+                      minItems: 1
+                      type: array
+                    description: |-
+                      Named actions beside the phases, each a list of steps like a verify phase's: they work on a point's files at
+                      /point and bind the target profile's bindings. No platform component runs them on its own; a person runs one with
+                      the offline replay's --action <name>, or a switchover plan's procedure step names it.
+                    maxProperties: 16
+                    minProperties: 1
+                    type: object
+                    x-kubernetes-validations:
+                    - message: An action's name is a DNS label.
+                      rule: self.all(k, k.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')
+                        && size(k) <= 63)
                   into:
                     items:
                       description: |-
