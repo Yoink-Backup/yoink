@@ -129,6 +129,19 @@ func checkCertificates(svc ServiceSpec) error {
 	return nil
 }
 
+// CheckServiceParts refuses what only a RecoveryService of the namespace may declare (arguments, files, further
+// containers, certificates) on a service of another kind, more than 4 further containers, and certificates whose
+// names are no distinct credential names.
+func CheckServiceParts(kind string, svc ServiceSpec) error {
+	if kind != "RecoveryService" && (len(svc.Args) > 0 || len(svc.Files) > 0 || len(svc.Containers) > 0 || len(svc.Certificates) > 0) {
+		return fmt.Errorf("the %s declares arguments, files, further containers or certificates, which only a RecoveryService of the namespace may", kind)
+	}
+	if len(svc.Containers) > 4 {
+		return errors.New("a recovery service runs at most 4 further containers, each in its runtime's image")
+	}
+	return checkCertificates(svc)
+}
+
 // CredentialKeys are the keys of a service's credentials: its generated credentials and each certificate's
 // certificate and key.
 func CredentialKeys(svc ServiceSpec) []string {

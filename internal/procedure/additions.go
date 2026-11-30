@@ -23,7 +23,22 @@ type additions struct {
 		MountPath string            `json:"mountPath"`
 		Items     map[string]string `json:"items"`
 	} `json:"files"`
-	User *int64 `json:"user"`
+	User         *int64   `json:"user"`
+	Capabilities []string `json:"capabilities"`
+}
+
+// capabilities are the capabilities the runtime's image needs added (a program that carries them as file
+// capabilities cannot execute in a container that drops all): NET_BIND_SERVICE alone, the one a restricted Pod may
+// add, at most once.
+func (a additions) capabilities() ([]string, error) {
+	seen := map[string]bool{}
+	for _, c := range a.Capabilities {
+		if c != "NET_BIND_SERVICE" || seen[c] {
+			return nil, fmt.Errorf("a runtime adds only the capability NET_BIND_SERVICE, once, not %q", c)
+		}
+		seen[c] = true
+	}
+	return a.Capabilities, nil
 }
 
 // maxUser is the largest user a runtime may name, Kubernetes' bound.

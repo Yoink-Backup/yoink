@@ -30,6 +30,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/coordinator"
 	"github.com/Yoink-Backup/yoink/internal/enrollment"
 	"github.com/Yoink-Backup/yoink/internal/offline"
 	"github.com/Yoink-Backup/yoink/internal/replay"
@@ -797,4 +798,213 @@ func writeFile(t *testing.T, dir, name, content string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+// namespacedCatalog freezes a procedure of one namespace's declarations as a capture does: the DataSet of subject and
+// procedure, the procedure, its target profile, the profile's recovery services and every runtime they name.
+func namespacedCatalog(t *testing.T, objs []*unstructured.Unstructured, ns, dataSet, procedureName string, edit func(*unstructured.Unstructured)) []byte {
+	t.Helper()
+	find := func(kind, name string) *unstructured.Unstructured {
+		for _, o := range objs {
+			if o.GetKind() == kind && o.GetName() == name {
+				return o
+			}
+		}
+		t.Fatalf("no %s %s", kind, name)
+		return nil
+	}
+	proc := find("BackupProcedure", procedureName).DeepCopy()
+	if edit != nil {
+		edit(proc)
+	}
+	var spec struct {
+		Subjects []struct {
+			APIVersion string `json:"apiVersion"`
+			Kind       string `json:"kind"`
+		} `json:"subjectTypes"`
+		Runtime enrollment.Procedure `json:"runtimeRef"`
+		Target  string               `json:"targetProfileRef"`
+		Actions map[string][]struct {
+			Runtime *enrollment.Procedure `json:"runtimeRef"`
+		} `json:"actions"`
+	}
+	if err := api.Decode(proc.Object, &spec, "spec"); err != nil {
+		t.Fatal(err)
+	}
+	profile := find("RecoveryTargetProfile", spec.Target)
+	var target struct {
+		Services map[string]struct {
+			ImageRef string `json:"imageRef"`
+		} `json:"services"`
+	}
+	if err := api.Decode(profile.Object, &target, "spec"); err != nil {
+		t.Fatal(err)
+	}
+	runtimes := map[string]bool{spec.Runtime.Name: true}
+	for _, steps := range spec.Actions {
+		for _, s := range steps {
+			if s.Runtime != nil {
+				runtimes[s.Runtime.Name] = true
+			}
+		}
+	}
+	var services []*unstructured.Unstructured
+	for _, svc := range target.Services {
+		obj := find("RecoveryService", svc.ImageRef)
+		services = append(services, obj)
+		var refs struct {
+			Runtime    enrollment.Procedure `json:"runtimeRef"`
+			Containers []struct {
+				Runtime enrollment.Procedure `json:"runtimeRef"`
+			} `json:"containers"`
+		}
+		if err := api.Decode(obj.Object, &refs, "spec"); err != nil {
+			t.Fatal(err)
+		}
+		runtimes[refs.Runtime.Name] = true
+		for _, c := range refs.Containers {
+			runtimes[c.Runtime.Name] = true
+		}
+	}
+	ds := &unstructured.Unstructured{Object: map[string]any{"apiVersion": api.Group + "/v1alpha2", "kind": "DataSet", "spec": map[string]any{
+		"subjectRef":   map[string]any{"apiVersion": spec.Subjects[0].APIVersion, "kind": spec.Subjects[0].Kind, "name": dataSet},
+		"procedureRef": map[string]any{"kind": "BackupProcedure", "name": procedureName},
+	}}}
+	ds.SetNamespace(ns)
+	ds.SetName(dataSet)
+	c := enrollment.CaptureCatalog{Version: 1, Cluster: "region-a-cluster", SubjectUID: "uid-subject", DataSet: live(ds), Procedure: proc, Profile: profile, RecoveryServices: services}
+	for _, name := range slices.Sorted(maps.Keys(runtimes)) {
+		c.Runtimes = append(c.Runtimes, find("BackupRuntime", name))
+	}
+	raw, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// platformDeclarations are a file's declarations of the platform's API group, as a cluster holds them in namespace ns.
+func platformDeclarations(t *testing.T, file, ns string) []*unstructured.Unstructured {
+	t.Helper()
+	var out []*unstructured.Unstructured
+	for _, o := range liveDeclarations(t, file) {
+		if o.GroupVersionKind().Group != api.Group {
+			continue
+		}
+		if !strings.HasPrefix(o.GetKind(), "Cluster") {
+			o.SetNamespace(ns)
+		}
+		out = append(out, o)
+	}
+	return out
+}
+
+// seedObjects creates a namespace and a Secret in an API server through its REST API, from the upstream Python image.
+const seedObjects = `
+import json, os, ssl, urllib.request
+ctx = ssl.create_default_context(cafile="/source/tls.crt")
+def post(path, obj):
+    req = urllib.request.Request(os.environ["SERVER"] + path, data=json.dumps(obj).encode(), method="POST",
+                                 headers={"Authorization": "Bearer " + os.environ["TOKEN"], "Content-Type": "application/json"})
+    urllib.request.urlopen(req, context=ctx, timeout=30).read()
+post("/api/v1/namespaces", {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "app"}})
+post("/api/v1/namespaces/app/secrets", {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "db"}, "type": "Opaque", "data": {"password": "c2VjcmV0"}})
+`
+
+func TestAClusterStatePointReplaysIntoAThrowawayAPIServerWithItsEtcd(t *testing.T) {
+	l := newLab(t)
+	const ns = "yoink"
+	manifests := "../../procedures/cluster-state/manifests.yaml"
+	objs := platformDeclarations(t, manifests, ns)
+	var svc struct {
+		Args       []string `json:"args"`
+		Containers []struct {
+			Args []string `json:"args"`
+		} `json:"containers"`
+	}
+	images := map[string]string{}
+	for _, o := range objs {
+		switch {
+		case o.GetKind() == "RecoveryService":
+			if err := api.Decode(o.Object, &svc, "spec"); err != nil {
+				t.Fatal(err)
+			}
+		case o.GetKind() == "BackupRuntime":
+			digest, _, _ := unstructured.NestedString(o.Object, "spec", "image", "digest")
+			sources, _, _ := unstructured.NestedSlice(o.Object, "spec", "image", "sources")
+			images[o.GetName()] = sources[0].(map[string]any)["registry"].(string) + "@" + digest
+		}
+	}
+
+	// the source: an API server with its etcd as the recovery service runs them, a certificate and token of its own
+	token := rand.Text()
+	certs, err := coordinator.GenerateCertificates([]string{"tls"}, []string{"source", "localhost"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	creds := filepath.Join(l.dir, "source-credentials")
+	if err := os.MkdirAll(creds, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, creds, "tls.crt", string(certs["tls.crt"]))
+	writeFile(t, creds, "tls.key", string(certs["tls.key"]))
+	writeFile(t, creds, "tokens.csv", token+",yoink-restore,yoink-restore,system:masters\n")
+	etcd, apiServer := "source-etcd-"+l.network, "source-api-"+l.network
+	l.engineDo(append([]string{"run", "-d", "--name", etcd, "--network", l.network, "--network-alias", "source", "--tmpfs", "/var/lib/etcd:rw,mode=1777", images["etcd"]}, svc.Containers[0].Args...)...)
+	t.Cleanup(func() { _ = exec.Command(l.engine.Program, "rm", "-f", etcd).Run() })
+	l.engineDo(append([]string{"run", "-d", "--name", apiServer, "--network", "container:" + etcd, "-v", creds + ":/credentials:ro", images["kube-apiserver"]}, svc.Args...)...)
+	t.Cleanup(func() { _ = exec.Command(l.engine.Program, "rm", "-f", apiServer).Run() })
+	t.Cleanup(func() {
+		if t.Failed() {
+			out, _ := exec.Command(l.engine.Program, "logs", apiServer).CombinedOutput()
+			t.Logf("source API server: %s", lastN(string(out), 30))
+		}
+	})
+	script := writeFile(t, l.dir, "seed.py", seedObjects)
+	for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(2 * time.Second) {
+		out, err := exec.Command(l.engine.Program, "run", "--rm", "--network", l.network, "-e", "SERVER=https://source:6443", "-e", "TOKEN="+token,
+			"-v", creds+":/source:ro", "-v", script+":/seed.py:ro", images["cluster-state"], "python3", "/seed.py").CombinedOutput()
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the source API server took no objects: %s", out)
+		}
+	}
+
+	// the capture, a point of it, the offline restore, and the replay into the throwaway API server with its etcd
+	catalog := namespacedCatalog(t, objs, ns, "cluster-state", "cluster-state-v1", func(p *unstructured.Unstructured) {
+		if err := unstructured.SetNestedStringSlice(p.Object, []string{"--server", "https://source:6443"}, "spec", "parameters", "server"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	decls, err := replay.ParseDeclarations(mustRead(t, manifests), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	captured, err := replay.Capture(t.Context(), replay.CaptureOptions{
+		Catalog: catalog, Parent: l.dir, Worker: l.worker, Engine: l.engine, Network: l.network, Out: testWriter{t}, Err: testWriter{t}, Current: decls,
+		Bindings: map[string]map[string]string{"clusterReader": {"server": "https://source:6443", "token": token, "ca.crt": string(certs["tls.crt"])}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rp := newRepo(t)
+	point := repository.DataSet{Cluster: "region-a-cluster", Namespace: ns, Name: "cluster-state"}
+	rp.seal(t, point, "20261130t040000z", catalog, captured)
+	tarPath := rp.restore(t, point, t.TempDir())
+	code, out := rp.offline(t, "replay", tarPath, "--in", t.TempDir(), "--catalog", manifests, "--worker", l.worker, "--engine", filepath.Base(l.engine.Program))
+	t.Log(out)
+	report := readReport(t, out)
+	if code != 0 || report.Outcome != replay.Succeeded || report.Target != "services" || len(report.Services) != 1 || phases(report)["restore"] != 1 || phases(report)["verify"] != 1 {
+		t.Fatalf("replay: exit %d, %+v", code, report)
+	}
+}
+
+func lastN(s string, n int) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
 }

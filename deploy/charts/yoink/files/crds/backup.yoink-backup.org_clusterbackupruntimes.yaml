@@ -37,6 +37,21 @@ spec:
             type: object
           spec:
             properties:
+              capabilities:
+                description: |-
+                  The capabilities the image's program needs added to its container, which otherwise drops every capability: an
+                  upstream program that carries a capability as a file capability (kube-apiserver's cap_net_bind_service) cannot
+                  execute without it. Only NET_BIND_SERVICE, the one capability a restricted Pod may add. Every container of the
+                  runtime's steps and recovery services adds them.
+                items:
+                  description: 'RuntimeCapability is a capability a runtime''s containers
+                    add: NET_BIND_SERVICE alone.'
+                  enum:
+                  - NET_BIND_SERVICE
+                  type: string
+                maxItems: 1
+                type: array
+                x-kubernetes-list-type: set
               files:
                 description: |-
                   Files this runtime adds to its steps, declared inline (a procedure's scripts, say): the step's container

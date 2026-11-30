@@ -11,7 +11,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
@@ -108,7 +107,7 @@ func Capture(ctx context.Context, o CaptureOptions) (Captured, error) {
 				if b, err = r.bind(a.Bind, decl.ConfigRef, keys); err != nil {
 					return Captured{}, err
 				}
-				request["inheritEnv"] = slices.Sorted(maps.Keys(b.env))
+				inheritEnv(request, b)
 			}
 			result, err := r.step(ctx, "capture", i+1, request, b, o.Network, tmp, point, filepath.Join(dir, "work"))
 			if err != nil {

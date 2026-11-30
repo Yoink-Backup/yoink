@@ -976,6 +976,9 @@ spec:
     sources:
       - registry: registry.k8s.io/kube-apiserver
       - recoveryBundle: true
+  # the image's kube-apiserver carries cap_net_bind_service as a file capability, which no container that drops every
+  # capability can execute
+  capabilities: [NET_BIND_SERVICE]
 ---
 apiVersion: backup.yoink-backup.org/v1alpha2
 kind: BackupRuntime
@@ -1020,10 +1023,16 @@ spec:
     - --anonymous-auth=false
     - --authorization-mode=RBAC
     - --service-account-issuer=https://restore.invalid
-    - --service-account-key-file=/credentials/tls.key
+    # the public key of the service accounts' signing key, from its certificate: kube-apiserver reads no public key
+    # from the generated key's PKCS 8 form
+    - --service-account-key-file=/credentials/tls.crt
     - --service-account-signing-key-file=/credentials/tls.key
     - --service-cluster-ip-range=198.18.0.0/16
     - --enable-priority-and-fairness=false
+    # the address it advertises for its own service, which no client uses: a target without a default route (an offline
+    # replay's network without a way out) gives it none to find. A documentation address (RFC 5737), since the
+    # endpoints of the service take no loopback or link-local one
+    - --advertise-address=192.0.2.1
   containers:
     - name: etcd
       runtimeRef: {kind: BackupRuntime, name: etcd}

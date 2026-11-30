@@ -629,16 +629,16 @@ func (r *Runner) startService(ctx context.Context, restore *unstructured.Unstruc
 	if err := api.Decode(obj.Object, &svc, "spec"); err != nil {
 		return false, declaration(err)
 	}
-	if ref.Kind != "RecoveryService" && (len(svc.Args) > 0 || len(svc.Files) > 0 || len(svc.Containers) > 0 || len(svc.Certificates) > 0) {
-		return false, declaration(fmt.Errorf("the %s %s declares arguments, files, further containers or certificates, which only a RecoveryService of the namespace may", ref.Kind, ref.Name))
+	if err := CheckServiceParts(ref.Kind, svc); err != nil {
+		return false, declaration(fmt.Errorf("recovery service %s: %w", ref.Name, err))
 	}
-	image, err := r.serviceImage(ctx, c, ns, ref.Kind, svc)
+	server, err := r.serviceRuntime(ctx, c, ns, ref.Kind, svc)
 	if err != nil {
 		return false, declaration(err)
 	}
-	images := make([]string, len(svc.Containers))
+	further := make([]serviceRunner, len(svc.Containers))
 	for i, sc := range svc.Containers {
-		if images[i], err = r.serviceImage(ctx, c, ns, ref.Kind, ServiceSpec{RuntimeRef: sc.RuntimeRef}); err != nil {
+		if further[i], err = r.serviceRuntime(ctx, c, ns, ref.Kind, ServiceSpec{RuntimeRef: sc.RuntimeRef}); err != nil {
 			return false, declaration(fmt.Errorf("further container %s: %w", sc.Name, err))
 		}
 	}
@@ -649,9 +649,6 @@ func (r *Runner) startService(ctx context.Context, restore *unstructured.Unstruc
 	base := shortName(uid, "target-"+name)
 	labels := map[string]string{api.Key("run"): uid, api.Key("target"): name, "app.kubernetes.io/name": TargetAccount}
 	ownedBy := []metav1.OwnerReference{owner(restore)}
-	if err := checkCertificates(svc); err != nil {
-		return false, declaration(err)
-	}
 	host := base + "." + ns + ".svc"
 	credentials, err := r.ensureCredentials(ctx, ns, base+"-credentials", svc.Credentials, labels, ownedBy,
 		certificates{names: svc.Certificates, hosts: []string{host, base, base + "." + ns, "localhost"}, now: r.Now()})
@@ -690,7 +687,7 @@ func (r *Runner) startService(ctx context.Context, restore *unstructured.Unstruc
 		if checkErr != nil {
 			return false, checkErr
 		}
-		pod, podErr := servicePod(svc, base, ns, image, images, check, prepared, labels, ownedBy)
+		pod, podErr := servicePod(svc, base, ns, server, further, check, prepared, labels, ownedBy)
 		if podErr != nil {
 			return false, declaration(podErr)
 		}
@@ -782,12 +779,26 @@ func (r *Runner) recoveryService(ctx context.Context, c enrollment.CaptureCatalo
 // live runtime of its kind and name declares that image replaced, else (a point frozen before services' runtimes were)
 // the live ClusterBackupRuntime, or BackupRuntime of the namespace.
 func (r *Runner) serviceImage(ctx context.Context, c enrollment.CaptureCatalog, ns, kind string, svc ServiceSpec) (string, error) {
+	rt, err := r.serviceRuntime(ctx, c, ns, kind, svc)
+	return rt.Image, err
+}
+
+// serviceRunner is how a recovery service's container runs: its runtime's image by digest and the capabilities the
+// runtime adds.
+type serviceRunner struct {
+	Image        string
+	Capabilities []string
+}
+
+// serviceRuntime is the runtime a recovery service of kind runs, as serviceImage resolves it: its image and the
+// capabilities it adds.
+func (r *Runner) serviceRuntime(ctx context.Context, c enrollment.CaptureCatalog, ns, kind string, svc ServiceSpec) (serviceRunner, error) {
 	ref := svc.RuntimeRef
 	if ref.Name == "" {
-		return "", errors.New("a recovery service names its runtime")
+		return serviceRunner{}, errors.New("a recovery service names its runtime")
 	}
 	if err := enrollment.ServiceRuntimeAllowed(kind, ref.Kind); err != nil {
-		return "", err
+		return serviceRunner{}, err
 	}
 	runtimeNS := ns
 	if ref.Kind == "ClusterBackupRuntime" {
@@ -803,7 +814,7 @@ func (r *Runner) serviceImage(ctx context.Context, c enrollment.CaptureCatalog, 
 		// the live runtime that declares the frozen image replaced, as for the point's steps
 		replacements, err := r.runtimeReplacements(ctx, enrollment.CaptureCatalog{Runtimes: []*unstructured.Unstructured{rt}})
 		if err != nil {
-			return "", err
+			return serviceRunner{}, err
 		}
 		for key, rp := range replacements {
 			if key.Kind == rt.GetKind() && key.Name == rt.GetName() && key.Namespace == rt.GetNamespace() && rp.Runtime != nil {
@@ -819,7 +830,7 @@ func (r *Runner) serviceImage(ctx context.Context, c enrollment.CaptureCatalog, 
 			rt, err = r.Platform.Resource(NamespacedRuntimes).Namespace(ns).Get(ctx, ref.Name, metav1.GetOptions{})
 		}
 		if err != nil {
-			return "", err
+			return serviceRunner{}, err
 		}
 	}
 	var spec struct {
@@ -829,30 +840,31 @@ func (r *Runner) serviceImage(ctx context.Context, c enrollment.CaptureCatalog, 
 				Registry string `json:"registry"`
 			} `json:"sources"`
 		} `json:"image"`
-		Files any `json:"files"`
+		Files        any      `json:"files"`
+		Capabilities []string `json:"capabilities"`
 	}
 	if err := api.Decode(rt.Object, &spec, "spec"); err != nil {
-		return "", err
+		return serviceRunner{}, err
 	}
 	if spec.Files != nil {
-		return "", fmt.Errorf("the recovery service's runtime %s adds files, which only procedure steps take: a service runs its image alone", ref.Name)
+		return serviceRunner{}, fmt.Errorf("the recovery service's runtime %s adds files, which only procedure steps take: a service runs its image alone", ref.Name)
 	}
 	for _, s := range spec.Image.Sources {
 		if s.Registry != "" && digestPattern.MatchString(spec.Image.Digest) {
-			return s.Registry + "@" + spec.Image.Digest, nil
+			return serviceRunner{Image: s.Registry + "@" + spec.Image.Digest, Capabilities: spec.Capabilities}, nil
 		}
 	}
-	return "", errors.New("the recovery service's runtime names no registry source")
+	return serviceRunner{}, errors.New("the recovery service's runtime names no registry source")
 }
 
 // servicePod is a private service's Pod: no API token, no privilege, credentials from its Secret, data on its volume,
 // and the platform's isolation check as its first init container, so the service starts only in a target that showed
 // it reaches nothing.
-func servicePod(svc ServiceSpec, name, ns, image string, images []string, check core.Container, prepared map[string]PreparedSecret, labels map[string]string, ownedBy []metav1.OwnerReference) (*core.Pod, error) {
+func servicePod(svc ServiceSpec, name, ns string, server serviceRunner, further []serviceRunner, check core.Container, prepared map[string]PreparedSecret, labels map[string]string, ownedBy []metav1.OwnerReference) (*core.Pod, error) {
 	if svc.Port < 1 || !strings.HasPrefix(svc.DataPath, "/") || len(svc.Readiness.Exec) == 0 {
 		return nil, errors.New("a recovery service needs a port, an absolute data path and a readiness command")
 	}
-	if len(svc.Containers) > 4 || len(images) != len(svc.Containers) {
+	if len(svc.Containers) > 4 || len(further) != len(svc.Containers) {
 		return nil, errors.New("a recovery service runs at most 4 further containers, each in its runtime's image")
 	}
 	bounds := ServiceResources
@@ -916,10 +928,10 @@ func servicePod(svc ServiceSpec, name, ns, image string, images []string, check 
 		return nil, err
 	}
 	containers := []core.Container{{
-		Name: "service", Image: image, Args: slices.Clone(svc.Args), Env: env,
+		Name: "service", Image: server.Image, Args: slices.Clone(svc.Args), Env: env,
 		Ports:           []core.ContainerPort{{Name: "service", ContainerPort: svc.Port}},
 		ReadinessProbe:  &core.Probe{ProbeHandler: core.ProbeHandler{Exec: &core.ExecAction{Command: svc.Readiness.Exec}}, PeriodSeconds: 3, FailureThreshold: 3},
-		SecurityContext: restrictedContainer(),
+		SecurityContext: ContainerSecurity(0, server.Capabilities),
 		Resources:       bounds,
 		VolumeMounts:    append(slices.Clone(shared), own...),
 	}}
@@ -947,8 +959,8 @@ func servicePod(svc ServiceSpec, name, ns, image string, images []string, check 
 			}
 		}
 		containers = append(containers, core.Container{
-			Name: sc.Name, Image: images[i], Args: slices.Clone(sc.Args), Env: env,
-			SecurityContext: restrictedContainer(), Resources: size, VolumeMounts: append(slices.Clone(shared), mounts...),
+			Name: sc.Name, Image: further[i].Image, Args: slices.Clone(sc.Args), Env: env,
+			SecurityContext: ContainerSecurity(0, further[i].Capabilities), Resources: size, VolumeMounts: append(slices.Clone(shared), mounts...),
 		})
 	}
 	yes, no := true, false

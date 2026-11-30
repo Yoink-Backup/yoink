@@ -230,6 +230,9 @@ func (l launch) compile() (Step, error) {
 		if s.User, err = rt.Spec.user(); err != nil {
 			return Step{}, err
 		}
+		if s.Capabilities, err = rt.Spec.capabilities(); err != nil {
+			return Step{}, err
+		}
 	}
 	if err := failure.CheckDeclared(a.Failures); err != nil {
 		return Step{}, err

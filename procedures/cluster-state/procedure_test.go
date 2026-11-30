@@ -10,25 +10,22 @@ import (
 	"archive/tar"
 	"bytes"
 	"cmp"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"io"
-	"math/big"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"sigs.k8s.io/yaml"
+
+	"github.com/Yoink-Backup/yoink/internal/containertest"
+	"github.com/Yoink-Backup/yoink/internal/coordinator"
+	"github.com/Yoink-Backup/yoink/internal/replay"
 )
 
 type document struct {
@@ -69,6 +66,7 @@ type runtimeSpec struct {
 	Files struct {
 		Items map[string]string `json:"items"`
 	} `json:"files"`
+	Capabilities []string `json:"capabilities"`
 }
 
 func runtime(t *testing.T, name string) runtimeSpec {
@@ -98,50 +96,19 @@ func TestTheManifestsEmbedTheScript(t *testing.T) {
 	}
 }
 
-func docker(stdin []byte, args ...string) (string, error) {
-	var stdout, stderr bytes.Buffer
-	cmd := exec.Command(cmp.Or(os.Getenv("DOCKER"), "docker"), args...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(stdin), &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		return stdout.String(), &exec.ExitError{ProcessState: cmd.ProcessState, Stderr: stderr.Bytes()}
-	}
-	return stdout.String(), nil
-}
-
-func must(t *testing.T, stdin []byte, args ...string) string {
-	t.Helper()
-	out, err := docker(stdin, args...)
-	if err != nil {
-		t.Fatalf("docker %s: %v\n%s", strings.Join(args, " "), err, err.(*exec.ExitError).Stderr)
-	}
-	return out
-}
-
-// credentials writes what the recovery service's generated credentials hold: a self-signed certificate for the API
-// servers' names, its key (also the service accounts' signing key) and the token file.
+// credentials writes what the recovery service's generated credentials hold, as the coordinator generates them
+// (coordinator.GenerateCertificates): a self-signed certificate for the API servers' names, its key in PKCS 8 (also
+// the service accounts' signing key) and the token file.
 func credentials(t *testing.T, dir, token string, hosts ...string) {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	template := &x509.Certificate{
-		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: hosts[0]}, DNSNames: hosts,
-		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
-		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
-		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	keyDER, err := x509.MarshalECPrivateKey(key)
+	certs, err := coordinator.GenerateCertificates([]string{"tls"}, hosts, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
 	files := map[string][]byte{
-		"tls.crt":    pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
-		"tls.key":    pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}),
+		"tls.crt":    certs["tls.crt"],
+		"tls.key":    certs["tls.key"],
+		"ca.crt":     certs["tls.crt"],
 		"tokens.csv": []byte(token + ",yoink-restore,yoink-restore,system:masters\n"),
 		"token":      []byte(token),
 	}
@@ -150,15 +117,12 @@ func credentials(t *testing.T, dir, token string, hosts ...string) {
 			t.Fatal(err)
 		}
 	}
-	files["ca.crt"] = files["tls.crt"]
-	if err := os.WriteFile(filepath.Join(dir, "ca.crt"), files["tls.crt"], 0o644); err != nil {
-		t.Fatal(err)
-	}
 }
 
-// apiServer starts one throwaway API server as the recovery service empty-kubernetes-api does: etcd on 127.0.0.1 and
-// kube-apiserver in its network namespace with the service's arguments. It returns the address the steps reach.
-func apiServer(t *testing.T, network, name, dir string) string {
+// apiServer starts one throwaway API server as the coordinator starts the recovery service empty-kubernetes-api:
+// kube-apiserver with the service's arguments and its etcd in its network namespace, each container with the
+// platform's security context and its runtime's capabilities (containertest). It returns the address the steps reach.
+func apiServer(t *testing.T, p *containertest.Platform, network, name, dir string) string {
 	t.Helper()
 	var svc struct {
 		Args       []string `json:"args"`
@@ -173,13 +137,12 @@ func apiServer(t *testing.T, network, name, dir string) string {
 			}
 		}
 	}
-	etcdArgs := svc.Containers[0].Args
-	must(t, nil, append([]string{"run", "-d", "--rm", "--name", name, "--network", network, "--user", "65532:65532",
-		"--tmpfs", "/var/lib/etcd:rw,mode=1777", runtime(t, "etcd").ref()}, etcdArgs...)...)
-	t.Cleanup(func() { _, _ = docker(nil, "rm", "-f", name) })
-	must(t, nil, append([]string{"run", "-d", "--rm", "--name", name + "-api", "--network", "container:" + name,
-		"--user", "65532:65532", "--read-only", "-v", dir + ":/credentials:ro", runtime(t, "kube-apiserver").ref()}, svc.Args...)...)
-	t.Cleanup(func() { _, _ = docker(nil, "rm", "-f", name+"-api") })
+	api, etcd := runtime(t, "kube-apiserver"), runtime(t, "etcd")
+	server := p.Start(replay.Container{Name: name, Image: api.ref(), Network: network, Alias: name, Args: svc.Args,
+		Mounts:   []replay.Mount{{Source: dir, Target: "/credentials", ReadOnly: true}},
+		Security: coordinator.ContainerSecurity(0, api.Capabilities)})
+	p.Start(replay.Container{Name: name + "-etcd", Image: etcd.ref(), Join: server, Args: svc.Containers[0].Args, Tmpfs: []string{"/var/lib/etcd"},
+		Security: coordinator.ContainerSecurity(0, etcd.Capabilities)})
 	return "https://" + name + ":6443"
 }
 
@@ -267,18 +230,22 @@ func TestAPointRestoresIntoAThrowawayAPIServerInTheUpstreamImages(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	p := containertest.New(t)
+	network := p.Network(false)
 	suffix := strings.ToLower(rand.Text()[:8])
-	network := "yoink-cluster-state-" + suffix
-	must(t, nil, "network", "create", network)
-	t.Cleanup(func() { _, _ = docker(nil, "network", "rm", "-f", network) })
 	dir := t.TempDir()
 	source, target := "source-"+suffix, "target-"+suffix
 	credentials(t, dir, "token-"+suffix, source, target)
-	sourceURL, targetURL := apiServer(t, network, source, dir), apiServer(t, network, target, dir)
+	sourceURL, targetURL := apiServer(t, p, network, source, dir), apiServer(t, p, network, target, dir)
 	step := func(stdin []byte, server string, args ...string) string {
-		return must(t, stdin, append([]string{"run", "--rm", "-i", "--read-only", "--network", network, "--user", "65532:65532",
-			"-v", script + ":/procedure/cluster_state.py:ro", "-v", dir + ":/bindings/api:ro", python,
-			"python3", "/procedure/cluster_state.py", args[0], "--server", server, "--credentials", "/bindings/api", "--ready-timeout", "120"}, args[1:]...)...)
+		t.Helper()
+		argv := append([]string{"/procedure/cluster_state.py", args[0], "--server", server, "--credentials", "/bindings/api", "--ready-timeout", "120"}, args[1:]...)
+		out, err := p.Run(replay.Container{Image: python, Network: network, Entrypoint: "python3", Args: argv, Mounts: []replay.Mount{
+			{Source: script, Target: "/procedure/cluster_state.py", ReadOnly: true}, {Source: dir, Target: "/bindings/api", ReadOnly: true}}}, stdin)
+		if err != nil {
+			t.Fatalf("cluster_state.py %s: %v", args[0], err)
+		}
+		return out
 	}
 	holds := []string{"--pause", "managed=crossplane.io/paused=true"}
 	// the seed, restored into the source, which a webhook restored before the rest would have refused

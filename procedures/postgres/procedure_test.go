@@ -24,6 +24,9 @@ import (
 	"time"
 
 	"sigs.k8s.io/yaml"
+
+	"github.com/Yoink-Backup/yoink/internal/containertest"
+	"github.com/Yoink-Backup/yoink/internal/replay"
 )
 
 type image struct {
@@ -135,17 +138,19 @@ func tryDocker(stdin io.Reader, args ...string) (string, error) {
 
 // lab is the procedure's runtimes and the servers its steps reach, on one private network.
 type lab struct {
-	t        *testing.T
-	catalog  catalog
-	network  string
-	dir      string
-	files    map[string]string // runtime name: the host directory its files are mounted from
+	t       *testing.T
+	catalog catalog
+	network string
+	dir     string
+	files   map[string]string // runtime name: the host directory its files are mounted from
+	// platform runs the steps and the recovery service as the coordinator does (containertest)
+	platform *containertest.Platform
 	password string
 }
 
 func newLab(t *testing.T) *lab {
 	t.Helper()
-	l := &lab{t: t, catalog: readCatalog(t), dir: t.TempDir(), files: map[string]string{}, password: rand.Text()}
+	l := &lab{t: t, catalog: readCatalog(t), dir: t.TempDir(), files: map[string]string{}, password: rand.Text(), platform: containertest.New(t)}
 	for name, rt := range l.catalog.Runtimes {
 		if rt.Image.ref() == "" {
 			t.Fatalf("runtime %s names no registry", name)
@@ -230,7 +235,10 @@ func (l *lab) recoveryService() map[string]string {
 	for k, v := range svc.Env {
 		env[k] = strings.ReplaceAll(v, "$(credentials.password)", l.password)
 	}
-	host := l.server("target", "65532:65532", env, svc.Readiness.Exec, append([]string{svc.DataPath}, svc.Writable...)...)
+	host := "target-" + strings.ToLower(rand.Text()[:6])
+	name := l.platform.Start(replay.Container{Image: l.catalog.Runtimes["postgres-17-server"].Image.ref(), Network: l.network, Alias: host,
+		Tmpfs: append([]string{svc.DataPath}, svc.Writable...), Secrets: env})
+	l.platform.Ready(name, svc.Readiness.Exec, 2*time.Minute)
 	return map[string]string{"PGHOST": host, "PGPORT": "5432", "PGDATABASE": "restored", "PGUSER": "restore", "PGPASSWORD": l.password, "PGSSLMODE": "disable"}
 }
 
@@ -275,18 +283,16 @@ func (l *lab) step(proc procedureSpec, a action, r run, binding map[string]strin
 	if !ok {
 		l.t.Fatalf("no runtime %s", rtName)
 	}
-	args := []string{"run", "--rm", "-i", "--read-only", "--user", "65532:65532", "--network", l.network, "--tmpfs", "/tmp",
-		"-v", r.point + ":/point", "-v", r.work + ":/work", "-w", "/work"}
+	c := replay.Container{Image: rt.Image.ref(), Network: l.network, Tmpfs: []string{"/tmp"}, Workdir: "/work",
+		Mounts: []replay.Mount{{Source: r.point, Target: "/point"}, {Source: r.work, Target: "/work"}}}
 	if rt.Files != nil {
-		args = append(args, "-v", l.files[rtName]+":"+rt.Files.MountPath+":ro")
+		c.Mounts = append(c.Mounts, replay.Mount{Source: l.files[rtName], Target: rt.Files.MountPath, ReadOnly: true})
 	}
 	if a.Bind != "" {
 		if binding == nil {
 			l.t.Fatalf("step %v binds %s, which the test gives no login", a.Exec, a.Bind)
 		}
-		for _, k := range slices.Sorted(maps.Keys(binding)) {
-			args = append(args, "-e", k+"="+binding[k])
-		}
+		c.Secrets = binding
 	}
 	argv := make([]string, len(a.Exec))
 	for i, arg := range a.Exec {
@@ -295,32 +301,24 @@ func (l *lab) step(proc procedureSpec, a action, r run, binding map[string]strin
 		}
 		argv[i] = arg
 	}
-	args = append(args, "--entrypoint", argv[0], rt.Image.ref())
-	args = append(args, argv[1:]...)
-	var stdin io.Reader = bytes.NewReader(nil)
+	c.Entrypoint, c.Args = argv[0], argv[1:]
+	var stdin []byte
 	if a.Stdin != nil {
-		f, err := os.Open(l.hostPath(r, proc.Artifacts[a.Stdin.Artifact].Path))
-		if err != nil {
+		var err error
+		if stdin, err = os.ReadFile(l.hostPath(r, proc.Artifacts[a.Stdin.Artifact].Path)); err != nil {
 			return err
 		}
-		defer f.Close()
-		stdin = f
 	}
-	var stdout, stderr bytes.Buffer
-	cmd := exec.Command(dockerCLI(), args...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("%v: %w\n%s", a.Exec, err, stderr.String())
-	}
-	if stderr.Len() > 0 {
-		l.t.Logf("%v: %s", a.Exec, stderr.String())
+	stdout, err := l.platform.Run(c, stdin)
+	if err != nil {
+		return fmt.Errorf("%v: %w", a.Exec, err)
 	}
 	if a.Stdout != nil && !a.Stdout.Discard {
 		target := a.Stdout.File
 		if a.Stdout.Artifact != "" {
 			target = proc.Artifacts[a.Stdout.Artifact].Path
 		}
-		if err := os.WriteFile(l.hostPath(r, target), stdout.Bytes(), 0o644); err != nil {
+		if err := os.WriteFile(l.hostPath(r, target), []byte(stdout), 0o644); err != nil {
 			return err
 		}
 	}

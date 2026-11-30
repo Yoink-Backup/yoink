@@ -951,6 +951,11 @@ func (in *BackupRuntimeSpec) DeepCopyInto(out *BackupRuntimeSpec) {
 		*out = new(int64)
 		**out = **in
 	}
+	if in.Capabilities != nil {
+		in, out := &in.Capabilities, &out.Capabilities
+		*out = make([]RuntimeCapability, len(*in))
+		copy(*out, *in)
+	}
 	if in.Replaces != nil {
 		in, out := &in.Replaces, &out.Replaces
 		*out = make([]BackupRuntimeReplace, len(*in))

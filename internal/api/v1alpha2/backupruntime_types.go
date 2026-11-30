@@ -67,6 +67,14 @@ type BackupRuntimeSpec struct {
 	// +kubebuilder:validation:Maximum=2147483647
 	// +optional
 	User *int64 `json:"user,omitempty"`
+	// The capabilities the image's program needs added to its container, which otherwise drops every capability: an
+	// upstream program that carries a capability as a file capability (kube-apiserver's cap_net_bind_service) cannot
+	// execute without it. Only NET_BIND_SERVICE, the one capability a restricted Pod may add. Every container of the
+	// runtime's steps and recovery services adds them.
+	// +kubebuilder:validation:MaxItems=1
+	// +listType=set
+	// +optional
+	Capabilities []RuntimeCapability `json:"capabilities,omitempty"`
 	// Earlier images of this runtime that are replaced, such as one whose tools had a defect found later: every step
 	// of a point frozen with one runs this runtime's image instead, and records it. Naming its own image, the runtime
 	// replaces its earlier declarations of that image (other files or path): a point frozen with one runs this
@@ -154,3 +162,7 @@ type BackupRuntimeReplace struct {
 func init() {
 	knownTypes = append(knownTypes, &BackupRuntime{}, &BackupRuntimeList{}, &ClusterBackupRuntime{}, &ClusterBackupRuntimeList{})
 }
+
+// RuntimeCapability is a capability a runtime's containers add: NET_BIND_SERVICE alone.
+// +kubebuilder:validation:Enum=NET_BIND_SERVICE
+type RuntimeCapability string

@@ -440,6 +440,14 @@ func (r *run) bind(name, configRef string, keys map[string]string) (*bound, erro
 	return &bound{name: name, keys: keys, env: env}, nil
 }
 
+// inheritEnv names the variables of a step's binding in its request, as a Restore's release does: only when its format
+// derives any; a binding of files alone names none.
+func inheritEnv(request map[string]any, b *bound) {
+	if len(b.env) > 0 {
+		request["inheritEnv"] = slices.Sorted(maps.Keys(b.env))
+	}
+}
+
 // prepare runs the procedure's prepare steps, outside the target's network, each with the binding the person named,
 // and returns their secret outputs, which only this replay's own identity opens.
 func (r *run) prepare(ctx context.Context) (map[string][]byte, error) {
@@ -474,7 +482,7 @@ func (r *run) prepare(ctx context.Context) (map[string][]byte, error) {
 				if b, err = r.bind(a.Bind, decl.ConfigRef, keys); err != nil {
 					return nil, err
 				}
-				request["inheritEnv"] = slices.Sorted(maps.Keys(b.env))
+				inheritEnv(request, b)
 			}
 			// a prepare step never sees the point: its own scratch directories, as its Job's scratch volume
 			point, err := r.private("tmp", "prepare-point")
@@ -551,7 +559,7 @@ func (r *run) phase(ctx context.Context, phase string, t target) error {
 				if b, err = r.bind(a.Bind, decl.ConfigRef, keys); err != nil {
 					return err
 				}
-				request["inheritEnv"] = slices.Sorted(maps.Keys(b.env))
+				inheritEnv(request, b)
 			}
 			if _, err := r.step(ctx, phase, i+1, request, b, t.network, tmp, filepath.Join(r.dir, "point"), filepath.Join(r.dir, "work")); err != nil {
 				return err
@@ -623,8 +631,9 @@ func (r *run) runStep(ctx context.Context, label string, request map[string]any,
 	if err := os.Mkdir(attempt, 0o700); err != nil {
 		return result, err
 	}
+	security := coordinator.ContainerSecurity(frozen.User, frozen.Capabilities)
 	c := Container{
-		Name: r.name(label), Image: image, Network: network, Entrypoint: "/tools/yoink", Args: []string{"procedure-step", "--digest", pin},
+		Name: r.name(label), Image: image, Network: network, Entrypoint: "/tools/yoink", Args: []string{"procedure-step", "--digest", pin}, Security: security,
 		Mounts: []Mount{
 			{Source: r.o.Worker, Target: "/tools/yoink", ReadOnly: true},
 			{Source: plan, Target: api.PlanDir + "/step.json", ReadOnly: true},
@@ -652,7 +661,7 @@ func (r *run) runStep(ctx context.Context, label string, request map[string]any,
 			return result, err
 		}
 		if slices.Contains(frozen.SeedFromImage, p) {
-			seed := Container{Name: r.name(label + "-seed"), Image: image, Network: "none", Entrypoint: "/tools/yoink", Args: []string{"seed-path", p, api.SeedDir},
+			seed := Container{Name: r.name(label + "-seed"), Image: image, Network: "none", Entrypoint: "/tools/yoink", Args: []string{"seed-path", p, api.SeedDir}, Security: security,
 				Mounts: []Mount{{Source: r.o.Worker, Target: "/tools/yoink", ReadOnly: true}, {Source: dir, Target: api.SeedDir}}}
 			var seedErr bytes.Buffer
 			if code, err := r.o.Engine.Run(ctx, seed, nil, io.Discard, &seedErr); err != nil || code != 0 {
@@ -729,13 +738,13 @@ func (r *run) startService(ctx context.Context, name string, prepared map[string
 	if err := api.Decode(obj.Object, &svc, "spec"); err != nil {
 		return fail(err)
 	}
-	if kind != "RecoveryService" && (len(svc.Args) > 0 || len(svc.Files) > 0) {
-		return fail(fmt.Errorf("the %s %s declares arguments or files, which only a RecoveryService of the namespace may", kind, declared.ImageRef))
+	if err := coordinator.CheckServiceParts(kind, svc); err != nil {
+		return fail(err)
 	}
 	if svc.Port < 1 || !strings.HasPrefix(svc.DataPath, "/") || len(svc.Readiness.Exec) == 0 {
 		return fail(errors.New("a recovery service needs a port, an absolute data path and a readiness command"))
 	}
-	digest, err := r.serviceDigest(ctx, kind, svc)
+	digest, capabilities, err := r.serviceDigest(ctx, kind, svc)
 	if err != nil {
 		return fail(err)
 	}
@@ -743,51 +752,85 @@ func (r *run) startService(ctx context.Context, name string, prepared map[string
 	if err != nil {
 		return fail(err)
 	}
+	images := make([]string, len(svc.Containers))
+	furtherCapabilities := make([][]string, len(svc.Containers))
+	for i, sc := range svc.Containers {
+		d, caps, err := r.serviceDigest(ctx, kind, coordinator.ServiceSpec{RuntimeRef: sc.RuntimeRef})
+		furtherCapabilities[i] = caps
+		if err != nil {
+			return fail(fmt.Errorf("further container %s: %w", sc.Name, err))
+		}
+		if images[i], err = r.image(ctx, d); err != nil {
+			return fail(fmt.Errorf("further container %s: %w", sc.Name, err))
+		}
+	}
 	rep.Image = image
+	// the service's credentials and certificates, generated for this replay; a certificate names the service's host
+	// on the replay's network, localhost and the loopback address
 	alias := "target-" + name
-	values := map[string]string{"service.host": alias}
-	env := map[string]string{}
+	credentials, err := coordinator.GenerateCertificates(svc.Certificates, []string{alias, "localhost"}, time.Now())
+	if err != nil {
+		return fail(err)
+	}
+	creds := map[string]string{}
+	for k, v := range credentials {
+		creds[k] = string(v)
+	}
 	for _, k := range svc.Credentials {
-		values["credentials."+k] = rand.Text()
+		creds[k] = rand.Text()
 	}
-	for k, v := range svc.Env {
-		if cred, ok := strings.CutPrefix(v, "$(credentials."); ok && strings.HasSuffix(cred, ")") && !strings.Contains(cred[:len(cred)-1], "$(") {
-			value, found := values["credentials."+strings.TrimSuffix(cred, ")")]
-			if !found {
-				return fail(fmt.Errorf("environment %s names an undeclared credential", k))
-			}
-			env[k] = value
-			continue
-		}
-		if strings.Contains(v, "$(") {
-			return fail(fmt.Errorf("environment %s may name one credential or none", k))
-		}
-		env[k] = v
+	values := map[string]string{"service.host": alias}
+	for k, v := range creds {
+		values["credentials."+k] = v
 	}
-	for _, a := range svc.Args {
+	declaredKeys := coordinator.CredentialKeys(svc)
+	env, err := coordinator.ResolveEnv(svc.Env, creds, declaredKeys)
+	if err != nil {
+		return fail(err)
+	}
+	for _, a := range slices.Concat(svc.Args, containerArgs(svc.Containers)) {
 		if strings.Contains(a, "$(") {
 			return fail(fmt.Errorf("argument %q is not literal", a))
 		}
+	}
+	rendered, err := coordinator.CredentialFiles(svc, values)
+	if err != nil {
+		return fail(err)
 	}
 	data, err := r.private("data", name)
 	if err != nil {
 		return fail(err)
 	}
-	c := Container{Name: r.name("target-" + name), Image: image, Network: r.network, Alias: alias, Args: slices.Clone(svc.Args),
-		Mounts: []Mount{{Source: data, Target: svc.DataPath}}, Tmpfs: slices.Clone(svc.WritablePaths)}
-	for _, f := range svc.Files {
-		dir, err := r.serviceFiles(name, f, prepared)
+	// the data directory and the file directories, which every container of the service mounts
+	shared := []Mount{{Source: data, Target: svc.DataPath}}
+	for i, f := range svc.Files {
+		dir, err := r.serviceFiles(name, f, prepared, rendered[i])
 		if err != nil {
 			return fail(fmt.Errorf("file directory %s: %w", f.Path, err))
 		}
-		c.Mounts = append(c.Mounts, Mount{Source: dir, Target: f.Path, ReadOnly: true})
+		shared = append(shared, Mount{Source: dir, Target: f.Path, ReadOnly: true})
 	}
-	c.Secrets = env
+	c := Container{Name: r.name("target-" + name), Image: image, Network: r.network, Alias: alias, Args: slices.Clone(svc.Args), Security: coordinator.ContainerSecurity(0, capabilities),
+		Mounts: slices.Clone(shared), Tmpfs: slices.Clone(svc.WritablePaths), Secrets: env}
 	rep.Container = c.Name
 	if err := r.o.Engine.Start(ctx, c); err != nil {
 		return fail(err)
 	}
 	r.containers = append(r.containers, c.Name)
+	// the further containers in the server's network namespace, as the containers of its Pod
+	for i, sc := range svc.Containers {
+		scEnv, err := coordinator.ResolveEnv(sc.Env, creds, declaredKeys)
+		if err != nil {
+			return fail(fmt.Errorf("further container %s: %w", sc.Name, err))
+		}
+		further := Container{Name: r.name("target-" + name + "-" + sc.Name), Image: images[i], Join: c.Name, Args: slices.Clone(sc.Args), Security: coordinator.ContainerSecurity(0, furtherCapabilities[i]),
+			Mounts: slices.Clone(shared), Tmpfs: slices.Clone(sc.WritablePaths), Secrets: scEnv}
+		if err := r.o.Engine.Start(ctx, further); err != nil {
+			return fail(fmt.Errorf("further container %s: %w (the server: %s)", sc.Name, err, lastLines(r.o.Engine.Logs(ctx, c.Name), 10)))
+		}
+		// removed before the server, whose network namespace it shares
+		r.containers = append([]string{further.Name}, r.containers...)
+	}
 	timeout, err := time.ParseDuration(svc.Readiness.Timeout)
 	if err != nil || timeout <= 0 {
 		timeout = 5 * time.Minute
@@ -876,13 +919,13 @@ func (r *run) recoveryService(ctx context.Context, kind, name string) (*unstruct
 
 // serviceDigest is the image of the runtime a recovery service runs: as the point froze it, unless a current runtime
 // declares that image replaced, else (a point frozen before services' runtimes were) the current runtime.
-func (r *run) serviceDigest(ctx context.Context, kind string, svc coordinator.ServiceSpec) (string, error) {
+func (r *run) serviceDigest(ctx context.Context, kind string, svc coordinator.ServiceSpec) (string, []string, error) {
 	ref := svc.RuntimeRef
 	if ref.Name == "" {
-		return "", errors.New("a recovery service names its runtime")
+		return "", nil, errors.New("a recovery service names its runtime")
 	}
 	if err := enrollment.ServiceRuntimeAllowed(kind, ref.Kind); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	ns := r.c.DataSet.GetNamespace()
 	if ref.Kind == "ClusterBackupRuntime" {
@@ -897,7 +940,7 @@ func (r *run) serviceDigest(ctx context.Context, kind string, svc coordinator.Se
 	if rt != nil {
 		replacements, err := procedure.RuntimeReplacements(ctx, enrollment.CaptureCatalog{Runtimes: []*unstructured.Unstructured{rt}}, r.o.Current.Find)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		for _, rp := range replacements {
 			r.runtimes = append(r.runtimes, rp.Runtime)
@@ -906,10 +949,10 @@ func (r *run) serviceDigest(ctx context.Context, kind string, svc coordinator.Se
 	} else {
 		current, err := r.o.Current.Find(ctx, ref.Kind, ns, ref.Name)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if current == nil {
-			return "", fmt.Errorf("the point froze no runtime %s and --catalog names none", ref.Name)
+			return "", nil, fmt.Errorf("the point froze no runtime %s and --catalog names none", ref.Name)
 		}
 		r.runtimes = append(r.runtimes, current)
 		rt = current
@@ -918,20 +961,30 @@ func (r *run) serviceDigest(ctx context.Context, kind string, svc coordinator.Se
 		Image struct {
 			Digest string `json:"digest"`
 		} `json:"image"`
-		Files any `json:"files"`
+		Files        any      `json:"files"`
+		Capabilities []string `json:"capabilities"`
 	}
 	if err := api.Decode(rt.Object, &spec, "spec"); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if spec.Files != nil {
-		return "", fmt.Errorf("the recovery service's runtime %s adds files, which only procedure steps take: a service runs its image alone", ref.Name)
+		return "", nil, fmt.Errorf("the recovery service's runtime %s adds files, which only procedure steps take: a service runs its image alone", ref.Name)
 	}
-	return spec.Image.Digest, nil
+	return spec.Image.Digest, spec.Capabilities, nil
+}
+
+// containerArgs are the arguments of a service's further containers.
+func containerArgs(containers []coordinator.ServiceContainer) []string {
+	var out []string
+	for _, c := range containers {
+		out = append(out, c.Args...)
+	}
+	return out
 }
 
 // serviceFiles is a directory of a service's files: the named keys of a ConfigMap or Secret the person supplied as a
-// directory, or the prepare steps' secrets.
-func (r *run) serviceFiles(service string, f coordinator.ServiceFile, prepared map[string][]byte) (string, error) {
+// directory, the prepare steps' secrets, or the files rendered from the service's credentials.
+func (r *run) serviceFiles(service string, f coordinator.ServiceFile, prepared map[string][]byte, rendered map[string][]byte) (string, error) {
 	dir, err := r.private("files", "target-"+service)
 	if err != nil {
 		return "", err
@@ -943,6 +996,12 @@ func (r *run) serviceFiles(service string, f coordinator.ServiceFile, prepared m
 		return os.WriteFile(filepath.Join(dir, key), content, 0o400)
 	}
 	switch {
+	case f.Credentials != nil:
+		for _, k := range slices.Sorted(maps.Keys(rendered)) {
+			if err := write(k, rendered[k]); err != nil {
+				return "", err
+			}
+		}
 	case f.Prepared != nil:
 		for _, k := range f.Prepared.Keys {
 			v, ok := prepared[k]

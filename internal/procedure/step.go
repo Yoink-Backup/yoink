@@ -97,6 +97,9 @@ type Step struct {
 	// User is the user the step's runtime runs its image as, 0 for the platform's step user: an upstream image whose
 	// program only its own user may reach. The step stays in the step group, which owns the run volume.
 	User int64
+	// Capabilities are the capabilities the step's runtime adds to the restricted container (NET_BIND_SERVICE alone),
+	// for an image whose program carries them as file capabilities.
+	Capabilities []string
 }
 
 // toolStderr is where a step's native tool writes its standard error: the step container's own.

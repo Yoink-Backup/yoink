@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -49,7 +50,7 @@ func TestEveryContainerTheCoordinatorStartsDeclaresItsLimitsAndRequests(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	target, err := servicePod(svc, "orders-drill-target", "shop", "registry.example/pg@"+runtimeDigest, nil, check, nil, nil, nil)
+	target, err := servicePod(svc, "orders-drill-target", "shop", serviceRunner{Image: "registry.example/pg@" + runtimeDigest}, nil, check, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,5 +122,29 @@ func TestTheJobsThatMoveObjectSetsGetRoomForTheirWorkers(t *testing.T) {
 	perWorker := resource.NewQuantity(int64(MaterializeObjectWorkers)*2*repository.PartSize, resource.BinarySI)
 	if got := MaterializeResources.Limits[core.ResourceMemory]; got.Cmp(*perWorker) <= 0 {
 		t.Fatalf("the materialize's %d workers need more than %s", MaterializeObjectWorkers, perWorker)
+	}
+}
+
+// A recovery service's server and further containers add the capabilities their runtimes name, each its own, and
+// stay in the restricted context otherwise.
+func TestAServiceContainerAddsItsRuntimesCapabilities(t *testing.T) {
+	var svc ServiceSpec
+	svc.Port, svc.DataPath = 6443, "/var/lib/etcd"
+	svc.Readiness.Exec = []string{"kube-apiserver", "--version"}
+	svc.Containers = []ServiceContainer{{Name: "etcd", Args: []string{"etcd"}}}
+	check, err := (&Runner{PlatformImage: "registry.example/yoink@sha256:" + strings.Repeat("c", 64), Isolation: testIsolation()}).isolationContainer(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := serviceRunner{Image: "registry.example/api@" + runtimeDigest, Capabilities: []string{"NET_BIND_SERVICE"}}
+	etcd := serviceRunner{Image: "registry.example/etcd@" + runtimeDigest}
+	pod, err := servicePod(svc, "target", "shop", server, []serviceRunner{etcd}, check, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, further := pod.Spec.Containers[0], pod.Spec.Containers[1]
+	if !slices.Equal(api.SecurityContext.Capabilities.Add, []core.Capability{"NET_BIND_SERVICE"}) || len(further.SecurityContext.Capabilities.Add) != 0 ||
+		!slices.Equal(api.SecurityContext.Capabilities.Drop, []core.Capability{"ALL"}) || *api.SecurityContext.AllowPrivilegeEscalation {
+		t.Fatalf("server %+v, further %+v", api.SecurityContext, further.SecurityContext)
 	}
 }

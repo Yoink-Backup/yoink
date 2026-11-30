@@ -380,3 +380,50 @@ func TestAStepWithoutABindingReceivesNoCredentialInItsGroup(t *testing.T) {
 		t.Fatal("dispatcher admits two bindings in one Pod")
 	}
 }
+
+// A step whose runtime names a capability (an image whose program carries it as a file capability) runs with it added
+// to the restricted context, its seed too; the platform's containers and other steps add none. The dispatcher admits
+// exactly that.
+func TestAStepAddsTheCapabilitiesItsRuntimeNames(t *testing.T) {
+	s := stepJob()
+	s.Binding, s.Steps[0].Bound = nil, false
+	s.Steps[0].WritablePaths = []string{"/usr/share/engine/config"}
+	s.Steps[0].SeedFromImage = []string{"/usr/share/engine/config"}
+	s.Steps[0].Capabilities = []string{"NET_BIND_SERVICE"}
+	job, err := s.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := job.Spec.Template.Spec
+	added := func(c core.Container) []core.Capability { return c.SecurityContext.Capabilities.Add }
+	seed, step := spec.InitContainers[2], spec.InitContainers[3]
+	if !slices.Equal(added(seed), []core.Capability{"NET_BIND_SERVICE"}) || !slices.Equal(added(step), []core.Capability{"NET_BIND_SERVICE"}) ||
+		len(added(spec.InitContainers[0])) != 0 || len(added(spec.Containers[0])) != 0 {
+		t.Fatalf("capabilities: seed %v step %v claim %v done %v", added(seed), added(step), added(spec.InitContainers[0]), added(spec.Containers[0]))
+	}
+	if !slices.Equal(step.SecurityContext.Capabilities.Drop, []core.Capability{"ALL"}) || *step.SecurityContext.AllowPrivilegeEscalation {
+		t.Fatal("the step leaves the restricted context")
+	}
+	job.UID, job.ResourceVersion = "job-uid", "1"
+	a := dispatch.Approval{
+		Version: 1, Cluster: "east", SubjectUID: "subject-uid", Job: *job, Journal: "yoink-journal", Ticket: "orders-run-c1",
+		Steps: []dispatch.ApprovedStep{{Container: "capture-1", StepDigest: stepDigest}}, StepDigest: s.Digest(),
+		ExpiresAt: time.Now().Add(time.Minute),
+	}
+	frozen := procedure.Step{Version: 2, Phase: "capture", RuntimeDigest: runtimeDigest, WritablePaths: s.Steps[0].WritablePaths, SeedFromImage: s.Steps[0].SeedFromImage,
+		Capabilities: []string{"NET_BIND_SERVICE"}}
+	if err := a.Validate([]procedure.Step{frozen}); err != nil {
+		t.Fatalf("dispatcher refuses the step with its runtime's capability: %v", err)
+	}
+	none := frozen
+	none.Capabilities = nil
+	if err := a.Validate([]procedure.Step{none}); err == nil {
+		t.Fatal("dispatcher admits a capability the frozen step does not name")
+	}
+	other := a
+	other.Job = *job.DeepCopy()
+	other.Job.Spec.Template.Spec.InitContainers[2].SecurityContext.Capabilities.Add = []core.Capability{"SYS_ADMIN"}
+	if err := other.Validate([]procedure.Step{frozen}); err == nil {
+		t.Fatal("dispatcher admits a seed with another capability")
+	}
+}

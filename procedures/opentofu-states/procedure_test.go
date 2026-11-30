@@ -20,6 +20,9 @@ import (
 	"time"
 
 	"sigs.k8s.io/yaml"
+
+	"github.com/Yoink-Backup/yoink/internal/containertest"
+	"github.com/Yoink-Backup/yoink/internal/replay"
 )
 
 type image struct {
@@ -121,23 +124,20 @@ func TestAPointsStatesRestoreIntoTheUpstreamImages(t *testing.T) {
 		"network":      `{"version":4,"serial":3,"lineage":"n","outputs":{"name":{"value":"it's"}}}`,
 		"prod/cluster": `{"version":4,"serial":3,"lineage":"p"}`,
 	})
+	// the steps and the recovery service's server as the coordinator runs them: the platform's security context
+	p := containertest.New(t)
 	scripts := map[string]string{}
 	for _, command := range []string{"load-sql", "verify-sql"} {
-		scripts[command] = must(t, point, "run", "--rm", "-i", "--read-only", "--network", "none", "--user", "65532:65532",
-			"-v", script+":/procedure/tofu_states.py:ro", python, "python3", "/procedure/tofu_states.py", command)
-	}
-	name := "yoink-opentofu-states-" + strings.ReplaceAll(t.Name(), "/", "-")
-	must(t, nil, "run", "-d", "--rm", "--name", name, "--network", "none", "-e", "POSTGRES_PASSWORD=test", postgres)
-	t.Cleanup(func() { _, _ = docker(t, nil, "rm", "-f", name) })
-	for deadline := time.Now().Add(2 * time.Minute); ; {
-		if _, err := docker(t, nil, "exec", name, "pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres"); err == nil {
-			break
+		out, err := p.Run(replay.Container{Image: python, Network: "none", Entrypoint: "python3", Args: []string{"/procedure/tofu_states.py", command},
+			Mounts: []replay.Mount{{Source: script, Target: "/procedure/tofu_states.py", ReadOnly: true}}}, point)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("the PostgreSQL server did not become ready")
-		}
-		time.Sleep(time.Second)
+		scripts[command] = out
 	}
+	name := p.Start(replay.Container{Image: postgres, Network: "none", Tmpfs: []string{"/var/lib/postgresql/data", "/var/run/postgresql", "/tmp"},
+		Secrets: map[string]string{"POSTGRES_PASSWORD": "test", "PGDATA": "/var/lib/postgresql/data/pgdata"}})
+	p.Ready(name, []string{"pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres"}, 2*time.Minute)
 	psql := []string{"exec", "-i", "-e", "PGPASSWORD=test", name, "psql", "-h", "127.0.0.1", "-U", "postgres", "--no-password", "--quiet", "--set=ON_ERROR_STOP=1", "--file=-"}
 	must(t, []byte(scripts["load-sql"]), psql...)
 	must(t, []byte(scripts["verify-sql"]), psql...)

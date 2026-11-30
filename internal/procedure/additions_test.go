@@ -180,3 +180,32 @@ func TestARuntimesUserReachesItsSteps(t *testing.T) {
 		}
 	}
 }
+
+// A runtime whose upstream image's program carries file capabilities (such as kube-apiserver's
+// cap_net_bind_service) names them: a container that drops every capability cannot execute such a program. Only
+// NET_BIND_SERVICE may be named, the one capability a restricted Pod may add.
+func TestARuntimesCapabilitiesReachItsSteps(t *testing.T) {
+	catalog, req := additionsCatalog(t, map[string]any{"capabilities": []any{"NET_BIND_SERVICE"}})
+	raw, pin, err := Prepare(catalog, digest(catalog), req, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step, err := Inspect(raw, pin)
+	if err != nil || len(step.Capabilities) != 1 || step.Capabilities[0] != "NET_BIND_SERVICE" {
+		t.Fatalf("capabilities %v %v", step.Capabilities, err)
+	}
+	catalog, req = additionsCatalog(t, nil)
+	raw, pin, err = Prepare(catalog, digest(catalog), req, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if step, err := Inspect(raw, pin); err != nil || len(step.Capabilities) != 0 {
+		t.Fatalf("a runtime without capabilities: %v %v", step.Capabilities, err)
+	}
+	for _, bad := range [][]any{{"SYS_ADMIN"}, {"NET_BIND_SERVICE", "NET_BIND_SERVICE"}, {"ALL"}} {
+		catalog, req = additionsCatalog(t, map[string]any{"capabilities": bad})
+		if _, _, err := Prepare(catalog, digest(catalog), req, nil); err == nil {
+			t.Fatalf("capabilities %v prepared", bad)
+		}
+	}
+}

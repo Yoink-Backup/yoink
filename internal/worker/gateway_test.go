@@ -1,8 +1,6 @@
 package worker_test
 
 import (
-	"bytes"
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,6 +16,8 @@ import (
 
 	"sigs.k8s.io/yaml"
 
+	"github.com/Yoink-Backup/yoink/internal/containertest"
+	"github.com/Yoink-Backup/yoink/internal/replay"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/store"
@@ -84,27 +83,16 @@ func gateway(t *testing.T) *worker.BucketSource {
 	}
 	image := values.ProcedureCatalog.SharedRuntimes["object-store-server"].Image
 	service := values.ProcedureCatalog.SharedRecoveryServices["private-s3"]
-	name := "yoink-gateway-" + strings.ToLower(strings.ReplaceAll(t.Name(), "/", "-"))
-	args := []string{"run", "-d", "--rm", "--name", name, "--read-only", "--tmpfs", "/data", "--tmpfs", "/tmp", "--user", "65532:65532",
-		"-p", "127.0.0.1::" + strings.TrimPrefix(service.Env["VGW_PORT"], ":")}
+	// the gateway as the coordinator starts the recovery service: the platform's security context
+	env := map[string]string{}
 	for k, v := range service.Env {
-		v = strings.NewReplacer("$(credentials.accessKey)", "restore-access", "$(credentials.secretKey)", "restore-secret").Replace(v)
-		args = append(args, "-e", k+"="+v)
+		env[k] = strings.NewReplacer("$(credentials.accessKey)", "restore-access", "$(credentials.secretKey)", "restore-secret").Replace(v)
 	}
-	run := func(args ...string) string {
-		t.Helper()
-		var stdout, stderr bytes.Buffer
-		cmd := exec.Command(cmp.Or(os.Getenv("DOCKER"), "docker"), args...)
-		cmd.Stdout, cmd.Stderr = &stdout, &stderr
-		if err := cmd.Run(); err != nil {
-			t.Fatalf("docker %s: %v\n%s", strings.Join(args, " "), err, stderr.String())
-		}
-		return strings.TrimSpace(stdout.String())
-	}
-	run(append(args, image.Sources[0].Registry+"@"+image.Digest)...)
-	t.Cleanup(func() { _ = exec.Command(cmp.Or(os.Getenv("DOCKER"), "docker"), "rm", "-f", name).Run() })
-	address := run("port", name, strings.TrimPrefix(service.Env["VGW_PORT"], ":"))
-	endpoint := "http://" + strings.Fields(address)[0]
+	port := strings.TrimPrefix(service.Env["VGW_PORT"], ":")
+	p := containertest.New(t)
+	name := p.Start(replay.Container{Image: image.Sources[0].Registry + "@" + image.Digest, Tmpfs: []string{"/data", "/tmp"}, Secrets: env, Publish: []string{port}})
+	address := p.Address(name, port)
+	endpoint := "http://" + address
 	for deadline := time.Now().Add(time.Minute); ; {
 		if resp, err := http.Get(endpoint + service.Env["VGW_HEALTH"]); err == nil {
 			resp.Body.Close()

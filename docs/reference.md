@@ -893,7 +893,10 @@ image, runtime replacement and outputs, and the outcome. The exit code is 0 when
 point froze (or the current runtime that declares it replaced), with its own entrypoint, its environment and generated
 credentials, its data on a private directory and its writable paths empty, on an engine network created with
 `--internal`, which has no way out, like the cluster's target isolation; the restore and verify steps join that network,
-and the service's outputs fill the profile's bindings. A service that mounts a ConfigMap or Secret needs its files:
+and the service's outputs fill the profile's bindings. A RecoveryService's further containers run in the server's
+network namespace with the same data and file directories, its certificates are generated for the service's host on
+that network (`target-<service>`), `localhost` and `127.0.0.1`, and its credential files are rendered from the
+generated credentials, as a Restore's target Pod has them. A service that mounts a ConfigMap or Secret needs its files:
 `--config-map <name>=<dir>` or `--secret <name>=<dir>`, a directory with one file per key. To restore into an existing
 endpoint instead, name every binding of the profile: `--bind <binding>=<file>` for a connection binding, a file of the
 binding's keys as `KEY=value` lines, or `KEY=@<file>` for a value of several lines such as a certificate (the keys its
@@ -1180,6 +1183,13 @@ a rollout's health check can require a recent pass.
   such as one whose installation directory is that user's alone. Then the step's container and its seeds run as that
   user, still in the step group, and the dispatcher admits the step only so. A step's runner writes its files group
   readable (0640), and the platform's materialized files are too, so steps of different users read each other's.
+- **Runtime capabilities.** Every container the platform starts drops every capability, escalates no privilege and has
+  a read-only root file system. An upstream program that carries a capability as a file capability cannot execute
+  there, such as kube-apiserver's `cap_net_bind_service`, so its runtime names it (`capabilities: [NET_BIND_SERVICE]`,
+  the one capability a restricted Pod may add): its steps, their seeds and its recovery service containers add it back,
+  and the dispatcher admits a step only so. The procedures' tests and the offline replay run their containers with the
+  same security context (`internal/containertest`, `coordinator.ContainerSecurity`), so an image that cannot run under it
+  fails there first.
 - **Step output to `/work`.** A step's `stdout` names one artifact (capture only), `discard: true`, or a `file` of
   `/work` (every phase but `prepare`), which the later steps of its run read: the file appears whole only after the
   command succeeded, and never replaces an existing one.

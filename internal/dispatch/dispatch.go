@@ -269,6 +269,9 @@ func (a *Approval) checkSteps(inits []core.Container, steps []procedure.Step) er
 			if !runsAs(seed, step.User) {
 				return fmt.Errorf("the seed of %s's directory %s must run as the step's runtime's user", approved.Container, p)
 			}
+			if !addsExactly(seed, step.Capabilities) {
+				return fmt.Errorf("the seed of %s's directory %s must add its runtime's capabilities alone", approved.Container, p)
+			}
 			seeds = append(seeds, seed)
 		}
 		if len(rest) == 0 {
@@ -290,6 +293,9 @@ func (a *Approval) checkSteps(inits []core.Container, steps []procedure.Step) er
 		}
 		if !runsAs(c, step.User) {
 			return fmt.Errorf("the step container %s must run as its runtime's user", approved.Container)
+		}
+		if !addsExactly(c, step.Capabilities) {
+			return fmt.Errorf("the step container %s must add its runtime's capabilities alone", approved.Container)
 		}
 		if step.Resources != nil {
 			declared, err := step.Resources.Requirements()
@@ -565,4 +571,15 @@ func runsAs(c core.Container, user int64) bool {
 		return set == nil
 	}
 	return set != nil && *set == user
+}
+
+// addsExactly reports whether c adds exactly the capabilities a step's runtime names, none for none.
+func addsExactly(c core.Container, capabilities []string) bool {
+	var added []string
+	if c.SecurityContext != nil && c.SecurityContext.Capabilities != nil {
+		for _, a := range c.SecurityContext.Capabilities.Add {
+			added = append(added, string(a))
+		}
+	}
+	return slices.Equal(slices.Sorted(slices.Values(added)), slices.Sorted(slices.Values(capabilities)))
 }

@@ -114,6 +114,8 @@ type JobStep struct {
 	Files *procedure.Files
 	// User is the user the step's runtime names, which its container and seeds run as; 0 for the step user.
 	User int64
+	// Capabilities are the capabilities the step's runtime adds, to its container and seeds.
+	Capabilities []string
 }
 
 // Digest is the group digest of the Job's steps, which its ticket authorizes.
@@ -293,7 +295,7 @@ func (s StepJob) Build() (*batch.Job, error) {
 			if slices.Contains(st.SeedFromImage, p) {
 				inits = append(inits, core.Container{
 					Name: dispatch.SeedContainer(st.Container, k), Image: st.RuntimeImage, Command: []string{toolsPath + "/yoink"},
-					Args: []string{"seed-path", p, SeedDir}, SecurityContext: runAs(restricted, st.User), Resources: installResources,
+					Args: []string{"seed-path", p, SeedDir}, SecurityContext: ContainerSecurity(st.User, st.Capabilities), Resources: installResources,
 					VolumeMounts: []core.VolumeMount{{Name: "tools", MountPath: toolsPath, ReadOnly: true}, {Name: volume, MountPath: SeedDir}},
 				})
 			}
@@ -313,7 +315,7 @@ func (s StepJob) Build() (*batch.Job, error) {
 		inits = append(inits, core.Container{
 			Name: st.Container, Image: st.RuntimeImage, Command: []string{toolsPath + "/yoink"},
 			Args: []string{"procedure-step", "--digest", st.StepDigest}, Env: stepEnv, VolumeMounts: mounts,
-			SecurityContext: runAs(restricted, st.User), Resources: st.Resources,
+			SecurityContext: ContainerSecurity(st.User, st.Capabilities), Resources: st.Resources,
 			TerminationMessagePath: core.TerminationMessagePathDefault, TerminationMessagePolicy: core.TerminationMessageReadFile,
 		})
 	}
@@ -501,22 +503,26 @@ var (
 
 // restrictedContainer is the security context of every container the coordinator starts: no privilege, a read-only root
 // and no capability.
-func restrictedContainer() *core.SecurityContext {
+func restrictedContainer() *core.SecurityContext { return ContainerSecurity(0, nil) }
+
+// ContainerSecurity is the security context of every container the platform starts: no privilege escalation, a
+// read-only root file system, no root and every capability dropped; with the user a step's runtime names (0: the
+// Pod's step user) and the capabilities a runtime adds back (NET_BIND_SERVICE alone). Every test that runs a
+// procedure's container outside a cluster runs it with this context (the offline replay's engine), so an image that
+// cannot run under it fails there first.
+func ContainerSecurity(user int64, capabilities []string) *core.SecurityContext {
 	yes, no := true, false
-	return &core.SecurityContext{
+	c := &core.SecurityContext{
 		AllowPrivilegeEscalation: &no, ReadOnlyRootFilesystem: &yes, RunAsNonRoot: &yes,
 		Capabilities: &core.Capabilities{Drop: []core.Capability{"ALL"}},
 	}
-}
-
-// runAs is the security context c with the user a step's runtime names, or c itself for the step user (0).
-func runAs(c *core.SecurityContext, user int64) *core.SecurityContext {
-	if user == 0 {
-		return c
+	if user != 0 {
+		c.RunAsUser = &user
 	}
-	out := c.DeepCopy()
-	out.RunAsUser = &user
-	return out
+	for _, name := range capabilities {
+		c.Capabilities.Add = append(c.Capabilities.Add, core.Capability(name))
+	}
+	return c
 }
 
 func runVolume(claim string, readOnly bool) core.Volume {

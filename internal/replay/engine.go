@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	core "k8s.io/api/core/v1"
 )
 
 // Container is one container a replay starts: a step, a seed of a step's writable directory, or a recovery service.
@@ -21,6 +23,13 @@ type Container struct {
 	Name, Image string
 	// Network is the engine network it joins (empty: the engine's default), Alias its name there.
 	Network, Alias string
+	// Security is the container's security context, the platform's (coordinator.ContainerSecurity): its user (unset:
+	// the step user), the capabilities it drops and adds, no privilege escalation and a read-only root file system.
+	// The engine runs the container with exactly these.
+	Security *core.SecurityContext
+	// Join is a started container whose network namespace (and with podman its user namespace) it shares, as the
+	// containers of one Pod do; Network and Alias are then unset.
+	Join string
 	// Entrypoint replaces the image's entrypoint when set; Args follow it (or the image's entrypoint).
 	Entrypoint string
 	Args       []string
@@ -32,6 +41,9 @@ type Container struct {
 	Secrets map[string]string
 	// Workdir is the program's working directory, empty for the image's.
 	Workdir string
+	// Publish are container ports published on the host's loopback address, for a test that reaches the container
+	// from the host; a replay publishes none.
+	Publish []string
 }
 
 // Mount is a host directory or file at a path of the container.
@@ -158,11 +170,21 @@ func (e *CLI) RemoveNetwork(ctx context.Context, name string) error {
 
 // args are a container's options: the step user, no privilege, a read-only root file system and its mounts.
 func (e *CLI) args(c Container) []string {
-	args := []string{"--name", c.Name, "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"}
-	if e.Podman {
-		args = append(args, "--userns", "keep-id:uid="+stepUser+",gid="+stepUser, "--user", stepUser+":"+stepUser)
-	} else {
+	args := append([]string{"--name", c.Name}, securityArgs(c.Security)...)
+	user := stepUser
+	if c.Security != nil && c.Security.RunAsUser != nil {
+		user = strconv.FormatInt(*c.Security.RunAsUser, 10)
+	}
+	switch {
+	case e.Podman && c.Join != "":
+		args = append(args, "--userns", "container:"+c.Join, "--user", user+":"+stepUser)
+	case e.Podman:
+		args = append(args, "--userns", "keep-id:uid="+user+",gid="+stepUser, "--user", user+":"+stepUser)
+	default:
 		args = append(args, "--user", strconv.Itoa(e.UID)+":"+strconv.Itoa(e.GID))
+	}
+	if c.Join != "" {
+		args = append(args, "--network", "container:"+c.Join)
 	}
 	if c.Network != "" {
 		args = append(args, "--network", c.Network)
@@ -183,6 +205,9 @@ func (e *CLI) args(c Container) []string {
 	for _, k := range slices.Sorted(maps.Keys(c.Secrets)) {
 		args = append(args, "--env", k)
 	}
+	for _, port := range c.Publish {
+		args = append(args, "--publish", "127.0.0.1::"+port)
+	}
 	if c.Workdir != "" {
 		args = append(args, "--workdir", c.Workdir)
 	}
@@ -190,6 +215,31 @@ func (e *CLI) args(c Container) []string {
 		args = append(args, "--entrypoint", c.Entrypoint)
 	}
 	return append(append(args, c.Image), c.Args...)
+}
+
+// securityArgs are the engine's options of a security context: a read-only root file system, the capabilities it
+// drops and adds and no privilege escalation, as the kubelet applies them. A container without one is refused by
+// running with the platform's own (every capability dropped).
+func securityArgs(s *core.SecurityContext) []string {
+	if s == nil {
+		s = &core.SecurityContext{Capabilities: &core.Capabilities{Drop: []core.Capability{"ALL"}}}
+	}
+	var args []string
+	if s.ReadOnlyRootFilesystem != nil && *s.ReadOnlyRootFilesystem {
+		args = append(args, "--read-only")
+	}
+	if s.Capabilities != nil {
+		for _, c := range s.Capabilities.Drop {
+			args = append(args, "--cap-drop", string(c))
+		}
+		for _, c := range s.Capabilities.Add {
+			args = append(args, "--cap-add", string(c))
+		}
+	}
+	if s.AllowPrivilegeEscalation != nil && !*s.AllowPrivilegeEscalation {
+		args = append(args, "--security-opt", "no-new-privileges")
+	}
+	return args
 }
 
 // Run implements Engine.

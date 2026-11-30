@@ -4,13 +4,16 @@ import (
 	"archive/tar"
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/coordinator"
 	"github.com/Yoink-Backup/yoink/internal/offline"
 	"github.com/Yoink-Backup/yoink/internal/procedure"
 	"github.com/Yoink-Backup/yoink/internal/replay"
@@ -516,4 +520,86 @@ func mustJSON(t *testing.T, v any) []byte {
 		t.Fatal(err)
 	}
 	return raw
+}
+
+// A recovery service with a further container, a generated certificate and credential files starts as its Pod does:
+// the server on the target's network, its further container in the server's network namespace with the same data and
+// file directories, the certificate for the service's host, the files rendered from the generated credentials, and
+// the binding the steps receive made of the same credentials.
+func TestAReplayStartsAServicesFurtherContainersCertificatesAndCredentialFiles(t *testing.T) {
+	const ns = "yoink"
+	manifests := "../../procedures/cluster-state/manifests.yaml"
+	objs := platformDeclarations(t, manifests, ns)
+	catalog := namespacedCatalog(t, objs, ns, "cluster-state", "cluster-state-v1", nil)
+	dir := t.TempDir()
+	point := filepath.Join(dir, "point")
+	if err := os.Mkdir(point, 0o700); err != nil || os.WriteFile(filepath.Join(point, "cluster-state.tar"), []byte("stand-in"), 0o600) != nil {
+		t.Fatal(err)
+	}
+	evidence := []procedure.Input{{Path: "/point/cluster-state.tar", Bytes: 8, Digest: fmt.Sprintf("sha256:%x", sha256.Sum256([]byte("stand-in")))}}
+	rp := newRepo(t)
+	ds := repository.DataSet{Cluster: "region-a-cluster", Namespace: ns, Name: "cluster-state"}
+	rp.seal(t, ds, "20261130t040000z", catalog, replay.Captured{Dir: point, Evidence: evidence})
+	f := fixture{point: rp.restore(t, ds, t.TempDir()), decls: manifests, worker: filepath.Join(dir, "yoink"), rp: rp}
+	engine := &fakeEngine{}
+	code, out, _ := f.replay(t, engine, "--keep")
+	report := readReport(t, out)
+	if code != 0 || len(engine.started) != 2 || len(report.Steps) != 2 {
+		t.Fatalf("exit %d, %+v\n%s", code, report, out)
+	}
+	server, etcd := engine.started[0], engine.started[1]
+	// each as the coordinator runs its container: the platform's security context with its runtime's capabilities
+	if !reflect.DeepEqual(server.Security, coordinator.ContainerSecurity(0, []string{"NET_BIND_SERVICE"})) || !reflect.DeepEqual(etcd.Security, coordinator.ContainerSecurity(0, nil)) {
+		t.Fatalf("security: server %+v, further %+v", server.Security, etcd.Security)
+	}
+	for _, step := range engine.runs {
+		if !reflect.DeepEqual(step.Security, coordinator.ContainerSecurity(0, nil)) {
+			t.Fatalf("step %s runs with %+v", step.Name, step.Security)
+		}
+	}
+	if server.Alias != "target-api" || server.Join != "" || etcd.Join != server.Name || etcd.Network != "" || etcd.Alias != "" || etcd.Args[0] != "etcd" {
+		t.Fatalf("server %+v, further container %+v", server, etcd)
+	}
+	mounts := func(c replay.Container) map[string]string {
+		out := map[string]string{}
+		for _, m := range c.Mounts {
+			out[m.Target] = m.Source
+		}
+		return out
+	}
+	sm, em := mounts(server), mounts(etcd)
+	if sm["/var/lib/etcd"] == "" || sm["/var/lib/etcd"] != em["/var/lib/etcd"] || sm["/credentials"] == "" || sm["/credentials"] != em["/credentials"] {
+		t.Fatalf("the containers share no data or file directory: %v %v", sm, em)
+	}
+	read := func(path string) string {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	crt, tokens := read(filepath.Join(sm["/credentials"], "tls.crt")), read(filepath.Join(sm["/credentials"], "tokens.csv"))
+	block, _ := pem.Decode([]byte(crt))
+	if block == nil {
+		t.Fatal("tls.crt holds no certificate")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil || cert.VerifyHostname("target-api") != nil || cert.VerifyHostname("127.0.0.1") != nil {
+		t.Fatalf("the certificate does not name the service's host: %v", err)
+	}
+	if !strings.Contains(read(filepath.Join(sm["/credentials"], "tls.key")), "PRIVATE KEY") {
+		t.Fatal("tls.key holds no key")
+	}
+	// the restore step's binding: the service's address, its token and its certificate as the trust anchor
+	var binding string
+	for _, m := range engine.runs[0].Mounts {
+		if m.Target == "/bindings/targetWriter" {
+			binding = m.Source
+		}
+	}
+	token := read(filepath.Join(binding, "token"))
+	if read(filepath.Join(binding, "server")) != "https://target-api:6443" || read(filepath.Join(binding, "ca.crt")) != crt ||
+		!strings.HasPrefix(tokens, token+",yoink-restore,") {
+		t.Fatalf("the binding differs from the service's credentials")
+	}
 }
