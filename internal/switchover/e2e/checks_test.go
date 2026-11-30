@@ -158,7 +158,7 @@ func managersClean(c *cluster) []string {
 var sqlObject = regexp.MustCompile(`(?i)^\s*(CREATE|ALTER|DROP)\s+(DATABASE|ROLE|USER)\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?"?([A-Za-z0-9_]+)"?`)
 
 // externalWrites are PostgreSQL's schema changes of databases and roles by clients other than the test, by
-// "<DATABASE|ROLE> <name>": each change's verb and client.
+// "<DATABASE|ROLE> <name>": each change's verb, "(refused)" after it when PostgreSQL refused it, and client.
 func externalWrites(ddl []ddlStatement, clients map[string]string) map[string][]string {
 	out := map[string][]string{}
 	for _, s := range ddl {
@@ -171,7 +171,11 @@ func externalWrites(ddl []ddlStatement, clients map[string]string) map[string][]
 		if kind == "USER" {
 			kind = "ROLE"
 		}
-		out[kind+" "+m[3]] = append(out[kind+" "+m[3]], strings.ToUpper(m[1])+" by "+who)
+		verb := strings.ToUpper(m[1])
+		if s.Refused {
+			verb += " (refused)"
+		}
+		out[kind+" "+m[3]] = append(out[kind+" "+m[3]], verb+" by "+who)
 	}
 	return out
 }

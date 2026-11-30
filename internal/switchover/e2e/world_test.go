@@ -73,27 +73,47 @@ func (p *postgres) ready(ctx context.Context) error {
 
 // ddlStatement is one schema change of PostgreSQL's statement log.
 type ddlStatement struct {
-	At     time.Time
-	Client string // the client's address, without its port
-	User   string
-	SQL    string
+	At      time.Time
+	Client  string // the client's address, without its port
+	User    string
+	SQL     string
+	Refused bool // PostgreSQL logged an error for it: it changed nothing
 }
 
-// ddlLine is a statement line of log_line_prefix=%n|%r|%u|%d|: the epoch, the client's host(port), user, database, and
-// the statement as the simple or the extended protocol logs it.
-var ddlLine = regexp.MustCompile(`^(\d+\.\d+)\|([^|(]*)(?:\(\d+\))?\|([^|]*)\|[^|]*\|\s*LOG:\s+(?:statement|execute [^:]*): (.*)$`)
+// ddlLine is a statement line of log_line_prefix=%n|%r|%u|%d|: the epoch, the client's host and port, user, database,
+// and the statement as the simple or the extended protocol logs it.
+var ddlLine = regexp.MustCompile(`^(\d+\.\d+)\|([^|(]*)(\(\d+\))?\|([^|]*)\|[^|]*\|\s*LOG:\s+(?:statement|execute [^:]*): (.*)$`)
+
+// errorLine is an error of one connection, which refuses the statement that connection sent last.
+var errorLine = regexp.MustCompile(`^\d+\.\d+\|([^|]*)\|[^|]*\|[^|]*\|\s*ERROR:`)
 
 // ddl is every schema change since the server started, oldest first.
 func (p *postgres) ddl() []ddlStatement {
+	return schemaChanges(p.l.logs(p.container))
+}
+
+// schemaChanges are the schema changes of a statement log, oldest first, each marked refused when its connection
+// logged an error for it.
+func schemaChanges(log string) []ddlStatement {
 	var out []ddlStatement
-	for _, line := range strings.Split(p.l.logs(p.container), "\n") {
-		m := ddlLine.FindStringSubmatch(strings.TrimSpace(line))
+	last := map[string]int{} // host(port) -> its last statement in out
+	for _, line := range strings.Split(log, "\n") {
+		line = strings.TrimSpace(line)
+		if m := errorLine.FindStringSubmatch(line); m != nil {
+			if i, ok := last[m[1]]; ok {
+				out[i].Refused = true
+				delete(last, m[1])
+			}
+			continue
+		}
+		m := ddlLine.FindStringSubmatch(line)
 		if m == nil {
 			continue
 		}
 		var sec, ms int64
 		_, _ = fmt.Sscanf(m[1], "%d.%d", &sec, &ms)
-		out = append(out, ddlStatement{At: time.Unix(sec, ms*int64(time.Millisecond)), Client: m[2], User: m[3], SQL: m[4]})
+		last[m[2]+m[3]] = len(out)
+		out = append(out, ddlStatement{At: time.Unix(sec, ms*int64(time.Millisecond)), Client: m[2], User: m[4], SQL: m[5]})
 	}
 	return out
 }
