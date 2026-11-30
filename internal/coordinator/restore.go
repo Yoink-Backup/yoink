@@ -63,6 +63,9 @@ type PointDeclarations struct {
 	Run      string
 	Catalog  []byte
 	Evidence []procedure.Input
+	// Outputs are the capture outputs the point's manifest records (repository.OutputsOf), which its restore, verify
+	// and into steps read as $(point.outputs.<name>).
+	Outputs map[string]string
 }
 
 type restoreSpec struct {
@@ -348,7 +351,7 @@ func (r *Runner) ReconcileRestore(ctx context.Context, restore *unstructured.Uns
 				}
 				continue
 			}
-			done, err := r.restoreGroup(ctx, restore, c, catalog, proc, spec, declared.Evidence, outputs, phase.name, g, phase.actions, &status)
+			done, err := r.restoreGroup(ctx, restore, c, catalog, proc, spec, declared, outputs, phase.name, g, phase.actions, &status)
 			if err != nil || !done {
 				return r.restoreError(ctx, restore, status, err)
 			}
@@ -1005,12 +1008,13 @@ func (r *Runner) ensureSecret(ctx context.Context, ns, name string, data map[str
 // restoreGroup releases and observes one group of restore or verify steps in one Job, bound to the target through its
 // profile: steps of one binding (groupSteps).
 func (r *Runner) restoreGroup(ctx context.Context, restore *unstructured.Unstructured, c enrollment.CaptureCatalog, catalog []byte, proc restoreActions,
-	spec restoreSpec, evidence []procedure.Input, outputs targetOutputs, phase string, g stepGroupRange, actions []stepAction, status *restoreStatus) (bool, error) {
+	spec restoreSpec, declared PointDeclarations, outputs targetOutputs, phase string, g stepGroupRange, actions []stepAction, status *restoreStatus) (bool, error) {
 	var profile profileSpec
 	if err := api.Decode(c.Profile.Object, &profile, "spec"); err != nil {
 		return false, err
 	}
-	scalars := map[string]string{}
+	evidence := declared.Evidence
+	scalars := pointOutputScalars(declared.Outputs)
 	for b, binding := range profile.Bindings {
 		if v, ok := outputs.Values[binding.From]; ok {
 			scalars["target."+b] = v
@@ -1265,4 +1269,14 @@ func requestOf(restore *unstructured.Unstructured) restoreSpec {
 	var s restoreSpec
 	_ = api.Decode(restore.Object, &s, "spec")
 	return s
+}
+
+// pointOutputScalars are the scalars of a point's recorded capture outputs, $(point.outputs.<name>), which a restore,
+// verify or into step of the point reads.
+func pointOutputScalars(outputs map[string]string) map[string]string {
+	scalars := make(map[string]string, len(outputs))
+	for name, value := range outputs {
+		scalars["point.outputs."+name] = value
+	}
+	return scalars
 }

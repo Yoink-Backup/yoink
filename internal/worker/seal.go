@@ -31,6 +31,9 @@ type SealInput struct {
 	ObjectSets []ObjectSet
 	// Chain bounds a delta point of a chained procedure, which the manifest records; nil for any other point.
 	Chain *repository.Chain
+	// Outputs are the capture steps' string outputs, which the manifest records for the point's restores
+	// (repository.OutputCheckPrefix); short words only.
+	Outputs map[string]string
 	// Compression is how the seal compresses the point's chunks (chunks.go); the zero value is the default.
 	Compression repository.Compression
 }
@@ -60,6 +63,9 @@ func (j *Job) seal(ctx context.Context, begin broker.BeginAnswer, in SealInput, 
 		if err := in.Chain.Validate(); err != nil {
 			return Sealed{}, at("chain", err)
 		}
+	}
+	if err := repository.ValidateOutputs(in.Outputs); err != nil {
+		return Sealed{}, at("outputs", err)
 	}
 	recipients, err := repository.ParseRecipients(begin.Recipients)
 	if err != nil {
@@ -150,6 +156,9 @@ func (j *Job) seal(ctx context.Context, begin broker.BeginAnswer, in SealInput, 
 	objectSetChecks(sets, m.Checks)
 	if in.Chain != nil {
 		m.Checks[repository.ChainFromCheck], m.Checks[repository.ChainToCheck] = in.Chain.From, in.Chain.To
+	}
+	for name, value := range in.Outputs {
+		m.Checks[repository.OutputCheckPrefix+name] = value
 	}
 	m.Checks[repository.ChunksCheck] = repository.Digest(chunkIndex)
 	m.Checks["compression"] = compression.String()

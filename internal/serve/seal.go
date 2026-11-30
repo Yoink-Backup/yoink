@@ -42,6 +42,10 @@ func sealPoint(ctx context.Context, job *worker.Job, backup, point, dir string) 
 	if err != nil {
 		return err
 	}
+	outputs, err := sealOutputs(dir)
+	if err != nil {
+		return err
+	}
 	// the compression the coordinator chose for the run (coordinator.sealCompression)
 	var compression repository.Compression
 	raw, err = os.ReadFile(filepath.Join(dir, "compression.json"))
@@ -51,7 +55,7 @@ func sealPoint(ctx context.Context, job *worker.Job, backup, point, dir string) 
 	if err := json.Unmarshal(raw, &compression); err != nil {
 		return fmt.Errorf("compression.json: %w", err)
 	}
-	sealed, sealErr := job.Seal(ctx, worker.SealInput{Backup: backup, Point: point, Catalog: catalog, Evidence: evidence, ObjectSets: sets, Chain: chain, Compression: compression})
+	sealed, sealErr := job.Seal(ctx, worker.SealInput{Backup: backup, Point: point, Catalog: catalog, Evidence: evidence, ObjectSets: sets, Chain: chain, Outputs: outputs, Compression: compression})
 	var report api.StepReport
 	if sealErr != nil {
 		report = failedReport(sealErr)
@@ -78,6 +82,22 @@ func sealChain(dir string) (*repository.Chain, error) {
 		return nil, fmt.Errorf("chain.json: %w", err)
 	}
 	return &chain, nil
+}
+
+// sealOutputs reads the capture outputs the manifest records (outputs.json, absent when the capture reported none).
+func sealOutputs(dir string) (map[string]string, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, "outputs.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var outputs map[string]string
+	if err := json.Unmarshal(raw, &outputs); err != nil {
+		return nil, fmt.Errorf("outputs.json: %w", err)
+	}
+	return outputs, nil
 }
 
 // sealObjectSets reads the seal's object sets (coordinator.SealObjectSet, objectsets.json, absent without any) and each

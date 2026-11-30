@@ -77,6 +77,17 @@ func TestADeltaPointContinuesWhereTheNewestPointEndsAndItsSealRecordsItsBounds(t
 	}
 }
 
+// The seal hands the capture's string outputs to the manifest (outputs.json), which the point's restores read.
+func TestTheSealRecordsTheCapturesOutputs(t *testing.T) {
+	e, runner := chainedEnv(t, chains{"": {Previous: &broker.ChainLink{Run: "20261127t120000z", From: "0", To: "1000"}}})
+	captureChained(t, e, runner, "1000", "1000", "2000")
+	s := e.status()
+	seal, err := e.kube.CoreV1().ConfigMaps("shop").Get(t.Context(), s.Steps[1].Job, metav1.GetOptions{})
+	if err != nil || seal.Data["outputs.json"] != `{"from":"1000","to":"2000"}` {
+		t.Fatalf("the seal records the capture's outputs: %v %q", err, seal.Data["outputs.json"])
+	}
+}
+
 func TestADeltaPointThatDoesNotStartWhereTheNewestEndsFailsLoudly(t *testing.T) {
 	e, runner := chainedEnv(t, chains{"": {Previous: &broker.ChainLink{Run: "20261127t120000z", From: "0", To: "1000"}}})
 	captureChained(t, e, runner, "1000", "900", "2000")
