@@ -4,8 +4,9 @@ as one archive and restored in dependency order into an empty API server.
   capture [--exclude|--include <group>/<resource>|*/<resource>]... [--force-include <group>/<resource>[@<owner category>]]...
       writes the archive to standard output: every object of every listable resource the API server stores itself
       (aggregated APIs are left out), each as objects/<group>/<resource>/<namespace>/<name>.json without its
-      managedFields and resourceVersion, then index.json with the resources' kinds, scopes and categories, what was left
-      out and why, and each file's size and SHA-256. Left out are the platform's resources (DEFAULT_EXCLUDE, plus
+      managedFields, resourceVersion and status (but for a resource --keep-status <group>/<resource> names), then
+      index.json with the resources' kinds, scopes and categories, what was left out and why, and each file's size and
+      SHA-256. Left out are the platform's resources (DEFAULT_EXCLUDE, plus
       --exclude, minus --include), objects controllers make again, and what a namespace's operators exclude for their
       own namespace (the annotation or label EXCLUDE_KEY, see Exclusions) unless --force-include names it. Lists are
       paginated, consistent reads (no resourceVersion, so the API server serves them from its watch cache where it can),
@@ -81,6 +82,9 @@ DEFAULT_EXCLUDE = frozenset(
         "cert-manager.io/certificaterequests",
         "acme.cert-manager.io/orders",
         "acme.cert-manager.io/challenges",
+        # Yoink!'s own runs: their history lies in the repositories, and a restored run would run again
+        "backup.yoink-backup.org/backups",
+        "backup.yoink-backup.org/restores",
     }
 )
 # the controllers that write Endpoints and EndpointSlices of Services with a selector
@@ -344,7 +348,13 @@ def namespace_rules(namespaces: list[dict[str, Any]]) -> dict[str, set[str]]:
 
 
 def capture(
-    api: API, exclude: set[str], include: set[str], force: list[ForceInclude], page_size: int, out: IO[bytes]
+    api: API,
+    exclude: set[str],
+    include: set[str],
+    force: list[ForceInclude],
+    page_size: int,
+    out: IO[bytes],
+    keep_status: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     started = int(time.time())
     discovered = discover(api)
@@ -376,9 +386,12 @@ def capture(
                 if why:
                     left[why].append(object_path(res, obj).removeprefix(OBJECTS).removesuffix(".json"))
                     continue
-                # what changes with every write, not with the object's content
+                # what changes with every write, not with the object's content: a restore sets no status, so the
+                # point keeps one only for a resource --keep-status names
                 obj["metadata"].pop("managedFields", None)
                 obj["metadata"].pop("resourceVersion", None)
+                if res.key not in keep_status:
+                    obj.pop("status", None)
                 objects.append(obj)
             res.count = len(objects)
             for obj in sorted(objects, key=lambda o: object_path(res, o)):
@@ -829,6 +842,7 @@ def main(argv: list[str], stdin: IO[bytes], stdout: IO[bytes], environ: dict[str
             command.add_argument("--include", action="append", default=[])
             command.add_argument("--force-include", action="append", default=[], type=parse_force_include)
             command.add_argument("--page-size", type=int, default=500)
+            command.add_argument("--keep-status", action="append", default=[])
         if name == "restore":
             command.add_argument("--namespace", action="append", default=[])
         if name == "verify":
@@ -841,7 +855,9 @@ def main(argv: list[str], stdin: IO[bytes], stdout: IO[bytes], environ: dict[str
     if args.ready_timeout:
         wait_ready(api, args.ready_timeout)
     if args.command == "capture":
-        index = capture(api, set(args.exclude), set(args.include), args.force_include, args.page_size, stdout)
+        index = capture(
+            api, set(args.exclude), set(args.include), args.force_include, args.page_size, stdout, frozenset(args.keep_status)
+        )
         print(f"captured {len(index['objects'])} objects of {len(index['resources'])} resources", file=sys.stderr)
         print(f"left out: {json.dumps(index['excluded'], sort_keys=True)}", file=sys.stderr)
         return
