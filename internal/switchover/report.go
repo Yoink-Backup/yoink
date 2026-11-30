@@ -106,7 +106,7 @@ func Report(b *Bundle) PlanReport {
 			r.Data = append(r.Data, "unmapped source data sets: "+p.Data.Unmapped)
 		}
 	}
-	for _, phase := range append(append([]string{}, Phases...), "retire", "rollback") {
+	for _, phase := range append(append([]string{}, Phases...), "retire", "rollback", "discard") {
 		steps := PhaseSteps(b.Plan, phase)
 		if len(steps) == 0 {
 			continue

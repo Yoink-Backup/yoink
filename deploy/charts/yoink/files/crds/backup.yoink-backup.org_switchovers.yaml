@@ -1,0 +1,175 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: switchovers.backup.yoink-backup.org
+spec:
+  group: backup.yoink-backup.org
+  names:
+    kind: Switchover
+    listKind: SwitchoverList
+    plural: switchovers
+    singular: switchover
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.mode
+      name: Mode
+      type: string
+    - jsonPath: .spec.source
+      name: Source
+      type: string
+    - jsonPath: .spec.target
+      name: Target
+      type: string
+    - jsonPath: .spec.outcome
+      name: Outcome
+      type: string
+    name: v1alpha2
+    schema:
+      openAPIV3Schema:
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              ended:
+                format: date-time
+                type: string
+              mode:
+                enum:
+                - fresh
+                - adopt
+                type: string
+              outcome:
+                maxLength: 32
+                type: string
+              phases:
+                items:
+                  properties:
+                    name:
+                      maxLength: 32
+                      type: string
+                    state:
+                      maxLength: 32
+                      type: string
+                    steps:
+                      items:
+                        properties:
+                          action:
+                            maxLength: 253
+                            type: string
+                          attempts:
+                            minimum: 0
+                            type: integer
+                          confirmations:
+                            items:
+                              properties:
+                                at:
+                                  format: date-time
+                                  type: string
+                                by:
+                                  maxLength: 256
+                                  type: string
+                                point:
+                                  description: before, after or step.
+                                  maxLength: 16
+                                  type: string
+                              required:
+                              - at
+                              - by
+                              - point
+                              type: object
+                            maxItems: 4
+                            type: array
+                          error:
+                            maxLength: 4096
+                            type: string
+                          name:
+                            maxLength: 63
+                            type: string
+                          outputs:
+                            additionalProperties:
+                              maxLength: 8192
+                              type: string
+                            description: Its plain outputs.
+                            maxProperties: 16
+                            type: object
+                          state:
+                            maxLength: 32
+                            type: string
+                          type:
+                            maxLength: 32
+                            type: string
+                        required:
+                        - name
+                        - state
+                        - type
+                        type: object
+                      maxItems: 32
+                      type: array
+                  required:
+                  - name
+                  - state
+                  type: object
+                maxItems: 10
+                type: array
+              plan:
+                maxLength: 253
+                type: string
+              planDigest:
+                maxLength: 71
+                type: string
+              points:
+                additionalProperties:
+                  type: string
+                description: The points the run took, by data set.
+                maxProperties: 256
+                type: object
+              runBy:
+                description: The person who ran it, as the workstation names them.
+                maxLength: 256
+                type: string
+              runID:
+                maxLength: 64
+                type: string
+              source:
+                maxLength: 63
+                type: string
+              started:
+                format: date-time
+                type: string
+              target:
+                maxLength: 63
+                type: string
+            required:
+            - mode
+            - outcome
+            - plan
+            - runID
+            - source
+            - target
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources: {}
