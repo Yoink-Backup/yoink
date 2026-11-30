@@ -1,0 +1,698 @@
+# The switchover actions for Argo CD (README.md): cluster-scoped, so that every SwitchoverPlan can name them. They read
+# Argo CD's Applications and write its cluster Secrets through the Kubernetes API of the cluster Argo CD runs in, with
+# argo_cd.py and the shared kube.py (procedures/switchover/kubernetes) in the upstream Python image by digest, signed in
+# with bindings of the format kubernetes-api (procedures/cluster-state/manifests.yaml).
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverAction
+metadata:
+  name: argo-await-synced
+spec:
+  description: >-
+    Waits until every named Application (or every one the selector matches, all of the namespace when neither is
+    given) is synced, at the revision when one is given, has the health and runs no operation. failOn [pendingPrune]
+    fails at once when an Application would prune a resource. Reads only.
+  runtimeRef: {kind: ClusterBackupRuntime, name: switchover-argo-cd}
+  parameters:
+    namespace: {type: string, default: argocd, description: Argo CD's namespace}
+    applications: {type: list, default: [], description: The Applications' names}
+    selector: {type: string, default: "", description: A label selector of Applications}
+    revision: {type: string, default: "", description: The commit every Application must be synced to (a prefix)}
+    health: {type: string, default: Healthy, description: The health every Application must report; empty for any}
+    failOn: {type: list, default: [], description: "[pendingPrune] fails when an Application would prune a resource"}
+    timeout: {type: string, default: 10m}
+  bindings:
+    api: {formatRef: kubernetes-api}
+  run:
+    exec: [python3, /procedure/argo_cd.py, await-synced, --credentials, /bindings/api, --namespace, $(parameters.namespace),
+           --application, '$(parameters.applications[*])', --selector, $(parameters.selector), --revision,
+           $(parameters.revision), --health, $(parameters.health), --fail-on, '$(parameters.failOn[*])', --timeout,
+           $(parameters.timeout)]
+  check:
+    exec: [python3, /procedure/argo_cd.py, await-synced, --credentials, /bindings/api, --namespace, $(parameters.namespace),
+           --application, '$(parameters.applications[*])', --selector, $(parameters.selector), --revision,
+           $(parameters.revision), --health, $(parameters.health), --fail-on, '$(parameters.failOn[*])', --timeout, 0s]
+  outputs:
+    - {name: summary, path: /work/out/summary.json}
+  idempotent: true
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverAction
+metadata:
+  name: argo-diff-gate
+spec:
+  description: >-
+    Argo CD's own diff of each Application against the live cluster (status.resources), taken while its automated
+    sync is still held. Fails on any resource that a sync would prune, create anew or recreate (Replace or Force) and
+    that is protected: of a protected kind, of a protected category (the binding class), or carrying the stamp label
+    of the restore. Lists every other difference for the confirmation. The Applications' destination is the cluster
+    of the binding. Reads only.
+  runtimeRef: {kind: ClusterBackupRuntime, name: switchover-argo-cd}
+  parameters:
+    namespace: {type: string, default: argocd}
+    applications: {type: list, default: []}
+    selector: {type: string, default: ""}
+    stampLabel: {type: string, default: yoink-backup.org/switchover, description: The label the restore stamps objects with}
+    protectedCategories: {type: list, default: [managed, composite, claim], description: Categories of the binding class}
+    protectedKinds:
+      type: list
+      default: [core/PersistentVolume]
+      description: <group>/<Kind> globs of further protected kinds, such as those of the identity class
+  bindings:
+    api: {formatRef: kubernetes-api}
+  run:
+    exec: [python3, /procedure/argo_cd.py, diff-gate, --credentials, /bindings/api, --namespace, $(parameters.namespace),
+           --application, '$(parameters.applications[*])', --selector, $(parameters.selector), --stamp-label,
+           $(parameters.stampLabel), --protected-category, '$(parameters.protectedCategories[*])', --protected-kind,
+           '$(parameters.protectedKinds[*])']
+  check:
+    exec: [python3, /procedure/argo_cd.py, diff-gate, --credentials, /bindings/api, --namespace, $(parameters.namespace),
+           --application, '$(parameters.applications[*])', --selector, $(parameters.selector), --stamp-label,
+           $(parameters.stampLabel), --protected-category, '$(parameters.protectedCategories[*])', --protected-kind,
+           '$(parameters.protectedKinds[*])']
+  outputs:
+    - {name: summary, path: /work/out/summary.json}
+  idempotent: true
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverAction
+metadata:
+  name: argo-register-cluster
+spec:
+  description: >-
+    Registers the cluster of the binding cluster as a destination of the Argo CD of the binding hub: a Secret of type
+    cluster in Argo CD's namespace with the cluster's name, server, token and CA, as Argo CD documents declarative
+    clusters. Refuses a Secret of that name that a configuration manager tracks. Undo deletes the Secret, or puts back
+    the one it replaced, from the record.
+  runtimeRef: {kind: ClusterBackupRuntime, name: switchover-argo-cd}
+  parameters:
+    namespace: {type: string, default: argocd}
+    name: {type: string, description: The cluster's name in Argo CD}
+    secret: {type: string, default: "", description: "The Secret's name; cluster-<name> when empty"}
+    project: {type: string, default: "", description: The project the cluster is scoped to; none when empty}
+    labels: {type: list, default: [], description: "<key>=<value> labels for ApplicationSet cluster generators"}
+  bindings:
+    hub: {formatRef: kubernetes-api}
+    cluster: {formatRef: kubernetes-api}
+  run:
+    exec: [python3, /procedure/argo_cd.py, register-cluster, run, --credentials, /bindings/hub, --cluster, /bindings/cluster,
+           --namespace, $(parameters.namespace), --name, $(parameters.name), --secret, $(parameters.secret), --project,
+           $(parameters.project), --label, '$(parameters.labels[*])']
+  check:
+    exec: [python3, /procedure/argo_cd.py, register-cluster, check, --credentials, /bindings/hub, --cluster, /bindings/cluster,
+           --namespace, $(parameters.namespace), --name, $(parameters.name), --secret, $(parameters.secret), --project,
+           $(parameters.project), --label, '$(parameters.labels[*])']
+  undo:
+    exec: [python3, /procedure/argo_cd.py, register-cluster, undo, --credentials, /bindings/hub]
+  outputs:
+    - {name: summary, path: /work/out/summary.json}
+  idempotent: true
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ClusterBackupRuntime
+metadata:
+  name: switchover-argo-cd
+spec:
+  image:
+    platform: linux/amd64
+    # python:3.15.2-slim-trixie, the image of the cluster-state procedure
+    digest: sha256:3c5426211a36454d7a58b31e306cfefaac2c63b016e9f1a067b652ec602a4d15
+    sources:
+      - registry: docker.io/library/python
+      - recoveryBundle: true
+  files:
+    mountPath: /procedure
+    items:
+      kube.py: |
+        """What the switchover actions that read or write a Kubernetes API share (procedures/switchover/README.md): the API server
+        of a binding of the format kubernetes-api, resources by <group>/<resource>, field paths, durations, waiting with a
+        deadline, and the files an action leaves for the switchover: its summary (/work/out/summary.json) and the record its
+        undo reads (/work/record.json). Standard library only; every runtime of procedures/switchover that drives a
+        Kubernetes API carries a copy of this file beside its own script."""
+
+        # the API server is a binding's https URL
+        # ruff: noqa: S310
+        # a script of a runtime, not a package
+        # ruff: noqa: INP001
+
+        from __future__ import annotations
+
+        import json
+        import re
+        import ssl
+        import sys
+        import time
+        import urllib.error
+        import urllib.request
+        from dataclasses import dataclass, field
+        from pathlib import Path
+        from typing import TYPE_CHECKING, Any
+        from urllib.parse import quote, urlencode
+
+        if TYPE_CHECKING:
+            from collections.abc import Callable, Iterator
+
+        CORE = "core"
+        TIMEOUT = 60
+        SUMMARY = Path("/work/out/summary.json")
+        RECORD = Path("/work/record.json")
+        NOT_FOUND, CONFLICT = 404, 409
+
+
+        class APIError(Exception):
+            def __init__(self, status: int, reason: str) -> None:
+                super().__init__(f"{status} {reason}")
+                self.status, self.reason = status, reason
+
+
+        @dataclass
+        class Resource:
+            group: str
+            version: str
+            resource: str
+            kind: str
+            namespaced: bool
+            categories: list[str] = field(default_factory=list)
+
+            @property
+            def key(self) -> str:
+                return f"{self.group or CORE}/{self.resource}"
+
+            @property
+            def api_version(self) -> str:
+                return f"{self.group}/{self.version}" if self.group else self.version
+
+            def path(self, namespace: str = "", name: str = "") -> str:
+                base = f"/apis/{self.group}/{self.version}" if self.group else f"/api/{self.version}"
+                if self.namespaced and namespace:
+                    base += f"/namespaces/{quote(namespace, safe='')}"
+                base += f"/{self.resource}"
+                return base + (f"/{quote(name, safe='')}" if name else "")
+
+
+        class API:
+            """A Kubernetes API server, signed in to with a bearer token."""
+
+            def __init__(self, server: str, token: str, ca_file: str | None) -> None:
+                self.server, self.token = server.rstrip("/"), token
+                self.context = ssl.create_default_context(cafile=ca_file) if ca_file else ssl.create_default_context()
+                self.resources: list[Resource] | None = None
+
+            @classmethod
+            def from_binding(cls, directory: str) -> API:
+                """The API server of a binding's directory: the files server, token and optionally ca.crt."""
+                d = Path(directory)
+                server = (d / "server").read_text(encoding="utf-8").strip()
+                token = (d / "token").read_text(encoding="utf-8").strip()
+                ca = d / "ca.crt"
+                return cls(server, token, str(ca) if ca.is_file() else None)
+
+            def request(self, method: str, path: str, body: Any = None, content_type: str = "application/json") -> Any:
+                data = json.dumps(body).encode() if body is not None else None
+                headers = {"Authorization": f"Bearer {self.token}", "Accept": "application/json"}
+                if data is not None:
+                    headers["Content-Type"] = content_type
+                req = urllib.request.Request(self.server + path, data=data, headers=headers, method=method)
+                try:
+                    with urllib.request.urlopen(req, timeout=TIMEOUT, context=self.context) as answer:
+                        return json.loads(answer.read() or b"{}")
+                except urllib.error.HTTPError as e:
+                    # the answer's message only: it names the object and the reason, never the object's data
+                    try:
+                        reason = json.loads(e.read()).get("message", e.reason)
+                    except ValueError:
+                        reason = str(e.reason)
+                    raise APIError(e.code, reason) from None
+
+            def get(self, path: str) -> Any:
+                return self.request("GET", path)
+
+            def find(self, path: str) -> dict[str, Any] | None:
+                """The object at path, None when it does not exist."""
+                try:
+                    obj: dict[str, Any] = self.get(path)
+                except APIError as e:
+                    if e.status == NOT_FOUND:
+                        return None
+                    raise
+                return obj
+
+            def list_objects(self, res: Resource, namespace: str = "", selector: str = "") -> list[dict[str, Any]]:
+                """Every object of a resource, in one namespace or all, paginated, matching a label selector."""
+                items: list[dict[str, Any]] = []
+                token = ""
+                while True:
+                    query = {"limit": "500"} | ({"continue": token} if token else {}) | ({"labelSelector": selector} if selector else {})
+                    page = self.get(res.path(namespace) + "?" + urlencode(query))
+                    for item in page.get("items") or []:
+                        item.setdefault("apiVersion", res.api_version)
+                        item.setdefault("kind", res.kind)
+                        items.append(item)
+                    token = (page.get("metadata") or {}).get("continue") or ""
+                    if not token:
+                        return items
+
+            def discover(self) -> list[Resource]:
+                """The resources the API server serves, in each group's preferred version."""
+                if self.resources is not None:
+                    return self.resources
+                versions = [("", "v1")]
+                versions += [(g["name"], g["preferredVersion"]["version"]) for g in self.get("/apis").get("groups") or []]
+                found: list[Resource] = []
+                for group, version in versions:
+                    path = f"/apis/{group}/{version}" if group else "/api/v1"
+                    try:
+                        listing = self.get(path)
+                    except APIError:
+                        continue  # an aggregated API whose server is down serves nothing
+                    for r in listing.get("resources") or []:
+                        if "/" in r["name"]:
+                            continue
+                        found.append(Resource(group, version, r["name"], r["kind"], r["namespaced"], list(r.get("categories") or [])))
+                self.resources = found
+                return found
+
+            def resource(self, spec: str) -> Resource:
+                """A resource by <group>/<resource> (core/<resource> for the core group), by <group>/<Kind>, or by a bare
+                resource or kind of the core group."""
+                group, _, name = spec.rpartition("/")
+                group = "" if group in {"", CORE} else group
+                for r in self.discover():
+                    if r.group == group and name in {r.resource, r.kind}:
+                        return r
+                raise SystemExit(f"the API server serves no resource {spec}")
+
+            def resource_of(self, api_version: str, kind: str) -> Resource:
+                """The resource of an object's apiVersion and kind, in that version."""
+                group, _, version = api_version.rpartition("/")
+                for r in self.discover():
+                    if r.group == group and r.kind == kind:
+                        return Resource(group, version, r.resource, kind, r.namespaced, r.categories)
+                raise SystemExit(f"the API server serves no kind {kind} of {api_version}")
+
+
+        def object_name(obj: dict[str, Any]) -> str:
+            """<group>/<Kind> <namespace>/<name>, the name an action's summary gives an object."""
+            group = obj.get("apiVersion", "").rpartition("/")[0] or CORE
+            meta = obj.get("metadata") or {}
+            ns = meta.get("namespace")
+            return f"{group}/{obj.get('kind', '')} " + (f"{ns}/" if ns else "") + str(meta.get("name", ""))
+
+
+        # ---- field paths ----
+
+        _STEP = re.compile(r"\[([^\]]*)\]|([^.\[\]]+)")
+
+
+        def split_path(path: str) -> list[str]:
+            """A field path's keys: dots separate them, and a key that holds dots goes in brackets, as in
+            metadata.annotations[example.org/name]; an index of a list is a number."""
+            return [m.group(1) if m.group(1) is not None else m.group(2) for m in _STEP.finditer(path)]
+
+
+        def lookup(obj: Any, path: str) -> tuple[bool, Any]:
+            """Whether the field exists, and its value."""
+            for key in split_path(path):
+                if isinstance(obj, dict) and key in obj:
+                    obj = obj[key]
+                elif isinstance(obj, list) and key.isdigit() and int(key) < len(obj):
+                    obj = obj[int(key)]
+                else:
+                    return False, None
+            return True, obj
+
+
+        def as_text(value: Any) -> str:
+            """A field's value as a parameter compares it: a string as it is, anything else as JSON."""
+            return value if isinstance(value, str) else json.dumps(value, sort_keys=True)
+
+
+        def condition(obj: dict[str, Any], kind: str) -> dict[str, Any] | None:
+            """The condition of a type in status.conditions."""
+            for c in (obj.get("status") or {}).get("conditions") or []:
+                if isinstance(c, dict) and c.get("type") == kind:
+                    return c
+            return None
+
+
+        # ---- durations and waiting ----
+
+        _DURATION = re.compile(r"(\d+(?:\.\d+)?)(ms|s|m|h)")
+        _UNITS = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
+
+
+        def duration(text: str) -> float:
+            """Seconds of a duration as Kubernetes and Go write it: 90s, 15m, 1h30m, 0s."""
+            if text in {"0", ""}:
+                return 0.0
+            parts = _DURATION.findall(text)
+            if not parts or "".join(n + u for n, u in parts) != text:
+                raise SystemExit(f"not a duration: {text!r} (write it as 30s, 15m or 1h30m)")
+            return sum(float(n) * _UNITS[u] for n, u in parts)
+
+
+        def wait[T](timeout: float, attempt: Callable[[], tuple[bool, T]], interval: float = 2.0) -> tuple[bool, T]:
+            """Runs attempt until it reports done or the timeout passes, at least once; returns whether it was done and its
+            last result. An API that does not answer counts as not done until the deadline."""
+            deadline = time.monotonic() + timeout
+            while True:
+                done, result = attempt()
+                if done or time.monotonic() >= deadline:
+                    return done, result
+                time.sleep(min(interval, max(deadline - time.monotonic(), 0.0)))
+
+
+        # ---- the files an action leaves ----
+
+
+        def write_json(path: Path, value: Any) -> None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+        def write_record(value: Any) -> None:
+            """The record of what a run is about to change, for its undo."""
+            write_json(RECORD, value)
+
+
+        def read_record() -> dict[str, Any]:
+            """The record a run left for its undo."""
+            path = RECORD
+            if not path.is_file():
+                raise SystemExit(f"no record at {path}: the run did not get as far as changing anything")
+            record: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+            return record
+
+
+        def finish(summary: dict[str, Any], *, ok: bool) -> int:
+            """Writes the summary, prints it and returns the exit code: 0 when ok."""
+            summary["ok"] = ok
+            write_json(SUMMARY, summary)
+            json.dump(summary, sys.stdout, indent=2, sort_keys=True)
+            sys.stdout.write("\n")
+            return 0 if ok else 1
+
+
+        def manifests(text: str) -> Iterator[dict[str, Any]]:
+            """The objects of a manifest in JSON: one object, an array of objects or a List."""
+            try:
+                doc = json.loads(text)
+            except ValueError as e:
+                raise SystemExit(f"the manifest is not JSON (write YAML as JSON): {e}") from None
+            docs = doc if isinstance(doc, list) else [doc]
+            for d in docs:
+                if not isinstance(d, dict):
+                    raise SystemExit("every object of the manifest is a JSON object")
+                if d.get("kind", "").endswith("List") and isinstance(d.get("items"), list):
+                    yield from manifests(json.dumps(d["items"]))
+                elif d:
+                    yield d
+      argo_cd.py: |
+        """The switchover actions of procedures/switchover/argo-cd (manifests.yaml), which read Argo CD's Applications and register
+        clusters with it through the Kubernetes API of the cluster Argo CD runs in, signed in to with a binding of the format
+        kubernetes-api (--credentials <directory>).
+
+          await-synced --credentials <dir> --namespace <ns> [--application <name>...] [--selector <s>] [--revision <sha>]
+                       [--health <status>] [--fail-on pendingPrune] --timeout <duration>
+              waits until every named or selected Application is synced (at the revision, when one is given), has the health
+              and runs no operation; with --fail-on pendingPrune it fails at once when an Application would prune a resource
+          diff-gate --credentials <dir> --namespace <ns> [--application <name>...] [--selector <s>] --stamp-label <key>
+                    [--protected-category <c>...] [--protected-kind <group>/<Kind>...]
+              Argo CD's own diff of each Application against the live cluster (status.resources): fails on any resource of a
+              protected class that a sync would prune, delete or recreate, and prints every other difference
+          register-cluster run|check|undo --credentials <dir> --cluster <dir> --namespace <ns> --name <name>
+                           [--secret <name>] [--project <p>] [--label <key>=<value>...]
+              registers the cluster of the binding --cluster names as a destination of Argo CD: a Secret of type cluster in
+              Argo CD's namespace with the cluster's server, token and CA; undo deletes it or puts back what it replaced
+
+        Each writes its summary to /work/out/summary.json and exits 1 when what it checks or waits for did not hold."""
+
+        # a script of a runtime, not a package
+        # ruff: noqa: INP001
+
+        from __future__ import annotations
+
+        import argparse
+        import base64
+        import fnmatch
+        import json
+        import sys
+        from pathlib import Path
+        from typing import Any
+
+        from kube import API, NOT_FOUND, APIError, Resource, duration, finish, read_record, wait, write_record
+
+        APPLICATIONS = "argoproj.io/applications"
+        CLUSTER_SECRET = "argocd.argoproj.io/secret-type"  # noqa: S105 (a label key)
+        RECREATING_OPTIONS = ("Replace=true", "Force=true")
+        MANAGED_KEYS = ("argocd.argoproj.io/tracking-id", "argocd.argoproj.io/instance", "kustomize.toolkit.fluxcd.io/name")
+
+
+        def applications(api: API, args: argparse.Namespace) -> list[dict[str, Any]]:
+            res = api.resource(APPLICATIONS)
+            if not args.application:
+                return api.list_objects(res, args.namespace, args.selector)
+            found = []
+            for name in args.application:
+                app = api.find(res.path(args.namespace, name))
+                found.append(app or {"metadata": {"name": name, "namespace": args.namespace}, "missing": True})
+            return found
+
+
+        # ---- await-synced ----
+
+
+        def app_state(app: dict[str, Any], revision: str, health: str) -> str | None:
+            """Why an Application is not synced and healthy yet, None when it is."""
+            if app.get("missing"):
+                return "no such Application"
+            status = app.get("status") or {}
+            sync, operation = status.get("sync") or {}, status.get("operationState") or {}
+            if operation.get("phase") == "Running":
+                return "an operation is running"
+            if sync.get("status") != "Synced":
+                return f"sync status {sync.get('status', 'unknown')}"
+            if revision and not str(sync.get("revision", "")).startswith(revision):
+                return f"synced to {sync.get('revision')}, not {revision}"
+            got = (status.get("health") or {}).get("status", "Unknown")
+            if health and got != health:
+                return f"health {got}"
+            return None
+
+
+        def pruning(app: dict[str, Any]) -> list[str]:
+            return [resource_name(r) for r in (app.get("status") or {}).get("resources") or [] if r.get("requiresPruning")]
+
+
+        def resource_name(r: dict[str, Any]) -> str:
+            ns = r.get("namespace")
+            return f"{r.get('group') or 'core'}/{r.get('kind')} " + (f"{ns}/" if ns else "") + str(r.get("name"))
+
+
+        def await_synced(api: API, args: argparse.Namespace) -> int:
+            prune_fails = "pendingPrune" in args.fail_on
+
+            def attempt() -> tuple[bool, tuple[dict[str, str], dict[str, list[str]]]]:
+                apps = applications(api, args)
+                states = {a["metadata"]["name"]: app_state(a, args.revision, args.health) or "synced" for a in apps}
+                prunes = {a["metadata"]["name"]: p for a in apps if prune_fails and (p := pruning(a))}
+                done = bool(states) and all(s == "synced" for s in states.values())
+                return done or bool(prunes), (states, prunes)
+
+            done, (states, prunes) = wait(duration(args.timeout), attempt)
+            summary = {"action": "argo-await-synced", "applications": states or {"(none)": "no Application matches"}}
+            if prunes:
+                summary["pendingPrune"] = prunes
+            return finish(summary, ok=done and not prunes)
+
+
+        # ---- diff-gate ----
+
+
+        class Protection:
+            """What the gate protects: kinds by <group>/<Kind> glob, kinds of protected categories, and stamped objects."""
+
+            def __init__(self, api: API, args: argparse.Namespace) -> None:
+                self.api, self.stamp, self.kinds = api, args.stamp_label, args.protected_kind
+                self.categories = set(args.protected_category)
+                self.by_kind: dict[tuple[str, str], Resource] = {(r.group, r.kind): r for r in api.discover()}
+
+            def resource(self, r: dict[str, Any]) -> Resource | None:
+                return self.by_kind.get((r.get("group") or "", r.get("kind") or ""))
+
+            def live(self, r: dict[str, Any]) -> dict[str, Any] | None:
+                res = self.resource(r)
+                return self.api.find(res.path(r.get("namespace") or "", r.get("name") or "")) if res else None
+
+            def why(self, r: dict[str, Any]) -> str | None:
+                """Why a resource is protected, None when it is not."""
+                kind = f"{r.get('group') or 'core'}/{r.get('kind')}"
+                if any(fnmatch.fnmatchcase(kind, k) for k in self.kinds):
+                    return f"kind {kind}"
+                res = self.resource(r)
+                if res and self.categories & set(res.categories):
+                    return "category " + ",".join(sorted(self.categories & set(res.categories)))
+                live = self.live(r)
+                if live and self.stamp in ((live.get("metadata") or {}).get("labels") or {}):
+                    return f"stamped {self.stamp}"
+                return None
+
+
+        def sync_options(app: dict[str, Any], live: dict[str, Any] | None) -> list[str]:
+            options = list(((app.get("spec") or {}).get("syncPolicy") or {}).get("syncOptions") or [])
+            annotation = ((live or {}).get("metadata") or {}).get("annotations", {}).get("argocd.argoproj.io/sync-options", "")
+            return options + [o.strip() for o in annotation.split(",") if o.strip()]
+
+
+        def change(app: dict[str, Any], r: dict[str, Any], protection: Protection) -> str | None:
+            """What a sync would do to a resource that destroys it or makes it anew, None for anything else."""
+            if r.get("requiresPruning"):
+                return "pruned"
+            if r.get("status") != "OutOfSync":
+                return None
+            if (r.get("health") or {}).get("status") == "Missing":
+                return "created anew"
+            if any(o in sync_options(app, protection.live(r)) for o in RECREATING_OPTIONS):
+                return "recreated (Replace or Force)"
+            return None
+
+
+        def diff_gate(api: API, args: argparse.Namespace) -> int:
+            protection = Protection(api, args)
+            blocked: dict[str, dict[str, str]] = {}
+            differences: dict[str, dict[str, str]] = {}
+            for app in applications(api, args):
+                name = app["metadata"]["name"]
+                if app.get("missing"):
+                    blocked.setdefault(name, {})["(Application)"] = "no such Application"
+                    continue
+                for r in (app.get("status") or {}).get("resources") or []:
+                    what = change(app, r, protection)
+                    reason = protection.why(r) if what else None
+                    if what and reason:
+                        blocked.setdefault(name, {})[resource_name(r)] = f"would be {what}, protected by {reason}"
+                    elif what or r.get("status") == "OutOfSync":
+                        differences.setdefault(name, {})[resource_name(r)] = f"would be {what}" if what else "out of sync"
+            summary = {"action": "argo-diff-gate", "blocked": blocked, "differences": differences}
+            return finish(summary, ok=not blocked)
+
+
+        # ---- register-cluster ----
+
+
+        def cluster_secret(args: argparse.Namespace) -> dict[str, Any]:
+            binding = Path(args.cluster)
+            server = (binding / "server").read_text(encoding="utf-8").strip()
+            token = (binding / "token").read_text(encoding="utf-8").strip()
+            ca = binding / "ca.crt"
+            tls = {"caData": base64.b64encode(ca.read_bytes()).decode()} if ca.is_file() else {}
+            labels = {CLUSTER_SECRET: "cluster"}
+            for pair in args.label:
+                key, _, value = pair.partition("=")
+                labels[key] = value
+            data = {"name": args.name, "server": server, "config": json.dumps({"bearerToken": token, "tlsClientConfig": tls})}
+            if args.project:
+                data["project"] = args.project
+            return {
+                "apiVersion": "v1",
+                "kind": "Secret",
+                "metadata": {"name": args.secret or f"cluster-{args.name}", "namespace": args.namespace, "labels": labels},
+                "type": "Opaque",
+                "data": {k: base64.b64encode(v.encode()).decode() for k, v in data.items()},
+            }
+
+
+        def register(api: API, args: argparse.Namespace) -> int:
+            secrets = api.resource("core/secrets")
+            want = cluster_secret(args)
+            path = secrets.path(args.namespace, want["metadata"]["name"])
+            live = api.find(path)
+            if args.mode == "check":
+                ok = live is not None and live.get("data") == want["data"]
+                return finish({"action": "argo-register-cluster", "secret": path, "registered": ok}, ok=ok)
+            if live is not None and live.get("data") == want["data"]:
+                # registered already, by an earlier run whose record stays the one an undo reads
+                return finish({"action": "argo-register-cluster", "secret": path, "registered": True}, ok=True)
+            if live is not None:
+                marks = ((live["metadata"].get("annotations") or {}) | (live["metadata"].get("labels") or {})).keys()
+                if managed := sorted(set(marks) & set(MANAGED_KEYS)):
+                    return finish({"action": "argo-register-cluster", "refused": path, "trackedBy": managed}, ok=False)
+            before = None
+            if live is not None:
+                before = {k: v for k, v in live.items() if k != "status"}
+                before["metadata"] = {k: v for k, v in live["metadata"].items() if k in {"name", "namespace", "labels", "annotations"}}
+            write_record({"path": path, "before": before})
+            if live is None:
+                api.request("POST", secrets.path(args.namespace), want)
+            else:
+                api.request("PUT", path, want | {"metadata": want["metadata"] | {"resourceVersion": live["metadata"]["resourceVersion"]}})
+            summary = {"action": "argo-register-cluster", "secret": path, "server": base64.b64decode(want["data"]["server"]).decode()}
+            return finish(summary | {"replaced": live is not None}, ok=True)
+
+
+        def unregister(api: API) -> int:
+            record = read_record()
+            path, before = record["path"], record["before"]
+            if before is None:
+                try:
+                    api.request("DELETE", path)
+                except APIError as e:
+                    if e.status != NOT_FOUND:
+                        raise
+                return finish({"action": "argo-register-cluster", "deleted": path}, ok=True)
+            live = api.find(path)
+            if live is None:
+                api.request("POST", path.rsplit("/", 1)[0], before)
+            else:
+                api.request(
+                    "PUT", path, before | {"metadata": before["metadata"] | {"resourceVersion": live["metadata"]["resourceVersion"]}}
+                )
+            return finish({"action": "argo-register-cluster", "putBack": path}, ok=True)
+
+
+        # ---- command line ----
+
+
+        def command_line() -> argparse.ArgumentParser:
+            parser = argparse.ArgumentParser(prog="argo_cd.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+            commands = parser.add_subparsers(dest="command", required=True)
+            synced, gate = commands.add_parser("await-synced"), commands.add_parser("diff-gate")
+            for c in (synced, gate):
+                c.add_argument("--credentials", required=True)
+                c.add_argument("--namespace", default="argocd")
+                c.add_argument("--application", nargs="*", action="extend", default=[])
+                c.add_argument("--selector", default="")
+            synced.add_argument("--revision", default="")
+            synced.add_argument("--health", default="Healthy")
+            synced.add_argument("--fail-on", nargs="*", action="extend", default=[], choices=("pendingPrune",))
+            synced.add_argument("--timeout", default="10m")
+            gate.add_argument("--stamp-label", required=True)
+            gate.add_argument("--protected-category", nargs="*", action="extend", default=[])
+            gate.add_argument("--protected-kind", nargs="*", action="extend", default=[])
+            reg = commands.add_parser("register-cluster")
+            reg.add_argument("mode", choices=("run", "check", "undo"))
+            reg.add_argument("--credentials", required=True)
+            reg.add_argument("--cluster", default="")
+            reg.add_argument("--namespace", default="argocd")
+            reg.add_argument("--name", default="")
+            reg.add_argument("--secret", default="")
+            reg.add_argument("--project", default="")
+            reg.add_argument("--label", nargs="*", action="extend", default=[])
+            return parser
+
+
+        def main(argv: list[str]) -> int:
+            args = command_line().parse_args(argv)
+            api = API.from_binding(args.credentials)
+            if args.command == "await-synced":
+                return await_synced(api, args)
+            if args.command == "diff-gate":
+                return diff_gate(api, args)
+            if args.mode == "undo":
+                return unregister(api)
+            if not args.cluster or not args.name:
+                raise SystemExit("register-cluster run and check need --cluster and --name")
+            return register(api, args)
+
+
+        if __name__ == "__main__":
+            sys.exit(main(sys.argv[1:]))

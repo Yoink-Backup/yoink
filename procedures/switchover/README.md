@@ -11,6 +11,7 @@ exactly as you would write your own.
 | Directory | Actions |
 | --- | --- |
 | [`kubernetes`](./kubernetes/README.md) | `wait-rollouts`, `wait-condition`, `apply-manifest`, `smoke-http` |
+| [`argo-cd`](./argo-cd/README.md) | `argo-await-synced`, `argo-diff-gate`, `argo-register-cluster` |
 
 ## Conventions
 
