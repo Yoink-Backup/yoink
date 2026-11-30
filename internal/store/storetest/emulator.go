@@ -18,6 +18,7 @@ type Emulator struct {
 	Args  []string // the container's command
 	Mount string   // a directory mounted read-only at /yoink, empty for none
 	Env   map[string]string
+	Tmpfs []string // directories the container gets empty and writable
 }
 
 // Start runs an emulator for the test and returns its base URL, http://127.0.0.1:<port>. It skips the test unless
@@ -28,7 +29,7 @@ func Start(t *testing.T, e Emulator) string {
 		t.Skip("set YOINK_STORE_EMULATORS=1 to run the backends' emulators")
 	}
 	docker := cmp.Or(os.Getenv("DOCKER"), "docker")
-	name := "yoink-emulator-" + strings.ToLower(strings.NewReplacer("/", "-", " ", "-").Replace(t.Name()))
+	name := "yoink-emulator-" + strings.ToLower(strings.NewReplacer("/", "-", " ", "-").Replace(t.Name())) + "-" + e.Port
 	run := func(args ...string) string {
 		t.Helper()
 		var stdout, stderr bytes.Buffer
@@ -42,6 +43,9 @@ func Start(t *testing.T, e Emulator) string {
 	args := []string{"run", "-d", "--rm", "--name", name, "-p", "127.0.0.1::" + e.Port}
 	if e.Mount != "" {
 		args = append(args, "-v", e.Mount+":/yoink:ro")
+	}
+	for _, dir := range e.Tmpfs {
+		args = append(args, "--tmpfs", dir)
 	}
 	for k, v := range e.Env {
 		args = append(args, "-e", k+"="+v)

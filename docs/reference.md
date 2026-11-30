@@ -120,6 +120,90 @@ refuses any other combination. A driver that lacked one of the five would fail e
     checks the lock of every object on the real backend, so a lock that does not hold shows in
     `yoink_object_lock_wrong`.
 
+### A tier across three backends
+
+One tier's copies may lie on three kinds of backends: here the capture copy on S3 at the cluster's site, and copies
+of it on Azure Blob and Google Cloud Storage, each in a failure domain of its own. Each site holds the store classes the
+platform needs at a copy's site: the points, the objects that points reference and the restore tests' records. The
+other two sites' stores look alike, with their own buckets.
+
+```yaml
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: BackupStore
+metadata: {name: points-s3}
+spec:
+  backend: {driver: s3, endpoint: "https://s3.region-a.example.com", region: region-a, addressing: path, provisionedBucketRef: yoink-points-a}
+  access: {writerBindingRef: yoink-writer, verifierBindingRef: yoink-reader, restoreBindingRef: yoink-restore}
+  immutability: {mechanism: s3ObjectLock, versioning: Enabled, mode: COMPLIANCE, bucketDefault: {days: 30}, legalHold: "OFF", verify: EveryObjectVersion}
+  disposal: {authority: providerLifecycle, afterLockExpiry: true}
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: BackupStore
+metadata: {name: points-azure}
+spec:
+  # a container of the storage account, reached with a client identity scoped to it (credential: identity, the default)
+  backend: {driver: azureBlob, endpoint: "https://account-b.blob.example.com", provisionedBucketRef: yoink-points-b}
+  access: {writerBindingRef: yoink-copier, verifierBindingRef: yoink-reader, restoreBindingRef: yoink-restore}
+  immutability: {mechanism: azureVersionImmutability, versioning: Enabled, mode: COMPLIANCE, bucketDefault: {days: 30}, legalHold: "OFF", verify: EveryObjectVersion}
+  disposal: {authority: providerLifecycle, afterLockExpiry: true}
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: BackupStore
+metadata: {name: points-gcs}
+spec:
+  # a bucket created with object retention enabled, reached with a service account's HMAC key
+  backend: {driver: gcs, endpoint: "https://storage.example.com", provisionedBucketRef: yoink-points-c}
+  access: {writerBindingRef: yoink-copier, verifierBindingRef: yoink-reader, restoreBindingRef: yoink-restore}
+  immutability: {mechanism: gcsObjectRetention, versioning: Enabled, mode: COMPLIANCE, bucketDefault: {days: 30}, legalHold: "OFF", verify: EveryObjectVersion}
+  disposal: {authority: providerLifecycle, afterLockExpiry: true}
+---
+# objects-s3, records-s3, objects-azure, records-azure, objects-gcs and records-gcs alike, with 60 and 730 days
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: BackupSite
+metadata: {name: site-s3}
+spec: {failureDomain: region-a, access: online, stores: {points: points-s3, objects: objects-s3, records: records-s3}}
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: BackupSite
+metadata: {name: site-azure}
+spec: {failureDomain: region-b, access: online, stores: {points: points-azure, objects: objects-azure, records: records-azure}}
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: BackupSite
+metadata: {name: site-gcs}
+spec: {failureDomain: region-c, access: online, stores: {points: points-gcs, objects: objects-gcs, records: records-gcs}}
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: BackupPlan
+metadata: {name: three-backends}
+spec:
+  copies:
+    - {name: primary, siteRef: site-s3, storeClass: points, from: [capture]}
+    - {name: azure, siteRef: site-azure, storeClass: points, from: [primary]}
+    - {name: gcs, siteRef: site-gcs, storeClass: points, from: [primary, azure]}
+  recordCopies:
+    - {siteRef: site-s3, storeClass: records}
+    - {siteRef: site-azure, storeClass: records}
+    - {siteRef: site-gcs, storeClass: records}
+  requiredIndependentDomains: 3
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: BackupTier
+metadata: {name: three-backends}
+spec:
+  captureEvery: 24h
+  planRef: three-backends
+  retentionRef: rolling-30d # keeps primary, azure and gcs at most 30 days, within the stores' locks
+  restoreTests: [{every: 168h, select: [latest], copies: onlineOnly}]
+```
+
+The broker writes the capture copy through grants of the S3 store, the copier copies each point from it to the Azure
+container and the Google Cloud Storage bucket (the third from the second when the first is unreachable), and a restore
+reads whichever copy it names. The capture site's driver is the broker's (`--driver`), so a plan whose capture copy
+lies on Azure or Google Cloud Storage works alike. `internal/e2e` runs this path against VersityGW, Azurite and the
+Google Cloud Storage stand-in: a point sealed through grants into the S3 store, copied to both, and fetched through
+grants from each copy, restores what was sealed.
+
 ### S3-compatible backends
 
 The `s3` driver needs Object Lock in compliance mode, `If-None-Match: *` on PUT in presigned requests and

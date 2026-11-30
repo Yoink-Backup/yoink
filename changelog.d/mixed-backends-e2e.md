@@ -1,0 +1,1 @@
+- `internal/e2e` runs one tier across three backends (S3 on VersityGW, Azure Blob on Azurite, Google Cloud Storage on its stand-in): a point sealed through grants into the S3 capture site is copied to both other sites and fetched through grants from each, and docs/reference.md shows such a tier with its sites and stores, which a real API server takes in the chart tests.

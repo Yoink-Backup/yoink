@@ -19,6 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"sigs.k8s.io/yaml"
+
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/crdcheck"
 
@@ -94,6 +96,34 @@ func TestARealAPIServerTakesEveryCRDAndTheChartsOwnObjects(t *testing.T) {
 	}
 	backendRules(t, client, plurals["BackupStore"])
 	unverifiedBackends(t, client, objects, plurals["BackupStore"])
+	documentedTier(t, client, plurals)
+}
+
+// documentedTier: the reference's example of a tier across three backends is objects the API server takes.
+func documentedTier(t *testing.T, client dynamic.Interface, plurals map[string]string) {
+	t.Helper()
+	raw, err := os.ReadFile("../../docs/reference.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, _ := strings.Cut(string(raw), "### A tier across three backends")
+	_, block, _ := strings.Cut(section, "```yaml\n")
+	block, _, _ = strings.Cut(block, "```")
+	docs := strings.Split(block, "\n---\n")
+	if len(docs) < 8 {
+		t.Fatalf("the example holds %d objects", len(docs))
+	}
+	for _, doc := range docs {
+		var o map[string]any
+		if err := yaml.Unmarshal([]byte(doc), &o); err != nil {
+			t.Fatalf("%v in\n%s", err, doc)
+		}
+		kind, _ := o["kind"].(string)
+		gvr := schema.FromAPIVersionAndKind(o["apiVersion"].(string), kind).GroupVersion().WithResource(plurals[kind])
+		if _, err := client.Resource(gvr).Create(t.Context(), &unstructured.Unstructured{Object: o}, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}}); err != nil {
+			t.Errorf("the API server refuses the documented %s %v: %v", kind, dig(o, "metadata", "name"), err)
+		}
+	}
 }
 
 // warnings records the API server's warnings to the tests' client.

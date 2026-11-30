@@ -179,7 +179,7 @@ jobs:
           go-version: 1.27.4
           cache: false
       - name: the store drivers
-        run: go test -count=1 -v ./internal/azblob/
+        run: go test -count=1 -v ./internal/azblob/ ./internal/e2e/
 
   # the web console's browser tests on the linux/amd64 binary, in the Playwright image of the locked Playwright release
   browser:

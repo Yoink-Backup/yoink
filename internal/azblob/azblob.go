@@ -416,6 +416,20 @@ func (c *Container) grant(ctx context.Context, method, key, version, permissions
 	return store.Grant{Method: method, URL: c.blobURL(key, q), Headers: sent, Expires: expiry, VersionHeader: HeaderVersionID}, nil
 }
 
+// Create makes the container; one that exists already counts as made. A hosting provisions its containers with their
+// immutability policies; the platform calls this only to set up an emulator's.
+func (c *Container) Create(ctx context.Context) error {
+	resp, err := c.do(ctx, http.MethodPut, c.containerURL(url.Values{"restype": {"container"}}), nil, nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 && resp.Header.Get("x-ms-error-code") != "ContainerAlreadyExists" {
+		return errorOf("create container", resp)
+	}
+	return nil
+}
+
 // GrantPut grants one Put Blob of a new blob (permission c alone), whose body must match Content-MD5.
 func (c *Container) GrantPut(key string, sums store.Sums, expires time.Duration) (store.Grant, error) {
 	if sums.MD5 == "" {
