@@ -1,0 +1,1 @@
+- The cluster-state restore reads a status or list that the API server answers as null (a definition right after its create) as empty.

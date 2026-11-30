@@ -77,7 +77,17 @@ class Store:
         self.objects: dict[tuple[str, str, str, str], dict[str, Any]] = {}
         self.page, self.expire_once = page, set[str]()
         self.calls: list[str] = []
+        # the definitions created but not yet read once, with the status they get then
+        self.establishing: dict[str, Any] = {}
         self.custom = {("example.org", "buckets"), ("argoproj.io", "applications")}
+
+    def read(self, group: str, resource: str, namespace: str, name: str) -> dict[str, Any] | None:
+        """One object as a get answers; a definition read for the first time after its create has a null status."""
+        obj = self.objects.get((group, resource, namespace, name))
+        if obj is not None and name in self.establishing:
+            obj["status"] = self.establishing.pop(name)
+            return {**obj, "status": None}
+        return obj
 
     def served(self, group: str, resource: str) -> bool:
         if (group, resource) not in self.custom:
@@ -169,7 +179,7 @@ class Handler(BaseHTTPRequestHandler):
         if not s.served(group, resource):
             return self.status(404, "the server could not find the requested resource")
         if name:
-            obj = s.objects.get((group, resource, namespace, name))
+            obj = s.read(group, resource, namespace, name)
             return self.answer(200, obj) if obj else self.status(404, f"{resource} {name} not found")
         query = parse_qs(url.query)
         if resource in s.expire_once and "continue" in query:
@@ -215,7 +225,12 @@ class Handler(BaseHTTPRequestHandler):
         if (group, resource, namespace, meta["name"]) in s.objects:
             return self.status(409, f"{resource} {meta['name']} already exists")
         s.calls.append(f"POST {group}/{resource} {namespace}/{meta['name']}")
-        self.answer(201, s.add(group, resource, {**obj, "metadata": {**meta, "namespace": namespace} if namespace else meta}))
+        created = s.add(group, resource, {**obj, "metadata": {**meta, "namespace": namespace} if namespace else meta})
+        if group == "apiextensions.k8s.io":
+            # as the API server answers right after the create: no conditions yet, status null until the next read
+            s.establishing[meta["name"]] = created.pop("status")
+            created["status"] = None
+        self.answer(201, created)
 
     def do_PATCH(self) -> None:
         s = self.store
