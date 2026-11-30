@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -13,6 +14,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/dispatch"
 	"github.com/Yoink-Backup/yoink/internal/procedure"
+	"github.com/Yoink-Backup/yoink/internal/worker"
 
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
@@ -481,15 +483,8 @@ var (
 		Requests: core.ResourceList{core.ResourceCPU: resource.MustParse("100m"), core.ResourceMemory: resource.MustParse("128Mi")},
 		Limits:   core.ResourceList{core.ResourceCPU: resource.MustParse("500m"), core.ResourceMemory: resource.MustParse("512Mi")},
 	}
-	// ObjectSetTransferResources bound a seal of a point with object sets, which moves
-	// worker.DefaultObjectWorkers objects at once, each holding a part and its sealed copy, and encrypt or decrypt them:
-	// room for the workers' memory, and CPU so the cipher does not hold back the link.
-	ObjectSetTransferResources = core.ResourceRequirements{
-		Requests: core.ResourceList{core.ResourceCPU: resource.MustParse("250m"), core.ResourceMemory: resource.MustParse("512Mi")},
-		Limits:   core.ResourceList{core.ResourceCPU: resource.MustParse("2"), core.ResourceMemory: resource.MustParse("1Gi")},
-	}
-	// MaterializeResources bound a materialize Job of MaterializeObjectWorkers workers (MaterializeResourcesFor).
-	MaterializeResources = MaterializeResourcesFor(MaterializeObjectWorkers)
+	// MaterializeResources bound a materialize Job of MaterializeObjectWorkers workers (ObjectWorkerResources).
+	MaterializeResources = ObjectWorkerResources(MaterializeObjectWorkers)
 	// CheckResources bound the platform's small init containers: a step's claim and a target's isolation check.
 	CheckResources = core.ResourceRequirements{
 		Requests: core.ResourceList{core.ResourceCPU: resource.MustParse("10m"), core.ResourceMemory: resource.MustParse("32Mi")},
@@ -538,14 +533,23 @@ func (s SealJob) Build() (*batch.Job, error) {
 		return nil, errors.New("a seal Job needs the broker and its Backup")
 	}
 	setMounts, setVolumes := objectSetVolumes(s.Name, s.ObjectSets)
+	args := []string{"worker", "seal", "--data-set", s.DataSet, "--tier", s.Tier, "--interval", s.Interval.String(),
+		"--backup", s.Backup, "--broker", s.Broker, "--point", "/point", "--seal", api.SealDir}
 	var resources *core.ResourceRequirements
 	if len(s.ObjectSets) > 0 {
-		resources = &ObjectSetTransferResources
+		// the most workers any set's procedure names, the workers' default without one
+		workers := 0
+		for _, set := range s.ObjectSets {
+			workers = max(workers, set.workers)
+		}
+		workers = cmp.Or(workers, worker.DefaultObjectWorkers)
+		args = append(args, "--object-workers", fmt.Sprint(workers))
+		r := ObjectWorkerResources(workers)
+		resources = &r
 	}
 	return platformJob{
 		Namespace: s.Namespace, Name: s.Name, Labels: s.Labels, Owner: s.Owner, Image: s.PlatformImage, Account: SealAccount, Process: "seal",
-		Args: []string{"worker", "seal", "--data-set", s.DataSet, "--tier", s.Tier, "--interval", s.Interval.String(),
-			"--backup", s.Backup, "--broker", s.Broker, "--point", "/point", "--seal", api.SealDir},
+		Args:   args,
 		Mounts: append([]core.VolumeMount{{Name: "seal", MountPath: api.SealDir, ReadOnly: true}, {Name: "run", MountPath: "/point", SubPath: "point", ReadOnly: true}}, setMounts...),
 		Volumes: append([]core.Volume{
 			{Name: "seal", VolumeSource: core.VolumeSource{ConfigMap: &core.ConfigMapVolumeSource{LocalObjectReference: core.LocalObjectReference{Name: s.SealConfigMap}}}},
@@ -582,12 +586,12 @@ func (f FetchJob) Build() (*batch.Job, error) {
 	}.build()
 }
 
-// MaterializeResourcesFor bounds a materialize Job of the given workers, which move or check that many objects at once:
-// each holds a part and its sealed copy (2 × repository.PartSize) and decrypts it. Measured 2026-11-30 on a set of 4943
+// ObjectWorkerResources bounds a Job of the given object workers, a materialize's or a seal's of object sets, which move
+// or check that many objects at once: each holds a part and its sealed copy (2 × repository.PartSize) and decrypts it. Measured 2026-11-30 on a set of 4943
 // objects (136 GB): 16 workers used 1.3 CPUs and 1.0 GiB at most, 32 workers 1.4 CPUs and 1.7 GiB. The requests hold
 // that (a tenth of a CPU and 64 MiB per worker, 0.5 CPU and 512 MiB besides), the limits twice the requests' CPU and
 // room for every worker's part (128 MiB per worker and 1 GiB besides).
-func MaterializeResourcesFor(workers int) core.ResourceRequirements {
+func ObjectWorkerResources(workers int) core.ResourceRequirements {
 	workers = max(workers, 1)
 	cpu := int64(workers)*100 + 500
 	return core.ResourceRequirements{

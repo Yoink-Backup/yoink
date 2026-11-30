@@ -33,6 +33,8 @@ type SealObjectSet struct {
 type sealObjectSet struct {
 	SealObjectSet
 	binding struct{ From, GrantRef, ConfigRef string }
+	// workers is how many objects of the set its procedure has the seal store at once; 0 when it names none
+	workers int
 }
 
 // objectSetDir is where a seal Job finds an object set's credential.
@@ -49,6 +51,7 @@ func objectSets(c enrollment.CaptureCatalog) ([]sealObjectSet, error) {
 			Type      string `json:"type"`
 			Inventory string `json:"inventory"`
 			Source    string `json:"source"`
+			Workers   int    `json:"workers"`
 		} `json:"artifacts"`
 		CaptureBindings map[string]struct {
 			From      string `json:"from"`
@@ -69,7 +72,7 @@ func objectSets(c enrollment.CaptureCatalog) ([]sealObjectSet, error) {
 		if !ok || inventory == "" || a.Source == "" {
 			return nil, declaration(fmt.Errorf("object set %s needs an inventory in the point and a source input", name))
 		}
-		set := sealObjectSet{SealObjectSet: SealObjectSet{Artifact: name, Inventory: inventory, Credentials: objectSetDir(name)}}
+		set := sealObjectSet{SealObjectSet: SealObjectSet{Artifact: name, Inventory: inventory, Credentials: objectSetDir(name)}, workers: a.Workers}
 		found := 0
 		for _, b := range spec.CaptureBindings {
 			if b.From == "inputs."+a.Source {

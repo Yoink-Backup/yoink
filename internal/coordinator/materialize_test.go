@@ -261,8 +261,8 @@ func TestAMaterializeStepsWorkersSizeItsJob(t *testing.T) {
 	if args := strings.Join(c.Args, " "); !strings.Contains(args, "--object-workers 32") {
 		t.Fatalf("args %s", args)
 	}
-	sameBounds(t, "32 workers", c.Resources, MaterializeResourcesFor(32))
-	small, large := MaterializeResourcesFor(MaterializeObjectWorkers), MaterializeResourcesFor(32)
+	sameBounds(t, "32 workers", c.Resources, ObjectWorkerResources(32))
+	small, large := ObjectWorkerResources(MaterializeObjectWorkers), ObjectWorkerResources(32)
 	if large.Limits.Memory().Cmp(*small.Limits.Memory()) <= 0 || large.Limits.Cpu().Cmp(*small.Limits.Cpu()) <= 0 {
 		t.Fatalf("more workers get more memory and CPU: %+v %+v", small, large)
 	}
@@ -280,7 +280,7 @@ func TestAMaterializeDefaultsToTheWorkersThatReachTheLinksLimit(t *testing.T) {
 		t.Fatalf("default workers %d", MaterializeObjectWorkers)
 	}
 	for workers, used := range map[int][2]string{16: {"1300m", "1Gi"}, 32: {"1400m", "1700Mi"}} {
-		r := MaterializeResourcesFor(workers)
+		r := ObjectWorkerResources(workers)
 		cpu, memory := resource.MustParse(used[0]), resource.MustParse(used[1])
 		if r.Requests.Cpu().Cmp(cpu) < 0 && workers == 16 {
 			t.Errorf("%d workers request %s CPU, used %s", workers, r.Requests.Cpu(), &cpu)

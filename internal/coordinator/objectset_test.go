@@ -303,3 +303,29 @@ func TestAStopAfterTheSealCommittedRecordsThePoint(t *testing.T) {
 		t.Fatalf("a committed point is recorded: %+v", s)
 	}
 }
+
+// An object set's procedure names how many of its objects the seal stores at once: the seal Job gets that many workers
+// and the resources they need.
+func TestAnObjectSetsWorkersSizeItsSeal(t *testing.T) {
+	r, kube, current := objectSetFixture(t, sourceBucketBinding())
+	spec := r.Registrations.(*bucketRegistrations).catalog.Procedure.Object["spec"].(map[string]any)
+	spec["artifacts"].(map[string]any)["blobs"].(map[string]any)["workers"] = int64(16)
+	for range 3 {
+		if err := r.Reconcile(t.Context(), current()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var s RunStatus
+	if err := api.Decode(current().Object, &s, "status"); err != nil || len(s.Steps) != 1 {
+		t.Fatalf("the seal did not start: %+v %v", s, err)
+	}
+	job, err := kube.BatchV1().Jobs("shop").Get(t.Context(), s.Steps[0].Job, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := job.Spec.Template.Spec.Containers[0]
+	if !strings.Contains(strings.Join(c.Args, " "), "--object-workers 16") {
+		t.Fatalf("the seal moves 16 objects at once: %v", c.Args)
+	}
+	sameBounds(t, "seal of 16 workers", c.Resources, ObjectWorkerResources(16))
+}

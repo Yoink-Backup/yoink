@@ -112,7 +112,7 @@ func (m MaterializeJob) Build() (*batch.Job, error) {
 		return nil, errors.New("a materialize Job needs the broker, a point, its object set with its inventory and one destination")
 	}
 	workers := cmp.Or(m.Workers, MaterializeObjectWorkers)
-	resources := MaterializeResourcesFor(workers)
+	resources := ObjectWorkerResources(workers)
 	args := []string{"worker", "materialize", "--data-set", m.DataSet, "--broker", m.Broker, "--object-workers", fmt.Sprint(workers),
 		"--recovery-point", m.Point, "--artifact", m.Artifact, "--fetch-out", api.FetchDir, "--inventory", m.Inventory}
 	mounts := []core.VolumeMount{

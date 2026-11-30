@@ -669,7 +669,7 @@ type VerifyStep struct {
 
 // ---
 // BackupProcedureArtifactsValue is a part of the BackupProcedure schema.
-// +kubebuilder:validation:XValidation:rule=`self.type == 'file' ? has(self.path) && !has(self.inventory) && !has(self.source) : has(self.inventory) && has(self.source) && !has(self.path) && !has(self.allowEmpty)`,message=`A file needs a path. An object set needs an inventory and source.`
+// +kubebuilder:validation:XValidation:rule=`self.type == 'file' ? has(self.path) && !has(self.inventory) && !has(self.source) && !has(self.workers) : has(self.inventory) && has(self.source) && !has(self.path) && !has(self.allowEmpty)`,message=`A file needs a path. An object set needs an inventory and source; only an object set has workers.`
 type BackupProcedureArtifactsValue struct {
 	// Permit zero bytes for this file artifact.
 	// +optional
@@ -689,6 +689,14 @@ type BackupProcedureArtifactsValue struct {
 	// +kubebuilder:validation:Enum="file";"versionedObjectSet"
 	// +required
 	Type string `json:"type,omitempty"`
+	// How many objects of the set the seal stores at once, 4 when unset; a seal of several sets moves the most any of
+	// them names. Its memory and CPU grow with the workers like a materialize's (64 MiB and a tenth of a CPU each
+	// requested, twice the CPU and 128 MiB each at most), and a set of many large objects stores in a fraction of the
+	// time.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=64
+	// +optional
+	Workers *int32 `json:"workers,omitempty"`
 }
 
 // ---

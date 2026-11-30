@@ -1,0 +1,1 @@
+- An object set artifact names how many of its objects the seal stores at once (`workers`, 1 to 64, four by default; the most any of a point's sets names), and the seal Job's resources follow the workers like a materialize's (`ObjectWorkerResources`), so a set of many large objects seals in a fraction of the time.

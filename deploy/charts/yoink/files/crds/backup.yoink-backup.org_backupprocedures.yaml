@@ -1223,15 +1223,25 @@ spec:
                       - file
                       - versionedObjectSet
                       type: string
+                    workers:
+                      description: |-
+                        How many objects of the set the seal stores at once, 4 when unset; a seal of several sets moves the most any of
+                        them names. Its memory and CPU grow with the workers like a materialize's (64 MiB and a tenth of a CPU each
+                        requested, twice the CPU and 128 MiB each at most), and a set of many large objects stores in a fraction of the
+                        time.
+                      format: int32
+                      maximum: 64
+                      minimum: 1
+                      type: integer
                   required:
                   - type
                   type: object
                   x-kubernetes-validations:
                   - message: A file needs a path. An object set needs an inventory
-                      and source.
+                      and source; only an object set has workers.
                     rule: 'self.type == ''file'' ? has(self.path) && !has(self.inventory)
-                      && !has(self.source) : has(self.inventory) && has(self.source)
-                      && !has(self.path) && !has(self.allowEmpty)'
+                      && !has(self.source) && !has(self.workers) : has(self.inventory)
+                      && has(self.source) && !has(self.path) && !has(self.allowEmpty)'
                 maxProperties: 128
                 minProperties: 1
                 type: object
