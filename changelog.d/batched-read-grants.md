@@ -1,0 +1,1 @@
+- A materialize step asks the broker for the read grants of many objects at once, in the index's order, instead of once per object, so a drill that reads every object of a large set is no longer bound by broker round trips; a point's chunks are read through the same batches.

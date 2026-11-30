@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Yoink-Backup/yoink/internal/failure"
@@ -217,5 +219,38 @@ func TestAnIntoWritesTheWholeSetIntoAnExistingEmptyBucketOnly(t *testing.T) {
 	in.Written = filepath.Join(t.TempDir(), "again.json")
 	if _, err := m.job.Materialize(context.Background(), in); failure.ClassOf(err) != failure.InvalidDeclaration || !strings.Contains(err.Error(), "not empty") {
 		t.Fatalf("a bucket that holds objects already: %v", err)
+	}
+}
+
+// countingTransport counts the requests to each path.
+type countingTransport struct {
+	mu    sync.Mutex
+	paths map[string]int
+	base  http.RoundTripper
+}
+
+func (c *countingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	c.mu.Lock()
+	c.paths[r.URL.Path]++
+	c.mu.Unlock()
+	return c.base.RoundTrip(r)
+}
+
+// A drill reads every object of a set: it asks the broker for the read grants of many objects at once, not one call
+// per object, since each call costs the broker a check of the open Restore and a read of the point's manifest.
+func TestAMaterializeAsksTheBrokerForManyObjectsReadGrantsAtOnce(t *testing.T) {
+	m := fetchObjects(t, sampleSet())
+	counter := &countingTransport{paths: map[string]int{}, base: m.job.Broker.HTTP.Transport}
+	if counter.base == nil {
+		counter.base = http.DefaultTransport
+	}
+	m.job.Broker.HTTP = &http.Client{Transport: counter}
+	done, err := m.job.Materialize(context.Background(), worker.MaterializeInput{Point: m.point, Artifact: "blobs", Indexes: m.out, Target: m.target(),
+		Sample: &worker.Sample{MaxObjects: 3, MaxBytes: 300}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls := counter.paths["/v1/objects"]; calls > 4 || done.Verified < 40 {
+		t.Fatalf("%d objects took %d calls for their read grants", done.Verified, calls)
 	}
 }

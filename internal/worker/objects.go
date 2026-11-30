@@ -24,7 +24,7 @@ import (
 
 // putObject writes one object of a run into a bucket, from its parts fetched by version and decrypted; onlyIfMissing
 // sends If-None-Match: *. point names the procedure point the object belongs to, empty for a bucket data set's run.
-func (j *Job) putObject(ctx context.Context, dst *s3.Client, bucket, point string, o repository.BucketObject, onlyIfMissing bool) error {
+func (j *Job) putObject(ctx context.Context, dst *s3.Client, bucket string, reads *partGrants, o repository.BucketObject, onlyIfMissing bool) error {
 	headers := map[string]string{}
 	if onlyIfMissing {
 		headers["If-None-Match"] = "*"
@@ -32,7 +32,7 @@ func (j *Job) putObject(ctx context.Context, dst *s3.Client, bucket, point strin
 	if len(o.Parts) <= 1 {
 		maps.Copy(headers, o.Metadata)
 		var plain []byte
-		if err := j.readParts(ctx, point, o, func(_ int, p []byte) error { plain = p; return nil }); err != nil {
+		if err := j.readParts(ctx, reads, o, func(_ int, p []byte) error { plain = p; return nil }); err != nil {
 			return err
 		}
 		headers[s3.HeaderChecksum] = store.Checksum(plain)
@@ -47,7 +47,7 @@ func (j *Job) putObject(ctx context.Context, dst *s3.Client, bucket, point strin
 		return store.Keyless(err)
 	}
 	tags := make([]string, 0, len(o.Parts))
-	err = j.readParts(ctx, point, o, func(i int, plain []byte) error {
+	err = j.readParts(ctx, reads, o, func(i int, plain []byte) error {
 		tag, err := dst.UploadPart(ctx, bucket, o.Key, upload, i+1, plain)
 		tags = append(tags, tag)
 		return err
@@ -64,21 +64,13 @@ func (j *Job) putObject(ctx context.Context, dst *s3.Client, bucket, point strin
 // readParts hands each part of an object to each, in order, fetched by version, checked against the index and
 // decrypted; it fails, after the last part, when the whole does not have the object's size and SHA-256. A mismatch is a
 // VerifyMismatch: the stored object is not what its index says.
-func (j *Job) readParts(ctx context.Context, point string, o repository.BucketObject, each func(i int, plain []byte) error) error {
-	grants, id, err := j.objectGrants(ctx, point, []repository.BucketObject{o})
-	if err != nil {
-		return err
-	}
+func (j *Job) readParts(ctx context.Context, reads *partGrants, o repository.BucketObject, each func(i int, plain []byte) error) error {
 	whole, size := sha256.New(), int64(0)
 	for i, p := range o.Parts {
-		grant := grants[p.Name]
-		// even one multipart object may take longer than the grants that were issued when it started
-		if !grant.Expires.After(j.Now().Add(time.Minute)) {
-			fresh, _, err := j.objectGrants(ctx, point, []repository.BucketObject{{Parts: o.Parts[i : i+1]}})
-			if err != nil {
-				return err
-			}
-			grant = fresh[p.Name]
+		// a grant still valid for a minute, renewed while a large object takes longer than the grants of its batch
+		grant, id, err := reads.grant(ctx, o, i)
+		if err != nil {
+			return err
 		}
 		sealed, err := j.read(ctx, grant)
 		if err != nil {

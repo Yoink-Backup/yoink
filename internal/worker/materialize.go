@@ -175,7 +175,9 @@ func (j *Job) Materialize(ctx context.Context, in MaterializeInput) (Materialize
 			write[i] = true
 		}
 	}
-	put, closeDestination, err := j.destination(ctx, in)
+	// the read grants of the set's objects, a batch at a time in the index's order
+	reads := j.newPartGrants(in.Point, index.Objects)
+	put, closeDestination, err := j.destination(ctx, in, reads)
 	if err != nil {
 		return Materialized{}, err
 	}
@@ -194,7 +196,7 @@ func (j *Job) Materialize(ctx context.Context, in MaterializeInput) (Materialize
 			done.Skipped++
 			return nil
 		} else {
-			err = j.readParts(ctx, in.Point, o, func(int, []byte) error { return nil })
+			err = j.readParts(ctx, reads, o, func(int, []byte) error { return nil })
 		}
 		// a key may name data: no error names one, only its position in the index
 		if err != nil {
@@ -224,7 +226,7 @@ func (j *Job) Materialize(ctx context.Context, in MaterializeInput) (Materialize
 
 // destination is how the step writes one object into its destination and checks what it wrote: a sample of a restore
 // test is read back whole, any other object into a bucket by its size and metadata.
-func (j *Job) destination(ctx context.Context, in MaterializeInput) (func(context.Context, repository.BucketObject) error, func(), error) {
+func (j *Job) destination(ctx context.Context, in MaterializeInput, reads *partGrants) (func(context.Context, repository.BucketObject) error, func(), error) {
 	if in.Target == nil {
 		// work/<name> is a directory of the run volume that no earlier step made
 		if err := os.MkdirAll(in.Dir, 0o750); err != nil {
@@ -235,7 +237,7 @@ func (j *Job) destination(ctx context.Context, in MaterializeInput) (func(contex
 			return nil, nil, err
 		}
 		return func(ctx context.Context, o repository.BucketObject) error {
-			return pathless(j.writeObject(ctx, root, in.Point, o))
+			return pathless(j.writeObject(ctx, root, reads, o))
 		}, func() { _ = root.Close() }, nil
 	}
 	dst := in.Target.client()
@@ -254,7 +256,7 @@ func (j *Job) destination(ctx context.Context, in MaterializeInput) (func(contex
 		return nil, nil, fmt.Errorf("the target's bucket: %w", err)
 	}
 	return func(ctx context.Context, o repository.BucketObject) error {
-		if err := j.putObject(ctx, dst, in.Target.Bucket, in.Point, o, true); err != nil {
+		if err := j.putObject(ctx, dst, in.Target.Bucket, reads, o, true); err != nil {
 			return err
 		}
 		if in.Sample != nil {
@@ -437,7 +439,7 @@ func SafeObjectPath(key string) bool {
 
 // writeObject writes an object as the file of its key below root; os.Root follows no link out of it. A file that
 // exists already fails, and a file that failed is removed.
-func (j *Job) writeObject(ctx context.Context, root *os.Root, point string, o repository.BucketObject) (err error) {
+func (j *Job) writeObject(ctx context.Context, root *os.Root, reads *partGrants, o repository.BucketObject) (err error) {
 	if !SafeObjectPath(o.Key) {
 		return failure.Classed(failure.InvalidDeclaration, errors.New("its key is no relative path"))
 	}
@@ -456,7 +458,7 @@ func (j *Job) writeObject(ctx context.Context, root *os.Root, point string, o re
 			_ = root.Remove(o.Key)
 		}
 	}()
-	if err := j.readParts(ctx, point, o, func(_ int, plain []byte) error {
+	if err := j.readParts(ctx, reads, o, func(_ int, plain []byte) error {
 		_, err := f.Write(plain)
 		return err
 	}); err != nil {

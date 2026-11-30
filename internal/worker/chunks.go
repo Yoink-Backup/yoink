@@ -216,15 +216,13 @@ func (s *chunkStore) chunk(data []byte) (repository.Chunk, error) {
 	}, nil
 }
 
-// chunkReader reads a fetched point's chunks with grants the broker issues for the point, a batch at a time, and
-// renews a batch that is about to expire.
+// chunkReader reads a fetched point's chunks with read grants the broker issues for the point, a batch at a time
+// (partGrants), renewed before they expire.
 type chunkReader struct {
 	job   *Job
 	point string
-	mu    sync.Mutex
-	// grants hold each part's grant and the namespace's identity that opens the parts
-	grants map[string]store.Grant
-	id     *age.X25519Identity
+	once  sync.Once
+	reads *partGrants
 }
 
 // read is a repository.ChunkReader.
@@ -253,29 +251,8 @@ func (r *chunkReader) read(ctx context.Context, x *repository.ChunkIndex, i int)
 	return plain, nil
 }
 
-// grant is chunk i's grant, from a batch the broker issues for chunks i onward when it holds none still valid.
+// grant is chunk i's grant and the identity that opens it, from the point's batches of grants in the index's order.
 func (r *chunkReader) grant(ctx context.Context, x *repository.ChunkIndex, i int) (store.Grant, *age.X25519Identity, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	name := x.Chunks[i].Parts[0].Name
-	if g, ok := r.grants[name]; ok && g.Expires.After(r.job.Now().Add(time.Minute)) {
-		return g, r.id, nil
-	}
-	batch := x.Objects()[i:min(i+broker.MaxObjects, len(x.Chunks))]
-	grants, id, err := r.job.objectGrants(ctx, r.point, batch)
-	if err != nil {
-		return store.Grant{}, nil, err
-	}
-	if r.grants == nil {
-		r.grants = map[string]store.Grant{}
-	}
-	for k, g := range grants {
-		r.grants[k] = g
-	}
-	r.id = id
-	g, ok := r.grants[name]
-	if !ok {
-		return store.Grant{}, nil, errors.New("the broker granted no read of a chunk")
-	}
-	return g, r.id, nil
+	r.once.Do(func() { r.reads = r.job.newPartGrants(r.point, x.Objects()) })
+	return r.reads.grant(ctx, x.Chunks[i].Object(), 0)
 }
