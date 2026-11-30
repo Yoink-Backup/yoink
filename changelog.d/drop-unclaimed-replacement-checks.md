@@ -1,0 +1,1 @@
+- A replacement check of a point its declaration no longer takes over (recorded by an earlier build, or of a point gone since) is dropped at the next pass, so its failure stops counting in `ReplacementsVerified` and `yoink_replacement_checks_failed`.

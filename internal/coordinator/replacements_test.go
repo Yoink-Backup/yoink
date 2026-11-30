@@ -255,3 +255,51 @@ func TestARuntimeReplacementLeavesThePointsOfOtherRuntimesThatShareTheImage(t *t
 		t.Fatal("a check started")
 	}
 }
+
+// Checks recorded for points the declaration no longer takes over, by an earlier build's matching above all, are
+// dropped at the next pass of the same generation, so their failures stop counting; checks of points it still takes
+// over keep their results.
+func TestChecksOfPointsTheDeclarationNoLongerTakesOverAreDropped(t *testing.T) {
+	e := newReplacementEnv(t)
+	proc, _ := e.platform.Resource(ClusterProcedures).Get(t.Context(), "postgres", metav1.GetOptions{})
+	unstructured.RemoveNestedField(proc.Object, "spec", "replaces")
+	if _, err := e.platform.Resource(ClusterProcedures).Update(t.Context(), proc, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	spec := map[string]any{
+		"image":    map[string]any{"digest": "sha256:" + strings.Repeat("f", 64), "platform": "linux/amd64"},
+		"replaces": []any{map[string]any{"digest": oldImage, "reason": "a shared image's compare"}},
+	}
+	point := func(n string) string { return "sha256:" + strings.Repeat(n, 64) }
+	check := func(p, which, result string) any {
+		return map[string]any{"replaced": oldImage, "dataSet": "shop/orders", "point": point(p), "which": which, "result": result}
+	}
+	// a runtime of another namespace that an earlier build let claim shop's points, and failed on them
+	elsewhere := object(g, "BackupRuntime", "search", "tools", spec)
+	elsewhere.SetGeneration(2)
+	elsewhere.Object["status"] = map[string]any{"observedGeneration": int64(2), "replacementChecks": []any{
+		check("1", "oldest", CheckFailed), check("4", "newest", CheckFailed)}}
+	if _, err := e.platform.Resource(NamespacedRuntimes).Namespace("search").Create(t.Context(), elsewhere, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	// the points' own runtime, whose recorded check of a point it does take over stays
+	own := object(g, "ClusterBackupRuntime", "", "postgres-client", spec)
+	own.SetGeneration(3)
+	own.Object["status"] = map[string]any{"observedGeneration": int64(3), "replacementChecks": []any{
+		check("1", "oldest", CheckSucceeded), check("4", "newest", CheckFailed)}}
+	if _, err := e.platform.Resource(Runtimes).Create(t.Context(), own, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	e.pass()
+	s := e.status(NamespacedRuntimes, "search", "tools")
+	if len(s.ReplacementChecks) != 0 || condition(s).Status != "True" {
+		t.Fatalf("checks of points it does not take over stayed: %+v", s)
+	}
+	if v, _ := e.checks.Failed.Value(map[string]string{"kind": "BackupRuntime", "namespace": "search", "name": "tools"}); v != 0 {
+		t.Fatalf("their failures still count: %v", v)
+	}
+	if o := e.status(Runtimes, "", "postgres-client"); len(o.ReplacementChecks) != 2 || o.ReplacementChecks[0].Result != CheckSucceeded ||
+		o.ReplacementChecks[1].Result != CheckFailed {
+		t.Fatalf("the own runtime's checks changed: %+v", o.ReplacementChecks)
+	}
+}

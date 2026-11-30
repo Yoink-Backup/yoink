@@ -1029,7 +1029,8 @@ a rollout's health check can require a recent pass.
   coordinator only, never beside a tier rule). One check runs at a time in the cluster. A data set whose tier runs no
   restore tests (`restoreTests` empty) is skipped, as its tier decides. The declaration's status records each check
   (`status.replacementChecks`: `replaced`, `dataSet`, `point`, `which`, `restore`, `result` Pending, Running,
-  Succeeded, Failed or Skipped, `message`) and the condition `ReplacementsVerified`: True once every check passed (or
+  Succeeded, Failed or Skipped, `message`; a check of a point the declaration no longer takes over is dropped at the next
+  pass) and the condition `ReplacementsVerified`: True once every check passed (or
   none was needed), False naming the failed ones, Unknown while some still run. The leader serves
   `yoink_replacement_checks_failed{kind, namespace, name}`, and the chart's alert `YoinkReplacementCheckFailed`
   (`metrics.prometheusRules`) fires while one is above zero. A point the check restored stays as it was: the drill

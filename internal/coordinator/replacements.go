@@ -104,6 +104,8 @@ func (r *Replacements) Pass(ctx context.Context) error {
 		statuses[i] = r.read(d)
 		if statuses[i].ObservedGeneration != d.obj.GetGeneration() {
 			statuses[i] = api.ReplacementStatusView{ObservedGeneration: d.obj.GetGeneration(), ReplacementChecks: r.plan(d, points, testing)}
+		} else {
+			statuses[i].ReplacementChecks = r.stillTakenOver(d, points, statuses[i].ReplacementChecks)
 		}
 		if err := r.progress(ctx, &statuses[i]); err != nil {
 			return err
@@ -196,6 +198,21 @@ func (r *Replacements) testingTiers(ctx context.Context) (map[string]bool, error
 
 // plan lists the checks of a declaration: per data set and replaced generation or image, the oldest and the newest
 // retained point it takes over.
+// stillTakenOver keeps the recorded checks of a declaration whose generation is unchanged that test a point it still
+// takes over, or that are running (their Restore ends first). A check of a point it no longer takes over, recorded by
+// an earlier build's matching or of a point gone since, says nothing about the declaration any more and is dropped,
+// so its failure stops counting; no check is added.
+func (r *Replacements) stillTakenOver(d replacer, points []frozenPoint, checks []api.ReplacementCheckView) []api.ReplacementCheckView {
+	return slices.DeleteFunc(checks, func(c api.ReplacementCheckView) bool {
+		if c.Result == CheckRunning {
+			return false
+		}
+		return !slices.ContainsFunc(points, func(p frozenPoint) bool {
+			return p.namespace+"/"+p.dataSet == c.DataSet && p.id == c.Point && r.replaced(d, p) == c.Replaced
+		})
+	})
+}
+
 func (r *Replacements) plan(d replacer, points []frozenPoint, testing map[string]bool) []api.ReplacementCheckView {
 	type group struct{ replaced, dataSet string }
 	byGroup := map[group][]frozenPoint{}
