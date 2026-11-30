@@ -225,6 +225,8 @@ func inCluster() (kubernetes.Interface, dynamic.Interface, error) {
 type brokerServing struct {
 	audience, listen string
 	stopDelay        time.Duration
+	// importNamespace is the namespace of the ClusterBackupImports' Secrets; empty serves no import
+	importNamespace string
 }
 
 func brokerFlags(args []string) (c broker.Config, open func(string, store.Credentials) (store.Store, error), serving brokerServing, err error) {
@@ -245,6 +247,7 @@ func brokerFlags(args []string) (c broker.Config, open func(string, store.Creden
 	stopDelay := fs.Duration("stop-delay", StopDelay, "how long the server keeps taking requests, its readiness failing, after it is told to stop and before it drains")
 	fs.StringVar(&c.Coordinator, "coordinator", "", "the coordinator's ServiceAccount, <namespace>/<name>: the one reader of points' catalogs")
 	audienceFlag := fs.String("audience", "backup-broker", "the audience of the workers' tokens")
+	importNamespace := fs.String("import-namespace", "", "the namespace of the ClusterBackupImports' Secrets, the platform's own; empty serves no import")
 	driver := fs.String("driver", s3.Driver, "the in-region repositories' backend: "+strings.Join(backend.Drivers, ", "))
 	endpoint := fs.String("endpoint", "", "the in-region repositories' object storage, its base URL (the s3 endpoint, the Azure storage account's blob endpoint, Google Cloud Storage's XML API); for s3 also --s3-endpoint <region>=<base URL>")
 	pathStyle := fs.Bool("path-style", false, "s3: address buckets by path (<base URL>/<bucket>) instead of by host name (<bucket>.<host>)")
@@ -286,7 +289,7 @@ func brokerFlags(args []string) (c broker.Config, open func(string, store.Creden
 		return c, nil, serving, err
 	}
 	c.Escrow, c.PartSize = escrow, repository.PartSize
-	return c, open, brokerServing{audience: *audienceFlag, listen: *listenFlag, stopDelay: *stopDelay}, nil
+	return c, open, brokerServing{audience: *audienceFlag, listen: *listenFlag, stopDelay: *stopDelay, importNamespace: *importNamespace}, nil
 }
 
 func runBroker(ctx context.Context, args []string, log *slog.Logger) error {
@@ -307,7 +310,10 @@ func runBroker(ctx context.Context, args []string, log *slog.Logger) error {
 		Sealable: broker.KubeSealable{Dyn: dyn},
 		// the procedure points an open Restore asks for, which the coordinator's fetch Jobs read
 		Fetchable: broker.KubeFetchable{Dyn: dyn},
-		Now:       time.Now, Open: open, Log: log,
+		// the ClusterBackupImports through which a Restore reads another cluster's point, and their repositories
+		Imports:    broker.KubeImports{Dyn: dyn, Core: core, Namespace: serving.importNamespace},
+		OpenImport: openImport,
+		Now:        time.Now, Open: open, Log: log,
 	}
 	reg := &metrics.Registry{}
 	s.Register(reg)
@@ -439,4 +445,18 @@ func install(args []string) error {
 	}
 	fmt.Fprintln(os.Stderr, "installed", args[0])
 	return nil
+}
+
+// openImport opens a bucket of a ClusterBackupImport's repository, <region>/<bucket>, at its S3 endpoint with the
+// import's credential, signed for the region.
+func openImport(repo api.ImportRepository, bucket string, key store.Credentials) (store.Store, error) {
+	region, name, ok := strings.Cut(bucket, "/")
+	if !ok || region == "" || name == "" {
+		return nil, fmt.Errorf("the import's repository %q is not <region>/<bucket>", bucket)
+	}
+	spec := backend.Spec{Driver: s3.Driver, Endpoint: strings.TrimSuffix(repo.Endpoint, "/"), Region: region, Bucket: name, PathStyle: repo.PathStyle}
+	if err := backend.Check(spec); err != nil {
+		return nil, fmt.Errorf("the import's repository %s: %w", bucket, err)
+	}
+	return backend.Open(spec, key)
 }

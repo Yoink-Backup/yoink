@@ -37,6 +37,26 @@ roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: backup-
 subjects:
   - { kind: ServiceAccount, name: backup-broker, namespace: {{ $.Release.Namespace }} }
 ---
+# the Secrets of the ClusterBackupImports, in the platform's namespace: a reader credential for another cluster's
+# repositories and the decryption keys of its mapped namespaces, which a Restore from that cluster's backups reads with
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: backup-broker
+  namespace: {{ $.Release.Namespace }}
+  labels: {{- include "yoink.labels" $ | nindent 4 }}
+rules: {{- include "yoink.rules.backup-broker.namespace" $ | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: backup-broker
+  namespace: {{ $.Release.Namespace }}
+  labels: {{- include "yoink.labels" $ | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: backup-broker }
+subjects:
+  - { kind: ServiceAccount, name: backup-broker, namespace: {{ $.Release.Namespace }} }
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -79,6 +99,8 @@ spec:
             - {{ printf "--listen=:%v" .port | quote }}
             # a procedure point's frozen catalog (POST /v1/catalog), served to the coordinator's ServiceAccount only
             - {{ printf "--coordinator=%s/yoink-coordinator" $.Release.Namespace | quote }}
+            # the namespace of the ClusterBackupImports' Secrets: the platform's own
+            - {{ printf "--import-namespace=%s" $.Release.Namespace | quote }}
           ports: [{ name: http, containerPort: {{ .port }} }]
           readinessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 10 }
           livenessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 30, failureThreshold: 5 }

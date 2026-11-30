@@ -1,9 +1,14 @@
 # The broker (internal/broker, `yoink broker`): it checks a seal's or fetch's token with a TokenReview, and reads
 # for a seal the procedure-bound DataSet with the Backup that finished its capture and its tier, and for a fetch the
-# unfinished Restore that reads a point back. Its package's tests record the requests of its Kubernetes adapters.
+# unfinished Restore that reads a point back, and for a Restore from another cluster's backups its ClusterBackupImport
+# with that import's Secrets in the platform's namespace (`namespace`). Its package's tests record the requests of its
+# Kubernetes adapters.
 cluster:
   - {apiGroups: [authentication.k8s.io], resources: [tokenreviews], verbs: [create]}
   - {apiGroups: [backup.yoink-backup.org], resources: [restores], verbs: [list]}
   - {apiGroups: [backup.yoink-backup.org], resources: [datasets], verbs: [get]}
   - {apiGroups: [backup.yoink-backup.org], resources: [backups], verbs: [get, list]}
   - {apiGroups: [backup.yoink-backup.org], resources: [backuptiers], verbs: [get]}
+  - {apiGroups: [backup.yoink-backup.org], resources: [clusterbackupimports], verbs: [get]}
+namespace:
+  - {apiGroups: [""], resources: [secrets], verbs: [get]}

@@ -19,11 +19,11 @@ import (
 // restorable holds the points an open procedure Restore asks for, by namespace/dataSet/point.
 type restorable map[string]bool
 
-func (r restorable) Fetchable(_ context.Context, namespace, dataSet, point string) error {
+func (r restorable) Fetchable(_ context.Context, namespace, dataSet, point string) (broker.Source, error) {
 	if !r[namespace+"/"+dataSet+"/"+point] {
-		return os.ErrNotExist
+		return broker.Source{}, os.ErrNotExist
 	}
-	return nil
+	return broker.Source{}, nil
 }
 
 // sealedPoint seals the fixture's point and returns its ID and the original point directory.

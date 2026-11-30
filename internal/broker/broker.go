@@ -76,10 +76,14 @@ type Server struct {
 	Sealable SealableRuns
 	// Fetchable finds the procedure points an open Restore asks for, which the fetch account may read.
 	Fetchable FetchablePoints
-	Log       *slog.Logger
-	grants    *metrics.Family
-	refused   *metrics.Family
-	verdicts  verdicts
+	// Imports resolves the ClusterBackupImports through which a Restore reads another cluster's point; nil serves none.
+	Imports ImportPlaces
+	// OpenImport opens a bucket of an import's repository with the import's credential; tests point it at the stand-in.
+	OpenImport func(repo api.ImportRepository, bucket string, key store.Credentials) (store.Store, error)
+	Log        *slog.Logger
+	grants     *metrics.Family
+	refused    *metrics.Family
+	verdicts   verdicts
 }
 
 // Register adds the broker's metrics to a registry.
@@ -264,18 +268,22 @@ func (s *Server) dataSet(ctx context.Context, namespace, name string) (repositor
 	return d, nil
 }
 
-// fetchable checks that an unfinished Restore of the namespace asks for the point, keeping a positive verdict for
-// VerdictsFor: a fetch and a drill ask for a point's objects many times.
-func (s *Server) fetchable(ctx context.Context, namespace, dataSet, point string) error {
+// fetchable checks that an unfinished Restore of the namespace asks for the point and says where it reads it, keeping
+// a positive verdict on a point of the cluster's own for VerdictsFor: a fetch and a drill ask for a point's objects many
+// times. An import's verdict is never kept, so its expiry and removal count at once.
+func (s *Server) fetchable(ctx context.Context, namespace, dataSet, point string) (Source, error) {
 	key := "fetch:" + namespace + "/" + dataSet + "/" + point
 	if s.verdicts.allowed(key, s.Now()) {
-		return nil
+		return Source{}, nil
 	}
-	if err := s.Fetchable.Fetchable(ctx, namespace, dataSet, point); err != nil {
-		return err
+	src, err := s.Fetchable.Fetchable(ctx, namespace, dataSet, point)
+	if err != nil {
+		return Source{}, err
 	}
-	s.verdicts.keepAllowed(key, s.Now())
-	return nil
+	if src.Import == "" {
+		s.verdicts.keepAllowed(key, s.Now())
+	}
+	return src, nil
 }
 
 // writer opens one of the in-region repositories with the writer's key of the region (config.Key), read at each

@@ -6,6 +6,7 @@ cluster:
   - {apiGroups: [backup.yoink-backup.org], resources: [backupenrollmentpolicies], verbs: [list]}
   - {apiGroups: [backup.yoink-backup.org], resources: [backuptiers], verbs: [list]}
   - {apiGroups: [backup.yoink-backup.org], resources: [backupprocedures, clusterbackupprocedures], verbs: [get]}
+  - {apiGroups: [backup.yoink-backup.org], resources: [clusterbackupimports], verbs: [get]}
   - {apiGroups: [""], resources: [namespaces], verbs: [get]}
   - {apiGroups: [authorization.k8s.io], resources: [subjectaccessreviews], verbs: [create]}
 subjects: [get, list]

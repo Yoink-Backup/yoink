@@ -169,6 +169,36 @@ spec:
                 maxLength: 63
                 pattern: ^[a-z0-9_]+_r[0-9]{8}t[0-9]{6}z$
                 type: string
+              import:
+                description: |-
+                  An into from another cluster's backups: the ClusterBackupImport that lists the other cluster's data set with this
+                  Restore's DataSet, that data set and its point, restored into this DataSet's own store, which must exist and be
+                  empty. The person needs the right to update the store and to use the import (verb use on its
+                  clusterbackupimports object); no final point is taken.
+                properties:
+                  dataSet:
+                    description: The other cluster's data set, <namespace>/<name>,
+                      as the import lists it.
+                    maxLength: 317
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                    type: string
+                  name:
+                    maxLength: 253
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                    type: string
+                  point:
+                    description: The point, by its manifest's sha256:<hex>.
+                    maxLength: 71
+                    pattern: ^sha256:[0-9a-f]{64}$
+                    type: string
+                required:
+                - dataSet
+                - name
+                - point
+                type: object
+                x-kubernetes-validations:
+                - message: a Restore's import does not change once it is made
+                  rule: self == oldSelf
               kind:
                 description: The earlier engine's data set kind, kept on its retained
                   Restores only.
@@ -337,6 +367,7 @@ spec:
                 ? has(oldSelf.schedule) && self.schedule == oldSelf.schedule : !has(oldSelf.schedule))
                 && (has(self.replacementCheck) ? has(oldSelf.replacementCheck) &&
                 self.replacementCheck == oldSelf.replacementCheck : !has(oldSelf.replacementCheck))
+                && (has(self.import) ? has(oldSelf.import) : !has(oldSelf.import))
                 && (!has(oldSelf.stop) || (has(self.stop) && self.stop == oldSelf.stop))'
             - message: only a procedure Restore, which the coordinator runs, can be
                 stopped
@@ -349,11 +380,12 @@ spec:
               rule: '!has(self.schedule) || (has(self.dataSetRef) && self.mode ==
                 ''drill'')'
             - message: A Restore names a DataSet and either its recovery point (drill,
-                beside) or its target (into); the earlier engine's fields stay on
-                its retained Restores only.
+                beside), its target (into) or an import (into the DataSet's own store);
+                the earlier engine's fields stay on its retained Restores only.
               rule: '!has(self.kind) && !has(self.dataSet) && !has(self.at) && !has(self.from)
                 && !has(self.requestedBy) && has(self.recoveryPointRef) != (self.mode
-                == ''into'') && has(self.target) == (self.mode == ''into'')'
+                == ''into'') && has(self.target) == (self.mode == ''into'' && !has(self.import))
+                && (!has(self.import) || self.mode == ''into'')'
             - message: A new restore beside the live data or into another store needs
                 the person's reason.
               optionalOldSelf: true

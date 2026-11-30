@@ -30,6 +30,8 @@ import (
 type catalogs struct {
 	raw   []byte
 	point string
+	// imported is the import whose point the catalog is (ImportCatalog), of the other cluster's data set app/orders
+	imported string
 	// objects and objectBytes are the point's object sets' counts, as its manifest records them
 	objects     int
 	objectBytes int64
@@ -37,8 +39,15 @@ type catalogs struct {
 
 var dumpEvidence = procedure.Input{Path: "/point/database.dump", Bytes: 4711, Digest: "sha256:" + strings.Repeat("f", 64)}
 
+func (c catalogs) ImportCatalog(_ context.Context, name, namespace, dataSet, point string) (PointDeclarations, error) {
+	if c.imported == "" || name != c.imported || namespace != "app" || dataSet != "orders" || point != c.point {
+		return PointDeclarations{}, fmt.Errorf("no point %s of %s/%s through import %s", point, namespace, dataSet, name)
+	}
+	return PointDeclarations{Run: "20261129t080000z", Catalog: c.raw, Evidence: []procedure.Input{dumpEvidence}}, nil
+}
+
 func (c catalogs) PointCatalog(_ context.Context, namespace, dataSet, point string) (PointDeclarations, error) {
-	if namespace != "shop" || dataSet != "orders" || point != c.point {
+	if c.imported != "" || namespace != "shop" || dataSet != "orders" || point != c.point {
 		return PointDeclarations{}, fmt.Errorf("no point %s of %s/%s", point, namespace, dataSet)
 	}
 	return PointDeclarations{Run: "20261127t120000z", Catalog: c.raw, Evidence: []procedure.Input{dumpEvidence}, Outputs: map[string]string{"nativeID": "run-7"},

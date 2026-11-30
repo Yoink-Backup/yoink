@@ -43,6 +43,7 @@ var (
 	BackupPolicies = schema.GroupVersionResource{Group: Group, Version: Version, Resource: "backuppolicies"}
 	DataSets       = schema.GroupVersionResource{Group: Group, Version: Version, Resource: "datasets"}
 	Restores       = schema.GroupVersionResource{Group: Group, Version: Version, Resource: "restores"}
+	Imports        = schema.GroupVersionResource{Group: Group, Version: Version, Resource: "clusterbackupimports"}
 	Switchovers    = schema.GroupVersionResource{Group: Group, Version: Version, Resource: "switchovers"}
 )
 
@@ -258,6 +259,8 @@ type RestoreSpec struct {
 	Mode    string       `json:"mode"`
 	At      *metav1.Time `json:"at,omitempty"`   // the newest backup that began at or before it is restored; none: the newest
 	From    string       `json:"from,omitempty"` // a switch-back's: the copy the store serves, which it leaves
+	// Import is an into's from another cluster's backups (ImportSpec): the import, its data set and the point.
+	Import *RestoreImport `json:"import,omitempty"`
 }
 
 // ProcedureBound identifies a restore addressed to a DataSet and a recovery point through the procedure API.

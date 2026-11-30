@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
@@ -332,5 +333,102 @@ func TestAnIntoMaterializesAnObjectSetStraightIntoTheTargetsBucket(t *testing.T)
 	s := run.status()
 	if s.Phase != api.Succeeded || len(s.ObjectSets) != 1 || s.ObjectSets[0].Step != "into-1" || s.ObjectSets[0].WrittenObjects != 2 || s.ObjectSets[0].Sampled {
 		t.Fatalf("the into records what it wrote: %+v", s)
+	}
+}
+
+// importEnv is intoEnv with a Restore into from another cluster's backups: its import lists the other cluster's
+// data set app/orders with shop/orders, whose own store receives the point; the point's catalog is the other
+// cluster's, read through the import.
+func importEnv(t *testing.T, expires time.Time, created time.Time) (*env, *unstructured.Unstructured, catalogs) {
+	t.Helper()
+	e, _, cat := intoEnv(t)
+	c := e.reg.catalog
+	// the other cluster's catalog: its DataSet app/orders of cluster west
+	other := c
+	other.DataSet = c.DataSet.DeepCopy()
+	other.DataSet.SetNamespace("app")
+	other.DataSet.SetLabels(map[string]string{})
+	other.Cluster = "west"
+	raw, err := json.Marshal(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imp := object(g, "ClusterBackupImport", "", "sw-1", map[string]any{"sourceCluster": "west", "expires": expires.UTC().Format(time.RFC3339),
+		"dataSets": []any{map[string]any{"from": "app/orders", "to": "shop/orders"}}})
+	imp.SetCreationTimestamp(metav1.NewTime(created))
+	if _, err := e.platform.Resource(api.Imports).Create(t.Context(), imp, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.kube.CoreV1().Secrets("shop").Create(t.Context(), &core.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: "orders-postgres-credentials"},
+		Data: map[string][]byte{"host": []byte("orders"), "password": []byte("owner")}}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	restore := object(g, "Restore", "shop", "orders-takeover", map[string]any{
+		"mode": "into", "dataSetRef": map[string]any{"name": "orders"}, "reason": "the cluster takes over from west",
+		"import": map[string]any{"name": "sw-1", "dataSet": "app/orders", "point": importedPointID},
+		"authorization": map[string]any{"cluster": "east", "dataSetUID": string(c.DataSet.GetUID()), "dataSetGeneration": c.DataSet.GetGeneration(), "requestedBy": "requester",
+			"subjectUID": string(c.SubjectUID), "store": map[string]any{"apiVersion": "platform.example/v1", "kind": "Database", "name": "orders"},
+			"target": map[string]any{"apiVersion": "platform.example/v1", "kind": "Database", "name": "orders"}, "targetUID": string(c.SubjectUID)},
+	})
+	if _, err := e.platform.Resource(Restores).Namespace("shop").Create(t.Context(), restore, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	cat.raw, cat.point, cat.imported = raw, importedPointID, "sw-1"
+	return e, restore, cat
+}
+
+var importedPointID = "sha256:" + strings.Repeat("8", 64)
+
+// An into from another cluster's backups takes no final point: it reads the import's point's catalog through the
+// import, fetches that point and writes it into the DataSet's own store through a grant on it.
+func TestAnIntoFromAnImportRestoresTheOtherClustersPointIntoItsOwnStore(t *testing.T) {
+	now := time.Now()
+	e, restore, cat := importEnv(t, now.Add(time.Hour), now.Add(-time.Hour))
+	run := intoRun{t: t, e: e, restore: restore, cat: cat}
+	uid := string(restore.GetUID())
+	run.reconcile()
+	if _, err := e.platform.Resource(Backups).Namespace("shop").Get(t.Context(), finalBackupName(uid), metav1.GetOptions{}); err == nil {
+		t.Fatal("an into from an import took a final point")
+	}
+	fetch := shortName(uid, "fetch")
+	job, err := e.kube.BatchV1().Jobs("shop").Get(t.Context(), fetch, metav1.GetOptions{})
+	if err != nil || !strings.Contains(strings.Join(job.Spec.Template.Spec.Containers[0].Args, " "), importedPointID) {
+		t.Fatalf("the fetch takes the import's point: %v %+v", err, run.status())
+	}
+	run.finish(fetch, "fetch", map[string]any{"point": importedPointID, "run": "20261129t080000z", "files": 1})
+	run.reconcile()
+	into := shortName(uid, "i1")
+	grant, err := e.kube.CoreV1().Secrets("shop").Get(t.Context(), into+"-grant", metav1.GetOptions{})
+	if err != nil || string(grant.Data["host"]) != "orders" {
+		t.Fatalf("the into step writes through a grant on the DataSet's own store: %v %+v", err, run.status())
+	}
+	cm, _ := e.kube.CoreV1().ConfigMaps("shop").Get(t.Context(), into, metav1.GetOptions{})
+	run.finish(into, "step", map[string]any{"stepDigest": fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(stepPlan(cm))))})
+	run.reconcile()
+	s := run.status()
+	c := meta.FindStatusCondition(s.Conditions, Succeeded)
+	if s.Phase != api.Succeeded || c == nil || !strings.Contains(c.Message, importedPointID) || !strings.Contains(c.Message, "sw-1") {
+		t.Fatalf("the into from the import succeeded: %+v", s)
+	}
+}
+
+// An into from an import that has expired, lasts more than a day or does not list the pair fails before it fetches.
+func TestAnIntoFromAnUnusableImportFailsBeforeItFetches(t *testing.T) {
+	now := time.Now()
+	for name, c := range map[string]struct{ expires, created time.Time }{
+		"expired":           {now.Add(-time.Minute), now.Add(-2 * time.Hour)},
+		"more than one day": {now.Add(23 * time.Hour), now.Add(-2 * time.Hour)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, restore, cat := importEnv(t, c.expires, c.created)
+			run := intoRun{t: t, e: e, restore: restore, cat: cat}
+			run.reconcile()
+			if s := run.status(); s.Phase != api.Failed {
+				t.Fatalf("an into from an unusable import ran: %+v", s)
+			}
+			if _, err := e.kube.BatchV1().Jobs("shop").Get(t.Context(), shortName(string(restore.GetUID()), "fetch"), metav1.GetOptions{}); err == nil {
+				t.Fatal("it fetched")
+			}
+		})
 	}
 }

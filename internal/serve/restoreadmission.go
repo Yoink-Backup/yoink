@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"k8s.io/client-go/dynamic"
 	authorizationclient "k8s.io/client-go/kubernetes/typed/authorization/v1"
 	"k8s.io/client-go/rest"
 
@@ -48,7 +49,11 @@ func runRestoreAdmission(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	mux := restoreadmission.Handler(controller.RestoreSubject, controller.TargetStore, auth.SubjectAccessReviews(), *requireBinding, *scheduler)
+	dyn, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		return err
+	}
+	mux := restoreadmission.Handler(controller.RestoreSubject, controller.TargetStore, restoreadmission.KubeImports(dyn), auth.SubjectAccessReviews(), *requireBinding, *scheduler)
 	if _, err := tls.LoadX509KeyPair(*cert, *key); err != nil {
 		return err
 	}

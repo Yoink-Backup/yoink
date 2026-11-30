@@ -304,6 +304,10 @@ func coordinatorPass(ctx context.Context, scheduler *coordinator.Scheduler, runn
 		log.Error("journal collection failed", "error", err)
 		complete = false
 	}
+	if err := runner.ReconcileImports(ctx); err != nil {
+		log.Error("import status failed", "error", err)
+		complete = false
+	}
 	runs, err := runner.Platform.Resource(coordinator.Backups).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		log.Error("list runs failed", "error", err)

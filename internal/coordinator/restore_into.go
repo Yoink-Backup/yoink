@@ -61,17 +61,43 @@ func (r *Runner) reconcileInto(ctx context.Context, restore *unstructured.Unstru
 			return err
 		}
 	}
-	point, done, err := r.finalPoint(ctx, restore, spec, &status)
-	if err != nil || !done {
-		return r.restoreError(ctx, restore, status, err)
-	}
-	declared, err := r.Catalogs.PointCatalog(ctx, restore.GetNamespace(), spec.DataSetRef.Name, point)
-	if err != nil {
-		return r.restoreError(ctx, restore, status, fmt.Errorf("read the point's catalog: %w", err))
-	}
-	c, err := pointCatalog(declared.Catalog, spec.identity(restore.GetNamespace()))
-	if err != nil {
-		return r.finishRestore(ctx, restore, status, err)
+	var (
+		point    string
+		declared PointDeclarations
+		c        enrollment.CaptureCatalog
+		done     bool
+		err      error
+		// the registration the point came from: the other cluster's DataSet, for an import
+		pointDataSet string
+	)
+	if spec.Import.Name != "" {
+		// another cluster's point through an import: no final point, the import's point into the DataSet's own store
+		imp, err := r.usableImport(ctx, restore.GetNamespace(), spec)
+		if err != nil {
+			return r.restoreError(ctx, restore, status, err)
+		}
+		point = spec.Import.Point
+		ns, name, _ := strings.Cut(spec.Import.DataSet, "/")
+		if declared, err = r.Catalogs.ImportCatalog(ctx, spec.Import.Name, ns, name, point); err != nil {
+			return r.restoreError(ctx, restore, status, fmt.Errorf("read the point's catalog through import %s: %w", spec.Import.Name, err))
+		}
+		if c, err = importedCatalog(declared.Catalog, imp.SourceCluster, ns, name); err != nil {
+			return r.finishRestore(ctx, restore, status, err)
+		}
+		pointDataSet = string(c.DataSet.GetUID())
+		if c, declared.Catalog, err = rehome(c, r.Cluster, restore.GetNamespace(), spec); err != nil {
+			return r.finishRestore(ctx, restore, status, err)
+		}
+	} else {
+		if point, done, err = r.finalPoint(ctx, restore, spec, &status); err != nil || !done {
+			return r.restoreError(ctx, restore, status, err)
+		}
+		if declared, err = r.Catalogs.PointCatalog(ctx, restore.GetNamespace(), spec.DataSetRef.Name, point); err != nil {
+			return r.restoreError(ctx, restore, status, fmt.Errorf("read the point's catalog: %w", err))
+		}
+		if c, err = pointCatalog(declared.Catalog, spec.identity(restore.GetNamespace())); err != nil {
+			return r.finishRestore(ctx, restore, status, err)
+		}
 	}
 	if c, declared.Catalog, status.Procedure, err = r.replacedProcedure(ctx, c, declared.Catalog, declared.Run); err != nil {
 		return r.restoreError(ctx, restore, status, err)
@@ -90,7 +116,7 @@ func (r *Runner) reconcileInto(ctx context.Context, restore *unstructured.Unstru
 	if err != nil {
 		return r.finishRestore(ctx, restore, status, failure.Classed(failure.InvalidDeclaration, err))
 	}
-	status.Backup, status.PointDataSetUID = declared.Run, string(c.DataSet.GetUID())
+	status.Backup, status.PointDataSetUID = declared.Run, cmp.Or(pointDataSet, string(c.DataSet.GetUID()))
 	if err := r.ensureRunVolume(ctx, restore); err != nil {
 		return err
 	}
@@ -409,4 +435,79 @@ func (r *Runner) intoBucketGrant(ctx context.Context, ns string, spec restoreSpe
 		_, _, err = getOrCreate(ctx, secrets, GrantSecret(ns, data, id))
 		return err
 	}, nil
+}
+
+// usableImport reads the import an into from another cluster's backups names and checks that it still serves: it
+// exists, ends at most a day after it was created and has not ended, and lists the Restore's pair. One that does not
+// fails the Restore before it fetches; admission checked the requester's right to use it.
+func (r *Runner) usableImport(ctx context.Context, ns string, spec restoreSpec) (api.ImportSpec, error) {
+	obj, err := r.Platform.Resource(api.Imports).Get(ctx, spec.Import.Name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return api.ImportSpec{}, failure.Classed(failure.InvalidDeclaration, fmt.Errorf("the import %s is gone", spec.Import.Name))
+	}
+	if err != nil {
+		return api.ImportSpec{}, err
+	}
+	imp, created, err := api.ImportOf(obj)
+	if err == nil {
+		err = imp.Usable(created, r.Now())
+	}
+	if err == nil && !imp.Lists(spec.Import.DataSet, ns+"/"+spec.DataSetRef.Name) {
+		err = fmt.Errorf("it does not list %s with %s/%s", spec.Import.DataSet, ns, spec.DataSetRef.Name)
+	}
+	if err != nil {
+		return api.ImportSpec{}, failure.Classed(failure.InvalidDeclaration, fmt.Errorf("the import %s: %w", spec.Import.Name, err))
+	}
+	return imp, nil
+}
+
+// importedCatalog reads the frozen catalog of another cluster's point, which must be of that cluster's data set the
+// import lists: the catalog's cluster, its DataSet's namespace and name.
+func importedCatalog(catalog []byte, cluster, namespace, name string) (enrollment.CaptureCatalog, error) {
+	var c enrollment.CaptureCatalog
+	if err := json.Unmarshal(catalog, &c); err != nil {
+		return c, fmt.Errorf("the point's catalog: %w", err)
+	}
+	if c.DataSet == nil || c.Profile == nil || c.Procedure == nil {
+		return c, failure.Classed(failure.InvalidDeclaration, errors.New("the point's catalog lacks its DataSet, procedure or target profile"))
+	}
+	identity, err := c.Identity()
+	if err != nil {
+		return c, failure.Classed(failure.InvalidDeclaration, fmt.Errorf("the point's catalog: %w", err))
+	}
+	if identity.Cluster != cluster || identity.Namespace != namespace || c.DataSet.GetName() != name {
+		return c, failure.Classed(failure.InvalidDeclaration, fmt.Errorf("the point is of %s, not of the import's data set %s/%s of cluster %s", identity, namespace, name, cluster))
+	}
+	return c, nil
+}
+
+// rehome makes another cluster's frozen catalog this cluster's, for the into of its point into a store of this cluster:
+// its DataSet becomes the Restore's (name, UID and generation as admission stamped them, the store as the DataSet's own),
+// every frozen declaration of the other cluster's namespace moves to the Restore's namespace, and its cluster and subject
+// are this cluster's and the store's. The steps then run, are approved and are released for this cluster's data set
+// exactly as for one of its own points; what they run (procedure, runtimes, services) stays as frozen.
+func rehome(c enrollment.CaptureCatalog, cluster, namespace string, spec restoreSpec) (enrollment.CaptureCatalog, []byte, error) {
+	auth := spec.Authorization
+	if auth.DataSetUID == "" || auth.DataSetGeneration < 1 || auth.SubjectUID == "" || auth.Store.Name == "" {
+		return c, nil, failure.Classed(failure.InvalidDeclaration, errors.New("an into from an import needs the DataSet and store admission stamped"))
+	}
+	from := c.DataSet.GetNamespace()
+	objects := []*unstructured.Unstructured{c.DataSet, c.Procedure, c.Profile}
+	objects = append(objects, c.Runtimes...)
+	objects = append(objects, c.RecoveryServices...)
+	for _, o := range objects {
+		if o != nil && o.GetNamespace() == from {
+			o.SetNamespace(namespace)
+		}
+	}
+	ds := c.DataSet
+	ds.SetName(spec.DataSetRef.Name)
+	ds.SetUID(types.UID(auth.DataSetUID))
+	ds.SetGeneration(auth.DataSetGeneration)
+	if err := unstructured.SetNestedMap(ds.Object, map[string]any{"apiVersion": auth.Store.APIVersion, "kind": auth.Store.Kind, "name": auth.Store.Name}, "spec", "subjectRef"); err != nil {
+		return c, nil, err
+	}
+	c.Cluster, c.SubjectUID = cluster, types.UID(auth.SubjectUID)
+	raw, err := json.Marshal(c)
+	return c, raw, err
 }

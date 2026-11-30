@@ -162,3 +162,30 @@ spec:
 		})
 	}
 }
+
+// A Restore into from another cluster's backups names an import and neither a target nor a point: it restores into its
+// DataSet's own store. Only an into names an import.
+func TestARestoreFromAnImportIsAnIntoOfItsOwnStore(t *testing.T) {
+	v, s := validator(t, "backup.yoink-backup.org_restores.yaml")
+	base := `
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: Restore
+metadata: {name: r, namespace: shop}
+spec:
+  dataSetRef: {name: orders}
+  reason: the cluster takes over from region-a
+  authorization: {cluster: c, dataSetGeneration: 1, dataSetUID: u, requestedBy: p, subjectUID: s}
+`
+	imported := "  import: {name: sw-1, dataSet: shop/orders, point: sha256:" + strings.Repeat("a", 64) + "}\n"
+	if msg := validate(t, v, s, base+"  mode: into\n"+imported); msg != "" {
+		t.Fatalf("an into from an import is refused: %s", msg)
+	}
+	for name, doc := range map[string]string{
+		"an import with a target": base + "  mode: into\n  target: {apiVersion: v1, kind: X, name: y}\n" + imported,
+		"a drill with an import":  base + "  mode: drill\n  recoveryPointRef: {id: p}\n" + imported,
+	} {
+		if msg := validate(t, v, s, doc); !strings.Contains(msg, "an import") {
+			t.Fatalf("%s: got %q", name, msg)
+		}
+	}
+}
