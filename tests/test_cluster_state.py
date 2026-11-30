@@ -63,6 +63,8 @@ RESOURCES = [
     ("metrics.k8s.io", "v1beta1", "pods", "PodMetrics", True, []),
     ("example.org", "v1", "buckets", "Bucket", True, ["managed", "example"]),
     ("argoproj.io", "v1alpha1", "applications", "Application", True, []),
+    ("backup.yoink-backup.org", "v1alpha2", "backups", "Backup", True, []),
+    ("backup.yoink-backup.org", "v1alpha2", "restores", "Restore", True, []),
 ]
 
 
@@ -75,7 +77,17 @@ class Store:
         self.objects: dict[tuple[str, str, str, str], dict[str, Any]] = {}
         self.page, self.expire_once = page, set[str]()
         self.calls: list[str] = []
+        # the definitions created but not yet read once, with the status they get then
+        self.establishing: dict[str, Any] = {}
         self.custom = {("example.org", "buckets"), ("argoproj.io", "applications")}
+
+    def read(self, group: str, resource: str, namespace: str, name: str) -> dict[str, Any] | None:
+        """One object as a get answers; a definition read for the first time after its create has a null status."""
+        obj = self.objects.get((group, resource, namespace, name))
+        if obj is not None and name in self.establishing:
+            obj["status"] = self.establishing.pop(name)
+            return {**obj, "status": None}
+        return obj
 
     def served(self, group: str, resource: str) -> bool:
         if (group, resource) not in self.custom:
@@ -167,7 +179,7 @@ class Handler(BaseHTTPRequestHandler):
         if not s.served(group, resource):
             return self.status(404, "the server could not find the requested resource")
         if name:
-            obj = s.objects.get((group, resource, namespace, name))
+            obj = s.read(group, resource, namespace, name)
             return self.answer(200, obj) if obj else self.status(404, f"{resource} {name} not found")
         query = parse_qs(url.query)
         if resource in s.expire_once and "continue" in query:
@@ -213,7 +225,12 @@ class Handler(BaseHTTPRequestHandler):
         if (group, resource, namespace, meta["name"]) in s.objects:
             return self.status(409, f"{resource} {meta['name']} already exists")
         s.calls.append(f"POST {group}/{resource} {namespace}/{meta['name']}")
-        self.answer(201, s.add(group, resource, {**obj, "metadata": {**meta, "namespace": namespace} if namespace else meta}))
+        created = s.add(group, resource, {**obj, "metadata": {**meta, "namespace": namespace} if namespace else meta})
+        if group == "apiextensions.k8s.io":
+            # as the API server answers right after the create: no conditions yet, status null until the next read
+            s.establishing[meta["name"]] = created.pop("status")
+            created["status"] = None
+        self.answer(201, created)
 
     def do_PATCH(self) -> None:
         s = self.store
@@ -365,6 +382,9 @@ def seed(store: Store) -> None:
         {"metadata": meta("v1beta1.metrics.k8s.io"), "spec": {"group": "metrics.k8s.io", "service": {"name": "metrics"}}},
     )
     a("metrics.k8s.io", "pods", {"metadata": meta("web-1", "app")})
+    # Yoink!'s own runs, whose history lies in the repositories and which would run again if restored
+    a("backup.yoink-backup.org", "backups", {"metadata": meta("run-1", "app"), "spec": {"trigger": "request"}})
+    a("backup.yoink-backup.org", "restores", {"metadata": meta("drill-1", "app"), "spec": {"mode": "drill"}})
 
 
 def capture(url: str, *extra: str) -> bytes:
@@ -408,6 +428,7 @@ def test_capture_keeps_every_stored_object_but_what_controllers_make_again(serve
         "core/secrets/app/sa-token.json",
         "kube-root-ca.crt",
         "metrics.k8s.io/",
+        "backup.yoink-backup.org/",
     ):
         assert not any(left_out in n for n in names), left_out
     db = json.loads(files["objects/core/secrets/app/db.json"])
@@ -415,6 +436,11 @@ def test_capture_keeps_every_stored_object_but_what_controllers_make_again(serve
     assert db["apiVersion"] == "v1"
     assert db["kind"] == "Secret"
     assert "managedFields" not in db["metadata"]
+    # what changes with every write stays out, so that an unchanged object stores as before
+    assert "resourceVersion" not in db["metadata"]
+    web = json.loads(files["objects/apps/deployments/app/web.json"])
+    assert "status" not in web
+    assert web["spec"] == {"replicas": 2}
     index = json.loads(files[cs.INDEX])
     assert index["format"] == cs.FORMAT
     assert index["server"] == "v1.99.0"
@@ -432,7 +458,8 @@ def test_capture_leaves_out_what_it_is_told_to_and_starts_an_expired_list_again(
     url, store = server
     seed(store)
     store.expire_once.add("secrets")
-    names = members(capture(url, "--exclude", "core/configmaps"))
+    names = members(capture(url, "--exclude", "core/configmaps", "--keep-status", "apps/deployments"))
+    assert json.loads(names["objects/apps/deployments/app/web.json"])["status"] == {"readyReplicas": 2}
     assert not any("/configmaps/" in n for n in names)
     assert "objects/core/secrets/app/data-conn.json" in names
     assert "objects/core/secrets/app/db.json" in names

@@ -4,8 +4,9 @@ as one archive and restored in dependency order into an empty API server.
   capture [--exclude|--include <group>/<resource>|*/<resource>]... [--force-include <group>/<resource>[@<owner category>]]...
       writes the archive to standard output: every object of every listable resource the API server stores itself
       (aggregated APIs are left out), each as objects/<group>/<resource>/<namespace>/<name>.json without its
-      managedFields and resourceVersion, then index.json with the resources' kinds, scopes and categories, what was left
-      out and why, and each file's size and SHA-256. Left out are the platform's resources (DEFAULT_EXCLUDE, plus
+      managedFields, resourceVersion and status (but for a resource --keep-status <group>/<resource> names), then
+      index.json with the resources' kinds, scopes and categories, what was left out and why, and each file's size and
+      SHA-256. Left out are the platform's resources (DEFAULT_EXCLUDE, plus
       --exclude, minus --include), objects controllers make again, and what a namespace's operators exclude for their
       own namespace (the annotation or label EXCLUDE_KEY, see Exclusions) unless --force-include names it. Lists are
       paginated, consistent reads (no resourceVersion, so the API server serves them from its watch cache where it can),
@@ -81,6 +82,9 @@ DEFAULT_EXCLUDE = frozenset(
         "cert-manager.io/certificaterequests",
         "acme.cert-manager.io/orders",
         "acme.cert-manager.io/challenges",
+        # Yoink!'s own runs: their history lies in the repositories, and a restored run would run again
+        "backup.yoink-backup.org/backups",
+        "backup.yoink-backup.org/restores",
     }
 )
 # the controllers that write Endpoints and EndpointSlices of Services with a selector
@@ -208,27 +212,27 @@ def discover(api: API) -> list[Resource]:
     """Every resource the API server stores itself that can be listed, in each group's preferred version."""
     aggregated = {
         s["spec"]["group"]
-        for s in api.get("/apis/apiregistration.k8s.io/v1/apiservices").get("items", [])
-        if s.get("spec", {}).get("service")
+        for s in api.get("/apis/apiregistration.k8s.io/v1/apiservices").get("items") or []
+        if (s.get("spec") or {}).get("service")
     }
     versions = [("", "v1")]
     versions += [
-        (g["name"], g["preferredVersion"]["version"]) for g in api.get("/apis").get("groups", []) if g["name"] not in aggregated
+        (g["name"], g["preferredVersion"]["version"]) for g in api.get("/apis").get("groups") or [] if g["name"] not in aggregated
     ]
     out = []
     for group, version in versions:
         listing = api.get(f"/apis/{group}/{version}" if group else f"/api/{version}")
-        for r in listing.get("resources", []):
-            if "/" in r["name"] or "list" not in r.get("verbs", []) or "create" not in r.get("verbs", []):
+        for r in listing.get("resources") or []:
+            if "/" in r["name"] or "list" not in (r.get("verbs") or []) or "create" not in (r.get("verbs") or []):
                 continue
-            out.append(Resource(group, version, r["name"], r["kind"], r["namespaced"], sorted(r.get("categories", []))))
+            out.append(Resource(group, version, r["name"], r["kind"], r["namespaced"], sorted(r.get("categories") or [])))
     return sorted(out, key=lambda r: r.key)
 
 
 def regenerated(res: Resource, obj: dict[str, Any]) -> bool:
     """Whether a controller makes the object again from another object: managed endpoints, controller-owned replica
     sets, token Secrets of service accounts and the cluster's root certificate in every namespace."""
-    meta = obj.get("metadata", {})
+    meta = obj.get("metadata") or {}
     if res.key == "core/endpoints":
         return ENDPOINT_CHANGE in (meta.get("annotations") or {})
     if res.key == "discovery.k8s.io/endpointslices":
@@ -256,8 +260,8 @@ def list_objects(api: API, res: Resource, page_size: int) -> list[dict[str, Any]
             while True:
                 query = f"?limit={page_size}" + (f"&continue={quote(token, safe='')}" if token else "")
                 page = api.get(res.path() + query)
-                items += page.get("items", [])
-                token = page.get("metadata", {}).get("continue", "")
+                items += page.get("items") or []
+                token = (page.get("metadata") or {}).get("continue") or ""
                 if not token:
                     return items
         except APIError as e:
@@ -313,7 +317,7 @@ class Exclusions:
 
     def left_out(self, res: Resource, obj: dict[str, Any]) -> str:
         """Why the object is left out, or an empty string."""
-        meta = obj.get("metadata", {})
+        meta = obj.get("metadata") or {}
         if meta.get("deletionTimestamp"):
             return "deleting"
         if regenerated(res, obj):
@@ -344,7 +348,13 @@ def namespace_rules(namespaces: list[dict[str, Any]]) -> dict[str, set[str]]:
 
 
 def capture(
-    api: API, exclude: set[str], include: set[str], force: list[ForceInclude], page_size: int, out: IO[bytes]
+    api: API,
+    exclude: set[str],
+    include: set[str],
+    force: list[ForceInclude],
+    page_size: int,
+    out: IO[bytes],
+    keep_status: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     started = int(time.time())
     discovered = discover(api)
@@ -376,9 +386,12 @@ def capture(
                 if why:
                     left[why].append(object_path(res, obj).removeprefix(OBJECTS).removesuffix(".json"))
                     continue
-                # what changes with every write, not with the object's content
+                # what changes with every write, not with the object's content: a restore sets no status, so the
+                # point keeps one only for a resource --keep-status names
                 obj["metadata"].pop("managedFields", None)
                 obj["metadata"].pop("resourceVersion", None)
+                if res.key not in keep_status:
+                    obj.pop("status", None)
                 objects.append(obj)
             res.count = len(objects)
             for obj in sorted(objects, key=lambda o: object_path(res, o)):
@@ -550,7 +563,7 @@ def plan(items: list[Item], namespaces: list[str]) -> list[tuple[int, Item]]:
             i
             for i in chosen
             if i.res.key == "apiextensions.k8s.io/customresourcedefinitions"
-            and (i.obj.get("spec", {}).get("group"), i.obj.get("spec", {}).get("names", {}).get("plural")) in kinds
+            and ((i.obj.get("spec") or {}).get("group"), ((i.obj.get("spec") or {}).get("names") or {}).get("plural")) in kinds
         ]
         chosen = crds + kept
     by_uid = {i.uid: i for i in chosen if i.uid}
@@ -656,7 +669,8 @@ def wait_established(api: API, names: list[str], timeout: float) -> list[str]:
         still = []
         for name in pending:
             crd = api.get(f"/apis/apiextensions.k8s.io/v1/customresourcedefinitions/{quote(name, safe='')}")
-            conditions = {c["type"]: c["status"] for c in crd.get("status", {}).get("conditions", [])}
+            # right after the create, status and its conditions may still be null
+            conditions = {c["type"]: c["status"] for c in (crd.get("status") or {}).get("conditions") or []}
             if conditions.get("Established") != "True" or conditions.get("NamesAccepted") != "True":
                 still.append(name)
         pending = still
@@ -709,8 +723,8 @@ def contains(live: Any, expected: Any) -> bool:
 
 
 def verify(api: API, items: list[Item], report: dict[str, Any], pauses: list[Pause], holds: list[Hold]) -> list[str]:
-    created = set(report.get("created", []))
-    problems = list(report.get("failed", {}))
+    created = set(report.get("created") or [])
+    problems = list(report.get("failed") or {})
     uids: dict[str, str] = {}
     for _, item in plan(items, []):
         if item.ref not in created:
@@ -829,6 +843,7 @@ def main(argv: list[str], stdin: IO[bytes], stdout: IO[bytes], environ: dict[str
             command.add_argument("--include", action="append", default=[])
             command.add_argument("--force-include", action="append", default=[], type=parse_force_include)
             command.add_argument("--page-size", type=int, default=500)
+            command.add_argument("--keep-status", action="append", default=[])
         if name == "restore":
             command.add_argument("--namespace", action="append", default=[])
         if name == "verify":
@@ -841,7 +856,9 @@ def main(argv: list[str], stdin: IO[bytes], stdout: IO[bytes], environ: dict[str
     if args.ready_timeout:
         wait_ready(api, args.ready_timeout)
     if args.command == "capture":
-        index = capture(api, set(args.exclude), set(args.include), args.force_include, args.page_size, stdout)
+        index = capture(
+            api, set(args.exclude), set(args.include), args.force_include, args.page_size, stdout, frozenset(args.keep_status)
+        )
         print(f"captured {len(index['objects'])} objects of {len(index['resources'])} resources", file=sys.stderr)
         print(f"left out: {json.dumps(index['excluded'], sort_keys=True)}", file=sys.stderr)
         return
@@ -850,7 +867,7 @@ def main(argv: list[str], stdin: IO[bytes], stdout: IO[bytes], environ: dict[str
         # what the point left out, so that a restore shows it
         print(f"the point left out: {json.dumps(index.get('excluded', {}), sort_keys=True)}", file=sys.stderr)
         report = restore(api, items, args.namespace, args.pause, args.hold)
-        report["excluded"] = index.get("excluded", {})
+        report["excluded"] = index.get("excluded") or {}
         stdout.write(json.dumps(report, indent=1, sort_keys=True).encode())
         print(f"restore: {report['counts']}", file=sys.stderr)
         if report["failed"]:

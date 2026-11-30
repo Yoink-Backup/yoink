@@ -72,6 +72,10 @@ The capture leaves out:
 - Objects being deleted.
 - Aggregated APIs, which the API server does not store.
 
+Each object is stored without its `managedFields`, `resourceVersion` and `status`, which change with every write
+while a restore sets none of them, so an unchanged object stores as before. `--keep-status <group>/<resource>` keeps
+the status of a resource whose status you want in the point.
+
 Exclusions work at two levels, and every exclusion is recorded in the point's index (`excluded`):
 
 - **Platform admins** decide in the procedure's parameter `exclusions`:
