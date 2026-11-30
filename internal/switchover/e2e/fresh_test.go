@@ -1,10 +1,12 @@
 package e2e_test
 
 import (
+	"errors"
 	"flag"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,12 +21,14 @@ var update = flag.Bool("update", false, "rewrite the golden files")
 var actionFiles = []string{
 	"../../../procedures/switchover/kubernetes/manifests.yaml",
 	"../../../procedures/switchover/argo-cd/manifests.yaml",
+	"../../../procedures/switchover/dns/manifests.yaml",
+	"../../../procedures/switchover/git/manifests.yaml",
 	clusterStateManifests,
 }
 
-// planFiles writes a plan of testdata with the lab's network and the rig's policy beside it, and returns the files
-// every switchover command takes.
-func (l *lab) planFiles(name string) []string {
+// planFiles writes a plan of testdata with the lab's network, the values for its other $(<name>)s and the rig's
+// policy beside it, and returns the files every switchover command takes.
+func (l *lab) planFiles(name string, values map[string]string) []string {
 	l.t.Helper()
 	raw, err := os.ReadFile(filepath.Join("testdata", name, "plan.yaml"))
 	if err != nil {
@@ -35,7 +39,11 @@ func (l *lab) planFiles(name string) []string {
 		l.t.Fatal(err)
 	}
 	l.writeFile(filepath.Join("plans", name, "policy-rig.yaml"), string(policy))
-	plan := l.writeFile(filepath.Join("plans", name, "plan.yaml"), strings.ReplaceAll(string(raw), "$(NETWORK)", l.network))
+	text := strings.ReplaceAll(string(raw), "$(NETWORK)", l.network)
+	for k, v := range values {
+		text = strings.ReplaceAll(text, "$("+k+")", v)
+	}
+	plan := l.writeFile(filepath.Join("plans", name, "plan.yaml"), text)
 	var args []string
 	for _, f := range append([]string{plan}, actionFiles...) {
 		args = append(args, "--plan", f)
@@ -109,8 +117,9 @@ func failOn(t *testing.T, phase string, violations ...[]string) {
 // Scenario 1: a fresh switchover with Argo CD. The source runs the shop from its definition: its database and role in
 // PostgreSQL through crossplane.io, its name in DNS through external-dns, and a signing key that exists only as a
 // Secret. The target is built by its own Argo CD from a definition of its own, with its own database and name. The run
-// restores the signing key alone, finds no external name both clusters hold, verifies that nothing changed the
-// restored objects, and rolls back; the source never changes.
+// restores the signing key alone, finds no external name both clusters hold, moves the shop's alias to the target's
+// name, verifies that nothing changed the restored objects, and rolls back, which moves the alias back; the source
+// never changes. Its discard then removes the target's database and role through the target's own Argo CD.
 func TestAFreshSwitchoverFillsATargetItsOwnArgoCDBuiltWithoutFightingIt(t *testing.T) {
 	l := newLab(t)
 	w := l.startWorld()
@@ -138,12 +147,15 @@ func TestAFreshSwitchoverFillsATargetItsOwnArgoCDBuiltWithoutFightingIt(t *testi
 		}
 		return nil
 	})
+	// the shop's alias, which no cluster publishes: the owner of the traffic switch points it at the source's name
+	const alias = "shop." + zone
+	w.dns.set(alias, "CNAME", sourceDef.Host+".")
 	rp := l.newRepo(w.objects)
 	rp.capture(source, "20261130t120000z")
 	point := rp.restore()
 
 	// the plan's review: what the restore takes and leaves to the target's own Argo CD
-	plan := l.planFiles("fresh")
+	plan := l.planFiles("fresh", map[string]string{"DNS": w.dns.IP})
 	engine := filepath.Base(l.engine.Program)
 	code, review := rp.offline(append(append([]string{"switchover", "plan", "--point", point}, plan...), l.steps(engine)...)...)
 	if code != 0 {
@@ -174,9 +186,13 @@ func TestAFreshSwitchoverFillsATargetItsOwnArgoCDBuiltWithoutFightingIt(t *testi
 	if err := os.Mkdir(run, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	args := append(append([]string{"switchover", "run", "--in", run, "--identity", rp.identity, "--bind", "sourceApi=" + source.Binding,
-		"--bind", "targetApi=" + target.Binding}, plan...), l.steps(engine)...)
-	code, output := rp.offline(args...)
+	binds := []string{"--bind", "sourceApi=" + source.Binding, "--bind", "targetApi=" + target.Binding,
+		"--bind", "dnsKey=" + w.dns.binding(), "--bind", "configRepository=" + w.git.binding()}
+	command := func(verb string, extra ...string) []string {
+		args := append([]string{"switchover", verb, "--in", run, "--identity", rp.identity}, binds...)
+		return append(append(append(args, extra...), plan...), l.steps(engine)...)
+	}
+	code, output := rp.offline(command("run")...)
 	t.Log(output)
 	if code != 0 {
 		t.Fatalf("switchover run: exit %d", code)
@@ -207,17 +223,20 @@ func TestAFreshSwitchoverFillsATargetItsOwnArgoCDBuiltWithoutFightingIt(t *testi
 		}),
 		dnsStable(w.dns.changes(), dnsBefore, 1),
 	)
+	afterRun := len(w.dns.changes())
 
 	t.Run("the target's apps read what the source wrote", func(t *testing.T) {
 		t.Skip("TODO: the data step (design step 11, data and backup steps) is not on main yet")
 	})
 	t.Run("activate moves the shop's alias in DNS once", func(t *testing.T) {
-		t.Skip("TODO: the DNS switchover actions (dns-alias, dns-await) are not on main yet")
+		if got := w.dns.records(alias, "CNAME"); !slices.Equal(got, []string{targetDef.Host + "."}) {
+			t.Errorf("after the run %s is %v, not the target's name", alias, got)
+		}
+		failOn(t, "the run", changedOnce(w.dns.changes()[:afterRun], dnsBefore, alias, targetDef.Host+"."))
 	})
 
 	// the rollback: nothing to take back in the source, which never changed
-	code, output = rp.offline(append(append([]string{"switchover", "rollback", "--in", run, "--identity", rp.identity,
-		"--bind", "sourceApi=" + source.Binding, "--bind", "targetApi=" + target.Binding}, plan...), l.steps(engine)...)...)
+	code, output = rp.offline(command("rollback")...)
 	t.Log(output)
 	if code != 0 {
 		t.Fatalf("switchover rollback: exit %d", code)
@@ -225,9 +244,34 @@ func TestAFreshSwitchoverFillsATargetItsOwnArgoCDBuiltWithoutFightingIt(t *testi
 	if j, err = switchover.ReadJournal(run); err != nil || j.Outcome != switchover.RolledBack {
 		t.Fatalf("after the rollback the run is %v (%v)", j.Outcome, err)
 	}
-	failOn(t, "the rollback", untouchedBy(source, runUser, started), managersClean(source), dnsStable(w.dns.changes(), dnsBefore, 1))
+	failOn(t, "the rollback", untouchedBy(source, runUser, started), managersClean(source),
+		dnsStable(w.dns.changes(), afterRun, 1), changedOnce(w.dns.changes(), afterRun, alias, sourceDef.Host+"."))
 
 	t.Run("discard removes the target", func(t *testing.T) {
-		t.Skip("TODO: switchover discard (design step 12, retire and discard) is not on main yet")
+		// the built-in confirmation before discard, given ahead with the run's ID
+		code, output := rp.offline(command("discard", "--confirm", "discard.database="+j.ID)...)
+		t.Log(output)
+		if code != 0 {
+			t.Fatalf("switchover discard: exit %d", code)
+		}
+		if j, err := switchover.ReadJournal(run); err != nil || j.Outcome != switchover.Discarded {
+			t.Fatalf("after the discard the run is %v (%v)", j.Outcome, err)
+		}
+		// crossplane.io drops each once Argo CD pruned it
+		err := waitFor(ctx, "the target's database and role dropped", 3*time.Minute, func() error {
+			if v := droppedOnceBy(w.postgres.ddl(), clients, map[string]string{"DATABASE shop_target": "target", "ROLE shop_target": "target"}); len(v) > 0 {
+				return errors.New(strings.Join(v, "; "))
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		failOn(t, "the discard",
+			droppedOnceBy(w.postgres.ddl(), clients, map[string]string{"DATABASE shop_target": "target", "ROLE shop_target": "target"},
+				"DATABASE shop_source", "ROLE shop_source"),
+			untouchedBy(source, runUser, started),
+			managersClean(source),
+		)
 	})
 }

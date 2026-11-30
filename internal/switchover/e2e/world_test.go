@@ -235,16 +235,42 @@ func (d *dnsServer) ready(ctx context.Context) error {
 // resolve is a name's A records, as the server answers them now.
 func (d *dnsServer) resolve(name string) []string {
 	d.l.t.Helper()
-	out, err := d.l.try("", "exec", d.container, "dig", "+short", "@127.0.0.1", name, "A")
+	return d.records(name, "A")
+}
+
+// records is a name's records of one type, as the server answers them now.
+func (d *dnsServer) records(name, rtype string) []string {
+	d.l.t.Helper()
+	out, err := d.l.try("", "exec", d.container, "dig", "+short", "@127.0.0.1", name, rtype)
 	if err != nil {
 		d.l.t.Fatal(err)
 	}
 	return strings.Fields(out)
 }
 
+// set replaces a name's record set of one type by one value with a signed update, as the owner of a record that no
+// cluster publishes does.
+func (d *dnsServer) set(name, rtype, value string) {
+	d.l.t.Helper()
+	update := fmt.Sprintf("server 127.0.0.1\nzone %s\nupdate delete %s %s\nupdate add %s 30 %s %s\nsend\n", zone, name, rtype, name, rtype, value)
+	if _, err := d.l.try(update, "exec", "-i", d.container, "nsupdate", "-y", "hmac-sha256:"+d.KeyName+":"+d.Secret); err != nil {
+		d.l.t.Fatal(err)
+	}
+}
+
+// binding is a directory of the binding format dns-tsig with the zone's key.
+func (d *dnsServer) binding() string {
+	d.l.t.Helper()
+	dir := filepath.Join(d.l.dir, "dns-binding")
+	for name, content := range map[string]string{"name": d.KeyName, "algorithm": "hmac-sha256", "secret": d.Secret} {
+		d.l.writeFile(filepath.Join("dns-binding", name), content)
+	}
+	return dir
+}
+
 // dnsChange is one RR change of the update log.
 type dnsChange struct {
-	Message string // the update message's client handle, the same for every change one message makes
+	Message string // the time and client handle of the update message, the same for every change one message makes
 	Client  string // the client's address
 	Name    string
 	Type    string
@@ -256,21 +282,23 @@ type dnsChange struct {
 //
 //	client @0x... 192.0.2.5#4711/key switchover: updating zone 'example.test/IN': adding an RR at 'a.example.test' A 192.0.2.1
 //	client @0x... 192.0.2.5#4711/key switchover: updating zone 'example.test/IN': deleting rrset at 'a.example.test' A
-var updateLine = regexp.MustCompile(`client (@0x[0-9a-f]+) ([0-9.]+)#\d+.*updating zone '[^']*': (adding an RR|deleting an RR|deleting rrset) at '([^']+)' (\S+)\s*(.*)$`)
+var updateLine = regexp.MustCompile(`^(\S+ \S+) client (@0x[0-9a-f]+) ([0-9.]+)#\d+.*updating zone '[^']*': (adding an RR|deleting an RR|deleting rrset) at '([^']+)' (\S+)\s*(.*)$`)
 
 // changes is every change the zone took since the server started, oldest first.
 func (d *dnsServer) changes() []dnsChange {
 	var out []dnsChange
 	for _, line := range strings.Split(d.l.logs(d.container), "\n") {
-		m := updateLine.FindStringSubmatch(line)
+		m := updateLine.FindStringSubmatch(strings.TrimSpace(line))
 		if m == nil {
 			continue
 		}
 		op := "delete"
-		if m[3] == "adding an RR" {
+		if m[4] == "adding an RR" {
 			op = "add"
 		}
-		out = append(out, dnsChange{Message: m[1], Client: m[2], Name: strings.TrimSuffix(m[4], "."), Type: m[5], Op: op, Value: strings.TrimSpace(m[6])})
+		// the server reuses a client's handle for later messages: the time it logged the change tells them apart
+		out = append(out, dnsChange{Message: m[1] + " " + m[2], Client: m[3], Name: strings.TrimSuffix(m[5], "."), Type: m[6], Op: op,
+			Value: strings.TrimSpace(m[7])})
 	}
 	return out
 }
@@ -312,6 +340,15 @@ func (g *gitServer) ready(ctx context.Context) error {
 
 // RepoURL is the configuration repository's URL as the clusters' Pods reach it.
 func (g *gitServer) RepoURL() string { return "http://" + g.IP + ":3000/" + g.user + "/config.git" }
+
+// binding is a directory of the binding format git-https with the account that pushes the configuration repository.
+func (g *gitServer) binding() string {
+	g.l.t.Helper()
+	for name, content := range map[string]string{"url": g.RepoURL(), "username": g.user, "password": g.password} {
+		g.l.writeFile(filepath.Join("git-binding", name), content)
+	}
+	return filepath.Join(g.l.dir, "git-binding")
+}
 
 // push commits the directory's tree as the repository's next commit on main and returns the commit.
 func (g *gitServer) push(dir, message string) string {
