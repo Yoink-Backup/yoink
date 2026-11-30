@@ -169,6 +169,11 @@ func (j *Job) uploadObjectPart(ctx context.Context, begin broker.BeginAnswer, pa
 	if err := j.Broker.call(ctx, "/v1/upload", req, &g); err != nil {
 		return "", err
 	}
+	return j.putGranted(ctx, g, part, sealed)
+}
+
+// putGranted writes one sealed part with its grant and returns the version the write made.
+func (j *Job) putGranted(ctx context.Context, g store.Grant, part string, sealed []byte) (string, error) {
 	resp, err := store.Send(ctx, j.HTTP, g, sealed)
 	if err != nil {
 		return "", err

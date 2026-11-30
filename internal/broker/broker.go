@@ -88,6 +88,7 @@ type Server struct {
 	Log       *slog.Logger
 	grants    *metrics.Family
 	refused   *metrics.Family
+	verdicts  verdicts
 }
 
 // Register adds the broker's metrics to a registry.
@@ -123,6 +124,29 @@ type Upload struct {
 	MD5     string `json:"md5,omitempty"` // base64, which a grant of a backend that verifies MD5 binds
 }
 
+// Uploads asks for the grants of several objects of a run at once: a seal's chunks, which it asks for a batch at a
+// time, so the broker checks the seal's run once per batch.
+type Uploads struct {
+	DataSet string         `json:"dataSet"`
+	Run     string         `json:"run"`
+	Objects []UploadObject `json:"objects"`
+}
+
+// UploadObject is one object of Uploads: its name and the checksums of its body.
+type UploadObject struct {
+	Name   string `json:"name"`
+	SHA256 string `json:"sha256"`
+	MD5    string `json:"md5,omitempty"`
+}
+
+// UploadsAnswer holds a grant per object, by name.
+type UploadsAnswer struct {
+	Grants map[string]store.Grant `json:"grants"`
+}
+
+// MaxUploads bounds the objects of one Uploads request.
+const MaxUploads = 64
+
 // Read asks for a point: a seal its data set's newest, whose object sets it may reuse, and a fetch the one its open
 // Restore asks for.
 type Read struct {
@@ -154,7 +178,7 @@ func refuse(status int, reason string, format string, args ...any) error {
 	return &refusal{status, reason, fmt.Errorf(format, args...)}
 }
 
-// Handler is the broker's HTTP API: POST /v1/begin, /v1/upload, /v1/read, /v1/objects, /v1/catalog, /v1/drill/identity and /v1/drill/record (the drill); GET /v1/recipients (the copier), /healthz.
+// Handler is the broker's HTTP API: POST /v1/begin, /v1/upload, /v1/uploads, /v1/read, /v1/objects, /v1/catalog, /v1/drill/identity and /v1/drill/record (the drill); GET /v1/recipients (the copier), /healthz.
 func (s *Server) Handler(reg *metrics.Registry) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
@@ -163,6 +187,7 @@ func (s *Server) Handler(reg *metrics.Registry) http.Handler {
 	}
 	mux.HandleFunc("POST /v1/begin", handle(s, s.begin))
 	mux.HandleFunc("POST /v1/upload", handle(s, s.upload))
+	mux.HandleFunc("POST /v1/uploads", handle(s, s.uploads))
 	mux.HandleFunc("POST /v1/read", handle(s, s.read))
 	mux.HandleFunc("POST /v1/objects", handle(s, s.objects))
 	mux.HandleFunc("POST /v1/catalog", s.catalog)
@@ -183,13 +208,17 @@ func handle[In, Out any](s *Server, f func(context.Context, string, In) (Out, er
 			if !ok || token == "" {
 				return zero, refuse(http.StatusUnauthorized, "no-token", "no bearer token")
 			}
-			namespace, account, err := s.Reviewer.Review(r.Context(), token)
-			if err != nil {
-				return zero, refuse(http.StatusUnauthorized, "token", "the token is not valid for the broker: %v", err)
+			namespace, account, known := s.verdicts.review(token, s.Now())
+			if !known {
+				var err error
+				if namespace, account, err = s.Reviewer.Review(r.Context(), token); err != nil {
+					return zero, refuse(http.StatusUnauthorized, "token", "the token is not valid for the broker: %v", err)
+				}
+				s.verdicts.keepReview(token, namespace, account, s.Now())
 			}
 			ctx := r.Context()
 			switch {
-			case account == SealWorker && s.Sealable != nil && (kind == "begin" || kind == "upload" || kind == "read"):
+			case account == SealWorker && s.Sealable != nil && (kind == "begin" || kind == "upload" || kind == "uploads" || kind == "read"):
 				ctx = context.WithValue(ctx, sealWorkerContextKey{}, true)
 			case account == FetchWorker && s.Fetchable != nil && (kind == "read" || kind == "objects"):
 				ctx = context.WithValue(ctx, fetchWorkerContextKey{}, true)
@@ -231,10 +260,29 @@ func (s *Server) dataSet(ctx context.Context, namespace, name string) (repositor
 	if err := d.Validate(); err != nil {
 		return d, refuse(http.StatusBadRequest, "name", "%v", err)
 	}
+	run := "seal:" + namespace + "/" + name + "/" + sealBackup(ctx)
+	if s.verdicts.allowed(run, s.Now()) {
+		return d, nil
+	}
 	if err := s.Sealable.Sealable(ctx, namespace, name, sealBackup(ctx)); err != nil {
 		return d, refuse(http.StatusForbidden, "data-set", "%s has no captured procedure run to seal: %v", d.String(), err)
 	}
+	s.verdicts.keepAllowed(run, s.Now())
 	return d, nil
+}
+
+// fetchable checks that an unfinished Restore of the namespace asks for the point, keeping a positive verdict for
+// VerdictsFor: a fetch and a drill ask for a point's objects many times.
+func (s *Server) fetchable(ctx context.Context, namespace, dataSet, point string) error {
+	key := "fetch:" + namespace + "/" + dataSet + "/" + point
+	if s.verdicts.allowed(key, s.Now()) {
+		return nil
+	}
+	if err := s.Fetchable.Fetchable(ctx, namespace, dataSet, point); err != nil {
+		return err
+	}
+	s.verdicts.keepAllowed(key, s.Now())
+	return nil
 }
 
 // writer opens one of the in-region repositories with the writer's key of the region (config.Key), read at each
@@ -335,25 +383,50 @@ func (s *Server) upload(ctx context.Context, namespace string, in Upload) (store
 	if err != nil {
 		return store.Grant{}, err
 	}
-	if err := s.fresh(in.Run); err != nil {
+	return s.uploadGrant(d, in.Run, UploadObject{Name: in.Name, SHA256: in.SHA256, MD5: in.MD5})
+}
+
+// uploads grants several objects of one run with one check of the seal's run.
+func (s *Server) uploads(ctx context.Context, namespace string, in Uploads) (UploadsAnswer, error) {
+	if len(in.Objects) == 0 || len(in.Objects) > MaxUploads {
+		return UploadsAnswer{}, refuse(http.StatusBadRequest, "objects", "%d objects: 1 to %d a request", len(in.Objects), MaxUploads)
+	}
+	d, err := s.dataSet(ctx, namespace, in.DataSet)
+	if err != nil {
+		return UploadsAnswer{}, err
+	}
+	answer := UploadsAnswer{Grants: make(map[string]store.Grant, len(in.Objects))}
+	for _, o := range in.Objects {
+		g, err := s.uploadGrant(d, in.Run, o)
+		if err != nil {
+			return UploadsAnswer{}, err
+		}
+		answer.Grants[o.Name] = g
+	}
+	return answer, nil
+}
+
+// uploadGrant grants one create of an object of a run of a data set the seal may write.
+func (s *Server) uploadGrant(d repository.DataSet, run string, o UploadObject) (store.Grant, error) {
+	if err := s.fresh(run); err != nil {
 		return store.Grant{}, err
 	}
-	sums := store.Sums{SHA256: in.SHA256, MD5: in.MD5}
+	sums := store.Sums{SHA256: o.SHA256, MD5: o.MD5}
 	if err := validSums(sums); err != nil {
 		return store.Grant{}, err
 	}
 	bucket := s.Config.BackupBucket
-	key, err := d.ObjectKey(in.Run, in.Name)
-	if repository.IsObjectPartName(in.Name) {
-		// an object of one of the point's object sets, outside its runs, in the objects repository (objects.go); the
-		// run's freshness bounds the grant
+	key, err := d.ObjectKey(run, o.Name)
+	if repository.IsObjectPartName(o.Name) {
+		// an object of one of the point's object sets or a chunk, outside its runs, in the objects repository
+		// (objects.go); the run's freshness bounds the grant
 		bucket = s.Config.ObjectBucket
-		key, err = d.ObjectPartKey(in.Name)
+		key, err = d.ObjectPartKey(o.Name)
 	}
 	if err != nil {
 		return store.Grant{}, refuse(http.StatusBadRequest, "name", "%v", err)
 	}
-	s.Log.Info("upload", "dataSet", d.String(), "run", in.Run, "object", in.Name)
+	s.Log.Info("upload", "dataSet", d.String(), "run", run, "object", o.Name)
 	return s.grant(bucket, key, sums)
 }
 

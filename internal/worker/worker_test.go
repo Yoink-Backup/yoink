@@ -54,6 +54,7 @@ type platform struct {
 	master  []byte
 	grants  []store.Grant
 	grantMu sync.Mutex
+	calls   map[string]int // the broker's requests by path, under grantMu
 }
 
 func start(t *testing.T) *platform {
@@ -99,6 +100,12 @@ func start(t *testing.T) *platform {
 	p.broker = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, r)
+		p.grantMu.Lock()
+		if p.calls == nil {
+			p.calls = map[string]int{}
+		}
+		p.calls[r.URL.Path]++
+		p.grantMu.Unlock()
 		if rec.Code == http.StatusOK && r.URL.Path == "/v1/upload" {
 			var g store.Grant
 			_ = json.Unmarshal(rec.Body.Bytes(), &g)

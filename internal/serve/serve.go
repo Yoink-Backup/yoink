@@ -191,12 +191,25 @@ func run(ctx context.Context, args []string, stderr io.Writer, log *slog.Logger,
 	return err
 }
 
+// The client's request rate towards the API server. client-go's defaults (5 a second, bursts of 10) held the broker
+// back to about one grant a second, each of which reviews a token and reads the seal's run.
+const (
+	clientQPS   = 50
+	clientBurst = 100
+)
+
+// limitRequests names the program and sets its request rate towards the API server.
+func limitRequests(config *rest.Config) {
+	config.UserAgent = "yoink"
+	config.QPS, config.Burst = clientQPS, clientBurst
+}
+
 func inCluster() (kubernetes.Interface, dynamic.Interface, error) {
 	config, err := rest.InClusterConfig()
 	if err != nil {
 		return nil, nil, err
 	}
-	config.UserAgent = "yoink"
+	limitRequests(config)
 	core, err := kubernetes.NewForConfig(config)
 	if err != nil {
 		return nil, nil, err

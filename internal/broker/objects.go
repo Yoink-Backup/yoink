@@ -101,7 +101,7 @@ func (s *Server) pointObjects(ctx context.Context, c store.Store, namespace stri
 	if in.Point == "" {
 		return d, refuse(http.StatusBadRequest, "point", "the fetch account names the point whose objects it reads")
 	}
-	if err := s.Fetchable.Fetchable(ctx, namespace, in.DataSet, in.Point); err != nil {
+	if err := s.fetchable(ctx, namespace, in.DataSet, in.Point); err != nil {
 		return d, refuse(http.StatusForbidden, "data-set", "no open Restore of %s asks for %s: %v", d, in.Point, err)
 	}
 	_, _, m, err := s.findPoint(ctx, c, d, in.Point)

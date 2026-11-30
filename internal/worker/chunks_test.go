@@ -7,8 +7,10 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -121,5 +123,43 @@ func TestAFetchRefusesAChunkThatDiffersFromTheIndex(t *testing.T) {
 	job.DataSet = "orders"
 	if _, err := job.Fetch(context.Background(), worker.FetchInput{Point: sealed.Point, Dir: t.TempDir(), Out: t.TempDir()}); err == nil {
 		t.Fatal("fetched a point whose chunk was changed")
+	}
+}
+
+// countingReviewer and countingSealable count the broker's calls of the API server.
+type countingReviewer struct {
+	reviewer
+	calls *atomic.Int64
+}
+
+func (c countingReviewer) Review(ctx context.Context, token string) (string, string, error) {
+	c.calls.Add(1)
+	return c.reviewer.Review(ctx, token)
+}
+
+type countingSealable struct {
+	captured
+	calls *atomic.Int64
+}
+
+func (c countingSealable) Sealable(ctx context.Context, namespace, dataSet, backup string) error {
+	c.calls.Add(1)
+	return c.captured.Sealable(ctx, namespace, dataSet, backup)
+}
+
+func TestASealOfManyChunksAsksTheAPIServerOnlyOnceAWhile(t *testing.T) {
+	p, point := sealPlatform(t)
+	if err := os.WriteFile(filepath.Join(point, "database.dump"), dumpLike(3, 12<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var reviews, checks atomic.Int64
+	p.server.Reviewer = countingReviewer{p.server.Reviewer.(reviewer), &reviews}
+	p.server.Sealable = countingSealable{p.server.Sealable.(captured), &checks}
+	_, m := sealAgain(t, p, point, repository.DefaultCompression)
+	p.grantMu.Lock()
+	batches := p.calls["/v1/uploads"]
+	p.grantMu.Unlock()
+	if stored, _ := strconv.Atoi(m.Checks["chunksStored"]); stored < 8 || reviews.Load() > 2 || checks.Load() > 2 || batches > 2 || batches == 0 {
+		t.Fatalf("%d chunks took %d token reviews, %d run checks and %d batches of grants", stored, reviews.Load(), checks.Load(), batches)
 	}
 }

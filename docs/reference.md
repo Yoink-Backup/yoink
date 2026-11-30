@@ -303,12 +303,15 @@ In a cluster the platform's steps hold no provider key (`internal/broker`, `inte
 Job runs `yoink worker seal` in the data's namespace as the ServiceAccount `yoink-seal`, its fetch Job `yoink
 worker fetch` as `yoink-fetch`, each with a projected token of the audience `backup-broker`. The broker, the one holder
 of the cluster's writer key, checks the token with the API server (TokenReview): the namespace comes from the token, and
-only those two accounts count. It answers:
+only those two accounts count. It keeps a token's review, a seal's verdict on its run and a fetch's on its point for 30
+seconds (a refusal not at all), so a seal or a restore test that asks for many grants does not ask the API server for
+each. It answers:
 
 | Request | Answer |
 | --- | --- |
 | `POST /v1/begin` | for a seal of a `Backup` that finished its capture: the run's ID, the recipients (the escrow key and the namespace's), the part size and the namespace's chunker key |
 | `POST /v1/upload` | for a seal: one presigned PUT of a part or the manifest under the data set's place in the in-region repository (an object part of the point's object sets in the objects repository), signing `x-amz-checksum-sha256` and `If-None-Match: *`, never `Content-MD5`; only for a run of the last day |
+| `POST /v1/uploads` | for a seal: the same grants for up to 64 objects of the run in one request, which the seal asks for its chunks a batch at a time |
 | `POST /v1/read` | for a seal its data set's newest point, whose chunks and object sets it may reuse; for a fetch the point an open `Restore` names: the manifest, a presigned GET per part and the namespace's key |
 | `POST /v1/objects` | for a fetch: a presigned GET per part of the chunks and objects the point its open `Restore` names references, in the objects repository (`--object-bucket`), by version, and the namespace's key |
 

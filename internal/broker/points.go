@@ -92,7 +92,7 @@ func (s *Server) readPoint(ctx context.Context, namespace string, in Read) (Read
 	if err := d.Validate(); err != nil {
 		return ReadAnswer{}, refuse(http.StatusBadRequest, "name", "%v", err)
 	}
-	if err := s.Fetchable.Fetchable(ctx, namespace, in.DataSet, in.Point); err != nil {
+	if err := s.fetchable(ctx, namespace, in.DataSet, in.Point); err != nil {
 		return ReadAnswer{}, refuse(http.StatusForbidden, "data-set", "no open Restore of %s asks for %s: %v", d, in.Point, err)
 	}
 	c, err := s.writer(s.Config.BackupBucket)

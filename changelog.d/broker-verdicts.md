@@ -1,0 +1,1 @@
+- The broker keeps a token's review and a seal's verdict on its run for 30 seconds and grants a seal's chunks in batches, and the in-cluster clients may send 50 requests a second, so a seal of many chunks no longer waits on four throttled API server requests per chunk.

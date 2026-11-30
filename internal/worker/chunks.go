@@ -65,6 +65,10 @@ func (j *Job) storeChunks(ctx context.Context, begin broker.BeginAnswer, recipie
 		}
 		out.index.Files = append(out.index.Files, f)
 	}
+	if err := s.flush(); err != nil {
+		s.wg.Wait()
+		return chunked{}, errors.Join(err, s.failure())
+	}
 	s.wg.Wait()
 	if err := s.failure(); err != nil {
 		return chunked{}, err
@@ -90,9 +94,12 @@ type chunkStore struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	slots  chan struct{}
-	wg     sync.WaitGroup
-	mu     sync.Mutex
-	err    error
+	// batch and batchSize are the chunks gathered for the next worker (queue)
+	batch     []pendingChunk
+	batchSize int
+	wg        sync.WaitGroup
+	mu        sync.Mutex
+	err       error
 }
 
 func (s *chunkStore) failure() error {
@@ -140,7 +147,7 @@ func (s *chunkStore) file(root *os.Root, rel string, expected map[string]procedu
 		if held {
 			continue
 		}
-		if err := s.store(n, data); err != nil {
+		if err := s.queue(n, data); err != nil {
 			return repository.ChunkedFile{}, err
 		}
 	}
@@ -161,19 +168,46 @@ func (s *chunkStore) add(c repository.Chunk) int {
 	return len(s.out.index.Chunks) - 1
 }
 
-// store compresses, encrypts and uploads chunk n on a free worker.
-func (s *chunkStore) store(n int, data []byte) error {
+// A batch is the chunks one worker stores together: compressed and encrypted one after the other, granted by the broker
+// in one request, and uploaded. It holds at most batchChunks chunks or batchBytes of them, so a worker holds a batch and
+// its sealed copy at most, and a seal of a 1 GB dump asks the broker about a hundred times instead of a thousand.
+const (
+	batchChunks = 16
+	batchBytes  = 8 << 20
+)
+
+type pendingChunk struct {
+	n    int
+	data []byte
+}
+
+// queue adds chunk n to the batch being gathered, and hands the batch to a free worker once it is full.
+func (s *chunkStore) queue(n int, data []byte) error {
+	s.batch = append(s.batch, pendingChunk{n, append([]byte(nil), data...)}) // the chunker reuses its buffer
+	s.batchSize += len(data)
+	if len(s.batch) < batchChunks && s.batchSize < batchBytes {
+		return nil
+	}
+	return s.flush()
+}
+
+// flush hands the gathered batch to a free worker.
+func (s *chunkStore) flush() error {
+	if len(s.batch) == 0 {
+		return nil
+	}
+	batch := s.batch
+	s.batch, s.batchSize = nil, 0
 	select {
 	case s.slots <- struct{}{}:
 	case <-s.ctx.Done():
 		return s.ctx.Err()
 	}
-	data = append([]byte(nil), data...) // the chunker reuses its buffer
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
 		defer func() { <-s.slots }()
-		c, err := s.chunk(data)
+		stored, err := s.storeBatch(batch)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if err != nil {
@@ -183,37 +217,59 @@ func (s *chunkStore) store(n int, data []byte) error {
 			}
 			return
 		}
-		c.SHA256, c.Size = s.out.index.Chunks[n].SHA256, s.out.index.Chunks[n].Size
-		s.out.index.Chunks[n] = c
-		s.out.stored++
-		s.out.storedBytes += c.StoredSize
+		for k, c := range stored {
+			n := batch[k].n
+			c.SHA256, c.Size = s.out.index.Chunks[n].SHA256, s.out.index.Chunks[n].Size
+			s.out.index.Chunks[n] = c
+			s.out.stored++
+			s.out.storedBytes += c.StoredSize
+		}
 	}()
 	return nil
 }
 
-// chunk stores one chunk's compressed bytes as one part under a new ID.
-func (s *chunkStore) chunk(data []byte) (repository.Chunk, error) {
-	stored, algorithm, err := repository.Compress(data, s.compression)
-	if err != nil {
-		return repository.Chunk{}, err
+// storeBatch stores each chunk's compressed bytes as one part under a new ID, with one request for their grants.
+func (s *chunkStore) storeBatch(batch []pendingChunk) ([]repository.Chunk, error) {
+	chunks := make([]repository.Chunk, len(batch))
+	sealed := make([][]byte, len(batch))
+	req := broker.Uploads{DataSet: s.job.DataSet, Run: s.begin.Run, Objects: make([]broker.UploadObject, len(batch))}
+	for k, p := range batch {
+		stored, algorithm, err := repository.Compress(p.data, s.compression)
+		if err != nil {
+			return nil, err
+		}
+		if sealed[k], err = repository.Seal(stored, s.recipients); err != nil {
+			return nil, err
+		}
+		sum := sha256.Sum256(stored)
+		id := repository.NewObjectID()
+		name := repository.ObjectPartName(id, 0)
+		sums := store.SumsOf(sealed[k])
+		chunks[k] = repository.Chunk{
+			Compression: algorithm, StoredSize: int64(len(stored)), StoredSHA256: hex.EncodeToString(sum[:]), ID: id,
+			Parts: []repository.ObjectPart{{Name: name, Size: int64(len(sealed[k])), SHA256: sums.SHA256}},
+		}
+		req.Objects[k] = broker.UploadObject{Name: name, SHA256: sums.SHA256, MD5: sums.MD5}
 	}
-	sum := sha256.Sum256(stored)
-	id := repository.NewObjectID()
-	// the part's lock runs from its write: the time before it bounds it
-	written := s.job.Now()
-	sealed, err := repository.Seal(stored, s.recipients)
-	if err != nil {
-		return repository.Chunk{}, err
+	// each part's lock runs from its write: the time before the grants bounds them all
+	written := s.job.Now().UTC().Truncate(time.Second)
+	var answer broker.UploadsAnswer
+	if err := s.job.Broker.call(s.ctx, "/v1/uploads", req, &answer); err != nil {
+		return nil, err
 	}
-	version, err := s.job.uploadObjectPart(s.ctx, s.begin, repository.ObjectPartName(id, 0), sealed)
-	if err != nil {
-		return repository.Chunk{}, err
+	for k := range chunks {
+		part := &chunks[k].Parts[0]
+		g, ok := answer.Grants[part.Name]
+		if !ok {
+			return nil, errors.New("the broker granted no upload of a chunk")
+		}
+		version, err := s.job.putGranted(s.ctx, g, part.Name, sealed[k])
+		if err != nil {
+			return nil, err
+		}
+		part.VersionID, chunks[k].StoredAt = version, written
 	}
-	return repository.Chunk{
-		Compression: algorithm, StoredSize: int64(len(stored)), StoredSHA256: hex.EncodeToString(sum[:]), ID: id,
-		Parts:    []repository.ObjectPart{{Name: repository.ObjectPartName(id, 0), VersionID: version, Size: int64(len(sealed)), SHA256: store.Checksum(sealed)}},
-		StoredAt: written.UTC().Truncate(time.Second),
-	}, nil
+	return chunks, nil
 }
 
 // chunkReader reads a fetched point's chunks with read grants the broker issues for the point, a batch at a time
