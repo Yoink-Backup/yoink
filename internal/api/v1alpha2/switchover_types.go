@@ -263,6 +263,7 @@ type SwitchoverPlanPhase struct {
 // +kubebuilder:validation:XValidation:rule=`self.type != 'procedure' || (has(self.dataSet) && has(self.action))`,message=`A procedure step names its data set and the procedure's action.`
 // +kubebuilder:validation:XValidation:rule=`self.type != 'backup' || has(self.dataSets)`,message=`A backup step names its data sets.`
 // +kubebuilder:validation:XValidation:rule=`self.type != 'confirm' || has(self.message)`,message=`A confirm step says what the person confirms.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.where) || self.where == 'workstation' || has(self.namespace)`,message=`A step in a cluster names the namespace of its Pod.`
 type SwitchoverPlanStep struct {
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
 	// +kubebuilder:validation:MaxLength=63
@@ -298,6 +299,11 @@ type SwitchoverPlanStep struct {
 	// +kubebuilder:validation:Enum=workstation;target;source
 	// +optional
 	Where string `json:"where,omitempty"`
+	// The namespace of the Pod an action step runs as in the target or source cluster (where target or source).
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +kubebuilder:validation:MaxLength=63
+	// +optional
+	Namespace string `json:"namespace,omitempty"`
 	// The engine network the step joins: none (default), default or a named network.
 	// +kubebuilder:validation:MaxLength=63
 	// +optional

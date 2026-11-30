@@ -130,3 +130,15 @@ the step's `set` over them. With `--point <cluster-state point>.tar`, `switchove
 When a run succeeds, is rolled back or retires its source, it writes its record, a `Switchover` named after the run's
 ID, into the target with the target's API binding, so the target's console lists it under
 [**Switchovers**](reference.md). A target without the kind gets no record; the journal stays the run's record.
+
+## Backup steps and steps in a cluster
+
+- A `backup` step asks the source, with the plan's source API binding, for a `Backup` of each of its data sets, as
+  `yoink backup` does, and waits until each is sealed. It records the points; with `final: true` they are the run's
+  final points, which later steps take as `point: final`. A resumed step finds its Backups again by the names the run
+  gave them.
+- An action step with `where: target` or `where: source` runs as a Pod in the namespace the step names, in that
+  cluster, started with the person's binding: the runtime's image from its registry, its files from a ConfigMap and
+  its bindings from a Secret of the run, the platform's security context, `/work` and `/tmp` empty. Use it for a step
+  that needs the cluster's network, such as a smoke test of an internal name. Its output goes to the step's log; such
+  an action declares no file outputs. The run removes the Pod, the ConfigMap and the Secret when the Pod ended.

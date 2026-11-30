@@ -44,6 +44,10 @@ type Options struct {
 	Leases LeaseKeeper
 	// Records writes the run's Switchover into its target when it ends; nil writes none.
 	Records RecordWriter
+	// Clusters builds the client a step in a cluster (where: target or source) uses; nil: KubernetesClusters.
+	Clusters Clusters
+	// PollInterval is how often a run looks at what it waits for in a cluster; 3 s when zero.
+	PollInterval time.Duration
 	// Hook is called at every step boundary with where the run is (started:<step>, done:<step>); an error stops
 	// the run there as a killed program would stop, which the tests use.
 	Hook func(at string) error

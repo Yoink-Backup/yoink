@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"k8s.io/client-go/dynamic"
+
 	v1alpha2 "github.com/Yoink-Backup/yoink/internal/api/v1alpha2"
 	"github.com/Yoink-Backup/yoink/internal/replay"
 	"github.com/Yoink-Backup/yoink/internal/switchover"
@@ -34,6 +36,10 @@ type SwitchoverSteps struct {
 	Engine  replay.Engine
 	// StepTimeout bounds each step of a replay.
 	StepTimeout time.Duration
+	// Dynamic builds the client a backup step asks the source with; nil: the binding's API server.
+	Dynamic func(keys map[string]string) (dynamic.Interface, error)
+	// PollInterval is how often a backup step looks at its Backups; 5 s when zero.
+	PollInterval time.Duration
 }
 
 // The parameters through which a plan's object settings reach the procedure of its source's cluster-state data set:
@@ -47,7 +53,11 @@ const (
 
 // RunStep runs one procedure step; data and backup steps are not this runner's.
 func (r *SwitchoverSteps) RunStep(ctx context.Context, e *switchover.Engine, ref switchover.StepRef, s v1alpha2.SwitchoverPlanStep, rec *switchover.StepRecord) error {
-	if s.Type != "procedure" {
+	switch s.Type {
+	case "backup":
+		return r.backupStep(ctx, e, ref, s, rec)
+	case "procedure":
+	default:
 		return fmt.Errorf("this program runs no %s step yet", s.Type)
 	}
 	point, err := r.point(ctx, e, s.DataSet, s.Point)

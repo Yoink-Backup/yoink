@@ -215,6 +215,13 @@ spec:
                               maxLength: 63
                               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                               type: string
+                            namespace:
+                              description: The namespace of the Pod an action step
+                                runs as in the target or source cluster (where target
+                                or source).
+                              maxLength: 63
+                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                              type: string
                             network:
                               description: 'The engine network the step joins: none
                                 (default), default or a named network.'
@@ -303,6 +310,10 @@ spec:
                             rule: self.type != 'backup' || has(self.dataSets)
                           - message: A confirm step says what the person confirms.
                             rule: self.type != 'confirm' || has(self.message)
+                          - message: A step in a cluster names the namespace of its
+                              Pod.
+                            rule: '!has(self.where) || self.where == ''workstation''
+                              || has(self.namespace)'
                         maxItems: 32
                         type: array
                     required:
@@ -364,6 +375,13 @@ spec:
                               maxLength: 63
                               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                               type: string
+                            namespace:
+                              description: The namespace of the Pod an action step
+                                runs as in the target or source cluster (where target
+                                or source).
+                              maxLength: 63
+                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                              type: string
                             network:
                               description: 'The engine network the step joins: none
                                 (default), default or a named network.'
@@ -452,6 +470,10 @@ spec:
                             rule: self.type != 'backup' || has(self.dataSets)
                           - message: A confirm step says what the person confirms.
                             rule: self.type != 'confirm' || has(self.message)
+                          - message: A step in a cluster names the namespace of its
+                              Pod.
+                            rule: '!has(self.where) || self.where == ''workstation''
+                              || has(self.namespace)'
                         maxItems: 32
                         type: array
                     required:
@@ -512,6 +534,13 @@ spec:
                               maxLength: 63
                               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                               type: string
+                            namespace:
+                              description: The namespace of the Pod an action step
+                                runs as in the target or source cluster (where target
+                                or source).
+                              maxLength: 63
+                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                              type: string
                             network:
                               description: 'The engine network the step joins: none
                                 (default), default or a named network.'
@@ -600,6 +629,10 @@ spec:
                             rule: self.type != 'backup' || has(self.dataSets)
                           - message: A confirm step says what the person confirms.
                             rule: self.type != 'confirm' || has(self.message)
+                          - message: A step in a cluster names the namespace of its
+                              Pod.
+                            rule: '!has(self.where) || self.where == ''workstation''
+                              || has(self.namespace)'
                         maxItems: 32
                         type: array
                     required:
@@ -659,6 +692,13 @@ spec:
                               maxLength: 63
                               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                               type: string
+                            namespace:
+                              description: The namespace of the Pod an action step
+                                runs as in the target or source cluster (where target
+                                or source).
+                              maxLength: 63
+                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                              type: string
                             network:
                               description: 'The engine network the step joins: none
                                 (default), default or a named network.'
@@ -747,6 +787,10 @@ spec:
                             rule: self.type != 'backup' || has(self.dataSets)
                           - message: A confirm step says what the person confirms.
                             rule: self.type != 'confirm' || has(self.message)
+                          - message: A step in a cluster names the namespace of its
+                              Pod.
+                            rule: '!has(self.where) || self.where == ''workstation''
+                              || has(self.namespace)'
                         maxItems: 32
                         type: array
                     required:
@@ -806,150 +850,10 @@ spec:
                               maxLength: 63
                               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                               type: string
-                            network:
-                              description: 'The engine network the step joins: none
-                                (default), default or a named network.'
-                              maxLength: 63
-                              type: string
-                            onFailure:
-                              enum:
-                              - stop
-                              - continue
-                              type: string
-                            phrase:
-                              description: What the person types to confirm; the run's
-                                ID by default.
-                              maxLength: 128
-                              type: string
-                            point:
-                              description: latest, final or a point's ID.
-                              maxLength: 64
-                              type: string
-                            select:
-                              description: The data step's pairs of spec.data.map,
-                                by source data set; all by default.
-                              items:
-                                type: string
-                              maxItems: 256
-                              type: array
-                            set:
-                              additionalProperties:
-                                items:
-                                  maxLength: 8192
-                                  type: string
-                                type: array
-                              description: The procedure's parameters set for this
-                                step, each a list of arguments as the procedure declares
-                                it.
-                              maxProperties: 32
-                              type: object
-                            show:
-                              description: The outputs and reports a confirmation
-                                shows, as <step>.<output>.
-                              items:
-                                type: string
-                              maxItems: 16
-                              type: array
-                            timeout:
-                              type: string
-                            type:
-                              enum:
-                              - action
-                              - procedure
-                              - data
-                              - backup
-                              - confirm
-                              type: string
-                            when:
-                              enum:
-                              - sourceReachable
-                              - sourceUnreachable
-                              type: string
-                            where:
-                              description: 'Where an action step runs: on this workstation
-                                (default), or as a Pod in the target or source cluster.'
-                              enum:
-                              - workstation
-                              - target
-                              - source
-                              type: string
-                            with:
-                              additionalProperties:
-                                x-kubernetes-preserve-unknown-fields: true
-                              description: The action's parameters.
-                              maxProperties: 64
-                              type: object
-                          required:
-                          - name
-                          - type
-                          type: object
-                          x-kubernetes-validations:
-                          - message: An action step names its action.
-                            rule: self.type != 'action' || has(self.actionRef)
-                          - message: A procedure step names its data set and the procedure's
-                              action.
-                            rule: self.type != 'procedure' || (has(self.dataSet) &&
-                              has(self.action))
-                          - message: A backup step names its data sets.
-                            rule: self.type != 'backup' || has(self.dataSets)
-                          - message: A confirm step says what the person confirms.
-                            rule: self.type != 'confirm' || has(self.message)
-                        maxItems: 32
-                        type: array
-                    required:
-                    - steps
-                    type: object
-                    x-kubernetes-validations:
-                    - message: Each step of a phase has a name of its own.
-                      rule: self.steps.all(s, self.steps.exists_one(o, o.name == s.name))
-                  restore:
-                    properties:
-                      steps:
-                        items:
-                          properties:
-                            action:
-                              description: 'The procedure''s action: restore, verify
-                                or an extra action''s name.'
-                              maxLength: 63
-                              type: string
-                            actionRef:
-                              description: The SwitchoverAction an action step runs.
-                              maxLength: 253
-                              type: string
-                            bind:
-                              additionalProperties:
-                                type: string
-                              description: 'The step''s bindings: the action''s or
-                                the procedure''s binding names to the plan''s.'
-                              maxProperties: 16
-                              type: object
-                            confirm:
-                              description: A confirmation before or after the step.
-                              enum:
-                              - before
-                              - after
-                              type: string
-                            dataSet:
-                              description: A procedure step's data set, <namespace>/<data
-                                set>.
-                              maxLength: 317
-                              type: string
-                            dataSets:
-                              description: A backup step's data sets, <namespace>/<data
-                                set>.
-                              items:
-                                type: string
-                              maxItems: 64
-                              type: array
-                            final:
-                              description: 'A backup taken after a write stop or the
-                                freeze: the final points.'
-                              type: boolean
-                            message:
-                              description: What a confirm step asks.
-                              maxLength: 4096
-                              type: string
-                            name:
+                            namespace:
+                              description: The namespace of the Pod an action step
+                                runs as in the target or source cluster (where target
+                                or source).
                               maxLength: 63
                               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                               type: string
@@ -1041,6 +945,168 @@ spec:
                             rule: self.type != 'backup' || has(self.dataSets)
                           - message: A confirm step says what the person confirms.
                             rule: self.type != 'confirm' || has(self.message)
+                          - message: A step in a cluster names the namespace of its
+                              Pod.
+                            rule: '!has(self.where) || self.where == ''workstation''
+                              || has(self.namespace)'
+                        maxItems: 32
+                        type: array
+                    required:
+                    - steps
+                    type: object
+                    x-kubernetes-validations:
+                    - message: Each step of a phase has a name of its own.
+                      rule: self.steps.all(s, self.steps.exists_one(o, o.name == s.name))
+                  restore:
+                    properties:
+                      steps:
+                        items:
+                          properties:
+                            action:
+                              description: 'The procedure''s action: restore, verify
+                                or an extra action''s name.'
+                              maxLength: 63
+                              type: string
+                            actionRef:
+                              description: The SwitchoverAction an action step runs.
+                              maxLength: 253
+                              type: string
+                            bind:
+                              additionalProperties:
+                                type: string
+                              description: 'The step''s bindings: the action''s or
+                                the procedure''s binding names to the plan''s.'
+                              maxProperties: 16
+                              type: object
+                            confirm:
+                              description: A confirmation before or after the step.
+                              enum:
+                              - before
+                              - after
+                              type: string
+                            dataSet:
+                              description: A procedure step's data set, <namespace>/<data
+                                set>.
+                              maxLength: 317
+                              type: string
+                            dataSets:
+                              description: A backup step's data sets, <namespace>/<data
+                                set>.
+                              items:
+                                type: string
+                              maxItems: 64
+                              type: array
+                            final:
+                              description: 'A backup taken after a write stop or the
+                                freeze: the final points.'
+                              type: boolean
+                            message:
+                              description: What a confirm step asks.
+                              maxLength: 4096
+                              type: string
+                            name:
+                              maxLength: 63
+                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                              type: string
+                            namespace:
+                              description: The namespace of the Pod an action step
+                                runs as in the target or source cluster (where target
+                                or source).
+                              maxLength: 63
+                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                              type: string
+                            network:
+                              description: 'The engine network the step joins: none
+                                (default), default or a named network.'
+                              maxLength: 63
+                              type: string
+                            onFailure:
+                              enum:
+                              - stop
+                              - continue
+                              type: string
+                            phrase:
+                              description: What the person types to confirm; the run's
+                                ID by default.
+                              maxLength: 128
+                              type: string
+                            point:
+                              description: latest, final or a point's ID.
+                              maxLength: 64
+                              type: string
+                            select:
+                              description: The data step's pairs of spec.data.map,
+                                by source data set; all by default.
+                              items:
+                                type: string
+                              maxItems: 256
+                              type: array
+                            set:
+                              additionalProperties:
+                                items:
+                                  maxLength: 8192
+                                  type: string
+                                type: array
+                              description: The procedure's parameters set for this
+                                step, each a list of arguments as the procedure declares
+                                it.
+                              maxProperties: 32
+                              type: object
+                            show:
+                              description: The outputs and reports a confirmation
+                                shows, as <step>.<output>.
+                              items:
+                                type: string
+                              maxItems: 16
+                              type: array
+                            timeout:
+                              type: string
+                            type:
+                              enum:
+                              - action
+                              - procedure
+                              - data
+                              - backup
+                              - confirm
+                              type: string
+                            when:
+                              enum:
+                              - sourceReachable
+                              - sourceUnreachable
+                              type: string
+                            where:
+                              description: 'Where an action step runs: on this workstation
+                                (default), or as a Pod in the target or source cluster.'
+                              enum:
+                              - workstation
+                              - target
+                              - source
+                              type: string
+                            with:
+                              additionalProperties:
+                                x-kubernetes-preserve-unknown-fields: true
+                              description: The action's parameters.
+                              maxProperties: 64
+                              type: object
+                          required:
+                          - name
+                          - type
+                          type: object
+                          x-kubernetes-validations:
+                          - message: An action step names its action.
+                            rule: self.type != 'action' || has(self.actionRef)
+                          - message: A procedure step names its data set and the procedure's
+                              action.
+                            rule: self.type != 'procedure' || (has(self.dataSet) &&
+                              has(self.action))
+                          - message: A backup step names its data sets.
+                            rule: self.type != 'backup' || has(self.dataSets)
+                          - message: A confirm step says what the person confirms.
+                            rule: self.type != 'confirm' || has(self.message)
+                          - message: A step in a cluster names the namespace of its
+                              Pod.
+                            rule: '!has(self.where) || self.where == ''workstation''
+                              || has(self.namespace)'
                         maxItems: 32
                         type: array
                     required:
@@ -1101,6 +1167,13 @@ spec:
                               maxLength: 63
                               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                               type: string
+                            namespace:
+                              description: The namespace of the Pod an action step
+                                runs as in the target or source cluster (where target
+                                or source).
+                              maxLength: 63
+                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                              type: string
                             network:
                               description: 'The engine network the step joins: none
                                 (default), default or a named network.'
@@ -1189,6 +1262,10 @@ spec:
                             rule: self.type != 'backup' || has(self.dataSets)
                           - message: A confirm step says what the person confirms.
                             rule: self.type != 'confirm' || has(self.message)
+                          - message: A step in a cluster names the namespace of its
+                              Pod.
+                            rule: '!has(self.where) || self.where == ''workstation''
+                              || has(self.namespace)'
                         maxItems: 32
                         type: array
                     required:
@@ -1249,150 +1326,10 @@ spec:
                               maxLength: 63
                               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                               type: string
-                            network:
-                              description: 'The engine network the step joins: none
-                                (default), default or a named network.'
-                              maxLength: 63
-                              type: string
-                            onFailure:
-                              enum:
-                              - stop
-                              - continue
-                              type: string
-                            phrase:
-                              description: What the person types to confirm; the run's
-                                ID by default.
-                              maxLength: 128
-                              type: string
-                            point:
-                              description: latest, final or a point's ID.
-                              maxLength: 64
-                              type: string
-                            select:
-                              description: The data step's pairs of spec.data.map,
-                                by source data set; all by default.
-                              items:
-                                type: string
-                              maxItems: 256
-                              type: array
-                            set:
-                              additionalProperties:
-                                items:
-                                  maxLength: 8192
-                                  type: string
-                                type: array
-                              description: The procedure's parameters set for this
-                                step, each a list of arguments as the procedure declares
-                                it.
-                              maxProperties: 32
-                              type: object
-                            show:
-                              description: The outputs and reports a confirmation
-                                shows, as <step>.<output>.
-                              items:
-                                type: string
-                              maxItems: 16
-                              type: array
-                            timeout:
-                              type: string
-                            type:
-                              enum:
-                              - action
-                              - procedure
-                              - data
-                              - backup
-                              - confirm
-                              type: string
-                            when:
-                              enum:
-                              - sourceReachable
-                              - sourceUnreachable
-                              type: string
-                            where:
-                              description: 'Where an action step runs: on this workstation
-                                (default), or as a Pod in the target or source cluster.'
-                              enum:
-                              - workstation
-                              - target
-                              - source
-                              type: string
-                            with:
-                              additionalProperties:
-                                x-kubernetes-preserve-unknown-fields: true
-                              description: The action's parameters.
-                              maxProperties: 64
-                              type: object
-                          required:
-                          - name
-                          - type
-                          type: object
-                          x-kubernetes-validations:
-                          - message: An action step names its action.
-                            rule: self.type != 'action' || has(self.actionRef)
-                          - message: A procedure step names its data set and the procedure's
-                              action.
-                            rule: self.type != 'procedure' || (has(self.dataSet) &&
-                              has(self.action))
-                          - message: A backup step names its data sets.
-                            rule: self.type != 'backup' || has(self.dataSets)
-                          - message: A confirm step says what the person confirms.
-                            rule: self.type != 'confirm' || has(self.message)
-                        maxItems: 32
-                        type: array
-                    required:
-                    - steps
-                    type: object
-                    x-kubernetes-validations:
-                    - message: Each step of a phase has a name of its own.
-                      rule: self.steps.all(s, self.steps.exists_one(o, o.name == s.name))
-                  verify:
-                    properties:
-                      steps:
-                        items:
-                          properties:
-                            action:
-                              description: 'The procedure''s action: restore, verify
-                                or an extra action''s name.'
-                              maxLength: 63
-                              type: string
-                            actionRef:
-                              description: The SwitchoverAction an action step runs.
-                              maxLength: 253
-                              type: string
-                            bind:
-                              additionalProperties:
-                                type: string
-                              description: 'The step''s bindings: the action''s or
-                                the procedure''s binding names to the plan''s.'
-                              maxProperties: 16
-                              type: object
-                            confirm:
-                              description: A confirmation before or after the step.
-                              enum:
-                              - before
-                              - after
-                              type: string
-                            dataSet:
-                              description: A procedure step's data set, <namespace>/<data
-                                set>.
-                              maxLength: 317
-                              type: string
-                            dataSets:
-                              description: A backup step's data sets, <namespace>/<data
-                                set>.
-                              items:
-                                type: string
-                              maxItems: 64
-                              type: array
-                            final:
-                              description: 'A backup taken after a write stop or the
-                                freeze: the final points.'
-                              type: boolean
-                            message:
-                              description: What a confirm step asks.
-                              maxLength: 4096
-                              type: string
-                            name:
+                            namespace:
+                              description: The namespace of the Pod an action step
+                                runs as in the target or source cluster (where target
+                                or source).
                               maxLength: 63
                               pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                               type: string
@@ -1484,6 +1421,168 @@ spec:
                             rule: self.type != 'backup' || has(self.dataSets)
                           - message: A confirm step says what the person confirms.
                             rule: self.type != 'confirm' || has(self.message)
+                          - message: A step in a cluster names the namespace of its
+                              Pod.
+                            rule: '!has(self.where) || self.where == ''workstation''
+                              || has(self.namespace)'
+                        maxItems: 32
+                        type: array
+                    required:
+                    - steps
+                    type: object
+                    x-kubernetes-validations:
+                    - message: Each step of a phase has a name of its own.
+                      rule: self.steps.all(s, self.steps.exists_one(o, o.name == s.name))
+                  verify:
+                    properties:
+                      steps:
+                        items:
+                          properties:
+                            action:
+                              description: 'The procedure''s action: restore, verify
+                                or an extra action''s name.'
+                              maxLength: 63
+                              type: string
+                            actionRef:
+                              description: The SwitchoverAction an action step runs.
+                              maxLength: 253
+                              type: string
+                            bind:
+                              additionalProperties:
+                                type: string
+                              description: 'The step''s bindings: the action''s or
+                                the procedure''s binding names to the plan''s.'
+                              maxProperties: 16
+                              type: object
+                            confirm:
+                              description: A confirmation before or after the step.
+                              enum:
+                              - before
+                              - after
+                              type: string
+                            dataSet:
+                              description: A procedure step's data set, <namespace>/<data
+                                set>.
+                              maxLength: 317
+                              type: string
+                            dataSets:
+                              description: A backup step's data sets, <namespace>/<data
+                                set>.
+                              items:
+                                type: string
+                              maxItems: 64
+                              type: array
+                            final:
+                              description: 'A backup taken after a write stop or the
+                                freeze: the final points.'
+                              type: boolean
+                            message:
+                              description: What a confirm step asks.
+                              maxLength: 4096
+                              type: string
+                            name:
+                              maxLength: 63
+                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                              type: string
+                            namespace:
+                              description: The namespace of the Pod an action step
+                                runs as in the target or source cluster (where target
+                                or source).
+                              maxLength: 63
+                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                              type: string
+                            network:
+                              description: 'The engine network the step joins: none
+                                (default), default or a named network.'
+                              maxLength: 63
+                              type: string
+                            onFailure:
+                              enum:
+                              - stop
+                              - continue
+                              type: string
+                            phrase:
+                              description: What the person types to confirm; the run's
+                                ID by default.
+                              maxLength: 128
+                              type: string
+                            point:
+                              description: latest, final or a point's ID.
+                              maxLength: 64
+                              type: string
+                            select:
+                              description: The data step's pairs of spec.data.map,
+                                by source data set; all by default.
+                              items:
+                                type: string
+                              maxItems: 256
+                              type: array
+                            set:
+                              additionalProperties:
+                                items:
+                                  maxLength: 8192
+                                  type: string
+                                type: array
+                              description: The procedure's parameters set for this
+                                step, each a list of arguments as the procedure declares
+                                it.
+                              maxProperties: 32
+                              type: object
+                            show:
+                              description: The outputs and reports a confirmation
+                                shows, as <step>.<output>.
+                              items:
+                                type: string
+                              maxItems: 16
+                              type: array
+                            timeout:
+                              type: string
+                            type:
+                              enum:
+                              - action
+                              - procedure
+                              - data
+                              - backup
+                              - confirm
+                              type: string
+                            when:
+                              enum:
+                              - sourceReachable
+                              - sourceUnreachable
+                              type: string
+                            where:
+                              description: 'Where an action step runs: on this workstation
+                                (default), or as a Pod in the target or source cluster.'
+                              enum:
+                              - workstation
+                              - target
+                              - source
+                              type: string
+                            with:
+                              additionalProperties:
+                                x-kubernetes-preserve-unknown-fields: true
+                              description: The action's parameters.
+                              maxProperties: 64
+                              type: object
+                          required:
+                          - name
+                          - type
+                          type: object
+                          x-kubernetes-validations:
+                          - message: An action step names its action.
+                            rule: self.type != 'action' || has(self.actionRef)
+                          - message: A procedure step names its data set and the procedure's
+                              action.
+                            rule: self.type != 'procedure' || (has(self.dataSet) &&
+                              has(self.action))
+                          - message: A backup step names its data sets.
+                            rule: self.type != 'backup' || has(self.dataSets)
+                          - message: A confirm step says what the person confirms.
+                            rule: self.type != 'confirm' || has(self.message)
+                          - message: A step in a cluster names the namespace of its
+                              Pod.
+                            rule: '!has(self.where) || self.where == ''workstation''
+                              || has(self.namespace)'
                         maxItems: 32
                         type: array
                     required:
