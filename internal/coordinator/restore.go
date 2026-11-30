@@ -588,7 +588,8 @@ func (r *Runner) targetAttempts(ctx context.Context, restore *unstructured.Unstr
 	return nil
 }
 
-func expandTemplate(s string, values map[string]string) (string, error) {
+// ExpandTemplate replaces each $(name) of s with values[name]; an unknown or unclosed name is an error.
+func ExpandTemplate(s string, values map[string]string) (string, error) {
 	var b strings.Builder
 	for {
 		before, after, found := strings.Cut(s, "$(")
@@ -698,7 +699,7 @@ func (r *Runner) startService(ctx context.Context, restore *unstructured.Unstruc
 		key := name + "." + o
 		switch {
 		case output.Value != nil:
-			v, err := expandTemplate(*output.Value, values)
+			v, err := ExpandTemplate(*output.Value, values)
 			if err != nil {
 				return false, declaration(err)
 			}
@@ -706,7 +707,7 @@ func (r *Runner) startService(ctx context.Context, restore *unstructured.Unstruc
 		case output.Binding != nil:
 			data := map[string][]byte{}
 			for k, t := range output.Binding {
-				v, err := expandTemplate(t, values)
+				v, err := ExpandTemplate(t, values)
 				if err != nil {
 					return false, declaration(err)
 				}
@@ -1015,7 +1016,7 @@ func (r *Runner) restoreGroup(ctx context.Context, restore *unstructured.Unstruc
 		return false, err
 	}
 	evidence := declared.Evidence
-	scalars := pointOutputScalars(declared.Outputs)
+	scalars := PointOutputScalars(declared.Outputs)
 	for b, binding := range profile.Bindings {
 		if v, ok := outputs.Values[binding.From]; ok {
 			scalars["target."+b] = v
@@ -1272,9 +1273,9 @@ func requestOf(restore *unstructured.Unstructured) restoreSpec {
 	return s
 }
 
-// pointOutputScalars are the scalars of a point's recorded capture outputs, $(point.outputs.<name>), which a restore,
+// PointOutputScalars are the scalars of a point's recorded capture outputs, $(point.outputs.<name>), which a restore,
 // verify or into step of the point reads.
-func pointOutputScalars(outputs map[string]string) map[string]string {
+func PointOutputScalars(outputs map[string]string) map[string]string {
 	scalars := make(map[string]string, len(outputs))
 	for name, value := range outputs {
 		scalars["point.outputs."+name] = value

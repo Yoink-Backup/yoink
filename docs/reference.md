@@ -834,6 +834,66 @@ numbered starting at `00000001` in index order and the index gives the original 
 is found by its key, since the second region's copy has version IDs of its own, as the one version of that key that is
 no delete marker. A key that would lead out of that directory writes nothing at all.
 
+## Replay a point on a notebook
+
+`--offline restore` writes a procedure point's files; `--offline replay` runs the point's frozen restore and verify
+steps on them, on the notebook, as a restore test runs them in the cluster. Each step runs in its own container of its
+runtime's upstream image, by digest, through the program's `procedure-step`, with the step's plan, the point's files at
+`/point`, a work directory at `/work` shared by every step, the runtime's files, its binding's files under
+`/bindings/<name>/` and its environment, as the cluster's step user (65532) on a read-only root file system without
+capabilities. Steps that share a Pod in the cluster share their `/tmp`. It needs podman (preferred) or docker; nothing
+else of the platform.
+
+```shell
+yoink --offline restore <namespace>/<data set> $stores --bucket region-a/<bucket> --to <dir on an encrypted disk>
+yoink --offline replay <dir>/<cluster>-<namespace>-<data set>-<run>.tar --in <private dir on an encrypted disk> \
+  --catalog <declarations> [--bundle <recovery bundle layout>]...
+```
+
+The replay reads the `.manifest.json` the restore wrote beside the point and checks the point's catalog and every file
+against it and the point's evidence before any step runs. It works in a new directory of `--in`, which keeps
+`report.json` and each step's standard error (`logs/<phase>-<n>.log`) and loses the point's plaintext and the target when
+it ends, unless `--keep` keeps both running for you to inspect or use. `report.json` records, as a Restore's status
+does, the procedure that ran (and the generation it replaced), the target, each step with its state, exit code, digest,
+image, runtime replacement and outputs, and the outcome. The exit code is 0 when every step succeeded, 1 otherwise.
+
+**The target.** When the point's target profile runs recovery services, the replay starts each one from the runtime the
+point froze (or the current runtime that declares it replaced), with its own entrypoint, its environment and generated
+credentials, its data on a private directory and its writable paths empty, on an engine network created with
+`--internal`, which has no way out, like the cluster's target isolation; the restore and verify steps join that network,
+and the service's outputs fill the profile's bindings. A service that mounts a ConfigMap or Secret needs its files:
+`--config-map <name>=<dir>` or `--secret <name>=<dir>`, a directory with one file per key. To restore into an existing
+endpoint instead, name every binding of the profile: `--bind <binding>=<file>` for a connection binding, a file of the
+binding's keys as `KEY=value` lines, or `KEY=@<file>` for a value of several lines such as a certificate (the keys its
+binding format maps to variables, never the variables themselves),
+and `--value <binding>=<value>` for a scalar one; `--network <name>` names the engine network that reaches it. The
+replay then starts no service.
+
+**Prepare steps** run before the target, on the engine's default network (or `--network`), with the binding the person
+names with `--bind`, and hand their secret outputs to the target encrypted to an identity that exists only in the
+replay's memory.
+
+**Current declarations.** A point freezes its procedure, runtimes, target profile and recovery services, but not the
+binding formats, which name the variables a binding's keys become. `--catalog` names the declarations as they are now:
+JSON or YAML documents, objects or Lists, as `kubectl get clusterbindingformats,clusterbackupprocedures,clusterbackupruntimes -o json`
+lists them or as the chart renders them (`helm template`); objects of other API groups are left out. They also apply
+what a restore test applies: a procedure that declares the point's frozen generation replaced (`spec.replaces`) runs in
+its place, and a runtime that declares the frozen image replaced runs its image. A rendered declaration has no live
+identity: it counts as created now, so `allEarlier` replaces every older frozen generation, and a declaration of the
+frozen spec replaces nothing.
+
+**Images** come first from the retained recovery bundle: each `--bundle <OCI layout>` in order, copied and verified
+against the pinned manifest digest as `--offline stage-runtime --format oci-archive` does, then loaded into the engine;
+then from each registry the runtime declares, by digest, which the engine checks. The steps run the notebook's own
+`yoink` on Linux; elsewhere the Linux binary of the first `--bundle` that carries one, checked against the SHA-256 and
+size its `bundle.json` records (`--worker <file>` names another Linux build); it is mounted read-only at
+`/tools/yoink`.
+
+A step that puts an object set back (`materialize`) into a directory of `/work` copies the objects the offline restore
+wrote beside the point (`<point>.objectsets/<artifact>/`), each checked against the size and SHA-256 of the point's
+object index, which must cover the capture's inventory, and writes its `writtenInventory`; one whose destination is the
+target's object store is not replayed.
+
 ## Public interface
 
 The command names, their arguments and exit codes and the formats of the backups' manifests that the program reads are the

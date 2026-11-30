@@ -41,6 +41,11 @@ const Usage = `  --offline stage-runtime --layout <dir> [--layout <fallback>] --
   --offline restore <namespace>/<data set> --bucket <region>/<bucket> ... (--to <dir> | --verify-only) [--at <time> | --run <run>] [--since <time>] [--cluster <cluster>]
                                                              fetch a backup, check it against its manifest, decrypt it
                                                              with the escrowed key, then write it into <dir> or discard the verified plaintext
+  --offline replay <point>.tar --in <private dir> [--catalog <declarations>] [--bundle <OCI layout>] ...
+                   [--bind <binding>=<file>] [--value <binding>=<value>] [--config-map|--secret <name>=<dir>] [--keep]
+                                                             run a restored point's restore and verify steps here, each in
+                                                             its runtime's image (podman or docker), into the target
+                                                             profile's services or an existing target; report.json records it
 
   --offline plan-retention <namespace>/<data set> --cluster <cluster> --dataset-uid <uid> --cutoff <RFC3339>
                            --tier <tier> --catalog <Kubernetes List.json> --journal <sealed-points.json>
@@ -177,6 +182,8 @@ func Main(ctx context.Context, args []string, e *Env) int {
 		err = e.fetchBundle(ctx, args[1:])
 	case "restore":
 		err = e.restore(ctx, args[1:])
+	case "replay":
+		err = e.replayPoint(ctx, args[1:])
 	default:
 		fmt.Fprintf(e.Err, "yoink: %q does not work offline\n%s\n", args[0], Usage)
 		return 2

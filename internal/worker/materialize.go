@@ -101,8 +101,8 @@ type Materialized struct {
 // maxKeysFrom bounds a keysFrom file: an inventory's limit.
 const maxKeysFrom = maxInventory
 
-// chosenKeys reads a keysFrom file and marks the objects of the index it names. Its errors name no key.
-func chosenKeys(path string, objects []repository.BucketObject) ([]bool, error) {
+// ChosenKeys reads a keysFrom file and marks the objects of the index it names. Its errors name no key.
+func ChosenKeys(path string, objects []repository.BucketObject) ([]bool, error) {
 	wrong := func(err error) error {
 		return failure.Classed(failure.InvalidDeclaration, fmt.Errorf("the keys to write (keysFrom): %w", err))
 	}
@@ -157,13 +157,13 @@ func (j *Job) Materialize(ctx context.Context, in MaterializeInput) (Materialize
 		return Materialized{}, err
 	}
 	if in.Inventory != "" {
-		if err := coversInventory(in.Inventory, index); err != nil {
+		if err := CoversInventory(in.Inventory, index); err != nil {
 			return Materialized{}, fmt.Errorf("set %s: %w", in.Artifact, err)
 		}
 	}
 	write := make([]bool, len(index.Objects))
 	if in.KeysFrom != "" {
-		if write, err = chosenKeys(in.KeysFrom, index.Objects); err != nil {
+		if write, err = ChosenKeys(in.KeysFrom, index.Objects); err != nil {
 			return Materialized{}, err
 		}
 	} else if in.Sample != nil {
@@ -215,7 +215,7 @@ func (j *Job) Materialize(ctx context.Context, in MaterializeInput) (Materialize
 		return done, err
 	}
 	if in.Written != "" {
-		if err := writeInventory(in.Written, index.Objects, write); err != nil {
+		if err := WriteInventory(in.Written, index.Objects, write); err != nil {
 			return done, fmt.Errorf("the inventory of what it wrote: %w", err)
 		}
 	}
@@ -314,9 +314,9 @@ func holds(o repository.BucketObject, h http.Header, read int64) error {
 	return nil
 }
 
-// coversInventory checks the set's index against the capture's inventory: every inventoried version there, of its
+// CoversInventory checks the set's index against the capture's inventory: every inventoried version there, of its
 // size and SHA-256, and nothing else. Its error counts what differs and names no key, which may name data.
-func coversInventory(path string, index repository.BucketIndex) error {
+func CoversInventory(path string, index repository.BucketIndex) error {
 	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
 		return err
@@ -347,9 +347,9 @@ func coversInventory(path string, index repository.BucketIndex) error {
 	return nil
 }
 
-// writeInventory writes the inventory of the objects the step wrote, in the capture's format and sorted by key, to a
+// WriteInventory writes the inventory of the objects the step wrote, in the capture's format and sorted by key, to a
 // new file.
-func writeInventory(path string, objects []repository.BucketObject, written []bool) error {
+func WriteInventory(path string, objects []repository.BucketObject, written []bool) error {
 	type entry struct {
 		Key       string `json:"key"`
 		VersionID string `json:"versionId"`

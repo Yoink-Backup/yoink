@@ -272,7 +272,7 @@ func (r *Runner) intoGroup(ctx context.Context, restore *unstructured.Unstructur
 	for i := g.Start; i < g.End; i++ {
 		action, index := proc.Actions.Into[i], i+1
 		request := map[string]any{"phase": "into", "stepIndex": index, "runID": uid, "timeout": r.StepDeadline.String(), "recoveryPointID": point}
-		if scalars := pointOutputScalars(declared.Outputs); len(scalars) > 0 {
+		if scalars := PointOutputScalars(declared.Outputs); len(scalars) > 0 {
 			request["scalars"] = scalars
 		}
 		if action.Stdin != nil {

@@ -84,7 +84,7 @@ func (j *Job) Fetch(ctx context.Context, in FetchInput) (Fetched, error) {
 		_ = expandedW.CloseWithError(err)
 		expandDone <- err
 	}()
-	files, unpackErr := unpackPoint(expanded, dir, out, m.Checks)
+	files, unpackErr := UnpackPoint(expanded, dir, out, m.Checks)
 	_ = expanded.CloseWithError(errors.New("unpacked"))
 	cancel()
 	expandErr, fetchErr := <-expandDone, <-fetched
@@ -98,10 +98,10 @@ func (j *Job) Fetch(ctx context.Context, in FetchInput) (Fetched, error) {
 	return Fetched{Point: in.Point, Run: m.Run, Files: files}, nil
 }
 
-// unpackPoint writes an expanded point archive's files (repository.Expand): catalog.json (checked against the manifest's digest) and evidence.json into
+// UnpackPoint writes an expanded point archive's files (repository.Expand): catalog.json (checked against the manifest's digest) and evidence.json into
 // out, every point/ file into dir. A name outside these, a second copy of a file, a link or a special file ends the
 // fetch, and so does a file that is missing from the evidence, missing from the point or differs from its evidence.
-func unpackPoint(r io.Reader, dir, out *os.Root, checks map[string]string) (int, error) {
+func UnpackPoint(r io.Reader, dir, out *os.Root, checks map[string]string) (int, error) {
 	t := tar.NewReader(r)
 	digests := map[string]string{}
 	sizes := map[string]int64{}

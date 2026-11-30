@@ -28,6 +28,17 @@ func phaseGroups(c enrollment.CaptureCatalog, phase, account string) ([]stepGrou
 	return groupSteps(traits), nil
 }
 
+// PhaseGroups are the groups of a phase's steps of the frozen procedure, each a [start, end) range of step indexes from
+// 0, as a Restore runs them: the steps of one group run in one Pod, one after the other, and share its /tmp.
+func PhaseGroups(c enrollment.CaptureCatalog, phase, account string) ([][2]int, error) {
+	groups, err := phaseGroups(c, phase, account)
+	out := make([][2]int, 0, len(groups))
+	for _, g := range groups {
+		out = append(out, [2]int{g.Start, g.End})
+	}
+	return out, err
+}
+
 // runRestoreGroup releases and observes one group of a Restore's steps in one Job and records each step on the Restore
 // as its container ends. succeeded runs once for each step that succeeded, before the Restore records it so with the
 // message it returns (a prepare step's secrets, an into step's checks); an error it returns fails that step. It reports whether every step of the

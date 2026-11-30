@@ -150,11 +150,14 @@ jobs:
 
   # the shipped procedures in their runtimes' upstream images (procedures/postgres/procedure_test.go): the runner's docker
   # pulls them by digest and runs each step as the step's Job composes it; the object sets' restore tests and restores
-  # write into the object store of the shipped recovery service (internal/worker/gateway_test.go)
+  # write into the object store of the shipped recovery service (internal/worker/gateway_test.go); the replay captures
+  # real points of the PostgreSQL and OpenTofu-states procedures, restores them offline and replays them through
+  # `yoink --offline replay` with the runner's docker and its skopeo (internal/replay/e2e_test.go)
   procedures:
     runs-on: ubuntu-24.04
     env:
       YOINK_PROCEDURE_IMAGES: "1"
+      YOINK_ENGINE: docker
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -163,7 +166,7 @@ jobs:
           go-version: 1.27.4
           cache: false
       - name: the procedures
-        run: go test -count=1 -v ./procedures/... ./internal/worker/
+        run: go test -count=1 -v ./procedures/... ./internal/worker/ ./internal/replay/
 
   # the store drivers against their backends' emulators (internal/store/storetest): the runner's docker pulls each by
   # digest; the emulators enforce no retention lock, which the reader checks on the real backends

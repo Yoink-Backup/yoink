@@ -13,6 +13,8 @@ The same build runs in two places:
   the backups, copy them, test them and serve their status.
 - **On your notebook**, where `yoink --offline` restores a backup from object storage and an escrowed key alone. A restore in
   a crisis needs nothing that might be down: not the cluster, its secrets store, its sign-in, its registry or its forge.
+  `yoink --offline replay` then runs the point's own restore and verify steps there, in podman or docker, as a restore
+  test runs them in the cluster.
 
 Yoink! is built around a few rules:
 

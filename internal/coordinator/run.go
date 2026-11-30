@@ -624,7 +624,7 @@ func (r *Runner) release(ctx context.Context, c enrollment.CaptureCatalog, catal
 		if err != nil {
 			return released, declaration(err)
 		}
-		released = append(released, releasedStep{Digest: stepDigest, Runtime: stepRuntime(doc, frozen.RuntimeDigest, replacements, c.Runtimes)})
+		released = append(released, releasedStep{Digest: stepDigest, Runtime: StepRuntimeOf(doc, frozen.RuntimeDigest, replacements, c.Runtimes)})
 		frozenSteps = append(frozenSteps, frozen)
 		approved = append(approved, dispatch.ApprovedStep{Container: st.Label, Step: doc, StepDigest: stepDigest})
 		jobSteps = append(jobSteps, JobStep{
@@ -781,64 +781,10 @@ func (r *Runner) bindingSource(ctx context.Context, c enrollment.CaptureCatalog,
 	return nil, fmt.Errorf("unknown binding source %q", from)
 }
 
-// runtimeReplacements are the live runtimes that declare one of the catalog's frozen runtime images replaced, by the
-// frozen runtime and digest: the runtime of the same kind, name and namespace, whose spec.replaces lists it, projected as a
-// catalog freezes a declaration so that the step's plan never holds the live object's volatile fields.
-func (r *Runner) runtimeReplacements(ctx context.Context, c enrollment.CaptureCatalog) (map[procedure.ReplacementKey]procedure.Replacement, error) {
-	found := map[procedure.ReplacementKey]procedure.Replacement{}
-	for _, frozen := range c.Runtimes {
-		if frozen == nil {
-			continue
-		}
-		var live *unstructured.Unstructured
-		var err error
-		switch frozen.GetKind() {
-		case "ClusterBackupRuntime":
-			live, err = r.Platform.Resource(Runtimes).Get(ctx, frozen.GetName(), metav1.GetOptions{})
-		case "BackupRuntime":
-			live, err = r.Platform.Resource(NamespacedRuntimes).Namespace(frozen.GetNamespace()).Get(ctx, frozen.GetName(), metav1.GetOptions{})
-		default:
-			continue
-		}
-		if apierrors.IsNotFound(err) {
-			continue
-		}
-		if err != nil {
-			return nil, fmt.Errorf("the runtime %s %s: %w", frozen.GetKind(), frozen.GetName(), err)
-		}
-		var frozenSpec, liveSpec struct {
-			Image struct {
-				Digest string `json:"digest"`
-			} `json:"image"`
-			Replaces []api.RuntimeReplacement `json:"replaces"`
-		}
-		if api.Decode(frozen.Object, &frozenSpec, "spec") != nil || api.Decode(live.Object, &liveSpec, "spec") != nil {
-			continue
-		}
-		for _, rp := range liveSpec.Replaces {
-			if rp.Digest != frozenSpec.Image.Digest {
-				continue
-			}
-			projected, err := enrollment.ProjectDeclaration(live)
-			if err != nil {
-				return nil, fmt.Errorf("the runtime %s %s: %w", frozen.GetKind(), frozen.GetName(), err)
-			}
-			// naming its own image, the runtime replaces its earlier declarations of that image: only a point frozen
-			// with another spec (its files, its path) runs the live one
-			if liveSpec.Image.Digest == rp.Digest && !procedure.SpecsDiffer(projected, frozen) {
-				continue
-			}
-			key := procedure.ReplacementKey{Kind: frozen.GetKind(), Namespace: frozen.GetNamespace(), Name: frozen.GetName(), Digest: rp.Digest}
-			found[key] = procedure.Replacement{Runtime: projected, Reason: rp.Reason}
-		}
-	}
-	return found, nil
-}
-
-// stepRuntime is what a step records when it ran a replacement of its frozen runtime, nil when it ran the frozen one:
+// StepRuntimeOf is what a step records when it ran a replacement of its frozen runtime, nil when it ran the frozen one:
 // the image that ran and the frozen one, why, and the digests of both declarations (procedure.SpecDigest), which tell
 // a runtime that replaced its own earlier declaration of the same image apart from the one it replaced.
-func stepRuntime(doc []byte, ran string, replacements map[procedure.ReplacementKey]procedure.Replacement, runtimes []*unstructured.Unstructured) *api.StepRuntime {
+func StepRuntimeOf(doc []byte, ran string, replacements map[procedure.ReplacementKey]procedure.Replacement, runtimes []*unstructured.Unstructured) *api.StepRuntime {
 	frozen, err := procedure.Replaced(doc)
 	if err != nil || frozen == "" {
 		return nil
