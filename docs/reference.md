@@ -874,6 +874,11 @@ wrote beside the point (`<point>.objectsets/<artifact>/`), each checked against 
 object index, which must cover the capture's inventory, and writes its `writtenInventory`; one whose destination is the
 target's object store is not replayed.
 
+## Switch a cluster over
+
+`yoink --offline switchover` moves a cluster's state and data to another cluster, in `fresh` or `adopt` mode, from a
+`SwitchoverPlan` and its `SwitchoverAction`s: see [Cluster switchover](./switchover.md).
+
 ## Public interface
 
 The command names, their arguments and exit codes and the formats of the backups' manifests that the program reads are the

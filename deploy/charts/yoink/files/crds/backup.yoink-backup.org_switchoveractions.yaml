@@ -1,0 +1,183 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: switchoveractions.backup.yoink-backup.org
+spec:
+  group: backup.yoink-backup.org
+  names:
+    kind: SwitchoverAction
+    listKind: SwitchoverActionList
+    plural: switchoveractions
+    singular: switchoveraction
+  scope: Cluster
+  versions:
+  - name: v1alpha2
+    schema:
+      openAPIV3Schema:
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              bindings:
+                additionalProperties:
+                  properties:
+                    formatRef:
+                      description: The ClusterBindingFormat of its keys.
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                  required:
+                  - formatRef
+                  type: object
+                description: The bindings the action needs, by its own names, which
+                  a plan step maps to the plan's.
+                maxProperties: 16
+                type: object
+              check:
+                description: Exits 0 when what run does is done already, which makes
+                  the step resumable.
+                properties:
+                  exec:
+                    description: The program and its arguments, with $(parameters.<name>)
+                      and $(parameters.<name>[*]) expanded.
+                    items:
+                      maxLength: 8192
+                      type: string
+                    maxItems: 256
+                    minItems: 1
+                    type: array
+                required:
+                - exec
+                type: object
+              description:
+                description: What the action does, and how it asks the owner of what
+                  it changes.
+                maxLength: 4096
+                type: string
+              idempotent:
+                description: Whether run may be repeated after an interruption.
+                type: boolean
+              outputs:
+                items:
+                  properties:
+                    binding:
+                      description: 'A binding for later steps: a directory of key
+                        files.'
+                      type: boolean
+                    name:
+                      maxLength: 63
+                      pattern: ^[A-Za-z][A-Za-z0-9]*$
+                      type: string
+                    path:
+                      description: The file of /work/out the action writes it to.
+                      maxLength: 512
+                      pattern: ^/work/out/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$
+                      type: string
+                    secret:
+                      description: Never journalled in plain text.
+                      type: boolean
+                  required:
+                  - name
+                  - path
+                  type: object
+                maxItems: 16
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              parameters:
+                additionalProperties:
+                  properties:
+                    default:
+                      description: The value when a step sets none; without one the
+                        parameter is required.
+                      x-kubernetes-preserve-unknown-fields: true
+                    description:
+                      maxLength: 1024
+                      type: string
+                    type:
+                      enum:
+                      - string
+                      - list
+                      - bool
+                      - number
+                      - object
+                      type: string
+                  required:
+                  - type
+                  type: object
+                description: The action's parameters, by name.
+                maxProperties: 32
+                type: object
+              run:
+                properties:
+                  exec:
+                    description: The program and its arguments, with $(parameters.<name>)
+                      and $(parameters.<name>[*]) expanded.
+                    items:
+                      maxLength: 8192
+                      type: string
+                    maxItems: 256
+                    minItems: 1
+                    type: array
+                required:
+                - exec
+                type: object
+              runtimeRef:
+                description: The runtime whose upstream image runs the action.
+                properties:
+                  kind:
+                    enum:
+                    - ClusterBackupRuntime
+                    type: string
+                  name:
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - kind
+                - name
+                type: object
+              undo:
+                description: Takes back what run did, from run's record (/work/record.json).
+                properties:
+                  exec:
+                    description: The program and its arguments, with $(parameters.<name>)
+                      and $(parameters.<name>[*]) expanded.
+                    items:
+                      maxLength: 8192
+                      type: string
+                    maxItems: 256
+                    minItems: 1
+                    type: array
+                required:
+                - exec
+                type: object
+            required:
+            - run
+            - runtimeRef
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true

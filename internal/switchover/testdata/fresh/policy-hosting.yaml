@@ -1,0 +1,10 @@
+format: cluster-state-policy/v1
+classes:
+  - name: identity
+    match:
+      - {namespace: kube-system, resource: core/secrets, name: "mesh-*"}
+fresh:
+  restore: [carried]
+  transforms:
+    - match: {class: carried}
+      dropAnnotations: [argocd.argoproj.io/tracking-id, kubectl.kubernetes.io/last-applied-configuration]

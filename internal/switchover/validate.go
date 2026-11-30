@@ -1,0 +1,226 @@
+package switchover
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+
+	v1alpha2 "github.com/Yoink-Backup/yoink/internal/api/v1alpha2"
+)
+
+func digest(data []byte) string {
+	sum := sha256.Sum256(data)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+var dataSetName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`)
+
+// StepRef names one step of a plan.
+type StepRef struct{ Phase, Step string }
+
+func (r StepRef) String() string { return r.Phase + "." + r.Step }
+
+// Validate checks what the CRD's own rules cannot: that every action, runtime and binding format a step names is
+// declared, that every step binds exactly what its action needs with the plan's bindings of the same format, that a
+// binding a step's output provides comes from an earlier step that declares that output as a binding, that the
+// parameters are the action's and of their types, and the mode's rules. It returns every problem found.
+func Validate(b *Bundle) []string {
+	var problems []string
+	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
+	p := b.Plan.Spec
+	switch p.Mode {
+	case "fresh":
+		if p.Target.Cluster == p.Source.Cluster {
+			add("a fresh switchover's target is a cluster of its own: its name must differ from the source's (%s)", p.Source.Cluster)
+		}
+		if len(PhaseSteps(b.Plan, "freeze")) > 0 {
+			add("a fresh switchover freezes nothing: remove the phase freeze")
+		}
+	case "adopt":
+		if p.Target.Cluster != p.Source.Cluster {
+			add("an adopt switchover's target takes the source's cluster name (%s), not %s", p.Source.Cluster, p.Target.Cluster)
+		}
+	default:
+		add("mode %q is neither fresh nor adopt", p.Mode)
+	}
+	bindings := map[string]v1alpha2.SwitchoverPlanBinding{}
+	for _, bd := range p.Bindings {
+		bindings[bd.Name] = bd
+		if _, ok := b.Formats[bd.FormatRef]; !ok {
+			add("binding %s: the files declare no ClusterBindingFormat %s", bd.Name, bd.FormatRef)
+		}
+	}
+	for _, name := range []string{p.Source.APIBinding, p.Target.APIBinding} {
+		if _, ok := bindings[name]; name != "" && !ok {
+			add("the plan names the API binding %s, which spec.bindings does not declare", name)
+		}
+	}
+	if p.Data != nil {
+		seen := map[string]bool{}
+		for _, pair := range p.Data.Map {
+			if seen[pair.From] {
+				add("data: %s is mapped twice", pair.From)
+			}
+			seen[pair.From] = true
+		}
+	}
+	// the order steps run in, so that a binding from an output is checked to come from an earlier step
+	position := map[StepRef]int{}
+	n := 0
+	for _, phase := range append(slices.Clone(Phases), "retire", "rollback") {
+		for _, s := range PhaseSteps(b.Plan, phase) {
+			position[StepRef{phase, s.Name}] = n
+			n++
+		}
+	}
+	provided := map[string]StepRef{}
+	for _, bd := range p.Bindings {
+		if bd.From == nil {
+			continue
+		}
+		from := StepRef{bd.From.Phase, bd.From.Step}
+		step, ok := findStep(b.Plan, from)
+		if !ok {
+			add("binding %s comes from %s, which the plan has no step for", bd.Name, from)
+			continue
+		}
+		action := b.Actions[step.ActionRef]
+		if step.Type != "action" || action == nil {
+			add("binding %s comes from %s, which is no action step with a declared action", bd.Name, from)
+			continue
+		}
+		out := slices.IndexFunc(action.Spec.Outputs, func(o v1alpha2.SwitchoverActionOutput) bool { return o.Name == bd.From.Output })
+		if out < 0 || !action.Spec.Outputs[out].Binding {
+			add("binding %s comes from output %s of %s, which action %s does not declare as a binding", bd.Name, bd.From.Output, from, action.Name)
+			continue
+		}
+		provided[bd.Name] = from
+	}
+	for _, phase := range append(slices.Clone(Phases), "retire", "rollback") {
+		for _, s := range PhaseSteps(b.Plan, phase) {
+			ref := StepRef{phase, s.Name}
+			for own, planName := range s.Bind {
+				if _, ok := bindings[planName]; !ok {
+					add("%s binds %s to %s, which spec.bindings does not declare", ref, own, planName)
+					continue
+				}
+				if from, ok := provided[planName]; ok && position[from] >= position[ref] {
+					add("%s uses binding %s before %s provides it", ref, planName, from)
+				}
+			}
+			problems = append(problems, validateStep(b, ref, s, bindings)...)
+		}
+	}
+	return problems
+}
+
+func findStep(p *v1alpha2.SwitchoverPlan, ref StepRef) (v1alpha2.SwitchoverPlanStep, bool) {
+	for _, s := range PhaseSteps(p, ref.Phase) {
+		if s.Name == ref.Step {
+			return s, true
+		}
+	}
+	return v1alpha2.SwitchoverPlanStep{}, false
+}
+
+func validateStep(b *Bundle, ref StepRef, s v1alpha2.SwitchoverPlanStep, bindings map[string]v1alpha2.SwitchoverPlanBinding) []string {
+	var problems []string
+	add := func(format string, args ...any) {
+		problems = append(problems, ref.String()+": "+fmt.Sprintf(format, args...))
+	}
+	switch s.Type {
+	case "action":
+		action, ok := b.Actions[s.ActionRef]
+		if !ok {
+			add("the files declare no SwitchoverAction %s", s.ActionRef)
+			return problems
+		}
+		if _, ok := b.Runtimes[action.Spec.RuntimeRef.Name]; !ok {
+			add("action %s runs in ClusterBackupRuntime %s, which the files do not declare", action.Name, action.Spec.RuntimeRef.Name)
+		}
+		for _, name := range sortedKeys(s.With) {
+			param, ok := action.Spec.Parameters[name]
+			if !ok {
+				add("action %s has no parameter %s", action.Name, name)
+				continue
+			}
+			if !ofType(s.With[name].Raw, param.Type) {
+				add("parameter %s of action %s is a %s", name, action.Name, param.Type)
+			}
+		}
+		for _, name := range sortedKeys(action.Spec.Parameters) {
+			if _, set := s.With[name]; !set && action.Spec.Parameters[name].Default == nil {
+				add("action %s needs the parameter %s", action.Name, name)
+			}
+		}
+		for _, name := range sortedKeys(action.Spec.Bindings) {
+			planName, bound := s.Bind[name]
+			if !bound {
+				add("action %s needs the binding %s, which the step does not bind", action.Name, name)
+				continue
+			}
+			if bd, ok := bindings[planName]; ok && bd.FormatRef != action.Spec.Bindings[name].FormatRef {
+				add("binding %s is a %s, action %s's %s a %s", planName, bd.FormatRef, action.Name, name, action.Spec.Bindings[name].FormatRef)
+			}
+		}
+		for _, name := range sortedKeys(s.Bind) {
+			if _, ok := action.Spec.Bindings[name]; !ok {
+				add("action %s has no binding %s", action.Name, name)
+			}
+		}
+	case "procedure":
+		if !dataSetName.MatchString(s.DataSet) {
+			add("the data set %q is no <namespace>/<data set>", s.DataSet)
+		}
+		if s.Action == "" {
+			add("a procedure step names the procedure's action")
+		}
+	case "data":
+		if b.Plan.Spec.Data == nil || len(b.Plan.Spec.Data.Map) == 0 {
+			add("a data step needs spec.data.map")
+			break
+		}
+		for _, sel := range s.Select {
+			if !slices.ContainsFunc(b.Plan.Spec.Data.Map, func(p v1alpha2.SwitchoverPlanDataPair) bool { return p.From == sel }) {
+				add("selects %s, which spec.data.map does not map", sel)
+			}
+		}
+	case "backup":
+		for _, ds := range s.DataSets {
+			if !dataSetName.MatchString(ds) {
+				add("the data set %q is no <namespace>/<data set>", ds)
+			}
+		}
+	case "confirm":
+		if strings.TrimSpace(s.Message) == "" {
+			add("a confirmation says what the person confirms")
+		}
+	default:
+		add("type %q is none of action, procedure, data, backup and confirm", s.Type)
+	}
+	return problems
+}
+
+func ofType(raw []byte, typ string) bool {
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return false
+	}
+	switch v.(type) {
+	case string:
+		return typ == "string"
+	case []any:
+		return typ == "list"
+	case bool:
+		return typ == "bool"
+	case float64:
+		return typ == "number"
+	case map[string]any:
+		return typ == "object"
+	}
+	return false
+}

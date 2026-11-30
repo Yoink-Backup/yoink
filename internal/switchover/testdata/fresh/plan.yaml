@@ -1,0 +1,137 @@
+# A fresh drill: a second cluster built from its own definition, filled from the first one's points while the first
+# keeps running untouched, checked, and discarded.
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverPlan
+metadata:
+  name: cluster-a-to-cluster-b-drill
+spec:
+  mode: fresh
+  source:
+    cluster: cluster-a
+    apiBinding: sourceApi
+    clusterState: {dataSet: cluster-state/cluster-state}
+  target:
+    cluster: cluster-b
+    apiBinding: targetApi
+  repositories:
+    - {site: site-a, bucket: region-a/backups-a, objectBucket: region-a/backups-a-objects, endpoint: https://s3.region-a.example.com}
+    - {site: site-b, bucket: region-b/backups-a, objectBucket: region-b/backups-a-objects, endpoint: https://s3.region-b.example.com}
+  bindings:
+    - {name: sourceApi, formatRef: kubernetes-api, required: false}
+    - {name: targetApi, formatRef: kubernetes-api, from: {phase: provision, step: kubeconfig, output: api}}
+    - {name: repositoryReader, formatRef: s3-key}
+    - {name: restoreMaster, formatRef: restore-master}
+    - {name: cloud, formatRef: cloud-credentials}
+    - {name: forge, formatRef: git-token}
+  objects:
+    policy:
+      - /procedure/policy-base.json
+      - /procedure/policy-kubernetes.json
+      - /procedure/policy-argo-cd.json
+      - /procedure/policy-helm.json
+      - /procedure/policy-crossplane.json
+      - policy-hosting.yaml
+    unmatched: fail
+  data:
+    via: cluster
+    defaults: {point: latest}
+    map:
+      - {from: shop/orders, to: shop/orders}
+      - {from: shop/images, to: shop/images}
+    unmapped: skip
+  phases:
+    provision:
+      steps:
+        - name: definition-applied
+          type: action
+          actionRef: forge-pipeline-await
+          with: {project: platform/infrastructure, paths: [clusters/cluster-b]}
+          bind: {forge: forge}
+          network: default
+        - name: kubeconfig
+          type: action
+          actionRef: cluster-kubeconfig
+          with: {cluster: cluster-b}
+          bind: {cloud: cloud}
+          network: default
+        - name: apps-synced
+          type: action
+          actionRef: argo-await-synced
+          with: {timeout: 45m}
+          bind: {api: targetApi}
+          network: default
+        - name: stores-ready
+          type: action
+          actionRef: crossplane-await-ready
+          with: {categories: [composite], timeout: 30m}
+          bind: {api: targetApi}
+          network: default
+        - name: datasets-registered
+          type: action
+          actionRef: wait-condition
+          with:
+            resources: [datasets.backup.yoink-backup.org/shop/orders, datasets.backup.yoink-backup.org/shop/images]
+            condition: Registered
+          bind: {api: targetApi}
+          network: default
+    restore:
+      steps:
+        - name: objects
+          type: procedure
+          dataSet: cluster-state/cluster-state
+          action: restore
+          bind: {targetWriter: targetApi}
+        - name: objects-verified
+          type: procedure
+          dataSet: cluster-state/cluster-state
+          action: verify
+          bind: {targetWriter: targetApi}
+        - name: data
+          type: data
+    precheck:
+      steps:
+        - name: no-shared-external-names
+          type: procedure
+          dataSet: cluster-state/cluster-state
+          action: compare
+          set: {expect: [--expect, disjoint]}
+          bind: {targetWriter: targetApi}
+        - name: apps-still-synced
+          type: action
+          actionRef: argo-await-synced
+          with: {timeout: 10m, failOn: [pendingPrune, outOfSync]}
+          bind: {api: targetApi}
+          network: default
+        - name: shop-up
+          type: action
+          actionRef: wait-rollouts
+          with: {namespaces: [shop]}
+          bind: {api: targetApi}
+          network: default
+    activate:
+      steps:
+        - name: nothing-to-switch
+          type: confirm
+          message: A drill moves no traffic. Confirm to go on to the checks.
+    verify:
+      steps:
+        - name: shop-answers
+          type: action
+          actionRef: smoke-http
+          where: target
+          with: {namespace: yoink-switchover, url: https://shop.cluster-b.example.com/healthz, expectStatus: 200}
+          bind: {api: targetApi}
+        - name: stamped-objects-untouched
+          type: procedure
+          dataSet: cluster-state/cluster-state
+          action: verify
+          set: {checks: [--stamp-check]}
+          bind: {targetWriter: targetApi}
+        - name: first-backups
+          type: action
+          actionRef: wait-condition
+          with: {resources: [datasets.backup.yoink-backup.org/shop/orders], condition: Protected, timeout: 90m}
+          bind: {api: targetApi}
+          network: default
+    rollback:
+      steps: []
