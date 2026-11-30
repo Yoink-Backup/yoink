@@ -214,7 +214,7 @@ func TestObjectNamesKeepTheirSuffix(t *testing.T) {
 	if a == b || len(a) > 63 || !strings.HasSuffix(a, "-1") {
 		t.Fatalf("%s %s", a, b)
 	}
-	if got := objectName("SW-1", "Data", ""); got != "sw-1-data" {
+	if got := objectName("Run_A", "Data", ""); got != "run-a-data" {
 		t.Fatal(got)
 	}
 }
