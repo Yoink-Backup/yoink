@@ -2,11 +2,13 @@
 // them in their runtimes' upstream images, for the directory's tests: the runtime's inline files mounted read-only at
 // its mount path, each binding's files at /bindings/<name>, a writable /work, the arguments expanded from the
 // action's parameters as a procedure step's are, and the container under the platform's security context
-// (containertest). It also checks what the switchover will check of an action before it runs one: its runtime is
-// declared beside it, its arguments name only declared parameters, and every parameter without a default is given.
+// (containertest). Loading checks every object against its generated CRD (schema and rules) and decodes it strictly
+// into the API's types; Validate checks what the switchover checks of an action before it runs one: its runtime is
+// declared beside it and its arguments name only declared parameters.
 package actiontest
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -19,6 +21,8 @@ import (
 
 	"sigs.k8s.io/yaml"
 
+	v1alpha2 "github.com/Yoink-Backup/yoink/internal/api/v1alpha2"
+
 	"github.com/Yoink-Backup/yoink/internal/containertest"
 	"github.com/Yoink-Backup/yoink/internal/coordinator"
 	"github.com/Yoink-Backup/yoink/internal/replay"
@@ -27,64 +31,16 @@ import (
 // Group is the API group and version of the switchover's resources.
 const Group = "backup.yoink-backup.org/v1alpha2"
 
-// Parameter is a declared parameter of an action: its type, its default, absent for a parameter every step must give,
-// and what it means.
-type Parameter struct {
-	Type        string          `json:"type"`
-	Default     json.RawMessage `json:"default,omitempty"`
-	Description string          `json:"description,omitempty"`
-}
+// ActionSpec is a SwitchoverAction's spec, ParameterSpec one of its parameters.
+type (
+	ActionSpec    = v1alpha2.SwitchoverActionSpec
+	ParameterSpec = v1alpha2.SwitchoverActionParameter
+	// RuntimeSpec is a ClusterBackupRuntime's spec.
+	RuntimeSpec = v1alpha2.BackupRuntimeSpec
+)
 
-// Command is one of an action's commands: its argument vector.
-type Command struct {
-	Exec []string `json:"exec"`
-}
-
-// Binding is a binding an action needs, by the format of its files.
-type Binding struct {
-	FormatRef string `json:"formatRef"`
-}
-
-// Output is a file an action leaves for the switchover.
-type Output struct {
-	Name    string `json:"name"`
-	Path    string `json:"path"`
-	Binding bool   `json:"binding,omitempty"`
-	Secret  bool   `json:"secret,omitempty"`
-}
-
-// ActionSpec is a SwitchoverAction's spec.
-type ActionSpec struct {
-	Description string                      `json:"description"`
-	RuntimeRef  struct{ Kind, Name string } `json:"runtimeRef"`
-	Parameters  map[string]Parameter        `json:"parameters"`
-	Bindings    map[string]Binding          `json:"bindings"`
-	Run         *Command                    `json:"run"`
-	Check       *Command                    `json:"check"`
-	Undo        *Command                    `json:"undo"`
-	Outputs     []Output                    `json:"outputs"`
-	Idempotent  bool                        `json:"idempotent"`
-}
-
-// RuntimeSpec is a ClusterBackupRuntime's spec, as far as a test needs it.
-type RuntimeSpec struct {
-	Image struct {
-		Digest   string `json:"digest"`
-		Platform string `json:"platform"`
-		Sources  []struct {
-			Registry       string `json:"registry"`
-			RecoveryBundle bool   `json:"recoveryBundle"`
-		} `json:"sources"`
-	} `json:"image"`
-	User  *int64 `json:"user"`
-	Files *struct {
-		MountPath string            `json:"mountPath"`
-		Items     map[string]string `json:"items"`
-	} `json:"files"`
-}
-
-// Ref is the image's first registry and its digest.
-func (r RuntimeSpec) Ref() string { return r.Image.Sources[0].Registry + "@" + r.Image.Digest }
+// Ref is a runtime image's first registry and its digest.
+func Ref(r RuntimeSpec) string { return r.Image.Sources[0].Registry + "@" + r.Image.Digest }
 
 // Set is the actions, runtimes and binding formats of one manifests.yaml.
 type Set struct {
@@ -93,16 +49,16 @@ type Set struct {
 	Formats  []string
 }
 
-type document struct {
+type header struct {
 	APIVersion string `json:"apiVersion"`
 	Kind       string `json:"kind"`
 	Metadata   struct {
 		Name string `json:"name"`
 	} `json:"metadata"`
-	Spec json.RawMessage `json:"spec"`
 }
 
-// Load reads a manifests.yaml.
+// Load reads a manifests.yaml: each SwitchoverAction and ClusterBackupRuntime decoded strictly into the API's types
+// and valid under its generated CRD's schema and rules, as the API server would admit it.
 func Load(t *testing.T, path string) *Set {
 	t.Helper()
 	raw, err := os.ReadFile(path)
@@ -111,45 +67,55 @@ func Load(t *testing.T, path string) *Set {
 	}
 	s := &Set{Actions: map[string]ActionSpec{}, Runtimes: map[string]RuntimeSpec{}}
 	for _, part := range strings.Split(string(raw), "\n---\n") {
-		var d document
 		// the separator's newline ends the document before it
-		if err := yaml.UnmarshalStrict([]byte(part+"\n"), &d); err != nil {
+		data, err := yaml.YAMLToJSON([]byte(part + "\n"))
+		if err != nil {
 			t.Fatalf("%s: %v", path, err)
 		}
-		switch d.Kind {
-		case "":
-		case "SwitchoverAction":
-			var spec ActionSpec
-			if err := yaml.UnmarshalStrict(d.Spec, &spec); err != nil {
-				t.Fatalf("%s: SwitchoverAction %s: %v", path, d.Metadata.Name, err)
-			}
-			s.Actions[d.Metadata.Name] = spec
-		case "ClusterBackupRuntime":
-			var spec RuntimeSpec
-			if err := json.Unmarshal(d.Spec, &spec); err != nil {
-				t.Fatalf("%s: ClusterBackupRuntime %s: %v", path, d.Metadata.Name, err)
-			}
-			s.Runtimes[d.Metadata.Name] = spec
-		case "ClusterBindingFormat":
-			s.Formats = append(s.Formats, d.Metadata.Name)
-		default:
-			t.Fatalf("%s: unexpected kind %s", path, d.Kind)
+		var h header
+		if err := json.Unmarshal(data, &h); err != nil {
+			t.Fatalf("%s: %v", path, err)
 		}
-		if d.Kind != "" && d.APIVersion != Group {
-			t.Fatalf("%s: %s %s is not of %s", path, d.Kind, d.Metadata.Name, Group)
+		if h.Kind == "" {
+			continue
+		}
+		if h.APIVersion != Group {
+			t.Fatalf("%s: %s %s is not of %s", path, h.Kind, h.Metadata.Name, Group)
+		}
+		admitted(t, h.Kind, data)
+		switch h.Kind {
+		case "SwitchoverAction":
+			var a v1alpha2.SwitchoverAction
+			strict(t, data, &a)
+			s.Actions[a.Name] = a.Spec
+		case "ClusterBackupRuntime":
+			var r v1alpha2.ClusterBackupRuntime
+			strict(t, data, &r)
+			s.Runtimes[r.Name] = r.Spec
+		case "ClusterBindingFormat":
+			s.Formats = append(s.Formats, h.Metadata.Name)
+		default:
+			t.Fatalf("%s: unexpected kind %s", path, h.Kind)
 		}
 	}
 	return s
 }
 
-var outputName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*$`)
+func strict(t *testing.T, data []byte, into any) {
+	t.Helper()
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	if err := d.Decode(into); err != nil {
+		t.Fatalf("%s: %v", data[:min(len(data), 200)], err)
+	}
+}
 
 var reference = regexp.MustCompile(`\$\(parameters\.([A-Za-z0-9_]+)(\[\*\])?\)`)
 
 // Expand is a command's argument vector with the parameters' values: an entire $(parameters.name[*]) argument becomes
 // the list's items, and $(parameters.name) inside an argument the string's value. with gives values by name; the
 // others take their defaults.
-func Expand(exec []string, params map[string]Parameter, with map[string]any) ([]string, error) {
+func Expand(exec []v1alpha2.StringUpTo8192, params map[string]ParameterSpec, with map[string]any) ([]string, error) {
 	values := map[string]any{}
 	for name, p := range params {
 		if v, ok := with[name]; ok {
@@ -160,7 +126,7 @@ func Expand(exec []string, params map[string]Parameter, with map[string]any) ([]
 			continue
 		}
 		var v any
-		if err := json.Unmarshal(p.Default, &v); err != nil {
+		if err := json.Unmarshal(p.Default.Raw, &v); err != nil {
 			return nil, fmt.Errorf("parameter %s: default: %w", name, err)
 		}
 		values[name] = v
@@ -171,7 +137,8 @@ func Expand(exec []string, params map[string]Parameter, with map[string]any) ([]
 		}
 	}
 	var out []string
-	for _, arg := range exec {
+	for _, a := range exec {
+		arg := string(a)
 		if m := reference.FindStringSubmatch(arg); m != nil && m[0] == arg && m[2] != "" {
 			items, err := list(values, params, m[1])
 			if err != nil {
@@ -206,7 +173,7 @@ func Expand(exec []string, params map[string]Parameter, with map[string]any) ([]
 	return out, nil
 }
 
-func list(values map[string]any, params map[string]Parameter, name string) ([]string, error) {
+func list(values map[string]any, params map[string]ParameterSpec, name string) ([]string, error) {
 	if p, ok := params[name]; !ok || p.Type != "list" {
 		return nil, fmt.Errorf("$(parameters.%s[*]) names no declared list parameter", name)
 	}
@@ -228,9 +195,9 @@ func list(values map[string]any, params map[string]Parameter, name string) ([]st
 	return items, nil
 }
 
-// Validate checks every action of the set as the switchover does before it runs one: a description, a runtime
-// declared in the same file, parameters of the types string and list, commands that name only declared parameters,
-// bindings of known formats and outputs below /work/out, one of them the summary.
+// Validate checks what the CRD's schema cannot of every action of the set: a description, a runtime declared in the
+// same file, commands that name only declared parameters (of the types string and list, which an argument takes),
+// bindings of known formats and an output of the summary.
 func (s *Set) Validate(t *testing.T, formats ...string) {
 	t.Helper()
 	known := append(slices.Clone(s.Formats), formats...)
@@ -244,12 +211,7 @@ func (s *Set) Validate(t *testing.T, formats ...string) {
 		if _, ok := s.Runtimes[a.RuntimeRef.Name]; !ok || a.RuntimeRef.Kind != "ClusterBackupRuntime" {
 			t.Errorf("%s names the runtime %s %s, which the file does not declare", name, a.RuntimeRef.Kind, a.RuntimeRef.Name)
 		}
-		for p, decl := range a.Parameters {
-			if !slices.Contains([]string{"string", "list", "bool", "number", "object"}, decl.Type) {
-				t.Errorf("%s: parameter %s has the unknown type %q", name, p, decl.Type)
-			}
-		}
-		if a.Run == nil {
+		if len(a.Run.Exec) == 0 {
 			t.Errorf("%s has no run command", name)
 		}
 		// every parameter given as a placeholder: what is left unexpanded is a reference to an undeclared one
@@ -257,7 +219,7 @@ func (s *Set) Validate(t *testing.T, formats ...string) {
 		for p, decl := range a.Parameters {
 			with[p] = map[string]any{"string": "x", "list": []any{"x"}}[decl.Type]
 		}
-		for _, c := range []*Command{a.Run, a.Check, a.Undo} {
+		for _, c := range []*v1alpha2.SwitchoverActionCommand{&a.Run, a.Check, a.Undo} {
 			if c == nil {
 				continue
 			}
@@ -273,12 +235,7 @@ func (s *Set) Validate(t *testing.T, formats ...string) {
 				t.Errorf("%s: binding %s has the unknown format %s", name, b, decl.FormatRef)
 			}
 		}
-		for _, o := range a.Outputs {
-			if !strings.HasPrefix(o.Path, "/work/out/") || !outputName.MatchString(o.Name) {
-				t.Errorf("%s: output %q at %s: a name of letters and digits, a path below /work/out", name, o.Name, o.Path)
-			}
-		}
-		if !slices.ContainsFunc(a.Outputs, func(o Output) bool { return o.Path == "/work/out/summary.json" }) {
+		if !slices.ContainsFunc(a.Outputs, func(o v1alpha2.SwitchoverActionOutput) bool { return o.Path == "/work/out/summary.json" }) {
 			t.Errorf("%s declares no output of its summary, /work/out/summary.json", name)
 		}
 	}
@@ -299,7 +256,7 @@ func (s *Set) Embedded(t *testing.T, runtime string, sources ...string) {
 		}
 		name := filepath.Base(path)
 		want[name] = true
-		if r.Files.Items[name] != string(data) {
+		if string(r.Files.Items[name]) != string(data) {
 			t.Errorf("manifests.yaml embeds another %s: copy %s into the runtime %s's files", name, path, runtime)
 		}
 	}
@@ -340,7 +297,7 @@ func (r *Runner) Do(t *testing.T, action, command string, with map[string]any, b
 	if !ok {
 		t.Fatalf("no action %s", action)
 	}
-	c := map[string]*Command{"run": a.Run, "check": a.Check, "undo": a.Undo}[command]
+	c := map[string]*v1alpha2.SwitchoverActionCommand{"run": &a.Run, "check": a.Check, "undo": a.Undo}[command]
 	if c == nil {
 		t.Fatalf("%s has no %s command", action, command)
 	}
@@ -353,18 +310,18 @@ func (r *Runner) Do(t *testing.T, action, command string, with map[string]any, b
 	if rt.Files != nil {
 		files := t.TempDir()
 		for name, content := range rt.Files.Items {
-			if err := os.WriteFile(filepath.Join(files, name), []byte(content), 0o755); err != nil {
+			if err := os.WriteFile(filepath.Join(files, name), []byte(string(content)), 0o755); err != nil {
 				t.Fatal(err)
 			}
 		}
 		mounts = append(mounts, replay.Mount{Source: files, Target: rt.Files.MountPath, ReadOnly: true})
 	}
 	for name, decl := range a.Bindings {
-		if dir, ok := bindings[name]; ok {
-			mounts = append(mounts, replay.Mount{Source: dir, Target: "/bindings/" + name, ReadOnly: true})
-		} else if decl.FormatRef != "" {
-			t.Fatalf("%s needs the binding %s", action, name)
+		dir, ok := bindings[name]
+		if !ok {
+			t.Fatalf("%s needs the binding %s of the format %s", action, name, decl.FormatRef)
 		}
+		mounts = append(mounts, replay.Mount{Source: dir, Target: "/bindings/" + name, ReadOnly: true})
 	}
 	for name := range bindings {
 		if _, ok := a.Bindings[name]; !ok {
@@ -381,7 +338,7 @@ func (r *Runner) Do(t *testing.T, action, command string, with map[string]any, b
 	}
 	container := replay.Container{
 		Name:  "yoink-action-" + strings.ToLower(strings.ReplaceAll(action, "_", "-")) + "-" + randomSuffix(),
-		Image: rt.Ref(), Network: r.Network, Entrypoint: argv[0], Args: argv[1:], Mounts: mounts, Tmpfs: []string{"/tmp"},
+		Image: Ref(rt), Network: r.Network, Entrypoint: argv[0], Args: argv[1:], Mounts: mounts, Tmpfs: []string{"/tmp"},
 		Security: coordinator.ContainerSecurity(user, nil),
 	}
 	var stdout, stderr strings.Builder

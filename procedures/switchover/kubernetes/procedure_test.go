@@ -102,7 +102,7 @@ func TestTheActionsDriveAThrowawayCluster(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(root, "index.html"), []byte("<p>hello from the target</p>\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		python := r.Set.Runtimes["switchover-kubernetes"].Ref()
+		python := actiontest.Ref(r.Set.Runtimes["switchover-kubernetes"])
 		web := p.Start(replay.Container{Image: python, Network: network, Alias: "web", Entrypoint: "python3",
 			Args: []string{"-m", "http.server", "--directory", "/srv", "8000"}, Mounts: []replay.Mount{{Source: root, Target: "/srv", ReadOnly: true}},
 			Security: coordinator.ContainerSecurity(0, nil)})
