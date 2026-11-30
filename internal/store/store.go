@@ -212,27 +212,35 @@ type Remover interface {
 	Delete(ctx context.Context, key string) error
 }
 
-// Error is an answer of object storage that is no success: its status and the backend's error code, never a body that
-// might quote data.
+// Error is an answer of object storage that is no success: what was asked (Op, which may name an object's key), the
+// API action and the bucket that answered, its status and the backend's error code, never a body that might quote
+// data.
 type Error struct {
 	Op     string
+	Action string // the API action, such as ListObjectVersions, GetObject or PutObject
+	Bucket string
 	Status int
 	Code   string
 }
 
 func (e *Error) Error() string {
-	if e.Code != "" {
-		return fmt.Sprintf("%s: %d %s", e.Op, e.Status, e.Code)
+	text := e.Op
+	if e.Action != "" {
+		text = fmt.Sprintf("%s (%s on bucket %s)", text, e.Action, e.Bucket)
 	}
-	return fmt.Sprintf("%s: %d", e.Op, e.Status)
+	if e.Code != "" {
+		return fmt.Sprintf("%s: %d %s", text, e.Status, e.Code)
+	}
+	return fmt.Sprintf("%s: %d", text, e.Status)
 }
 
 // Keyless drops what of an error may name an object's key, a key of a bucket being data: an object storage error's
-// operation and a request's URL. Its status and code stay, so a refusal or a precondition still reads as one.
+// operation and a request's URL. Its API action, bucket, status and code stay, so a refusal or a precondition still
+// reads as one and names the bucket and action that refused.
 func Keyless(err error) error {
 	var e *Error
 	if errors.As(err, &e) {
-		return &Error{Op: "object storage", Status: e.Status, Code: e.Code}
+		return &Error{Op: "object storage", Action: e.Action, Bucket: e.Bucket, Status: e.Status, Code: e.Code}
 	}
 	var u *url.Error
 	if errors.As(err, &u) {

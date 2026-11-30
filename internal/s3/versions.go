@@ -76,7 +76,7 @@ func (c *Client) listVersions(ctx context.Context, bucket, prefix string, verify
 			return nil, err
 		}
 		if resp.StatusCode/100 != 2 {
-			err := errorOf("list versions "+bucket, resp)
+			err := errorOf("ListObjectVersions", bucket, "list versions "+bucket, resp)
 			resp.Body.Close()
 			return nil, err
 		}
@@ -128,7 +128,7 @@ func (c *Client) GetVersion(ctx context.Context, bucket, key, versionID string, 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return nil, errorOf("get "+key, resp)
+		return nil, errorOf("GetObject", bucket, "get "+key, resp)
 	}
 	return store.ReadLimited(resp.Body, limit)
 }
@@ -149,7 +149,7 @@ func (c *Client) GetRange(ctx context.Context, bucket, key, versionID string, of
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusPartialContent {
-		return nil, errorOf("get "+key, resp)
+		return nil, errorOf("GetObject", bucket, "get "+key, resp)
 	}
 	return store.ReadLimited(resp.Body, length)
 }
@@ -173,7 +173,7 @@ func (c *Client) OpenVersionHeaders(ctx context.Context, bucket, key, versionID 
 	}
 	if resp.StatusCode/100 != 2 {
 		defer resp.Body.Close()
-		return nil, nil, errorOf("get "+key, resp)
+		return nil, nil, errorOf("GetObject", bucket, "get "+key, resp)
 	}
 	return resp.Body, resp.Header, nil
 }
@@ -190,7 +190,7 @@ func (c *Client) HeadVersion(ctx context.Context, bucket, key, versionID string)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return nil, &store.Error{Op: "head " + key, Status: resp.StatusCode}
+		return nil, &store.Error{Op: "head " + key, Action: "HeadObject", Bucket: bucket, Status: resp.StatusCode}
 	}
 	return resp.Header, nil
 }
@@ -207,7 +207,7 @@ func (c *Client) LegalHoldVersion(ctx context.Context, bucket, key, version stri
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", errorOf("get version legal hold", resp)
+		return "", errorOf("GetObjectLegalHold", bucket, "get version legal hold", resp)
 	}
 	body, err := store.ReadLimited(resp.Body, 16<<10)
 	if err != nil {

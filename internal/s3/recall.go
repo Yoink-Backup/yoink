@@ -93,7 +93,7 @@ func (c *Client) RecallVersion(ctx context.Context, bucket, key, version string,
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusAccepted {
-		err = errorOf("request temporary recall", resp)
+		err = errorOf("RestoreObject", bucket, "request temporary recall", resp)
 		var provider *store.Error
 		if !errors.As(err, &provider) || provider.Status != http.StatusConflict || provider.Code != "RestoreAlreadyInProgress" {
 			return status, err

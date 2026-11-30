@@ -207,13 +207,14 @@ func (c *Client) presign(method, bucket, key string, params, headers map[string]
 	return store.Grant{Method: method, URL: full, Headers: sent, Expires: when.Add(expires)}, nil
 }
 
-func errorOf(op string, resp *http.Response) error {
+// errorOf reads a failed answer to op, the API action on bucket.
+func errorOf(action, bucket, op string, resp *http.Response) error {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	var parsed struct {
 		Code string `xml:"Code"`
 	}
 	_ = xml.Unmarshal(body, &parsed)
-	return &store.Error{Op: op, Status: resp.StatusCode, Code: parsed.Code}
+	return &store.Error{Op: op, Action: action, Bucket: bucket, Status: resp.StatusCode, Code: parsed.Code}
 }
 
 // do signs a request with the key in its Authorization header and sends it.
@@ -280,7 +281,7 @@ func (c *Client) put(ctx context.Context, bucket, key string, body []byte, heade
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return "", errorOf("put "+key, resp)
+		return "", errorOf("PutObject", bucket, "put "+key, resp)
 	}
 	return resp.Header.Get(HeaderVersionID), nil
 }
@@ -300,7 +301,7 @@ func (c *Client) PutStream(ctx context.Context, bucket, key string, body io.Read
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, resp.Body)
 	if resp.StatusCode/100 != 2 {
-		return "", errorOf("put "+key, resp)
+		return "", errorOf("PutObject", bucket, "put "+key, resp)
 	}
 	return resp.Header.Get(HeaderVersionID), nil
 }
@@ -314,7 +315,7 @@ func (c *Client) OpenChecksum(ctx context.Context, bucket, key string) (io.ReadC
 	}
 	if resp.StatusCode/100 != 2 {
 		defer resp.Body.Close()
-		return nil, 0, "", errorOf("get "+key, resp)
+		return nil, 0, "", errorOf("GetObject", bucket, "get "+key, resp)
 	}
 	if resp.ContentLength < 0 {
 		resp.Body.Close()
@@ -335,7 +336,7 @@ func (c *Client) Delete(ctx context.Context, bucket, key string) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 && resp.StatusCode != http.StatusNotFound {
-		return errorOf("delete "+key, resp)
+		return errorOf("DeleteObject", bucket, "delete "+key, resp)
 	}
 	return nil
 }
@@ -357,7 +358,7 @@ func (c *Client) GetIfMatch(ctx context.Context, bucket, key, tag string, limit 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return nil, errorOf("get "+key, resp)
+		return nil, errorOf("GetObject", bucket, "get "+key, resp)
 	}
 	return store.ReadLimited(resp.Body, limit)
 }
@@ -370,7 +371,7 @@ func (c *Client) Head(ctx context.Context, bucket, key string) (http.Header, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return nil, &store.Error{Op: "head " + key, Status: resp.StatusCode}
+		return nil, &store.Error{Op: "head " + key, Action: "HeadObject", Bucket: bucket, Status: resp.StatusCode}
 	}
 	return resp.Header, nil
 }
@@ -384,7 +385,7 @@ func (c *Client) Empty(ctx context.Context, bucket string) (bool, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return false, errorOf("list "+bucket, resp)
+		return false, errorOf("ListObjectsV2", bucket, "list "+bucket, resp)
 	}
 	body, err := store.ReadLimited(resp.Body, 1<<20)
 	if err != nil {
@@ -424,7 +425,7 @@ func (c *Client) List(ctx context.Context, bucket, prefix string) ([]store.Objec
 			return nil, err
 		}
 		if resp.StatusCode/100 != 2 {
-			err := errorOf("list "+bucket, resp)
+			err := errorOf("ListObjectsV2", bucket, "list "+bucket, resp)
 			resp.Body.Close()
 			return nil, err
 		}
@@ -480,7 +481,7 @@ func (c *Client) Prefixes(ctx context.Context, bucket, prefix string) ([]string,
 			return nil, err
 		}
 		if resp.StatusCode/100 != 2 {
-			err := errorOf("list "+bucket, resp)
+			err := errorOf("ListObjectsV2", bucket, "list "+bucket, resp)
 			resp.Body.Close()
 			return nil, err
 		}
@@ -525,7 +526,7 @@ func (c *Client) CreateBucket(ctx context.Context, bucket string) error {
 	if resp.StatusCode/100 == 2 {
 		return nil
 	}
-	e := errorOf("create bucket "+bucket, resp)
+	e := errorOf("CreateBucket", bucket, "create bucket "+bucket, resp)
 	var se *store.Error
 	if errors.As(e, &se) && se.Status == http.StatusConflict && se.Code == "BucketAlreadyOwnedByYou" {
 		return nil

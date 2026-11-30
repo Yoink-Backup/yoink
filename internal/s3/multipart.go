@@ -25,7 +25,7 @@ func (c *Client) CreateUpload(ctx context.Context, bucket, key string, headers m
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return "", errorOf("create upload", resp)
+		return "", errorOf("CreateMultipartUpload", bucket, "create upload", resp)
 	}
 	var result struct {
 		UploadID string `xml:"UploadId"`
@@ -50,7 +50,7 @@ func (c *Client) UploadPart(ctx context.Context, bucket, key, uploadID string, n
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, resp.Body)
 	if resp.StatusCode/100 != 2 {
-		return "", errorOf(fmt.Sprintf("upload part %d", n), resp)
+		return "", errorOf("UploadPart", bucket, fmt.Sprintf("upload part %d", n), resp)
 	}
 	tag := resp.Header.Get("ETag")
 	if tag == "" {
@@ -83,7 +83,7 @@ func (c *Client) CompleteUpload(ctx context.Context, bucket, key, uploadID strin
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return "", errorOf("complete upload", resp)
+		return "", errorOf("CompleteMultipartUpload", bucket, "complete upload", resp)
 	}
 	data, err := store.ReadLimited(resp.Body, 64<<10)
 	if err != nil {
@@ -99,7 +99,7 @@ func (c *Client) CompleteUpload(ctx context.Context, bucket, key, uploadID strin
 	}
 	switch result.XMLName.Local {
 	case "Error":
-		return "", &store.Error{Op: "complete upload", Status: http.StatusInternalServerError, Code: result.Code}
+		return "", &store.Error{Op: "complete upload", Action: "CompleteMultipartUpload", Bucket: bucket, Status: http.StatusInternalServerError, Code: result.Code}
 	case "CompleteMultipartUploadResult":
 	default:
 		return "", fmt.Errorf("unexpected complete upload response %q", result.XMLName.Local)
@@ -115,7 +115,7 @@ func (c *Client) AbortUpload(ctx context.Context, bucket, key, uploadID string) 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return errorOf("abort upload", resp)
+		return errorOf("AbortMultipartUpload", bucket, "abort upload", resp)
 	}
 	return nil
 }
