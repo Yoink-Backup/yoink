@@ -710,6 +710,13 @@ func (r *Runner) startService(ctx context.Context, restore *unstructured.Unstruc
 	if live.Status.Phase == core.PodFailed || live.Status.Phase == core.PodSucceeded {
 		return false, failure.Classed(failure.ToolFailed, fmt.Errorf("recovery service %s stopped", name))
 	}
+	// the Pod never restarts a container, so one that ended stopped the service, even while a further container keeps
+	// the Pod running
+	for _, c := range live.Status.ContainerStatuses {
+		if t := c.State.Terminated; t != nil {
+			return false, failure.Classed(failure.ToolFailed, fmt.Errorf("recovery service %s stopped: its container %s ended (%s, exit code %d)", name, c.Name, t.Reason, t.ExitCode))
+		}
+	}
 	ready := slices.ContainsFunc(live.Status.Conditions, func(c core.PodCondition) bool { return c.Type == core.PodReady && c.Status == core.ConditionTrue })
 	if !ready {
 		timeout, err := time.ParseDuration(svc.Readiness.Timeout)

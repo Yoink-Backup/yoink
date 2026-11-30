@@ -283,6 +283,50 @@ func TestAStoppedServiceKeepsItsCauseWhenItsPodsCannotBeListed(t *testing.T) {
 	}
 }
 
+// A service whose container ended stopped, even while another container of its Pod keeps the Pod running: its Pod
+// never restarts a container, so the Restore fails now with that container's end, not later as a service that was
+// never ready.
+func TestAServiceWhoseContainerEndedStoppedWhileItsPodRuns(t *testing.T) {
+	e, restore, cat := restoreEnv(t)
+	ns, uid := "shop", string(restore.GetUID())
+	reconcile := func() {
+		t.Helper()
+		b, _ := e.platform.Resource(Restores).Namespace(ns).Get(t.Context(), restore.GetName(), metav1.GetOptions{})
+		r := e.runner()
+		r.Catalogs = cat
+		_ = r.ReconcileRestore(t.Context(), b)
+	}
+	reconcile()
+	fetch := shortName(uid, "fetch")
+	j, _ := e.kube.BatchV1().Jobs(ns).Get(t.Context(), fetch, metav1.GetOptions{})
+	raw, _ := json.Marshal(api.StepReport{Result: json.RawMessage(`{"point":"` + point + `","run":"20261127t120000z","files":1}`)})
+	pod := stepPod(fetch+"-x1", func(p *core.Pod) {
+		p.Namespace, p.Labels, p.Status.InitContainerStatuses = ns, podLabels(j), nil
+		p.Status.ContainerStatuses = []core.ContainerStatus{{Name: "fetch", State: core.ContainerState{Terminated: &core.ContainerStateTerminated{Reason: "Completed", Message: string(raw)}}}}
+	})
+	_, _ = e.kube.CoreV1().Pods(ns).Create(t.Context(), &pod, metav1.CreateOptions{})
+	j.Status.Conditions = []batch.JobCondition{{Type: batch.JobComplete, Status: core.ConditionTrue}}
+	_, _ = e.kube.BatchV1().Jobs(ns).UpdateStatus(t.Context(), j, metav1.UpdateOptions{})
+	reconcile()
+	target, _ := e.kube.CoreV1().Pods(ns).Get(t.Context(), shortName(uid, "target-postgres"), metav1.GetOptions{})
+	checked(target, 0, isolationReport(t, ""))
+	target.Status.Phase = core.PodRunning
+	target.Status.ContainerStatuses = []core.ContainerStatus{
+		{Name: "service", State: core.ContainerState{Terminated: &core.ContainerStateTerminated{Reason: "OOMKilled", ExitCode: 137}}},
+		{Name: "sidecar", State: core.ContainerState{Running: &core.ContainerStateRunning{}}},
+	}
+	_, _ = e.kube.CoreV1().Pods(ns).UpdateStatus(t.Context(), target, metav1.UpdateOptions{})
+	reconcile()
+	b, _ := e.platform.Resource(Restores).Namespace(ns).Get(t.Context(), restore.GetName(), metav1.GetOptions{})
+	var s restoreStatus
+	_ = api.Decode(b.Object, &s, "status")
+	c := meta.FindStatusCondition(s.Conditions, Succeeded)
+	if c == nil || c.Status != metav1.ConditionFalse || c.Reason != string(failure.OutOfMemory) ||
+		!strings.Contains(c.Message, "recovery service postgres stopped: its container service ended (OOMKilled, exit code 137)") {
+		t.Fatalf("condition %+v", c)
+	}
+}
+
 // A request that never got an answer (the network, the client, a canceled or expired context) is retried on the next
 // pass, whatever the coordinator asked: it says nothing about the run.
 func TestARequestWithoutAnAnswerIsTransient(t *testing.T) {

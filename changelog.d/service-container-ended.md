@@ -1,0 +1,1 @@
+- A Restore whose recovery service loses a container (killed for memory, say) while a further container keeps its Pod running fails at once with that container's end (`recovery service api stopped: its container service ended (OOMKilled, exit code 137)`), instead of waiting out the readiness timeout and reporting a service that was never ready.
