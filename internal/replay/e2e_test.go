@@ -38,6 +38,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
 	"github.com/Yoink-Backup/yoink/internal/store"
+	"github.com/Yoink-Backup/yoink/internal/switchover"
 )
 
 // kinds are the chart's kinds of a procedure catalog's shared entries (templates/shared-*.yaml).
@@ -1019,7 +1020,54 @@ func TestAClusterStatePointReplaysIntoAThrowawayAPIServerWithItsEtcd(t *testing.
 	if classified.Mode != "fresh" || !slices.Equal(classified.Restore, []string{"carried"}) || !slices.Contains(classified.Unmatched, "core/secrets app/db") {
 		t.Fatalf("classify: %+v", classified)
 	}
+
+	// the same point as a switchover's: classified in the plan's review, then restored and verified by the run's
+	// procedure steps into the source's API server, which the run holds with its Lease
+	plan := writeFile(t, l.dir, "switchover.yaml", fmt.Sprintf(switchoverPlan, l.network, l.network))
+	keys := writeFile(t, l.dir, "source.keys", "server=https://source:6443\ntoken="+token+"\nca.crt=@source-credentials/tls.crt\n")
+	engineName := filepath.Base(l.engine.Program)
+	code, out = rp.offline(t, "switchover", "plan", "--plan", plan, "--plan", manifests, "--point", tarPath, "--catalog", manifests, "--worker", l.worker, "--engine", engineName)
+	if code != 0 || !strings.Contains(out, "object classes (classify):") || !strings.Contains(out, "carried") {
+		t.Fatalf("switchover plan: exit %d\n%s", code, out)
+	}
+	run := filepath.Join(l.dir, "switchover-run")
+	if err := os.Mkdir(run, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	code, out = rp.offline(t, "switchover", "run", "--plan", plan, "--plan", manifests, "--in", run, "--until", "precheck", "--bind", "api="+keys,
+		"--point", "yoink/cluster-state="+tarPath, "--catalog", manifests, "--worker", l.worker, "--engine", engineName, "--lease-namespace", "default")
+	t.Log(out)
+	if code != 0 || !strings.Contains(out, ": Stopped") {
+		t.Fatalf("switchover run: exit %d", code)
+	}
+	j, err := switchover.ReadJournal(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j.Phases[1].Steps[0].State != switchover.Succeeded || j.Phases[2].Steps[0].Outputs["outcome"] != replay.Succeeded {
+		t.Fatalf("journal %+v", j.Phases)
+	}
 }
+
+// switchoverPlan restores the cluster-state point into the cluster it came from and verifies it, in adopt mode; its
+// steps reach the API server on the lab's network.
+const switchoverPlan = `
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverPlan
+metadata: {name: replay-e2e}
+spec:
+  mode: adopt
+  source: {cluster: region-a-cluster, apiBinding: api, clusterState: {dataSet: yoink/cluster-state}}
+  target: {cluster: region-a-cluster, apiBinding: api}
+  repositories: [{site: a, bucket: region-a/unused}]
+  bindings: [{name: api, formatRef: kubernetes-api}]
+  objects: {policy: [/procedure/policy-base.json, /procedure/policy-crossplane.json], unmatched: carry}
+  phases:
+    restore:
+      steps: [{name: objects, type: procedure, dataSet: yoink/cluster-state, action: restore, bind: {targetWriter: api}, network: %s}]
+    precheck:
+      steps: [{name: verified, type: procedure, dataSet: yoink/cluster-state, action: verify, bind: {targetWriter: api}, network: %s}]
+`
 
 func lastN(s string, n int) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")

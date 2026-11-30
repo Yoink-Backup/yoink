@@ -1,0 +1,213 @@
+package offline
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	v1alpha2 "github.com/Yoink-Backup/yoink/internal/api/v1alpha2"
+	"github.com/Yoink-Backup/yoink/internal/replay"
+	"github.com/Yoink-Backup/yoink/internal/switchover"
+)
+
+// SwitchoverSteps runs a switchover's procedure steps (switchover.StepRunner): each fetches its point with the
+// offline restore, once per run, and replays the named action of the point's frozen procedure (or the current
+// declaration that replaces it) against the clusters its bindings name, as `--offline replay --action` does.
+type SwitchoverSteps struct {
+	Env *Env
+	// Points are points restored before, by data set (<namespace>/<data set>), which the run takes instead of
+	// fetching them (--point).
+	Points map[string]string
+	// Identity is the file with the escrowed key the offline restore decrypts with; asked for when empty.
+	Identity string
+	// Stores are the recovery store options of the offline restore (--bucket, --object-bucket, --s3-endpoint), from
+	// the plan's repositories.
+	Stores []string
+	// Current are the declarations as they are now (--catalog): the procedures' extra actions and replacements.
+	Current *replay.Declarations
+	Worker  string
+	Bundles []string
+	Engine  replay.Engine
+	// StepTimeout bounds each step of a replay.
+	StepTimeout time.Duration
+}
+
+// The parameters through which a plan's object settings reach the procedure of its source's cluster-state data set:
+// the policy documents, the mode, what happens to unmatched objects, and the run's ID for the stamp.
+const (
+	PolicyParameter    = "policy"
+	ModeParameter      = "mode"
+	UnmatchedParameter = "unmatched"
+	RunParameter       = "run"
+)
+
+// RunStep runs one procedure step; data and backup steps are not this runner's.
+func (r *SwitchoverSteps) RunStep(ctx context.Context, e *switchover.Engine, ref switchover.StepRef, s v1alpha2.SwitchoverPlanStep, rec *switchover.StepRecord) error {
+	if s.Type != "procedure" {
+		return fmt.Errorf("this program runs no %s step yet", s.Type)
+	}
+	point, err := r.point(ctx, e, s.DataSet, s.Point)
+	if err != nil {
+		return err
+	}
+	set, err := r.parameters(e, s)
+	if err != nil {
+		return err
+	}
+	bindings := map[string]map[string]string{}
+	for own, planName := range s.Bind {
+		keys, err := e.Keys(planName)
+		if err != nil {
+			return fmt.Errorf("binding %s: %w", own, err)
+		}
+		bindings[own] = keys
+	}
+	network := s.Network
+	switch {
+	case network == "" && len(s.Bind) == 0, network == "none":
+		network = "none"
+	case network == "default":
+		network = ""
+	}
+	dir := filepath.Join(e.StepDir(ref), "replay")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	// the procedure steps on one point share their /work, as one restore's steps do: a verify reads its restore's report
+	which := s.Point
+	if which == "" {
+		which = "latest"
+	}
+	work := filepath.Join(e.Dir(), "work", strings.ReplaceAll(s.DataSet, "/", "_")+"-"+which)
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		return err
+	}
+	worker, err := r.Env.stepProgram(runtime.GOOS, r.Worker, r.Bundles, dir)
+	if err != nil {
+		return err
+	}
+	timeout := r.StepTimeout
+	if s.Timeout != nil && s.Timeout.Duration > 0 {
+		timeout = s.Timeout.Duration
+	}
+	if timeout == 0 {
+		timeout = time.Hour
+	}
+	report, err := replay.Replay(ctx, replay.Options{
+		Point: point, Parent: dir, Current: r.Current, Bundles: r.Bundles, Worker: worker, Bindings: bindings,
+		Network: network, StepTimeout: timeout, Action: s.Action, Set: set, Keep: true, Engine: r.Engine, Work: work,
+		Out: e.Output(), Err: r.Env.Err,
+	})
+	if report != nil {
+		if rec.Outputs == nil {
+			rec.Outputs = map[string]string{}
+		}
+		rec.Outputs["report"] = filepath.Join(report.Directory, "report.json")
+		rec.Outputs["outcome"] = report.Outcome
+		if err == nil && report.Outcome != replay.Succeeded {
+			err = fmt.Errorf("the replay of %s: %s", s.Action, report.Message)
+		}
+	}
+	return err
+}
+
+// parameters are the step's parameters: for the procedure of the plan's cluster-state data set its object settings
+// (policy documents, mode, unmatched, the run's ID), and the step's own set over them.
+func (r *SwitchoverSteps) parameters(e *switchover.Engine, s v1alpha2.SwitchoverPlanStep) (map[string][]string, error) {
+	set := map[string][]string{}
+	plan := e.Bundle().Plan.Spec
+	if plan.Source.ClusterState != nil && plan.Source.ClusterState.DataSet == s.DataSet {
+		policy, err := e.Bundle().PolicyArgs()
+		if err != nil {
+			return nil, err
+		}
+		if len(policy) > 0 {
+			set[PolicyParameter] = policy
+		}
+		set[ModeParameter] = []string{"--mode", plan.Mode}
+		unmatched := "fail"
+		if plan.Objects != nil && plan.Objects.Unmatched != "" {
+			unmatched = plan.Objects.Unmatched
+		}
+		set[UnmatchedParameter] = []string{"--unmatched", unmatched}
+		set[RunParameter] = []string{"--run-id", e.Journal.ID}
+	}
+	for name, values := range s.Set {
+		args := make([]string, len(values))
+		for i, v := range values {
+			args[i] = string(v)
+		}
+		set[name] = args
+	}
+	return set, nil
+}
+
+// point is the tar of a data set's point: a point given with --point, else fetched with the offline restore into the
+// run's directory, once per run: latest, final (the point the run's final backup step took) or a run's ID.
+func (r *SwitchoverSteps) point(ctx context.Context, e *switchover.Engine, dataSet, which string) (string, error) {
+	if path, ok := r.Points[dataSet]; ok {
+		return path, nil
+	}
+	if which == "" {
+		which = "latest"
+	}
+	run := ""
+	switch which {
+	case "latest":
+	case "final":
+		run = e.Journal.Source.Points[dataSet]
+		if run == "" {
+			return "", fmt.Errorf("the run has taken no final point of %s yet", dataSet)
+		}
+	default:
+		run = which
+	}
+	dir := filepath.Join(e.Dir(), "points", strings.ReplaceAll(dataSet, "/", "_")+"-"+which)
+	if tars, _ := filepath.Glob(filepath.Join(dir, "*.tar")); len(tars) == 1 {
+		return tars[0], nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	args := append([]string{dataSet, "--to", dir, "--cluster", e.Bundle().Plan.Spec.Source.Cluster}, r.Stores...)
+	if run != "" {
+		args = append(args, "--run", run)
+	}
+	if r.Identity != "" {
+		args = append(args, "--identity", r.Identity)
+	}
+	if err := r.Env.restore(ctx, args); err != nil {
+		return "", fmt.Errorf("the offline restore of %s: %w", dataSet, err)
+	}
+	tars, _ := filepath.Glob(filepath.Join(dir, "*.tar"))
+	if len(tars) != 1 {
+		return "", fmt.Errorf("the offline restore of %s wrote %d points", dataSet, len(tars))
+	}
+	if r.Points == nil {
+		r.Points = map[string]string{}
+	}
+	r.Points[dataSet] = tars[0]
+	return tars[0], nil
+}
+
+// StoreArgs are the offline restore's store options for a plan's repositories.
+func StoreArgs(repos []v1alpha2.SwitchoverPlanRepository) []string {
+	var out []string
+	endpoints := map[string]bool{}
+	for _, repo := range repos {
+		out = append(out, "--bucket", repo.Bucket)
+		region, _, _ := strings.Cut(repo.Bucket, "/")
+		if repo.ObjectBucket != "" {
+			out = append(out, "--object-bucket", repo.ObjectBucket)
+		}
+		if repo.Endpoint != "" && !endpoints[region] {
+			endpoints[region] = true
+			out = append(out, "--s3-endpoint", region+"="+repo.Endpoint)
+		}
+	}
+	return out
+}

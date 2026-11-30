@@ -237,18 +237,42 @@ func (e *Engine) keys(name string) (map[string][]byte, error) {
 	return readKeys(src.dir)
 }
 
-// readKeys are the files of a binding's directory, or a single file as the key of its name.
+// readKeys are a binding's keys: the files of a directory, or a file of KEY=value lines (KEY=@<file> for a value that
+// is a file's contents, relative to it), as a replay's --bind reads them.
 func readKeys(path string) (map[string][]byte, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, err
 	}
 	if !info.IsDir() {
-		data, err := os.ReadFile(path)
+		raw, err := os.ReadFile(path)
 		if err != nil {
 			return nil, err
 		}
-		return map[string][]byte{filepath.Base(path): data}, nil
+		out := map[string][]byte{}
+		for i, line := range strings.Split(string(raw), "\n") {
+			line = strings.TrimRight(line, "\r")
+			if strings.TrimSpace(line) == "" || strings.HasPrefix(strings.TrimSpace(line), "#") {
+				continue
+			}
+			k, v, ok := strings.Cut(line, "=")
+			if !ok || k == "" {
+				return nil, fmt.Errorf("%s, line %d is no KEY=value", path, i+1)
+			}
+			if file, ok := strings.CutPrefix(v, "@"); ok {
+				if !filepath.IsAbs(file) {
+					file = filepath.Join(filepath.Dir(path), file)
+				}
+				content, err := os.ReadFile(file)
+				if err != nil {
+					return nil, err
+				}
+				out[k] = content
+				continue
+			}
+			out[k] = []byte(v)
+		}
+		return out, nil
 	}
 	entries, err := os.ReadDir(path)
 	if err != nil {
@@ -267,6 +291,28 @@ func readKeys(path string) (map[string][]byte, error) {
 	}
 	return out, nil
 }
+
+// Keys are a plan binding's keys, for a step this package does not run itself.
+func (e *Engine) Keys(name string) (map[string]string, error) {
+	keys, err := e.keys(name)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(keys))
+	for k, v := range keys {
+		out[k] = string(v)
+	}
+	return out, nil
+}
+
+// Bundle is the run's plan with its declarations.
+func (e *Engine) Bundle() *Bundle { return e.o.Bundle }
+
+// Dir is the run's directory.
+func (e *Engine) Dir() string { return e.o.Dir }
+
+// Output writes progress where the run writes it.
+func (e *Engine) Output() io.Writer { return e.o.Out }
 
 // collectOutputs reads a finished action's outputs: a plain one into the journal, a binding into the run's bindings,
 // and a secret one into memory only, removed from the disk.

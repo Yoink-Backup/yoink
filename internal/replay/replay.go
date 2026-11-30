@@ -72,7 +72,10 @@ type Options struct {
 	// parameters; an undeclared parameter is refused. The report records them.
 	Set map[string][]string
 	// Keep keeps the target running and the run's files after the replay, for a person to inspect or use them.
-	Keep   bool
+	Keep bool
+	// Work is an existing directory the steps use as /work instead of the replay's own, kept after the replay: the
+	// procedure steps of a switchover on one point share it, so a verify finds its restore's report.
+	Work   string
 	Engine Engine
 	// Out receives progress, Err the steps' standard error.
 	Out, Err io.Writer
@@ -171,8 +174,10 @@ type profileSpec struct {
 
 // run is one replay in progress.
 type run struct {
-	o        Options
-	dir      string
+	o   Options
+	dir string
+	// work is the steps' /work: Options.Work, or the replay's own
+	work     string
 	report   *Report
 	catalog  []byte
 	c        enrollment.CaptureCatalog
@@ -259,6 +264,10 @@ func (r *run) load(ctx context.Context) error {
 		if err := os.Mkdir(filepath.Join(r.dir, d), 0o700); err != nil {
 			return err
 		}
+	}
+	r.work = filepath.Join(r.dir, "work")
+	if r.o.Work != "" {
+		r.work = r.o.Work
 	}
 	f, err := os.Open(r.o.Point)
 	if err != nil {
@@ -641,7 +650,7 @@ func (r *run) phase(ctx context.Context, phase string, t target) error {
 				}
 				inheritEnv(request, b)
 			}
-			if _, err := r.step(ctx, phase, i+1, request, b, t.network, tmp, filepath.Join(r.dir, "point"), filepath.Join(r.dir, "work")); err != nil {
+			if _, err := r.step(ctx, phase, i+1, request, b, t.network, tmp, filepath.Join(r.dir, "point"), r.work); err != nil {
 				return err
 			}
 		}
