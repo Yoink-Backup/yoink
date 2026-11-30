@@ -1570,6 +1570,10 @@ spec:
       - /procedure/policy-crossplane.json
       - --policy
       - /procedure/policy-argo-cd.json
+    # the restore's mode (--mode adopt|fresh, README.md "Policy documents") and what it does with an object no class
+    # takes (--unmatched fail|skip|carry); a replay or a switchover plan sets them for its run (--set)
+    mode: [--mode, adopt]
+    unmatched: [--unmatched, carry]
   actions:
     capture:
       - bind: clusterReader
@@ -1583,7 +1587,7 @@ spec:
       - bind: targetWriter
         stdin: {artifact: objects}
         exec: [python3, /procedure/cluster_state.py, restore, --credentials, /bindings/targetWriter, --ready-timeout, "300",
-               '$(parameters.policy[*])']
+               '$(parameters.policy[*])', '$(parameters.mode[*])', '$(parameters.unmatched[*])']
         stdout: {file: /work/restore-report.json}
         resources:
           requests: {cpu: 100m, memory: 256Mi}
@@ -1592,10 +1596,21 @@ spec:
       - bind: targetWriter
         stdin: {artifact: objects}
         exec: [python3, /procedure/cluster_state.py, verify, --credentials, /bindings/targetWriter, --ready-timeout, "300",
-               --report, /work/restore-report.json, '$(parameters.policy[*])']
+               --report, /work/restore-report.json, '$(parameters.policy[*])', '$(parameters.mode[*])']
         resources:
           requests: {cpu: 100m, memory: 256Mi}
           limits: {cpu: "1", memory: 1Gi}
+    extra:
+      # the dry run of a restore: each object's class under the policy, what the mode restores and every unmatched
+      # object, written to /work/classify.json; it reads only the point and signs in nowhere
+      classify:
+        - stdin: {artifact: objects}
+          exec: [python3, /procedure/cluster_state.py, classify, '$(parameters.policy[*])', '$(parameters.mode[*])',
+                 '$(parameters.unmatched[*])']
+          stdout: {file: /work/classify.json}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 1Gi}
 ---
 # The DataSet: its subject is the reader account. Its tier, like every DataSet's, comes from the annotation
 # yoink-backup.org/tier on it or on its namespace, else the cluster's default tier.
