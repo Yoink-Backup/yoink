@@ -1,0 +1,516 @@
+package switchover
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	v1alpha2 "github.com/Yoink-Backup/yoink/internal/api/v1alpha2"
+	"github.com/Yoink-Backup/yoink/internal/replay"
+)
+
+// Options are what a run needs besides its plan.
+type Options struct {
+	Bundle *Bundle
+	// Dir is the run's private directory (--in), on an encrypted disk: the journal, each step's work directory and
+	// standard error, and the records of their undo lie there.
+	Dir string
+	// Until is the last phase a run takes; verify when empty.
+	Until string
+	// Bind are the plan's bindings given at run time: each a directory of key files (--bind <binding>=<dir>).
+	Bind map[string]string
+	// Engine runs the steps' containers; Bundles are OCI layouts of the recovery bundle, tried before any registry.
+	Engine  replay.Engine
+	Bundles []string
+	Out     io.Writer
+	Err     io.Writer
+	// Confirm asks a person at each confirmation point; Person is who the journal records as confirming.
+	Confirm Confirmer
+	Person  string
+	Now     func() time.Time
+	// Resolve says, for a step the journal shows as interrupted that has neither a check nor is idempotent, whether
+	// it took effect (done) or is to run again (redo), by <phase>.<step>.
+	Resolve map[string]string
+	// AcceptPlanChange lets a resumed run take a plan that changed in phases it has not started.
+	AcceptPlanChange bool
+	// Procedures runs procedure, data and backup steps; nil refuses them.
+	Procedures StepRunner
+	// Leases takes and gives back the run's lease in a cluster; nil takes none.
+	Leases LeaseKeeper
+	// Hook is called at every step boundary with where the run is (started:<step>, done:<step>); an error stops
+	// the run there as a killed program would stop, which the tests use.
+	Hook func(at string) error
+}
+
+// Confirmer asks a person to confirm: it shows the message and what the step names, and returns who confirmed
+// once they gave the phrase.
+type Confirmer interface {
+	Confirm(ref, message string, show []string, phrase string) (by string, err error)
+}
+
+// StepRunner runs the steps that act on a point or on data: procedure, data and backup.
+type StepRunner interface {
+	RunStep(ctx context.Context, e *Engine, ref StepRef, s v1alpha2.SwitchoverPlanStep, rec *StepRecord) error
+}
+
+// LeaseKeeper holds a cluster's lease for the run: one run per cluster.
+type LeaseKeeper interface {
+	Take(ctx context.Context, binding, runID, holder string) error
+	Release(ctx context.Context, binding, runID string) error
+}
+
+// Engine is one run of a plan.
+type Engine struct {
+	o       Options
+	Journal *Journal
+	// bindings are where each plan binding's keys are: a directory, or keys held in memory only (a secret output)
+	bindings map[string]bindingSource
+	images   map[string]string
+	leases   map[string]bool
+}
+
+type bindingSource struct {
+	dir  string
+	keys map[string][]byte
+}
+
+// Open starts a run in an empty directory or resumes the one its journal records.
+func Open(o Options) (*Engine, error) {
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.Out == nil {
+		o.Out = io.Discard
+	}
+	if o.Err == nil {
+		o.Err = io.Discard
+	}
+	if info, err := os.Stat(o.Dir); err != nil || !info.IsDir() {
+		return nil, fmt.Errorf("--in %s is no directory", o.Dir)
+	}
+	e := &Engine{o: o, bindings: map[string]bindingSource{}, images: map[string]string{}, leases: map[string]bool{}}
+	j, err := ReadJournal(o.Dir)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		j = &Journal{Version: 1, ID: NewRunID(o.Now()), Mode: o.Bundle.Plan.Spec.Mode, Outcome: Running, Started: o.Now().UTC()}
+		j.Plan.Name, j.Plan.Digest, j.Plan.Phases = o.Bundle.Plan.Name, o.Bundle.Digest, phaseDigests(o.Bundle)
+		j.Source.Cluster, j.Target.Cluster = o.Bundle.Plan.Spec.Source.Cluster, o.Bundle.Plan.Spec.Target.Cluster
+		if err := j.write(o.Dir); err != nil {
+			return nil, err
+		}
+	case err != nil:
+		return nil, err
+	default:
+		if err := checkPlan(j, o.Bundle, o.AcceptPlanChange); err != nil {
+			return nil, err
+		}
+	}
+	e.Journal = j
+	for name, dir := range o.Bind {
+		e.bindings[name] = bindingSource{dir: dir}
+	}
+	return e, nil
+}
+
+// checkPlan refuses a plan that is not the journal's, unless only phases the run has not started changed and the
+// person accepts that.
+func checkPlan(j *Journal, b *Bundle, accept bool) error {
+	if j.Plan.Digest == b.Digest {
+		return nil
+	}
+	if j.Plan.Name != b.Plan.Name {
+		return fmt.Errorf("the directory holds the run %s of the plan %s, not of %s", j.ID, j.Plan.Name, b.Plan.Name)
+	}
+	now := phaseDigests(b)
+	var changed []string
+	for _, phase := range append(append([]string{}, Phases...), "retire", "rollback") {
+		if now[phase] == j.Plan.Phases[phase] {
+			continue
+		}
+		if p := j.findPhase(phase); p != nil && p.State != Pending {
+			return fmt.Errorf("the plan changed in the phase %s, which the run %s started: start a new run instead", phase, j.ID)
+		}
+		changed = append(changed, phase)
+	}
+	if !accept {
+		return fmt.Errorf("the plan changed in the phases %s, which the run %s has not started: run again with --accept-plan-change to take it", strings.Join(changed, ", "), j.ID)
+	}
+	j.Plan.Digest, j.Plan.Phases = b.Digest, now
+	return nil
+}
+
+func (j *Journal) findPhase(name string) *PhaseRecord {
+	for i := range j.Phases {
+		if j.Phases[i].Name == name {
+			return &j.Phases[i]
+		}
+	}
+	return nil
+}
+
+func (e *Engine) save() error { return e.Journal.write(e.o.Dir) }
+
+func (e *Engine) hook(at string) error {
+	if e.o.Hook == nil {
+		return nil
+	}
+	return e.o.Hook(at)
+}
+
+// Run takes the plan's phases in order up to Until, resuming where the journal stopped.
+func (e *Engine) Run(ctx context.Context) error {
+	j := e.Journal
+	if j.Outcome == RolledBack || len(j.Rolled) > 0 {
+		return fmt.Errorf("the run %s was rolled back: start a new run in a new directory", j.ID)
+	}
+	if j.Retired {
+		return fmt.Errorf("the run %s retired its source", j.ID)
+	}
+	until := e.o.Until
+	if until == "" {
+		until = "verify"
+	}
+	if !slices.Contains(Phases, until) {
+		return fmt.Errorf("--until %s is none of %s", until, strings.Join(Phases, ", "))
+	}
+	if err := e.takeLeases(ctx); err != nil {
+		return err
+	}
+	j.Outcome = Running
+	for _, phase := range Phases {
+		steps := PhaseSteps(e.o.Bundle.Plan, phase)
+		if steps != nil || phase != "freeze" {
+			if err := e.runPhase(ctx, phase, steps); err != nil {
+				return err
+			}
+		}
+		if phase == until {
+			break
+		}
+	}
+	if until == "verify" {
+		j.Outcome = Succeeded
+		end := e.o.Now().UTC()
+		j.Ended = &end
+		e.releaseLeases(ctx)
+	} else {
+		j.Outcome = Stopped
+	}
+	return e.save()
+}
+
+func (e *Engine) runPhase(ctx context.Context, phase string, steps []v1alpha2.SwitchoverPlanStep) error {
+	p := e.Journal.phase(phase)
+	if p.State == Succeeded {
+		return nil
+	}
+	p.State = Running
+	if err := e.save(); err != nil {
+		return err
+	}
+	for i, s := range steps {
+		ref := StepRef{phase, s.Name}
+		builtIn := (phase == "freeze" && i == 0) || (s.Type == "procedure" && s.Action == "release")
+		if err := e.runStep(ctx, ref, s, builtIn); err != nil {
+			p.State = Failed
+			e.Journal.Outcome = Failed
+			if errors.Is(err, errInterrupted) {
+				return err
+			}
+			_ = e.save()
+			return fmt.Errorf("%s: %w", ref, err)
+		}
+	}
+	p.State = Succeeded
+	return e.save()
+}
+
+func (e *Engine) runStep(ctx context.Context, ref StepRef, s v1alpha2.SwitchoverPlanStep, builtIn bool) error {
+	p := e.Journal.phase(ref.Phase)
+	rec := p.step(s.Name, s.Type)
+	rec.Action = s.ActionRef
+	if rec.State == Succeeded || rec.State == Skipped {
+		return e.restoreOutputs(ref, s, rec)
+	}
+	if skip, why := e.skipped(ctx, s); skip {
+		rec.State, rec.Error = Skipped, why
+		fmt.Fprintf(e.o.Out, "%s: skipped, %s\n", ref, why)
+		return e.save()
+	}
+	if rec.State == Running {
+		done, err := e.resume(ctx, ref, s, rec)
+		if err != nil {
+			return err
+		}
+		if done {
+			return e.finish(ctx, ref, s, rec)
+		}
+	}
+	if s.Type == "confirm" {
+		if err := e.confirm(ref, "step", s.Message, s.Show, s.Phrase, rec); err != nil {
+			return err
+		}
+		rec.State = Succeeded
+		return e.save()
+	}
+	if s.Confirm == "before" || builtIn {
+		message := fmt.Sprintf("Run %s (%s)?", ref, runs(e.o.Bundle, s))
+		if err := e.confirm(ref, "before", message, s.Show, s.Phrase, rec); err != nil {
+			return err
+		}
+	}
+	rec.State, rec.Error = Running, ""
+	rec.Attempts = append(rec.Attempts, Attempt{Kind: "run", Started: e.o.Now().UTC()})
+	if err := e.save(); err != nil {
+		return err
+	}
+	if err := e.hook("started:" + ref.String()); err != nil {
+		return errInterrupted
+	}
+	fmt.Fprintf(e.o.Out, "%s: %s\n", ref, runs(e.o.Bundle, s))
+	var err error
+	switch s.Type {
+	case "action":
+		err = e.action(ctx, ref, s, rec, "run")
+	default:
+		if e.o.Procedures == nil {
+			err = fmt.Errorf("this program runs no %s step here", s.Type)
+		} else {
+			err = e.o.Procedures.RunStep(ctx, e, ref, s, rec)
+		}
+	}
+	end := e.o.Now().UTC()
+	rec.Attempts[len(rec.Attempts)-1].Ended = &end
+	if err != nil {
+		rec.State, rec.Error = Failed, err.Error()
+		if s.OnFailure == "continue" {
+			fmt.Fprintf(e.o.Out, "%s failed, and the plan goes on: %v\n", ref, err)
+			return e.save()
+		}
+		return err
+	}
+	if err := e.hook("done:" + ref.String()); err != nil {
+		return errInterrupted
+	}
+	return e.finish(ctx, ref, s, rec)
+}
+
+func (e *Engine) finish(ctx context.Context, ref StepRef, s v1alpha2.SwitchoverPlanStep, rec *StepRecord) error {
+	if s.Type == "action" {
+		if err := e.collectOutputs(ref, s, rec); err != nil {
+			rec.State, rec.Error = Failed, err.Error()
+			return err
+		}
+	}
+	rec.State = Succeeded
+	rec.Undo = undo(e.o.Bundle, s)
+	if err := e.save(); err != nil {
+		return err
+	}
+	if s.Confirm == "after" {
+		message := fmt.Sprintf("%s ran. Go on?", ref)
+		if err := e.confirm(ref, "after", message, s.Show, s.Phrase, rec); err != nil {
+			return err
+		}
+		return e.save()
+	}
+	_ = ctx
+	return nil
+}
+
+// resume decides what to do with a step the journal shows as running: the program stopped inside it. A check that
+// passes says it is done; an idempotent action runs again; otherwise the person says (Resolve).
+func (e *Engine) resume(ctx context.Context, ref StepRef, s v1alpha2.SwitchoverPlanStep, rec *StepRecord) (bool, error) {
+	if s.Type == "action" {
+		action := e.o.Bundle.Actions[s.ActionRef]
+		if action != nil && action.Spec.Check != nil {
+			rec.Attempts = append(rec.Attempts, Attempt{Kind: "check", Started: e.o.Now().UTC()})
+			if err := e.action(ctx, ref, s, rec, "check"); err == nil {
+				fmt.Fprintf(e.o.Out, "%s: its check says it is done\n", ref)
+				return true, nil
+			}
+			return false, nil
+		}
+		if action != nil && action.Spec.Idempotent {
+			return false, nil
+		}
+	} else if s.Type != "confirm" {
+		// a procedure, data or backup step resumes through its own idempotence: the object restore skips what
+		// exists, a data restore and a backup are found again by the names the run gave them
+		return false, nil
+	}
+	switch e.o.Resolve[ref.String()] {
+	case "done":
+		return true, nil
+	case "redo":
+		return false, nil
+	}
+	return false, fmt.Errorf("%s was interrupted, and it can neither check whether it took effect nor run twice: look, then run again with --resolve %s=done or =redo", ref, ref)
+}
+
+// skipped tells whether a step's condition leaves it out.
+func (e *Engine) skipped(ctx context.Context, s v1alpha2.SwitchoverPlanStep) (bool, string) {
+	if s.When == "" {
+		return false, ""
+	}
+	reachable := e.sourceReachable(ctx)
+	if s.When == "sourceReachable" && !reachable {
+		return true, "the source is unreachable"
+	}
+	if s.When == "sourceUnreachable" && reachable {
+		return true, "the source is reachable"
+	}
+	return false, ""
+}
+
+func (e *Engine) sourceReachable(ctx context.Context) bool {
+	name := e.o.Bundle.Plan.Spec.Source.APIBinding
+	src, ok := e.bindings[name]
+	if name == "" || !ok {
+		return false
+	}
+	return reachable(ctx, src)
+}
+
+func (e *Engine) confirm(ref StepRef, point, message string, show []string, phrase string, rec *StepRecord) error {
+	for _, c := range rec.Confirmation {
+		if c.Point == point {
+			return nil
+		}
+	}
+	if phrase == "" {
+		phrase = e.Journal.ID
+	}
+	if e.o.Confirm == nil {
+		return fmt.Errorf("%s waits for a confirmation, and no person can give one here", ref)
+	}
+	var lines []string
+	for _, name := range show {
+		lines = append(lines, name+": "+e.output(name))
+	}
+	by, err := e.o.Confirm.Confirm(ref.String(), message, lines, phrase)
+	if err != nil {
+		return err
+	}
+	rec.Confirmation = append(rec.Confirmation, Confirmation{Point: point, By: by, At: e.o.Now().UTC(), Phrase: phrase})
+	return e.save()
+}
+
+// output is a step's output as <phase>.<step>.<output> or <step>.<output> names it, for a confirmation to show.
+func (e *Engine) output(name string) string {
+	parts := strings.Split(name, ".")
+	for _, p := range e.Journal.Phases {
+		for _, s := range p.Steps {
+			if len(parts) == 2 && s.Name == parts[0] {
+				return s.Outputs[parts[1]]
+			}
+			if len(parts) == 3 && p.Name == parts[0] && s.Name == parts[1] {
+				return s.Outputs[parts[2]]
+			}
+		}
+	}
+	return "(none)"
+}
+
+// Rollback takes back what ran, newest first, through each step's undo, then runs the plan's rollback steps.
+func (e *Engine) Rollback(ctx context.Context) error {
+	j := e.Journal
+	if j.Retired {
+		return fmt.Errorf("the run %s retired its source: there is nothing to go back to", j.ID)
+	}
+	for pi := len(j.Phases) - 1; pi >= 0; pi-- {
+		p := &j.Phases[pi]
+		if p.Name == "rollback" || p.Name == "retire" {
+			continue
+		}
+		for si := len(p.Steps) - 1; si >= 0; si-- {
+			rec := &p.Steps[si]
+			if rec.State != Succeeded && rec.State != Running && rec.State != Failed {
+				continue
+			}
+			ref := StepRef{p.Name, rec.Name}
+			s, ok := findStep(e.o.Bundle.Plan, ref)
+			if !ok || s.Type != "action" {
+				continue
+			}
+			action := e.o.Bundle.Actions[s.ActionRef]
+			if action == nil || action.Spec.Undo == nil {
+				fmt.Fprintf(e.o.Out, "%s: no undo, left as it is\n", ref)
+				continue
+			}
+			fmt.Fprintf(e.o.Out, "%s: undo\n", ref)
+			rec.Attempts = append(rec.Attempts, Attempt{Kind: "undo", Started: e.o.Now().UTC()})
+			if err := e.save(); err != nil {
+				return err
+			}
+			if err := e.action(ctx, ref, s, rec, "undo"); err != nil {
+				return fmt.Errorf("%s: its undo: %w", ref, err)
+			}
+			rec.State = Undone
+			j.Rolled = append(j.Rolled, ref.String())
+			if err := e.save(); err != nil {
+				return err
+			}
+		}
+	}
+	if steps := PhaseSteps(e.o.Bundle.Plan, "rollback"); len(steps) > 0 {
+		if err := e.runPhase(ctx, "rollback", steps); err != nil {
+			return err
+		}
+	}
+	j.Outcome = RolledBack
+	end := e.o.Now().UTC()
+	j.Ended = &end
+	if len(j.Rolled) == 0 {
+		j.Rolled = []string{}
+	}
+	e.releaseLeases(ctx)
+	return e.save()
+}
+
+func (e *Engine) takeLeases(ctx context.Context) error {
+	if e.o.Leases == nil {
+		return nil
+	}
+	spec := e.o.Bundle.Plan.Spec
+	for _, name := range []string{spec.Target.APIBinding, spec.Source.APIBinding} {
+		src, ok := e.bindings[name]
+		if name == "" || !ok || src.dir == "" || e.leases[name] {
+			continue
+		}
+		if name == spec.Source.APIBinding && !reachable(ctx, src) {
+			continue
+		}
+		if err := e.o.Leases.Take(ctx, src.dir, e.Journal.ID, e.o.Person); err != nil {
+			return fmt.Errorf("the lease in the cluster of %s: %w", name, err)
+		}
+		e.leases[name] = true
+		e.Journal.Leases = appendOnce(e.Journal.Leases, name)
+	}
+	return nil
+}
+
+func (e *Engine) releaseLeases(ctx context.Context) {
+	if e.o.Leases == nil {
+		return
+	}
+	for _, name := range e.Journal.Leases {
+		if src, ok := e.bindings[name]; ok && src.dir != "" {
+			if err := e.o.Leases.Release(ctx, src.dir, e.Journal.ID); err != nil {
+				fmt.Fprintf(e.o.Err, "the lease in the cluster of %s stays: %v\n", name, err)
+			}
+		}
+	}
+}
+
+func appendOnce(list []string, v string) []string {
+	if slices.Contains(list, v) {
+		return list
+	}
+	return append(list, v)
+}
