@@ -62,6 +62,8 @@ RESOURCES = [
     ("apiregistration.k8s.io", "v1", "apiservices", "APIService", False, []),
     ("metrics.k8s.io", "v1beta1", "pods", "PodMetrics", True, []),
     ("example.org", "v1", "buckets", "Bucket", True, ["managed", "example"]),
+    ("example.org", "v1", "revisions", "Revision", False, []),
+    ("example.org", "v1", "configs", "Config", False, []),
     ("argoproj.io", "v1alpha1", "applications", "Application", True, []),
     ("backup.yoink-backup.org", "v1alpha2", "backups", "Backup", True, []),
     ("backup.yoink-backup.org", "v1alpha2", "restores", "Restore", True, []),
@@ -79,7 +81,7 @@ class Store:
         self.calls: list[str] = []
         # the definitions created but not yet read once, with the status they get then
         self.establishing: dict[str, Any] = {}
-        self.custom = {("example.org", "buckets"), ("argoproj.io", "applications")}
+        self.custom = {("example.org", "buckets"), ("argoproj.io", "applications"), ("example.org", "configs")}
 
     def read(self, group: str, resource: str, namespace: str, name: str) -> dict[str, Any] | None:
         """One object as a get answers; a definition read for the first time after its create has a null status."""
@@ -360,6 +362,22 @@ def seed(store: Store) -> None:
             "spec": {"group": "argoproj.io", "names": {"plural": "applications", "kind": "Application"}, "scope": "Namespaced"},
         },
     )
+    # a package manager's definition, owned by a cluster-scoped revision that comes after the definitions
+    a(
+        "apiextensions.k8s.io",
+        "customresourcedefinitions",
+        {
+            "metadata": meta(
+                "configs.example.org",
+                ownerReferences=[
+                    {"apiVersion": "example.org/v1", "kind": "Revision", "name": "pkg-1", "uid": "old--pkg-1", "controller": True}
+                ],
+            ),
+            "spec": {"group": "example.org", "names": {"plural": "configs", "kind": "Config"}, "scope": "Cluster"},
+        },
+    )
+    a("example.org", "revisions", {"metadata": meta("pkg-1")})
+    a("example.org", "configs", {"metadata": meta("default"), "spec": {"x": 1}})
     a(
         "example.org",
         "buckets",
@@ -508,6 +526,9 @@ def test_restore_creates_in_dependency_order_owners_first_paused_and_held(server
         )
         assert posts[-1] == "admissionregistration.k8s.io/validatingwebhookconfigurations /guard"
         assert not any("persistentvolumes" in p for p in posts)
+        # a definition comes first even when its owner is restored later, and its custom resource after it
+        assert at("apiextensions.k8s.io/customresourcedefinitions /configs.example.org") < at("example.org/configs /default")
+        assert at("apiextensions.k8s.io/customresourcedefinitions /configs.example.org") < at("example.org/revisions /pkg-1")
         # the dependent names its owner's new UID; the reference to an owner that is not restored is gone
         bucket = tstore.objects["example.org", "buckets", "app", "data"]
         conn = tstore.objects["", "secrets", "app", "data-conn"]

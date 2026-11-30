@@ -573,6 +573,12 @@ def plan(items: list[Item], namespaces: list[str]) -> list[tuple[int, Item]]:
         if item.uid in phases:
             return phases[item.uid]
         p = base_phase(item)
+        # definitions and namespaces come first whoever owns them (a package manager's revision, say): what they hold
+        # needs them, and a reference to an owner restored later is dropped, as the owner takes them over again
+        if p in (CRDS, NAMESPACES):
+            if item.uid:
+                phases[item.uid] = p
+            return p
         for o in item.obj["metadata"].get("ownerReferences") or []:
             owner = by_uid.get(o.get("uid", ""))
             if owner is not None and owner.uid not in seen:

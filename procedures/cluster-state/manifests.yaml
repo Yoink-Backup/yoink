@@ -650,6 +650,12 @@ spec:
                   if item.uid in phases:
                       return phases[item.uid]
                   p = base_phase(item)
+                  # definitions and namespaces come first whoever owns them (a package manager's revision, say): what they hold
+                  # needs them, and a reference to an owner restored later is dropped, as the owner takes them over again
+                  if p in (CRDS, NAMESPACES):
+                      if item.uid:
+                          phases[item.uid] = p
+                      return p
                   for o in item.obj["metadata"].get("ownerReferences") or []:
                       owner = by_uid.get(o.get("uid", ""))
                       if owner is not None and owner.uid not in seen:
@@ -1033,6 +1039,8 @@ spec:
     - --service-account-signing-key-file=/credentials/tls.key
     - --service-cluster-ip-range=198.18.0.0/16
     - --enable-priority-and-fairness=false
+    # it runs no Pod, so it may admit every workload a cluster runs, privileged ones included, as the cluster did
+    - --allow-privileged=true
     # the address it advertises for its own service, which no client uses: a target without a default route (an offline
     # replay's network without a way out) gives it none to find. A documentation address (RFC 5737), since the
     # endpoints of the service take no loopback or link-local one

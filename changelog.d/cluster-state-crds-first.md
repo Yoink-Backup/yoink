@@ -1,0 +1,1 @@
+- The cluster-state restore creates custom resource definitions and namespaces first whoever owns them, and its throwaway API server admits privileged workloads, as the captured cluster did.
