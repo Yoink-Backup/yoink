@@ -120,6 +120,13 @@ spec:
                       type: object
                     maxItems: 256
                     type: array
+                  namespace:
+                    description: |-
+                      The platform's namespace in the target, whose broker serves imports: where a data step keeps its import's
+                      Secrets for the step's duration. Required with a data step.
+                    maxLength: 63
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                    type: string
                   unmapped:
                     description: What happens to a source data set the map does not
                       name.

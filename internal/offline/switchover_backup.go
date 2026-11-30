@@ -11,7 +11,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/client-go/dynamic"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 	v1alpha2 "github.com/Yoink-Backup/yoink/internal/api/v1alpha2"
@@ -34,17 +33,7 @@ func (r *SwitchoverSteps) backupStep(ctx context.Context, e *switchover.Engine, 
 	if err != nil {
 		return err
 	}
-	newClient := r.Dynamic
-	if newClient == nil {
-		newClient = func(keys map[string]string) (dynamic.Interface, error) {
-			cfg, err := switchover.RESTConfig(keys)
-			if err != nil {
-				return nil, err
-			}
-			return dynamic.NewForConfig(cfg)
-		}
-	}
-	client, err := newClient(keys)
+	client, err := r.client(keys)
 	if err != nil {
 		return err
 	}
@@ -55,10 +44,7 @@ func (r *SwitchoverSteps) backupStep(ctx context.Context, e *switchover.Engine, 
 	deadline := time.Now().Add(timeout)
 	for i, ds := range s.DataSets {
 		namespace, dataSet, _ := strings.Cut(ds, "/")
-		name := unsafeObjectName.ReplaceAllString(strings.ToLower(fmt.Sprintf("%s-%s-%d", e.Journal.ID, ref.Step, i+1)), "-")
-		if len(name) > 63 {
-			name = strings.TrimRight(name[:63], "-")
-		}
+		name := objectName(e.Journal.ID, ref.Step, fmt.Sprint(i+1))
 		obj := &unstructured.Unstructured{Object: map[string]any{
 			"apiVersion": api.Group + "/v1alpha2", "kind": "Backup",
 			"metadata": map[string]any{"name": name, "namespace": namespace, "labels": map[string]any{"yoink-backup.org/switchover": e.Journal.ID}},

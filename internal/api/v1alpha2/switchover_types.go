@@ -187,6 +187,12 @@ type SwitchoverPlanData struct {
 	// +kubebuilder:validation:Enum=cluster;workstation
 	// +optional
 	Via string `json:"via,omitempty"`
+	// The platform's namespace in the target, whose broker serves imports: where a data step keeps its import's
+	// Secrets for the step's duration. Required with a data step.
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +kubebuilder:validation:MaxLength=63
+	// +optional
+	Namespace string `json:"namespace,omitempty"`
 	// +optional
 	Defaults *SwitchoverPlanDataDefaults `json:"defaults,omitempty"`
 	// +kubebuilder:validation:MaxItems=256

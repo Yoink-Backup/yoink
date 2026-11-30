@@ -38,8 +38,11 @@ type SwitchoverSteps struct {
 	StepTimeout time.Duration
 	// Dynamic builds the client a backup step asks the source with; nil: the binding's API server.
 	Dynamic func(keys map[string]string) (dynamic.Interface, error)
-	// PollInterval is how often a backup step looks at its Backups; 5 s when zero.
+	// PollInterval is how often a backup step looks at its Backups and a data step at its Restores; 5 s when zero.
 	PollInterval time.Duration
+	// PointID finds a source data set's point by run (the newest when empty); nil: the plan's repositories, read with
+	// the data step's reader binding.
+	PointID func(ctx context.Context, cluster, dataSet, run string) (string, error)
 }
 
 // The parameters through which a plan's object settings reach the procedure of its source's cluster-state data set:
@@ -51,11 +54,13 @@ const (
 	RunParameter       = "run"
 )
 
-// RunStep runs one procedure step; data and backup steps are not this runner's.
+// RunStep runs one procedure, data or backup step.
 func (r *SwitchoverSteps) RunStep(ctx context.Context, e *switchover.Engine, ref switchover.StepRef, s v1alpha2.SwitchoverPlanStep, rec *switchover.StepRecord) error {
 	switch s.Type {
 	case "backup":
 		return r.backupStep(ctx, e, ref, s, rec)
+	case "data":
+		return r.dataStep(ctx, e, ref, s, rec)
 	case "procedure":
 	default:
 		return fmt.Errorf("this program runs no %s step yet", s.Type)

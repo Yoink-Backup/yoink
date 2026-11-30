@@ -1,0 +1,1 @@
+- A switchover's `data` steps restore each mapped pair from the source's point into the target's store through a `ClusterBackupImport` the step makes with the person's binding and removes when it ends (`spec.data.namespace`, bindings `reader` and `master`); backup steps' Backups keep their number in names cut to 63 characters.

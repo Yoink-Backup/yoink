@@ -1,5 +1,5 @@
 SwitchoverPlan prod-to-new-zone (adopt): prod -> prod
-digest sha256:1735ffea9762203d24ae74547c227250a299d4fbf869bf75c4a608d57b2d2c72
+digest sha256:35c304876c1528272a2242b2a2ec312c041d9700794d262ece5a30aa151c6960
 
 repositories:
   site-a: region-a/backups-prod, objects region-a/backups-prod-objects at https://s3.region-a.example.com
@@ -10,6 +10,7 @@ bindings:
   cloud                cloud-credentials        --bind
   forge                git-token                --bind
   repositoryReader     s3-key                   --bind
+  restoreMaster        restore-master           --bind
 
 object policy (unmatched: carry):
   /procedure/policy-base.json
@@ -94,6 +95,7 @@ bindings to give with --bind:
   cloud
   forge
   repositoryReader
+  restoreMaster
 
 problems:
   none

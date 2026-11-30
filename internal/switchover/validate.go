@@ -184,6 +184,25 @@ func validateStep(b *Bundle, ref StepRef, s v1alpha2.SwitchoverPlanStep, binding
 			add("a data step needs spec.data.map")
 			break
 		}
+		if b.Plan.Spec.Data.Via == "workstation" {
+			add("this program restores a data step's points via the cluster only (spec.data.via: cluster)")
+		}
+		if b.Plan.Spec.Data.Namespace == "" {
+			add("a data step needs spec.data.namespace, the platform's namespace in the target")
+		}
+		if b.Plan.Spec.Target.APIBinding == "" {
+			add("a data step needs the target's API binding (spec.target.apiBinding)")
+		}
+		for _, name := range []string{DataReaderBinding, DataMasterBinding} {
+			if _, bound := s.Bind[name]; !bound {
+				add("a data step binds %s (the source repositories' reader and the source's restore master)", name)
+			}
+		}
+		for _, name := range sortedKeys(s.Bind) {
+			if name != DataReaderBinding && name != DataMasterBinding {
+				add("a data step has no binding %s", name)
+			}
+		}
 		for _, sel := range s.Select {
 			if !slices.ContainsFunc(b.Plan.Spec.Data.Map, func(p v1alpha2.SwitchoverPlanDataPair) bool { return p.From == sel }) {
 				add("selects %s, which spec.data.map does not map", sel)
