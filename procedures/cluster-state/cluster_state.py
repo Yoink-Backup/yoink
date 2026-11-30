@@ -1,7 +1,7 @@
 """The steps of the procedure cluster-state (manifests.yaml): every Kubernetes object of a cluster, Secrets included, captured
 as one archive and restored in dependency order into an empty API server.
 
-  capture [--exclude|--include <group>/<resource>]... [--force-include <group>/<resource>[@<owner category>]]...
+  capture [--exclude|--include <group>/<resource>|*/<resource>]... [--force-include <group>/<resource>[@<owner category>]]...
       writes the archive to standard output: every object of every listable resource the API server stores itself
       (aggregated APIs are left out), each as objects/<group>/<resource>/<namespace>/<name>.json without its
       managedFields and resourceVersion, then index.json with the resources' kinds, scopes and categories, what was left
@@ -295,7 +295,8 @@ def parse_force_include(spec: str) -> ForceInclude:
 class Exclusions:
     """What the platform leaves out of every point and what each namespace's own operators leave out of theirs.
 
-    The platform's list is the default exclusions with --exclude added and --include taken away. A namespace's
+    The platform's list is the default exclusions with --exclude added and --include taken away; an entry */<resource>
+    names the resource in every group. A namespace's
     operators name resources (<group>/<resource>) or single objects (<group>/<resource>/<name>) of their namespace in
     its annotation EXCLUDE_KEY, separated by commas, or label an object of it with EXCLUDE_KEY: "true". Neither
     reaches beyond the namespace, the Namespace object itself or anything --force-include names."""
@@ -305,6 +306,10 @@ class Exclusions:
     namespaces: dict[str, set[str]] = field(default_factory=dict)
     categories: dict[tuple[str, str], list[str]] = field(default_factory=dict)
     record: dict[str, Any] = field(default_factory=dict)
+
+    def platform_excludes(self, res: Resource) -> bool:
+        """Whether the platform leaves the resource out: by <group>/<resource>, or by */<resource> in every group."""
+        return res.key in self.platform or f"*/{res.resource}" in self.platform
 
     def left_out(self, res: Resource, obj: dict[str, Any]) -> str:
         """Why the object is left out, or an empty string."""
@@ -345,7 +350,7 @@ def capture(
     discovered = discover(api)
     rules = Exclusions((DEFAULT_EXCLUDE | exclude) - include, force)
     rules.categories = {(r.group, r.kind): r.categories for r in discovered}
-    resources = [r for r in discovered if r.key not in rules.platform]
+    resources = [r for r in discovered if not rules.platform_excludes(r)]
     namespaces = next((r for r in resources if r.key == "core/namespaces"), None)
     if namespaces is not None:
         rules.namespaces = namespace_rules(list_objects(api, namespaces, page_size))

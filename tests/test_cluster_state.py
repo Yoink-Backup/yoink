@@ -574,7 +574,17 @@ def test_exclusions_of_the_platform_and_of_a_namespace_reach_only_as_far_as_they
     store.add("", "configmaps", {"metadata": meta("tmp", "other", labels={key: "true"}), "data": {}})
     store.add("", "configmaps", {"metadata": meta("cluster-wide", "other"), "data": {}})
     files = members(
-        capture(url, "--exclude", "core/endpoints", "--include", "core/events", "--force-include", "core/secrets@managed")
+        capture(
+            url,
+            "--exclude",
+            "core/endpoints",
+            "--exclude",
+            "*/buckets",
+            "--include",
+            "core/events",
+            "--force-include",
+            "core/secrets@managed",
+        )
     )
     names = set(files)
     assert "objects/core/configmaps/app/cache.json" not in names
@@ -587,6 +597,8 @@ def test_exclusions_of_the_platform_and_of_a_namespace_reach_only_as_far_as_they
     assert "objects/core/namespaces/_cluster/app.json" in names
     # the platform's own list: an addition and a removal
     assert not any("/endpoints/" in n for n in names)
+    assert not any("/buckets/" in n for n in names)
+    assert not any("/buckets/" in n for n in names)
     assert "objects/core/events/app/e1.json" in names
     excluded = json.loads(files[cs.INDEX])["excluded"]
     assert "core/endpoints" in excluded["resources"]
