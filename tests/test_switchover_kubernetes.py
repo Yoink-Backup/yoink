@@ -253,3 +253,26 @@ def test_smoke_http_sends_the_name_to_another_address(web: int, tmp_path: Path) 
 def test_smoke_http_fails_on_another_status(web: int, tmp_path: Path) -> None:
     assert k8s.main(["smoke-http", "--url", f"http://127.0.0.1:{web}/absent", "--interval", "0", "--timeout", "0s"]) == 1
     assert summary(tmp_path)["last"] == "status 404"
+
+
+def test_a_wait_rides_out_an_api_that_does_not_answer_until_its_deadline() -> None:
+    """A switchover waits while API servers restart: an error of the API, a refused or dropped connection, counts as
+    not done until the deadline, and only then ends the step, naming the error."""
+    calls = []
+
+    def flaky() -> tuple[bool, str]:
+        calls.append(1)
+        if len(calls) == 1:
+            raise kube.APIError(503, "Service Unavailable")
+        if len(calls) == 2:  # noqa: PLR2004 - the second attempt
+            raise ConnectionRefusedError("connection refused")
+        return True, "done"
+
+    assert kube.wait(5, flaky, interval=0) == (True, "done")
+    assert len(calls) == 3  # noqa: PLR2004 - two failures, then the answer
+
+    def down() -> tuple[bool, str]:
+        raise kube.APIError(503, "Service Unavailable")
+
+    with pytest.raises(SystemExit, match="the API did not answer: 503 Service Unavailable"):
+        kube.wait(0.05, down, interval=0)

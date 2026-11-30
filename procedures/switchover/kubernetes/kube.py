@@ -258,7 +258,13 @@ def wait[T](timeout: float, attempt: Callable[[], tuple[bool, T]], interval: flo
     last result. An API that does not answer counts as not done until the deadline."""
     deadline = time.monotonic() + timeout
     while True:
-        done, result = attempt()
+        try:
+            done, result = attempt()
+        except (APIError, OSError) as e:  # an API server that restarts: urllib's URLError and timeouts are OSErrors
+            if time.monotonic() >= deadline:
+                raise SystemExit(f"the API did not answer: {e}") from None
+            time.sleep(min(interval, max(deadline - time.monotonic(), 0.0)))
+            continue
         if done or time.monotonic() >= deadline:
             return done, result
         time.sleep(min(interval, max(deadline - time.monotonic(), 0.0)))
