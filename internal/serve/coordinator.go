@@ -65,14 +65,15 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	if err != nil {
 		return err
 	}
+	if err := validate.Stop(ctx); err != nil {
+		return err
+	}
+	// the file the deployment mounts, which check-deployment checks on its own (DeploymentFiles)
 	var bundle *coordinator.BundleConfig
 	if *bundleConfig != "" {
 		if bundle, err = coordinator.LoadBundleConfig(*bundleConfig); err != nil {
 			return err
 		}
-	}
-	if err := validate.Stop(ctx); err != nil {
-		return err
 	}
 	cfg, err := rest.InClusterConfig()
 	if err != nil {

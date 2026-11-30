@@ -1,0 +1,1 @@
+- `yoink check-deployment` checks the coordinator's `--bundle-config` against the file the deployment mounts, and the coordinator reads it only once its command line is validated, so a chart that enables the recovery bundle passes the check.

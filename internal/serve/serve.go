@@ -28,6 +28,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/backend"
 	"github.com/Yoink-Backup/yoink/internal/broker"
 	"github.com/Yoink-Backup/yoink/internal/config"
+	"github.com/Yoink-Backup/yoink/internal/coordinator"
 	"github.com/Yoink-Backup/yoink/internal/copier"
 	"github.com/Yoink-Backup/yoink/internal/flagset"
 	"github.com/Yoink-Backup/yoink/internal/metrics"
@@ -59,6 +60,10 @@ var DeploymentFiles = map[string]map[string]func(path, render string) error{
 	"archive-drill": {"config": followsPlacement},
 	"point-files":   {"config": followsPlacement},
 	"point-record":  {"config": followsPlacement},
+	"coordinator": {"bundle-config": func(path, _ string) error {
+		_, err := coordinator.LoadBundleConfig(path)
+		return err
+	}},
 	"web": {
 		"fleet":         func(path, _ string) error { _, err := web.LoadFleet(path, web.Jobs{}); return err },
 		"right-holders": func(path, _ string) error { _, err := web.ReadRightHolders(path); return err },

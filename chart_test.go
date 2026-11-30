@@ -23,6 +23,10 @@ func TestThisBuildAcceptsTheChartsDeployment(t *testing.T) {
 		"-f", "deploy/charts/yoink/ci/example-values.yaml", "-f", "deploy/charts/yoink/ci/copy-sources-values.yaml",
 		"-f", "procedures/postgres/values.yaml", "-f", "procedures/object-sets/values.yaml",
 		"--set", "web.enableJobs=true",
+		// the recovery bundle: the coordinator's --bundle-config names a file the deployment renders
+		"--set", "recoveryBundle.enabled=true", "--set", "recoveryBundle.toolImage=registry.example/crane@sha256:"+strings.Repeat("5", 64),
+		"--set", "recoveryBundle.stores={region-a/bundles-a}", "--set", "recoveryBundle.endpoints={region-a=https://s3.region-a.example.com}",
+		"--set", "recoveryBundle.credentialsSecret=bundle-key",
 		"--set", "procedureCatalog.sharedRuntimes.postgres-17.image.digest=sha256:"+strings.Repeat("3", 64),
 		"--set", "procedureCatalog.sharedRuntimes.postgres-17-server.image.digest=sha256:"+strings.Repeat("3", 64),
 		"--set", "procedureCatalog.sharedRuntimes.object-store-server.image.digest=sha256:"+strings.Repeat("4", 64))
