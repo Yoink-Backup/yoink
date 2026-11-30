@@ -314,6 +314,11 @@ type StepRuntime struct {
 	Digest   string `json:"digest"`
 	Replaces string `json:"replaces"`
 	Reason   string `json:"reason"`
+	// Spec and ReplacesSpec are the digests of the declaration that ran and of the frozen one it replaced (the SHA-256
+	// of each spec as JSON with sorted keys), which differ also when a runtime replaced its own earlier declaration of
+	// the same image.
+	Spec         string `json:"spec,omitempty"`
+	ReplacesSpec string `json:"replacesSpec,omitempty"`
 }
 
 // RuntimeReplacement is an image digest a BackupRuntime or ClusterBackupRuntime declares replaced (spec.replaces): a

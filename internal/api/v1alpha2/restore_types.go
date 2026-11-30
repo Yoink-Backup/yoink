@@ -445,6 +445,15 @@ type RestoreStepRuntime struct {
 	// +kubebuilder:validation:MaxLength=71
 	// +optional
 	Replaces string `json:"replaces,omitempty"`
+	// the digest of the declaration that ran (its spec as JSON with sorted keys)
+	// +kubebuilder:validation:MaxLength=71
+	// +optional
+	Spec string `json:"spec,omitempty"`
+	// the digest of the frozen declaration it replaced, which differs from spec also when a runtime replaced its own
+	// earlier declaration of the same image
+	// +kubebuilder:validation:MaxLength=71
+	// +optional
+	ReplacesSpec string `json:"replacesSpec,omitempty"`
 }
 
 func init() {

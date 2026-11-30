@@ -160,10 +160,38 @@ func replaces(live, frozen *unstructured.Unstructured, digest string) error {
 	if err := api.Decode(live.Object, &spec, "spec"); err != nil {
 		return err
 	}
-	if spec.Image.Digest == digest || !digestPattern.MatchString(spec.Image.Digest) || !slices.ContainsFunc(spec.Replaces, func(r api.RuntimeReplacement) bool { return r.Digest == digest }) {
+	if !digestPattern.MatchString(spec.Image.Digest) || !slices.ContainsFunc(spec.Replaces, func(r api.RuntimeReplacement) bool { return r.Digest == digest }) {
 		return errors.New("the runtime does not declare the frozen image replaced")
 	}
+	// a runtime that names its own image replaces only its earlier declarations of it, never the one it is
+	if spec.Image.Digest == digest {
+		projected, err := enrollment.ProjectDeclaration(live)
+		if err != nil {
+			return err
+		}
+		if !SpecsDiffer(projected, frozen) {
+			return errors.New("the runtime replaces its own image only for another declaration of it")
+		}
+	}
 	return nil
+}
+
+// SpecsDiffer reports whether two runtime declarations differ in anything their steps run with, their specs but the
+// list of what they replace: a runtime that names its own image replaces only declarations that differ.
+func SpecsDiffer(a, b *unstructured.Unstructured) bool {
+	strip := func(u *unstructured.Unstructured) any {
+		spec, _ := u.Object["spec"].(map[string]any)
+		out := make(map[string]any, len(spec))
+		for k, v := range spec {
+			if k != "replaces" {
+				out[k] = v
+			}
+		}
+		return out
+	}
+	x, errX := json.Marshal(strip(a))
+	y, errY := json.Marshal(strip(b))
+	return errX != nil || errY != nil || !bytes.Equal(x, y)
 }
 
 // SpecDigest is the SHA-256 of a frozen declaration's spec as JSON with sorted keys: the name of a procedure generation

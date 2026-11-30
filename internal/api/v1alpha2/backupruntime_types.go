@@ -52,7 +52,6 @@ type ClusterBackupRuntimeList struct {
 
 // ---
 // BackupRuntimeSpec is a part of the BackupRuntime schema.
-// +kubebuilder:validation:XValidation:rule=`!has(self.replaces) || self.replaces.all(r, r.digest != self.image.digest)`,message=`A runtime cannot replace its own image.`
 type BackupRuntimeSpec struct {
 	// Files this runtime adds to its steps, declared inline (a procedure's scripts, say): the step's container
 	// mounts them read-only and executable in the directory mountPath, and the step runs only when they are mounted
@@ -62,7 +61,9 @@ type BackupRuntimeSpec struct {
 	// +required
 	Image BackupRuntimeImage `json:"image"`
 	// Earlier images of this runtime that are replaced, such as one whose tools had a defect found later: every step
-	// of a point frozen with one runs this runtime's image instead, and records it.
+	// of a point frozen with one runs this runtime's image instead, and records it. Naming its own image, the runtime
+	// replaces its earlier declarations of that image (other files or path): a point frozen with one runs this
+	// declaration.
 	// +kubebuilder:validation:MaxItems=64
 	// +listType=map
 	// +listMapKey=digest

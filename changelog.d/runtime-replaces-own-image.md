@@ -1,0 +1,1 @@
+- A runtime that names its own image in `spec.replaces` replaces its earlier declarations of that image (other files or path): a point frozen with one runs the live declaration, so a fixed script reaches points frozen with the same image.
