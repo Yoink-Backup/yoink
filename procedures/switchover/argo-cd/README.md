@@ -1,0 +1,63 @@
+# Argo CD switchover actions
+
+## Overview
+
+These actions read Argo CD's own view of its Applications and register clusters with it. They run `argo_cd.py` in the
+upstream Python image and reach Argo CD through the Kubernetes API of the cluster it runs in, with a binding of the
+format `kubernetes-api` (see [the conventions](../README.md#conventions)). They never sync, refresh or patch an
+Application: Argo CD stays the only one that acts on what it manages.
+
+| Action | What it does | Changes | `check` | `undo` |
+| --- | --- | --- | --- | --- |
+| `argo-await-synced` | Waits until Applications are synced, at a revision, healthy and idle | nothing | yes | no |
+| `argo-diff-gate` | Fails on any protected resource a sync would prune, create anew or recreate | nothing | yes | no |
+| `argo-register-cluster` | Registers a cluster as a destination: a declarative cluster Secret | the Secret | yes | yes |
+
+## Parameters
+
+| Action | Parameter | Default | Meaning |
+| --- | --- | --- | --- |
+| all | `namespace` | `argocd` | Argo CD's namespace |
+| `argo-await-synced`, `argo-diff-gate` | `applications`, `selector` | `[]`, `""` | Applications by name or label selector; every Application of the namespace when both are empty |
+| `argo-await-synced` | `revision` | `""` | The commit every Application must be synced to (a prefix of `status.sync.revision`) |
+| | `health` | `Healthy` | The health every Application must report |
+| | `failOn` | `[]` | `[pendingPrune]` fails at once when an Application would prune a resource |
+| | `timeout` | `10m` | How long to wait |
+| `argo-diff-gate` | `stampLabel` | `yoink-backup.org/switchover` | The label the restore stamps the objects it creates with |
+| | `protectedCategories` | `[managed, composite, claim]` | Resource categories of the `binding` class |
+| | `protectedKinds` | `[core/PersistentVolume]` | `<group>/<Kind>` globs of further protected kinds, such as the `identity` class's |
+| `argo-register-cluster` | `name` | required | The cluster's name in Argo CD |
+| | `secret` | `""` | The Secret's name, `cluster-<name>` when empty |
+| | `project`, `labels` | `""`, `[]` | The project the cluster is scoped to, and `<key>=<value>` labels for ApplicationSet cluster generators |
+
+`argo-await-synced` and `argo-diff-gate` take the binding `api`. `argo-register-cluster` takes `hub`, the cluster Argo
+CD runs in, and `cluster`, the cluster to register: its `server`, `token` and `ca.crt` go into the Secret.
+
+## The diff gate
+
+`argo-diff-gate` runs in `adopt` mode before the hold on automated sync is released. It reads `status.resources` of
+each Application, which is Argo CD's diff of the desired state against the live cluster, and decides for each
+resource what a sync would do to it:
+
+| Resource | A sync would |
+| --- | --- |
+| `requiresPruning: true` | prune it |
+| `OutOfSync` with health `Missing` | create it anew |
+| `OutOfSync` with `Replace=true` or `Force=true` in the Application's sync options or the object's `argocd.argoproj.io/sync-options` | delete and recreate it |
+
+If such a resource is protected, the gate fails and names it. A resource is protected when its kind matches
+`protectedKinds`, its resource belongs to one of `protectedCategories`, or the live object carries `stampLabel`. Every
+other difference is listed under `differences` for the confirmation that follows the gate.
+
+!!! warning
+    The gate reads live objects from the cluster of its binding, so the Applications' destination must be that cluster,
+    as it is for the target's own Argo CD in `adopt` mode. Argo CD computes `status.resources` at its refresh: make sure
+    it refreshed after the restore (wait with `argo-await-synced` for the revision, or a `confirm` step) before the gate.
+
+## Registering a cluster
+
+`argo-register-cluster` writes the Secret that Argo CD documents for declarative clusters: label
+`argocd.argoproj.io/secret-type: cluster`, keys `name`, `server`, `config` (`bearerToken` and `tlsClientConfig.caData`)
+and optionally `project`. It refuses a Secret of that name that a configuration manager tracks. Before it changes
+anything it records the Secret it replaces, if any, so that `undo` deletes the new Secret or puts the old one back. A
+second run that finds the Secret already registered keeps the first run's record.

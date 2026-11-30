@@ -41,9 +41,10 @@ CORE_RESOURCES: list[Resource] = [
 
 
 def load_script(relative: str, name: str) -> ModuleType:
-    """A script of procedures/switchover as a module, with its directory first on the path, as python3 runs it."""
+    """A script of procedures/switchover as a module, with its directory first on the path, as python3 runs it, and the
+    shared kube.py, of which each runtime carries a copy beside its script."""
     path = ROOT / relative
-    sys.path.insert(0, str(path.parent))
+    sys.path[:0] = [str(path.parent), str(ROOT / "procedures/switchover/kubernetes")]
     spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None
     assert spec.loader is not None

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	_ "embed"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -117,3 +118,9 @@ func (c *Cluster) SetPodsReady(namespace, selector string) int {
 	}
 	return len(names)
 }
+
+// BucketCRD defines a managed resource as a crossplane.io provider would: example.org's cluster-scoped Bucket, of
+// the categories crossplane and managed, with a status subresource.
+//
+//go:embed testdata/bucket-crd.yaml
+var BucketCRD string
