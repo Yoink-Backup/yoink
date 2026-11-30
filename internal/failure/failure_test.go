@@ -21,7 +21,7 @@ func TestEveryClassIsExplainedInPlainWords(t *testing.T) {
 			t.Errorf("%s is not known", c)
 		}
 	}
-	for _, c := range []Class{Timeout, OutOfMemory, Evicted, ImageUnavailable, QuotaExceeded, VerifyMismatch, ToolFailed, TargetNotIsolated, AuthenticationFailed, SourceUnreachable} {
+	for _, c := range []Class{Timeout, OutOfMemory, Evicted, ImageUnavailable, QuotaExceeded, VerifyMismatch, InputMissing, ToolFailed, TargetNotIsolated, AuthenticationFailed, SourceUnreachable} {
 		if !Known(string(c)) {
 			t.Errorf("%s is missing", c)
 		}

@@ -31,6 +31,9 @@ const (
 	// InvalidDeclaration: a declaration the step needs (procedure, grant, binding format, target profile) is missing
 	// or does not fit.
 	InvalidDeclaration Class = "InvalidDeclaration"
+	// InputMissing: a Secret, ConfigMap or key that the step's grant names did not exist within the step deadline, as
+	// while its store is not ready yet and its provisioner has not written it.
+	InputMissing Class = "InputMissing"
 	// ToolFailed: the step's program exited with an error none of the procedure's declared messages matched.
 	ToolFailed Class = "ToolFailed"
 	// PlatformError: the platform's own program failed.
@@ -99,6 +102,10 @@ var catalog = map[Class]entry{
 	InvalidDeclaration: {Explanation: Explanation{
 		Summary: "A declaration the step needs is missing or does not fit.",
 		Action:  "Check the data set's procedure, grant, binding format and target profile named in the message.",
+	}},
+	InputMissing: {Explanation: Explanation{
+		Summary: "A Secret, ConfigMap or key the step's grant names did not exist, and did not appear within the step deadline.",
+		Action:  "Check that the data store is ready and that whatever writes the named Secret or ConfigMap, usually the store's provisioner, has written it with the granted keys.",
 	}},
 	ToolFailed: {Explanation: Explanation{
 		Summary: "The step's program failed.",

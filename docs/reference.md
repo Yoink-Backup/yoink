@@ -994,6 +994,10 @@ a rollout's health check can require a recent pass.
   own directories. What a step was granted goes when the step ends. A volume restored from a snapshot can only be
   attached where its source is, so a run that binds a `volumeSnapshot` requires its source volume's node affinity for
   every step Pod, from the first: the run volume is provisioned where that Pod lands, beside the frozen copy.
+  A granted Secret, ConfigMap or key that does not exist yet, as while a new store is not ready and its provisioner
+  has not written its credential, is waited for: the steps stay prepared, the Backup's `message` names what is
+  missing, and each pass looks again. What has not appeared within the step deadline from when the steps became due
+  fails the run as `InputMissing`, not as `InvalidDeclaration`.
 - **Steps.** Each capture step is prepared from the frozen catalog (`prepare-step`), stored as an immutable ConfigMap,
   built as a suspended Job and released through the dispatcher with an approval kept in the journal. The Job runs in
   the DataSet's namespace with the service account `yoink-step`, which may only read its own Pod and claim the one
@@ -1248,7 +1252,8 @@ a rollout's health check can require a recent pass.
   (`internal/failure`) in `reason`, which the console, the command line and the MCP server explain in the same plain
   words. The platform finds most classes itself: what Kubernetes saw of the step's Pod (`OutOfMemory`, `Evicted`,
   `ImageUnavailable`, a Job's deadline as `Timeout`), a full ResourceQuota (`QuotaExceeded`), data that is not what its
-  record says (`VerifyMismatch`), a declaration that does not resolve (`InvalidDeclaration`), a restore test's target
+  record says (`VerifyMismatch`), a declaration that does not resolve (`InvalidDeclaration`), a granted Secret,
+  ConfigMap or key that did not appear within the step deadline (`InputMissing`), a restore test's target
   that did not prove its isolation (`TargetNotIsolated`), the tool's failure
   (`ToolFailed`) or its own (`PlatformError`). What only the tool's words tell apart, a procedure action declares:
   `failures: [{class: AuthenticationFailed, pattern: "password authentication failed"}]`, where the class is one the
