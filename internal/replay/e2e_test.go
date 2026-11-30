@@ -595,3 +595,206 @@ func (w testWriter) Write(p []byte) (int, error) {
 }
 
 func sha256Sum(b []byte) [32]byte { return sha256.Sum256(b) }
+
+// storeConfig is the secrets store server's configuration on Raft with the static seal key of /tmp/seal-key, as the test
+// procedure's recovery service mounts it (testdata/secrets-raft.yaml).
+const storeConfig = `ui = false
+disable_mlock = true
+listener "tcp" {
+  address         = "0.0.0.0:8200"
+  cluster_address = "127.0.0.1:8201"
+  tls_disable     = true
+}
+seal "static" {
+  current_key_id = "seal-1"
+  current_key    = "file:///tmp/seal-key"
+}
+storage "raft" {
+  path    = "/openbao/raft"
+  node_id = "restore"
+}
+api_addr     = "http://127.0.0.1:8200"
+cluster_addr = "http://127.0.0.1:8201"
+`
+
+// keyManager is the test's stand-in for a key manager: it answers the sealed key's plaintext to the one token, for the
+// one key and ciphertext, as a cloud key manager decrypts a ciphertext for a key its caller may use.
+const keyManager = `
+import json, os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.headers.get("Authorization") != "Bearer " + os.environ["TOKEN"] or body != {"keyID": "seal", "ciphertext": os.environ["CIPHERTEXT"]}:
+            self.send_error(403); return
+        answer = json.dumps({"plaintext": os.environ["PLAINTEXT"]}).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(answer))); self.end_headers(); self.wfile.write(answer)
+ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
+`
+
+// liveDeclarations reads a file of declarations as a cluster holds them, each with its identity.
+func liveDeclarations(t *testing.T, file string) []*unstructured.Unstructured {
+	t.Helper()
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []*unstructured.Unstructured
+	for _, doc := range strings.Split(string(raw), "\n---\n") {
+		var obj map[string]any
+		if err := yaml.Unmarshal([]byte(doc), &obj); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, live(&unstructured.Unstructured{Object: obj}))
+	}
+	return out
+}
+
+func TestARaftSecretsStorePointReplaysIntoAThrowawayServerUnsealedByAKeyManager(t *testing.T) {
+	l := newLab(t)
+	objs := liveDeclarations(t, "testdata/secrets-raft.yaml")
+	byKind := func(kind, name string) *unstructured.Unstructured {
+		for _, o := range objs {
+			if o.GetKind() == kind && o.GetName() == name {
+				return o
+			}
+		}
+		t.Fatalf("no %s %s", kind, name)
+		return nil
+	}
+	digest, _, _ := unstructured.NestedString(byKind("BackupRuntime", "secrets-store").Object, "spec", "image", "digest")
+	image := "quay.io/openbao/openbao@" + digest
+	python := "docker.io/library/python@sha256:3c5426211a36454d7a58b31e306cfefaac2c63b016e9f1a067b652ec602a4d15"
+
+	// the source: the secrets store on Raft, sealed with a static key, initialized
+	seal := make([]byte, 32)
+	if _, err := rand.Read(seal); err != nil {
+		t.Fatal(err)
+	}
+	sealHex := fmt.Sprintf("%x", seal)
+	conf := filepath.Join(l.dir, "source")
+	if err := os.MkdirAll(conf, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(conf, "source.hcl"), []byte(strings.ReplaceAll(storeConfig, "file:///tmp/seal-key", "file:///source/seal-key")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(conf, "seal-key"), []byte(sealHex), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	source := "store-" + l.network
+	l.engineDo("run", "-d", "--name", source, "--network", l.network, "--network-alias", "store", "--tmpfs", "/openbao/raft:mode=1777",
+		"-v", conf+":/source:ro", "-e", "BAO_ADDR=http://127.0.0.1:8200", "--entrypoint", "bao", image, "server", "-config=/source/source.hcl")
+	t.Cleanup(func() { _ = exec.Command(l.engine.Program, "rm", "-f", source).Run() })
+	var initOut string
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(time.Second) {
+		out, err := exec.Command(l.engine.Program, "exec", "-e", "BAO_ADDR=http://127.0.0.1:8200", source, "bao", "operator", "init",
+			"-recovery-shares=1", "-recovery-threshold=1", "-format=json").CombinedOutput()
+		if err == nil {
+			initOut = string(out)
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the source did not initialize: %s", out)
+		}
+	}
+	var initialized struct {
+		RootToken string `json:"root_token"`
+	}
+	if err := json.Unmarshal([]byte(initOut), &initialized); err != nil || initialized.RootToken == "" {
+		t.Fatalf("init: %v", err)
+	}
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(time.Second) {
+		if exec.Command(l.engine.Program, "exec", "-e", "BAO_ADDR=http://127.0.0.1:8200", source, "sh", "-c", "bao status | grep -Eq '^HA Mode +active'").Run() == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the source did not become active")
+		}
+	}
+
+	// the capture, a point of it, and the offline restore that reads it back
+	ds := &unstructured.Unstructured{Object: map[string]any{"apiVersion": api.Group + "/v1alpha2", "kind": "DataSet", "spec": map[string]any{
+		"subjectRef":   map[string]any{"apiVersion": "apps/v1", "kind": "StatefulSet", "name": "secrets-store"},
+		"procedureRef": map[string]any{"kind": "BackupProcedure", "name": "secrets-raft-v1"},
+	}}}
+	ds.SetNamespace("vault")
+	ds.SetName("secrets-raft")
+	ds = live(ds)
+	c := enrollment.CaptureCatalog{Version: 1, Cluster: "region-a-cluster", SubjectUID: "uid-subject", DataSet: ds,
+		Procedure: byKind("BackupProcedure", "secrets-raft-v1"), Profile: byKind("RecoveryTargetProfile", "secrets-raft-drill"),
+		RecoveryServices: []*unstructured.Unstructured{byKind("RecoveryService", "secrets-raft")},
+		Runtimes:         []*unstructured.Unstructured{byKind("BackupRuntime", "key-manager-client"), byKind("BackupRuntime", "secrets-store")}}
+	catalog, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decls, err := replay.ParseDeclarations(mustRead(t, "testdata/secrets-raft.yaml"), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	captured, err := replay.Capture(t.Context(), replay.CaptureOptions{
+		Catalog: catalog, Parent: l.dir, Worker: l.worker, Engine: l.engine, Network: l.network, Out: testWriter{t}, Err: testWriter{t}, Current: decls,
+		Bindings: map[string]map[string]string{"snapshotReader": {"address": "http://store:8200", "token": initialized.RootToken}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rp := newRepo(t)
+	point := repository.DataSet{Cluster: "region-a-cluster", Namespace: "vault", Name: "secrets-raft"}
+	rp.seal(t, point, "20261130t040000z", catalog, captured)
+	restored := t.TempDir()
+	tarPath := rp.restore(t, point, restored)
+
+	// the key manager's stand-in, which only the prepare step reaches, and the target's configuration
+	l.engineDo("run", "-d", "--name", "km-"+l.network, "--network", l.network, "--network-alias", "km", "-e", "TOKEN=km-token",
+		"-e", "CIPHERTEXT=sealed-ciphertext", "-e", "PLAINTEXT="+sealHex, "-v", writeFile(t, l.dir, "km.py", keyManager)+":/km.py:ro", python, "python3", "/km.py")
+	t.Cleanup(func() { _ = exec.Command(l.engine.Program, "rm", "-f", "km-"+l.network).Run() })
+	configMap := filepath.Join(l.dir, "store-restore")
+	if err := os.MkdirAll(configMap, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, configMap, "restore.hcl", storeConfig)
+	keys := writeKeys(t, l.dir, "seal.env", map[string]string{"endpoint": "http://km:8080", "token": "km-token", "keyID": "seal", "ciphertext": "sealed-ciphertext"})
+	var code int
+	var out string
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(2 * time.Second) {
+		code, out = rp.offline(t, "replay", tarPath, "--in", t.TempDir(), "--catalog", "testdata/secrets-raft.yaml", "--worker", l.worker,
+			"--engine", filepath.Base(l.engine.Program), "--bind", "sealKey="+keys, "--config-map", "store-restore="+configMap, "--network", l.network)
+		// the stand-in may not listen yet when the first prepare step asks it
+		if code == 0 || !strings.Contains(out, "prepare-1 failed") || time.Now().After(deadline) {
+			break
+		}
+	}
+	t.Log(out)
+	report := readReport(t, out)
+	if code != 0 || report.Outcome != replay.Succeeded || report.Target != "services" || phases(report)["prepare"] != 1 || phases(report)["restore"] != 1 || phases(report)["verify"] != 2 {
+		t.Fatalf("replay: exit %d, %+v", code, report)
+	}
+
+	// a key manager that answers another key: the target never unseals and the replay fails
+	keys = writeKeys(t, l.dir, "wrong.env", map[string]string{"endpoint": "http://km:8080", "token": "another-token", "keyID": "seal", "ciphertext": "sealed-ciphertext"})
+	code, out = rp.offline(t, "replay", tarPath, "--in", t.TempDir(), "--catalog", "testdata/secrets-raft.yaml", "--worker", l.worker,
+		"--engine", filepath.Base(l.engine.Program), "--bind", "sealKey="+keys, "--config-map", "store-restore="+configMap, "--network", l.network)
+	if report := readReport(t, out); code != 1 || report.Outcome != replay.Failed || !strings.Contains(report.Message, "prepare-1") {
+		t.Fatalf("a refused key manager: exit %d, %+v", code, report)
+	}
+}
+
+func mustRead(t *testing.T, path string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func writeFile(t *testing.T, dir, name, content string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
