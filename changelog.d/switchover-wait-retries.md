@@ -1,0 +1,1 @@
+- The shipped switchover actions' waits ride out an API server that does not answer (an API error, a refused or dropped connection) until their deadline instead of failing at once.
