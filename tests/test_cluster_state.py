@@ -1,0 +1,617 @@
+"""The cluster-state procedure's script (procedures/cluster-state/cluster_state.py, a file of its runtime): its capture lists
+every stored resource of an API server, paginated and without what controllers make again, into one archive with its
+index; restore creates the archive's objects in dependency order in another API server, owners first, paused and held;
+verify checks them there; unpause takes the pauses and holds back. A small in-memory API server stands in for both.
+
+Usage: pytest tests/test_cluster_state.py"""
+
+# The stand-in API server answers each request with one return statement per route.
+# ruff: noqa: RET502, RET503, PLR0911
+
+from __future__ import annotations
+
+import copy
+import importlib.util
+import io
+import json
+import sys
+import tarfile
+import threading
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+from urllib.parse import parse_qs, unquote, urlparse
+
+import pytest
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from types import ModuleType
+
+SCRIPT = Path(__file__).resolve().parents[1] / "procedures/cluster-state/cluster_state.py"
+TOKEN = "test-token"
+
+
+def load() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("cluster_state", SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+cs = load()
+
+# each resource's group, version, plural, kind, whether it is namespaced, and its categories
+RESOURCES = [
+    ("", "v1", "namespaces", "Namespace", False, []),
+    ("", "v1", "secrets", "Secret", True, []),
+    ("", "v1", "configmaps", "ConfigMap", True, []),
+    ("", "v1", "services", "Service", True, []),
+    ("", "v1", "pods", "Pod", True, []),
+    ("", "v1", "events", "Event", True, []),
+    ("", "v1", "endpoints", "Endpoints", True, []),
+    ("", "v1", "persistentvolumes", "PersistentVolume", False, []),
+    ("apps", "v1", "deployments", "Deployment", True, []),
+    ("apps", "v1", "replicasets", "ReplicaSet", True, []),
+    ("apiextensions.k8s.io", "v1", "customresourcedefinitions", "CustomResourceDefinition", False, []),
+    ("admissionregistration.k8s.io", "v1", "validatingwebhookconfigurations", "ValidatingWebhookConfiguration", False, []),
+    ("apiregistration.k8s.io", "v1", "apiservices", "APIService", False, []),
+    ("metrics.k8s.io", "v1beta1", "pods", "PodMetrics", True, []),
+    ("example.org", "v1", "buckets", "Bucket", True, ["managed", "example"]),
+    ("argoproj.io", "v1alpha1", "applications", "Application", True, []),
+]
+
+
+class Store:
+    """An API server's objects in memory: discovery, paginated lists, create, get and merge patch. A custom resource
+    is served only once its definition exists, which becomes established at once."""
+
+    def __init__(self, resources: list[tuple[str, str, str, str, bool, list[str]]], page: int = 2) -> None:
+        self.resources = {(g, r): (g, v, r, k, n, c) for g, v, r, k, n, c in resources}
+        self.objects: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+        self.page, self.expire_once = page, set[str]()
+        self.calls: list[str] = []
+        self.custom = {("example.org", "buckets"), ("argoproj.io", "applications")}
+
+    def served(self, group: str, resource: str) -> bool:
+        if (group, resource) not in self.custom:
+            return True
+        return any(
+            k[0] == "apiextensions.k8s.io" and o["spec"]["group"] == group and o["spec"]["names"]["plural"] == resource
+            for k, o in self.objects.items()
+        )
+
+    def add(self, group: str, resource: str, obj: dict[str, Any]) -> dict[str, Any]:
+        obj = copy.deepcopy(obj)
+        meta = obj["metadata"]
+        meta.setdefault("uid", str(uuid.uuid4()))
+        meta["resourceVersion"] = "1"
+        meta["creationTimestamp"] = "2026-01-01T00:00:00Z"
+        if group == "apiextensions.k8s.io":
+            obj["status"] = {
+                "conditions": [{"type": "Established", "status": "True"}, {"type": "NamesAccepted", "status": "True"}]
+            }
+        self.objects[group, resource, meta.get("namespace", ""), meta["name"]] = obj
+        return obj
+
+
+class Handler(BaseHTTPRequestHandler):
+    store: Store
+
+    def log_message(self, *_: object) -> None:
+        pass
+
+    def answer(self, code: int, body: Any) -> None:
+        data = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def status(self, code: int, message: str) -> None:
+        self.answer(code, {"kind": "Status", "code": code, "message": message})
+
+    def route(self) -> tuple[str, str, str, str] | None:
+        """(group, resource, namespace, name) of an object or collection path."""
+        parts = [unquote(p) for p in urlparse(self.path).path.strip("/").split("/")]
+        if parts[0] == "api":
+            group, rest = "", parts[2:]
+        elif parts[0] == "apis" and len(parts) >= 3:
+            group, rest = parts[1], parts[3:]
+        else:
+            return None
+        namespace = ""
+        if len(rest) >= 3 and rest[0] == "namespaces":
+            namespace, rest = rest[1], rest[2:]
+        elif len(rest) == 2 and rest[0] == "namespaces" and group == "":
+            return group, "namespaces", "", rest[1]
+        if not rest:
+            return None
+        return group, rest[0], namespace, rest[1] if len(rest) > 1 else ""
+
+    def authorized(self) -> bool:
+        if self.headers.get("Authorization") != f"Bearer {TOKEN}":
+            self.status(401, "Unauthorized")
+            return False
+        return True
+
+    def do_GET(self) -> None:
+        s = self.store
+        if not self.authorized():
+            return
+        url = urlparse(self.path)
+        s.calls.append(url.path + ("?" + url.query if url.query else ""))
+        if url.path == "/version":
+            return self.answer(200, {"gitVersion": "v1.99.0"})
+        if url.path == "/apis":
+            groups = sorted({(g, v) for g, v, *_ in s.resources.values() if g})
+            return self.answer(200, {"groups": [{"name": g, "preferredVersion": {"version": v}} for g, v in groups]})
+        for g, v in {(g, v) for g, v, *_ in s.resources.values()}:
+            if url.path == (f"/apis/{g}/{v}" if g else f"/api/{v}"):
+                rs = [
+                    {"name": r, "kind": k, "namespaced": n, "categories": c, "verbs": ["create", "get", "list"]}
+                    for gg, _, r, k, n, c in s.resources.values()
+                    if gg == g and s.served(gg, r)
+                ]
+                rs.append({"name": "x/status", "kind": "X", "namespaced": True, "verbs": ["get", "list"]})
+                return self.answer(200, {"resources": rs})
+        route = self.route()
+        if route is None:
+            return self.status(404, "not found")
+        group, resource, namespace, name = route
+        if not s.served(group, resource):
+            return self.status(404, "the server could not find the requested resource")
+        if name:
+            obj = s.objects.get((group, resource, namespace, name))
+            return self.answer(200, obj) if obj else self.status(404, f"{resource} {name} not found")
+        query = parse_qs(url.query)
+        if resource in s.expire_once and "continue" in query:
+            s.expire_once.discard(resource)
+            return self.status(410, "the continue token is expired")
+        items = sorted(
+            (o for k, o in s.objects.items() if k[:2] == (group, resource) and (not namespace or k[2] == namespace)),
+            key=lambda o: (o["metadata"].get("namespace", ""), o["metadata"]["name"]),
+        )
+        start = int(query.get("continue", ["0"])[0])
+        limit = int(query.get("limit", [str(len(items))])[0])
+        more = start + limit < len(items)
+        return self.answer(
+            200, {"items": items[start : start + limit], "metadata": {"continue": str(start + limit) if more else ""}}
+        )
+
+    def body(self) -> Any:
+        return json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+
+    def do_POST(self) -> None:
+        s = self.store
+        if not self.authorized():
+            return
+        route = self.route()
+        assert route is not None
+        group, resource, namespace, _ = route
+        obj = self.body()
+        if not s.served(group, resource):
+            return self.status(404, "the server could not find the requested resource")
+        meta = obj["metadata"]
+        assert "uid" not in meta
+        assert "resourceVersion" not in meta
+        assert "status" not in obj
+        if (
+            (namespace or (s.resources[group, resource][4] is False))
+            and group == ""
+            and resource != "namespaces"
+            and not any(k[:2] == ("", "namespaces") and k[3] == namespace for k in s.objects)
+        ):
+            return self.status(404, f"namespaces {namespace} not found")
+        for o in meta.get("ownerReferences", []):
+            assert any(x["metadata"]["uid"] == o["uid"] for x in s.objects.values()), "an owner reference names no object"
+        if (group, resource, namespace, meta["name"]) in s.objects:
+            return self.status(409, f"{resource} {meta['name']} already exists")
+        s.calls.append(f"POST {group}/{resource} {namespace}/{meta['name']}")
+        self.answer(201, s.add(group, resource, {**obj, "metadata": {**meta, "namespace": namespace} if namespace else meta}))
+
+    def do_PATCH(self) -> None:
+        s = self.store
+        if not self.authorized():
+            return
+        route = self.route()
+        assert route is not None
+        assert self.headers["Content-Type"] == "application/merge-patch+json"
+        key = route
+        if key not in s.objects:
+            return self.status(404, "not found")
+
+        def merge(a: Any, b: Any) -> Any:
+            if not isinstance(b, dict):
+                return b
+            out = dict(a) if isinstance(a, dict) else {}
+            for k, v in b.items():
+                if v is None:
+                    out.pop(k, None)
+                else:
+                    out[k] = merge(out.get(k), v)
+            return out
+
+        s.objects[key] = merge(s.objects[key], self.body())
+        self.answer(200, s.objects[key])
+
+
+@pytest.fixture
+def server() -> Iterator[tuple[str, Store]]:
+    yield from serve(Store(RESOURCES))
+
+
+def serve(store: Store) -> Iterator[tuple[str, Store]]:
+    handler = type("H", (Handler,), {"store": store})
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{httpd.server_address[1]}", store
+    finally:
+        httpd.shutdown()
+
+
+def meta(name: str, namespace: str = "", **extra: Any) -> dict[str, Any]:
+    m: dict[str, Any] = {
+        "name": name,
+        "uid": f"old-{namespace}-{name}",
+        "resourceVersion": "7",
+        "creationTimestamp": "2025-01-01T00:00:00Z",
+        "managedFields": [{"manager": "x"}],
+    }
+    if namespace:
+        m["namespace"] = namespace
+    m.update(extra)
+    return m
+
+
+def seed(store: Store) -> None:
+    a = store.add
+    a("", "namespaces", {"metadata": meta("app")})
+    a("", "namespaces", {"metadata": meta("other")})
+    a("", "secrets", {"metadata": meta("db", "app"), "type": "Opaque", "data": {"password": "c2VjcmV0"}})
+    a("", "secrets", {"metadata": meta("sa-token", "app"), "type": "kubernetes.io/service-account-token", "data": {}})
+    a("", "configmaps", {"metadata": meta("kube-root-ca.crt", "app"), "data": {"ca.crt": "x"}})
+    a("", "configmaps", {"metadata": meta("settings", "other"), "data": {"k": "v"}})
+    a(
+        "",
+        "services",
+        {
+            "metadata": meta("web", "app"),
+            "spec": {
+                "clusterIP": "198.18.0.9",
+                "clusterIPs": ["198.18.0.9"],
+                "type": "NodePort",
+                "ports": [{"port": 80, "nodePort": 31000}],
+            },
+        },
+    )
+    a("", "services", {"metadata": meta("headless", "app"), "spec": {"clusterIP": "None", "ports": [{"port": 80}]}})
+    a("", "pods", {"metadata": meta("web-1", "app")})
+    a("", "events", {"metadata": meta("e1", "app")})
+    a("", "endpoints", {"metadata": meta("web", "app", annotations={cs.ENDPOINT_CHANGE: "now"})})
+    a("", "endpoints", {"metadata": meta("manual", "app"), "subsets": [{"addresses": [{"ip": "192.0.2.1"}]}]})
+    a("", "persistentvolumes", {"metadata": meta("pv-1"), "spec": {"capacity": {"storage": "1Gi"}}})
+    a("apps", "deployments", {"metadata": meta("web", "app"), "spec": {"replicas": 2}, "status": {"readyReplicas": 2}})
+    a(
+        "apps",
+        "replicasets",
+        {
+            "metadata": meta(
+                "web-abc",
+                "app",
+                ownerReferences=[
+                    {"apiVersion": "apps/v1", "kind": "Deployment", "name": "web", "uid": "old-app-web", "controller": True}
+                ],
+            )
+        },
+    )
+    a(
+        "apiextensions.k8s.io",
+        "customresourcedefinitions",
+        {
+            "metadata": meta("buckets.example.org"),
+            "spec": {
+                "group": "example.org",
+                "names": {"plural": "buckets", "kind": "Bucket", "categories": ["managed"]},
+                "scope": "Namespaced",
+            },
+        },
+    )
+    a(
+        "apiextensions.k8s.io",
+        "customresourcedefinitions",
+        {
+            "metadata": meta("applications.argoproj.io"),
+            "spec": {"group": "argoproj.io", "names": {"plural": "applications", "kind": "Application"}, "scope": "Namespaced"},
+        },
+    )
+    a(
+        "example.org",
+        "buckets",
+        {
+            "metadata": meta("data", "app", annotations={"crossplane.io/external-name": "bucket-123"}),
+            "spec": {"forProvider": {"region": "region-a"}},
+        },
+    )
+    # a connection Secret owned by the bucket, as a provider writes it
+    a(
+        "",
+        "secrets",
+        {
+            "metadata": meta(
+                "data-conn",
+                "app",
+                ownerReferences=[
+                    {"apiVersion": "example.org/v1", "kind": "Bucket", "name": "data", "uid": "old-app-data", "controller": True},
+                    {"apiVersion": "v1", "kind": "Pod", "name": "gone", "uid": "old-gone"},
+                ],
+            ),
+            "type": "Opaque",
+            "data": {"key": "aw=="},
+        },
+    )
+    a("argoproj.io", "applications", {"metadata": meta("web", "app"), "spec": {"syncPolicy": {"automated": {"prune": True}}}})
+    a("admissionregistration.k8s.io", "validatingwebhookconfigurations", {"metadata": meta("guard"), "webhooks": []})
+    a(
+        "apiregistration.k8s.io",
+        "apiservices",
+        {"metadata": meta("v1beta1.metrics.k8s.io"), "spec": {"group": "metrics.k8s.io", "service": {"name": "metrics"}}},
+    )
+    a("metrics.k8s.io", "pods", {"metadata": meta("web-1", "app")})
+
+
+def capture(url: str, *extra: str) -> bytes:
+    out = io.BytesIO()
+    cs.main(["capture", "--server", url, "--qps", "0", "--page-size", "2", *extra], io.BytesIO(), out, {"KUBE_TOKEN": TOKEN})
+    return out.getvalue()
+
+
+def members(archive: bytes) -> dict[str, bytes]:
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+        return {m.name: tar.extractfile(m).read() for m in tar if m.isfile()}  # type: ignore[union-attr]
+
+
+PAUSE = ["--pause", "managed=crossplane.io/paused=true", "--hold", "argoproj.io/Application:spec.syncPolicy.automated"]
+
+
+def restore(url: str, archive: bytes, *extra: str) -> dict[str, Any]:
+    out = io.BytesIO()
+    cs.main(["restore", "--server", url, "--qps", "0", *PAUSE, *extra], io.BytesIO(archive), out, {"KUBE_TOKEN": TOKEN})
+    report: dict[str, Any] = json.loads(out.getvalue())
+    return report
+
+
+def test_capture_keeps_every_stored_object_but_what_controllers_make_again(server: tuple[str, Store]) -> None:
+    url, store = server
+    seed(store)
+    files = members(capture(url))
+    names = list(files)
+    # the index comes last, after the objects in the order of their paths
+    assert names[-1] == cs.INDEX
+    assert names[:-1] == sorted(names[:-1])
+    assert "objects/core/secrets/app/db.json" in names
+    assert "objects/core/endpoints/app/manual.json" in names
+    assert "objects/core/namespaces/_cluster/app.json" in names
+    assert "objects/example.org/buckets/app/data.json" in names
+    for left_out in (
+        "core/pods/",
+        "core/events/",
+        "core/endpoints/app/web.json",
+        "apps/replicasets/",
+        "core/secrets/app/sa-token.json",
+        "kube-root-ca.crt",
+        "metrics.k8s.io/",
+    ):
+        assert not any(left_out in n for n in names), left_out
+    db = json.loads(files["objects/core/secrets/app/db.json"])
+    assert db["data"] == {"password": "c2VjcmV0"}
+    assert db["apiVersion"] == "v1"
+    assert db["kind"] == "Secret"
+    assert "managedFields" not in db["metadata"]
+    index = json.loads(files[cs.INDEX])
+    assert index["format"] == cs.FORMAT
+    assert index["server"] == "v1.99.0"
+    assert {r["resource"] for r in index["resources"]} >= {"secrets", "buckets"}
+    assert "x/status" not in {r["resource"] for r in index["resources"]}
+    assert len(index["objects"]) == len(names) - 1
+    # every list is paginated and reads the most recent state, never resourceVersion=0
+    lists = [c for c in store.calls if "limit=" in c]
+    assert lists
+    assert all("resourceVersion" not in c for c in lists)
+    assert any("continue=" in c for c in lists)
+
+
+def test_capture_leaves_out_what_it_is_told_to_and_starts_an_expired_list_again(server: tuple[str, Store]) -> None:
+    url, store = server
+    seed(store)
+    store.expire_once.add("secrets")
+    names = members(capture(url, "--exclude", "core/configmaps"))
+    assert not any("/configmaps/" in n for n in names)
+    assert "objects/core/secrets/app/data-conn.json" in names
+    assert "objects/core/secrets/app/db.json" in names
+
+
+def test_capture_needs_a_token(server: tuple[str, Store]) -> None:
+    url, _ = server
+    with pytest.raises(SystemExit, match="no token"):
+        cs.main(["capture", "--server", url], io.BytesIO(), io.BytesIO(), {})
+
+
+def test_restore_creates_in_dependency_order_owners_first_paused_and_held(server: tuple[str, Store], tmp_path: Path) -> None:
+    url, store = server
+    seed(store)
+    archive = capture(url)
+    for target in serve(Store(RESOURCES)):
+        turl, tstore = target
+        tstore.add("", "namespaces", {"metadata": {"name": "app", "labels": {"existing": "yes"}}})
+        report = restore(turl, archive)
+        assert report["failed"] == {}
+        assert "core/namespaces app" in report["existing"]
+        posts = [c.removeprefix("POST ") for c in tstore.calls if c.startswith("POST ")]
+
+        def at(entry: str, posts: list[str] = posts) -> int:
+            return posts.index(entry)
+
+        assert at("apiextensions.k8s.io/customresourcedefinitions /buckets.example.org") < at("/namespaces /other")
+        assert at("/namespaces /other") < at("/secrets app/db")
+        assert at("/secrets app/db") < at("example.org/buckets app/data") < at("/secrets app/data-conn")
+        assert at("example.org/buckets app/data") < at("apps/deployments app/web")
+        assert at("apps/deployments app/web") < at("apiregistration.k8s.io/apiservices /v1beta1.metrics.k8s.io")
+        # a webhook whose server is absent would refuse every later create, even of an object that exists
+        assert at("apiregistration.k8s.io/apiservices /v1beta1.metrics.k8s.io") < at(
+            "admissionregistration.k8s.io/validatingwebhookconfigurations /guard"
+        )
+        assert posts[-1] == "admissionregistration.k8s.io/validatingwebhookconfigurations /guard"
+        assert not any("persistentvolumes" in p for p in posts)
+        # the dependent names its owner's new UID; the reference to an owner that is not restored is gone
+        bucket = tstore.objects["example.org", "buckets", "app", "data"]
+        conn = tstore.objects["", "secrets", "app", "data-conn"]
+        assert conn["metadata"]["ownerReferences"] == [
+            {
+                "apiVersion": "example.org/v1",
+                "kind": "Bucket",
+                "name": "data",
+                "uid": bucket["metadata"]["uid"],
+                "controller": True,
+            }
+        ]
+        assert bucket["metadata"]["annotations"] == {"crossplane.io/external-name": "bucket-123", "crossplane.io/paused": "true"}
+        assert "automated" not in tstore.objects["argoproj.io", "applications", "app", "web"]["spec"]["syncPolicy"]
+        web = tstore.objects["", "services", "app", "web"]["spec"]
+        assert "clusterIP" not in web
+        assert "clusterIPs" not in web
+        assert web["ports"] == [{"port": 80}]
+        assert tstore.objects["", "services", "app", "headless"]["spec"]["clusterIP"] == "None"
+        assert tstore.objects["", "namespaces", "", "app"]["metadata"]["labels"] == {"existing": "yes"}
+
+        verify(turl, archive, report, tmp_path)
+        tampered = tstore.objects["", "secrets", "app", "db"]
+        tampered["data"] = {"password": "b3RoZXI="}
+        with pytest.raises(SystemExit, match="secrets app/db: data differs"):
+            verify(turl, archive, report, tmp_path)
+        unpause(turl, archive)
+        assert tstore.objects["example.org", "buckets", "app", "data"]["metadata"]["annotations"] == {
+            "crossplane.io/external-name": "bucket-123"
+        }
+        assert tstore.objects["argoproj.io", "applications", "app", "web"]["spec"]["syncPolicy"] == {"automated": {"prune": True}}
+
+
+def verify(url: str, archive: bytes, report: dict[str, Any], tmp: Path) -> None:
+    path = tmp / "report.json"
+    path.write_text(json.dumps(report))
+    cs.main(
+        ["verify", "--server", url, "--qps", "0", "--report", str(path), *PAUSE],
+        io.BytesIO(archive),
+        io.BytesIO(),
+        {"KUBE_TOKEN": TOKEN},
+    )
+
+
+def unpause(url: str, archive: bytes) -> None:
+    cs.main(["unpause", "--server", url, "--qps", "0", *PAUSE], io.BytesIO(archive), io.BytesIO(), {"KUBE_TOKEN": TOKEN})
+
+
+def test_a_restore_of_namespaces_takes_their_objects_and_the_definitions_of_their_kinds(server: tuple[str, Store]) -> None:
+    url, store = server
+    seed(store)
+    archive = capture(url)
+    for turl, tstore in serve(Store(RESOURCES)):
+        report = restore(turl, archive, "--namespace", "app")
+        assert report["failed"] == {}
+        assert "core/namespaces app" in report["created"]
+        assert "apiextensions.k8s.io/customresourcedefinitions buckets.example.org" in report["created"]
+        assert not any("other" in r or "guard" in r for r in report["created"])
+        assert ("", "configmaps", "other", "settings") not in tstore.objects
+
+
+def test_a_tampered_or_incomplete_archive_is_refused(server: tuple[str, Store]) -> None:
+    url, store = server
+    seed(store)
+    files = members(capture(url))
+    files["objects/core/secrets/app/db.json"] = files["objects/core/secrets/app/db.json"].replace(b"c2VjcmV0", b"b3RoZXI=")
+    del files["objects/core/configmaps/other/settings.json"]
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w") as tar:
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    with pytest.raises(SystemExit, match=r"settings.json is missing; .*db.json is not as indexed"):
+        cs.read_archive(io.BytesIO(out.getvalue()))
+
+
+def test_a_failed_object_fails_the_restore_after_the_others(server: tuple[str, Store]) -> None:
+    url, store = server
+    seed(store)
+    archive = capture(url)
+    resources = [r for r in RESOURCES if r[2] != "deployments"]
+    for turl, tstore in serve(Store(resources)):
+        tstore.resources["apps", "deployments"] = ("apps", "v1", "deployments", "Deployment", True, [])
+        tstore.custom.add(("apps", "deployments"))
+        with pytest.raises(SystemExit, match="1 objects were not restored"):
+            restore(turl, archive)
+        assert ("", "secrets", "app", "db") in tstore.objects
+        assert ("admissionregistration.k8s.io", "validatingwebhookconfigurations", "", "guard") in tstore.objects
+
+
+def test_exclusions_of_the_platform_and_of_a_namespace_reach_only_as_far_as_they_may(server: tuple[str, Store]) -> None:
+    url, store = server
+    seed(store)
+    key = cs.EXCLUDE_KEY
+    # the namespace's operators leave out its config maps, one Secret, a Secret the platform forces in and objects of
+    # another namespace; an object of theirs with the label is left out too
+    store.objects["", "namespaces", "", "app"]["metadata"]["annotations"] = {
+        key: "core/configmaps, core/secrets/db, core/secrets/data-conn, core/namespaces/app"
+    }
+    store.add("", "configmaps", {"metadata": meta("cache", "app"), "data": {}})
+    store.add("", "configmaps", {"metadata": meta("tmp", "other", labels={key: "true"}), "data": {}})
+    store.add("", "configmaps", {"metadata": meta("cluster-wide", "other"), "data": {}})
+    files = members(
+        capture(
+            url,
+            "--exclude",
+            "core/endpoints",
+            "--exclude",
+            "*/buckets",
+            "--include",
+            "core/events",
+            "--force-include",
+            "core/secrets@managed",
+        )
+    )
+    names = set(files)
+    assert "objects/core/configmaps/app/cache.json" not in names
+    assert "objects/core/secrets/app/db.json" not in names
+    assert "objects/core/configmaps/other/tmp.json" not in names
+    # the platform's force-include, another namespace and the Namespace object stay
+    assert "objects/core/secrets/app/data-conn.json" in names
+    assert "objects/core/configmaps/other/cluster-wide.json" in names
+    assert "objects/core/configmaps/other/settings.json" in names
+    assert "objects/core/namespaces/_cluster/app.json" in names
+    # the platform's own list: an addition and a removal
+    assert not any("/endpoints/" in n for n in names)
+    assert not any("/buckets/" in n for n in names)
+    assert not any("/buckets/" in n for n in names)
+    assert "objects/core/events/app/e1.json" in names
+    excluded = json.loads(files[cs.INDEX])["excluded"]
+    assert "core/endpoints" in excluded["resources"]
+    assert "core/events" not in excluded["resources"]
+    assert "core/pods" in excluded["resources"]
+    assert excluded["forceIncluded"] == ["core/secrets@managed"]
+    assert excluded["namespaceRules"] == {
+        "app": sorted(["core/configmaps", "core/secrets/db", "core/secrets/data-conn", "core/namespaces/app"])
+    }
+    assert excluded["byNamespace"] == ["core/configmaps/app/cache", "core/secrets/app/db"]
+    assert excluded["byLabel"] == ["core/configmaps/other/tmp"]
+    assert excluded["regenerated"] == {"core/configmaps": 1, "core/secrets": 1, "apps/replicasets": 1}
+    # a restore shows what the point left out
+    for turl, _ in serve(Store(RESOURCES)):
+        archive = capture(url, "--force-include", "core/secrets@managed")
+        assert restore(turl, archive)["excluded"]["byNamespace"] == ["core/configmaps/app/cache", "core/secrets/app/db"]
