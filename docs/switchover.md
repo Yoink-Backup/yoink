@@ -145,3 +145,40 @@ ID, into the target with the target's API binding, so the target's console lists
   its bindings from a Secret of the run, the platform's security context, `/work` and `/tmp` empty. Use it for a step
   that needs the cluster's network, such as a smoke test of an internal name. Its output goes to the step's log; such
   an action declares no file outputs. The run removes the Pod, the ConfigMap and the Secret when the Pod ended.
+
+## Data steps
+
+A `data` step restores each pair of `spec.data.map` it selects (all by default) from the source's point into the
+target's store, through the target's own platform:
+
+```yaml
+  data:
+    via: cluster
+    namespace: <platform namespace>   # the target's platform namespace, whose broker serves imports
+    defaults: {point: latest}         # latest, final, a run's ID or a point's ID
+    map:
+      - {from: <namespace>/<data set>, to: <namespace>/<data set>}
+  phases:
+    restore:
+      steps:
+        - name: data
+          type: data
+          bind: {reader: <repository reader binding>, master: <restore master binding>}
+```
+
+- The step finds each pair's point in the plan's repositories with the `reader` binding (keys `access_key` and
+  `secret_key`): the newest complete one, the run's final point (`final`, which a `backup` step with `final: true`
+  took) or the point of a run.
+- With the target's API binding, the person's own, it creates a `ClusterBackupImport` that lists the pairs and lasts
+  just under a day, with two Secrets in the platform's namespace: the reader credential, and the decryption keys of
+  the source namespaces the pairs name, derived from the `master` binding (key `master`, the source's restore master).
+  No other namespace's key leaves the workstation.
+- It then creates a `Restore` with `mode: into` and `import` for each pair, which restore admission admits only for a
+  person who may update the target store and use the import, and waits until each ended. The Restores stay as the
+  run's records.
+- When the step ends, whatever its outcome, it removes the import and its Secrets. A resumed step makes them again
+  and finds its Restores by the names the run gave them. A failed Restore fails the step after every pair ran; its
+  store is no longer empty, so its owner recreates it before the step runs again.
+
+The reader credential should read the source's repositories only, and only for the switchover's duration: the target
+holds it while the step runs. This program restores data via the cluster only (`via: cluster`).

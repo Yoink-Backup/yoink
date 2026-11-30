@@ -34,6 +34,7 @@ spec:
     unmatched: fail
   data:
     via: cluster
+    namespace: yoink
     defaults: {point: latest}
     map:
       - {from: shop/orders, to: shop/orders}
@@ -88,6 +89,7 @@ spec:
           bind: {targetWriter: targetApi}
         - name: data
           type: data
+          bind: {reader: repositoryReader, master: restoreMaster}
     precheck:
       steps:
         - name: no-shared-external-names

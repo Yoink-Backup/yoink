@@ -21,6 +21,7 @@ spec:
     - {name: cloud, formatRef: cloud-credentials}
     - {name: forge, formatRef: git-token}
     - {name: repositoryReader, formatRef: s3-key}
+    - {name: restoreMaster, formatRef: restore-master}
   objects:
     policy:
       - /procedure/policy-base.json
@@ -31,6 +32,7 @@ spec:
     unmatched: carry
   data:
     via: cluster
+    namespace: yoink
     defaults: {point: final}
     map:
       - {from: search/index-volume, to: search/index-volume}
@@ -106,6 +108,7 @@ spec:
       steps:
         - name: volumes
           type: data
+          bind: {reader: repositoryReader, master: restoreMaster}
         - name: release-stores
           type: procedure
           dataSet: cluster-state/cluster-state

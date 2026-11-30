@@ -59,6 +59,13 @@ type Confirmer interface {
 	Confirm(ref, message string, show []string, phrase string) (by string, err error)
 }
 
+// The bindings a data step names (bind): the reader credential for the source's repositories, with the keys
+// access_key and secret_key, and the source's restore master, with the key master.
+const (
+	DataReaderBinding = "reader"
+	DataMasterBinding = "master"
+)
+
 // StepRunner runs the steps that act on a point or on data: procedure, data and backup.
 type StepRunner interface {
 	RunStep(ctx context.Context, e *Engine, ref StepRef, s v1alpha2.SwitchoverPlanStep, rec *StepRecord) error

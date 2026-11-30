@@ -63,6 +63,8 @@ func TestAPlanThatCannotRunIsRefusedWithEveryProblem(t *testing.T) {
 	p.Phases.Provision.Steps = append([]v1alpha2.SwitchoverPlanStep{steps[4]}, steps[:4]...)
 	p.Phases.Restore.Steps[2].Type = "data"
 	p.Data.Map = append(p.Data.Map, p.Data.Map[0])
+	p.Data.Via, p.Data.Namespace = "workstation", ""
+	p.Phases.Restore.Steps[2].Bind = map[string]string{"reader": "repositoryReader", "keys": "restoreMaster"}
 	problems := Validate(b)
 	for _, want := range []string{
 		"a fresh switchover's target is a cluster of its own",
@@ -72,6 +74,10 @@ func TestAPlanThatCannotRunIsRefusedWithEveryProblem(t *testing.T) {
 		"provision.stores-ready: binding forge is a git-token, action crossplane-await-ready's api a kubernetes-api",
 		"provision.datasets-registered uses binding targetApi before provision.kubeconfig provides it",
 		"data: shop/orders is mapped twice",
+		"restore.data: this program restores a data step's points via the cluster only",
+		"restore.data: a data step needs spec.data.namespace",
+		"restore.data: a data step binds master",
+		"restore.data: a data step has no binding keys",
 	} {
 		if !slices.ContainsFunc(problems, func(p string) bool { return strings.Contains(p, want) }) {
 			t.Errorf("no problem says %q:\n%s", want, strings.Join(problems, "\n"))
