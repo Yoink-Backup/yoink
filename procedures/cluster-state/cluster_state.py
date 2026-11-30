@@ -34,8 +34,8 @@ as one archive and restored in dependency order into an empty API server.
 Policy options: --policy <file> and --policy-json <document> name policy documents (format cluster-state-policy/v1,
 README.md), merged in order, files first; --mode fresh|adopt (default adopt); --unmatched fail|skip|carry (default
 carry) says what happens to an object no class takes: a restore refuses to start, leaves it out, or takes it;
---run-id <id> is the value of the policy's stamp label on every object a restore creates; with --seed a fresh restore
-(and its classify) takes only the objects the policy's fresh.seed selects.
+--run-id <id> (the parameter run) is the value of the policy's stamp label on every object a restore creates; with
+--seed a fresh restore (and its classify) takes only the objects the policy's fresh.seed selects.
 
 Every command but classify signs in with --credentials, a binding's directory of the keys token, ca.crt and optionally
 server (else --token-file or KUBE_TOKEN, and --ca-file), and waits up to --ready-timeout seconds for the API server to be
