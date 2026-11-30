@@ -1,0 +1,1 @@
+- A stopped or failed scheduled run no longer comes back within its slot: the history (three finished runs of each outcome per DataSet) never prunes a scheduled Backup or restore test of a slot that is still current, whose name is what tells the scheduler the slot has started.
