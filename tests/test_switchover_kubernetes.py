@@ -264,12 +264,12 @@ def test_a_wait_rides_out_an_api_that_does_not_answer_until_its_deadline() -> No
         calls.append(1)
         if len(calls) == 1:
             raise kube.APIError(503, "Service Unavailable")
-        if len(calls) == 2:  # noqa: PLR2004 - the second attempt
+        if len(calls) == 2:  # the second attempt
             raise ConnectionRefusedError("connection refused")
         return True, "done"
 
     assert kube.wait(5, flaky, interval=0) == (True, "done")
-    assert len(calls) == 3  # noqa: PLR2004 - two failures, then the answer
+    assert len(calls) == 3  # two failures, then the answer
 
     def down() -> tuple[bool, str]:
         raise kube.APIError(503, "Service Unavailable")
