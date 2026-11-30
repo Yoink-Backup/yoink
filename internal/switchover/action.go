@@ -1,0 +1,473 @@
+package switchover
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+
+	v1alpha2 "github.com/Yoink-Backup/yoink/internal/api/v1alpha2"
+	"github.com/Yoink-Backup/yoink/internal/coordinator"
+	"github.com/Yoink-Backup/yoink/internal/replay"
+)
+
+// maxOutput is the most of a step's non-secret output the journal keeps.
+const maxOutput = 64 << 10
+
+// StepDir is where a step's files lie in the run's directory: its work directory (mounted at /work, with out/ for
+// its outputs and record.json for its undo) and its runtime's files.
+func (e *Engine) StepDir(ref StepRef) string {
+	steps := PhaseSteps(e.o.Bundle.Plan, ref.Phase)
+	n := slices.IndexFunc(steps, func(s v1alpha2.SwitchoverPlanStep) bool { return s.Name == ref.Step })
+	return filepath.Join(e.o.Dir, "steps", fmt.Sprintf("%s-%02d-%s", ref.Phase, n+1, ref.Step))
+}
+
+func (e *Engine) logFile(ref StepRef, kind string) (*os.File, error) {
+	if err := os.MkdirAll(filepath.Join(e.o.Dir, "logs"), 0o700); err != nil {
+		return nil, err
+	}
+	name := filepath.Base(e.StepDir(ref))
+	if kind != "run" {
+		name += "-" + kind
+	}
+	return os.OpenFile(filepath.Join(e.o.Dir, "logs", name+".log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+}
+
+// action runs an action step's run, check or undo command in its runtime's image: the runtime's files read-only at
+// their mount path, the step's work directory at /work, a private /tmp, each binding's keys at /bindings/<name>
+// (and its format's environment variables), on the step's network, as the platform runs a step (read-only root,
+// every capability dropped but the runtime's).
+func (e *Engine) action(ctx context.Context, ref StepRef, s v1alpha2.SwitchoverPlanStep, rec *StepRecord, kind string) error {
+	if err := e.takeLeases(ctx); err != nil {
+		return err
+	}
+	if s.Where != "" && s.Where != "workstation" {
+		if e.o.Procedures == nil {
+			return fmt.Errorf("this program runs no step in a cluster here (where: %s)", s.Where)
+		}
+	}
+	action := e.o.Bundle.Actions[s.ActionRef]
+	if action == nil {
+		return fmt.Errorf("no SwitchoverAction %s", s.ActionRef)
+	}
+	command := action.Spec.Run
+	switch kind {
+	case "check":
+		command = *action.Spec.Check
+	case "undo":
+		command = *action.Spec.Undo
+	}
+	runtime := e.o.Bundle.Runtimes[action.Spec.RuntimeRef.Name]
+	if runtime == nil {
+		return fmt.Errorf("no ClusterBackupRuntime %s", action.Spec.RuntimeRef.Name)
+	}
+	params, err := parameters(action, s.With)
+	if err != nil {
+		return err
+	}
+	argv, err := expand(command.Exec, params)
+	if err != nil {
+		return err
+	}
+	image, err := e.image(ctx, runtime)
+	if err != nil {
+		return err
+	}
+	rec.Image = image
+	dir := e.StepDir(ref)
+	work := filepath.Join(dir, "work")
+	for _, d := range []string{filepath.Join(work, "out")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return err
+		}
+	}
+	tmp, err := os.MkdirTemp(dir, "tmp-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	var user int64
+	if runtime.Spec.User != nil {
+		user = *runtime.Spec.User
+	}
+	caps := make([]string, len(runtime.Spec.Capabilities))
+	for i, c := range runtime.Spec.Capabilities {
+		caps[i] = string(c)
+	}
+	c := replay.Container{
+		Name: containerName(e.Journal.ID, filepath.Base(dir), kind), Image: image, Network: network(s.Network),
+		Entrypoint: argv[0], Args: argv[1:], Security: coordinator.ContainerSecurity(user, caps),
+		Mounts:  []replay.Mount{{Source: work, Target: "/work"}, {Source: tmp, Target: "/tmp"}},
+		Secrets: map[string]string{},
+	}
+	if f := runtime.Spec.Files; f != nil {
+		files := filepath.Join(dir, "files")
+		if err := os.MkdirAll(files, 0o700); err != nil {
+			return err
+		}
+		for name, content := range f.Items {
+			path := filepath.Join(files, name)
+			_ = os.Chmod(path, 0o600)
+			if err := os.WriteFile(path, []byte(content), 0o500); err != nil {
+				return err
+			}
+		}
+		c.Mounts = append(c.Mounts, replay.Mount{Source: files, Target: f.MountPath, ReadOnly: true})
+	}
+	bindings, err := os.MkdirTemp(dir, "bindings-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(bindings)
+	for _, own := range sortedKeys(action.Spec.Bindings) {
+		planName := s.Bind[own]
+		keys, err := e.keys(planName)
+		if err != nil {
+			return fmt.Errorf("binding %s: %w", own, err)
+		}
+		bdir := filepath.Join(bindings, own)
+		if err := os.Mkdir(bdir, 0o700); err != nil {
+			return err
+		}
+		for k, v := range keys {
+			if strings.ContainsAny(k, "/\x00") || k == "." || k == ".." {
+				return fmt.Errorf("the binding %s's key %q names no file", planName, k)
+			}
+			if err := os.WriteFile(filepath.Join(bdir, k), v, 0o400); err != nil {
+				return err
+			}
+		}
+		c.Mounts = append(c.Mounts, replay.Mount{Source: bdir, Target: "/bindings/" + own, ReadOnly: true})
+		if f := e.o.Bundle.Formats[action.Spec.Bindings[own].FormatRef]; f != nil {
+			for env, key := range f.Spec.Env {
+				c.Secrets[env] = string(keys[string(key)])
+			}
+		}
+	}
+	timeout := time.Hour
+	if s.Timeout != nil && s.Timeout.Duration > 0 {
+		timeout = s.Timeout.Duration
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	log, err := e.logFile(ref, kind)
+	if err != nil {
+		return err
+	}
+	defer log.Close()
+	code, err := e.o.Engine.Run(ctx, c, nil, log, io.MultiWriter(log, e.o.Err))
+	if err != nil {
+		return fmt.Errorf("the container engine: %w", err)
+	}
+	attempt := &rec.Attempts[len(rec.Attempts)-1]
+	attempt.ExitCode = &code
+	if code != 0 {
+		return fmt.Errorf("%s exited with code %d (its output: %s)", kind, code, log.Name())
+	}
+	return nil
+}
+
+func network(name string) string {
+	switch name {
+	case "", "none":
+		return "none"
+	case "default":
+		return ""
+	}
+	return name
+}
+
+var unsafeName = regexp.MustCompile(`[^a-z0-9-]+`)
+
+func containerName(run, step, kind string) string {
+	return unsafeName.ReplaceAllString(strings.ToLower("yoink-"+run+"-"+step+"-"+kind), "-")
+}
+
+func (e *Engine) image(ctx context.Context, rt *v1alpha2.ClusterBackupRuntime) (string, error) {
+	if ref, ok := e.images[rt.Spec.Image.Digest]; ok {
+		return ref, nil
+	}
+	raw, err := json.Marshal(rt.Spec.Image)
+	if err != nil {
+		return "", err
+	}
+	var decl replay.RuntimeImage
+	if err := json.Unmarshal(raw, &decl); err != nil {
+		return "", err
+	}
+	dir := filepath.Join(e.o.Dir, "images")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	ref, err := replay.ResolveImage(ctx, e.o.Engine, e.o.Bundles, dir, e.o.Out, decl)
+	if err != nil {
+		return "", err
+	}
+	e.images[rt.Spec.Image.Digest] = ref
+	return ref, nil
+}
+
+// keys are a plan binding's keys: the files of the directory --bind named, or of a step's output.
+func (e *Engine) keys(name string) (map[string][]byte, error) {
+	src, ok := e.bindings[name]
+	if !ok {
+		for _, bd := range e.o.Bundle.Plan.Spec.Bindings {
+			if bd.Name == name && bd.From != nil {
+				return nil, fmt.Errorf("%s comes from a secret output of %s.%s, which this run no longer holds: give it with --bind %s=<dir>", name, bd.From.Phase, bd.From.Step, name)
+			}
+		}
+		return nil, fmt.Errorf("give %s with --bind %s=<dir>", name, name)
+	}
+	if src.keys != nil {
+		return src.keys, nil
+	}
+	return readKeys(src.dir)
+}
+
+// readKeys are the files of a binding's directory, or a single file as the key of its name.
+func readKeys(path string) (map[string][]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		return map[string][]byte{filepath.Base(path): data}, nil
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]byte{}
+	for _, entry := range entries {
+		if entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(path, entry.Name()))
+		if err != nil {
+			return nil, err
+		}
+		out[entry.Name()] = data
+	}
+	return out, nil
+}
+
+// collectOutputs reads a finished action's outputs: a plain one into the journal, a binding into the run's bindings,
+// and a secret one into memory only, removed from the disk.
+func (e *Engine) collectOutputs(ref StepRef, s v1alpha2.SwitchoverPlanStep, rec *StepRecord) error {
+	action := e.o.Bundle.Actions[s.ActionRef]
+	if action == nil {
+		return nil
+	}
+	work := filepath.Join(e.StepDir(ref), "work")
+	for _, out := range action.Spec.Outputs {
+		path := filepath.Join(work, strings.TrimPrefix(out.Path, "/work/"))
+		if _, err := os.Stat(path); err != nil {
+			return fmt.Errorf("the action wrote no output %s (%s)", out.Name, out.Path)
+		}
+		if out.Binding {
+			keys, err := readKeys(path)
+			if err != nil {
+				return err
+			}
+			src := bindingSource{dir: path}
+			if out.Secret {
+				src = bindingSource{keys: keys}
+				if err := os.RemoveAll(path); err != nil {
+					return err
+				}
+			}
+			for _, bd := range e.o.Bundle.Plan.Spec.Bindings {
+				if bd.From != nil && bd.From.Phase == ref.Phase && bd.From.Step == ref.Step && bd.From.Output == out.Name {
+					if _, given := e.o.Bind[bd.Name]; !given {
+						e.bindings[bd.Name] = src
+					}
+				}
+			}
+			continue
+		}
+		if out.Secret {
+			_ = os.RemoveAll(path)
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if len(data) > maxOutput {
+			data = data[:maxOutput]
+		}
+		if rec.Outputs == nil {
+			rec.Outputs = map[string]string{}
+		}
+		rec.Outputs[out.Name] = string(bytes.TrimSpace(data))
+	}
+	return nil
+}
+
+// restoreOutputs makes the bindings a step that finished before a resume provided available again: those on disk;
+// a secret one the person gives again.
+func (e *Engine) restoreOutputs(ref StepRef, s v1alpha2.SwitchoverPlanStep, _ *StepRecord) error {
+	action := e.o.Bundle.Actions[s.ActionRef]
+	if s.Type != "action" || action == nil {
+		return nil
+	}
+	work := filepath.Join(e.StepDir(ref), "work")
+	for _, out := range action.Spec.Outputs {
+		if !out.Binding || out.Secret {
+			continue
+		}
+		path := filepath.Join(work, strings.TrimPrefix(out.Path, "/work/"))
+		for _, bd := range e.o.Bundle.Plan.Spec.Bindings {
+			if bd.From != nil && bd.From.Phase == ref.Phase && bd.From.Step == ref.Step && bd.From.Output == out.Name {
+				if _, given := e.bindings[bd.Name]; !given {
+					e.bindings[bd.Name] = bindingSource{dir: path}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// parameters are an action's parameters for a step: the step's values over the declared defaults.
+func parameters(a *v1alpha2.SwitchoverAction, with map[string]apiextensionsv1.JSON) (map[string]any, error) {
+	out := map[string]any{}
+	for name, p := range a.Spec.Parameters {
+		if p.Default != nil {
+			var v any
+			if err := json.Unmarshal(p.Default.Raw, &v); err != nil {
+				return nil, fmt.Errorf("the default of %s: %w", name, err)
+			}
+			out[name] = v
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(with)) {
+		if _, ok := a.Spec.Parameters[name]; !ok {
+			return nil, fmt.Errorf("action %s has no parameter %s", a.Name, name)
+		}
+		var v any
+		if err := json.Unmarshal(with[name].Raw, &v); err != nil {
+			return nil, fmt.Errorf("parameter %s: %w", name, err)
+		}
+		out[name] = v
+	}
+	for name := range a.Spec.Parameters {
+		if _, ok := out[name]; !ok {
+			return nil, fmt.Errorf("action %s needs the parameter %s", a.Name, name)
+		}
+	}
+	return out, nil
+}
+
+var reference = regexp.MustCompile(`\$\(parameters\.([A-Za-z0-9_-]+)(\[\*\])?\)`)
+
+// expand fills an action's command with its parameters: an argument that is exactly $(parameters.<name>[*]) becomes
+// the list's items, each its own argument; $(parameters.<name>) anywhere becomes the value (a string as it is,
+// anything else as JSON).
+func expand(exec []v1alpha2.StringUpTo8192, params map[string]any) ([]string, error) {
+	var out []string
+	for _, raw := range exec {
+		arg := string(raw)
+		if m := reference.FindStringSubmatch(arg); m != nil && m[0] == arg && m[2] != "" {
+			v, ok := params[m[1]]
+			if !ok {
+				return nil, fmt.Errorf("the command names the parameter %s, which the action does not declare", m[1])
+			}
+			list, ok := v.([]any)
+			if !ok {
+				return nil, fmt.Errorf("the command expands %s as a list, which it is not", m[1])
+			}
+			for _, item := range list {
+				out = append(out, scalar(item))
+			}
+			continue
+		}
+		var missing string
+		arg = reference.ReplaceAllStringFunc(arg, func(ref string) string {
+			m := reference.FindStringSubmatch(ref)
+			v, ok := params[m[1]]
+			if !ok {
+				missing = m[1]
+				return ref
+			}
+			return scalar(v)
+		})
+		if missing != "" {
+			return nil, fmt.Errorf("the command names the parameter %s, which the action does not declare", missing)
+		}
+		out = append(out, arg)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("the command is empty")
+	}
+	return out, nil
+}
+
+func scalar(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	raw, _ := json.Marshal(v)
+	return string(raw)
+}
+
+// reachable tells whether the API server of a binding answers /readyz.
+func reachable(ctx context.Context, src bindingSource) bool {
+	var keys map[string][]byte
+	if src.keys != nil {
+		keys = src.keys
+	} else if k, err := readKeys(src.dir); err == nil {
+		keys = k
+	}
+	server := strings.TrimSpace(string(keys["server"]))
+	if server == "" {
+		return false
+	}
+	client, err := httpClient(keys)
+	if err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(server, "/")+"/readyz", nil)
+	if err != nil {
+		return false
+	}
+	if token := strings.TrimSpace(string(keys["token"])); token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}
+
+func httpClient(keys map[string][]byte) (*http.Client, error) {
+	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	if ca := keys["ca.crt"]; len(ca) > 0 {
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(ca) {
+			return nil, fmt.Errorf("ca.crt holds no certificate")
+		}
+		cfg.RootCAs = pool
+	}
+	return &http.Client{Transport: &http.Transport{TLSClientConfig: cfg}, Timeout: 30 * time.Second}, nil
+}

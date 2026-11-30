@@ -59,3 +59,40 @@ It exits 1 when the plan cannot run, naming each problem: an action, runtime or 
 declare, a step that binds too little or a binding of another format, a parameter the action lacks or of the wrong
 type, a binding used before the step that provides it, or a mode's rule broken (a `fresh` target takes a name of its
 own and freezes nothing; an `adopt` target takes the source's).
+
+## Run a switchover
+
+`switchover run` takes the plan's phases in order, up to `--until` (`verify` by default), in a private directory on an
+encrypted disk that you name with `--in`:
+
+```shell
+yoink --offline switchover run --plan <plan>.yaml --plan <actions>.yaml --in <private dir> \
+  --bind <binding>=<directory of key files>... [--until precheck]
+```
+
+- **Action steps** run in their runtime's image as the platform runs a step: a read-only root, every capability
+  dropped but the runtime's, the runtime's files read-only at their mount path, the step's work directory at `/work`
+  (its outputs in `/work/out`, its record for the undo in `/work/record.json`), a private `/tmp`, and each binding's
+  keys at `/bindings/<name>` with its format's environment variables. A step reaches no network unless it names one
+  (`network: default` or an engine network).
+- **Outputs**: a plain output goes into the journal; a binding output becomes the plan binding that names it as `from`;
+  a secret output stays in the program's memory only and is removed from the disk.
+- **Journal**: `switchover.json` in `--in` records every step, attempt, exit code, output and confirmation. Each step's
+  output goes to `logs/<phase>-<n>-<step>.log`.
+- **Resume**: run again with the same `--in`. A finished step never runs again. A step the program was interrupted in
+  runs its action's `check` (exit 0: done); without one it runs again if the action is `idempotent`, and otherwise the
+  run stops until you say what happened with `--resolve <phase>.<step>=done` or `=redo`. Bindings that came from a
+  secret output are gone with the program: give them again with `--bind`.
+- **One plan per run**: the journal pins the plan's digest. A plan that changed in a phase the run started is refused;
+  one that changed only in phases it has not started needs `--accept-plan-change`.
+- **One run per cluster**: the run holds a Lease `yoink-switchover` in the namespace `--lease-namespace` (default
+  `kube-system`) of each cluster whose API binding it has, with the person's identity; a second run is refused and told
+  who holds it. The run gives the Leases back when it ends.
+- **Confirmations**: a `confirm` step, a step's `confirm: before|after`, and three built-in points (before the first
+  step of `freeze`, before every procedure step of the action `release`, and before `retire` or `discard`) print
+  their message and the outputs they name, and wait for the phrase (the run's ID unless the step sets one). A tool that
+  drives the run gives it ahead with `--confirm <phase>.<step>=<phrase>`. The journal records who confirmed and when.
+
+`switchover status --in <dir>` prints the run's journal. `switchover rollback --plan ... --in <dir>` takes back what
+ran, newest first, through each action's `undo` (a step without one is left as it is and reported), then runs the
+plan's `rollback` steps; a rolled-back run does not run again.

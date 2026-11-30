@@ -1,0 +1,392 @@
+package switchover
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	v1alpha2 "github.com/Yoink-Backup/yoink/internal/api/v1alpha2"
+	"github.com/Yoink-Backup/yoink/internal/replay"
+)
+
+// fakeEngine runs the engine tests' actions in process: each container's entrypoint names a fake program that reads
+// and writes the host directories mounted into it, as the stock shell image's scripts would.
+type fakeEngine struct {
+	mu    sync.Mutex
+	calls []string
+	// exit codes of the check program by step, 0 by default
+	checks map[string]int
+}
+
+func (f *fakeEngine) Pull(context.Context, string) error { return nil }
+func (f *fakeEngine) Load(context.Context, string, string, string) (string, error) {
+	return "", errors.New("no bundles here")
+}
+func (f *fakeEngine) CreateNetwork(context.Context, string, bool) error   { return nil }
+func (f *fakeEngine) RemoveNetwork(context.Context, string) error         { return nil }
+func (f *fakeEngine) Start(context.Context, replay.Container) error       { return nil }
+func (f *fakeEngine) Exec(context.Context, string, []string) (int, error) { return 0, nil }
+func (f *fakeEngine) Running(context.Context, string) (bool, error)       { return false, nil }
+func (f *fakeEngine) Logs(context.Context, string) string                 { return "" }
+func (f *fakeEngine) Remove(context.Context, string) error                { return nil }
+func (f *fakeEngine) called(prefix string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+func (f *fakeEngine) Run(_ context.Context, c replay.Container, _ io.Reader, stdout, _ io.Writer) (int, error) {
+	mounts := map[string]string{}
+	for _, m := range c.Mounts {
+		mounts[m.Target] = m.Source
+	}
+	if c.Security == nil || c.Security.ReadOnlyRootFilesystem == nil || !*c.Security.ReadOnlyRootFilesystem {
+		return 1, errors.New("a step runs with a read-only root")
+	}
+	name := c.Args[0]
+	f.mu.Lock()
+	f.calls = append(f.calls, filepath.Base(c.Entrypoint)+" "+name)
+	f.mu.Unlock()
+	work := mounts["/work"]
+	switch filepath.Base(c.Entrypoint) {
+	case "act":
+		fmt.Fprintf(stdout, "acting %s\n", name)
+		if err := os.WriteFile(filepath.Join(work, "record.json"), []byte(`{"did":"`+name+`"}`), 0o600); err != nil {
+			return 1, err
+		}
+		if err := os.WriteFile(filepath.Join(work, "out", "summary"), []byte("did "+name), 0o600); err != nil {
+			return 1, err
+		}
+		if len(c.Args) > 1 && c.Args[1] == "kubeconfig" {
+			api := filepath.Join(work, "out", "api")
+			if err := os.MkdirAll(api, 0o700); err != nil {
+				return 1, err
+			}
+			for k, v := range map[string]string{"server": "https://target.example.com", "token": "secret-token"} {
+				if err := os.WriteFile(filepath.Join(api, k), []byte(v), 0o600); err != nil {
+					return 1, err
+				}
+			}
+		}
+		if src := mounts["/bindings/api"]; src != "" {
+			server, err := os.ReadFile(filepath.Join(src, "server"))
+			if err != nil || string(server) != "https://target.example.com" {
+				return 1, fmt.Errorf("the binding api holds no server: %v", err)
+			}
+		}
+		return 0, nil
+	case "check":
+		return f.checks[name], nil
+	case "undo":
+		if _, err := os.Stat(filepath.Join(work, "record.json")); err != nil {
+			return 1, errors.New("no record to undo from")
+		}
+		return 0, nil
+	}
+	return 127, fmt.Errorf("no program %s", c.Entrypoint)
+}
+
+const enginePlan = `
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ClusterBackupRuntime
+metadata: {name: shell}
+spec:
+  image:
+    platform: linux/amd64
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000002
+    sources: [{registry: docker.io/library/busybox}]
+  files:
+    mountPath: /procedure
+    items:
+      helper.sh: "true"
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ClusterBindingFormat
+metadata: {name: kubernetes-api}
+spec: {}
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverAction
+metadata: {name: kubeconfig}
+spec:
+  runtimeRef: {kind: ClusterBackupRuntime, name: shell}
+  run: {exec: [/act, kubeconfig, kubeconfig]}
+  check: {exec: [/check, kubeconfig]}
+  outputs:
+    - {name: api, path: /work/out/api, binding: true, secret: true}
+    - {name: summary, path: /work/out/summary}
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverAction
+metadata: {name: touch}
+spec:
+  runtimeRef: {kind: ClusterBackupRuntime, name: shell}
+  parameters:
+    what: {type: string}
+    also: {type: list, default: []}
+  bindings:
+    api: {formatRef: kubernetes-api}
+  run: {exec: [/act, '$(parameters.what)', '$(parameters.also[*])']}
+  undo: {exec: [/undo, '$(parameters.what)']}
+  idempotent: true
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverAction
+metadata: {name: once}
+spec:
+  runtimeRef: {kind: ClusterBackupRuntime, name: shell}
+  bindings:
+    api: {formatRef: kubernetes-api}
+  run: {exec: [/act, once]}
+  undo: {exec: [/undo, once]}
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverPlan
+metadata: {name: engine}
+spec:
+  mode: fresh
+  source: {cluster: a}
+  target: {cluster: b, apiBinding: targetApi}
+  repositories: [{site: s, bucket: region-a/b}]
+  bindings:
+    - {name: targetApi, formatRef: kubernetes-api, from: {phase: provision, step: kubeconfig, output: api}}
+  phases:
+    provision:
+      steps:
+        - {name: kubeconfig, type: action, actionRef: kubeconfig}
+        - {name: first, type: action, actionRef: touch, with: {what: first, also: [x, y]}, bind: {api: targetApi}}
+    restore:
+      steps:
+        - {name: second, type: action, actionRef: once, bind: {api: targetApi}, confirm: before}
+    precheck:
+      steps:
+        - {name: third, type: action, actionRef: touch, with: {what: third}, bind: {api: targetApi}}
+    activate:
+      steps:
+        - {name: go, type: confirm, message: 'Move the traffic?', show: [kubeconfig.summary]}
+    verify:
+      steps:
+        - {name: fourth, type: action, actionRef: touch, with: {what: fourth}, bind: {api: targetApi}}
+`
+
+type person struct{ asked []string }
+
+func (p *person) Confirm(ref, message string, show []string, phrase string) (string, error) {
+	p.asked = append(p.asked, ref+": "+message+" "+strings.Join(show, ","))
+	return "a person", nil
+}
+
+func engineBundle(t *testing.T, plan string) *Bundle {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "plan.yaml")
+	if err := os.WriteFile(path, []byte(plan), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b, err := Load([]string{path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if problems := Validate(b); len(problems) > 0 {
+		t.Fatalf("the test plan: %v", problems)
+	}
+	return b
+}
+
+func open(t *testing.T, b *Bundle, dir string, f *fakeEngine, p *person, mutate func(*Options)) *Engine {
+	t.Helper()
+	o := Options{Bundle: b, Dir: dir, Engine: f, Confirm: p, Person: "a person", Now: func() time.Time { return time.Date(2027, 1, 14, 9, 15, 0, 0, time.UTC) }}
+	if mutate != nil {
+		mutate(&o)
+	}
+	e, err := Open(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func TestARunTakesEveryPhaseAndRecordsItsStepsOutputsAndConfirmations(t *testing.T) {
+	b, f, p, dir := engineBundle(t, enginePlan), &fakeEngine{}, &person{}, t.TempDir()
+	e := open(t, b, dir, f, p, nil)
+	if err := e.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	j, err := ReadJournal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j.Outcome != Succeeded || len(j.Phases) != 5 || j.Plan.Digest != b.Digest {
+		t.Fatalf("journal: %+v", j)
+	}
+	if got := j.Phases[0].Steps[0].Outputs["summary"]; got != "did kubeconfig" {
+		t.Fatalf("output summary %q", got)
+	}
+	if _, kept := j.Phases[0].Steps[0].Outputs["api"]; kept {
+		t.Fatal("a secret output is in the journal")
+	}
+	if _, err := os.Stat(filepath.Join(e.StepDir(StepRef{"provision", "kubeconfig"}), "work", "out", "api")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a secret output stayed on the disk: %v", err)
+	}
+	if f.called("act first") != 1 || !slices.Contains(f.calls, "act first") {
+		t.Fatalf("calls %v", f.calls)
+	}
+	// the confirmation before the step and the confirm step, each recorded with who and the phrase
+	if len(p.asked) != 2 || !strings.Contains(p.asked[1], "Move the traffic? kubeconfig.summary: did kubeconfig") {
+		t.Fatalf("asked %v", p.asked)
+	}
+	if c := j.Phases[1].Steps[0].Confirmation; len(c) != 1 || c[0].By != "a person" || c[0].Phrase != j.ID || c[0].Point != "before" {
+		t.Fatalf("confirmation %+v", c)
+	}
+	// a finished run runs nothing again
+	if err := open(t, b, dir, f, p, nil).Run(context.Background()); err != nil || f.called("act") != 5 {
+		t.Fatalf("a second run: %v, calls %v", err, f.calls)
+	}
+}
+
+// The program killed at every step boundary resumes with the same directory: a step that finished is never run
+// again, an interrupted step runs again only if its action says it may (idempotent) or its check says it is not
+// done, and one that can do neither waits for the person's word.
+func TestARunKilledAtEveryStepBoundaryResumes(t *testing.T) {
+	b := engineBundle(t, enginePlan)
+	var boundaries []string
+	{
+		f, dir := &fakeEngine{}, t.TempDir()
+		e := open(t, b, dir, f, &person{}, func(o *Options) { o.Hook = func(at string) error { boundaries = append(boundaries, at); return nil } })
+		if err := e.Run(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(boundaries) != 10 {
+		t.Fatalf("boundaries %v", boundaries)
+	}
+	for _, at := range boundaries {
+		t.Run(at, func(t *testing.T) {
+			f, dir, p := &fakeEngine{checks: map[string]int{"kubeconfig": 1}}, t.TempDir(), &person{}
+			e := open(t, b, dir, f, p, func(o *Options) {
+				o.Hook = func(h string) error {
+					if h == at {
+						return errors.New("killed")
+					}
+					return nil
+				}
+			})
+			if err := e.Run(context.Background()); !errors.Is(err, errInterrupted) {
+				t.Fatalf("the first run: %v", err)
+			}
+			before := slices.Clone(f.calls)
+			// the secret binding a finished step made is gone with the program: the person gives it again
+			given := func(o *Options) { o.Bind = map[string]string{"targetApi": apiKeys(t)} }
+			e = open(t, b, dir, f, p, given)
+			err := e.Run(context.Background())
+			if at == "started:restore.second" || at == "done:restore.second" {
+				if err == nil || !strings.Contains(err.Error(), "--resolve restore.second=done or =redo") {
+					t.Fatalf("an interrupted step that can neither check nor repeat: %v", err)
+				}
+				resolution := map[string]string{"started:restore.second": "redo", "done:restore.second": "done"}[at]
+				e = open(t, b, dir, f, p, func(o *Options) { given(o); o.Resolve = map[string]string{"restore.second": resolution} })
+				err = e.Run(context.Background())
+			}
+			if err != nil {
+				t.Fatalf("the resumed run: %v (calls before %v, after %v)", err, before, f.calls)
+			}
+			j, _ := ReadJournal(dir)
+			if j.Outcome != Succeeded {
+				t.Fatalf("outcome %s", j.Outcome)
+			}
+			if n := f.called("act once"); n != 1 && !(at == "started:restore.second" && n == 2) {
+				t.Fatalf("the step that may not repeat ran %d times", n)
+			}
+		})
+	}
+}
+
+func TestARollbackUndoesNewestFirstAndEndsTheRun(t *testing.T) {
+	b, f, p, dir := engineBundle(t, enginePlan), &fakeEngine{}, &person{}, t.TempDir()
+	if err := open(t, b, dir, f, p, func(o *Options) { o.Until = "precheck" }).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	j, _ := ReadJournal(dir)
+	if j.Outcome != Stopped || len(j.Phases) != 3 {
+		t.Fatalf("--until precheck: %s, %d phases", j.Outcome, len(j.Phases))
+	}
+	f.calls = nil
+	if err := open(t, b, dir, f, p, func(o *Options) { o.Bind = map[string]string{"targetApi": apiKeys(t)} }).Rollback(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"undo third", "undo once", "undo first"}; !slices.Equal(f.calls, want) {
+		t.Fatalf("undo order %v, want %v", f.calls, want)
+	}
+	j, _ = ReadJournal(dir)
+	if j.Outcome != RolledBack || !slices.Equal(j.Rolled, []string{"precheck.third", "restore.second", "provision.first"}) {
+		t.Fatalf("journal %s %v", j.Outcome, j.Rolled)
+	}
+	if err := open(t, b, dir, f, p, nil).Run(context.Background()); err == nil || !strings.Contains(err.Error(), "rolled back") {
+		t.Fatalf("a run after the rollback: %v", err)
+	}
+}
+
+func TestAChangedPlanIsRefusedUnlessOnlyUnstartedPhasesChanged(t *testing.T) {
+	b, f, p, dir := engineBundle(t, enginePlan), &fakeEngine{}, &person{}, t.TempDir()
+	if err := open(t, b, dir, f, p, func(o *Options) { o.Until = "restore" }).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	started := engineBundle(t, strings.Replace(enginePlan, "with: {what: first, also: [x, y]}", "with: {what: first}", 1))
+	if _, err := Open(Options{Bundle: started, Dir: dir, Engine: f}); err == nil || !strings.Contains(err.Error(), "changed in the phase provision, which the run") {
+		t.Fatalf("a change in a started phase: %v", err)
+	}
+	later := engineBundle(t, strings.Replace(enginePlan, "with: {what: fourth}", "with: {what: fifth}", 1))
+	if _, err := Open(Options{Bundle: later, Dir: dir, Engine: f}); err == nil || !strings.Contains(err.Error(), "--accept-plan-change") {
+		t.Fatalf("a change in an unstarted phase: %v", err)
+	}
+	e, err := Open(Options{Bundle: later, Dir: dir, Engine: f, Confirm: p, AcceptPlanChange: true, Bind: map[string]string{"targetApi": apiKeys(t)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Run(context.Background()); err != nil || f.called("act fifth") != 1 {
+		t.Fatalf("the run with the accepted plan: %v, %v", err, f.calls)
+	}
+}
+
+func TestParametersExpandIntoTheCommand(t *testing.T) {
+	got, err := expand(toExec("/x", "--a=$(parameters.a)", "$(parameters.l[*])", "$(parameters.o)"), map[string]any{
+		"a": "one", "l": []any{"two", 3.0}, "o": map[string]any{"k": true},
+	})
+	if err != nil || !slices.Equal(got, []string{"/x", "--a=one", "two", "3", `{"k":true}`}) {
+		t.Fatalf("%q %v", got, err)
+	}
+	if _, err := expand(toExec("$(parameters.absent)"), map[string]any{}); err == nil {
+		t.Fatal("an undeclared parameter expanded")
+	}
+}
+
+func toExec(args ...string) []v1alpha2.StringUpTo8192 {
+	out := make([]v1alpha2.StringUpTo8192, len(args))
+	for i, a := range args {
+		out[i] = v1alpha2.StringUpTo8192(a)
+	}
+	return out
+}
+
+// apiKeys is a directory of the target's API binding as a person gives it with --bind.
+func apiKeys(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "server"), []byte("https://target.example.com"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}

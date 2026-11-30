@@ -17,8 +17,8 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/runtimebundle"
 )
 
-// runtimeImage is what a replay reads of a runtime declaration's image.
-type runtimeImage struct {
+// RuntimeImage is what a replay reads of a runtime declaration's image.
+type RuntimeImage struct {
 	Digest   string `json:"digest"`
 	Platform string `json:"platform"`
 	Sources  []struct {
@@ -26,18 +26,15 @@ type runtimeImage struct {
 	} `json:"sources"`
 }
 
-// image is the engine's reference of the runtime image with digest, which a step or service runs: first a verified
-// copy from the retained recovery bundle (each --bundle in order, through runtimebundle.StageArchive as
-// `--offline stage-runtime --format oci-archive` stages it), then a pull from each registry the runtime declares, by
-// digest, which the engine checks.
+// image is the engine's reference of the runtime image with digest, which a step or service runs (ResolveImage).
 func (r *run) image(ctx context.Context, digest string) (string, error) {
 	if ref, ok := r.images[digest]; ok {
 		return ref, nil
 	}
-	var decl *runtimeImage
+	var decl *RuntimeImage
 	for _, rt := range r.runtimes {
 		var spec struct {
-			Image runtimeImage `json:"image"`
+			Image RuntimeImage `json:"image"`
 		}
 		if rt == nil || api.Decode(rt.Object, &spec, "spec") != nil || spec.Image.Digest != digest {
 			continue
@@ -48,28 +45,40 @@ func (r *run) image(ctx context.Context, digest string) (string, error) {
 	if decl == nil {
 		return "", fmt.Errorf("no runtime declares the image %s", digest)
 	}
+	ref, err := ResolveImage(ctx, r.o.Engine, r.o.Bundles, filepath.Join(r.dir, "images"), r.o.Out, *decl)
+	if err != nil {
+		return "", err
+	}
+	r.images[digest] = ref
+	return ref, nil
+}
+
+// ResolveImage is the engine's reference of a runtime's image: first a verified copy from the retained recovery
+// bundle (each of bundles in order, through runtimebundle.StageArchive as `--offline stage-runtime --format
+// oci-archive` stages it, in a scratch directory below dir), then a pull from each registry the runtime declares, by
+// digest, which the engine checks.
+func ResolveImage(ctx context.Context, engine Engine, bundles []string, dir string, out io.Writer, decl RuntimeImage) (string, error) {
+	digest := decl.Digest
 	var tried []string
-	for i, layout := range r.o.Bundles {
-		ref, err := r.loadBundle(ctx, layout, *decl)
+	for i, layout := range bundles {
+		ref, err := loadBundle(ctx, engine, layout, dir, decl)
 		if err == nil {
-			fmt.Fprintf(r.o.Out, "image %s from the recovery bundle %d, verified\n", digest, i+1)
-			r.images[digest] = ref
+			fmt.Fprintf(out, "image %s from the recovery bundle %d, verified\n", digest, i+1)
 			return ref, nil
 		}
 		tried = append(tried, fmt.Sprintf("bundle %s: %v", layout, err))
-		fmt.Fprintf(r.o.Out, "image %s is not in the recovery bundle %d: %v\n", digest, i+1, err)
+		fmt.Fprintf(out, "image %s is not in the recovery bundle %d: %v\n", digest, i+1, err)
 	}
 	for _, s := range decl.Sources {
 		if s.Registry == "" {
 			continue
 		}
 		ref := s.Registry + "@" + digest
-		if err := r.o.Engine.Pull(ctx, ref); err != nil {
+		if err := engine.Pull(ctx, ref); err != nil {
 			tried = append(tried, fmt.Sprintf("registry %s: %v", s.Registry, err))
 			continue
 		}
-		fmt.Fprintf(r.o.Out, "image %s from %s\n", digest, s.Registry)
-		r.images[digest] = ref
+		fmt.Fprintf(out, "image %s from %s\n", digest, s.Registry)
 		return ref, nil
 	}
 	if len(tried) == 0 {
@@ -81,8 +90,8 @@ func (r *run) image(ctx context.Context, digest string) (string, error) {
 // loadBundle stages a verified copy of the image from one bundle layout (runtimebundle.Stage, as
 // `--offline stage-runtime` does) and loads it into the engine as an archive that holds both the OCI layout and
 // docker's manifest.json, which docker's own loader reads and podman's takes alike.
-func (r *run) loadBundle(ctx context.Context, layout string, decl runtimeImage) (string, error) {
-	staged, err := runtimebundle.Stage(ctx, layout, decl.Digest, decl.Platform, filepath.Join(r.dir, "images"))
+func loadBundle(ctx context.Context, engine Engine, layout, dir string, decl RuntimeImage) (string, error) {
+	staged, err := runtimebundle.Stage(ctx, layout, decl.Digest, decl.Platform, dir)
 	if err != nil {
 		return "", err
 	}
@@ -92,7 +101,7 @@ func (r *run) loadBundle(ctx context.Context, layout string, decl runtimeImage) 
 		return "", err
 	}
 	defer os.Remove(archive)
-	return r.o.Engine.Load(ctx, archive, decl.Digest, config)
+	return engine.Load(ctx, archive, decl.Digest, config)
 }
 
 // imageArchive writes image.tar of a staged layout beside it: the layout's files and docker's manifest.json, which
