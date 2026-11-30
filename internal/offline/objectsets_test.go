@@ -17,6 +17,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/offline"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
 	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
@@ -218,5 +219,24 @@ func TestAChunkedPointRestoresOfflineAsAnArchiveOfItsFiles(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("the archive does not hold the reassembled file")
+	}
+}
+
+// A refused read names the operation and the bucket that refused it, not only the copy being restored: a restore key
+// without the objects repository's version listing failed in "run ... from <repository>: 403 AccessDenied", which sent
+// the operator to the wrong bucket.
+func TestARefusedReadNamesItsOperationAndBucket(t *testing.T) {
+	body := bytes.Repeat([]byte("a snapshot's state, "), 200_000)
+	f := setup(t)
+	chunkedRun(t, f, "region-b", "raft.snap", body)
+	f.srv.Buckets["objects-region-b"].Policy["restore"] = []string{s3test.Get, s3test.List, s3test.GetVersion}
+	args := []string{"restore", "registry/blobs", "--bucket", "region-b/repo-region-b", "--object-bucket", "region-b/objects-region-b", "--verify-only"}
+	if code := offline.Main(context.Background(), withStores(args), f.env); code == 0 {
+		t.Fatal("verified without the objects repository's version listing")
+	}
+	for _, want := range []string{"ListObjectVersions", "objects-region-b", "403 AccessDenied"} {
+		if !strings.Contains(f.errOut.String(), want) {
+			t.Errorf("the error does not name %q: %s", want, f.errOut)
+		}
 	}
 }

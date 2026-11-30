@@ -1,0 +1,1 @@
+- A refused object storage request names its API action and the bucket that refused it, such as `ListObjectVersions on bucket objects`, also where its key is left out: an offline restore whose key lacks a permission on the objects repository no longer reads as a refusal of the run's own repository.
