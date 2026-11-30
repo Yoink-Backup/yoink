@@ -120,14 +120,45 @@ type runSpec struct {
 
 // RunStatus is the status of a Backup. Reason is a failed run's class in the failure catalog (internal/failure).
 type RunStatus struct {
-	Phase      string       `json:"phase,omitempty"`
-	Message    string       `json:"message,omitempty"`
-	Reason     string       `json:"reason,omitempty"`
-	Catalog    string       `json:"catalog,omitempty"`
-	Steps      []StepStatus `json:"steps,omitempty"`
-	Point      *PointStatus `json:"point,omitempty"`
-	StartedAt  *metav1.Time `json:"startedAt,omitempty"`
-	FinishedAt *metav1.Time `json:"finishedAt,omitempty"`
+	Phase   string       `json:"phase,omitempty"`
+	Message string       `json:"message,omitempty"`
+	Reason  string       `json:"reason,omitempty"`
+	Catalog string       `json:"catalog,omitempty"`
+	Steps   []StepStatus `json:"steps,omitempty"`
+	Point   *PointStatus `json:"point,omitempty"`
+	// RuntimeImages are the images of the runtimes the run's frozen catalog names: what its point needs to replay,
+	// which the recovery bundle must hold (bundle.go).
+	RuntimeImages []RuntimeImage `json:"runtimeImages,omitempty"`
+	StartedAt     *metav1.Time   `json:"startedAt,omitempty"`
+	FinishedAt    *metav1.Time   `json:"finishedAt,omitempty"`
+}
+
+// RuntimeImage is one runtime image by its pinned manifest digest and platform.
+type RuntimeImage struct {
+	Digest   string `json:"digest"`
+	Platform string `json:"platform"`
+}
+
+// runtimeImages are the images of a frozen catalog's runtimes, once each, sorted.
+func runtimeImages(raw []byte) []RuntimeImage {
+	var c struct {
+		Runtimes []struct {
+			Spec struct {
+				Image RuntimeImage `json:"image"`
+			} `json:"spec"`
+		} `json:"runtimes"`
+	}
+	if json.Unmarshal(raw, &c) != nil {
+		return nil
+	}
+	var out []RuntimeImage
+	for _, rt := range c.Runtimes {
+		if image := rt.Spec.Image; image.Digest != "" && !slices.Contains(out, image) {
+			out = append(out, image)
+		}
+	}
+	slices.SortFunc(out, func(a, b RuntimeImage) int { return strings.Compare(a.Digest+a.Platform, b.Digest+b.Platform) })
+	return out
 }
 
 // PointStatus names the sealed point: its ID (the manifest's SHA-256, what a Restore's recoveryPointRef names), the
@@ -397,6 +428,7 @@ func (r *Runner) catalog(ctx context.Context, backup *unstructured.Unstructured,
 		return nil, err
 	}
 	status.Catalog = digest(raw)
+	status.RuntimeImages = runtimeImages(raw)
 	return raw, r.writeStatus(ctx, backup, *status)
 }
 

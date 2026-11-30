@@ -156,6 +156,13 @@ rewrites this file. */ -}}
 - apiGroups:
   - backup.yoink-backup.org
   resources:
+  - backupruntimes
+  - clusterbackupruntimes
+  verbs:
+  - list
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
   - clusterbackupgrants
   - clusterbindingformats
   - clusterrecoveryservices
@@ -317,6 +324,14 @@ rewrites this file. */ -}}
   - create
   - update
   - delete
+- apiGroups:
+  - ""
+  resourceNames:
+  - yoink-recovery-bundle
+  resources:
+  - configmaps
+  verbs:
+  - update
 - apiGroups:
   - ""
   resources:

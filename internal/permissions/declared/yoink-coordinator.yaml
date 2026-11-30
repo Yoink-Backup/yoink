@@ -13,6 +13,8 @@ cluster:
   - apiGroups: [backup.yoink-backup.org]
     resources: [backupprocedures, clusterbackupprocedures, backupruntimes, clusterbackupruntimes, recoverytargetprofiles, clusterrecoverytargetprofiles]
     verbs: [get]
+  # the recovery bundle's input: every runtime of the cluster (bundle.go)
+  - {apiGroups: [backup.yoink-backup.org], resources: [backupruntimes, clusterbackupruntimes], verbs: [list]}
   - {apiGroups: [backup.yoink-backup.org], resources: [clusterbackupgrants, clusterbindingformats, clusterrecoveryservices, recoveryservices], verbs: [get]}
   - {apiGroups: [""], resources: [namespaces], verbs: [get]}
   - {apiGroups: [""], resources: [serviceaccounts], verbs: [create]}
@@ -36,6 +38,8 @@ cluster:
   - {apiGroups: [apiextensions.k8s.io], resources: [customresourcedefinitions], verbs: [get]}
 namespace:
   - {apiGroups: [coordination.k8s.io], resources: [leases], verbs: [get, list, create, update, delete]}
+  # the recovery bundle's state (bundle.go)
+  - {apiGroups: [""], resources: [configmaps], verbs: [update], resourceNames: [yoink-recovery-bundle]}
   - {apiGroups: [""], resources: [secrets], verbs: [list]}
   - {apiGroups: [rbac.authorization.k8s.io], resources: [rolebindings], verbs: [get]}
   - {apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles], verbs: [bind], resourceNames: [yoink-step-claim-tickets]}

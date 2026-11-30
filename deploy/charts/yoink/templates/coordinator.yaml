@@ -201,6 +201,9 @@ spec:
             {{- range .isolationProbes }}
             - {{ printf "--isolation-probe=%s" . | quote }}
             {{- end }}
+            {{- if $.Values.recoveryBundle.enabled }}
+            - --bundle-config=/etc/yoink/bundle/config.json
+            {{- end }}
           # its metrics, among them the leader's last complete pass (yoink_coordinator_pass_timestamp_seconds)
           ports: [{name: metrics, containerPort: 9090}]
           readinessProbe: {httpGet: {path: /healthz, port: metrics}, periodSeconds: 10}
@@ -211,11 +214,39 @@ spec:
           # its audience, at the path and lifetime the legacy workers' tokens have
           volumeMounts:
             - {name: broker-token, mountPath: /var/run/secrets/backup-broker, readOnly: true}
+            {{- if $.Values.recoveryBundle.enabled }}
+            - {name: bundle-config, mountPath: /etc/yoink/bundle, readOnly: true}
+            {{- end }}
       volumes:
         - name: broker-token
           projected:
             sources:
               - serviceAccountToken: {audience: backup-broker, expirationSeconds: 3600, path: token}
+        {{- if $.Values.recoveryBundle.enabled }}
+        - {name: bundle-config, configMap: {name: yoink-recovery-bundle-config}}
+        {{- end }}
+{{- with $.Values.recoveryBundle }}
+{{- if .enabled }}
+---
+# the recovery bundle's configuration (coordinator.BundleConfig): the chart's own image is always one it keeps
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: yoink-recovery-bundle-config
+data:
+  config.json: {{ dict
+    "toolImage" (required "recoveryBundle.toolImage" .toolImage)
+    "stores" (required "recoveryBundle.stores" .stores)
+    "endpoints" (required "recoveryBundle.endpoints" .endpoints)
+    "pathStyle" .pathStyle
+    "credentialsSecret" (required "recoveryBundle.credentialsSecret" .credentialsSecret)
+    "namespace" .namespace
+    "images" (prepend .extraImages $image)
+    "imagePlatform" .imagePlatform
+    "every" .every "retryAfter" .retryAfter "relockWithin" .relockWithin "stageSize" .stageSize
+    "resources" .resources | toJson | quote }}
+{{- end }}
+{{- end }}
 {{- if $.Values.metrics.podMonitors }}
 ---
 # the coordinators' metrics for the cluster's Prometheus

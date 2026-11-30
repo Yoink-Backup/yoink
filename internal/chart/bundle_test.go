@@ -1,0 +1,58 @@
+package chart
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Yoink-Backup/yoink/internal/coordinator"
+)
+
+// With recoveryBundle, the coordinator keeps the bundle from the configuration the chart renders, which names the
+// chart's own image as one the bundle keeps, and the platform's alerts cover it.
+func TestTheChartGivesTheCoordinatorTheRecoveryBundle(t *testing.T) {
+	objects := render(t, "recoveryBundle.enabled=true", "metrics.prometheusRules=true",
+		"recoveryBundle.toolImage=registry.example/crane@sha256:"+strings.Repeat("d", 64),
+		"recoveryBundle.stores={region-a/bundles-a,region-b/bundles-b}",
+		"recoveryBundle.endpoints={region-a=https://s3.region-a.example.com,region-b=https://s3.region-b.example.com}",
+		"recoveryBundle.credentialsSecret=bundle-key")
+	deployment := named(t, objects, "Deployment", "yoink-coordinator")
+	args := dig(deployment, "spec", "template", "spec", "containers", 0, "args").([]any)
+	if !slices.Contains(args, any("--bundle-config=/etc/yoink/bundle/config.json")) {
+		t.Fatalf("coordinator args %v", args)
+	}
+	raw := dig(named(t, objects, "ConfigMap", "yoink-recovery-bundle-config"), "data", "config.json").(string)
+	var c coordinator.BundleConfig
+	if err := json.Unmarshal([]byte(raw), &c); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("the rendered configuration is refused: %v\n%s", err, raw)
+	}
+	image := dig(deployment, "spec", "template", "spec", "containers", 0, "image").(string)
+	if len(c.Images) == 0 || c.Images[0] != image || c.Every.Duration.Hours() != 24 {
+		t.Fatalf("configuration %s", raw)
+	}
+	rules := named(t, objects, "PrometheusRule", "yoink-recovery-bundle")
+	if !strings.Contains(toJSON(t, rules), "YoinkRecoveryBundlePointImagesMissing") {
+		t.Fatal("no alert for points whose images the bundle lacks")
+	}
+}
+
+func TestWithoutTheBundleTheCoordinatorKeepsNone(t *testing.T) {
+	for _, o := range render(t) {
+		if dig(o, "metadata", "name") == "yoink-recovery-bundle-config" || o["kind"] == "PrometheusRule" {
+			t.Fatalf("rendered %v without the bundle", dig(o, "metadata", "name"))
+		}
+	}
+}
+
+func toJSON(t *testing.T, o any) string {
+	t.Helper()
+	raw, err := json.Marshal(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}

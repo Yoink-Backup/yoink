@@ -588,27 +588,59 @@ blob. `bundle.json` lists them:
 
 ### Publish the bundle
 
-Run `yoink bundle` in the cluster on a schedule and after every change of a runtime, in an image that has `crane` on
-PATH (as `materialize-runtime`), with a ServiceAccount that may list `backupruntimes` and `clusterbackupruntimes`, the
-registry credentials of the runtimes' sources, and a key that may put, get and list in each bundle store:
+The coordinator keeps the bundle. Declare the stores in the chart's `recoveryBundle` values: one bucket per failure
+domain (`stores`, `<region>/<bucket>`, with their `endpoints`), a Secret of the bundle Job's namespace (`namespace`,
+default the journal) whose
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` may put, get and list in every store (`credentialsSecret`), and the image
+the bundle Job runs in (`toolImage`, by digest, with `crane` on PATH as for `materialize-runtime`). Use buckets with
+versioning and a default S3 Object Lock retention in compliance mode at least as long as the longest retention of the
+points, and no lifecycle rule that expires current versions.
+
+```yaml
+recoveryBundle:
+  enabled: true
+  toolImage: <registry>/crane@sha256:<digest>
+  stores: [region-a/<bundle bucket>, region-b/<bundle bucket>]
+  endpoints: [region-a=https://s3.region-a.example.com, region-b=https://s3.region-b.example.com]
+  credentialsSecret: <secret in the journal namespace>
+  extraImages: [<mirror>/yoink:main-<commit>@sha256:<digest>]   # further sources of the platform's image
+```
+
+The coordinator's leader starts the bundle Job in the journal namespace whenever a runtime's image or `replaces`, the
+platform's image, this configuration or the set of images that succeeded points froze changes, a day after the last
+success (`every`) and an hour after a failure (`retryAfter`). The Job installs the program into the tool image and runs
+`yoink bundle` with the cluster's runtimes, the platform's image (and `extraImages`), and every image a succeeded
+Backup froze (`Backup.status.runtimeImages`) as `--require`. It needs no ServiceAccount token. The coordinator records
+each run in the ConfigMap `yoink-recovery-bundle` of the journal (`state.json`: the bundle's directory and SHA-256, its
+images, what was missing, and per data set the frozen images the stores lack), sets the condition `RecoveryBundle` of
+each such DataSet (`False`, reason `ImagesMissing`, naming the images, which its console page shows), and serves:
+
+| Metric | Meaning |
+| --- | --- |
+| `yoink_recovery_bundle_success_timestamp_seconds` | When a bundle run last succeeded |
+| `yoink_recovery_bundle_images_missing` | Declared runtime images the last run could not pull |
+| `yoink_recovery_bundle_point_images_missing{namespace, data_set}` | Images the data set's points froze that the stores lack |
+
+With `metrics.prometheusRules` the chart adds the alerts `YoinkRecoveryBundlePointImagesMissing`,
+`YoinkRecoveryBundleImagesMissing` and `YoinkRecoveryBundleStale` (no success for two days).
+
+`yoink bundle` runs on its own too, for a hosting without the chart:
 
 ```shell
 yoink bundle --cluster staging --bucket region-a/<bundle bucket> --bucket region-b/<bundle bucket> \
   --s3-endpoint region-a=https://s3.region-a.example.com --s3-endpoint region-b=https://s3.region-b.example.com \
-  --stage-in /work
+  --stage-in /work [--runtimes runtimes.json] [--require <digest>=<platform>]... [--summary summary.json]
 ```
 
-Use one bucket per failure domain, with versioning and a default S3 Object Lock retention in compliance mode at least
-as long as the longest retention of the points, and no lifecycle rule that expires current versions. Every blob lies
-once under `blobs/sha256/<hex>`, shared by all bundles and clusters; each bundle's `bundle.json`, `index.json` and
-`oci-layout` lie under `bundles/<cluster>/<yyyymmddThhmmssZ>/`. An image goes up config and layers first and its
-manifest last, every blob before the bundle's files, so a store that holds a manifest holds its image. A run pulls only
-the images a store lacks (by their manifest) and writes a blob again when its lock ends within `--relock-within`
-(default a year), which locks the new version anew: a blob stays locked for as long as bundles name it. It writes a new
-bundle directory only when the binary or the images changed, or when the newest bundle's own lock ends within that
-window; otherwise it prints the newest one. An image no
-declared source supplies is left out of the bundle and named; the run then fails after publishing the rest. The command
-prints the bundle's `bundle.json` key and its SHA-256: record it with the recovery instructions.
+Every blob lies once under `blobs/sha256/<hex>`, shared by all bundles and clusters; each bundle's `bundle.json`,
+`index.json` and `oci-layout` lie under `bundles/<cluster>/<yyyymmddThhmmssZ>/`. An image goes up config and layers first
+and its manifest last, every blob before the bundle's files, so a store that holds a manifest holds its image. A run
+pulls only the images a store lacks (by their manifest) and writes a blob again when its lock ends within
+`--relock-within` (default a year), which locks the new version anew: a blob stays locked for as long as bundles name it.
+It writes a new bundle directory only when the binary or the images changed, or when the newest bundle's own lock ends
+within that window; otherwise it keeps the newest one. An image no declared source supplies is left out and named, as
+is a required image no store holds; the run then fails after publishing the rest. It prints the bundle's `bundle.json`
+key and its SHA-256.
 
 Add `--image <repository>[:tag]@sha256:<digest>` for every further image to keep, such as the image of the platform
 itself: its manifest is the digest the deployment pins, so a person who has only `sha256sum` and `tar` checks the

@@ -1,0 +1,279 @@
+package coordinator
+
+import (
+	"encoding/json"
+	"io"
+	"log/slog"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/bundlestore"
+	"github.com/Yoink-Backup/yoink/internal/metrics"
+
+	batch "k8s.io/api/batch/v1"
+	core "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	kruntime "k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes/fake"
+)
+
+type bundleEnv struct {
+	t        *testing.T
+	kube     *fake.Clientset
+	platform *dynfake.FakeDynamicClient
+	now      time.Time
+	reg      *metrics.Registry
+	bundler  *Bundler
+}
+
+var (
+	toolDigest  = "sha256:" + strings.Repeat("a", 64)
+	frozenImage = "sha256:" + strings.Repeat("b", 64) + "=linux/amd64"
+)
+
+func runtimeObject(kind, namespace, name, digest string) *unstructured.Unstructured {
+	return object(g, kind, namespace, name, map[string]any{"image": map[string]any{
+		"digest": digest, "platform": "linux/amd64", "sources": []any{map[string]any{"registry": "registry.example/tool"}, map[string]any{"recoveryBundle": true}},
+	}})
+}
+
+func newBundleEnv(t *testing.T) *bundleEnv {
+	t.Helper()
+	succeeded := object(g, "Backup", "shop", "orders-1", map[string]any{"dataSetRef": map[string]any{"name": "orders"}})
+	succeeded.Object["status"] = map[string]any{"phase": PhaseSucceeded, "runtimeImages": []any{
+		map[string]any{"digest": "sha256:" + strings.Repeat("b", 64), "platform": "linux/amd64"},
+	}}
+	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
+		Backups: "BackupList", Runtimes: "ClusterBackupRuntimeList", NamespacedRuntimes: "BackupRuntimeList", api.DataSets: "DataSetList",
+	}, runtimeObject("ClusterBackupRuntime", "", "postgres", toolDigest), succeeded)
+	e := &bundleEnv{t: t, kube: fake.NewClientset(), platform: platform, now: time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC), reg: &metrics.Registry{}}
+	e.bundler = &Bundler{
+		Runner: &Runner{Cluster: "east", Kube: coordinatorAPI.Kube(e.kube), Platform: coordinatorAPI.Dynamic(e.platform), Journal: testJournal,
+			PlatformImage: "registry.example/yoink@sha256:" + strings.Repeat("c", 64), Now: func() time.Time { return e.now },
+			Log: slog.New(slog.NewTextHandler(io.Discard, nil))},
+		Config: BundleConfig{ToolImage: "registry.example/crane@sha256:" + strings.Repeat("d", 64), Stores: []string{"region-a/bundles-a", "region-b/bundles-b"},
+			Endpoints: []string{"region-a=https://s3.region-a.example.com", "region-b=https://s3.region-b.example.com"}, CredentialsSecret: "bundle-key",
+			Images: []string{"registry.example/yoink@sha256:" + strings.Repeat("c", 64)}, ImagePlatform: "linux/amd64"},
+		Metrics: NewBundleMetrics(e.reg),
+	}
+	return e
+}
+
+func (e *bundleEnv) pass() {
+	e.t.Helper()
+	if err := e.bundler.Pass(e.t.Context()); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *bundleEnv) jobs() []batch.Job {
+	list, err := e.kube.BatchV1().Jobs(testJournal).List(e.t.Context(), metav1.ListOptions{})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return list.Items
+}
+
+func (e *bundleEnv) state() bundlestore.State {
+	s, err := e.bundler.state(e.t.Context())
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return s
+}
+
+// end ends the bundle Job with a Pod whose bundle container left the summary as its termination message.
+func (e *bundleEnv) end(job batch.Job, succeeded bool, summary bundlestore.Summary) {
+	e.t.Helper()
+	raw, _ := json.Marshal(summary)
+	code := int32(0)
+	if succeeded {
+		job.Status.Succeeded = 1
+	} else {
+		job.Status.Failed, code = 1, 1
+	}
+	if _, err := e.kube.BatchV1().Jobs(testJournal).UpdateStatus(e.t.Context(), &job, metav1.UpdateOptions{}); err != nil {
+		e.t.Fatal(err)
+	}
+	pod := &core.Pod{ObjectMeta: metav1.ObjectMeta{Name: job.Name + "-x", Namespace: testJournal, Labels: map[string]string{"batch.kubernetes.io/job-name": job.Name}},
+		Status: core.PodStatus{ContainerStatuses: []core.ContainerStatus{{Name: "bundle", State: core.ContainerState{Terminated: &core.ContainerStateTerminated{ExitCode: code, Message: string(raw)}}}}}}
+	if _, err := e.kube.CoreV1().Pods(testJournal).Create(e.t.Context(), pod, metav1.CreateOptions{}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func TestTheBundleJobRunsTheProgramInTheToolImageWithTheRuntimesAndTheImagesPointsNeed(t *testing.T) {
+	e := newBundleEnv(t)
+	e.pass()
+	jobs := e.jobs()
+	if len(jobs) != 1 {
+		t.Fatalf("%d bundle Jobs, want 1", len(jobs))
+	}
+	spec := jobs[0].Spec.Template.Spec
+	if spec.InitContainers[0].Image != e.bundler.PlatformImage || spec.Containers[0].Image != e.bundler.Config.ToolImage ||
+		*spec.AutomountServiceAccountToken {
+		t.Fatalf("pod %+v", spec)
+	}
+	args := strings.Join(spec.Containers[0].Args, " ")
+	for _, want := range []string{"bundle --cluster east --runtimes /plan/runtimes.json", "--bucket region-a/bundles-a --bucket region-b/bundles-b",
+		"--s3-endpoint region-a=https://s3.region-a.example.com", "--image registry.example/yoink@", "--require " + frozenImage,
+		"--summary /dev/termination-log"} {
+		if !strings.Contains(args, want) {
+			t.Fatalf("args %q lack %q", args, want)
+		}
+	}
+	cm, err := e.kube.CoreV1().ConfigMaps(testJournal).Get(t.Context(), jobs[0].Name, metav1.GetOptions{})
+	if err != nil || !strings.Contains(cm.Data["runtimes.json"], toolDigest) {
+		t.Fatalf("runtimes ConfigMap %+v, %v", cm, err)
+	}
+	// while it runs, nothing new starts
+	e.now = e.now.Add(time.Minute)
+	e.pass()
+	if len(e.jobs()) != 1 {
+		t.Fatal("a second Job started while the first runs")
+	}
+}
+
+func TestAnEndedRunIsRecordedAndTheNextRunsOnlyOnAChangeOrWhenDue(t *testing.T) {
+	e := newBundleEnv(t)
+	e.pass()
+	first := e.jobs()[0]
+	e.end(first, true, bundlestore.NewSummary("bundles/east/20261130T120000Z/", "sha256:"+strings.Repeat("f", 64), 2, nil, []string{frozenImage}))
+	e.now = e.now.Add(time.Minute)
+	e.pass()
+	s := e.state()
+	if !s.Succeeded || s.SucceededAt == nil || s.Summary == nil || s.Summary.Images != 2 || !slices.Equal(s.Needed["shop/orders"], []string{frozenImage}) {
+		t.Fatalf("state %+v", s)
+	}
+	if v, _ := e.bundler.Metrics.PointMissing.Value(map[string]string{"namespace": "shop", "data_set": "orders"}); v != 1 {
+		t.Fatalf("point images missing = %v, want 1", v)
+	}
+	if v, _ := e.bundler.Metrics.Succeeded.Value(nil); v != float64(e.now.Unix()) {
+		t.Fatalf("success timestamp = %v", v)
+	}
+	if len(e.jobs()) != 1 {
+		t.Fatal("a run started though nothing changed")
+	}
+	// a changed runtime starts a run at once
+	changed := runtimeObject("ClusterBackupRuntime", "", "postgres", "sha256:"+strings.Repeat("9", 64))
+	if _, err := e.platform.Resource(Runtimes).Update(t.Context(), changed, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	e.pass()
+	if len(e.jobs()) != 2 {
+		t.Fatalf("%d Jobs after a runtime changed, want 2", len(e.jobs()))
+	}
+	second := e.jobs()[1]
+	if second.Name == first.Name {
+		second = e.jobs()[0]
+	}
+	// a failed run waits RetryAfter before the next, and a day passes before a due one while nothing changes
+	e.end(second, false, bundlestore.NewSummary("bundles/east/20261130T120100Z/", "sha256:"+strings.Repeat("e", 64), 2, []string{"x"}, nil))
+	e.now = e.now.Add(time.Minute)
+	e.pass()
+	if s := e.state(); s.Succeeded || s.Message == "" || len(e.jobs()) != 2 {
+		t.Fatalf("after a failure: state %+v, %d Jobs", s, len(e.jobs()))
+	}
+	e.now = e.now.Add(time.Hour)
+	e.pass()
+	if len(e.jobs()) != 3 {
+		t.Fatalf("%d Jobs an hour after a failure, want 3", len(e.jobs()))
+	}
+}
+
+func TestASucceededBundleRunsAgainADayLater(t *testing.T) {
+	e := newBundleEnv(t)
+	e.pass()
+	e.end(e.jobs()[0], true, bundlestore.NewSummary("bundles/east/20261130T120000Z/", "sha256:"+strings.Repeat("f", 64), 2, nil, nil))
+	e.pass()
+	e.now = e.now.Add(23 * time.Hour)
+	e.pass()
+	if len(e.jobs()) != 1 {
+		t.Fatal("a run started before a day passed")
+	}
+	e.now = e.now.Add(2 * time.Hour)
+	e.pass()
+	if len(e.jobs()) != 2 {
+		t.Fatal("no run a day after the last success")
+	}
+}
+
+func TestTheBundleConfigurationIsChecked(t *testing.T) {
+	good := newBundleEnv(t).bundler.Config
+	if err := good.Validate(); err != nil {
+		t.Fatalf("a good configuration was refused: %v", err)
+	}
+	for name, change := range map[string]func(*BundleConfig){
+		"a tool image by tag":       func(c *BundleConfig) { c.ToolImage = "registry.example/crane:debug" },
+		"no store":                  func(c *BundleConfig) { c.Stores = nil },
+		"a store of no endpoint":    func(c *BundleConfig) { c.Stores = append(c.Stores, "region-c/bundles-c") },
+		"no secret":                 func(c *BundleConfig) { c.CredentialsSecret = "" },
+		"an endpoint without TLS":   func(c *BundleConfig) { c.Endpoints[0] = "region-a=http://s3.region-a.example.com" },
+		"an extra image by tag":     func(c *BundleConfig) { c.Images = []string{"registry.example/yoink:main"} },
+		"a stage size of no amount": func(c *BundleConfig) { c.StageSize = "lots" },
+	} {
+		c := good
+		c.Stores, c.Endpoints, c.Images = slices.Clone(good.Stores), slices.Clone(good.Endpoints), slices.Clone(good.Images)
+		change(&c)
+		if err := c.Validate(); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	path := t.TempDir() + "/bundle.json"
+	raw, _ := json.Marshal(good)
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := LoadBundleConfig(path); err != nil || c.ToolImage != good.ToolImage {
+		t.Fatalf("LoadBundleConfig = %+v, %v", c, err)
+	}
+}
+
+// Each data set whose points froze images says on its own status whether the bundle stores hold them, so its console
+// page and every reader of its conditions see a point the bundle cannot replay.
+func TestADataSetSaysWhetherTheBundleHoldsTheImagesItsPointsNeed(t *testing.T) {
+	e := newBundleEnv(t)
+	dataSet := object(g, "DataSet", "shop", "orders", map[string]any{})
+	if _, err := e.platform.Resource(api.DataSets).Namespace("shop").Create(t.Context(), dataSet, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	e.pass()
+	e.end(e.jobs()[0], false, bundlestore.NewSummary("bundles/east/20261130T120000Z/", "sha256:"+strings.Repeat("f", 64), 2, nil, []string{frozenImage}))
+	e.pass()
+	got, err := e.platform.Resource(api.DataSets).Namespace("shop").Get(t.Context(), "orders", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conditions, _, _ := unstructured.NestedSlice(got.Object, "status", "conditions")
+	if len(conditions) != 1 {
+		t.Fatalf("conditions %v", conditions)
+	}
+	c := conditions[0].(map[string]any)
+	if c["type"] != "RecoveryBundle" || c["status"] != "False" || c["reason"] != "ImagesMissing" || !strings.Contains(c["message"].(string), frozenImage) {
+		t.Fatalf("condition %v", c)
+	}
+}
+
+func TestTheBundleJobRunsInTheNamespaceOfItsSecret(t *testing.T) {
+	e := newBundleEnv(t)
+	e.bundler.Config.Namespace = "backup"
+	e.pass()
+	list, err := e.kube.BatchV1().Jobs("backup").List(t.Context(), metav1.ListOptions{})
+	if err != nil || len(list.Items) != 1 || list.Items[0].Spec.Template.Labels["app.kubernetes.io/name"] != "yoink-recovery-bundle" {
+		t.Fatalf("Jobs in backup: %v, %v", list, err)
+	}
+	if _, err := e.kube.CoreV1().ConfigMaps("backup").Get(t.Context(), list.Items[0].Name, metav1.GetOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	// the state stays in the journal
+	if _, err := e.kube.CoreV1().ConfigMaps(testJournal).Get(t.Context(), bundlestore.StateName, metav1.GetOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}

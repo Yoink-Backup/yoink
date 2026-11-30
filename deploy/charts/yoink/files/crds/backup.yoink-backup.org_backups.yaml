@@ -178,6 +178,27 @@ spec:
                 maxLength: 64
                 pattern: ^[A-Z][A-Za-z]*$
                 type: string
+              runtimeImages:
+                description: |-
+                  The images of the runtimes the run's frozen catalog names: what its point needs to replay, which the cluster's
+                  recovery bundle must hold.
+                items:
+                  description: BackupFrozenImage is one runtime image a run froze,
+                    by its pinned manifest digest and platform.
+                  properties:
+                    digest:
+                      pattern: ^sha256:[0-9a-f]{64}$
+                      type: string
+                    platform:
+                      maxLength: 64
+                      type: string
+                  required:
+                  - digest
+                  - platform
+                  type: object
+                maxItems: 64
+                type: array
+                x-kubernetes-list-type: atomic
               startedAt:
                 format: date-time
                 type: string

@@ -332,6 +332,39 @@ web:
 # Prometheus Operator PodMonitors for the components' metrics
 metrics:
   podMonitors: false
+  # a PrometheusRule of the platform's alerts (templates/alerts.yaml): the recovery bundle's, for a start
+  prometheusRules: false
+
+# The recovery bundle (docs/reference.md "Recovery bundles"): the coordinator's leader keeps every runtime image the
+# cluster declares and the platform's own image and program in the bundle stores, starting the bundle Job whenever a
+# runtime, the platform's image or this configuration changes, when the images earlier points froze are missing, a day
+# after its last success and an hour after a failure. Its state: the ConfigMap yoink-recovery-bundle of the journal, the
+# metrics yoink_recovery_bundle_* and the console's cluster page.
+recoveryBundle:
+  enabled: false
+  # the image the Job runs in, by digest, with crane on PATH (such as the upstream crane image's debug variant)
+  toolImage: ""
+  # one bucket per failure domain, <region>/<bucket>, each versioned with a default compliance-mode object lock at
+  # least as long as the longest retention of the points, and no lifecycle rule that expires current versions
+  stores: []
+  #  - region-a/<bundle bucket>
+  endpoints: []
+  #  - region-a=https://s3.region-a.example.com
+  pathStyle: false
+  # a Secret of the bundle Job's namespace (namespace, default the journal) with AWS_ACCESS_KEY_ID and
+  # AWS_SECRET_ACCESS_KEY that may put, get and list in every store, never delete
+  credentialsSecret: ""
+  namespace: ""
+  # further sources of the platform's image, which the bundle keeps beside the chart's own (image), and other images
+  extraImages: []
+  imagePlatform: linux/amd64
+  every: 24h
+  retryAfter: 1h
+  relockWithin: 8760h
+  stageSize: 8Gi
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 1Gi}
 
 # The procedure catalog: the administrator's runtimes, procedures, grants, binding formats, recovery services, target
 # profiles and enrollment policies, each a map from name to its complete spec (internal/api).

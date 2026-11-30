@@ -55,7 +55,7 @@ func TestTheCoordinatorRecordsOnlyCompletePasses(t *testing.T) {
 			passed := (&metrics.Registry{}).New("yoink_coordinator_pass_timestamp_seconds", "gauge", "")
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
-			coordinate(ctx, scheduler, runner, time.Hour, passed, log, nil)
+			coordinate(ctx, scheduler, runner, nil, time.Hour, passed, log, nil)
 			v, ok := passed.Value(nil)
 			if ok != tc.complete || (ok && v != float64(now.Unix())) {
 				t.Fatalf("pass time = %v (set %v), want set %v at %d", v, ok, tc.complete, now.Unix())

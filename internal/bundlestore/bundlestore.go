@@ -26,6 +26,8 @@ import (
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/runtimebundle"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // Store is one bucket that holds bundles.
@@ -286,3 +288,45 @@ func Fetch(ctx context.Context, s Store, prefix, dir, want string) (runtimebundl
 	}
 	return verified, got, nil
 }
+
+// Summary is what a bundle run reports for the platform to record: the bundle it published or kept, how many images it
+// holds, the declared images no source supplied (Missing) and the images points need that a store lacks
+// (RequiredMissing), each as <digest>=<platform>. It fits a container's termination message: each list holds at most
+// MaxListed entries, and the counts say how many there were.
+type Summary struct {
+	Prefix               string   `json:"prefix"`
+	Digest               string   `json:"digest"`
+	Images               int      `json:"images"`
+	Missing              []string `json:"missing,omitempty"`
+	MissingCount         int      `json:"missingCount,omitempty"`
+	RequiredMissing      []string `json:"requiredMissing,omitempty"`
+	RequiredMissingCount int      `json:"requiredMissingCount,omitempty"`
+}
+
+// MaxListed is how many entries a Summary lists of each kind.
+const MaxListed = 24
+
+// NewSummary is a Summary of the lists, cut to MaxListed entries each.
+func NewSummary(prefix, digest string, images int, missing, requiredMissing []string) Summary {
+	cut := func(l []string) []string { return l[:min(len(l), MaxListed)] }
+	return Summary{Prefix: prefix, Digest: digest, Images: images, Missing: cut(missing), MissingCount: len(missing),
+		RequiredMissing: cut(requiredMissing), RequiredMissingCount: len(requiredMissing)}
+}
+
+// State is what the coordinator records of the cluster's bundle in the ConfigMap StateName of its journal, under the
+// key state.json: the input of the last run it started, its Job, and the summary of the last run that ended.
+type State struct {
+	Input       string       `json:"input,omitempty"`
+	Job         string       `json:"job,omitempty"`
+	StartedAt   *metav1.Time `json:"startedAt,omitempty"`
+	EndedAt     *metav1.Time `json:"endedAt,omitempty"`
+	Succeeded   bool         `json:"succeeded"`
+	SucceededAt *metav1.Time `json:"succeededAt,omitempty"`
+	Message     string       `json:"message,omitempty"`
+	Summary     *Summary     `json:"summary,omitempty"`
+	// Needed are the images the points of each data set (<namespace>/<name>) froze that the stores lack.
+	Needed map[string][]string `json:"needed,omitempty"`
+}
+
+// StateName is the ConfigMap of the journal that holds the bundle's State.
+const StateName = "yoink-recovery-bundle"

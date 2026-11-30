@@ -52,6 +52,10 @@ func runBundle(ctx context.Context, args []string, out, diagnostics io.Writer, d
 	var extra list
 	fs.Var(&extra, "image", "a further image to keep, <repository>[:tag]@sha256:<digest>, such as the platform's own; the same digest again names another source, tried in order (repeatable)")
 	imagePlatform := fs.String("image-platform", "linux/"+runtime.GOARCH, "the platform of the --image images")
+	var required list
+	fs.Var(&required, "require", "an image a point needs, <digest>=<platform>, which every store must hold (repeatable)")
+	runtimesFile := fs.String("runtimes", "", "a JSON array of the runtimes to bundle, as the coordinator gives them (default: every runtime of the cluster)")
+	summaryFile := fs.String("summary", "", "write the run's summary (bundlestore.Summary) as JSON into this file, such as the container's termination message")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -77,7 +81,12 @@ func runBundle(ctx context.Context, args []string, out, diagnostics io.Writer, d
 		}
 		stores = append(stores, bundlestore.S3{Client: deps.client(region, addr[region].Bucket, creds), Region: region, Bucket: bucket})
 	}
-	raws, err := deps.runtimes(ctx)
+	var raws [][]byte
+	if *runtimesFile != "" {
+		raws, err = readRuntimes(*runtimesFile)
+	} else {
+		raws, err = deps.runtimes(ctx)
+	}
 	if err != nil {
 		return fmt.Errorf("the cluster's runtimes: %w", err)
 	}
@@ -110,7 +119,7 @@ func runBundle(ctx context.Context, args []string, out, diagnostics io.Writer, d
 		image, err := pullImage(ctx, dir, *parent, d, *timeout, deps.pull, diagnostics)
 		if err != nil {
 			fmt.Fprintf(diagnostics, "image %s (%s): %v\n", d.digest, d.ref(), err)
-			missing = append(missing, d.digest)
+			missing = append(missing, d.digest+"="+d.platform)
 			continue
 		}
 		b.Images = append(b.Images, image)
@@ -131,10 +140,66 @@ func runBundle(ctx context.Context, args []string, out, diagnostics io.Writer, d
 		return err
 	}
 	fmt.Fprintf(out, "%s%s %s\n", prefix, runtimebundle.BundleName, digest)
-	if len(missing) > 0 {
-		return fmt.Errorf("the bundle lacks %d of %d images that no declared source supplied: %s", len(missing), len(declared), strings.Join(missing, ", "))
+	requiredMissing, err := missingRequired(ctx, stores, b.Images, required)
+	if err != nil {
+		return err
 	}
-	return nil
+	if *summaryFile != "" {
+		raw, err := json.Marshal(bundlestore.NewSummary(prefix, digest, len(b.Images), missing, requiredMissing))
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(*summaryFile, raw, 0o600); err != nil {
+			return err
+		}
+	}
+	var failures []error
+	if len(missing) > 0 {
+		failures = append(failures, fmt.Errorf("the bundle lacks %d of %d images that no declared source supplied: %s", len(missing), len(declared), strings.Join(missing, ", ")))
+	}
+	if len(requiredMissing) > 0 {
+		failures = append(failures, fmt.Errorf("the stores lack %d image(s) that points need: %s", len(requiredMissing), strings.Join(requiredMissing, ", ")))
+	}
+	return errors.Join(failures...)
+}
+
+// readRuntimes reads a JSON array of runtime declarations.
+func readRuntimes(path string) ([][]byte, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal(data, &items); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	raws := make([][]byte, len(items))
+	for i, item := range items {
+		raws[i] = item
+	}
+	return raws, nil
+}
+
+// missingRequired are the required images (<digest>=<platform>) that neither the bundle holds nor every store.
+func missingRequired(ctx context.Context, stores []bundlestore.Store, held []runtimebundle.BundleImage, required []string) ([]string, error) {
+	var missing []string
+	for _, r := range required {
+		digest, platform, ok := strings.Cut(r, "=")
+		if !ok || !strings.HasPrefix(digest, "sha256:") || platform == "" {
+			return nil, fmt.Errorf("--require %q is no <digest>=<platform>", r)
+		}
+		if slices.ContainsFunc(held, func(i runtimebundle.BundleImage) bool { return i.Digest == digest && i.Platform == platform }) {
+			continue
+		}
+		fresh, err := bundlestore.ImageFresh(ctx, stores, digest, time.Time{}, 0)
+		if err != nil {
+			return nil, err
+		}
+		if !fresh && !slices.Contains(missing, r) {
+			missing = append(missing, r)
+		}
+	}
+	return missing, nil
 }
 
 // declaredImage is one image the bundle keeps: its digest, platform and registries in the order they are tried.

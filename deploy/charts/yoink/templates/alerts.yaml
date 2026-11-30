@@ -1,0 +1,35 @@
+{{- /*
+The platform's alerts (metrics.prometheusRules) for the cluster's Prometheus. The recovery bundle's: the coordinator's
+leader serves its state (internal/coordinator bundle.go), so each takes the maximum over the coordinators.
+*/ -}}
+{{- if and .Values.metrics.prometheusRules .Values.recoveryBundle.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: yoink-recovery-bundle
+spec:
+  groups:
+    - name: yoink-recovery-bundle
+      rules:
+        - alert: YoinkRecoveryBundlePointImagesMissing
+          expr: max by (namespace, data_set) (yoink_recovery_bundle_point_images_missing) > 0
+          for: 1h
+          labels: {severity: warning}
+          annotations:
+            summary: "Points of {{`{{ $labels.namespace }}/{{ $labels.data_set }}`}} need runtime images the recovery bundle stores lack"
+            description: "A restore of these points without the cluster's registry has no image to run their steps in. The ConfigMap yoink-recovery-bundle of the journal names the images."
+        - alert: YoinkRecoveryBundleImagesMissing
+          expr: max(yoink_recovery_bundle_images_missing) > 0
+          for: 2h
+          labels: {severity: warning}
+          annotations:
+            summary: "The recovery bundle lacks runtime images no declared source supplied"
+            description: "The last bundle run could not pull every declared runtime image; the bundle Job's log in the journal names them."
+        - alert: YoinkRecoveryBundleStale
+          expr: time() - max(yoink_recovery_bundle_success_timestamp_seconds) > 2 * 86400
+          for: 1h
+          labels: {severity: warning}
+          annotations:
+            summary: "No recovery bundle run succeeded for two days"
+            description: "The bundle may lack the cluster's newest runtimes and program; the ConfigMap yoink-recovery-bundle of the journal says why the last run failed."
+{{- end }}

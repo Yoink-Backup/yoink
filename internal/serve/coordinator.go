@@ -50,6 +50,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	deadline := fs.Duration("step-deadline", 3*time.Hour, "deadline of one native step")
 	every := fs.Duration("every", 15*time.Second, "how often to look at the runs")
 	listen := fs.String("listen", ":9090", "the metrics' address")
+	bundleConfig := fs.String("bundle-config", "", "the recovery bundle's configuration (coordinator.BundleConfig, JSON): the coordinator keeps the bundle when given")
 	var probeFlags list
 	fs.Var(&probeFlags, "isolation-probe", "<name>=<host>:<port>: an endpoint a restore test's target must not reach besides the "+
 		"cluster's DNS and API server, such as the infrastructure's API or object storage, reported as the check <name> (repeatable; at least one)")
@@ -63,6 +64,12 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	probes, err := isolationProbes(probeFlags)
 	if err != nil {
 		return err
+	}
+	var bundle *coordinator.BundleConfig
+	if *bundleConfig != "" {
+		if bundle, err = coordinator.LoadBundleConfig(*bundleConfig); err != nil {
+			return err
+		}
 	}
 	if err := validate.Stop(ctx); err != nil {
 		return err
@@ -114,6 +121,10 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	passed := reg.New("yoink_coordinator_pass_timestamp_seconds", "gauge", "When the coordinator last completed a pass over every run.")
 	refused := reg.New("yoink_restore_test_refused", "gauge", "1 for a DataSet whose scheduled restore test the cluster refused to create in the last pass.")
 	scheduler := &coordinator.Scheduler{Platform: platform, Now: time.Now, Log: log, Events: recorder, Refused: refused}
+	var bundler *coordinator.Bundler
+	if bundle != nil {
+		bundler = &coordinator.Bundler{Runner: runner, Config: *bundle, Metrics: coordinator.NewBundleMetrics(reg)}
+	}
 	if err := metricsServer(ctx, *listen, reg, log, nil); err != nil {
 		return err
 	}
@@ -131,7 +142,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 					// the interval's passes carry on alone
 					log.Error("the watch of the runs did not start", "error", err)
 				}
-				coordinate(ctx, scheduler, runner, *every, passed, log, wake)
+				coordinate(ctx, scheduler, runner, bundler, *every, passed, log, wake)
 			},
 			OnStoppedLeading: func() { log.Info("coordinator stopped leading") },
 		},
@@ -186,11 +197,17 @@ func targetIsolation(apiServer string, probes []coordinator.Endpoint) coordinato
 }
 
 // coordinate runs a pass every interval, and at once on a wake, until ctx ends, and records the end of every complete
-// one in passed.
-func coordinate(ctx context.Context, scheduler *coordinator.Scheduler, runner *coordinator.Runner, every time.Duration, passed *metrics.Family, log *slog.Logger, wake <-chan struct{}) {
+// one in passed; with a bundler, each pass also moves the recovery bundle.
+func coordinate(ctx context.Context, scheduler *coordinator.Scheduler, runner *coordinator.Runner, bundler *coordinator.Bundler, every time.Duration, passed *metrics.Family, log *slog.Logger, wake <-chan struct{}) {
 	coordinateEvery(ctx, func() {
 		if coordinatorPass(ctx, scheduler, runner, log) {
 			passed.Set(nil, float64(runner.Now().Unix()))
+		}
+		// the recovery bundle's move never holds back the runs, nor makes their pass incomplete
+		if bundler != nil {
+			if err := bundler.Pass(ctx); err != nil {
+				log.Error("recovery bundle pass failed", "error", err)
+			}
 		}
 	}, every, wake)
 }

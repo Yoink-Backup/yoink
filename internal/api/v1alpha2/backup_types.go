@@ -128,6 +128,12 @@ type BackupStatus struct {
 	// +kubebuilder:validation:MaxLength=64
 	// +optional
 	Reason string `json:"reason,omitempty"`
+	// The images of the runtimes the run's frozen catalog names: what its point needs to replay, which the cluster's
+	// recovery bundle must hold.
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=atomic
+	// +optional
+	RuntimeImages []BackupFrozenImage `json:"runtimeImages,omitempty"`
 	// +kubebuilder:validation:Format=date-time
 	// +optional
 	StartedAt string `json:"startedAt,omitempty"`
@@ -138,6 +144,16 @@ type BackupStatus struct {
 	// +listMapKey=attempt
 	// +optional
 	Steps []BackupStep `json:"steps,omitempty"`
+}
+
+// BackupFrozenImage is one runtime image a run froze, by its pinned manifest digest and platform.
+type BackupFrozenImage struct {
+	// +kubebuilder:validation:Pattern=`^sha256:[0-9a-f]{64}$`
+	// +required
+	Digest string `json:"digest"`
+	// +kubebuilder:validation:MaxLength=64
+	// +required
+	Platform string `json:"platform"`
 }
 
 // The sealed point: its ID (its manifest's SHA-256, which a Restore's recoveryPointRef names), the repository

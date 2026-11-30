@@ -170,3 +170,48 @@ func TestAnImageArgumentIsKeptFromItsFirstSourceThatSuppliesIt(t *testing.T) {
 		t.Fatalf("bundle %+v, %v", b, err)
 	}
 }
+
+// The images earlier points froze must stay in the stores: a run checks each one it is told points need, and its
+// summary names those no store holds, so the platform reports a point the bundle cannot replay.
+func TestTheSummaryNamesTheImagesPointsNeedThatTheStoresLack(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	srv := s3test.New(map[string]string{"bundler": "b"})
+	t.Cleanup(srv.Close)
+	srv.Now = func() time.Time { return now }
+	srv.AddBucket("bundles-a", "region-a", 730, map[string][]string{"bundler": {s3test.Put, s3test.Get, s3test.List}})
+	tool, toolDigest := bundletest.Image(t, "a tool")
+	_, goneDigest := bundletest.Image(t, "an image an earlier point froze, never bundled")
+	deps := bundleDeps{
+		runtimes: func(context.Context) ([][]byte, error) {
+			return [][]byte{runtimeJSON(t, "BackupRuntime", "shop", "tools", toolDigest, "registry.example/library/tool")}, nil
+		},
+		pull:       func(_ context.Context, _, _, _, dest string) error { return copyLayout(t, tool, dest) },
+		executable: func() (string, error) { return bundletest.Binary(t, "the program"), nil },
+		client: func(region string, _ func(string) string, creds store.Credentials) *s3.Client {
+			return srv.Client(region, creds.AccessKey)
+		},
+		getenv: func(k string) string { return map[string]string{s3.EnvAccessKey: "bundler", s3.EnvSecretKey: "b"}[k] },
+		now:    func() time.Time { return now },
+	}
+	summary := filepath.Join(t.TempDir(), "summary.json")
+	args := []string{"--cluster", "staging", "--bucket", "region-a/bundles-a", "--s3-endpoint", "region-a=" + srv.URL, "--s3-path-style",
+		"--stage-in", t.TempDir(), "--summary", summary,
+		"--require", toolDigest + "=linux/amd64", "--require", goneDigest + "=linux/amd64"}
+	var out, diagnostics bytes.Buffer
+	err := runBundle(t.Context(), args, &out, &diagnostics, deps)
+	if err == nil || !strings.Contains(err.Error(), "1 image") {
+		t.Fatalf("run = %v: want the missing required image reported", err)
+	}
+	raw, err := os.ReadFile(summary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s bundlestore.Summary
+	if err := json.Unmarshal(raw, &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.Images != 1 || len(s.Missing) != 0 || len(s.RequiredMissing) != 1 || s.RequiredMissing[0] != goneDigest+"=linux/amd64" ||
+		!strings.HasPrefix(s.Prefix, "bundles/staging/") || !strings.HasPrefix(s.Digest, "sha256:") {
+		t.Fatalf("summary %s", raw)
+	}
+}
