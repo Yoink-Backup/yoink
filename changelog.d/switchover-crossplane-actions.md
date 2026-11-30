@@ -1,0 +1,1 @@
+- Switchover actions for crossplane.io under `procedures/switchover/crossplane`: `crossplane-await-ready`, `crossplane-external-names` (the output the gates compare) and `crossplane-observe-check`, the gate of a release wave: every selected resource Synced, its external name unchanged, no `crossplane.io/external-create-pending` and no create event.

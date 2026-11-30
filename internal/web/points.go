@@ -346,11 +346,7 @@ func showPoint(page *template.Template, clients func(string) (kubernetes.Interfa
 // answers NotFound too: the API server names the missing resource's kind in its details.
 func isPointNotFound(err error) bool {
 	var status apierrors.APIStatus
-	if !errors.As(err, &status) {
-		return false
-	}
-	details := status.Status().Details
-	return details != nil && details.Name != "" && details.Kind == archive.RecoveryPointResource
+	return isObjectNotFound(err) && errors.As(err, &status) && status.Status().Details.Kind == archive.RecoveryPointResource
 }
 
 // pointGroup is the points of one data set in a list, newest first: one that exists links its page, one that no longer

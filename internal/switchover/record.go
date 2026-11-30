@@ -8,14 +8,11 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 	v1alpha2 "github.com/Yoink-Backup/yoink/internal/api/v1alpha2"
 )
-
-var switchovers = schema.GroupVersionResource{Group: api.Group, Version: "v1alpha2", Resource: "switchovers"}
 
 // Record is the run's Switchover object: its journal without outputs marked secret, which the journal never holds.
 func (e *Engine) Record() *v1alpha2.Switchover {
@@ -102,7 +99,7 @@ func (KubernetesRecords) Write(ctx context.Context, keys map[string]string, r *v
 	if err := obj.UnmarshalJSON(raw); err != nil {
 		return err
 	}
-	res := client.Resource(switchovers)
+	res := client.Resource(api.Switchovers)
 	live, err := res.Get(ctx, r.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		_, err = res.Create(ctx, obj, metav1.CreateOptions{})

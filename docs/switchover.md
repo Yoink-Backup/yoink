@@ -128,8 +128,8 @@ the step's `set` over them. With `--point <cluster-state point>.tar`, `switchove
   again.
 
 When a run succeeds, is rolled back or retires its source, it writes its record, a `Switchover` named after the run's
-ID, into the target with the target's API binding, so the target's console lists it. A target without the kind gets
-no record; the journal stays the run's record.
+ID, into the target with the target's API binding, so the target's console lists it under
+[**Switchovers**](reference.md). A target without the kind gets no record; the journal stays the run's record.
 
 ## Backup steps and steps in a cluster
 

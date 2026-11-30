@@ -58,7 +58,12 @@ func (p place) Prefix() string {
 type section struct{ Key, Label, Path string }
 
 // sections are the console's sections in menu order. Only sections that exist are listed.
-var sections = []section{{"overview", overview, "/"}, {"datasets", "Data sets", "/datasets"}, {"runs", "Runs", "/runs"}, {"points", "Recovery points", "/points"}}
+var sections = []section{{"overview", overview, "/"}, {"datasets", "Data sets", "/datasets"}, {"runs", "Runs", "/runs"}, {"points", "Recovery points", "/points"},
+	{"switchovers", "Switchovers", "/switchovers"}}
+
+// namesCluster says whether a section's list always names its cluster in its query: a single cluster's is the fleet
+// listing of its one cluster.
+func namesCluster(key string) bool { return key == "runs" || key == "points" || key == "switchovers" }
 
 // overview names the console's start page in the main menu, its heading and the title alike.
 const overview = "Overview"
@@ -162,8 +167,7 @@ func (p place) frameOf(view, cluster, namespace string, namespaces []string, who
 	f := frame{Current: view, Action: findSection(view).Path, ClusterField: p.Fleet, Cluster: cluster, Namespace: namespace, Viewer: who}
 	for _, s := range sections {
 		f.Links = append(f.Links, navLink{s.Key, s.Label, p.listHref(s.Key, cluster, namespace, nil, "")})
-		if s.Key == "runs" || s.Key == "points" {
-			// these lists always name their cluster: a single cluster's is the fleet listing of its one cluster
+		if namesCluster(s.Key) {
 			f.Links[len(f.Links)-1].Href = place{Fleet: true}.listHref(s.Key, cluster, namespace, nil, "")
 		}
 	}
@@ -276,8 +280,7 @@ type crumb struct{ Label, Href string }
 // bar says where they are.
 func (p place) breadcrumbs(view, cluster, namespace string, trail ...crumb) []crumb {
 	link := func(cluster, namespace string) string {
-		if view == "runs" || view == "points" {
-			// these lists always name their cluster
+		if namesCluster(view) {
 			return place{Fleet: true}.listHref(view, cluster, namespace, nil, "")
 		}
 		return p.listHref(view, cluster, namespace, nil, "")

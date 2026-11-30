@@ -12,6 +12,10 @@ exactly as you would write your own.
 | --- | --- |
 | [`kubernetes`](./kubernetes/README.md) | `wait-rollouts`, `wait-condition`, `apply-manifest`, `smoke-http` |
 | [`argo-cd`](./argo-cd/README.md) | `argo-await-synced`, `argo-diff-gate`, `argo-register-cluster` |
+| [`crossplane`](./crossplane/README.md) | `crossplane-await-ready`, `crossplane-external-names`, `crossplane-observe-check` |
+| [`git`](./git/README.md) | `git-commit-and-wait` |
+| [`flux`](./flux/README.md) | `flux-await-ready`, `flux-diff-gate` |
+| [`opentofu`](./opentofu/README.md) | `tofu-plan`, `tofu-destroy-plan`, `tofu-apply-plan` |
 
 ## Conventions
 
