@@ -171,6 +171,32 @@ func TestTheRolesGrantTheDeclaredRules(t *testing.T) {
 	}
 }
 
+// The coordinator may request API server tokens only of the ServiceAccounts the platform names, and of none without
+// them: the role of its own lists them by name.
+func TestTheCoordinatorRequestsAPIServerTokensOfTheNamedAccountsAlone(t *testing.T) {
+	for _, o := range render(t) {
+		if dig(o, "metadata", "name") == "yoink-coordinator-api-tokens" {
+			t.Fatalf("the %s exists without named accounts", o["kind"])
+		}
+	}
+	objects := render(t, "coordinator.apiServerTokenAccounts={cluster-state-reader}")
+	role := named(t, objects, "ClusterRole", "yoink-coordinator-api-tokens")
+	rules, _ := dig(role, "rules").([]any)
+	if len(rules) != 1 || !slices.Equal(dig(role, "rules", 0, "resources").([]any), []any{"serviceaccounts/token"}) ||
+		!slices.Equal(dig(role, "rules", 0, "verbs").([]any), []any{"create"}) ||
+		!slices.Equal(dig(role, "rules", 0, "resourceNames").([]any), []any{"cluster-state-reader"}) {
+		t.Fatalf("rules %v", rules)
+	}
+	if dig(named(t, objects, "ClusterRoleBinding", "yoink-coordinator-api-tokens"), "subjects", 0, "name") != "yoink-coordinator" {
+		t.Fatal("the role is not the coordinator's")
+	}
+	for _, r := range dig(named(t, objects, "ClusterRole", "yoink-coordinator"), "rules").([]any) {
+		if slices.Contains(dig(r, "resources").([]any), any("serviceaccounts/token")) {
+			t.Fatal("the coordinator's own role grants tokens")
+		}
+	}
+}
+
 func TestEveryImageIsPinnedByDigest(t *testing.T) {
 	for _, o := range render(t) {
 		spec := dig(o, "spec", "template", "spec")

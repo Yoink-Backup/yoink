@@ -1,0 +1,6 @@
+# The coordinator's API server tokens for an apiServerToken grant (internal/coordinator grants.go apiToken): a token of
+# the subject's ServiceAccount, bound to the step Job's Secret. The chart grants it only for the ServiceAccounts the
+# platform names in coordinator.apiServerTokenAccounts (resourceNames), in a ClusterRole of its own, and none without
+# them. The coordinator's tests record it beside the role yoink-coordinator.
+cluster:
+  - {apiGroups: [""], resources: [serviceaccounts/token], verbs: [create]}

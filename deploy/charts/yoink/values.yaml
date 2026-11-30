@@ -140,6 +140,11 @@ coordinator:
   # any restore step runs, and fails the run when one answers
   isolationProbes: []
   #  - object-storage=s3.region-a.example.com:443
+  # the ServiceAccounts whose API server tokens the coordinator may request for an apiServerToken grant (a procedure
+  # whose store is the cluster's own state): each account must also name the grant in its annotation
+  # yoink-backup.org/api-server-token; empty, the coordinator may request none
+  apiServerTokenAccounts: []
+  #  - cluster-state-reader
   resources:
     requests: {cpu: 20m, memory: 64Mi}
     limits: {memory: 256Mi}

@@ -43,6 +43,22 @@ spec:
               subjects:
                 items:
                   properties:
+                    apiServerToken:
+                      description: |-
+                        A short-lived token of the subject, a ServiceAccount of the DataSet's namespace, for the API server itself: the one
+                        way a step signs in to the cluster, for a procedure whose store is the cluster's own state. The coordinator requests
+                        it per step, bound to a Secret of the step's Job and expiring with the step, only for an account whose annotation
+                        yoink-backup.org/api-server-token names this grant and that the platform lets it request tokens of. The step gets
+                        the keys token and ca.crt.
+                      properties:
+                        expirationSeconds:
+                          default: 3600
+                          description: At most how long the token lives; it expires
+                            with the step's deadline before that.
+                          maximum: 3600
+                          minimum: 600
+                          type: integer
+                      type: object
                     apiVersion:
                       maxLength: 253
                       pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?v[0-9]+((alpha|beta)[0-9]+)?$
@@ -198,10 +214,13 @@ spec:
               rule: self.subjects.all(s, has(s.secret) == has(s.keys))
             - message: A grant gives a step at least one source.
               rule: self.subjects.all(s, has(s.secret) || has(s.files) || has(s.serviceAccountToken)
-                || has(s.volumeSnapshot))
+                || has(s.apiServerToken) || has(s.volumeSnapshot))
             - message: A file source is one Secret or one ConfigMap.
               rule: self.subjects.all(s, !has(s.files) || s.files.all(g, s.files[g].all(f,
                 has(f.secret) != has(f.configMap))))
+            - message: An API server token is granted for a ServiceAccount alone.
+              rule: self.subjects.all(s, !has(s.apiServerToken) || (s.apiVersion ==
+                'v1' && s.kind == 'ServiceAccount'))
         required:
         - spec
         type: object

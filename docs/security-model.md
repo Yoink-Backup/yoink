@@ -17,6 +17,7 @@ one of them privately ([SECURITY.md](../SECURITY.md)).
 | A cluster reads and writes only its own backups | Each cluster's broker key writes only its own prefix and site; the copier and reader keys are per site |
 | Restore targets change nothing | Zero-egress network policy, no ServiceAccount token, and a fail-closed isolation check from inside the target |
 | Only the coordinator runs the platform's Jobs | Admission policies reserve the step, seal, fetch, prepare and target accounts, their bindings, Jobs and Pods |
+| A step never signs in to the cluster, with one exception | Steps run without a ServiceAccount token, and the coordinator refuses a grant's projected token for the API server's audiences; only an `apiServerToken` grant gives a step a token for the cluster, when the platform's grant, the platform's list of accounts and the account's own annotation all name it (see below) |
 | A person acts as themselves | The command line, the console and the MCP server act only with the person's own token; the cluster's RBAC and audit log decide and record |
 | No call-home | The program contacts only the stores and APIs you configure: no telemetry, no update check |
 
@@ -67,6 +68,18 @@ target must not be able to use them. Four layers hold it:
   namespace) for the Job's steps in order. An admission policy lets a step account claim only a ticket issued to it, once, for its own Pod.
 - **Reserved accounts.** Admission policies reserve `yoink-step`, `yoink-seal`, `yoink-fetch`, `yoink-prepare` and
   `yoink-target`, their bindings, Jobs and Pods to the coordinator.
+- **API server tokens.** A procedure whose store is the cluster's own state, such as one that backs up all its
+  objects, reads it through the API server. That is the one deliberate exception to "a step never signs in to the
+  cluster", because the API server is the only source of that state and no other credential reaches it. A
+  `ClusterBackupGrant` rule `apiServerToken` gives the step a token of its subject, a ServiceAccount of the DataSet's
+  namespace, and only when three parties agree: the platform's grant names it, the platform lists the account in the
+  chart's `coordinator.apiServerTokenAccounts` (the only accounts whose tokens the coordinator's role may request), and
+  the account's annotation `yoink-backup.org/api-server-token` names the grant. The coordinator requests the token per
+  step with the TokenRequest API, for the API server's audiences, expiring with the step's deadline (at most after
+  the grant's `expirationSeconds`, 10 to 60 minutes) and bound to a Secret the step's Job owns, so the API server stops
+  accepting it once the Job is gone. What the token may do is what the platform's RBAC gives that account: grant it
+  read access only, and keep the account and its namespace to the platform admins, since a reader of all Secrets reads
+  every credential of the cluster.
 - **Tiers.** Only platform admins may write tiers, plans, sites, stores and retention strategies; app operators choose a
   tier by annotation.
 - **Switching an app to restored data** is always a person's act under their own identity. The platform's identities
@@ -77,7 +90,8 @@ target must not be able to use them. Four layers hold it:
 Every Kubernetes request a component makes is declared in `internal/permissions/declared`, and every package's tests
 fail on a request their roles do not grant. The chart's roles are generated from those declarations, so they grant
 exactly what the code uses. Review the coordinator's role in particular: it reads Secrets and creates Jobs, Pods,
-Services, RoleBindings and Secrets in the namespaces it protects.
+Services, RoleBindings and Secrets in the namespaces it protects. Its role `yoink-coordinator-api-tokens`, which exists
+only when `coordinator.apiServerTokenAccounts` names accounts, lets it request tokens of exactly those accounts.
 
 ## Logs
 

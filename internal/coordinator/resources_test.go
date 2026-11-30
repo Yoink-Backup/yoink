@@ -49,7 +49,7 @@ func TestEveryContainerTheCoordinatorStartsDeclaresItsLimitsAndRequests(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	target, err := servicePod(svc, "orders-drill-target", "shop", "registry.example/pg@"+runtimeDigest, check, nil, nil, nil)
+	target, err := servicePod(svc, "orders-drill-target", "shop", "registry.example/pg@"+runtimeDigest, nil, check, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

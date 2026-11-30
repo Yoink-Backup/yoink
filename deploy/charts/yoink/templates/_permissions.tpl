@@ -358,6 +358,23 @@ rewrites this file. */ -}}
 ["get","list","create"]
 {{- end -}}
 
+{{- define "yoink.rules.yoink-coordinator-api-tokens.cluster" -}}
+- apiGroups:
+  - ""
+  resources:
+  - serviceaccounts/token
+  verbs:
+  - create
+{{- end -}}
+
+{{- define "yoink.rules.yoink-coordinator-api-tokens.namespace" -}}
+[]
+{{- end -}}
+
+{{- define "yoink.rules.yoink-coordinator-api-tokens.subjects" -}}
+[]
+{{- end -}}
+
 {{- define "yoink.rules.yoink-enrollment.cluster" -}}
 - apiGroups:
   - backup.yoink-backup.org

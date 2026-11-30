@@ -124,15 +124,25 @@ func (c Controller) freezeCatalog(ctx context.Context, ds *unstructured.Unstruct
 			return CaptureCatalog{}, fmt.Errorf("the target's recovery service %s: %w", ref.Name, err)
 		}
 		var spec struct {
-			Runtime Procedure `json:"runtimeRef"`
+			Runtime    Procedure `json:"runtimeRef"`
+			Containers []struct {
+				Runtime Procedure `json:"runtimeRef"`
+			} `json:"containers"`
 		}
 		if err := api.Decode(svc.Object, &spec, "spec"); err != nil {
 			return CaptureCatalog{}, err
 		}
-		if err := ServiceRuntimeAllowed(ref.Kind, spec.Runtime.Kind); err != nil {
-			return CaptureCatalog{}, fmt.Errorf("the target's recovery service %s: %w", ref.Name, err)
+		// the server's runtime and those of its further containers
+		runtimes := []Procedure{spec.Runtime}
+		for _, c := range spec.Containers {
+			runtimes = append(runtimes, c.Runtime)
 		}
-		refs[spec.Runtime] = true
+		for _, rt := range runtimes {
+			if err := ServiceRuntimeAllowed(ref.Kind, rt.Kind); err != nil {
+				return CaptureCatalog{}, fmt.Errorf("the target's recovery service %s: %w", ref.Name, err)
+			}
+			refs[rt] = true
+		}
 		catalog.RecoveryServices = append(catalog.RecoveryServices, svc)
 	}
 	// every phase but the optional prepare and into needs steps

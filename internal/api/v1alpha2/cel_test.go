@@ -1,0 +1,132 @@
+package v1alpha2_test
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"k8s.io/apiextensions-apiserver/pkg/apis/apiextensions"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	"k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/validation"
+	"k8s.io/apiextensions-apiserver/pkg/apiserver/schema"
+	"k8s.io/apiextensions-apiserver/pkg/apiserver/schema/cel"
+	"k8s.io/apimachinery/pkg/util/validation/field"
+	celconfig "k8s.io/apiserver/pkg/apis/cel"
+	"sigs.k8s.io/yaml"
+)
+
+// validator compiles the validation rules of a generated CRD's first version, as the API server does.
+func validator(t *testing.T, file string) (*cel.Validator, *schema.Structural) {
+	t.Helper()
+	raw, err := os.ReadFile("../../../deploy/charts/yoink/files/crds/" + file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var crd apiextensionsv1.CustomResourceDefinition
+	if err := yaml.Unmarshal(raw, &crd); err != nil {
+		t.Fatal(err)
+	}
+	var internal apiextensions.JSONSchemaProps
+	if err := apiextensionsv1.Convert_v1_JSONSchemaProps_To_apiextensions_JSONSchemaProps(crd.Spec.Versions[0].Schema.OpenAPIV3Schema, &internal, nil); err != nil {
+		t.Fatal(err)
+	}
+	s, err := schema.NewStructural(&internal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := cel.NewValidator(s, true, celconfig.PerCallLimit)
+	if v == nil {
+		t.Fatal("no rules")
+	}
+	return v, s
+}
+
+func validate(t *testing.T, v *cel.Validator, s *schema.Structural, doc string) string {
+	t.Helper()
+	var obj map[string]any
+	if err := yaml.Unmarshal([]byte(doc), &obj); err != nil {
+		t.Fatal(err)
+	}
+	errs, _ := v.Validate(t.Context(), field.NewPath(""), s, obj, nil, celconfig.RuntimeCELCostBudget)
+	if len(errs) == 0 {
+		return ""
+	}
+	return errs.ToAggregate().Error()
+}
+
+// A RecoveryService's further containers, certificates and credential files are checked as the API server checks them:
+// the rules compile, and a reference names only the service's host or a credential or certificate (the coordinator
+// checks that it is declared).
+func TestARecoveryServicesContainersCertificatesAndCredentialFilesAreValidated(t *testing.T) {
+	v, s := validator(t, "backup.yoink-backup.org_recoveryservices.yaml")
+	base := `
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: RecoveryService
+metadata: {name: api, namespace: shop}
+spec:
+  runtimeRef: {kind: ClusterBackupRuntime, name: kube-apiserver}
+  port: 6443
+  dataPath: /data
+  readiness: {exec: [true], timeout: 5m}
+  credentials: [token]
+  certificates: [tls]
+`
+	valid := base + `
+  args: [--etcd-servers=http://127.0.0.1:2379]
+  containers:
+    - {name: etcd, runtimeRef: {kind: ClusterBackupRuntime, name: etcd}, args: [--data-dir=/data/etcd], writablePaths: [/tmp/etcd], env: {TOKEN: $(credentials.token)}}
+  files:
+    - path: /auth
+      credentials: {items: {tokens.csv: "$(credentials.token),restore,restore,system:masters", tls.crt: $(credentials.tls.crt), tls.key: $(credentials.tls.key), host: $(service.host)}}
+  outputs:
+    server: {value: "https://$(service.host):6443"}
+    api: {binding: {token: $(credentials.token), ca.crt: $(credentials.tls.crt)}}
+`
+	if msg := validate(t, v, s, valid); msg != "" {
+		t.Fatalf("a valid service is refused: %s", msg)
+	}
+	for name, c := range map[string]struct{ doc, message string }{
+		"another value in a file":              {base + "  files: [{path: /auth, credentials: {items: {a: $(target.server)}}}]\n", "credential file references only"},
+		"an undeclared certificate key":        {base + "  outputs: {ca: {value: $(credentials.tls.pem)}}\n", "output references only"},
+		"a container named service":            {base + "  containers: [{name: service, runtimeRef: {kind: ClusterBackupRuntime, name: etcd}}]\n", "not named service"},
+		"a container's expanded argument":      {base + "  containers: [{name: etcd, runtimeRef: {kind: ClusterBackupRuntime, name: etcd}, args: [$(HOME)]}]\n", "literal text"},
+		"a container writing the data path":    {base + "  containers: [{name: etcd, runtimeRef: {kind: ClusterBackupRuntime, name: etcd}, writablePaths: [/data]}]\n", "writable path"},
+		"a container's host variable":          {base + "  containers: [{name: etcd, runtimeRef: {kind: ClusterBackupRuntime, name: etcd}, env: {A: $(service.host)}}]\n", "references only"},
+		"a certificate named as a credential":  {strings.Replace(base, "certificates: [tls]", "certificates: [token]", 1), "apart from the credentials"},
+		"two sources of one directory":         {base + "  files: [{path: /auth, secret: {name: s, keys: [a]}, credentials: {items: {a: x}}}]\n", "comes from one"},
+		"a credential file that names no file": {base + "  files: [{path: /auth, credentials: {items: {'..': x}}}]\n", "names a file"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if msg := validate(t, v, s, c.doc); !strings.Contains(msg, c.message) {
+				t.Fatalf("got %q, want %q", msg, c.message)
+			}
+		})
+	}
+}
+
+// Every generated CRD passes the API server's own checks of a definition, among them its rules' estimated cost.
+func TestEveryGeneratedCRDIsAValidDefinition(t *testing.T) {
+	dir := "../../../deploy/charts/yoink/files/crds/"
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		raw, err := os.ReadFile(dir + f.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var crd apiextensionsv1.CustomResourceDefinition
+		if err := yaml.Unmarshal(raw, &crd); err != nil {
+			t.Fatal(err)
+		}
+		apiextensionsv1.SetObjectDefaults_CustomResourceDefinition(&crd)
+		var internal apiextensions.CustomResourceDefinition
+		if err := apiextensionsv1.Convert_v1_CustomResourceDefinition_To_apiextensions_CustomResourceDefinition(&crd, &internal, nil); err != nil {
+			t.Fatal(err)
+		}
+		if errs := validation.ValidateCustomResourceDefinition(t.Context(), &internal); len(errs) > 0 {
+			t.Errorf("%s: %v", f.Name(), errs.ToAggregate())
+		}
+	}
+}

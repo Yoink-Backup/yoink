@@ -974,8 +974,14 @@ a rollout's health check can require a recent pass.
   copies into a Secret and a ConfigMap of the Job, mounted read-only per group), a `serviceAccountToken` (a projected
   token of the step's own account for one audience, mounted in the step containers alone; the dispatcher and the claim
   admit no other token there, and the coordinator refuses the API server's audiences, which it reads from its own token)
-  and a `volumeSnapshot` (a frozen copy of a claim of the subject: a VolumeSnapshot of the named class restored into a
-  claim of the Job, mounted read-only). The format places them (`filePaths`, `tokenPath`, `volumePath`; by default
+  an `apiServerToken` (for a subject that is a ServiceAccount of the DataSet's namespace whose annotation
+  `yoink-backup.org/api-server-token` names the grant, and that the chart lists in `coordinator.apiServerTokenAccounts`:
+  a token of that account for the API server, which the coordinator requests per step with the TokenRequest API,
+  expiring with the Job's deadline and at most after the grant's `expirationSeconds`, 600 to 3600, by default 3600,
+  and bound to the Job's own Secret `<job>-api-token`; the step receives it with the cluster's CA certificate as the
+  keys `token` and `ca.crt` of its binding, the one way a step signs in to the cluster, see the
+  [security model](security-model.md#admission-and-authorization)) and a `volumeSnapshot` (a frozen copy of a claim of
+  the subject: a VolumeSnapshot of the named class restored into a claim of the Job, mounted read-only). The format places them (`filePaths`, `tokenPath`, `volumePath`; by default
   `/bindings/<bind>.files/<group>`, `/bindings/<bind>.token`, `/bindings/<bind>.volume`), never in the step runner's
   own directories. What a step was granted goes when the step ends. A volume restored from a snapshot can only be
   attached where its source is, so a run that binds a `volumeSnapshot` requires its source volume's node affinity for
@@ -1104,7 +1110,18 @@ a rollout's health check can require a recent pass.
   it. A `RecoveryTargetProfile` may instead name a `RecoveryService` of the DataSet's namespace (`kind:
   RecoveryService`), which may also run a `BackupRuntime` of the namespace, pass its image's entrypoint `args` and
   mount `files`: directories of read-only files, each the named keys of one ConfigMap or Secret of the namespace, which
-  the kubelet mounts and the coordinator never reads. The catalog freezes the services and their runtimes with the
+  the kubelet mounts and the coordinator never reads, or files rendered from the service's generated credentials
+  (`files[].credentials.items`: a file name and its template, which may reference `$(credentials.<name>)`, a
+  certificate's `$(credentials.<name>.crt)` and `$(credentials.<name>.key)`, and `$(service.host)`; the coordinator
+  renders them into the immutable Secret `<service>-files` of the Restore). Such a service may also declare
+  `certificates` (at most 4 names: per Restore, an ECDSA P-256 key and a self-signed certificate of the service's host,
+  its short names and the loopback address, valid 7 days and its own trust anchor, kept beside the credentials as
+  `<name>.crt` and `<name>.key` and referenced wherever credentials are), and further `containers` of its Pod (at most
+  4, each `name`, `runtimeRef`, literal `args`, `env` that may name one credential per variable, `writablePaths` and
+  `resources`): each runs its runtime's image, which the catalog freezes like the server's, shares the Pod's network
+  (so a helper such as the server's own store listens on the loopback address alone and no other Pod reaches it), the
+  data volume and the file directories, with the same restrictions as the server; the Pod is ready when the server is.
+  A reference to a credential or certificate the service does not declare fails the Restore as `InvalidDeclaration`. The catalog freezes the services and their runtimes with the
   capture. A profile without services starts no target: its restore and verify steps work on the run volume alone.
   A restore step `materialize: {artifact, destination,
   preserveObjectKeys: true}` runs no procedure command: a platform Job as `yoink-fetch` reads the object index the fetch

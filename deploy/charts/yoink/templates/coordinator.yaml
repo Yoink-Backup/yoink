@@ -62,6 +62,27 @@ metadata:
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: yoink-coordinator}
 subjects:
   - {kind: ServiceAccount, name: yoink-coordinator, namespace: {{ $.Release.Namespace | quote }}}
+{{- with $.Values.coordinator.apiServerTokenAccounts }}
+---
+# the API server tokens of the ServiceAccounts the platform names, for an apiServerToken grant: the one way a step signs
+# in to the cluster, with the rights the platform gives that account (internal/permissions/declared/yoink-coordinator-api-tokens.yaml)
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: yoink-coordinator-api-tokens
+rules:
+  {{- range include "yoink.rules.yoink-coordinator-api-tokens.cluster" $ | fromYamlArray }}
+  - {apiGroups: {{ toJson .apiGroups }}, resources: {{ toJson .resources }}, verbs: {{ toJson .verbs }}, resourceNames: {{ toJson $.Values.coordinator.apiServerTokenAccounts }}}
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: yoink-coordinator-api-tokens
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: yoink-coordinator-api-tokens}
+subjects:
+  - {kind: ServiceAccount, name: yoink-coordinator, namespace: {{ $.Release.Namespace | quote }}}
+{{- end }}
 ---
 # the journal's own rights: the step tickets and the leader election's Lease, binding the step accounts to claim
 # tickets here only, and collecting the catalogs, approvals and tickets of runs that no longer exist

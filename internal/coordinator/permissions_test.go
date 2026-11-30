@@ -11,7 +11,7 @@ const testJournal = "yoink-journal"
 // coordinatorAPI records what every test's coordinator (its Runner and Scheduler, never the test's own fixtures and
 // checks) asks the API server for; TestMain holds it to the coordinator's declaration, whose namespace rules hold in
 // its journal.
-var coordinatorAPI = recorded.For(testJournal, "yoink-coordinator")
+var coordinatorAPI = recorded.Account(map[string]string{"yoink-coordinator": testJournal, "yoink-coordinator-api-tokens": testJournal})
 
 // TestMain fails the package on a request the coordinator makes that its declaration
 // (internal/permissions/declared/yoink-coordinator.yaml) lacks, so a role that grants the declaration cannot miss a

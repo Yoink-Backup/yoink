@@ -177,6 +177,10 @@ type ServiceSpec struct {
 	// read-only files from a ConfigMap or Secret of its namespace, which the kubelet mounts into the Pod.
 	Args  []string      `json:"args"`
 	Files []ServiceFile `json:"files"`
+	// Certificates and Containers are a RecoveryService's alone too: a self-signed certificate of the service's host per
+	// name, generated per Restore beside its credentials, and further containers of its Pod (ServiceContainer).
+	Certificates []string           `json:"certificates"`
+	Containers   []ServiceContainer `json:"containers"`
 }
 
 // ServiceFile is a directory of a RecoveryService's files: each key of one ConfigMap or Secret of its namespace is a
@@ -189,6 +193,11 @@ type ServiceFile struct {
 	Prepared *struct {
 		Keys []string `json:"keys"`
 	} `json:"prepared"`
+	// Credentials are files rendered from the service's generated credentials and certificates and its host, each
+	// item's template by its file name.
+	Credentials *struct {
+		Items map[string]string `json:"items"`
+	} `json:"credentials"`
 }
 
 // FileSource names a ConfigMap or Secret and the keys a service mounts from it, never their contents.
@@ -620,12 +629,18 @@ func (r *Runner) startService(ctx context.Context, restore *unstructured.Unstruc
 	if err := api.Decode(obj.Object, &svc, "spec"); err != nil {
 		return false, declaration(err)
 	}
-	if ref.Kind != "RecoveryService" && (len(svc.Args) > 0 || len(svc.Files) > 0) {
-		return false, declaration(fmt.Errorf("the %s %s declares arguments or files, which only a RecoveryService of the namespace may", ref.Kind, ref.Name))
+	if ref.Kind != "RecoveryService" && (len(svc.Args) > 0 || len(svc.Files) > 0 || len(svc.Containers) > 0 || len(svc.Certificates) > 0) {
+		return false, declaration(fmt.Errorf("the %s %s declares arguments, files, further containers or certificates, which only a RecoveryService of the namespace may", ref.Kind, ref.Name))
 	}
 	image, err := r.serviceImage(ctx, c, ns, ref.Kind, svc)
 	if err != nil {
 		return false, declaration(err)
+	}
+	images := make([]string, len(svc.Containers))
+	for i, sc := range svc.Containers {
+		if images[i], err = r.serviceImage(ctx, c, ns, ref.Kind, ServiceSpec{RuntimeRef: sc.RuntimeRef}); err != nil {
+			return false, declaration(fmt.Errorf("further container %s: %w", sc.Name, err))
+		}
 	}
 	size, err := r.serviceVolume(svc)
 	if err != nil {
@@ -634,13 +649,25 @@ func (r *Runner) startService(ctx context.Context, restore *unstructured.Unstruc
 	base := shortName(uid, "target-"+name)
 	labels := map[string]string{api.Key("run"): uid, api.Key("target"): name, "app.kubernetes.io/name": TargetAccount}
 	ownedBy := []metav1.OwnerReference{owner(restore)}
-	credentials, err := r.ensureCredentials(ctx, ns, base+"-credentials", svc.Credentials, labels, ownedBy)
+	if err := checkCertificates(svc); err != nil {
+		return false, declaration(err)
+	}
+	host := base + "." + ns + ".svc"
+	credentials, err := r.ensureCredentials(ctx, ns, base+"-credentials", svc.Credentials, labels, ownedBy,
+		certificates{names: svc.Certificates, hosts: []string{host, base, base + "." + ns, "localhost"}, now: r.Now()})
 	if err != nil {
 		return false, err
 	}
-	values := map[string]string{"service.host": base + "." + ns + ".svc"}
+	values := map[string]string{"service.host": host}
 	for k, v := range credentials {
 		values["credentials."+k] = v
+	}
+	if files, err := credentialFiles(svc, values); err != nil {
+		return false, declaration(err)
+	} else if len(files) > 0 {
+		if err := r.ensureSecret(ctx, ns, base+"-files", files, labels, ownedBy); err != nil {
+			return false, err
+		}
 	}
 	pvc := &core.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{Name: base, Namespace: ns, Labels: labels, OwnerReferences: ownedBy},
@@ -663,7 +690,7 @@ func (r *Runner) startService(ctx context.Context, restore *unstructured.Unstruc
 		if checkErr != nil {
 			return false, checkErr
 		}
-		pod, podErr := servicePod(svc, base, ns, image, check, prepared, labels, ownedBy)
+		pod, podErr := servicePod(svc, base, ns, image, images, check, prepared, labels, ownedBy)
 		if podErr != nil {
 			return false, declaration(podErr)
 		}
@@ -821,9 +848,12 @@ func (r *Runner) serviceImage(ctx context.Context, c enrollment.CaptureCatalog, 
 // servicePod is a private service's Pod: no API token, no privilege, credentials from its Secret, data on its volume,
 // and the platform's isolation check as its first init container, so the service starts only in a target that showed
 // it reaches nothing.
-func servicePod(svc ServiceSpec, name, ns, image string, check core.Container, prepared map[string]PreparedSecret, labels map[string]string, ownedBy []metav1.OwnerReference) (*core.Pod, error) {
+func servicePod(svc ServiceSpec, name, ns, image string, images []string, check core.Container, prepared map[string]PreparedSecret, labels map[string]string, ownedBy []metav1.OwnerReference) (*core.Pod, error) {
 	if svc.Port < 1 || !strings.HasPrefix(svc.DataPath, "/") || len(svc.Readiness.Exec) == 0 {
 		return nil, errors.New("a recovery service needs a port, an absolute data path and a readiness command")
+	}
+	if len(svc.Containers) > 4 || len(images) != len(svc.Containers) {
+		return nil, errors.New("a recovery service runs at most 4 further containers, each in its runtime's image")
 	}
 	bounds := ServiceResources
 	if svc.Resources != nil {
@@ -832,7 +862,8 @@ func servicePod(svc ServiceSpec, name, ns, image string, check core.Container, p
 			return nil, fmt.Errorf("the recovery service's resources: %w", err)
 		}
 	}
-	mounts := []core.VolumeMount{{Name: "data", MountPath: svc.DataPath}}
+	// the data volume and the file directories, which every container of the Pod mounts
+	shared := []core.VolumeMount{{Name: "data", MountPath: svc.DataPath}}
 	volumes := []core.Volume{{Name: "data", VolumeSource: core.VolumeSource{PersistentVolumeClaim: &core.PersistentVolumeClaimVolumeSource{ClaimName: name}}}}
 	taken := map[string]bool{svc.DataPath: true}
 	distinct := func(p string) bool {
@@ -840,13 +871,24 @@ func servicePod(svc ServiceSpec, name, ns, image string, check core.Container, p
 		taken[p] = true
 		return ok
 	}
-	for i, p := range svc.WritablePaths {
-		if !distinct(p) || i >= 8 {
-			return nil, fmt.Errorf("writable path %q is no distinct absolute directory", p)
+	writable := func(container string, paths []string) ([]core.VolumeMount, error) {
+		var mounts []core.VolumeMount
+		for i, p := range paths {
+			if !distinct(p) || i >= 8 {
+				return nil, fmt.Errorf("writable path %q is no distinct absolute directory", p)
+			}
+			volume := fmt.Sprintf("writable-%d", i)
+			if container != "" {
+				volume = fmt.Sprintf("%s-writable-%d", container, i)
+			}
+			mounts = append(mounts, core.VolumeMount{Name: volume, MountPath: p})
+			volumes = append(volumes, core.Volume{Name: volume, VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{}}})
 		}
-		volume := fmt.Sprintf("writable-%d", i)
-		mounts = append(mounts, core.VolumeMount{Name: volume, MountPath: p})
-		volumes = append(volumes, core.Volume{Name: volume, VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{}}})
+		return mounts, nil
+	}
+	own, err := writable("", svc.WritablePaths)
+	if err != nil {
+		return nil, err
 	}
 	if len(svc.Files) > 8 {
 		return nil, errors.New("a recovery service mounts at most 8 file directories")
@@ -855,12 +897,12 @@ func servicePod(svc ServiceSpec, name, ns, image string, check core.Container, p
 		if !distinct(f.Path) {
 			return nil, fmt.Errorf("file directory %q is no distinct absolute directory", f.Path)
 		}
-		source, err := fileSource(f, prepared)
+		source, err := fileSource(f, i, name, prepared)
 		if err != nil {
 			return nil, fmt.Errorf("file directory %s: %w", f.Path, err)
 		}
 		volume := fmt.Sprintf("files-%d", i)
-		mounts = append(mounts, core.VolumeMount{Name: volume, MountPath: f.Path, ReadOnly: true})
+		shared = append(shared, core.VolumeMount{Name: volume, MountPath: f.Path, ReadOnly: true})
 		volumes = append(volumes, core.Volume{Name: volume, VolumeSource: source})
 	}
 	for _, a := range svc.Args {
@@ -868,19 +910,46 @@ func servicePod(svc ServiceSpec, name, ns, image string, check core.Container, p
 			return nil, fmt.Errorf("argument %q is not literal", a)
 		}
 	}
-	var env []core.EnvVar
-	for _, k := range slices.Sorted(maps.Keys(svc.Env)) {
-		v := svc.Env[k]
-		if cred, ok := strings.CutPrefix(v, "$(credentials."); ok && strings.HasSuffix(cred, ")") && !strings.Contains(cred[:len(cred)-1], "$(") {
-			env = append(env, core.EnvVar{Name: k, ValueFrom: &core.EnvVarSource{SecretKeyRef: &core.SecretKeySelector{
-				LocalObjectReference: core.LocalObjectReference{Name: name + "-credentials"}, Key: strings.TrimSuffix(cred, ")"),
-			}}})
-			continue
+	declared := CredentialKeys(svc)
+	env, err := serviceEnv(svc.Env, name+"-credentials", declared)
+	if err != nil {
+		return nil, err
+	}
+	containers := []core.Container{{
+		Name: "service", Image: image, Args: slices.Clone(svc.Args), Env: env,
+		Ports:           []core.ContainerPort{{Name: "service", ContainerPort: svc.Port}},
+		ReadinessProbe:  &core.Probe{ProbeHandler: core.ProbeHandler{Exec: &core.ExecAction{Command: svc.Readiness.Exec}}, PeriodSeconds: 3, FailureThreshold: 3},
+		SecurityContext: restrictedContainer(),
+		Resources:       bounds,
+		VolumeMounts:    append(slices.Clone(shared), own...),
+	}}
+	for i, sc := range svc.Containers {
+		if len(validation.IsDNS1123Label(sc.Name)) != 0 || sc.Name == "service" || slices.ContainsFunc(containers, func(c core.Container) bool { return c.Name == sc.Name }) {
+			return nil, fmt.Errorf("further container %q is named no distinct DNS label other than service", sc.Name)
 		}
-		if strings.Contains(v, "$(") {
-			return nil, fmt.Errorf("environment %s may name one credential or none", k)
+		for _, a := range sc.Args {
+			if strings.Contains(a, "$(") {
+				return nil, fmt.Errorf("further container %s: argument %q is not literal", sc.Name, a)
+			}
 		}
-		env = append(env, core.EnvVar{Name: k, Value: v})
+		mounts, err := writable(sc.Name, sc.WritablePaths)
+		if err != nil {
+			return nil, fmt.Errorf("further container %s: %w", sc.Name, err)
+		}
+		env, err := serviceEnv(sc.Env, name+"-credentials", declared)
+		if err != nil {
+			return nil, fmt.Errorf("further container %s: %w", sc.Name, err)
+		}
+		size := ServiceResources
+		if sc.Resources != nil {
+			if size, err = sc.Resources.Requirements(); err != nil {
+				return nil, fmt.Errorf("further container %s's resources: %w", sc.Name, err)
+			}
+		}
+		containers = append(containers, core.Container{
+			Name: sc.Name, Image: images[i], Args: slices.Clone(sc.Args), Env: env,
+			SecurityContext: restrictedContainer(), Resources: size, VolumeMounts: append(slices.Clone(shared), mounts...),
+		})
 	}
 	yes, no := true, false
 	user := StepUser
@@ -893,34 +962,31 @@ func servicePod(svc ServiceSpec, name, ns, image string, check core.Container, p
 				SeccompProfile: &core.SeccompProfile{Type: core.SeccompProfileTypeRuntimeDefault},
 			},
 			InitContainers: []core.Container{check},
-			Containers: []core.Container{{
-				Name: "service", Image: image, Args: slices.Clone(svc.Args), Env: env,
-				Ports:           []core.ContainerPort{{Name: "service", ContainerPort: svc.Port}},
-				ReadinessProbe:  &core.Probe{ProbeHandler: core.ProbeHandler{Exec: &core.ExecAction{Command: svc.Readiness.Exec}}, PeriodSeconds: 3, FailureThreshold: 3},
-				SecurityContext: restrictedContainer(),
-				Resources:       bounds,
-				VolumeMounts:    mounts,
-			}},
-			Volumes: volumes,
+			Containers:     containers,
+			Volumes:        volumes,
 		},
 	}, nil
 }
 
-// fileSource is the volume of a file directory: exactly the named keys of one ConfigMap or Secret of the namespace, or of
-// the Restore's prepared secrets, each a file of its own, readable by the service's group only. A missing object or key
+// fileSource is the volume of a file directory: exactly the named keys of one ConfigMap or Secret of the namespace, of
+// the Restore's prepared secrets, or the files rendered from the service's credentials, each a file of its own,
+// readable by the service's group only. A missing object or key
 // keeps the Pod from starting.
-func fileSource(f ServiceFile, prepared map[string]PreparedSecret) (core.VolumeSource, error) {
+func fileSource(f ServiceFile, index int, service string, prepared map[string]PreparedSecret) (core.VolumeSource, error) {
 	sources := 0
-	for _, set := range []bool{f.ConfigMap != nil, f.Secret != nil, f.Prepared != nil} {
+	for _, set := range []bool{f.ConfigMap != nil, f.Secret != nil, f.Prepared != nil, f.Credentials != nil} {
 		if set {
 			sources++
 		}
 	}
 	if sources != 1 {
-		return core.VolumeSource{}, errors.New("names one ConfigMap, one Secret or the prepared secrets")
+		return core.VolumeSource{}, errors.New("names one ConfigMap, one Secret, the prepared secrets or the service's credentials")
 	}
 	if f.Prepared != nil {
 		return preparedSource(f.Prepared.Keys, prepared)
+	}
+	if f.Credentials != nil {
+		return credentialFileSource(f, index, service)
 	}
 	src := f.ConfigMap
 	if src == nil {
@@ -967,13 +1033,16 @@ func preparedSource(keys []string, prepared map[string]PreparedSecret) (core.Vol
 }
 
 // ensureCredentials generates a service's credentials once per Restore and reads them back on every later pass.
-func (r *Runner) ensureCredentials(ctx context.Context, ns, name string, keys []string, labels map[string]string, ownedBy []metav1.OwnerReference) (map[string]string, error) {
+func (r *Runner) ensureCredentials(ctx context.Context, ns, name string, keys []string, labels map[string]string, ownedBy []metav1.OwnerReference, certs certificates) (map[string]string, error) {
 	secrets := r.Kube.CoreV1().Secrets(ns)
 	existing, err := secrets.Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		data := map[string][]byte{}
 		for _, k := range keys {
 			data[k] = []byte(rand.Text())
+		}
+		if err := certs.generate(data); err != nil {
+			return nil, err
 		}
 		yes := true
 		existing, err = secrets.Create(ctx, &core.Secret{
@@ -988,7 +1057,7 @@ func (r *Runner) ensureCredentials(ctx context.Context, ns, name string, keys []
 		return nil, err
 	}
 	out := map[string]string{}
-	for _, k := range keys {
+	for _, k := range append(slices.Clone(keys), certs.keys()...) {
 		v, ok := existing.Data[k]
 		if !ok {
 			return nil, fmt.Errorf("credentials %s lack %s", name, k)

@@ -36,8 +36,26 @@ type GrantSubject struct {
 	Keys       []string                     `json:"keys"`
 	Files      map[string][]GrantFileSource `json:"files"`
 	Token      *TokenGrant                  `json:"serviceAccountToken"`
+	APIToken   *APITokenGrant               `json:"apiServerToken"`
 	Volume     *VolumeGrant                 `json:"volumeSnapshot"`
 }
+
+// APITokenGrant is a short-lived token of the subject, a ServiceAccount of the DataSet's namespace, for the API server
+// itself: the one grant with which a step signs in to the cluster. The coordinator requests it per step, bound to a
+// Secret its Job owns and expiring with the step's deadline, at most after ExpirationSeconds, and only when the
+// ServiceAccount names the grant in its annotation APITokenAnnotation.
+type APITokenGrant struct {
+	ExpirationSeconds int64 `json:"expirationSeconds,omitempty"`
+}
+
+// The keys of a granted API server token in the step's binding: the token and the cluster's CA certificate.
+const (
+	APITokenKey = "token"
+	APICAKey    = "ca.crt"
+)
+
+// APITokenAnnotation is the annotation of a ServiceAccount that consents to the grant it names giving steps its tokens.
+var APITokenAnnotation = api.Key("api-server-token")
 
 // SecretSelector names a Secret by a string field of the subject plus an optional suffix.
 type SecretSelector struct {
@@ -86,6 +104,8 @@ type Granted struct {
 	Keys   []string
 	Files  map[string][]GrantFileSource
 	Token  *TokenGrant
+	// APIToken is a token of the subject for the API server (an apiServerToken grant).
+	APIToken *APITokenGrant
 	// Claim is the subject's claim the step gets a frozen copy of, from a VolumeSnapshot of SnapshotClass.
 	Claim, SnapshotClass string
 }
@@ -109,7 +129,7 @@ func (g Grant) Resolve(namespace string, subject *unstructured.Unstructured) (Gr
 	}
 	rule := g.Subjects[i]
 	out := Granted{Namespace: namespace}
-	if rule.Secret == nil && rule.Files == nil && rule.Token == nil && rule.Volume == nil {
+	if rule.Secret == nil && rule.Files == nil && rule.Token == nil && rule.APIToken == nil && rule.Volume == nil {
 		return Granted{}, errors.New("grant rule gives nothing")
 	}
 	if (rule.Secret != nil) != (len(rule.Keys) > 0) {
@@ -155,6 +175,18 @@ func (g Grant) Resolve(namespace string, subject *unstructured.Unstructured) (Gr
 		}
 		out.Token = &TokenGrant{Audience: t.Audience, ExpirationSeconds: cmp.Or(t.ExpirationSeconds, 600)}
 	}
+	if t := rule.APIToken; t != nil {
+		if subject.GetAPIVersion() != "v1" || subject.GetKind() != "ServiceAccount" {
+			return Granted{}, errors.New("an API server token is granted for a ServiceAccount alone")
+		}
+		if t.ExpirationSeconds != 0 && (t.ExpirationSeconds < 600 || t.ExpirationSeconds > 3600) {
+			return Granted{}, errors.New("a granted API server token expires within 10 to 60 minutes")
+		}
+		if slices.Contains(out.Keys, APITokenKey) || slices.Contains(out.Keys, APICAKey) {
+			return Granted{}, fmt.Errorf("a grant of an API server token gives no Secret key %s or %s of its own", APITokenKey, APICAKey)
+		}
+		out.APIToken = &APITokenGrant{ExpirationSeconds: cmp.Or(t.ExpirationSeconds, 3600)}
+	}
 	if v := rule.Volume; v != nil {
 		claim, err := subjectName(subject, v.Claim.NameFrom, v.Claim.Prefix, v.Claim.Suffix)
 		if err != nil {
@@ -166,6 +198,17 @@ func (g Grant) Resolve(namespace string, subject *unstructured.Unstructured) (Gr
 		out.Claim, out.SnapshotClass = claim, v.SnapshotClassName
 	}
 	return out, nil
+}
+
+// AllKeys are the keys the step's binding holds: the granted Secret's and, with an API server token, its token and CA
+// certificate.
+func (g Granted) AllKeys() []string {
+	keys := slices.Clone(g.Keys)
+	if g.APIToken != nil {
+		keys = append(keys, APICAKey, APITokenKey)
+	}
+	slices.Sort(keys)
+	return keys
 }
 
 // subjectName is prefix + the subject's string field + suffix, an object name.
@@ -218,7 +261,7 @@ func (f Format) Check(granted Granted) error {
 		if !envName.MatchString(name) || name == "PATH" || strings.HasPrefix(name, "YOINK_") {
 			return fmt.Errorf("binding format may not set %q", name)
 		}
-		if !slices.Contains(granted.Keys, key) {
+		if !slices.Contains(granted.AllKeys(), key) {
 			return fmt.Errorf("binding format reads key %q that the grant does not provide", key)
 		}
 	}

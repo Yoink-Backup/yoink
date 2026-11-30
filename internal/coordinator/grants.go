@@ -13,6 +13,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/dispatch"
 
+	authentication "k8s.io/api/authentication/v1"
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -37,11 +38,17 @@ type grantedBinding struct {
 	granted   Granted
 	ref       bindingRef
 	sourceUID types.UID
+	// account is the subject ServiceAccount's name, for an apiServerToken grant
+	account string
 }
 
 // grantBinding resolves a step's binding for the Job name: what the grant gives the step for its source, placed as
-// the format says, by default under /bindings/<binding>.<what>. A token for one of the API server's audiences is
-// refused: a step signs in to a store, never to the cluster.
+// the format says, by default under /bindings/<binding>.<what>. A projected token for one of the API server's audiences
+// is refused: a step signs in to a store, never to the cluster. The one deliberate exception is an apiServerToken
+// grant, for a procedure whose store is the cluster's own state: the platform's grant and the subject, a ServiceAccount
+// of the DataSet's namespace whose annotation APITokenAnnotation names that grant, must both consent, and the step
+// gets a token the coordinator requests for it alone, which expires with the step and dies with its Job (issue). What
+// that account may read is what the platform's RBAC gives it.
 func (r *Runner) grantBinding(ctx context.Context, ns, job, name string, ref bindingRef, source *unstructured.Unstructured, sourceUID types.UID) (*grantedBinding, error) {
 	g, f, err := r.bindingResources(ctx, ref.GrantRef, ref.ConfigRef)
 	if err != nil {
@@ -57,7 +64,11 @@ func (r *Runner) grantBinding(ctx context.Context, ns, job, name string, ref bin
 	if t := granted.Token; t != nil && slices.Contains(r.APIAudiences, t.Audience) {
 		return nil, declaration(fmt.Errorf("grant %s gives a token for the API server's audience %q", ref.GrantRef, t.Audience))
 	}
-	b := &Binding{Name: name, Keys: granted.Keys, Env: f.Env, Token: granted.Token}
+	if granted.APIToken != nil && (source.GetNamespace() != ns || source.GetAnnotations()[APITokenAnnotation] != ref.GrantRef) {
+		return nil, declaration(fmt.Errorf("the ServiceAccount %s of namespace %s does not consent to grant %s: its annotation %s must name it",
+			source.GetName(), ns, ref.GrantRef, APITokenAnnotation))
+	}
+	b := &Binding{Name: name, Keys: granted.AllKeys(), Env: f.Env, Token: granted.Token}
 	secretFiles, configFiles := false, false
 	for _, group := range slices.Sorted(maps.Keys(granted.Files)) {
 		files := BindingFiles{Group: group, Path: cmp.Or(f.FilePaths[group], path.Join(bindingsPath, name+".files", group))}
@@ -70,7 +81,7 @@ func (r *Runner) grantBinding(ctx context.Context, ns, job, name string, ref bin
 		}
 		b.Files = append(b.Files, files)
 	}
-	if granted.Secret != "" || secretFiles {
+	if granted.Secret != "" || secretFiles || granted.APIToken != nil {
 		b.Secret = job + "-grant"
 	}
 	if configFiles {
@@ -86,7 +97,7 @@ func (r *Runner) grantBinding(ctx context.Context, ns, job, name string, ref bin
 	if err := distinctMounts(b); err != nil {
 		return nil, declaration(fmt.Errorf("binding %s: %w", name, err))
 	}
-	return &grantedBinding{Binding: b, granted: granted, ref: ref, sourceUID: sourceUID}, nil
+	return &grantedBinding{Binding: b, granted: granted, ref: ref, sourceUID: sourceUID, account: source.GetName()}, nil
 }
 
 // distinctMounts refuses a binding whose directories coincide or nest: the keys' directory, each file group's, the
@@ -175,6 +186,13 @@ func (r *Runner) issue(ctx context.Context, gb *grantedBinding, job *batch.Job, 
 			if err != nil {
 				return nil, declaration(err)
 			}
+			if gb.granted.APIToken != nil {
+				token, ca, err := r.apiToken(ctx, gb, job)
+				if err != nil {
+					return nil, err
+				}
+				secrets[APITokenKey], secrets[APICAKey] = token, ca
+			}
 			return GrantSecret(ns, secrets, id), nil
 		})
 		if err != nil {
@@ -183,6 +201,46 @@ func (r *Runner) issue(ctx context.Context, gb *grantedBinding, job *batch.Job, 
 		out.Secret = pin(secret)
 	}
 	return out, nil
+}
+
+// apiToken requests the API server token an apiServerToken grant gives the step: of the subject's ServiceAccount, for
+// the API server's audiences, expiring with the Job's deadline (at least 10 minutes, at most the grant's expiry), and
+// bound to the Job's own Secret <job>-api-token, so the API server stops accepting it once the Job and that Secret are
+// gone. It returns the token and the cluster's CA certificate (the namespace's kube-root-ca.crt).
+func (r *Runner) apiToken(ctx context.Context, gb *grantedBinding, job *batch.Job) ([]byte, []byte, error) {
+	ns, account := gb.granted.Namespace, gb.account
+	yes := true
+	anchor, err := ensureJobOwned(ctx, r.Kube.CoreV1().Secrets(ns), job.Name+"-api-token", job, func() (*core.Secret, error) {
+		return &core.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: job.Name + "-api-token", Namespace: ns, OwnerReferences: []metav1.OwnerReference{jobOwner(job)},
+				Annotations: map[string]string{api.Key("api-token-account"): account, api.Key("grant-ref"): gb.ref.GrantRef}},
+			Immutable: &yes, Type: core.SecretTypeOpaque,
+		}, nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	expiry := int64(600)
+	if d := job.Spec.ActiveDeadlineSeconds; d != nil && *d > expiry {
+		expiry = *d
+	}
+	expiry = min(expiry, gb.granted.APIToken.ExpirationSeconds)
+	request := &authentication.TokenRequest{Spec: authentication.TokenRequestSpec{
+		Audiences: slices.Clone(r.APIAudiences), ExpirationSeconds: &expiry,
+		BoundObjectRef: &authentication.BoundObjectReference{APIVersion: "v1", Kind: "Secret", Name: anchor.Name, UID: anchor.UID},
+	}}
+	issued, err := r.Kube.CoreV1().ServiceAccounts(ns).CreateToken(ctx, account, request, metav1.CreateOptions{})
+	if err != nil {
+		return nil, nil, fmt.Errorf("the API server token of ServiceAccount %s: %w", account, err)
+	}
+	if issued.Status.Token == "" {
+		return nil, nil, fmt.Errorf("the API server issued no token of ServiceAccount %s", account)
+	}
+	root, err := r.Kube.CoreV1().ConfigMaps(ns).Get(ctx, "kube-root-ca.crt", metav1.GetOptions{})
+	if err != nil {
+		return nil, nil, fmt.Errorf("the cluster's CA certificate: %w", err)
+	}
+	return []byte(issued.Status.Token), []byte(root.Data["ca.crt"]), nil
 }
 
 func pin(o metav1.Object) *dispatch.PinnedObject {

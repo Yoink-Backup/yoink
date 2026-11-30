@@ -192,6 +192,58 @@ func TestFreezeCatalogKeepsANamespacedRecoveryServiceAndItsRuntime(t *testing.T)
 	}
 }
 
+// A RecoveryService's further containers run runtimes of their own: the catalog freezes each beside the server's, and
+// one that is missing freezes nothing.
+func TestFreezeCatalogKeepsTheRuntimesOfARecoveryServicesFurtherContainers(t *testing.T) {
+	gv := sets.GroupVersion()
+	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	put := func(resource, kind, namespace, name string, spec map[string]any) {
+		o := &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": gv.String(), "kind": kind, "metadata": map[string]any{"name": name, "uid": "uid-" + kind + "-" + name, "generation": int64(1)}, "spec": spec,
+		}}
+		o.SetNamespace(namespace)
+		if _, err := client.Resource(gv.WithResource(resource)).Namespace(namespace).Create(t.Context(), o, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ref := func(kind, name string) map[string]any { return map[string]any{"kind": kind, "name": name} }
+	ds := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": gv.String(), "kind": "DataSet", "metadata": map[string]any{"name": "state", "namespace": "keys", "uid": "uid-state", "generation": int64(1)},
+		"spec": map[string]any{"procedureRef": ref("BackupProcedure", "state"), "subjectRef": map[string]any{"apiVersion": "v1", "kind": "ServiceAccount", "name": "reader"}},
+	}}
+	put("backupprocedures", "BackupProcedure", "keys", "state", map[string]any{
+		"subjectTypes": []any{map[string]any{"apiVersion": "v1", "kind": "ServiceAccount"}}, "runtimeRef": ref("BackupRuntime", "tools"), "targetProfileRef": "drill",
+		"actions": map[string]any{"capture": []any{map[string]any{"exec": []any{"capture"}}}, "restore": []any{map[string]any{"exec": []any{"restore"}}}, "verify": []any{map[string]any{"exec": []any{"verify"}}}},
+	})
+	put("recoverytargetprofiles", "RecoveryTargetProfile", "keys", "drill", map[string]any{"isolation": "private", "services": map[string]any{"api": map[string]any{"imageRef": "api", "kind": "RecoveryService"}}})
+	put("backupruntimes", "BackupRuntime", "keys", "tools", map[string]any{"image": map[string]any{"digest": "tools"}})
+	put("backupruntimes", "BackupRuntime", "keys", "api", map[string]any{"image": map[string]any{"digest": "api"}})
+	put("recoveryservices", "RecoveryService", "keys", "api", map[string]any{
+		"runtimeRef": ref("BackupRuntime", "api"), "port": int64(6443),
+		"containers": []any{map[string]any{"name": "store", "runtimeRef": ref("ClusterBackupRuntime", "store")}},
+	})
+	c := Controller{Platform: client, Cluster: "cell"}
+	reg, err := readRegistration(ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := as(c, captureAPI).freezeCatalog(t.Context(), ds, reg); err == nil || !strings.Contains(err.Error(), "store") {
+		t.Fatalf("froze a catalog whose further container's runtime is missing: %v", err)
+	}
+	put("clusterbackupruntimes", "ClusterBackupRuntime", "", "store", map[string]any{"image": map[string]any{"digest": "store"}})
+	catalog, err := as(c, captureAPI).freezeCatalog(t.Context(), ds, reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var runtimes []string
+	for _, rt := range catalog.Runtimes {
+		runtimes = append(runtimes, rt.GetKind()+"/"+rt.GetNamespace()+"/"+rt.GetName())
+	}
+	if strings.Join(runtimes, ",") != "BackupRuntime/keys/api,BackupRuntime/keys/tools,ClusterBackupRuntime//store" {
+		t.Fatalf("frozen runtimes: %v", runtimes)
+	}
+}
+
 // A prepare step's runtime is a recovery dependency of the capture like the restore steps' runtimes: the catalog freezes
 // it, and a missing one freezes nothing.
 func TestFreezeCatalogKeepsThePrepareStepsRuntime(t *testing.T) {

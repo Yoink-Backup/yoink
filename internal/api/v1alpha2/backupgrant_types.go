@@ -30,8 +30,9 @@ type ClusterBackupGrantList struct {
 // ClusterBackupGrantSpec is a part of the ClusterBackupGrant schema.
 // +kubebuilder:validation:XValidation:rule=`self.subjects.all(s, !has(s.keys) || s.keys.all(k, k != '.' && k != '..'))`,message=`A granted key must name a file.`
 // +kubebuilder:validation:XValidation:rule=`self.subjects.all(s, has(s.secret) == has(s.keys))`,message=`A granted Secret names its keys, and keys belong to a granted Secret.`
-// +kubebuilder:validation:XValidation:rule=`self.subjects.all(s, has(s.secret) || has(s.files) || has(s.serviceAccountToken) || has(s.volumeSnapshot))`,message=`A grant gives a step at least one source.`
+// +kubebuilder:validation:XValidation:rule=`self.subjects.all(s, has(s.secret) || has(s.files) || has(s.serviceAccountToken) || has(s.apiServerToken) || has(s.volumeSnapshot))`,message=`A grant gives a step at least one source.`
 // +kubebuilder:validation:XValidation:rule=`self.subjects.all(s, !has(s.files) || s.files.all(g, s.files[g].all(f, has(f.secret) != has(f.configMap))))`,message=`A file source is one Secret or one ConfigMap.`
+// +kubebuilder:validation:XValidation:rule=`self.subjects.all(s, !has(s.apiServerToken) || (s.apiVersion == 'v1' && s.kind == 'ServiceAccount'))`,message=`An API server token is granted for a ServiceAccount alone.`
 type ClusterBackupGrantSpec struct {
 	// +kubebuilder:validation:MaxLength=1024
 	// +optional
@@ -48,6 +49,13 @@ type ClusterBackupGrantSpec struct {
 // ---
 // ClusterBackupGrantSubject is a part of the ClusterBackupGrant schema.
 type ClusterBackupGrantSubject struct {
+	// A short-lived token of the subject, a ServiceAccount of the DataSet's namespace, for the API server itself: the one
+	// way a step signs in to the cluster, for a procedure whose store is the cluster's own state. The coordinator requests
+	// it per step, bound to a Secret of the step's Job and expiring with the step, only for an account whose annotation
+	// yoink-backup.org/api-server-token names this grant and that the platform lets it request tokens of. The step gets
+	// the keys token and ca.crt.
+	// +optional
+	APIServerToken *ClusterBackupGrantSubjectAPIServerToken `json:"apiServerToken,omitempty"`
 	// +kubebuilder:validation:Pattern=`^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?v[0-9]+((alpha|beta)[0-9]+)?$`
 	// +kubebuilder:validation:MaxLength=253
 	// +required
@@ -153,6 +161,16 @@ type ClusterBackupGrantSubjectServiceAccountToken struct {
 	// +kubebuilder:validation:Minimum=600
 	// +kubebuilder:validation:Maximum=3600
 	// +kubebuilder:default=600
+	// +optional
+	ExpirationSeconds int `json:"expirationSeconds,omitempty"`
+}
+
+// ClusterBackupGrantSubjectAPIServerToken is a short-lived token of the subject ServiceAccount for the API server.
+type ClusterBackupGrantSubjectAPIServerToken struct {
+	// At most how long the token lives; it expires with the step's deadline before that.
+	// +kubebuilder:validation:Minimum=600
+	// +kubebuilder:validation:Maximum=3600
+	// +kubebuilder:default=3600
 	// +optional
 	ExpirationSeconds int `json:"expirationSeconds,omitempty"`
 }
