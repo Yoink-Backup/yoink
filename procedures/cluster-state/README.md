@@ -65,7 +65,7 @@ The capture leaves out:
 
 - Resources that hold no state of their own (`DEFAULT_EXCLUDE` in `cluster_state.py`): Events, Leases, Pods, Jobs,
   ControllerRevisions, Nodes, CSINodes, VolumeAttachments, CertificateSigningRequests, and cert-manager's
-  CertificateRequests, Orders and Challenges, and Yoink!'s own Backups and Restores, whose history lies in the
+  CertificateRequests, Orders and Challenges, the API server's IPAddresses of Services' cluster IPs, and Yoink!'s own Backups and Restores, whose history lies in the
   repositories and which would run again.
 - What controllers make again: Endpoints and EndpointSlices of Services with a selector, ReplicaSets a Deployment owns,
   service account token Secrets, and the `kube-root-ca.crt` ConfigMaps.

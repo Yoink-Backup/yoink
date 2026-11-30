@@ -86,6 +86,8 @@ DEFAULT_EXCLUDE = frozenset(
         # Yoink!'s own runs: their history lies in the repositories, and a restored run would run again
         "backup.yoink-backup.org/backups",
         "backup.yoink-backup.org/restores",
+        # the API server's allocations of Services' cluster IPs, which it makes again for the restored Services
+        "networking.k8s.io/ipaddresses",
     }
 )
 # the controllers that write Endpoints and EndpointSlices of Services with a selector
