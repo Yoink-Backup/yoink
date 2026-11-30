@@ -842,7 +842,9 @@ a rollout's health check can require a recent pass.
   store's bytes off the run volume: a capture step writes an inventory of the exact versions the point needs, JSON
   `{"objects": [{"key", "versionId", "size", "sha256"}]}` (`sha256` hex and optional; every key once, an exact version;
   `null` for an object written while the bucket's versioning was off, whose copy the seal reuses only while its
-  `Last-Modified` is unchanged, since a later write replaces it in place). The seal Job reads them from the source bucket with a job-owned copy of the credential of the one
+  `Last-Modified` is unchanged, since a later write replaces it in place). The chart ships that document as JSON Schema
+  (`files/schemas/object-set-inventory.schema.json`, held to what the seal reads by a test), so a procedure's own tests
+  can check the inventory its capture writes before a capture runs; any other field fails the seal. The seal Job reads them from the source bucket with a job-owned copy of the credential of the one
   capture binding that reads that input (files `endpoint`, `region`, `bucket`, `access-key-id`, `secret-access-key`),
   stores each version in the objects repository like a bucket data set's object, or references the copy of the
   previous point while it is within the reuse window, and fails on a size or SHA-256 that differs from the inventory.
