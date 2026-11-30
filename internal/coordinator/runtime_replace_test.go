@@ -6,6 +6,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/enrollment"
+	"github.com/Yoink-Backup/yoink/internal/procedure"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -193,6 +194,14 @@ func TestARuntimeReplacesItsEarlierSpecsOfTheSameImage(t *testing.T) {
 	}
 	if r := step.Runtime; r == nil || r.Digest != frozenClient || r.Replaces != frozenClient || !strings.Contains(r.Reason, "run's ID") {
 		t.Fatalf("the step records that the live declaration replaced the frozen one: %+v", step.Runtime)
+	}
+	projected, err := enrollment.ProjectDeclaration(live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran, _ := procedure.SpecDigest(projected)
+	if r := step.Runtime; r.Spec != ran || r.ReplacesSpec == "" || r.ReplacesSpec == r.Spec {
+		t.Fatalf("the step records the digests of the declaration that ran and of the frozen one: %+v", step.Runtime)
 	}
 	r := &Runner{Platform: coordinatorAPI.Dynamic(dynfakeWith(t, live.DeepCopy()))}
 	same, err := enrollment.ProjectDeclaration(live)

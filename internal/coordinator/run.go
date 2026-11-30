@@ -624,7 +624,7 @@ func (r *Runner) release(ctx context.Context, c enrollment.CaptureCatalog, catal
 		if err != nil {
 			return released, declaration(err)
 		}
-		released = append(released, releasedStep{Digest: stepDigest, Runtime: stepRuntime(doc, frozen.RuntimeDigest, replacements)})
+		released = append(released, releasedStep{Digest: stepDigest, Runtime: stepRuntime(doc, frozen.RuntimeDigest, replacements, c.Runtimes)})
 		frozenSteps = append(frozenSteps, frozen)
 		approved = append(approved, dispatch.ApprovedStep{Container: st.Label, Step: doc, StepDigest: stepDigest})
 		jobSteps = append(jobSteps, JobStep{
@@ -835,25 +835,36 @@ func (r *Runner) runtimeReplacements(ctx context.Context, c enrollment.CaptureCa
 	return found, nil
 }
 
-// stepRuntime is what a step records when it ran a replacement of its frozen runtime, nil when it ran the frozen one.
-func stepRuntime(doc []byte, ran string, replacements map[procedure.ReplacementKey]procedure.Replacement) *api.StepRuntime {
+// stepRuntime is what a step records when it ran a replacement of its frozen runtime, nil when it ran the frozen one:
+// the image that ran and the frozen one, why, and the digests of both declarations (procedure.SpecDigest), which tell
+// a runtime that replaced its own earlier declaration of the same image apart from the one it replaced.
+func stepRuntime(doc []byte, ran string, replacements map[procedure.ReplacementKey]procedure.Replacement, runtimes []*unstructured.Unstructured) *api.StepRuntime {
 	frozen, err := procedure.Replaced(doc)
 	if err != nil || frozen == "" {
 		return nil
 	}
+	record := &api.StepRuntime{Digest: ran, Replaces: frozen}
 	for key, rp := range replacements {
-		if key.Digest == frozen && rp.Runtime != nil {
-			var spec struct {
-				Image struct {
-					Digest string `json:"digest"`
-				} `json:"image"`
-			}
-			if api.Decode(rp.Runtime.Object, &spec, "spec") == nil && spec.Image.Digest == ran {
-				return &api.StepRuntime{Digest: ran, Replaces: frozen, Reason: rp.Reason}
+		if key.Digest != frozen || rp.Runtime == nil {
+			continue
+		}
+		var spec struct {
+			Image struct {
+				Digest string `json:"digest"`
+			} `json:"image"`
+		}
+		if api.Decode(rp.Runtime.Object, &spec, "spec") != nil || spec.Image.Digest != ran {
+			continue
+		}
+		record.Reason = rp.Reason
+		record.Spec, _ = procedure.SpecDigest(rp.Runtime)
+		for _, rt := range runtimes {
+			if rt != nil && rt.GetKind() == key.Kind && rt.GetNamespace() == key.Namespace && rt.GetName() == key.Name {
+				record.ReplacesSpec, _ = procedure.SpecDigest(rt)
 			}
 		}
 	}
-	return &api.StepRuntime{Digest: ran, Replaces: frozen}
+	return record
 }
 
 func runtimeImage(runtimes []*unstructured.Unstructured, digest string) (string, error) {

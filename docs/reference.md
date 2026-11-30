@@ -969,7 +969,9 @@ a rollout's health check can require a recent pass.
   directories and apart from the step's `writablePaths`. A step's command is found on its image's own PATH. A runtime
   that replaces a frozen image (`spec.replaces`) brings its files to that image's points; naming its own image there,
   it replaces its earlier declarations of that image (other files or path), so a fixed script reaches points frozen
-  with the same image, while a point frozen with exactly its declaration runs as frozen. A recovery service runs its
+  with the same image, while a point frozen with exactly its declaration runs as frozen. A step that ran a
+  replacement records the image that ran and the frozen one, why, and the digests of both declarations
+  (`status.steps[].runtime`: `digest`, `replaces`, `reason`, `spec`, `replacesSpec`). A recovery service runs its
   runtime's image alone and refuses a runtime with files. A procedure that needs more than one image runs each step in
   the one it needs (`runtimeRef` per step) and hands the next step files in `/work`.
 - **Step output to `/work`.** A step's `stdout` names one artifact (capture only), `discard: true`, or a `file` of
