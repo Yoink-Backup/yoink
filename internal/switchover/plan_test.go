@@ -117,3 +117,34 @@ func TestThePolicyDocumentsBecomeTheProceduresArguments(t *testing.T) {
 		t.Fatalf("policy arguments: %q", args)
 	}
 }
+
+// A plan whose policy leaves objects of the point unmatched cannot run under unmatched: fail, and its review says so
+// with each object; under skip or carry they are listed but no problem. A transform that failed is a problem in every
+// case: the restore would fail on that object.
+func TestUnmatchedObjectsAreProblemsUnderFail(t *testing.T) {
+	classification := map[string]any{
+		"unmatched": []any{"core/secrets shop/generated", "core/configmaps shop/state"},
+		"failed":    map[string]any{"core/secrets shop/endpoint": "test failed at /data/endpoint"},
+	}
+	problems := ClassificationProblems("fail", classification)
+	for _, want := range []string{
+		"objects: 2 objects of the point no class takes (unmatched: fail): core/secrets shop/generated",
+		"core/configmaps shop/state",
+		"objects: core/secrets shop/endpoint: test failed at /data/endpoint",
+	} {
+		if !slices.ContainsFunc(problems, func(p string) bool { return strings.Contains(p, want) }) {
+			t.Errorf("no problem says %q:\n%s", want, strings.Join(problems, "\n"))
+		}
+	}
+	for _, policy := range []string{"skip", "carry"} {
+		if got := ClassificationProblems(policy, classification); len(got) != 1 {
+			t.Errorf("unmatched: %s: %v", policy, got)
+		}
+	}
+	if got := ClassificationProblems("", map[string]any{"unmatched": []any{"core/secrets shop/x"}}); len(got) != 1 {
+		t.Errorf("the default is fail: %v", got)
+	}
+	if got := ClassificationProblems("fail", map[string]any{"unmatched": []any{}}); len(got) != 0 {
+		t.Errorf("nothing unmatched: %v", got)
+	}
+}

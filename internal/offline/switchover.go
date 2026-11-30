@@ -57,6 +57,8 @@ func (e *Env) switchoverPlan(args []string) error {
 	if *point != "" {
 		if r.Classification, err = e.classify(b, *point, *catalog, *worker, *engine); err != nil {
 			r.Problems = append(r.Problems, "classify: "+err.Error())
+		} else {
+			r.Problems = append(r.Problems, switchover.ClassificationProblems(r.Unmatched, r.Classification)...)
 		}
 	}
 	if *asJSON {

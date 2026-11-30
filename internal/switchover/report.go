@@ -276,3 +276,24 @@ func writeClassification(w io.Writer, c map[string]any) {
 		}
 	}
 }
+
+// ClassificationProblems are the problems the object restore's dry run (the procedure's classify) shows for a plan
+// whose objects take the policy unmatched: under fail (the default) every object no class takes, which would stop the
+// restore before it writes anything; under every policy each object whose transform failed.
+func ClassificationProblems(unmatched string, c map[string]any) []string {
+	var problems []string
+	if objects, ok := c["unmatched"].([]any); ok && len(objects) > 0 && orDefault(unmatched, "fail") == "fail" {
+		refs := make([]string, len(objects))
+		for i, o := range objects {
+			refs[i] = fmt.Sprint(o)
+		}
+		problems = append(problems, fmt.Sprintf("objects: %d objects of the point no class takes (unmatched: fail): %s",
+			len(objects), strings.Join(refs, ", ")))
+	}
+	if failed, ok := c["failed"].(map[string]any); ok {
+		for _, ref := range sortedKeys(failed) {
+			problems = append(problems, fmt.Sprintf("objects: %s: %v", ref, failed[ref]))
+		}
+	}
+	return problems
+}
