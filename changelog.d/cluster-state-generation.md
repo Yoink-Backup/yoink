@@ -1,0 +1,1 @@
+- The cluster-state capture leaves out an object's generation, which some kinds raise with every write of their status, so an unchanged object stores as before.

@@ -81,7 +81,7 @@ spec:
             capture [--exclude|--include <group>/<resource>|*/<resource>]... [--force-include <group>/<resource>[@<owner category>]]...
                 writes the archive to standard output: every object of every listable resource the API server stores itself
                 (aggregated APIs are left out), each as objects/<group>/<resource>/<namespace>/<name>.json without its
-                managedFields, resourceVersion and status (but for a resource --keep-status <group>/<resource> names), then
+                managedFields, resourceVersion, generation and status (but for a resource --keep-status <group>/<resource> names), then
                 index.json with the resources' kinds, scopes and categories, what was left out and why, and each file's size and
                 SHA-256. Left out are the platform's resources (DEFAULT_EXCLUDE, plus
                 --exclude, minus --include), objects controllers make again, and what a namespace's operators exclude for their
@@ -467,6 +467,8 @@ spec:
                           # point keeps one only for a resource --keep-status names
                           obj["metadata"].pop("managedFields", None)
                           obj["metadata"].pop("resourceVersion", None)
+                          # some kinds raise it with every write of their status or operation (Argo CD's Applications)
+                          obj["metadata"].pop("generation", None)
                           if res.key not in keep_status:
                               obj.pop("status", None)
                           objects.append(obj)

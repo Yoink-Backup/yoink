@@ -281,6 +281,7 @@ def meta(name: str, namespace: str = "", **extra: Any) -> dict[str, Any]:
         "name": name,
         "uid": f"old-{namespace}-{name}",
         "resourceVersion": "7",
+        "generation": 3,
         "creationTimestamp": "2025-01-01T00:00:00Z",
         "managedFields": [{"manager": "x"}],
     }
@@ -467,6 +468,8 @@ def test_capture_keeps_every_stored_object_but_what_controllers_make_again(serve
     assert "managedFields" not in db["metadata"]
     # what changes with every write stays out, so that an unchanged object stores as before
     assert "resourceVersion" not in db["metadata"]
+    # nor the generation, which some kinds raise with every write of their status
+    assert "generation" not in json.loads(files["objects/apps/deployments/app/web.json"])["metadata"]
     web = json.loads(files["objects/apps/deployments/app/web.json"])
     assert "status" not in web
     assert web["spec"] == {"replicas": 2}
