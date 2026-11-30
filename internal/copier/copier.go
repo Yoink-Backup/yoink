@@ -103,10 +103,6 @@ func (c *Copier) Once(ctx context.Context) (Result, error) {
 	c.listings, c.manifests, c.unplanned = map[string]*listing{}, map[string]*repository.Manifest{}, map[string]bool{}
 	var total Result
 	errs := c.Placement.Errors()
-	add := func(res Result, err error) {
-		total.merge(res)
-		errs = append(errs, err)
-	}
 	sources, err := c.Platform.Sources(c.Placement)
 	if err != nil {
 		total.Failed++
@@ -116,47 +112,82 @@ func (c *Copier) Once(ctx context.Context) (Result, error) {
 	for _, s := range sources {
 		c.sources[s.Plan.Name] = s
 	}
-	var copies []func()
+	// the pass's parts: the points the copier makes itself, each plan's copies, then the records
+	var parts []func() (Result, error)
+	for _, s := range sources {
+		parts = append(parts, func() (Result, error) {
+			began := c.now()
+			var res Result
+			var err error
+			switch {
+			case s.Archive != nil:
+				res, err = c.archiveBucket(ctx, s)
+			case s.Snapshot != nil:
+				res, err = c.snapshotRepository(ctx, s)
+			}
+			c.logCopy(s.Plan.Name, s.Made.Name, s.Made.Site.Name, res, began)
+			// the points made there are listed again by the copies that read from it
+			delete(c.listings, s.Made.Store.Name)
+			return res, err
+		})
+	}
 	for _, plan := range c.Placement.Plans() {
 		for _, cp := range plan.Copies {
 			if cp.Captured() || c.made(plan, cp) {
 				continue
 			}
-			copies = append(copies, func() {
+			parts = append(parts, func() (Result, error) {
 				began := c.now()
 				res, err := c.copyPoints(ctx, plan, cp)
 				c.logCopy(plan.Name, cp.Name, cp.Site.Name, res, began)
-				add(res, err)
+				return res, err
 			})
 		}
 	}
-	parts := len(sources) + len(copies) + 1
-	for _, s := range sources {
-		c.share(parts)
-		parts--
-		began := c.now()
-		var res Result
-		var err error
-		switch {
-		case s.Archive != nil:
-			res, err = c.archiveBucket(ctx, s)
-		case s.Snapshot != nil:
-			res, err = c.snapshotRepository(ctx, s)
-		}
-		c.logCopy(s.Plan.Name, s.Made.Name, s.Made.Site.Name, res, began)
-		add(res, err)
-		// the points made there are listed again by the copies that read from it
-		delete(c.listings, s.Made.Store.Name)
+	parts = append(parts, func() (Result, error) { return c.records(ctx) })
+	for _, res := range c.rounds(parts, &errs) {
+		total.merge(res)
 	}
-	for _, copyPoints := range copies {
-		c.share(parts)
-		parts--
-		copyPoints()
-	}
-	c.share(parts)
-	add(c.records(ctx))
 	total.Unplanned = len(c.unplanned)
 	return total, errors.Join(errs...)
+}
+
+// rounds runs the pass's parts in order, each with an equal share of the time left when it starts, and then, while
+// the pass has time left, the parts that deferred work again, each with its share of what is left: a part that needs
+// less than its share leaves the rest to the backlogs. It returns each part's result over its rounds: what it copied
+// and failed in all of them, what it found present in its first and what it left in its last. A part that failed
+// runs no further round.
+func (c *Copier) rounds(parts []func() (Result, error), errs *[]error) []Result {
+	results := make([]Result, len(parts))
+	pending := make([]int, len(parts))
+	for i := range parts {
+		pending[i] = i
+	}
+	for round := 0; len(pending) > 0; round++ {
+		var deferred []int
+		progress := false
+		for n, i := range pending {
+			c.share(len(pending) - n)
+			res, err := parts[i]()
+			*errs = append(*errs, err)
+			r := &results[i]
+			r.Copied, r.Failed, r.Unplanned = r.Copied+res.Copied, r.Failed+res.Failed, r.Unplanned+res.Unplanned
+			r.Waiting, r.Deferred = res.Waiting, res.Deferred
+			if round == 0 {
+				r.Present = res.Present
+			}
+			progress = progress || res.Copied > 0
+			if err == nil && res.Failed == 0 && res.Deferred > 0 {
+				deferred = append(deferred, i)
+			}
+		}
+		// another round only while time is left and the last one moved something
+		if c.Deadline.IsZero() || !c.now().Before(c.Deadline) || !progress {
+			break
+		}
+		pending = deferred
+	}
+	return results
 }
 
 // logCopy logs what a pass did for one copy at its site, and how long it took since it began.

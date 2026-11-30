@@ -365,8 +365,9 @@ as it reads it, under the SHA-256 its source stored it with, or one it reads the
 keeps none, which the second store verifies. A single stream between regions moves a few MB/s, so many at once fill the
 link. The pass starts work only for `--budget` (chart `copier.passSeconds`, below the Job's hour). Each part
 of the pass (each archive bucket, snapshot repository, plan copy and the records) gets an equal share of the time left
-when it starts, so a backlog in one does not keep the others from their copies; what a part does not start counts as
-deferred, not failed, and the next pass takes it. An archive bucket's late days wait while its windows are more than one
+when it starts, so a backlog in one does not keep the others from their copies; while time is left, the pass goes
+round the parts that deferred work again, each with a share of what is left, so the time a part did not need goes to
+the backlogs. What a part does not start counts as deferred, not failed, and the next pass takes it. An archive bucket's late days wait while its windows are more than one
 pass copies, and a pass lists only the event dates its windows need.
 
 The copier also copies archive buckets (`archiveBuckets` of the platform file, `internal/archivebucket`): locked buckets of

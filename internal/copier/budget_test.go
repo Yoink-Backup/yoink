@@ -129,3 +129,25 @@ func TestAPassPastItsDeadlineCopiesNothing(t *testing.T) {
 		}
 	}
 }
+
+// A part that finishes early leaves its time to the parts that deferred work: the pass goes round them again while
+// its budget lasts, so a backlog in one part takes the time the others did not need instead of the pass ending early.
+func TestAPassGivesTheTimeLeftToThePartsThatDeferred(t *testing.T) {
+	start := time.Date(2026, 11, 28, 10, 40, 0, 0, time.UTC)
+	c, r, clock := archiveAndSnapshots(t, start)
+	deadline := clock.Now().Add(2 * time.Minute)
+	c.Deadline = deadline
+	res, err := c.Once(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Deferred == 0 {
+		t.Fatalf("the archive's backlog fits two minutes; the test needs more of it: %+v", res)
+	}
+	if left := deadline.Sub(clock.peek()); left > 10*time.Second {
+		t.Fatalf("the pass ended %s before its deadline although work was deferred", left)
+	}
+	if len(backups(t, c.srv, r.ids["logs"])) == 0 || snapshotPoints(t, c.srv) != 1 {
+		t.Fatal("a part got no share")
+	}
+}

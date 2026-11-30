@@ -1,0 +1,1 @@
+- A copier pass gives the time its parts did not need to the parts that deferred work, going round them again while its budget lasts, instead of ending early with a backlog left.
