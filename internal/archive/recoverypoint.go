@@ -56,9 +56,13 @@ type RecoveryPointSpec struct {
 	Tier    string            `json:"tier,omitempty"`
 	Program string            `json:"program,omitempty"`
 	Engine  map[string]string `json:"engine,omitempty"`
-	// Size and Digest are the payload's plaintext size and SHA-256 (sha256:<hex>).
+	// Size and Digest are the payload's plaintext size and SHA-256 (sha256:<hex>): a procedure point's index archive
+	// (its catalog, indexes and evidence), not its data.
 	Size   int64  `json:"size"`
 	Digest string `json:"digest,omitempty"`
+	// DataBytes are a procedure point's data bytes as captured: its files' (in the chunks it references) and its object
+	// sets' objects', the ones it reuses from earlier points included; 0 for a point that records none.
+	DataBytes int64 `json:"dataBytes,omitempty"`
 	// MadeBy is the run that made the point, where the manifest records it: the Backup of a procedure point.
 	MadeBy *PointMaker `json:"madeBy,omitempty"`
 	// Copies are the point's copies, one per repository whose listing holds its manifest.

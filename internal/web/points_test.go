@@ -83,3 +83,16 @@ func TestAPointsCopiesFollowThePlanOfItsTier(t *testing.T) {
 		}
 	}
 }
+
+// A point shows its data bytes beside its index's, so a point whose data lies in chunks never looks empty; a point that
+// records none says so.
+func TestAPointShowsItsDataBesideItsIndex(t *testing.T) {
+	p := pointView{}
+	p.Spec.Size, p.Spec.DataBytes = 865792, 2056445884
+	if p.Data() != "2.1 GB" || p.Size() != "866 kB" {
+		t.Fatalf("data %q, index %q", p.Data(), p.Size())
+	}
+	if (pointView{}).Data() != "Not recorded" {
+		t.Fatalf("a point without data bytes: %q", (pointView{}).Data())
+	}
+}

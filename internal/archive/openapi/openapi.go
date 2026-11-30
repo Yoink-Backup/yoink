@@ -470,7 +470,7 @@ func schema_Yoink_Backup_yoink_internal_archive_RecoveryPointSpec(ref common.Ref
 					},
 					"size": {
 						SchemaProps: spec.SchemaProps{
-							Description: "Size and Digest are the payload's plaintext size and SHA-256 (sha256:<hex>).",
+							Description: "Size and Digest are the payload's plaintext size and SHA-256 (sha256:<hex>): a procedure point's index archive (its catalog, indexes and evidence), not its data.",
 							Default:     0,
 							Type:        []string{"integer"},
 							Format:      "int64",
@@ -480,6 +480,13 @@ func schema_Yoink_Backup_yoink_internal_archive_RecoveryPointSpec(ref common.Ref
 						SchemaProps: spec.SchemaProps{
 							Type:   []string{"string"},
 							Format: "",
+						},
+					},
+					"dataBytes": {
+						SchemaProps: spec.SchemaProps{
+							Description: "DataBytes are a procedure point's data bytes as captured: its files' (in the chunks it references) and its object sets' objects', the ones it reuses from earlier points included; 0 for a point that records none.",
+							Type:        []string{"integer"},
+							Format:      "int64",
 						},
 					},
 					"madeBy": {

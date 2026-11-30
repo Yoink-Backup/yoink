@@ -185,10 +185,10 @@ func TestTheServerServesRecoveryPointsReadOnly(t *testing.T) {
 	for _, c := range table.ColumnDefinitions {
 		columns = append(columns, c.Name)
 	}
-	if !slices.Equal(columns, []string{"Name", "Data Set", "Exists", "Run", "Size", "Copies", "Age"}) {
+	if !slices.Equal(columns, []string{"Name", "Data Set", "Exists", "Run", "Data", "Index", "Copies", "Age"}) {
 		t.Fatalf("columns: %v", columns)
 	}
-	if cells := table.Rows[0].Cells; cells[0] != "orders.20261127t040000z" || cells[1] != "orders" || cells[2] != true || cells[5] != "1/2" {
+	if cells := table.Rows[0].Cells; cells[0] != "orders.20261127t040000z" || cells[1] != "orders" || cells[2] != true || cells[5] != "4.1 kB" || cells[6] != "1/2" {
 		t.Fatalf("row: %v", cells)
 	}
 	resp, body = call(t, srv, "alice", http.MethodGet, base+"/namespaces/shop/recoverypoints/orders.20261127t040000z", "", "")

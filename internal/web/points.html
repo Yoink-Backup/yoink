@@ -15,10 +15,11 @@
 {{define "point-group"}}<section class="point-group" aria-labelledby="points-{{.Cluster}}-{{.Namespace}}-{{.Name}}"><h3 id="points-{{.Cluster}}-{{.Namespace}}-{{.Name}}"><a href="{{.Href}}">{{.Name}}</a> <small class="reason">{{.Namespace}} · {{.Cluster}}</small></h3>
 {{template "point-table" .Points}}</section>{{end}}
 
-{{/* A table of points, newest first: when, size, copies by site and the run that made each. */}}
-{{define "point-table"}}<div class="table-wrap"><table class="records points-table"><thead><tr><th scope="col">Point</th><th scope="col">Size</th><th scope="col">Copies</th><th scope="col">Made by</th></tr></thead><tbody>
+{{/* A table of points, newest first: when, data and index size, copies by site and the run that made each. */}}
+{{define "point-table"}}<div class="table-wrap"><table class="records points-table"><thead><tr><th scope="col">Point</th><th scope="col">Data</th><th scope="col">Index</th><th scope="col">Copies</th><th scope="col">Made by</th></tr></thead><tbody>
 {{range $p := .}}<tr class="record-row"><th scope="row"><a href="{{$p.Href}}">{{$p.Label}}</a></th>
-<td data-label="Size">{{$p.Size}}</td>
+<td data-label="Data">{{$p.Data}}</td>
+<td data-label="Index">{{$p.Size}}</td>
 <td data-label="Copies"><ul class="copies">{{range $p.Copies}}<li>{{.Site}} <span class="badge {{.Tone}}">{{.State}}</span>{{if .Unplanned}} <span class="badge warn">Unplanned</span>{{end}} <small class="reason">{{if eq .State "Missing"}}the plan's copy is not there{{else}}{{with .LockedUntil}}locked until {{.UTC.Format "2 Jan 2006"}}{{else}}lock not read{{end}}{{end}}</small></li>{{else}}<li class="muted">No copy found</li>{{end}}</ul></td>
 <td data-label="Made by">{{with $p.Spec.MadeBy}}<a href="{{$p.MadeByHref}}">{{.Name}}</a>{{else}}<span class="muted">Not recorded</span>{{end}}</td></tr>{{end}}
 </tbody></table></div>{{end}}
@@ -33,7 +34,8 @@
 <section class="card" id="holds" aria-labelledby="holds-title"><h2 id="holds-title">What it holds</h2><dl class="kv">
 <dt>Store</dt><dd>{{with $p.Spec.Registration}}{{.Subject.Kind}} <code>{{.Subject.Name}}</code>{{else}}<span class="gap-inline">Not recorded: the point's catalog could not be read.</span>{{end}}</dd>
 <dt>Data as of</dt><dd>{{with $p.Spec.Started}}{{.UTC.Format "2 Jan 2006 15:04:05"}} UTC, when the backup started reading{{else}}Not recorded{{end}}</dd>
-<dt>Size</dt><dd>{{$p.Size}}</dd>
+<dt>Data</dt><dd>{{$p.Data}}<small class="reason"> as captured, in the chunks and objects the point references</small></dd>
+<dt>Index</dt><dd>{{$p.Size}}<small class="reason"> the point archive: its catalog, indexes and evidence</small></dd>
 <dt>ID</dt><dd>{{with $p.Spec.ID}}<code class="wrap">{{.}}</code>{{else}}<span class="gap-inline">None: no copy's manifest could be read.</span>{{end}}</dd>
 <dt>Payload digest</dt><dd>{{with $p.Spec.Digest}}<code class="wrap">{{.}}</code>{{else}}Not recorded{{end}}</dd>
 </dl></section>

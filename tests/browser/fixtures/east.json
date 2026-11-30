@@ -1395,6 +1395,7 @@
      "tool": "pg_dump 17.6"
     },
     "size": 5242880,
+    "dataBytes": 7340032000,
     "digest": "sha256:abababababababababababababababababababababababababababababababab",
     "copies": [
      {
