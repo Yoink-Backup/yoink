@@ -1442,7 +1442,7 @@ leader sets `yoink_coordinator_pass_timestamp_seconds` whenever a pass listed ev
 a rollout's health check can require a recent pass.
 
 - **Scheduling.** For every Registered DataSet the coordinator creates one `Backup` per slot of its tier's `captureEvery`
-  (slots are aligned to the Unix epoch in UTC), named `<dataset>-<yyyymmddthhmmz>`. While a DataSet's previous run is
+  (slots are counted in UTC from midnight: a day's slot starts at midnight and a week's on a Monday), named `<dataset>-<yyyymmddthhmmz>`. While a DataSet's previous run is
   unfinished, its next slot gets no Backup: the gap stays visible instead of runs piling up. An operator who may create
   Backups in a namespace can request a capture the same way.
 - **Freezing.** The first move of a run freezes the registered declarations (`freeze-capture`) into an immutable Secret

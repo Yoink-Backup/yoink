@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 """Fetch the chart tests' tools, each pinned by version and checksum: the envtest binaries kube-apiserver and etcd,
-against which internal/chart applies every rendered CRD (KUBEBUILDER_ASSETS). helm, which renders the chart, is built
-from its Go module instead (tools/helm: go install -C tools/helm helm.sh/helm/v3/cmd/helm).
+against which internal/chart applies every rendered CRD (KUBEBUILDER_ASSETS), and promtool, which runs the tests of
+the chart's alert rules (PROMTOOL, or on the PATH). helm, which renders the chart, is built from its Go module
+instead (tools/helm: go install -C tools/helm helm.sh/helm/v3/cmd/helm).
 
 Each tool comes from its project's download site, or from a mirror of it that the hosting names: ENVTEST_BASE_URL for
-the release downloads of controller-tools. An archive whose checksum differs from the pinned one is refused before
-anything of it is unpacked.
+the release downloads of controller-tools, PROMETHEUS_BASE_URL for those of Prometheus. An archive whose checksum
+differs from the pinned one is refused before anything of it is unpacked. With --mirrored-only a tool whose mirror
+the hosting does not name is left out, for a hosting that reaches no download site; the tests that need it are
+skipped there.
 
-The tools land in --dir: envtest/ with kube-apiserver and etcd. The exit code is 1 when a download fails or a
-checksum differs, 0 otherwise.
+The tools land in --dir: envtest/ with kube-apiserver and etcd, and promtool. The exit code is 1 when a download
+fails or a checksum differs, 0 otherwise.
 
-Usage: scripts/fetch_tools.py [--dir .cache/tools]
+Usage: scripts/fetch_tools.py [--dir .cache/tools] [--mirrored-only]
 """
 
 from __future__ import annotations
@@ -53,6 +56,14 @@ TOOLS = (
         "sha512",
         "1d1c453633b72c161a5d5a886cde7ac850be1a2ac796a9e1d4ffacacc64868295bdd2d57aa66cd0c158f5ce510f5dfe3fbc61ac21bd3dcfb875bd70658aa663a",
         {"controller-tools/envtest/kube-apiserver": "envtest/kube-apiserver", "controller-tools/envtest/etcd": "envtest/etcd"},
+    ),
+    Tool(
+        "PROMETHEUS_BASE_URL",
+        "https://github.com/prometheus/prometheus/releases/download",
+        "v3.5.0/prometheus-3.5.0.linux-amd64.tar.gz",
+        "sha256",
+        "e811827af26d822afb09a4f28314f61b618b12cff5369835a67f674d8b46f39a",
+        {"prometheus-3.5.0.linux-amd64/promtool": "promtool"},
     ),
 )
 
@@ -105,10 +116,14 @@ def fetch(tool: Tool, target: Path, environ: Mapping[str, str], get: Callable[[s
 def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None, get: Callable[[str], bytes] = download) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     parser.add_argument("--dir", type=Path, default=ROOT / ".cache" / "tools")
+    parser.add_argument("--mirrored-only", action="store_true", help="leave out a tool whose mirror the hosting does not name")
     arguments = parser.parse_args(argv)
     env = os.environ if environ is None else environ
     try:
         for tool in TOOLS:
+            if arguments.mirrored_only and not env.get(tool.variable):
+                print(f"left out, {tool.variable} names no mirror: {tool.path}")
+                continue
             for path in fetch(tool, arguments.dir, env, get):
                 print(path)
     except FetchError as error:

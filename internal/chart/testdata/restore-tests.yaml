@@ -1,0 +1,53 @@
+# promtool's tests of the chart's restore test alerts (templates/alerts.yaml, PrometheusRule yoink-restore-tests):
+# internal/chart renders the rules into rules.yaml beside a copy of this file and runs `promtool test rules` on it.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      # daily tests; the newest ended at t=0 and none after: missing once it is older than 30h
+      - series: 'yoink_restore_test_interval_seconds{dataset="shop/orders", tier="t1"}'
+        values: '86400x3600'
+      - series: 'yoink_restore_timestamp_seconds{dataset="shop/orders", tier="t1", type="drill"}'
+        values: '0x3600'
+      - series: 'yoink_restore_passed{dataset="shop/orders", tier="t1", type="drill"}'
+        values: '1x3600'
+      # a person's restore never counts as a restore test
+      - series: 'yoink_restore_timestamp_seconds{dataset="shop/carts", tier="t1", type="restore"}'
+        values: '0x3600'
+      - series: 'yoink_restore_passed{dataset="shop/carts", tier="t1", type="restore"}'
+        values: '0x3600'
+      - series: 'yoink_restore_test_interval_seconds{dataset="shop/carts", tier="t1"}'
+        values: '86400x3600'
+      # hourly tests that keep arriving but the newest failed
+      - series: 'yoink_restore_test_interval_seconds{dataset="shop/hourly", tier="t0"}'
+        values: '3600x3600'
+      - series: 'yoink_restore_timestamp_seconds{dataset="shop/hourly", tier="t0", type="drill"}'
+        values: '0+60x3600'
+      - series: 'yoink_restore_passed{dataset="shop/hourly", tier="t0", type="drill"}'
+        values: '1x540 0x3000'
+      # no rule: no expectation, however old
+      - series: 'yoink_restore_timestamp_seconds{dataset="shop/untested", tier="t9", type="drill"}'
+        values: '0x3600'
+    alert_rule_test:
+      - eval_time: 29h
+        alertname: YoinkRestoreTestMissing
+        exp_alerts: []
+      - eval_time: 31h
+        alertname: YoinkRestoreTestMissing
+        exp_alerts:
+          - exp_labels: {dataset: shop/orders, tier: t1, severity: warning}
+      - eval_time: 5h
+        alertname: YoinkRestoreTestFailed
+        exp_alerts: []
+      - eval_time: 12h
+        alertname: YoinkRestoreTestFailed
+        exp_alerts:
+          - exp_labels: {dataset: shop/hourly, tier: t0, severity: warning}
+      - eval_time: 23h
+        alertname: YoinkRestoreTestNeverFinished
+        exp_alerts: []
+      - eval_time: 25h
+        alertname: YoinkRestoreTestNeverFinished
+        exp_alerts:
+          - exp_labels: {dataset: shop/carts, tier: t1, severity: warning}

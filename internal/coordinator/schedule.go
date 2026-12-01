@@ -49,7 +49,9 @@ type Scheduler struct {
 	reported       map[string]bool
 }
 
-// Slot is the start of the cadence slot that contains now; slots are aligned to the Unix epoch in UTC.
+// Slot is the start of the cadence slot that contains now. Slots are counted in UTC from the zero time (time.Truncate),
+// Monday 1 January of the year 1: a cadence that divides a day has its slots from midnight, a day's slot starts at
+// midnight and a week's on a Monday.
 func Slot(now time.Time, every time.Duration) time.Time {
 	return now.UTC().Truncate(every)
 }

@@ -223,8 +223,9 @@ unit:
 
 # the chart's tests (internal/chart, the root package's deployment check): helm renders it for every isolation provider,
 # and a real kube-apiserver (envtest) takes every CRD and the chart's own objects. helm is built from its Go module, pinned
-# in tools/helm/go.sum, and scripts/fetch_tools.py fetches the envtest binaries pinned by checksum from the hosting's
-# mirror of their download site (ENVTEST_BASE_URL), both into the image's /go/bin, which is on its PATH
+# in tools/helm/go.sum, and scripts/fetch_tools.py fetches the envtest binaries and promtool pinned by checksum from the
+# hosting's mirrors of their download sites (ENVTEST_BASE_URL, PROMETHEUS_BASE_URL; a tool without a mirror is left out
+# and its tests are skipped), all into the image's /go/bin, which is on its PATH
 chart:
   extends: .go
   stage: test
@@ -233,7 +234,7 @@ chart:
     HELM_LINT_ARGUMENTS: --strict --kube-version 1.37.0 deploy/charts/yoink -f deploy/charts/yoink/ci/example-values.yaml
   script:
     - go install -C tools/helm helm.sh/helm/v3/cmd/helm
-    - python3 scripts/fetch_tools.py --dir /go/bin
+    - python3 scripts/fetch_tools.py --dir /go/bin --mirrored-only
     - helm lint $HELM_LINT_ARGUMENTS
     - go test -count=1 ./internal/chart
     - go test -count=1 -run TestThisBuildAcceptsTheChartsDeployment ./cmd/yoink

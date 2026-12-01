@@ -68,3 +68,19 @@ def test_every_pinned_tool_names_its_checksum_and_members() -> None:
     for tool in fetch_tools.TOOLS:
         assert len(tool.digest) == hashlib.new(tool.algorithm).digest_size * 2
         assert tool.members
+
+
+def test_only_the_mirrored_tools_are_fetched_where_the_hosting_reaches_no_download_site(tmp_path: Path) -> None:
+    asked: list[str] = []
+
+    def get(address: str) -> bytes:
+        asked.append(address)
+        return DATA
+
+    first = fetch_tools.TOOLS[0]
+    # the mirror's archive is not the pinned one, so the fetch is refused: what matters is which tools were asked for
+    assert fetch_tools.main(["--dir", str(tmp_path), "--mirrored-only"], {first.variable: "https://mirror.example"}, get) == 1
+    assert asked == [f"https://mirror.example/{first.path}"]
+    asked.clear()
+    assert fetch_tools.main(["--dir", str(tmp_path), "--mirrored-only"], {}, get) == 0
+    assert asked == []

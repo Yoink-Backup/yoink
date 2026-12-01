@@ -97,32 +97,6 @@ const (
 	Failed    = "Failed"
 )
 
-// Run is what the controller saw of a data set's newest backup or restore-test Job: never data, keys or tool output.
-type Run struct {
-	Job      string       `json:"job"`
-	Phase    string       `json:"phase"`
-	Started  *metav1.Time `json:"started,omitempty"`
-	Finished *metav1.Time `json:"finished,omitempty"`
-	Run      string       `json:"run,omitempty"`    // the backup's or the restore test's run, as in the bucket
-	Size     int64        `json:"size,omitempty"`   // the backup's payload in bytes
-	Backup   string       `json:"backup,omitempty"` // the backup a restore test restored
-	Failed   string       `json:"failed,omitempty"` // the step of a backup, or the checks of a restore test, that failed
-}
-
-// DataSetStatus is what the controller made of a data set and saw of its jobs.
-type DataSetStatus struct {
-	ObservedGeneration  int64              `json:"observedGeneration,omitempty"`
-	Kind                string             `json:"kind,omitempty"`
-	Tier                string             `json:"tier,omitempty"`
-	Interval            string             `json:"interval,omitempty"`
-	Schedule            string             `json:"schedule,omitempty"`
-	RestoreTestSchedule string             `json:"restoreTestSchedule,omitempty"`
-	LastBackup          *Run               `json:"lastBackup,omitempty"`
-	LastRestoreTest     *Run               `json:"lastRestoreTest,omitempty"`
-	Locations           []Location         `json:"locations,omitempty"`
-	Conditions          []metav1.Condition `json:"conditions,omitempty"`
-}
-
 // Condition types of a DataSet.
 const (
 	// Ready: the platform backs the data set up as declared (False: no store the platform backs up, or an override that

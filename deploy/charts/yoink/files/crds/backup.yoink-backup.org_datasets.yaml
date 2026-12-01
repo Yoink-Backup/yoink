@@ -557,37 +557,6 @@ spec:
                 - job
                 - phase
                 type: object
-              lastRestoreTest:
-                description: The data set's newest restore-test Job as the controller
-                  saw it; never data, keys or tool output.
-                properties:
-                  backup:
-                    description: the backup it restored
-                    type: string
-                  failed:
-                    description: the checks that failed
-                    type: string
-                  finished:
-                    format: date-time
-                    type: string
-                  job:
-                    type: string
-                  phase:
-                    enum:
-                    - Running
-                    - Succeeded
-                    - Failed
-                    type: string
-                  run:
-                    description: the restore test's run, as in its record
-                    type: string
-                  started:
-                    format: date-time
-                    type: string
-                required:
-                - job
-                - phase
-                type: object
               locations:
                 description: What the age reader found of the data set in each location;
                   no object key.
@@ -736,8 +705,6 @@ spec:
                 - message
                 - slot
                 type: object
-              restoreTestSchedule:
-                type: string
               restores:
                 description: |-
                   The newest finished restores of the data set, oldest first: restore tests and restores a person asked for,
