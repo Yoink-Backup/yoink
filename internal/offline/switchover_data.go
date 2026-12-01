@@ -205,22 +205,26 @@ func (r *SwitchoverSteps) dataPairs(ctx context.Context, e *switchover.Engine, s
 	return pairs, nil
 }
 
-// pointID is the ID of a source data set's point in the plan's repositories, read with the reader credential: the
-// newest complete one, or the one of run.
+// pointID is the ID of a source data set's point in the plan's repositories, the newest complete one or the one of
+// run, read on the workstation as the run's other reads there are: with the workstation's credential from the
+// environment. The reader binding is the in-cluster import's, which a store may admit only from the target cluster;
+// the lookup takes it only when the environment carries no credential.
 func (r *SwitchoverSteps) pointID(ctx context.Context, cluster, dataSet, run string, reader map[string]string) (string, error) {
 	if r.PointID != nil {
 		return r.PointID(ctx, cluster, dataSet, run)
 	}
 	env := *r.Env
 	getenv := env.Getenv
-	env.Getenv = func(k string) string {
-		switch k {
-		case s3.EnvAccessKey:
-			return strings.TrimSpace(reader["access_key"])
-		case s3.EnvSecretKey:
-			return strings.TrimSpace(reader["secret_key"])
+	if strings.TrimSpace(getenv(s3.EnvAccessKey)) == "" || strings.TrimSpace(getenv(s3.EnvSecretKey)) == "" {
+		env.Getenv = func(k string) string {
+			switch k {
+			case s3.EnvAccessKey:
+				return strings.TrimSpace(reader["access_key"])
+			case s3.EnvSecretKey:
+				return strings.TrimSpace(reader["secret_key"])
+			}
+			return getenv(k)
 		}
-		return getenv(k)
 	}
 	return env.PointID(ctx, r.Stores, cluster, dataSet, run)
 }

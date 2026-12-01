@@ -207,9 +207,11 @@ target's store, through the target's own platform:
           bind: {reader: <repository reader binding>, master: <restore master binding>}
 ```
 
-- The step finds each pair's point in the plan's repositories with the `reader` binding (keys `access_key` and
-  `secret_key`): the newest complete one, the run's final point (`final`, which a `backup` step with `final: true`
-  took) or the point of a run.
+- The step finds each pair's point in the plan's repositories on your workstation: the newest complete one, the
+  run's final point (`final`, which a `backup` step with `final: true` took) or the point of a run. It reads them
+  with the workstation's credential from `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, as the run's procedure
+  steps fetch their points, and with the `reader` binding (keys `access_key` and `secret_key`) only when the
+  environment carries no credential.
 - With the target's API binding, the person's own, it creates a `ClusterBackupImport` that lists the pairs and lasts
   just under a day, with two Secrets in the platform's namespace: the reader credential, and the decryption keys of
   the source namespaces the pairs name, derived from the `master` binding (key `master`, the source's restore master).
@@ -222,7 +224,8 @@ target's store, through the target's own platform:
   store is no longer empty, so its owner recreates it before the step runs again.
 
 The reader credential should read the source's repositories only, and only for the switchover's duration: the target
-holds it while the step runs. This program restores data via the cluster only (`via: cluster`).
+holds it while the step runs. The `reader` binding serves the import in the target cluster, so its store policy may
+admit it from the target's egress addresses alone; the workstation's own reads use the environment's credential. This program restores data via the cluster only (`via: cluster`).
 
 ## Actions and policies for your tools
 
