@@ -1,0 +1,81 @@
+# The azureBlob and gcs drivers against the real services (docs/real-service-ci.md): each job signs in with the
+# workflow's OIDC token through its cloud's federation, holds no stored key, and runs the driver's proofs in containers
+# or buckets it creates. Weekly, by hand, and on a pull request that changes a driver once a maintainer labels it
+# `real-services`. No required check: a job whose cloud is not configured (its repository variables unset) passes with
+# a notice and runs nothing.
+name: real-services
+
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+  pull_request:
+    types: [labeled, synchronize]
+    paths:
+      - internal/azblob/**
+      - internal/gcs/**
+      - internal/store/**
+      - .github/workflows/real-services.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-services-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GOFLAGS: -mod=readonly
+  GOTOOLCHAIN: local
+  CGO_ENABLED: "0"
+  YOINK_REAL_SERVICES: "1"
+
+jobs:
+  driver:
+    name: ${{ matrix.driver }}
+    # a pull request's code reaches the clouds only once a maintainer has labelled it; forks get no OIDC token
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'real-services')
+    runs-on: ubuntu-24.04
+    # the federated credentials trust this environment's subject, whatever event started the run
+    environment: real-services
+    permissions:
+      contents: read
+      id-token: write
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - driver: azureBlob
+            package: ./internal/azblob/
+            configured: ${{ vars.YOINK_AZURE_TENANT_ID != '' && vars.YOINK_AZURE_CLIENT_ID != '' && vars.YOINK_AZURE_SUBSCRIPTION_ID != '' && vars.YOINK_AZURE_RESOURCE_GROUP != '' && vars.YOINK_AZURE_STORAGE_ACCOUNT != '' }}
+          - driver: gcs
+            package: ./internal/gcs/
+            configured: ${{ vars.YOINK_GCP_PROJECT_ID != '' && vars.YOINK_GCP_WORKLOAD_IDENTITY_PROVIDER != '' && vars.YOINK_GCP_SERVICE_ACCOUNT != '' && vars.YOINK_GCS_LOCATION != '' }}
+    env:
+      YOINK_AZURE_TENANT_ID: ${{ vars.YOINK_AZURE_TENANT_ID }}
+      YOINK_AZURE_CLIENT_ID: ${{ vars.YOINK_AZURE_CLIENT_ID }}
+      YOINK_AZURE_SUBSCRIPTION_ID: ${{ vars.YOINK_AZURE_SUBSCRIPTION_ID }}
+      YOINK_AZURE_RESOURCE_GROUP: ${{ vars.YOINK_AZURE_RESOURCE_GROUP }}
+      YOINK_AZURE_STORAGE_ACCOUNT: ${{ vars.YOINK_AZURE_STORAGE_ACCOUNT }}
+      YOINK_GCP_PROJECT_ID: ${{ vars.YOINK_GCP_PROJECT_ID }}
+      YOINK_GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.YOINK_GCP_WORKLOAD_IDENTITY_PROVIDER }}
+      YOINK_GCP_SERVICE_ACCOUNT: ${{ vars.YOINK_GCP_SERVICE_ACCOUNT }}
+      YOINK_GCS_LOCATION: ${{ vars.YOINK_GCS_LOCATION }}
+    steps:
+      - name: the cloud is not configured
+        if: matrix.configured != 'true'
+        run: >-
+          echo "::notice title=${{ matrix.driver }} not run::The real-service run of the ${{ matrix.driver }} driver
+          needs its repository variables (docs/real-service-ci.md); none of its cloud is configured, so nothing ran."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: matrix.configured == 'true'
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        if: matrix.configured == 'true'
+        with:
+          # the Go of the jobs' golang image
+          go-version: 1.27.4
+          cache: false
+      - name: the driver against the real service
+        if: matrix.configured == 'true'
+        run: go test -count=1 -v -timeout 12m -run TestTheRealService ${{ matrix.package }}
