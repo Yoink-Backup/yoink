@@ -1,0 +1,657 @@
+package coordinator
+
+import (
+	"bytes"
+	"cmp"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/dispatch"
+	"github.com/Yoink-Backup/yoink/internal/externalpoints"
+	"github.com/Yoink-Backup/yoink/internal/metrics"
+
+	batch "k8s.io/api/batch/v1"
+	core "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+)
+
+// Policies are the admin's ExternalPointPolicies.
+var Policies = api.DataSets.GroupVersion().WithResource("externalpointpolicies")
+
+// The names the listing of external points goes by.
+var (
+	// LabelExternalPolicy names, on an External DataSet, the ExternalPointPolicy whose listing holds its points, and
+	// on a list Job and a listing's ConfigMap the policy they belong to.
+	LabelExternalPolicy = api.Key("external-point-policy")
+	// AnnotationExternalResource names, on an External DataSet, the resource its points belong to at their maker's,
+	// as its store says it: the value a listed point's resource is compared with.
+	AnnotationExternalResource = api.Key("external-resource")
+	// annotationListRecorded marks a finished list Job whose outcome the coordinator recorded.
+	annotationListRecorded = api.Key("list-recorded")
+	// annotationListingDigest is, on a listing's ConfigMap, the digest of the points it holds.
+	annotationListingDigest = api.Key("listing-digest")
+)
+
+const (
+	// ListServiceAccount runs the list Jobs' Pods; it holds no right and mounts no token.
+	ListServiceAccount = "yoink-list"
+	// ListPlanEnv is the variable a list Job's container reads its plan from: a step's command, or the report's mapping.
+	ListPlanEnv = "YOINK_LIST_PLAN"
+	// listReportContainer is the list Job's last container, whose log is the listing's report.
+	listReportContainer = "report"
+	// listingKey is a listing ConfigMap's key: the points as JSON, gzip-compressed.
+	listingKey = "points.json.gz"
+	// maxListReport bounds the report the coordinator reads from a list Job's log.
+	maxListReport = 64 << 20
+	// listJobTTL is how long a finished list Job stays, for a person to read its steps' logs.
+	listJobTTL = int32(3600)
+)
+
+// Lister lists the points someone else makes: for every ExternalPointPolicy it runs the list action of the policy's
+// procedure once per poll, as a Job in the platform's namespace for external points, and records the listing in the
+// policy's External DataSets (status.external) and in one ConfigMap per policy in the journal.
+//
+// The Job's steps run in the images the procedure's runtimes declare, by digest, with the policy's credential as
+// their environment; the platform's program only starts each tool and keeps its output. The last container holds no
+// credential: it maps the tools' output to points as the procedure declares and prints the listing, which the
+// coordinator reads from its log. The platform writes nothing to the points' maker.
+type Lister struct {
+	Kube     kubernetes.Interface
+	Platform dynamic.Interface
+	// Namespace is the platform's namespace for external points, where the list Jobs run and the policies' credentials
+	// lie; Journal holds the listings.
+	Namespace, Journal string
+	PlatformImage      string
+	// Deadline is each list step's; Resources bound a step that declares none.
+	Deadline  time.Duration
+	Resources core.ResourceRequirements
+	Now       func() time.Time
+	// Logs reads a container's log; nil reads it from the API server.
+	Logs func(ctx context.Context, namespace, pod, container string) (io.ReadCloser, error)
+
+	up, listed, removed *metrics.Family
+}
+
+// listPolicy is what the lister reads of an ExternalPointPolicy.
+type listPolicy struct {
+	PollEvery    string            `json:"pollEvery"`
+	Source       map[string]string `json:"source"`
+	ProcedureRef struct {
+		Kind string `json:"kind"`
+		Name string `json:"name"`
+	} `json:"procedureRef"`
+	Credentials *struct {
+		SecretRef struct {
+			Name string `json:"name"`
+		} `json:"secretRef"`
+	} `json:"credentials"`
+}
+
+// listProcedure is what the lister reads of a procedure of External points.
+type listProcedure struct {
+	Points     string `json:"points"`
+	RuntimeRef struct {
+		Kind string `json:"kind"`
+		Name string `json:"name"`
+	} `json:"runtimeRef"`
+	Actions struct {
+		List []struct {
+			Exec       []string          `json:"exec"`
+			Env        map[string]string `json:"env"`
+			Resources  *api.Resources    `json:"resources"`
+			RuntimeRef *struct {
+				Kind string `json:"kind"`
+				Name string `json:"name"`
+			} `json:"runtimeRef"`
+			Stdout struct {
+				File string `json:"file"`
+			} `json:"stdout"`
+			WritablePaths []string `json:"writablePaths"`
+		} `json:"list"`
+	} `json:"actions"`
+	ExternalPoints *externalpoints.Mapping `json:"externalPoints"`
+}
+
+// Pass moves every policy's listing once: it records the list Jobs that ended and starts the one that is due. One
+// policy's failure never holds up another's.
+func (l *Lister) Pass(ctx context.Context) error {
+	policies, err := l.Platform.Resource(Policies).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("list ExternalPointPolicies: %w", err)
+	}
+	var errs []error
+	for i := range policies.Items {
+		if err := l.pass(ctx, &policies.Items[i]); err != nil {
+			errs = append(errs, fmt.Errorf("ExternalPointPolicy %s: %w", policies.Items[i].GetName(), err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (l *Lister) pass(ctx context.Context, policy *unstructured.Unstructured) error {
+	var spec listPolicy
+	if err := api.Decode(policy.Object, &spec, "spec"); err != nil {
+		return err
+	}
+	every, err := api.ParseCadence(cmp.Or(spec.PollEvery, "15m"))
+	if err != nil {
+		return l.failed(ctx, policy, "pollEvery: "+err.Error())
+	}
+	jobs, err := l.Kube.BatchV1().Jobs(l.Namespace).List(ctx, metav1.ListOptions{LabelSelector: LabelExternalPolicy + "=" + policy.GetName()})
+	if err != nil {
+		return err
+	}
+	slices.SortFunc(jobs.Items, func(a, b batch.Job) int { return a.CreationTimestamp.Compare(b.CreationTimestamp.Time) })
+	running := false
+	for i := range jobs.Items {
+		job := &jobs.Items[i]
+		done, ok := jobEnded(job)
+		if !done {
+			running = true
+			continue
+		}
+		if job.Annotations[annotationListRecorded] != "" {
+			continue
+		}
+		if err := l.record(ctx, policy, job, ok); err != nil {
+			return err
+		}
+	}
+	// a poll is due once: the policy's status names the newest poll a Job was started for, which outlives the Job
+	slot := l.Now().UTC().Truncate(every)
+	last, _, _ := unstructured.NestedString(policy.Object, "status", "lastPoll")
+	if running || last == stamp(slot) {
+		return nil
+	}
+	job, err := l.build(ctx, policy, spec, listJobName(policy.GetName(), slot))
+	if err != nil {
+		return l.failed(ctx, policy, err.Error())
+	}
+	if _, err := l.Kube.BatchV1().Jobs(l.Namespace).Create(ctx, job, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+		return err
+	}
+	return l.status(ctx, policy, map[string]any{"lastPoll": stamp(slot)})
+}
+
+// jobEnded reports whether a Job ended, and whether it succeeded.
+func jobEnded(job *batch.Job) (done, ok bool) {
+	for _, c := range job.Status.Conditions {
+		if c.Status != core.ConditionTrue {
+			continue
+		}
+		switch c.Type {
+		case batch.JobComplete:
+			return true, true
+		case batch.JobFailed:
+			return true, false
+		}
+	}
+	return false, false
+}
+
+// listJobName names a policy's list Job of one poll: a digest of the policy's name, since a Pod's name is a DNS
+// label, and the poll's time.
+func listJobName(policy string, slot time.Time) string {
+	return fmt.Sprintf("yoink-list-%x", sha256.Sum256([]byte(policy)))[:22] + "-" + strings.ToLower(slot.Format("20060102t150405z"))
+}
+
+var sourceParameter = regexp.MustCompile(`\$\(source\.([A-Za-z][A-Za-z0-9_-]{0,62})\)`)
+
+// expandSource replaces every $(source.<name>) of a value with the policy's parameter of that name.
+func expandSource(value string, source map[string]string) (string, error) {
+	var missing string
+	out := sourceParameter.ReplaceAllStringFunc(value, func(m string) string {
+		name := sourceParameter.FindStringSubmatch(m)[1]
+		v, ok := source[name]
+		if !ok {
+			missing = name
+		}
+		return v
+	})
+	if missing != "" {
+		return "", fmt.Errorf("the policy's source names no %q, which a list step reads as $(source.%s)", missing, missing)
+	}
+	if strings.Contains(out, "$(") {
+		return "", fmt.Errorf("a list step reads only $(source.<name>), not %q", value)
+	}
+	return out, nil
+}
+
+// build is the list Job of one poll of a policy.
+func (l *Lister) build(ctx context.Context, policy *unstructured.Unstructured, spec listPolicy, name string) (*batch.Job, error) {
+	if spec.ProcedureRef.Kind != "ClusterBackupProcedure" {
+		return nil, errors.New("the policy names no ClusterBackupProcedure")
+	}
+	obj, err := l.Platform.Resource(ClusterProcedures).Get(ctx, spec.ProcedureRef.Name, metav1.GetOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("the procedure %s: %w", spec.ProcedureRef.Name, err)
+	}
+	var proc listProcedure
+	if err := api.Decode(obj.Object, &proc, "spec"); err != nil {
+		return nil, err
+	}
+	if proc.Points != api.PointsExternal || len(proc.Actions.List) == 0 || proc.ExternalPoints == nil {
+		return nil, fmt.Errorf("the procedure %s is none of External points with a list action", spec.ProcedureRef.Name)
+	}
+	yes, no := true, false
+	user := StepUser
+	backoff, ttl := int32(0), listJobTTL
+	deadline := int64(l.Deadline/time.Second) * int64(len(proc.Actions.List)+1)
+	workSize := resource.MustParse("512Mi")
+	volumes := []core.Volume{
+		{Name: "tools", VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{}}},
+		{Name: "tmp", VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{}}},
+		{Name: "work", VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{SizeLimit: &workSize}}},
+	}
+	inits := []core.Container{{
+		Name: dispatch.InstallContainer, Image: l.PlatformImage, Command: []string{"/yoink"}, Args: []string{"install", toolsPath + "/yoink"},
+		SecurityContext: restrictedContainer(), Resources: installResources,
+		VolumeMounts: []core.VolumeMount{{Name: "tools", MountPath: toolsPath}},
+	}}
+	var credential []core.EnvFromSource
+	if c := spec.Credentials; c != nil {
+		credential = []core.EnvFromSource{{SecretRef: &core.SecretEnvSource{LocalObjectReference: core.LocalObjectReference{Name: c.SecretRef.Name}, Optional: &no}}}
+	}
+	for i, step := range proc.Actions.List {
+		plan := externalpoints.StepPlan{Stdout: step.Stdout.File, Env: map[string]string{}}
+		for _, arg := range step.Exec {
+			v, err := expandSource(arg, spec.Source)
+			if err != nil {
+				return nil, err
+			}
+			plan.Exec = append(plan.Exec, v)
+		}
+		for k, value := range step.Env {
+			if plan.Env[k], err = expandSource(value, spec.Source); err != nil {
+				return nil, err
+			}
+		}
+		ref := proc.RuntimeRef
+		if step.RuntimeRef != nil {
+			ref = *step.RuntimeRef
+		}
+		image, runAs, err := l.runtime(ctx, ref.Kind, ref.Name)
+		if err != nil {
+			return nil, err
+		}
+		resources := l.Resources
+		if step.Resources != nil {
+			if resources, err = step.Resources.Requirements(); err != nil {
+				return nil, fmt.Errorf("list step %d's resources: %w", i+1, err)
+			}
+		}
+		raw, err := json.Marshal(plan)
+		if err != nil {
+			return nil, err
+		}
+		mounts := []core.VolumeMount{{Name: "tools", MountPath: toolsPath, ReadOnly: true}, {Name: "tmp", MountPath: "/tmp"}, {Name: "work", MountPath: "/work"}}
+		for k, p := range step.WritablePaths {
+			volume := fmt.Sprintf("writable-%d-%d", i, k)
+			volumes = append(volumes, core.Volume{Name: volume, VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{}}})
+			mounts = append(mounts, core.VolumeMount{Name: volume, MountPath: p})
+		}
+		inits = append(inits, core.Container{
+			Name: fmt.Sprintf("list-%d", i+1), Image: image, Command: []string{toolsPath + "/yoink"}, Args: []string{"list-step"},
+			Env: []core.EnvVar{{Name: ListPlanEnv, Value: string(raw)}}, EnvFrom: credential, VolumeMounts: mounts,
+			SecurityContext: ContainerSecurity(runAs, nil), Resources: resources,
+		})
+	}
+	mapping, err := json.Marshal(proc.ExternalPoints)
+	if err != nil {
+		return nil, err
+	}
+	labels := map[string]string{LabelExternalPolicy: policy.GetName(), api.Key("component"): "list"}
+	return &batch.Job{
+		TypeMeta:   metav1.TypeMeta{APIVersion: "batch/v1", Kind: "Job"},
+		ObjectMeta: metav1.ObjectMeta{Namespace: l.Namespace, Name: name, Labels: labels},
+		Spec: batch.JobSpec{
+			BackoffLimit: &backoff, ActiveDeadlineSeconds: &deadline, TTLSecondsAfterFinished: &ttl,
+			Template: core.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: labels},
+				Spec: core.PodSpec{
+					RestartPolicy: core.RestartPolicyNever, ServiceAccountName: ListServiceAccount, AutomountServiceAccountToken: &no,
+					EnableServiceLinks: &no,
+					SecurityContext: &core.PodSecurityContext{
+						RunAsNonRoot: &yes, RunAsUser: &user, RunAsGroup: &user, FSGroup: &user,
+						SeccompProfile: &core.SeccompProfile{Type: core.SeccompProfileTypeRuntimeDefault},
+					},
+					InitContainers: inits,
+					// the report maps the tools' output to points and holds no credential
+					Containers: []core.Container{{
+						Name: listReportContainer, Image: l.PlatformImage, Command: []string{"/yoink"}, Args: []string{"list-report"},
+						Env:             []core.EnvVar{{Name: ListPlanEnv, Value: string(mapping)}},
+						SecurityContext: restrictedContainer(), Resources: CheckResources,
+						VolumeMounts: []core.VolumeMount{{Name: "work", MountPath: "/work", ReadOnly: true}},
+					}},
+					Volumes: volumes,
+				},
+			},
+		},
+	}, nil
+}
+
+// runtime is the image a cluster runtime declares, by digest, and the user it names (0 for the step user).
+func (l *Lister) runtime(ctx context.Context, kind, name string) (string, int64, error) {
+	if kind != "ClusterBackupRuntime" {
+		return "", 0, fmt.Errorf("a list step runs in a ClusterBackupRuntime, not in %s %s", kind, name)
+	}
+	rt, err := l.Platform.Resource(Runtimes).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return "", 0, fmt.Errorf("the runtime %s: %w", name, err)
+	}
+	var spec struct {
+		Image struct {
+			Digest string `json:"digest"`
+		} `json:"image"`
+		User *int64 `json:"user"`
+	}
+	if err := api.Decode(rt.Object, &spec, "spec"); err != nil {
+		return "", 0, err
+	}
+	image, err := runtimeImage([]*unstructured.Unstructured{rt}, spec.Image.Digest)
+	if err != nil {
+		return "", 0, fmt.Errorf("the runtime %s: %w", name, err)
+	}
+	if spec.User != nil {
+		if *spec.User < 1 {
+			return "", 0, fmt.Errorf("the runtime %s names no non-root user", name)
+		}
+		return image, *spec.User, nil
+	}
+	return image, 0, nil
+}
+
+// record records a finished list Job's outcome, the listing or why there is none, and marks the Job as recorded.
+func (l *Lister) record(ctx context.Context, policy *unstructured.Unstructured, job *batch.Job, ok bool) error {
+	pods, err := l.Kube.CoreV1().Pods(l.Namespace).List(ctx, metav1.ListOptions{LabelSelector: "job-name=" + job.Name})
+	if err != nil {
+		return err
+	}
+	var listing externalpoints.Listing
+	message := ""
+	switch {
+	case !ok:
+		message = listFailure(job, pods.Items)
+	case len(pods.Items) == 0:
+		message = "the list Job's Pod is gone before its listing was read"
+	default:
+		log, err := l.log(ctx, pods.Items[0].Name, listReportContainer)
+		if err != nil {
+			return err
+		}
+		listing, err = externalpoints.ReadReport(io.LimitReader(log, maxListReport))
+		log.Close()
+		if err != nil {
+			message = err.Error()
+		}
+	}
+	if message != "" {
+		err = l.failed(ctx, policy, message)
+	} else {
+		err = l.apply(ctx, policy, listing, ended(job))
+	}
+	if err != nil {
+		return err
+	}
+	copy := job.DeepCopy()
+	if copy.Annotations == nil {
+		copy.Annotations = map[string]string{}
+	}
+	copy.Annotations[annotationListRecorded] = stamp(l.Now())
+	_, err = l.Kube.BatchV1().Jobs(l.Namespace).Update(ctx, copy, metav1.UpdateOptions{})
+	return err
+}
+
+// ended is when a Job ended: its completion time, or its condition's.
+func ended(job *batch.Job) time.Time {
+	if job.Status.CompletionTime != nil {
+		return job.Status.CompletionTime.Time
+	}
+	for _, c := range job.Status.Conditions {
+		if c.Status == core.ConditionTrue && (c.Type == batch.JobComplete || c.Type == batch.JobFailed) {
+			return c.LastTransitionTime.Time
+		}
+	}
+	return job.CreationTimestamp.Time
+}
+
+// listFailure says why a list Job failed: the container that ended it with its exit code, else the Job's own reason.
+func listFailure(job *batch.Job, pods []core.Pod) string {
+	for _, pod := range pods {
+		for _, c := range append(slices.Clone(pod.Status.InitContainerStatuses), pod.Status.ContainerStatuses...) {
+			if t := c.State.Terminated; t != nil && t.ExitCode != 0 {
+				what := "list step " + strings.TrimPrefix(c.Name, "list-")
+				switch c.Name {
+				case listReportContainer:
+					what = "the listing's report"
+				case dispatch.InstallContainer:
+					what = "the install of the program"
+				}
+				return clip(fmt.Sprintf("%s failed with exit code %d (%s): its log in Pod %s says why", what, t.ExitCode, cmp.Or(t.Reason, "Error"), pod.Name))
+			}
+		}
+	}
+	for _, c := range job.Status.Conditions {
+		if c.Type == batch.JobFailed && c.Status == core.ConditionTrue {
+			return clip(fmt.Sprintf("the list Job failed: %s: %s", c.Reason, c.Message))
+		}
+	}
+	return "the list Job failed"
+}
+
+func (l *Lister) log(ctx context.Context, pod, container string) (io.ReadCloser, error) {
+	if l.Logs != nil {
+		return l.Logs(ctx, l.Namespace, pod, container)
+	}
+	return l.Kube.CoreV1().Pods(l.Namespace).GetLogs(pod, &core.PodLogOptions{Container: container}).Stream(ctx)
+}
+
+// dataSets are the External DataSets whose points the policy's listing holds.
+func (l *Lister) dataSets(ctx context.Context, policy string) ([]unstructured.Unstructured, error) {
+	sets, err := l.Platform.Resource(BoundSets).List(ctx, metav1.ListOptions{LabelSelector: LabelExternalPolicy + "=" + policy})
+	if err != nil {
+		return nil, fmt.Errorf("list DataSets: %w", err)
+	}
+	var out []unstructured.Unstructured
+	for _, ds := range sets.Items {
+		if points, _, _ := unstructured.NestedString(ds.Object, "spec", "points"); points == api.PointsExternal {
+			out = append(out, ds)
+		}
+	}
+	return out, nil
+}
+
+// cadence writes a duration as the platform's cadences are written (30m, 1h, 14d); "" for none.
+func cadence(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return ""
+	case d%(24*time.Hour) == 0:
+		return fmt.Sprintf("%dd", d/(24*time.Hour))
+	case d%time.Hour == 0:
+		return fmt.Sprintf("%dh", d/time.Hour)
+	}
+	return fmt.Sprintf("%dm", d/time.Minute)
+}
+
+// apply records a listing: each of the policy's DataSets' status.external from the points of its resource, the
+// listing itself in the policy's ConfigMap, and the policy's status.
+func (l *Lister) apply(ctx context.Context, policy *unstructured.Unstructured, listing externalpoints.Listing, at time.Time) error {
+	previous, err := l.keep(ctx, policy.GetName(), listing)
+	if err != nil {
+		return err
+	}
+	removed := map[string]int64{}
+	for _, p := range externalpoints.RemovedEarly(previous, listing.Points, at) {
+		removed[p.Resource]++
+	}
+	sets, err := l.dataSets(ctx, policy.GetName())
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for i := range sets {
+		ds := &sets[i]
+		name := ds.GetNamespace() + "/" + ds.GetName()
+		id := ds.GetAnnotations()[AnnotationExternalResource]
+		before := externalOf(ds)
+		if id == "" {
+			before.ListError = "the data set's store names no resource yet, so none of the listing's points are known to be its"
+			errs = append(errs, recordExternal(ctx, l.Platform, ds, before))
+			continue
+		}
+		s := listing.Summarize(id)
+		now := externalStatus{LastListed: stamp(at), Newest: stamp(s.Newest), Oldest: stamp(s.Oldest), Points: int64(s.Points), StoredBytes: s.StoredBytes,
+			RemovedEarly: before.RemovedEarly + removed[id], Resource: &externalResource{ID: id, Location: s.Location}}
+		if sch := s.Schedule; sch != nil {
+			now.Schedule = &externalSchedule{Disabled: sch.Disabled, Every: cadence(sch.Every), Retention: cadence(sch.Retention)}
+		}
+		errs = append(errs, recordExternal(ctx, l.Platform, ds, now))
+		if l.removed != nil && removed[id] > 0 {
+			l.removed.Add(map[string]string{"dataset": name}, float64(removed[id]))
+		}
+	}
+	if l.up != nil {
+		l.up.Set(map[string]string{"source": policy.GetName()}, 1)
+		l.listed.Set(map[string]string{"source": policy.GetName()}, float64(at.Unix()))
+	}
+	errs = append(errs, l.status(ctx, policy, map[string]any{"lastListed": stamp(at), "points": int64(len(listing.Points)), "listError": nil}))
+	return errors.Join(errs...)
+}
+
+// externalOf is a DataSet's status.external as it stands.
+func externalOf(ds *unstructured.Unstructured) externalStatus {
+	var st externalStatus
+	if raw, found, _ := unstructured.NestedMap(ds.Object, "status", "external"); found {
+		_ = api.Decode(map[string]any{"external": raw}, &st, "external")
+	}
+	return st
+}
+
+// failed records why a policy's newest listing failed, on the policy and on each of its DataSets, which keep what the
+// last successful listing showed: a failed listing is no finding of an empty one.
+func (l *Lister) failed(ctx context.Context, policy *unstructured.Unstructured, message string) error {
+	message = clip(message)
+	if len(message) > maxListError {
+		message = message[:maxListError]
+	}
+	sets, err := l.dataSets(ctx, policy.GetName())
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for i := range sets {
+		st := externalOf(&sets[i])
+		st.ListError = message
+		errs = append(errs, recordExternal(ctx, l.Platform, &sets[i], st))
+	}
+	if l.up != nil {
+		l.up.Set(map[string]string{"source": policy.GetName()}, 0)
+	}
+	errs = append(errs, l.status(ctx, policy, map[string]any{"listError": message}))
+	return errors.Join(errs...)
+}
+
+// status merges fields into a policy's status when they differ from what it holds.
+func (l *Lister) status(ctx context.Context, policy *unstructured.Unstructured, fields map[string]any) error {
+	before, _, _ := unstructured.NestedMap(policy.Object, "status")
+	same := before["observedGeneration"] == policy.GetGeneration()
+	for k, v := range fields {
+		same = same && (before[k] == v || (v == nil && before[k] == nil))
+	}
+	if same {
+		return nil
+	}
+	fields["observedGeneration"] = policy.GetGeneration()
+	patch, err := json.Marshal(map[string]any{"status": fields})
+	if err != nil {
+		return err
+	}
+	saved, err := l.Platform.Resource(Policies).Patch(ctx, policy.GetName(), types.MergePatchType, patch, metav1.PatchOptions{FieldManager: "yoink-lister"}, "status")
+	if err != nil {
+		return fmt.Errorf("the status of ExternalPointPolicy %s: %w", policy.GetName(), err)
+	}
+	policy.Object = saved.Object
+	return nil
+}
+
+// listingName names a policy's listing in the journal.
+func listingName(policy string) string {
+	return fmt.Sprintf("yoink-external-points-%x", sha256.Sum256([]byte(policy)))[:42]
+}
+
+// keep stores a listing's points as the policy's ConfigMap in the journal, rewritten only when the set of points
+// changed, and returns the points it held before; nil for a policy's first listing.
+func (l *Lister) keep(ctx context.Context, policy string, listing externalpoints.Listing) ([]externalpoints.Point, error) {
+	points := slices.Clone(listing.Points)
+	slices.SortFunc(points, func(a, b externalpoints.Point) int { return cmp.Compare(a.ID, b.ID) })
+	if points == nil {
+		points = []externalpoints.Point{}
+	}
+	raw, err := json.Marshal(points)
+	if err != nil {
+		return nil, err
+	}
+	sum := digest(raw)
+	maps := l.Kube.CoreV1().ConfigMaps(l.Journal)
+	var packed bytes.Buffer
+	zw := gzip.NewWriter(&packed)
+	if _, err := zw.Write(raw); err != nil {
+		return nil, err
+	}
+	if err := zw.Close(); err != nil {
+		return nil, err
+	}
+	cm, err := maps.Get(ctx, listingName(policy), metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		_, err = maps.Create(ctx, &core.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Namespace: l.Journal, Name: listingName(policy), Labels: map[string]string{LabelExternalPolicy: policy},
+				Annotations: map[string]string{annotationListingDigest: sum}},
+			BinaryData: map[string][]byte{listingKey: packed.Bytes()},
+		}, metav1.CreateOptions{})
+		return nil, err
+	}
+	if err != nil {
+		return nil, err
+	}
+	var previous []externalpoints.Point
+	if zr, err := gzip.NewReader(bytes.NewReader(cm.BinaryData[listingKey])); err == nil {
+		// a listing that cannot be read back tells nothing of what was removed, and the new one replaces it
+		_ = json.NewDecoder(zr).Decode(&previous)
+	}
+	if cm.Annotations[annotationListingDigest] == sum {
+		return previous, nil
+	}
+	copy := cm.DeepCopy()
+	if copy.Annotations == nil {
+		copy.Annotations = map[string]string{}
+	}
+	copy.Annotations[annotationListingDigest] = sum
+	copy.BinaryData = map[string][]byte{listingKey: packed.Bytes()}
+	_, err = maps.Update(ctx, copy, metav1.UpdateOptions{})
+	return previous, err
+}
+
+// Register registers the listings' families: whether each policy's newest listing succeeded, when the last one did,
+// and the points that left a listing before the time their maker said they expire.
+func (l *Lister) Register(reg *metrics.Registry) {
+	l.up = reg.New("yoink_external_list_up", "gauge", "Whether the newest listing of an ExternalPointPolicy's points succeeded (1) or failed (0), by source (the policy).")
+	l.listed = reg.New("yoink_external_list_timestamp_seconds", "gauge", "When an ExternalPointPolicy's points were last listed with success, by source (the policy).")
+	l.removed = reg.New("yoink_external_points_removed_early_total", "counter", "External points of a data set that left their listing before the time their maker said they expire.")
+}

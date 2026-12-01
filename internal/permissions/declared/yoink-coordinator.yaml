@@ -12,6 +12,9 @@ cluster:
   - {apiGroups: [backup.yoink-backup.org], resources: [restores], verbs: [get, list, watch, create, delete]}
   - {apiGroups: [backup.yoink-backup.org], resources: [restores/status], verbs: [update]}
   - {apiGroups: [backup.yoink-backup.org], resources: [backupenrollmentpolicies], verbs: [list]}
+  # the listing of external points (lister.go): the policies, and what their newest listing showed
+  - {apiGroups: [backup.yoink-backup.org], resources: [externalpointpolicies], verbs: [list]}
+  - {apiGroups: [backup.yoink-backup.org], resources: [externalpointpolicies/status], verbs: [patch]}
   # a Restore from another cluster's backups checks its ClusterBackupImport; each import's status says whether it serves
   - {apiGroups: [backup.yoink-backup.org], resources: [clusterbackupimports], verbs: [get, list]}
   - {apiGroups: [backup.yoink-backup.org], resources: [clusterbackupimports/status], verbs: [update]}
@@ -50,6 +53,8 @@ namespace:
   - {apiGroups: [coordination.k8s.io], resources: [leases], verbs: [get, list, create, update, delete]}
   # the recovery bundle's state (bundle.go)
   - {apiGroups: [""], resources: [configmaps], verbs: [update], resourceNames: [yoink-recovery-bundle]}
+  # each ExternalPointPolicy's listing (lister.go), rewritten when its points change; its name derives from the policy's
+  - {apiGroups: [""], resources: [configmaps], verbs: [update]}
   - {apiGroups: [""], resources: [secrets], verbs: [list]}
   - {apiGroups: [rbac.authorization.k8s.io], resources: [rolebindings], verbs: [get]}
   - {apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles], verbs: [bind], resourceNames: [yoink-step-claim-tickets]}

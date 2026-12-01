@@ -49,7 +49,7 @@ func TestTheReplacementChecksAlertOnAFailure(t *testing.T) {
 
 func TestTheEnrollmentCoverageAlertsOnAnUnprotectedSubject(t *testing.T) {
 	rules := toJSON(t, named(t, render(t, "metrics.prometheusRules=true"), "PrometheusRule", "yoink-enrollment"))
-	for _, want := range []string{"YoinkSubjectUnprotected", `yoink_enrollment_subject{state!~\"Registered|Disabled\"}`, "YoinkEnrollmentCoverageStale"} {
+	for _, want := range []string{"YoinkSubjectUnprotected", `yoink_enrollment_subject{state!~\"Registered|Disabled|ObservedOnly\"}`, "YoinkEnrollmentCoverageStale"} {
 		if !strings.Contains(rules, want) {
 			t.Errorf("the enrollment's rules lack %s: %s", want, rules)
 		}

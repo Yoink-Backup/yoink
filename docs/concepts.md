@@ -39,6 +39,13 @@ that judges your backups' age judges it too. Nothing of an observed data set is 
 far is `objectPrefix`, the newest object under a prefix of a bucket (see the
 [reference](reference.md#observed-data-sets)).
 
+An **ExternalPointPolicy** observes the points a provider makes of a whole kind of store, such as the snapshots of
+every managed database. It names the stores, a procedure of External points whose `list` action lists the points
+with the provider's own tool, and the credential the listing runs with. Enrollment registers one External DataSet per
+store beside its Sealed one, and the coordinator records in each how many points there are, how old the newest is,
+where they lie and the schedule the provider follows. The platform reads that schedule and never sets it (see the
+[reference](reference.md#external-points)).
+
 **Enrollment** (`yoink enrollment`) reads the admins' `BackupEnrollmentPolicy` objects, finds matching stores through
 the metadata API and registers each as a DataSet. The tier comes from the store's own `yoink-backup.org/tier`
 annotation, else its namespace's, else the policy's cluster default. A value that names no tier leaves the DataSet

@@ -79,6 +79,9 @@ type Reader struct {
 	// key of its site; neither a plan's copy nor a repository
 	Sources []Source
 	Open    func(site string, st placement.Store) (store.Store, error)
+	// Listed are the External data sets whose points a procedure lists: the reader serves their age and interval from
+	// what the coordinator recorded of the newest listing
+	Listed []Listed
 
 	newest, interval, wrong, up, polled, visible            *metrics.Family
 	planned, delayBudget, pointDomains, requiredDomains     *metrics.Family
@@ -398,6 +401,16 @@ func (r *Reader) Poll(ctx context.Context) {
 		}
 		for _, s := range r.Sources {
 			intervalValues[s.Site+"|"+s.DataSet] = s.Every.Seconds()
+		}
+		for _, l := range r.Listed {
+			k := l.Location + "|" + l.DataSet
+			newestLabels[k] = map[string]string{"dataset": l.DataSet, "location": l.Location}
+			if !l.Newest.IsZero() {
+				newestValues[k] = float64(l.Newest.Unix())
+			}
+			if l.Every > 0 {
+				intervalValues[k] = l.Every.Seconds()
+			}
 		}
 		r.newest.Replace(newestValues, newestLabels)
 		values := map[string]float64{}

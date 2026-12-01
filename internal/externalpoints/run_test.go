@@ -1,0 +1,123 @@
+package externalpoints_test
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/Yoink-Backup/yoink/internal/externalpoints"
+)
+
+// TestMain lets the test binary stand in for a provider's tool: with LIST_TOOL set it prints that file, or fails.
+func TestMain(m *testing.M) {
+	switch tool := os.Getenv("LIST_TOOL"); {
+	case tool == "fail":
+		fmt.Fprintln(os.Stderr, "the provider refused the key")
+		os.Exit(3)
+	case tool != "":
+		raw, err := os.ReadFile(tool)
+		if err != nil {
+			os.Exit(4)
+		}
+		fmt.Fprintln(os.Stderr, "a warning the tool prints beside its output")
+		os.Stdout.Write(raw)
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func tool(t *testing.T) string {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return exe
+}
+
+// A list step's standard output becomes its file whole, the tool's warnings stay out of it, and the report the Job
+// ends with reads back as the same listing.
+func TestAListStepsOutputBecomesItsFileAndTheReportReadsBack(t *testing.T) {
+	work := t.TempDir()
+	src := t.TempDir()
+	for name, body := range map[string]string{"snapshots.json": snapshots, "instances.json": instances} {
+		if err := os.WriteFile(filepath.Join(src, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var stderr bytes.Buffer
+		plan := externalpoints.StepPlan{Exec: []string{tool(t)}, Env: map[string]string{"LIST_TOOL": filepath.Join(src, name)}, Stdout: "/work/" + name}
+		if err := externalpoints.RunStep(t.Context(), plan, work, &stderr); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(filepath.Join(work, name))
+		if err != nil || string(got) != body {
+			t.Fatalf("%s: %q, %v", name, got, err)
+		}
+		if !strings.Contains(stderr.String(), "a warning") {
+			t.Fatalf("the tool's standard error is lost: %q", stderr.String())
+		}
+		if err := externalpoints.RunStep(t.Context(), plan, work, &stderr); err == nil {
+			t.Fatal("a step replaced an existing file")
+		}
+	}
+	var report bytes.Buffer
+	if err := externalpoints.Report(mapping, work, &report); err != nil {
+		t.Fatal(err)
+	}
+	got, err := externalpoints.ReadReport(&report)
+	if err != nil || !reflect.DeepEqual(got, listing(t)) {
+		t.Fatalf("%+v, %v", got, err)
+	}
+}
+
+// A tool that fails leaves no file, and a step writes nowhere but below the work directory.
+func TestAFailedListStepLeavesNoFile(t *testing.T) {
+	work := t.TempDir()
+	var stderr bytes.Buffer
+	err := externalpoints.RunStep(t.Context(), externalpoints.StepPlan{Exec: []string{tool(t)}, Env: map[string]string{"LIST_TOOL": "fail"}, Stdout: "/work/snapshots.json"}, work, &stderr)
+	if err == nil || !strings.Contains(stderr.String(), "refused the key") {
+		t.Fatalf("%v, %q", err, stderr.String())
+	}
+	if entries, _ := os.ReadDir(work); len(entries) != 0 {
+		t.Fatalf("a failed step left %v", entries)
+	}
+	if err := externalpoints.Report(mapping, work, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "snapshots.json") {
+		t.Fatalf("a report without the steps' files: %v", err)
+	}
+	for _, name := range []string{"../escape.json", "/etc/passwd", ""} {
+		if err := externalpoints.RunStep(t.Context(), externalpoints.StepPlan{Exec: []string{tool(t)}, Stdout: name}, work, &stderr); err == nil {
+			t.Fatalf("a step wrote to %q", name)
+		}
+	}
+}
+
+// A report cut short, or changed on its way, is no listing.
+func TestAReportCutShortIsNoListing(t *testing.T) {
+	var report bytes.Buffer
+	if err := externalpoints.WriteReport(listing(t), &report); err != nil {
+		t.Fatal(err)
+	}
+	whole := report.String()
+	lines := strings.SplitAfter(whole, "\n")
+	for name, cut := range map[string]string{
+		"without its last line": strings.Join(lines[:len(lines)-2], ""),
+		"without a point":       strings.Join(lines[1:], ""),
+		"with other bytes":      strings.Replace(whole, "db-1", "db-9", 1),
+		"empty":                 "",
+	} {
+		if _, err := externalpoints.ReadReport(strings.NewReader(cut)); err == nil {
+			t.Fatalf("a report %s reads as a listing", name)
+		}
+	}
+	var empty bytes.Buffer
+	if err := externalpoints.WriteReport(externalpoints.Listing{}, &empty); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := externalpoints.ReadReport(&empty); err != nil || len(l.Points) != 0 {
+		t.Fatalf("an empty listing's report: %+v, %v", l, err)
+	}
+}

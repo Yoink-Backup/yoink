@@ -179,15 +179,21 @@ func TestTheSourcesAreTheDataSetsWithAnObjectPrefix(t *testing.T) {
 			"backend": map[string]any{"driver": "s3", "endpoint": "https://s3.region-a.example.com", "region": "region-a", "bucket": "events", "addressing": "path"},
 		}}}
 	}
+	// a data set whose points a procedure lists: the coordinator recorded the newest listing in its status
+	listedSpec := map[string]any{"points": "External", "subjectRef": map[string]any{"apiVersion": "example.com/v1", "kind": "Database", "name": "orders"},
+		"procedureRef": map[string]any{"kind": "ClusterBackupProcedure", "name": "snapshots"}}
+	snapshots := dataSet("shop", "orders-snapshots", listedSpec)
+	snapshots.Object["status"] = map[string]any{"external": map[string]any{"lastListed": "2026-12-01T12:00:00Z", "newest": "2026-12-01T11:36:09Z",
+		"resource": map[string]any{"id": "db-1", "location": "region-a"}, "schedule": map[string]any{"every": "1h", "retention": "14d"}}}
+	unlisted := dataSet("shop", "carts-snapshots", listedSpec) // not listed yet
 	client := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{api.DataSets: "DataSetList"},
 		dataSet("logs", "archive-ingest", source("30m")),
 		dataSet("logs", "broken", source("soon")),
 		dataSet("shop", "orders", map[string]any{"subjectRef": map[string]any{"apiVersion": "example.com/v1", "kind": "Database", "name": "orders"},
 			"procedureRef": map[string]any{"kind": "ClusterBackupProcedure", "name": "database"}}),
-		dataSet("shop", "orders-snapshots", map[string]any{"points": "External", "subjectRef": map[string]any{"apiVersion": "example.com/v1", "kind": "Database", "name": "orders"},
-			"procedureRef": map[string]any{"kind": "ClusterBackupProcedure", "name": "snapshots"}}),
+		snapshots, unlisted,
 	)
-	got, err := reader.Sources(context.Background(), readerAPI.Dynamic(client))
+	got, listed, err := reader.Sources(context.Background(), readerAPI.Dynamic(client))
 	if err == nil || !strings.Contains(err.Error(), "logs/broken") {
 		t.Fatalf("the DataSet with a wrong interval is not named: %v", err)
 	}
@@ -195,6 +201,36 @@ func TestTheSourcesAreTheDataSetsWithAnObjectPrefix(t *testing.T) {
 		Bucket: backend.Spec{Driver: "s3", Endpoint: "https://s3.region-a.example.com", Region: "region-a", Bucket: "events", PathStyle: true}}
 	if len(got) != 1 || got[0] != want {
 		t.Fatalf("the sources %+v, want %+v", got, want)
+	}
+	wantListed := reader.Listed{DataSet: "shop/orders-snapshots", Location: "region-a", Newest: time.Date(2026, 12, 1, 11, 36, 9, 0, time.UTC), Every: time.Hour}
+	if len(listed) != 1 || listed[0] != wantListed {
+		t.Fatalf("the listed data sets %+v, want %+v", listed, wantListed)
+	}
+}
+
+// A data set whose points a procedure lists has the same two series, from the newest listing: its dataset is
+// <namespace>/<name> and its location where the points' maker says they lie, such as the provider's region, so the
+// alert that judges every data set's age judges it by the labels it had.
+func TestAListedDataSetsAgeCarriesItsMakersLocation(t *testing.T) {
+	_, r, reg := setup(t)
+	r.Placement = placementtest.Read(t, placementtest.Pair())
+	newest := time.Date(2026, 12, 1, 11, 36, 9, 0, time.UTC)
+	r.Listed = []reader.Listed{{DataSet: "gitlab/gitlab-snapshots", Location: "region-x", Newest: newest, Every: time.Hour},
+		{DataSet: "shop/new-snapshots", Location: "external"}}
+	r.Poll(context.Background())
+	out := series(reg)
+	for _, want := range []string{
+		`yoink_newest_timestamp_seconds{dataset="gitlab/gitlab-snapshots",location="region-x"} ` + itoa(newest.Unix()),
+		`yoink_interval_seconds{dataset="gitlab/gitlab-snapshots",location="region-x"} 3600`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("no %s:\n%s", want, out)
+		}
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "-snapshots") && !strings.HasPrefix(line, "yoink_newest_timestamp_seconds{dataset=\"gitlab/") && !strings.HasPrefix(line, "yoink_interval_seconds{dataset=\"gitlab/") {
+			t.Fatalf("a listed data set has another series, or one without a listing has any: %s", line)
+		}
 	}
 }
 

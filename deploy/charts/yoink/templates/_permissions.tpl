@@ -168,6 +168,18 @@ rewrites this file. */ -}}
 - apiGroups:
   - backup.yoink-backup.org
   resources:
+  - externalpointpolicies
+  verbs:
+  - list
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - externalpointpolicies/status
+  verbs:
+  - patch
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
   - clusterbackupimports
   verbs:
   - get
@@ -387,6 +399,12 @@ rewrites this file. */ -}}
 - apiGroups:
   - ""
   resources:
+  - configmaps
+  verbs:
+  - update
+- apiGroups:
+  - ""
+  resources:
   - secrets
   verbs:
   - list
@@ -458,9 +476,16 @@ rewrites this file. */ -}}
   resources:
   - datasets
   verbs:
+  - get
   - list
   - create
   - update
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - externalpointpolicies
+  verbs:
+  - list
 - apiGroups:
   - backup.yoink-backup.org
   resources:

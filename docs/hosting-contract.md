@@ -77,6 +77,20 @@ the verbs on those kinds that the components declare (`internal/permissions/decl
 nothing on other kinds. For each kind you also provide, or take from the shipped ones, a procedure that backs it up and
 restores it, a grant that says which Secret holds its credential, and a binding format.
 
+## External points
+
+To observe the points someone else makes of your stores, such as a provider's snapshots, set the chart's
+`externalPoints.namespace`. The chart creates that namespace and the account `yoink-list` in it, and the coordinator
+runs each ExternalPointPolicy's list Job there. You provide:
+
+- **The credential.** A Secret in that namespace per policy (`spec.credentials.secretRef`), whose keys are the
+  environment variables the provider's tool reads. A read-only key is enough for listing. No data namespace holds it.
+- **The network policy.** Let the namespace's Pods reach the provider's API and nothing else. They need neither the
+  cluster's API server nor any store.
+- **The roles.** The coordinator's and the enrollment's roles gain the requests the listing makes
+  (`internal/permissions/declared`); the enrollment reads the stores a policy selects whole, for the resource each
+  names.
+
 ## Network isolation
 
 Restore targets run restored data, so they must reach nothing: no DNS, no API server, no other workload, no egress. You

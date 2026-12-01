@@ -1,0 +1,166 @@
+package v1alpha2
+
+import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+// ExternalPointPolicy observes the recovery points someone else makes of a kind of store, such as the snapshots a
+// provider takes of every managed database: it names the stores, the procedure that lists the points and the
+// credential the listing runs with. Enrollment registers one External DataSet per resource the stores name, and the
+// coordinator runs the procedure's list action once per poll for all of them together.
+//
+// +kubebuilder:object:root=true
+// +kubebuilder:resource:scope=Cluster,path=externalpointpolicies,singular=externalpointpolicy
+// +kubebuilder:subresource:status
+// +kubebuilder:validation:XValidation:rule=`size(self.metadata.name) <= 63`,message=`An ExternalPointPolicy's name is at most 63 characters: it labels the policy's DataSets and Jobs.`
+// +kubebuilder:printcolumn:name="Procedure",type=string,JSONPath=`.spec.procedureRef.name`
+// +kubebuilder:printcolumn:name="Every",type=string,JSONPath=`.spec.pollEvery`
+// +kubebuilder:printcolumn:name="Points",type=integer,JSONPath=`.status.points`
+// +kubebuilder:printcolumn:name="Last listed",type=date,JSONPath=`.status.lastListed`
+type ExternalPointPolicy struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	// +required
+	Spec ExternalPointPolicySpec `json:"spec"`
+	// +optional
+	Status *ExternalPointPolicyStatus `json:"status,omitempty"`
+}
+
+// ExternalPointPolicyList is a list of ExternalPointPolicy objects.
+//
+// +kubebuilder:object:root=true
+type ExternalPointPolicyList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+
+	// Items are the listed objects.
+	Items []ExternalPointPolicy `json:"items"`
+}
+
+// ExternalPointPolicySpec is what an ExternalPointPolicy declares.
+type ExternalPointPolicySpec struct {
+	// The credential the list steps run with: a Secret of the platform's namespace for external points, whose keys
+	// become the steps' environment variables. A read-only key is enough for listing. No data namespace holds it.
+	// +optional
+	Credentials *ExternalPointPolicyCredentials `json:"credentials,omitempty"`
+	// How each store's External DataSet is named.
+	// +optional
+	DataSetName *ExternalPointPolicyDataSetName `json:"dataSetName,omitempty"`
+	// How often the points are listed.
+	// +kubebuilder:validation:Pattern=`^[1-9][0-9]{0,5}(m|h|d)$`
+	// +kubebuilder:default="15m"
+	// +optional
+	PollEvery string `json:"pollEvery,omitempty"`
+	// The procedure of External points whose list action lists them. Its steps run in the platform's own namespace,
+	// so it is a cluster procedure.
+	// +required
+	ProcedureRef ExternalPointPolicyProcedureRef `json:"procedureRef"`
+	// What one listing covers, as the list steps read it: $(source.<name>) in a step's arguments and environment,
+	// such as the project whose points to list.
+	// +kubebuilder:validation:MaxProperties=32
+	// +kubebuilder:validation:XValidation:rule=`self.all(k, k.matches('^[A-Za-z][A-Za-z0-9_-]{0,62}$'))`,message=`A source parameter's name starts with a letter and holds letters, digits, _ and -.`
+	// +optional
+	Source map[string]StringUpTo8192 `json:"source,omitempty"`
+	// The stores whose points the policy observes.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=atomic
+	// +required
+	Subjects []ExternalPointPolicySubject `json:"subjects,omitempty"`
+}
+
+// ExternalPointPolicyCredentials names the list steps' credential.
+type ExternalPointPolicyCredentials struct {
+	// +required
+	SecretRef ExternalPointPolicySecretRef `json:"secretRef"`
+}
+
+// ExternalPointPolicySecretRef names a Secret of the platform's namespace for external points.
+type ExternalPointPolicySecretRef struct {
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	Name string `json:"name,omitempty"`
+}
+
+// ExternalPointPolicyDataSetName names a store's External DataSet after the store.
+type ExternalPointPolicyDataSetName struct {
+	// What follows the store's name, so the DataSet stands beside the store's Sealed one.
+	// +kubebuilder:validation:Pattern=`^-[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:default="-external"
+	// +optional
+	Suffix string `json:"suffix,omitempty"`
+}
+
+// ExternalPointPolicyProcedureRef names the procedure of External points.
+type ExternalPointPolicyProcedureRef struct {
+	// +kubebuilder:validation:Enum="ClusterBackupProcedure"
+	// +required
+	Kind string `json:"kind,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	Name string `json:"name,omitempty"`
+}
+
+// ExternalPointPolicySubject selects stores of one kind and says where each names the resource its points belong to.
+// +kubebuilder:validation:XValidation:rule=`(has(self.scope) && self.scope == 'Cluster') == (has(self.dataSetNamespace) || has(self.dataSetNamespaceFrom))`,message=`A cluster-scoped store, and only one, says which namespace its DataSet goes to.`
+// +kubebuilder:validation:XValidation:rule=`!(has(self.dataSetNamespace) && has(self.dataSetNamespaceFrom))`,message=`Name the DataSet's namespace, or the store's field that holds it, not both.`
+type ExternalPointPolicySubject struct {
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	APIVersion string `json:"apiVersion,omitempty"`
+	// The namespace of a cluster-scoped store's DataSet.
+	// +kubebuilder:validation:MaxLength=63
+	// +optional
+	DataSetNamespace string `json:"dataSetNamespace,omitempty"`
+	// The field of a cluster-scoped store that holds the namespace of its DataSet.
+	// +optional
+	DataSetNamespaceFrom ExternalPointsPath `json:"dataSetNamespaceFrom,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +required
+	Kind string `json:"kind,omitempty"`
+	// +kubebuilder:validation:MaxLength=1024
+	// +optional
+	LabelSelector string `json:"labelSelector,omitempty"`
+	// Marks a store that names a resource it does not own, such as one that only reads another store's database: it
+	// gets no DataSet, and the resource's points belong to the store that owns it.
+	// +optional
+	NotOwnerWhen *ProcedureExternalPointsMatch `json:"notOwnerWhen,omitempty"`
+	// The field of the store that holds the resource its points belong to at their maker's, as a point's resource
+	// names it. A store that does not say yet gets its DataSet once it does.
+	// +required
+	ResourceIDFrom ExternalPointsPath `json:"resourceIDFrom,omitempty"`
+	// +kubebuilder:validation:Enum="Namespaced";"Cluster"
+	// +kubebuilder:default="Namespaced"
+	// +optional
+	Scope string `json:"scope,omitempty"`
+}
+
+// ExternalPointPolicyStatus is what the coordinator saw of the policy's newest listing.
+type ExternalPointPolicyStatus struct {
+	// When the points were last listed with success.
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	LastListed string `json:"lastListed,omitempty"`
+	// Why the newest listing failed; unset after one that succeeded.
+	// +kubebuilder:validation:MaxLength=1024
+	// +optional
+	ListError string `json:"listError,omitempty"`
+	// The newest poll the coordinator started a list Job for: the poll's time, a multiple of pollEvery.
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	LastPoll string `json:"lastPoll,omitempty"`
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+	// How many points the newest successful listing holds, of all resources.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	Points int64 `json:"points,omitempty"`
+}
+
+func init() {
+	knownTypes = append(knownTypes, &ExternalPointPolicy{}, &ExternalPointPolicyList{})
+}

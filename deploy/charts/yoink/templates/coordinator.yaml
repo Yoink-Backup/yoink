@@ -218,6 +218,9 @@ spec:
             {{- with .storageClass }}
             - {{ printf "--storage-class=%s" . | quote }}
             {{- end }}
+            {{- with $.Values.externalPoints.namespace }}
+            - {{ printf "--external-points-namespace=%s" . | quote }}
+            {{- end }}
             - {{ printf "--run-volume=%s" .runVolume | quote }}
             - {{ printf "--step-deadline=%s" .stepDeadline | quote }}
             - {{ printf "--every=%s" .every | quote }}

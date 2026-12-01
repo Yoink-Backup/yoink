@@ -155,6 +155,13 @@ coordinator:
 switchover:
   holdNamespaces: []
 
+# External points: recovery points someone else makes, such as a provider's snapshots, which the platform lists,
+# and never counts as a backup. namespace is the platform's namespace for them, which this chart creates: the
+# ExternalPointPolicies' list Jobs run there with the policies' credentials (Secrets the hosting puts there, with a
+# network policy that lets the Jobs reach the points' maker alone). Empty, no policy's points are listed.
+externalPoints:
+  namespace: ""
+
 # The enrollment: registers a DataSet for every subject an enrollment policy selects, with the tier its annotation names.
 enrollment:
   enabled: true
