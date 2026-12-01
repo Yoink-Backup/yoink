@@ -24,7 +24,7 @@ No shell scripts: a CI job's script line starts one program.
   `go generate ./internal/api/v1alpha2`; never edit `deploy/charts/yoink/files/crds` by hand (a test fails on drift).
 - Tests first: reproduce a bug with a failing test before you fix it.
 - All dependencies and build inputs are pinned immutably (go.sum, image digests, hash-locked
-  Python). Take releases at least 14 days old (`uv.toml` and Renovate enforce it for Python).
+  Python). Take releases at least 14 days old (`pyproject.toml`'s `[tool.uv.pip]` and Renovate enforce it for Python).
 - `gofmt`, `go vet`, `go tool staticcheck`, `go test -race ./...`, `ruff`, `mypy` and `pytest` pass before a pull request.
   Exported identifiers have doc comments.
 - A pull request that changes what the program does adds one changelog fragment, `changelog.d/<short-slug>.md` with one bullet

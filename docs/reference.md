@@ -855,7 +855,7 @@ runtime's upstream image, by digest, through the program's `procedure-step`, wit
 capabilities. Steps that share a Pod in the cluster share their `/tmp`. It needs podman (preferred) or docker; nothing
 else of the platform.
 The containers run the program itself (or `--worker`), so it must be a static Linux build: a release binary,
-`scripts/build_release.py`, or `CGO_ENABLED=0 go build`. A cgo build fails its first step with `exec container process
+`scripts/build_release.py`, or `CGO_ENABLED=0 go build ./cmd/yoink`. A cgo build fails its first step with `exec container process
 ... /tools/yoink: No such file or directory`.
 
 ```shell

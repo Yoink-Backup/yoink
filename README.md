@@ -104,8 +104,8 @@ cannot reach the platform can check against the build's checksums.
 
 ## Contributing
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md). Report security issues privately ([SECURITY.md](SECURITY.md)). The project follows
-the [code of conduct](CODE_OF_CONDUCT.md) and its [governance](GOVERNANCE.md).
+Read [CONTRIBUTING.md](.github/CONTRIBUTING.md). Report security issues privately ([SECURITY.md](.github/SECURITY.md)). The project follows
+the [code of conduct](.github/CODE_OF_CONDUCT.md) and its [governance](.github/GOVERNANCE.md).
 
 ## Licence
 

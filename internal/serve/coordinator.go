@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Yoink-Backup/yoink/deploy"
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/coordinator"
 	"github.com/Yoink-Backup/yoink/internal/enrollment"
@@ -99,7 +100,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	// the CRDs first: without one the coordinator needs it cannot work; another build's schema is only reported
 	reg := &metrics.Registry{}
 	differs := reg.New("yoink_crd_schema_differs", "gauge", "1 for a CRD version the cluster serves whose schema differs from the coordinator's build.")
-	if err := checkCRDs(ctx, platform, CRDs, recorder, differs, log); err != nil {
+	if err := checkCRDs(ctx, platform, deploy.CRDs, recorder, differs, log); err != nil {
 		return err
 	}
 	audiences, err := tokenAudiences(serviceAccountTokenFile)

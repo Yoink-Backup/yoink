@@ -113,8 +113,8 @@ func TestNumbersCompareByValue(t *testing.T) {
 	}
 }
 
-// A binary built without its CRDs (the image's build once left out crds.go) gets a nil set: Check and Bundle say so
-// instead of panicking, and the coordinator stops at start with that message.
+// A binary built without its CRDs (the image's build once left out the file that embedded them) gets a nil set: Check
+// and Bundle say so instead of panicking, and the coordinator stops at start with that message.
 func TestABuildWithoutCRDsFailsWithAMessage(t *testing.T) {
 	if _, err := Check(t.Context(), served(t, nil), nil); err == nil || !strings.Contains(err.Error(), "embeds no CRDs") {
 		t.Fatalf("Check without CRDs: %v", err)

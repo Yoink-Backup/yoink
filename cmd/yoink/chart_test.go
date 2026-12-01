@@ -30,6 +30,7 @@ func TestThisBuildAcceptsTheChartsDeployment(t *testing.T) {
 		"--set", "procedureCatalog.sharedRuntimes.postgres-17.image.digest=sha256:"+strings.Repeat("3", 64),
 		"--set", "procedureCatalog.sharedRuntimes.postgres-17-server.image.digest=sha256:"+strings.Repeat("3", 64),
 		"--set", "procedureCatalog.sharedRuntimes.object-store-server.image.digest=sha256:"+strings.Repeat("4", 64))
+	cmd.Dir = moduleRoot
 	cmd.Stdout, cmd.Stderr = &out, &stderr
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("helm template: %v: %s", err, stderr.String())

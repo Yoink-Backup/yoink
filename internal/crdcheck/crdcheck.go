@@ -84,7 +84,7 @@ func Check(ctx context.Context, client dynamic.Interface, expected fs.FS) (Resul
 // load reads every *.yaml of dir as one CRD; a nil dir, a binary built without its CRDs, is an error.
 func load(dir fs.FS) ([]map[string]any, error) {
 	if dir == nil {
-		return nil, fmt.Errorf("this binary embeds no CRDs: it was built without crds.go and deploy/charts/yoink/files/crds")
+		return nil, fmt.Errorf("this binary embeds no CRDs: it was built without deploy/charts/yoink/files/crds")
 	}
 	files, err := fs.Glob(dir, "*.yaml")
 	if err != nil {

@@ -21,6 +21,9 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/serve"
 )
 
+// moduleRoot is the repository's root, from this package's directory, where the tests run.
+var moduleRoot = filepath.Join("..", "..")
+
 func execute(t *testing.T, built string, args ...string) (int, string, string) {
 	t.Helper()
 	previous := version
@@ -238,13 +241,13 @@ func TestCheckDeploymentChecksARenderWithTheBuildsOwnChecks(t *testing.T) {
 // Every command's flag set is made by internal/flagset, so that `flags` sees it.
 func TestEveryFlagSetIsMadeByFlagset(t *testing.T) {
 	direct := regexp.MustCompile(`(^|[^p])flag\.NewFlagSet\(`)
-	err := filepath.WalkDir(".", func(file string, entry fs.DirEntry, err error) error {
+	err := filepath.WalkDir(moduleRoot, func(file string, entry fs.DirEntry, err error) error {
 		// the program's own source only: no hidden directory, such as CI's module and build caches in .cache
-		if err == nil && entry.IsDir() && file != "." && strings.HasPrefix(entry.Name(), ".") {
+		if err == nil && entry.IsDir() && file != moduleRoot && strings.HasPrefix(entry.Name(), ".") {
 			return filepath.SkipDir
 		}
 		if err != nil || entry.IsDir() || !strings.HasSuffix(file, ".go") || strings.HasSuffix(file, "_test.go") ||
-			filepath.Dir(file) == filepath.Join("internal", "flagset") {
+			filepath.Dir(file) == filepath.Join(moduleRoot, "internal", "flagset") {
 			return err
 		}
 		source, err := os.ReadFile(file)

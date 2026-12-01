@@ -72,7 +72,7 @@ jobs:
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: the development lock, by hash
         if: contains(fromJSON('["lint", "typecheck", "tests"]'), matrix.check)
-        run: 'pip install --only-binary=:all: --require-hashes --no-deps --requirement requirements-dev.txt'
+        run: 'pip install --only-binary=:all: --require-hashes --no-deps --requirement tools/python/requirements-dev.txt'
       - name: ruff format
         if: matrix.check == 'lint'
         run: ruff format --check .
@@ -232,7 +232,7 @@ jobs:
       - name: the binary is executable
         run: chmod +x dist/yoink_0.0.0-ci_linux_amd64
       - name: the browser lock, by hash
-        run: 'pip install --only-binary=:all: --require-hashes --no-deps --requirement requirements-browser.txt'
+        run: 'pip install --only-binary=:all: --require-hashes --no-deps --requirement tools/python/requirements-browser.txt'
       - name: pytest
         run: pytest -n 2 tests/browser
 
@@ -255,7 +255,7 @@ jobs:
       - name: the chart's tests
         run: go test -count=1 ./internal/chart
       - name: the build accepts the chart's deployment
-        run: go test -count=1 -run TestThisBuildAcceptsTheChartsDeployment .
+        run: go test -count=1 -run TestThisBuildAcceptsTheChartsDeployment ./cmd/yoink
 
   images:
     name: image (${{ matrix.image }})

@@ -21,7 +21,7 @@ def run(*command: str) -> subprocess.CompletedProcess[str]:
 def main() -> int:
     errors = []
     # the repository's own sources only: the job's module cache lives below .cache, inside the project directory
-    unformatted = run("gofmt", "-l", "main.go", "main_test.go", "internal").stdout.split()
+    unformatted = run("gofmt", "-l", "cmd", "deploy", "internal").stdout.split()
     if unformatted:
         errors.append("not formatted, run `gofmt -w .`: " + ", ".join(unformatted))
     tidy = run("go", "mod", "tidy", "-diff")

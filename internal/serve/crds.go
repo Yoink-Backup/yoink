@@ -16,10 +16,6 @@ import (
 	"k8s.io/client-go/tools/record"
 )
 
-// CRDs are the build's generated CustomResourceDefinitions (deploy/charts/yoink/files/crds), one YAML file each, which
-// main embeds.
-var CRDs fs.FS
-
 // checkCRDs compares the CRDs the cluster serves with the build's. A CRD or served version the build needs that the
 // cluster lacks is an error: the coordinator cannot work and says how to fix it. A schema that differs, which is normal
 // while a rollout changes the CRDs and the program at different moments, is a warning in the log, a Warning Event on
