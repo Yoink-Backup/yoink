@@ -3,6 +3,7 @@ package coordinator
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -473,5 +474,103 @@ func TestALongRefusalIsCutOnACharacterBoundary(t *testing.T) {
 	got := refusalMessage(errors.New(long))
 	if !utf8.ValidString(got) || got != strings.Repeat("a", maxRefusal-1) {
 		t.Fatalf("cut within a character: %q", got[len(got)-4:])
+	}
+}
+
+// A tier's externalPoints.restoreTests schedule drills of the newest listed point of an External DataSet whose store
+// is registered with that tier. A store without a tier, one opted out on purpose, gets none: its points are observed
+// only. A tier's own restoreTests never apply to external points.
+func TestATiersExternalRulesDrillTheNewestListedPointOfARegisteredStore(t *testing.T) {
+	tier := object(g, "BackupTier", "", "t1", map[string]any{"captureEvery": "6h", "restoreTests": []any{map[string]any{"every": "24h", "select": []any{"latest"}}},
+		"externalPoints": map[string]any{"restoreTests": []any{map[string]any{"every": "7d", "select": []any{"latest"}}}}})
+	plain := object(g, "BackupTier", "", "t2", map[string]any{"captureEvery": "6h", "restoreTests": []any{map[string]any{"every": "24h", "select": []any{"latest"}}}})
+	external := func(store, newest string) *unstructured.Unstructured {
+		ds := object(g, "DataSet", "shop", store+"-snapshots", map[string]any{"points": "External",
+			"subjectRef":   map[string]any{"apiVersion": "platform.example/v1", "kind": "Database", "name": store},
+			"procedureRef": map[string]any{"kind": "ClusterBackupProcedure", "name": "snapshots"}})
+		ds.SetLabels(map[string]string{LabelExternalPolicy: "database-snapshots"})
+		if newest != "" {
+			_ = unstructured.SetNestedField(ds.Object, newest, "status", "external", "newestPoint")
+		}
+		return ds
+	}
+	sealed := func(store, tier, state string) *unstructured.Unstructured {
+		ds := registered(store, tier, state)
+		_ = unstructured.SetNestedMap(ds.Object, map[string]any{"apiVersion": "platform.example/v1", "kind": "Database", "name": store}, "spec", "subjectRef")
+		return ds
+	}
+	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
+		Backups: "BackupList", Tiers: "BackupTierList", BoundSets: "DataSetList", Restores: "RestoreList",
+	}, tier, plain,
+		sealed("orders", "t1", "Registered"), external("orders", "snap-2"),
+		external("metrics", "snap-5"),                                  // its store has no Sealed DataSet: opted out
+		sealed("carts", "t1", "Disabled"), external("carts", "snap-6"), // its store is not registered
+		sealed("users", "t2", "Registered"), external("users", "snap-7"), // its tier names no rule for external points
+		sealed("stock", "t1", "Registered"), external("stock", ""), // no point listed yet
+	)
+	now := time.Date(2026, 11, 27, 13, 47, 0, 0, time.UTC)
+	s := &Scheduler{Platform: coordinatorAPI.Dynamic(platform), Now: func() time.Time { return now }}
+	for range 2 {
+		if err := s.Pass(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tests, err := platform.Resource(Restores).Namespace("shop").List(t.Context(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var drills []string
+	for _, r := range tests.Items {
+		set, _, _ := unstructured.NestedString(r.Object, "spec", "dataSetRef", "name")
+		point, _, _ := unstructured.NestedString(r.Object, "spec", "recoveryPointRef", "id")
+		every, _, _ := unstructured.NestedString(r.Object, "spec", "schedule", "every")
+		if strings.HasSuffix(set, "-snapshots") {
+			drills = append(drills, set+"="+point+"@"+every)
+		}
+	}
+	if strings.Join(drills, " ") != "orders-snapshots=snap-2@7d" {
+		t.Fatalf("drills of external points: %v", drills)
+	}
+	if next := schedule(t, platform, "orders-snapshots"); next.NextRestoreTest == nil || next.NextRestoreTest.Every != "7d" || next.NextBackup != nil {
+		t.Fatalf("the next runs of an External DataSet: %+v", next)
+	}
+	if next := schedule(t, platform, "metrics-snapshots"); next.NextRestoreTest != nil {
+		t.Fatalf("an observed-only data set has a next restore test: %+v", next.NextRestoreTest)
+	}
+}
+
+// A scheduled drill of an external point that left a copy at the points' maker is never pruned: it is the only
+// record of that copy.
+func TestADrillThatLeftACopyIsNotPruned(t *testing.T) {
+	now := time.Date(2026, 11, 27, 13, 47, 0, 0, time.UTC)
+	var objs []kruntime.Object
+	for i := range History + 3 {
+		r := object(g, "Restore", "shop", fmt.Sprintf("old-%d", i), map[string]any{"mode": api.ModeDrill, "dataSetRef": map[string]any{"name": "orders-snapshots"}})
+		r.SetLabels(map[string]string{api.Key("scheduled"): "restore-test"})
+		r.SetCreationTimestamp(metav1.NewTime(now.Add(-time.Duration(i+1) * 24 * time.Hour)))
+		status := map[string]any{"phase": api.Failed}
+		if i == History+2 {
+			status["external"] = map[string]any{"unreleased": "a copy named yoink-copy-0a1b2c3d4e5f may exist"}
+		}
+		r.Object["status"] = status
+		objs = append(objs, r)
+	}
+	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
+		Backups: "BackupList", Tiers: "BackupTierList", BoundSets: "DataSetList", Restores: "RestoreList",
+	}, objs...)
+	s := &Scheduler{Platform: coordinatorAPI.Dynamic(platform), Now: func() time.Time { return now }}
+	if err := s.Pass(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	left, err := platform.Resource(Restores).Namespace("shop").List(t.Context(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, r := range left.Items {
+		names = append(names, r.GetName())
+	}
+	if len(names) != History+1 || !slices.Contains(names, fmt.Sprintf("old-%d", History+2)) || slices.Contains(names, fmt.Sprintf("old-%d", History+1)) {
+		t.Fatalf("kept %v", names)
 	}
 }

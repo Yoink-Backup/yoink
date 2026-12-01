@@ -35,6 +35,11 @@ type BackupTierSpec struct {
 	// How the seal compresses the tier's points: zstd at level 3 for every DataSet when unset.
 	// +optional
 	Compression *BackupTierCompression `json:"compression,omitempty"`
+	// The restore tests of the external points of the tier's stores: the points someone else makes of them, such as
+	// a provider's snapshots, which an ExternalPointPolicy lists. Each rule restores a point as a copy at its maker,
+	// reads it and removes it again. A store without a tier gets none: its external points are observed only.
+	// +optional
+	ExternalPoints *BackupTierExternalPoints `json:"externalPoints,omitempty"`
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required
@@ -90,4 +95,12 @@ type BackupTierRestoreTestSelectItem string
 
 func init() {
 	knownTypes = append(knownTypes, &BackupTier{}, &BackupTierList{})
+}
+
+// BackupTierExternalPoints is what a tier says of its stores' external points.
+type BackupTierExternalPoints struct {
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=32
+	// +required
+	RestoreTests []BackupTierRestoreTest `json:"restoreTests,omitempty"`
 }

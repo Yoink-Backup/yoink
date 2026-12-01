@@ -470,6 +470,10 @@ type DataSetExternal struct {
 	// +kubebuilder:validation:Format=date-time
 	// +optional
 	Newest string `json:"newest,omitempty"`
+	// The newest ready point's name at its maker's, which a tier's restore test of the latest point restores.
+	// +kubebuilder:validation:MaxLength=256
+	// +optional
+	NewestPoint string `json:"newestPoint,omitempty"`
 	// When the oldest point was made.
 	// +kubebuilder:validation:Format=date-time
 	// +optional

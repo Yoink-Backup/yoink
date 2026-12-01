@@ -91,9 +91,11 @@ type Listing struct {
 type Summary struct {
 	Points         int
 	Newest, Oldest time.Time
-	StoredBytes    int64
-	Location       string
-	Schedule       *Schedule
+	// NewestID is the newest ready point's ID.
+	NewestID    string
+	StoredBytes int64
+	Location    string
+	Schedule    *Schedule
 }
 
 // Map reads the points and schedules from the list action's files (by name) as the mapping says. An output that does
@@ -204,7 +206,7 @@ func (l Listing) Summarize(resource string) Summary {
 		s.Points++
 		s.StoredBytes += p.SizeBytes
 		if s.Newest.IsZero() || p.Created.After(s.Newest) {
-			s.Newest, s.Location = p.Created, p.Location
+			s.Newest, s.NewestID, s.Location = p.Created, p.ID, p.Location
 		}
 		if s.Oldest.IsZero() || p.Created.Before(s.Oldest) {
 			s.Oldest = p.Created

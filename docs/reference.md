@@ -1330,6 +1330,24 @@ coordinator then runs one Job per action in the namespace for external points:
 | The DataSet's condition `ExternalCopyUnreleased` | True while a Restore of its points left a copy that is not released, with the Restores' names; `yoink_external_copies_unreleased{dataset}` counts them |
 | The policy's condition `RestoreCredentialFresh` | False while the restore credential is missing or older than `restoreMaxAge`; `yoink_external_restore_credential_age_seconds{source}` is its age |
 
+A tier schedules the restore tests of its stores' external points:
+
+```yaml
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: BackupTier
+metadata: {name: <tier>}
+spec:
+  externalPoints:
+    restoreTests:
+      - {every: 7d, select: [latest]}   # a drill of the newest listed point, once per slot
+```
+
+The scheduler creates one drill per rule and slot for each External DataSet whose store a Sealed DataSet registers
+with that tier, of the DataSet's `status.external.newestPoint`, and records the next one in the DataSet's
+`status.nextRestoreTest`. A store without a tier, such as one opted out on purpose, gets no restore tests: its
+external points stay observed only. The tier's own `restoreTests` never apply to external points. For a copy that
+stays, request a Restore with `mode: beside` and a reason.
+
 The record says `isolation: provider`, since the platform's isolation check cannot run inside a copy its maker
 hosts, and the outcome says that an external point has no capture to compare the copy with: verify shows that the
 copy reads, not that it equals something sealed. A restore of an external point writes no record object into a

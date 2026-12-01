@@ -413,6 +413,11 @@ spec:
                     description: When the newest point was made.
                     format: date-time
                     type: string
+                  newestPoint:
+                    description: The newest ready point's name at its maker's, which
+                      a tier's restore test of the latest point restores.
+                    maxLength: 256
+                    type: string
                   oldest:
                     description: When the oldest point was made.
                     format: date-time

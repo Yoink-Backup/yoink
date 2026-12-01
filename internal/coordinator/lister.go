@@ -730,7 +730,7 @@ func (l *Lister) apply(ctx context.Context, policy *unstructured.Unstructured, l
 			continue
 		}
 		s := listing.Summarize(id)
-		now := externalStatus{LastListed: stamp(at), Newest: stamp(s.Newest), Oldest: stamp(s.Oldest), Points: int64(s.Points), StoredBytes: s.StoredBytes,
+		now := externalStatus{LastListed: stamp(at), Newest: stamp(s.Newest), NewestPoint: s.NewestID, Oldest: stamp(s.Oldest), Points: int64(s.Points), StoredBytes: s.StoredBytes,
 			RemovedEarly: before.RemovedEarly + removed[id], Resource: &externalResource{ID: id, Location: s.Location}}
 		if sch := s.Schedule; sch != nil {
 			now.Schedule = &externalSchedule{Disabled: sch.Disabled, Every: cadence(sch.Every), Retention: cadence(sch.Retention)}
