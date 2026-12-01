@@ -13,6 +13,9 @@ import (
 	"time"
 
 	authorizationv1 "k8s.io/api/authorization/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
@@ -28,11 +31,12 @@ const (
 	doStop   = "stop"
 )
 
-// actionRight is a right an action needs, whether the person has it, and which group holds it ("" when the console is not
-// told). Needs is the right in words: "create backups in namespace shop".
+// actionRight is what an action needs, whether the person has it, and which group holds it ("" when the console is not
+// told). Needs is the right in words: "create backups in namespace shop". An action that needs several rights (allOf)
+// names them all, and in Lacks those of them the person does not have.
 type actionRight struct {
-	Needs, Holder string
-	Allowed       bool
+	Needs, Lacks, Holder string
+	Allowed              bool
 	// Blocked says why the console starts no such run whatever the person's rights: its setup, or the cluster's guards.
 	Blocked string
 }
@@ -53,7 +57,91 @@ func rightOf(ctx context.Context, core kubernetes.Interface, holders RightHolder
 	}
 }
 
-// actionRights are the rights of a data set's actions: creating its Backups and Restores.
+// allOf is an action that needs every one of several rights: all of them in words, whether the person has them all,
+// and otherwise which they lack and the group that holds those, when one group holds them all.
+func allOf(rights ...actionRight) actionRight {
+	all := actionRight{Allowed: true}
+	var needs, lacks []string
+	holders := map[string]bool{}
+	for _, r := range rights {
+		needs = append(needs, r.Needs)
+		if !r.Allowed {
+			all.Allowed = false
+			lacks = append(lacks, r.Needs)
+			holders[r.Holder] = true
+			all.Holder = r.Holder
+		}
+	}
+	all.Needs = strings.Join(needs, ", and ")
+	if len(lacks) < len(needs) {
+		all.Lacks = strings.Join(lacks, ", and ")
+	}
+	if len(holders) != 1 {
+		all.Holder = ""
+	}
+	return all
+}
+
+// storeRights are the rights on a data set's store that the cluster's admission asks of a person who restores it: to
+// update the store, for every restore, and to create a store of its kind in its namespace, for a separate copy. The
+// console asks the cluster for both as the person, so that a form never offers what admission then refuses. A store
+// whose kind the cluster does not serve to the person is one they may not change.
+func storeRights(ctx context.Context, core kubernetes.Interface, holders RightHolders, set statusview.DataSet) (update, create actionRight) {
+	if set.Binding == nil {
+		none := actionRight{Needs: "the data set's store, which it does not name"}
+		return none, none
+	}
+	subject := set.Binding.Subject
+	update = actionRight{Needs: "update the store " + subject.Kind + " " + subject.Name}
+	create = actionRight{Needs: "create a " + subject.Kind + " beside it"}
+	resource := discoverKind(ctx, core, map[string][]metav1.APIResource{}, subject.APIVersion, subject.Kind)
+	if resource.Name == "" || subject.Name == "" {
+		return update, create
+	}
+	gv, _ := schema.ParseGroupVersion(subject.APIVersion)
+	attrs := authorizationv1.ResourceAttributes{Verb: "update", Group: gv.Group, Version: gv.Version, Resource: resource.Name, Name: subject.Name}
+	where := ""
+	if resource.Namespaced {
+		attrs.Namespace, where = set.Namespace, " in namespace "+set.Namespace
+	}
+	key := resource.Name
+	if gv.Group != "" {
+		key += "." + gv.Group
+	}
+	update = actionRight{Needs: "update " + resource.Name + "/" + subject.Name + where + " (its store)", Holder: holders["update "+key], Allowed: mayAccess(ctx, core, attrs)}
+	attrs.Verb, attrs.Name = "create", ""
+	create = actionRight{Needs: "create " + resource.Name + where + " (the copy's store)", Holder: holders["create "+key], Allowed: mayAccess(ctx, core, attrs)}
+	return update, create
+}
+
+// discoverKind caches only this caller's discovery within one rendering of the board.
+func discoverKind(ctx context.Context, core kubernetes.Interface, cache map[string][]metav1.APIResource, version, kind string) metav1.APIResource {
+	gv, err := schema.ParseGroupVersion(version)
+	if err != nil || len(validation.IsDNS1123Label(gv.Version)) != 0 || (gv.Group != "" && len(validation.IsDNS1123Subdomain(gv.Group)) != 0) {
+		return metav1.APIResource{}
+	}
+	resources, ok := cache[version]
+	if !ok {
+		path := "/apis/" + version
+		if gv.Group == "" {
+			path = "/api/" + gv.Version
+		}
+		var list metav1.APIResourceList
+		if err := core.Discovery().RESTClient().Get().AbsPath(path).Do(ctx).Into(&list); err == nil && list.GroupVersion == version {
+			resources = list.APIResources
+		}
+		cache[version] = resources
+	}
+	for _, r := range resources {
+		if r.Kind == kind && !strings.Contains(r.Name, "/") {
+			return r
+		}
+	}
+	return metav1.APIResource{}
+}
+
+// actionRights are the rights of a data set's actions: creating its Backups, and for its Restores creating them and
+// the rights on its store.
 func actionRights(ctx context.Context, core kubernetes.Interface, jobs Jobs, set statusview.DataSet) map[string]actionRight {
 	rights := map[string]actionRight{}
 	if !jobs.Enabled || jobs.Origin == "" {
@@ -62,8 +150,10 @@ func actionRights(ctx context.Context, core kubernetes.Interface, jobs Jobs, set
 		return map[string]actionRight{doBackup: readOnly, doTest: readOnly, doBeside: readOnly}
 	}
 	rights[doBackup] = rightOf(ctx, core, jobs.Holders, set.Namespace, api.Group, "backups")
-	rights[doTest] = rightOf(ctx, core, jobs.Holders, set.Namespace, api.Group, "restores")
-	rights[doBeside] = rights[doTest]
+	restores := rightOf(ctx, core, jobs.Holders, set.Namespace, api.Group, "restores")
+	update, create := storeRights(ctx, core, jobs.Holders, set)
+	rights[doTest] = allOf(restores, update)
+	rights[doBeside] = allOf(restores, update, create)
 	return rights
 }
 

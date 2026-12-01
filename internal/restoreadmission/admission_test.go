@@ -706,3 +706,32 @@ func TestTheReviewerReadsAnImportFromTheAPIServer(t *testing.T) {
 		t.Fatal("an absent import resolved")
 	}
 }
+
+// The right to create Restores is not the right to restore: admission, not a client's form, refuses a person's Restore
+// of a store they may not update, whatever else they may do, a restore test and a separate copy beside the live data
+// alike: where the reviewer validates (without bindings) and where it binds.
+func TestAPersonsRestoreIsRefusedWithoutTheRightToUpdateTheStore(t *testing.T) {
+	update := authorizationv1.ResourceAttributes{Verb: "update", Group: "platform.example", Version: "v1", Resource: "databases", Namespace: "shop", Name: "orders"}
+	source := enrollment.RestoreSource{ResourceAttributes: update, Cluster: "lab", DataSetUID: "set-uid", DataSetGeneration: 3, SubjectUID: "source-uid", Identity: shopOrders,
+		Procedure: enrollment.Procedure{Kind: "ClusterBackupProcedure", Name: "postgres-logical-v2"}, BesideAllowed: true}
+	for _, mode := range []string{api.ModeDrill, api.ModeBeside} {
+		for _, path := range []string{"/validate-restore", "/bind-restore"} {
+			for _, mayUpdate := range []bool{false, true} {
+				client := fake.NewClientset()
+				asked := false
+				client.PrependReactor("create", "subjectaccessreviews", func(a ktesting.Action) (bool, runtime.Object, error) {
+					attrs := *a.(ktesting.CreateAction).GetObject().(*authorizationv1.SubjectAccessReview).Spec.ResourceAttributes
+					asked = asked || attrs == update
+					// everything but the store's update is granted: creating Restores, creating a store of the kind
+					return true, &authorizationv1.SubjectAccessReview{Status: authorizationv1.SubjectAccessReviewStatus{Allowed: attrs != update || mayUpdate}}, nil
+				})
+				handler := Handler(func(context.Context, string, string) (enrollment.RestoreSource, error) { return source, nil }, nil, nil, reviewerAPI.Kube(client).AuthorizationV1().SubjectAccessReviews(), path == "/bind-restore", "")
+				reply := review(t, handler, path, "requester", map[string]any{"mode": mode, "dataSetRef": map[string]string{"name": "orders"},
+					"recoveryPointRef": map[string]string{"id": "sealed"}, "reason": "a deleted row"})
+				if !asked || reply.Allowed != mayUpdate {
+					t.Errorf("%s on %s, may update the store %t: asked %t, admitted %t (%+v)", mode, path, mayUpdate, asked, reply.Allowed, reply.Result)
+				}
+			}
+		}
+	}
+}

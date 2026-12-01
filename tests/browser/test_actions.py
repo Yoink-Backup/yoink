@@ -9,7 +9,7 @@ import re
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from conftest import BACKUP_OPERATOR, OPERATOR, open_context, submitting
+from conftest import BACKUP_OPERATOR, OPERATOR, RUN_CREATOR, STORE_UPDATER, open_context, submitting
 from playwright.sync_api import Browser, Page, expect
 
 if TYPE_CHECKING:
@@ -92,7 +92,9 @@ def test_a_restore_test_of_the_newest_or_a_chosen_point(browser: Browser, consol
     )
     expect(form.get_by_role("textbox", name="Reason")).not_to_have_attribute("required", "")
     expect(form.locator("label[for=action-reason] .field-flag")).to_have_text("optional")
-    expect(form.locator(".rights")).to_have_text("You may do this. It needs: create restores in namespace shop.")
+    expect(form.locator(".rights")).to_have_text(
+        "You may do this. It needs: create restores in namespace shop, and update postgresqldatabases/payments in namespace shop (its store)."
+    )
     expect(form.locator(".equivalent")).to_contain_text(
         f"yoink restore shop/payments --cluster east --mode drill --point {NEWEST_POINT} --request-name payments-test-"
     )
@@ -153,6 +155,51 @@ def test_the_restore_form_says_what_each_restore_does_and_asks_for_a_reason_when
     expect(form.get_by_role("group", name="What to do").get_by_role("link").nth(1)).to_have_attribute("aria-current", "true")
     # a raw ID is never asked for: the form has no text box but the reason's
     expect(form.get_by_role("textbox")).to_have_count(1)
+    page.context.close()
+
+
+def test_a_restore_is_offered_only_to_who_the_clusters_admission_lets_restore(browser: Browser, console: Console) -> None:
+    """Admission refuses a person's restore of a store they may not update, and a separate copy without the right to
+    create a store of its kind. The forms ask the cluster for those rights too, lock what it would refuse and say which
+    right is missing: the right to create Restores alone restores nothing."""
+    page = as_person(browser, console, RUN_CREATOR)
+    page.goto(PAYMENTS)
+    actions = page.locator(".heading .actions")
+    expect(actions.get_by_role("link", name="Back up now")).not_to_have_attribute("aria-disabled", "true")
+    for name in ("Test a restore", "Restore a separate copy"):
+        expect(actions.get_by_role("link", name=name)).to_have_attribute("aria-disabled", "true")
+        expect(page.locator("#restore").get_by_role("link", name=name)).to_have_attribute("aria-disabled", "true")
+    page.goto(PAYMENTS + "?do=beside")
+    form = page.get_by_role("dialog", name="Restore a separate copy of payments")
+    expect(form.locator(".rights")).to_have_text(
+        "You may not do this. It needs: create restores in namespace shop, and update postgresqldatabases/payments in namespace shop (its store),"
+        " and create postgresqldatabases in namespace shop (the copy's store)."
+        " Your sign-in oidc:run-creator (groups operators) lacks: update postgresqldatabases/payments in namespace shop (its store),"
+        " and create postgresqldatabases in namespace shop (the copy's store)."
+        " The console is not told which group holds this right."
+    )
+    expect(form.get_by_role("button", name="Restore a separate copy")).to_be_disabled()
+    page.goto(PAYMENTS + "?do=test")
+    form = page.get_by_role("dialog", name="Test a restore of payments")
+    expect(form.locator(".rights")).to_contain_text(
+        "lacks: update postgresqldatabases/payments in namespace shop (its store). The console"
+    )
+    expect(form.get_by_role("button", name="Start restore test")).to_be_disabled()
+    page.context.close()
+    # who may update the store but create none tests a restore, and gets no separate copy
+    page = as_person(browser, console, STORE_UPDATER)
+    page.goto(PAYMENTS)
+    actions = page.locator(".heading .actions")
+    expect(actions.get_by_role("link", name="Test a restore")).not_to_have_attribute("aria-disabled", "true")
+    expect(actions.get_by_role("link", name="Restore a separate copy")).to_have_attribute("aria-disabled", "true")
+    page.goto(PAYMENTS + "?do=beside")
+    form = page.get_by_role("dialog", name="Restore a separate copy of payments")
+    expect(form.locator(".rights")).to_contain_text(
+        "lacks: create postgresqldatabases in namespace shop (the copy's store). The console"
+    )
+    expect(form.get_by_role("button", name="Restore a separate copy")).to_be_disabled()
+    page.goto(PAYMENTS + "?do=test")
+    expect(page.get_by_role("dialog").get_by_role("button", name="Start restore test")).to_be_enabled()
     page.context.close()
 
 

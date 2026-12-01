@@ -43,6 +43,17 @@ RESOURCES = {
     ("archive.yoink-backup.org/v1alpha1", "RecoveryPoint"): "recoverypoints",
     ("backup.yoink-backup.org/v1alpha2", "Switchover"): "switchovers",
 }
+# the kinds of the data sets' stores, which the console discovers to ask what its caller may do with a store:
+# their group's resources, by group/version
+STORES = {
+    "stores.example.com/v1alpha1": [
+        {"name": "postgresqldatabases", "kind": "PostgreSQLDatabase", "namespaced": True, "verbs": ["get", "update"]}
+    ],
+    "external-secrets.io/v1": [
+        {"name": "externalsecrets", "kind": "ExternalSecret", "namespaced": True, "verbs": ["get", "update"]}
+    ],
+}
+DISCOVERY = re.compile(r"^/apis/(?P<group>[^/]+)/(?P<version>[^/]+)$")
 # /api/v1/... or /apis/<group>/<version>/..., then [namespaces/<namespace>/]<resource>[/<name>[/<subresource>]]
 PATH = re.compile(
     r"^/(?:api/(?P<core>v1)|apis/(?P<group>[^/]+)/(?P<version>[^/]+))"
@@ -76,6 +87,8 @@ class Cluster:
     denied: dict[str, frozenset[str]] = field(default_factory=dict)
     # resources a token may create and patch, like a backup operator's Backups and Restores
     creators: dict[str, frozenset[str]] = field(default_factory=dict)
+    # resources a token may update without the right to create them, like a store's owner who may make no new one
+    updaters: dict[str, frozenset[str]] = field(default_factory=dict)
     # resources whose API server does not answer, like the archive API while yoink-api is down
     unavailable: set[str] = field(default_factory=set)
     version: int = 0
@@ -91,11 +104,17 @@ class Cluster:
         denied: dict[str, frozenset[str]] | None = None,
         now: datetime | None = None,
         creators: dict[str, frozenset[str]] | None = None,
+        updaters: dict[str, frozenset[str]] | None = None,
     ) -> Cluster:
         raw = json.loads(fixture.read_text(encoding="utf-8"))
         delta = timedelta(seconds=int(((now or datetime.now(UTC)) - REFERENCE).total_seconds()))
         cluster = cls(
-            objects=[], logs=raw.get("logs", {}), tokens=dict(tokens), denied=dict(denied or {}), creators=dict(creators or {})
+            objects=[],
+            logs=raw.get("logs", {}),
+            tokens=dict(tokens),
+            denied=dict(denied or {}),
+            creators=dict(creators or {}),
+            updaters=dict(updaters or {}),
         )
         for item in shifted(raw["objects"], delta):
             cluster.add(item)
@@ -279,6 +298,21 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         url = urlsplit(self.path)
         query = {key: values[-1] for key, values in parse_qs(url.query).items()}
+        discovered = DISCOVERY.match(url.path)
+        if (
+            discovered
+            and f"{discovered['group']}/{discovered['version']}" in STORES
+            and self.headers.get("Authorization", "").removeprefix("Bearer ") in self.cluster.tokens
+        ):
+            group_version = f"{discovered['group']}/{discovered['version']}"
+            listed = {
+                "apiVersion": "v1",
+                "kind": "APIResourceList",
+                "groupVersion": group_version,
+                "resources": STORES[group_version],
+            }
+            self.reply(200, listed)
+            return
         route = PATH.match(url.path)
         api_version = "" if route is None else "v1" if route["core"] else f"{route['group']}/{route['version']}"
         served = {(v, r) for (v, _), r in RESOURCES.items()} | {("backup.yoink-backup.org/v1alpha2", r) for r in BOTH_VERSIONS}
@@ -491,9 +525,11 @@ def review(cluster: Cluster, token: str, body: Object) -> tuple[int, Object]:
     resource = attributes.get("resource", "")
     namespace = attributes.get("namespace") or None
     reads = attributes.get("verb") in {"get", "list", "watch"} and resource not in cluster.denied.get(token, frozenset())
-    # a creator of runs may also stop them, a patch of their spec (a role such as a hosting's backup operators')
-    creates = attributes.get("verb") in {"create", "patch"} and resource in cluster.creators.get(token, frozenset())
-    granted = (reads or creates) and (allowed is None or namespace in allowed)
+    # a creator of runs may also stop them, a patch of their spec (a role such as a hosting's backup operators'), and
+    # a creator of stores may update them
+    creates = attributes.get("verb") in {"create", "patch", "update"} and resource in cluster.creators.get(token, frozenset())
+    updates = attributes.get("verb") == "update" and resource in cluster.updaters.get(token, frozenset())
+    granted = (reads or creates or updates) and (allowed is None or namespace in allowed)
     return 201, {
         "apiVersion": "authorization.k8s.io/v1",
         "kind": "SelfSubjectAccessReview",

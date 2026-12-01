@@ -222,6 +222,8 @@ table.records { width: 100%; border-collapse: collapse; }
 .records tbody:first-of-type tr:first-child > * { border-top: 0; }
 /* a size or a date beside its value moves to the next line whole */
 .records td > small:not(.reason) { white-space: nowrap; }
+/* a duration is one value */
+.records td[data-label="Took"] { white-space: nowrap; }
 .record-row:hover { background: var(--surface2); }
 .record-row > th { min-width: 12rem; }
 .record-row > th > * { vertical-align: middle; }
