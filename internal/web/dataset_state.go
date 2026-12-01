@@ -9,15 +9,15 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/api"
 )
 
-// dataSetState is a data set's health in the console's words (Label: Protected, Backup failed, Restore test failed,
-// Overdue, Registration problem, No backup yet, Not readable), the sentence that says why, and the run that
+// dataSetState is a data set's health in the console's words (Label: Protected, Backups refused, Backup failed,
+// Restore test failed, Overdue, Registration problem, No backup yet, Not readable), the sentence that says why, and the run that
 // decided it (RunName, "" for none). A run in progress is activity, never a state of its own.
 type dataSetState struct {
 	Tone, Label, Sentence, RunName string
 }
 
 // State is the data set's health in the console's words, the first that applies: a registration that is not complete,
-// Backups the person may not read, a failed backup, a failed restore test, no backup within the interval and a half, no
+// Backups the person may not read, a storage quota that refuses its backups, a failed backup, a failed restore test, no backup within the interval and a half, no
 // complete backup yet, and otherwise protected.
 func (r dataSetRecord) State() dataSetState {
 	now := time.Now()
@@ -27,6 +27,11 @@ func (r dataSetRecord) State() dataSetState {
 		return dataSetState{"warn", "Registration problem", "Its enrollment is " + r.Binding.State + ": the platform backs it up only once it is Registered.", ""}
 	case h.Unreadable:
 		return dataSetState{"off", "Not readable", "Your sign-in may not read this cluster's Backups, so whether its backups succeed is not known here.", ""}
+	}
+	if r.Storage != nil && r.Storage.CaptureRefused != "" {
+		// the platform's own sentence names the quota and says that nothing is deleted
+		words := r.Storage.CaptureRefused
+		return dataSetState{"fail", "Backups refused", strings.ToUpper(words[:1]) + words[1:], ""}.withOverdue(r, now)
 	}
 	if s, failed := r.backupFailure(); failed {
 		return s.withOverdue(r, now)
@@ -130,7 +135,7 @@ func firstOf(values ...string) string {
 // backed up or whose state is not known.
 func (s dataSetState) StatusKey() string {
 	switch s.Label {
-	case "Backup failed", "Restore test failed":
+	case "Backups refused", "Backup failed", "Restore test failed":
 		return "fail"
 	case "Overdue":
 		return "late"

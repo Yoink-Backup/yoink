@@ -15,12 +15,13 @@
 {{define "point-group"}}<section class="point-group" aria-labelledby="points-{{.Cluster}}-{{.Namespace}}-{{.Name}}"><h3 id="points-{{.Cluster}}-{{.Namespace}}-{{.Name}}"><a href="{{.Href}}">{{.Name}}</a> <small class="reason">{{.Namespace}} · {{.Cluster}}</small></h3>
 {{template "point-table" .Points}}</section>{{end}}
 
-{{/* A table of points, newest first: when, data and index size, copies by site and the run that made each. */}}
-{{define "point-table"}}<div class="table-wrap"><table class="records points-table"><thead><tr><th scope="col">Point</th><th scope="col">Data</th><th scope="col">Index</th><th scope="col">Copies</th><th scope="col">Made by</th></tr></thead><tbody>
+{{/* A table of points, newest first: when, what it captured and what the repositories hold for it, its copies by site
+     with each one's stored size, and the run that made each. */}}
+{{define "point-table"}}<div class="table-wrap"><table class="records points-table"><thead><tr><th scope="col">Point</th><th scope="col">Captured</th><th scope="col">Stored</th><th scope="col">Copies</th><th scope="col">Made by</th></tr></thead><tbody>
 {{range $p := .}}<tr class="record-row"><th scope="row"><a href="{{$p.Href}}">{{$p.Label}}</a></th>
-<td data-label="Data">{{$p.Data}}</td>
-<td data-label="Index">{{$p.Size}}</td>
-<td data-label="Copies"><ul class="copies">{{range $p.Copies}}<li>{{.Site}} <span class="badge {{.Tone}}">{{.State}}</span>{{if .Unplanned}} <span class="badge warn">Unplanned</span>{{end}} <small class="reason">{{if eq .State "Missing"}}the plan's copy is not there{{else}}{{with .LockedUntil}}locked until {{.UTC.Format "2 Jan 2006"}}{{else}}lock not read{{end}}{{end}}</small></li>{{else}}<li class="muted">No copy found</li>{{end}}</ul></td>
+<td data-label="Captured">{{$p.Captured}}</td>
+<td data-label="Stored">{{$p.Stored}}{{if $p.StoredPartial}}<small class="reason">without the copies not measured</small>{{end}}</td>
+<td data-label="Copies"><ul class="copies">{{range $p.Copies}}<li>{{.Site}} <span class="badge {{.Tone}}">{{.State}}</span>{{if .Unplanned}} <span class="badge warn">Unplanned</span>{{end}} <small class="reason">{{if eq .State "Missing"}}the plan's copy is not there{{else}}{{with .Stored}}{{.}} stored, {{end}}{{with .LockedUntil}}locked until {{.UTC.Format "2 Jan 2006"}}{{else}}lock not read{{end}}{{end}}</small></li>{{else}}<li class="muted">No copy found</li>{{end}}</ul></td>
 <td data-label="Made by">{{with $p.Spec.MadeBy}}<a href="{{$p.MadeByHref}}">{{.Name}}</a>{{else}}<span class="muted">Not recorded</span>{{end}}</td></tr>{{end}}
 </tbody></table></div>{{end}}
 
@@ -34,6 +35,8 @@
 <section class="card" id="holds" aria-labelledby="holds-title"><h2 id="holds-title">What it holds</h2><dl class="kv">
 <dt>Store</dt><dd>{{with $p.Spec.Registration}}{{.Subject.Kind}} <code>{{.Subject.Name}}</code>{{else}}<span class="gap-inline">Not recorded: the point's catalog could not be read.</span>{{end}}</dd>
 <dt>Data as of</dt><dd>{{with $p.Spec.Started}}{{.UTC.Format "2 Jan 2006 15:04:05"}} UTC, when the backup started reading{{else}}Not recorded{{end}}</dd>
+<dt>Captured</dt><dd>{{$p.Captured}}<small class="reason"> before compression and encryption: what a restore of the point writes</small></dd>
+<dt>Stored</dt><dd>{{$p.Stored}}<small class="reason"> in the repositories, all copies together, compressed and encrypted{{if $p.StoredPartial}}; without the copies that could not be measured{{end}}</small></dd>
 <dt>Data</dt><dd>{{$p.Data}}<small class="reason"> as captured, in the chunks and objects the point references</small></dd>
 <dt>Index</dt><dd>{{$p.Size}}<small class="reason"> the point archive: its catalog, indexes and evidence</small></dd>
 <dt>ID</dt><dd>{{with $p.Spec.ID}}<code class="wrap">{{.}}</code>{{else}}<span class="gap-inline">None: no copy's manifest could be read.</span>{{end}}</dd>
@@ -44,9 +47,10 @@
 {{range $p.Files}}<tr class="record-row"><th scope="row"><code>{{.Path}}</code></th><td data-label="Size">{{bytes .Bytes}}</td><td data-label="SHA-256"><code class="wrap">{{.SHA256}}</code></td></tr>{{end}}
 </tbody></table></div>{{else}}<p class="gap">The point's file list names no file.</p>{{end}}{{end}}</section>
 <section class="card" id="copies" aria-labelledby="copies-title"><h2 id="copies-title">Where it lies and how long</h2>
-{{if $p.Copies}}<p class="hint">Nobody can delete or change a copy before its lock ends.</p><div class="table-wrap"><table class="records"><thead><tr><th scope="col">Site</th><th scope="col">Copy</th><th scope="col">State</th><th scope="col">Locked until</th><th scope="col">Bucket</th></tr></thead><tbody>
-{{range $p.Copies}}<tr class="record-row"><th scope="row">{{.Site}}{{with .FailureDomain}}<small class="reason">failure domain {{.}}</small>{{end}}</th><td data-label="Copy">{{with .Copy}}{{.}}{{else}}<span class="gap-inline">{{if .Unplanned}}No plan's copy{{else}}Not read{{end}}</span>{{end}}</td><td data-label="State"><span class="badge {{.Tone}}">{{.State}}</span>{{if .Unplanned}} <span class="badge warn">Unplanned</span>{{end}}{{with .Why}}<small class="reason">{{.}}</small>{{end}}</td><td data-label="Locked until">{{if eq .State "Missing"}}<span class="gap-inline">Not there</span>{{else}}{{with .LockedUntil}}{{.UTC.Format "2 Jan 2006 15:04"}} UTC{{else}}<span class="gap-inline">Lock not read</span>{{end}}{{end}}</td><td data-label="Bucket">{{with .Bucket}}<code>{{.}}</code>{{end}}</td></tr>{{end}}
+{{if $p.Copies}}<p class="hint">Nobody can delete or change a copy before its lock ends.</p><div class="table-wrap"><table class="records"><thead><tr><th scope="col">Site</th><th scope="col">Copy</th><th scope="col">State</th><th scope="col">Stored</th><th scope="col">Only this point</th><th scope="col">Locked until</th><th scope="col">Bucket</th></tr></thead><tbody>
+{{range $p.Copies}}<tr class="record-row"><th scope="row">{{.Site}}{{with .FailureDomain}}<small class="reason">failure domain {{.}}</small>{{end}}</th><td data-label="Copy">{{with .Copy}}{{.}}{{else}}<span class="gap-inline">{{if .Unplanned}}No plan's copy{{else}}Not read{{end}}</span>{{end}}</td><td data-label="State"><span class="badge {{.Tone}}">{{.State}}</span>{{if .Unplanned}} <span class="badge warn">Unplanned</span>{{end}}{{with .Why}}<small class="reason">{{.}}</small>{{end}}</td><td data-label="Stored">{{if eq .State "Missing"}}<span class="gap-inline">Not there</span>{{else}}{{with .Stored}}{{.}}{{else}}<span class="gap-inline">Not measured</span>{{end}}{{end}}</td><td data-label="Only this point">{{if eq .State "Missing"}}<span class="gap-inline">Not there</span>{{else}}{{with .Unique}}{{.}}{{else}}<span class="gap-inline">Not known</span>{{end}}{{end}}</td><td data-label="Locked until">{{if eq .State "Missing"}}<span class="gap-inline">Not there</span>{{else}}{{with .LockedUntil}}{{.UTC.Format "2 Jan 2006 15:04"}} UTC{{else}}<span class="gap-inline">Lock not read</span>{{end}}{{end}}</td><td data-label="Bucket">{{with .Bucket}}<code>{{.}}</code>{{end}}</td></tr>{{end}}
 </tbody></table></div>
+<p class="note">{{if $p.Shares}}The points of a data set share stored chunks. <b>Stored</b> counts every chunk this point needs in full, also those other points need too, so the points' stored sizes add up to more than their data set holds. <b>Only this point</b> counts what no other point of the data set at that site references: what the site holds for this point alone.{{else}}<b>Stored</b> is what the site holds for this copy; <b>Only this point</b> the part no other point of the data set there shares.{{end}}</p>
 {{else}}<p class="gap">No repository's listing holds the point's manifest.</p>{{end}}</section>
 <section class="card" id="made" aria-labelledby="made-title"><h2 id="made-title">How it was made</h2><dl class="kv">
 <dt>Run</dt><dd>{{with $p.Spec.MadeBy}}{{.Kind}} <a href="{{$p.MadeByHref}}">{{.Name}}</a>{{else}}Not recorded{{end}}<small class="reason">repository run <code>{{$p.Spec.Run}}</code></small></dd>

@@ -309,6 +309,19 @@ section.events ul { list-style: none; margin: .3rem 0 0; padding: 0; display: gr
 /* Recovery points. */
 .point-group { margin-top: 1.25rem; }
 .point-group h3 small { font-weight: 400; }
+/* storage quotas: a bar takes the tone of its quota's state, none (off) while it is within its limit */
+ul.quotas { list-style: none; margin: 0; padding: 0; display: grid; gap: .75rem; }
+.quota { display: grid; gap: .25rem; }
+.quota-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .5rem; }
+.quota-use { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--muted); font-size: .8125rem; }
+.binding { font-size: .75rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; border: 1px solid var(--line); border-radius: 4px; padding: 0 .3rem; color: var(--text); }
+.quota progress { appearance: none; -webkit-appearance: none; width: 100%; height: .6rem; border: 0; border-radius: 99px; overflow: hidden; background: var(--soft); color: var(--c); }
+.quota progress::-webkit-progress-bar { background: var(--soft); }
+.quota progress::-webkit-progress-value { background: var(--c); }
+.quota progress::-moz-progress-bar { background: var(--c); }
+.storage-summary > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .6rem; cursor: pointer; }
+.storage-total { font-weight: 400; color: var(--muted); }
+.card h3 { margin: .5rem 0 0; font-size: 1rem; }
 ul.copies { list-style: none; margin: 0; padding: 0; display: grid; gap: .25rem; }
 #gone { margin-top: 2rem; }
 .point-page .card { margin-top: 1rem; }

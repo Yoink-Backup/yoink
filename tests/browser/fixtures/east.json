@@ -275,6 +275,60 @@
      "state": "Registered",
      "policy": "default",
      "tier": "t0"
+    },
+    "storage": {
+     "measured": "2026-11-27T11:55:00Z",
+     "storedBytes": 2400000000,
+     "logicalBytes": 1000000000,
+     "projectedBytes": 3600000000,
+     "locations": [
+      {
+       "name": "region-a",
+       "repository": "points-region-a",
+       "class": "Sealed",
+       "storedBytes": 300000000,
+       "logicalBytes": 1000000000,
+       "projectedBytes": 450000000,
+       "measured": "2026-11-27T11:55:00Z"
+      },
+      {
+       "name": "region-a",
+       "repository": "objects-region-a",
+       "class": "Sealed",
+       "storedBytes": 900000000,
+       "projectedBytes": 1350000000,
+       "measured": "2026-11-27T11:55:00Z"
+      },
+      {
+       "name": "region-b",
+       "repository": "points-region-b",
+       "class": "Sealed",
+       "storedBytes": 300000000,
+       "logicalBytes": 1000000000,
+       "projectedBytes": 450000000,
+       "measured": "2026-11-27T11:55:00Z"
+      },
+      {
+       "name": "region-b",
+       "repository": "objects-region-b",
+       "class": "Sealed",
+       "storedBytes": 900000000,
+       "projectedBytes": 1350000000,
+       "measured": "2026-11-27T11:55:00Z"
+      }
+     ],
+     "quotas": [
+      {
+       "level": "Cluster",
+       "name": "cluster",
+       "limitBytes": 2000000000000,
+       "usedBytes": 512000000000,
+       "projectedBytes": 640000000000,
+       "enforcement": "Warn",
+       "state": "Ok",
+       "binding": true
+      }
+     ]
     }
    }
   },
@@ -635,6 +689,69 @@
      "every": "24h",
      "rule": 1,
      "select": "latest"
+    },
+    "storage": {
+     "measured": "2026-11-27T11:55:00Z",
+     "storedBytes": 21000000000,
+     "logicalBytes": 12000000000,
+     "projectedBytes": 31500000000,
+     "locations": [
+      {
+       "name": "region-a",
+       "repository": "points-region-a",
+       "class": "Sealed",
+       "storedBytes": 1500000000,
+       "logicalBytes": 12000000000,
+       "projectedBytes": 2250000000,
+       "measured": "2026-11-27T11:55:00Z"
+      },
+      {
+       "name": "region-a",
+       "repository": "objects-region-a",
+       "class": "Sealed",
+       "storedBytes": 9000000000,
+       "projectedBytes": 13500000000,
+       "measured": "2026-11-27T11:55:00Z"
+      },
+      {
+       "name": "region-b",
+       "repository": "points-region-b",
+       "class": "Sealed",
+       "storedBytes": 1500000000,
+       "logicalBytes": 12000000000,
+       "projectedBytes": 2250000000,
+       "measured": "2026-11-27T11:55:00Z"
+      },
+      {
+       "name": "region-b",
+       "repository": "objects-region-b",
+       "class": "Sealed",
+       "storedBytes": 9000000000,
+       "projectedBytes": 13500000000,
+       "measured": "2026-11-27T11:55:00Z"
+      }
+     ],
+     "quotas": [
+      {
+       "level": "Cluster",
+       "name": "cluster",
+       "limitBytes": 2000000000000,
+       "usedBytes": 512000000000,
+       "projectedBytes": 640000000000,
+       "enforcement": "Warn",
+       "state": "Ok"
+      },
+      {
+       "level": "Namespace",
+       "name": "shop",
+       "limitBytes": 50000000000,
+       "usedBytes": 46000000000,
+       "projectedBytes": 58000000000,
+       "enforcement": "Warn",
+       "state": "Warning",
+       "binding": true
+      }
+     ]
     }
    }
   },
@@ -982,6 +1099,9 @@
      "apiVersion": "stores.example.com/v1alpha1",
      "kind": "PostgreSQLDatabase",
      "name": "payments"
+    },
+    "quota": {
+     "storedBytes": "40G"
     }
    },
    "status": {
@@ -1001,6 +1121,77 @@
     "skippedSlot": {
      "slot": "2026-11-27T10:00:00Z",
      "blockedBy": "payments-20261127t0800z"
+    },
+    "storage": {
+     "measured": "2026-11-27T11:55:00Z",
+     "storedBytes": 16600000000,
+     "logicalBytes": 7345274880,
+     "projectedBytes": 24900000000,
+     "locations": [
+      {
+       "name": "region-a",
+       "repository": "points-region-a",
+       "class": "Sealed",
+       "storedBytes": 2100000000,
+       "logicalBytes": 7345274880,
+       "projectedBytes": 3150000000,
+       "measured": "2026-11-27T11:55:00Z"
+      },
+      {
+       "name": "region-a",
+       "repository": "objects-region-a",
+       "class": "Sealed",
+       "storedBytes": 6200000000,
+       "projectedBytes": 9300000000,
+       "measured": "2026-11-27T11:55:00Z"
+      },
+      {
+       "name": "region-b",
+       "repository": "points-region-b",
+       "class": "Sealed",
+       "storedBytes": 2100000000,
+       "logicalBytes": 7345274880,
+       "projectedBytes": 3150000000,
+       "measured": "2026-11-27T11:55:00Z"
+      },
+      {
+       "name": "region-b",
+       "repository": "objects-region-b",
+       "class": "Sealed",
+       "storedBytes": 6200000000,
+       "projectedBytes": 9300000000,
+       "measured": "2026-11-27T11:55:00Z"
+      }
+     ],
+     "quotas": [
+      {
+       "level": "Cluster",
+       "name": "cluster",
+       "limitBytes": 2000000000000,
+       "usedBytes": 512000000000,
+       "projectedBytes": 640000000000,
+       "enforcement": "Warn",
+       "state": "Ok"
+      },
+      {
+       "level": "Namespace",
+       "name": "shop",
+       "limitBytes": 50000000000,
+       "usedBytes": 46000000000,
+       "projectedBytes": 58000000000,
+       "enforcement": "Warn",
+       "state": "Warning",
+       "binding": true
+      },
+      {
+       "level": "DataSet",
+       "limitBytes": 40000000000,
+       "usedBytes": 16600000000,
+       "projectedBytes": 24900000000,
+       "enforcement": "Warn",
+       "state": "Ok"
+      }
+     ]
     }
    }
   },
@@ -1033,6 +1224,69 @@
      "state": "Registered",
      "subjectUID": "subject-shop-carts",
      "tier": "t2"
+    },
+    "storage": {
+     "measured": "2026-11-27T11:55:00Z",
+     "storedBytes": 8400000000,
+     "logicalBytes": 3000000000,
+     "projectedBytes": 12600000000,
+     "locations": [
+      {
+       "name": "region-a",
+       "repository": "points-region-a",
+       "class": "Sealed",
+       "storedBytes": 400000000,
+       "logicalBytes": 3000000000,
+       "projectedBytes": 600000000,
+       "measured": "2026-11-27T11:55:00Z"
+      },
+      {
+       "name": "region-a",
+       "repository": "objects-region-a",
+       "class": "Sealed",
+       "storedBytes": 3800000000,
+       "projectedBytes": 5700000000,
+       "measured": "2026-11-27T11:55:00Z"
+      },
+      {
+       "name": "region-b",
+       "repository": "points-region-b",
+       "class": "Sealed",
+       "storedBytes": 400000000,
+       "logicalBytes": 3000000000,
+       "projectedBytes": 600000000,
+       "measured": "2026-11-27T11:55:00Z"
+      },
+      {
+       "name": "region-b",
+       "repository": "objects-region-b",
+       "class": "Sealed",
+       "storedBytes": 3800000000,
+       "projectedBytes": 5700000000,
+       "measured": "2026-11-27T11:55:00Z"
+      }
+     ],
+     "quotas": [
+      {
+       "level": "Cluster",
+       "name": "cluster",
+       "limitBytes": 2000000000000,
+       "usedBytes": 512000000000,
+       "projectedBytes": 640000000000,
+       "enforcement": "Warn",
+       "state": "Ok"
+      },
+      {
+       "level": "Namespace",
+       "name": "shop",
+       "limitBytes": 50000000000,
+       "usedBytes": 46000000000,
+       "projectedBytes": 58000000000,
+       "enforcement": "Warn",
+       "state": "Warning",
+       "binding": true
+      }
+     ]
     }
    }
   },
@@ -1506,13 +1760,25 @@
       "site": "region-a",
       "bucket": "points-region-a",
       "state": "Visible",
-      "lockedUntil": "2026-12-27T08:01:30Z"
+      "lockedUntil": "2026-12-27T08:01:30Z",
+      "size": {
+       "storedBytes": 3905300000,
+       "ownBytes": 5300000,
+       "referencedBytes": 3900000000,
+       "uniqueBytes": 415300000
+      }
      },
      {
       "site": "region-b",
       "bucket": "points-region-b",
       "state": "Visible",
-      "lockedUntil": "2026-12-27T08:01:30Z"
+      "lockedUntil": "2026-12-27T08:01:30Z",
+      "size": {
+       "storedBytes": 3905300000,
+       "ownBytes": 5300000,
+       "referencedBytes": 3900000000,
+       "uniqueBytes": 415300000
+      }
      }
     ],
     "registration": {
@@ -1526,7 +1792,9 @@
     "madeBy": {
      "kind": "Backup",
      "name": "payments-20261127t0800z"
-    }
+    },
+    "logicalBytes": 7345274880,
+    "storedBytes": 7810600000
    },
    "files": [
     {
@@ -1577,13 +1845,25 @@
       "site": "region-a",
       "bucket": "points-region-a",
       "state": "Visible",
-      "lockedUntil": "2026-12-20T08:01:10Z"
+      "lockedUntil": "2026-12-20T08:01:10Z",
+      "size": {
+       "storedBytes": 3705300000,
+       "ownBytes": 5300000,
+       "referencedBytes": 3700000000,
+       "uniqueBytes": 235300000
+      }
      },
      {
       "site": "region-b",
       "bucket": "points-region-b",
       "state": "MissingParts",
-      "lockedUntil": "2026-12-20T08:01:10Z"
+      "lockedUntil": "2026-12-20T08:01:10Z",
+      "size": {
+       "storedBytes": 3705300000,
+       "ownBytes": 5300000,
+       "referencedBytes": 3700000000,
+       "uniqueBytes": 235300000
+      }
      }
     ],
     "registration": {
@@ -1598,7 +1878,9 @@
      "kind": "Backup",
      "name": "payments-20261120t0800z"
     },
-    "dataBytes": 7180000000
+    "dataBytes": 7180000000,
+    "logicalBytes": 7185100000,
+    "storedBytes": 7410600000
    }
   },
   {

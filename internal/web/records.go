@@ -105,6 +105,8 @@ func assessHealth(d statusview.DataSet, e procedureEvidence, now time.Time) data
 		h.Failed = h.Failed || r.Outcome.Status == metav1.ConditionFalse
 		h.Running = h.Running || (r.Outcome.Status == metav1.ConditionUnknown && !api.RestoreFinished(r.Phase))
 	}
+	// a quota that refuses the data set's backups is a failure of its protection, whatever its last run was
+	h.Failed = h.Failed || (d.Storage != nil && d.Storage.CaptureRefused != "")
 	if e.Sealed != nil {
 		h.LastGood = e.Sealed.Finished
 	}

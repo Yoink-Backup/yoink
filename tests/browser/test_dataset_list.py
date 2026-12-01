@@ -31,7 +31,7 @@ def chip(page: Page, name: str) -> Locator:
 def test_a_row_says_the_state_and_the_runs_of_its_data_set(page: Page) -> None:
     page.goto("/datasets?cluster=east")
     expect(page.locator("#datasets thead th")).to_have_text(
-        ["Data set", "State", "Tier", "Last backup", "Next backup", "Last restore test", "Newest point"]
+        ["Data set", "State", "Tier", "Last backup", "Next backup", "Last restore test", "Newest point", "Stored"]
     )
     payments = page.locator('tbody[data-subject="shop/payments"] th')
     expect(payments).to_contain_text("PostgreSQL database · shop")

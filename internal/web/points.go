@@ -77,6 +77,39 @@ func (p pointView) Data() string {
 	return api.ByteSize(p.Spec.DataBytes)
 }
 
+// Captured is what the point captured, before compression and encryption, in words: what a restore of it writes;
+// "Not recorded" for a point whose manifest could not be read.
+func (p pointView) Captured() string {
+	if p.Spec.LogicalBytes == 0 {
+		return "Not recorded"
+	}
+	return api.ByteSize(p.Spec.LogicalBytes)
+}
+
+// Stored is what the repositories hold for the point in all its copies, in words; "Not measured" when no copy has a
+// size. StoredPartial says that only some of its copies have one.
+func (p pointView) Stored() string {
+	if !slices.ContainsFunc(p.Spec.Copies, func(c archive.PointCopy) bool { return c.Size != nil }) {
+		return "Not measured"
+	}
+	return api.ByteSize(p.Spec.StoredBytes)
+}
+
+// StoredPartial reports whether some copy of the point has no size, so that Stored is less than the point holds.
+func (p pointView) StoredPartial() bool {
+	measured, unmeasured := false, false
+	for _, c := range p.Spec.Copies {
+		measured, unmeasured = measured || c.Size != nil, unmeasured || c.Size == nil
+	}
+	return measured && unmeasured
+}
+
+// Shares reports whether a copy of the point references objects other points may share: then its stored size counts
+// them in full, and its unique size leaves the shared ones out.
+func (p pointView) Shares() bool {
+	return slices.ContainsFunc(p.Spec.Copies, func(c archive.PointCopy) bool { return c.Size != nil && c.Size.ReferencedBytes > 0 })
+}
+
 // MadeByHref is the page of the run that made the point; "" when the manifest names none.
 func (p pointView) MadeByHref() string {
 	if p.Spec.MadeBy == nil {
@@ -90,6 +123,9 @@ func (p pointView) MadeByHref() string {
 type copyView struct {
 	Site, Copy, FailureDomain, Bucket, State, Tone, Why string
 	LockedUntil                                         *metav1.Time
+	// Stored is what the site holds for the copy, its own objects and every object it references; Unique the part no
+	// other point of the data set there references; "" where the platform could not measure it.
+	Stored, Unique string
 	// Unplanned says that no copy of the plan lies at the site: the copy stays restorable until its lock ends
 	Unplanned bool
 }
@@ -114,6 +150,12 @@ func (p pointView) Copies() []copyView {
 	for _, c := range p.Spec.Copies {
 		v := copyView{Site: c.Site, Bucket: c.Bucket, LockedUntil: c.LockedUntil}
 		v.Copy, v.FailureDomain = names(c.Site)
+		if c.Size != nil {
+			v.Stored = api.ByteSize(c.Size.StoredBytes)
+			if c.Size.UniqueBytes != nil {
+				v.Unique = api.ByteSize(*c.Size.UniqueBytes)
+			}
+		}
 		v.Unplanned = p.Planned != nil && len(at[c.Site]) == 0
 		found[c.Site] = true
 		switch c.State {
