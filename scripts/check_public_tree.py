@@ -110,7 +110,9 @@ HOSTING_TOOLS = re.compile(r"\b(?:Artifact Keeper|Kargo|OpenBao|HAPTIC|Crossplan
 LEFTOVER_FILE = re.compile(r"\.(orig|rej)$")
 CONFLICT = re.compile(r"^(<{7}|={7}|>{7})( |$)")
 WORD = re.compile(r"[A-Za-z0-9]+")
-REFERENCE = re.compile(r"(?<![-\w])([A-Z][A-Z0-9]{0,9})-\d+\b")
+# a key in capitals, a dash and a number; not the last part of a dotted identifier, such as a framework's subcategory
+# (NIST CSF's PR.DS-11)
+REFERENCE = re.compile(r"(?<![-\w.])([A-Z][A-Z0-9]{0,9})-\d+\b")
 EMAIL = re.compile(r"(?<![\w.%+-])[\w.%+-]+@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})\b(?![.\w-])")
 URL = re.compile(r"\b[a-z][a-z0-9+.-]*://([^\s/\"'`)<>\\,?#]+)")
 

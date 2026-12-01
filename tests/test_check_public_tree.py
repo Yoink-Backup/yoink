@@ -37,6 +37,7 @@ def kinds(line: str) -> list[tuple[str, str]]:
         ("a SHA-256 digest of UTF-8 text, BIP-173 and RFC-6761", []),
         ("the key AGE-SECRET-KEY-1QQQ", []),
         ("P-256 and ISO-8601 and CVE-2024-1234", []),
+        ("NIST CSF 2.0 PR.DS-11", []),
     ],
 )
 def test_references_to_tickets_and_decisions_are_found(line: str, expected: list[tuple[str, str]]) -> None:
