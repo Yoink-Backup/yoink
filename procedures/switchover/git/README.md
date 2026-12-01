@@ -37,7 +37,7 @@ The object that reports the applied revision depends on the manager:
 
 | Manager | `waitResource` | `revisionField` |
 | --- | --- | --- |
-| Argo CD | `argoproj.io/applications` | `status.sync.revision` |
+| Argo CD | `argoproj.io/applications` | `status.sync.revision` (also for several sources, see below) |
 | Flux | `kustomize.toolkit.fluxcd.io/kustomizations` | `status.lastAppliedRevision` (`main@sha1:<commit>`) |
 
 ## What it does
@@ -48,7 +48,10 @@ The object that reports the applied revision depends on the manager:
 3. With `reviewBranch`, it pushes there and waits until `branch` holds the content, which also works after a squash
    or rebase merge.
 4. It waits until the object reports, in `revisionField`, the commit of `branch` that holds the change or a later
-   commit: a manager that applied a newer commit has applied this change too.
+   commit: a manager that applied a newer commit has applied this change too. A field that holds a list counts when
+   any of its commits does. An Argo CD Application with several sources (`spec.sources`) has no
+   `status.sync.revision` and reports one commit per source in `status.sync.revisions`, which the default field then
+   reads; a source of another repository holds no commit of this one and does not count.
 
 `check` exits 0 when `branch` holds the content and the manager reports it applied, so a resumed run does not commit
 twice. `undo` commits the content before the same way (deleting a file the run created) and waits alike. It refuses

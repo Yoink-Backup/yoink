@@ -1,0 +1,1 @@
+- `git-commit-and-wait` waits correctly for an Argo CD Application with several sources: with the default revision field it reads `status.sync.revisions` when the Application has no `status.sync.revision`, and a field that holds a list counts when any of its commits holds the change; another source's repository does not count.

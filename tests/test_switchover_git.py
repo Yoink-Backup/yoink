@@ -162,3 +162,76 @@ def test_a_change_for_review_waits_until_the_branch_holds_it(env: tuple[FakeAPI,
 def test_a_template_value_that_is_not_given_is_refused(env: tuple[FakeAPI, Path]) -> None:
     with pytest.raises(SystemExit, match="not given"):
         run(env, "run", "--template", "replicas: ${replicas}\n")
+
+
+APPLICATIONS = [*CORE_RESOURCES, ("argoproj.io", "v1alpha1", "applications", "Application", True, [])]
+OTHER_REPOSITORY = "f" * 40  # a commit of another source's repository, which this one does not hold
+
+
+@pytest.fixture
+def argo(env: tuple[FakeAPI, Path], tmp_path: Path) -> Iterator[tuple[FakeAPI, Path]]:
+    """The environment with Argo CD's Applications, waited for through the default revision field."""
+    yield from ((api, env[1]) for api in serve(APPLICATIONS, tmp_path / "argo-binding"))
+
+
+def run_argo(env: tuple[FakeAPI, Path], mode: str, *extra: str) -> int:
+    api, repo = env
+    args = [mode, "--repository", str(repo), "--credentials", str(api.binding), "--path", "apps/web.yaml", "--timeout", "0s"]
+    # the action's default revision field
+    args += ["--wait-resource", "argoproj.io/applications", "--wait-namespace", "argocd", "--wait-name", "cluster"]
+    args += ["--revision-field", "status.sync.revision"]
+    code: int = gc.main(args + list(extra))
+    return code
+
+
+def application(api: FakeAPI, sync: dict[str, Any]) -> None:
+    api.store.add(
+        {
+            "apiVersion": "argoproj.io/v1alpha1",
+            "kind": "Application",
+            "metadata": {"name": "cluster", "namespace": "argocd"},
+            "status": {"sync": sync},
+        }
+    )
+
+
+def test_a_single_source_application_reports_its_revision(argo: tuple[FakeAPI, Path], origin: Path) -> None:
+    api, _ = argo
+    assert run_argo(argo, "run", *TEMPLATE) == 1
+    application(api, {"status": "Synced", "revision": git(origin, "rev-parse", "main")})
+    assert run_argo(argo, "check", *TEMPLATE) == 0
+    assert run_argo(argo, "run", *TEMPLATE) == 0
+
+
+@pytest.mark.parametrize("ours_first", [False, True])
+def test_a_multi_source_application_counts_when_any_source_holds_the_change(
+    argo: tuple[FakeAPI, Path], origin: Path, ours_first: bool
+) -> None:
+    api, _ = argo
+    assert run_argo(argo, "run", *TEMPLATE) == 1
+    head = git(origin, "rev-parse", "main")
+    application(api, {"status": "Synced", "revisions": [head, OTHER_REPOSITORY] if ours_first else [OTHER_REPOSITORY, head]})
+    assert run_argo(argo, "check", *TEMPLATE) == 0
+    assert run_argo(argo, "run", *TEMPLATE) == 0
+
+
+def test_a_multi_source_application_that_did_not_apply_the_change_keeps_the_step_waiting(
+    argo: tuple[FakeAPI, Path], origin: Path, tmp_path: Path
+) -> None:
+    api, _ = argo
+    before = git(origin, "rev-parse", "main")
+    assert run_argo(argo, "run", *TEMPLATE) == 1
+    application(api, {"status": "Synced", "revisions": [OTHER_REPOSITORY, before]})
+    assert run_argo(argo, "check", *TEMPLATE) == 1
+    assert run_argo(argo, "run", *TEMPLATE) == 1
+    assert "not " + git(origin, "rev-parse", "main") in summary(tmp_path)["waiting"]
+
+
+def test_the_undo_waits_for_a_multi_source_application(argo: tuple[FakeAPI, Path], origin: Path) -> None:
+    api, _ = argo
+    assert run_argo(argo, "run", *TEMPLATE) == 1
+    application(api, {"status": "Synced", "revisions": [OTHER_REPOSITORY, git(origin, "rev-parse", "main")]})
+    assert run_argo(argo, "undo") == 1  # its revert is not applied yet
+    application(api, {"status": "Synced", "revisions": [OTHER_REPOSITORY, git(origin, "rev-parse", "main")]})
+    assert run_argo(argo, "undo") == 0
+    assert git(origin, "show", "main:apps/web.yaml") == "replicas: 1"
