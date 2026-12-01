@@ -155,11 +155,11 @@ func Catalog(t *testing.T, objs []*unstructured.Unstructured, cluster, ns, dataS
 	return raw
 }
 
-// Worker builds the static Linux program that the replay's steps run, from the module at root, into dir.
+// Worker builds the static Linux program that the replay's steps run, cmd/yoink of the module at root, into dir.
 func Worker(t *testing.T, root, dir string) string {
 	t.Helper()
 	worker := filepath.Join(dir, "yoink")
-	build := exec.Command("go", "build", "-buildvcs=false", "-o", worker, ".")
+	build := exec.Command("go", "build", "-buildvcs=false", "-o", worker, "./cmd/yoink")
 	build.Dir = root
 	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux")
 	if out, err := build.CombinedOutput(); err != nil {
