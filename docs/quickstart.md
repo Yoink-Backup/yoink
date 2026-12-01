@@ -8,7 +8,7 @@ isolated target. It takes about 20 minutes. Use it to learn how the parts fit be
 against the [hosting contract](hosting-contract.md).
 
 You need `kind`, `kubectl`, `helm` and a container runtime. Commands that use placeholders in angle brackets need your
-values: `<commit>` is the commit of the snapshot build you install (see [Install](../README.md#install)).
+values: `<commit>` is the commit of the snapshot build you install (see [Install and upgrade](operations.md#install-and-upgrade)).
 
 !!! warning
     The lab keeps its keys in plain Secrets and its "escrow" key on your disk. It is a lab: never put real data into it.
