@@ -26,7 +26,7 @@ from fake_kube import Cluster, FakeKube
 from playwright.sync_api import Browser, BrowserContext, Locator, Page, Playwright, Route, expect, sync_playwright
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -78,21 +78,73 @@ class Console:
     url: str
     clusters: dict[str, Cluster]
     command: list[str]
+    log: Path
     process: subprocess.Popen[bytes] | None = None
 
     def start(self) -> None:
-        self.process = subprocess.Popen(self.command)
+        with self.log.open("ab") as log:
+            self.process = subprocess.Popen(self.command, stderr=log)
         try:
             wait_until_serving(self.url + "/", self.process)
-        except RuntimeError:
+        except RuntimeError as e:
             self.stop()
-            raise
+            output = self.log.read_text(encoding="utf-8", errors="replace")
+            if "address already in use" in output:
+                raise PortInUseError(f"{e}: its address was in use") from None
+            raise RuntimeError(f"{e}:\n{output[-4000:]}") from None
 
     def stop(self) -> None:
         if self.process is not None:
             self.process.terminate()
             self.process.wait(timeout=10)
             self.process = None
+
+
+class PortInUseError(RuntimeError):
+    """The console exited because its address was in use."""
+
+
+# how often start_console picks a new port when the console finds its port taken
+PORT_ATTEMPTS = 5
+
+
+def start_console(
+    clusters: dict[str, Cluster], command_for: Callable[[str], list[str]], log: Path, port: Callable[[], int] | None = None
+) -> Console:
+    """Starts the console on a port picked free. Another test's server or any process's outgoing connection, whose local
+    ports come from the same range, can take the port before the console binds it: the console then starts on a new one."""
+    for attempt in range(1, PORT_ATTEMPTS + 1):
+        url = f"http://127.0.0.1:{(port or free_port)()}"
+        running = Console(url, clusters, command_for(url), log)
+        try:
+            running.start()
+        except PortInUseError:
+            if attempt == PORT_ATTEMPTS:
+                raise
+            continue
+        return running
+    raise AssertionError("unreachable")
+
+
+def console_command(binary: Path, directory: Path, east: FakeKube, west: FakeKube) -> Callable[[str], list[str]]:
+    """The console's command for a URL, a fleet of the two fake clusters."""
+    fleet = [
+        # the kubeconfig context people name east by, which the commands to copy use; west keeps its name
+        {"name": name, "server": api.url, "caData": base64.b64encode(api.ca_pem).decode()}
+        | ({"kubeContext": "east-admin"} if name == "east" else {})
+        for name, api in (("east", east), ("west", west))
+    ]
+    inventory = directory / "fleet.json"
+    inventory.write_text(json.dumps(fleet), encoding="utf-8")
+    holders = directory / "holders.json"
+    holders.write_text(json.dumps(RIGHT_HOLDERS), encoding="utf-8")
+
+    def command(url: str) -> list[str]:
+        # no Service sends it connections: it stops at once instead of serving on for the platform's stop delay
+        out = [str(binary), "web", "--fleet", str(inventory), "--listen", url.removeprefix("http://"), "--stop-delay=0s"]
+        return [*out, "--enable-jobs", "--job-origin", JOB_ORIGIN, "--right-holders", str(holders)]
+
+    return command
 
 
 def free_port() -> int:
@@ -138,23 +190,8 @@ def console(binary: Path, tmp_path: Path) -> Iterator[Console]:
         for name in ("east", "west")
     }
     with FakeKube(clusters["east"]) as east, FakeKube(clusters["west"]) as west:
-        fleet = [
-            # the kubeconfig context people name east by, which the commands to copy use; west keeps its name
-            {"name": name, "server": api.url, "caData": base64.b64encode(api.ca_pem).decode()}
-            | ({"kubeContext": "east-admin"} if name == "east" else {})
-            for name, api in (("east", east), ("west", west))
-        ]
-        inventory = tmp_path / "fleet.json"
-        inventory.write_text(json.dumps(fleet), encoding="utf-8")
-        url = f"http://127.0.0.1:{free_port()}"
-        holders = tmp_path / "holders.json"
-        holders.write_text(json.dumps(RIGHT_HOLDERS), encoding="utf-8")
-        # no Service sends it connections: it stops at once instead of serving on for the platform's stop delay
-        command = [str(binary), "web", "--fleet", str(inventory), "--listen", url.removeprefix("http://"), "--stop-delay=0s"]
-        command += ["--enable-jobs", "--job-origin", JOB_ORIGIN, "--right-holders", str(holders)]
-        running = Console(url, clusters, command)
+        running = start_console(clusters, console_command(binary, tmp_path, east, west), tmp_path / "console.log")
         try:
-            running.start()
             yield running
         finally:
             running.stop()
