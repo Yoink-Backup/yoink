@@ -322,7 +322,8 @@ The plan holds, restores, then releases:
           bind: {api: targetApi}
     precheck:
       steps:
-        - {name: all-synced, type: action, actionRef: argo-await-synced, bind: {api: targetApi}}
+        # every Application synced already: a drift the restore caused fails at once instead of being waited for
+        - {name: all-synced, type: action, actionRef: argo-await-synced, with: {failOn: [pendingPrune, outOfSync]}, bind: {api: targetApi}}
 ```
 
 The release needs `argo-sync`. A held Application's sync failed fast on its refused workloads. Argo CD's retries may

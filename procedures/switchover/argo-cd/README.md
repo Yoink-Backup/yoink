@@ -23,7 +23,7 @@ Application manages: Argo CD stays the only one that acts on it. `argo-sync` alo
 | `argo-await-synced`, `argo-diff-gate` | `applications`, `selector` | `[]`, `""` | Applications by name or label selector; every Application of the namespace when both are empty |
 | `argo-await-synced` | `revision` | `""` | The commit every Application must be synced to (a prefix of `status.sync.revision`) |
 | | `health` | `Healthy` | The health every Application must report |
-| | `failOn` | `[]` | `[pendingPrune]` fails at once when an Application would prune a resource |
+| | `failOn` | `[]` | `pendingPrune` fails at once when an Application would prune a resource, `outOfSync` when one reports `OutOfSync`; both may be given |
 | | `exceptNamespaces` | `[]` | Destination namespaces whose Applications are not awaited, such as held ones |
 | | `timeout` | `10m` | How long to wait |
 | `argo-sync` | `namespaces` | `[]` | Destination namespaces whose Applications it syncs |
@@ -84,4 +84,11 @@ nothing.
 A hold needs this explicit sync: a held Application's sync fails fast on its refused workloads, Argo CD's retries may
 run out while the hold lasts, and its automated sync does not try a revision again whose sync failed. However long the
 hold lasted, the release syncs the held Applications again.
+
+## A precheck after a restore
+
+After a restore every Application should be synced already. A precheck that waits for it would wait out a drift the
+restore caused, so give it `failOn: [pendingPrune, outOfSync]`: an Application that reports `OutOfSync` or would
+prune a resource fails the step at once, and the summary names it (`outOfSync`, `pendingPrune`). Without `outOfSync`
+the step waits for an `OutOfSync` Application until its timeout.
 

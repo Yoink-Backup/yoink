@@ -3,9 +3,10 @@ clusters with it through the Kubernetes API of the cluster Argo CD runs in, sign
 kubernetes-api (--credentials <directory>).
 
   await-synced --credentials <dir> --namespace <ns> [--application <name>...] [--selector <s>] [--revision <sha>]
-               [--health <status>] [--fail-on pendingPrune] [--except-namespace <ns>...] --timeout <duration>
+               [--health <status>] [--fail-on pendingPrune|outOfSync...] [--except-namespace <ns>...] --timeout <duration>
       waits until every named or selected Application is synced (at the revision, when one is given), has the health
-      and runs no operation; with --fail-on pendingPrune it fails at once when an Application would prune a resource;
+      and runs no operation; with --fail-on pendingPrune it fails at once when an Application would prune a resource,
+      with --fail-on outOfSync when an Application reports OutOfSync (a precheck after a restore waits for no drift);
       the Applications of an excepted destination namespace (held for a data restore) are not awaited
   diff-gate --credentials <dir> --namespace <ns> [--application <name>...] [--selector <s>] --stamp-label <key>
             [--protected-category <c>...] [--protected-kind <group>/<Kind>...]
@@ -98,20 +99,27 @@ def resource_name(r: dict[str, Any]) -> str:
 
 
 def await_synced(api: API, args: argparse.Namespace) -> int:
-    prune_fails = "pendingPrune" in args.fail_on
+    prune_fails, drift_fails = "pendingPrune" in args.fail_on, "outOfSync" in args.fail_on
 
-    def attempt() -> tuple[bool, tuple[dict[str, str], dict[str, list[str]]]]:
+    def attempt() -> tuple[bool, tuple[dict[str, str], dict[str, list[str]], list[str]]]:
         apps = applications(api, args)
         states = {a["metadata"]["name"]: app_state(a, args.revision, args.health) or "synced" for a in apps}
         prunes = {a["metadata"]["name"]: p for a in apps if prune_fails and (p := pruning(a))}
+        drifted = sorted(a["metadata"]["name"] for a in apps if drift_fails and sync_status(a) == "OutOfSync")
         done = bool(states) and all(s == "synced" for s in states.values())
-        return done or bool(prunes), (states, prunes)
+        return done or bool(prunes) or bool(drifted), (states, prunes, drifted)
 
-    done, (states, prunes) = wait(duration(args.timeout), attempt)
-    summary = {"action": "argo-await-synced", "applications": states or {"(none)": "no Application matches"}}
+    done, (states, prunes, drifted) = wait(duration(args.timeout), attempt)
+    summary: dict[str, Any] = {"action": "argo-await-synced", "applications": states or {"(none)": "no Application matches"}}
     if prunes:
         summary["pendingPrune"] = prunes
-    return finish(summary, ok=done and not prunes)
+    if drifted:
+        summary["outOfSync"] = drifted
+    return finish(summary, ok=done and not prunes and not drifted)
+
+
+def sync_status(app: dict[str, Any]) -> str:
+    return str(((app.get("status") or {}).get("sync") or {}).get("status") or "")
 
 
 # ---- sync ----
@@ -314,7 +322,7 @@ def command_line() -> argparse.ArgumentParser:
         c.add_argument("--revision", default="")
         c.add_argument("--health", default="Healthy")
         c.add_argument("--timeout", default="10m")
-    synced.add_argument("--fail-on", nargs="*", action="extend", default=[], choices=("pendingPrune",))
+    synced.add_argument("--fail-on", nargs="*", action="extend", default=[], choices=("pendingPrune", "outOfSync"))
     synced.add_argument("--except-namespace", nargs="*", action="extend", default=[])
     sync_.add_argument("--destination-namespace", nargs="*", action="extend", default=[])
     sync_.add_argument("--check", action="store_true")
