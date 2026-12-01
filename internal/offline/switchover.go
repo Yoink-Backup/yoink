@@ -265,7 +265,7 @@ func (e *Env) classify(b *switchover.Bundle, point, catalog, worker, engine stri
 	if report.Outcome != replay.Succeeded {
 		return nil, errors.New(report.Message)
 	}
-	raw, err := os.ReadFile(filepath.Join(report.Directory, "work", "classify.json"))
+	raw, err := os.ReadFile(filepath.Join(work, "classify.json"))
 	if err != nil {
 		return nil, err
 	}
