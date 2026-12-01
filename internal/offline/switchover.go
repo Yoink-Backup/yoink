@@ -229,7 +229,11 @@ func (e *Env) classify(b *switchover.Bundle, point, catalog, worker, engine stri
 	if b.Plan.Spec.Objects != nil && b.Plan.Spec.Objects.Unmatched != "" {
 		set[UnmatchedParameter] = []string{"--unmatched", b.Plan.Spec.Objects.Unmatched}
 	}
-	policy, err := b.PolicyArgs()
+	work := filepath.Join(dir, "work")
+	if err := os.Mkdir(work, 0o700); err != nil {
+		return nil, err
+	}
+	policy, err := b.PolicyArgs(work)
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +248,7 @@ func (e *Env) classify(b *switchover.Bundle, point, catalog, worker, engine stri
 	if err != nil {
 		return nil, err
 	}
-	o := replay.Options{Point: point, Parent: dir, Worker: program, Action: "classify", Set: set, Keep: true, Engine: cli, Out: e.Err, Err: e.Err, StepTimeout: time.Hour}
+	o := replay.Options{Point: point, Parent: dir, Work: work, Worker: program, Action: "classify", Set: set, Keep: true, Engine: cli, Out: e.Err, Err: e.Err, StepTimeout: time.Hour}
 	if catalog != "" {
 		raw, err := os.ReadFile(catalog)
 		if err != nil {

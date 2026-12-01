@@ -133,8 +133,9 @@ spec:
               from listing the resources the policy may change.
 
         Policy options: --policy <file> and --policy-json <document> name policy documents (format cluster-state-policy/v1,
-        README.md), merged in order, files first; --mode fresh|adopt (default adopt); --unmatched fail|skip|carry (default
-        carry) says what happens to an object no class takes: a restore refuses to start, leaves it out, or takes it;
+        README.md), merged in the order given, whatever kind each is; --mode fresh|adopt (default adopt); --unmatched
+        fail|skip|carry (default carry) says what happens to an object no class takes: a restore refuses to start, leaves it
+        out, or takes it;
         --run-id <id> (the parameter run) is the value of the policy's stamp label on every object a restore creates; with
         --seed a fresh restore (and its classify) takes only the objects the policy's fresh.seed selects.
 
@@ -1226,17 +1227,19 @@ spec:
                 into["transforms"] += [Transform.parse(e, f"{where}, {mode}.transforms") for e in section.get("transforms") or []]
 
             @staticmethod
-            def read(paths: list[str], inline: list[str]) -> Policy:
-                """The documents of --policy (files) and --policy-json (inline), each in the order given, files first."""
+            def read(given: list[tuple[str, str]]) -> Policy:
+                """The documents of --policy (a file) and --policy-json (inline), merged in the order the command line gives
+                them, whatever kind each is: the first matching rule decides."""
                 documents = []
-                for path in paths:
+                for kind, value in given:
+                    if kind == "file":
+                        try:
+                            documents.append(json.loads(Path(value).read_text(encoding="utf-8")))
+                        except (OSError, ValueError) as e:
+                            raise SystemExit(f"the policy document {value} cannot be read: {e}") from None
+                        continue
                     try:
-                        documents.append(json.loads(Path(path).read_text(encoding="utf-8")))
-                    except (OSError, ValueError) as e:
-                        raise SystemExit(f"the policy document {path} cannot be read: {e}") from None
-                for text in inline:
-                    try:
-                        documents.append(json.loads(text))
+                        documents.append(json.loads(value))
                     except ValueError as e:
                         raise SystemExit(f"an inline policy document is not JSON: {e}") from None
                 return Policy.load(documents)
@@ -2076,6 +2079,17 @@ spec:
                     return
 
 
+        class PolicyDocument(argparse.Action):
+            """--policy and --policy-json append to one list, ("file", path) or ("inline", document), in the order given."""
+
+            def __call__(
+                self, _parser: argparse.ArgumentParser, namespace: argparse.Namespace, value: Any, option: str | None = None
+            ) -> None:
+                given = list(getattr(namespace, self.dest) or [])
+                given.append(("file" if option == "--policy" else "inline", str(value)))
+                setattr(namespace, self.dest, given)
+
+
         def command_line() -> argparse.ArgumentParser:
             parser = argparse.ArgumentParser(
                 prog="cluster_state.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -2084,8 +2098,9 @@ spec:
             for name in ("capture", "classify", "restore", "verify", "unpause", "freeze", "release", "compare", "reconcile"):
                 command = commands.add_parser(name)
                 if name != "capture":
-                    command.add_argument("--policy", action="append", default=[])
-                    command.add_argument("--policy-json", action="append", default=[])
+                    # one list of both, in the order given
+                    command.add_argument("--policy", dest="policies", action=PolicyDocument, default=[])
+                    command.add_argument("--policy-json", dest="policies", action=PolicyDocument, default=[])
                     command.add_argument("--mode", choices=MODES, default="adopt")
                     command.add_argument("--unmatched", choices=("fail", "skip", "carry"), default="carry")
                     command.add_argument("--run-id", default="")
@@ -2189,7 +2204,7 @@ spec:
             args = command_line().parse_args(argv)
             if args.command == "classify":
                 _, items = read_archive(stdin)
-                report = classify_report(items, Policy.read(args.policy, args.policy_json), args.mode, args.unmatched, seed=args.seed)
+                report = classify_report(items, Policy.read(args.policies), args.mode, args.unmatched, seed=args.seed)
                 emit(stdout, report)
                 print(f"classify ({args.mode}): {json.dumps(report['counts'], sort_keys=True)}", file=sys.stderr)
                 return
@@ -2210,7 +2225,7 @@ spec:
                 print(f"captured {len(index['objects'])} objects of {len(index['resources'])} resources", file=sys.stderr)
                 print(f"left out: {json.dumps(index['excluded'], sort_keys=True)}", file=sys.stderr)
                 return
-            policy = Policy.read(args.policy, args.policy_json)
+            policy = Policy.read(args.policies)
             if args.command in {"freeze", "release"}:
                 on_live_cluster(api, args, policy)
             else:

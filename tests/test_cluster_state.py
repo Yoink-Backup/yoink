@@ -1472,3 +1472,17 @@ def test_a_credentials_token_is_read_again_and_a_renewed_one_waited_for(
     renew.start()
     assert "groups" in api.get("/apis")
     renew.join()
+
+
+def test_policy_files_and_inline_documents_merge_in_the_order_given(tmp_path: Path) -> None:
+    """A switchover plan lists its documents in order, and the first matching rule decides: an inline document given
+    before a file comes before it."""
+    first = doc(classes=[{"name": "identity", "match": [{"resource": "core/secrets"}]}])
+    later = tmp_path / "later.json"
+    later.write_text(json.dumps(doc(classes=[{"name": "carried", "match": [{"resource": "core/secrets"}]}])))
+    for argv, want in (
+        (["--policy-json", json.dumps(first), "--policy", str(later)], ["identity", "carried"]),
+        (["--policy", str(later), "--policy-json", json.dumps(first)], ["carried", "identity"]),
+    ):
+        args = cs.command_line().parse_args(["classify", *argv])
+        assert [rule.name for rule in cs.Policy.read(args.policies).rules] == want

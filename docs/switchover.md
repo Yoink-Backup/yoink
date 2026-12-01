@@ -47,7 +47,11 @@ takes in order, and `retire`, `rollback` and `discard` (fresh only), which are c
 | `confirm` | Stops until a person confirms |
 
 A plan's `objects.policy` lists the object restore's policy documents in order: a path inside the procedure's runtime
-(beginning with `/`, such as `/procedure/policy-argo-cd.json`), a file beside the plan, or a document inline.
+(beginning with `/`, such as `/procedure/policy-argo-cd.json`), a file beside the plan, or a document inline. The
+plan's order is the merge order, whatever kind each entry is, and the first matching class and identity rule decides,
+so list a document whose rules must win before the shipped ones. The run hands a file beside the plan or an inline
+document to the step as a file of its `/work` (`/work/policies/<n>.json`, n its place in the list), so a point that
+froze an older procedure merges them in the plan's order too.
 
 ## Review a plan
 

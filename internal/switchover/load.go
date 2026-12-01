@@ -150,15 +150,21 @@ func PhaseSteps(p *v1alpha2.SwitchoverPlan, phase string) []v1alpha2.SwitchoverP
 	return ph.Steps
 }
 
-// PolicyArgs are the procedure's policy arguments for the plan's object restore: a path inside the runtime (one
-// beginning with /) as --policy, every other entry read (a file beside the plan, YAML or JSON) or taken inline as
-// --policy-json; the procedure merges them in order and the program reads none of them.
-func (b *Bundle) PolicyArgs() ([]string, error) {
+// PolicyMount is where a procedure step sees the work directory that PolicyArgs writes the plan's documents into.
+const PolicyMount = "/work"
+
+// PolicyArgs are the procedure's policy arguments for the plan's object restore, one --policy <path> per document in
+// the plan's order, which is the order the procedure merges them in (the first matching rule decides): a path inside
+// the runtime as it is, and a file beside the plan or an inline document written to work/policies/<n>.json, which the
+// step sees below PolicyMount. Every document is a file, since every cluster_state.py merges its --policy files in the
+// order given, and an older one merges them before any --policy-json.
+func (b *Bundle) PolicyArgs(work string) ([]string, error) {
 	if b.Plan.Spec.Objects == nil {
 		return nil, nil
 	}
 	var out []string
 	for i, entry := range b.Plan.Spec.Objects.Policy {
+		var doc []byte
 		var path string
 		if json.Unmarshal(entry.Raw, &path) == nil {
 			if filepath.IsAbs(path) {
@@ -169,19 +175,25 @@ func (b *Bundle) PolicyArgs() ([]string, error) {
 			if err != nil {
 				return nil, fmt.Errorf("policy document %d: %w", i+1, err)
 			}
-			doc, err := yaml.YAMLToJSON(raw)
-			if err != nil {
+			if doc, err = yaml.YAMLToJSON(raw); err != nil {
 				return nil, fmt.Errorf("policy document %s: %w", path, err)
 			}
-			out = append(out, "--policy-json", string(doc))
-			continue
+		} else {
+			var parsed map[string]any
+			if err := json.Unmarshal(entry.Raw, &parsed); err != nil {
+				return nil, fmt.Errorf("policy document %d is neither a path nor a document", i+1)
+			}
+			doc, _ = json.Marshal(parsed)
 		}
-		var doc map[string]any
-		if err := json.Unmarshal(entry.Raw, &doc); err != nil {
-			return nil, fmt.Errorf("policy document %d is neither a path nor a document", i+1)
+		dir := filepath.Join(work, "policies")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, err
 		}
-		compact, _ := json.Marshal(doc)
-		out = append(out, "--policy-json", string(compact))
+		name := fmt.Sprintf("%d.json", i+1)
+		if err := os.WriteFile(filepath.Join(dir, name), doc, 0o644); err != nil {
+			return nil, err
+		}
+		out = append(out, "--policy", PolicyMount+"/policies/"+name)
 	}
 	return out, nil
 }
