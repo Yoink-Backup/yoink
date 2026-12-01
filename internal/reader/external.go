@@ -1,6 +1,7 @@
 package reader
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -29,14 +30,28 @@ type Source struct {
 	Every time.Duration
 }
 
-// Sources are the cluster's DataSets with an objectPrefix source. A DataSet whose source cannot be followed is named
-// in the error and left out; the others are returned beside it.
-func Sources(ctx context.Context, client dynamic.Interface) ([]Source, error) {
+// Listed is one External data set whose points a procedure's list action lists: what the coordinator recorded of the
+// newest listing in the DataSet's status.external. The reader only serves its age and interval, as it does every data
+// set's; it lists nothing itself.
+type Listed struct {
+	DataSet string // namespace/name
+	// Location is where the points lie, as their maker says, such as its region: the series' location.
+	Location string
+	// Newest is when the newest point was made, zero for none; Every is the maker's schedule, zero when it reports none.
+	Newest time.Time
+	Every  time.Duration
+}
+
+// Sources are the cluster's External DataSets the reader serves an age for: those with an objectPrefix source, which
+// it observes itself, and those whose points a procedure lists, as their status says. A DataSet whose source cannot
+// be followed is named in the error and left out; the others are returned beside it.
+func Sources(ctx context.Context, client dynamic.Interface) ([]Source, []Listed, error) {
 	sets, err := client.Resource(api.DataSets).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("list DataSets: %w", err)
+		return nil, nil, fmt.Errorf("list DataSets: %w", err)
 	}
 	var out []Source
+	var listed []Listed
 	var errs []error
 	for _, ds := range sets.Items {
 		var spec struct {
@@ -63,7 +78,13 @@ func Sources(ctx context.Context, client dynamic.Interface) ([]Source, error) {
 			continue
 		}
 		o := spec.Source.ObjectPrefix
-		if spec.Points != api.PointsExternal || o == nil {
+		if spec.Points != api.PointsExternal {
+			continue
+		}
+		if o == nil {
+			if l, ok := listedOf(name, ds.Object); ok {
+				listed = append(listed, l)
+			}
 			continue
 		}
 		every, err := api.ParseCadence(o.ExpectedEvery)
@@ -79,7 +100,31 @@ func Sources(ctx context.Context, client dynamic.Interface) ([]Source, error) {
 			Driver: o.Backend.Driver, Endpoint: o.Backend.Endpoint, Region: o.Backend.Region, PathStyle: o.Backend.Addressing == "path",
 			Bucket: o.Backend.Bucket, AccountKey: o.Backend.Credential == "accountKey"}})
 	}
-	return out, errors.Join(errs...)
+	return out, listed, errors.Join(errs...)
+}
+
+// listedOf is what a DataSet's status.external says of its listed points; false before its first listing.
+func listedOf(name string, ds map[string]any) (Listed, bool) {
+	var status struct {
+		External *struct {
+			LastListed string `json:"lastListed"`
+			Newest     string `json:"newest"`
+			Resource   struct {
+				Location string `json:"location"`
+			} `json:"resource"`
+			Schedule struct {
+				Every string `json:"every"`
+			} `json:"schedule"`
+		} `json:"external"`
+	}
+	if err := api.Decode(ds, &status, "status"); err != nil || status.External == nil || status.External.LastListed == "" {
+		return Listed{}, false
+	}
+	e := status.External
+	l := Listed{DataSet: name, Location: cmp.Or(e.Resource.Location, "external")}
+	l.Newest, _ = time.Parse(time.RFC3339, e.Newest)
+	l.Every, _ = api.ParseCadence(e.Schedule.Every)
+	return l, true
 }
 
 // expand is a prefix at a time: %Y, %m, %d and %H are the time's year, month, day and hour in UTC, %% a percent sign.

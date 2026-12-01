@@ -274,6 +274,7 @@ func (c Controller) registrations(ctx context.Context, inv Inventory, readSets s
 		}
 	}
 	byName := map[string]bool{}
+	observed := map[subject]bool{} // subjects with an External DataSet: someone else's points of them are observed
 	bySubject := map[subject][]*unstructured.Unstructured{}
 	err := c.listPlatform(ctx, readSets, "", func(obj *unstructured.Unstructured) error {
 		byName[obj.GetNamespace()+"/"+obj.GetName()] = true
@@ -285,6 +286,8 @@ func (c Controller) registrations(ctx context.Context, inv Inventory, readSets s
 		if spec.ProcedureRef.Kind != "" && spec.Points != api.PointsExternal {
 			key := spec.SubjectRef
 			bySubject[key] = append(bySubject[key], obj)
+		} else if spec.ProcedureRef.Kind != "" {
+			observed[spec.SubjectRef] = true
 		}
 		return nil
 	})
@@ -390,10 +393,19 @@ func (c Controller) registrations(ctx context.Context, inv Inventory, readSets s
 				}
 			}
 		}
+		if state == "Disabled" && observed[key] {
+			// opted out of the platform's backups, yet not unseen: its provider's points are observed, which is no
+			// protection the platform makes and never counts as Registered
+			state = ObservedOnly
+		}
 		results = append(results, registrationResult(key, key.Name, state, chosen))
 	}
 	return results, nil
 }
+
+// ObservedOnly is the state of a subject that is opted out of the platform's backups (Disabled) and has an External
+// DataSet: the points someone else makes of it are observed, and the platform holds no backup of it.
+const ObservedOnly = "ObservedOnly"
 
 // StorageQuotaExceeded is the state of a subject that would be registered but for a storage quota: a BackupQuota of
 // its namespace or of the cluster is exceeded and its enforcement is Refuse, so no new data set is enrolled there

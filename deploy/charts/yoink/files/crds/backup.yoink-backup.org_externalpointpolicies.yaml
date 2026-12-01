@@ -1,0 +1,240 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: externalpointpolicies.backup.yoink-backup.org
+spec:
+  group: backup.yoink-backup.org
+  names:
+    kind: ExternalPointPolicy
+    listKind: ExternalPointPolicyList
+    plural: externalpointpolicies
+    singular: externalpointpolicy
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.procedureRef.name
+      name: Procedure
+      type: string
+    - jsonPath: .spec.pollEvery
+      name: Every
+      type: string
+    - jsonPath: .status.points
+      name: Points
+      type: integer
+    - jsonPath: .status.lastListed
+      name: Last listed
+      type: date
+    name: v1alpha2
+    schema:
+      openAPIV3Schema:
+        description: |-
+          ExternalPointPolicy observes the recovery points someone else makes of a kind of store, such as the snapshots a
+          provider takes of every managed database: it names the stores, the procedure that lists the points and the
+          credential the listing runs with. Enrollment registers one External DataSet per resource the stores name, and the
+          coordinator runs the procedure's list action once per poll for all of them together.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: ExternalPointPolicySpec is what an ExternalPointPolicy declares.
+            properties:
+              credentials:
+                description: |-
+                  The credential the list steps run with: a Secret of the platform's namespace for external points, whose keys
+                  become the steps' environment variables. A read-only key is enough for listing. No data namespace holds it.
+                properties:
+                  secretRef:
+                    description: ExternalPointPolicySecretRef names a Secret of the
+                      platform's namespace for external points.
+                    properties:
+                      name:
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                    required:
+                    - name
+                    type: object
+                required:
+                - secretRef
+                type: object
+              dataSetName:
+                description: How each store's External DataSet is named.
+                properties:
+                  suffix:
+                    default: -external
+                    description: What follows the store's name, so the DataSet stands
+                      beside the store's Sealed one.
+                    maxLength: 63
+                    pattern: ^-[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                    type: string
+                type: object
+              pollEvery:
+                default: 15m
+                description: How often the points are listed.
+                pattern: ^[1-9][0-9]{0,5}(m|h|d)$
+                type: string
+              procedureRef:
+                description: |-
+                  The procedure of External points whose list action lists them. Its steps run in the platform's own namespace,
+                  so it is a cluster procedure.
+                properties:
+                  kind:
+                    enum:
+                    - ClusterBackupProcedure
+                    type: string
+                  name:
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - kind
+                - name
+                type: object
+              source:
+                additionalProperties:
+                  maxLength: 8192
+                  type: string
+                description: |-
+                  What one listing covers, as the list steps read it: $(source.<name>) in a step's arguments and environment,
+                  such as the project whose points to list.
+                maxProperties: 32
+                type: object
+                x-kubernetes-validations:
+                - message: A source parameter's name starts with a letter and holds
+                    letters, digits, _ and -.
+                  rule: self.all(k, k.matches('^[A-Za-z][A-Za-z0-9_-]{0,62}$'))
+              subjects:
+                description: The stores whose points the policy observes.
+                items:
+                  description: ExternalPointPolicySubject selects stores of one kind
+                    and says where each names the resource its points belong to.
+                  properties:
+                    apiVersion:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    dataSetNamespace:
+                      description: The namespace of a cluster-scoped store's DataSet.
+                      maxLength: 63
+                      type: string
+                    dataSetNamespaceFrom:
+                      description: The field of a cluster-scoped store that holds
+                        the namespace of its DataSet.
+                      maxLength: 253
+                      pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                      type: string
+                    kind:
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                    labelSelector:
+                      maxLength: 1024
+                      type: string
+                    notOwnerWhen:
+                      description: |-
+                        Marks a store that names a resource it does not own, such as one that only reads another store's database: it
+                        gets no DataSet, and the resource's points belong to the store that owns it.
+                      properties:
+                        equals:
+                          maxLength: 253
+                          type: string
+                        path:
+                          description: 'ExternalPointsPath is where a field stands
+                            within one item of the tool''s JSON: keys joined by dots.'
+                          maxLength: 253
+                          pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                          type: string
+                      required:
+                      - equals
+                      - path
+                      type: object
+                    resourceIDFrom:
+                      description: |-
+                        The field of the store that holds the resource its points belong to at their maker's, as a point's resource
+                        names it. A store that does not say yet gets its DataSet once it does.
+                      maxLength: 253
+                      pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                      type: string
+                    scope:
+                      default: Namespaced
+                      enum:
+                      - Namespaced
+                      - Cluster
+                      type: string
+                  required:
+                  - apiVersion
+                  - kind
+                  - resourceIDFrom
+                  type: object
+                  x-kubernetes-validations:
+                  - message: A cluster-scoped store, and only one, says which namespace
+                      its DataSet goes to.
+                    rule: (has(self.scope) && self.scope == 'Cluster') == (has(self.dataSetNamespace)
+                      || has(self.dataSetNamespaceFrom))
+                  - message: Name the DataSet's namespace, or the store's field that
+                      holds it, not both.
+                    rule: '!(has(self.dataSetNamespace) && has(self.dataSetNamespaceFrom))'
+                maxItems: 64
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: atomic
+            required:
+            - procedureRef
+            - subjects
+            type: object
+          status:
+            description: ExternalPointPolicyStatus is what the coordinator saw of
+              the policy's newest listing.
+            properties:
+              lastListed:
+                description: When the points were last listed with success.
+                format: date-time
+                type: string
+              lastPoll:
+                description: 'The newest poll the coordinator started a list Job for:
+                  the poll''s time, a multiple of pollEvery.'
+                format: date-time
+                type: string
+              listError:
+                description: Why the newest listing failed; unset after one that succeeded.
+                maxLength: 1024
+                type: string
+              observedGeneration:
+                format: int64
+                type: integer
+              points:
+                description: How many points the newest successful listing holds,
+                  of all resources.
+                format: int64
+                minimum: 0
+                type: integer
+            type: object
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: 'An ExternalPointPolicy''s name is at most 63 characters: it labels
+            the policy''s DataSets and Jobs.'
+          rule: size(self.metadata.name) <= 63
+    served: true
+    storage: true
+    subresources:
+      status: {}

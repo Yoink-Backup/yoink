@@ -265,3 +265,70 @@ func TestAnObservedDataSetNamesASourceAndNothingOfAProcedure(t *testing.T) {
 		})
 	}
 }
+
+// A procedure of External points lists what someone else makes: it declares a list action and how its output maps to
+// points, and nothing of a capture. A procedure of Sealed points keeps declaring all of a capture, and neither turns
+// into the other.
+func TestAProcedureOfExternalPointsListsAndCapturesNothing(t *testing.T) {
+	v, s := validator(t, "backup.yoink-backup.org_clusterbackupprocedures.yaml")
+	const head = `
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ClusterBackupProcedure
+metadata: {name: snapshots}
+spec:
+  subjectTypes: [{apiVersion: example.com/v1, kind: Database}]
+  runtimeRef: {kind: ClusterBackupRuntime, name: provider-cli}
+`
+	const sealed = `  targetProfileRef: t
+  artifacts: {dump: {type: file, path: /point/dump}}
+  actions:
+    capture: [{exec: [capture]}]
+    restore: [{exec: [restore]}]
+    verify: [{exec: [verify]}]
+`
+	const external = `  points: External
+  externalPoints:
+    points: {from: snapshots.json, id: id, resource: instance_id, createdAt: created_at}
+    schedule: {from: instances.json, resource: id, everyHours: backup_schedule.frequency}
+  actions:
+    list:
+      - {exec: [cli, snapshot, list, "project=$(source.project)"], stdout: {file: /work/snapshots.json}}
+      - {exec: [cli, instance, list], stdout: {file: /work/instances.json}}
+`
+	for name, c := range map[string]struct{ spec, refused string }{
+		"a procedure of Sealed points":   {sealed, ""},
+		"a procedure of External points": {external, ""},
+		"Sealed points without a capture": {`  targetProfileRef: t
+  artifacts: {dump: {type: file, path: /point/dump}}
+  actions:
+    restore: [{exec: [restore]}]
+    verify: [{exec: [verify]}]
+`, "declares capture, restore and verify"},
+		"Sealed points with a list action": {sealed + "    list: [{exec: [list], stdout: {file: /work/x.json}}]\n", "neither a list action"},
+		"External points with a capture":   {external + "    capture: [{exec: [capture]}]\n", "nothing of a capture"},
+		"External points without a mapping": {`  points: External
+  actions:
+    list: [{exec: [list], stdout: {file: /work/snapshots.json}}]
+`, "nothing of a capture"},
+		"a mapping of a file no step writes":          {strings.Replace(external, "from: instances.json", "from: schedules.json", 1), "files that a list step writes"},
+		"a list step whose executable is a parameter": {strings.Replace(external, "exec: [cli, instance, list]", `exec: ["$(source.tool)"]`, 1), "literal executable"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := validate(t, v, s, head+c.spec)
+			if (c.refused == "") != (got == "") || !strings.Contains(got, c.refused) {
+				t.Fatalf("want %q, got %q", c.refused, got)
+			}
+		})
+	}
+	doc := func(spec string) map[string]any {
+		var obj map[string]any
+		if err := yaml.Unmarshal([]byte(head+spec), &obj); err != nil {
+			t.Fatal(err)
+		}
+		return obj
+	}
+	errs, _ := v.Validate(t.Context(), field.NewPath(""), s, doc(external), doc(sealed), celconfig.RuntimeCELCostBudget)
+	if len(errs) == 0 || !strings.Contains(errs.ToAggregate().Error(), "stay Sealed or External") {
+		t.Fatalf("a procedure's points changed: %v", errs)
+	}
+}

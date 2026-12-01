@@ -1,0 +1,29 @@
+{{- /*
+External points: recovery points someone else makes, such as the snapshots a store's provider takes. The coordinator
+runs each ExternalPointPolicy's list action as a Job in the platform's namespace for external points, with the
+policy's credential, which lies there alone; no data namespace holds one. The Jobs' Pods run as yoink-list, an account
+without any right and without a token. The hosting gives the namespace its policies' credentials (Secrets) and its
+network policy: the listing reaches the points' maker and nothing else.
+*/ -}}
+{{- with .Values.externalPoints }}
+{{- if .namespace }}
+{{- if or (eq .namespace $.Release.Namespace) (eq .namespace $.Values.coordinator.journalNamespace) }}
+{{- fail "externalPoints.namespace must be a namespace of its own: it holds the credentials of the points' makers" }}
+{{- end }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .namespace }}
+  labels: {pod-security.kubernetes.io/enforce: restricted}
+  annotations: {argocd.argoproj.io/sync-wave: "-6", argocd.argoproj.io/sync-options: "Prune=false,Delete=false", helm.sh/resource-policy: keep}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: yoink-list
+  namespace: {{ .namespace }}
+  labels: {{- include "yoink.labels" $ | nindent 4 }}
+automountServiceAccountToken: false
+{{- end }}
+{{- end }}

@@ -6,7 +6,10 @@ cluster:
   - {apiGroups: [backup.yoink-backup.org], resources: [backuptiers], verbs: [list]}
   - {apiGroups: [backup.yoink-backup.org], resources: [backupquotas], verbs: [list]}
   - {apiGroups: [backup.yoink-backup.org], resources: [backupprocedures, clusterbackupprocedures], verbs: [get]}
-  - {apiGroups: [backup.yoink-backup.org], resources: [datasets], verbs: [list, create, update]}
+  - {apiGroups: [backup.yoink-backup.org], resources: [datasets], verbs: [get, list, create, update]}
+  # the stores whose points someone else makes (ReconcileExternal): the policies; it reads each store they select
+  # whole (subjects: list), for the resource the store names
+  - {apiGroups: [backup.yoink-backup.org], resources: [externalpointpolicies], verbs: [list]}
   - {apiGroups: [backup.yoink-backup.org], resources: [datasets/status], verbs: [update]}
   - {apiGroups: [""], resources: [namespaces], verbs: [get]}
 subjects: [list]

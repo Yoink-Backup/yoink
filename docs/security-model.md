@@ -91,6 +91,16 @@ target must not be able to use them. Four layers hold it:
 - **Switching an app to restored data** is always a person's act under their own identity. The platform's identities
   never stop an app or change what it serves.
 
+## External points
+
+Points someone else makes, such as a provider's snapshots, hold no lock of the platform's: whoever administers the
+provider's account can delete them, and they lie where the store lies. Yoink! therefore lists them and never counts
+them: an External DataSet is no registration of its store, no copy of any plan and no part of any quota, and a store
+with nothing else is `ObservedOnly`. The list Jobs run in a namespace of their own with the policy's credential, in
+the provider's own image by digest; the container that reports the listing holds no credential, and the platform
+writes nothing to the provider. A point that leaves a listing before the time its maker said it expires is counted
+(`yoink_external_points_removed_early_total`), since that is the sign of a deletion by hand.
+
 ## Roles
 
 Every Kubernetes request a component makes is declared in `internal/permissions/declared`, and every package's tests

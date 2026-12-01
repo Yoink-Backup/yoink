@@ -51,6 +51,8 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	storageClass := fs.String("storage-class", "", "StorageClass of the runs' encrypted volumes (empty: the cluster default)")
 	volume := fs.String("run-volume", "10Gi", "size of a run's volume")
 	deadline := fs.Duration("step-deadline", 3*time.Hour, "deadline of one native step")
+	listNamespace := fs.String("external-points-namespace", "", "the platform's namespace for external points, where the ExternalPointPolicies' list Jobs run with their credentials; without it no policy's points are listed")
+	listDeadline := fs.Duration("list-deadline", 10*time.Minute, "deadline of one list step")
 	every := fs.Duration("every", 15*time.Second, "how often to look at the runs")
 	listen := fs.String("listen", ":9090", "the metrics' address")
 	bundleConfig := fs.String("bundle-config", "", "the recovery bundle's configuration (coordinator.BundleConfig, JSON): the coordinator keeps the bundle when given")
@@ -146,6 +148,15 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	}}
 	coverage.Register(reg)
 	extras := []extraPass{{"replacement checks", replacements.Pass}, {"enrollment coverage", coverage.Pass}}
+	if *listNamespace != "" {
+		// the points someone else makes: each ExternalPointPolicy's list action, once per poll
+		lister := &coordinator.Lister{Kube: kube, Platform: platform, Namespace: *listNamespace, Journal: *journal, PlatformImage: *image,
+			Deadline: *listDeadline, Resources: coordinator.DefaultStepResources, Now: time.Now}
+		lister.Register(reg)
+		extras = append(extras, extraPass{"external points", lister.Pass})
+	} else {
+		log.Warn("no namespace for external points (--external-points-namespace): no ExternalPointPolicy's points are listed")
+	}
 	if bundle != nil {
 		bundler := &coordinator.Bundler{Runner: runner, Config: *bundle, Metrics: coordinator.NewBundleMetrics(reg)}
 		extras = append(extras, extraPass{"recovery bundle", bundler.Pass})

@@ -42,7 +42,10 @@ func runEnrollment(ctx context.Context, args []string, log *slog.Logger) error {
 	}
 	for {
 		results, err := c.Reconcile(ctx)
-		for _, r := range results {
+		// the stores whose points someone else makes, after the platform's own registrations
+		external, externalErr := c.ReconcileExternal(ctx)
+		err = errors.Join(err, externalErr)
+		for _, r := range append(results, external...) {
 			log.Info("enrollment", "namespace", r.Namespace, "name", r.Name, "state", r.State)
 		}
 		if *once {

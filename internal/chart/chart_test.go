@@ -771,3 +771,30 @@ func TestTheLogBucketLiesAtTheCaptureSiteOnItsDriver(t *testing.T) {
 		t.Errorf("an s3 capture site's log key items %s", volumes)
 	}
 }
+
+// The namespace for external points is one of its own, with the account the list Jobs run as, which holds no token,
+// and the coordinator learns it; without it nothing of external points renders.
+func TestTheNamespaceForExternalPointsRendersWithItsListAccount(t *testing.T) {
+	for _, o := range render(t) {
+		if dig(o, "metadata", "name") == "yoink-list" {
+			t.Fatalf("yoink-list renders without a namespace for external points")
+		}
+	}
+	objects := render(t, "externalPoints.namespace=yoink-external")
+	if labels := dig(named(t, objects, "Namespace", "yoink-external"), "metadata", "labels").(map[string]any); labels["pod-security.kubernetes.io/enforce"] != "restricted" {
+		t.Fatalf("the namespace's labels %v", labels)
+	}
+	account := named(t, objects, "ServiceAccount", "yoink-list")
+	if dig(account, "metadata", "namespace") != "yoink-external" || dig(account, "automountServiceAccountToken") != false {
+		t.Fatalf("the list account %v", account)
+	}
+	args, _ := dig(named(t, objects, "Deployment", "yoink-coordinator"), "spec", "template", "spec", "containers", 0, "args").([]any)
+	if !slices.Contains(args, any("--external-points-namespace=yoink-external")) {
+		t.Fatalf("the coordinator's args %v", args)
+	}
+	out, err := exec.Command(helm(t), "template", "yoink", chartDir, "--kube-version", kubeVersion, "-f", chartDir+"/ci/example-values.yaml",
+		"--set", "externalPoints.namespace=yoink-journal").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "a namespace of its own") {
+		t.Fatalf("the journal as the namespace for external points rendered: %v %s", err, out)
+	}
+}

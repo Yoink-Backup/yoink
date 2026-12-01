@@ -60,21 +60,25 @@ type ClusterBackupProcedureList struct {
 
 // ---
 // BackupProcedureSpec is a part of the BackupProcedure schema.
-// +kubebuilder:validation:XValidation:rule=`self.actions.capture.all(s, (!has(s.stdin) || (s.stdin.artifact in self.artifacts && self.artifacts[s.stdin.artifact].type == 'file')) && (!has(s.stdout) || !has(s.stdout.artifact) || (s.stdout.artifact in self.artifacts && self.artifacts[s.stdout.artifact].type == 'file')))`,message=`Command input and output streams must name declared file artifacts.`
-// +kubebuilder:validation:XValidation:rule=`self.actions.restore.all(s, (!has(s.stdin) || (s.stdin.artifact in self.artifacts && self.artifacts[s.stdin.artifact].type == 'file')) && (!has(s.stdout) || !has(s.stdout.artifact) || (s.stdout.artifact in self.artifacts && self.artifacts[s.stdout.artifact].type == 'file')))`,message=`Command input and output streams must name declared file artifacts.`
-// +kubebuilder:validation:XValidation:rule=`self.actions.verify.all(s, (!has(s.stdin) || (s.stdin.artifact in self.artifacts && self.artifacts[s.stdin.artifact].type == 'file')) && (!has(s.stdout) || !has(s.stdout.artifact) || (s.stdout.artifact in self.artifacts && self.artifacts[s.stdout.artifact].type == 'file')))`,message=`Command input and output streams must name declared file artifacts.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.actions.capture) || self.actions.capture.all(s, (!has(s.stdin) || (s.stdin.artifact in self.artifacts && self.artifacts[s.stdin.artifact].type == 'file')) && (!has(s.stdout) || !has(s.stdout.artifact) || (s.stdout.artifact in self.artifacts && self.artifacts[s.stdout.artifact].type == 'file')))`,message=`Command input and output streams must name declared file artifacts.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.actions.restore) || self.actions.restore.all(s, (!has(s.stdin) || (s.stdin.artifact in self.artifacts && self.artifacts[s.stdin.artifact].type == 'file')) && (!has(s.stdout) || !has(s.stdout.artifact) || (s.stdout.artifact in self.artifacts && self.artifacts[s.stdout.artifact].type == 'file')))`,message=`Command input and output streams must name declared file artifacts.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.actions.verify) || self.actions.verify.all(s, (!has(s.stdin) || (s.stdin.artifact in self.artifacts && self.artifacts[s.stdin.artifact].type == 'file')) && (!has(s.stdout) || !has(s.stdout.artifact) || (s.stdout.artifact in self.artifacts && self.artifacts[s.stdout.artifact].type == 'file')))`,message=`Command input and output streams must name declared file artifacts.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.actions.prepare) || self.actions.prepare.all(s, !has(s.bind) || (has(self.prepareBindings) && s.bind in self.prepareBindings))`,message=`A prepare step binds only a declared prepare binding.`
-// +kubebuilder:validation:XValidation:rule=`self.actions.restore.all(s, !has(s.materialize) || (s.materialize.artifact in self.artifacts && self.artifacts[s.materialize.artifact].type == 'versionedObjectSet' && !s.materialize.destination.startsWith('into.')))`,message=`Materialize must name a declared versioned object set; a restore step writes into its target or the run volume.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.actions.restore) || self.actions.restore.all(s, !has(s.materialize) || (s.materialize.artifact in self.artifacts && self.artifacts[s.materialize.artifact].type == 'versionedObjectSet' && !s.materialize.destination.startsWith('into.')))`,message=`Materialize must name a declared versioned object set; a restore step writes into its target or the run volume.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.actions.into) || self.actions.into.all(s, !has(s.materialize) || (s.materialize.artifact in self.artifacts && self.artifacts[s.materialize.artifact].type == 'versionedObjectSet' && (s.materialize.destination.startsWith('work/') || (s.materialize.destination.startsWith('into.') && has(self.intoBindings) && s.materialize.destination.substring(5) in self.intoBindings))))`,message=`An into's materialize names a declared versioned object set and writes into one of its into bindings or the run volume.`
-// +kubebuilder:validation:XValidation:rule=`self.artifacts.all(k, self.artifacts[k].type != 'versionedObjectSet' || (has(self.inputTypes) && has(self.artifacts[k].source) && self.artifacts[k].source in self.inputTypes))`,message=`A versioned object set must name a declared input.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.artifacts) || self.artifacts.all(k, self.artifacts[k].type != 'versionedObjectSet' || (has(self.inputTypes) && has(self.artifacts[k].source) && self.artifacts[k].source in self.inputTypes))`,message=`A versioned object set must name a declared input.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.beside) || (has(self.actions.into) && has(self.intoBindings))`,message=`A procedure that restores beside declares the into steps and into bindings that write into the new store.`
-// +kubebuilder:validation:XValidation:rule=`!has(self.chain) || (self.actions.capture.exists(s, has(s.outputs) && self.chain.from in s.outputs) && self.actions.capture.exists(s, has(s.outputs) && self.chain.to in s.outputs))`,message=`A chain names two outputs of the capture steps.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.chain) || (has(self.actions.capture) && self.actions.capture.exists(s, has(s.outputs) && self.chain.from in s.outputs) && self.actions.capture.exists(s, has(s.outputs) && self.chain.to in s.outputs))`,message=`A chain names two outputs of the capture steps.`
+// +kubebuilder:validation:XValidation:rule=`(has(self.points) && self.points == 'External') || (has(self.actions.capture) && has(self.actions.restore) && has(self.actions.verify) && has(self.artifacts) && has(self.targetProfileRef) && !has(self.actions.list) && !has(self.externalPoints))`,message=`A procedure of Sealed points declares capture, restore and verify actions, artifacts and a target profile, and neither a list action nor externalPoints.`
+// +kubebuilder:validation:XValidation:rule=`!(has(self.points) && self.points == 'External') || (has(self.actions.list) && has(self.externalPoints) && !has(self.actions.capture) && !has(self.actions.prepare) && !has(self.actions.into) && !has(self.actions.extra) && !has(self.artifacts) && !has(self.captureBindings) && !has(self.chain) && !has(self.compression) && !has(self.beside) && !has(self.into) && !has(self.replaces))`,message=`A procedure of External points declares a list action and externalPoints, and nothing of a capture: someone else makes its points.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.externalPoints) || (self.actions.list.exists(s, s.stdout.file == '/work/' + self.externalPoints.points.from) && (!has(self.externalPoints.schedule) || self.actions.list.exists(s, s.stdout.file == '/work/' + self.externalPoints.schedule.from)))`,message=`externalPoints reads files that a list step writes.`
+// +kubebuilder:validation:XValidation:rule=`(has(self.points) ? self.points : 'Sealed') == (has(oldSelf.points) ? oldSelf.points : 'Sealed')`,message=`A procedure's points stay Sealed or External: declare another procedure instead.`
 type BackupProcedureSpec struct {
 	// +required
 	Actions ProcedureActions `json:"actions"`
 	// +kubebuilder:validation:MinProperties=1
 	// +kubebuilder:validation:MaxProperties=128
-	// +required
+	// +optional
 	Artifacts map[string]BackupProcedureArtifactsValue `json:"artifacts,omitempty"`
 	// How the seal compresses the points of this procedure's DataSets, within their tier's range, unless a DataSet
 	// chooses; the tier's default when unset. Choose none for data that is compressed by nature, such as media.
@@ -100,6 +104,10 @@ type BackupProcedureSpec struct {
 	// +kubebuilder:validation:MaxProperties=64
 	// +optional
 	CaptureMetadata map[string]BackupProcedureCaptureMetadataValue `json:"captureMetadata,omitempty"`
+	// How the list action's output maps to external points, for a procedure of External points: where each of a
+	// point's fields stands in the tool's own JSON. No script lies between the tool and the platform.
+	// +optional
+	ExternalPoints *ProcedureExternalPoints `json:"externalPoints,omitempty"`
 	// +kubebuilder:validation:MaxProperties=64
 	// +optional
 	InputTypes map[string]BackupProcedureInputTypesValue `json:"inputTypes,omitempty"`
@@ -114,6 +122,13 @@ type BackupProcedureSpec struct {
 	// +kubebuilder:validation:MaxProperties=64
 	// +optional
 	Parameters map[string]BackupProcedureParametersValue `json:"parameters,omitempty"`
+	// Whose the points of the procedure's data sets are. Sealed: the platform's own, which the capture action makes.
+	// External: someone else's, such as the snapshots a store's provider takes on its own schedule, which the list
+	// action only lists; such a procedure has no capture, and its DataSets' points are External too.
+	// +kubebuilder:validation:Enum="Sealed";"External"
+	// +kubebuilder:default="Sealed"
+	// +optional
+	Points string `json:"points,omitempty"`
 	// +kubebuilder:validation:MaxProperties=64
 	// +optional
 	PrepareBindings map[string]BackupProcedurePrepareBindingsValue `json:"prepareBindings,omitempty"`
@@ -139,8 +154,91 @@ type BackupProcedureSpec struct {
 	SubjectTypes []BackupProcedureInputTypesValue `json:"subjectTypes,omitempty"`
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
-	// +required
+	// +optional
 	TargetProfileRef string `json:"targetProfileRef,omitempty"`
+}
+
+// ProcedureExternalPoints is how a list action's output maps to external points.
+type ProcedureExternalPoints struct {
+	// Where the points stand in a file a list step writes.
+	// +required
+	Points ProcedureExternalPointsPoints `json:"points"`
+	// Where the schedule each resource's points are made on stands, as their maker reports it. The platform reads it
+	// and never sets it.
+	// +optional
+	Schedule *ProcedureExternalPointsSchedule `json:"schedule,omitempty"`
+}
+
+// ExternalPointsFile is the name of a file under /work that a list step's standard output becomes.
+// +kubebuilder:validation:Pattern=`^([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$`
+// +kubebuilder:validation:MaxLength=506
+type ExternalPointsFile string
+
+// ExternalPointsPath is where a field stands within one item of the tool's JSON: keys joined by dots.
+// +kubebuilder:validation:Pattern=`^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$`
+// +kubebuilder:validation:MaxLength=253
+type ExternalPointsPath string
+
+// ProcedureExternalPointsPoints is where the points stand in a list step's file.
+type ProcedureExternalPointsPoints struct {
+	// When the point was made, a time as RFC 3339.
+	// +required
+	CreatedAt ExternalPointsPath `json:"createdAt,omitempty"`
+	// When the point's maker removes it, a time as RFC 3339. A point that leaves the listing earlier was removed early.
+	// +optional
+	ExpiresAt ExternalPointsPath `json:"expiresAt,omitempty"`
+	// The file that holds the points.
+	// +required
+	From ExternalPointsFile `json:"from,omitempty"`
+	// The point's name at its maker's.
+	// +required
+	ID ExternalPointsPath `json:"id,omitempty"`
+	// Where the list of points stands in the file's document; the document itself is the list when unset.
+	// +optional
+	Items ExternalPointsPath `json:"items,omitempty"`
+	// Where the point lies, as its maker says, such as its region.
+	// +optional
+	Location ExternalPointsPath `json:"location,omitempty"`
+	// Tells a point that can be restored from one still being made; without it every listed point counts.
+	// +optional
+	Ready *ProcedureExternalPointsMatch `json:"ready,omitempty"`
+	// What the point is a point of at its maker's: the value an ExternalPointPolicy reads from the store.
+	// +required
+	Resource ExternalPointsPath `json:"resource,omitempty"`
+	// The bytes the point's maker reports for it.
+	// +optional
+	SizeBytes ExternalPointsPath `json:"sizeBytes,omitempty"`
+}
+
+// ProcedureExternalPointsMatch is a field and the value it must have.
+type ProcedureExternalPointsMatch struct {
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	Equals string `json:"equals"`
+	// +required
+	Path ExternalPointsPath `json:"path,omitempty"`
+}
+
+// ProcedureExternalPointsSchedule is where the makers' schedules stand in a list step's file.
+type ProcedureExternalPointsSchedule struct {
+	// Whether the schedule is switched off: true or false.
+	// +optional
+	Disabled ExternalPointsPath `json:"disabled,omitempty"`
+	// The hours between two points.
+	// +optional
+	EveryHours ExternalPointsPath `json:"everyHours,omitempty"`
+	// The file that holds the schedules.
+	// +required
+	From ExternalPointsFile `json:"from,omitempty"`
+	// Where the list of resources stands in the file's document; the document itself is the list when unset.
+	// +optional
+	Items ExternalPointsPath `json:"items,omitempty"`
+	// The resource the schedule belongs to, as a point's resource names it.
+	// +required
+	Resource ExternalPointsPath `json:"resource,omitempty"`
+	// The days the maker keeps a point.
+	// +optional
+	RetentionDays ExternalPointsPath `json:"retentionDays,omitempty"`
 }
 
 // ---
@@ -180,7 +278,7 @@ type ProcedureActions struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +listType=atomic
-	// +required
+	// +optional
 	Capture []ProcedureStep `json:"capture,omitempty"`
 	// Named actions beside the phases, each a list of steps like a verify phase's: they work on a point's files at
 	// /point and bind the target profile's bindings. No platform component runs them on its own; a person runs one with
@@ -195,6 +293,15 @@ type ProcedureActions struct {
 	// +listType=atomic
 	// +optional
 	Into []ProcedureIntoStep `json:"into,omitempty"`
+	// Lists the points someone else makes, for a procedure of External points: each step's standard output becomes a
+	// file of /work, which externalPoints reads. The platform runs the steps for every ExternalPointPolicy that names
+	// the procedure, once per poll for all of the policy's stores together, in the platform's own namespace with the
+	// policy's credential; they see no store and no data.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=16
+	// +listType=atomic
+	// +optional
+	List []ProcedureListStep `json:"list,omitempty"`
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +listType=atomic
@@ -203,13 +310,53 @@ type ProcedureActions struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +listType=atomic
-	// +required
+	// +optional
 	Restore []ProcedureRestoreStep `json:"restore,omitempty"`
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +listType=atomic
-	// +required
+	// +optional
 	Verify []VerifyStep `json:"verify,omitempty"`
+}
+
+// ProcedureListStep is a step of a list action: a command of the tool's own image whose standard output, the tool's
+// JSON, becomes a file of /work.
+type ProcedureListStep struct {
+	// The step's environment beside the policy's credential. A value may name $(source.<name>), a parameter of the
+	// ExternalPointPolicy's source.
+	// +kubebuilder:validation:MaxProperties=64
+	// +optional
+	Env map[string]StringUpTo8192 `json:"env,omitempty"`
+	// Argument vector. An argument may name $(source.<name>), a parameter of the ExternalPointPolicy's source, such as
+	// the project to list.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=256
+	// +kubebuilder:validation:XValidation:rule=`size(self[0]) > 0 && !self[0].contains('$(')`,message=`A command requires a literal executable name.`
+	// +required
+	Exec []StringUpTo8192 `json:"exec,omitempty"`
+	// The container's size: limits of cpu and memory, both required, and optional requests within them. Without it,
+	// the coordinator's defaults apply.
+	// +optional
+	Resources *ProcedureStepResources `json:"resources,omitempty"`
+	// The runtime whose image the step runs in; the procedure's when unset.
+	// +optional
+	RuntimeRef *ProcedureStepRuntimeRef `json:"runtimeRef,omitempty"`
+	// The file of /work the standard output becomes.
+	// +required
+	Stdout ProcedureListStepStdout `json:"stdout"`
+	// Directories the tool writes besides /work and /tmp, each an empty directory of its own for the step's run.
+	// +kubebuilder:validation:MaxItems=8
+	// +listType=set
+	// +optional
+	WritablePaths []ProcedureStepWritablePath `json:"writablePaths,omitempty"`
+}
+
+// ProcedureListStepStdout is where a list step's standard output goes.
+type ProcedureListStepStdout struct {
+	// +kubebuilder:validation:Pattern=`^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$`
+	// +kubebuilder:validation:MaxLength=512
+	// +required
+	File string `json:"file,omitempty"`
 }
 
 // ExtraActionSteps are the steps of a procedure's named extra action, each like a verify phase's step.

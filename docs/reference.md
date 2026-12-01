@@ -1123,9 +1123,92 @@ An instance annotation wins over a namespace annotation and the cluster default.
 The coordinator's leader serves the coverage: each pass it reads the same decisions as `preview-enrollment` and serves
 `yoink_enrollment_subject{dataset, subject_kind, subject_name, policy, tier, state}` (1 per subject a policy selects;
 `dataset` is `<namespace>/<name>`) and `yoink_enrollment_coverage_timestamp_seconds`. Only a `Registered` subject has a
-DataSet the coordinator runs; `Disabled` is an opt-out. The chart's alert `YoinkSubjectUnprotected`
+DataSet the coordinator runs; `Disabled` is an opt-out, and `ObservedOnly` an opt-out whose store has an External
+DataSet, so someone else's points of it are observed. The chart's alert `YoinkSubjectUnprotected`
 (`metrics.prometheusRules`) fires when a subject stays in any other state for an hour, such as `WouldRegister` while no
 enrollment runner registers it, or `NameConflict`; `YoinkEnrollmentCoverageStale` fires when the coverage is an hour old.
+
+## External points
+
+External points are recovery points someone else makes, such as the snapshots a provider takes of a managed database
+on its own schedule. Yoink! lists them, so that a schedule that stops, a snapshot that goes missing and the points'
+age are seen like a backup's. They are never a backup of record (see the
+[security model](security-model.md#external-points)).
+
+A procedure of External points declares how to list them. Its steps run the provider's own tool in the provider's own
+image, and `externalPoints` says where each of a point's fields stands in the tool's JSON, so no script lies between:
+
+```yaml
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ClusterBackupProcedure
+metadata:
+  name: <provider>-database-snapshots
+spec:
+  points: External                      # no capture: the points are someone else's
+  subjectTypes:
+    - {apiVersion: stores.example.com/v1, kind: Database}
+  runtimeRef: {kind: ClusterBackupRuntime, name: <provider-cli>}   # the provider's own image, by digest
+  actions:
+    list:                               # each step's standard output becomes a file of /work
+      - exec: [<cli>, snapshot, list, "project=$(source.project)", --output, json]
+        stdout: {file: /work/snapshots.json}
+      - exec: [<cli>, instance, list, "project=$(source.project)", --output, json]
+        stdout: {file: /work/instances.json}
+  externalPoints:
+    points:
+      from: snapshots.json              # a list of items, or name the list's place with items
+      id: id
+      resource: instance_id             # which store a point belongs to
+      createdAt: created_at             # RFC 3339
+      expiresAt: expires_at
+      ready: {path: status, equals: ready}
+      sizeBytes: size
+      location: region                  # the series' location
+    schedule:                           # read, never set
+      from: instances.json
+      resource: id
+      everyHours: backup_schedule.frequency
+      retentionDays: backup_schedule.retention
+      disabled: backup_schedule.disabled
+```
+
+An `ExternalPointPolicy` says which stores to observe with it:
+
+```yaml
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ExternalPointPolicy
+metadata:
+  name: database-snapshots
+spec:
+  procedureRef: {kind: ClusterBackupProcedure, name: <provider>-database-snapshots}
+  pollEvery: 15m
+  credentials:
+    secretRef: {name: <lister-key>}     # in the namespace for external points; its keys are the steps' environment
+  source:
+    project: <project>                  # $(source.project) in the list steps
+  subjects:
+    - apiVersion: stores.example.com/v1
+      kind: Database
+      resourceIDFrom: status.instanceId # where the store names its resource at the provider
+      notOwnerWhen: {path: spec.observeOnly, equals: "true"}   # a store that only reads another's database
+  dataSetName: {suffix: -snapshots}
+```
+
+| Part | What it does |
+| --- | --- |
+| Enrollment | Reads each store the policy selects and registers one External DataSet per resource, `<store><suffix>` in the store's namespace, as the store's child. The DataSet carries the label `yoink-backup.org/external-point-policy` and the annotation `yoink-backup.org/external-resource`, which follows the store. A store that names no resource yet gets its DataSet once it does; a store marked by `notOwnerWhen` gets none; of two stores that own one resource, the first by name has the DataSet. Enrollment never deletes a DataSet |
+| Coordinator | Runs one Job per policy and poll in the namespace for external points (`--external-points-namespace`, the chart's `externalPoints.namespace`): each list step in its runtime's image by digest, started by the platform's program, with the policy's credential as its environment. The last container holds no credential, maps the files to points and prints the listing, which the coordinator reads from its log. A Job stays for an hour after it ended, with its steps' logs |
+| Status | Each DataSet's `status.external`: `resource` (`id`, `location`), `points`, `newest`, `oldest`, `storedBytes`, `schedule` (`every`, `retention`, `disabled`), `removedEarly`, `lastListed` and `listError`. Only points that are ready count. The policy's status holds `lastListed`, `points` and `listError`. The whole listing is one ConfigMap per policy in the journal, rewritten only when its points change |
+| Age reader | Serves `yoink_newest_timestamp_seconds` and `yoink_interval_seconds` (the provider's schedule) for each listed DataSet with `dataset` `<namespace>/<name>` and `location` the points' location, so the alert that judges every data set's age judges these too |
+
+A listing that fails is never an empty listing: the DataSets keep what the last one showed, `listError` says why, and
+`yoink_external_list_up{source}` (the policy) turns 0. `yoink_external_list_timestamp_seconds{source}` is when the
+last listing succeeded, and `yoink_external_points_removed_early_total{dataset}` counts the points that left a
+listing before the time their maker said they expire.
+
+!!! note
+    A list step reads only `$(source.<name>)` and the credential's variables. It sees no store, no data and no
+    Secret of a data namespace, and its runtime's `files` are not mounted.
 
 ## Coordinate procedure runs
 

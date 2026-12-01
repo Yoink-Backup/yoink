@@ -27,7 +27,7 @@ spec:
     - name: yoink-enrollment
       rules:
         - alert: YoinkSubjectUnprotected
-          expr: max by (dataset, subject_kind, subject_name, policy, state) (yoink_enrollment_subject{state!~"Registered|Disabled"}) > 0
+          expr: max by (dataset, subject_kind, subject_name, policy, state) (yoink_enrollment_subject{state!~"Registered|Disabled|ObservedOnly"}) > 0
           for: 1h
           labels: {severity: warning}
           annotations:

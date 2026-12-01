@@ -1,0 +1,46 @@
+package serve
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+
+	"github.com/Yoink-Backup/yoink/internal/externalpoints"
+)
+
+// listPlanEnv is the variable the coordinator hands a list Job's container its plan in (coordinator.ListPlanEnv).
+const listPlanEnv = "YOINK_LIST_PLAN"
+
+// listPlan reads a list Job container's plan, which the coordinator puts into its environment, into to.
+func listPlan(args []string, name string, to any) error {
+	if len(args) != 0 {
+		return errors.New(name + " takes no arguments: it reads its plan from " + listPlanEnv)
+	}
+	raw := os.Getenv(listPlanEnv)
+	if raw == "" {
+		return errors.New(name + " has no plan in " + listPlanEnv)
+	}
+	return json.Unmarshal([]byte(raw), to)
+}
+
+// listStep runs one step of a procedure's list action inside the tool's own image: the tool's standard output becomes
+// the step's file of /work, its standard error the container's log.
+func listStep(ctx context.Context, args []string, stderr io.Writer) error {
+	var plan externalpoints.StepPlan
+	if err := listPlan(args, "list-step", &plan); err != nil {
+		return err
+	}
+	return externalpoints.RunStep(ctx, plan, "/work", stderr)
+}
+
+// listReport ends a list Job: it maps the files the steps left in /work to points as the procedure declares and
+// prints the listing's report, which the coordinator reads from the container's log.
+func listReport(args []string, stdout io.Writer) error {
+	var mapping externalpoints.Mapping
+	if err := listPlan(args, "list-report", &mapping); err != nil {
+		return err
+	}
+	return externalpoints.Report(mapping, "/work", stdout)
+}
