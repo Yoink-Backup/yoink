@@ -8,24 +8,39 @@ and why, so that you can check a platform before you install. Each requirement n
 
 ## Object storage
 
-You need S3-compatible object storage with:
+You need write-once object storage that one of the drivers reaches: `s3` (S3-compatible storage), `azureBlob` (Azure
+Blob Storage) or `gcs` (Google Cloud Storage). Whichever it is, the backend must offer the five capabilities the
+platform asks of every driver ([the capabilities of each driver](reference.md#store-backends)):
 
-| Feature | Why |
+| Capability | Why |
 | --- | --- |
-| Versioning | Copies and objects are read by version; a lost current version stays readable as a retained one |
-| Object lock in **compliance** mode, with a default retention per bucket | No key, not even an administrator's, can delete a backup before its retention ends. `BackupStore` refuses any other mode |
-| `x-amz-checksum-sha256` and `If-None-Match: *` on PUT | Writers never overwrite and every part is checked on arrival |
-| Presigned requests (SigV4) | The broker hands steps one-object grants instead of keys |
-| HTTPS | A `BackupStore` endpoint must be an `https://` base URL |
+| A compliance lock from each write | No key, not even an administrator's, can delete or shorten a backup before its retention ends |
+| Grants of one operation on one object | The broker hands steps one-object grants instead of keys |
+| A create that fails when the object exists, in a grant too | Writers never overwrite |
+| A checksum the backend verifies on upload | Every part is checked on arrival |
+| Versions | Copies and objects are read by version; a lost current version stays readable as a retained one |
 
-Create one bucket per **site** and **retention class** (for example a 30-day and a 730-day class at each site), plus an
-objects bucket per site for the objects that points reference (bucket data sets, object sets). Set each bucket's default
-lock to the class's days. A tier's retention must not be longer than the locks of the stores its plan uses; the copier
-refuses such a plan.
+A `BackupStore` endpoint must be an `https://` base URL. Each backend must have these enabled on its buckets or
+containers:
+
+| Driver | Lock | Versions |
+| --- | --- | --- |
+| `s3` | Object Lock in **compliance** mode, with a default retention per bucket | Bucket versioning |
+| `azureBlob` | Version-level immutability with a **locked** default policy per container | Blob versioning |
+| `gcs` | Object retention, enabled when the bucket is created | Object Versioning |
+
+Not every S3-compatible server honours the conditional create and the checksum; check yours against
+[the S3-compatible backends](reference.md#s3-compatible-backends) before you place copies on it.
+
+Create one bucket (or container) per **site** and **retention class** (for example a 30-day and a 730-day class at each
+site), plus an objects bucket per site for the objects that points reference (bucket data sets, object sets). Set each
+bucket's default lock to the class's days. A tier's retention must not be longer than the locks of the stores its plan
+uses; the copier refuses such a plan.
 
 !!! warning
-    Governance mode, a bucket without a default lock or a lock shorter than the retention is not enough: a key that can
-    delete or shorten a lock defeats the boundary that no key in a cluster can delete a backup.
+    A lock that a key can lift is not enough: S3's governance mode, an unlocked Azure policy, a retention other than
+    compliance, a bucket without a default lock or a lock shorter than the retention. A key that can delete or shorten a
+    lock defeats the boundary that no key in a cluster can delete a backup.
 
 ## Sites and failure domains
 
@@ -35,7 +50,7 @@ when fewer do. Put at least one copy outside the cluster's own region if you nee
 
 ## Keys
 
-Give every identity its own key per site, as narrow as your storage allows ([the S3 actions each needs](reference.md#storage-permissions)):
+Give every identity its own key per site, as narrow as your storage allows ([the actions each needs](reference.md#storage-permissions)):
 
 | Identity | Needs | Must not |
 | --- | --- | --- |
