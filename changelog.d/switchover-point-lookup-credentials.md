@@ -1,0 +1,1 @@
+- A switchover's data step looks its points up on the workstation with the workstation's credential from `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, as the run's other reads there do, instead of the `reader` binding, whose store policy may admit only the target cluster; it takes the `reader` binding only when the environment carries no credential.
