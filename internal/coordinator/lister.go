@@ -85,7 +85,7 @@ type Lister struct {
 	// Logs reads a container's log; nil reads it from the API server.
 	Logs func(ctx context.Context, namespace, pod, container string) (io.ReadCloser, error)
 
-	up, listed, removed *metrics.Family
+	up, listed, removed, disabled, info *metrics.Family
 }
 
 // listPolicy is what the lister reads of an ExternalPointPolicy.
@@ -141,7 +141,46 @@ func (l *Lister) Pass(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("ExternalPointPolicy %s: %w", policies.Items[i].GetName(), err))
 		}
 	}
+	errs = append(errs, l.serve(ctx))
 	return errors.Join(errs...)
+}
+
+// serve replaces the listed data sets' series with what their DataSets record: the policy that lists each, and whether
+// its points' maker has its schedule switched off (known once a listing reported a schedule).
+func (l *Lister) serve(ctx context.Context) error {
+	if l.info == nil {
+		return nil
+	}
+	sets, err := l.Platform.Resource(BoundSets).List(ctx, metav1.ListOptions{LabelSelector: LabelExternalPolicy})
+	if err != nil {
+		return fmt.Errorf("list DataSets: %w", err)
+	}
+	info, disabled := map[string]float64{}, map[string]float64{}
+	infoLabels, disabledLabels := map[string]map[string]string{}, map[string]map[string]string{}
+	for i := range sets.Items {
+		ds := &sets.Items[i]
+		if points, _, _ := unstructured.NestedString(ds.Object, "spec", "points"); points != api.PointsExternal {
+			continue
+		}
+		name := ds.GetNamespace() + "/" + ds.GetName()
+		st := externalOf(ds)
+		location := "external"
+		if st.Resource != nil && st.Resource.Location != "" {
+			location = st.Resource.Location
+		}
+		info[name], infoLabels[name] = 1, map[string]string{"dataset": name, "location": location, "source": ds.GetLabels()[LabelExternalPolicy]}
+		if st.Schedule != nil {
+			disabledLabels[name] = map[string]string{"dataset": name, "location": location}
+			disabled[name] = 0
+			if st.Schedule.Disabled {
+				disabled[name] = 1
+			}
+		}
+		l.removed.Add(map[string]string{"dataset": name}, 0)
+	}
+	l.info.Replace(info, infoLabels)
+	l.disabled.Replace(disabled, disabledLabels)
+	return nil
 }
 
 func (l *Lister) pass(ctx context.Context, policy *unstructured.Unstructured) error {
@@ -654,4 +693,6 @@ func (l *Lister) Register(reg *metrics.Registry) {
 	l.up = reg.New("yoink_external_list_up", "gauge", "Whether the newest listing of an ExternalPointPolicy's points succeeded (1) or failed (0), by source (the policy).")
 	l.listed = reg.New("yoink_external_list_timestamp_seconds", "gauge", "When an ExternalPointPolicy's points were last listed with success, by source (the policy).")
 	l.removed = reg.New("yoink_external_points_removed_early_total", "counter", "External points of a data set that left their listing before the time their maker said they expire.")
+	l.disabled = reg.New("yoink_external_schedule_disabled", "gauge", "Whether the maker of a data set's external points has its schedule switched off (1), as the newest listing reported it.")
+	l.info = reg.New("yoink_external_dataset_info", "gauge", "1 per data set whose external points a policy lists, with the points' location and the policy as source: joins a data set's series to yoink_external_list_up.")
 }

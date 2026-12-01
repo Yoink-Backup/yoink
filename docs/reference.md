@@ -1205,6 +1205,9 @@ A listing that fails is never an empty listing: the DataSets keep what the last 
 `yoink_external_list_up{source}` (the policy) turns 0. `yoink_external_list_timestamp_seconds{source}` is when the
 last listing succeeded, and `yoink_external_points_removed_early_total{dataset}` counts the points that left a
 listing before the time their maker said they expire.
+`yoink_external_schedule_disabled{dataset, location}` is 1 while the points' maker reports its schedule as switched
+off, and `yoink_external_dataset_info{dataset, location, source}` joins a data set to the policy that lists it. The
+chart's rules alert on each ([operations](operations.md)).
 
 !!! note
     A list step reads only `$(source.<name>)` and the credential's variables. It sees no store, no data and no

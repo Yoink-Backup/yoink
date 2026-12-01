@@ -44,6 +44,38 @@ spec:
 {{- if and .Values.metrics.prometheusRules .Values.reader.enabled }}
 {{- $days := int (required "metrics.quotaBreachDays" .Values.metrics.quotaBreachDays) }}
 ---
+# External points: what someone else makes, which the platform only lists. A failed listing blinds every alert on its
+# data sets' age, so it has an alert of its own with the policy as source; yoink_external_dataset_info joins a data
+# set to its policy, so an alert on a data set's age can stand back while the listing fails (docs/operations.md).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: yoink-external-points
+spec:
+  groups:
+    - name: yoink-external-points
+      rules:
+        - alert: YoinkExternalListFailed
+          expr: max by (source) (yoink_external_list_up) == 0
+          for: 30m
+          labels: {severity: warning}
+          annotations:
+            summary: "The external points of policy {{`{{ $labels.source }}`}} cannot be listed"
+            description: "The ExternalPointPolicy's newest listing failed, so its data sets show what an earlier listing found and their age is unknown since. The policy's status.listError says why; the list Job's Pod in the namespace for external points holds its steps' logs for an hour."
+        - alert: YoinkExternalScheduleDisabled
+          expr: max by (dataset, location) (yoink_external_schedule_disabled) == 1
+          for: 15m
+          labels: {severity: warning}
+          annotations:
+            summary: "The schedule that makes the points of {{`{{ $labels.dataset }}`}} is switched off"
+            description: "The points' maker reports its schedule as disabled, so no new point comes until someone switches it on again. The platform reads the schedule and never sets it: whoever declares the store does."
+        - alert: YoinkExternalPointsRemovedEarly
+          expr: max by (dataset) (increase(yoink_external_points_removed_early_total[1h])) > 0
+          labels: {severity: warning}
+          annotations:
+            summary: "External points of {{`{{ $labels.dataset }}`}} were removed before they expire"
+            description: "Points left the listing before the time their maker said it removes them: someone deleted them by hand, or with a key that may. The DataSet's status.external.removedEarly counts them, and the policy's listing in the journal holds the points that remain."
+---
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:

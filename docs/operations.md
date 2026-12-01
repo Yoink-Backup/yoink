@@ -126,6 +126,26 @@ When a quota is exceeded:
 Alert on `yoink_newest_timestamp_seconds` against the tier's interval, on `yoink_point_domains` below
 `yoink_required_domains`, on `yoink_object_lock_wrong`, and on `yoink_restore_passed` of the newest restore test.
 
+For [external points](reference.md#external-points) the chart's rules alert on a listing that fails
+(`YoinkExternalListFailed`, by `source`, the policy), on a schedule the points' maker has switched off
+(`YoinkExternalScheduleDisabled`) and on points removed before they expire (`YoinkExternalPointsRemovedEarly`). While
+a policy's listing fails, the age of its data sets is only what the last listing found. Let your alert on a data
+set's age stand back then, so a lister's outage pages once and not once per data set:
+
+```yaml
+# the age alert's expression, with the data sets of a policy whose listing fails taken out
+expr: |
+  (time() - max by (dataset, location) (yoink_newest_timestamp_seconds)
+    > 2 * max by (dataset, location) (yoink_interval_seconds) + 3600)
+  unless on (dataset)
+    (yoink_external_dataset_info * on (source) group_left () (yoink_external_list_up == 0))
+```
+
+`yoink_external_dataset_info{dataset, location, source}` joins a data set to its policy. To mute with an Alertmanager
+inhibit rule instead, give the age alert the policy as a label with
+`* on (dataset) group_left (source) yoink_external_dataset_info` for these data sets and inhibit it by
+`YoinkExternalListFailed` on equal `source`.
+
 Watch `yoink_stored_bytes` per data set, site and repository for what your object storage holds, and
 `yoink_projected_stored_bytes` for what it will hold once the retention is full. The chart's rules
 (`metrics.prometheusRules`) alert when a repository's sizes were last measured over three hours ago
