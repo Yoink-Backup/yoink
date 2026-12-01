@@ -97,6 +97,17 @@ func (h dataSetHealth) Keys() string {
 // assessHealth judges a data set by its newest Backup and its newest scheduled restore test.
 func assessHealth(d statusview.DataSet, e procedureEvidence, now time.Time) dataSetHealth {
 	var h dataSetHealth
+	if d.External {
+		// someone else's points: the platform runs nothing for them, and they need a person exactly when their state
+		// takes a colour
+		state := externalState(d, now)
+		h.Overdue = state.Tone == "warn"
+		h.NoResults = state.Label == "Not listed yet"
+		if d.ExternalPoints != nil {
+			h.LastGood = d.ExternalPoints.Newest
+		}
+		return h
+	}
 	if b := e.Backup; b != nil {
 		h.Failed = b.Phase == api.RunFailed
 		h.Running = b.Phase == api.RunRunning || b.Phase == api.RunCaptured || b.Phase == ""

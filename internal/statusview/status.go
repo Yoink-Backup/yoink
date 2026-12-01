@@ -60,8 +60,37 @@ type DataSet struct {
 	Quota string `json:"quota,omitempty"`
 	// External marks a data set whose points the platform did not make (spec.points External).
 	External bool `json:"external,omitempty"`
+	// ExternalPoints is what the platform observes of an External data set's points; nil for a Sealed data set.
+	ExternalPoints *ExternalPoints `json:"externalPoints,omitempty"`
 	// Conditions are every condition the DataSet's status reports, verbatim, in its order.
 	Conditions []NamedCondition `json:"-"`
+}
+
+// ExternalPoints is what the platform observes of the points someone else makes of a data set: who lists them (the
+// ExternalPointPolicy, or the source an observed data set names), and the DataSet's status.external as the coordinator
+// recorded it. They hold no lock of the platform's and are no backup of record.
+type ExternalPoints struct {
+	// Policy is the ExternalPointPolicy whose listing holds the points; Source says where an observed data set's
+	// points are found instead, and ExpectedEvery how often one is expected there.
+	Policy        string `json:"policy,omitempty"`
+	Source        string `json:"source,omitempty"`
+	ExpectedEvery string `json:"expectedEvery,omitempty"`
+	// ResourceID and Location are what the points belong to at their maker's and where they lie.
+	ResourceID string `json:"resourceID,omitempty"`
+	Location   string `json:"location,omitempty"`
+	// Points counts the listed points that can be restored; StoredBytes is what their maker reports for them.
+	Points       int64        `json:"points,omitempty"`
+	StoredBytes  int64        `json:"storedBytes,omitempty"`
+	Newest       *metav1.Time `json:"newest,omitempty"`
+	Oldest       *metav1.Time `json:"oldest,omitempty"`
+	RemovedEarly int64        `json:"removedEarly,omitempty"`
+	// Every, Retention and ScheduleDisabled are the maker's schedule as it reports it.
+	Every            string `json:"every,omitempty"`
+	Retention        string `json:"retention,omitempty"`
+	ScheduleDisabled bool   `json:"scheduleDisabled,omitempty"`
+	// LastListed is the newest successful listing, ListError why the newest listing failed.
+	LastListed *metav1.Time `json:"lastListed,omitempty"`
+	ListError  string       `json:"listError,omitempty"`
 }
 
 // Storage is a DataSet's status.storage: the bytes the platform's repositories hold of it (all copies at all sites, as
@@ -249,12 +278,26 @@ func DataSetView(o *unstructured.Unstructured) (DataSet, bool, error) {
 		Quota     *struct {
 			StoredBytes resource.Quantity `json:"storedBytes"`
 		} `json:"quota"`
+		Source *struct {
+			ObjectPrefix *struct {
+				SiteRef       string `json:"siteRef"`
+				Prefix        string `json:"prefix"`
+				ExpectedEvery string `json:"expectedEvery"`
+				Backend       struct {
+					Bucket string `json:"bucket"`
+				} `json:"backend"`
+			} `json:"objectPrefix"`
+		} `json:"source"`
 	}
 	if err := api.Decode(o.Object, &spec, "spec"); err != nil {
 		return DataSet{}, false, err
 	}
-	if spec.Procedure == nil {
+	observedOnly := spec.Points == "External" && spec.Source != nil
+	if spec.Procedure == nil && !observedOnly {
 		return DataSet{}, false, nil
+	}
+	if spec.Procedure == nil {
+		spec.Procedure = &ResourceRef{} // an observed data set binds no procedure
 	}
 	var observed struct {
 		api.ScheduleStatus
@@ -264,7 +307,25 @@ func DataSetView(o *unstructured.Unstructured) (DataSet, bool, error) {
 			Policy     string `json:"policy"`
 			Tier       string `json:"tier"`
 		} `json:"enrollment"`
-		Storage *Storage `json:"storage"`
+		Storage  *Storage `json:"storage"`
+		External *struct {
+			LastListed   *metav1.Time `json:"lastListed"`
+			ListError    string       `json:"listError"`
+			Newest       *metav1.Time `json:"newest"`
+			Oldest       *metav1.Time `json:"oldest"`
+			Points       int64        `json:"points"`
+			RemovedEarly int64        `json:"removedEarly"`
+			StoredBytes  int64        `json:"storedBytes"`
+			Resource     struct {
+				ID       string `json:"id"`
+				Location string `json:"location"`
+			} `json:"resource"`
+			Schedule struct {
+				Disabled  bool   `json:"disabled"`
+				Every     string `json:"every"`
+				Retention string `json:"retention"`
+			} `json:"schedule"`
+		} `json:"external"`
 	}
 	if err := api.Decode(o.Object, &observed, "status"); err != nil {
 		return DataSet{}, false, err
@@ -274,6 +335,19 @@ func DataSetView(o *unstructured.Unstructured) (DataSet, bool, error) {
 		Schedule: observed.ScheduleStatus, Storage: observed.Storage, External: spec.Points == "External"}
 	if spec.Quota != nil {
 		d.Quota = spec.Quota.StoredBytes.String()
+	}
+	if d.External {
+		x := &ExternalPoints{Policy: o.GetLabels()[api.Key("external-point-policy")]}
+		if spec.Source != nil && spec.Source.ObjectPrefix != nil {
+			p := spec.Source.ObjectPrefix
+			x.Source, x.ExpectedEvery = "the objects under "+p.Prefix+" in bucket "+p.Backend.Bucket+" at site "+p.SiteRef, p.ExpectedEvery
+		}
+		if e := observed.External; e != nil {
+			x.ResourceID, x.Location, x.Points, x.StoredBytes, x.Newest, x.Oldest = e.Resource.ID, e.Resource.Location, e.Points, e.StoredBytes, e.Newest, e.Oldest
+			x.RemovedEarly, x.Every, x.Retention, x.ScheduleDisabled = e.RemovedEarly, e.Schedule.Every, e.Schedule.Retention, e.Schedule.Disabled
+			x.LastListed, x.ListError = e.LastListed, e.ListError
+		}
+		d.ExternalPoints = x
 	}
 	if e := observed.Enrollment; e != nil && e.Generation == o.GetGeneration() && e.State != "" {
 		b.State, b.Policy, d.Tier = e.State, e.Policy, e.Tier

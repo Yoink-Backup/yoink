@@ -3,7 +3,7 @@
 {{template "frame" (frame "datasets" $d.Cluster $d.Namespace nil .Viewer)}}
 <main id="main" class="page dataset-page" tabindex="-1" data-stream="{{.Stream}}">
 {{template "breadcrumbs" (crumbs "datasets" $d.Cluster $d.Namespace (crumb $d.Name ""))}}
-<div class="heading"><div><h1>{{$d.Name}}</h1><p class="sub">{{$d.KindWords}} <code>{{$d.Binding.Subject.Name}}</code> · {{$d.Namespace}} · {{$d.Cluster}} · {{with $d.Tier}}tier {{upper .}}{{else}}<span class="gap-inline">no tier reported yet</span>{{end}}</p></div>
+<div class="heading"><div><h1>{{$d.Name}}</h1><p class="sub">{{$d.KindWords}} <code>{{$d.Binding.Subject.Name}}</code> · {{$d.Namespace}} · {{$d.Cluster}} · {{if $d.External}}external points{{else}}{{with $d.Tier}}tier {{upper .}}{{else}}<span class="gap-inline">no tier reported yet</span>{{end}}{{end}}</p></div>
 {{with .Actions}}<div class="actions">{{range .}}{{template "action-button" .}}{{end}}</div>{{end}}</div>
 {{with .UnknownDo}}<p class="banner warn">This link names the action “{{.}}”, which this page does not have yet; it shows no form.</p>{{end}}
 {{with .Action}}{{template "action-form" (dict "Form" . "Viewer" $.Viewer)}}{{end}}
@@ -19,7 +19,7 @@
 {{with .Running}}<p class="running"><span class="badge run">{{.State}}</span> {{.KindLabel}} <a href="{{.Href}}">{{.Name}}</a>, started {{template "ago" .StartedAt}}.</p>{{end}}</div>{{end}}
 
 {{/* The summary: backups, restore tests, copies, and the tasks the page supports. */}}
-{{define "dataset-summary"}}{{$d := .Record}}<div class="grid two">
+{{define "dataset-summary"}}{{$d := .Record}}{{if $d.External}}{{template "dataset-external" $d}}{{template "dataset-storage" $d.StorageView}}{{else}}<div class="grid two">
 <section class="card" id="backups" aria-labelledby="backups-title"><h2 id="backups-title">Backups</h2><dl class="kv">
 <dt>Last</dt><dd>{{with .LastBackup}}{{template "dataset-run" (dict "Run" . "Tier" $.TierWords)}}{{else}}{{if $d.Procedure.Unreadable}}<span class="gap-inline">Your sign-in may not read this cluster's Backups.</span>{{else}}No backup has run yet.{{end}}{{end}}</dd>
 <dt>Next</dt><dd>{{with $d.Schedule.NextBackup}}{{template "when" (ref .At)}}<p class="why"><b>Why then:</b> tier {{upper .Tier}} backs up {{everyOf .Every}}, at fixed slots counted from midnight UTC.</p>
@@ -41,7 +41,21 @@
 </div>
 {{template "dataset-storage" $d.StorageView}}
 {{with .Restore}}<section class="card" id="restore" aria-labelledby="restore-title"><h2 id="restore-title">Restore</h2>
-<p class="hint">Each opens its form, where you pick the recovery point.</p>{{template "restore-choices" .}}</section>{{end}}{{end}}
+<p class="hint">Each opens its form, where you pick the recovery point.</p>{{template "restore-choices" .}}</section>{{end}}{{end}}{{end}}
+
+{{/* The points someone else makes of the data set, as the platform observes them, and what they are not. */}}
+{{define "dataset-external"}}{{$x := .ExternalPoints}}<section class="card" id="external-points" aria-labelledby="external-title"><h2 id="external-title">External points</h2>
+<p class="note"><strong>Not locked.</strong> Someone else makes these points, such as the store's provider: whoever administers their maker can delete them, and they lie where the store lies. The platform observes them, holds no copy of them and counts them as no backup.</p>
+{{with $x}}<dl class="kv">
+<dt>Listed by</dt><dd>{{if .Policy}}policy <code>{{.Policy}}</code>{{with .ResourceID}}, as resource <code>{{.}}</code>{{end}}{{else if .Source}}the age reader: {{.Source}}{{else}}<span class="gap-inline">No policy or source names it</span>{{end}}</dd>
+<dt>Points</dt><dd>{{if .LastListed}}{{.Points}}{{with $.ExternalSize}}<small class="reason">{{.}} as their maker reports it; they count toward no quota</small>{{end}}{{else}}<span class="gap-inline">Not listed yet</span>{{end}}</dd>
+<dt>Newest</dt><dd>{{with .Newest}}{{template "when" .}}{{else}}<span class="gap-inline">None</span>{{end}}</dd>
+{{with .Oldest}}<dt>Oldest</dt><dd>{{template "when" .}}</dd>{{end}}
+<dt>Made</dt><dd>{{with $.ExternalEvery}}{{.}}{{if $x.Every}}<small class="reason">the maker's own schedule, which the platform reads and never sets{{with $.ExternalRetention}}; it keeps a point for {{.}}{{end}}</small>{{else}}<small class="reason">as the data set expects</small>{{end}}{{else}}<span class="gap-inline">Their maker reports no schedule</span>{{end}}{{if .ScheduleDisabled}} <span class="badge warn">Switched off</span>{{end}}</dd>
+{{with .Location}}<dt>Where</dt><dd>{{.}}</dd>{{end}}
+{{if .RemovedEarly}}<dt>Removed early</dt><dd><span class="badge warn">{{.RemovedEarly}}</span><small class="reason">left the listing before the time their maker said they expire</small></dd>{{end}}
+<dt>Last listed</dt><dd>{{with .LastListed}}{{template "ago" .}}{{else}}<span class="gap-inline">Never</span>{{end}}{{with .ListError}}<p class="refused warn tone-text">The newest listing failed: {{.}}</p>{{end}}</dd>
+</dl>{{end}}</section>{{end}}
 
 {{/* What the repositories hold of the data set, per site and repository, and the storage quotas that apply to it with
      the one that binds. */}}
