@@ -72,3 +72,15 @@ func toJSON(t *testing.T, o any) string {
 	}
 	return string(raw)
 }
+
+// The external points' rules alert on a listing that fails, by its policy, on a schedule its maker switched off and on
+// points removed before they expire.
+func TestTheExternalPointsAlertOnAFailedListingADisabledScheduleAndEarlyRemovals(t *testing.T) {
+	rules := toJSON(t, named(t, render(t, "metrics.prometheusRules=true"), "PrometheusRule", "yoink-external-points"))
+	for _, want := range []string{"YoinkExternalListFailed", "max by (source) (yoink_external_list_up) == 0", "YoinkExternalScheduleDisabled",
+		"yoink_external_schedule_disabled) == 1", "YoinkExternalPointsRemovedEarly", "increase(yoink_external_points_removed_early_total[1h])"} {
+		if !strings.Contains(rules, want) {
+			t.Errorf("the external points' rules lack %s: %s", want, rules)
+		}
+	}
+}

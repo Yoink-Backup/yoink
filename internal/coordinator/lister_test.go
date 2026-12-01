@@ -291,8 +291,8 @@ func TestAListingBecomesEachDataSetsStatus(t *testing.T) {
 	// the Job's outcome is recorded once
 	writes := len(e.platform.Actions())
 	e.pass()
-	if n := len(e.platform.Actions()) - writes; n > 1 { // the pass lists the policies
-		t.Fatalf("%d further requests for a recorded Job", n-1)
+	if n := len(e.platform.Actions()) - writes; n > 2 { // the pass lists the policies and, for the series, the DataSets
+		t.Fatalf("%d further requests for a recorded Job", n-2)
 	}
 }
 
@@ -401,5 +401,39 @@ func TestAPolicyThatCannotBeFollowedStartsNoJob(t *testing.T) {
 				t.Fatalf("the policy's status: %v", st)
 			}
 		})
+	}
+}
+
+// Every pass serves, from what the DataSets record, which policy lists each data set (so an alert on a data set's age
+// can stand back while its policy's listing fails), and whether the points' maker has its schedule switched off. A
+// data set's count of points removed early starts at 0, so its first removal is an increase.
+func TestTheListedDataSetsSayTheirPolicyAndASwitchedOffSchedule(t *testing.T) {
+	e := newListEnv(t, snapshotSet("orders-snapshots", "db-1"), snapshotSet("carts-snapshots", "db-2"))
+	e.pass()
+	t0 := e.now.Add(-time.Hour).Truncate(time.Second)
+	e.finish(&externalpoints.Listing{
+		Points:    []externalpoints.Point{listedPoint("s1", "db-1", t0, 1), listedPoint("s2", "db-2", t0, 1)},
+		Schedules: []externalpoints.Schedule{{Resource: "db-1", Every: time.Hour}, {Resource: "db-2", Every: time.Hour, Disabled: true}},
+	}, nil)
+	e.pass()
+	e.pass() // the pass after the listing serves what it recorded
+	out := e.series()
+	for _, want := range []string{
+		`yoink_external_dataset_info{dataset="shop/orders-snapshots",location="region-a",source="database-snapshots"} 1`,
+		`yoink_external_schedule_disabled{dataset="shop/orders-snapshots",location="region-a"} 0`,
+		`yoink_external_schedule_disabled{dataset="shop/carts-snapshots",location="region-a"} 1`,
+		`yoink_external_points_removed_early_total{dataset="shop/orders-snapshots"} 0`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("no %s:\n%s", want, out)
+		}
+	}
+	// a data set that is gone loses its series
+	if err := e.platform.Resource(BoundSets).Namespace("shop").Delete(t.Context(), "carts-snapshots", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	e.pass()
+	if out := e.series(); strings.Contains(out, `yoink_external_schedule_disabled{dataset="shop/carts-snapshots"`) || strings.Contains(out, `yoink_external_dataset_info{dataset="shop/carts-snapshots"`) {
+		t.Fatalf("a deleted data set keeps its series:\n%s", out)
 	}
 }
