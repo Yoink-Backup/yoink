@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/externalpoints"
 )
@@ -43,4 +44,24 @@ func listReport(args []string, stdout io.Writer) error {
 		return err
 	}
 	return externalpoints.Report(mapping, "/work", stdout)
+}
+
+// externalStep runs one step of a procedure's restore, verify or release action of external points inside the tool's
+// own image (externalpoints.RunAction).
+func externalStep(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	var plan externalpoints.ActionPlan
+	if err := listPlan(args, "external-step", &plan); err != nil {
+		return err
+	}
+	return externalpoints.RunAction(ctx, plan, "/work", stdout, stderr, time.Now)
+}
+
+// externalReport ends the Job of a restore, verify or release action: it prints the run's report, the copy a restore
+// made and the step that failed, which the coordinator reads from the container's log.
+func externalReport(args []string, stdout io.Writer) error {
+	var plan externalpoints.ReportPlan
+	if err := listPlan(args, "external-report", &plan); err != nil {
+		return err
+	}
+	return externalpoints.ReportRun(plan, "/work", stdout)
 }

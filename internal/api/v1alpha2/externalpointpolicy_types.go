@@ -68,8 +68,23 @@ type ExternalPointPolicySpec struct {
 	Subjects []ExternalPointPolicySubject `json:"subjects,omitempty"`
 }
 
-// ExternalPointPolicyCredentials names the list steps' credential.
+// ExternalPointPolicyCredentials names the list steps' credential and, apart from it, the restore and release steps'.
+// +kubebuilder:validation:XValidation:rule=`!has(self.restoreSecretRef) || self.restoreSecretRef.name != self.secretRef.name`,message=`The restore credential is a Secret of its own, not the list steps'.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.restoreMaxAge) || has(self.restoreSecretRef)`,message=`restoreMaxAge belongs to restoreSecretRef.`
 type ExternalPointPolicyCredentials struct {
+	// How old the restore credential may grow before the policy's condition RestoreCredentialFresh turns False: the
+	// credential is meant to be minted anew for every run or every few hours, never to lie in the cluster for good.
+	// 2h when unset.
+	// +kubebuilder:validation:Pattern=`^[1-9][0-9]{0,5}(m|h|d)$`
+	// +optional
+	RestoreMaxAge string `json:"restoreMaxAge,omitempty"`
+	// The credential the restore and release steps run with: a second Secret of the platform's namespace for external
+	// points, whose keys become those steps' environment variables. It may create and delete what the points' maker
+	// holds, so it is meant to be short-lived: minted by the hosting for each run or every few hours, such as by a
+	// secret generator, with an expiry at its issuer. The list and verify steps never see it. Without it the policy's
+	// points are observed only.
+	// +optional
+	RestoreSecretRef *ExternalPointPolicySecretRef `json:"restoreSecretRef,omitempty"`
 	// +required
 	SecretRef ExternalPointPolicySecretRef `json:"secretRef"`
 }
@@ -141,6 +156,12 @@ type ExternalPointPolicySubject struct {
 
 // ExternalPointPolicyStatus is what the coordinator saw of the policy's newest listing.
 type ExternalPointPolicyStatus struct {
+	// RestoreCredentialFresh: whether the restore credential changed within restoreMaxAge. False names a credential
+	// that looks long-lived, or one that is missing.
+	// +listType=map
+	// +listMapKey=type
+	// +optional
+	Conditions []Condition `json:"conditions,omitempty"`
 	// When the points were last listed with success.
 	// +kubebuilder:validation:Format=date-time
 	// +optional

@@ -61,6 +61,28 @@ spec:
                   The credential the list steps run with: a Secret of the platform's namespace for external points, whose keys
                   become the steps' environment variables. A read-only key is enough for listing. No data namespace holds it.
                 properties:
+                  restoreMaxAge:
+                    description: |-
+                      How old the restore credential may grow before the policy's condition RestoreCredentialFresh turns False: the
+                      credential is meant to be minted anew for every run or every few hours, never to lie in the cluster for good.
+                      2h when unset.
+                    pattern: ^[1-9][0-9]{0,5}(m|h|d)$
+                    type: string
+                  restoreSecretRef:
+                    description: |-
+                      The credential the restore and release steps run with: a second Secret of the platform's namespace for external
+                      points, whose keys become those steps' environment variables. It may create and delete what the points' maker
+                      holds, so it is meant to be short-lived: minted by the hosting for each run or every few hours, such as by a
+                      secret generator, with an expiry at its issuer. The list and verify steps never see it. Without it the policy's
+                      points are observed only.
+                    properties:
+                      name:
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                    required:
+                    - name
+                    type: object
                   secretRef:
                     description: ExternalPointPolicySecretRef names a Secret of the
                       platform's namespace for external points.
@@ -75,6 +97,13 @@ spec:
                 required:
                 - secretRef
                 type: object
+                x-kubernetes-validations:
+                - message: The restore credential is a Secret of its own, not the
+                    list steps'.
+                  rule: '!has(self.restoreSecretRef) || self.restoreSecretRef.name
+                    != self.secretRef.name'
+                - message: restoreMaxAge belongs to restoreSecretRef.
+                  rule: '!has(self.restoreMaxAge) || has(self.restoreSecretRef)'
               dataSetName:
                 description: How each store's External DataSet is named.
                 properties:
@@ -157,8 +186,9 @@ spec:
                           maxLength: 253
                           type: string
                         path:
-                          description: 'ExternalPointsPath is where a field stands
-                            within one item of the tool''s JSON: keys joined by dots.'
+                          description: |-
+                            ExternalPointsPath is where a field stands within one item of the tool's JSON: keys joined by dots. A key that is a
+                            number names the item at that position of a list, counted from 0.
                           maxLength: 253
                           pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
                           type: string
@@ -204,6 +234,45 @@ spec:
             description: ExternalPointPolicyStatus is what the coordinator saw of
               the policy's newest listing.
             properties:
+              conditions:
+                description: |-
+                  RestoreCredentialFresh: whether the restore credential changed within restoreMaxAge. False names a credential
+                  that looks long-lived, or one that is missing.
+                items:
+                  properties:
+                    lastTransitionTime:
+                      format: date-time
+                      type: string
+                    message:
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      maxLength: 1024
+                      type: string
+                    status:
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      maxLength: 316
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
               lastListed:
                 description: When the points were last listed with success.
                 format: date-time
