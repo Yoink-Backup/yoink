@@ -393,6 +393,17 @@ func ReportRun(plan ReportPlan, work string, w io.Writer) error {
 			report.Copy = c
 		}
 	}
+	if err := WriteRunReport(report, w); err != nil {
+		return err
+	}
+	if f := report.Failed; f != nil {
+		return fmt.Errorf("%s failed: %s", f.Step, f.Message)
+	}
+	return nil
+}
+
+// WriteRunReport writes a run's report (ReportRun).
+func WriteRunReport(report RunReport, w io.Writer) error {
 	var lines []reportLine
 	if report.Copy != nil {
 		lines = append(lines, reportLine{Copy: report.Copy})
@@ -400,13 +411,7 @@ func ReportRun(plan ReportPlan, work string, w io.Writer) error {
 	if report.Failed != nil {
 		lines = append(lines, reportLine{Failed: report.Failed})
 	}
-	if err := writeLines(lines, w); err != nil {
-		return err
-	}
-	if f := report.Failed; f != nil {
-		return fmt.Errorf("%s failed: %s", f.Step, f.Message)
-	}
-	return nil
+	return writeLines(lines, w)
 }
 
 // ReadRunReport reads a run's report back (ReportRun). A report cut short is an error, never a report without a copy.

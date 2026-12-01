@@ -23,6 +23,7 @@ import (
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -85,7 +86,7 @@ type Lister struct {
 	// Logs reads a container's log; nil reads it from the API server.
 	Logs func(ctx context.Context, namespace, pod, container string) (io.ReadCloser, error)
 
-	up, listed, removed, disabled, info *metrics.Family
+	up, listed, removed, disabled, info, credential, unreleased *metrics.Family
 }
 
 // listPolicy is what the lister reads of an ExternalPointPolicy.
@@ -100,32 +101,51 @@ type listPolicy struct {
 		SecretRef struct {
 			Name string `json:"name"`
 		} `json:"secretRef"`
+		RestoreSecretRef *struct {
+			Name string `json:"name"`
+		} `json:"restoreSecretRef"`
+		RestoreMaxAge string `json:"restoreMaxAge"`
 	} `json:"credentials"`
+}
+
+// externalRef names a runtime.
+type externalRef struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+}
+
+// externalStep is a step of a list, restore, verify or release action as the coordinator reads it.
+type externalStep struct {
+	Bind       string            `json:"bind"`
+	Exec       []string          `json:"exec"`
+	Env        map[string]string `json:"env"`
+	Resources  *api.Resources    `json:"resources"`
+	RuntimeRef *externalRef      `json:"runtimeRef"`
+	Stdout     struct {
+		File string `json:"file"`
+	} `json:"stdout"`
+	WritablePaths []string `json:"writablePaths"`
 }
 
 // listProcedure is what the lister reads of a procedure of External points.
 type listProcedure struct {
-	Points     string `json:"points"`
-	RuntimeRef struct {
-		Kind string `json:"kind"`
-		Name string `json:"name"`
-	} `json:"runtimeRef"`
-	Actions struct {
-		List []struct {
-			Exec       []string          `json:"exec"`
-			Env        map[string]string `json:"env"`
-			Resources  *api.Resources    `json:"resources"`
-			RuntimeRef *struct {
-				Kind string `json:"kind"`
-				Name string `json:"name"`
-			} `json:"runtimeRef"`
-			Stdout struct {
-				File string `json:"file"`
-			} `json:"stdout"`
-			WritablePaths []string `json:"writablePaths"`
-		} `json:"list"`
+	Points     string      `json:"points"`
+	RuntimeRef externalRef `json:"runtimeRef"`
+	Actions    struct {
+		List    []externalStep `json:"list"`
+		Restore []externalStep `json:"restore"`
+		Verify  []externalStep `json:"verify"`
+		Release []externalStep `json:"release"`
 	} `json:"actions"`
-	ExternalPoints *externalpoints.Mapping `json:"externalPoints"`
+	ExternalPoints *struct {
+		externalpoints.Mapping
+		AllowPublicVerify bool                        `json:"allowPublicVerify"`
+		Copy              *externalpoints.CopyMapping `json:"copy"`
+		VerifyBinding     *struct {
+			GrantRef  string `json:"grantRef"`
+			ConfigRef string `json:"configRef"`
+		} `json:"verifyBinding"`
+	} `json:"externalPoints"`
 }
 
 // Pass moves every policy's listing once: it records the list Jobs that ended and starts the one that is due. One
@@ -180,12 +200,111 @@ func (l *Lister) serve(ctx context.Context) error {
 	}
 	l.info.Replace(info, infoLabels)
 	l.disabled.Replace(disabled, disabledLabels)
+	return l.copies(ctx, sets.Items)
+}
+
+// ConditionCopyUnreleased is the DataSet condition that is True while a copy a restore of one of its external points
+// made may still exist at the points' maker: it costs money and holds data.
+const ConditionCopyUnreleased = "ExternalCopyUnreleased"
+
+// copies says, per External DataSet, how many of its Restores left a copy that is not released: as the DataSet's
+// condition and as a series.
+func (l *Lister) copies(ctx context.Context, sets []unstructured.Unstructured) error {
+	restores, err := l.Platform.Resource(Restores).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("list Restores: %w", err)
+	}
+	left := map[string][]string{}
+	for i := range restores.Items {
+		r := &restores.Items[i]
+		why, _, _ := unstructured.NestedString(r.Object, "status", "external", "unreleased")
+		set, _, _ := unstructured.NestedString(r.Object, "spec", "dataSetRef", "name")
+		if why != "" && set != "" {
+			left[r.GetNamespace()+"/"+set] = append(left[r.GetNamespace()+"/"+set], r.GetName())
+		}
+	}
+	values, labels := map[string]float64{}, map[string]map[string]string{}
+	var errs []error
+	for i := range sets {
+		ds := &sets[i]
+		if points, _, _ := unstructured.NestedString(ds.Object, "spec", "points"); points != api.PointsExternal {
+			continue
+		}
+		name := ds.GetNamespace() + "/" + ds.GetName()
+		values[name], labels[name] = float64(len(left[name])), map[string]string{"dataset": name}
+		want := map[string]any{"type": ConditionCopyUnreleased, "status": "False", "reason": "Released",
+			"message": "No restore of this data set's points left a copy at the points' maker.", "observedGeneration": ds.GetGeneration()}
+		if n := len(left[name]); n > 0 {
+			slices.Sort(left[name])
+			want["status"], want["reason"] = "True", "CopyLeft"
+			want["message"] = clip(fmt.Sprintf("%d restore(s) left a copy at the points' maker that is not released, which costs money and holds data: %s. "+
+				"Each Restore's status.external.unreleased says why; delete the Restore once the copy is gone.", n, strings.Join(left[name], ", ")))
+		} else if existing, _, _ := unstructured.NestedSlice(ds.Object, "status", "conditions"); !slices.ContainsFunc(existing, func(c any) bool {
+			m, ok := c.(map[string]any)
+			return ok && m["type"] == ConditionCopyUnreleased
+		}) {
+			continue // a data set that never had such a copy carries no condition for it
+		}
+		errs = append(errs, setDataSetCondition(ctx, l.Platform, ds, want, l.Now()))
+	}
+	l.unreleased.Replace(values, labels)
+	return errors.Join(errs...)
+}
+
+// ConditionCredentialFresh is the ExternalPointPolicy condition that is False while the restore credential is missing
+// or has not changed for longer than restoreMaxAge: a credential that looks long-lived.
+const ConditionCredentialFresh = "RestoreCredentialFresh"
+
+// freshness records how old a policy's restore credential is: as the policy's condition and as a series.
+func (l *Lister) freshness(ctx context.Context, policy *unstructured.Unstructured, spec listPolicy) error {
+	labels := map[string]string{"source": policy.GetName()}
+	if c := spec.Credentials; c == nil || c.RestoreSecretRef == nil || c.RestoreSecretRef.Name == "" {
+		return nil
+	}
+	limit := restoreMaxAge(spec)
+	want := metav1.Condition{Type: ConditionCredentialFresh, Status: metav1.ConditionTrue, Reason: "Fresh", ObservedGeneration: policy.GetGeneration(),
+		Message: fmt.Sprintf("The restore credential %s changed within restoreMaxAge (%s).", spec.Credentials.RestoreSecretRef.Name, limit)}
+	age, err := l.credentialAge(ctx, spec)
+	switch {
+	case err != nil && transient(err):
+		return err
+	case err != nil:
+		want.Status, want.Reason, want.Message = metav1.ConditionFalse, "Missing", clip(err.Error()+": no point of the policy restores")
+	case age > limit:
+		want.Status, want.Reason = metav1.ConditionFalse, "Stale"
+		want.Message = fmt.Sprintf("The restore credential %s has not changed for longer than restoreMaxAge (%s), so it looks long-lived and no point of the policy restores: "+
+			"it is meant to be minted for each run or every few hours.", spec.Credentials.RestoreSecretRef.Name, limit)
+	}
+	if err == nil && l.credential != nil {
+		l.credential.Set(labels, age.Seconds())
+	}
+	var status struct {
+		Conditions []metav1.Condition `json:"conditions"`
+	}
+	_ = api.Decode(policy.Object, &status, "status")
+	if c := meta.FindStatusCondition(status.Conditions, want.Type); c != nil && c.Status == want.Status && c.Reason == want.Reason && c.Message == want.Message {
+		return nil
+	}
+	want.LastTransitionTime = metav1.NewTime(l.Now().UTC())
+	meta.SetStatusCondition(&status.Conditions, want)
+	patch, err := json.Marshal(map[string]any{"status": map[string]any{"conditions": status.Conditions}})
+	if err != nil {
+		return err
+	}
+	saved, err := l.Platform.Resource(Policies).Patch(ctx, policy.GetName(), types.MergePatchType, patch, metav1.PatchOptions{FieldManager: "yoink-lister"}, "status")
+	if err != nil {
+		return fmt.Errorf("the status of ExternalPointPolicy %s: %w", policy.GetName(), err)
+	}
+	policy.Object = saved.Object
 	return nil
 }
 
 func (l *Lister) pass(ctx context.Context, policy *unstructured.Unstructured) error {
 	var spec listPolicy
 	if err := api.Decode(policy.Object, &spec, "spec"); err != nil {
+		return err
+	}
+	if err := l.freshness(ctx, policy, spec); err != nil {
 		return err
 	}
 	every, err := api.ParseCadence(cmp.Or(spec.PollEvery, "15m"))
@@ -272,26 +391,87 @@ func expandSource(value string, source map[string]string) (string, error) {
 	return out, nil
 }
 
-// build is the list Job of one poll of a policy.
-func (l *Lister) build(ctx context.Context, policy *unstructured.Unstructured, spec listPolicy, name string) (*batch.Job, error) {
+// procedure reads the procedure of External points a policy names.
+func (l *Lister) procedure(ctx context.Context, spec listPolicy) (listProcedure, error) {
+	var proc listProcedure
 	if spec.ProcedureRef.Kind != "ClusterBackupProcedure" {
-		return nil, errors.New("the policy names no ClusterBackupProcedure")
+		return proc, errors.New("the policy names no ClusterBackupProcedure")
 	}
 	obj, err := l.Platform.Resource(ClusterProcedures).Get(ctx, spec.ProcedureRef.Name, metav1.GetOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("the procedure %s: %w", spec.ProcedureRef.Name, err)
+		return proc, fmt.Errorf("the procedure %s: %w", spec.ProcedureRef.Name, err)
 	}
-	var proc listProcedure
 	if err := api.Decode(obj.Object, &proc, "spec"); err != nil {
-		return nil, err
+		return proc, err
 	}
 	if proc.Points != api.PointsExternal || len(proc.Actions.List) == 0 || proc.ExternalPoints == nil {
-		return nil, fmt.Errorf("the procedure %s is none of External points with a list action", spec.ProcedureRef.Name)
+		return proc, fmt.Errorf("the procedure %s is none of External points with a list action", spec.ProcedureRef.Name)
 	}
+	return proc, nil
+}
+
+// build is the list Job of one poll of a policy, or of one Restore that lists the points again.
+func (l *Lister) build(ctx context.Context, policy *unstructured.Unstructured, spec listPolicy, name string) (*batch.Job, error) {
+	proc, err := l.procedure(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	credential := ""
+	if c := spec.Credentials; c != nil {
+		credential = c.SecretRef.Name
+	}
+	return l.job(ctx, externalJob{
+		Name: name, Labels: map[string]string{LabelExternalPolicy: policy.GetName(), api.Key("component"): "list"},
+		Action: "list", Steps: proc.Actions.List, Runtime: proc.RuntimeRef, Credential: credential, Command: "list-step",
+		Plan: func(_ int, step externalStep) (any, error) {
+			plan := externalpoints.StepPlan{Stdout: step.Stdout.File, Env: map[string]string{}}
+			for _, arg := range step.Exec {
+				v, err := expandSource(arg, spec.Source)
+				if err != nil {
+					return nil, err
+				}
+				plan.Exec = append(plan.Exec, v)
+			}
+			for k, value := range step.Env {
+				var err error
+				if plan.Env[k], err = expandSource(value, spec.Source); err != nil {
+					return nil, err
+				}
+			}
+			return plan, nil
+		},
+		ReportCommand: "list-report", Report: proc.ExternalPoints.Mapping,
+	})
+}
+
+// externalJob is the Job of one action of a procedure of External points.
+type externalJob struct {
+	Name   string
+	Labels map[string]string
+	// Action names the steps' containers (<action>-<n>) and the action in an error.
+	Action  string
+	Steps   []externalStep
+	Runtime externalRef
+	// Credential is the Secret of the namespace for external points whose keys are every step's environment; none
+	// when empty.
+	Credential string
+	// Command is the platform program's command that starts a step's tool, Plan the plan it reads for a step.
+	Command string
+	Plan    func(i int, step externalStep) (any, error)
+	// StepEnv are further variables of a step's container, from Secrets of the Job's own.
+	StepEnv func(step externalStep) []core.EnvVar
+	// ReportCommand ends the Job with the report it prints from Report; the report's container holds no credential.
+	ReportCommand string
+	Report        any
+}
+
+// job builds an action's Job: a container that installs the platform's program, one container per step in the image
+// its runtime declares by digest, and a last container that reports.
+func (l *Lister) job(ctx context.Context, j externalJob) (*batch.Job, error) {
 	yes, no := true, false
 	user := StepUser
 	backoff, ttl := int32(0), listJobTTL
-	deadline := int64(l.Deadline/time.Second) * int64(len(proc.Actions.List)+1)
+	deadline := int64(l.Deadline/time.Second) * int64(len(j.Steps)+1)
 	workSize := resource.MustParse("512Mi")
 	volumes := []core.Volume{
 		{Name: "tools", VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{}}},
@@ -304,24 +484,15 @@ func (l *Lister) build(ctx context.Context, policy *unstructured.Unstructured, s
 		VolumeMounts: []core.VolumeMount{{Name: "tools", MountPath: toolsPath}},
 	}}
 	var credential []core.EnvFromSource
-	if c := spec.Credentials; c != nil {
-		credential = []core.EnvFromSource{{SecretRef: &core.SecretEnvSource{LocalObjectReference: core.LocalObjectReference{Name: c.SecretRef.Name}, Optional: &no}}}
+	if j.Credential != "" {
+		credential = []core.EnvFromSource{{SecretRef: &core.SecretEnvSource{LocalObjectReference: core.LocalObjectReference{Name: j.Credential}, Optional: &no}}}
 	}
-	for i, step := range proc.Actions.List {
-		plan := externalpoints.StepPlan{Stdout: step.Stdout.File, Env: map[string]string{}}
-		for _, arg := range step.Exec {
-			v, err := expandSource(arg, spec.Source)
-			if err != nil {
-				return nil, err
-			}
-			plan.Exec = append(plan.Exec, v)
+	for i, step := range j.Steps {
+		plan, err := j.Plan(i, step)
+		if err != nil {
+			return nil, err
 		}
-		for k, value := range step.Env {
-			if plan.Env[k], err = expandSource(value, spec.Source); err != nil {
-				return nil, err
-			}
-		}
-		ref := proc.RuntimeRef
+		ref := j.Runtime
 		if step.RuntimeRef != nil {
 			ref = *step.RuntimeRef
 		}
@@ -332,7 +503,7 @@ func (l *Lister) build(ctx context.Context, policy *unstructured.Unstructured, s
 		resources := l.Resources
 		if step.Resources != nil {
 			if resources, err = step.Resources.Requirements(); err != nil {
-				return nil, fmt.Errorf("list step %d's resources: %w", i+1, err)
+				return nil, fmt.Errorf("%s step %d's resources: %w", j.Action, i+1, err)
 			}
 		}
 		raw, err := json.Marshal(plan)
@@ -345,24 +516,27 @@ func (l *Lister) build(ctx context.Context, policy *unstructured.Unstructured, s
 			volumes = append(volumes, core.Volume{Name: volume, VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{}}})
 			mounts = append(mounts, core.VolumeMount{Name: volume, MountPath: p})
 		}
+		env := []core.EnvVar{{Name: ListPlanEnv, Value: string(raw)}}
+		if j.StepEnv != nil {
+			env = append(env, j.StepEnv(step)...)
+		}
 		inits = append(inits, core.Container{
-			Name: fmt.Sprintf("list-%d", i+1), Image: image, Command: []string{toolsPath + "/yoink"}, Args: []string{"list-step"},
-			Env: []core.EnvVar{{Name: ListPlanEnv, Value: string(raw)}}, EnvFrom: credential, VolumeMounts: mounts,
+			Name: fmt.Sprintf("%s-%d", j.Action, i+1), Image: image, Command: []string{toolsPath + "/yoink"}, Args: []string{j.Command},
+			Env: env, EnvFrom: credential, VolumeMounts: mounts,
 			SecurityContext: ContainerSecurity(runAs, nil), Resources: resources,
 		})
 	}
-	mapping, err := json.Marshal(proc.ExternalPoints)
+	report, err := json.Marshal(j.Report)
 	if err != nil {
 		return nil, err
 	}
-	labels := map[string]string{LabelExternalPolicy: policy.GetName(), api.Key("component"): "list"}
 	return &batch.Job{
 		TypeMeta:   metav1.TypeMeta{APIVersion: "batch/v1", Kind: "Job"},
-		ObjectMeta: metav1.ObjectMeta{Namespace: l.Namespace, Name: name, Labels: labels},
+		ObjectMeta: metav1.ObjectMeta{Namespace: l.Namespace, Name: j.Name, Labels: j.Labels},
 		Spec: batch.JobSpec{
 			BackoffLimit: &backoff, ActiveDeadlineSeconds: &deadline, TTLSecondsAfterFinished: &ttl,
 			Template: core.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{Labels: labels},
+				ObjectMeta: metav1.ObjectMeta{Labels: j.Labels},
 				Spec: core.PodSpec{
 					RestartPolicy: core.RestartPolicyNever, ServiceAccountName: ListServiceAccount, AutomountServiceAccountToken: &no,
 					EnableServiceLinks: &no,
@@ -371,10 +545,10 @@ func (l *Lister) build(ctx context.Context, policy *unstructured.Unstructured, s
 						SeccompProfile: &core.SeccompProfile{Type: core.SeccompProfileTypeRuntimeDefault},
 					},
 					InitContainers: inits,
-					// the report maps the tools' output to points and holds no credential
+					// the report holds no credential
 					Containers: []core.Container{{
-						Name: listReportContainer, Image: l.PlatformImage, Command: []string{"/yoink"}, Args: []string{"list-report"},
-						Env:             []core.EnvVar{{Name: ListPlanEnv, Value: string(mapping)}},
+						Name: listReportContainer, Image: l.PlatformImage, Command: []string{"/yoink"}, Args: []string{j.ReportCommand},
+						Env:             []core.EnvVar{{Name: ListPlanEnv, Value: string(report)}},
 						SecurityContext: restrictedContainer(), Resources: CheckResources,
 						VolumeMounts: []core.VolumeMount{{Name: "work", MountPath: "/work", ReadOnly: true}},
 					}},
@@ -694,5 +868,7 @@ func (l *Lister) Register(reg *metrics.Registry) {
 	l.listed = reg.New("yoink_external_list_timestamp_seconds", "gauge", "When an ExternalPointPolicy's points were last listed with success, by source (the policy).")
 	l.removed = reg.New("yoink_external_points_removed_early_total", "counter", "External points of a data set that left their listing before the time their maker said they expire.")
 	l.disabled = reg.New("yoink_external_schedule_disabled", "gauge", "Whether the maker of a data set's external points has its schedule switched off (1), as the newest listing reported it.")
+	l.credential = reg.New("yoink_external_restore_credential_age_seconds", "gauge", "The time since an ExternalPointPolicy's restore credential last changed, by source (the policy): the credential is meant to be minted for each run or every few hours.")
+	l.unreleased = reg.New("yoink_external_copies_unreleased", "gauge", "The Restores of a data set's external points that left a copy at the points' maker which is not released.")
 	l.info = reg.New("yoink_external_dataset_info", "gauge", "1 per data set whose external points a policy lists, with the points' location and the policy as source: joins a data set's series to yoink_external_list_up.")
 }

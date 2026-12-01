@@ -13,7 +13,7 @@ cluster:
   - {apiGroups: [backup.yoink-backup.org], resources: [restores/status], verbs: [update]}
   - {apiGroups: [backup.yoink-backup.org], resources: [backupenrollmentpolicies], verbs: [list]}
   # the listing of external points (lister.go): the policies, and what their newest listing showed
-  - {apiGroups: [backup.yoink-backup.org], resources: [externalpointpolicies], verbs: [list]}
+  - {apiGroups: [backup.yoink-backup.org], resources: [externalpointpolicies], verbs: [get, list]}
   - {apiGroups: [backup.yoink-backup.org], resources: [externalpointpolicies/status], verbs: [patch]}
   # a Restore from another cluster's backups checks its ClusterBackupImport; each import's status says whether it serves
   - {apiGroups: [backup.yoink-backup.org], resources: [clusterbackupimports], verbs: [get, list]}

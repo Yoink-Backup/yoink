@@ -23,8 +23,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/types"
 )
 
 // BundleConfig is the cluster's recovery bundle (runtimebundle.Bundle): the stores it is kept in and how its Job runs.
@@ -78,34 +76,7 @@ func (b *Bundler) condition(ctx context.Context, key string, missing []string) e
 		want["message"] = fmt.Sprintf("The recovery bundle stores lack %d runtime image(s) this data set's points froze, so a restore without the "+
 			"cluster's registry cannot run their steps: %s", len(missing), strings.Join(missing, ", "))
 	}
-	conditions, _, _ := unstructured.NestedSlice(ds.Object, "status", "conditions")
-	at := -1
-	for i, c := range conditions {
-		if m, ok := c.(map[string]any); ok && m["type"] == "RecoveryBundle" {
-			at = i
-			if m["status"] == want["status"] && m["reason"] == want["reason"] && m["message"] == want["message"] {
-				return nil
-			}
-			if m["status"] == want["status"] {
-				want["lastTransitionTime"] = m["lastTransitionTime"]
-			}
-		}
-	}
-	if want["lastTransitionTime"] == nil {
-		want["lastTransitionTime"] = b.Now().UTC().Format(time.RFC3339)
-	}
-	if at < 0 {
-		conditions = append(conditions, want)
-	} else {
-		conditions[at] = want
-	}
-	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"resourceVersion": ds.GetResourceVersion()},
-		"status": map[string]any{"conditions": conditions}})
-	if err != nil {
-		return err
-	}
-	_, err = sets.Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{}, "status")
-	return err
+	return setDataSetCondition(ctx, b.Platform, ds, want, b.Now())
 }
 
 // LoadBundleConfig reads and checks the bundle's configuration.

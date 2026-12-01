@@ -7,6 +7,8 @@ cluster:
   - {apiGroups: [backup.yoink-backup.org], resources: [backuptiers], verbs: [list]}
   - {apiGroups: [backup.yoink-backup.org], resources: [backupprocedures, clusterbackupprocedures], verbs: [get]}
   - {apiGroups: [backup.yoink-backup.org], resources: [clusterbackupimports], verbs: [get]}
+  # a Restore of an External DataSet: whether its policy names a restore credential
+  - {apiGroups: [backup.yoink-backup.org], resources: [externalpointpolicies], verbs: [get]}
   - {apiGroups: [""], resources: [namespaces], verbs: [get]}
   - {apiGroups: [authorization.k8s.io], resources: [subjectaccessreviews], verbs: [create]}
 subjects: [get, list]

@@ -444,6 +444,96 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              external:
+                description: 'What a restore of an external point did at the points''
+                  maker: the restore''s record.'
+                properties:
+                  copy:
+                    description: The copy as the restore steps reported it.
+                    properties:
+                      created:
+                        description: When the step that made the copy started.
+                        format: date-time
+                        type: string
+                      id:
+                        maxLength: 1024
+                        type: string
+                      name:
+                        maxLength: 253
+                        type: string
+                      outputs:
+                        additionalProperties:
+                          maxLength: 8192
+                          type: string
+                        maxProperties: 16
+                        type: object
+                      privateSince:
+                        description: When the step that showed the copy reachable
+                          only privately ended.
+                        format: date-time
+                        type: string
+                      public:
+                        description: True unless a restore step showed the copy reachable
+                          only privately.
+                        type: boolean
+                    required:
+                    - id
+                    - name
+                    - public
+                    type: object
+                  copyName:
+                    description: The name the coordinator gave the copy before any
+                      step ran.
+                    maxLength: 63
+                    type: string
+                  credentialAgeSeconds:
+                    description: How old the policy's restore credential was when
+                      the restore started.
+                    format: int64
+                    type: integer
+                  exposedSeconds:
+                    description: |-
+                      The longest the copy was reachable publicly: from the start of the step that made it to the end of the step
+                      that showed it reachable only privately. Unset for a copy never shown private.
+                    format: int64
+                    type: integer
+                  isolation:
+                    description: 'Who isolates the copy: provider, the points'' maker.
+                      The platform''s own isolation check cannot run in it.'
+                    maxLength: 32
+                    type: string
+                  point:
+                    description: The point restored, as the listing made for this
+                      Restore held it.
+                    properties:
+                      created:
+                        format: date-time
+                        type: string
+                      id:
+                        maxLength: 256
+                        type: string
+                      location:
+                        maxLength: 253
+                        type: string
+                    required:
+                    - id
+                    type: object
+                  releaseAttempts:
+                    description: How many release attempts started.
+                    type: integer
+                  releaseTried:
+                    description: When the newest release attempt started.
+                    format: date-time
+                    type: string
+                  released:
+                    description: When a release removed the copy.
+                    format: date-time
+                    type: string
+                  unreleased:
+                    description: Why a copy may still exist at the points' maker.
+                    maxLength: 32768
+                    type: string
+                type: object
               finalBackup:
                 description: 'an into''s: the Backup it took of its data set before
                   it restores'

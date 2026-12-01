@@ -128,7 +128,9 @@ Alert on `yoink_newest_timestamp_seconds` against the tier's interval, on `yoink
 
 For [external points](reference.md#external-points) the chart's rules alert on a listing that fails
 (`YoinkExternalListFailed`, by `source`, the policy), on a schedule the points' maker has switched off
-(`YoinkExternalScheduleDisabled`) and on points removed before they expire (`YoinkExternalPointsRemovedEarly`). While
+(`YoinkExternalScheduleDisabled`), on points removed before they expire (`YoinkExternalPointsRemovedEarly`), on a
+restore's copy that is not released (`YoinkExternalCopyUnreleased`) and on a restore credential that has not changed
+for a day (`YoinkExternalRestoreCredentialStale`). While
 a policy's listing fails, the age of its data sets is only what the last listing found. Let your alert on a data
 set's age stand back then, so a lister's outage pages once and not once per data set:
 

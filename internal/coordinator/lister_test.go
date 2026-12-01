@@ -79,7 +79,7 @@ func snapshotSet(name, id string) *unstructured.Unstructured {
 func newListEnv(t *testing.T, objects ...kruntime.Object) *listEnv {
 	e := &listEnv{t: t, now: time.Date(2026, 12, 1, 12, 7, 0, 0, time.UTC), reg: &metrics.Registry{}, kube: fake.NewClientset()}
 	e.platform = dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
-		BoundSets: "DataSetList", Policies: "ExternalPointPolicyList", ClusterProcedures: "ClusterBackupProcedureList", Runtimes: "ClusterBackupRuntimeList",
+		BoundSets: "DataSetList", Policies: "ExternalPointPolicyList", ClusterProcedures: "ClusterBackupProcedureList", Runtimes: "ClusterBackupRuntimeList", Restores: "RestoreList",
 	}, append([]kruntime.Object{snapshotPolicy(), snapshotProcedure(), providerRuntime()}, objects...)...)
 	e.lister = &Lister{Kube: coordinatorAPI.Kube(e.kube), Platform: coordinatorAPI.Dynamic(e.platform), Namespace: listNamespace, Journal: testJournal,
 		PlatformImage: "registry.example.com/yoink@sha256:" + strings.Repeat("b", 64), Deadline: 10 * time.Minute, Resources: DefaultStepResources,
@@ -291,8 +291,8 @@ func TestAListingBecomesEachDataSetsStatus(t *testing.T) {
 	// the Job's outcome is recorded once
 	writes := len(e.platform.Actions())
 	e.pass()
-	if n := len(e.platform.Actions()) - writes; n > 2 { // the pass lists the policies and, for the series, the DataSets
-		t.Fatalf("%d further requests for a recorded Job", n-2)
+	if n := len(e.platform.Actions()) - writes; n > 3 { // the pass lists the policies and, for the series, the DataSets and the Restores
+		t.Fatalf("%d further requests for a recorded Job", n-3)
 	}
 }
 

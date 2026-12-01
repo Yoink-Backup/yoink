@@ -75,6 +75,20 @@ spec:
           annotations:
             summary: "External points of {{`{{ $labels.dataset }}`}} were removed before they expire"
             description: "Points left the listing before the time their maker said it removes them: someone deleted them by hand, or with a key that may. The DataSet's status.external.removedEarly counts them, and the policy's listing in the journal holds the points that remain."
+        - alert: YoinkExternalCopyUnreleased
+          expr: max by (dataset) (yoink_external_copies_unreleased) > 0
+          for: 30m
+          labels: {severity: warning}
+          annotations:
+            summary: "A restore of {{`{{ $labels.dataset }}`}} left a copy at the points' maker"
+            description: "A restore of an external point made a copy that is not released, which costs money and holds data. The DataSet's condition ExternalCopyUnreleased names the Restores, and each Restore's status.external.unreleased says why; a release that failed is tried again every 10 minutes."
+        - alert: YoinkExternalRestoreCredentialStale
+          expr: max by (source) (yoink_external_restore_credential_age_seconds) > 86400
+          for: 1h
+          labels: {severity: warning}
+          annotations:
+            summary: "The restore credential of policy {{`{{ $labels.source }}`}} has not changed for a day"
+            description: "The credential the restore and release steps run with may create and delete what the points' maker holds, so it is meant to be minted for each run or every few hours. The policy's condition RestoreCredentialFresh says whether it is within restoreMaxAge; beyond it no point of the policy restores."
 ---
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule

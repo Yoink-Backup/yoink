@@ -87,9 +87,21 @@ runs each ExternalPointPolicy's list Job there. You provide:
   environment variables the provider's tool reads. A read-only key is enough for listing. No data namespace holds it.
 - **The network policy.** Let the namespace's Pods reach the provider's API and nothing else. They need neither the
   cluster's API server nor any store.
+- **The restore credential**, to restore and test the points. A second Secret in that namespace per policy
+  (`spec.credentials.restoreSecretRef`), for the restore and release steps. It can create and delete what the provider
+  holds, so mint it short-lived: for each run or every few hours, with an expiry at its issuer, such as by a secret
+  generator of your secrets operator. Yoink! refuses to restore with a Secret that has not changed for longer than
+  `restoreMaxAge` (2h unless set), and the policy's condition `RestoreCredentialFresh` and
+  `yoink_external_restore_credential_age_seconds` say so. Without it the points are observed only.
+- **The verify steps' network path.** The verify Job runs in the same namespace and reads the copy over its private
+  endpoint. Your network policy for the namespace decides whether it reaches the copy: allow the private network the
+  restore steps attach the copy to, and nothing of your live stores.
+- **The store's credential for verify.** A ClusterBackupGrant and a ClusterBindingFormat that the procedure's
+  `externalPoints.verifyBinding` names. The coordinator copies the granted keys into the namespace for the verify Job
+  alone.
 - **The roles.** The coordinator's and the enrollment's roles gain the requests the listing makes
   (`internal/permissions/declared`); the enrollment reads the stores a policy selects whole, for the resource each
-  names.
+  names. For restores the coordinator and the restore admission also `get` the policies.
 
 ## Network isolation
 

@@ -153,6 +153,8 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 		lister := &coordinator.Lister{Kube: kube, Platform: platform, Namespace: *listNamespace, Journal: *journal, PlatformImage: *image,
 			Deadline: *listDeadline, Resources: coordinator.DefaultStepResources, Now: time.Now}
 		lister.Register(reg)
+		// and their restores: the procedure's restore, verify and release actions, in the same namespace
+		runner.External = lister
 		extras = append(extras, extraPass{"external points", lister.Pass})
 	} else {
 		log.Warn("no namespace for external points (--external-points-namespace): no ExternalPointPolicy's points are listed")
