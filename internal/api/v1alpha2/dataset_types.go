@@ -44,6 +44,8 @@ type DataSetList struct {
 // DataSetSpec is a part of the DataSet schema.
 // +kubebuilder:validation:XValidation:rule=`has(self.subjectRef) == has(self.procedureRef) && (!has(self.inputs) || has(self.subjectRef))`,message=`Bind a subject and procedure together before declaring inputs.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.subjectRef) || !(has(self.interval) || has(self.restoreTest))`,message=`A procedure-bound DataSet uses platform policy and procedure inputs.`
+// +kubebuilder:validation:XValidation:rule=`has(self.procedureRef) != has(self.source)`,message=`A DataSet binds a subject and a procedure, or names the source its points are observed at, never both.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.source) || (has(self.points) && self.points == 'External' && !has(self.interval) && !has(self.restoreTest) && !has(self.compression) && !has(self.quota))`,message=`A source observes points someone else makes: its DataSet's points are External, and it declares no interval, restore test, compression or quota.`
 type DataSetSpec struct {
 	// How the seal compresses this DataSet's points, within its tier's range; the procedure's, else the tier's default,
 	// when unset.
@@ -64,8 +66,10 @@ type DataSetSpec struct {
 	// +kubebuilder:default="Sealed"
 	// +optional
 	Points string `json:"points,omitempty"`
-	// +required
-	ProcedureRef DataSetProcedureRef `json:"procedureRef"`
+	// The procedure that runs the data set's steps, with its subject (subjectRef). A data set that is only observed
+	// (source) binds none.
+	// +optional
+	ProcedureRef DataSetProcedureRef `json:"procedureRef,omitzero"`
 	// The data set's own storage quota: the bytes the platform's repositories may hold of it, all copies at all sites.
 	// It applies beside the cluster's and the namespace's quotas (BackupQuota), never instead of them: the one with
 	// the least room binds, so an own quota allows nothing beyond the namespace's. No quota means no limit of its own.
@@ -73,8 +77,84 @@ type DataSetSpec struct {
 	Quota *StorageQuota `json:"quota,omitempty"`
 	// +optional
 	RestoreTest *DataSetRestoreTest `json:"restoreTest,omitempty"`
+	// Where an observed data set's points are found: the platform only reads there how old the newest is, and serves
+	// the data set's age and expected interval as it does a Sealed data set's. An observed data set has no procedure,
+	// so nothing of it is ever tested or restored.
+	// +optional
+	Source *DataSetSource `json:"source,omitempty"`
+	// +optional
+	SubjectRef SubjectReference `json:"subjectRef,omitzero"`
+}
+
+// DataSetSource is where an observed data set's points are found: exactly one kind of source.
+// +kubebuilder:validation:MinProperties=1
+// +kubebuilder:validation:MaxProperties=1
+type DataSetSource struct {
+	// The newest object under a prefix of a bucket.
+	// +optional
+	ObjectPrefix *DataSetSourceObjectPrefix `json:"objectPrefix,omitempty"`
+}
+
+// DataSetSourceObjectPrefix observes the objects under a prefix of a bucket: the data set's newest point is the newest
+// object there. The age reader lists the prefix with its own key of the named site, which the bucket's owner admits
+// for listing; it reads no object.
+type DataSetSourceObjectPrefix struct {
+	// The bucket and how to reach it.
 	// +required
-	SubjectRef SubjectReference `json:"subjectRef"`
+	Backend ObjectBucket `json:"backend"`
+	// How often a new object is expected: the data set's interval, which its age is judged against.
+	// +kubebuilder:validation:Pattern=`^[1-9][0-9]{0,5}(m|h|d)$`
+	// +required
+	ExpectedEvery string `json:"expectedEvery,omitempty"`
+	// The prefix the objects lie under. It may name the time's parts in UTC: %Y the year, %m the month, %d the day,
+	// %H the hour, and %% a percent sign. The reader lists the prefix of the current time and, where that holds no
+	// object, the one of the period before (the hour, day, month or year, whichever is the finest part named).
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=1024
+	// +kubebuilder:validation:Pattern=`^([^%]|%[YmdH%])+$`
+	// +required
+	Prefix string `json:"prefix,omitempty"`
+	// The BackupSite whose key the age reader lists the bucket with, and the location the data set's series carry.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	SiteRef string `json:"siteRef,omitempty"`
+}
+
+// ObjectBucket is a bucket of an object storage that is no repository of the platform's: which driver reaches it and
+// where.
+// +kubebuilder:validation:XValidation:rule=`self.driver == 's3' ? has(self.region) : true`,message=`The s3 driver signs for a region: name it.`
+// +kubebuilder:validation:XValidation:rule=`has(self.credential) && self.credential == 'accountKey' ? self.driver == 'azureBlob' : true`,message=`Only the azureBlob driver takes an account key.`
+// +kubebuilder:validation:XValidation:rule=`has(self.addressing) ? self.driver == 's3' : true`,message=`Only the s3 driver has an addressing style.`
+type ObjectBucket struct {
+	// How the s3 driver addresses the bucket: by path or by host name.
+	// +kubebuilder:validation:Enum="path";"virtualHosted"
+	// +optional
+	Addressing string `json:"addressing,omitempty"`
+	// The bucket (or container).
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	Bucket string `json:"bucket,omitempty"`
+	// The key the reader holds for the bucket: a client identity (identity, the default), or a key of the whole
+	// account (accountKey, azureBlob only).
+	// +kubebuilder:validation:Enum="identity";"accountKey"
+	// +optional
+	Credential string `json:"credential,omitempty"`
+	// The backend kind: s3, azureBlob or gcs.
+	// +kubebuilder:validation:Enum="s3";"azureBlob";"gcs"
+	// +required
+	Driver string `json:"driver,omitempty"`
+	// HTTPS origin of the object storage.
+	// +kubebuilder:validation:Pattern=`^https://([a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\])(:[0-9]{1,5})?$`
+	// +kubebuilder:validation:MaxLength=512
+	// +required
+	Endpoint string `json:"endpoint,omitempty"`
+	// The region the s3 driver signs requests for.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	// +optional
+	Region string `json:"region,omitempty"`
 }
 
 // ---
@@ -134,6 +214,10 @@ type DataSetStatus struct {
 	// Registration decisions from the enrollment controller. Execution checks the current policy and grants.
 	// +optional
 	Enrollment *DataSetEnrollment `json:"enrollment,omitempty"`
+	// What the platform observes of an External data set's points, which someone else makes: where they lie, how many
+	// there are, how old the newest is and what their maker's schedule says. Never a lock or a copy of the platform's.
+	// +optional
+	External *DataSetExternal `json:"external,omitempty"`
 	// +optional
 	Interval string `json:"interval,omitempty"`
 	// +optional
@@ -369,6 +453,72 @@ type DataSetRefusedRun struct {
 	// +kubebuilder:validation:MaxLength=1024
 	// +required
 	Message string `json:"message,omitempty"`
+}
+
+// DataSetExternal is what the platform observes of an External data set's points.
+type DataSetExternal struct {
+	// When the points were last listed with success.
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	LastListed string `json:"lastListed,omitempty"`
+	// Why the newest listing failed, in the listing's own words without an object key; unset after one that
+	// succeeded. What the status shows is the last successful listing's meanwhile.
+	// +kubebuilder:validation:MaxLength=1024
+	// +optional
+	ListError string `json:"listError,omitempty"`
+	// When the newest point was made.
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	Newest string `json:"newest,omitempty"`
+	// When the oldest point was made.
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	Oldest string `json:"oldest,omitempty"`
+	// How many points the listing holds.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	Points int64 `json:"points,omitempty"`
+	// How many points left the listing before the time their maker said they expire.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	RemovedEarly int64 `json:"removedEarly,omitempty"`
+	// What the points belong to at their maker's.
+	// +optional
+	Resource *DataSetExternalResource `json:"resource,omitempty"`
+	// The schedule the points' maker follows, as it reports it; the platform never sets it.
+	// +optional
+	Schedule *DataSetExternalSchedule `json:"schedule,omitempty"`
+	// The bytes the points' maker reports for the listed points together. They count toward no quota.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	StoredBytes int64 `json:"storedBytes,omitempty"`
+}
+
+// DataSetExternalResource is what an External data set's points belong to at their maker's.
+type DataSetExternalResource struct {
+	// The maker's name of the resource the points are of.
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	ID string `json:"id,omitempty"`
+	// Where the points lie, as their maker says: its region, or the site of an observed bucket.
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	Location string `json:"location,omitempty"`
+}
+
+// DataSetExternalSchedule is the schedule an External data set's points are made on, as their maker reports it.
+type DataSetExternalSchedule struct {
+	// Whether the maker's schedule is switched off.
+	// +optional
+	Disabled bool `json:"disabled,omitempty"`
+	// Between two points.
+	// +kubebuilder:validation:Pattern=`^[1-9][0-9]{0,5}(m|h|d)$`
+	// +optional
+	Every string `json:"every,omitempty"`
+	// How long the maker keeps a point.
+	// +kubebuilder:validation:Pattern=`^[1-9][0-9]{0,5}(m|h|d)$`
+	// +optional
+	Retention string `json:"retention,omitempty"`
 }
 
 // DataSetStorage is what the repositories hold of a data set and the quotas that apply to it.

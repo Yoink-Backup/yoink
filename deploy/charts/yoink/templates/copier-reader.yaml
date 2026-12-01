@@ -5,7 +5,8 @@ with a key of its own that they read before every use, so a rotation needs no re
 of the capture site's stores to the other copies of each plan with the COMPLIANCE lock of the copy's store, from its own
 write, so a copy carries the lock its retention requires whatever a writer in the cluster set. The reader serves
 yoink_newest_timestamp_seconds and yoink_interval_seconds per data set and site, and yoink_object_lock_wrong from the
-lock check of every new object (a HEAD, never a body).
+lock check of every new object (a HEAD, never a body). It also lists the DataSets (ClusterRole yoink-reader) for the
+External data sets it observes itself: the newest object under a bucket's prefix, listed with its key of the named site.
 */ -}}
 {{- if or .Values.copier.enabled .Values.reader.enabled }}
 ---
@@ -37,6 +38,25 @@ subjects:
   {{- if .Values.reader.enabled }}
   - { kind: ServiceAccount, name: backup-reader, namespace: {{ .Release.Namespace }} }
   {{- end }}
+{{- end }}
+{{- if .Values.reader.enabled }}
+---
+# the reader lists the DataSets for the External data sets it observes itself (spec.source); it writes nothing
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: yoink-reader
+  labels: {{- include "yoink.labels" . | nindent 4 }}
+rules: {{- include "yoink.rules.yoink-reader.cluster" . | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: yoink-reader
+  labels: {{- include "yoink.labels" . | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: yoink-reader }
+subjects:
+  - { kind: ServiceAccount, name: backup-reader, namespace: {{ .Release.Namespace }} }
 {{- end }}
 {{- with .Values.copier }}
 {{- if .enabled }}
@@ -124,7 +144,7 @@ spec:
         checksum/platform: {{ include "yoink.platformJson" $ | sha256sum | trunc 16 }}
     spec:
       serviceAccountName: backup-reader
-      # its token to read the placement (yoink-placement-read)
+      # its token to read the placement (yoink-placement-read) and the observed DataSets (yoink-reader)
       automountServiceAccountToken: true
       securityContext: {{- include "yoink.podSecurity" $ | nindent 8 }}
       containers:

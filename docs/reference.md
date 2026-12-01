@@ -454,6 +454,48 @@ stores through the placement. For each data set the reader also serves the sites
 platform.json), and how many failure domains hold a complete copy of its newest point (`yoink_point_domains`) against
 how many the plan requires (`yoink_required_domains`): an alert compares them without naming a site.
 
+### Observed data sets
+
+The reader also observes the External data sets that name a source (`spec.source`), which it finds by listing the
+DataSets (ClusterRole `yoink-reader`). Use one where something else writes on a schedule and you want its age
+judged like a backup's, such as a log archive's ingest. An observed data set has no procedure, so nothing of it is
+tested or restored, and it is no copy of any plan.
+
+```yaml
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: DataSet
+metadata:
+  name: <name>
+  namespace: <namespace>
+spec:
+  points: External
+  source:
+    objectPrefix:
+      siteRef: <site>                   # the BackupSite whose reader key lists the bucket; the series' location
+      backend:                          # as a BackupStore's backend, with the bucket's own name
+        driver: s3
+        endpoint: https://s3.<region>.example.com
+        region: <region>
+        bucket: <bucket>
+      prefix: "events/%Y/%m/%d/"        # %Y, %m, %d and %H are the current time's parts in UTC, %% a percent sign
+      expectedEvery: 30m                # the interval the age is judged against
+```
+
+On every poll the reader lists the prefix of the current time and takes the newest object's write time. Where that
+prefix holds no object, it lists the one of the period before (the hour, day, month or year before, by the finest
+part the prefix names), so the age does not turn unknown at a period's start. It serves
+`yoink_newest_timestamp_seconds` and `yoink_interval_seconds` (`expectedEvery`) with the labels `dataset`
+(`<namespace>/<name>`) and `location` (the site), and none of the plans' series. A data set without any object has an
+interval and no age.
+
+The reader lists with its own key of `siteRef` (`--key-dir`), never with a Secret of the data set's namespace, so
+the bucket's owner must admit that key for listing the prefix; the reader reads no object. A listing that fails keeps
+the age the last one found.
+
+The reader writes nothing. The coordinator records what it found in the DataSet's `status.external`: where the points
+lie (`resource.location`), when the newest was made (`newest`), when the prefix was last listed with success
+(`lastListed`) and why the newest listing failed (`listError`).
+
 From the same listings the reader measures what each repository holds of each data set, by `dataset`, `location` (the
 site) and `repository` (the `BackupStore`'s name); no series names a point:
 

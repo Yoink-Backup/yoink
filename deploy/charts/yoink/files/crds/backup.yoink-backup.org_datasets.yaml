@@ -134,6 +134,9 @@ spec:
                 - External
                 type: string
               procedureRef:
+                description: |-
+                  The procedure that runs the data set's steps, with its subject (subjectRef). A data set that is only observed
+                  (source) binds none.
                 properties:
                   kind:
                     enum:
@@ -194,6 +197,98 @@ spec:
                     maxItems: 32
                     type: array
                 type: object
+              source:
+                description: |-
+                  Where an observed data set's points are found: the platform only reads there how old the newest is, and serves
+                  the data set's age and expected interval as it does a Sealed data set's. An observed data set has no procedure,
+                  so nothing of it is ever tested or restored.
+                maxProperties: 1
+                minProperties: 1
+                properties:
+                  objectPrefix:
+                    description: The newest object under a prefix of a bucket.
+                    properties:
+                      backend:
+                        description: The bucket and how to reach it.
+                        properties:
+                          addressing:
+                            description: 'How the s3 driver addresses the bucket:
+                              by path or by host name.'
+                            enum:
+                            - path
+                            - virtualHosted
+                            type: string
+                          bucket:
+                            description: The bucket (or container).
+                            maxLength: 253
+                            minLength: 1
+                            type: string
+                          credential:
+                            description: |-
+                              The key the reader holds for the bucket: a client identity (identity, the default), or a key of the whole
+                              account (accountKey, azureBlob only).
+                            enum:
+                            - identity
+                            - accountKey
+                            type: string
+                          driver:
+                            description: 'The backend kind: s3, azureBlob or gcs.'
+                            enum:
+                            - s3
+                            - azureBlob
+                            - gcs
+                            type: string
+                          endpoint:
+                            description: HTTPS origin of the object storage.
+                            maxLength: 512
+                            pattern: ^https://([a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\])(:[0-9]{1,5})?$
+                            type: string
+                          region:
+                            description: The region the s3 driver signs requests for.
+                            maxLength: 128
+                            minLength: 1
+                            type: string
+                        required:
+                        - bucket
+                        - driver
+                        - endpoint
+                        type: object
+                        x-kubernetes-validations:
+                        - message: 'The s3 driver signs for a region: name it.'
+                          rule: 'self.driver == ''s3'' ? has(self.region) : true'
+                        - message: Only the azureBlob driver takes an account key.
+                          rule: 'has(self.credential) && self.credential == ''accountKey''
+                            ? self.driver == ''azureBlob'' : true'
+                        - message: Only the s3 driver has an addressing style.
+                          rule: 'has(self.addressing) ? self.driver == ''s3'' : true'
+                      expectedEvery:
+                        description: 'How often a new object is expected: the data
+                          set''s interval, which its age is judged against.'
+                        pattern: ^[1-9][0-9]{0,5}(m|h|d)$
+                        type: string
+                      prefix:
+                        description: |-
+                          The prefix the objects lie under. It may name the time's parts in UTC: %Y the year, %m the month, %d the day,
+                          %H the hour, and %% a percent sign. The reader lists the prefix of the current time and, where that holds no
+                          object, the one of the period before (the hour, day, month or year, whichever is the finest part named).
+                        maxLength: 1024
+                        minLength: 1
+                        pattern: ^([^%]|%[YmdH%])+$
+                        type: string
+                      siteRef:
+                        description: The BackupSite whose key the age reader lists
+                          the bucket with, and the location the data set's series
+                          carry.
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                    required:
+                    - backend
+                    - expectedEvery
+                    - prefix
+                    - siteRef
+                    type: object
+                type: object
               subjectRef:
                 properties:
                   apiVersion:
@@ -213,9 +308,6 @@ spec:
                 - kind
                 - name
                 type: object
-            required:
-            - procedureRef
-            - subjectRef
             type: object
             x-kubernetes-validations:
             - message: Bind a subject and procedure together before declaring inputs.
@@ -224,6 +316,15 @@ spec:
             - message: A procedure-bound DataSet uses platform policy and procedure
                 inputs.
               rule: '!has(self.subjectRef) || !(has(self.interval) || has(self.restoreTest))'
+            - message: A DataSet binds a subject and a procedure, or names the source
+                its points are observed at, never both.
+              rule: has(self.procedureRef) != has(self.source)
+            - message: 'A source observes points someone else makes: its DataSet''s
+                points are External, and it declares no interval, restore test, compression
+                or quota.'
+              rule: '!has(self.source) || (has(self.points) && self.points == ''External''
+                && !has(self.interval) && !has(self.restoreTest) && !has(self.compression)
+                && !has(self.quota))'
           status:
             properties:
               conditions:
@@ -292,6 +393,77 @@ spec:
                 required:
                 - observedGeneration
                 - state
+                type: object
+              external:
+                description: |-
+                  What the platform observes of an External data set's points, which someone else makes: where they lie, how many
+                  there are, how old the newest is and what their maker's schedule says. Never a lock or a copy of the platform's.
+                properties:
+                  lastListed:
+                    description: When the points were last listed with success.
+                    format: date-time
+                    type: string
+                  listError:
+                    description: |-
+                      Why the newest listing failed, in the listing's own words without an object key; unset after one that
+                      succeeded. What the status shows is the last successful listing's meanwhile.
+                    maxLength: 1024
+                    type: string
+                  newest:
+                    description: When the newest point was made.
+                    format: date-time
+                    type: string
+                  oldest:
+                    description: When the oldest point was made.
+                    format: date-time
+                    type: string
+                  points:
+                    description: How many points the listing holds.
+                    format: int64
+                    minimum: 0
+                    type: integer
+                  removedEarly:
+                    description: How many points left the listing before the time
+                      their maker said they expire.
+                    format: int64
+                    minimum: 0
+                    type: integer
+                  resource:
+                    description: What the points belong to at their maker's.
+                    properties:
+                      id:
+                        description: The maker's name of the resource the points are
+                          of.
+                        maxLength: 253
+                        type: string
+                      location:
+                        description: 'Where the points lie, as their maker says: its
+                          region, or the site of an observed bucket.'
+                        maxLength: 253
+                        type: string
+                    type: object
+                  schedule:
+                    description: The schedule the points' maker follows, as it reports
+                      it; the platform never sets it.
+                    properties:
+                      disabled:
+                        description: Whether the maker's schedule is switched off.
+                        type: boolean
+                      every:
+                        description: Between two points.
+                        pattern: ^[1-9][0-9]{0,5}(m|h|d)$
+                        type: string
+                      retention:
+                        description: How long the maker keeps a point.
+                        pattern: ^[1-9][0-9]{0,5}(m|h|d)$
+                        type: string
+                    type: object
+                  storedBytes:
+                    description: The bytes the points' maker reports for the listed
+                      points together. They count toward no quota.
+                    format: int64
+                    minimum: 0
+                    type: integer
                 type: object
               interval:
                 type: string

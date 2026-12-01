@@ -46,7 +46,8 @@ const (
 )
 
 // Storage turns the age reader's measurements into each DataSet's status.storage and each BackupQuota's status, serves
-// the quotas' metrics and says which data sets' captures an exceeded quota refuses.
+// the quotas' metrics and says which data sets' captures an exceeded quota refuses. It also records what the reader
+// observed of an External data set's source in the DataSet's status.external, since the reader writes nothing.
 //
 // A quota refuses only on a measurement no older than MaxAge: when the reader cannot measure, backups go on and the
 // alerts on stale sizes say so. Nothing is ever deleted.
@@ -249,6 +250,10 @@ func (s *Storage) Pass(ctx context.Context) error {
 		live[key] = ds
 		u := quota.Usage{Namespace: ds.GetNamespace(), Name: ds.GetName()}
 		if points, _, _ := unstructured.NestedString(ds.Object, "spec", "points"); points == ClassExternal {
+			// what the reader observed of the data set's source, which the reader cannot write itself
+			if f, observed := findings.External[key]; observed {
+				errs = append(errs, recordExternal(ctx, s.Platform, ds, observedStatus(f)))
+			}
 			// someone else's points count toward no quota; what the platform's repositories hold under the name does
 			st := &storageStatus{}
 			if location, bytes, ok := ExternalLocation(ds); ok {

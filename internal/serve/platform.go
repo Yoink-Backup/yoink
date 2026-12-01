@@ -179,7 +179,8 @@ func runReader(ctx context.Context, args []string, log *slog.Logger) error {
 		return err
 	}
 	reg := &metrics.Registry{}
-	r := &reader.Reader{Platform: p, Tolerance: *tolerance, Now: time.Now, Log: log, CopyBudget: time.Duration(p.CopyBudgetSeconds) * time.Second}
+	r := &reader.Reader{Platform: p, Tolerance: *tolerance, Now: time.Now, Log: log, CopyBudget: time.Duration(p.CopyBudgetSeconds) * time.Second,
+		Open: openStore(*keyDir)}
 	r.Register(reg)
 	// the controller reads the findings for the DataSets' locations and lock condition
 	if err := metricsServer(ctx, *listen, reg, log, map[string]http.Handler{api.FindingsPath: r.Handler()}); err != nil {
@@ -198,6 +199,14 @@ func runReader(ctx context.Context, args []string, log *slog.Logger) error {
 		}
 		if err != nil {
 			log.Error("the placement or the reader's keys", "error", err.Error())
+		}
+		// the observed data sets are read before every poll too; while they cannot be listed, the last ones are polled
+		sources, err := reader.Sources(ctx, dyn)
+		if err != nil {
+			log.Error("the observed data sets", "error", err.Error())
+		}
+		if sources != nil || err == nil {
+			r.Sources = sources
 		}
 		if len(r.Locations) == 0 {
 			// no placement read yet: the capture site is the one location known to be unread

@@ -180,6 +180,19 @@ type Findings struct {
 	// Unlisted are the locations with a repository the last poll could not list: what they show is an earlier poll's,
 	// and whatever came since is unread.
 	Unlisted []string `json:"unlisted,omitempty"`
+	// External is what the reader observed of each External data set (namespace/name) it lists the points of itself,
+	// such as the newest object under a bucket's prefix.
+	External map[string]ExternalFinding `json:"external,omitempty"`
+}
+
+// ExternalFinding is what the age reader observed of one External data set's points, which someone else makes: where
+// they lie, when the newest was made and when the reader last listed them with success. Error says why the newest
+// listing failed, "" when it succeeded; what the finding shows is then the last successful listing's.
+type ExternalFinding struct {
+	Location string    `json:"location"`
+	Newest   time.Time `json:"newest,omitzero"`
+	Listed   time.Time `json:"listed,omitzero"`
+	Error    string    `json:"error,omitempty"`
 }
 
 // VisiblePoint describes the newest published run visible in the location listing.
