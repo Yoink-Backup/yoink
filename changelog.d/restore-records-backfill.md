@@ -1,0 +1,1 @@
+- When the coordinator starts, it writes the record of every finished Restore that has none, in the order the restores ended, so the DataSets' `status.restores` and the restore series say how the newest restores went right after an upgrade, without waiting for the next restore test.

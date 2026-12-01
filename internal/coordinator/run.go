@@ -115,6 +115,9 @@ type Runner struct {
 	// logsMu guards keptLogs, the StepLogs keepLogs handled per running run (its UID).
 	logsMu   sync.Mutex
 	keptLogs map[string]map[string]bool
+	// recorded says that RecordFinished wrote the record of every Restore that ended before this Runner started;
+	// only the pass, one at a time, reads and writes it.
+	recorded bool
 }
 
 type runSpec struct {

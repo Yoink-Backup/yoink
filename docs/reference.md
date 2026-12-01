@@ -1615,7 +1615,9 @@ a rollout's health check can require a recent pass.
   The DataSet's `status.restores` shows the newest 10 in short (`restore`, `mode`, `requestedBy`, `reason`, `tier`,
   `finished`, `phase`, `point`, `seconds`, `dataAgeSeconds`, `copy`) and, when they are older than those, the newest
   restore test and the newest restore a person asked for; the console lists them on the data set's page under
-  **Finished restores**. No restore writes a record object into a repository.
+  **Finished restores**. No restore writes a record object into a repository. When the coordinator starts, it
+  writes the record of every finished Restore that has none, as one that ended under an earlier version, with the
+  time its outcome was recorded as its end and in the order the restores ended.
 - **Runtime files.** A runtime may add `files` to its image for every step that runs it (`mountPath`, `items`: each
   file's name and content, at most 64), mounted read-only and executable from the step's plan ConfigMap; the step runs
   only when they match its frozen document byte for byte. The mount path is absolute, outside the step runner's

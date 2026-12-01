@@ -365,6 +365,10 @@ func coordinatorPass(ctx context.Context, scheduler *coordinator.Scheduler, runn
 				}
 			}
 		}
+		// the Restores that ended before this coordinator kept a record of every restore get theirs, once
+		if err := runner.RecordFinished(ctx, restores.Items); err != nil {
+			log.Error("records of the finished restores failed", "error", err)
+		}
 	}
 	if runs != nil {
 		for i := range runs.Items {
