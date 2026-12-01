@@ -1,5 +1,5 @@
 // Package metrics serves the platform's few metrics in Prometheus's text format, with the standard library only. A
-// series' labels never carry an object key, a URL or data: data sets, locations and kinds of finding only.
+// series' labels never carry an object key, a URL or data: data sets, locations, repositories and kinds of finding only.
 package metrics
 
 import (

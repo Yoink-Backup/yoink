@@ -16,6 +16,7 @@ import (
 func GetOpenAPIDefinitions(ref common.ReferenceCallback) map[string]common.OpenAPIDefinition {
 	return map[string]common.OpenAPIDefinition{
 		"github.com/Yoink-Backup/yoink/internal/archive.PointCopy":         schema_Yoink_Backup_yoink_internal_archive_PointCopy(ref),
+		"github.com/Yoink-Backup/yoink/internal/archive.PointCopySize":     schema_Yoink_Backup_yoink_internal_archive_PointCopySize(ref),
 		"github.com/Yoink-Backup/yoink/internal/archive.PointDataSet":      schema_Yoink_Backup_yoink_internal_archive_PointDataSet(ref),
 		"github.com/Yoink-Backup/yoink/internal/archive.PointFile":         schema_Yoink_Backup_yoink_internal_archive_PointFile(ref),
 		"github.com/Yoink-Backup/yoink/internal/archive.PointMaker":        schema_Yoink_Backup_yoink_internal_archive_PointMaker(ref),
@@ -89,7 +90,7 @@ func schema_Yoink_Backup_yoink_internal_archive_PointCopy(ref common.ReferenceCa
 	return common.OpenAPIDefinition{
 		Schema: spec.Schema{
 			SchemaProps: spec.SchemaProps{
-				Description: "PointCopy is one copy of a point: the site and bucket of its store, its state there (repository.CopyVisible, CopyMissingParts or CopyUnverified) and until when the manifest is locked, absent when its lock could not be read.",
+				Description: "PointCopy is one copy of a point: the site and bucket of its store, its state there (repository.CopyVisible, CopyMissingParts or CopyUnverified), until when the manifest is locked, absent when its lock could not be read, and what the site holds for it, absent when that could not be measured: its manifest could not be read, or it references objects and the site's objects repository is not listed.",
 				Type:        []string{"object"},
 				Properties: map[string]spec.Schema{
 					"site": {
@@ -118,12 +119,62 @@ func schema_Yoink_Backup_yoink_internal_archive_PointCopy(ref common.ReferenceCa
 							Ref: ref(v1.Time{}.OpenAPIModelName()),
 						},
 					},
+					"size": {
+						SchemaProps: spec.SchemaProps{
+							Ref: ref("github.com/Yoink-Backup/yoink/internal/archive.PointCopySize"),
+						},
+					},
 				},
 				Required: []string{"site", "bucket", "state"},
 			},
 		},
 		Dependencies: []string{
-			v1.Time{}.OpenAPIModelName()},
+			"github.com/Yoink-Backup/yoink/internal/archive.PointCopySize", v1.Time{}.OpenAPIModelName()},
+	}
+}
+
+func schema_Yoink_Backup_yoink_internal_archive_PointCopySize(ref common.ReferenceCallback) common.OpenAPIDefinition {
+	return common.OpenAPIDefinition{
+		Schema: spec.Schema{
+			SchemaProps: spec.SchemaProps{
+				Description: "PointCopySize is what a site holds for one copy of a point, in bytes as stored (compressed and encrypted).",
+				Type:        []string{"object"},
+				Properties: map[string]spec.Schema{
+					"storedBytes": {
+						SchemaProps: spec.SchemaProps{
+							Description: "StoredBytes is everything the copy needs at the site: OwnBytes and ReferencedBytes.",
+							Default:     0,
+							Type:        []string{"integer"},
+							Format:      "int64",
+						},
+					},
+					"ownBytes": {
+						SchemaProps: spec.SchemaProps{
+							Description: "OwnBytes are the copy's own objects in the points repository (its parts, manifest, catalog and file list), which no other point shares.",
+							Default:     0,
+							Type:        []string{"integer"},
+							Format:      "int64",
+						},
+					},
+					"referencedBytes": {
+						SchemaProps: spec.SchemaProps{
+							Description: "ReferencedBytes are the objects the point references in the site's objects repository (chunks and object set objects), each counted in full, also where other points of the data set reference it too.",
+							Default:     0,
+							Type:        []string{"integer"},
+							Format:      "int64",
+						},
+					},
+					"uniqueBytes": {
+						SchemaProps: spec.SchemaProps{
+							Description: "UniqueBytes is OwnBytes plus the referenced objects that no other point of the data set at the site references: what the site holds for this point alone. Absent while a manifest of the data set there cannot be read.",
+							Type:        []string{"integer"},
+							Format:      "int64",
+						},
+					},
+				},
+				Required: []string{"storedBytes", "ownBytes", "referencedBytes"},
+			},
+		},
 	}
 }
 
@@ -485,6 +536,20 @@ func schema_Yoink_Backup_yoink_internal_archive_RecoveryPointSpec(ref common.Ref
 					"dataBytes": {
 						SchemaProps: spec.SchemaProps{
 							Description: "DataBytes are a procedure point's data bytes as captured: its files' (in the chunks it references) and its object sets' objects', the ones it reuses from earlier points included; 0 for a point that records none.",
+							Type:        []string{"integer"},
+							Format:      "int64",
+						},
+					},
+					"logicalBytes": {
+						SchemaProps: spec.SchemaProps{
+							Description: "LogicalBytes are the bytes the point captured, before compression and encryption: its payload's plaintext and the data bytes its payload only names (Size and DataBytes). It is what a restore of the point writes.",
+							Type:        []string{"integer"},
+							Format:      "int64",
+						},
+					},
+					"storedBytes": {
+						SchemaProps: spec.SchemaProps{
+							Description: "StoredBytes are the bytes the repositories hold for the point, summed over its copies that have a size: each copy's own objects and every object it references, compressed and encrypted. Points of one data set share referenced objects, so the points' stored bytes add up to more than their data set holds.",
 							Type:        []string{"integer"},
 							Format:      "int64",
 						},

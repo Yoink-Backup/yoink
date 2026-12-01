@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -169,6 +168,9 @@ type listing struct {
 
 	mu        sync.Mutex
 	manifests map[string]readManifest
+	// sizes measures the listing's copies; counted are the data sets whose manifests it has counted
+	sizes   *repository.SizeIndex
+	counted map[repository.DataSet]bool
 }
 
 type readManifest struct {
@@ -216,6 +218,40 @@ func (l *listing) counts(ctx context.Context, d repository.DataSet) (map[string]
 	return out, first
 }
 
+// count reads every manifest of the data set in the listing into its size index, once, so that a copy's unique bytes
+// leave out every object another point shares. A manifest that cannot be read leaves the data set's unique bytes
+// unknown.
+func (l *listing) count(ctx context.Context, d repository.DataSet) {
+	l.mu.Lock()
+	done := l.counted[d]
+	l.counted[d] = true
+	l.mu.Unlock()
+	if done {
+		return
+	}
+	runs := l.backups[d]
+	manifests := make([]*repository.Manifest, len(runs))
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, readers)
+	for i, b := range runs {
+		slots <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			if _, m, err := l.manifest(ctx, b); err == nil {
+				manifests[i] = m
+			}
+		})
+	}
+	wg.Wait()
+	for _, m := range manifests {
+		if m == nil {
+			l.sizes.Uncounted(d)
+			continue
+		}
+		l.sizes.Count(m)
+	}
+}
+
 // scan reads the points under a prefix of every repository that want takes (nil: every one), with their files if
 // asked.
 func (p *Points) scan(ctx context.Context, prefix string, want func(repository.Backup) bool, files bool) ([]RecoveryPoint, error) {
@@ -252,6 +288,7 @@ func (p *Points) scan(ctx context.Context, prefix string, want func(repository.B
 				l.stored[o.Key] = o
 			}
 		}
+		l.sizes, l.counted = repository.NewSizeIndex(l.objects, l.stored), map[repository.DataSet]bool{}
 		listings[i] = l
 		for d, backups := range l.backups {
 			for _, b := range backups {
@@ -263,6 +300,14 @@ func (p *Points) scan(ctx context.Context, prefix string, want func(repository.B
 					found[k] = make([]repository.Backup, len(p.Repositories))
 				}
 				found[k][i] = b
+			}
+		}
+	}
+	// every listing counts the manifests of each data set it reads a point of, before any point is measured
+	for k, copies := range found {
+		for i, b := range copies {
+			if b.Dir != "" {
+				listings[i].count(ctx, k.d)
 			}
 		}
 	}
@@ -313,6 +358,13 @@ func (p *Points) read(ctx context.Context, listings []*listing, copies []reposit
 			if manifest == nil {
 				facts, manifest, raw, dir = l, m, data, b.Dir
 			}
+			if size, ok := l.sizes.Copy(m, b.Dir); ok {
+				c.Size = &PointCopySize{StoredBytes: size.Stored(), OwnBytes: size.Own, ReferencedBytes: size.Referenced}
+				if size.UniqueKnown {
+					c.Size.UniqueBytes = &size.Unique
+				}
+				point.Spec.StoredBytes += size.Stored()
+			}
 		}
 		if info, err := l.client.Head(ctx, b.Dir+repository.ManifestName, ""); err == nil && !info.Lock.Until.IsZero() {
 			c.LockedUntil = &metav1.Time{Time: info.Lock.Until.UTC()}
@@ -330,7 +382,8 @@ func (p *Points) read(ctx context.Context, listings []*listing, copies []reposit
 	s := &point.Spec
 	point.Labels[LabelKind] = m.Kind
 	s.ID, s.Kind, s.Tier, s.Program, s.Engine, s.Size = repository.PointID(raw), m.Kind, m.Tier, m.Program, m.Engine, m.Payload.Size
-	s.DataBytes = checkBytes(m.Checks["chunkBytes"]) + checkBytes(m.Checks["objectBytes"])
+	s.LogicalBytes = m.LogicalBytes()
+	s.DataBytes = s.LogicalBytes - m.Payload.Size
 	s.Started, s.Finished = &metav1.Time{Time: m.Started.UTC()}, &metav1.Time{Time: m.Finished.UTC()}
 	point.CreationTimestamp = *s.Finished
 	if sum, err := base64.StdEncoding.DecodeString(m.Payload.SHA256); err == nil && len(sum) > 0 {
@@ -375,13 +428,4 @@ func registration(raw []byte) *PointRegistration {
 	ref, _, _ := unstructured.NestedStringMap(c.DataSet.Object, "spec", "subjectRef")
 	r.Subject = PointSubject{APIVersion: ref["apiVersion"], Kind: ref["kind"], Name: ref["name"]}
 	return r
-}
-
-// checkBytes is a manifest check's byte count, 0 when it has none or none that reads as one.
-func checkBytes(check string) int64 {
-	n, err := strconv.ParseInt(check, 10, 64)
-	if err != nil || n < 0 {
-		return 0
-	}
-	return n
 }

@@ -1,0 +1,1 @@
+- Every recovery point shows what it captured (`logicalBytes`) and what each copy holds at its site (`size`: stored, own, referenced and unique bytes), and the reader serves each data set's stored, logical and projected bytes per site and repository (`yoink_stored_bytes`, `yoink_logical_bytes`, `yoink_projected_stored_bytes`), with alerts on sizes nobody measures.

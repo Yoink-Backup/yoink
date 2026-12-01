@@ -262,3 +262,70 @@ func TestAPointShowsItsDataBytesBesideItsIndex(t *testing.T) {
 		t.Fatalf("a point that records no data bytes shows none: %d", old.Spec.DataBytes)
 	}
 }
+
+// Each copy says what its site holds for the point: its own objects, the objects it references in full, and the part
+// only it needs. Two points that share a chunk both count it as stored and neither as unique; a copy whose site's
+// objects repository is not listed has no size, and the point's total is the sum of the copies that have one.
+func TestACopyShowsItsStoredAndUniqueBytes(t *testing.T) {
+	points, srv, _ := archivetest.Points(t)
+	srv.AddBucket("objects-a", "region-a", 60, map[string][]string{archivetest.CatalogKey: {s3test.Get, s3test.List}})
+	points.Repositories[0].Objects = "objects-a"
+	d := repository.DataSet{Cluster: archivetest.Cluster, Namespace: "shop", Name: "orders"}
+	reference := func(bucket, run string, ids ...string) {
+		t.Helper()
+		dir, _ := d.BackupDir(run)
+		o := srv.Object(bucket, dir+repository.ManifestName)
+		m, err := repository.ReadManifest(o.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.References, m.ReferencePartCounts = ids, make([]int, len(ids))
+		for i := range ids {
+			m.ReferencePartCounts[i] = 1
+		}
+		body, _ := json.Marshal(m)
+		srv.Store(bucket, dir+repository.ManifestName, body, o.LastModified, nil)
+	}
+	object := func(id string, size int) {
+		key, _ := d.ObjectPartKey(repository.ObjectPartName(id, 0))
+		srv.Store("objects-a", key, make([]byte, size), time.Now(), nil)
+	}
+	first := archivetest.Point{Namespace: "shop", DataSet: "orders", Run: "20261127t040000z", Kind: "procedure", DataSetUID: "u", Backup: "a",
+		Checks: map[string]string{"chunkBytes": "5000"}}
+	second := archivetest.Point{Namespace: "shop", DataSet: "orders", Run: "20261128t040000z", Kind: "procedure", DataSetUID: "u", Backup: "b"}
+	archivetest.Seed(t, srv, archivetest.PointsA, first)
+	archivetest.Seed(t, srv, archivetest.PointsB, first)
+	archivetest.Seed(t, srv, archivetest.PointsA, second)
+	base, delta1, delta2 := repository.NewObjectID(), repository.NewObjectID(), repository.NewObjectID()
+	object(base, 1000)
+	object(delta1, 40)
+	object(delta2, 60)
+	reference(archivetest.PointsA, first.Run, base, delta1)
+	reference(archivetest.PointsB, first.Run, base, delta1)
+	reference(archivetest.PointsA, second.Run, base, delta2)
+
+	list, err := points.List(context.Background(), "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := byName(list)["orders."+first.Run].Spec
+	a, b := got.Copies[0], got.Copies[1]
+	if a.Size == nil || a.Size.ReferencedBytes != 1040 || a.Size.UniqueBytes == nil || *a.Size.UniqueBytes != a.Size.OwnBytes+40 ||
+		a.Size.StoredBytes != a.Size.OwnBytes+1040 || a.Size.OwnBytes == 0 {
+		t.Fatalf("region-a: %+v", a.Size)
+	}
+	if b.Size != nil {
+		t.Fatalf("region-b has no objects repository listed, so no size: %+v", b.Size)
+	}
+	if got.StoredBytes != a.Size.StoredBytes || got.LogicalBytes != 4096+5000 {
+		t.Fatalf("stored %d, logical %d", got.StoredBytes, got.LogicalBytes)
+	}
+	// a get of one point still counts the data set's other points' references
+	one, err := points.Get(context.Background(), "shop", "orders."+second.Run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if size := one.Spec.Copies[0].Size; size == nil || size.ReferencedBytes != 1060 || *size.UniqueBytes != size.OwnBytes+60 {
+		t.Fatalf("a get: %+v", size)
+	}
+}

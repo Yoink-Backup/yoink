@@ -88,6 +88,20 @@ zone, whose private half lies only in your escrow, and the namespace's key, whic
 restore tests. A **repository** is a bucket of one site and one retention class; it is its own catalog, so one program
 finds and restores a point from the bucket alone.
 
+## How much is stored
+
+Every recovery point has two sizes. Its **logical** size is what it captured, before compression and encryption: what
+a restore of it writes. Its **stored** size is what the repositories hold for it, per copy and site: the copy's own
+objects and every object it references.
+
+!!! note
+    The points of one data set share chunks, and a point's stored size counts the chunks it shares in full. So the
+    points' stored sizes add up to more than their data set holds. A copy's **unique** size counts only what no other
+    point of the data set at that site references: what the site holds for that point alone.
+
+What a data set holds is therefore measured on its own, never summed from its points: the reader counts every object
+of the data set in each repository, per site.
+
 ## How a backup is tested and restored
 
 A **Restore** asks for one recovery point of one DataSet, in one mode:

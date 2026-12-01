@@ -63,6 +63,13 @@ type RecoveryPointSpec struct {
 	// DataBytes are a procedure point's data bytes as captured: its files' (in the chunks it references) and its object
 	// sets' objects', the ones it reuses from earlier points included; 0 for a point that records none.
 	DataBytes int64 `json:"dataBytes,omitempty"`
+	// LogicalBytes are the bytes the point captured, before compression and encryption: its payload's plaintext and
+	// the data bytes its payload only names (Size and DataBytes). It is what a restore of the point writes.
+	LogicalBytes int64 `json:"logicalBytes,omitempty"`
+	// StoredBytes are the bytes the repositories hold for the point, summed over its copies that have a size: each
+	// copy's own objects and every object it references, compressed and encrypted. Points of one data set share
+	// referenced objects, so the points' stored bytes add up to more than their data set holds.
+	StoredBytes int64 `json:"storedBytes,omitempty"`
 	// MadeBy is the run that made the point, where the manifest records it: the Backup of a procedure point.
 	MadeBy *PointMaker `json:"madeBy,omitempty"`
 	// Copies are the point's copies, one per repository whose listing holds its manifest.
@@ -101,13 +108,32 @@ type PointMaker struct {
 }
 
 // PointCopy is one copy of a point: the site and bucket of its store, its state there (repository.CopyVisible,
-// CopyMissingParts or CopyUnverified) and until when the manifest is locked, absent when its lock could not be read.
+// CopyMissingParts or CopyUnverified), until when the manifest is locked, absent when its lock could not be read, and
+// what the site holds for it, absent when that could not be measured: its manifest could not be read, or it
+// references objects and the site's objects repository is not listed.
 // +k8s:openapi-gen=true
 type PointCopy struct {
-	Site        string       `json:"site"`
-	Bucket      string       `json:"bucket"`
-	State       string       `json:"state"`
-	LockedUntil *metav1.Time `json:"lockedUntil,omitempty"`
+	Site        string         `json:"site"`
+	Bucket      string         `json:"bucket"`
+	State       string         `json:"state"`
+	LockedUntil *metav1.Time   `json:"lockedUntil,omitempty"`
+	Size        *PointCopySize `json:"size,omitempty"`
+}
+
+// PointCopySize is what a site holds for one copy of a point, in bytes as stored (compressed and encrypted).
+// +k8s:openapi-gen=true
+type PointCopySize struct {
+	// StoredBytes is everything the copy needs at the site: OwnBytes and ReferencedBytes.
+	StoredBytes int64 `json:"storedBytes"`
+	// OwnBytes are the copy's own objects in the points repository (its parts, manifest, catalog and file list), which
+	// no other point shares.
+	OwnBytes int64 `json:"ownBytes"`
+	// ReferencedBytes are the objects the point references in the site's objects repository (chunks and object set
+	// objects), each counted in full, also where other points of the data set reference it too.
+	ReferencedBytes int64 `json:"referencedBytes"`
+	// UniqueBytes is OwnBytes plus the referenced objects that no other point of the data set at the site references:
+	// what the site holds for this point alone. Absent while a manifest of the data set there cannot be read.
+	UniqueBytes *int64 `json:"uniqueBytes,omitempty"`
 }
 
 // PointFile is one file of a point as its file list records it: its path, length and SHA-256 (sha256:<hex>).
@@ -176,6 +202,14 @@ func (p *RecoveryPoint) DeepCopy() *RecoveryPoint {
 		s.Copies = make([]PointCopy, len(p.Spec.Copies))
 		for i, c := range p.Spec.Copies {
 			c.LockedUntil = c.LockedUntil.DeepCopy()
+			if c.Size != nil {
+				size := *c.Size
+				if size.UniqueBytes != nil {
+					unique := *size.UniqueBytes
+					size.UniqueBytes = &unique
+				}
+				c.Size = &size
+			}
 			s.Copies[i] = c
 		}
 	}
