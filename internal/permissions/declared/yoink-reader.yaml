@@ -1,0 +1,5 @@
+# The age reader's own requests beside the placement's (yoink-placement-read): a list of the DataSets, among which it
+# finds the External data sets it observes itself (spec.source). It writes nothing: the coordinator records what it
+# found. internal/reader's tests of Sources record its requests.
+cluster:
+  - {apiGroups: [backup.yoink-backup.org], resources: [datasets], verbs: [list]}

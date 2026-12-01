@@ -33,6 +33,12 @@ retains such points, and they hold no lock of the platform's.
     An External DataSet is no backup of record. It registers no protection of its store and counts as no copy of any
     plan: only the store's Sealed DataSet does. A DataSet stays Sealed or External for good.
 
+An External DataSet that is only **observed** names a `spec.source` instead of a subject and a procedure. Yoink! then
+reads how old the newest point there is and serves the data set's age against the interval you expect, so the alert
+that judges your backups' age judges it too. Nothing of an observed data set is tested or restored. The one source so
+far is `objectPrefix`, the newest object under a prefix of a bucket (see the
+[reference](reference.md#observed-data-sets)).
+
 **Enrollment** (`yoink enrollment`) reads the admins' `BackupEnrollmentPolicy` objects, finds matching stores through
 the metadata API and registers each as a DataSet. The tier comes from the store's own `yoink-backup.org/tier`
 annotation, else its namespace's, else the policy's cluster default. A value that names no tier leaves the DataSet

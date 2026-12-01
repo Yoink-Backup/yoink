@@ -1,0 +1,199 @@
+package reader
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/dynamic"
+
+	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/backend"
+	"github.com/Yoink-Backup/yoink/internal/placement"
+)
+
+// Source is one External data set the reader observes itself (a DataSet's spec.source.objectPrefix): the objects
+// under a prefix of a bucket that is no repository of the platform's. Its newest object is the data set's newest
+// point. The reader lists the prefix with its own key of the site and reads no object.
+type Source struct {
+	DataSet string // namespace/name
+	Site    string // whose key lists the bucket; the series' location
+	Bucket  backend.Spec
+	// Prefix may name the time's parts in UTC (%Y, %m, %d, %H, and %% for a percent sign).
+	Prefix string
+	// Every is how often a new object is expected: the data set's interval.
+	Every time.Duration
+}
+
+// Sources are the cluster's DataSets with an objectPrefix source. A DataSet whose source cannot be followed is named
+// in the error and left out; the others are returned beside it.
+func Sources(ctx context.Context, client dynamic.Interface) ([]Source, error) {
+	sets, err := client.Resource(api.DataSets).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list DataSets: %w", err)
+	}
+	var out []Source
+	var errs []error
+	for _, ds := range sets.Items {
+		var spec struct {
+			Points string `json:"points"`
+			Source struct {
+				ObjectPrefix *struct {
+					SiteRef       string `json:"siteRef"`
+					Prefix        string `json:"prefix"`
+					ExpectedEvery string `json:"expectedEvery"`
+					Backend       struct {
+						Driver     string `json:"driver"`
+						Endpoint   string `json:"endpoint"`
+						Region     string `json:"region"`
+						Addressing string `json:"addressing"`
+						Bucket     string `json:"bucket"`
+						Credential string `json:"credential"`
+					} `json:"backend"`
+				} `json:"objectPrefix"`
+			} `json:"source"`
+		}
+		name := ds.GetNamespace() + "/" + ds.GetName()
+		if err := api.Decode(ds.Object, &spec, "spec"); err != nil {
+			errs = append(errs, fmt.Errorf("DataSet %s: %w", name, err))
+			continue
+		}
+		o := spec.Source.ObjectPrefix
+		if spec.Points != api.PointsExternal || o == nil {
+			continue
+		}
+		every, err := api.ParseCadence(o.ExpectedEvery)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("DataSet %s: expectedEvery: %w", name, err))
+			continue
+		}
+		if _, err := expand(o.Prefix, time.Time{}); err != nil {
+			errs = append(errs, fmt.Errorf("DataSet %s: %w", name, err))
+			continue
+		}
+		out = append(out, Source{DataSet: name, Site: o.SiteRef, Prefix: o.Prefix, Every: every, Bucket: backend.Spec{
+			Driver: o.Backend.Driver, Endpoint: o.Backend.Endpoint, Region: o.Backend.Region, PathStyle: o.Backend.Addressing == "path",
+			Bucket: o.Backend.Bucket, AccountKey: o.Backend.Credential == "accountKey"}})
+	}
+	return out, errors.Join(errs...)
+}
+
+// expand is a prefix at a time: %Y, %m, %d and %H are the time's year, month, day and hour in UTC, %% a percent sign.
+func expand(prefix string, t time.Time) (string, error) {
+	t = t.UTC()
+	var b strings.Builder
+	for i := 0; i < len(prefix); i++ {
+		if prefix[i] != '%' {
+			b.WriteByte(prefix[i])
+			continue
+		}
+		i++
+		if i == len(prefix) {
+			return "", errors.New("the prefix ends in a single %")
+		}
+		switch prefix[i] {
+		case 'Y':
+			fmt.Fprintf(&b, "%04d", t.Year())
+		case 'm':
+			fmt.Fprintf(&b, "%02d", int(t.Month()))
+		case 'd':
+			fmt.Fprintf(&b, "%02d", t.Day())
+		case 'H':
+			fmt.Fprintf(&b, "%02d", t.Hour())
+		case '%':
+			b.WriteByte('%')
+		default:
+			return "", fmt.Errorf("the prefix names %%%c, which is no part of the time it knows (%%Y, %%m, %%d, %%H, %%%%)", prefix[i])
+		}
+	}
+	return b.String(), nil
+}
+
+// periodBefore is a time in the period before t's, by the finest part of the time the prefix names: the hour, the
+// day, the month or the year before; false for a prefix that names none.
+func periodBefore(prefix string, t time.Time) (time.Time, bool) {
+	t = t.UTC()
+	parts := strings.ReplaceAll(prefix, "%%", "")
+	switch {
+	case strings.Contains(parts, "%H"):
+		return t.Add(-time.Hour), true
+	case strings.Contains(parts, "%d"):
+		return t.AddDate(0, 0, -1), true
+	case strings.Contains(parts, "%m"):
+		return time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, 0, -1), true
+	case strings.Contains(parts, "%Y"):
+		return time.Date(t.Year(), 1, 1, 0, 0, 0, 0, time.UTC).AddDate(0, 0, -1), true
+	}
+	return time.Time{}, false
+}
+
+// newestUnder is when the newest object under the source's prefix was written: the prefix of now, or where that holds
+// no object the one of the period before. Zero when neither holds one.
+func (r *Reader) newestUnder(ctx context.Context, s Source) (time.Time, error) {
+	if r.Open == nil {
+		return time.Time{}, errors.New("the reader opens no observed bucket")
+	}
+	client, err := r.Open(s.Site, placement.Store{Name: s.DataSet, Spec: s.Bucket})
+	if err != nil {
+		return time.Time{}, err
+	}
+	now := r.Now()
+	times := []time.Time{now}
+	if before, ok := periodBefore(s.Prefix, now); ok {
+		times = append(times, before)
+	}
+	var newest time.Time
+	for _, t := range times {
+		prefix, err := expand(s.Prefix, t)
+		if err != nil {
+			return time.Time{}, err
+		}
+		objects, err := client.List(ctx, prefix)
+		if err != nil {
+			return time.Time{}, err
+		}
+		for _, o := range objects {
+			if o.LastModified.After(newest) {
+				newest = o.LastModified
+			}
+		}
+		if len(objects) > 0 {
+			break
+		}
+	}
+	return newest.UTC(), nil
+}
+
+// pollSources lists every observed data set's prefix once, side by side, and returns what it found by data set. A
+// listing that fails keeps what the last one found and says why it failed: an unread prefix is neither fresher nor
+// emptier than it was.
+func (r *Reader) pollSources(ctx context.Context) map[string]api.ExternalFinding {
+	found := make([]api.ExternalFinding, len(r.Sources))
+	var wg sync.WaitGroup
+	for i, s := range r.Sources {
+		wg.Go(func() {
+			f := api.ExternalFinding{Location: s.Site}
+			newest, err := r.newestUnder(ctx, s)
+			if err != nil {
+				r.Log.Warn("list failed", "dataSet", s.DataSet, "location", s.Site, "error", err.Error())
+				if last, ok := r.external[s.DataSet]; ok && last.Location == s.Site {
+					f = last
+				}
+				f.Error = err.Error()
+			} else {
+				f.Newest, f.Listed = newest, r.Now().UTC()
+			}
+			found[i] = f
+		})
+	}
+	wg.Wait()
+	out := map[string]api.ExternalFinding{}
+	for i, s := range r.Sources {
+		out[s.DataSet] = found[i]
+	}
+	return out
+}

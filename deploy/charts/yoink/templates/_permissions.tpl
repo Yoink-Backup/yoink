@@ -504,6 +504,23 @@ rewrites this file. */ -}}
 []
 {{- end -}}
 
+{{- define "yoink.rules.yoink-reader.cluster" -}}
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - datasets
+  verbs:
+  - list
+{{- end -}}
+
+{{- define "yoink.rules.yoink-reader.namespace" -}}
+[]
+{{- end -}}
+
+{{- define "yoink.rules.yoink-reader.subjects" -}}
+[]
+{{- end -}}
+
 {{- define "yoink.rules.yoink-restore-admission.cluster" -}}
 - apiGroups:
   - backup.yoink-backup.org

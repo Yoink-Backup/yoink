@@ -229,3 +229,39 @@ spec:
 		})
 	}
 }
+
+// An observed DataSet names a source instead of a subject and a procedure: its points are External, and it declares
+// nothing a procedure's runs would use, since nothing of it is captured, tested or restored.
+func TestAnObservedDataSetNamesASourceAndNothingOfAProcedure(t *testing.T) {
+	v, s := validator(t, "backup.yoink-backup.org_datasets.yaml")
+	const source = `
+  source:
+    objectPrefix:
+      siteRef: region-a
+      backend: {driver: s3, endpoint: "https://s3.region-a.example.com", region: region-a, bucket: events}
+      prefix: "events/%Y/%m/%d/"
+      expectedEvery: 30m
+`
+	const bound = `
+  subjectRef: {apiVersion: example.com/v1, kind: Database, name: orders}
+  procedureRef: {kind: ClusterBackupProcedure, name: database}
+`
+	for name, c := range map[string]struct{ spec, refused string }{
+		"a source with External points":    {"  points: External" + source, ""},
+		"a subject and a procedure":        {"  points: Sealed" + bound, ""},
+		"a source beside a procedure":      {"  points: External" + bound + source, "never both"},
+		"neither a source nor a procedure": {"  points: External\n", "never both"},
+		"a source with Sealed points":      {"  points: Sealed" + source, "its DataSet's points are External"},
+		"a source without points":          {strings.TrimPrefix(source, "\n"), "its DataSet's points are External"},
+		"a source with a restore test":     {"  points: External\n  restoreTest: {interval: 24h}" + source, "its DataSet's points are External"},
+		"a source with a quota":            {"  points: External\n  quota: {storedBytes: 1Gi}" + source, "its DataSet's points are External"},
+		"an s3 source without a region":    {"  points: External" + strings.Replace(source, "region: region-a, ", "", 1), "name it"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := validate(t, v, s, "apiVersion: backup.yoink-backup.org/v1alpha2\nkind: DataSet\nmetadata: {name: orders, namespace: shop}\nspec:\n"+c.spec)
+			if (c.refused == "") != (got == "") || !strings.Contains(got, c.refused) {
+				t.Fatalf("want %q, got %q", c.refused, got)
+			}
+		})
+	}
+}

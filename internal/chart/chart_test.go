@@ -171,6 +171,17 @@ func TestTheRolesGrantTheDeclaredRules(t *testing.T) {
 	if verbs := dig(read, "rules", 0, "verbs"); !slices.Equal(verbs.([]any), []any{"list"}) {
 		t.Fatalf("yoink-placement-read verbs %v", verbs)
 	}
+	// the age reader alone lists the DataSets, for the External data sets it observes itself, and writes nothing
+	objects := render(t)
+	reader := named(t, objects, "ClusterRole", "yoink-reader")
+	if rules := dig(reader, "rules").([]any); len(rules) != 1 || !slices.Equal(dig(reader, "rules", 0, "resources").([]any), []any{"datasets"}) ||
+		!slices.Equal(dig(reader, "rules", 0, "verbs").([]any), []any{"list"}) {
+		t.Fatalf("yoink-reader rules %v", rules)
+	}
+	subjects, _ := dig(named(t, objects, "ClusterRoleBinding", "yoink-reader"), "subjects").([]any)
+	if len(subjects) != 1 || dig(subjects[0].(map[string]any), "name") != "backup-reader" {
+		t.Fatalf("yoink-reader subjects %v", subjects)
+	}
 }
 
 // The coordinator may request API server tokens only of the ServiceAccounts the platform names, and of none without
@@ -247,8 +258,9 @@ func TestAnEmptyIsolationListFails(t *testing.T) {
 }
 
 // TestTheCRDsAdvertiseOnlyWhatARequestCanUse: a DataSet binds a subject and a procedure and a Restore names a DataSet,
-// so the earlier engine's declared kinds (kind, source) are no DataSet field, a Restore's kind lists no kinds to choose,
-// and no value brings them back.
+// so the earlier engine's declared kinds (kind, and a source of a URL and a project) are no DataSet field, a Restore's
+// kind lists no kinds to choose, and no value brings them back. A DataSet's source is where an observed data set's
+// points are found, nothing a worker reads.
 func TestTheCRDsAdvertiseOnlyWhatARequestCanUse(t *testing.T) {
 	values := filepath.Join(t.TempDir(), "values.yaml")
 	legacy := "admission: {kinds: {tofu-state: {dataSet: true, external: true}, postgres: {store: {group: example.com, resource: databases}, modes: [drill]}}}"
@@ -262,10 +274,11 @@ func TestTheCRDsAdvertiseOnlyWhatARequestCanUse(t *testing.T) {
 		return s
 	}
 	dataSet := spec("datasets")
-	for _, field := range []string{"kind", "source"} {
-		if dig(dataSet, "properties", field) != nil {
-			t.Errorf("the DataSet schema offers %s, which no procedure-bound DataSet may set", field)
-		}
+	if dig(dataSet, "properties", "kind") != nil {
+		t.Errorf("the DataSet schema offers kind, which no procedure-bound DataSet may set")
+	}
+	if kinds, _ := dig(dataSet, "properties", "source", "properties").(map[string]any); len(kinds) != 1 || kinds["objectPrefix"] == nil {
+		t.Errorf("the DataSet schema offers the sources %v, not the observed objectPrefix alone", kinds)
 	}
 	if enum := dig(spec("restores"), "properties", "kind", "enum"); enum != nil {
 		t.Errorf("the Restore schema offers the kinds %v, which no Restore of a DataSet may name", enum)

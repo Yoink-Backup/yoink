@@ -75,6 +75,10 @@ type Reader struct {
 	CopyBudget time.Duration
 	// Growth is how far back a data set's recent growth is measured for its projected size; zero is GrowthWindow
 	Growth time.Duration
+	// Sources are the External data sets the reader observes itself, and Open opens a source's bucket with the reader's
+	// key of its site; neither a plan's copy nor a repository
+	Sources []Source
+	Open    func(site string, st placement.Store) (store.Store, error)
 
 	newest, interval, wrong, up, polled, visible            *metrics.Family
 	planned, delayBudget, pointDomains, requiredDomains     *metrics.Family
@@ -86,9 +90,10 @@ type Reader struct {
 	cache     sync.Mutex
 	checked   map[string]string // location/bucket/key => the deviation found ("" none); an expired object is forgotten
 	manifests map[string]cachedManifest
-	records   map[string]*restoreRecord // location/bucket/key => a record's measurements, read once (records never change)
-	served    map[string]*restoreRecord // location|data set|type => the measurements served last, kept while a newer is unread
-	last      map[string]*bucketPoll    // location/bucket => what its last listing showed
+	records   map[string]*restoreRecord      // location/bucket/key => a record's measurements, read once (records never change)
+	served    map[string]*restoreRecord      // location|data set|type => the measurements served last, kept while a newer is unread
+	last      map[string]*bucketPoll         // location/bucket => what its last listing showed
+	external  map[string]api.ExternalFinding // data set => what the last poll observed of its source
 
 	found    sync.RWMutex
 	findings api.Findings // what the last poll found, for the controller
@@ -100,7 +105,8 @@ type Reader struct {
 func (r *Reader) Findings() api.Findings {
 	r.found.RLock()
 	defer r.found.RUnlock()
-	out := api.Findings{Polled: r.findings.Polled, DataSets: map[string]map[string]api.Finding{}, Unlisted: slices.Clone(r.findings.Unlisted)}
+	out := api.Findings{Polled: r.findings.Polled, DataSets: map[string]map[string]api.Finding{}, Unlisted: slices.Clone(r.findings.Unlisted),
+		External: maps.Clone(r.findings.External)}
 	for ds, locations := range r.findings.DataSets {
 		out.DataSets[ds] = map[string]api.Finding{}
 		for l, f := range locations {
@@ -376,10 +382,23 @@ func (r *Reader) Poll(ctx context.Context) {
 			delete(r.manifests, id)
 		}
 	}
+	r.external = r.pollSources(ctx)
 	r.keepFindings(newestValues, newestRuns, wrongCounts, unread, unlisted, latest, r.serveSizes(sizes, measured))
 	r.served = restores
 	r.serveRestores(restores)
 	if r.newest != nil {
+		r.servePlans(newestValues, newestRuns, tiers)
+		// an observed data set's age and interval are served as a Sealed one's, after the plans: it is no copy of any
+		for ds, f := range r.external {
+			k := f.Location + "|" + ds
+			newestLabels[k] = map[string]string{"dataset": ds, "location": f.Location}
+			if !f.Newest.IsZero() {
+				newestValues[k] = float64(f.Newest.Unix())
+			}
+		}
+		for _, s := range r.Sources {
+			intervalValues[s.Site+"|"+s.DataSet] = s.Every.Seconds()
+		}
 		r.newest.Replace(newestValues, newestLabels)
 		values := map[string]float64{}
 		labels := map[string]map[string]string{}
@@ -403,7 +422,6 @@ func (r *Reader) Poll(ctx context.Context) {
 		}
 		r.interval.Replace(intervalValues, intervalLabels)
 		r.wrong.Replace(wrongCounts, wrongLabels)
-		r.servePlans(newestValues, newestRuns, tiers)
 	}
 }
 
@@ -473,7 +491,7 @@ func (r *Reader) servePlans(newest map[string]float64, runs, tiers map[string]st
 // keepFindings turns a poll's values, keyed location|data set (newest, unread) and location|data set|kind (wrong), and
 // the locations it could not list into the Findings the controller reads.
 func (r *Reader) keepFindings(newest map[string]float64, runs map[string]string, wrong map[string]float64, unread map[string]int64, unlisted []string, latest map[string]api.VisiblePoint, sizes map[string]map[string][]api.RepositorySize) {
-	f := api.Findings{Polled: r.Now().UTC(), DataSets: map[string]map[string]api.Finding{}, Unlisted: unlisted}
+	f := api.Findings{Polled: r.Now().UTC(), DataSets: map[string]map[string]api.Finding{}, Unlisted: unlisted, External: maps.Clone(r.external)}
 	at := func(location, ds string) api.Finding {
 		if f.DataSets[ds] == nil {
 			f.DataSets[ds] = map[string]api.Finding{}
