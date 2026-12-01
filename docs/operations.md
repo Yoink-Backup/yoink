@@ -29,6 +29,10 @@ yoink check-deployment --image ghcr.io/yoink-backup/yoink@sha256:<digest> render
 an image that do not fit are caught before they run. Each image carries the roles its build needs at
 `/permissions.yaml` (`yoink permissions` prints the same).
 
+The notebook program is the same binary: install it with `go install github.com/Yoink-Backup/yoink/cmd/yoink@<version>`,
+build it from source (`python3 scripts/build_release.py --only <os>/<arch>`) or copy `/yoink` out of the image. `yoink version` prints its version, the system it was built for and the newest
+backup format it reads, without a network call.
+
 !!! note
     Upgrades keep every existing point restorable: a newer program reads every older backup format, and a backup in a
     newer format only gets a warning.
@@ -119,6 +123,10 @@ yoink restore <namespace>/<data set> --cluster <cluster> --mode beside --request
 
 Choose a point from the console's **Recovery points** or `kubectl get recoverypoints -n <namespace>`. Reuse
 `--request-name` when you retry. Switching the app to the restored data is your change, never the platform's.
+
+The program connects with your own kubeconfig: `--kubeconfig`, else `$YOINK_KUBE_DIR/<cluster>.yaml` if that file
+exists, else `$KUBECONFIG` or `~/.kube/config` with `--context`, else the context `$YOINK_KUBE_CONTEXT` names with
+`{cluster}` replaced by the cluster's name, else the context `<cluster>`.
 
 !!! warning
     A restore beside puts restored data where the namespace's apps can reach it. It is refused for kinds whose restore
