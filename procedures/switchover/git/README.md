@@ -60,3 +60,10 @@ when someone changed the file after the run, because putting the old content bac
 !!! note
     The action never touches the manager's objects. When the manager does not apply the commit in time, the run fails
     with what the object reports; a resumed run finds the commit with `check` and waits again.
+
+!!! note
+    Without a webhook from the Git server, Argo CD notices a commit only when it next resolves the branch: after its
+    reconciliation timeout (`timeout.reconciliation`, three minutes by default) and jitter (one minute), and once more
+    the timeout when the refresh before read the branch from the repository server's cache of the remote's references,
+    which lives as long. A commit pushed right after Argo CD applied the one before, as in consecutive steps, can go
+    unseen for seven minutes with the defaults. Keep `timeout` above that, or configure the webhook.
