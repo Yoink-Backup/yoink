@@ -78,3 +78,29 @@ func TestTheSummaryOfExternalPointsSaysWhatTheyAreNot(t *testing.T) {
 		t.Errorf("the card shows external points as healthy protection:\n%s", out.String())
 	}
 }
+
+// The card lists the newest finished restores of the points, which the DataSet's status keeps after their Restores
+// are deleted: who asked, which point, how it ended, what became of the copy and how long it was exposed.
+func TestTheCardListsTheFinishedRestoresOfExternalPoints(t *testing.T) {
+	display := pages(place{})
+	exposed := int64(120)
+	r := external(func(x *statusview.ExternalPoints) {
+		x.Restores = []statusview.ExternalRestore{
+			{Restore: "db-snapshots-test-latest-1", Mode: "drill", Finished: measured(time.Hour), Phase: "Succeeded", Point: "snap-2", Copy: "yoink-copy-0a1b2c3d4e5f", ExposedSeconds: &exposed, Released: measured(time.Hour)},
+			{Restore: "db-snapshots-x", Mode: "beside", RequestedBy: "alex@example.com", Finished: measured(time.Minute), Phase: "Failed", Point: "snap-3", Unreleased: "a copy named yoink-copy-ffffffffffff may exist"},
+		}
+	})
+	var out bytes.Buffer
+	if err := display.ExecuteTemplate(&out, "dataset-external", r); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`id="external-restores"`, "db-snapshots-test-latest-1", "a tier's rule", "alex@example.com", "<code>snap-2</code>", "removed", "at most 120 s",
+		"Not released", "a copy named yoink-copy-ffffffffffff may exist", `<span class="badge warn">Failed</span>`, "separate copy"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the card lacks %s:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), `class="badge ok"`) {
+		t.Errorf("the card shows external points as healthy protection:\n%s", out.String())
+	}
+}

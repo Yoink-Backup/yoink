@@ -447,6 +447,64 @@ spec:
                         maxLength: 253
                         type: string
                     type: object
+                  restores:
+                    description: |-
+                      The newest finished restores of the data set's points, oldest first: who restored which point, how it ended,
+                      how long the copy was exposed and whether it is released. They stay when their Restores are deleted; the
+                      journal keeps the full records.
+                    items:
+                      description: DataSetExternalRestore is one finished restore
+                        of an external point of the data set.
+                      properties:
+                        copy:
+                          description: The copy's name at its maker's, when the restore
+                            made one.
+                          maxLength: 1024
+                          type: string
+                        exposedSeconds:
+                          description: The longest the copy was reachable publicly.
+                          format: int64
+                          type: integer
+                        finished:
+                          format: date-time
+                          type: string
+                        mode:
+                          description: drill or beside.
+                          maxLength: 32
+                          type: string
+                        phase:
+                          description: 'How it ended: Succeeded, Failed or Stopped.'
+                          maxLength: 32
+                          type: string
+                        point:
+                          description: The point restored, by its maker's name.
+                          maxLength: 256
+                          type: string
+                        released:
+                          description: When a release removed the copy.
+                          format: date-time
+                          type: string
+                        requestedBy:
+                          description: The person who asked for it; unset for a tier's
+                            restore test.
+                          maxLength: 1024
+                          type: string
+                        restore:
+                          description: The Restore's name.
+                          maxLength: 253
+                          type: string
+                        unreleased:
+                          description: Why a copy may still exist at the points' maker.
+                          maxLength: 1024
+                          type: string
+                      required:
+                      - finished
+                      - phase
+                      - restore
+                      type: object
+                    maxItems: 10
+                    type: array
+                    x-kubernetes-list-type: atomic
                   schedule:
                     description: The schedule the points' maker follows, as it reports
                       it; the platform never sets it.

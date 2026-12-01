@@ -1326,6 +1326,8 @@ coordinator then runs one Job per action in the namespace for external points:
 | Where | What it records |
 | --- | --- |
 | The Restore's `status.external` | The restore's record: `point` (`id`, `created`, `location`), `copyName`, `copy` (`id`, `name`, `outputs`, `public`, `created`, `privateSince`), `exposedSeconds`, `isolation: provider`, `credentialAgeSeconds`, `released`, `releaseAttempts`, `releaseTried` and `unreleased` (why a copy may still exist) |
+| The journal | The record of every finished restore, which outlives the Restore: one ConfigMap per data set (`yoink-external-restores-<digest of namespace/name>`, annotated `yoink-backup.org/data-set`, key `restores.json.gz`) with the newest 500 records, each with the Restore's name and UID, the mode, who asked (`requestedBy`, or the tier rule in `schedule`) and why, when it started and finished, how it ended (`phase`, `class`, `message`) and the whole `status.external`. A Restore reports its end only after its record is written |
+| The DataSet's `status.external.restores` | The newest 10 of those records in short (`restore`, `mode`, `requestedBy`, `finished`, `phase`, `point`, `copy`, `exposedSeconds`, `released`, `unreleased`), which the console lists on the data set's page under **Restores of these points** |
 | The Restore's steps | `list`, `restore`, `verify` and `release`, each with its state and message; the Jobs stay for an hour with their steps' logs |
 | The DataSet's condition `ExternalCopyUnreleased` | True while a Restore of its points left a copy that is not released, with the Restores' names; `yoink_external_copies_unreleased{dataset}` counts them |
 | The policy's condition `RestoreCredentialFresh` | False while the restore credential is missing or older than `restoreMaxAge`; `yoink_external_restore_credential_age_seconds{source}` is its age |
@@ -1350,8 +1352,8 @@ stays, request a Restore with `mode: beside` and a reason.
 
 The record says `isolation: provider`, since the platform's isolation check cannot run inside a copy its maker
 hosts, and the outcome says that an external point has no capture to compare the copy with: verify shows that the
-copy reads, not that it equals something sealed. A restore of an external point writes no record object into a
-repository, so the coordinator needs no grant from the broker for it.
+copy reads, not that it equals something sealed. The record lies in the journal, which the coordinator writes with
+its own role, so it needs no grant from the broker; no restore writes a record object into a repository.
 
 !!! warning
     A copy whose ID the platform does not know is never released by guesswork. When a restore Job ends without its
