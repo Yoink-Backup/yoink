@@ -23,6 +23,7 @@ type externalStatus struct {
 	LastListed   string            `json:"lastListed,omitempty"`
 	ListError    string            `json:"listError,omitempty"`
 	Newest       string            `json:"newest,omitempty"`
+	NewestPoint  string            `json:"newestPoint,omitempty"`
 	Oldest       string            `json:"oldest,omitempty"`
 	Points       int64             `json:"points,omitempty"`
 	RemovedEarly int64             `json:"removedEarly,omitempty"`
@@ -72,7 +73,7 @@ func recordExternal(ctx context.Context, platform dynamic.Interface, ds *unstruc
 	if err != nil {
 		return err
 	}
-	fields := map[string]any{"lastListed": nil, "listError": nil, "newest": nil, "oldest": nil, "points": nil, "removedEarly": nil,
+	fields := map[string]any{"lastListed": nil, "listError": nil, "newest": nil, "newestPoint": nil, "oldest": nil, "points": nil, "removedEarly": nil,
 		"resource": nil, "schedule": nil, "storedBytes": nil}
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err

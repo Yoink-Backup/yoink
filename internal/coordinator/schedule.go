@@ -67,6 +67,10 @@ func BackupName(dataSet string, slot time.Time) string {
 type tierSpec struct {
 	CaptureEvery string     `json:"captureEvery"`
 	RestoreTests []tierTest `json:"restoreTests"`
+	// ExternalPoints are the restore tests of the external points of the tier's stores.
+	ExternalPoints struct {
+		RestoreTests []tierTest `json:"restoreTests"`
+	} `json:"externalPoints"`
 }
 
 // tier is a BackupTier the scheduler serves, with its capture cadence parsed.
@@ -112,12 +116,14 @@ func (s *Scheduler) Pass(ctx context.Context) error {
 			active[b.GetNamespace()+"/"+spec.DataSetRef.Name] = b.GetName()
 		}
 	}
+	storeTiers := registeredStoreTiers(sets.Items)
 	for _, ds := range sets.Items {
 		var reg struct {
 			ProcedureRef struct {
 				Name string `json:"name"`
 			} `json:"procedureRef"`
-			Points string `json:"points"`
+			Points     string       `json:"points"`
+			SubjectRef api.StoreRef `json:"subjectRef"`
 		}
 		var status struct {
 			api.ScheduleStatus
@@ -127,6 +133,25 @@ func (s *Scheduler) Pass(ctx context.Context) error {
 			} `json:"enrollment"`
 		}
 		if api.Decode(ds.Object, &reg, "spec") != nil || api.Decode(ds.Object, &status, "status") != nil {
+			continue
+		}
+		if reg.Points == api.PointsExternal && ds.GetLabels()[LabelExternalPolicy] != "" && api.Decode(ds.Object, &reg, "spec") == nil {
+			// the points someone else makes are tested on the rules of the tier their store is registered with; a
+			// store without one, opted out on purpose, is observed only
+			name := storeTiers[storeKey(ds.GetNamespace(), reg.SubjectRef)]
+			rules := tiers[name].ExternalPoints.RestoreTests
+			next := api.ScheduleStatus{}
+			if len(rules) > 0 {
+				latest, _, _ := unstructured.NestedString(ds.Object, "status", "external", "newestPoint")
+				refusal, err := s.scheduleTests(ctx, &ds, name, rules, latest)
+				errs = append(errs, err)
+				next = api.ScheduleStatus{NextRestoreTest: nextTest(s.Now(), name, rules, latest), RefusedRestoreTest: refusal}
+				if refusal != nil {
+					key := ds.GetNamespace() + "/" + ds.GetName()
+					refused[key], refusedLabels[key] = 1, map[string]string{"namespace": ds.GetNamespace(), "data_set": ds.GetName()}
+				}
+			}
+			errs = append(errs, s.record(ctx, &ds, status.ScheduleStatus, next))
 			continue
 		}
 		name := status.Enrollment.Tier
@@ -265,6 +290,34 @@ func sameRefusal(a, b *api.RefusedRun) bool {
 
 func sameSlot(a, b *api.BlockedSlot) bool {
 	return a != nil && b != nil && a.Slot.Equal(&b.Slot) && a.BlockedBy == b.BlockedBy
+}
+
+// storeKey names a store within its DataSets' namespace.
+func storeKey(namespace string, s api.StoreRef) string {
+	return namespace + "|" + s.APIVersion + "|" + s.Kind + "|" + s.Name
+}
+
+// registeredStoreTiers is the tier of every store a Sealed DataSet registers, by storeKey.
+func registeredStoreTiers(sets []unstructured.Unstructured) map[string]string {
+	out := map[string]string{}
+	for i := range sets {
+		var reg struct {
+			Points     string       `json:"points"`
+			SubjectRef api.StoreRef `json:"subjectRef"`
+		}
+		var status struct {
+			Enrollment struct {
+				State string `json:"state"`
+				Tier  string `json:"tier"`
+			} `json:"enrollment"`
+		}
+		if api.Decode(sets[i].Object, &reg, "spec") != nil || api.Decode(sets[i].Object, &status, "status") != nil ||
+			reg.Points == api.PointsExternal || reg.SubjectRef.Name == "" || status.Enrollment.State != "Registered" {
+			continue
+		}
+		out[storeKey(sets[i].GetNamespace(), reg.SubjectRef)] = status.Enrollment.Tier
+	}
+	return out
 }
 
 // tierTest is one restore-test rule of a tier: how often, and which points.

@@ -68,7 +68,7 @@ func TestAListingsFieldsBecomePointsAndSchedules(t *testing.T) {
 // A resource's summary counts its ready points alone: one still being made is no point to restore yet.
 func TestAResourcesSummaryCountsItsReadyPoints(t *testing.T) {
 	got := listing(t).Summarize("db-1")
-	want := externalpoints.Summary{Points: 2, Newest: at("2026-12-01T11:00:00.5Z"), Oldest: at("2026-12-01T10:00:00Z"), StoredBytes: 3000, Location: "region-a",
+	want := externalpoints.Summary{Points: 2, Newest: at("2026-12-01T11:00:00.5Z"), NewestID: "s2", Oldest: at("2026-12-01T10:00:00Z"), StoredBytes: 3000, Location: "region-a",
 		Schedule: &externalpoints.Schedule{Resource: "db-1", Every: time.Hour, Retention: 14 * 24 * time.Hour}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v, want %+v", got, want)

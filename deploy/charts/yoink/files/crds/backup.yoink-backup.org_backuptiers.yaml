@@ -103,6 +103,43 @@ spec:
                   rule: self.default.algorithm != 'zstd' || ((!has(self.minLevel)
                     || self.default.level >= self.minLevel) && (!has(self.maxLevel)
                     || self.default.level <= self.maxLevel))
+              externalPoints:
+                description: |-
+                  The restore tests of the external points of the tier's stores: the points someone else makes of them, such as
+                  a provider's snapshots, which an ExternalPointPolicy lists. Each rule restores a point as a copy at its maker,
+                  reads it and removes it again. A store without a tier gets none: its external points are observed only.
+                properties:
+                  restoreTests:
+                    items:
+                      properties:
+                        copies:
+                          enum:
+                          - onlineOnly
+                          type: string
+                        every:
+                          pattern: ^[1-9][0-9]{0,5}(m|h|d)$
+                          type: string
+                        select:
+                          items:
+                            enum:
+                            - latest
+                            - oldest
+                            type: string
+                          maxItems: 2
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: set
+                      required:
+                      - copies
+                      - every
+                      - select
+                      type: object
+                    maxItems: 32
+                    minItems: 1
+                    type: array
+                required:
+                - restoreTests
+                type: object
               planRef:
                 maxLength: 253
                 minLength: 1
