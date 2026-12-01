@@ -319,8 +319,14 @@ ul.quotas { list-style: none; margin: 0; padding: 0; display: grid; gap: .75rem;
 .quota progress::-webkit-progress-bar { background: var(--soft); }
 .quota progress::-webkit-progress-value { background: var(--c); }
 .quota progress::-moz-progress-bar { background: var(--c); }
-.storage-summary > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .6rem; cursor: pointer; }
-.storage-total { font-weight: 400; color: var(--muted); }
+.storage-summary > summary { cursor: pointer; }
+.storage-summary > summary .badge { margin-left: .35rem; vertical-align: baseline; }
+.storage-total { font-weight: 400; color: var(--muted); margin-left: .35rem; }
+ul.repositories { list-style: none; margin: 0; padding: 0; display: grid; gap: .15rem; }
+ul.repositories li { display: grid; grid-template-columns: minmax(0, 13rem) max-content; justify-content: start; align-items: baseline; gap: 0 1rem; }
+ul.repositories code { overflow-wrap: anywhere; }
+ul.repositories span { font-variant-numeric: tabular-nums; color: var(--muted); }
+.nowrap { white-space: nowrap; }
 .card h3 { margin: .5rem 0 0; font-size: 1rem; }
 ul.copies { list-style: none; margin: 0; padding: 0; display: grid; gap: .25rem; }
 #gone { margin-top: 2rem; }
@@ -338,6 +344,8 @@ button[value="test"], button[value="request-point-beside"] { background: var(--s
    (kept as accessible names), tables become stacked cards with each value's label, and targets are 44 px. Without
    scripts the menu stays open above the page. */
 @media (max-width: 859.98px) {
+  /* a repository's size follows its name, or stands below it where both do not fit: a name never breaks for it */
+  ul.repositories li { display: flex; flex-wrap: wrap; gap: 0 .5rem; }
   body { display: block; background: var(--bg); }
   html { scroll-padding-top: 7rem; }
   .sidebar { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: .75rem; }

@@ -127,3 +127,75 @@ func TestTheProjectionAddsRecentGrowthUntilTheLockExpires(t *testing.T) {
 		}
 	}
 }
+
+// referencing is the manifest of the data set's newest point, which references the stored objects of the IDs.
+func referencing(t *testing.T, ids ...string) []byte {
+	t.Helper()
+	m, err := repository.ReadManifest(manifest(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.References, m.ReferencePartCounts = ids, make([]int, len(ids))
+	for i := range ids {
+		m.ReferencePartCounts[i] = 1
+	}
+	data, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// An objects repository stores unchanged data again once per reuse window, so what the newest point references lies
+// there twice once the first round has come (60 days of lock, 30 of reuse). A data set younger than the reuse window
+// holds it once: its projection adds the round still to come to its growth.
+func TestTheProjectionOfAYoungDataSetAddsTheRoundThatStoresItsDataAgain(t *testing.T) {
+	srv, r, reg := setup(t)
+	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	r.Now = func() time.Time { return now }
+	day := 24 * time.Hour
+	object := func(id string, size int, age time.Duration) {
+		srv.Store("a-r60", "steel/web-app/web-app-postgresql/objects/"+id+"/00000.age", make([]byte, size), now.Add(-age), nil)
+	}
+	ids := []string{repository.NewObjectID()}
+	object(ids[0], 10000, 10*day)
+	for d := range 7 {
+		id := repository.NewObjectID()
+		object(id, 100, time.Duration(d)*day+time.Hour)
+		ids = append(ids, id)
+	}
+	srv.Store("a-r30", dir+"data/00000.age", []byte("age"), now.Add(-time.Hour), nil)
+	srv.Store("a-r30", dir+"manifest.json", referencing(t, ids...), now.Add(-time.Hour), nil)
+	r.Poll(context.Background())
+	// 10700 stored, 100 a day for the 50 days left, and the 10700 the newest point references once more
+	want := `yoink_projected_stored_bytes{dataset="web-app/web-app-postgresql",location="region-a",repository="a-r60"} ` + itoa(10700+100*50+10700)
+	if out := series(reg); !strings.Contains(out, want) {
+		t.Fatalf("no %s in\n%s", want, out)
+	}
+}
+
+// After a round the recent writes may be the round itself, which is no growth: the rate then comes from the data
+// set's whole life less the rounds it has stored, and no further round is added, since the data lies there twice.
+func TestTheProjectionAfterARoundCountsItAsNoGrowth(t *testing.T) {
+	srv, r, reg := setup(t)
+	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	r.Now = func() time.Time { return now }
+	day := 24 * time.Hour
+	object := func(id string, size int, age time.Duration) {
+		srv.Store("a-r60", "steel/web-app/web-app-postgresql/objects/"+id+"/00000.age", make([]byte, size), now.Add(-age), nil)
+	}
+	again := repository.NewObjectID()
+	object(repository.NewObjectID(), 10000, 40*day)
+	object(again, 10000, 3*day) // the round: within the recent window
+	for d := range 39 {
+		object(repository.NewObjectID(), 100, time.Duration(d)*day+time.Hour)
+	}
+	srv.Store("a-r30", dir+"data/00000.age", []byte("age"), now.Add(-time.Hour), nil)
+	srv.Store("a-r30", dir+"manifest.json", referencing(t, again), now.Add(-time.Hour), nil)
+	r.Poll(context.Background())
+	// 23900 stored; 13900 written after the first day, less one round of 10000, in 39 days: 100 a day for 20 days
+	want := `yoink_projected_stored_bytes{dataset="web-app/web-app-postgresql",location="region-a",repository="a-r60"} ` + itoa(23900+100*20)
+	if out := series(reg); !strings.Contains(out, want) {
+		t.Fatalf("no %s in\n%s", want, out)
+	}
+}

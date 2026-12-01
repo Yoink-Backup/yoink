@@ -101,16 +101,16 @@ type placeTotal struct {
 
 // siteTotal is a site with its repositories' bytes and their sum.
 type siteTotal struct {
-	Site     string
-	External bool
-	Stored   string
-	Places   []placeTotal
+	Site              string
+	External          bool
+	Stored, Projected string
+	Places            []placeTotal
 }
 
 // sites groups places by site, the platform's own sites first, each site's repositories by name.
 func sites(places map[placeTotal]placeTotal) []siteTotal {
 	bySite := map[string]*siteTotal{}
-	sums := map[string]int64{}
+	sums, forecasts := map[string]int64{}, map[string]int64{}
 	for _, p := range places {
 		key := fmt.Sprintf("%t|%s", p.External, p.Site)
 		s := bySite[key]
@@ -121,10 +121,11 @@ func sites(places map[placeTotal]placeTotal) []siteTotal {
 		p.Stored, p.Projected = api.ByteSize(p.Bytes), api.ByteSize(p.Forecast)
 		s.Places = append(s.Places, p)
 		sums[key] += p.Bytes
+		forecasts[key] += p.Forecast
 	}
 	out := make([]siteTotal, 0, len(bySite))
 	for key, s := range bySite {
-		s.Stored = api.ByteSize(sums[key])
+		s.Stored, s.Projected = api.ByteSize(sums[key]), api.ByteSize(forecasts[key])
 		slices.SortFunc(s.Places, func(a, b placeTotal) int { return strings.Compare(a.Repository, b.Repository) })
 		out = append(out, *s)
 	}

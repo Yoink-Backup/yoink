@@ -22,17 +22,13 @@ type repositorySize struct {
 	logical   int64     // what the newest complete point there captured; 0 for a repository without points
 	projected int64     // the stored bytes once the repository's lock expires as much as is written
 	oldest    time.Time // when its oldest object was written
+	recent    int64     // what was written in the growth window, without the data set's first day
+	later     int64     // what was written after the data set's first day
 }
 
-// measure sums a repository's listing per data set and projects each sum to its steady state.
-//
-// The projection rests on what the repositories do: every object stays for its repository's lock (days) and is
-// disposed of after it. So a data set whose oldest object is that old holds what it will keep holding, and a younger
-// one keeps growing at its recent rate until its oldest objects expire: stored + rate x the days left. The rate is what
-// was written in the window before now, less the data set's first day, whose writes are its first full copy and no
-// growth. It does not foresee a change of the data set's own size, of its tier, or data that is stored again although
-// it did not change.
-func measure(objects []store.Object, days int, window time.Duration, now time.Time) map[string]repositorySize {
+// measure sums a repository's listing per data set: what it holds, since when, and what was written after the data
+// set's first day there, in all and within the growth window. project turns the sums into a projection.
+func measure(objects []store.Object, window time.Duration, now time.Time) map[string]repositorySize {
 	out := map[string]repositorySize{}
 	for _, o := range objects {
 		ds := dataSetOf(o.Key)
@@ -46,28 +42,62 @@ func measure(objects []store.Object, days int, window time.Duration, now time.Ti
 		}
 		out[ds] = s
 	}
-	recent := map[string]int64{}
 	for _, o := range objects {
 		ds := dataSetOf(o.Key)
 		if ds == "" {
 			continue
 		}
-		if at := o.LastModified; at.After(now.Add(-window)) && !at.Before(out[ds].oldest.Add(settle)) {
-			recent[ds] += o.Size
+		s := out[ds]
+		if at := o.LastModified; !at.Before(s.oldest.Add(settle)) {
+			s.later += o.Size
+			if at.After(now.Add(-window)) {
+				s.recent += o.Size
+			}
+			out[ds] = s
 		}
-	}
-	lock := time.Duration(days) * 24 * time.Hour
-	for ds, s := range out {
-		s.projected = s.stored
-		age := now.Sub(s.oldest)
-		// the time the recent writes took: the window, or what a younger data set has had since its first day
-		span := min(window, age-settle)
-		if left := lock - age; left > 0 && span > 0 {
-			s.projected += int64(float64(recent[ds]) / span.Hours() * left.Hours())
-		}
-		out[ds] = s
 	}
 	return out
+}
+
+// project is the size a data set is expected to reach in a repository at its steady state: once as much expires as
+// is written.
+//
+// It rests on what the repositories do: every object stays for its repository's lock (days) and is disposed of after
+// it. So a data set whose oldest object is that old holds what it will keep holding, and a younger one keeps growing
+// at its rate of growth until its oldest objects expire: stored + rate x the days left. The rate is what was written
+// in the window before now, less the data set's first day, whose writes are its first full copy and no growth.
+//
+// An objects repository (reuse > 0) also stores unchanged data again: a point references a stored object only while
+// it was written within the reuse window, so everything the newest point references (live) is stored once more per
+// reuse window and then lies there lock/reuse times. Until the first such round a young data set holds it once, so the
+// projection adds the rounds still to come. After a round the recent window may hold a whole round and say nothing
+// about growth, so the rate is then taken from the data set's whole life, less the rounds it has stored.
+//
+// It is an estimate: it does not foresee a change of the data set's own size or of its tier, takes the newest point's
+// references for what every round stores, and counts a round as soon as the reuse window has passed, which a real one
+// reaches a little earlier or later.
+func project(s repositorySize, days int, window, reuse time.Duration, live int64, now time.Time) int64 {
+	lock := time.Duration(days) * 24 * time.Hour
+	age := now.Sub(s.oldest)
+	left := lock - age
+	if left <= 0 {
+		return s.stored
+	}
+	written, span := float64(s.recent), min(window, age-settle)
+	rounds := 0.0
+	if reuse > 0 && live > 0 {
+		done := float64(int(age / reuse))
+		if done > 0 {
+			written, span = max(0, float64(s.later)-done*float64(live)), age-settle
+		}
+		// at its steady state the live data lies there lock/reuse times; it lies there once, and once more per round done
+		rounds = max(0, float64(lock)/float64(reuse)-1-done)
+	}
+	projected := float64(s.stored) + rounds*float64(live)
+	if span > 0 {
+		projected += written / span.Hours() * left.Hours()
+	}
+	return int64(projected)
 }
 
 // serveSizes replaces the size series with what the polls found, keyed location|data set|repository, and returns the
