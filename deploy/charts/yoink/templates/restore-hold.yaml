@@ -1,0 +1,26 @@
+{{- /* switchover.holdNamespaces: the static policy files/policies/restore-hold.yaml, unchanged, its binding and its
+parameter object, which names the held namespaces and the coordinator's accounts. An empty list renders none of them,
+and the cluster takes every workload again. */ -}}
+{{- with .Values.switchover.holdNamespaces }}
+{{ $.Files.Get "files/policies/restore-hold.yaml" }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: yoink-restore-hold
+spec:
+  policyName: yoink-restore-hold
+  paramRef: {name: yoink-restore-hold, namespace: {{ $.Release.Namespace }}, parameterNotFoundAction: Allow}
+  validationActions: [Deny]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: yoink-restore-hold
+  namespace: {{ $.Release.Namespace }}
+  labels: {{- include "yoink.labels" $ | nindent 4 }}
+data:
+  namespaces: {{ join "," . | quote }}
+  workloadWriters: {{ printf "system:serviceaccount:%s:yoink-coordinator,system:serviceaccount:kube-system:job-controller,system:serviceaccount:kube-system:generic-garbage-collector" $.Release.Namespace | quote }}
+  podAccounts: {{ include "yoink.coordinatorAccounts" $ | quote }}
+{{- end }}

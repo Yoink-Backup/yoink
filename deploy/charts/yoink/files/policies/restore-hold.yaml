@@ -1,0 +1,55 @@
+# yoink-restore-hold holds the writers of a fresh switchover target's namespaces until its data step restored their
+# stores: there only Yoink! creates or changes workloads, so no app's migration or writer fills a store that a Restore
+# into must find empty. Its parameter object is the ConfigMap yoink-restore-hold of the platform's namespace, with three
+# comma-separated lists, which its binding names (paramRef, parameterNotFoundAction Allow):
+#   namespaces       the held namespaces; empty, or no parameter object, holds none
+#   workloadWriters  the users who may create and change Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs and
+#                    CronJobs there: the coordinator's ServiceAccount, and the job controller and the garbage collector,
+#                    which update the coordinator's Jobs
+#   podAccounts      the ServiceAccounts whose Pods may be created there: the coordinator's step accounts
+# It matches by the authenticated requester and the Pod's ServiceAccount, never by a label. Deletes stay allowed.
+# Release the hold by removing a namespace from namespaces (or the parameter object), then sync the held apps again.
+# This file has no templating, so a hosting that runs its own chart applies it unchanged.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: yoink-restore-hold
+spec:
+  failurePolicy: Fail
+  paramKind: {apiVersion: v1, kind: ConfigMap}
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [apps], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [deployments, statefulsets, daemonsets, replicasets]}
+      - {apiGroups: [batch], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [jobs, cronjobs]}
+      - {apiGroups: [""], apiVersions: [v1], operations: [CREATE], resources: [pods]}
+  variables:
+    - name: held
+      expression: >-
+        has(params.data) && 'namespaces' in params.data && request.namespace in
+          params.data.namespaces.split(',').map(n, n.trim())
+    - name: workloadWriters
+      expression: >-
+        has(params.data) && 'workloadWriters' in params.data
+          ? params.data.workloadWriters.split(',').map(n, n.trim()) : []
+    - name: podAccounts
+      expression: >-
+        has(params.data) && 'podAccounts' in params.data ? params.data.podAccounts.split(',').map(n, n.trim()) : []
+    - name: release
+      expression: >-
+        'release the hold by removing ' + request.namespace + ' from namespaces of the ConfigMap yoink-restore-hold
+        (the yoink chart\'s switchover.holdNamespaces) once the data step restored its stores'
+  validations:
+    - expression: >-
+        !variables.held || request.kind.kind == 'Pod' || request.userInfo.username in variables.workloadWriters
+      messageExpression: >-
+        'the namespace ' + request.namespace + ' is held for a switchover\'s data restore: only Yoink! creates or
+        changes ' + request.kind.kind + ' objects there, not ' + request.userInfo.username + '; ' + variables.release
+      reason: Forbidden
+    - expression: >-
+        !variables.held || request.kind.kind != 'Pod' ||
+          (has(object.spec.serviceAccountName) && object.spec.serviceAccountName in variables.podAccounts)
+      messageExpression: >-
+        'the namespace ' + request.namespace + ' is held for a switchover\'s data restore: only Pods of Yoink!\'s step
+        accounts start there, not one of ' + (has(object.spec.serviceAccountName) ? object.spec.serviceAccountName :
+        'default') + '; ' + variables.release
+      reason: Forbidden

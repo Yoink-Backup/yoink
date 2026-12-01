@@ -84,6 +84,26 @@ func TestTheActionsReadAndRegisterWithArgoCD(t *testing.T) {
 		r.Must(t, 0, "argo-diff-gate", "check", map[string]any{"applications": []string{"web"}}, api)
 	})
 
+	t.Run("argo-sync", func(t *testing.T) {
+		// the Applications of the held namespace app: web is synced and left alone, a failed one gets a sync requested
+		// with its own options, which Argo CD's schema takes (no controller runs here, so the run waits in vain)
+		with := map[string]any{"namespaces": []string{"app"}, "timeout": "5s"}
+		cluster.Apply(`{"apiVersion": "argoproj.io/v1alpha1", "kind": "Application", "metadata": {"name": "held", "namespace": "argocd"},
+		 "spec": {"project": "default", "source": {"repoURL": "https://git.example.org/config.git", "path": "held", "targetRevision": "main"},
+		  "destination": {"server": "https://kubernetes.default.svc", "namespace": "app"},
+		  "syncPolicy": {"automated": {"prune": true}, "syncOptions": ["ServerSideApply=true"], "retry": {"limit": 3}}}}`)
+		cluster.SetStatus("applications.argoproj.io", "argocd", "held", `{"sync": {"status": "OutOfSync"}, "health": {"status": "Missing"}, "operationState": {"operation": {"sync": {}}, "phase": "Failed", "message": "refused", "startedAt": "2026-12-01T09:00:00Z"}}`, false)
+		r.Must(t, 1, "argo-sync", "check", with, api)
+		r.Must(t, 1, "argo-sync", "run", with, api)
+		if got := cluster.Kubectl("", "get", "application", "held", "--namespace", "argocd", "-o", "jsonpath={.operation.sync.syncOptions} {.operation.retry.limit} {.operation.sync.prune}"); got != `["ServerSideApply=true"] 3 true` {
+			t.Fatalf("the requested operation: %s", got)
+		}
+		if got := cluster.Kubectl("", "get", "application", "web", "--namespace", "argocd", "-o", "jsonpath={.operation}"); got != "" {
+			t.Fatalf("a synced Application got an operation: %s", got)
+		}
+		cluster.Kubectl("", "delete", "application", "held", "--namespace", "argocd")
+	})
+
 	t.Run("argo-register-cluster", func(t *testing.T) {
 		target := t.TempDir()
 		for file, content := range map[string]string{"server": "https://api.target.example.org:6443", "token": "target-token", "ca.crt": "target CA\n"} {

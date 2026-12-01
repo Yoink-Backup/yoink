@@ -3,13 +3,19 @@ clusters with it through the Kubernetes API of the cluster Argo CD runs in, sign
 kubernetes-api (--credentials <directory>).
 
   await-synced --credentials <dir> --namespace <ns> [--application <name>...] [--selector <s>] [--revision <sha>]
-               [--health <status>] [--fail-on pendingPrune] --timeout <duration>
+               [--health <status>] [--fail-on pendingPrune] [--except-namespace <ns>...] --timeout <duration>
       waits until every named or selected Application is synced (at the revision, when one is given), has the health
-      and runs no operation; with --fail-on pendingPrune it fails at once when an Application would prune a resource
+      and runs no operation; with --fail-on pendingPrune it fails at once when an Application would prune a resource;
+      the Applications of an excepted destination namespace (held for a data restore) are not awaited
   diff-gate --credentials <dir> --namespace <ns> [--application <name>...] [--selector <s>] --stamp-label <key>
             [--protected-category <c>...] [--protected-kind <group>/<Kind>...]
       Argo CD's own diff of each Application against the live cluster (status.resources): fails on any resource of a
       protected class that a sync would prune, delete or recreate, and prints every other difference
+  sync --credentials <dir> --namespace <ns> [--application <name>...] [--selector <s>]
+       [--destination-namespace <ns>...] [--revision <sha>] [--health <status>] [--check] --timeout <duration>
+      requests a sync, as `argocd app sync` does with each Application's own sync options and retry, of every named,
+      selected or destination namespace's Application that is not synced and healthy or whose last operation failed,
+      and waits until each is; fails at once when a requested sync failed; --check requests none
   register-cluster run|check|undo --credentials <dir> --cluster <dir> --namespace <ns> --name <name>
                    [--secret <name>] [--project <p>] [--label <key>=<value>...]
       registers the cluster of the binding --cluster names as a destination of Argo CD: a Secret of type cluster in
@@ -34,18 +40,31 @@ from kube import API, NOT_FOUND, APIError, Protection, duration, finish, read_re
 APPLICATIONS = "argoproj.io/applications"
 CLUSTER_SECRET = "argocd.argoproj.io/secret-type"  # noqa: S105 (a label key)
 RECREATING_OPTIONS = ("Replace=true", "Force=true")
+# who Argo CD records as having started a sync the switchover requests, and the phases of a failed operation
+INITIATOR = "yoink-switchover"
+FAILED_PHASES = ("Failed", "Error")
+# how often sync looks at the Applications it waits for
+POLL = 2.0
 MANAGED_KEYS = ("argocd.argoproj.io/tracking-id", "argocd.argoproj.io/instance", "kustomize.toolkit.fluxcd.io/name")
 
 
+def destination(app: dict[str, Any]) -> str:
+    return str(((app.get("spec") or {}).get("destination") or {}).get("namespace") or "")
+
+
 def applications(api: API, args: argparse.Namespace) -> list[dict[str, Any]]:
+    """The named Applications (or the selected ones, all of the namespace when neither is given), those of the
+    destination namespaces when any are given, without those of the excepted ones."""
     res = api.resource(APPLICATIONS)
     if not args.application:
-        return api.list_objects(res, args.namespace, args.selector)
-    found = []
-    for name in args.application:
-        app = api.find(res.path(args.namespace, name))
-        found.append(app or {"metadata": {"name": name, "namespace": args.namespace}, "missing": True})
-    return found
+        found = api.list_objects(res, args.namespace, args.selector)
+    else:
+        found = []
+        for name in args.application:
+            app = api.find(res.path(args.namespace, name))
+            found.append(app or {"metadata": {"name": name, "namespace": args.namespace}, "missing": True})
+    only, skip = set(getattr(args, "destination_namespace", [])), set(getattr(args, "except_namespace", []))
+    return [a for a in found if (not only or destination(a) in only) and destination(a) not in skip]
 
 
 # ---- await-synced ----
@@ -93,6 +112,68 @@ def await_synced(api: API, args: argparse.Namespace) -> int:
     if prunes:
         summary["pendingPrune"] = prunes
     return finish(summary, ok=done and not prunes)
+
+
+# ---- sync ----
+
+
+def sync_operation(app: dict[str, Any]) -> dict[str, Any]:
+    """The operation a sync of the Application requests, as `argocd app sync` sets it: the Application's own sync
+    options, its automated sync's prune and its retry."""
+    policy = (app.get("spec") or {}).get("syncPolicy") or {}
+    operation: dict[str, Any] = {
+        "initiatedBy": {"username": INITIATOR},
+        "sync": {
+            "syncOptions": list(policy.get("syncOptions") or []),
+            "prune": bool((policy.get("automated") or {}).get("prune")),
+        },
+    }
+    if policy.get("retry"):
+        operation["retry"] = policy["retry"]
+    return operation
+
+
+def sync(api: API, args: argparse.Namespace) -> int:
+    """Requests a sync of each selected Application that is not synced and healthy, or whose last operation failed,
+    once, when it runs none, and waits until every one is synced and healthy; an Application whose requested sync
+    failed (after its retries) fails the action at once."""
+    res = api.resource(APPLICATIONS)
+    requested: dict[str, str] = {}  # each requested Application's operation state before the request
+
+    def attempt() -> tuple[bool, tuple[dict[str, str], bool]]:
+        states: dict[str, str] = {}
+        failed = False
+        for a in applications(api, args):
+            name = a["metadata"]["name"]
+            state = app_state(a, args.revision, args.health)
+            last = (a.get("status") or {}).get("operationState") or {}
+            ended = json.dumps(last, sort_keys=True)
+            if a.get("missing"):
+                states[name] = state or "no such Application"
+            elif name in requested:
+                if not a.get("operation") and ended != requested[name] and last.get("phase") in FAILED_PHASES:
+                    states[name], failed = f"the requested sync failed: {last.get('message', last.get('phase'))}", True
+                else:
+                    states[name] = state or "synced"
+            elif state is None and last.get("phase") not in FAILED_PHASES:
+                states[name] = "synced"
+            elif args.check or a.get("operation") or last.get("phase") == "Running":
+                states[name] = state or f"its last operation {last.get('phase')}"
+            else:
+                api.request(
+                    "PATCH", res.path(args.namespace, name), {"operation": sync_operation(a)}, "application/merge-patch+json"
+                )
+                requested[name], states[name] = ended, "sync requested"
+        done = bool(states) and all(s == "synced" for s in states.values())
+        return done or failed, (states, failed)
+
+    done, (states, failed) = wait(duration(args.timeout), attempt, POLL)
+    summary = {
+        "action": "argo-sync",
+        "applications": states or {"(none)": "no Application matches"},
+        "requested": sorted(requested),
+    }
+    return finish(summary, ok=done and not failed)
 
 
 # ---- diff-gate ----
@@ -223,16 +304,20 @@ def unregister(api: API) -> int:
 def command_line() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="argo_cd.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    synced, gate = commands.add_parser("await-synced"), commands.add_parser("diff-gate")
-    for c in (synced, gate):
+    synced, gate, sync_ = commands.add_parser("await-synced"), commands.add_parser("diff-gate"), commands.add_parser("sync")
+    for c in (synced, gate, sync_):
         c.add_argument("--credentials", required=True)
         c.add_argument("--namespace", default="argocd")
         c.add_argument("--application", nargs="*", action="extend", default=[])
         c.add_argument("--selector", default="")
-    synced.add_argument("--revision", default="")
-    synced.add_argument("--health", default="Healthy")
+    for c in (synced, sync_):
+        c.add_argument("--revision", default="")
+        c.add_argument("--health", default="Healthy")
+        c.add_argument("--timeout", default="10m")
     synced.add_argument("--fail-on", nargs="*", action="extend", default=[], choices=("pendingPrune",))
-    synced.add_argument("--timeout", default="10m")
+    synced.add_argument("--except-namespace", nargs="*", action="extend", default=[])
+    sync_.add_argument("--destination-namespace", nargs="*", action="extend", default=[])
+    sync_.add_argument("--check", action="store_true")
     gate.add_argument("--stamp-label", required=True)
     gate.add_argument("--protected-category", nargs="*", action="extend", default=[])
     gate.add_argument("--protected-kind", nargs="*", action="extend", default=[])
@@ -255,6 +340,8 @@ def main(argv: list[str]) -> int:
         return await_synced(api, args)
     if args.command == "diff-gate":
         return diff_gate(api, args)
+    if args.command == "sync":
+        return sync(api, args)
     if args.mode == "undo":
         return unregister(api)
     if not args.cluster or not args.name:

@@ -276,6 +276,16 @@ func established(t *testing.T, client dynamic.Interface, name string) {
 // returns a client of it; both stop when the test ends.
 func apiServer(t *testing.T, assets string) dynamic.Interface {
 	t.Helper()
+	client, err := dynamic.NewForConfig(apiServerConfig(t, assets))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client
+}
+
+// apiServerConfig starts the test API server and returns an administrator's client configuration of it.
+func apiServerConfig(t *testing.T, assets string) *rest.Config {
+	t.Helper()
 	dir := t.TempDir()
 	etcdClient, etcdPeer, secure := freePort(t), freePort(t), freePort(t)
 	start(t, filepath.Join(assets, "etcd"), "--data-dir", filepath.Join(dir, "etcd"),
@@ -303,11 +313,7 @@ func apiServer(t *testing.T, assets string) dynamic.Interface {
 	config := &rest.Config{Host: fmt.Sprintf("https://127.0.0.1:%d", secure), BearerToken: token,
 		TLSClientConfig: rest.TLSClientConfig{Insecure: true}, WarningHandler: warningRecorder{}}
 	ready(t, config.Host, token)
-	client, err := dynamic.NewForConfig(config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return client
+	return config
 }
 
 // start runs a server for the test's duration; its output goes to the test's log only when the test fails.

@@ -214,3 +214,9 @@ app.kubernetes.io/part-of: yoink
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | quote }}
 {{- end -}}
+
+{{- /* The coordinator's own ServiceAccounts in the DataSets' namespaces, comma-separated: its steps' (yoink-step,
+yoink-prepare, yoink-seal, yoink-fetch) and its target services' (yoink-target). */ -}}
+{{- define "yoink.coordinatorAccounts" -}}
+yoink-step,yoink-prepare,yoink-seal,yoink-fetch,yoink-target
+{{- end }}

@@ -16,7 +16,7 @@ Its validations read request.operation and object only through the variables ope
 {{- $coordinator := printf "system:serviceaccount:%s:yoink-coordinator" .Release.Namespace }}
 {{- $system := "system:serviceaccount:kube-system:" }}
 {{- $journal := required "coordinator.journalNamespace" .Values.coordinator.journalNamespace }}
-{{- $accounts := "['yoink-step', 'yoink-prepare', 'yoink-seal', 'yoink-fetch', 'yoink-target']" }}
+{{- $accounts := printf "['%s']" (include "yoink.coordinatorAccounts" . | splitList "," | join "', '") }}
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
