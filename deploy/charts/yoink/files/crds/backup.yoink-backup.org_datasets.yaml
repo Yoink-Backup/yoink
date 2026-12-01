@@ -122,6 +122,17 @@ spec:
                 - 12h
                 - 24h
                 type: string
+              points:
+                default: Sealed
+                description: |-
+                  Whose the data set's recovery points are. Sealed: the platform's own, which it captures, seals into its locked
+                  stores, copies and retains. External: someone else's, such as the snapshots a store's provider makes on its own
+                  schedule. The platform never captures, copies or retains an External data set's points, they hold no lock of the
+                  platform's and count as no copy of any plan, and its DataSet registers no protection of its subject.
+                enum:
+                - Sealed
+                - External
+                type: string
               procedureRef:
                 properties:
                   kind:
@@ -733,6 +744,11 @@ spec:
         - message: A procedure-bound DataSet must retain its subject.
           rule: '!has(oldSelf.spec) || !has(oldSelf.spec.subjectRef) || (has(self.spec)
             && has(self.spec.subjectRef) && self.spec.subjectRef == oldSelf.spec.subjectRef)'
+        - message: 'A DataSet''s points stay Sealed or External: register another
+            DataSet instead.'
+          rule: '!has(oldSelf.spec) || (has(self.spec) && (has(self.spec.points) ?
+            self.spec.points : ''Sealed'') == (has(oldSelf.spec.points) ? oldSelf.spec.points
+            : ''Sealed''))'
     served: true
     storage: true
     subresources:

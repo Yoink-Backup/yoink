@@ -189,3 +189,43 @@ spec:
 		}
 	}
 }
+
+// A DataSet's points are the platform's own (Sealed, also when a DataSet from before the field names none) or someone
+// else's (External), and stay what they are: a Sealed DataSet that turned External would leave its sealed points without
+// captures, and an External one that turned Sealed would be captured by a procedure that has no capture.
+func TestADataSetsPointsNeverChange(t *testing.T) {
+	v, s := validator(t, "backup.yoink-backup.org_datasets.yaml")
+	doc := func(points string) map[string]any {
+		raw := `
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: DataSet
+metadata: {name: orders, namespace: shop}
+spec:
+  subjectRef: {apiVersion: example.com/v1, kind: Database, name: orders}
+  procedureRef: {kind: ClusterBackupProcedure, name: database}
+` + points
+		var obj map[string]any
+		if err := yaml.Unmarshal([]byte(raw), &obj); err != nil {
+			t.Fatal(err)
+		}
+		return obj
+	}
+	for name, c := range map[string]struct {
+		old, new string
+		refused  bool
+	}{
+		"sealed stays sealed":             {"  points: Sealed\n", "  points: Sealed\n", false},
+		"an unset field counts as sealed": {"", "  points: Sealed\n", false},
+		"external stays external":         {"  points: External\n", "  points: External\n", false},
+		"sealed turns external":           {"  points: Sealed\n", "  points: External\n", true},
+		"unset turns external":            {"", "  points: External\n", true},
+		"external turns sealed":           {"  points: External\n", "  points: Sealed\n", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			errs, _ := v.Validate(t.Context(), field.NewPath(""), s, doc(c.new), doc(c.old), celconfig.RuntimeCELCostBudget)
+			if c.refused != (len(errs) > 0 && strings.Contains(errs.ToAggregate().Error(), "stay Sealed or External")) {
+				t.Fatalf("refused %v, got %v", c.refused, errs)
+			}
+		})
+	}
+}

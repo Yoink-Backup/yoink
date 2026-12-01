@@ -1,0 +1,1 @@
+- A DataSet may declare that someone else makes its recovery points (`spec.points: External`, such as a store's provider's snapshots): the coordinator never captures or tests it, it registers no protection of its store beside the store's Sealed DataSet, and a DataSet's points never change between Sealed and External.

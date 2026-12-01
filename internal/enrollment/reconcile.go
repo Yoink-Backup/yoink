@@ -28,6 +28,7 @@ type registration struct {
 	SubjectRef   subject            `json:"subjectRef"`
 	ProcedureRef Procedure          `json:"procedureRef"`
 	Inputs       map[string]subject `json:"inputs"`
+	Points       string             `json:"points"`
 }
 
 // Result reports registration and coverage. Eligibility alone never authorizes a backup job.
@@ -280,7 +281,8 @@ func (c Controller) registrations(ctx context.Context, inv Inventory, readSets s
 		if err != nil {
 			return err
 		}
-		if spec.ProcedureRef.Kind != "" {
+		// an External DataSet registers no protection: its subject's registration is its Sealed DataSet's alone
+		if spec.ProcedureRef.Kind != "" && spec.Points != api.PointsExternal {
 			key := spec.SubjectRef
 			bySubject[key] = append(bySubject[key], obj)
 		}

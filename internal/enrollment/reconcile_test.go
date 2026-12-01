@@ -106,6 +106,23 @@ func TestReconcileRetainsIdentityAndRefusesAmbiguousOrReplacedSubjects(t *testin
 			t.Fatalf("repeated write: %v", action)
 		}
 	}
+	// an External DataSet of the same subject, whose points someone else makes, is no second registration: the subject
+	// stays registered by its Sealed DataSet alone, neither ambiguous nor counted twice
+	observed := &unstructured.Unstructured{Object: map[string]any{"apiVersion": sets.GroupVersion().String(), "kind": "DataSet",
+		"metadata": map[string]any{"namespace": "app", "name": "source-snapshots"},
+		"spec": map[string]any{"points": "External", "subjectRef": map[string]any{"apiVersion": "test.example/v1", "kind": "Widget", "name": "source"},
+			"procedureRef": map[string]any{"kind": "ClusterBackupProcedure", "name": "widget-snapshots"}}}}
+	if _, err := platform.Resource(sets).Namespace("app").Create(ctx, observed, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	pass("Registered")
+	if got, _ := platform.Resource(sets).Namespace("app").Get(ctx, "source-snapshots", metav1.GetOptions{}); got.Object["status"] != nil {
+		t.Fatalf("an External DataSet got an enrollment status: %v", got.Object["status"])
+	}
+	// and nothing restores from it: the platform holds no point of it
+	if _, err := as(c, resolverAPI).RestoreSubject(ctx, "app", "source-snapshots"); err == nil {
+		t.Fatal("a Restore of an External DataSet passed admission")
+	}
 	// a DataSet enrollment made before it named an owner gets one
 	orphan, _ := platform.Resource(sets).Namespace("app").Get(ctx, "source", metav1.GetOptions{})
 	orphan.SetOwnerReferences(nil)

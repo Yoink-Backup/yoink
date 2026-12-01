@@ -158,7 +158,7 @@ func (c Controller) registeredSubject(ctx context.Context, namespace, name strin
 		if err != nil {
 			return err
 		}
-		if registration.ProcedureRef.Name != "" && registration.SubjectRef == spec.SubjectRef {
+		if registration.ProcedureRef.Name != "" && registration.Points != api.PointsExternal && registration.SubjectRef == spec.SubjectRef {
 			return errors.New("multiple DataSets bind the restore subject")
 		}
 		return nil
