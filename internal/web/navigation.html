@@ -18,16 +18,16 @@
 {{else}}{{range .Clusters}}<div class="scope-field"><span class="scope-label">Cluster</span><strong class="scope-fixed">{{.Label}}</strong></div>{{end}}{{end}}
 <div class="scope-field"><label for="scope-namespace">Namespace</label><select id="scope-namespace" name="namespace" data-namespace-picker{{if .NamespaceOff}} disabled{{end}}><option value="">{{if .NamespaceOff}}Pick a cluster first{{else}}All namespaces{{end}}</option>{{range .Namespaces}}<option value="{{.}}"{{if eq . $.Namespace}} selected{{end}}>{{.}}{{if and $.UnknownNamespace (eq . $.Namespace)}} (no records you can read){{end}}</option>{{end}}</select></div>
 <button type="submit" class="apply">Apply</button></form>
-<span class="live-pill" id="live-pill" role="status" hidden><i aria-hidden="true"></i><span>Live updates interrupted · retrying</span></span>
+<span class="live-pill warn" id="live-pill" role="status" hidden><i aria-hidden="true"></i><span>Live updates interrupted · retrying</span></span>
 {{template "person" .}}
-{{if .UnknownCluster}}<p class="scope-unknown">This link names the cluster <strong>{{.Cluster}}</strong>, which this console does not have; it shows nothing from it.</p>{{end}}
-{{if .UnknownNamespace}}<p class="scope-unknown">Namespace <strong>{{.Namespace}}</strong> holds no records you can read here.</p>{{end}}
-<p class="state-notice" role="status" hidden></p>
+{{if .UnknownCluster}}<p class="scope-unknown warn">This link names the cluster <strong>{{.Cluster}}</strong>, which this console does not have; it shows nothing from it.</p>{{end}}
+{{if .UnknownNamespace}}<p class="scope-unknown warn">Namespace <strong>{{.Namespace}}</strong> holds no records you can read here.</p>{{end}}
+<p class="state-notice warn" role="status" hidden></p>
 <p class="sr-only" id="live-announce" aria-live="polite" aria-atomic="true"></p>
 </header>{{end}}
 
 {{/* The person menu: who the clusters say is signed in, their groups, what they may do here, and their appearance. */}}
-{{define "person"}}<details class="person" id="person"><summary class="person-button"><span class="sr-only">Signed in as </span>{{if .Viewer.Known}}{{.Viewer.User}}{{else}}Signed in{{end}}</summary>
+{{define "person"}}<details class="person" id="person"><summary class="person-button"><span class="sr-only">Signed in as </span><span class="person-id">{{if .Viewer.Known}}{{.Viewer.User}}{{else}}Signed in{{end}}</span></summary>
 <div class="person-menu">
 {{if .Viewer.Known}}<p class="person-name">{{.Viewer.User}}</p>
 {{with .Viewer.Groups}}<p class="person-label">Groups</p><ul class="person-groups">{{range .}}<li>{{.}}</li>{{end}}</ul>{{else}}<p class="muted">The cluster names no groups for you.</p>{{end}}

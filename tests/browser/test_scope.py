@@ -118,7 +118,6 @@ def test_a_namespace_only_operator_opens_their_namespace(browser: Browser, conso
     page = context.new_page()
     page.goto("/datasets")
     expect(page.locator(".fleet-cluster", has_text="east")).to_contain_text("Access denied")
-    page.get_by_text("Open a known namespace").click()
     page.get_by_role("textbox", name="Namespace").fill("idp")
     page.get_by_role("button", name="Open namespace").click()
     page.wait_for_url(re.compile(r"namespace=idp"))

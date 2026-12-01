@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/url"
@@ -72,10 +73,36 @@ type actionButton struct {
 	May         bool
 }
 
-// pointChoice is one sealed point a restore test can take, newest first.
+// pointChoice is one sealed point a restore can take, newest first: its ID and its label, which says when it was
+// sealed, its size and how its last restore test ended.
 type pointChoice struct {
 	ID, Label string
 	Selected  bool
+}
+
+// restoreChoice is one of the two things a recovery point restores into, as a link that opens its form: what it does
+// and what it touches, in one line. Current marks the one the open form is of; a person who may not do it still opens
+// the form, which says which right is missing.
+type restoreChoice struct {
+	Title, What, Href string
+	May, Current      bool
+}
+
+// The two restores of a recovery point, in the words every page uses for them.
+const (
+	testTitle   = "Test a restore"
+	testWhat    = "Restores the point into a throwaway target without a network address, checks it and deletes it. Live data and the app are not touched."
+	besideTitle = "Restore a separate copy"
+	besideWhat  = "Restores the point into a new store of its kind beside the live one, checks it and keeps it until someone removes it. The app keeps using the live store. Needs a reason."
+)
+
+// restoreChoices are a point's two restores: href is the form of each (doTest, doBeside), may whether the person may
+// start it, and current the one whose form is open ("" for none).
+func restoreChoices(href func(do string) string, may func(do string) bool, current string) []restoreChoice {
+	return []restoreChoice{
+		{testTitle, testWhat, href(doTest), may(doTest), current == doTest},
+		{besideTitle, besideWhat, href(doBeside), may(doBeside), current == doBeside},
+	}
 }
 
 // equivalent is the same action from elsewhere: its tool and what to type, or Gap, why the tool cannot yet.
@@ -93,7 +120,9 @@ type actionForm struct {
 	// Post is where the form goes, with its fields; Cancel the page without the form.
 	Post, Cancel string
 	Fields       [][2]string
-	// Points are a restore test's choices; PointNote says that the link names a point the data set does not have.
+	// Choices are a restore's two kinds, the form's own marked, each a link to its form; Points the recovery points it
+	// can take; PointNote says that the link names a point the data set does not have.
+	Choices   []restoreChoice
 	Points    []pointChoice
 	PointNote string
 	// Gap says why the platform cannot do the action at all yet; the button stays disabled.
@@ -103,26 +132,46 @@ type actionForm struct {
 // Disabled says whether the form cannot be sent.
 func (f actionForm) Disabled() bool { return f.Gap != "" || !f.Right.May() }
 
-// sealedPoint is a point a restore can take: its ID, when it was sealed and its size.
+// sealedPoint is a point a restore can take: its ID, when it was sealed, its size and how its newest restore test in
+// the cluster ended ("" when the cluster has none).
 type sealedPoint struct {
 	ID       string
 	Finished time.Time
 	Bytes    int64
+	Tested   string
+}
+
+// tested is how the newest restore test of each point ended, by the point's ID, of the runs the cluster still has
+// (newest first).
+func tested(runs []runView) map[string]string {
+	outcomes := map[string]string{}
+	for _, r := range runs {
+		if r.Kind != statusview.RunTest || r.RequestedPoint == "" || outcomes[r.RequestedPoint] != "" {
+			continue
+		}
+		switch r.Outcome {
+		case statusview.OutcomeSucceeded:
+			outcomes[r.RequestedPoint] = "restore test passed"
+		case statusview.OutcomeFailed:
+			outcomes[r.RequestedPoint] = "restore test failed"
+		}
+	}
+	return outcomes
 }
 
 // sealedPoints are a procedure-bound data set's sealed points, newest first: those of its Backups in the cluster and
 // those the archive API reads from the repositories, which keep a point after its Backup is gone.
-func sealedPoints(backups []statusview.Run, points []archive.RecoveryPoint, name string) []sealedPoint {
+func sealedPoints(backups []statusview.Run, points []archive.RecoveryPoint, name string, tested map[string]string) []sealedPoint {
 	var found []sealedPoint
 	for _, b := range backups {
 		if b.DataSet == name && b.Point != nil && b.Point.ID != "" && b.Finished != nil {
-			found = append(found, sealedPoint{b.Point.ID, b.Finished.Time, b.Point.Bytes})
+			found = append(found, sealedPoint{b.Point.ID, b.Finished.Time, b.Point.Bytes, tested[b.Point.ID]})
 		}
 	}
 	for _, p := range points {
 		if p.Spec.DataSet.Name == name && p.Spec.ID != "" && p.Spec.Finished != nil &&
 			!slices.ContainsFunc(found, func(f sealedPoint) bool { return f.ID == p.Spec.ID }) {
-			found = append(found, sealedPoint{p.Spec.ID, p.Spec.Finished.Time, p.Spec.Size})
+			found = append(found, sealedPoint{p.Spec.ID, p.Spec.Finished.Time, p.Spec.Size, tested[p.Spec.ID]})
 		}
 	}
 	slices.SortStableFunc(found, func(a, b sealedPoint) int { return b.Finished.Compare(a.Finished) })
@@ -141,6 +190,7 @@ func (f *actionForm) choosePoint(sealed []sealedPoint, point string) string {
 		if i == 0 {
 			label += " · newest"
 		}
+		label += " · " + cmp.Or(p.Tested, "no restore test on record")
 		f.Points = append(f.Points, pointChoice{p.ID, label, p.ID == chosen})
 	}
 	if chosen != "" && !slices.ContainsFunc(f.Points, func(p pointChoice) bool { return p.Selected }) {
@@ -174,6 +224,21 @@ func mcpCall(tool string, args map[string]string) string {
 	return tool + " {" + strings.Join(parts, ", ") + "}"
 }
 
+// restoreChoices are the data set's two restores of a point (the one the link names, else the one the form offers
+// first), with the person's rights; current is the one whose form is open.
+func (v *dataSetPage) restoreChoices(rights map[string]actionRight, point, current string) []restoreChoice {
+	return restoreChoices(func(do string) string {
+		query := url.Values{"do": {do}}
+		if v.Tab != "" {
+			query.Set("tab", v.Tab)
+		}
+		if point != "" {
+			query.Set("point", point)
+		}
+		return withQuery(v.Record.Page(), query)
+	}, func(do string) bool { return rights[do].May() }, current)
+}
+
 // dataSetAction builds a data set's action form.
 func (v *dataSetPage) dataSetAction(kind, point string, rights map[string]actionRight, prefix string, backups []statusview.Run, points []archive.RecoveryPoint) *actionForm {
 	d := v.Record
@@ -197,8 +262,8 @@ func (v *dataSetPage) dataSetAction(kind, point string, rights map[string]action
 	case doTest:
 		f.Title, f.Button = "Test a restore of "+d.Name, "Start restore test"
 		f.Reason = true
-		f.What = "Restores the chosen recovery point of " + where + " into a throwaway target without a network address, checks it and deletes it. Live data and the app are not touched."
-		chosen := f.choosePoint(sealedPoints(backups, points, d.Name), point)
+		f.Choices = v.restoreChoices(rights, point, kind)
+		chosen := f.choosePoint(sealedPoints(backups, points, d.Name, tested(v.Runs)), point)
 		request := d.Name + "-test-" + strings.ToLower(time.Now().UTC().Format("20060102t150405z"))
 		f.Fields = [][2]string{{"namespace", d.Namespace}, {"dataSet", d.Name}, {"kind", requestPointDrill}, {"requestName", request},
 			{"sourceUID", d.UID}, {"sourceGeneration", strconv.FormatInt(d.Generation, 10)}}
@@ -210,10 +275,10 @@ func (v *dataSetPage) dataSetAction(kind, point string, rights map[string]action
 			{Tool: "MCP (" + mcpNote + ")", Text: mcpCall("request_point_drill", map[string]string{"namespace": d.Namespace, "dataSet": d.Name, "point": chosen, "requestName": request, "reason": "<why>"})},
 		}
 	case doBeside:
-		f.Title, f.Button = "Restore "+d.Name+" beside the live data", "Start restore beside"
+		f.Title, f.Button = "Restore a separate copy of "+d.Name, besideTitle
 		f.Reason, f.ReasonRequired = true, true
-		f.What = "Restores the chosen recovery point of " + where + " into a new store of its kind beside the live one, and checks it there. The app keeps using the live store; the new store stays until someone removes it."
-		chosen := f.choosePoint(sealedPoints(backups, points, d.Name), point)
+		f.Choices = v.restoreChoices(rights, point, kind)
+		chosen := f.choosePoint(sealedPoints(backups, points, d.Name, tested(v.Runs)), point)
 		request := d.Name + "-beside-" + strings.ToLower(time.Now().UTC().Format("20060102t150405z"))
 		f.Fields = [][2]string{{"namespace", d.Namespace}, {"dataSet", d.Name}, {"kind", requestPointBeside}, {"requestName", request},
 			{"sourceUID", d.UID}, {"sourceGeneration", strconv.FormatInt(d.Generation, 10)}}

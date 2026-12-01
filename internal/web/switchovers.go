@@ -69,9 +69,10 @@ func switchoverTone(state string) string {
 		return "fail"
 	case api.Running:
 		return "run"
-	case "RolledBack", "Undone":
+	case "RolledBack":
 		return "warn"
 	}
+	// a step the rollback undid is no problem of its own: the run's outcome carries the warning
 	return "off"
 }
 
@@ -110,6 +111,20 @@ func (s switchoverStep) Tone() string { return switchoverTone(s.State) }
 
 // Word is the step's state in words.
 func (s switchoverStep) Word() string { return switchoverWord(s.State) }
+
+// Means says what a state that is neither a success nor a failure means for the step; "" for those two, which their
+// words and the run's message say.
+func (s switchoverStep) Means() string {
+	switch s.State {
+	case "Skipped":
+		return "Skipped: the step's condition did not hold, so the run left it out."
+	case "Undone":
+		return "Undone: the step ran, and the rollback took it back through its action's undo."
+	case "Pending", "":
+		return "Pending: the run did not reach this step."
+	}
+	return ""
+}
 
 // OutputNames are the step's plain outputs by name, in order.
 func (s switchoverStep) OutputNames() []string {

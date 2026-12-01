@@ -55,7 +55,9 @@ def test_a_data_sets_points_are_a_tab_of_its_page(page: Page, console: Console) 
     expect(rows.last.locator("td[data-label=Copies]")).to_contain_text("Parts missing")
     # the summary's newest point leads to the same list
     page.goto(PAYMENTS)
-    expect(page.get_by_role("link", name="Its recovery points")).to_have_attribute("href", PAYMENTS + "?tab=points")
+    expect(page.get_by_role("link", name="Every recovery point and where its copies lie")).to_have_attribute(
+        "href", PAYMENTS + "?tab=points"
+    )
 
 
 def test_recovery_points_list_every_point_and_the_ones_of_data_sets_that_no_longer_exist(page: Page, console: Console) -> None:
@@ -108,10 +110,10 @@ def test_a_points_page_says_what_it_holds_where_it_lies_and_how_it_was_made(page
     expect(made).to_contain_text("0.24.0")
     expect(made).to_contain_text("pg_dump 17.6")
     restore = page.locator("#restore")
-    expect(restore.get_by_role("link", name="Test this point")).to_have_attribute(
+    expect(restore.get_by_role("link", name="Test a restore")).to_have_attribute(
         "href", PAYMENTS + "?do=test&point=" + NEWEST_ID.replace(":", "%3A")
     )
-    expect(restore.get_by_role("link", name="Restore beside the live data")).to_have_attribute(
+    expect(restore.get_by_role("link", name="Restore a separate copy")).to_have_attribute(
         "href", PAYMENTS + "?do=beside&point=" + NEWEST_ID.replace(":", "%3A")
     )
 
@@ -119,9 +121,13 @@ def test_a_points_page_says_what_it_holds_where_it_lies_and_how_it_was_made(page
 def test_a_copy_with_missing_parts_or_an_unread_lock_says_so(page: Page) -> None:
     page.goto(OLDER)
     expect(page.locator("#copies tbody tr").last).to_contain_text("Parts missing")
+    expect(page.locator("#copies tbody tr").last).to_contain_text("the store lacks some of the copy's objects")
     page.goto("/clusters/east/namespaces/shop/datasets/orders/points/20261127t110108z")
     unverified = page.locator("#copies tbody tr").last
     expect(unverified).to_contain_text("Not checked")
+    # each state that is not complete says what it means where it stands, and what is not known wrong carries no tone
+    expect(unverified.locator(".badge")).to_have_class("badge off")
+    expect(unverified).to_contain_text("the copy's parts were not checked")
     expect(unverified).to_contain_text("Lock not read")
     # a list carries no files: the point's page reads them
     expect(page.locator("#files")).to_contain_text("The point's file list could not be read.")
@@ -150,7 +156,7 @@ def test_a_point_says_why_it_cannot_be_restored_now(page: Page, console: Console
     console.clusters["east"].update("DataSet", "shop", "payments", {"status": status})
     page.goto(NEWEST)
     expect(page.locator("#restore")).to_contain_text("The DataSet payments is not registered now (Pending)")
-    expect(page.locator("#restore").get_by_role("link", name="Restore beside the live data")).to_have_count(0)
+    expect(page.locator("#restore").get_by_role("link", name="Restore a separate copy")).to_have_count(0)
 
 
 def test_restore_beside_from_a_point_asks_for_a_reason_and_opens_the_run(browser: Browser, console: Console) -> None:
@@ -158,19 +164,19 @@ def test_restore_beside_from_a_point_asks_for_a_reason_and_opens_the_run(browser
     submitting(page)
     page.goto(OLDER)
     older_id = "sha256:" + "3c" * 32
-    page.locator("#restore").get_by_role("link", name="Restore beside the live data").click()
+    page.locator("#restore").get_by_role("link", name="Restore a separate copy").click()
     page.wait_for_url(re.compile(re.escape(PAYMENTS) + r"\?do=beside&point=sha256%3A3c"))
-    form = page.get_by_role("dialog", name="Restore payments beside the live data")
+    form = page.get_by_role("dialog", name="Restore a separate copy of payments")
     expect(form.get_by_role("combobox", name="Recovery point")).to_have_value(older_id)
     expect(form).to_contain_text("into a new store of its kind beside the live one")
     expect(form.locator(".rights")).to_have_text("You may do this. It needs: create restores in namespace shop.")
     expect(form.locator(".equivalent")).to_contain_text(
         f"yoink restore shop/payments --cluster east --mode beside --point {older_id} --request-name payments-beside-"
     )
-    reason = form.get_by_role("textbox", name="Why? (required, shown on the run)")
+    reason = form.get_by_role("textbox", name="Reason")
     expect(reason).to_have_attribute("required", "")
     reason.fill("check last week's ledger")
-    form.get_by_role("button", name="Start restore beside").click()
+    form.get_by_role("button", name="Restore a separate copy").click()
     page.wait_for_url(re.compile(r"/clusters/east/namespaces/shop/runs/payments-beside-\w+$"))
     created = [o for o in console.clusters["east"].objects if o["metadata"]["name"].startswith("payments-beside-")]
     assert [(o["spec"]["mode"], o["spec"]["recoveryPointRef"]["id"], o["spec"]["reason"]) for o in created] == [

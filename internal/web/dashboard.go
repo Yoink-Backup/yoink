@@ -26,7 +26,6 @@ type dashboard struct {
 	Place  place
 	Viewer viewer
 	Status
-	JobControls   map[string]browserControls
 	Activity      []operation
 	CurrentSource map[string]string
 	LatestRequest map[string]recordLink
@@ -60,8 +59,8 @@ func restorePhase(r statusview.Restore) string {
 }
 
 // newDashboard is a cluster's view of a status, with its records' links in its place.
-func newDashboard(s Status, controls map[string]browserControls, here place) dashboard {
-	d := dashboard{Status: s, Place: here, JobControls: controls, CurrentSource: map[string]string{}, LatestRequest: map[string]recordLink{}}
+func newDashboard(s Status, here place) dashboard {
+	d := dashboard{Status: s, Place: here, CurrentSource: map[string]string{}, LatestRequest: map[string]recordLink{}}
 	sets := make(map[string]statusview.DataSet, len(s.DataSets))
 	for _, set := range s.DataSets {
 		sets[set.Namespace+"/"+set.Name] = set

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/Yoink-Backup/yoink/internal/statusview"
 )
 
 func TestMCPToolsAskForAReasonWhereAPersonMustGiveOne(t *testing.T) {
@@ -75,26 +77,35 @@ func TestAJobThatNeedsAReasonIsABadRequestWithoutOne(t *testing.T) {
 	}
 }
 
-// Every console form that can restore beside the live data asks for the person's reason.
-func TestEveryFormThatRestoresBesideAsksForAReason(t *testing.T) {
-	forms := 0
-	for _, page := range []string{"records.html"} {
-		raw, err := os.ReadFile(page)
-		if err != nil {
-			t.Fatal(err)
+// Every form takes the person's reason, and exactly the one that restores beside the live data requires it: the form
+// marks the field required and the browser refuses to send it empty.
+func TestTheFormThatRestoresBesideRequiresAReason(t *testing.T) {
+	v := &dataSetPage{Record: dataSetRecord{DataSet: statusview.DataSet{Namespace: "shop", Name: "orders"}}}
+	for kind, required := range map[string]bool{doBackup: false, doTest: false, doBeside: true} {
+		f := v.dataSetAction(kind, "", map[string]actionRight{}, "", nil, nil)
+		if !f.Reason || f.ReasonRequired != required {
+			t.Errorf("the form of %s: reason %t, required %t; want it required: %t", kind, f.Reason, f.ReasonRequired, required)
 		}
-		for _, form := range strings.Split(string(raw), "<form")[1:] {
-			form, _, _ = strings.Cut(form, "</form>")
-			if strings.Contains(form, `value="`+requestPointBeside+`"`) {
-				forms++
-				if !strings.Contains(form, `name="reason"`) {
-					t.Errorf("a form of %s restores beside without a reason field", page)
-				}
+		if restores := kind != doBackup; (len(f.Choices) == 2) != restores {
+			t.Errorf("the form of %s offers %d restores to choose from", kind, len(f.Choices))
+		}
+		for _, c := range f.Choices {
+			if want := map[string]string{testTitle: doTest, besideTitle: doBeside}[c.Title]; c.Current != (want == kind) || !strings.Contains(c.Href, "do="+want) || c.What == "" {
+				t.Errorf("the form of %s: choice %+v", kind, c)
 			}
 		}
 	}
-	if forms != 1 {
-		t.Fatalf("want the point restore form of the data sets, found %d", forms)
+	raw, err := os.ReadFile("dataset.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`<span class="field-flag">{{if $f.ReasonRequired}}required{{else}}optional{{end}}</span>`,
+		`name="reason" maxlength="1024" autocomplete="off" aria-describedby="action-reason-hint"{{if $f.ReasonRequired}} required{{end}}`,
+	} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("the action form lacks %s", want)
+		}
 	}
 }
 

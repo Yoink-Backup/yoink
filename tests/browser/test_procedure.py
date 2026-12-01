@@ -29,7 +29,9 @@ def test_a_sealed_point_and_a_verified_drill_are_a_healthy_data_set(page: Page) 
     expect(cell(page, "shop/orders", "Tier")).to_have_text("T2")
     record(page, "shop/orders").get_by_role("link", name="orders", exact=True).click()
     backups = page.locator("#backups")
-    expect(backups).to_contain_text("sha256:82769ab69273feed51af01f6072ccace6a6598804f966c5a94d84aeb04dc122b")
+    expect(backups.get_by_role("link", name=re.compile(r"^Point of "))).to_have_attribute(
+        "href", "/clusters/east/namespaces/shop/datasets/orders/points/20261127t110108z"
+    )
     expect(page.locator("#state")).to_contain_text("every hour")
     backups.get_by_role("link", name="orders-20261127t1100z").click()
     expect(page.get_by_role("heading", level=1)).to_have_text("orders-20261127t1100z")

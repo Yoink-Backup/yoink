@@ -138,7 +138,7 @@ def test_a_failed_procedure_backup_says_where_and_why(page: Page) -> None:
     # the tier rule the scheduler recorded on the run
     expect(page.locator("#why-title + p")).to_contain_text("The schedule started it, for the slot of")
     expect(page.locator("#why-title + p")).to_contain_text("of tier T2, which backs up every hour.")
-    expect(page.locator("main")).to_contain_text("The copy to the second region happens after the backup")
+    expect(page.locator("main")).to_contain_text("The copies to the other sites happen after the backup")
 
 
 def test_a_run_page_ends_with_the_terminal_and_its_object(page: Page) -> None:

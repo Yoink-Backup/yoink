@@ -35,7 +35,7 @@ def test_back_up_now_starts_a_backup_and_opens_its_run(browser: Browser, console
     expect(form).to_be_visible()
     expect(form).to_contain_text("Starts one extra backup of shop/payments on east, with the same steps as a scheduled one.")
     expect(form.locator(".rights")).to_have_text("You may do this. It needs: create backups in namespace shop.")
-    form.get_by_role("textbox", name="Why? (optional, shown on the run)").fill("before the schema migration")
+    form.get_by_role("textbox", name="Reason").fill("before the schema migration")
     expect(form.locator(".equivalent")).to_contain_text("trigger: request")
     expect(form.locator(".equivalent")).to_contain_text("yoink backup shop/payments --cluster east --reason '<why>'")
     expect(form.locator(".equivalent")).to_contain_text(
@@ -86,11 +86,17 @@ def test_a_restore_test_of_the_newest_or_a_chosen_point(browser: Browser, consol
     point = form.get_by_role("combobox", name="Recovery point")
     expect(point).to_have_value(NEWEST_POINT)
     expect(form).to_contain_text("into a throwaway target without a network address, checks it and deletes it")
+    # the newest point of the fixture has no restore test in the cluster
+    expect(point.locator("option").first).to_have_text(
+        re.compile(r"^\d+ \w+ \d{4} \d\d:\d\d UTC · 5\.2 MB · newest · no restore test on record$")
+    )
+    expect(form.get_by_role("textbox", name="Reason")).not_to_have_attribute("required", "")
+    expect(form.locator("label[for=action-reason] .field-flag")).to_have_text("optional")
     expect(form.locator(".rights")).to_have_text("You may do this. It needs: create restores in namespace shop.")
     expect(form.locator(".equivalent")).to_contain_text(
         f"yoink restore shop/payments --cluster east --mode drill --point {NEWEST_POINT} --request-name payments-test-"
     )
-    form.get_by_role("textbox", name="Why? (optional, shown on the run)").fill("after the restore drill review")
+    form.get_by_role("textbox", name="Reason").fill("after the restore drill review")
     form.get_by_role("button", name="Start restore test").click()
     page.wait_for_url(re.compile(r"/clusters/east/namespaces/shop/runs/payments-test-\w+$"))
     created = [
@@ -111,6 +117,63 @@ def test_a_restore_test_of_the_newest_or_a_chosen_point(browser: Browser, consol
     assert response is not None
     assert response.status == 400
     page.context.close()
+
+
+def test_the_restore_form_says_what_each_restore_does_and_asks_for_a_reason_when_it_needs_one(
+    browser: Browser, console: Console
+) -> None:
+    page = as_person(browser, console, BACKUP_OPERATOR)
+    older = "sha256:" + "3c" * 32
+    page.goto(PAYMENTS + "?do=test&point=" + older)
+    form = page.get_by_role("dialog", name="Test a restore of payments")
+    choices = form.get_by_role("group", name="What to do").get_by_role("link")
+    expect(choices).to_have_count(2)
+    expect(choices.nth(0)).to_have_attribute("aria-current", "true")
+    expect(choices.nth(0)).to_contain_text("Test a restore")
+    expect(choices.nth(0)).to_contain_text("Live data and the app are not touched.")
+    expect(choices.nth(1)).not_to_have_attribute("aria-current", "true")
+    expect(choices.nth(1)).to_contain_text("Restore a separate copy")
+    expect(choices.nth(1)).to_contain_text("The app keeps using the live store. Needs a reason.")
+    # every field has its label above it and its hint below: nothing shares a line
+    for field in form.locator(".field").all():
+        boxes = [part.bounding_box() for part in field.locator(":scope > *").all()]
+        assert all(box is not None for box in boxes)
+        tops = [box["y"] for box in boxes if box is not None]
+        assert tops == sorted(set(tops)), tops
+    expect(form.locator("#action-reason-hint")).to_have_text(
+        "Why you ask, in your words. The run shows it to everyone who may read it."
+    )
+    # the other restore keeps the point the link names, and requires the reason
+    choices.nth(1).click()
+    page.wait_for_url(re.compile(r"\?do=beside&point=sha256%3A3c"))
+    form = page.get_by_role("dialog", name="Restore a separate copy of payments")
+    expect(form.get_by_role("combobox", name="Recovery point")).to_have_value(older)
+    expect(form.get_by_role("textbox", name="Reason")).to_have_attribute("required", "")
+    expect(form.locator("label[for=action-reason] .field-flag")).to_have_text("required")
+    expect(form.get_by_role("group", name="What to do").get_by_role("link").nth(1)).to_have_attribute("aria-current", "true")
+    # a raw ID is never asked for: the form has no text box but the reason's
+    expect(form.get_by_role("textbox")).to_have_count(1)
+    page.context.close()
+
+
+def test_the_restore_form_fits_a_phone(browser: Browser, console: Console) -> None:
+    context = open_context(browser, console, BACKUP_OPERATOR, 390, 844)
+    page = context.new_page()
+    page.goto(PAYMENTS + "?do=beside")
+    form = page.get_by_role("dialog", name="Restore a separate copy of payments")
+    assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+    frame = form.bounding_box()
+    assert frame is not None
+    assert frame["x"] >= 0
+    assert frame["x"] + frame["width"] <= 390
+    for control in form.locator("select, input:not([type=hidden]), .choice, .hint").all():
+        box = control.bounding_box()
+        assert box is not None
+        assert box["x"] >= frame["x"]
+        assert box["x"] + box["width"] <= frame["x"] + frame["width"]
+    # the form's button stays in reach, however long the form is
+    expect(form.get_by_role("button", name="Restore a separate copy")).to_be_in_viewport()
+    context.close()
 
 
 def test_an_action_the_page_does_not_have_is_shown_as_such(page: Page) -> None:
@@ -159,7 +222,7 @@ def test_stop_asks_the_platform_to_stop_a_running_run(browser: Browser, console:
     form = page.get_by_role("dialog", name="Stop orders-manual")
     expect(form.locator(".rights")).to_have_text("You may do this. It needs: patch backups in namespace shop.")
     expect(form.locator(".equivalent")).to_contain_text("yoink stop shop/orders-manual --cluster east")
-    form.get_by_role("textbox", name="Why? (optional, shown on the run)").fill("wrong slot")
+    form.get_by_role("textbox", name="Reason").fill("wrong slot")
     form.get_by_role("button", name="Stop run").click()
     page.wait_for_url(re.compile(re.escape(run) + "$"))
     stop = console.clusters["east"].find("Backup", "shop", "orders-manual")["spec"]["stop"]

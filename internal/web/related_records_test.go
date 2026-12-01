@@ -25,7 +25,7 @@ func TestRelatedRecordsUseSourceIdentityAndCreationTime(t *testing.T) {
 	for i := range requests {
 		requests[i].UID = requests[i].Name + "-uid"
 	}
-	d := newDashboard(Status{DataSets: sets, Restores: requests}, nil, place{})
+	d := newDashboard(Status{DataSets: sets, Restores: requests}, place{})
 	if len(d.LatestRequest) != 1 || d.LatestRequest["shop/db"] != (recordLink{"latest-uid", "latest"}) {
 		t.Fatal(d.LatestRequest)
 	}

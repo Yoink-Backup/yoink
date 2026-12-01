@@ -77,7 +77,7 @@ func TestASwitchoversPageShowsEveryPhaseAndStep(t *testing.T) {
 	}
 	for _, want := range []string{
 		"<h1>20261129t101500z-k3f9</h1>", "move-to-b", "sha256:abc", "shop/orders", "sha256:point-orders",
-		`id="step-provision.create-cluster"`, "cluster-create", `<span class="badge warn">Undone</span>`, "https://cell.example.com:6443",
+		`id="step-provision.create-cluster"`, "cluster-create", `<span class="badge off">Undone</span>`, "Undone: the step ran, and the rollback took it back through its action&#39;s undo.", "https://cell.example.com:6443",
 		"before the step ran by <strong>oidc:jonas</strong>", `id="step-restore.orders"`, "failed after 2 attempts",
 		"psql: connection refused\nthe target&#39;s store is not ready</pre>", `href="#step-restore.orders"`,
 		"kubectl --context cell get switchover 20261129t101500z-k3f9 -o yaml", `<a href="/switchovers">Switchovers</a>`, `<a href="/switchovers?cluster=cell">cell</a>`,

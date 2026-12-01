@@ -66,6 +66,8 @@ type dataSetPage struct {
 	Actions   []actionButton
 	Action    *actionForm
 	UnknownDo string
+	// Restore are the two restores of the data set's points, which the summary explains.
+	Restore []restoreChoice
 }
 
 // Title is the page's title: its one name.
@@ -193,8 +195,7 @@ type dataSetView struct {
 
 // showDataSet serves a data set's page: /namespaces/<namespace>/datasets/<name> below its cluster.
 func showDataSet(page *template.Template, read func(context.Context, string, string) (Status, error), runs runReader, here place,
-	who func(context.Context, string) viewer, clients func(string) (kubernetes.Interface, dynamic.Interface, error), jobs Jobs,
-	controls func(context.Context, string, []statusview.DataSet) map[string]browserControls) http.HandlerFunc {
+	who func(context.Context, string) viewer, clients func(string) (kubernetes.Interface, dynamic.Interface, error), jobs Jobs) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		htmlHeaders(w)
 		token := bearer(r.Header)
@@ -245,9 +246,6 @@ func showDataSet(page *template.Template, read func(context.Context, string, str
 					v.Points, v.PointsNote = index.Points, index.Notice
 				}
 				v.actions(ctx, client, jobs, here, s.Backups, query.Get("do"), query.Get("point"))
-				if controls != nil {
-					v.Record.Controls = controls(ctx, token, []statusview.DataSet{v.Record.DataSet})[namespace+"/"+name]
-				}
 			}
 			if !found {
 				code = http.StatusNotFound
@@ -270,7 +268,7 @@ func showDataSet(page *template.Template, read func(context.Context, string, str
 
 // dataSetPageOf builds the page of the data set name of a namespace's status, or reports that it has none.
 func dataSetPageOf(ctx context.Context, s Status, here place, name, tab, token string, runs runReader) (dataSetPage, bool) {
-	records := newDashboard(s, nil, here).Records()
+	records := newDashboard(s, here).Records()
 	i := slices.IndexFunc(records, func(r dataSetRecord) bool { return r.Name == name })
 	if i < 0 {
 		return dataSetPage{}, false
@@ -322,9 +320,10 @@ func (v *dataSetPage) actions(ctx context.Context, client kubernetes.Interface, 
 	rights := actionRights(ctx, client, jobs, v.Record.DataSet)
 	v.Actions = []actionButton{
 		{"Back up now", v.href(v.Tab, doBackup), rights[doBackup].May()},
-		{"Test a restore", v.href(v.Tab, doTest), rights[doTest].May()},
-		{"Restore beside", v.href(v.Tab, doBeside), rights[doBeside].May()},
+		{testTitle, v.href(v.Tab, doTest), rights[doTest].May()},
+		{besideTitle, v.href(v.Tab, doBeside), rights[doBeside].May()},
 	}
+	v.Restore = v.restoreChoices(rights, "", "")
 	switch do {
 	case "":
 	case doBackup, doTest, doBeside:

@@ -16,7 +16,6 @@ import (
 	authorizationv1 "k8s.io/api/authorization/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -289,80 +288,6 @@ func submitPoint(ctx context.Context, cfg *rest.Config, client *http.Client, req
 	default:
 		return "", http.StatusServiceUnavailable
 	}
-}
-
-// browserControls are the actions the caller may start on a data set: a point restore.
-type browserControls struct {
-	PointRestore bool
-}
-
-func jobControls(ctx context.Context, cfg *rest.Config, client *http.Client, sets []statusview.DataSet) map[string]browserControls {
-	core, err := kubernetes.NewForConfigAndClient(cfg, client)
-	if err != nil {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	allowed := map[string]browserControls{}
-	resources := map[string][]metav1.APIResource{}
-	createRestore := map[string]bool{}
-	for _, set := range sets {
-		allowed[set.Namespace+"/"+set.Name] = browserControls{PointRestore: mayRequestPoint(ctx, core, set, resources, createRestore)}
-	}
-	return allowed
-}
-
-func mayRequestPoint(ctx context.Context, core kubernetes.Interface, set statusview.DataSet, resources map[string][]metav1.APIResource, createRestore map[string]bool) bool {
-	if set.Binding.State != "Registered" {
-		return false
-	}
-	restore := discoverKind(ctx, core, resources, api.Group+"/v1alpha2", "Restore")
-	if restore.Name != "restores" || !restore.Namespaced {
-		return false
-	}
-	if _, ok := createRestore[set.Namespace]; !ok {
-		createRestore[set.Namespace] = mayAccess(ctx, core, authorizationv1.ResourceAttributes{Namespace: set.Namespace, Verb: "create", Group: api.Group, Version: "v1alpha2", Resource: "restores"})
-	}
-	if !createRestore[set.Namespace] {
-		return false
-	}
-	subject := set.Binding.Subject
-	resource := discoverKind(ctx, core, resources, subject.APIVersion, subject.Kind)
-	if resource.Name == "" || subject.Name == "" {
-		return false
-	}
-	gv, _ := schema.ParseGroupVersion(subject.APIVersion)
-	attrs := authorizationv1.ResourceAttributes{Verb: "update", Group: gv.Group, Version: gv.Version, Resource: resource.Name, Name: subject.Name}
-	if resource.Namespaced {
-		attrs.Namespace = set.Namespace
-	}
-	return mayAccess(ctx, core, attrs)
-}
-
-// discoverKind caches only this caller's discovery within one rendering of the board.
-func discoverKind(ctx context.Context, core kubernetes.Interface, cache map[string][]metav1.APIResource, version, kind string) metav1.APIResource {
-	gv, err := schema.ParseGroupVersion(version)
-	if err != nil || len(validation.IsDNS1123Label(gv.Version)) != 0 || (gv.Group != "" && len(validation.IsDNS1123Subdomain(gv.Group)) != 0) {
-		return metav1.APIResource{}
-	}
-	resources, ok := cache[version]
-	if !ok {
-		path := "/apis/" + version
-		if gv.Group == "" {
-			path = "/api/" + gv.Version
-		}
-		var list metav1.APIResourceList
-		if err := core.Discovery().RESTClient().Get().AbsPath(path).Do(ctx).Into(&list); err == nil && list.GroupVersion == version {
-			resources = list.APIResources
-		}
-		cache[version] = resources
-	}
-	for _, r := range resources {
-		if r.Kind == kind && !strings.Contains(r.Name, "/") {
-			return r
-		}
-	}
-	return metav1.APIResource{}
 }
 
 func mayAccess(ctx context.Context, core kubernetes.Interface, attrs authorizationv1.ResourceAttributes) bool {

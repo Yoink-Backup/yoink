@@ -274,11 +274,7 @@ func clusterHandler(cluster, kubeContext, server string, cert []byte, jobs Jobs,
 			err = json.NewEncoder(&b).Encode(s)
 			w.Header().Set("Content-Type", "application/json")
 		} else {
-			var controls map[string]browserControls
-			if jobOrigin != "" {
-				controls = jobControls(r.Context(), cfg, callerClient(token), s.DataSets)
-			}
-			view := newDashboard(s, controls, here)
+			view := newDashboard(s, here)
 			view.View = viewOf(r.URL.Path)
 			view.Viewer = <-viewerRead
 			err = page.Execute(&b, view)
@@ -358,12 +354,6 @@ func clusterHandler(cluster, kubeContext, server string, cert []byte, jobs Jobs,
 		mux.HandleFunc("GET /points", single)
 		mux.HandleFunc("GET /switchovers", serveSwitchovers([]string{cluster}, consoles, page))
 	}
-	var controls func(context.Context, string, []statusview.DataSet) map[string]browserControls
-	if jobOrigin != "" {
-		controls = func(ctx context.Context, token string, sets []statusview.DataSet) map[string]browserControls {
-			return jobControls(ctx, cfg, callerClient(token), sets)
-		}
-	}
 	clients := func(token string) (kubernetes.Interface, dynamic.Interface, error) {
 		client, err := core(token)
 		if err != nil {
@@ -380,7 +370,7 @@ func clusterHandler(cluster, kubeContext, server string, cert []byte, jobs Jobs,
 		return readPoints(ctx, dyn, here, cluster, namespace, dataSet)
 	}
 	run := showRun(page, clients, here, logExplore, who, jobs)
-	dataSet := showDataSet(page, readStatus, console.runs, here, who, clients, jobs, controls)
+	dataSet := showDataSet(page, readStatus, console.runs, here, who, clients, jobs)
 	mux.HandleFunc("GET /namespaces/{namespace}/runs/{name}", run)
 	mux.HandleFunc("GET /namespaces/{namespace}/datasets/{name}", dataSet)
 	point := showPoint(page, clients, readStatus, here, who)
