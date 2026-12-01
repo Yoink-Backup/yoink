@@ -22,6 +22,7 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/Yoink-Backup/yoink/deploy"
 	"github.com/Yoink-Backup/yoink/internal/cli"
 	"github.com/Yoink-Backup/yoink/internal/crdcheck"
 	"github.com/Yoink-Backup/yoink/internal/deploycheck"
@@ -104,7 +105,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "yoink: crds takes no arguments\n%s\n", usage)
 			return exitUsage
 		}
-		bundle, err := crdcheck.Bundle(serve.CRDs)
+		bundle, err := crdcheck.Bundle(deploy.CRDs)
 		if err != nil {
 			fmt.Fprintf(stderr, "yoink crds: %v\n", err)
 			return exitFailed

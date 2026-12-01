@@ -60,7 +60,7 @@ jobs:
       - name: the SBOM of yoink
         run: python3 scripts/sbom.py "dist/yoink_${VERSION}_linux_amd64" --name yoink --version "$VERSION" --output sbom/yoink.cdx.json
       - name: the notices of yoink
-        run: python3 scripts/check_licenses.py --packages . --notices dist/THIRD_PARTY_NOTICES
+        run: python3 scripts/check_licenses.py --packages ./cmd/yoink --notices dist/THIRD_PARTY_NOTICES
       # the binaries' provenance, so a binary built anywhere from this commit (reproducibly: scripts/check_reproducible.py),
       # such as a hosting's own image's, is checked with `gh attestation verify <binary> --owner Yoink-Backup`
       - name: attest the binaries' provenance

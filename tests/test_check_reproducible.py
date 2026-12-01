@@ -49,5 +49,5 @@ def test_the_checkout_holds_what_the_dockerfile_copies() -> None:
     for line in dockerfile.split("FROM scratch")[0].splitlines():
         if line.startswith("COPY "):
             copied.update(part.rstrip("/") for part in line.split()[1:-1])
-    copied -= {"*.go", "scripts/check_licenses.py"}  # the *.go files are copied by glob; the notices check is no build input
+    copied -= {"scripts/check_licenses.py"}  # the notices check is no build input
     assert copied <= {*check_reproducible.SOURCES, "scripts/build_release.py"}

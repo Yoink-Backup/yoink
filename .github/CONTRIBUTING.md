@@ -15,18 +15,18 @@ which applies to every space of the project.
 ## Development
 
 The program is Go, standard library first; Kubernetes through client-go. The scripts of the pipeline are typed Python,
-standard library only, with tests. See [AGENTS.md](AGENTS.md) for the rules the code follows.
+standard library only, with tests. See [AGENTS.md](../AGENTS.md) for the rules the code follows.
 
 ```shell
 go test -race ./...                  # the unit tests
 go vet ./... && go tool staticcheck ./...
-python3 -m pip install --require-hashes --no-deps -r requirements-dev.txt
+python3 -m pip install --require-hashes --no-deps -r tools/python/requirements-dev.txt
 ruff format --check . && ruff check . && mypy scripts tests && pytest --ignore=tests/browser
 python3 scripts/check_public_tree.py # nothing of one operator's internals in the tree
 python3 scripts/check_licenses.py    # every module's licence is allowed
 ```
 
-The kind lab in [docs/quickstart.md](docs/quickstart.md) runs the whole platform on your machine.
+The kind lab in [docs/quickstart.md](../docs/quickstart.md) runs the whole platform on your machine.
 
 ## Pull requests
 
@@ -43,5 +43,5 @@ The kind lab in [docs/quickstart.md](docs/quickstart.md) runs the whole platform
 
 ## Licence
 
-Yoink! is licensed under the [Apache License 2.0](LICENSE). By contributing you agree that your contribution is licensed
+Yoink! is licensed under the [Apache License 2.0](../LICENSE). By contributing you agree that your contribution is licensed
 under it too.

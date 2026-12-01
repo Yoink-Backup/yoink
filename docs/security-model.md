@@ -5,7 +5,7 @@
 A backup platform holds every application's data and the means to bring it back, so a weakness in it is a weakness in
 all of them. This page states the boundaries Yoink! keeps, what enforces each one and how you can check it. The
 [hosting contract](hosting-contract.md) lists what your platform must provide for them to hold. Report a way across
-one of them privately ([SECURITY.md](../SECURITY.md)).
+one of them privately ([SECURITY.md](../.github/SECURITY.md)).
 
 ## Boundaries
 

@@ -73,7 +73,7 @@ def build(version: str, goos: str, goarch: str, binary: Path) -> None:
         f"-s -w -X main.version={version}",
         "-o",
         str(binary),
-        ".",
+        "./cmd/yoink",
     ]
     subprocess.run(command, cwd=ROOT, env=environment, check=True)
 

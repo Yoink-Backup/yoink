@@ -74,7 +74,7 @@ variables:
 .python:
   image: $DOCKER_HUB_MIRROR/library/python:3.15.2@sha256:e4bc83a3314d078d651f06c8440e9a03ba892ee2f6577437f174abd8731fb343
   before_script:
-    - 'pip install --only-binary=:all: --require-hashes --no-deps --requirement requirements-dev.txt'
+    - 'pip install --only-binary=:all: --require-hashes --no-deps --requirement tools/python/requirements-dev.txt'
 
 # gitleaks' own image; its entrypoint is the program, so the job's shell needs none
 .gitleaks:
@@ -236,7 +236,7 @@ chart:
     - python3 scripts/fetch_tools.py --dir /go/bin
     - helm lint $HELM_LINT_ARGUMENTS
     - go test -count=1 ./internal/chart
-    - go test -count=1 -run TestThisBuildAcceptsTheChartsDeployment .
+    - go test -count=1 -run TestThisBuildAcceptsTheChartsDeployment ./cmd/yoink
 
 # the Python of the scripts and their tests; the browser tests need the binaries (job browser)
 python-tests:
@@ -269,7 +269,7 @@ build-release:
     - python3 scripts/check_public_binary.py
     - ./dist/yoink_*_linux_amd64 version
     - python3 scripts/sbom.py dist/yoink_*_linux_amd64 --name yoink --version ${CI_COMMIT_TAG#v} --output dist/yoink.cdx.json
-    - python3 scripts/check_licenses.py --packages . --notices dist/THIRD_PARTY_NOTICES
+    - python3 scripts/check_licenses.py --packages ./cmd/yoink --notices dist/THIRD_PARTY_NOTICES
   artifacts:
     paths: [dist/]
     expire_in: never
@@ -319,8 +319,8 @@ build-platforms:
 # The web console's browser tests (tests/browser): this pipeline's linux/amd64 binary as a fleet console of fake Kubernetes
 # APIs, which serve the tests' fixtures, driven by Playwright in a headless Chromium. The job runs in the Playwright image,
 # through the hosting's mirror of mcr, which carries the Chromium of its Playwright release and its system libraries; its
-# Python installs requirements-browser.txt, locked for it (scripts/lock.py), whose playwright is the image's release
-# (tests/test_browser_pins.py). Renovate moves the image and the pins together (renovate.json, group Playwright).
+# Python installs tools/python/requirements-browser.txt, locked for it (scripts/lock.py), whose playwright is the image's release
+# (tests/test_browser_pins.py). Renovate moves the image and the pins together (.github/renovate.json, group Playwright).
 browser:
   stage: build
   image: $MCR_MIRROR/playwright/python:v1.65.2-noble@sha256:38dd67fc654b56b3cba611e4c8eb71cd33750e1cd29eea2a5dc00b484817a75f
@@ -332,7 +332,7 @@ browser:
   variables:
     YOINK_DIST: dist
   before_script:
-    - 'pip install --only-binary=:all: --require-hashes --no-deps --requirement requirements-browser.txt'
+    - 'pip install --only-binary=:all: --require-hashes --no-deps --requirement tools/python/requirements-browser.txt'
   script:
     - pytest -n 2 tests/browser
 

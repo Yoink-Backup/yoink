@@ -17,7 +17,8 @@ ARG SOURCE_COMMIT
 ENV GOTOOLCHAIN=local
 WORKDIR /src
 COPY go.mod go.sum ./
-COPY *.go ./
+COPY cmd/yoink ./cmd/yoink
+COPY deploy/crds.go ./deploy/
 COPY deploy/charts/yoink/files/crds ./deploy/charts/yoink/files/crds
 COPY internal ./internal
 COPY scripts/build_release.py scripts/check_licenses.py ./scripts/
@@ -33,7 +34,7 @@ RUN /out/yoink crds > /dev/null
 RUN /out/yoink permissions > /out/permissions.yaml
 # the licences and NOTICE texts of every module compiled into the binary, which go with it; fails on a licence that
 # does not allow that (scripts/check_licenses.py)
-RUN python3 scripts/check_licenses.py --packages . --notices /out/THIRD_PARTY_NOTICES
+RUN python3 scripts/check_licenses.py --packages ./cmd/yoink --notices /out/THIRD_PARTY_NOTICES
 
 FROM scratch
 ARG SOURCE_COMMIT

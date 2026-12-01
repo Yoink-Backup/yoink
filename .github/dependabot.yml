@@ -1,4 +1,4 @@
-# The workflows' actions, pinned by commit (.github/workflows); Renovate (renovate.json) keeps the rest current. Updates
+# The workflows' actions, pinned by commit (.github/workflows); Renovate (.github/renovate.json) keeps the rest current. Updates
 # wait 14 days after a release, as every dependency of the project does (CONTRIBUTING.md).
 version: 2
 updates:

@@ -126,7 +126,7 @@ def binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
             raise RuntimeError(f"{dist} holds {len(found)} linux/amd64 binaries, not one")
         return found[0]
     built = tmp_path_factory.mktemp("bin") / "yoink"
-    subprocess.run(["go", "build", "-o", str(built), "."], cwd=ROOT, check=True, env={**os.environ, "CGO_ENABLED": "0"})
+    subprocess.run(["go", "build", "-o", str(built), "./cmd/yoink"], cwd=ROOT, check=True, env={**os.environ, "CGO_ENABLED": "0"})
     return built
 
 

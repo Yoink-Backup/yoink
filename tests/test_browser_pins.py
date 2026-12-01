@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 def test_the_playwright_client_and_its_browser_image_are_one_release() -> None:
     client = [
         pin
-        for lock in ("requirements-dev.txt", "requirements-browser.txt")
+        for lock in ("tools/python/requirements-dev.txt", "tools/python/requirements-browser.txt")
         for pin in re.findall(r"^playwright==(\S+) ", (ROOT / lock).read_text(encoding="utf-8"), re.MULTILINE)
     ]
     images = re.findall(

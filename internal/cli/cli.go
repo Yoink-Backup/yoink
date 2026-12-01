@@ -1,4 +1,4 @@
-// Package cli holds yoink's commands against a cluster with the person's own kubeconfig; main.go keeps version and help.
+// Package cli holds yoink's commands against a cluster with the person's own kubeconfig; cmd/yoink keeps version and help.
 package cli
 
 import (
@@ -26,7 +26,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/statusview"
 )
 
-// Usage lists the commands against a cluster, for main.go's usage text.
+// Usage lists the commands against a cluster, for cmd/yoink's usage text.
 const Usage = `  preview-enrollment --cluster <cluster> [--policy <file>]   evaluate registration against live resource metadata
   status --cluster <cluster> [--namespace <namespace>]  registered DataSets and retained Restores as JSON, including procedure enrollment
   backup <namespace>/<data set> --cluster <cluster> [--reason <why>]

@@ -29,7 +29,17 @@ GO_IMAGE = re.compile(r"^FROM \$DOCKER_HUB_MIRROR/(library/golang:\S+@sha256:[0-
 DOCKER = shutil.which("docker") or "docker"
 # a check compares at least two builds
 MINIMUM = 2
-SOURCES = ("go.mod", "go.sum", "internal", "deploy/charts/yoink/files/crds", "scripts/build_release.py", "LICENSE", "NOTICE")
+SOURCES = (
+    "go.mod",
+    "go.sum",
+    "cmd/yoink",
+    "deploy/crds.go",
+    "deploy/charts/yoink/files/crds",
+    "internal",
+    "scripts/build_release.py",
+    "LICENSE",
+    "NOTICE",
+)
 
 
 def go_image(dockerfile: str) -> str:
@@ -59,8 +69,6 @@ def copy_checkout(target: Path) -> None:
         else:
             (target / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target / name)
-    for go_file in ROOT.glob("*.go"):
-        shutil.copy2(go_file, target / go_file.name)
 
 
 def rebuild(image: str, commit: str, work: Path, name: str, umask: str) -> Path:

@@ -25,8 +25,7 @@ def test_the_locks_and_the_python_they_are_for_agree() -> None:
 
 
 def test_the_browser_lock_is_for_the_python_of_the_playwright_image(tmp_path: Path) -> None:
-    for name in ("uv.toml", "pyproject.toml"):
-        (tmp_path / name).write_text((ROOT / name).read_text(encoding="utf-8"), encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text((ROOT / "pyproject.toml").read_text(encoding="utf-8"), encoding="utf-8")
     ci = (ROOT / ".gitlab-ci.yml").read_text(encoding="utf-8")
     (tmp_path / ".gitlab-ci.yml").write_text(ci.replace("-noble@sha256:", "-jammy@sha256:"), encoding="utf-8")
     assert check_lock.python_problems(tmp_path) == [
