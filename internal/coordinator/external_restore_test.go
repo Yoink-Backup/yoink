@@ -597,3 +597,63 @@ func TestThePolicySaysAStaleCredentialAndTheDataSetAnUnreleasedCopy(t *testing.T
 		t.Fatalf("released: %s", st)
 	}
 }
+
+// A finished restore of an external point leaves its record in the journal: who asked for which point and why, how
+// it ended, how long the copy was exposed and whether it is released. The record outlives the Restore, a second pass
+// writes it once, and the next restore's record joins it.
+func TestAFinishedExternalRestoreLeavesItsRecordInTheJournal(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeDrill, nil)
+	obj := e.restore()
+	_ = unstructured.SetNestedField(obj.Object, "alex@example.com", "spec", "authorization", "requestedBy")
+	_ = unstructured.SetNestedField(obj.Object, "the state before the upgrade", "spec", "reason")
+	if _, err := e.platform.Resource(Restores).Namespace("shop").Update(t.Context(), obj, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	e.move()
+	e.listed()
+	e.move()
+	e.end("restore", true, runReport(t, externalpoints.RunReport{Copy: e.privateCopy()}))
+	e.move()
+	e.end("verify", true, "")
+	e.move()
+	if got, _ := ExternalRestoreRecords(t.Context(), e.kube, testJournal, "shop", "orders-snapshots"); len(got) != 0 {
+		t.Fatalf("a record before the restore ended: %+v", got)
+	}
+	e.end("release-1", true, "")
+	e.move()
+	records, err := ExternalRestoreRecords(t.Context(), e.kube, testJournal, "shop", "orders-snapshots")
+	if err != nil || len(records) != 1 {
+		t.Fatalf("records: %+v, %v", records, err)
+	}
+	r := records[0]
+	if r.Restore != "orders-snapshots-test" || r.UID != restoreUID || r.Mode != api.ModeDrill || r.RequestedBy != "alex@example.com" || r.Reason != "the state before the upgrade" ||
+		r.Phase != api.Succeeded || r.Finished == "" || r.External.Point.ID != "snap-2" || r.External.Copy.ID != "copy-1" || *r.External.ExposedSeconds != 120 || r.External.Released == "" {
+		t.Fatalf("record: %+v", r)
+	}
+	// the DataSet's status shows it to whoever may read the DataSet
+	ds, _ := e.platform.Resource(BoundSets).Namespace("shop").Get(t.Context(), "orders-snapshots", metav1.GetOptions{})
+	shown, _, _ := unstructured.NestedSlice(ds.Object, "status", "external", "restores")
+	if len(shown) != 1 || shown[0].(map[string]any)["restore"] != "orders-snapshots-test" || shown[0].(map[string]any)["requestedBy"] != "alex@example.com" ||
+		shown[0].(map[string]any)["point"] != "snap-2" || shown[0].(map[string]any)["exposedSeconds"] != int64(120) {
+		t.Fatalf("the DataSet's status: %v", shown)
+	}
+	// the Restore goes; its record stays, and a record is never written twice
+	if err := e.runner.keepExternalRecord(t.Context(), e.restore(), requestOf(e.restore()), e.move()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.platform.Resource(Restores).Namespace("shop").Delete(t.Context(), "orders-snapshots-test", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	other := object(g, "Restore", "shop", "orders-snapshots-later", map[string]any{"mode": api.ModeDrill, "dataSetRef": map[string]any{"name": "orders-snapshots"}})
+	other.SetUID("ffffffff-0000-0000-0000-000000000000")
+	failed := restoreStatus{Phase: api.Failed, External: &restoreExternal{Unreleased: "a copy named yoink-copy-ffffffff0000 may exist"}}
+	failed.outcome(metav1.ConditionFalse, "PlatformError", "restore: the restore Job ended without a report", 1, e.now)
+	if err := e.runner.keepExternalRecord(t.Context(), other, requestOf(other), failed); err != nil {
+		t.Fatal(err)
+	}
+	records, err = ExternalRestoreRecords(t.Context(), e.kube, testJournal, "shop", "orders-snapshots")
+	if err != nil || len(records) != 2 || records[0].UID != restoreUID || records[1].Phase != api.Failed || records[1].Class != "PlatformError" ||
+		!strings.Contains(records[1].External.Unreleased, "may exist") {
+		t.Fatalf("records: %+v, %v", records, err)
+	}
+}

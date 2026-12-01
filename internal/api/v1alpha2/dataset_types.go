@@ -489,6 +489,13 @@ type DataSetExternal struct {
 	// What the points belong to at their maker's.
 	// +optional
 	Resource *DataSetExternalResource `json:"resource,omitempty"`
+	// The newest finished restores of the data set's points, oldest first: who restored which point, how it ended,
+	// how long the copy was exposed and whether it is released. They stay when their Restores are deleted; the
+	// journal keeps the full records.
+	// +kubebuilder:validation:MaxItems=10
+	// +listType=atomic
+	// +optional
+	Restores []DataSetExternalRestore `json:"restores,omitempty"`
 	// The schedule the points' maker follows, as it reports it; the platform never sets it.
 	// +optional
 	Schedule *DataSetExternalSchedule `json:"schedule,omitempty"`
@@ -658,4 +665,46 @@ type DataSetStoreRelease struct {
 
 func init() {
 	knownTypes = append(knownTypes, &DataSet{}, &DataSetList{})
+}
+
+// DataSetExternalRestore is one finished restore of an external point of the data set.
+type DataSetExternalRestore struct {
+	// The copy's name at its maker's, when the restore made one.
+	// +kubebuilder:validation:MaxLength=1024
+	// +optional
+	Copy string `json:"copy,omitempty"`
+	// The longest the copy was reachable publicly.
+	// +optional
+	ExposedSeconds *int64 `json:"exposedSeconds,omitempty"`
+	// +kubebuilder:validation:Format=date-time
+	// +required
+	Finished string `json:"finished"`
+	// drill or beside.
+	// +kubebuilder:validation:MaxLength=32
+	// +optional
+	Mode string `json:"mode,omitempty"`
+	// How it ended: Succeeded, Failed or Stopped.
+	// +kubebuilder:validation:MaxLength=32
+	// +required
+	Phase string `json:"phase"`
+	// The point restored, by its maker's name.
+	// +kubebuilder:validation:MaxLength=256
+	// +optional
+	Point string `json:"point,omitempty"`
+	// When a release removed the copy.
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	Released string `json:"released,omitempty"`
+	// The person who asked for it; unset for a tier's restore test.
+	// +kubebuilder:validation:MaxLength=1024
+	// +optional
+	RequestedBy string `json:"requestedBy,omitempty"`
+	// The Restore's name.
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	Restore string `json:"restore"`
+	// Why a copy may still exist at the points' maker.
+	// +kubebuilder:validation:MaxLength=1024
+	// +optional
+	Unreleased string `json:"unreleased,omitempty"`
 }

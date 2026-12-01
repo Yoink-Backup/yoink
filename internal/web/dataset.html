@@ -55,7 +55,15 @@
 {{with .Location}}<dt>Where</dt><dd>{{.}}</dd>{{end}}
 {{if .RemovedEarly}}<dt>Removed early</dt><dd><span class="badge warn">{{.RemovedEarly}}</span><small class="reason">left the listing before the time their maker said they expire</small></dd>{{end}}
 <dt>Last listed</dt><dd>{{with .LastListed}}{{template "ago" .}}{{else}}<span class="gap-inline">Never</span>{{end}}{{with .ListError}}<p class="refused warn tone-text">The newest listing failed: {{.}}</p>{{end}}</dd>
-</dl>{{end}}</section>{{end}}
+</dl>
+{{if .Restores}}<h3 id="external-restores">Restores of these points</h3>
+<p class="hint">The newest finished restores, kept here after their Restores are deleted; the platform's journal keeps every record.</p>
+<div class="table-wrap"><table class="records"><thead><tr><th scope="col">Finished</th><th scope="col">Restore</th><th scope="col">Asked by</th><th scope="col">Point</th><th scope="col">Outcome</th><th scope="col">Copy</th></tr></thead><tbody>
+{{range .Restores}}<tr><td>{{with .Finished}}{{template "when" .}}{{end}}</td><td><code>{{.Restore}}</code><small class="reason">{{if eq .Mode "beside"}}separate copy{{else}}restore test{{end}}</small></td>
+<td>{{with .RequestedBy}}{{.}}{{else}}a tier's rule{{end}}</td><td><code>{{.Point}}</code></td>
+<td>{{if eq .Phase "Succeeded"}}Succeeded{{else}}<span class="badge warn">{{.Phase}}</span>{{end}}</td>
+<td>{{if .Unreleased}}<span class="badge warn">Not released</span><small class="reason">{{.Unreleased}}</small>{{else if .Released}}removed{{else if .Copy}}<code>{{.Copy}}</code> stays at the points' maker{{else}}none made{{end}}{{with .ExposedSeconds}}<small class="reason">reachable publicly for at most {{.}} s</small>{{end}}</td></tr>
+{{end}}</tbody></table></div>{{end}}{{end}}</section>{{end}}
 
 {{/* What the repositories hold of the data set, per site and repository, and the storage quotas that apply to it with
      the one that binds. */}}
