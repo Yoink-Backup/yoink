@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -286,9 +287,41 @@ func apiServer(t *testing.T, assets string) dynamic.Interface {
 // apiServerConfig starts the test API server and returns an administrator's client configuration of it.
 func apiServerConfig(t *testing.T, assets string) *rest.Config {
 	t.Helper()
+	return startAPIServer(t, assets, freePort)
+}
+
+// portAttempts is how often startAPIServer picks new ports when a server finds one of its ports taken.
+const portAttempts = 5
+
+// startAPIServer starts etcd and kube-apiserver on ports the function picks. A port picked free can be taken before its
+// server binds it, by another test's server or by an outgoing connection, whose local ports come from the same range:
+// when a server exits on a port in use, it starts both again on new ports.
+func startAPIServer(t *testing.T, assets string, port func(*testing.T) int) *rest.Config {
+	t.Helper()
+	for attempt := 1; ; attempt++ {
+		config, servers, err := tryAPIServer(t, assets, port)
+		if err == nil {
+			return config
+		}
+		for _, s := range servers {
+			s.stop()
+		}
+		if !errors.Is(err, errPortInUse) || attempt == portAttempts {
+			t.Fatalf("the API server did not start (attempt %d): %v", attempt, err)
+		}
+		t.Logf("attempt %d: %v; again on new ports", attempt, err)
+	}
+}
+
+// errPortInUse is a server's exit because a port it was to listen on was in use.
+var errPortInUse = errors.New("a port was in use")
+
+// tryAPIServer starts etcd and kube-apiserver once and waits until the API server is ready.
+func tryAPIServer(t *testing.T, assets string, port func(*testing.T) int) (*rest.Config, []*server, error) {
+	t.Helper()
 	dir := t.TempDir()
-	etcdClient, etcdPeer, secure := freePort(t), freePort(t), freePort(t)
-	start(t, filepath.Join(assets, "etcd"), "--data-dir", filepath.Join(dir, "etcd"),
+	etcdClient, etcdPeer, secure := port(t), port(t), port(t)
+	etcd := start(t, filepath.Join(assets, "etcd"), "--data-dir", filepath.Join(dir, "etcd"),
 		"--listen-client-urls", fmt.Sprintf("http://127.0.0.1:%d", etcdClient),
 		"--advertise-client-urls", fmt.Sprintf("http://127.0.0.1:%d", etcdClient),
 		"--listen-peer-urls", fmt.Sprintf("http://127.0.0.1:%d", etcdPeer),
@@ -303,7 +336,7 @@ func apiServerConfig(t *testing.T, assets string) *rest.Config {
 	const token = "chart-test"
 	tokens := filepath.Join(dir, "tokens.csv")
 	write(t, tokens, []byte(token+",admin,admin,system:masters\n"))
-	start(t, filepath.Join(assets, "kube-apiserver"),
+	apiServer := start(t, filepath.Join(assets, "kube-apiserver"),
 		"--etcd-servers", fmt.Sprintf("http://127.0.0.1:%d", etcdClient),
 		"--bind-address", "127.0.0.1", "--advertise-address", "127.0.0.1", "--secure-port", fmt.Sprint(secure),
 		"--cert-dir", filepath.Join(dir, "certs"), "--token-auth-file", tokens, "--authorization-mode", "RBAC",
@@ -312,12 +345,20 @@ func apiServerConfig(t *testing.T, assets string) *rest.Config {
 		"--disable-admission-plugins", "ServiceAccount", "--endpoint-reconciler-type", "none")
 	config := &rest.Config{Host: fmt.Sprintf("https://127.0.0.1:%d", secure), BearerToken: token,
 		TLSClientConfig: rest.TLSClientConfig{Insecure: true}, WarningHandler: warningRecorder{}}
-	ready(t, config.Host, token)
-	return config
+	servers := []*server{etcd, apiServer}
+	return config, servers, ready(t, config.Host, token, servers...)
+}
+
+// server is a process start runs.
+type server struct {
+	name   string
+	log    string
+	exited chan struct{} // closed when the process ended
+	stop   func()        // ends the process and waits for it; the test's end calls it too
 }
 
 // start runs a server for the test's duration; its output goes to the test's log only when the test fails.
-func start(t *testing.T, binary string, args ...string) {
+func start(t *testing.T, binary string, args ...string) *server {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(ctx, binary, args...)
@@ -329,33 +370,47 @@ func start(t *testing.T, binary string, args ...string) {
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("%s: %v", binary, err)
 	}
+	s := &server{name: filepath.Base(binary), log: log.Name(), exited: make(chan struct{})}
+	go func() { _ = cmd.Wait(); close(s.exited) }()
+	s.stop = func() { cancel(); <-s.exited }
 	t.Cleanup(func() {
-		cancel()
-		_ = cmd.Wait()
+		s.stop()
 		if t.Failed() {
-			out, _ := os.ReadFile(log.Name())
-			t.Logf("%s:\n%s", filepath.Base(binary), tail(string(out), 4000))
+			out, _ := os.ReadFile(s.log)
+			t.Logf("%s:\n%s", s.name, tail(string(out), 4000))
 		}
 	})
+	return s
 }
 
-// ready waits until the API server answers /readyz.
-func ready(t *testing.T, host, token string) {
+// ready waits until the API server answers /readyz; errPortInUse when one of the servers exited on a port in use.
+func ready(t *testing.T, host, token string, servers ...*server) error {
 	t.Helper()
 	client := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}} //nolint:gosec // the test's own server, on loopback
 	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) {
+		for _, s := range servers {
+			select {
+			case <-s.exited:
+				out, _ := os.ReadFile(s.log)
+				if strings.Contains(string(out), "address already in use") {
+					return fmt.Errorf("%s exited: %w", s.name, errPortInUse)
+				}
+				return fmt.Errorf("%s exited:\n%s", s.name, tail(string(out), 4000))
+			default:
+			}
+		}
 		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, host+"/readyz", nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 		if resp, err := client.Do(req); err == nil {
 			_ = resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
-				return
+				return nil
 			}
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
-	t.Fatal("the API server did not become ready")
+	return errors.New("the API server did not become ready within a minute")
 }
 
 func freePort(t *testing.T) int {
@@ -598,5 +653,32 @@ func TestAMaterializeStepSamplesOrWritesTheChosenKeys(t *testing.T) {
 		if !c.ok && err == nil {
 			t.Errorf("%s: accepted", c.name)
 		}
+	}
+}
+
+// A port the test picked free can be taken before the server binds it: by another test's server or by any process's
+// outgoing connection, whose local ports come from the same range. The server starts anyway. (main's pipeline once
+// failed with kube-apiserver's "bind: address already in use".)
+func TestTheAPIServerStartsWhenAnotherTakesItsPortFirst(t *testing.T) {
+	assets := os.Getenv(assetsVariable)
+	if assets == "" {
+		t.Skip(assetsVariable + " names no directory with kube-apiserver and etcd")
+	}
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = taken.Close() }()
+	picks := 0
+	port := func(t *testing.T) int {
+		picks++
+		if picks == 3 { // the API server's
+			return taken.Addr().(*net.TCPAddr).Port
+		}
+		return freePort(t)
+	}
+	config := startAPIServer(t, assets, port)
+	if want := fmt.Sprintf("https://127.0.0.1:%d", taken.Addr().(*net.TCPAddr).Port); config.Host == want {
+		t.Fatalf("the API server serves on the taken port %s", want)
 	}
 }
