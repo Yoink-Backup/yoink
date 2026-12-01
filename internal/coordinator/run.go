@@ -105,6 +105,9 @@ type Runner struct {
 	// Events reports each step's start and end and each run's start and outcome on the run and its DataSet; nil
 	// reports none.
 	Events record.EventRecorder
+	// CaptureRefused says why the platform refuses a new capture of a data set now, "" when it does not
+	// (Storage.CaptureRefused): a Backup of such a data set, a person's request included, fails before it starts.
+	CaptureRefused func(namespace, name string) string
 
 	// logsMu guards keptLogs, the StepLogs keepLogs handled per running run (its UID).
 	logsMu   sync.Mutex
@@ -324,6 +327,11 @@ func (r *Runner) Reconcile(ctx context.Context, backup *unstructured.Unstructure
 			}
 			status.Message = message
 			return r.writeStatus(ctx, backup, status)
+		}
+		if r.CaptureRefused != nil {
+			if why := r.CaptureRefused(ns, spec.DataSetRef.Name); why != "" {
+				return r.fail(ctx, backup, status, failure.Classed(failure.StorageQuotaExceeded, errors.New(why)))
+			}
 		}
 		now := metav1.NewTime(r.Now())
 		status.Phase, status.StartedAt, status.Message = PhaseRunning, &now, ""

@@ -258,6 +258,19 @@ metrics:
   podMonitors: false
   # a PrometheusRule of the platform's alerts (templates/alerts.yaml): the recovery bundle's, for a start
   prometheusRules: false
+  # YoinkQuotaProjectedBreach fires when a storage quota's scope is projected over its limit and, at its recent
+  # growth, reaches the limit within this many days
+  quotaBreachDays: 14
+
+# Storage quotas (BackupQuota; docs/concepts.md "Storage quotas"): limits of the bytes the platform's repositories
+# hold, all copies at all sites. None means unlimited. Each entry: its name, scope (Cluster, or Namespace with the
+# namespaces it applies to, each on its own; every namespace when it names none), storedBytes as a quantity, and
+# enforcement: Warn (the default) only reports, Refuse also refuses new captures and enrollments while exceeded.
+# A quota never deletes anything.
+storageQuotas: []
+#  - {name: cluster, scope: Cluster, storedBytes: 2Ti}
+#  - {name: per-namespace, scope: Namespace, storedBytes: 200Gi}
+#  - {name: shop, scope: Namespace, namespaces: [shop], storedBytes: 50Gi, enforcement: Refuse}
 
 # The recovery bundle (docs/reference.md "Recovery bundles"): the coordinator's leader keeps every runtime image the
 # cluster declares and the platform's own image and program in the bundle stores, starting the bundle Job whenever a

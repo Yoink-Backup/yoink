@@ -26,6 +26,8 @@ const (
 	ImageUnavailable Class = "ImageUnavailable"
 	// QuotaExceeded: the namespace's ResourceQuota refused an object of the step.
 	QuotaExceeded Class = "QuotaExceeded"
+	// StorageQuotaExceeded: a storage quota whose enforcement is Refuse is exceeded, so the capture did not start.
+	StorageQuotaExceeded Class = "StorageQuotaExceeded"
 	// VerifyMismatch: data did not match the length or checksum its record holds.
 	VerifyMismatch Class = "VerifyMismatch"
 	// InvalidDeclaration: a declaration the step needs (procedure, grant, binding format, target profile) is missing
@@ -94,6 +96,10 @@ var catalog = map[Class]entry{
 	QuotaExceeded: {Explanation: Explanation{
 		Summary: "The namespace's resource quota had no room for the step.",
 		Action:  "Free room in the namespace's ResourceQuota or raise it, then start the run again.",
+	}},
+	StorageQuotaExceeded: {Explanation: Explanation{
+		Summary: "A storage quota that refuses new captures is exceeded, so the backup did not start. Nothing was deleted, and the existing recovery points stay restorable.",
+		Action:  "Read which quota in the message. Ask the platform's operators to raise it, lower what the data set keeps, or wait until stored points expire; backups start again once the quota's scope is below its limit.",
 	}},
 	VerifyMismatch: {Explanation: Explanation{
 		Summary: "The data did not match the size or checksum its backup recorded.",

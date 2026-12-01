@@ -84,7 +84,7 @@ func TestTheDataSetsTierFollowsTheAnnotations(t *testing.T) {
 		return &unstructured.Unstructured{Object: map[string]any{"apiVersion": api.BackupTiers.GroupVersion().String(), "kind": "BackupTier", "metadata": map[string]any{"name": name}}}
 	}
 	platform := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{sets: "DataSetList", policies: "BackupEnrollmentPolicyList", api.BackupTiers: "BackupTierList"},
+		map[schema.GroupVersionResource]string{sets: "DataSetList", policies: "BackupEnrollmentPolicyList", api.BackupTiers: "BackupTierList", api.BackupQuotas: "BackupQuotaList"},
 		tier("t0"), tier("t1"), tier("t2"))
 	p := &unstructured.Unstructured{Object: map[string]any{"apiVersion": policies.GroupVersion().String(), "kind": "BackupEnrollmentPolicy", "metadata": map[string]any{"name": "shared"},
 		"spec": map[string]any{"subjects": []any{map[string]any{"apiVersion": "test.example/v1", "kind": "Widget"}},

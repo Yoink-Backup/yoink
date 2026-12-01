@@ -40,6 +40,9 @@ spec:
           annotations:
             summary: "The coordinator has not read the enrollment's coverage for an hour"
             description: "YoinkSubjectUnprotected sees no newly unprotected subject meanwhile; the leading coordinator's log names the failed enrollment coverage pass."
+{{- end }}
+{{- if and .Values.metrics.prometheusRules .Values.reader.enabled }}
+{{- $days := int (required "metrics.quotaBreachDays" .Values.metrics.quotaBreachDays) }}
 ---
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
@@ -63,6 +66,62 @@ spec:
           annotations:
             summary: "No repository's sizes are measured"
             description: "The age reader serves no measurement of any repository: it does not run, is not scraped, or follows no plan. Stored bytes and quotas are unknown meanwhile."
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: yoink-quota
+spec:
+  groups:
+    - name: yoink-quota
+      rules:
+        - alert: YoinkQuotaNearlyFull
+          expr: |-
+            max by (level, quota, namespace, dataset) (yoink_quota_used_bytes)
+              >= 0.8 * max by (level, quota, namespace, dataset) (yoink_quota_limit_bytes)
+            and max by (level, quota, namespace, dataset) (yoink_quota_used_bytes)
+              < max by (level, quota, namespace, dataset) (yoink_quota_limit_bytes)
+          for: 15m
+          labels: {severity: warning}
+          annotations:
+            summary: "The {{`{{ $labels.level }}`}} storage quota {{`{{ $labels.quota }}{{ $labels.dataset }}`}} is over 80 % used"
+            description: "Its scope ({{`{{ $labels.level }}{{ with $labels.namespace }}, namespace {{ . }}{{ end }}`}}) holds {{`{{ $value | humanize1024 }}B`}} of stored backups. Backups go on. Raise the quota, or lower what the scope keeps; stored points cannot be removed before their locks end."
+        - alert: YoinkQuotaExceeded
+          expr: |-
+            max by (level, quota, namespace, dataset) (yoink_quota_used_bytes)
+              >= max by (level, quota, namespace, dataset) (yoink_quota_limit_bytes)
+          for: 15m
+          labels: {severity: warning}
+          annotations:
+            summary: "The {{`{{ $labels.level }}`}} storage quota {{`{{ $labels.quota }}{{ $labels.dataset }}`}} is exceeded"
+            description: "Its scope ({{`{{ $labels.level }}{{ with $labels.namespace }}, namespace {{ . }}{{ end }}`}}) holds {{`{{ $value | humanize1024 }}B`}} of stored backups, at or over its limit. Nothing is deleted, and backups go on unless the quota's enforcement is Refuse (YoinkQuotaRefusesBackups). Raise the quota, or lower what the scope keeps."
+        - alert: YoinkQuotaRefusesBackups
+          expr: max by (level, quota, namespace, dataset) (yoink_quota_refusing) > 0
+          for: 5m
+          labels: {severity: critical}
+          annotations:
+            summary: "The {{`{{ $labels.level }}`}} storage quota {{`{{ $labels.quota }}{{ $labels.dataset }}`}} refuses new backups"
+            description: "The quota is exceeded and its enforcement is Refuse: the data sets of its scope ({{`{{ $labels.level }}{{ with $labels.namespace }}, namespace {{ . }}{{ end }}`}}) get no new recovery points, and no new data set is enrolled there, until the scope is below its limit. Each DataSet's status.storage.captureRefused says so. Raise the quota or set its enforcement to Warn; existing points stay restorable."
+        - alert: YoinkQuotaProjectedBreach
+          expr: |-
+            max by (level, quota, namespace, dataset) (yoink_quota_projected_bytes)
+              > max by (level, quota, namespace, dataset) (yoink_quota_limit_bytes)
+            and max by (level, quota, namespace, dataset) (predict_linear(yoink_quota_used_bytes[2d], {{ $days }} * 86400))
+              > max by (level, quota, namespace, dataset) (yoink_quota_limit_bytes)
+            and max by (level, quota, namespace, dataset) (yoink_quota_used_bytes)
+              < max by (level, quota, namespace, dataset) (yoink_quota_limit_bytes)
+          for: 6h
+          labels: {severity: warning}
+          annotations:
+            summary: "The {{`{{ $labels.level }}`}} storage quota {{`{{ $labels.quota }}{{ $labels.dataset }}`}} is projected to be exceeded within {{ $days }} days"
+            description: "Its scope ({{`{{ $labels.level }}{{ with $labels.namespace }}, namespace {{ . }}{{ end }}`}}) is expected to hold {{`{{ $value | humanize1024 }}B`}} once its retention is full, more than its limit, and at the growth of the last two days it reaches the limit within {{ $days }} days. Raise the quota or lower what the scope keeps before it is exceeded."
+        - alert: YoinkQuotasNotEvaluated
+          expr: time() - max(yoink_quota_evaluated_timestamp_seconds) > 3600
+          for: 15m
+          labels: {severity: warning}
+          annotations:
+            summary: "The coordinator has not evaluated the storage quotas for an hour"
+            description: "The DataSets' status.storage and the quota series show an earlier state, and a quota that refuses stops refusing once its measurement is three hours old. The leading coordinator's log names the failed storage quotas pass, usually the age reader's findings it could not read."
 {{- end }}
 {{- if and .Values.metrics.prometheusRules .Values.recoveryBundle.enabled }}
 ---

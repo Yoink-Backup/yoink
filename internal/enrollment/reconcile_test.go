@@ -1,6 +1,8 @@
 package enrollment
 
 import (
+	"github.com/Yoink-Backup/yoink/internal/api"
+
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -25,7 +27,7 @@ func TestReconcileRetainsIdentityAndRefusesAmbiguousOrReplacedSubjects(t *testin
 	md.PrependReactor("get", "widgets", func(kt.Action) (bool, runtime.Object, error) { return true, sub, nil })
 	disco := &fakediscovery.FakeDiscovery{Fake: &kt.Fake{}}
 	disco.Resources = []*metav1.APIResourceList{{GroupVersion: "test.example/v1", APIResources: []metav1.APIResource{{Name: "widgets", Kind: "Widget", Namespaced: true}}}}
-	platform := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{sets: "DataSetList", policies: "BackupEnrollmentPolicyList"})
+	platform := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{sets: "DataSetList", policies: "BackupEnrollmentPolicyList", api.BackupQuotas: "BackupQuotaList"})
 	p := &unstructured.Unstructured{Object: map[string]any{"apiVersion": policies.GroupVersion().String(), "kind": "BackupEnrollmentPolicy", "metadata": map[string]any{"name": "shared"},
 		"spec": map[string]any{"subjects": []any{map[string]any{"apiVersion": "test.example/v1", "kind": "Widget"}},
 			"instanceAnnotation": map[string]any{"key": "test.example/enrollment", "values": []any{"enabled", "disabled"}},

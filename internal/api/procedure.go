@@ -20,6 +20,7 @@ var (
 	BackupSites         = schema.GroupVersionResource{Group: Group, Version: Version, Resource: "backupsites"}
 	BackupStores        = schema.GroupVersionResource{Group: Group, Version: Version, Resource: "backupstores"}
 	RetentionStrategies = schema.GroupVersionResource{Group: Group, Version: Version, Resource: "retentionstrategies"}
+	BackupQuotas        = schema.GroupVersionResource{Group: Group, Version: Version, Resource: "backupquotas"}
 )
 
 // Backup run phases. A run captures, then seals its point; Succeeded means the point is in the repository.
@@ -84,6 +85,9 @@ type ScheduleStatus struct {
 	// RefusedRestoreTest is the newest scheduled restore test the cluster's admission refused to create, until one is
 	// admitted again.
 	RefusedRestoreTest *RefusedRun `json:"refusedRestoreTest,omitempty"`
+	// RefusedBackup is the newest scheduled backup the platform refused to start, under an exceeded quota that
+	// refuses captures, until one starts again.
+	RefusedBackup *RefusedRun `json:"refusedBackup,omitempty"`
 }
 
 // RefusedRun is a scheduled run the cluster refused to create: its slot, its tier rule (from 1), why in the platform's

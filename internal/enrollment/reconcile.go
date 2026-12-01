@@ -332,6 +332,7 @@ func (c Controller) registrations(ctx context.Context, inv Inventory, readSets s
 			results = append(results, registrationResult(key, obj.GetName(), state, chosen))
 		}
 	}
+	var refused map[string]bool // read once, when the first subject would newly register
 	// Determine all candidate name collisions before creating anything. API order cannot choose between two subjects.
 	names := map[string]int{}
 	for key := range byRef {
@@ -364,8 +365,16 @@ func (c Controller) registrations(ctx context.Context, inv Inventory, readSets s
 			}
 			if state == "Registered" {
 				id := key.Namespace + "/" + key.Name
+				if refused == nil && names[id] == 1 && !byName[id] {
+					if refused, err = c.refusedNamespaces(ctx); err != nil {
+						return results, err
+					}
+				}
 				if names[id] != 1 || byName[id] {
 					state = "NameConflict"
+				} else if refused[""] || refused[key.Namespace] {
+					// an exceeded quota that refuses takes no new data set; the registered ones stay as they are
+					state = StorageQuotaExceeded
 				} else if preview {
 					state = "WouldRegister"
 				} else {
@@ -382,4 +391,30 @@ func (c Controller) registrations(ctx context.Context, inv Inventory, readSets s
 		results = append(results, registrationResult(key, key.Name, state, chosen))
 	}
 	return results, nil
+}
+
+// StorageQuotaExceeded is the state of a subject that would be registered but for a storage quota: a BackupQuota of
+// its namespace or of the cluster is exceeded and its enforcement is Refuse, so no new data set is enrolled there
+// until the quota has room again. No DataSet is made for it; the quota's status names the scope that refuses.
+const StorageQuotaExceeded = "StorageQuotaExceeded"
+
+// refusedNamespaces are the namespaces whose BackupQuota refuses new data sets now, as the coordinator records it in
+// the quotas' status; the key "" stands for the whole cluster.
+func (c Controller) refusedNamespaces(ctx context.Context) (map[string]bool, error) {
+	list, err := c.Platform.Resource(api.BackupQuotas).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list BackupQuotas: %w", err)
+	}
+	out := map[string]bool{}
+	for _, q := range list.Items {
+		scopes, _, _ := unstructured.NestedSlice(q.Object, "status", "scopes")
+		for _, raw := range scopes {
+			scope, ok := raw.(map[string]any)
+			if refusing, _ := scope["refusing"].(bool); ok && refusing {
+				namespace, _ := scope["namespace"].(string)
+				out[namespace] = true
+			}
+		}
+	}
+	return out, nil
 }

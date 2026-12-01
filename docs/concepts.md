@@ -11,8 +11,8 @@ Yoink! separates three roles:
 
 | Role | Decides | Through |
 | --- | --- | --- |
-| Platform admin | Where backups go, how often, how long they are kept, how they are tested | Cluster-scoped tiers, plans, sites, stores, retention strategies, procedures, enrollment policies |
-| App operator | Which tier protects the app's data | The annotation `yoink-backup.org/tier` on the namespace or the store |
+| Platform admin | Where backups go, how often, how long they are kept, how they are tested, how much they may store | Cluster-scoped tiers, plans, sites, stores, retention strategies, procedures, enrollment policies, storage quotas |
+| App operator | Which tier protects the app's data, and how much one data set may store within the namespace's quota | The annotation `yoink-backup.org/tier` on the namespace or the store; the DataSet's `spec.quota` |
 | Person restoring | When to test or restore, and why | A `Restore` (or a `Backup` on demand) made with their own identity |
 
 ## What is protected
@@ -101,6 +101,35 @@ objects and every object it references.
 
 What a data set holds is therefore measured on its own, never summed from its points: the reader counts every object
 of the data set in each repository, per site.
+
+### Storage quotas
+
+A **storage quota** limits the stored bytes of a scope: what the platform's own repositories hold of it, all copies at
+all sites. No quota means no limit. Points the platform only observes and did not make count toward no quota.
+
+| Level | Set by | Through |
+| --- | --- | --- |
+| The cluster | Platform admin | A `BackupQuota` of scope `Cluster` |
+| A namespace | Platform admin | A `BackupQuota` of scope `Namespace`, for the namespaces it names or for every one |
+| One data set | App operator | The DataSet's `spec.quota` |
+
+`BackupQuota` is cluster-scoped, so a namespace's operators cannot raise their own limit. Every quota that applies to
+a data set applies at once, and the one with the least room left **binds**. A data set's own quota therefore never
+allows more than its namespace's: it can only narrow it.
+
+!!! warning
+    A quota never deletes a backup. The repositories lock every object until its retention ends, so nothing over a
+    quota can be removed early, and stopping backups to stay below a limit would trade a storage bill for lost
+    recovery points.
+
+So a quota reports first and stops only when you ask it to:
+
+- At 80 % of its limit a scope is in state `Warning`, at its limit `Exceeded`. Backups go on.
+- A quota with `enforcement: Refuse` refuses new captures in its scope while it is exceeded, and a cluster's or
+  namespace's also the enrollment of new data sets there. The DataSet's status names the quota; existing points stay
+  restorable, and backups start again once the scope is below its limit.
+- Each scope also shows its **projected** size: what it will hold once as much expires as is written, from its recent
+  growth and its repositories' locks. A projection over the limit says the quota will be exceeded before it is.
 
 ## How a backup is tested and restored
 

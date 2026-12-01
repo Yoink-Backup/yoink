@@ -57,6 +57,11 @@ type DataSetSpec struct {
 	Interval string `json:"interval,omitempty"`
 	// +required
 	ProcedureRef DataSetProcedureRef `json:"procedureRef"`
+	// The data set's own storage quota: the bytes the platform's repositories may hold of it, all copies at all sites.
+	// It applies beside the cluster's and the namespace's quotas (BackupQuota), never instead of them: the one with
+	// the least room binds, so an own quota allows nothing beyond the namespace's. No quota means no limit of its own.
+	// +optional
+	Quota *StorageQuota `json:"quota,omitempty"`
 	// +optional
 	RestoreTest *DataSetRestoreTest `json:"restoreTest,omitempty"`
 	// +required
@@ -145,6 +150,13 @@ type DataSetStatus struct {
 	NextRestoreTest *DataSetNextBackup `json:"nextRestoreTest,omitempty"`
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+	// The newest scheduled backup the platform refused to start, such as under an exceeded quota that refuses
+	// captures, until one starts again.
+	// +optional
+	RefusedBackup *DataSetRefusedRun `json:"refusedBackup,omitempty"`
+	// The newest scheduled restore test the cluster's admission refused to create, until one is admitted again.
+	// +optional
+	RefusedRestoreTest *DataSetRefusedRun `json:"refusedRestoreTest,omitempty"`
 	// +optional
 	RestoreTestSchedule string `json:"restoreTestSchedule,omitempty"`
 	// +optional
@@ -153,6 +165,10 @@ type DataSetStatus struct {
 	// while its Backup waits (waitingSlot), or the newest slot that passed without one (skippedSlot).
 	// +optional
 	SkippedSlot *DataSetSkippedSlot `json:"skippedSlot,omitempty"`
+	// What the repositories hold of the data set and the quota that binds it, as the coordinator reads them from the
+	// age reader's measurements.
+	// +optional
+	Storage *DataSetStorage `json:"storage,omitempty"`
 	// What the data set's store serves and keeps beside it, for a kind whose store keeps restore copies, as the
 	// platform reads it from what the store declares and requests, never from a status the store's provisioner
 	// writes. Database names only.
@@ -327,6 +343,109 @@ type DataSetSkippedSlot struct {
 	// +kubebuilder:validation:Format=date-time
 	// +required
 	Slot string `json:"slot,omitempty"`
+}
+
+// DataSetRefusedRun is a scheduled run that was refused: its slot, its tier rule (from 1) for a restore test, why in
+// the platform's failure class and the refusal's own message.
+type DataSetRefusedRun struct {
+	// +kubebuilder:validation:Format=date-time
+	// +required
+	Slot string `json:"slot,omitempty"`
+	// +kubebuilder:validation:Minimum=1
+	// +optional
+	Rule int `json:"rule,omitempty"`
+	// +kubebuilder:validation:MaxLength=128
+	// +required
+	Class string `json:"class,omitempty"`
+	// +kubebuilder:validation:MaxLength=1024
+	// +required
+	Message string `json:"message,omitempty"`
+}
+
+// DataSetStorage is what the repositories hold of a data set and the quotas that apply to it.
+type DataSetStorage struct {
+	// When the sizes were measured: the oldest listing among the data set's repositories.
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	Measured string `json:"measured,omitempty"`
+	// The bytes the platform's repositories hold of the data set, all copies at all sites, as stored (compressed and
+	// encrypted). Places of class External do not count.
+	// +required
+	StoredBytes int64 `json:"storedBytes"`
+	// The bytes the data set's newest complete point captured, before compression and encryption.
+	// +optional
+	LogicalBytes int64 `json:"logicalBytes,omitempty"`
+	// The stored bytes expected once as much expires as is written.
+	// +required
+	ProjectedBytes int64 `json:"projectedBytes"`
+	// The bytes per place: a site and one of its repositories.
+	// +kubebuilder:validation:MaxItems=256
+	// +listType=atomic
+	// +optional
+	Locations []DataSetStorageLocation `json:"locations,omitempty"`
+	// The quotas that apply to the data set, per level its most restrictive, the cluster's first; none when it is
+	// unlimited.
+	// +kubebuilder:validation:MaxItems=3
+	// +listType=map
+	// +listMapKey=level
+	// +optional
+	Quotas []DataSetStorageQuota `json:"quotas,omitempty"`
+	// Why the platform refuses the data set's new captures now: the exceeded quotas whose enforcement is Refuse.
+	// +kubebuilder:validation:MaxLength=1024
+	// +optional
+	CaptureRefused string `json:"captureRefused,omitempty"`
+}
+
+// DataSetStorageLocation is what one place holds of a data set.
+type DataSetStorageLocation struct {
+	// The site, or for class External where the points' maker says they lie.
+	// +required
+	Name string `json:"name,omitempty"`
+	// The repository: the BackupStore's name. Unset for class External.
+	// +optional
+	Repository string `json:"repository,omitempty"`
+	// Whose the bytes are. Sealed: the platform's own repositories', which quotas count. External: points the
+	// platform observes but did not make, which count toward no quota.
+	// +kubebuilder:validation:Enum="Sealed";"External"
+	// +kubebuilder:default="Sealed"
+	// +optional
+	Class string `json:"class,omitempty"`
+	// +required
+	StoredBytes int64 `json:"storedBytes"`
+	// +optional
+	LogicalBytes int64 `json:"logicalBytes,omitempty"`
+	// +optional
+	ProjectedBytes int64 `json:"projectedBytes,omitempty"`
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	Measured string `json:"measured,omitempty"`
+}
+
+// DataSetStorageQuota is one quota that applies to a data set, with its scope's use.
+type DataSetStorageQuota struct {
+	// +kubebuilder:validation:Enum="Cluster";"Namespace";"DataSet"
+	// +required
+	Level string `json:"level,omitempty"`
+	// The BackupQuota's name; unset for the data set's own quota.
+	// +optional
+	Name string `json:"name,omitempty"`
+	// +required
+	LimitBytes int64 `json:"limitBytes"`
+	// The stored bytes of the quota's scope: the cluster's, the namespace's or the data set's.
+	// +required
+	UsedBytes int64 `json:"usedBytes"`
+	// The scope's stored bytes expected once as much expires as is written.
+	// +required
+	ProjectedBytes int64 `json:"projectedBytes"`
+	// +kubebuilder:validation:Enum="Warn";"Refuse"
+	// +required
+	Enforcement string `json:"enforcement,omitempty"`
+	// +kubebuilder:validation:Enum="Ok";"Warning";"Exceeded"
+	// +required
+	State string `json:"state,omitempty"`
+	// Whether this quota binds: it has the least room left among those that apply.
+	// +optional
+	Binding bool `json:"binding,omitempty"`
 }
 
 // What the data set's store serves and keeps beside it, for a kind whose store keeps restore copies, as the
