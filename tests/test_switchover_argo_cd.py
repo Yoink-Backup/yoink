@@ -10,6 +10,8 @@ from __future__ import annotations
 import base64
 import json
 import sys
+import threading
+import time
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -257,3 +259,81 @@ def test_register_cluster_refuses_a_token_that_expires(api: FakeAPI, target: Pat
     (target / "expires").write_text("2027-01-14T09:20:00Z")
     with pytest.raises(SystemExit, match="lasting token"):
         register(api, target, "run")
+
+
+def held(name: str, namespace: str, status: dict[str, Any]) -> dict[str, Any]:
+    """An Application of a namespace, with its own sync options and retry."""
+    return app(
+        name,
+        status,
+        destination={"server": "https://kubernetes.default.svc", "namespace": namespace},
+        syncPolicy={"automated": {"prune": True}, "syncOptions": ["ServerSideApply=true"], "retry": {"limit": 5}},
+    )
+
+
+FAILED = {"sync": {"status": "OutOfSync"}, "health": {"status": "Missing"}, "operationState": {"phase": "Failed"}}
+
+
+def test_await_synced_leaves_out_the_applications_of_held_namespaces(api: FakeAPI) -> None:
+    api.store.add(held("web", "web", SYNCED))
+    api.store.add(held("shop", "shop", FAILED))
+    base = ["await-synced", "--credentials", str(api.binding), "--timeout", "0s"]
+    assert argo.main(base) == 1
+    assert argo.main([*base, "--except-namespace", "shop"]) == 0
+
+
+def controller(api: FakeAPI, outcome: dict[str, Any], seen: list[dict[str, Any]]) -> threading.Thread:
+    """Argo CD's controller for the test: it takes an Application's requested operation, records it and ends it with
+    outcome."""
+
+    def run() -> None:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            for key, obj in list(api.store.objects.items()):
+                if key[1] == "applications" and obj.get("operation"):
+                    seen.append(obj | {"metadata": obj["metadata"]})
+                    done = {k: v for k, v in obj.items() if k != "operation"}
+                    api.store.add(done | {"status": outcome})
+                    return
+            time.sleep(0.02)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    return thread
+
+
+def test_sync_requests_a_sync_of_the_held_namespaces_with_each_applications_own_options(
+    api: FakeAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(argo, "POLL", 0.05)
+    api.store.add(held("shop", "shop", FAILED))
+    api.store.add(held("web", "web", {"sync": {"status": "OutOfSync"}}))
+    seen: list[dict[str, Any]] = []
+    thread = controller(api, SYNCED, seen)
+    assert argo.main(["sync", "--credentials", str(api.binding), "--destination-namespace", "shop", "--timeout", "10s"]) == 0
+    thread.join()
+    assert [s["metadata"]["name"] for s in seen] == ["shop"]
+    operation = seen[0]["operation"]
+    assert operation["sync"]["syncOptions"] == ["ServerSideApply=true"]
+    assert operation["sync"]["prune"] is True
+    assert operation["retry"] == {"limit": 5}
+    assert operation["initiatedBy"]["username"]
+    assert "operation" not in (api.store.get("argoproj.io", "applications", "argocd", "web") or {})
+
+
+def test_sync_of_synced_applications_requests_nothing(api: FakeAPI) -> None:
+    api.store.add(held("shop", "shop", SYNCED))
+    assert argo.main(["sync", "--credentials", str(api.binding), "--destination-namespace", "shop", "--timeout", "0s"]) == 0
+    assert "operation" not in (api.store.get("argoproj.io", "applications", "argocd", "shop") or {})
+    assert not any(c.startswith("PATCH") for c in api.store.calls)
+
+
+def test_sync_fails_when_the_requested_sync_fails(api: FakeAPI, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(argo, "POLL", 0.05)
+    api.store.add(held("shop", "shop", FAILED))
+    thread = controller(api, FAILED | {"operationState": {"phase": "Failed", "message": "refused"}}, [])
+    started = time.monotonic()
+    assert argo.main(["sync", "--credentials", str(api.binding), "--destination-namespace", "shop", "--timeout", "1h"]) == 1
+    thread.join()
+    assert time.monotonic() - started < 10
+    assert "refused" in summary(tmp_path)["applications"]["shop"]

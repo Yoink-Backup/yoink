@@ -4,13 +4,15 @@
 
 These actions read Argo CD's own view of its Applications and register clusters with it. They run `argo_cd.py` in the
 upstream Python image and reach Argo CD through the Kubernetes API of the cluster it runs in, with a binding of the
-format `kubernetes-api` (see [the conventions](../README.md#conventions)). They never sync, refresh or patch an
-Application: Argo CD stays the only one that acts on what it manages.
+format `kubernetes-api` (see [the conventions](../README.md#conventions)). They never refresh or patch what an
+Application manages: Argo CD stays the only one that acts on it. `argo-sync` alone writes an Application, its
+`operation`, to request the sync Argo CD then runs.
 
 | Action | What it does | Changes | `check` | `undo` |
 | --- | --- | --- | --- | --- |
 | `argo-await-synced` | Waits until Applications are synced, at a revision, healthy and idle | nothing | yes | no |
 | `argo-diff-gate` | Fails on any protected resource a sync would prune, create anew or recreate | nothing | yes | no |
+| `argo-sync` | Requests a sync of held Applications and waits until they are synced and healthy | the Applications' `operation` | yes | no |
 | `argo-register-cluster` | Registers a cluster as a destination: a declarative cluster Secret | the Secret | yes | yes |
 
 ## Parameters
@@ -22,7 +24,12 @@ Application: Argo CD stays the only one that acts on what it manages.
 | `argo-await-synced` | `revision` | `""` | The commit every Application must be synced to (a prefix of `status.sync.revision`) |
 | | `health` | `Healthy` | The health every Application must report |
 | | `failOn` | `[]` | `[pendingPrune]` fails at once when an Application would prune a resource |
+| | `exceptNamespaces` | `[]` | Destination namespaces whose Applications are not awaited, such as held ones |
 | | `timeout` | `10m` | How long to wait |
+| `argo-sync` | `namespaces` | `[]` | Destination namespaces whose Applications it syncs |
+| | `applications`, `selector` | `[]`, `""` | Applications by name or label selector, within `namespaces` when it is set |
+| | `health` | `Healthy` | The health every Application must report |
+| | `timeout` | `30m` | How long to wait for the syncs |
 | `argo-diff-gate` | `stampLabel` | `yoink-backup.org/switchover` | The label the restore stamps the objects it creates with |
 | | `protectedCategories` | `[managed, composite, claim]` | Resource categories of the `binding` class |
 | | `protectedKinds` | `[core/PersistentVolume]` | `<group>/<Kind>` globs of further protected kinds, such as the `identity` class's |
@@ -63,3 +70,18 @@ other difference is listed under `differences` for the confirmation that follows
 and optionally `project`. It refuses a Secret of that name that a configuration manager tracks. Before it changes
 anything it records the Secret it replaces, if any, so that `undo` deletes the new Secret or puts the old one back. A
 second run that finds the Secret already registered keeps the first run's record.
+
+## Releasing held Applications
+
+`argo-sync` releases the Applications of namespaces held for a data restore (see
+[Hold a fresh target's writers](../../../docs/switchover.md#hold-a-fresh-targets-writers)). For each Application that
+is not synced and healthy, or whose last operation failed, and that runs no operation, it sets `operation` as
+`argocd app sync` does: the Application's own `syncOptions`, its automated sync's `prune` and its `retry`, initiated
+by `yoink-switchover`. It requests one sync per Application per run, then waits, and fails at once when a requested
+sync failed after Argo CD's retries. An Application that is synced and healthy gets nothing, so a run again changes
+nothing.
+
+A hold needs this explicit sync: a held Application's sync fails fast on its refused workloads, Argo CD's retries may
+run out while the hold lasts, and its automated sync does not try a revision again whose sync failed. However long the
+hold lasted, the release syncs the held Applications again.
+

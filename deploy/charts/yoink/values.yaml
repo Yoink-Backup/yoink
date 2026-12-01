@@ -149,6 +149,12 @@ coordinator:
     requests: {cpu: 20m, memory: 64Mi}
     limits: {memory: 256Mi}
 
+# A fresh switchover's target: the namespaces of its data map whose writers are held until its data step restored their
+# stores (docs/switchover.md "Hold a fresh target's writers"): there only Yoink! creates or changes workloads (the
+# policy yoink-restore-hold). Empty, as a cluster normally runs, it holds none.
+switchover:
+  holdNamespaces: []
+
 # The enrollment: registers a DataSet for every subject an enrollment policy selects, with the tier its annotation names.
 enrollment:
   enabled: true

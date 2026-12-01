@@ -227,6 +227,106 @@ The reader credential should read the source's repositories only, and only for t
 holds it while the step runs. The `reader` binding serves the import in the target cluster, so its store policy may
 admit it from the target's egress addresses alone; the workstation's own reads use the environment's credential. This program restores data via the cluster only (`via: cluster`).
 
+## Hold a fresh target's writers
+
+In a `fresh` switchover the target's own apps start with the cluster, before the data step: a migration Job creates
+its schema, an app writes its bucket. The data step's `Restore` with `mode: into` then refuses, because the target
+store is not empty. Hold the writers of the data map's target namespaces until the data step, then release them.
+
+Set the target cluster's chart value `switchover.holdNamespaces` to those namespaces:
+
+```yaml
+switchover:
+  holdNamespaces: [<namespace>, <namespace>]
+```
+
+The chart then ships the `ValidatingAdmissionPolicy` `yoink-restore-hold` (the static file
+`deploy/charts/yoink/files/policies/restore-hold.yaml`), its `ValidatingAdmissionPolicyBinding` `yoink-restore-hold`,
+and its parameter object, the `ConfigMap` `yoink-restore-hold` in the release's namespace. In exactly the held
+namespaces:
+
+- Creating or changing a `Deployment`, `StatefulSet`, `DaemonSet`, `ReplicaSet`, `Job` or `CronJob` is refused
+  unless the requester is the coordinator's ServiceAccount (`system:serviceaccount:<release namespace>:yoink-coordinator`,
+  which creates every Job of a Restore, an import's included). The job controller and the garbage collector may
+  update the coordinator's Jobs too.
+- Creating a `Pod` is refused unless it runs as one of the coordinator's accounts: `yoink-step`, `yoink-prepare`,
+  `yoink-seal`, `yoink-fetch` or `yoink-target`. Pods come from the kube controllers, so the policy goes by the
+  Pod's ServiceAccount; the chart's `yoink-coordinator-identities` already holds who creates a Pod of those accounts.
+- Deletes stay allowed. The refusal names the hold and how to release it.
+
+The policy matches by the authenticated requester and the ServiceAccount, never by a label anyone can set. An empty
+list, as a cluster normally runs, renders none of the three objects, and the cluster takes every workload again.
+
+A hosting that runs its own chart applies the static policy file unchanged and renders the binding and the parameter
+object itself. Without the parameter object, or with an empty `namespaces`, the policy holds nothing:
+
+```yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: yoink-restore-hold
+spec:
+  policyName: yoink-restore-hold
+  paramRef: {name: yoink-restore-hold, namespace: <platform namespace>, parameterNotFoundAction: Allow}
+  validationActions: [Deny]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: yoink-restore-hold
+  namespace: <platform namespace>
+data:
+  # comma-separated lists
+  namespaces: <namespace>,<namespace>
+  workloadWriters: system:serviceaccount:<platform namespace>:yoink-coordinator,system:serviceaccount:kube-system:job-controller,system:serviceaccount:kube-system:generic-garbage-collector
+  podAccounts: yoink-step,yoink-prepare,yoink-seal,yoink-fetch,yoink-target
+```
+
+The plan holds, restores, then releases:
+
+```yaml
+  phases:
+    provision:
+      steps:
+        # every Application but the held ones: those fail their sync on the refused workloads
+        - name: target-synced
+          type: action
+          actionRef: argo-await-synced
+          with: {exceptNamespaces: [<namespace>, <namespace>]}
+          bind: {api: targetApi}
+    restore:
+      steps:
+        - {name: data, type: data, bind: {reader: <reader binding>, master: <master binding>}}
+        # the release: the cleared hold, for a person to review and merge, applied by the cluster's own app
+        - name: release
+          type: action
+          actionRef: git-commit-and-wait
+          with:
+            path: clusters/<target>/yoink-values.yaml
+            template: "switchover:\n  holdNamespaces: []\n"
+            reviewBranch: switchover/<run>-release
+            waitResource: argoproj.io/applications
+            waitNamespace: argocd
+            waitName: <the target's Yoink! app>
+            timeout: 24h             # a person reviews and merges the release
+          bind: {repository: <git binding>, api: targetApi}
+        # the held Applications, synced again however long the hold lasted
+        - name: held-synced
+          type: action
+          actionRef: argo-sync
+          with: {namespaces: [<namespace>, <namespace>]}
+          bind: {api: targetApi}
+    precheck:
+      steps:
+        - {name: all-synced, type: action, actionRef: argo-await-synced, bind: {api: targetApi}}
+```
+
+The release needs `argo-sync`. A held Application's sync failed fast on its refused workloads. Argo CD's retries may
+run out while the hold lasts, and its automated sync does not try a revision again whose sync failed. So once the hold
+is gone, `argo-sync` requests a sync of each held Application that is not synced and healthy, or whose last operation
+failed, with the Application's own sync options and retry, as `argocd app sync` does. It then waits until each is synced
+and healthy. See [the Argo CD actions](../procedures/switchover/argo-cd/README.md).
+
 ## Actions and policies for your tools
 
 The actions under [`procedures/switchover`](../procedures/switchover/README.md) drive Kubernetes, Git, Argo CD, Flux,
