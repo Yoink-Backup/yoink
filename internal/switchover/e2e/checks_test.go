@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/Yoink-Backup/yoink/internal/switchover"
 )
 
 // The checks of the design's end-to-end table (docs/switchover.md "Never fight configuration management"), each from
@@ -95,8 +97,13 @@ func untouchedStamps(c *cluster, run string, since time.Time) []string {
 // noFights: no object was written alternately by two identities since the time, which shows as A, B, A among the
 // writers of one object (consecutive writes of one writer count once).
 func noFights(c *cluster, since time.Time) []string {
+	return fights(c.name, c.audit(since))
+}
+
+// fights are the objects the writes, oldest first, wrote alternately by two identities, with their writers.
+func fights(cluster string, writes []auditEvent) []string {
 	writers := map[string][]string{}
-	for _, e := range c.audit(since) {
+	for _, e := range writes {
 		if !counted(e) || (e.Verb != "update" && e.Verb != "patch") {
 			continue
 		}
@@ -109,13 +116,32 @@ func noFights(c *cluster, since time.Time) []string {
 	for ref, w := range writers {
 		for i := 2; i < len(w); i++ {
 			if slices.Contains(w[:i-1], w[i]) {
-				out = append(out, fmt.Sprintf("%s: %s written by %s", c.name, ref, strings.Join(w, ", ")))
+				out = append(out, fmt.Sprintf("%s: %s written by %s", cluster, ref, strings.Join(w, ", ")))
 				break
 			}
 		}
 	}
 	slices.Sort(out)
 	return out
+}
+
+// provisioned is when the run's provision phase ended: the target is built by then, and the run's provision steps
+// only wait for that; its writes before are the target's own convergence. The run's start when it has no provision.
+func provisioned(j *switchover.Journal) time.Time {
+	end := j.Started
+	for _, p := range j.Phases {
+		if p.Name != "provision" {
+			continue
+		}
+		for _, s := range p.Steps {
+			for _, a := range s.Attempts {
+				if a.Ended != nil && a.Ended.After(end) {
+					end = *a.Ended
+				}
+			}
+		}
+	}
+	return end
 }
 
 // untouchedBy: the identity wrote nothing in the cluster since the time.
