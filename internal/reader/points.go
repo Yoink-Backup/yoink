@@ -35,6 +35,7 @@ type pointListing struct {
 	bucket     string
 	objects    map[string]store.Object
 	stored     map[string]store.Object // the objects repository's listing in this location; nil when it was not listed
+	sizes      *repository.SizeIndex   // of the objects repository's listing, for what a point references
 	runs       []repository.Backup
 	counts     map[string]int
 	witnessErr error
@@ -146,6 +147,9 @@ func (s *pointListing) observe(ctx context.Context, p *bucketPoll, previous *buc
 		p.labels[key] = map[string]string{"dataset": b.DataSet.String(), "location": s.location.Name}
 		p.tiers[key] = m.Tier
 		p.logical[key] = m.LogicalBytes()
+		if size, ok := s.sizes.Copy(m, b.Dir); ok {
+			p.live[key] = size.Referenced
+		}
 		if m.IntervalSeconds > 0 {
 			p.interval[key] = float64(m.IntervalSeconds)
 		}

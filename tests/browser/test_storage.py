@@ -16,7 +16,7 @@ PAYMENTS = "/clusters/east/namespaces/shop/datasets/payments"
 CARTS = "/clusters/east/namespaces/shop/datasets/carts"
 NEWEST = PAYMENTS + "/points/20261127t080130z"
 REFUSAL = (
-    "namespace shop's quota shop is exceeded (52 GB of 50 GB stored) and refuses new captures. "
+    "namespace shop's quota shop is exceeded (52 GB of 50 GB stored) and refuses new backups. "
     "Nothing is deleted: raise the quota, or wait until stored points expire."
 )
 
@@ -46,6 +46,9 @@ def test_a_point_says_what_it_captured_and_what_each_copy_stores(page: Page) -> 
     expect(copies).to_have_count(2)
     expect(copies.first.locator("td[data-label=Stored]")).to_have_text("3.9 GB")
     expect(copies.first.locator("td[data-label='Only this point']")).to_have_text("415 MB")
+    # one size for what it captured: its archive's share is said there, not in rows of its own
+    expect(holds.locator("dt", has_text="Captured").locator("+ dd")).to_contain_text("5.2 MB of it are the point's archive")
+    expect(holds.locator("dt")).to_have_text(["Store", "Data as of", "Captured", "Stored", "ID", "Payload digest"])
     # shared chunks: the page says what each size counts
     expect(page.locator("#copies .note")).to_contain_text("counts every chunk this point needs in full")
     expect(page.locator("#copies .note")).to_contain_text("add up to more than their data set holds")
@@ -64,11 +67,12 @@ def test_a_data_set_shows_its_storage_per_location_and_the_quota_that_binds(page
     expect(storage.locator("dt", has_text="Newest point").locator("+ dd")).to_contain_text("7.3 GB")
     expect(storage.locator("dt", has_text="Projected").locator("+ dd")).to_contain_text("25 GB")
     places = storage.locator("table.storage-places tbody tr")
-    expect(places).to_have_count(4)
-    expect(places.nth(0).locator("th")).to_contain_text("region-a")
-    expect(places.nth(0).locator("th")).to_contain_text("8.3 GB in all")
-    expect(places.nth(0).locator("td[data-label=Repository]")).to_have_text("objects-region-a")
-    expect(places.nth(0).locator("td[data-label=Stored]")).to_have_text("6.2 GB")
+    expect(places).to_have_count(2)
+    expect(places.nth(0).locator("th")).to_have_text("region-a")
+    expect(places.nth(0).locator("td[data-label=Stored]")).to_have_text("8.3 GB")
+    expect(places.nth(0).locator("td[data-label=Projected]")).to_have_text("12 GB")
+    repositories = places.nth(0).locator("td[data-label='By repository'] li")
+    expect(repositories).to_have_text(["objects-region-a 6.2 GB", "points-region-a 2.1 GB"])
     quotas = storage.locator(".quota")
     expect(quotas).to_have_count(3)
     cluster, namespace, own = quotas.nth(0), quotas.nth(1), quotas.nth(2)
@@ -95,7 +99,7 @@ def test_a_data_set_shows_its_storage_per_location_and_the_quota_that_binds(page
 def test_a_data_set_whose_sizes_are_not_recorded_says_so(page: Page) -> None:
     page.goto("/datasets?cluster=west")
     row = page.locator("tbody[data-record]").first
-    expect(row.locator("td[data-label=Stored]")).to_have_text("Not measured yet")
+    expect(row.locator("td[data-label=Stored]")).to_have_text("Not measured")
     row.locator("th a").first.click()
     expect(page.locator("#storage")).to_contain_text("The platform has recorded no sizes for this data set yet")
 
@@ -119,8 +123,8 @@ def test_a_namespaces_list_sums_its_storage_and_shows_its_quota(page: Page) -> N
     expect(summary.locator("summary")).to_contain_text("Storage · east")
     expect(summary.locator("summary")).to_contain_text("46 GB stored")
     expect(summary.locator("summary .badge")).to_have_text("Namespace quota shop: Nearly full")
-    expect(summary.locator("table.storage-places tbody tr")).to_have_count(4)
-    expect(summary.locator("table.storage-places tbody tr").first.locator("td[data-label=Stored]")).to_have_text("19 GB")
+    expect(summary.locator("table.storage-places tbody tr")).to_have_count(2)
+    expect(summary.locator("table.storage-places tbody tr").first.locator("td[data-label=Stored]")).to_have_text("23 GB")
     quotas = summary.locator(".quota")
     expect(quotas).to_have_count(2)
     expect(quotas.nth(0).locator("strong")).to_have_text("Cluster quota cluster")

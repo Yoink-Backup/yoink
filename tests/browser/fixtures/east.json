@@ -1939,7 +1939,8 @@
      "kind": "Backup",
      "name": "orders-20261127t1100z"
     },
-    "dataBytes": 412000000
+    "dataBytes": 412000000,
+    "logicalBytes": 412993000
    }
   },
   {
@@ -1981,7 +1982,8 @@
       "lockedUntil": "2026-12-26T11:00:30Z"
      }
     ],
-    "dataBytes": 409000000
+    "dataBytes": 409000000,
+    "logicalBytes": 409990000
    }
   },
   {
@@ -2031,7 +2033,8 @@
       "name": "carts-legacy"
      }
     },
-    "dataBytes": 3400000
+    "dataBytes": 3400000,
+    "logicalBytes": 3412000
    }
   },
   {
@@ -2090,7 +2093,8 @@
      "kind": "Backup",
      "name": "invoices-20261101t0200z"
     },
-    "dataBytes": 96000000
+    "dataBytes": 96000000,
+    "logicalBytes": 98048000
    }
   },
   {

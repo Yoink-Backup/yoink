@@ -83,7 +83,7 @@ func TestAListSumsItsDataSetsStoragePerClusterAndLocation(t *testing.T) {
 		t.Errorf("east: %+v", east)
 	}
 	if len(east.Sites) != 2 || east.Sites[0].Site != "region-a" || east.Sites[0].Stored != "15 GB" || len(east.Sites[0].Places) != 2 ||
-		east.Sites[0].Places[0].Repository != "objects-a" || east.Sites[0].Places[0].Stored != "7.5 GB" || east.Sites[1].Stored != "15 GB" {
+		east.Sites[0].Places[0].Repository != "objects-a" || east.Sites[0].Places[0].Stored != "7.5 GB" || east.Sites[1].Stored != "15 GB" || east.Sites[0].Projected != "30 GB" {
 		t.Errorf("east's sites: %+v", east.Sites)
 	}
 	if len(east.Quotas) != 2 || east.Quotas[0].Level != "Cluster" || east.Quotas[1].Level != "DataSet" || east.Quotas[1].Title != "Own quota of shop/orders" || !east.NeedsAction() {
@@ -116,7 +116,7 @@ func TestExternalPointsShowUnderTheirOwnLocation(t *testing.T) {
 func TestADataSetWhoseBackupsAreRefusedIsFailed(t *testing.T) {
 	r := stored("east", "shop", "orders", 130*gb, quotaOf("Namespace", "shop", 130*gb, 100*gb, "Exceeded"))
 	r.Storage.Quotas[0].Enforcement, r.Storage.Quotas[0].Binding = "Refuse", true
-	r.Storage.CaptureRefused = "namespace shop's quota shop is exceeded (130 GB of 100 GB stored) and refuses new captures. Nothing is deleted."
+	r.Storage.CaptureRefused = "namespace shop's quota shop is exceeded (130 GB of 100 GB stored) and refuses new backups. Nothing is deleted."
 	r.Health = assessHealth(r.DataSet, procedureEvidence{}, time.Now())
 	if !r.Health.Failed || r.Health.Rank() != 0 {
 		t.Fatalf("%+v", r.Health)

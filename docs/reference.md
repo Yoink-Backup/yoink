@@ -468,8 +468,20 @@ The projection rests on the repositories' own rule: every object stays for its r
 after it. A data set whose oldest object in a repository is as old as the lock holds what it will keep holding, so its
 projection is its stored size. A younger one keeps growing until its oldest objects expire: the projection adds its
 recent growth (what was written in the last 7 days, without the data set's first day, which is its first full copy)
-for the days left. It does not foresee a change of the data's own size or of its tier, or data stored again although
-it did not change, such as a chunk stored again when its copy leaves the reuse window. The findings the reader serves
+for the days left.
+
+An objects repository also stores unchanged data again: a point references a stored chunk or object only while it was
+written within the reuse window (30 days), so everything the newest point references is stored once more per window
+and, at the steady state, lies there as many times as the lock holds windows (twice with 60 days). A data set younger
+than the window holds it once, so its projection adds the rounds still to come. After a round the last 7 days may hold
+the round itself, which is no growth: the rate is then what the data set wrote in its whole life after its first day,
+less the rounds it has stored.
+
+!!! note
+    The projection is an estimate. It takes what the newest point references for what each round stores, counts a
+    round once the reuse window has passed, and does not foresee a change of the data's own size or of its tier.
+
+The findings the reader serves
 at `/v1/findings` carry the same sizes per data set, site and repository.
 
 Every identity's `--key-dir` (and `yoink api`'s `--catalog-key-dir`) holds one directory per site, named after the site,

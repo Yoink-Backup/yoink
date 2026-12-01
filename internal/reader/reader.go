@@ -206,6 +206,9 @@ type bucketPoll struct {
 	found    map[string]bool              // data sets with any object
 	sizes    map[string]repositorySize    // data set => what the repository holds of it
 	logical  map[string]int64             // location|data set => what its newest complete backup captured
+	live     map[string]int64             // location|data set => the stored bytes of the objects that backup references
+	days     int                          // the repository's lock
+	reuse    time.Duration                // how long a stored object is referenced before it is stored again; 0 for none
 	listed   time.Time                    // when the listing was read
 }
 
@@ -291,8 +294,23 @@ func (r *Reader) Poll(ctx context.Context) {
 				continue
 			}
 			measured[l.Name+"|"+t.repository] = p.listed
+			// what the newest point of each data set references here, from the location's points repositories
+			live := map[string]int64{}
+			for _, other := range polls[i] {
+				from := other.poll
+				if other.err != nil {
+					from = r.last[l.Name+"/"+other.target.bucket]
+				}
+				if from == nil {
+					continue
+				}
+				for k, bytes := range from.live {
+					live[k] = max(live[k], bytes)
+				}
+			}
 			for ds, size := range p.sizes {
 				size.logical = p.logical[l.Name+"|"+ds]
+				size.projected = project(size, p.days, cmp.Or(r.Growth, GrowthWindow), p.reuse, live[l.Name+"|"+ds], r.Now())
 				sizes[l.Name+"|"+ds+"|"+t.repository] = size
 			}
 			for k, point := range p.latest {
@@ -548,7 +566,11 @@ func (r *Reader) pollBucket(ctx context.Context, l Location, t Target, seen map[
 		newest: map[string]float64{}, runs: map[string]string{}, labels: map[string]map[string]string{},
 		interval: map[string]float64{}, wrong: map[string]float64{}, unread: map[string]int64{}, found: map[string]bool{},
 		records: map[string]recordOf{}, tiers: map[string]string{}, latest: map[string]api.VisiblePoint{},
-		sizes: measure(objects, t.Store.Days, cmp.Or(r.Growth, GrowthWindow), r.Now()), logical: map[string]int64{}, listed: r.Now(),
+		sizes: measure(objects, cmp.Or(r.Growth, GrowthWindow), r.Now()), logical: map[string]int64{}, listed: r.Now(),
+		live: map[string]int64{}, days: t.Store.Days,
+	}
+	if t.Role == Objects {
+		p.reuse = repository.ReuseDays * 24 * time.Hour
 	}
 	var reads []lockRead
 	r.cache.Lock()
@@ -596,11 +618,12 @@ func (r *Reader) pollBucket(ctx context.Context, l Location, t Target, seen map[
 	// the objects repository is listed after the backups: a run writes its objects before its manifest, so every
 	// manifest this listing holds finds its objects in the later one
 	stored := r.storedObjects(ctx, l)
+	sizes := repository.NewSizeIndex(nil, stored)
 	for d, backups := range repository.Catalog(objects) {
 		if d.Cluster != r.Platform.Cluster {
 			continue
 		}
-		s := pointListing{reader: r, location: l, client: t.Client, bucket: bucket, objects: listed, stored: stored, runs: backups}
+		s := pointListing{reader: r, location: l, client: t.Client, bucket: bucket, objects: listed, stored: stored, runs: backups, sizes: sizes}
 		if !s.observe(ctx, p, r.last[l.Name+"/"+bucket]) {
 			complete = false
 		}

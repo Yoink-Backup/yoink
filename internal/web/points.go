@@ -68,15 +68,6 @@ func (p pointView) Label() string { return p.When().UTC().Format("2 Jan 2006 15:
 // Size is the payload's plain size in words: a procedure point's index archive, not its data.
 func (p pointView) Size() string { return api.ByteSize(p.Spec.Size) }
 
-// Data is the point's data bytes as captured in words, the chunks' and object sets' it references; "Not recorded"
-// for a point whose manifest names none.
-func (p pointView) Data() string {
-	if p.Spec.DataBytes == 0 {
-		return "Not recorded"
-	}
-	return api.ByteSize(p.Spec.DataBytes)
-}
-
 // Captured is what the point captured, before compression and encryption, in words: what a restore of it writes;
 // "Not recorded" for a point whose manifest could not be read.
 func (p pointView) Captured() string {

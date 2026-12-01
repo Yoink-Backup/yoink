@@ -354,7 +354,7 @@ func scopeName(s quota.Scope) string {
 func refusal(scopes []quota.Scope) string {
 	parts := make([]string, len(scopes))
 	for i, s := range scopes {
-		parts[i] = fmt.Sprintf("%s is exceeded (%s of %s stored) and refuses new captures", scopeName(s), api.ByteSize(s.UsedBytes), api.ByteSize(s.LimitBytes))
+		parts[i] = fmt.Sprintf("%s is exceeded (%s of %s stored) and refuses new backups", scopeName(s), api.ByteSize(s.UsedBytes), api.ByteSize(s.LimitBytes))
 	}
 	message := strings.Join(parts, "; ") + ". Nothing is deleted: raise the quota, or wait until stored points expire."
 	if len(message) > maxRefusal {

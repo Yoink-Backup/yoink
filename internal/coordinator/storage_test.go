@@ -226,7 +226,7 @@ func TestAnExceededRefuseQuotaStopsNewCapturesAndSaysSo(t *testing.T) {
 	}
 	e.pass()
 	st := e.storageOf("orders")
-	for _, want := range []string{"namespace shop's quota shop is exceeded", "13 GB of 11 GB stored", "refuses new captures", "Nothing is deleted"} {
+	for _, want := range []string{"namespace shop's quota shop is exceeded", "13 GB of 11 GB stored", "refuses new backups", "Nothing is deleted"} {
 		if !strings.Contains(st.CaptureRefused, want) {
 			t.Fatalf("no %q in %q", want, st.CaptureRefused)
 		}
