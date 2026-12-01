@@ -79,3 +79,35 @@ func TestWhatNamesNoProcedureIsLeftOut(t *testing.T) {
 		t.Fatalf("a Restore without DataSet and point: %v %v", ok, err)
 	}
 }
+
+// A data set whose points someone else makes carries what the platform observes of them: who lists them and the
+// coordinator's record of the newest listing. An observed data set, which binds no procedure, is part of the view
+// too, with where its points are found.
+func TestTheViewCarriesWhatIsObservedOfExternalPoints(t *testing.T) {
+	listed := &unstructured.Unstructured{Object: map[string]any{
+		"metadata": map[string]any{"namespace": "shop", "name": "orders-snapshots", "labels": map[string]any{"yoink-backup.org/external-point-policy": "database-snapshots"}},
+		"spec": map[string]any{"points": "External", "subjectRef": map[string]any{"apiVersion": "example.com/v1", "kind": "Database", "name": "orders"},
+			"procedureRef": map[string]any{"kind": "ClusterBackupProcedure", "name": "snapshots"}},
+		"status": map[string]any{"external": map[string]any{"points": int64(336), "storedBytes": int64(900), "newest": "2026-12-01T11:36:09Z", "oldest": "2026-11-17T12:35:41Z",
+			"lastListed": "2026-12-01T12:00:03Z", "removedEarly": int64(1), "listError": "the listing's report ends without its last line",
+			"resource": map[string]any{"id": "db-1", "location": "region-a"}, "schedule": map[string]any{"every": "1h", "retention": "14d", "disabled": true}}},
+	}}
+	d, ok, err := DataSetView(listed)
+	if err != nil || !ok || !d.External || d.ExternalPoints == nil {
+		t.Fatalf("%+v %v %v", d, ok, err)
+	}
+	x := d.ExternalPoints
+	if x.Policy != "database-snapshots" || x.ResourceID != "db-1" || x.Location != "region-a" || x.Points != 336 || x.StoredBytes != 900 || x.RemovedEarly != 1 ||
+		x.Every != "1h" || x.Retention != "14d" || !x.ScheduleDisabled || x.Newest == nil || x.Newest.UTC().Hour() != 11 || x.LastListed == nil || x.ListError == "" {
+		t.Fatalf("%+v", x)
+	}
+	observed := &unstructured.Unstructured{Object: map[string]any{
+		"metadata": map[string]any{"namespace": "logs", "name": "archive-ingest"},
+		"spec": map[string]any{"points": "External", "source": map[string]any{"objectPrefix": map[string]any{"siteRef": "site-a", "prefix": "events/%Y/%m/%d/", "expectedEvery": "30m",
+			"backend": map[string]any{"driver": "s3", "bucket": "events"}}}},
+	}}
+	d, ok, err = DataSetView(observed)
+	if err != nil || !ok || d.ExternalPoints == nil || d.ExternalPoints.ExpectedEvery != "30m" || d.ExternalPoints.Source != "the objects under events/%Y/%m/%d/ in bucket events at site site-a" || d.Binding == nil {
+		t.Fatalf("an observed data set: %+v %v %v", d, ok, err)
+	}
+}

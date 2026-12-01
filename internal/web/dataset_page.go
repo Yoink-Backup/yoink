@@ -317,6 +317,11 @@ func onlyOnce(query url.Values, keys ...string) bool {
 
 // actions adds the header's actions with the person's rights, and the form the URL opens.
 func (v *dataSetPage) actions(ctx context.Context, client kubernetes.Interface, jobs Jobs, here place, backups []statusview.Run, do, point string) {
+	if v.Record.External {
+		// someone else's points: the platform captures none, and tests and restores none of them yet
+		v.UnknownDo = do
+		return
+	}
 	rights := actionRights(ctx, client, jobs, v.Record.DataSet)
 	v.Actions = []actionButton{
 		{"Back up now", v.href(v.Tab, doBackup), rights[doBackup].May()},

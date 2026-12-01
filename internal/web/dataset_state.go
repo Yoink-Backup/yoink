@@ -1,12 +1,14 @@
 package web
 
 import (
+	"strconv"
 	"strings"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/statusview"
 )
 
 // dataSetState is a data set's health in the console's words (Label: Protected, Backups refused, Backup failed,
@@ -22,6 +24,9 @@ type dataSetState struct {
 func (r dataSetRecord) State() dataSetState {
 	now := time.Now()
 	h := r.Health
+	if r.External {
+		return externalState(r.DataSet, now)
+	}
 	switch {
 	case r.Binding.State != "Registered":
 		return dataSetState{"warn", "Registration problem", "Its enrollment is " + r.Binding.State + ": the platform backs it up only once it is Registered.", ""}
@@ -137,7 +142,7 @@ func (s dataSetState) StatusKey() string {
 	switch s.Label {
 	case "Backups refused", "Backup failed", "Restore test failed":
 		return "fail"
-	case "Overdue":
+	case "Overdue", "Listing failed", "Schedule off", "No point", "Points removed early":
 		return "late"
 	case "Protected":
 		return "ok"
@@ -200,3 +205,83 @@ func (r dataSetRecord) NewestAt() *metav1.Time { at, _ := r.NewestPoint(); retur
 
 // NewestSize is the size of the data set's newest complete backup, "" when the platform reports none.
 func (r dataSetRecord) NewestSize() string { _, size := r.NewestPoint(); return size }
+
+// externalNote is what external points are not, which every state of such a data set says.
+const externalNote = "Someone else makes them: they are not locked, and they are not a backup of the platform's."
+
+// externalState is the state of a data set whose points someone else makes. It is never Protected: the platform only
+// observes such points. It asks for a person when the listing fails, the maker's schedule is switched off, points were
+// removed before they expire, there is no point, or the newest point is older than the schedule allows.
+func externalState(d statusview.DataSet, now time.Time) dataSetState {
+	x := d.ExternalPoints
+	if x == nil {
+		x = &statusview.ExternalPoints{}
+	}
+	interval, _ := api.ParseCadence(firstOf(x.Every, x.ExpectedEvery))
+	switch {
+	case x.ListError != "":
+		words := "The newest listing of its points failed: " + x.ListError + "."
+		if x.LastListed != nil {
+			words += " What this page shows is the listing of " + age(x.LastListed, now) + "."
+		}
+		return dataSetState{"warn", "Listing failed", words, ""}
+	case x.LastListed == nil:
+		by := "its source"
+		if x.Policy != "" {
+			by = "policy " + x.Policy
+		}
+		return dataSetState{"off", "Not listed yet", "Its points have not been listed yet; " + by + " lists them. " + externalNote, ""}
+	case x.ScheduleDisabled:
+		return dataSetState{"warn", "Schedule off", "The schedule that makes its points is switched off at their maker's, so no new point comes. The platform reads that schedule and never sets it.", ""}
+	case x.Newest == nil:
+		return dataSetState{"warn", "No point", "The listing of " + age(x.LastListed, now) + " holds no point of it. " + externalNote, ""}
+	case overdue(interval, x.Newest, d.Created, now):
+		return dataSetState{"warn", "Overdue", "Its newest point is " + strings.TrimSuffix(age(x.Newest, now), " ago") + " old; one is made " + every(interval) + ". " + externalNote, ""}
+	case x.RemovedEarly > 0:
+		return dataSetState{"warn", "Points removed early", plural(x.RemovedEarly, "point") + " left the listing before the time their maker said they expire: someone deleted them. " + externalNote, ""}
+	}
+	words := "Its newest point is " + strings.TrimSuffix(age(x.Newest, now), " ago") + " old"
+	if x.Points > 0 {
+		words = plural(x.Points, "point") + ", the newest " + strings.TrimSuffix(age(x.Newest, now), " ago") + " old"
+	}
+	if interval > 0 {
+		words += ", made " + every(interval)
+	}
+	return dataSetState{"off", "Observed", words + ". " + externalNote, ""}
+}
+
+// plural is a count with its noun: "1 point", "336 points".
+func plural(n int64, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return strconv.FormatInt(n, 10) + " " + noun + "s"
+}
+
+// ExternalEvery is how often the points' maker makes one, in words; "" when it does not say.
+func (r dataSetRecord) ExternalEvery() string {
+	if x := r.ExternalPoints; x != nil {
+		if d, err := api.ParseCadence(firstOf(x.Every, x.ExpectedEvery)); err == nil && d > 0 {
+			return every(d)
+		}
+	}
+	return ""
+}
+
+// ExternalRetention is how long the points' maker keeps one, in words; "" when it does not say.
+func (r dataSetRecord) ExternalRetention() string {
+	if x := r.ExternalPoints; x != nil {
+		if d, err := api.ParseCadence(x.Retention); err == nil && d > 0 {
+			return strings.TrimPrefix(every(d), "every ")
+		}
+	}
+	return ""
+}
+
+// ExternalSize is what the points' maker reports for them together; "" when it reports none.
+func (r dataSetRecord) ExternalSize() string {
+	if x := r.ExternalPoints; x != nil && x.StoredBytes > 0 {
+		return api.ByteSize(x.StoredBytes)
+	}
+	return ""
+}
