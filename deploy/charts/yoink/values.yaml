@@ -275,6 +275,9 @@ metrics:
   # YoinkQuotaProjectedBreach fires when a storage quota's scope is projected over its limit and, at its recent
   # growth, reaches the limit within this many days
   quotaBreachDays: 14
+  # YoinkExternalCopyPublicTooLong (critical) fires when a copy a restore of an external point made has not been
+  # shown reachable only privately for this many minutes; YoinkExternalCopyPublic (warning) fires from the first
+  externalCopyPublicGraceMinutes: 10
 
 # Storage quotas (BackupQuota; docs/concepts.md "Storage quotas"): limits of the bytes the platform's repositories
 # hold, all copies at all sites. None means unlimited. Each entry: its name, scope (Cluster, or Namespace with the

@@ -20,6 +20,26 @@ import (
 type Mapping struct {
 	Points   PointsMapping    `json:"points"`
 	Schedule *ScheduleMapping `json:"schedule,omitempty"`
+	// Copies says where the list action's files hold the copies restores made, for a maker whose listing shows them.
+	Copies *CopiesMapping `json:"copies,omitempty"`
+}
+
+// CopiesMapping says where a file of the list action holds the copies that restores of external points made: From,
+// Items, ID and Name as a PointsMapping's, and Public the condition that holds while a copy is reachable from outside
+// its private network (without it every listed copy counts as public).
+type CopiesMapping struct {
+	From   string     `json:"from"`
+	Items  string     `json:"items,omitempty"`
+	ID     string     `json:"id"`
+	Name   string     `json:"name"`
+	Public *Condition `json:"public,omitempty"`
+}
+
+// ListedCopy is a copy a restore made, as its maker lists it.
+type ListedCopy struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Public bool   `json:"public"`
 }
 
 // PointsMapping says where a file of the list action holds the points. From is the file's name under /work, Items the
@@ -84,6 +104,8 @@ type Schedule struct {
 type Listing struct {
 	Points    []Point    `json:"points"`
 	Schedules []Schedule `json:"schedules,omitempty"`
+	// Copies are the listed items that carry the platform's own name of a copy (CopyPrefix), and no others.
+	Copies []ListedCopy `json:"copies,omitempty"`
 }
 
 // Summary is what a listing holds of one resource: its ready points, the newest and the oldest of them, what their
@@ -158,6 +180,11 @@ func Map(m Mapping, files map[string][]byte) (Listing, error) {
 		}
 		l.Points = append(l.Points, p)
 	}
+	if m.Copies != nil {
+		if l.Copies, err = copiesOf(*m.Copies, files); err != nil {
+			return l, err
+		}
+	}
 	if m.Schedule == nil {
 		return l, nil
 	}
@@ -194,6 +221,31 @@ func Map(m Mapping, files map[string][]byte) (Listing, error) {
 		l.Schedules = append(l.Schedules, s)
 	}
 	return l, nil
+}
+
+// copiesOf reads the copies restores made from the list action's files: the items under the platform's own name of a
+// copy. Whatever else the file lists, such as the live stores, is never read as a copy.
+func copiesOf(m CopiesMapping, files map[string][]byte) ([]ListedCopy, error) {
+	items, err := itemsOf(files, m.From, m.Items)
+	if err != nil {
+		return nil, err
+	}
+	var out []ListedCopy
+	for i, item := range items {
+		name, err := text(item, m.Name, false)
+		if err != nil || !strings.HasPrefix(name, CopyPrefix) {
+			continue
+		}
+		c := ListedCopy{Name: name, Public: true}
+		if c.ID, err = text(item, m.ID, true); err != nil {
+			return nil, fmt.Errorf("%s: copy %d: %s: %w", m.From, i+1, m.ID, err)
+		}
+		if m.Public != nil {
+			c.Public = m.Public.holds(item)
+		}
+		out = append(out, c)
+	}
+	return out, nil
 }
 
 // Summarize is what the listing holds of one resource.

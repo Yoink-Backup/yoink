@@ -448,6 +448,11 @@ spec:
                 description: 'What a restore of an external point did at the points''
                   maker: the restore''s record.'
                 properties:
+                  closed:
+                    description: When the procedure's close action showed the copy
+                      reachable only privately.
+                    format: date-time
+                    type: string
                   copy:
                     description: The copy as the restore steps reported it.
                     properties:
@@ -497,6 +502,14 @@ spec:
                       that showed it reachable only privately. Unset for a copy never shown private.
                     format: int64
                     type: integer
+                  findAttempts:
+                    description: |-
+                      How many searches for a copy the restore did not report started, and when the newest did: the list action,
+                      where the procedure's externalPoints.copies says how it shows copies.
+                    type: integer
+                  findTried:
+                    format: date-time
+                    type: string
                   isolation:
                     description: 'Who isolates the copy: provider, the points'' maker.
                       The platform''s own isolation check cannot run in it.'
@@ -518,6 +531,12 @@ spec:
                     required:
                     - id
                     type: object
+                  publicSince:
+                    description: |-
+                      Since when a copy of this restore counts as reachable publicly: from the start of the restore steps until a
+                      step shows the copy reachable only privately, it is released, or it is known that none was made.
+                    format: date-time
+                    type: string
                   releaseAttempts:
                     description: How many release attempts started.
                     type: integer

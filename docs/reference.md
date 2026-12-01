@@ -1238,7 +1238,8 @@ chart's rules alert on each ([operations](operations.md)).
 
 A procedure of External points may also declare how to restore a point: as a copy at the points' maker, which the
 `verify` steps read and the `release` steps remove again. Declare all three to make a policy's points restorable;
-without them the points are observed only.
+without them the points are observed only. Two optional declarations keep a copy from staying on a public endpoint:
+a `close` action, and where the list action shows copies (`externalPoints.copies`).
 
 ```yaml
 spec:
@@ -1258,6 +1259,10 @@ spec:
         exec: [<dump-tool>, --file, /dev/null]
     release:                            # removes the copy; safe to run again
       - exec: [<cli>, instance, delete, "$(copy.id)", "region=$(point.location)", --wait]
+    close:                              # optional: closes the public access of a copy that is kept
+      - exec: [<cli>, endpoint, delete-public, "$(copy.id)"]
+      - exec: [<cli>, instance, get, "$(copy.id)", --output, json]
+        stdout: {file: /work/ready.json}                  # the copy's state again, which must show it private
   externalPoints:
     points:
       outputs: {size: node_type}        # further values of a point, $(point.outputs.<name>)
@@ -1269,6 +1274,11 @@ spec:
         from: ready.json                # what a later step read of the finished copy
         outputs: {host: endpoints.0.ip, port: endpoints.0.port}
         public: {items: endpoints, path: load_balancer}   # holds while the copy is reachable publicly
+    copies:                             # optional: where the list action's output shows copies
+      from: instances.json              # a file a list step writes
+      id: id
+      name: name                        # only names that start with yoink-copy- are read
+      public: {items: endpoints, path: load_balancer}
     verifyBinding: {grantRef: <store-reader>, configRef: <store-env>}
 ```
 
@@ -1277,9 +1287,10 @@ spec:
 | `restore` | The policy's restore credential (`credentials.restoreSecretRef`) | `$(point.id)`, `$(point.location)`, `$(point.outputs.<name>)`, `$(resource.id)`, `$(copy.name)`, `$(source.<name>)` and, after the step that writes the copy's file, `$(copy.id)` |
 | `verify` | No credential of the points' maker; a step with `bind: store` gets the store's own, through `verifyBinding` | `$(copy.id)`, `$(copy.name)`, `$(copy.outputs.<name>)`, `$(source.<name>)` |
 | `release` | The policy's restore credential | `$(copy.id)`, `$(copy.name)`, `$(copy.outputs.<name>)`, `$(point.location)`, `$(source.<name>)` |
+| `close` | The policy's restore credential | What a release step reads |
 
 The steps are commands of the tool's own image like list steps: `exec`, `env`, `resources`, `runtimeRef`,
-`writablePaths` and, for restore and verify, `stdout.file`. A path in `externalPoints` may name an item of a list by
+`writablePaths` and, for restore, verify and close, `stdout.file`. A path in `externalPoints` may name an item of a list by
 its position (`endpoints.0.ip`).
 
 The release deletes at the points' maker with a credential that could delete a live store, so the copy's ID reaches
@@ -1291,6 +1302,7 @@ it one way only:
 - **A release names only that copy.** Its steps get `$(copy.id)` from the same run's restore report and nothing else
   that names an object: `$(point.id)` and `$(resource.id)` are not theirs, and a step that still names a value it was
   not given never starts its tool. The step's own program refuses to start without the copy's ID and prefixed name.
+  A close step is held to the same.
 - **A failed restore still reports.** A restore step that fails keeps the later ones from running, and the Job's last
   container reports the copy made so far, so it is released.
 
@@ -1300,9 +1312,27 @@ between is the longest the copy was exposed. A procedure whose maker's copies ar
 public copy, sets `externalPoints.allowPublicVerify: true`; without it the verify steps do not start for a copy that
 is not shown private.
 
+A copy is never kept while it is reachable publicly. When a restore that keeps its copy (`beside`) ends, however it
+ends, and its copy is not shown private, the coordinator runs the `close` steps once. One of them writes the file of
+`copy.state` again; the copy stays only if that file then shows that `state.public` does not hold. Without a close
+action, after close steps that fail and for a copy still shown public, the copy is released like a restore test's,
+and the Restore fails (`TargetNotIsolated`) unless it had failed already.
+
+`externalPoints.copies` says where a file of the list action shows the copies restores made: `from`, `items`, `id`
+and `name` as for the points, and `public`, the condition that holds while a copy is reachable publicly (without it
+every listed copy counts as public). The platform reads only items whose name starts with `yoink-copy-`. It uses
+them for one thing: to find a copy whose restore steps ended without reporting it, such as a restore Job that was
+ended after its time.
+
 !!! warning
     A release step may run again after it succeeded. Write its command so that it does not fail for a copy that is
     already gone, or wrap the tool's own "ignore missing" option.
+
+!!! warning
+    Without `externalPoints.copies` the platform cannot find a copy that its restore steps did not report. The data
+    set then warns until a person looks for the copy's name at the points' maker, removes the copy there and
+    confirms it (see [copies that are not dealt with](#copies-that-are-not-dealt-with)). Declare it whenever the
+    maker's listing can show copies.
 
 A `Restore` of an External DataSet names the point by its maker's ID and runs as a drill or beside the store:
 
@@ -1331,15 +1361,42 @@ coordinator then runs one Job per action in the namespace for external points:
 4. **Verify.** The verify steps, without any credential of the points' maker. For a step with `bind: store` the
    coordinator copies exactly the keys the grant gives of the store's Secret into the namespace for external points,
    as a Secret the verify Job owns, and the format names the variables.
-5. **Release.** For a drill always, also after a failure or a stop: one Job per attempt, a new one every 10 minutes
-   until one succeeds. A beside never releases: its copy stays for the person, and the outcome names it.
+5. **Find.** Only when the restore steps ended without reporting a copy (the Job was ended, its Pod is gone, or its
+   steps failed before they named one) and the procedure declares `externalPoints.copies`: the list action again,
+   every 10 minutes, until the listing holds a copy under this Restore's name. That copy passes the release's guard
+   and is then closed or released like a reported one. A listing started an hour after the restore steps ended that
+   holds no such copy shows that none was made.
+6. **Close or release.** For a drill the release always, also after a failure or a stop: one Job per attempt, a new
+   one every 10 minutes until one succeeds. A beside keeps its copy for the person, and the outcome names it, unless
+   the copy is not shown reachable only privately: then the close steps run, and a copy they do not show private is
+   released.
+
+#### Copies that are not dealt with
+
+From the start of its restore steps a copy counts as reachable publicly, until a step shows it private, it is
+released, or it is known that none was made. The DataSet's `status.external.openCopies` lists every copy that is
+reachable publicly, not released where a release was due, or left by a Restore that was deleted before it ended.
+The list comes from a ledger of copies in the journal, so deleting a Restore never removes a copy from it. A copy leaves it when:
+
+- a release removed it or a close showed it private;
+- a search found that it was never made;
+- a person confirms that it is gone, by naming it in the DataSet's annotation
+  `yoink-backup.org/external-copies-gone` (the copies' names, separated by commas or spaces). The coordinator
+  records the confirmation in the journal, after which the annotation may go. A copy whose Restore still runs
+  cannot be confirmed.
+
+Use the annotation for a copy the platform cannot release itself: one its restore steps did not report where the
+procedure declares no `externalPoints.copies`, or one of a Restore that was deleted while it ran. Look for the name
+`yoink-copy-<the Restore's UID, 12 hex digits>` at the points' maker first, and remove the copy there.
 
 | Where | What it records |
 | --- | --- |
-| The Restore's `status.external` | The restore's record: `point` (`id`, `created`, `location`), `copyName`, `copy` (`id`, `name`, `outputs`, `public`, `created`, `privateSince`), `exposedSeconds`, `isolation: provider`, `credentialAgeSeconds`, `released`, `releaseAttempts`, `releaseTried` and `unreleased` (why a copy may still exist) |
+| The Restore's `status.external` | The restore's record: `point` (`id`, `created`, `location`), `copyName`, `copy` (`id`, `name`, `outputs`, `public`, `created`, `privateSince`), `exposedSeconds`, `isolation: provider`, `credentialAgeSeconds`, `publicSince` (since when the copy counts as reachable publicly), `closed`, `findAttempts`, `findTried`, `released`, `releaseAttempts`, `releaseTried` and `unreleased` (why a copy may still exist) |
 | The journal and the DataSet's `status.restores` | The [restore's record](#restore-records), which outlives the Restore, with the whole `status.external`; the DataSet's status shows `copy`, `exposedSeconds`, `released` and `unreleased` of it, which the console lists on the data set's page under **Restores of these points** |
-| The Restore's steps | `list`, `restore`, `verify` and `release`, each with its state and message; the Jobs stay for an hour with their steps' logs |
-| The DataSet's condition `ExternalCopyUnreleased` | True while a Restore of its points left a copy that is not released, with the Restores' names; `yoink_external_copies_unreleased{dataset}` counts them |
+| The Restore's steps | `list`, `restore`, `verify`, `find`, `close` and `release`, each with its state and message; the Jobs stay for an hour with their steps' logs |
+| The journal's ledger of copies and the DataSet's `status.external.openCopies` | The copies that are not dealt with (`copyName`, `id`, `restore`, `uid`, `finished`, `publicSince`, `unreleased`), from the start of the restore steps and also of Restores that are deleted: one ConfigMap per data set (`yoink-external-copies-<digest of namespace/name>`, annotated `yoink-backup.org/data-set`, key `copies.json.gz`), which also keeps `confirmedGone` for a copy a person confirmed gone. The console lists them on the data set's page under **Copies that are not dealt with** |
+| The DataSet's condition `ExternalCopyUnreleased` | True while a copy may still exist that should be gone: a release was due and did not succeed, the copy was not reported, or its Restore was deleted before it ended. It names the Restores; `yoink_external_copies_unreleased{dataset}` counts them |
+| The DataSet's condition `ExternalCopyPublic` | True while a copy is not shown reachable only privately, with the Restores' names and since when; `yoink_external_copies_public{dataset}` counts them and `yoink_external_copy_public_seconds{dataset}` is how long the oldest has counted as public |
 | The policy's condition `RestoreCredentialFresh` | False while the restore credential is missing or older than `restoreMaxAge`; `yoink_external_restore_credential_age_seconds{source}` is its age |
 
 A tier schedules the restore tests of its stores' external points:

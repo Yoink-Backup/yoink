@@ -535,6 +535,22 @@ type RestoreExternal struct {
 	// The point restored, as the listing made for this Restore held it.
 	// +optional
 	Point *RestoreExternalPoint `json:"point,omitempty"`
+	// When the procedure's close action showed the copy reachable only privately.
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	Closed string `json:"closed,omitempty"`
+	// How many searches for a copy the restore did not report started, and when the newest did: the list action,
+	// where the procedure's externalPoints.copies says how it shows copies.
+	// +optional
+	FindAttempts int `json:"findAttempts,omitempty"`
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	FindTried string `json:"findTried,omitempty"`
+	// Since when a copy of this restore counts as reachable publicly: from the start of the restore steps until a
+	// step shows the copy reachable only privately, it is released, or it is known that none was made.
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	PublicSince string `json:"publicSince,omitempty"`
 	// How many release attempts started.
 	// +optional
 	ReleaseAttempts int `json:"releaseAttempts,omitempty"`

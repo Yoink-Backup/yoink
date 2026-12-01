@@ -101,3 +101,19 @@ func TestTheRestoreTestsAlertWhenOneFailsOrStopsArriving(t *testing.T) {
 		}
 	}
 }
+
+// A copy a restore of an external point made that is reachable publicly alerts at once, and critically once it has
+// been so for the grace period the values set.
+func TestAPublicCopyAlertsAndCriticallyAfterTheGracePeriod(t *testing.T) {
+	rules := toJSON(t, named(t, render(t, "metrics.prometheusRules=true"), "PrometheusRule", "yoink-external-points"))
+	for _, want := range []string{"YoinkExternalCopyPublic", "max by (dataset) (yoink_external_copies_public) \\u003e 0", "YoinkExternalCopyPublicTooLong",
+		"max by (dataset) (yoink_external_copy_public_seconds) \\u003e 600", `"severity":"critical"`, "more than 10 minutes", "externalPoints.copies", "yoink-backup.org/external-copies-gone"} {
+		if !strings.Contains(rules, want) {
+			t.Errorf("the external points' rules lack %s: %s", want, rules)
+		}
+	}
+	rules = toJSON(t, named(t, render(t, "metrics.prometheusRules=true", "metrics.externalCopyPublicGraceMinutes=3"), "PrometheusRule", "yoink-external-points"))
+	if !strings.Contains(rules, "yoink_external_copy_public_seconds) \\u003e 180") || !strings.Contains(rules, "more than 3 minutes") {
+		t.Errorf("the grace period does not follow the values: %s", rules)
+	}
+}

@@ -93,6 +93,19 @@ type ExternalPoints struct {
 	// LastListed is the newest successful listing, ListError why the newest listing failed.
 	LastListed *metav1.Time `json:"lastListed,omitempty"`
 	ListError  string       `json:"listError,omitempty"`
+	// OpenCopies are the copies restores made that are not dealt with: reachable publicly, not released, or left by
+	// a Restore deleted before it ended. They stay after their Restores are gone.
+	OpenCopies []ExternalCopy `json:"openCopies,omitempty"`
+}
+
+// ExternalCopy is a copy a restore of an external point made that is not dealt with, as the DataSet's status keeps it.
+type ExternalCopy struct {
+	CopyName    string       `json:"copyName"`
+	Restore     string       `json:"restore"`
+	ID          string       `json:"id,omitempty"`
+	Finished    *metav1.Time `json:"finished,omitempty"`
+	PublicSince *metav1.Time `json:"publicSince,omitempty"`
+	Unreleased  string       `json:"unreleased,omitempty"`
 }
 
 // FinishedRestore is one finished restore of a data set, as the DataSet's status.restores keeps it from the journal's
@@ -332,13 +345,14 @@ func DataSetView(o *unstructured.Unstructured) (DataSet, bool, error) {
 		Storage  *Storage          `json:"storage"`
 		Restores []FinishedRestore `json:"restores"`
 		External *struct {
-			LastListed   *metav1.Time `json:"lastListed"`
-			ListError    string       `json:"listError"`
-			Newest       *metav1.Time `json:"newest"`
-			Oldest       *metav1.Time `json:"oldest"`
-			Points       int64        `json:"points"`
-			RemovedEarly int64        `json:"removedEarly"`
-			StoredBytes  int64        `json:"storedBytes"`
+			LastListed   *metav1.Time   `json:"lastListed"`
+			ListError    string         `json:"listError"`
+			OpenCopies   []ExternalCopy `json:"openCopies"`
+			Newest       *metav1.Time   `json:"newest"`
+			Oldest       *metav1.Time   `json:"oldest"`
+			Points       int64          `json:"points"`
+			RemovedEarly int64          `json:"removedEarly"`
+			StoredBytes  int64          `json:"storedBytes"`
 			Resource     struct {
 				ID       string `json:"id"`
 				Location string `json:"location"`
@@ -368,7 +382,7 @@ func DataSetView(o *unstructured.Unstructured) (DataSet, bool, error) {
 		if e := observed.External; e != nil {
 			x.ResourceID, x.Location, x.Points, x.StoredBytes, x.Newest, x.Oldest = e.Resource.ID, e.Resource.Location, e.Points, e.StoredBytes, e.Newest, e.Oldest
 			x.RemovedEarly, x.Every, x.Retention, x.ScheduleDisabled = e.RemovedEarly, e.Schedule.Every, e.Schedule.Retention, e.Schedule.Disabled
-			x.LastListed, x.ListError = e.LastListed, e.ListError
+			x.LastListed, x.ListError, x.OpenCopies = e.LastListed, e.ListError, e.OpenCopies
 		}
 		d.ExternalPoints = x
 	}

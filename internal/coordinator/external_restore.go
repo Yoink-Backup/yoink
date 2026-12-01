@@ -29,8 +29,11 @@ import (
 const (
 	// DefaultRestoreMaxAge is how old a policy's restore credential may grow unless the policy says (restoreMaxAge).
 	DefaultRestoreMaxAge = 2 * time.Hour
-	// releaseRetry is the least time between two attempts to release a copy.
+	// releaseRetry is the least time between two attempts to release a copy, and between two looks for a lost one.
 	releaseRetry = 10 * time.Minute
+	// lostCopySearch is how long after its restore steps ended a copy they did not report is looked for: a copy that
+	// a listing started after that time does not hold was never made.
+	lostCopySearch = time.Hour
 	// labelExternalRestore names, on the Jobs of a Restore of an external point, the Restore's policy. They never
 	// carry LabelExternalPolicy, which marks the Jobs whose report is a listing.
 	labelExternalRestore = "external-restore"
@@ -55,6 +58,14 @@ type restoreExternal struct {
 	ReleaseTried    string `json:"releaseTried,omitempty"`
 	// Unreleased says why a copy may still exist at the points' maker.
 	Unreleased string `json:"unreleased,omitempty"`
+	// PublicSince is since when a copy of this restore counts as reachable publicly: from the start of the restore
+	// steps until a step shows the copy reachable only privately, it is released, or it is known that none was made.
+	PublicSince string `json:"publicSince,omitempty"`
+	// Closed is when the procedure's close action showed a kept copy reachable only privately.
+	Closed string `json:"closed,omitempty"`
+	// FindAttempts and FindTried count and date the looks for a copy the restore steps did not report.
+	FindAttempts int    `json:"findAttempts,omitempty"`
+	FindTried    string `json:"findTried,omitempty"`
 }
 
 type restoreExternalPoint struct {
@@ -129,7 +140,10 @@ func (r *Runner) externalRun(ctx context.Context, ds *unstructured.Unstructured)
 // as a copy at its maker. It lists the points again and takes the Restore's point from that listing, runs the
 // procedure's restore steps with the policy's restore credential, refuses to verify a copy that is not shown reachable
 // only privately, runs the verify steps without that credential and, for a drill, always runs the release steps, also
-// after a failure, until they succeed. A beside keeps its copy for the person.
+// after a failure, until they succeed. A beside keeps its copy for the person, but never one that is still reachable
+// publicly when the restore ends, however it ends: the procedure's close action closes it, or it is released like a
+// drill's. A copy the restore steps did not report is looked for by its name in the list action's output, where the
+// procedure says how that shows copies.
 //
 // Every action is one Job in the platform's namespace for external points. The Restore's status.external records the
 // point, the copy and the seconds it was exposed. A release names only the copy this Restore's own restore Job
@@ -167,7 +181,7 @@ func (r *Runner) reconcileExternal(ctx context.Context, restore, ds *unstructure
 		if classOf(err, "") != failure.InvalidDeclaration {
 			return err
 		}
-		if x.Copy != nil && x.Released == "" && spec.Mode == api.ModeDrill {
+		if x.Copy != nil && x.Released == "" && (spec.Mode == api.ModeDrill || x.Copy.Public) {
 			x.Unreleased = clip("the copy cannot be released: " + err.Error())
 		}
 		return r.endExternal(ctx, restore, spec, status, cmpErr(cause, err))
@@ -188,7 +202,7 @@ func (r *Runner) reconcileExternal(ctx context.Context, restore, ds *unstructure
 		case err != nil:
 			return err
 		case state == jobPending:
-			return r.writeExternal(ctx, restore, status)
+			return r.saveExternal(ctx, restore, spec, status)
 		case state != jobSucceeded:
 			cause = failStep(&status, "list", failure.ToolFailed, errors.New("the points could not be listed again: the list Job's steps' logs say why"), r.Now())
 		default:
@@ -206,7 +220,7 @@ func (r *Runner) reconcileExternal(ctx context.Context, restore, ds *unstructure
 			setStep(&status, "list", api.Succeeded, fmt.Sprintf("point %s of %s is listed and ready", point.ID, stamp(point.Created)), r.Now())
 			// the point's further values are needed once, for the restore steps' plan
 			if cause = r.startExternalRestore(ctx, &status, run, point, job("restore"), labels("restore")); cause == nil {
-				return r.writeExternal(ctx, restore, status)
+				return r.saveExternal(ctx, restore, spec, status)
 			}
 		}
 	}
@@ -219,7 +233,7 @@ func (r *Runner) reconcileExternal(ctx context.Context, restore, ds *unstructure
 			return err
 		}
 		if state == jobPending {
-			return r.writeExternal(ctx, restore, status)
+			return r.saveExternal(ctx, restore, spec, status)
 		}
 		report, err := r.externalReport(ctx, name)
 		if err != nil && state != jobGone && !errors.Is(err, errNoReport) {
@@ -227,7 +241,7 @@ func (r *Runner) reconcileExternal(ctx context.Context, restore, ds *unstructure
 		}
 		switch {
 		case state == jobGone || err != nil:
-			x.Unreleased = clip(fmt.Sprintf("the restore Job ended without a report (%v), so a copy named %s may exist at the points' maker and cannot be released by its ID", cmpErr(err, errors.New("the Job is gone")), x.CopyName))
+			x.Unreleased = lostCopy(fmt.Sprintf("the restore Job ended without a report (%v)", cmpErr(err, errors.New("the Job is gone"))), x.CopyName)
 			cause = cmpErr(cause, failStep(&status, "restore", failure.PlatformError, errors.New(x.Unreleased), r.Now()))
 		default:
 			if c := report.Copy; c != nil {
@@ -239,10 +253,20 @@ func (r *Runner) reconcileExternal(ctx context.Context, restore, ds *unstructure
 			}
 			if c := report.Copy; c != nil {
 				x.Copy = c
+				if !c.Public {
+					x.PublicSince = ""
+				}
 				if !c.Public && !c.Created.IsZero() && !c.PrivateSince.IsZero() {
 					seconds := int64(c.PrivateSince.Sub(c.Created) / time.Second)
 					x.ExposedSeconds = &seconds
 				}
+			} else {
+				// steps that failed or were ended say nothing of what their tool had already asked its maker for
+				why := "the restore steps reported no copy"
+				if f := report.Failed; f != nil {
+					why = fmt.Sprintf("the restore steps reported no copy (%s failed: %s)", f.Step, f.Message)
+				}
+				x.Unreleased = lostCopy(why, x.CopyName)
 			}
 			switch {
 			case report.Failed != nil:
@@ -282,7 +306,7 @@ func (r *Runner) reconcileExternal(ctx context.Context, restore, ds *unstructure
 					}
 					break
 				}
-				return r.writeExternal(ctx, restore, status)
+				return r.saveExternal(ctx, restore, spec, status)
 			case state == jobSucceeded:
 				setStep(&status, "verify", api.Succeeded, "the verify steps read the copy", r.Now())
 			default:
@@ -293,22 +317,212 @@ func (r *Runner) reconcileExternal(ctx context.Context, restore, ds *unstructure
 	if cause != nil && status.cause() != cause.Error() {
 		// the outcome is recorded before the release, so a release that fails cannot hide it
 		status.outcome(metav1.ConditionFalse, string(classOf(cause, failure.PlatformError)), cause.Error(), restore.GetGeneration(), r.Now())
-		if err := r.writeRestore(ctx, restore, status); err != nil {
+		if err := r.saveExternal(ctx, restore, spec, status); err != nil {
 			return err
 		}
 	}
 
-	// 4. the release: a drill's copy always goes, also a failed drill's; a beside's stays for the person
-	if spec.Mode == api.ModeDrill && x.Copy != nil && x.Released == "" {
-		done, err := r.releaseExternal(ctx, &status, run, uid)
+	// 4. a copy the restore steps did not report is looked for by its name, where the list action shows copies
+	if x.Copy == nil && x.PublicSince != "" && run.proc.ExternalPoints.Copies != nil && stepState(status, "restore") != api.Running {
+		done, err := r.findExternal(ctx, &status, run, uid)
 		if err != nil {
 			return err
 		}
 		if !done {
-			return r.writeExternal(ctx, restore, status)
+			return r.saveExternal(ctx, restore, spec, status)
+		}
+	}
+
+	// 5. what becomes of the copy: a drill's always goes, also a failed drill's; a beside's stays for the person,
+	// unless it is not shown reachable only privately: then its public access is closed, or it goes too
+	if x.Copy != nil && x.Released == "" {
+		keep := spec.Mode == api.ModeBeside
+		if keep && x.Copy.Public {
+			closed, done, err := r.closeExternal(ctx, &status, run, uid)
+			if err != nil {
+				return err
+			}
+			if !done {
+				return r.saveExternal(ctx, restore, spec, status)
+			}
+			if keep = closed; !closed && cause == nil {
+				cause = failure.Classed(failure.TargetNotIsolated, errors.New("the copy was not shown reachable only privately when the restore ended, so it is released instead of kept"))
+				status.outcome(metav1.ConditionFalse, string(failure.TargetNotIsolated), cause.Error(), restore.GetGeneration(), r.Now())
+			}
+		}
+		if !keep {
+			done, err := r.releaseExternal(ctx, &status, run, uid)
+			if err != nil {
+				return err
+			}
+			if !done {
+				return r.saveExternal(ctx, restore, spec, status)
+			}
 		}
 	}
 	return r.endExternal(ctx, restore, spec, status, cause)
+}
+
+// lostCopy says why a copy may exist that no report names.
+func lostCopy(why, name string) string {
+	return clip(fmt.Sprintf("%s, so a copy named %s may exist at the points' maker and cannot be released by its ID", why, name))
+}
+
+// findExternal looks for the copy a restore's steps did not report: it runs the list action again and takes the copy
+// from the listing by the name the coordinator gave it, where the procedure says how the listing shows copies
+// (externalPoints.copies). A copy it finds passes the release's guard and is then closed or released like a reported
+// one. It looks every releaseRetry; a listing started lostCopySearch after the restore steps ended that holds no such
+// copy shows that none was made.
+func (r *Runner) findExternal(ctx context.Context, status *restoreStatus, run externalRun, uid string) (bool, error) {
+	l, x := r.External, status.External
+	ended := r.Now()
+	if i := slices.IndexFunc(status.Steps, func(s api.Step) bool { return s.Name == "restore" }); i >= 0 && status.Steps[i].Finished != nil {
+		ended = status.Steps[i].Finished.Time
+	}
+	tried, _ := time.Parse(time.RFC3339, x.FindTried)
+	last := x.FindAttempts > 0 && tried.Sub(ended) >= lostCopySearch
+	switch stepState(*status, "find") {
+	case api.Succeeded:
+		return true, nil
+	case api.Failed:
+		// the last look found nothing: the next one starts once releaseRetry passed since it started
+		if last {
+			return true, nil
+		}
+		if r.Now().Sub(tried) < releaseRetry {
+			return false, nil
+		}
+		x.FindAttempts++
+		i := slices.IndexFunc(status.Steps, func(s api.Step) bool { return s.Name == "find" })
+		status.Steps[i].State, status.Steps[i].Finished, status.Steps[i].Reason = "", nil, ""
+		fallthrough
+	case "":
+		x.FindAttempts, x.FindTried = max(x.FindAttempts, 1), stamp(r.Now())
+		last = r.Now().Sub(ended) >= lostCopySearch
+	}
+	name := shortName(uid, fmt.Sprintf("x-find-%d", x.FindAttempts))
+	_, state, err := r.externalJob(ctx, status, "find", name, func() (*batch.Job, error) { return l.build(ctx, run.policy, run.spec, name) })
+	switch {
+	case err != nil && classOf(err, "") == failure.InvalidDeclaration:
+		_ = failStep(status, "find", failure.InvalidDeclaration, err, r.Now())
+		x.FindTried = stamp(ended.Add(lostCopySearch)) // a declaration that cannot list is not looked with again
+		return true, nil
+	case err != nil:
+		return false, err
+	case state == jobPending:
+		return false, nil
+	}
+	var listing externalpoints.Listing
+	if state == jobSucceeded {
+		if listing, err = r.externalListing(ctx, name); err != nil && !errors.Is(err, errNoReport) && transient(err) {
+			return false, err
+		}
+	}
+	if state != jobSucceeded || err != nil {
+		_ = failStep(status, "find", failure.ToolFailed, fmt.Errorf("look %d for the copy %s failed: the list Job's steps' logs say why", x.FindAttempts, x.CopyName), r.Now())
+		return last, nil
+	}
+	found := slices.DeleteFunc(slices.Clone(listing.Copies), func(c externalpoints.ListedCopy) bool { return c.Name != x.CopyName })
+	switch {
+	case len(found) == 0 && !last:
+		_ = failStep(status, "find", failure.InputMissing, fmt.Errorf("look %d: no copy named %s is listed yet; the next look follows", x.FindAttempts, x.CopyName), r.Now())
+		return false, nil
+	case len(found) == 0:
+		x.Unreleased, x.PublicSince = "", ""
+		setStep(status, "find", api.Succeeded, fmt.Sprintf("no copy named %s is listed %s after the restore steps ended: none was made", x.CopyName, cadence(lostCopySearch)), r.Now())
+	case len(found) > 1:
+		x.Unreleased = clip(fmt.Sprintf("%d copies named %s are listed at the points' maker: none is released by guesswork", len(found), x.CopyName))
+		setStep(status, "find", api.Succeeded, x.Unreleased, r.Now())
+	default:
+		c := externalpoints.Copy{ID: found[0].ID, Name: found[0].Name, Public: found[0].Public}
+		if err := externalpoints.CheckCopy(c, externalpoints.CopyName(uid), run.resource, x.Point.ID); err != nil {
+			x.Unreleased = clip("the listed copy is not this run's and is never released: " + err.Error())
+			setStep(status, "find", api.Succeeded, x.Unreleased, r.Now())
+			return true, nil
+		}
+		c.Created, _ = time.Parse(time.RFC3339, x.PublicSince)
+		x.Copy, x.Unreleased = &c, ""
+		if !c.Public {
+			x.PublicSince = ""
+		}
+		setStep(status, "find", api.Succeeded, fmt.Sprintf("found the copy %s (%s) in the listing", c.Name, c.ID), r.Now())
+	}
+	return true, nil
+}
+
+// closeExternal closes the public access of a copy that is kept: the procedure's close steps, once, with the copy's ID
+// from the Restore's own record behind the release's guard. The copy counts as closed only when the file the steps
+// wrote again shows it not public (externalPoints.copy.state); a procedure without a close action, steps that fail
+// and a copy still shown public all leave it to the release.
+func (r *Runner) closeExternal(ctx context.Context, status *restoreStatus, run externalRun, uid string) (closed, done bool, err error) {
+	l, x := r.External, status.External
+	switch {
+	case len(run.proc.Actions.Close) == 0 || stepState(*status, "close") == api.Failed:
+		return false, true, nil
+	case stepState(*status, "close") == api.Succeeded:
+		return !x.Copy.Public, true, nil
+	}
+	refuse := func(class failure.Class, err error) (bool, bool, error) {
+		_ = failStep(status, "close", class, err, r.Now())
+		return false, true, nil
+	}
+	if err := externalpoints.CheckCopy(*x.Copy, externalpoints.CopyName(uid), run.resource, x.Point.ID); err != nil {
+		return refuse(failure.InvalidDeclaration, fmt.Errorf("the recorded copy is not this run's and is never closed: %w", err))
+	}
+	state := run.proc.ExternalPoints.Copy.State
+	if state == nil || state.Public == nil {
+		return refuse(failure.InvalidDeclaration, errors.New("the procedure's externalPoints.copy.state names no public condition, so no close can show the copy reachable only privately"))
+	}
+	name := shortName(uid, "x-close")
+	scalars := copyScalars(run.spec.Source, *x.Copy)
+	scalars["point.location"] = x.Point.Location
+	_, job, err := r.externalJob(ctx, status, "close", name, func() (*batch.Job, error) {
+		return l.job(ctx, externalJob{
+			Name: name, Action: externalpoints.ActionClose, Steps: run.proc.Actions.Close, Runtime: run.proc.RuntimeRef,
+			Labels:     map[string]string{api.Key(labelExternalRestore): run.policy.GetName(), api.Key("run"): uid, api.Key("component"): "external-close"},
+			Credential: run.spec.Credentials.RestoreSecretRef.Name, Command: "external-step",
+			Plan: func(i int, step externalStep) (any, error) {
+				return actionPlan(externalpoints.ActionClose, i, step, scalars, externalpoints.ActionPlan{CopyName: x.Copy.Name, CopyID: x.Copy.ID})
+			},
+			ReportCommand: "external-report", Report: externalpoints.ReportPlan{State: state, CopyName: x.Copy.Name, CopyID: x.Copy.ID},
+		})
+	})
+	switch {
+	case err != nil && classOf(err, "") == failure.InvalidDeclaration:
+		return refuse(failure.InvalidDeclaration, err)
+	case err != nil:
+		return false, false, err
+	case job == jobPending:
+		return false, false, nil
+	case job != jobSucceeded:
+		return refuse(failure.ToolFailed, errors.New("the close steps failed: their logs say why"))
+	}
+	report, err := r.externalReport(ctx, name)
+	if err != nil && !errors.Is(err, errNoReport) {
+		return false, false, err
+	}
+	if err != nil || report.Failed != nil || report.Copy == nil || report.Copy.ID != x.Copy.ID || report.Copy.Public {
+		return refuse(failure.TargetNotIsolated, errors.New("the close steps did not show the copy reachable only privately"))
+	}
+	now := r.Now().UTC()
+	since := x.Copy.Created
+	if since.IsZero() {
+		since, _ = time.Parse(time.RFC3339, x.PublicSince)
+	}
+	if !since.IsZero() {
+		seconds := int64(now.Sub(since) / time.Second)
+		x.ExposedSeconds = &seconds
+	}
+	x.Copy.Public, x.Copy.PrivateSince = false, now
+	for k, v := range report.Copy.Outputs {
+		if x.Copy.Outputs == nil {
+			x.Copy.Outputs = map[string]string{}
+		}
+		x.Copy.Outputs[k] = v
+	}
+	x.Closed, x.PublicSince = stamp(now), ""
+	setStep(status, "close", api.Succeeded, fmt.Sprintf("closed the public access of the copy %s (%s)", x.Copy.Name, x.Copy.ID), r.Now())
+	return true, true, nil
 }
 
 // cmpErr is the first error that is one.
@@ -528,6 +742,8 @@ func (r *Runner) startExternalRestore(ctx context.Context, status *restoreStatus
 		status.External.Point = nil
 		return nil
 	}
+	// from here on a copy may exist at the points' maker, and nothing has shown it private
+	x.PublicSince = stamp(r.Now())
 	return nil
 }
 
@@ -667,7 +883,7 @@ func (r *Runner) verifyGrant(ctx context.Context, run externalRun, spec restoreS
 	return err
 }
 
-// releaseExternal removes a drill's copy: one Job per attempt, a new one at most every releaseRetry until one
+// releaseExternal removes a copy, a drill's or one that may not be kept: one Job per attempt, a new one at most every releaseRetry until one
 // succeeds. Its steps are given the copy's ID from the Restore's own record, which only this Restore's restore Job
 // wrote after the copy passed the guard, and nothing of the point or the store but the point's location.
 func (r *Runner) releaseExternal(ctx context.Context, status *restoreStatus, run externalRun, uid string) (bool, error) {
@@ -716,7 +932,7 @@ func (r *Runner) releaseExternal(ctx context.Context, status *restoreStatus, run
 	case state == jobPending:
 		return false, nil
 	case state == jobSucceeded:
-		x.Released, x.Unreleased = stamp(r.Now()), ""
+		x.Released, x.Unreleased, x.PublicSince = stamp(r.Now()), "", ""
 		setStep(status, "release", api.Succeeded, fmt.Sprintf("removed the copy %s (%s)", x.Copy.Name, x.Copy.ID), r.Now())
 		return true, nil
 	}
@@ -725,8 +941,9 @@ func (r *Runner) releaseExternal(ctx context.Context, status *restoreStatus, run
 	return false, nil
 }
 
-// writeExternal stores the Restore's status when a move changed it.
-func (r *Runner) writeExternal(ctx context.Context, restore *unstructured.Unstructured, status restoreStatus) error {
+// saveExternal stores the Restore's status when a move changed it. What it says of the copy goes into the data set's
+// ledger in the journal first (trackCopy): that is what still says that a copy may exist once the Restore is deleted.
+func (r *Runner) saveExternal(ctx context.Context, restore *unstructured.Unstructured, spec restoreSpec, status restoreStatus) error {
 	var before restoreStatus
 	if err := api.Decode(restore.Object, &before, "status"); err != nil {
 		return err
@@ -742,6 +959,9 @@ func (r *Runner) writeExternal(ctx context.Context, restore *unstructured.Unstru
 	if bytes.Equal(was, now) {
 		return nil
 	}
+	if err := r.trackCopy(ctx, restore, spec, status); err != nil {
+		return err
+	}
 	return r.writeRestore(ctx, restore, status)
 }
 
@@ -756,6 +976,9 @@ func (r *Runner) endExternal(ctx context.Context, restore *unstructured.Unstruct
 		left = fmt.Sprintf(" The copy %s (%s) stays at the points' maker until a person removes it there", x.Copy.Name, x.Copy.ID)
 		if x.Copy.Public {
 			left += "; it is not shown reachable only privately"
+		}
+		if x.Closed != "" {
+			left += "; its public access was closed when the restore ended"
 		}
 		left += "."
 	case x.Copy != nil:
@@ -788,7 +1011,10 @@ func (r *Runner) endExternal(ctx context.Context, restore *unstructured.Unstruct
 			c.Message = clip(c.Message + left)
 		}
 	}
-	// the record first: a Restore that says it ended has its record in the journal
+	// the copy's entry and the record first: a Restore that says it ended has both in the journal
+	if err := r.trackCopy(ctx, restore, spec, status); err != nil {
+		return err
+	}
 	if err := r.recordRestore(ctx, restore, spec, status); err != nil {
 		return err
 	}

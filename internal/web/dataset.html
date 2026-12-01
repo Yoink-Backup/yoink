@@ -57,6 +57,13 @@
 {{if .RemovedEarly}}<dt>Removed early</dt><dd><span class="badge warn">{{.RemovedEarly}}</span><small class="reason">left the listing before the time their maker said they expire</small></dd>{{end}}
 <dt>Last listed</dt><dd>{{with .LastListed}}{{template "ago" .}}{{else}}<span class="gap-inline">Never</span>{{end}}{{with .ListError}}<p class="refused warn tone-text">The newest listing failed: {{.}}</p>{{end}}</dd>
 </dl>
+{{if .OpenCopies}}<h3 id="external-copies">Copies that are not dealt with</h3>
+<p class="hint">Copies of this store's data that restores made at the points' maker and that are reachable publicly, not released, or left by a Restore that was deleted before it ended. They stay here after their Restores are deleted, until the platform releases or closes them or someone confirms that they are gone.</p>
+<div class="table-wrap"><table class="records"><thead><tr><th scope="col">Copy</th><th scope="col">Restore</th><th scope="col">Reachable</th><th scope="col">Why it is still there</th></tr></thead><tbody>
+{{range .OpenCopies}}<tr><td><code>{{.CopyName}}</code>{{with .ID}}<small class="reason">{{.}}</small>{{end}}</td><td><code>{{.Restore}}</code>{{if not .Finished}}<small class="reason">did not end, or still runs</small>{{end}}</td>
+<td>{{with .PublicSince}}<span class="badge warn">Not shown private</span><small class="reason">since {{template "when" .}}</small>{{else}}only privately{{end}}</td>
+<td>{{with .Unreleased}}{{.}}{{else}}its restore has not dealt with it yet{{end}}</td></tr>
+{{end}}</tbody></table></div>{{end}}
 {{end}}{{template "dataset-finished" (dict "Restores" .Finished "External" true)}}</section>{{end}}
 
 {{/* The newest finished restores of the data set, from the records its status keeps after their Restores are gone:

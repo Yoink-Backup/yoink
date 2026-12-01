@@ -422,6 +422,57 @@ spec:
                     description: When the oldest point was made.
                     format: date-time
                     type: string
+                  openCopies:
+                    description: |-
+                      The copies restores of the data set's points made that are not dealt with: not released, and reachable
+                      publicly, not released after a release was due, or left by a Restore that was deleted before it ended. They
+                      come from the journal's ledger of copies, so they stay when their Restores are deleted, until a release or a close is
+                      recorded or a person confirms that the copy is gone (the DataSet's annotation
+                      yoink-backup.org/external-copies-gone, which names the copies).
+                    items:
+                      description: DataSetExternalCopy is a copy a restore of an external
+                        point made that is not dealt with.
+                      properties:
+                        copyName:
+                          description: The name the platform gave the copy.
+                          maxLength: 63
+                          type: string
+                        finished:
+                          description: When the restore finished; unset while it runs,
+                            or when its Restore was deleted before it ended.
+                          format: date-time
+                          type: string
+                        id:
+                          description: The copy's name at its maker's, when the restore
+                            reported it or a listing found it.
+                          maxLength: 1024
+                          type: string
+                        publicSince:
+                          description: Since when the copy counts as reachable publicly;
+                            unset for a copy shown reachable only privately.
+                          format: date-time
+                          type: string
+                        restore:
+                          description: The Restore's name.
+                          maxLength: 253
+                          type: string
+                        uid:
+                          description: The Restore's UID.
+                          maxLength: 64
+                          type: string
+                        unreleased:
+                          description: Why the copy may still exist at the points'
+                            maker.
+                          maxLength: 1024
+                          type: string
+                      required:
+                      - copyName
+                      - restore
+                      - uid
+                      type: object
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: atomic
                   points:
                     description: How many points the listing holds.
                     format: int64
