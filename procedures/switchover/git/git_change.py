@@ -14,8 +14,10 @@ to --branch, or to --review-branch for a person to merge (by any merge method) i
 --branch holds the content. It records the file's content before, ahead of the push, at /work/record.json. Then it
 waits until the cluster object --wait-resource names reports, in --revision-field, a commit of --branch that holds the
 change (the commit itself or a later one): an Argo CD Application's status.sync.revision, a Flux Kustomization's
-status.lastAppliedRevision. check exits 0 when --branch holds the content and the cluster reports it applied. undo puts
-the content before back the same way, unless someone changed the file since run.
+status.lastAppliedRevision. A field that holds a list counts when any of its commits does; an Application with several
+sources reports status.sync.revisions instead, which status.sync.revision then reads. check exits 0 when --branch holds
+the content and the cluster reports it applied. undo puts the content before back the same way, unless someone changed
+the file since run.
 
 It writes its summary to /work/out/summary.json and exits 1 when the change was not applied in time."""
 
@@ -39,6 +41,8 @@ from kube import API, duration, finish, lookup, read_record, wait, write_record
 
 CHECKOUT = Path("/tmp/repository")  # noqa: S108 (the step's own scratch directory)
 SHA = re.compile(r"\b[0-9a-f]{40}\b")
+# an Argo CD Application's applied commit, and with several sources (spec.sources) the list of them, one per source
+SINGLE_SOURCE, MULTI_SOURCE = "status.sync.revision", "status.sync.revisions"
 PUSH_ATTEMPTS = 5
 
 
@@ -136,7 +140,14 @@ def reported(api: API | None, repo: Repository, revision: str, args: argparse.Na
         raise SystemExit("--wait-resource needs --credentials")
     res = api.resource(args.wait_resource)
     obj = api.find(res.path(args.wait_namespace, args.wait_name)) or {}
-    _, value = lookup(obj, args.revision_field)
+    present, value = lookup(obj, args.revision_field)
+    if not present and args.revision_field == SINGLE_SOURCE:
+        # an Argo CD Application with several sources reports one revision per source
+        _, value = lookup(obj, MULTI_SOURCE)
+    if isinstance(value, list):
+        # a commit of any source counts; another source's repository holds commits this one lacks
+        found = [sha for item in value for sha in SHA.findall(str(item or ""))]
+        return any(repo.contains(revision, sha) for sha in found), str(value)
     found = SHA.findall(str(value or ""))
     return bool(found) and repo.contains(revision, found[-1]), str(value)
 
