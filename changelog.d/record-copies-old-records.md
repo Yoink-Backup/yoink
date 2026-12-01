@@ -1,0 +1,1 @@
+- A plan's `recordCopies` and the `records` store class now hold only the records earlier versions wrote of restore tests and restores: nothing writes there any more, since every restore's record lies in the journal. The stores stay declared and their objects keep their locks; retiring them is not part of this release.

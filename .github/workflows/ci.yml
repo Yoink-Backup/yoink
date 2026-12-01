@@ -254,11 +254,12 @@ jobs:
     container: golang:1.27.4@sha256:5f1b98fa02fe396ebce2a0227a0e08309e11792915b9dd2e1f71053d7e7e6666
     env:
       KUBEBUILDER_ASSETS: ${{ github.workspace }}/.cache/tools/envtest
+      PROMTOOL: ${{ github.workspace }}/.cache/tools/promtool
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: helm, from its Go module
         run: go install -C tools/helm helm.sh/helm/v3/cmd/helm
-      - name: the envtest binaries, pinned by checksum
+      - name: the envtest binaries and promtool, pinned by checksum
         run: python3 scripts/fetch_tools.py --dir .cache/tools
       - name: helm lint
         run: helm lint --strict --kube-version 1.37.0 deploy/charts/yoink -f deploy/charts/yoink/ci/example-values.yaml

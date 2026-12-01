@@ -225,9 +225,6 @@ type DataSetStatus struct {
 	// The data set's newest backup Job as the controller saw it; never data, keys or tool output.
 	// +optional
 	LastBackup *DataSetLastBackup `json:"lastBackup,omitempty"`
-	// The data set's newest restore-test Job as the controller saw it; never data, keys or tool output.
-	// +optional
-	LastRestoreTest *DataSetLastRestoreTest `json:"lastRestoreTest,omitempty"`
 	// What the age reader found of the data set in each location; no object key.
 	// +listType=map
 	// +listMapKey=name
@@ -250,8 +247,6 @@ type DataSetStatus struct {
 	// The newest scheduled restore test the cluster's admission refused to create, until one is admitted again.
 	// +optional
 	RefusedRestoreTest *DataSetRefusedRun `json:"refusedRestoreTest,omitempty"`
-	// +optional
-	RestoreTestSchedule string `json:"restoreTestSchedule,omitempty"`
 	// The newest finished restores of the data set, oldest first: restore tests and restores a person asked for,
 	// with who asked or which tier rule, the point, how it ended, how long it took and how old the data was. Beside
 	// the newest 10 it keeps the newest restore test and the newest restore of a person when they are older. They
@@ -351,30 +346,6 @@ type DataSetLastBackup struct {
 	// the backup's payload in bytes
 	// +optional
 	Size int64 `json:"size,omitempty"`
-	// +kubebuilder:validation:Format=date-time
-	// +optional
-	Started string `json:"started,omitempty"`
-}
-
-// The data set's newest restore-test Job as the controller saw it; never data, keys or tool output.
-type DataSetLastRestoreTest struct {
-	// the backup it restored
-	// +optional
-	Backup string `json:"backup,omitempty"`
-	// the checks that failed
-	// +optional
-	Failed string `json:"failed,omitempty"`
-	// +kubebuilder:validation:Format=date-time
-	// +optional
-	Finished string `json:"finished,omitempty"`
-	// +required
-	Job string `json:"job,omitempty"`
-	// +kubebuilder:validation:Enum="Running";"Succeeded";"Failed"
-	// +required
-	Phase string `json:"phase,omitempty"`
-	// the restore test's run, as in its record
-	// +optional
-	Run string `json:"run,omitempty"`
 	// +kubebuilder:validation:Format=date-time
 	// +optional
 	Started string `json:"started,omitempty"`

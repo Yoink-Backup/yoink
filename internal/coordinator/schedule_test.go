@@ -586,3 +586,17 @@ func TestTheNextRestoreTestOfRulesDueTogetherIsTheMoreFrequentRules(t *testing.T
 		t.Fatalf("the next restore test: %+v", next)
 	}
 }
+
+// Slots are counted from midnight UTC, and a week's slot starts on a Monday, as the scheduler has always placed them.
+func TestADaysSlotStartsAtMidnightAndAWeeksOnAMonday(t *testing.T) {
+	now := time.Date(2026, 12, 3, 13, 47, 0, 0, time.UTC) // a Thursday
+	for every, want := range map[time.Duration]time.Time{
+		6 * time.Hour:      time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC),
+		24 * time.Hour:     time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC),
+		7 * 24 * time.Hour: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC),
+	} {
+		if got := Slot(now, every); !got.Equal(want) || (every == 7*24*time.Hour && got.Weekday() != time.Monday) {
+			t.Errorf("the slot of %s is %s, want %s", every, got, want)
+		}
+	}
+}

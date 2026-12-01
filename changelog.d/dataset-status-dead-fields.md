@@ -1,0 +1,1 @@
+- The DataSet's `status.lastRestoreTest` and `status.restoreTestSchedule`, which nothing wrote, are removed; `status.restores` and `status.nextRestoreTest` say how the newest restore test went and when the next is due.
