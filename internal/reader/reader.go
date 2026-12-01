@@ -39,7 +39,7 @@ type Role int
 // The roles of a store.
 const (
 	Points  Role = iota // points: their newest complete one per data set, and every object's lock
-	Records             // records of restore tests and restores: each data set's newest of each type
+	Records             // the records earlier versions wrote of restore tests and restores: every object's lock
 	Objects             // the objects that points reference: their locks
 )
 
@@ -82,6 +82,9 @@ type Reader struct {
 	// Listed are the External data sets whose points a procedure lists: the reader serves their age and interval from
 	// what the coordinator recorded of the newest listing
 	Listed []Listed
+	// Restored are each data set's newest finished restore test and restore, as the coordinator keeps them in the
+	// DataSets' status from the records it writes into the journal: the restore series
+	Restored []Restored
 
 	newest, interval, wrong, up, polled, visible            *metrics.Family
 	planned, delayBudget, pointDomains, requiredDomains     *metrics.Family
@@ -93,8 +96,6 @@ type Reader struct {
 	cache     sync.Mutex
 	checked   map[string]string // location/bucket/key => the deviation found ("" none); an expired object is forgotten
 	manifests map[string]cachedManifest
-	records   map[string]*restoreRecord      // location/bucket/key => a record's measurements, read once (records never change)
-	served    map[string]*restoreRecord      // location|data set|type => the measurements served last, kept while a newer is unread
 	last      map[string]*bucketPoll         // location/bucket => what its last listing showed
 	external  map[string]api.ExternalFinding // data set => what the last poll observed of its source
 
@@ -152,24 +153,14 @@ func (r *Reader) Register(reg *metrics.Registry) {
 	r.delayBudget = reg.New("yoink_copy_delay_budget_seconds", "gauge", "How much later than its capture a data set's newest point may reach a location: its copier writes after capture there times the copier's budget per write.")
 	r.pointDomains = reg.New("yoink_point_domains", "gauge", "How many failure domains hold a complete copy of a data set's newest point.")
 	r.requiredDomains = reg.New("yoink_required_domains", "gauge", "How many failure domains the plan of a data set's tier requires its copies to span.")
-	r.restoreTime = reg.New("yoink_restore_seconds", "gauge", "How long a data set's newest restore test (type drill) or restore (type restore) took, from its record.")
-	r.restoreAge = reg.New("yoink_restore_data_age_seconds", "gauge", "How old the data the newest restore test or restore restored was, from its record.")
-	r.restorePassed = reg.New("yoink_restore_passed", "gauge", "Whether the newest restore test or restore passed (1) or failed (0), from its record.")
+	r.restoreTime = reg.New("yoink_restore_seconds", "gauge", "How long a data set's newest finished restore test (type drill) or restore (type restore) took, from its request to its end, from its record.")
+	r.restoreAge = reg.New("yoink_restore_data_age_seconds", "gauge", "How old the data the newest finished restore test or restore restored was at its request, from its record.")
+	r.restorePassed = reg.New("yoink_restore_passed", "gauge", "Whether the newest finished restore test or restore passed (1) or not (0), from its record.")
 	r.stored = reg.New("yoink_stored_bytes", "gauge", "The bytes a repository holds of a data set, as stored (compressed and encrypted): every object of all its points, by location and repository.")
 	r.logical = reg.New("yoink_logical_bytes", "gauge", "The bytes the data set's newest complete point in a repository captured, before compression and encryption, by location and repository.")
 	r.projected = reg.New("yoink_projected_stored_bytes", "gauge", "The bytes a repository is expected to hold of a data set once as much expires as is written: its stored bytes plus its recent growth until its oldest objects' lock ends.")
 	r.measured = reg.New("yoink_stored_bytes_measured_timestamp_seconds", "gauge", "When a repository was last listed, which measures its data sets' sizes, by location.")
 	r.restoreFinished = reg.New("yoink_restore_timestamp_seconds", "gauge", "When the newest restore test or restore ended, from its record.")
-}
-
-// restoreRecord is what the reader takes from a record (worker.Record, schema api.RecordSchema, or the earlier name of the same schema): its measurements, never
-// its checks' details.
-type restoreRecord struct {
-	Tier           string    `json:"tier"`
-	Result         string    `json:"result"`
-	Finished       time.Time `json:"finished"`
-	RTOSeconds     float64   `json:"rtoSeconds"`
-	DataAgeSeconds float64   `json:"dataAgeSeconds"`
 }
 
 // dataSetOf is the data set's namespace/name of a key, or "" for a key of no data set.
@@ -210,7 +201,6 @@ type bucketPoll struct {
 	labels   map[string]map[string]string // the newest's labels
 	interval map[string]float64           // location|data set => its interval
 	wrong    map[string]float64           // location|data set|kind => objects whose lock is of that kind
-	records  map[string]recordOf          // location|data set|type => the newest record's key and run
 	unread   map[string]int64             // location|data set => objects whose lock could not be read
 	found    map[string]bool              // data sets with any object
 	sizes    map[string]repositorySize    // data set => what the repository holds of it
@@ -239,9 +229,6 @@ func (r *Reader) storedObjects(ctx context.Context, l Location) map[string]store
 	return out
 }
 
-// recordOf is a data set's newest record of a type in one bucket.
-type recordOf struct{ key, run string }
-
 // Poll reads every location once and serves what it found.
 func (r *Reader) Poll(ctx context.Context) {
 	r.mu.Lock()
@@ -249,10 +236,6 @@ func (r *Reader) Poll(ctx context.Context) {
 	if r.checked == nil {
 		r.checked, r.manifests, r.last = map[string]string{}, map[string]cachedManifest{}, map[string]*bucketPoll{}
 	}
-	if r.records == nil {
-		r.records = map[string]*restoreRecord{}
-	}
-	restores := map[string]*restoreRecord{} // location|data set|type => the newest record's measurements
 	newestValues, newestLabels, newestRuns := map[string]float64{}, map[string]map[string]string{}, map[string]string{}
 	tiers := map[string]string{} // location|data set => the tier of its newest complete point
 	intervalValues := map[string]float64{}
@@ -346,13 +329,6 @@ func (r *Reader) Poll(ctx context.Context) {
 			for k, v := range p.unread {
 				unread[k] += v
 			}
-			for k, rec := range p.records {
-				if got := r.readRecord(ctx, l, t.client, t.bucket, rec.key); got != nil {
-					restores[k] = got
-				} else if prev, have := r.served[k]; have {
-					restores[k] = prev // unread this poll: keep what was served, as a failed listing does
-				}
-			}
 			for ds := range p.found {
 				found[ds] = true
 			}
@@ -387,8 +363,7 @@ func (r *Reader) Poll(ctx context.Context) {
 	}
 	r.external = r.pollSources(ctx)
 	r.keepFindings(newestValues, newestRuns, wrongCounts, unread, unlisted, latest, r.serveSizes(sizes, measured))
-	r.served = restores
-	r.serveRestores(restores)
+	r.serveRestores()
 	if r.newest != nil {
 		r.servePlans(newestValues, newestRuns, tiers)
 		// an observed data set's age and interval are served as a Sealed one's, after the plans: it is no copy of any
@@ -596,7 +571,7 @@ func (r *Reader) pollBucket(ctx context.Context, l Location, t Target, seen map[
 	p := &bucketPoll{
 		newest: map[string]float64{}, runs: map[string]string{}, labels: map[string]map[string]string{},
 		interval: map[string]float64{}, wrong: map[string]float64{}, unread: map[string]int64{}, found: map[string]bool{},
-		records: map[string]recordOf{}, tiers: map[string]string{}, latest: map[string]api.VisiblePoint{},
+		tiers: map[string]string{}, latest: map[string]api.VisiblePoint{},
 		sizes: measure(objects, cmp.Or(r.Growth, GrowthWindow), r.Now()), logical: map[string]int64{}, listed: r.Now(),
 		live: map[string]int64{}, days: t.Store.Days,
 	}
@@ -624,22 +599,10 @@ func (r *Reader) pollBucket(ctx context.Context, l Location, t Target, seen map[
 	}
 	r.cache.Unlock()
 	complete := r.readLocks(ctx, l, t.Client, bucket, t.Store.Days, reads, p)
-	if t.Role == Objects {
-		// the objects store: its objects' locks only; the points' polls list it for their references
-		return p, complete, nil
-	}
-	if t.Role == Records {
-		// the records' store: each data set's newest record of each type
-		for _, o := range objects {
-			d, kind, run, ok := repository.ParseRecordKey(o.Key)
-			if !ok || d.Cluster != r.Platform.Cluster {
-				continue
-			}
-			k := l.Name + "|" + d.String() + "|" + kind
-			if have, seen := p.records[k]; !seen || run > have.run {
-				p.records[k] = recordOf{key: o.Key, run: run}
-			}
-		}
+	if t.Role != Points {
+		// the objects store and the records' store: their objects' locks only. The points' polls list the objects
+		// store for their references; no restore writes a record object any more, and the restore series come from
+		// the journal's records (Restored)
 		return p, complete, nil
 	}
 	listed := make(map[string]store.Object, len(objects))
@@ -716,42 +679,25 @@ func (r *Reader) readLocks(ctx context.Context, l Location, client store.Store, 
 	return complete
 }
 
-// readRecord reads a record once and keeps its measurements; nil when it cannot be read or carries no tier (a record
-// of the old format), which then has no series.
-func (r *Reader) readRecord(ctx context.Context, l Location, client store.Store, bucket, key string) *restoreRecord {
-	id := l.Name + "/" + bucket + "/" + key
-	if rec, have := r.records[id]; have {
-		return rec
-	}
-	if client == nil {
-		return nil // no key for the store (Target.Err): the caller keeps what was served
-	}
-	data, err := client.Get(ctx, key, "", "", 1<<20)
-	if err != nil {
-		r.Log.Warn("record read failed", "location", l.Name, "bucket", bucket, "error", err.Error())
-		return nil
-	}
-	var rec restoreRecord
-	if err := json.Unmarshal(data, &rec); err != nil || rec.Tier == "" {
-		r.records[id] = nil
-		return nil
-	}
-	r.records[id] = &rec
-	return &rec
-}
-
-// serveRestores replaces the restore series with the newest records' measurements, keyed location|data set|type.
-func (r *Reader) serveRestores(restores map[string]*restoreRecord) {
+// serveRestores replaces the restore series with each data set's newest finished restore test and restore
+// (Restored), keyed data set|type. They lie in no location: the journal is the cluster's. A restore whose record
+// knows no duration or data age, as one that failed before it found its point, has no series of that.
+func (r *Reader) serveRestores() {
 	if r.restoreTime == nil {
 		return
 	}
 	values := map[*metrics.Family]map[string]float64{r.restoreTime: {}, r.restoreAge: {}, r.restorePassed: {}, r.restoreFinished: {}}
 	labels := map[string]map[string]string{}
-	for k, rec := range restores {
-		parts := strings.Split(k, "|")
-		labels[k] = map[string]string{"location": parts[0], "dataset": parts[1], "type": parts[2], "tier": rec.Tier}
-		values[r.restoreTime][k], values[r.restoreAge][k] = rec.RTOSeconds, rec.DataAgeSeconds
-		values[r.restorePassed][k], values[r.restoreFinished][k] = boolValue(rec.Result == "PASS"), float64(rec.Finished.Unix())
+	for _, rec := range r.Restored {
+		k := rec.DataSet + "|" + rec.Type
+		labels[k] = map[string]string{"dataset": rec.DataSet, "type": rec.Type, "tier": rec.Tier}
+		values[r.restorePassed][k], values[r.restoreFinished][k] = boolValue(rec.Passed), float64(rec.Finished.Unix())
+		if rec.Seconds != nil {
+			values[r.restoreTime][k] = float64(*rec.Seconds)
+		}
+		if rec.DataAgeSeconds != nil {
+			values[r.restoreAge][k] = float64(*rec.DataAgeSeconds)
+		}
 	}
 	for f, v := range values {
 		f.Replace(v, labels)
@@ -760,10 +706,12 @@ func (r *Reader) serveRestores(restores map[string]*restoreRecord) {
 
 // Unread says of each location that this poll read none of its repositories, as when the reader's key cannot be read:
 // every series it measured last stays, and yoink_reader_up turns 0, which a poll that never runs would not do; the
-// findings keep what the last poll found and name the locations as unlisted.
+// findings keep what the last poll found and name the locations as unlisted. The restore series need no repository
+// and are served.
 func (r *Reader) Unread(locations ...string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.serveRestores()
 	r.found.Lock()
 	r.findings.Unlisted = slices.Clone(locations)
 	r.found.Unlock()

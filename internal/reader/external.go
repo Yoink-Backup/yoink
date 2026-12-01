@@ -42,16 +42,33 @@ type Listed struct {
 	Every  time.Duration
 }
 
-// Sources are the cluster's External DataSets the reader serves an age for: those with an objectPrefix source, which
-// it observes itself, and those whose points a procedure lists, as their status says. A DataSet whose source cannot
+// Restored is a data set's newest finished restore test (Type drill) or restore a person asked for (Type restore),
+// as the coordinator keeps it in the DataSet's status.restores from the record it wrote into the journal before the
+// Restore reported its end. The reader only serves it; it reads no record itself.
+type Restored struct {
+	DataSet string // namespace/name
+	Type    string // drill or restore
+	// Tier is the tier whose recovery targets the restore is held to; "" for a data set without one.
+	Tier     string
+	Passed   bool
+	Finished time.Time
+	// Seconds is how long it took from its request to its end, DataAgeSeconds how old its data was at the request;
+	// nil where the record does not know.
+	Seconds, DataAgeSeconds *int64
+}
+
+// Sources are what the reader takes from the cluster's DataSets: the External ones it serves an age for (those with
+// an objectPrefix source, which it observes itself, and those whose points a procedure lists, as their status says)
+// and every data set's newest finished restore test and restore, as its status says. A DataSet whose source cannot
 // be followed is named in the error and left out; the others are returned beside it.
-func Sources(ctx context.Context, client dynamic.Interface) ([]Source, []Listed, error) {
+func Sources(ctx context.Context, client dynamic.Interface) ([]Source, []Listed, []Restored, error) {
 	sets, err := client.Resource(api.DataSets).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, nil, fmt.Errorf("list DataSets: %w", err)
+		return nil, nil, nil, fmt.Errorf("list DataSets: %w", err)
 	}
 	var out []Source
 	var listed []Listed
+	var restored []Restored
 	var errs []error
 	for _, ds := range sets.Items {
 		var spec struct {
@@ -73,6 +90,7 @@ func Sources(ctx context.Context, client dynamic.Interface) ([]Source, []Listed,
 			} `json:"source"`
 		}
 		name := ds.GetNamespace() + "/" + ds.GetName()
+		restored = append(restored, restoredOf(name, ds.Object)...)
 		if err := api.Decode(ds.Object, &spec, "spec"); err != nil {
 			errs = append(errs, fmt.Errorf("DataSet %s: %w", name, err))
 			continue
@@ -100,7 +118,45 @@ func Sources(ctx context.Context, client dynamic.Interface) ([]Source, []Listed,
 			Driver: o.Backend.Driver, Endpoint: o.Backend.Endpoint, Region: o.Backend.Region, PathStyle: o.Backend.Addressing == "path",
 			Bucket: o.Backend.Bucket, AccountKey: o.Backend.Credential == "accountKey"}})
 	}
-	return out, listed, errors.Join(errs...)
+	return out, listed, restored, errors.Join(errs...)
+}
+
+// restoredOf is what a DataSet's status.restores says of its newest finished restore test and its newest finished
+// restore of a person; none before its first restore ended.
+func restoredOf(name string, ds map[string]any) []Restored {
+	var status struct {
+		Restores []struct {
+			Mode           string `json:"mode"`
+			Tier           string `json:"tier"`
+			Phase          string `json:"phase"`
+			Finished       string `json:"finished"`
+			Seconds        *int64 `json:"seconds"`
+			DataAgeSeconds *int64 `json:"dataAgeSeconds"`
+		} `json:"restores"`
+	}
+	if err := api.Decode(ds, &status, "status"); err != nil {
+		return nil
+	}
+	newest := map[string]Restored{} // by type; the status lists them oldest first
+	for _, s := range status.Restores {
+		finished, err := time.Parse(time.RFC3339, s.Finished)
+		if err != nil {
+			continue
+		}
+		kind := "restore"
+		if s.Mode == api.ModeDrill {
+			kind = "drill"
+		}
+		newest[kind] = Restored{DataSet: name, Type: kind, Tier: s.Tier, Passed: s.Phase == api.Succeeded, Finished: finished,
+			Seconds: s.Seconds, DataAgeSeconds: s.DataAgeSeconds}
+	}
+	var out []Restored
+	for _, kind := range []string{"drill", "restore"} {
+		if r, ok := newest[kind]; ok {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // listedOf is what a DataSet's status.external says of its listed points; false before its first listing.

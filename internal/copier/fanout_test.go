@@ -117,7 +117,7 @@ func TestRecordsGoToEveryRecordCopy(t *testing.T) {
 	plan := spec.Plans["chain"]
 	plan.Records = []placementtest.Record{{Site: "region-a", Class: "r730"}, {Site: "region-b", Class: "r730"}, {Site: "region-c", Class: "r730"}}
 	spec.Plans["chain"] = plan
-	record, _ := ds.RecordKey("drill", "20261124t050000z")
+	record := "steel/web-app/web-app-postgresql/records/drill/2026/11/24/20261124t050000z.json" // a record an earlier version wrote
 	srv.Store("a-r730", record, []byte(`{"result":"PASS"}`), srv.Now(), nil)
 	if _, err := copierOf(srv, config.Platform{Cluster: "steel"}, placementtest.Read(t, spec)).Once(context.Background()); err != nil {
 		t.Fatal(err)

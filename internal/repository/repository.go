@@ -5,7 +5,7 @@
 //
 //	<cluster>/<namespace>/<data set>/backups/<yyyy>/<mm>/<dd>/<run>/data/<nnnnn>.age   the payload in parts
 //	<cluster>/<namespace>/<data set>/backups/<yyyy>/<mm>/<dd>/<run>/manifest.json     written last
-//	<cluster>/<namespace>/<data set>/records/<type>/<yyyy>/<mm>/<dd>/<run>.json       a restore test's or restore's record
+//	<cluster>/<namespace>/<data set>/records/<type>/<yyyy>/<mm>/<dd>/<run>.json       a restore test's or restore's record of an earlier version; none is written any more
 //
 // The bucket is the catalog: data sets and backups are found by listing, a backup is complete once its manifest exists,
 // and nothing is ever overwritten or deleted. Each part is an age file of its own (https://age-encryption.org/v1),
@@ -58,7 +58,6 @@ var (
 	nameRE = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$`)
 	runRE  = regexp.MustCompile(`^\d{8}t\d{6}z$`)
 	partRE = regexp.MustCompile(`^data/\d{5}\.age$`)
-	typeRE = regexp.MustCompile(`^(drill|restore)$`)
 )
 
 // DataSet names one data set: the store object (its namespace and name) in a cluster.
@@ -120,21 +119,6 @@ func (d DataSet) ObjectKey(run, name string) (string, error) {
 
 // PartName is the name of the n-th part.
 func PartName(n int) string { return fmt.Sprintf("data/%05d.age", n) }
-
-// RecordKey is the key of a record of type drill or restore.
-func (d DataSet) RecordKey(kind, run string) (string, error) {
-	if err := d.Validate(); err != nil {
-		return "", err
-	}
-	if !typeRE.MatchString(kind) {
-		return "", fmt.Errorf("record type %q is neither drill nor restore", kind)
-	}
-	t, err := RunTime(run)
-	if err != nil {
-		return "", err
-	}
-	return d.Prefix() + "records/" + kind + "/" + t.Format("2006/01/02") + "/" + run + ".json", nil
-}
 
 // Part is one encrypted part of a backup.
 type Part struct {
@@ -289,23 +273,6 @@ func Catalog(objects []store.Object) map[DataSet][]Backup {
 		sort.Slice(out[k], func(i, j int) bool { return out[k][i].Run < out[k][j].Run })
 	}
 	return out
-}
-
-// ParseRecordKey reads a record's key (RecordKey): its data set, type (drill or restore) and run; ok is false for every
-// other key.
-func ParseRecordKey(key string) (d DataSet, kind, run string, ok bool) {
-	parts := strings.Split(key, "/")
-	// cluster ns ds records type yyyy mm dd run.json
-	if len(parts) != 9 || parts[3] != "records" || !typeRE.MatchString(parts[4]) || !strings.HasSuffix(parts[8], ".json") {
-		return DataSet{}, "", "", false
-	}
-	d = DataSet{Cluster: parts[0], Namespace: parts[1], Name: parts[2]}
-	run = strings.TrimSuffix(parts[8], ".json")
-	t, err := RunTime(run)
-	if err != nil || d.Validate() != nil || t.Format("2006/01/02") != strings.Join(parts[5:8], "/") {
-		return DataSet{}, "", "", false
-	}
-	return d, parts[4], run, true
 }
 
 func parseManifestKey(key string) (Backup, bool) {

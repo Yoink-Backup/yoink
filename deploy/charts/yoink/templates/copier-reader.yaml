@@ -6,7 +6,8 @@ of the capture site's stores to the other copies of each plan with the COMPLIANC
 write, so a copy carries the lock its retention requires whatever a writer in the cluster set. The reader serves
 yoink_newest_timestamp_seconds and yoink_interval_seconds per data set and site, and yoink_object_lock_wrong from the
 lock check of every new object (a HEAD, never a body). It also lists the DataSets (ClusterRole yoink-reader) for the
-External data sets it observes itself: the newest object under a bucket's prefix, listed with its key of the named site.
+External data sets it observes itself (the newest object under a bucket's prefix, listed with its key of the named
+site) and for every data set's newest finished restores (status.restores), which the yoink_restore_* series serve.
 */ -}}
 {{- if or .Values.copier.enabled .Values.reader.enabled }}
 ---
@@ -41,7 +42,8 @@ subjects:
 {{- end }}
 {{- if .Values.reader.enabled }}
 ---
-# the reader lists the DataSets for the External data sets it observes itself (spec.source); it writes nothing
+# the reader lists the DataSets for the External data sets it observes itself (spec.source) and for the restore
+# series (status.restores); it writes nothing
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

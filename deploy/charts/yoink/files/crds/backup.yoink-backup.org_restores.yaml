@@ -36,7 +36,7 @@ spec:
         description: |-
           One person's request to restore a data set of this namespace, created with their own token so that the
           cluster's access rules decide and its audit log names them: a drill or a copy beside the live data. Its status
-          shows the restore's steps and where its record lies.
+          shows the restore's steps and its outcome.
         properties:
           apiVersion:
             description: |-
@@ -696,11 +696,8 @@ spec:
                         type: string
                     type: object
                 type: object
-              record:
-                description: the record's key in the records' repository
-                type: string
               run:
-                description: the restore's run, as in its record
+                description: the restore's run
                 type: string
               steps:
                 description: The restore's steps, by whoever does them; names and

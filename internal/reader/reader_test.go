@@ -313,74 +313,63 @@ func TestThePollsFindingsAreServedWithoutObjectKeys(t *testing.T) {
 	}
 }
 
-func record(t *testing.T, kind, run, tier, result string, rto, age float64) []byte {
-	t.Helper()
-	data, err := json.Marshal(map[string]any{
-		"schema": api.RecordSchema, "type": kind, "run": run, "tier": tier, "result": result,
-		"rtoSeconds": rto, "dataAgeSeconds": age, "finished": "2026-11-24T13:20:00Z",
-	})
-	if err != nil {
-		t.Fatal(err)
+// The restore series are each data set's newest finished restore test and restore, as the coordinator keeps them in
+// the DataSets' status from the journal's records: whether it passed, when it ended, how long it took and how old its
+// data was, with the tier the targets are set by and no location. They need no repository: they are served while no
+// location is read, and a data set whose restores are gone from the status loses them.
+func TestTheNewestFinishedRestoresAreServed(t *testing.T) {
+	_, r, reg := setup(t)
+	finished := time.Date(2026, 11, 24, 13, 20, 0, 0, time.UTC)
+	took, age, long := int64(120), int64(7200), int64(360)
+	r.Restored = []reader.Restored{
+		{DataSet: "web-app/web-app-postgresql", Type: "drill", Tier: "T2", Passed: false, Finished: finished, Seconds: &took, DataAgeSeconds: &age},
+		{DataSet: "web-app/web-app-postgresql", Type: "restore", Tier: "T2", Passed: true, Finished: finished, Seconds: &long},
+		{DataSet: "web-app/untiered", Type: "drill", Passed: true, Finished: finished},
 	}
-	return data
-}
-
-// Every restore test and every restore records how long it took and how old the restored data was; the reader
-// serves the newest record's of each type per data set and location, with the tier the targets are set by, and reads
-// each record once. A record of the old format, without a tier, has no series.
-func TestTheNewestRecordsRestoreTimeAndDataAgeAreServed(t *testing.T) {
-	srv, r, reg := setup(t)
-	written := time.Now().UTC().Truncate(time.Second)
-	base := "steel/web-app/web-app-postgresql/records/"
-	srv.Store("a-r730", base+"drill/2026/11/17/20261117t065100z.json", record(t, "drill", "20261117t065100z", "T2", "PASS", 60, 600), written, nil)
-	srv.Store("a-r730", base+"drill/2026/11/24/20261124t065100z.json", record(t, "drill", "20261124t065100z", "T2", "FAIL", 120, 7200), written, nil)
-	srv.Store("a-r730", base+"restore/2026/11/24/20261124t131100z.json", record(t, "restore", "20261124t131100z", "T2", "PASS", 360, 3600), written, nil)
-	srv.Store("a-r730", "steel/web-app/old-postgresql/records/drill/2026/11/24/20261124t065100z.json", record(t, "drill", "20261124t065100z", "", "PASS", 1, 1), written, nil)
-	before := srv.Methods["GET"]
 	r.Poll(context.Background())
-	first := srv.Methods["GET"] - before
 	out := series(reg)
-	finished := itoa(time.Date(2026, 11, 24, 13, 20, 0, 0, time.UTC).Unix())
 	for _, want := range []string{
-		`yoink_restore_seconds{dataset="web-app/web-app-postgresql",location="region-a",tier="T2",type="drill"} 120`,
-		`yoink_restore_data_age_seconds{dataset="web-app/web-app-postgresql",location="region-a",tier="T2",type="drill"} 7200`,
-		`yoink_restore_passed{dataset="web-app/web-app-postgresql",location="region-a",tier="T2",type="drill"} 0`,
-		`yoink_restore_seconds{dataset="web-app/web-app-postgresql",location="region-a",tier="T2",type="restore"} 360`,
-		`yoink_restore_passed{dataset="web-app/web-app-postgresql",location="region-a",tier="T2",type="restore"} 1`,
-		`yoink_restore_timestamp_seconds{dataset="web-app/web-app-postgresql",location="region-a",tier="T2",type="restore"} ` + finished,
+		`yoink_restore_seconds{dataset="web-app/web-app-postgresql",tier="T2",type="drill"} 120`,
+		`yoink_restore_data_age_seconds{dataset="web-app/web-app-postgresql",tier="T2",type="drill"} 7200`,
+		`yoink_restore_passed{dataset="web-app/web-app-postgresql",tier="T2",type="drill"} 0`,
+		`yoink_restore_seconds{dataset="web-app/web-app-postgresql",tier="T2",type="restore"} 360`,
+		`yoink_restore_passed{dataset="web-app/web-app-postgresql",tier="T2",type="restore"} 1`,
+		`yoink_restore_timestamp_seconds{dataset="web-app/web-app-postgresql",tier="T2",type="restore"} ` + itoa(finished.Unix()),
+		`yoink_restore_passed{dataset="web-app/untiered",tier="",type="drill"} 1`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %s in\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "old-postgresql") && strings.Contains(out, "yoink_restore_seconds{dataset=\"web-app/old-postgresql\"") {
-		t.Errorf("a record without a tier has a series:\n%s", out)
+	for _, not := range []string{`yoink_restore_data_age_seconds{dataset="web-app/web-app-postgresql",tier="T2",type="restore"}`, `yoink_restore_seconds{dataset="web-app/untiered"`} {
+		if strings.Contains(out, not) {
+			t.Errorf("a measurement the record does not know is served: %s in\n%s", not, out)
+		}
 	}
-	// a listing is a GET too: the first poll read the three newest records (each data set's newest per type, the older
-	// drill not) besides its listings, the second only listed
-	before = srv.Methods["GET"]
-	r.Poll(context.Background())
-	if second := srv.Methods["GET"] - before; first-second != 3 {
-		t.Fatalf("the first poll made %d GETs, the second %d: the records are not read once", first, second)
+	// no location read: the restore series follow the DataSets all the same
+	r.Restored = r.Restored[:1]
+	r.Restored[0].Passed = true
+	r.Unread("region-a")
+	out = series(reg)
+	if !strings.Contains(out, `yoink_restore_passed{dataset="web-app/web-app-postgresql",tier="T2",type="drill"} 1`) || strings.Contains(out, `type="restore"`) || strings.Contains(out, "untiered") {
+		t.Fatalf("the restore series do not follow the DataSets while no location is read:\n%s", out)
 	}
 }
 
-// A newest record that cannot be read this poll (here one over the reader's 1 MiB) leaves the series it served before,
-// as a failed listing does, instead of dropping the data set's restore series until a later poll reads it.
-func TestAnUnreadNewestRecordKeepsTheServedSeries(t *testing.T) {
+// The records earlier versions wrote into the records' repository serve no restore series: nobody writes them any
+// more, so the newest one would read as the newest restore test for good. Their locks are still checked.
+func TestARepositoryRecordServesNoRestoreSeries(t *testing.T) {
 	srv, r, reg := setup(t)
 	written := time.Now().UTC().Truncate(time.Second)
-	base := "steel/web-app/web-app-postgresql/records/restore/2026/11/24/"
-	srv.Store("a-r730", base+"20261124t131100z.json", record(t, "restore", "20261124t131100z", "T2", "PASS", 360, 3600), written, nil)
+	srv.Store("a-r730", "steel/web-app/web-app-postgresql/records/drill/2026/11/24/20261124t065100z.json",
+		[]byte(`{"type":"drill","tier":"T2","result":"PASS","rtoSeconds":60,"dataAgeSeconds":600,"finished":"2026-11-24T13:20:00Z"}`), written, nil)
 	r.Poll(context.Background())
-	want := `yoink_restore_seconds{dataset="web-app/web-app-postgresql",location="region-a",tier="T2",type="restore"} 360`
-	if !strings.Contains(series(reg), want) {
-		t.Fatalf("no %s in\n%s", want, series(reg))
+	out := series(reg)
+	if strings.Contains(out, "yoink_restore_passed{") || strings.Contains(out, "yoink_restore_timestamp_seconds{") {
+		t.Fatalf("a repository record serves a restore series:\n%s", out)
 	}
-	srv.Store("a-r730", base+"20261124t151100z.json", bytes.Repeat([]byte(" "), 2<<20), written, nil)
-	r.Poll(context.Background())
-	if out := series(reg); !strings.Contains(out, want) {
-		t.Fatalf("the unread newer record dropped the series:\n%s", out)
+	if !strings.Contains(out, `yoink_object_lock_wrong{dataset="web-app/web-app-postgresql",kind="shorter",location="region-a"} 0`) {
+		t.Fatalf("the record's lock is not checked:\n%s", out)
 	}
 }
 
@@ -393,14 +382,7 @@ func TestASiteWithoutItsKeyIsUnlistedAndKeepsItsSeries(t *testing.T) {
 		srv.Store(b, dir+"data/00000.age", []byte("age"), written, nil)
 		srv.Store(b, dir+"manifest.json", manifest(t), written.Add(time.Minute), nil)
 	}
-	// a record whose first read failed, which a later poll reads again
-	record, _ := repository.DataSet{Cluster: "steel", Namespace: "web-app", Name: "web-app-postgresql"}.RecordKey("drill", "20261124t050000z")
-	srv.Store("b-r730", record, []byte(`{"result":"PASS"}`), written, nil)
-	srv.Refuse = func(method, bucket, key string) bool {
-		return method == http.MethodGet && bucket == "b-r730" && key == record
-	}
 	r.Poll(context.Background())
-	srv.Refuse = nil
 	l, err := reader.Locations(placementtest.Read(t, placementtest.Pair()), func(site string, st placement.Store) (store.Store, error) {
 		if site == "region-b" {
 			return nil, errors.New("no key of site region-b")

@@ -24,10 +24,6 @@ func TestKeysStayInsideTheirDataSet(t *testing.T) {
 	if err != nil || key != "steel/web-app/web-app-postgresql/backups/2026/11/24/20261124t101500z/data/00003.age" {
 		t.Fatalf("%q %v", key, err)
 	}
-	record, err := ds.RecordKey("drill", "20261124t101500z")
-	if err != nil || record != "steel/web-app/web-app-postgresql/records/drill/2026/11/24/20261124t101500z.json" {
-		t.Fatalf("%q %v", record, err)
-	}
 	for _, name := range []string{"../manifest.json", "data/1.age", "manifest.json/../x", "data/00001.age/x"} {
 		if _, err := ds.ObjectKey("20261124t101500z", name); err == nil {
 			t.Errorf("%q is accepted", name)
@@ -42,9 +38,6 @@ func TestKeysStayInsideTheirDataSet(t *testing.T) {
 		if _, err := bad.ObjectKey("20261124t101500z", "manifest.json"); err == nil {
 			t.Errorf("data set %v is accepted", bad)
 		}
-	}
-	if _, err := ds.RecordKey("other", "20261124t101500z"); err == nil {
-		t.Error("an unknown record type is accepted")
 	}
 }
 
@@ -216,30 +209,4 @@ func must[T any](v T, err error) T {
 		panic(err)
 	}
 	return v
-}
-
-// A record's key names its data set, its type and its run; RecordKey writes it and ParseRecordKey reads it back, and keys
-// of any other shape are no record.
-func TestARecordKeyNamesItsDataSetTypeAndRun(t *testing.T) {
-	d := repository.DataSet{Cluster: "steel", Namespace: "web-app", Name: "web-app-postgresql"}
-	for _, kind := range []string{"drill", "restore"} {
-		key, err := d.RecordKey(kind, "20261124t131100z")
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, gotKind, run, ok := repository.ParseRecordKey(key)
-		if !ok || got != d || gotKind != kind || run != "20261124t131100z" {
-			t.Fatalf("%s: %v %s %s %v", key, got, gotKind, run, ok)
-		}
-	}
-	for _, key := range []string{
-		"steel/web-app/web-app-postgresql/records/other/2026/11/24/20261124t131100z.json",
-		"steel/web-app/web-app-postgresql/records/drill/2026/11/25/20261124t131100z.json",
-		"steel/web-app/web-app-postgresql/backups/2026/11/24/20261124t131100z/manifest.json",
-		"steel/web-app/web-app-postgresql/records/drill/2026/11/24/20261124t131100z.txt",
-	} {
-		if _, _, _, ok := repository.ParseRecordKey(key); ok {
-			t.Errorf("%s is a record", key)
-		}
-	}
 }

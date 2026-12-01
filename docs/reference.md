@@ -13,7 +13,7 @@ class, locked in compliance mode, which is also its catalog (`internal/repositor
 ```text
 <cluster>/<namespace>/<data set>/backups/<yyyy>/<mm>/<dd>/<run>/data/<nnnnn>.age   the payload in parts of at most 32 MiB
 <cluster>/<namespace>/<data set>/backups/<yyyy>/<mm>/<dd>/<run>/manifest.json     written last: what the backup is
-<cluster>/<namespace>/<data set>/records/<drill|restore>/<yyyy>/<mm>/<dd>/<run>.json
+<cluster>/<namespace>/<data set>/records/<drill|restore>/<yyyy>/<mm>/<dd>/<run>.json   a restore's record of an earlier version; none is written any more
 <cluster>/<namespace>/<data set>/objects/<id>/<nnnnn>.age                          in the objects repository: chunks and object set objects
 <cluster>/<namespace>/<data set>/objects/<id>/record.age                           an object set object's record, written after its last part
 ```
@@ -433,14 +433,21 @@ repository's (kind `snapshot-repository`) as its files, like a bucket point.
 `yoink_interval_seconds` per data set and location (the site), and checks the lock of every new object of every
 store of the plans with a HEAD: COMPLIANCE mode, retained until its write plus its store's days within `--tolerance`, and no legal
 hold. `yoink_object_lock_wrong{dataset, location, kind}` counts the objects whose lock is `shorter`, `longer`, of
-another `mode`, or under a `legal_hold`; no series names an object key. From the records' repository it serves each data
-set's newest restore test (`type="drill"`) and restore (`type="restore"`) per location, with the data set's `tier` from
-the record: how long it took (`yoink_restore_seconds`, until the copy was verified, for a switch until the app was
-healthy; from the restore test's start or the `Restore`'s request), how old the restored data was
-(`yoink_restore_data_age_seconds`: from the backup's start, when pg_dump took its snapshot, to the restore test's
-start, the point in time the `Restore` asked for or else its request: the data a restore at that moment loses), whether it passed
-(`yoink_restore_passed`) and when it ended (`yoink_restore_timestamp_seconds`); it reads each record once, and
-a record without a tier has no series. On each poll the reader checks the current listing for each candidate
+another `mode`, or under a `legal_hold`; no series names an object key.
+
+It serves each data set's newest finished restore test (`type="drill"`) and restore a person asked for
+(`type="restore"`: a separate copy or an `into`) from the [restore's record](#restore-records), as the coordinator
+keeps it in the DataSet's `status.restores`, with the `tier` the record names: whether it passed
+(`yoink_restore_passed`, 1 or 0), when it ended (`yoink_restore_timestamp_seconds`), how long it took from its
+request to its end (`yoink_restore_seconds`) and how old the restored data was at the request, from the point's time
+(`yoink_restore_data_age_seconds`: the data a restore at that moment loses). The series carry `dataset`, `type` and
+`tier` and no `location`: the journal is the cluster's. The coordinator writes the record before the Restore reports
+its end, so the series follow at the reader's next poll; a restore whose record knows no duration or data age, as one
+that failed before it found its point, has no series of that. The records earlier versions wrote into the records'
+repository serve no series: nothing writes them any more, so the newest one would stand for the newest restore test
+for good. The reader still checks their locks.
+
+On each poll the reader checks the current listing for each candidate
 manifest's payload keys and ciphertext lengths, and for every counted shared-object part. It reports the newest
 point with all those parts present at that site. The latest published candidate has its own location status of
 `Visible`, `MissingParts` or `Unverified` (`yoink_latest_point_visible` is 1, 0 or -1). A missing current

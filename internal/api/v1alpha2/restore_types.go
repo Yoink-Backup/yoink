@@ -4,7 +4,7 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 // One person's request to restore a data set of this namespace, created with their own token so that the
 // cluster's access rules decide and its audit log names them: a drill or a copy beside the live data. Its status
-// shows the restore's steps and where its record lies.
+// shows the restore's steps and its outcome.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Namespaced,path=restores,singular=restore
@@ -305,10 +305,7 @@ type RestoreStatus struct {
 	// +kubebuilder:validation:MaxLength=128
 	// +optional
 	PointDataSetUID string `json:"pointDataSetUID,omitempty"`
-	// the record's key in the records' repository
-	// +optional
-	Record string `json:"record,omitempty"`
-	// the restore's run, as in its record
+	// the restore's run
 	// +optional
 	Run string `json:"run,omitempty"`
 	// The restore's steps, by whoever does them; names and counts, never data, keys or tool output.

@@ -2,3 +2,4 @@
 # line per change, "<crd> <version> <path> <migration>", the path as crd-compat prints it. Remove a line once the
 # change has shipped.
 datasets.backup.yoink-backup.org v1alpha2 .status.external.restores a status field only the coordinator wrote, for external points: the API server prunes it on the DataSet's next status write, and the coordinator writes status.restores for every data set from the journal's records on the next restore's end
+restores.backup.yoink-backup.org v1alpha2 .status.record a status field no version of the coordinator writes (the key of a record object in the records' repository, which the copier's restore tests wrote until they were removed): the API server prunes it on the Restore's next status write

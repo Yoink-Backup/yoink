@@ -97,8 +97,8 @@ func TestTheCopyGetsTheClassesLockFromItsBucketWithoutLockHeaders(t *testing.T) 
 	now := time.Now().UTC().Truncate(time.Second)
 	srv.Now = func() time.Time { return now }
 	backup(t, srv, "20261124t040000z", true)
-	backup(t, srv, "20261124t080000z", false) // still being written: its parts, no manifest
-	record, _ := ds.RecordKey("drill", "20261124t050000z")
+	backup(t, srv, "20261124t080000z", false)                                                   // still being written: its parts, no manifest
+	record := "steel/web-app/web-app-postgresql/records/drill/2026/11/24/20261124t050000z.json" // a record an earlier version wrote
 	srv.Store("a-r730", record, []byte(`{"result":"PASS"}`), time.Now(), nil)
 	// a worker gave its upload a lock of an hour: the copy gets the class's lock all the same
 	short := "steel/web-app/web-app-postgresql/backups/2026/11/24/20261124t040000z/data/00001.age"

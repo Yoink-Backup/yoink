@@ -14,7 +14,6 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/failure"
-	"github.com/Yoink-Backup/yoink/internal/repository"
 )
 
 // Status contains the cluster's backup DataSets and retained Restore requests.
@@ -187,7 +186,7 @@ type Condition struct {
 	Message string                 `json:"message,omitempty"`
 }
 
-// Restore is a retained request, including its progress and the repository key of its record.
+// Restore is a retained request, including its progress.
 type Restore struct {
 	UID            string      `json:"-"`
 	SourceUID      string      `json:"-"`
@@ -199,7 +198,6 @@ type Restore struct {
 	Mode           string      `json:"mode"`
 	Created        metav1.Time `json:"created"`
 	Phase          string      `json:"phase,omitempty"`
-	Record         string      `json:"record,omitempty"`
 	Steps          []Step      `json:"steps,omitempty"`
 	// Explanation is a failed Restore's class (Outcome's reason) in plain words, nil for a class the catalog does not
 	// know.
@@ -427,10 +425,6 @@ func restoreView(o *unstructured.Unstructured, cluster string) (Restore, bool, e
 	} else if spec.Mode == api.ModeInto {
 		// an into restores the final point it took
 		r.RequestedPoint = st.FinalPoint
-	}
-	if set, kind, _, ok := repository.ParseRecordKey(st.Record); ok && kind == "restore" &&
-		set.Cluster == cluster && set.Namespace == r.Namespace && set.Name == r.DataSet {
-		r.Record = st.Record
 	}
 	// the tier rule the scheduler records, which only it may write
 	r.Schedule = who.Schedule
