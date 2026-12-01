@@ -212,6 +212,9 @@ spec:
             - {{ printf "--journal=%s" $journal | quote }}
             - {{ printf "--image=%s" $image | quote }}
             - {{ printf "--broker=%s" (include "yoink.brokerURL" $) | quote }}
+            {{- if $.Values.reader.enabled }}
+            - {{ printf "--reader=http://backup-reader.%s.svc:9090" $.Release.Namespace | quote }}
+            {{- end }}
             {{- with .storageClass }}
             - {{ printf "--storage-class=%s" . | quote }}
             {{- end }}

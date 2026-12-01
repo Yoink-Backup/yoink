@@ -77,6 +77,41 @@ yoink preview-enrollment --cluster <cluster> --policy <policy.yaml>
 A DataSet's `status.enrollment` says whether it is registered and why not. `InvalidAnnotation` means the annotation names
 no tier.
 
+## Set storage quotas
+
+A quota limits what the platform's repositories hold of a scope, all copies at all sites; without one a scope is
+unlimited ([concepts](concepts.md#storage-quotas)). As a platform admin, declare the cluster's and the namespaces'
+quotas in the chart's values (`storageQuotas`) or as `BackupQuota` objects:
+
+```yaml
+storageQuotas:
+  - {name: cluster, scope: Cluster, storedBytes: 2Ti}                 # every data set together
+  - {name: per-namespace, scope: Namespace, storedBytes: 200Gi}       # each namespace on its own
+  - {name: <namespace>, scope: Namespace, namespaces: [<namespace>], storedBytes: 50Gi, enforcement: Refuse}
+```
+
+As an app operator, narrow one data set within its namespace's quota:
+
+```shell
+kubectl -n <namespace> patch dataset <data set> --type merge -p '{"spec":{"quota":{"storedBytes":"20Gi"}}}'
+```
+
+`kubectl get backupquotas` shows each quota's state, and a DataSet's `status.storage` what it stores, the quotas that
+apply to it and which one binds. To size a quota, read the scope's projected bytes
+(`yoink_quota_projected_bytes`, or `status.scopes[].projectedBytes`): what it will hold once its retention is full.
+
+!!! warning
+    Keep `enforcement: Warn` unless running out of storage is worse than missing backups. `Refuse` stops new recovery
+    points of every data set in the quota's scope while it is exceeded, and since locked points cannot be removed
+    early, the scope gets below its limit again only when you raise the quota or points expire.
+
+When a quota is exceeded:
+
+1. Find what grew: `yoink_stored_bytes` per data set, site and repository, or the console's sizes.
+2. Raise the quota, or lower what the scope keeps from now on (a tier with a shorter retention or a longer interval).
+   Stored points stay until their locks end.
+3. If the quota refuses and backups must go on meanwhile, set its `enforcement` to `Warn`.
+
 ## Watch runs
 
 | Where | What |
@@ -93,10 +128,12 @@ Alert on `yoink_newest_timestamp_seconds` against the tier's interval, on `yoink
 Watch `yoink_stored_bytes` per data set, site and repository for what your object storage holds, and
 `yoink_projected_stored_bytes` for what it will hold once the retention is full. The chart's rules
 (`metrics.prometheusRules`) alert when a repository's sizes were last measured over three hours ago
-(`YoinkSizesStale`) or no repository is measured at all (`YoinkSizesUnknown`).
+(`YoinkSizesStale`) or no repository is measured at all (`YoinkSizesUnknown`), and on every storage quota that is
+nearly full, exceeded, refusing backups or projected to be exceeded
+([reference](reference.md#storage-quotas)).
 
 A failed run names a class of the failure catalog in `reason` (for example `OutOfMemory`, `QuotaExceeded`,
-`AuthenticationFailed`, `TargetNotIsolated`), which the console explains in plain words.
+`StorageQuotaExceeded`, `AuthenticationFailed`, `TargetNotIsolated`), which the console explains in plain words.
 
 ## Back up and test now
 

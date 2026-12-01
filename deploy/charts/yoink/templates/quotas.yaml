@@ -1,0 +1,23 @@
+{{- /*
+The administrator's storage quotas (storageQuotas; the kind BackupQuota of internal/api/v1alpha2): how many stored bytes
+the cluster's data sets together, or each namespace's, may hold in the platform's repositories. The coordinator
+evaluates them against the age reader's measurements (internal/coordinator storage.go), so they need the reader.
+*/ -}}
+{{- range .Values.storageQuotas }}
+{{- $name := required "storageQuotas: a quota's name" .name }}
+{{- if not $.Values.reader.enabled }}
+{{- fail (printf "storageQuotas.%s: quotas are evaluated against the age reader's measurements, which reader.enabled turns off" $name) }}
+{{- end }}
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: BackupQuota
+metadata:
+  name: {{ $name }}
+spec:
+  scope: {{ required (printf "storageQuotas.%s.scope: Cluster or Namespace" $name) .scope }}
+  {{- with .namespaces }}
+  namespaces: {{ toJson . }}
+  {{- end }}
+  storedBytes: {{ required (printf "storageQuotas.%s.storedBytes: the limit, such as 500Gi" $name) .storedBytes | quote }}
+  enforcement: {{ .enforcement | default "Warn" }}
+{{- end }}

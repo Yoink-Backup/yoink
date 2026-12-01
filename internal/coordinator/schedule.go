@@ -42,8 +42,11 @@ type Scheduler struct {
 	Events record.EventRecorder
 	// Refused serves yoink_restore_test_refused: 1 for each DataSet whose scheduled restore test the cluster refused
 	// in the last pass (labels namespace and data_set), for its alert; nil serves none.
-	Refused  *metrics.Family
-	reported map[string]bool
+	Refused *metrics.Family
+	// CaptureRefused says why the platform refuses a new capture of a data set now, "" when it does not
+	// (Storage.CaptureRefused): an exceeded quota whose enforcement is Refuse. nil refuses none.
+	CaptureRefused func(namespace, name string) string
+	reported       map[string]bool
 }
 
 // Slot is the start of the cadence slot that contains now; slots are aligned to the Unix epoch in UTC.
@@ -148,7 +151,14 @@ func (s *Scheduler) Pass(ctx context.Context) error {
 			RefusedRestoreTest: refusal,
 		}
 		own := BackupName(ds.GetName(), slot)
-		if blocking, running := active[key]; !running {
+		why := ""
+		if s.CaptureRefused != nil && !exists[ds.GetNamespace()+"/"+own] {
+			why = s.CaptureRefused(ds.GetNamespace(), ds.GetName())
+		}
+		if blocking, running := active[key]; why != "" {
+			// a quota refuses: the slot's Backup is not made, and the DataSet says which quota and that nothing is deleted
+			next.RefusedBackup = &api.RefusedRun{Slot: metav1.NewTime(slot), Class: failure.StorageQuotaExceeded, Message: why}
+		} else if !running {
 			errs = append(errs, s.create(ctx, &ds, api.RunSchedule{Slot: metav1.NewTime(slot), Tier: name, Every: t.CaptureEvery}))
 		} else if blocking != own && !exists[ds.GetNamespace()+"/"+own] {
 			next.WaitingSlot = &api.BlockedSlot{Slot: metav1.NewTime(slot), BlockedBy: blocking}
@@ -202,6 +212,7 @@ func (s *Scheduler) record(ctx context.Context, ds *unstructured.Unstructured, b
 		"waitingSlot":        field(now.WaitingSlot, now.WaitingSlot != nil),
 		"skippedSlot":        field(now.SkippedSlot, now.SkippedSlot != nil),
 		"refusedRestoreTest": field(now.RefusedRestoreTest, now.RefusedRestoreTest != nil),
+		"refusedBackup":      field(now.RefusedBackup, now.RefusedBackup != nil),
 	}})
 	if err != nil {
 		return err
@@ -221,6 +232,10 @@ func (s *Scheduler) record(ctx context.Context, ds *unstructured.Unstructured, b
 		s.Events.Eventf(reference(ds), core.EventTypeWarning, "RestoreTestRefused", "the restore test of slot %s was refused (%s): %s",
 			r.Slot.UTC().Format(time.RFC3339), r.Class, r.Message)
 	}
+	if r := now.RefusedBackup; r != nil && !sameRefusal(before.RefusedBackup, r) {
+		s.Events.Eventf(reference(ds), core.EventTypeWarning, "BackupRefused", "the backup of slot %s was not started (%s): %s",
+			r.Slot.UTC().Format(time.RFC3339), r.Class, r.Message)
+	}
 	if w := now.WaitingSlot; w != nil && !sameSlot(before.WaitingSlot, w) {
 		s.Events.Eventf(reference(ds), core.EventTypeNormal, "BackupSlotWaiting", "the backup of slot %s waits for %s, which has not finished",
 			w.Slot.UTC().Format(time.RFC3339), w.BlockedBy)
@@ -237,8 +252,9 @@ func sameSchedule(a, b api.ScheduleStatus) bool {
 		return x.At.Equal(&y.At) && x.Tier == y.Tier && x.Every == y.Every && x.Rule == y.Rule && x.Select == y.Select
 	}
 	slot := func(x, y *api.BlockedSlot) bool { return (x == nil && y == nil) || sameSlot(x, y) }
+	refusal := func(x, y *api.RefusedRun) bool { return (x == nil && y == nil) || sameRefusal(x, y) }
 	return run(a.NextBackup, b.NextBackup) && run(a.NextRestoreTest, b.NextRestoreTest) && slot(a.WaitingSlot, b.WaitingSlot) &&
-		slot(a.SkippedSlot, b.SkippedSlot) && ((a.RefusedRestoreTest == nil && b.RefusedRestoreTest == nil) || sameRefusal(a.RefusedRestoreTest, b.RefusedRestoreTest))
+		slot(a.SkippedSlot, b.SkippedSlot) && refusal(a.RefusedRestoreTest, b.RefusedRestoreTest) && refusal(a.RefusedBackup, b.RefusedBackup)
 }
 
 func sameRefusal(a, b *api.RefusedRun) bool {

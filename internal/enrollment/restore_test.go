@@ -1,6 +1,8 @@
 package enrollment
 
 import (
+	"github.com/Yoink-Backup/yoink/internal/api"
+
 	"errors"
 	"testing"
 
@@ -53,7 +55,7 @@ func TestARestoreOfAMissingStoreSaysWhichStoreToRecreate(t *testing.T) {
 			if !tc.noSet {
 				objs = append(objs, ds.DeepCopy())
 			}
-			platform := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{sets: "DataSetList", policies: "BackupEnrollmentPolicyList"}, objs...)
+			platform := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{sets: "DataSetList", policies: "BackupEnrollmentPolicyList", api.BackupQuotas: "BackupQuotaList"}, objs...)
 			c := Controller{Cluster: "one", Metadata: md, Discovery: d, Platform: platform}
 			_, err := as(c, resolverAPI).RestoreSubject(t.Context(), "app", "orders")
 			var missing MissingStoreError

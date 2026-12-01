@@ -46,6 +46,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	cluster := fs.String("cluster", "", "the cluster identity supplied by the administrator")
 	journal := fs.String("journal", "", "the platform's namespace for catalogs, approvals and step tickets")
 	brokerURL := fs.String("broker", "http://backup-broker.backup.svc:8080", "the broker's address, for seal Jobs")
+	readerURL := fs.String("reader", "", "the age reader's address (http://<host>:<port>), for the data sets' sizes and the storage quotas; without it no size is recorded and no quota evaluated")
 	image := fs.String("image", "", "this program's image, repository@sha256, for the steps' claim and install containers")
 	storageClass := fs.String("storage-class", "", "StorageClass of the runs' encrypted volumes (empty: the cluster default)")
 	volume := fs.String("run-volume", "10Gi", "size of a run's volume")
@@ -124,6 +125,17 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	passed := reg.New("yoink_coordinator_pass_timestamp_seconds", "gauge", "When the coordinator last completed a pass over every run.")
 	refused := reg.New("yoink_restore_test_refused", "gauge", "1 for a DataSet whose scheduled restore test the cluster refused to create in the last pass.")
 	scheduler := &coordinator.Scheduler{Platform: platform, Now: time.Now, Log: log, Events: recorder, Refused: refused}
+	// the data sets' sizes and the storage quotas, from the age reader's measurements: evaluated before the runs are
+	// scheduled, so a quota that refuses is known when the first slot of a new leader comes
+	first := extraPass{"storage quotas", func(context.Context) error { return nil }}
+	if *readerURL != "" {
+		storage := &coordinator.Storage{Platform: platform, Now: time.Now, Events: recorder,
+			Findings: coordinator.ReaderFindings(*readerURL, &http.Client{Timeout: time.Minute})}
+		storage.Register(reg)
+		runner.CaptureRefused, scheduler.CaptureRefused, first.pass = storage.CaptureRefused, storage.CaptureRefused, storage.Pass
+	} else {
+		log.Warn("no age reader's address (--reader): the data sets' sizes are not recorded and no storage quota is evaluated")
+	}
 	// the moves beside the runs': the replacement checks, the enrollment's coverage, and the recovery bundle where the
 	// deployment keeps one
 	replacements := &coordinator.Replacements{Runner: runner, Failed: coordinator.NewReplacementMetrics(reg)}
@@ -155,7 +167,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 					// the interval's passes carry on alone
 					log.Error("the watch of the runs did not start", "error", err)
 				}
-				coordinate(ctx, scheduler, runner, extras, *every, passed, log, wake)
+				coordinate(ctx, scheduler, runner, first, extras, *every, passed, log, wake)
 			},
 			OnStoppedLeading: func() { log.Info("coordinator stopped leading") },
 		},
@@ -210,9 +222,13 @@ func targetIsolation(apiServer string, probes []coordinator.Endpoint) coordinato
 }
 
 // coordinate runs a pass every interval, and at once on a wake, until ctx ends, and records the end of every complete
-// one in passed; each pass also makes the extra moves.
-func coordinate(ctx context.Context, scheduler *coordinator.Scheduler, runner *coordinator.Runner, extras []extraPass, every time.Duration, passed *metrics.Family, log *slog.Logger, wake <-chan struct{}) {
+// one in passed; each pass first makes the move the schedule rests on (first) and afterwards the extra moves.
+func coordinate(ctx context.Context, scheduler *coordinator.Scheduler, runner *coordinator.Runner, first extraPass, extras []extraPass, every time.Duration, passed *metrics.Family, log *slog.Logger, wake <-chan struct{}) {
 	coordinateEvery(ctx, func() {
+		// a failed evaluation never holds the runs back: its last refusals stand until their measurement is too old
+		if err := first.pass(ctx); err != nil {
+			log.Error(first.name+" pass failed", "error", err)
+		}
 		if coordinatorPass(ctx, scheduler, runner, log) {
 			passed.Set(nil, float64(runner.Now().Unix()))
 		}

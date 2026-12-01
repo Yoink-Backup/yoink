@@ -117,6 +117,18 @@ rewrites this file. */ -}}
 - apiGroups:
   - backup.yoink-backup.org
   resources:
+  - backupquotas
+  verbs:
+  - list
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - backupquotas/status
+  verbs:
+  - patch
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
   - backups
   verbs:
   - get
@@ -426,6 +438,12 @@ rewrites this file. */ -}}
   - backup.yoink-backup.org
   resources:
   - backuptiers
+  verbs:
+  - list
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - backupquotas
   verbs:
   - list
 - apiGroups:

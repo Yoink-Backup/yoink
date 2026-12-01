@@ -1,0 +1,176 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: backupquotas.backup.yoink-backup.org
+spec:
+  group: backup.yoink-backup.org
+  names:
+    kind: BackupQuota
+    listKind: BackupQuotaList
+    plural: backupquotas
+    singular: backupquota
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.scope
+      name: Scope
+      type: string
+    - jsonPath: .spec.storedBytes
+      name: Limit
+      type: string
+    - jsonPath: .spec.enforcement
+      name: Enforcement
+      type: string
+    - jsonPath: .status.state
+      name: State
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha2
+    schema:
+      openAPIV3Schema:
+        description: |-
+          BackupQuota limits the bytes the platform's repositories hold: of the whole cluster's data sets, or of each
+          namespace it names. It counts stored bytes, all copies at all sites, compressed and encrypted, and never the points
+          the platform did not make (an External data set's). The repositories lock every object, so a quota deletes nothing:
+          it warns at 80 % of its limit, is exceeded at the limit and, only with enforcement Refuse, refuses new captures and
+          the enrollment of new data sets in its scope while it is exceeded. Every quota that applies to a data set applies at
+          once, with a data set's own (DataSet spec.quota); the one with the least room left binds.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: BackupQuotaSpec is a part of the BackupQuota schema.
+            properties:
+              enforcement:
+                default: Warn
+                description: |-
+                  What an exceeded quota does. Warn (the default) only reports: backups go on. Refuse also refuses new captures
+                  and, for a cluster's or namespace's quota, the enrollment of new data sets, until the scope is below the limit
+                  again. Neither deletes anything.
+                enum:
+                - Warn
+                - Refuse
+                type: string
+              namespaces:
+                description: |-
+                  The namespaces a quota of scope Namespace applies to, each with the whole limit for itself; every namespace
+                  when unset.
+                items:
+                  description: BackupQuotaNamespace is a namespace's name.
+                  maxLength: 63
+                  pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                  type: string
+                maxItems: 1024
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: set
+              scope:
+                description: |-
+                  What the limit counts. Cluster: every data set of the cluster together. Namespace: the data sets of one
+                  namespace, for each namespace of namespaces on its own.
+                enum:
+                - Cluster
+                - Namespace
+                type: string
+              storedBytes:
+                anyOf:
+                - type: integer
+                - type: string
+                description: |-
+                  The limit: the bytes the platform's repositories may hold of the scope, all copies at all sites, as stored
+                  (compressed and encrypted), as a quantity such as 500Gi.
+                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                x-kubernetes-int-or-string: true
+            required:
+            - scope
+            - storedBytes
+            type: object
+            x-kubernetes-validations:
+            - message: Only a quota of scope Namespace names namespaces.
+              rule: self.scope == 'Namespace' || !has(self.namespaces)
+          status:
+            description: BackupQuotaStatus is what the coordinator found of the quota.
+            properties:
+              measured:
+                description: 'When the sizes the status rests on were measured: the
+                  oldest listing among the repositories.'
+                format: date-time
+                type: string
+              observedGeneration:
+                format: int64
+                type: integer
+              scopes:
+                description: 'The quota''s use per scope: the cluster (no namespace),
+                  or each namespace it applies to that holds a data set.'
+                items:
+                  description: BackupQuotaScope is a quota's use in one scope.
+                  properties:
+                    dataSets:
+                      description: How many data sets count.
+                      type: integer
+                    namespace:
+                      description: The namespace; unset for the cluster.
+                      type: string
+                    projectedBytes:
+                      description: The stored bytes expected once as much expires
+                        as is written.
+                      format: int64
+                      type: integer
+                    refusing:
+                      description: Whether the quota refuses new captures and enrollments
+                        in the scope now.
+                      type: boolean
+                    state:
+                      enum:
+                      - Ok
+                      - Warning
+                      - Exceeded
+                      type: string
+                    usedBytes:
+                      description: The stored bytes of the scope's data sets.
+                      format: int64
+                      type: integer
+                  required:
+                  - dataSets
+                  - projectedBytes
+                  - state
+                  - usedBytes
+                  type: object
+                maxItems: 1024
+                type: array
+                x-kubernetes-list-type: atomic
+              state:
+                description: The worst state among the quota's scopes.
+                enum:
+                - Ok
+                - Warning
+                - Exceeded
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

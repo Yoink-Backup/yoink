@@ -5,6 +5,8 @@ cluster:
   - {apiGroups: [backup.yoink-backup.org], resources: [backuptiers], verbs: [get, list]}
   - {apiGroups: [backup.yoink-backup.org], resources: [datasets], verbs: [get, list]}
   - {apiGroups: [backup.yoink-backup.org], resources: [datasets/status], verbs: [patch]}
+  - {apiGroups: [backup.yoink-backup.org], resources: [backupquotas], verbs: [list]}
+  - {apiGroups: [backup.yoink-backup.org], resources: [backupquotas/status], verbs: [patch]}
   - {apiGroups: [backup.yoink-backup.org], resources: [backups], verbs: [get, list, watch, create, delete, patch]}
   - {apiGroups: [backup.yoink-backup.org], resources: [backups/status], verbs: [update]}
   - {apiGroups: [backup.yoink-backup.org], resources: [restores], verbs: [get, list, watch, create, delete]}
