@@ -31,7 +31,9 @@ Application: Argo CD stays the only one that acts on what it manages.
 | | `project`, `labels` | `""`, `[]` | The project the cluster is scoped to, and `<key>=<value>` labels for ApplicationSet cluster generators |
 
 `argo-await-synced` and `argo-diff-gate` take the binding `api`. `argo-register-cluster` takes `hub`, the cluster Argo
-CD runs in, and `cluster`, the cluster to register: its `server`, `token` and `ca.crt` go into the Secret.
+CD runs in, and `cluster`, the cluster to register: its `server`, `token` and `ca.crt` go into the Secret. Argo CD
+keeps that token, so `cluster` is the static form with a lasting token; a token that expires (a binding given as a
+kubeconfig, with `expires`) is refused.
 
 ## The diff gate
 

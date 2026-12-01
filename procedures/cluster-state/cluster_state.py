@@ -57,7 +57,8 @@ carry) says what happens to an object no class takes: a restore refuses to start
 
 Every command but classify signs in with --credentials, a binding's directory of the keys token, ca.crt and optionally
 server (else --token-file or KUBE_TOKEN, and --ca-file), and waits up to --ready-timeout seconds for the API server to be
-ready.
+ready. It reads the token file again for every request: a switchover renews the token of a binding given as a kubeconfig
+while a step runs, with the key expires beside it, and a request refused with 401 then waits for the renewed token.
 Standard library only: the steps run in the upstream Python image."""
 
 # The API server's address is the step's own argument and the step's own target.
@@ -94,7 +95,9 @@ CLUSTER = "_cluster"
 CORE = "core"
 TIMEOUT = 120
 MAX_OBJECT = 16 << 20
-NOT_FOUND, CONFLICT, GONE = 404, 409, 410
+UNAUTHORIZED, NOT_FOUND, CONFLICT, GONE = 401, 404, 409, 410
+# how long a request refused with 401 waits for a renewed token of a binding whose token expires, and how often it looks
+RENEWAL_WAIT, RENEWAL_POLL = 180, 1.0
 
 # Resources that hold no state of their own: what controllers and the API server make again, and records of what
 # happened. Jobs and Pods are left out so that a restore never runs a finished job again.
@@ -205,11 +208,35 @@ class APIError(Exception):
         self.status, self.reason = status, reason
 
 
+class Token:
+    """The bearer token: a file, read again for every request (a switchover renews a kubeconfig binding's token while a
+    step runs and writes the key expires beside it then), or a fixed value."""
+
+    def __init__(self, value: str = "", path: Path | None = None) -> None:
+        self.value, self.path = value, path
+
+    def current(self) -> str:
+        return self.path.read_text(encoding="utf-8").strip() if self.path else self.value
+
+    def renewed(self, refused: str) -> bool:
+        """After a 401: whether a renewed token replaced the refused one, waiting up to RENEWAL_WAIT seconds for it
+        when the token expires (the key expires beside it); a token that does not expire is not renewed."""
+        if self.path is None or not (self.path.parent / "expires").is_file():
+            return False
+        deadline = time.monotonic() + RENEWAL_WAIT
+        while self.current() == refused:
+            if time.monotonic() > deadline:
+                return False
+            time.sleep(RENEWAL_POLL)
+        return True
+
+
 class API:
     """A Kubernetes API server, signed in to with a bearer token, at most qps requests a second."""
 
-    def __init__(self, server: str, token: str, ca_file: str | None, qps: float = 10) -> None:
-        self.server, self.token, self.interval, self.last = server.rstrip("/"), token, 1 / qps if qps > 0 else 0, 0.0
+    def __init__(self, server: str, token: str | Token, ca_file: str | None, qps: float = 10) -> None:
+        self.server, self.interval, self.last = server.rstrip("/"), 1 / qps if qps > 0 else 0, 0.0
+        self.token = token if isinstance(token, Token) else Token(token)
         self.context = ssl.create_default_context(cafile=ca_file) if ca_file else ssl.create_default_context()
 
     def request(
@@ -220,23 +247,29 @@ class API:
             time.sleep(wait)
         self.last = time.monotonic()
         data = json.dumps(body).encode() if body is not None else None
-        headers = {"Authorization": f"Bearer {self.token}", "Accept": accept}
-        if data is not None:
-            headers["Content-Type"] = content_type
         if method != "GET":
             path += ("&" if "?" in path else "?") + "fieldManager=" + FIELD_MANAGER
-        req = urllib.request.Request(self.server + path, data=data, headers=headers, method=method)
-        try:
-            with urllib.request.urlopen(req, timeout=TIMEOUT, context=self.context) as answer:
-                raw = answer.read()
-                return json.loads(raw or b"{}") if accept == "application/json" else raw.decode()
-        except urllib.error.HTTPError as e:
-            # the answer's message only: it names the object and the reason, never the object's data
+        token, renewed = self.token.current(), False
+        while True:
+            headers = {"Authorization": f"Bearer {token}", "Accept": accept}
+            if data is not None:
+                headers["Content-Type"] = content_type
+            req = urllib.request.Request(self.server + path, data=data, headers=headers, method=method)
             try:
-                reason = json.loads(e.read()).get("message", e.reason)
-            except ValueError:
-                reason = str(e.reason)
-            raise APIError(e.code, reason) from None
+                with urllib.request.urlopen(req, timeout=TIMEOUT, context=self.context) as answer:
+                    raw = answer.read()
+                    return json.loads(raw or b"{}") if accept == "application/json" else raw.decode()
+            except urllib.error.HTTPError as e:
+                if e.code == UNAUTHORIZED and not renewed and self.token.renewed(token):
+                    # the token expired while the step ran: once more with the renewed one
+                    token, renewed = self.token.current(), True
+                    continue
+                # the answer's message only: it names the object and the reason, never the object's data
+                try:
+                    reason = json.loads(e.read()).get("message", e.reason)
+                except ValueError:
+                    reason = str(e.reason)
+                raise APIError(e.code, reason) from None
 
     def get(self, path: str) -> Any:
         return self.request("GET", path)
@@ -1929,19 +1962,19 @@ def same_content(live: dict[str, Any], body: dict[str, Any]) -> bool:
 def connect(args: argparse.Namespace, environ: dict[str, str]) -> API:
     """The API server: --server, the token and the CA from --credentials (a binding's directory of the keys server,
     token and ca.crt), else --token-file or KUBE_TOKEN and --ca-file."""
-    server, token, ca_file = args.server, environ.get("KUBE_TOKEN", ""), args.ca_file
+    server, token, ca_file = args.server, Token(environ.get("KUBE_TOKEN", "")), args.ca_file
     if args.credentials:
         directory = Path(args.credentials)
         if (directory / "server").is_file() and not server:
             server = (directory / "server").read_text(encoding="utf-8").strip()
-        token = (directory / "token").read_text(encoding="utf-8").strip()
+        token = Token(path=directory / "token")
         if (directory / "ca.crt").is_file():
             ca_file = str(directory / "ca.crt")
     if args.token_file:
-        token = Path(args.token_file).read_text(encoding="utf-8").strip()
+        token = Token(path=Path(args.token_file))
     if not server:
         raise SystemExit("no API server (--server or a credentials directory's server)")
-    if not token:
+    if not token.current():
         raise SystemExit("no token (--credentials, --token-file or KUBE_TOKEN)")
     return API(server, token, ca_file, args.qps)
 

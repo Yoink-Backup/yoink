@@ -3,8 +3,6 @@ package switchover
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,9 +16,11 @@ import (
 	"time"
 
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	"k8s.io/client-go/rest"
 
 	v1alpha2 "github.com/Yoink-Backup/yoink/internal/api/v1alpha2"
 	"github.com/Yoink-Backup/yoink/internal/coordinator"
+	"github.com/Yoink-Backup/yoink/internal/kubeapi"
 	"github.com/Yoink-Backup/yoink/internal/replay"
 )
 
@@ -132,7 +132,7 @@ func (e *Engine) action(ctx context.Context, ref StepRef, s v1alpha2.SwitchoverP
 	defer os.RemoveAll(bindings)
 	for _, own := range sortedKeys(action.Spec.Bindings) {
 		planName := s.Bind[own]
-		keys, err := e.keys(planName)
+		step, renew, err := e.StepKeys(ctx, planName)
 		if err != nil {
 			return fmt.Errorf("binding %s: %w", own, err)
 		}
@@ -140,20 +140,17 @@ func (e *Engine) action(ctx context.Context, ref StepRef, s v1alpha2.SwitchoverP
 		if err := os.Mkdir(bdir, 0o700); err != nil {
 			return err
 		}
-		for k, v := range keys {
-			if strings.ContainsAny(k, "/\x00") || k == "." || k == ".." {
-				return fmt.Errorf("the binding %s's key %q names no file", planName, k)
-			}
-			if err := os.WriteFile(filepath.Join(bdir, k), v, 0o400); err != nil {
-				return err
-			}
+		if err := replay.WriteBinding(bdir, planName, step); err != nil {
+			return err
 		}
 		c.Mounts = append(c.Mounts, replay.Mount{Source: bdir, Target: "/bindings/" + own, ReadOnly: true})
 		if f := e.o.Bundle.Formats[action.Spec.Bindings[own].FormatRef]; f != nil {
 			for env, key := range f.Spec.Env {
-				c.Secrets[env] = string(keys[string(key)])
+				c.Secrets[env] = step[string(key)]
 			}
 		}
+		stop := keep(ctx, renew, func(renewed map[string]string) error { return replay.WriteBinding(bdir, planName, renewed) })
+		defer stop()
 	}
 	timeout := time.Hour
 	if s.Timeout != nil && s.Timeout.Duration > 0 {
@@ -296,11 +293,7 @@ func (e *Engine) Keys(name string) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[string]string, len(keys))
-	for k, v := range keys {
-		out[k] = string(v)
-	}
-	return out, nil
+	return stringKeys(keys), nil
 }
 
 // Bundle is the run's plan with its declarations.
@@ -473,28 +466,26 @@ func scalar(v any) string {
 
 // reachable tells whether the API server of a binding answers /readyz.
 func reachable(ctx context.Context, src bindingSource) bool {
-	var keys map[string][]byte
-	if src.keys != nil {
-		keys = src.keys
-	} else if k, err := readKeys(src.dir); err == nil {
-		keys = k
+	keys := src.keys
+	if keys == nil {
+		var err error
+		if keys, err = readKeys(src.dir); err != nil {
+			return false
+		}
 	}
-	server := strings.TrimSpace(string(keys["server"]))
-	if server == "" {
+	cfg, err := kubeapi.RESTConfig(stringKeys(keys))
+	if err != nil {
 		return false
 	}
-	client, err := httpClient(keys)
+	client, err := rest.HTTPClientFor(cfg)
 	if err != nil {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(server, "/")+"/readyz", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(cfg.Host, "/")+"/readyz", nil)
 	if err != nil {
 		return false
-	}
-	if token := strings.TrimSpace(string(keys["token"])); token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -504,14 +495,51 @@ func reachable(ctx context.Context, src bindingSource) bool {
 	return resp.StatusCode == http.StatusOK
 }
 
-func httpClient(keys map[string][]byte) (*http.Client, error) {
-	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
-	if ca := keys["ca.crt"]; len(ca) > 0 {
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(ca) {
-			return nil, fmt.Errorf("ca.crt holds no certificate")
-		}
-		cfg.RootCAs = pool
+// StepKeys are a plan binding's keys as a step receives them, and how the run renews them while the step runs (nil
+// when they do not change): a binding of the format kubernetes-api given as a kubeconfig becomes the keys server,
+// ca.crt, token and expires with a token valid now, which renew hands write again each time the token changes
+// (kubeapi.StepKeys and kubeapi.Keep); any other binding is its keys as they are.
+func (e *Engine) StepKeys(ctx context.Context, name string) (map[string]string, func(context.Context, func(map[string]string) error), error) {
+	keys, err := e.Keys(name)
+	if err != nil {
+		return nil, nil, err
 	}
-	return &http.Client{Transport: &http.Transport{TLSClientConfig: cfg}, Timeout: 30 * time.Second}, nil
+	api := slices.ContainsFunc(e.o.Bundle.Plan.Spec.Bindings, func(b v1alpha2.SwitchoverPlanBinding) bool {
+		return b.Name == name && b.FormatRef == kubeapi.Format
+	})
+	if !api || !kubeapi.Refreshing(keys) {
+		return keys, nil, nil
+	}
+	step, err := kubeapi.StepKeys(ctx, keys)
+	if err != nil {
+		return nil, nil, err
+	}
+	return step, func(ctx context.Context, write func(map[string]string) error) {
+		kubeapi.Keep(ctx, keys, e.o.Err, write)
+	}, nil
+}
+
+// keep runs renew (none when nil) with write while a step runs, until the returned stop, which waits for it to end.
+func keep(ctx context.Context, renew func(context.Context, func(map[string]string) error), write func(map[string]string) error) (stop func()) {
+	if renew == nil {
+		return func() {}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		renew(ctx, write)
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
+func stringKeys(keys map[string][]byte) map[string]string {
+	out := make(map[string]string, len(keys))
+	for k, v := range keys {
+		out[k] = string(v)
+	}
+	return out
 }

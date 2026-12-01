@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+import kube_fake
 from kube_fake import CORE_RESOURCES, FakeAPI, load_script, serve
 
 if TYPE_CHECKING:
@@ -276,3 +277,31 @@ def test_a_wait_rides_out_an_api_that_does_not_answer_until_its_deadline() -> No
 
     with pytest.raises(SystemExit, match="the API did not answer: 503 Service Unavailable"):
         kube.wait(0.05, down, interval=0)
+
+
+def test_the_token_is_read_again_for_every_request(api: FakeAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    client = kube.API.from_binding(str(api.binding))
+    assert client.find("/api/v1/namespaces/app") is None
+    (api.binding / "token").write_text("renewed-token")
+    monkeypatch.setattr(kube_fake, "TOKEN", "renewed-token")
+    assert client.find("/api/v1/namespaces/app") is None
+
+
+def test_a_refused_request_waits_for_the_renewed_token_of_a_binding_that_expires(
+    api: FakeAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(kube, "RENEWAL_POLL", 0.01)
+    monkeypatch.setattr(kube_fake, "TOKEN", "renewed-token")
+    client = kube.API.from_binding(str(api.binding))
+    # a token that does not expire is refused at once
+    with pytest.raises(kube.APIError, match="401"):
+        client.find("/api/v1/namespaces/app")
+    (api.binding / "expires").write_text("2027-01-14T09:20:00Z")
+    renew = threading.Timer(0.2, (api.binding / "token").write_text, ["renewed-token"])
+    renew.start()
+    assert client.find("/api/v1/namespaces/app") is None
+    renew.join()
+    monkeypatch.setattr(kube, "RENEWAL_WAIT", 0.05)
+    monkeypatch.setattr(kube_fake, "TOKEN", "never-handed-out")
+    with pytest.raises(kube.APIError, match="401"):
+        client.find("/api/v1/namespaces/app")

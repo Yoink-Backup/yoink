@@ -55,7 +55,11 @@ type Options struct {
 	// an existing endpoint, and the prepare steps' bindings. Values are a target profile's scalar bindings of an
 	// existing endpoint.
 	Bindings map[string]map[string]string
-	Values   map[string]string
+	// Refresh keeps the keys of a binding of Bindings current whose keys change while a step runs (a token that
+	// expires): it runs beside each step's container that mounts the binding, calling write with the new keys, until
+	// its context ends. The binding's environment variables keep the keys the step started with.
+	Refresh map[string]func(ctx context.Context, write func(keys map[string]string) error)
+	Values  map[string]string
 	// ConfigMaps and Secrets are directories whose files are the keys of a ConfigMap or Secret a recovery service
 	// mounts, by name.
 	ConfigMaps, Secrets map[string]string
@@ -767,16 +771,15 @@ func (r *run) runStep(ctx context.Context, label string, request map[string]any,
 		if err != nil {
 			return result, err
 		}
-		for k, v := range b.keys {
-			if strings.ContainsAny(k, "/\x00") || k == "." || k == ".." {
-				return result, fmt.Errorf("the binding %s's key %q names no file", b.name, k)
-			}
-			if err := os.WriteFile(filepath.Join(dir, k), []byte(v), 0o400); err != nil {
-				return result, err
-			}
+		if err := WriteBinding(dir, b.name, b.keys); err != nil {
+			return result, err
 		}
 		c.Mounts = append(c.Mounts, Mount{Source: dir, Target: "/bindings/" + b.name, ReadOnly: true})
 		c.Secrets = b.env
+		if refresh := r.o.Refresh[b.name]; refresh != nil {
+			stop := keepBinding(ctx, refresh, dir, b.name)
+			defer stop()
+		}
 	}
 	logPath := filepath.Join(r.dir, "logs", label+".log")
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)

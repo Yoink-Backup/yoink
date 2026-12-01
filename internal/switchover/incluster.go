@@ -2,18 +2,23 @@ package switchover
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 
 	v1alpha2 "github.com/Yoink-Backup/yoink/internal/api/v1alpha2"
 	"github.com/Yoink-Backup/yoink/internal/coordinator"
+	"github.com/Yoink-Backup/yoink/internal/kubeapi"
 )
 
 // Clusters builds a client of a cluster from a binding's keys; tests replace it.
@@ -21,7 +26,7 @@ type Clusters func(keys map[string]string) (kubernetes.Interface, error)
 
 // KubernetesClusters is the client of the API server a binding's keys name.
 func KubernetesClusters(keys map[string]string) (kubernetes.Interface, error) {
-	cfg, err := RESTConfig(keys)
+	cfg, err := kubeapi.RESTConfig(keys)
 	if err != nil {
 		return nil, err
 	}
@@ -107,15 +112,20 @@ func (e *Engine) inCluster(ctx context.Context, ref StepRef, s v1alpha2.Switchov
 		volumes = append(volumes, core.Volume{Name: "files", VolumeSource: core.VolumeSource{ConfigMap: &core.ConfigMapVolumeSource{LocalObjectReference: core.LocalObjectReference{Name: name}, DefaultMode: &mode}}})
 		container.VolumeMounts = append(container.VolumeMounts, core.VolumeMount{Name: "files", MountPath: f.MountPath, ReadOnly: true})
 	}
+	renewing := map[string]func(context.Context, func(map[string]string) error){}
 	if len(action.Spec.Bindings) > 0 {
 		secret := &core.Secret{ObjectMeta: meta, Data: map[string][]byte{}}
 		var items []core.KeyToPath
 		for _, own := range sortedKeys(action.Spec.Bindings) {
-			bkeys, err := e.keys(s.Bind[own])
+			bkeys, renew, err := e.StepKeys(ctx, s.Bind[own])
 			if err != nil {
 				return fmt.Errorf("binding %s: %w", own, err)
 			}
-			for k, v := range bkeys {
+			if renew != nil {
+				renewing[own] = renew
+			}
+			for _, k := range slices.Sorted(maps.Keys(bkeys)) {
+				v := []byte(bkeys[k])
 				secret.Data[own+"."+k] = v
 				items = append(items, core.KeyToPath{Key: own + "." + k, Path: own + "/" + k})
 				if f := e.o.Bundle.Formats[action.Spec.Bindings[own].FormatRef]; f != nil {
@@ -146,6 +156,22 @@ func (e *Engine) inCluster(ctx context.Context, ref StepRef, s v1alpha2.Switchov
 		return fmt.Errorf("the step's Pod: %w", err)
 	}
 	cleanup = append(cleanup, func() { _ = client.CoreV1().Pods(s.Namespace).Delete(background, name, metav1.DeleteOptions{}) })
+	// the Pod carries the person's token of the moment: the run renews it in the Secret while it waits for the Pod
+	for _, own := range sortedKeys(renewing) {
+		stop := keep(ctx, renewing[own], func(renewed map[string]string) error {
+			data := map[string][]byte{}
+			for k, v := range renewed {
+				data[own+"."+k] = []byte(v)
+			}
+			patch, err := json.Marshal(map[string]any{"data": data})
+			if err != nil {
+				return err
+			}
+			_, err = client.CoreV1().Secrets(s.Namespace).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
+			return err
+		})
+		defer stop()
+	}
 	timeout := time.Hour
 	if s.Timeout != nil && s.Timeout.Duration > 0 {
 		timeout = s.Timeout.Duration

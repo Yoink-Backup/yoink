@@ -101,6 +101,45 @@ yoink --offline switchover run --plan <plan>.yaml --plan <actions>.yaml --in <pr
 ran, newest first, through each action's `undo` (a step without one is left as it is and reported), then runs the
 plan's `rollback` steps; a rolled-back run does not run again.
 
+## API bindings
+
+A binding of the format `kubernetes-api`, such as the plan's `source.apiBinding` and `target.apiBinding`, is a
+directory you give with `--bind <binding>=<dir>`, in one of two forms:
+
+```text
+<dir>/server       https://api.<cluster>.example.com:6443
+<dir>/token        a bearer token that lasts the whole run
+<dir>/ca.crt       the API server's CA (PEM), optional
+
+<dir>/kubeconfig   a kubeconfig whose current context's user is an exec credential plugin
+```
+
+The static form suits a service account token that outlives the run. The kubeconfig form suits your own sign-in,
+whose tokens may last minutes while a run lasts hours: its user is a `client.authentication.k8s.io/v1` (or `v1beta1`)
+exec plugin, such as an OIDC login, which runs on your workstation with its arguments and environment and may ask
+you in the terminal. Name files of the kubeconfig (the CA, the plugin) by absolute path, or embed the CA as
+`certificate-authority-data`; the plugin must hand out tokens, not client certificates. The run takes a token from
+the plugin when it needs one, keeps it until shortly before it expires (a third of its lifetime, at most two
+minutes), and takes the next one then, or at once after a 401; a plugin that hands out its cached token until it
+expires is asked again every few seconds. One cache serves the whole run, so the plugin runs about once per token.
+
+- **The program's own requests** (the lease, the probe of `when: sourceReachable`, backup and data steps, the
+  record) sign in with the cached token; a request refused with 401 goes out once more with the next token.
+- **A step in a container** cannot run your plugin. It finds the static form at `/bindings/<name>` instead: `server`,
+  `ca.crt`, a token valid now and `expires` (when that token expires). The run rewrites `token` and `expires` in
+  place before the token expires, for as long as the step runs, each file replaced whole. A step reads `token` again
+  for every request and, refused with 401 while `expires` is there, waits up to three minutes for the renewed one;
+  the procedures' scripts do. The binding's environment variables keep the values the step started with. A token
+  file the run renews works for a step on any network, `none` included, needs no listener on the workstation and
+  is how Kubernetes hands out its own expiring tokens; a local proxy would need the step to reach the workstation.
+- **A step in a cluster** (`where: target` or `source`) gets the same keys in its Secret, and the run renews the token
+  in the Secret while it waits for the Pod; the kubelet updates the Pod's files within about a minute, inside the
+  three minutes a step waits. The Pod carries your short-lived token, never the kubeconfig: should the run stop, the
+  token expires within minutes and the step's requests fail, as your sign-in would.
+
+An action that stores the token elsewhere, such as `argo-register-cluster`'s `cluster` binding, needs the static form
+with a lasting token, and refuses one that expires.
+
 ## Procedure steps
 
 A `procedure` step runs an action of a point's frozen procedure (or the current declaration that replaces it, from

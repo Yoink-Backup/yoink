@@ -29,7 +29,9 @@ cluster-scoped, so every plan can name them.
   the cluster-state procedure.
 - **Bindings.** An action signs in with the bindings it declares, mounted at `/bindings/<name>`. A Kubernetes API is a
   binding of the format `kubernetes-api` (declared in [`../cluster-state/manifests.yaml`](../cluster-state/manifests.yaml)):
-  the files `server`, `token` and `ca.crt`.
+  the files `server`, `token` and `ca.crt`. When the person gives the binding as a kubeconfig, the switchover renews
+  `token` while the step runs and adds `expires`: read `token` again for every request, and after a 401 with
+  `expires` present wait for the renewed token, as `kube.py` does.
 - **Summary.** Every action writes what it found or did as JSON to `/work/out/summary.json`, also printed to its
   standard output, with `"ok"` telling whether it succeeded. It exits 1 when what it waits for did not happen in time.
 - **Record.** An action with an undo writes, before its first change, what it is about to change and the values

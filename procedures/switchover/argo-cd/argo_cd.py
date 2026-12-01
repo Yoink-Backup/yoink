@@ -146,6 +146,9 @@ def diff_gate(api: API, args: argparse.Namespace) -> int:
 
 def cluster_secret(args: argparse.Namespace) -> dict[str, Any]:
     binding = Path(args.cluster)
+    if (binding / "expires").is_file():
+        # Argo CD keeps the token for as long as the cluster stays registered
+        raise SystemExit("the binding cluster's token expires (a kubeconfig): give the static keys of a lasting token")
     server = (binding / "server").read_text(encoding="utf-8").strip()
     token = (binding / "token").read_text(encoding="utf-8").strip()
     ca = binding / "ca.crt"

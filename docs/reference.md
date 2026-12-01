@@ -927,7 +927,10 @@ target's object store is not replayed.
 ## Switch a cluster over
 
 `yoink --offline switchover` moves a cluster's state and data to another cluster, in `fresh` or `adopt` mode, from a
-`SwitchoverPlan` and its `SwitchoverAction`s: see [Cluster switchover](./switchover.md).
+`SwitchoverPlan` and its `SwitchoverAction`s: see [Cluster switchover](./switchover.md). Its API bindings (format
+`kubernetes-api`) are directories of the keys `server`, `token` and `ca.crt`, or of the one key `kubeconfig` whose user
+is an exec credential plugin, whose short-lived tokens the run renews for its whole length: see
+[API bindings](./switchover.md#api-bindings).
 
 ## Public interface
 

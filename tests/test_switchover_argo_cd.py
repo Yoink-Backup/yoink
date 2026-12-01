@@ -251,3 +251,9 @@ def test_registering_refuses_a_secret_a_configuration_manager_tracks(api: FakeAP
     assert register(api, target, "run") == 1
     assert summary(tmp_path)["trackedBy"] == ["argocd.argoproj.io/tracking-id"]
     assert not (tmp_path / "record.json").exists()
+
+
+def test_register_cluster_refuses_a_token_that_expires(api: FakeAPI, target: Path) -> None:
+    (target / "expires").write_text("2027-01-14T09:20:00Z")
+    with pytest.raises(SystemExit, match="lasting token"):
+        register(api, target, "run")
