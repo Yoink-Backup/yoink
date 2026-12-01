@@ -173,6 +173,10 @@ jobs:
   # only for changes to what a switchover runs (scripts/changed_paths.py), in about ten minutes
   switchover-e2e:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        repeat: [1, 2, 3, 4, 5]
     env:
       YOINK_SWITCHOVER_E2E: "1"
       YOINK_ENGINE: docker
