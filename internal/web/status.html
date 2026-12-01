@@ -5,6 +5,7 @@
 {{template "frame" (frame .View .Cluster .Namespace .Namespaces .Viewer)}}
 <main id="main" class="page" tabindex="-1" data-view="{{.View}}" data-stream="{{.Stream}}">
 {{if eq .View "datasets"}}{{template "view-heading" .Heading}}
+{{template "storage-summary" .Storage}}
 {{template "dataset-filters" .Filters}}{{template "record-location"}}
 <section id="datasets" aria-labelledby="view-title">
 <div class="table-wrap"><table class="records" aria-labelledby="view-title" data-records="datasets">{{template "dataset-head"}}
@@ -20,6 +21,7 @@
 <div class="idle"><span class="idle-icon" aria-hidden="true">✓</span>No backup or restore operations in progress.</div>
 </div></section>
 {{template "attention" .Attention}}
+{{template "storage-attention" .Storage}}
 {{end}}
 </main>
 </body>

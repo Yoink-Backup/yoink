@@ -6,6 +6,7 @@ import (
 	"sort"
 
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -52,8 +53,54 @@ type DataSet struct {
 	// Schedule is a procedure-bound DataSet's next backup and restore test with their tier rules, and the slot that
 	// waits for or was skipped because of an unfinished run, as the coordinator's scheduler recorded them.
 	Schedule api.ScheduleStatus `json:"schedule,omitzero"`
+	// Storage is what the repositories hold of the data set and the storage quotas that apply to it, as the
+	// coordinator recorded them; nil while it recorded none.
+	Storage *Storage `json:"storage,omitempty"`
+	// Quota is the data set's own storage quota as it declares it (spec.quota): a quantity, "" for none.
+	Quota string `json:"quota,omitempty"`
+	// External marks a data set whose points the platform did not make (spec.points External).
+	External bool `json:"external,omitempty"`
 	// Conditions are every condition the DataSet's status reports, verbatim, in its order.
 	Conditions []NamedCondition `json:"-"`
+}
+
+// Storage is a DataSet's status.storage: the bytes the platform's repositories hold of it (all copies at all sites, as
+// stored), what its newest point captured, the stored bytes expected once as much expires as is written, the bytes per
+// place, the quotas that apply (per level the most restrictive, the binding one marked) and why its captures are
+// refused, if they are.
+type Storage struct {
+	Measured       *metav1.Time      `json:"measured,omitempty"`
+	StoredBytes    int64             `json:"storedBytes"`
+	LogicalBytes   int64             `json:"logicalBytes,omitempty"`
+	ProjectedBytes int64             `json:"projectedBytes"`
+	Locations      []StorageLocation `json:"locations,omitempty"`
+	Quotas         []StorageQuota    `json:"quotas,omitempty"`
+	CaptureRefused string            `json:"captureRefused,omitempty"`
+}
+
+// StorageLocation is what one place holds of a data set: a site and one of its repositories (class Sealed), or where
+// points the platform did not make lie (class External), which count toward no quota.
+type StorageLocation struct {
+	Name           string       `json:"name"`
+	Repository     string       `json:"repository,omitempty"`
+	Class          string       `json:"class,omitempty"`
+	StoredBytes    int64        `json:"storedBytes"`
+	LogicalBytes   int64        `json:"logicalBytes,omitempty"`
+	ProjectedBytes int64        `json:"projectedBytes,omitempty"`
+	Measured       *metav1.Time `json:"measured,omitempty"`
+}
+
+// StorageQuota is one quota that applies to a data set, with its scope's use: the cluster's, the namespace's or the
+// data set's own (Level), the BackupQuota's name, and whether it binds.
+type StorageQuota struct {
+	Level          string `json:"level"`
+	Name           string `json:"name,omitempty"`
+	LimitBytes     int64  `json:"limitBytes"`
+	UsedBytes      int64  `json:"usedBytes"`
+	ProjectedBytes int64  `json:"projectedBytes"`
+	Enforcement    string `json:"enforcement"`
+	State          string `json:"state"`
+	Binding        bool   `json:"binding,omitempty"`
 }
 
 // NamedCondition is one condition of an object's status as it reports it.
@@ -198,6 +245,10 @@ func DataSetView(o *unstructured.Unstructured) (DataSet, bool, error) {
 		Subject   ResourceRef            `json:"subjectRef"`
 		Procedure *ResourceRef           `json:"procedureRef"`
 		Inputs    map[string]ResourceRef `json:"inputs"`
+		Points    string                 `json:"points"`
+		Quota     *struct {
+			StoredBytes resource.Quantity `json:"storedBytes"`
+		} `json:"quota"`
 	}
 	if err := api.Decode(o.Object, &spec, "spec"); err != nil {
 		return DataSet{}, false, err
@@ -213,13 +264,17 @@ func DataSetView(o *unstructured.Unstructured) (DataSet, bool, error) {
 			Policy     string `json:"policy"`
 			Tier       string `json:"tier"`
 		} `json:"enrollment"`
+		Storage *Storage `json:"storage"`
 	}
 	if err := api.Decode(o.Object, &observed, "status"); err != nil {
 		return DataSet{}, false, err
 	}
 	b := &ProcedureBinding{Subject: spec.Subject, Procedure: *spec.Procedure, Inputs: spec.Inputs, State: "Pending"}
 	d := DataSet{UID: string(o.GetUID()), Generation: o.GetGeneration(), Created: o.GetCreationTimestamp(), Namespace: o.GetNamespace(), Name: o.GetName(), Binding: b,
-		Schedule: observed.ScheduleStatus}
+		Schedule: observed.ScheduleStatus, Storage: observed.Storage, External: spec.Points == "External"}
+	if spec.Quota != nil {
+		d.Quota = spec.Quota.StoredBytes.String()
+	}
 	if e := observed.Enrollment; e != nil && e.Generation == o.GetGeneration() && e.State != "" {
 		b.State, b.Policy, d.Tier = e.State, e.Policy, e.Tier
 	}

@@ -62,10 +62,11 @@
 <th scope="col">Next backup</th>
 <th scope="col">Last restore test</th>
 <th scope="col" data-sort="point"><button type="button">Newest point</button></th>
+<th scope="col" data-sort="stored"><button type="button">Stored</button></th>
 </tr></thead>{{end}}
 
 {{define "dataset-record"}}{{$state := .State}}{{$id := printf "%s/%s" .Namespace .Name}}{{if .Fleet}}{{$id = printf "%s/%s" .Cluster $id}}{{end}}<tbody id="dataset-{{$id}}" data-record data-subject="{{.Namespace}}/{{.Name}}" data-uid="{{.UID}}" data-status="{{.Statuses}}" data-health="{{.Health.Keys}}" data-tier="{{upper .Tier}}" data-kind="{{.KindWords}}"
- data-sort-health="{{.Health.Rank}}" data-sort-name="{{.Namespace}}/{{.Name}}" data-sort-cluster="{{.Cluster}}" data-sort-tier="{{upper .Tier}}" data-sort-backup="{{with .LastBackupRun}}{{unix (ref .When)}}{{else}}0{{end}}" data-sort-point="{{unix .NewestAt}}"{{if .Fleet}} data-cluster="{{.Cluster}}"{{end}}>
+ data-sort-health="{{.Health.Rank}}" data-sort-name="{{.Namespace}}/{{.Name}}" data-sort-cluster="{{.Cluster}}" data-sort-tier="{{upper .Tier}}" data-sort-backup="{{with .LastBackupRun}}{{unix (ref .When)}}{{else}}0{{end}}" data-sort-point="{{unix .NewestAt}}" data-sort-stored="{{.StoredBytes}}"{{if .Fleet}} data-cluster="{{.Cluster}}"{{end}}>
 <tr class="record-row{{if eq .Health.Rank 0}} problem fail{{else if eq .Health.Rank 1}} problem warn{{end}}">
 <th scope="row"{{if .UID}} id="source-{{.UID}}"{{end}}><span class="record-name"><a href="{{.Page}}">{{.Name}}</a><small class="reason">{{.KindWords}} · {{.Namespace}}{{if .Fleet}} · {{.Cluster}}{{end}}</small></span></th>
 <td data-label="State"><span class="badge {{$state.Tone}}" title="{{$state.Sentence}}">{{$state.Label}}</span></td>
@@ -74,5 +75,39 @@
 <td data-label="Next backup">{{with .Schedule.WaitingSlot}}<span class="warn tone-text">Waits for <a href="{{$.RunHref .BlockedBy}}">{{.BlockedBy}}</a></span>{{else}}{{with .NextBackupAt}}{{template "ago" .}}{{else}}<span class="muted">{{if not .Binding}}Set by its CronJob{{else if ne .Binding.State "Registered"}}None: not registered{{else}}Not known: the tier cannot be read{{end}}</span>{{end}}{{end}}</td>
 <td data-label="Last restore test">{{with .LastTestRun}}<a href="{{.Href}}"><span class="badge {{.Tone}}" data-progress="Restore test">{{.State}}</span></a> <span class="age">{{template "ago" .StartedAt}}</span>{{else}}<span class="muted">None yet</span>{{end}}</td>
 <td data-label="Newest point">{{with .NewestAt}}{{template "ago" .}}{{with $.NewestSize}} <small>· {{.}}</small>{{end}}{{else}}<span class="muted">None yet</span>{{end}}</td>
+<td data-label="Stored">{{with .Stored}}{{.}}{{else}}<span class="muted">Not measured yet</span>{{end}}{{with .BindingQuota}} <span class="badge {{.Tone}}" title="{{.Title}}: {{.Used}} of {{.Limit}}. {{.Means}}">Quota {{.Share}}</span>{{end}}</td>
 </tr>
 </tbody>{{end}}
+
+{{/* Storage quotas as bars: whose each is, its scope's use of its limit, and what its state means. A bar has a tone
+     only when a person should act: nearly full or projected over its limit (warn), exceeded (fail). */}}
+{{define "quota-bars"}}<ul class="quotas">{{range .}}<li class="quota {{.Tone}}"{{if .Binding}} data-binding{{end}}>
+<div class="quota-head"><strong>{{.Title}}</strong>{{if .Binding}} <span class="binding">binds</span>{{end}}{{if ne .Tone "off"}} <span class="badge {{.Tone}}">{{.State}}</span>{{end}}<span class="quota-use">{{.Used}} of {{.Limit}} · {{.Share}}</span></div>
+<progress max="100" value="{{.Percent}}" aria-label="{{.Title}}: {{.Used}} of {{.Limit}} stored">{{.Share}}</progress>
+<small class="reason">Counts {{.Scope}}.{{with .Means}} {{.}}{{end}}{{if .Refuses}}{{if not .Refusing}}{{if ne .State "Nearly full"}} At its limit it refuses new backups.{{end}}{{end}}{{end}}</small></li>{{end}}</ul>{{end}}
+
+{{/* The bytes per site and repository, each site with its sum; points the platform did not make apart. */}}
+{{define "storage-places"}}<div class="table-wrap"><table class="records storage-places"><thead><tr><th scope="col">Location</th><th scope="col">Repository</th><th scope="col">Stored</th><th scope="col">Projected</th></tr></thead><tbody>
+{{range $site := .}}{{range $i, $p := $site.Places}}<tr class="record-row"><th scope="row">{{if $site.External}}External · {{end}}{{$site.Site}}{{if not $i}}{{if gt (len $site.Places) 1}}<small class="reason">{{$site.Stored}} in all</small>{{end}}{{end}}</th>
+<td data-label="Repository">{{if $site.External}}<span class="gap-inline">Not the platform's: observed only, counts toward no quota</span>{{else}}<code>{{$p.Repository}}</code>{{end}}</td>
+<td data-label="Stored">{{$p.Stored}}</td><td data-label="Projected">{{if $site.External}}<span class="gap-inline">Not projected</span>{{else}}{{$p.Projected}}{{end}}</td></tr>{{end}}{{end}}
+</tbody></table></div>{{end}}
+
+{{/* On an overview, only the storage a person should look at: the quotas that are nearly full, exceeded or projected to
+     be, and sizes nobody measures. Nothing while every quota is within its limit. */}}
+{{define "storage-attention"}}<div class="storage-summaries">{{range .}}{{if .NeedsAction}}<section class="card storage-attention" data-storage="{{.Cluster}}" aria-label="Storage quotas of {{.Cluster}}"><h2>Storage quotas · {{.Cluster}}</h2>
+{{if .Stale}}<p class="banner warn">The sizes were last measured {{template "ago" .Oldest}}: the platform cannot list a repository, so they and the quotas show an earlier state.</p>{{end}}
+{{with .Attention}}{{template "quota-bars" .}}{{end}}
+<p class="note">{{.Stored}} stored in all. <a href="{{.List}}">The cluster's data sets with their storage per location</a></p></section>{{end}}{{end}}</div>{{end}}
+
+{{/* What a list's data sets hold, per cluster: the sum, the bytes per site and repository and the quotas of the list's
+     scope. It opens by itself when a quota or the measurement needs a person. The summaries share one container, so that
+     a cluster that leaves the list leaves the page's other parts where they are for a live update. */}}
+{{define "storage-summary"}}<div class="storage-summaries">{{range .}}<details class="card storage-summary" data-key="storage-{{.Cluster}}" data-storage="{{.Cluster}}"{{if .NeedsAction}} open{{end}}>
+<summary>Storage · {{.Cluster}} <span class="storage-total">{{if .DataSets}}{{.Stored}} stored{{else}}Not measured yet{{end}}</span>{{range .Quotas}}{{if ne .Tone "off"}} <span class="badge {{.Tone}}">{{.Title}}: {{.State}}</span>{{end}}{{end}}</summary>
+{{if .DataSets}}<p class="note">{{.Stored}} in the platform's repositories, all copies at all sites, of {{.DataSets}} data set{{if ne .DataSets 1}}s{{end}}{{if .Unmeasured}} ({{.Unmeasured}} more not measured yet){{end}}; {{.Projected}} expected once as much expires as is written.{{with .External}} {{.}} more lie in points the platform observes but did not make.{{end}}</p>
+{{if .Stale}}<p class="banner warn">These sizes were last measured {{template "ago" .Oldest}}: the platform cannot list a repository, so they and the quotas show an earlier state.</p>{{end}}
+{{template "storage-places" .Sites}}
+{{if .Quotas}}{{template "quota-bars" .Quotas}}{{else if .Unlimited}}<p class="note">No storage quota applies to these data sets: they may store without limit.</p>{{else}}<p class="note">Every quota that applies here is within its limit; each data set's page shows its own.</p>{{end}}
+{{else}}<p class="gap">The platform has recorded no sizes for these data sets yet{{if .Unmeasured}} ({{.Unmeasured}} data set{{if ne .Unmeasured 1}}s{{end}}){{end}}.</p>{{end}}
+</details>{{end}}</div>{{end}}

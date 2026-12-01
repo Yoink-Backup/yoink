@@ -44,9 +44,11 @@ def test_a_data_sets_points_are_a_tab_of_its_page(page: Page, console: Console) 
     expect(rows).to_have_count(2)
     newest = rows.first
     expect(newest.locator("th a")).to_have_attribute("href", NEWEST)
-    expect(newest.locator("td[data-label=Data]")).to_have_text("7.3 GB")
-    expect(newest.locator("td[data-label=Index]")).to_have_text("5.2 MB")
+    # what it captured, what the repositories hold for it in all copies, and each copy's share
+    expect(newest.locator("td[data-label=Captured]")).to_have_text("7.3 GB")
+    expect(newest.locator("td[data-label=Stored]")).to_have_text("7.8 GB")
     expect(newest.locator("td[data-label=Copies]")).to_contain_text("region-a")
+    expect(newest.locator("td[data-label=Copies] li").first).to_contain_text("3.9 GB stored")
     locked = shown(newest_point["copies"][0]["lockedUntil"], "%-d %b %Y")
     expect(newest.locator("td[data-label=Copies]")).to_contain_text("locked until " + locked)
     expect(newest.locator("td[data-label='Made by'] a")).to_have_attribute(

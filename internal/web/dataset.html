@@ -26,6 +26,7 @@
 {{else}}{{if .RunningBackup}}The slot after the running backup gets its backup once that one has finished: the schedule starts none while one runs.
 {{else}}{{with .NextBackup}}{{template "when" .}}<p class="why"><b>Why then:</b> tier {{$.TierWords}} backs up {{$.Every}}, at fixed slots counted from midnight UTC.</p>{{else}}<span class="gap-inline">{{if ne $d.Binding.State "Registered"}}None: the platform schedules no backup of a data set that is not registered.{{else}}Tier {{$.TierWords}} cannot be read with your sign-in, so when the next backup is due is not shown.{{end}}</span>{{end}}{{end}}{{end}}
 {{with $d.Schedule.WaitingSlot}}<p class="waiting warn tone-text">The backup of the slot of {{.Slot.UTC.Format "2 Jan 15:04"}} UTC waits for <a href="{{$.RunHref .BlockedBy}}">{{.BlockedBy}}</a>, which has not finished; it starts once that one ends.</p>{{end}}
+{{with $d.Schedule.RefusedBackup}}<p class="refused fail tone-text">The backup of the slot of {{.Slot.UTC.Format "2 Jan 15:04"}} UTC did not start ({{.Class}}): {{.Message}}</p>{{end}}
 {{with $d.Schedule.SkippedSlot}}<p class="skipped warn tone-text">The slot of {{.Slot.UTC.Format "2 Jan 15:04"}} UTC passed without a backup: <a href="{{$.RunHref .BlockedBy}}">{{.BlockedBy}}</a> had not finished.</p>{{end}}</dd>
 <dt>Newest point</dt><dd>{{with $d.Procedure.Sealed}}{{if and .Point .Point.Run .Finished}}<a href="{{$d.Page}}/points/{{.Point.Run}}">Point of {{.Finished.UTC.Format "2 Jan 2006 15:04"}} UTC</a>{{else}}Sealed {{template "ago" .Finished}}{{end}}<small class="reason">made by <a href="{{$.RunHref .Name}}">{{.Name}}</a>{{with .Point}}, {{bytes .Bytes}}{{end}}, sealed {{template "ago" .Finished}}</small><small class="reason"><a href="{{$.TabHref "points"}}">Every recovery point and where its copies lie</a></small>{{else}}None yet: the first complete backup makes one.{{end}}</dd>
 </dl></section>
@@ -38,8 +39,29 @@
 {{with $d.Schedule.RefusedRestoreTest}}<p class="refused warn tone-text">The restore test of the slot of {{.Slot.UTC.Format "2 Jan 15:04"}} UTC did not start: the cluster refused to create it ({{.Class}}){{with .Rule}}, rule {{.}} of its tier{{end}}. The refusal said: {{.Message}} {{with explain .Class}}{{.Action}}{{end}}</p>{{end}}</dd>
 </dl></section>
 </div>
+{{template "dataset-storage" $d.StorageView}}
 {{with .Restore}}<section class="card" id="restore" aria-labelledby="restore-title"><h2 id="restore-title">Restore</h2>
 <p class="hint">Each opens its form, where you pick the recovery point.</p>{{template "restore-choices" .}}</section>{{end}}{{end}}
+
+{{/* What the repositories hold of the data set, per site and repository, and the storage quotas that apply to it with
+     the one that binds. */}}
+{{define "dataset-storage"}}<section class="card" id="storage" aria-labelledby="storage-title"><h2 id="storage-title">Storage</h2>
+{{if not .Recorded}}<p class="gap">The platform has recorded no sizes for this data set yet: it measures the repositories every few minutes.</p>
+{{else}}{{if .Stale}}<p class="banner warn">These sizes were last measured {{template "ago" .Measured}}: the platform cannot list a repository, so they and the quotas show an earlier state, and no quota refuses a backup on them.</p>{{end}}
+<dl class="kv">
+<dt>Stored</dt><dd>{{.Stored}}<small class="reason"> in the platform's repositories, all copies at all sites, compressed and encrypted</small></dd>
+{{with .External}}<dt>External</dt><dd>{{.}}<small class="reason"> in points the platform observes but did not make; they count toward no quota</small></dd>{{end}}
+<dt>Newest point</dt><dd>{{with .Captured}}{{.}}<small class="reason"> captured, before compression and encryption</small>{{else}}<span class="gap-inline">No complete point measured yet</span>{{end}}</dd>
+<dt>Projected</dt><dd>{{.Projected}}<small class="reason"> once as much expires as is written, from its recent growth and its repositories' locks</small></dd>
+<dt>Measured</dt><dd>{{with .Measured}}{{template "ago" .}}{{else}}<span class="gap-inline">Not recorded</span>{{end}}</dd>
+</dl>
+{{if .Sites}}{{template "storage-places" .Sites}}{{end}}
+<h3 id="quota-title">Quota</h3>
+{{if .Quotas}}<p class="hint">Every quota below applies at once. The one with the least room left binds.</p>{{template "quota-bars" .Quotas}}
+{{with .OwnCapped}}<p class="note">Its own quota is larger than the namespace's {{.}}, so it allows nothing beyond the namespace's.</p>{{end}}
+{{else if .ExternalOnly}}<p class="note">Quotas count only what the platform's own repositories hold. This data set's points are someone else's, so no quota applies to it.</p>
+{{else}}<p class="note">No storage quota applies: this data set may store without limit.</p>{{end}}
+{{end}}</section>{{end}}
 
 {{/* One run on the summary: its outcome, when it started and why. */}}
 {{define "dataset-run"}}{{$r := .Run}}<a href="{{$r.Href}}"><span class="badge {{$r.Tone}}">{{$r.State}}</span></a> {{template "when" $r.StartedAt}}

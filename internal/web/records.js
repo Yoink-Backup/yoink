@@ -70,9 +70,9 @@
   function compare(a, b) {
     const field = "sort" + sort.key[0].toUpperCase() + sort.key.slice(1);
     const x = a.dataset[field] ?? "", y = b.dataset[field] ?? "";
-    const numeric = sort.key === "health" || sort.key === "backup" || sort.key === "point";
+    const numeric = sort.key === "health" || sort.key === "backup" || sort.key === "point" || sort.key === "stored";
     let order = numeric ? Number(x) - Number(y) : x.localeCompare(y);
-    if (sort.key === "backup" || sort.key === "point") order = -order; // newest first when ascending by recency
+    if (sort.key === "backup" || sort.key === "point" || sort.key === "stored") order = -order; // newest, or largest, first when ascending
     if (!order) order = (Number(a.dataset.sortHealth) - Number(b.dataset.sortHealth)) || (a.dataset.sortCluster ?? "").localeCompare(b.dataset.sortCluster ?? "") || a.dataset.sortName.localeCompare(b.dataset.sortName);
     return sort.direction === "ascending" ? order : -order;
   }

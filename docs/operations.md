@@ -119,6 +119,7 @@ When a quota is exceeded:
 | `yoink status --cluster <cluster> [--namespace <ns>]` | JSON inventory of DataSets and retained Restores |
 | `kubectl get backups,restores -n <namespace>` | Runs with their phase |
 | The console (`yoink web`), **Runs** | Every backup, restore test and restore, why it started, its steps and their logs |
+| The console, **Data sets** and a data set's page | What each data set, namespace and cluster stores per site and repository, and its storage quotas with the one that binds |
 | `kubectl get steplogs -n <namespace>` | Kept step logs, if you may read the namespace's Pod logs |
 | The reader's metrics | Age of the newest point per site, copies against the plan, lock findings, restore test results, stored and logical bytes per site and repository |
 
