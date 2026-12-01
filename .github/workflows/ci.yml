@@ -176,6 +176,8 @@ jobs:
     env:
       YOINK_SWITCHOVER_E2E: "1"
       YOINK_ENGINE: docker
+      # a failed scenario keeps its runs' journals and step logs here, which the job uploads
+      YOINK_E2E_ARTIFACTS: ${{ github.workspace }}/.cache/switchover-e2e
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -197,6 +199,14 @@ jobs:
       - name: the switchover's scenarios
         if: steps.paths.outputs.run == 'true'
         run: go test -count=1 -v -timeout 20m ./internal/switchover/e2e/
+      - name: the failed scenarios' journals and step logs
+        if: failure() && steps.paths.outputs.run == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: switchover-e2e-runs
+          path: .cache/switchover-e2e
+          retention-days: 5
+          if-no-files-found: ignore
 
   # the store drivers against their backends' emulators (internal/store/storetest): the runner's docker pulls each by
   # digest; the emulators enforce no retention lock, which the reader checks on the real backends

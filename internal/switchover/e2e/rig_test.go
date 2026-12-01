@@ -13,7 +13,8 @@
 //
 // It runs privileged containers and pulls every image by digest, so it runs only with YOINK_SWITCHOVER_E2E=1 (the
 // pipeline's switchover-e2e job) and a container engine that runs privileged containers with every cgroup controller
-// (docker, or podman as root); YOINK_ENGINE names it.
+// (docker, or podman as root); YOINK_ENGINE names it. With YOINK_E2E_ARTIFACTS a failed scenario keeps its runs'
+// journals and step logs in that directory, which the pipeline uploads.
 package e2e_test
 
 import (
@@ -67,6 +68,7 @@ func newLab(t *testing.T) *lab {
 		t.Fatal(err)
 	}
 	l := &lab{t: t, engine: engine, dir: t.TempDir()}
+	keepOnFailure(t, l.dir)
 	l.network = "yoink-sw-" + randomSuffix()
 	l.run("network", "create", l.network)
 	t.Cleanup(func() { _ = exec.Command(engine.Program, "network", "rm", "-f", l.network).Run() })
