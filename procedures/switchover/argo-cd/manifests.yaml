@@ -602,8 +602,13 @@ spec:
             return None
 
 
+        def prunes(r: dict[str, Any]) -> bool:
+            """Whether a sync would prune the resource: Argo CD also flags a finished hook, which only its delete policy removes."""
+            return bool(r.get("requiresPruning")) and not r.get("hook")
+
+
         def pruning(app: dict[str, Any]) -> list[str]:
-            return [resource_name(r) for r in (app.get("status") or {}).get("resources") or [] if r.get("requiresPruning")]
+            return [resource_name(r) for r in (app.get("status") or {}).get("resources") or [] if prunes(r)]
 
 
         def resource_name(r: dict[str, Any]) -> str:
@@ -712,7 +717,7 @@ spec:
 
         def change(app: dict[str, Any], r: dict[str, Any], protection: Protection) -> str | None:
             """What a sync would do to a resource that destroys it or makes it anew, None for anything else."""
-            if r.get("requiresPruning"):
+            if prunes(r):
                 return "pruned"
             if r.get("status") != "OutOfSync":
                 return None
