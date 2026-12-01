@@ -1,8 +1,19 @@
 package web
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	authorizationv1 "k8s.io/api/authorization/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+
+	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/statusview"
 )
 
 func TestTheCopyableCommandsQuoteWhatTheyCarry(t *testing.T) {
@@ -19,5 +30,73 @@ func TestTheCopyableCommandsQuoteWhatTheyCarry(t *testing.T) {
 	yaml := toYAML(map[string]any{"spec": map[string]any{"reason": hostile}}, "")
 	if strings.Count(yaml, "\n") != 2 || !strings.Contains(yaml, `"x\nEOF\nrm -rf / ;$(id)"`) {
 		t.Errorf("a YAML value stays on its line: %q", yaml)
+	}
+}
+
+// A restore's form offers what the cluster's admission admits: admission refuses a person's Restore of a store they may
+// not update, and a separate copy without the right to create a store of its kind, so the form asks the cluster for
+// those rights too and says which of them the person lacks.
+func TestARestoresFormAsksForTheStoreRightsAdmissionRequires(t *testing.T) {
+	granted := map[string]bool{}
+	cluster := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/apis/stores.example.com/v1":
+			_ = json.NewEncoder(w).Encode(metav1.APIResourceList{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "APIResourceList"}, GroupVersion: "stores.example.com/v1",
+				APIResources: []metav1.APIResource{{Name: "databases", Kind: "Database", Namespaced: true}, {Name: "databases/status", Kind: "Database", Namespaced: true}}})
+		case "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews":
+			var review authorizationv1.SelfSubjectAccessReview
+			if err := json.NewDecoder(r.Body).Decode(&review); err != nil || review.Spec.ResourceAttributes == nil {
+				t.Errorf("an access review the console sent: %v", err)
+				return
+			}
+			attrs := review.Spec.ResourceAttributes
+			if attrs.Namespace != "shop" || (attrs.Verb == "update") != (attrs.Name == "orders") {
+				t.Errorf("an access review of %+v", attrs)
+			}
+			review.Status.Allowed = granted[attrs.Verb+" "+attrs.Resource]
+			_ = json.NewEncoder(w).Encode(review)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer cluster.Close()
+	core, err := kubernetes.NewForConfig(&rest.Config{Host: cluster.URL, ContentConfig: rest.ContentConfig{ContentType: "application/json"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := statusview.DataSet{Namespace: "shop", Name: "orders", Binding: &statusview.ProcedureBinding{State: "Registered",
+		Subject: statusview.ResourceRef{APIVersion: "stores.example.com/v1", Kind: "Database", Name: "orders"}}}
+	jobs := Jobs{Enabled: true, Origin: "https://console.example", Holders: RightHolders{"create restores." + api.Group: "backup-operators", "update databases.stores.example.com": "store-owners"}}
+	const update, create = "update databases/orders in namespace shop (its store)", "create databases in namespace shop (the copy's store)"
+	for _, tc := range []struct {
+		grant                  string
+		test, beside           bool
+		lacksTest, lacksBeside string
+		holderTest             string
+	}{
+		// nothing: every right is missing, so none is singled out
+		{"", false, false, "", "", ""},
+		// the right to create Restores alone is not the right to restore
+		{"create restores", false, false, update, update + ", and " + create, "store-owners"},
+		{"update databases", true, false, "", create, ""},
+		{"create databases", true, true, "", "", ""},
+	} {
+		if tc.grant != "" {
+			granted[tc.grant] = true
+		}
+		rights := actionRights(t.Context(), core, jobs, set)
+		test, beside := rights[doTest], rights[doBeside]
+		if test.May() != tc.test || beside.May() != tc.beside || test.Lacks != tc.lacksTest || beside.Lacks != tc.lacksBeside || (!tc.test && tc.grant != "" && test.Holder != tc.holderTest) {
+			t.Errorf("granted up to %q: a restore test %+v, a separate copy %+v", tc.grant, test, beside)
+		}
+		if want := "create restores in namespace shop, and " + update; test.Needs != want || beside.Needs != want+", and "+create {
+			t.Errorf("the rights the forms name: %q and %q", test.Needs, beside.Needs)
+		}
+	}
+	// a store whose kind the cluster does not serve to the person is one they may not change
+	set.Binding.Subject.APIVersion = "gone.example.com/v1"
+	if rights := actionRights(t.Context(), core, jobs, set); rights[doTest].May() || rights[doTest].Lacks != "update the store Database orders" {
+		t.Errorf("a store of a kind the cluster does not serve: %+v", rights[doTest])
 	}
 }

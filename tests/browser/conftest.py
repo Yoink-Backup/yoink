@@ -35,16 +35,30 @@ OPERATOR = "operator-token"
 KEYCLOAK_ONLY = "idp-token"
 # an operator whose role reads DataSets and Restores but neither Backups nor BackupTiers
 NO_BACKUPS = "no-backups-token"
-# a backup operator, who may also start backups and restore tests
+# a backup operator, who may also start backups and restores: they may create Backups and Restores, and update and
+# create the stores a restore is of, which the cluster's admission asks of whoever restores
 BACKUP_OPERATOR = "backup-operator-token"
+# a person who may create Backups and Restores but has no right on the stores: admission refuses their restores
+RUN_CREATOR = "run-creator-token"
+# a person who may also update the stores, but create none: a restore test, yet no separate copy
+STORE_UPDATER = "store-updater-token"
+STORES = frozenset({"postgresqldatabases", "externalsecrets"})
 TOKENS: dict[str, frozenset[str] | None] = {
     OPERATOR: None,
     KEYCLOAK_ONLY: frozenset({"idp"}),
     NO_BACKUPS: None,
     BACKUP_OPERATOR: None,
+    RUN_CREATOR: None,
+    STORE_UPDATER: None,
 }
 DENIED = {NO_BACKUPS: frozenset({"backups", "backuptiers"})}
-CREATORS = {BACKUP_OPERATOR: frozenset({"backups", "restores"})}
+CREATORS = {
+    BACKUP_OPERATOR: frozenset({"backups", "restores"}) | STORES,
+    RUN_CREATOR: frozenset({"backups", "restores"}),
+    STORE_UPDATER: frozenset({"backups", "restores"}),
+}
+# who may update a store without the right to create one
+UPDATERS = {STORE_UPDATER: STORES}
 # the origin the console accepts job forms from (--job-origin); the tests' browser sends it (see submitting)
 JOB_ORIGIN = "https://yoink.test"
 # who holds the rights the actions need, as the chart mounts it (web.rightHolders)
@@ -119,7 +133,10 @@ def binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
 @pytest.fixture
 def console(binary: Path, tmp_path: Path) -> Iterator[Console]:
     """A fresh console per test, so that a test's changes to the fake clusters never reach another test."""
-    clusters = {name: Cluster.load(FIXTURES / f"{name}.json", TOKENS, DENIED, creators=CREATORS) for name in ("east", "west")}
+    clusters = {
+        name: Cluster.load(FIXTURES / f"{name}.json", TOKENS, DENIED, creators=CREATORS, updaters=UPDATERS)
+        for name in ("east", "west")
+    }
     with FakeKube(clusters["east"]) as east, FakeKube(clusters["west"]) as west:
         fleet = [
             # the kubeconfig context people name east by, which the commands to copy use; west keeps its name

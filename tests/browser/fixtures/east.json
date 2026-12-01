@@ -87,6 +87,32 @@
    },
    "status": {
     "phase": "Succeeded",
+    "steps": [
+     {
+      "name": "fetch",
+      "state": "Succeeded",
+      "started": "2026-11-26T16:04:05Z",
+      "finished": "2026-11-26T16:04:21Z"
+     },
+     {
+      "name": "target",
+      "state": "Succeeded",
+      "started": "2026-11-26T16:04:21Z",
+      "finished": "2026-11-26T16:04:40Z"
+     },
+     {
+      "name": "restore-1",
+      "state": "Succeeded",
+      "started": "2026-11-26T16:04:41Z",
+      "finished": "2026-11-26T16:05:58Z"
+     },
+     {
+      "name": "verify-1",
+      "state": "Succeeded",
+      "started": "2026-11-26T16:05:59Z",
+      "finished": "2026-11-26T16:06:20Z"
+     }
+    ],
     "conditions": [
      {
       "type": "Succeeded",
@@ -185,6 +211,32 @@
    },
    "status": {
     "phase": "Succeeded",
+    "steps": [
+     {
+      "name": "fetch",
+      "state": "Succeeded",
+      "started": "2026-11-25T21:40:05Z",
+      "finished": "2026-11-25T21:40:21Z"
+     },
+     {
+      "name": "target",
+      "state": "Succeeded",
+      "started": "2026-11-25T21:40:21Z",
+      "finished": "2026-11-25T21:40:40Z"
+     },
+     {
+      "name": "restore-1",
+      "state": "Succeeded",
+      "started": "2026-11-25T21:40:41Z",
+      "finished": "2026-11-25T21:41:58Z"
+     },
+     {
+      "name": "verify-1",
+      "state": "Succeeded",
+      "started": "2026-11-25T21:41:59Z",
+      "finished": "2026-11-25T21:42:20Z"
+     }
+    ],
     "conditions": [
      {
       "type": "Succeeded",
@@ -266,10 +318,10 @@
    "status": {
     "phase": "Succeeded",
     "startedAt": "2026-11-27T07:56:30Z",
-    "finishedAt": "2026-11-27T07:56:30Z",
+    "finishedAt": "2026-11-27T07:57:17Z",
     "point": {
      "id": "sha256:920220c31f9cbbe46ea3019a17a5fac99c39e09b797e8a413bae119befdbd135",
-     "run": "earlier",
+     "run": "20261127t075717z",
      "bytes": 1000
     }
    }
@@ -305,6 +357,32 @@
    },
    "status": {
     "phase": "Succeeded",
+    "steps": [
+     {
+      "name": "fetch",
+      "state": "Succeeded",
+      "started": "2026-11-26T16:23:05Z",
+      "finished": "2026-11-26T16:23:21Z"
+     },
+     {
+      "name": "target",
+      "state": "Succeeded",
+      "started": "2026-11-26T16:23:21Z",
+      "finished": "2026-11-26T16:23:40Z"
+     },
+     {
+      "name": "restore-1",
+      "state": "Succeeded",
+      "started": "2026-11-26T16:23:41Z",
+      "finished": "2026-11-26T16:24:58Z"
+     },
+     {
+      "name": "verify-1",
+      "state": "Succeeded",
+      "started": "2026-11-26T16:24:59Z",
+      "finished": "2026-11-26T16:25:20Z"
+     }
+    ],
     "conditions": [
      {
       "type": "Succeeded",
@@ -384,10 +462,10 @@
    "status": {
     "phase": "Succeeded",
     "startedAt": "2026-11-27T08:24:04Z",
-    "finishedAt": "2026-11-27T08:24:04Z",
+    "finishedAt": "2026-11-27T08:24:51Z",
     "point": {
      "id": "sha256:cf01702be937a54a74be5426b3e3219dff747228fea1490c094e911b5bf1c840",
-     "run": "earlier",
+     "run": "20261127t075717z",
      "bytes": 1000
     }
    }
@@ -423,6 +501,32 @@
    },
    "status": {
     "phase": "Succeeded",
+    "steps": [
+     {
+      "name": "fetch",
+      "state": "Succeeded",
+      "started": "2026-11-26T20:00:05Z",
+      "finished": "2026-11-26T20:00:21Z"
+     },
+     {
+      "name": "target",
+      "state": "Succeeded",
+      "started": "2026-11-26T20:00:21Z",
+      "finished": "2026-11-26T20:00:40Z"
+     },
+     {
+      "name": "restore-1",
+      "state": "Succeeded",
+      "started": "2026-11-26T20:00:41Z",
+      "finished": "2026-11-26T20:01:58Z"
+     },
+     {
+      "name": "verify-1",
+      "state": "Succeeded",
+      "started": "2026-11-26T20:01:59Z",
+      "finished": "2026-11-26T20:02:20Z"
+     }
+    ],
     "conditions": [
      {
       "type": "Succeeded",
@@ -1493,7 +1597,8 @@
     "madeBy": {
      "kind": "Backup",
      "name": "payments-20261120t0800z"
-    }
+    },
+    "dataBytes": 7180000000
    }
   },
   {
@@ -1551,7 +1656,8 @@
     "madeBy": {
      "kind": "Backup",
      "name": "orders-20261127t1100z"
-    }
+    },
+    "dataBytes": 412000000
    }
   },
   {
@@ -1592,7 +1698,8 @@
       "state": "Visible",
       "lockedUntil": "2026-12-26T11:00:30Z"
      }
-    ]
+    ],
+    "dataBytes": 409000000
    }
   },
   {
@@ -1641,7 +1748,8 @@
       "kind": "PostgreSQLDatabase",
       "name": "carts-legacy"
      }
-    }
+    },
+    "dataBytes": 3400000
    }
   },
   {
@@ -1699,7 +1807,8 @@
     "madeBy": {
      "kind": "Backup",
      "name": "invoices-20261101t0200z"
-    }
+    },
+    "dataBytes": 96000000
    }
   },
   {

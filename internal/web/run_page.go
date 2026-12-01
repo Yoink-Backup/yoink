@@ -738,6 +738,11 @@ func (v *runPage) stop(ctx context.Context, client kubernetes.Interface, jobs Jo
 			// a stop is a patch of the run's spec, which admission lets a person make once
 			right = actionRight{Needs: "patch " + resource + " in namespace " + v.Run.Namespace, Holder: jobs.Holders["patch "+resource+"."+api.Group],
 				Allowed: mayAccess(ctx, client, authorizationv1.ResourceAttributes{Namespace: v.Run.Namespace, Verb: "patch", Group: api.Group, Resource: resource, Name: v.Run.Name})}
+			// whoever may restore a data set may stop its restore: admission asks for the store's update as well
+			if v.Run.Resource == "Restore" && v.Set != nil {
+				update, _ := storeRights(ctx, client, jobs.Holders, *v.Set)
+				right = allOf(right, update)
+			}
 		}
 		form := runStop(*v, right, here.Prefix(), page)
 		v.Stop = &actionButton{Label: "Stop", Href: page + "?do=" + doStop, May: !form.Disabled()}
