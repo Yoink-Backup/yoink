@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -119,6 +120,9 @@ func Report(m Mapping, work string, w io.Writer) error {
 	if m.Schedule != nil {
 		names = append(names, m.Schedule.From)
 	}
+	if m.Copies != nil && !slices.Contains(names, m.Copies.From) {
+		names = append(names, m.Copies.From)
+	}
 	for _, from := range names {
 		name, err := workFile(from)
 		if err != nil {
@@ -141,6 +145,8 @@ func Report(m Mapping, work string, w io.Writer) error {
 type reportLine struct {
 	Point    *Point    `json:"point,omitempty"`
 	Schedule *Schedule `json:"schedule,omitempty"`
+	// Found is a copy a listing holds.
+	Found *ListedCopy `json:"found,omitempty"`
 	// Copy and Failed are a run's report's (ReportRun).
 	Copy   *Copy        `json:"copy,omitempty"`
 	Failed *StepFailure `json:"failed,omitempty"`
@@ -158,6 +164,9 @@ func WriteReport(l Listing, w io.Writer) error {
 	}
 	for _, s := range l.Schedules {
 		lines = append(lines, reportLine{Schedule: &s})
+	}
+	for _, c := range l.Copies {
+		lines = append(lines, reportLine{Found: &c})
 	}
 	return writeLines(lines, w)
 }
@@ -197,6 +206,8 @@ func ReadReport(r io.Reader) (Listing, error) {
 			l.Points = append(l.Points, *v.Point)
 		case v.Schedule != nil:
 			l.Schedules = append(l.Schedules, *v.Schedule)
+		case v.Found != nil:
+			l.Copies = append(l.Copies, *v.Found)
 		default:
 			return false
 		}

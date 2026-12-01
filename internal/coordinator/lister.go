@@ -86,7 +86,7 @@ type Lister struct {
 	// Logs reads a container's log; nil reads it from the API server.
 	Logs func(ctx context.Context, namespace, pod, container string) (io.ReadCloser, error)
 
-	up, listed, removed, disabled, info, credential, unreleased *metrics.Family
+	up, listed, removed, disabled, info, credential, unreleased, public, publicSeconds *metrics.Family
 }
 
 // listPolicy is what the lister reads of an ExternalPointPolicy.
@@ -136,6 +136,7 @@ type listProcedure struct {
 		Restore []externalStep `json:"restore"`
 		Verify  []externalStep `json:"verify"`
 		Release []externalStep `json:"release"`
+		Close   []externalStep `json:"close"`
 	} `json:"actions"`
 	ExternalPoints *struct {
 		externalpoints.Mapping
@@ -203,27 +204,32 @@ func (l *Lister) serve(ctx context.Context) error {
 	return l.copies(ctx, sets.Items)
 }
 
-// ConditionCopyUnreleased is the DataSet condition that is True while a copy a restore of one of its external points
-// made may still exist at the points' maker: it costs money and holds data.
-const ConditionCopyUnreleased = "ExternalCopyUnreleased"
+// The DataSet conditions about the copies restores of its external points made.
+const (
+	// ConditionCopyUnreleased is True while a copy may still exist at the points' maker that should be gone: it costs
+	// money and holds data.
+	ConditionCopyUnreleased = "ExternalCopyUnreleased"
+	// ConditionCopyPublic is True while a copy is not shown reachable only privately: a copy of the store's data that
+	// anyone may reach.
+	ConditionCopyPublic = "ExternalCopyPublic"
+)
 
-// copies says, per External DataSet, how many of its Restores left a copy that is not released: as the DataSet's
-// condition and as a series.
+// copies says, per External DataSet, which copies its restores made are not dealt with: as the DataSet's conditions
+// and as series. It reads them from the DataSet's status.external.openCopies, which comes from the data set's ledger
+// in the journal and so outlives the Restores; a copy whose Restore is gone before it ended counts as not released. A copy a person
+// names in the DataSet's annotation AnnotationCopiesGone is recorded as confirmed gone and leaves the warnings,
+// unless its Restore still runs.
 func (l *Lister) copies(ctx context.Context, sets []unstructured.Unstructured) error {
 	restores, err := l.Platform.Resource(Restores).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return fmt.Errorf("list Restores: %w", err)
 	}
-	left := map[string][]string{}
+	running := map[string]bool{}
 	for i := range restores.Items {
-		r := &restores.Items[i]
-		why, _, _ := unstructured.NestedString(r.Object, "status", "external", "unreleased")
-		set, _, _ := unstructured.NestedString(r.Object, "spec", "dataSetRef", "name")
-		if why != "" && set != "" {
-			left[r.GetNamespace()+"/"+set] = append(left[r.GetNamespace()+"/"+set], r.GetName())
-		}
+		phase, _, _ := unstructured.NestedString(restores.Items[i].Object, "status", "phase")
+		running[string(restores.Items[i].GetUID())] = !api.RestoreFinished(phase)
 	}
-	values, labels := map[string]float64{}, map[string]map[string]string{}
+	unreleased, public, seconds, labels := map[string]float64{}, map[string]float64{}, map[string]float64{}, map[string]map[string]string{}
 	var errs []error
 	for i := range sets {
 		ds := &sets[i]
@@ -231,24 +237,74 @@ func (l *Lister) copies(ctx context.Context, sets []unstructured.Unstructured) e
 			continue
 		}
 		name := ds.GetNamespace() + "/" + ds.GetName()
-		values[name], labels[name] = float64(len(left[name])), map[string]string{"dataset": name}
-		want := map[string]any{"type": ConditionCopyUnreleased, "status": "False", "reason": "Released",
-			"message": "No restore of this data set's points left a copy at the points' maker.", "observedGeneration": ds.GetGeneration()}
-		if n := len(left[name]); n > 0 {
-			slices.Sort(left[name])
-			want["status"], want["reason"] = "True", "CopyLeft"
-			want["message"] = clip(fmt.Sprintf("%d restore(s) left a copy at the points' maker that is not released, which costs money and holds data: %s. "+
-				"Each Restore's status.external.unreleased says why; delete the Restore once the copy is gone.", n, strings.Join(left[name], ", ")))
-		} else if existing, _, _ := unstructured.NestedSlice(ds.Object, "status", "conditions"); !slices.ContainsFunc(existing, func(c any) bool {
-			m, ok := c.(map[string]any)
-			return ok && m["type"] == ConditionCopyUnreleased
-		}) {
-			continue // a data set that never had such a copy carries no condition for it
+		var st struct {
+			OpenCopies []ExternalCopy `json:"openCopies"`
 		}
-		errs = append(errs, setDataSetCondition(ctx, l.Platform, ds, want, l.Now()))
+		if raw, found, _ := unstructured.NestedMap(ds.Object, "status", "external"); found {
+			_ = api.Decode(map[string]any{"external": raw}, &st, "external")
+		}
+		gone := strings.FieldsFunc(ds.GetAnnotations()[AnnotationCopiesGone], func(r rune) bool { return r == ',' || r == ' ' })
+		var left, open, confirmed []string
+		var oldest time.Time
+		for _, c := range st.OpenCopies {
+			runs, exists := running[c.UID]
+			if slices.Contains(gone, c.CopyName) && !runs {
+				confirmed = append(confirmed, c.UID)
+				continue
+			}
+			if c.Unreleased != "" || (c.Finished == "" && !exists) {
+				left = append(left, c.Restore)
+			}
+			if since, err := time.Parse(time.RFC3339, c.PublicSince); err == nil {
+				open = append(open, c.Restore)
+				if oldest.IsZero() || since.Before(oldest) {
+					oldest = since
+				}
+			}
+		}
+		if len(confirmed) > 0 {
+			if err := confirmCopiesGone(ctx, l.Kube, l.Platform, l.Journal, ds.GetNamespace(), ds.GetName(), confirmed, l.Now()); err != nil {
+				errs = append(errs, err)
+			} else if fresh, err := l.Platform.Resource(BoundSets).Namespace(ds.GetNamespace()).Get(ctx, ds.GetName(), metav1.GetOptions{}); err == nil {
+				// the confirmation changed the DataSet's status: its conditions are set on what it left
+				ds.Object = fresh.Object
+			}
+		}
+		labels[name] = map[string]string{"dataset": name}
+		unreleased[name], public[name], seconds[name] = float64(len(left)), float64(len(open)), 0
+		if !oldest.IsZero() {
+			seconds[name] = max(l.Now().Sub(oldest).Seconds(), 0)
+		}
+		slices.Sort(left)
+		slices.Sort(open)
+		errs = append(errs, l.copyCondition(ctx, ds, ConditionCopyUnreleased, left, "Released", "No restore of this data set's points left a copy at the points' maker.", "CopyLeft",
+			fmt.Sprintf("%d restore(s) left a copy at the points' maker that is not released, which costs money and holds data: %s. "+
+				"status.external.openCopies says why for each. A copy the platform cannot release stays here until a person removes it at its maker and names it in the DataSet's annotation %s.",
+				len(left), strings.Join(left, ", "), AnnotationCopiesGone)))
+		errs = append(errs, l.copyCondition(ctx, ds, ConditionCopyPublic, open, "Private", "No copy a restore of this data set's points made is reachable publicly.", "NotShownPrivate",
+			fmt.Sprintf("%d copy(ies) restores of this data set's points made are not shown reachable only privately, the oldest since %s: %s. "+
+				"A copy counts as public from the start of its restore steps until a step shows it private; one still public when its restore ends is closed or released.",
+				len(open), stamp(oldest), strings.Join(open, ", "))))
 	}
-	l.unreleased.Replace(values, labels)
+	l.unreleased.Replace(unreleased, labels)
+	l.public.Replace(public, labels)
+	l.publicSeconds.Replace(seconds, labels)
 	return errors.Join(errs...)
+}
+
+// copyCondition sets one of the DataSet's conditions about copies: True with the message while restores are named,
+// else False. A data set that never had the condition carries none.
+func (l *Lister) copyCondition(ctx context.Context, ds *unstructured.Unstructured, kind string, restores []string, clear, clearMessage, reason, message string) error {
+	want := map[string]any{"type": kind, "status": "False", "reason": clear, "message": clearMessage, "observedGeneration": ds.GetGeneration()}
+	if len(restores) > 0 {
+		want["status"], want["reason"], want["message"] = "True", reason, clip(message)
+	} else if existing, _, _ := unstructured.NestedSlice(ds.Object, "status", "conditions"); !slices.ContainsFunc(existing, func(c any) bool {
+		m, ok := c.(map[string]any)
+		return ok && m["type"] == kind
+	}) {
+		return nil
+	}
+	return setDataSetCondition(ctx, l.Platform, ds, want, l.Now())
 }
 
 // ConditionCredentialFresh is the ExternalPointPolicy condition that is False while the restore credential is missing
@@ -870,5 +926,7 @@ func (l *Lister) Register(reg *metrics.Registry) {
 	l.disabled = reg.New("yoink_external_schedule_disabled", "gauge", "Whether the maker of a data set's external points has its schedule switched off (1), as the newest listing reported it.")
 	l.credential = reg.New("yoink_external_restore_credential_age_seconds", "gauge", "The time since an ExternalPointPolicy's restore credential last changed, by source (the policy): the credential is meant to be minted for each run or every few hours.")
 	l.unreleased = reg.New("yoink_external_copies_unreleased", "gauge", "The Restores of a data set's external points that left a copy at the points' maker which is not released.")
+	l.public = reg.New("yoink_external_copies_public", "gauge", "The copies restores of a data set's external points made that are not shown reachable only privately: from the start of the restore steps until a step shows the copy private, it is released, or none was made.")
+	l.publicSeconds = reg.New("yoink_external_copy_public_seconds", "gauge", "How long the data set's oldest copy that is not shown reachable only privately has counted as public; 0 without one.")
 	l.info = reg.New("yoink_external_dataset_info", "gauge", "1 per data set whose external points a policy lists, with the points' location and the policy as source: joins a data set's series to yoink_external_list_up.")
 }

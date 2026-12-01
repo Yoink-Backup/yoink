@@ -88,11 +88,15 @@ runs each ExternalPointPolicy's list Job there. You provide:
 - **The network policy.** Let the namespace's Pods reach the provider's API and nothing else. They need neither the
   cluster's API server nor any store.
 - **The restore credential**, to restore and test the points. A second Secret in that namespace per policy
-  (`spec.credentials.restoreSecretRef`), for the restore and release steps. It can create and delete what the provider
+  (`spec.credentials.restoreSecretRef`), for the restore, release and close steps. It can create and delete what the provider
   holds, so mint it short-lived: for each run or every few hours, with an expiry at its issuer, such as by a secret
   generator of your secrets operator. Yoink! refuses to restore with a Secret that has not changed for longer than
   `restoreMaxAge` (2h unless set), and the policy's condition `RestoreCredentialFresh` and
   `yoink_external_restore_credential_age_seconds` say so. Without it the points are observed only.
+- **The copies' way out of public reach.** In the procedure, declare a `close` action if a restore beside the store
+  should keep a copy whose restore failed half-way, and `externalPoints.copies` if the provider's listing shows
+  copies: only then does Yoink! find a copy whose restore steps ended without reporting it. Page on
+  `YoinkExternalCopyPublicTooLong` ([reference](reference.md#copies-that-are-not-dealt-with)).
 - **The verify steps' network path.** The verify Job runs in the same namespace and reads the copy over its private
   endpoint. Your network policy for the namespace decides whether it reaches the copy: allow the private network the
   restore steps attach the copy to, and nothing of your live stores.

@@ -335,7 +335,8 @@ spec:
 
 // A procedure of External points may restore, verify and release copies of its points: its steps are commands of the
 // tool's own image and nothing of a sealed procedure's, a restore names the copy it makes and how to release it, and
-// only a verify step binds the store's credential.
+// only a verify step binds the store's credential. It may close a kept copy's public access with steps that read the
+// copy's state again, and say where its list action shows the copies.
 func TestAProcedureOfExternalPointsRestoresVerifiesAndReleasesCopies(t *testing.T) {
 	v, s := validator(t, "backup.yoink-backup.org_clusterbackupprocedures.yaml")
 	const head = `
@@ -366,6 +367,10 @@ spec:
     release:
       - {exec: [cli, instance, delete, "$(copy.id)"]}
 `
+	const closing = `    close:
+      - {exec: [cli, endpoint, delete, "$(copy.id)"]}
+      - {exec: [cli, instance, get, "$(copy.id)"], stdout: {file: /work/ready.json}}
+`
 	for name, c := range map[string]struct{ spec, refused string }{
 		"restore, verify and release": {mapping + actions, ""},
 		"a restore without a release": {mapping + strings.Split(actions, "    release:")[0], "names the copy it makes"},
@@ -385,9 +390,17 @@ spec:
 		"a restore step that binds":      {mapping + strings.Replace(actions, `- {exec: [cli, instance, get`, `- {bind: store, exec: [cli, instance, get`, 1), "commands of the tool's own image"},
 		"a restore step that materializes": {mapping + strings.Replace(actions, `- {exec: [cli, instance, get, "$(copy.id)"], stdout: {file: /work/ready.json}}`,
 			`- {exec: [cli, instance, get], stdout: {file: /work/ready.json}, materialize: {artifact: a, destination: work/x}}`, 1), "commands of the tool's own image"},
-		"a verify step with input":            {mapping + strings.Replace(actions, "exec: [dump, --file, /dev/null]", "exec: [dump], stdin: {artifact: dump}", 1), "commands of the tool's own image"},
-		"a verify step of another binding":    {mapping + strings.Replace(actions, "bind: store", "bind: target", 1), "binds the store"},
-		"a bound verify step without a grant": {strings.Split(mapping, "    verifyBinding:")[0] + actions, "binds the store"},
+		"a verify step with input":           {mapping + strings.Replace(actions, "exec: [dump, --file, /dev/null]", "exec: [dump], stdin: {artifact: dump}", 1), "commands of the tool's own image"},
+		"a verify step of another binding":   {mapping + strings.Replace(actions, "bind: store", "bind: target", 1), "binds the store"},
+		"a close that reads the copy again":  {mapping + actions + closing, ""},
+		"copies in the list action's output": {strings.Replace(mapping, "    copy:", "    copies: {from: snapshots.json, id: id, name: name, public: {items: endpoints, path: public}}\n    copy:", 1) + actions, ""},
+		"a close that writes no state":       {mapping + actions + strings.Split(closing, "      - {exec: [cli, instance, get")[0], "writes the file of externalPoints.copy.state again"},
+		"a close without a public condition": {strings.Replace(mapping, ", public: {items: endpoints, path: load_balancer}", "", 1) + actions + closing, "writes the file of externalPoints.copy.state again"},
+		"a close without a restore": {strings.Split(mapping, "    copy:")[0] + `  actions:
+    list: [{exec: [cli, snapshot, list], stdout: {file: /work/snapshots.json}}]
+` + closing, "names the copy it makes"},
+		"copies of a file no list step writes": {strings.Replace(mapping, "    copy:", "    copies: {from: instances.json, id: id, name: name}\n    copy:", 1) + actions, "externalPoints.copies reads a file"},
+		"a bound verify step without a grant":  {strings.Split(mapping, "    verifyBinding:")[0] + actions, "binds the store"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := validate(t, v, s, head+c.spec)
@@ -406,6 +419,9 @@ spec:
 `
 	if got := validate(t, v, s, sealed); !strings.Contains(got, "neither a list action") {
 		t.Fatalf("a Sealed procedure with a release action: %q", got)
+	}
+	if got := validate(t, v, s, strings.Replace(sealed, "    release: [{exec: [release]}]", "    close: [{exec: [close]}]", 1)); !strings.Contains(got, "neither a list action") {
+		t.Fatalf("a Sealed procedure with a close action: %q", got)
 	}
 }
 

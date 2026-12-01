@@ -232,3 +232,89 @@ func TestAPointCarriesItsDeclaredOutputs(t *testing.T) {
 		t.Fatalf("outputs: %v", o)
 	}
 }
+
+// A close step starts only for the run's own copy, as a release step does, and the close's report says what the file
+// its steps wrote again shows of the copy: private once its maker lists no public endpoint, public until then and
+// while no step wrote the file.
+func TestACloseStartsOnlyForACopyAndReportsWhetherItIsStillPublic(t *testing.T) {
+	for name, plan := range map[string]externalpoints.ActionPlan{
+		"no id":     {Action: "close", CopyName: copyName, StepPlan: externalpoints.StepPlan{Exec: []string{tool(t), "endpoint", "delete"}}},
+		"no prefix": {Action: "close", CopyName: "orders", CopyID: "live-1", StepPlan: externalpoints.StepPlan{Exec: []string{tool(t), "endpoint", "delete", "live-1"}}},
+	} {
+		plan.Env = map[string]string{"LIST_TOOL": "fail"}
+		var stderr bytes.Buffer
+		if err := externalpoints.RunAction(t.Context(), plan, t.TempDir(), os.Stdout, &stderr, time.Now); err == nil || strings.Contains(stderr.String(), "the provider refused the key") {
+			t.Fatalf("%s: the close step ran its tool: %v, %q", name, err, stderr.String())
+		}
+	}
+	closed := func(answers ...string) (externalpoints.RunReport, error) {
+		work := t.TempDir()
+		for _, answer := range answers {
+			plan := provider(t, "close", "close-1", answer, "/work/ready.json", "get", "copy-1")
+			plan.Copy, plan.CopyID = nil, "copy-1"
+			if err := externalpoints.RunAction(t.Context(), plan, work, os.Stdout, os.Stderr, time.Now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var out bytes.Buffer
+		failed := externalpoints.ReportRun(externalpoints.ReportPlan{State: copyMapping.State, CopyName: copyName, CopyID: "copy-1"}, work, &out)
+		got, err := externalpoints.ReadRunReport(&out)
+		if err != nil {
+			t.Fatalf("the report does not read back: %v", err)
+		}
+		return got, failed
+	}
+	if got, failed := closed(copyPrivate); failed != nil || got.Copy == nil || got.Copy.Public || got.Copy.ID != "copy-1" || got.Copy.Outputs["port"] != "5432" {
+		t.Fatalf("a closed copy: %+v, %v", got.Copy, failed)
+	}
+	if got, _ := closed(copyPublic); got.Copy == nil || !got.Copy.Public {
+		t.Fatalf("a copy that is still public: %+v", got.Copy)
+	}
+	if got, _ := closed(); got.Copy == nil || !got.Copy.Public {
+		t.Fatalf("a copy whose state no close step wrote: %+v", got.Copy)
+	}
+	// a report is never of anything but a copy
+	var out bytes.Buffer
+	if err := externalpoints.ReportRun(externalpoints.ReportPlan{State: copyMapping.State, CopyName: "orders", CopyID: "live-1"}, t.TempDir(), &out); err == nil {
+		t.Fatal("a close reported on what is no copy")
+	}
+}
+
+// A listing holds the copies restores made when the procedure says where its maker lists them: only what carries the
+// platform's own name of a copy, never a live store, each with whether it is reachable publicly. The report reads
+// back with them.
+func TestAListingHoldsTheCopiesRestoresMade(t *testing.T) {
+	m := externalpoints.Mapping{Points: externalpoints.PointsMapping{From: "s.json", ID: "id", Resource: "instance", CreatedAt: "created"},
+		Copies: &externalpoints.CopiesMapping{From: "i.json", Items: "instances", ID: "id", Name: "name", Public: &externalpoints.Condition{Items: "endpoints", Path: "public"}}}
+	files := map[string][]byte{"s.json": []byte(`[]`), "i.json": []byte(`{"instances": [
+		{"id": "live-1", "name": "orders", "endpoints": [{"public": {}}]},
+		{"id": "copy-1", "name": "yoink-copy-0a1b2c3d4e5f", "endpoints": [{"public": {}}]},
+		{"id": "copy-2", "name": "yoink-copy-ffffffffffff", "endpoints": [{"private": {}}]},
+		{"id": "odd-1"}]}`)}
+	l, err := externalpoints.Map(m, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []externalpoints.ListedCopy{{ID: "copy-1", Name: "yoink-copy-0a1b2c3d4e5f", Public: true}, {ID: "copy-2", Name: "yoink-copy-ffffffffffff"}}
+	if len(l.Copies) != 2 || l.Copies[0] != want[0] || l.Copies[1] != want[1] {
+		t.Fatalf("copies: %+v", l.Copies)
+	}
+	var out bytes.Buffer
+	if err := externalpoints.WriteReport(l, &out); err != nil {
+		t.Fatal(err)
+	}
+	back, err := externalpoints.ReadReport(&out)
+	if err != nil || len(back.Copies) != 2 || back.Copies[1] != want[1] {
+		t.Fatalf("the report: %+v, %v", back, err)
+	}
+	// without a public condition every listed copy counts as public
+	m.Copies.Public = nil
+	if l, _ = externalpoints.Map(m, files); len(l.Copies) != 2 || !l.Copies[1].Public {
+		t.Fatalf("copies: %+v", l.Copies)
+	}
+	// a copy without its ID fails the listing: a failed listing is no empty one
+	files["i.json"] = []byte(`{"instances": [{"name": "yoink-copy-0a1b2c3d4e5f"}]}`)
+	if _, err := externalpoints.Map(m, files); err == nil {
+		t.Fatal("a copy without an ID was listed")
+	}
+}

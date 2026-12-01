@@ -1,0 +1,380 @@
+package coordinator
+
+import (
+	"bytes"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/externalpoints"
+	"github.com/Yoink-Backup/yoink/internal/failure"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
+
+// closes gives the fake provider's procedure a close action: it deletes the copy's public endpoint and reads the copy
+// again into the file externalPoints.copy.state names.
+func closes(spec map[string]any) {
+	spec["actions"].(map[string]any)["close"] = []any{
+		map[string]any{"exec": []any{"cli", "endpoint", "delete-public", "$(copy.id)", "region=$(point.location)"}},
+		map[string]any{"exec": []any{"cli", "instance", "get", "$(copy.id)"}, "stdout": map[string]any{"file": "/work/ready.json"}},
+	}
+}
+
+// listsCopies lets the fake provider's list action show the copies restores made.
+func listsCopies(spec map[string]any) {
+	spec["externalPoints"].(map[string]any)["copies"] = map[string]any{"from": "instances.json", "id": "id", "name": "name", "public": map[string]any{"items": "endpoints", "path": "public"}}
+}
+
+// publicCopy is the copy as a restore reports it while nothing showed it reachable only privately.
+func (e *copyRestoreEnv) publicCopy() *externalpoints.Copy {
+	return &externalpoints.Copy{ID: "copy-1", Name: restoreCopy, Public: true, Created: e.now, Outputs: map[string]string{"host": "203.0.113.7"}}
+}
+
+// toPublicCopy moves a Restore to the end of its restore Job, which reports a copy that is still public.
+func (e *copyRestoreEnv) toPublicCopy(ok bool) restoreStatus {
+	e.t.Helper()
+	e.move()
+	e.listed()
+	e.move()
+	report := externalpoints.RunReport{Copy: e.publicCopy()}
+	if !ok {
+		report.Failed = &externalpoints.StepFailure{Step: "restore-2", Message: "cli: exit status 3"}
+	}
+	e.end("restore", ok, runReport(e.t, report))
+	return e.move()
+}
+
+func (e *copyRestoreEnv) openCopies() []ExternalCopy {
+	e.t.Helper()
+	ds, err := e.platform.Resource(BoundSets).Namespace("shop").Get(e.t.Context(), "orders-snapshots", metav1.GetOptions{})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	var st struct {
+		OpenCopies []ExternalCopy `json:"openCopies"`
+	}
+	raw, _, _ := unstructured.NestedMap(ds.Object, "status", "external")
+	_ = api.Decode(map[string]any{"external": raw}, &st, "external")
+	return st.OpenCopies
+}
+
+func (e *copyRestoreEnv) condition(kind string) (status, message string) {
+	e.t.Helper()
+	ds, err := e.platform.Resource(BoundSets).Namespace("shop").Get(e.t.Context(), "orders-snapshots", metav1.GetOptions{})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	conditions, _, _ := unstructured.NestedSlice(ds.Object, "status", "conditions")
+	for _, c := range conditions {
+		if m := c.(map[string]any); m["type"] == kind {
+			return m["status"].(string), m["message"].(string)
+		}
+	}
+	return "", ""
+}
+
+// A beside whose restore failed keeps its copy for the person, but not on a public endpoint: the procedure's close
+// action runs with the restore credential and the copy's ID behind the release's guard, and once the file its steps
+// wrote again shows the copy private, the copy stays, with the seconds it was exposed.
+func TestAKeptCopyThatIsStillPublicIsClosed(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeBeside, closes)
+	st := e.toPublicCopy(false)
+	if st.Phase != api.Running || stepState(st, "close") != api.Running || st.External.PublicSince == "" || !strings.Contains(st.cause(), "restore-2 failed") {
+		t.Fatalf("status: %s %q %+v", st.Phase, st.cause(), st.External)
+	}
+	job := e.job("close")
+	steps := plans(t, job)
+	if credentialOf(job) != "provider-restorer" || len(steps) != 2 || steps[0].Action != externalpoints.ActionClose || steps[0].CopyID != "copy-1" || steps[0].CopyName != restoreCopy ||
+		strings.Join(steps[0].Exec, " ") != "cli endpoint delete-public copy-1 region=region-a" || steps[1].Stdout != "/work/ready.json" {
+		t.Fatalf("the close Job: %s %+v", credentialOf(job), steps)
+	}
+	if report := job.Spec.Template.Spec.Containers[0].Env[0].Value; !strings.Contains(report, `"copyID":"copy-1"`) || !strings.Contains(report, `"from":"ready.json"`) {
+		t.Fatalf("the close Job's report: %s", report)
+	}
+	e.now = e.now.Add(3 * time.Minute)
+	e.end("close", true, runReport(t, externalpoints.RunReport{Copy: &externalpoints.Copy{ID: "copy-1", Name: restoreCopy, Outputs: map[string]string{"host": "copy-1.private.example"}}}))
+	st = e.move()
+	x := st.External
+	if st.Phase != api.Failed || x.Closed == "" || x.Copy.Public || x.PublicSince != "" || x.Released != "" || x.Unreleased != "" || x.ExposedSeconds == nil || *x.ExposedSeconds != 180 ||
+		x.Copy.Outputs["host"] != "copy-1.private.example" || !strings.Contains(st.Conditions[0].Message, "its public access was closed") {
+		t.Fatalf("status: %s %+v %+v", st.Phase, x, st.Conditions)
+	}
+	if names := strings.Join(e.jobNames(), " "); strings.Contains(names, "release") {
+		t.Fatalf("a closed copy was released: %s", names)
+	}
+	if open := e.openCopies(); len(open) != 0 {
+		t.Fatalf("a copy kept in private is none to warn of: %+v", open)
+	}
+}
+
+// A copy that is not shown reachable only privately when its restore ends is never kept: without a close action, with
+// one that fails or with one that leaves the copy public, and however the restore ended, a beside's copy is released
+// like a drill's, and the Restore says that it failed to keep it.
+func TestAKeptCopyThatCannotBeClosedIsReleased(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(map[string]any)
+		ok     bool
+		close  func(e *copyRestoreEnv)
+		stop   bool
+	}{
+		"a failed restore, no close action":  {nil, false, nil, false},
+		"a public copy, no close action":     {nil, true, nil, false},
+		"a stopped restore, no close action": {nil, true, nil, true},
+		"a close that fails":                 {closes, false, func(e *copyRestoreEnv) { e.end("close", false, "") }, false},
+		"a close that leaves the copy public": {closes, false, func(e *copyRestoreEnv) {
+			e.end("close", true, runReport(e.t, externalpoints.RunReport{Copy: &externalpoints.Copy{ID: "copy-1", Name: restoreCopy, Public: true}}))
+		}, false},
+		"a close that reports another copy": {closes, false, func(e *copyRestoreEnv) {
+			e.end("close", true, runReport(e.t, externalpoints.RunReport{Copy: &externalpoints.Copy{ID: "copy-2", Name: restoreCopy}}))
+		}, false},
+		"a verified copy that stayed public": {func(spec map[string]any) { spec["externalPoints"].(map[string]any)["allowPublicVerify"] = true }, true,
+			func(e *copyRestoreEnv) { e.end("verify", true, "") }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newCopyRestoreEnv(t, api.ModeBeside, tc.change)
+			if tc.stop {
+				e.move()
+				e.listed()
+				e.move()
+				obj := e.restore()
+				_ = unstructured.SetNestedMap(obj.Object, map[string]any{"reason": "not needed any more"}, "spec", "stop")
+				if _, err := e.platform.Resource(Restores).Namespace("shop").Update(t.Context(), obj, metav1.UpdateOptions{}); err != nil {
+					t.Fatal(err)
+				}
+				e.end("restore", true, runReport(t, externalpoints.RunReport{Copy: e.publicCopy()}))
+				e.move()
+			} else {
+				e.toPublicCopy(tc.ok)
+			}
+			if tc.close != nil {
+				tc.close(e)
+			}
+			st := e.move()
+			if st.Phase != api.Running || stepState(st, "release") != api.Running {
+				t.Fatalf("status: %s %+v %v", st.Phase, st.Steps, e.jobNames())
+			}
+			if rel := plans(t, e.job("release-1")); rel[0].CopyID != "copy-1" {
+				t.Fatalf("the release: %+v", rel)
+			}
+			e.end("release-1", true, "")
+			st = e.move()
+			want := api.Failed
+			if tc.stop {
+				want = api.RunStopped
+			}
+			if st.Phase != want || st.External.Released == "" || st.External.PublicSince != "" || st.Conditions[0].Status != metav1.ConditionFalse || !strings.Contains(st.Conditions[0].Message, "The copy was removed") {
+				t.Fatalf("status: %s %+v %+v", st.Phase, st.External, st.Conditions)
+			}
+			if tc.ok && !tc.stop && st.Conditions[0].Reason != string(failure.TargetNotIsolated) {
+				t.Fatalf("outcome: %+v", st.Conditions[0])
+			}
+			if open := e.openCopies(); len(open) != 0 {
+				t.Fatalf("open copies: %+v", open)
+			}
+		})
+	}
+}
+
+// findListing is the listing a look for a lost copy reads: the copies the fake provider lists.
+func findListing(t *testing.T, copies ...externalpoints.ListedCopy) string {
+	t.Helper()
+	var b bytes.Buffer
+	if err := externalpoints.WriteReport(externalpoints.Listing{Copies: copies}, &b); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+// A copy whose restore Job died without a report is looked for with the list action, by the name the coordinator gave
+// it, and then released by the ID the listing holds; the store's own resource under that name is never released.
+func TestACopyTheRestoreDidNotReportIsFoundByItsNameAndReleased(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeDrill, listsCopies)
+	e.move()
+	e.listed()
+	e.move()
+	e.end("restore", false, "")
+	st := e.move()
+	if st.Phase != api.Running || stepState(st, "find") != api.Running || st.External.FindAttempts != 1 || !strings.Contains(st.cause(), "ended without a report") {
+		t.Fatalf("status: %s %q %+v", st.Phase, st.cause(), st.External)
+	}
+	if find := e.job("find-1"); credentialOf(find) != "provider-lister" {
+		t.Fatalf("the look's credential: %s", credentialOf(find))
+	}
+	// the copy is not listed yet: the next look follows after its time
+	e.end("find-1", true, findListing(t, externalpoints.ListedCopy{ID: "copy-9", Name: "yoink-copy-ffffffffffff", Public: true}))
+	if st = e.move(); st.Phase != api.Running || st.External.Copy != nil || st.External.Unreleased == "" || slices.Contains(e.jobNames(), shortName(restoreUID, "x-find-2")) {
+		t.Fatalf("status: %s %+v %v", st.Phase, st.External, e.jobNames())
+	}
+	e.now = e.now.Add(11 * time.Minute)
+	if st = e.move(); st.External.FindAttempts != 2 {
+		t.Fatalf("status: %+v", st.External)
+	}
+	e.end("find-2", true, findListing(t, externalpoints.ListedCopy{ID: "copy-9", Name: "yoink-copy-ffffffffffff", Public: true}, externalpoints.ListedCopy{ID: "copy-7", Name: restoreCopy, Public: true}))
+	st = e.move()
+	if st.External.Copy == nil || st.External.Copy.ID != "copy-7" || !st.External.Copy.Public || st.External.Unreleased != "" || stepState(st, "release") != api.Running {
+		t.Fatalf("status: %+v %+v", st.External, st.Steps)
+	}
+	if rel := plans(t, e.job("release-1")); rel[0].CopyID != "copy-7" || rel[0].CopyName != restoreCopy {
+		t.Fatalf("the release: %+v", rel)
+	}
+	e.end("release-1", true, "")
+	if st = e.move(); st.Phase != api.Failed || st.External.Released == "" || st.External.PublicSince != "" || len(e.openCopies()) != 0 {
+		t.Fatalf("status: %s %+v %+v", st.Phase, st.External, e.openCopies())
+	}
+
+	// what the listing holds under the copy's name with the store's own ID is no copy
+	e = newCopyRestoreEnv(t, api.ModeDrill, listsCopies)
+	e.move()
+	e.listed()
+	e.move()
+	e.end("restore", false, "")
+	e.move()
+	e.end("find-1", true, findListing(t, externalpoints.ListedCopy{ID: "instance-1", Name: restoreCopy, Public: true}))
+	st = e.move()
+	if st.Phase != api.Failed || st.External.Copy != nil || !strings.Contains(st.External.Unreleased, "never released") || strings.Contains(strings.Join(e.jobNames(), " "), "release") {
+		t.Fatalf("status: %s %+v %v", st.Phase, st.External, e.jobNames())
+	}
+}
+
+// A copy that no listing holds an hour after its restore steps ended was never made: the Restore ends without a
+// warning. Restore steps that failed before they reported a copy are looked after the same way.
+func TestACopyThatIsNotListedAnHourAfterItsRestoreWasNeverMade(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeDrill, listsCopies)
+	e.move()
+	e.listed()
+	e.move()
+	e.end("restore", false, runReport(t, externalpoints.RunReport{Failed: &externalpoints.StepFailure{Step: "restore-1", Message: "cli was ended after its 600 seconds"}}))
+	st := e.move()
+	if !strings.Contains(st.External.Unreleased, "a copy named "+restoreCopy+" may exist") || st.External.PublicSince == "" {
+		t.Fatalf("status: %+v", st.External)
+	}
+	for attempt := 1; attempt <= 8; attempt++ {
+		name := "find-" + string(rune('0'+attempt))
+		if !slices.Contains(e.jobNames(), shortName(restoreUID, "x-"+name)) {
+			t.Fatalf("no look %d: %v", attempt, e.jobNames())
+		}
+		// one look fails on the way: it counts as none
+		if attempt == 2 {
+			e.end(name, false, "")
+		} else {
+			e.end(name, true, findListing(t))
+		}
+		if st = e.move(); st.Phase != api.Running {
+			break
+		}
+		e.now = e.now.Add(11 * time.Minute)
+		st = e.move()
+	}
+	if st.Phase != api.Failed || st.External.Unreleased != "" || st.External.PublicSince != "" || st.External.FindAttempts != 7 || len(e.openCopies()) != 0 ||
+		!strings.Contains(st.cause(), "restore-1 failed") {
+		t.Fatalf("status: %s %q %+v %+v", st.Phase, st.cause(), st.External, e.openCopies())
+	}
+}
+
+// A data set says while a copy of its points is not shown reachable only privately, and for how long: from the start
+// of the restore steps, not only once the restore ended.
+func TestTheDataSetSaysWhileACopyIsPublic(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeDrill, nil)
+	e.move()
+	e.listed()
+	e.move()
+	e.now = e.now.Add(4 * time.Minute)
+	e.pass()
+	if st, message := e.condition(ConditionCopyPublic); st != "True" || !strings.Contains(message, "orders-snapshots-test") ||
+		!strings.Contains(e.series(), `yoink_external_copies_public{dataset="shop/orders-snapshots"} 1`) ||
+		!strings.Contains(e.series(), `yoink_external_copy_public_seconds{dataset="shop/orders-snapshots"} 240`) ||
+		!strings.Contains(e.series(), `yoink_external_copies_unreleased{dataset="shop/orders-snapshots"} 0`) {
+		t.Fatalf("public: %s %s\n%s", st, message, e.series())
+	}
+	e.end("restore", true, runReport(t, externalpoints.RunReport{Copy: e.privateCopy()}))
+	e.move()
+	e.pass()
+	if st, _ := e.condition(ConditionCopyPublic); st != "False" || !strings.Contains(e.series(), `yoink_external_copies_public{dataset="shop/orders-snapshots"} 0`) ||
+		!strings.Contains(e.series(), `yoink_external_copy_public_seconds{dataset="shop/orders-snapshots"} 0`) {
+		t.Fatalf("private: %s\n%s", st, e.series())
+	}
+	if st, _ := e.condition(ConditionCopyUnreleased); st != "" {
+		t.Fatalf("a running drill's copy counts as left: %s", st)
+	}
+}
+
+// Deleting a Restore never drops the warning of its copy: the data set keeps it from the journal's record, for a
+// Restore that ended with a copy it could not release and for one deleted while it ran, until a person confirms that
+// the copy is gone by naming it in the DataSet's annotation.
+func TestADeletedRestoresCopyStaysOnTheDataSet(t *testing.T) {
+	for name, running := range map[string]bool{"a finished Restore": false, "a running Restore": true} {
+		t.Run(name, func(t *testing.T) {
+			e := newCopyRestoreEnv(t, api.ModeDrill, nil)
+			e.move()
+			e.listed()
+			e.move()
+			if !running {
+				e.end("restore", false, "")
+				if st := e.move(); st.Phase != api.Failed || st.External.Unreleased == "" {
+					t.Fatalf("status: %s %+v", st.Phase, st.External)
+				}
+			}
+			e.pass()
+			wantLeft := "1"
+			if running {
+				wantLeft = "0"
+			}
+			if !strings.Contains(e.series(), `yoink_external_copies_unreleased{dataset="shop/orders-snapshots"} `+wantLeft) {
+				t.Fatalf("before the delete:\n%s", e.series())
+			}
+			if err := e.platform.Resource(Restores).Namespace("shop").Delete(t.Context(), "orders-snapshots-test", metav1.DeleteOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			e.now = e.now.Add(20 * time.Minute)
+			e.pass()
+			open := e.openCopies()
+			if len(open) != 1 || open[0].CopyName != restoreCopy || open[0].Restore != "orders-snapshots-test" || open[0].PublicSince == "" {
+				t.Fatalf("open copies: %+v", open)
+			}
+			left, message := e.condition(ConditionCopyUnreleased)
+			public, _ := e.condition(ConditionCopyPublic)
+			if left != "True" || public != "True" || !strings.Contains(message, "orders-snapshots-test") || !strings.Contains(message, AnnotationCopiesGone) ||
+				!strings.Contains(e.series(), `yoink_external_copies_unreleased{dataset="shop/orders-snapshots"} 1`) ||
+				!strings.Contains(e.series(), `yoink_external_copies_public{dataset="shop/orders-snapshots"} 1`) ||
+				!strings.Contains(e.series(), `yoink_external_copy_public_seconds{dataset="shop/orders-snapshots"} 1200`) {
+				t.Fatalf("after the delete: %s %s %s\n%s", left, public, message, e.series())
+			}
+			// a person removed the copy at its maker and says so
+			ds, _ := e.platform.Resource(BoundSets).Namespace("shop").Get(t.Context(), "orders-snapshots", metav1.GetOptions{})
+			annotations := ds.GetAnnotations()
+			annotations[AnnotationCopiesGone] = "yoink-copy-000000000000, " + restoreCopy
+			ds.SetAnnotations(annotations)
+			if _, err := e.platform.Resource(BoundSets).Namespace("shop").Update(t.Context(), ds, metav1.UpdateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			e.pass()
+			left, _ = e.condition(ConditionCopyUnreleased)
+			public, _ = e.condition(ConditionCopyPublic)
+			records, err := ExternalCopies(t.Context(), e.kube, testJournal, "shop", "orders-snapshots")
+			if left != "False" || public != "False" || len(e.openCopies()) != 0 || err != nil || len(records) != 1 || records[0].ConfirmedGone == "" || records[0].CopyName != restoreCopy ||
+				!strings.Contains(e.series(), `yoink_external_copies_public{dataset="shop/orders-snapshots"} 0`) {
+				t.Fatalf("confirmed: %s %s %+v %+v", left, public, e.openCopies(), records)
+			}
+		})
+	}
+	// a copy whose Restore still runs is the Restore's to deal with: naming it confirms nothing
+	e := newCopyRestoreEnv(t, api.ModeDrill, nil)
+	e.move()
+	e.listed()
+	e.move()
+	ds, _ := e.platform.Resource(BoundSets).Namespace("shop").Get(t.Context(), "orders-snapshots", metav1.GetOptions{})
+	annotations := ds.GetAnnotations()
+	annotations[AnnotationCopiesGone] = restoreCopy
+	ds.SetAnnotations(annotations)
+	if _, err := e.platform.Resource(BoundSets).Namespace("shop").Update(t.Context(), ds, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	e.pass()
+	if open := e.openCopies(); len(open) != 1 {
+		t.Fatalf("open copies: %+v", open)
+	}
+}

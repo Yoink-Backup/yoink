@@ -146,8 +146,13 @@ rule has no `yoink_restore_test_interval_seconds` and none of these alerts.
 For [external points](reference.md#external-points) the chart's rules alert on a listing that fails
 (`YoinkExternalListFailed`, by `source`, the policy), on a schedule the points' maker has switched off
 (`YoinkExternalScheduleDisabled`), on points removed before they expire (`YoinkExternalPointsRemovedEarly`), on a
-restore's copy that is not released (`YoinkExternalCopyUnreleased`) and on a restore credential that has not changed
-for a day (`YoinkExternalRestoreCredentialStale`). While
+restore's copy that is not released (`YoinkExternalCopyUnreleased`), on a copy that is reachable publicly
+(`YoinkExternalCopyPublic`, and critically `YoinkExternalCopyPublicTooLong` after
+`metrics.externalCopyPublicGraceMinutes`, 10 by default) and on a restore credential that has not changed
+for a day (`YoinkExternalRestoreCredentialStale`). `YoinkExternalCopyPublic` fires during every restore for the
+minutes its steps take to close the copy; route it as information and page on the critical one. Its description is
+its runbook: a copy whose restore steps ended without reporting it is found by the platform only where the
+procedure's list action shows copies ([reference](reference.md#copies-that-are-not-dealt-with)). While
 a policy's listing fails, the age of its data sets is only what the last listing found. Let your alert on a data
 set's age stand back then, so a lister's outage pages once and not once per data set:
 

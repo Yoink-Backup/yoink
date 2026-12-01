@@ -128,3 +128,29 @@ func TestTheSummaryListsTheFinishedRestoresOfASealedDataSet(t *testing.T) {
 		t.Errorf("a Sealed data set's restores name no maker:\n%s", out.String())
 	}
 }
+
+// The card lists the copies restores made that are not dealt with, which the DataSet's status keeps after their
+// Restores are deleted: which copy, whether it is shown reachable only privately, and why it is still there.
+func TestTheCardListsTheCopiesThatAreNotDealtWith(t *testing.T) {
+	display := pages(place{})
+	r := external(func(x *statusview.ExternalPoints) {
+		x.OpenCopies = []statusview.ExternalCopy{
+			{CopyName: "yoink-copy-0a1b2c3d4e5f", Restore: "db-snapshots-x", PublicSince: measured(time.Hour), Unreleased: "the restore Job ended without a report"},
+			{CopyName: "yoink-copy-ffffffffffff", Restore: "db-snapshots-y", ID: "copy-7", Finished: measured(time.Minute), Unreleased: "release attempt 3 failed"},
+		}
+	})
+	var out bytes.Buffer
+	if err := display.ExecuteTemplate(&out, "dataset-external", r); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`id="external-copies"`, "<code>yoink-copy-0a1b2c3d4e5f</code>", "Not shown private", "the restore Job ended without a report", "did not end, or still runs",
+		"copy-7", "only privately", "release attempt 3 failed"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the card lacks %s:\n%s", want, out.String())
+		}
+	}
+	out.Reset()
+	if err := display.ExecuteTemplate(&out, "dataset-external", external(nil)); err != nil || strings.Contains(out.String(), `id="external-copies"`) {
+		t.Fatalf("a data set without such a copy lists some: %v", err)
+	}
+}

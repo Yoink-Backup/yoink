@@ -576,10 +576,9 @@ func TestThePolicySaysAStaleCredentialAndTheDataSetAnUnreleasedCopy(t *testing.T
 	if st, message := condition(policy(), ConditionCredentialFresh); st != "False" || !strings.Contains(message, "looks long-lived") {
 		t.Fatalf("stale: %s %s", st, message)
 	}
-	// a restore whose release failed leaves its copy
-	obj := e.restore()
-	_ = unstructured.SetNestedField(obj.Object, "release attempt 1 failed", "status", "external", "unreleased")
-	if _, err := e.platform.Resource(Restores).Namespace("shop").UpdateStatus(t.Context(), obj, metav1.UpdateOptions{}); err != nil {
+	// a restore whose release failed leaves its copy: the data set reads it from its ledger in the journal
+	left := restoreStatus{Phase: api.Running, External: &restoreExternal{CopyName: restoreCopy, Copy: e.privateCopy(), Unreleased: "release attempt 1 failed"}}
+	if err := e.runner.trackCopy(t.Context(), e.restore(), requestOf(e.restore()), left); err != nil {
 		t.Fatal(err)
 	}
 	e.pass()
@@ -587,20 +586,20 @@ func TestThePolicySaysAStaleCredentialAndTheDataSetAnUnreleasedCopy(t *testing.T
 		!strings.Contains(e.series(), `yoink_external_copies_unreleased{dataset="shop/orders-snapshots"} 1`) {
 		t.Fatalf("unreleased: %s %s\n%s", st, message, e.series())
 	}
-	obj = e.restore()
-	unstructured.RemoveNestedField(obj.Object, "status", "external", "unreleased")
-	if _, err := e.platform.Resource(Restores).Namespace("shop").UpdateStatus(t.Context(), obj, metav1.UpdateOptions{}); err != nil {
+	left.External.Unreleased, left.External.Released = "", stamp(e.now)
+	if err := e.runner.trackCopy(t.Context(), e.restore(), requestOf(e.restore()), left); err != nil {
 		t.Fatal(err)
 	}
 	e.pass()
-	if st, _ := condition(set(), ConditionCopyUnreleased); st != "False" {
+	if st, _ := condition(set(), ConditionCopyUnreleased); st != "False" || !strings.Contains(e.series(), `yoink_external_copies_unreleased{dataset="shop/orders-snapshots"} 0`) {
 		t.Fatalf("released: %s", st)
 	}
 }
 
 // A finished restore of an external point leaves its record in the journal: who asked for which point and why, how
-// it ended, how long the copy was exposed and whether it is released. The record outlives the Restore, a second pass
-// writes it once, and the next restore's record joins it.
+// it ended, how long the copy was exposed and whether it is released. The record is there from the start of the
+// restore steps and complete once the restore ended; it outlives the Restore, a second pass writes it once, and the
+// next restore's record joins it.
 func TestAFinishedExternalRestoreLeavesItsRecordInTheJournal(t *testing.T) {
 	e := newCopyRestoreEnv(t, api.ModeDrill, nil)
 	obj := e.restore()

@@ -86,7 +86,7 @@ func (s *Scheduler) prune(ctx context.Context, runs []unstructured.Unstructured)
 
 // pruneTests keeps the newest History finished scheduled drills of each outcome per DataSet. A person's Restores are
 // theirs to keep or delete, and a drill of an external point that left a copy at the points' maker stays until a
-// person deletes it: it is the only record of that copy.
+// person deletes it: it says why the copy is still there (the DataSet keeps the warning either way).
 func (s *Scheduler) pruneTests(ctx context.Context) error {
 	list, err := s.Platform.Resource(Restores).List(ctx, metav1.ListOptions{LabelSelector: api.Key("scheduled") + "=restore-test"})
 	if err != nil {

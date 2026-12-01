@@ -33,6 +33,8 @@ const (
 	ActionRestore = "restore"
 	ActionVerify  = "verify"
 	ActionRelease = "release"
+	// ActionClose closes the public access of a copy that is kept.
+	ActionClose = "close"
 )
 
 // CopyMapping is a procedure's spec.externalPoints.copy: where a restore step's output names the copy it made, and
@@ -123,10 +125,14 @@ type ActionPlan struct {
 	CopyID   string `json:"copyID,omitempty"`
 }
 
-// ReportPlan is what the last container of an action's Job reports from.
+// ReportPlan is what the last container of an action's Job reports from: a restore's from the copy's mapping, a
+// close's from the state of the copy the coordinator names by CopyID.
 type ReportPlan struct {
 	Copy     *CopyMapping `json:"copy,omitempty"`
 	CopyName string       `json:"copyName,omitempty"`
+	// State and CopyID are a close's: the file its steps wrote again says whether the copy is still public.
+	State  *CopyStateMapping `json:"state,omitempty"`
+	CopyID string            `json:"copyID,omitempty"`
 }
 
 // The run's own files under the work directory, which no step can write: a step's file never starts with a dot.
@@ -144,15 +150,15 @@ var placeholder = regexp.MustCompile(`\$\(([^)]*)\)`)
 
 // RunAction runs one step of a restore, verify or release action in the tool's own image.
 //
-// A release step starts only for a copy: without the copy's ID or its prefixed name it refuses, whatever its command
-// names. A restore step that fails ends its container without an error and keeps the steps after it from running, so
+// A release or close step starts only for a copy: without the copy's ID or its prefixed name it refuses, whatever its
+// command names. A restore step that fails ends its container without an error and keeps the steps after it from running, so
 // the Job's last container still reports the copy made so far, which must be released; a verify or release step that
 // fails is its container's failure. A step that still names a value nobody gave it never starts its tool.
 func RunAction(ctx context.Context, plan ActionPlan, work string, stdout, stderr io.Writer, now func() time.Time) error {
 	soft := plan.Action == ActionRestore
-	if plan.Action == ActionRelease {
+	if plan.Action == ActionRelease || plan.Action == ActionClose {
 		if err := CheckCopy(Copy{ID: plan.CopyID, Name: plan.CopyName}, plan.CopyName); err != nil {
-			return fmt.Errorf("the release step refuses to start: %w", err)
+			return fmt.Errorf("the %s step refuses to start: %w", plan.Action, err)
 		}
 	}
 	if soft {
@@ -179,7 +185,7 @@ func RunAction(ctx context.Context, plan ActionPlan, work string, stdout, stderr
 		return nil
 	}
 	var times copyTimes
-	readState(work, timesFile, &times)
+	readOwn(work, timesFile, &times)
 	before := times
 	if times.Created.IsZero() {
 		times.Created = started.UTC()
@@ -274,14 +280,23 @@ func readCopy(m CopyMapping, expected, work string) (*Copy, error) {
 	if m.State == nil {
 		return c, nil
 	}
-	state, err := document(work, m.State.From)
-	if err != nil || state == nil {
-		return c, err
+	if err := readState(c, *m.State, work); err != nil {
+		return nil, err
 	}
-	for name, path := range m.State.Outputs {
+	return c, nil
+}
+
+// readState reads what a state file says of a copy: its outputs, and whether it is still public. Before a step wrote
+// the file, and without a public condition, the copy stays public.
+func readState(c *Copy, m CopyStateMapping, work string) error {
+	state, err := document(work, m.From)
+	if err != nil || state == nil {
+		return err
+	}
+	for name, path := range m.Outputs {
 		v, err := text(state, path, false)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %s: %w", m.State.From, path, err)
+			return fmt.Errorf("%s: %s: %w", m.From, path, err)
 		}
 		if v != "" {
 			if c.Outputs == nil {
@@ -290,10 +305,10 @@ func readCopy(m CopyMapping, expected, work string) (*Copy, error) {
 			c.Outputs[name] = v
 		}
 	}
-	if m.State.Public != nil {
-		c.Public = m.State.Public.holds(state)
+	if m.Public != nil {
+		c.Public = m.Public.holds(state)
 	}
-	return c, nil
+	return nil
 }
 
 // holds reports whether the condition holds for a document.
@@ -360,20 +375,20 @@ func writeState(work, name string, v any) error {
 	return os.Rename(tmp, target)
 }
 
-// readState reads one of the run's own files; a missing one leaves v as it is.
-func readState(work, name string, v any) bool {
+// readOwn reads one of the run's own files; a missing one leaves v as it is.
+func readOwn(work, name string, v any) bool {
 	raw, err := os.ReadFile(filepath.Join(work, name))
 	return err == nil && json.Unmarshal(raw, v) == nil
 }
 
 // ReportRun ends an action's Job: it writes what the steps left under work as the run's report, the copy a restore
-// made and the step that failed, with a last line that counts and digests the lines before it. A restore whose steps
+// made or a close left and the step that failed, with a last line that counts and digests the lines before it. A restore whose steps
 // failed, or that names no copy, is ReportRun's error after the report is written, so the Job fails and the
 // coordinator still reads what to release.
 func ReportRun(plan ReportPlan, work string, w io.Writer) error {
 	var report RunReport
 	var failed StepFailure
-	if readState(work, failedFile, &failed) {
+	if readOwn(work, failedFile, &failed) {
 		report.Failed = &failed
 	}
 	if plan.Copy != nil {
@@ -385,11 +400,25 @@ func ReportRun(plan ReportPlan, work string, w io.Writer) error {
 			report.Failed = &StepFailure{Step: "report", Message: fmt.Sprintf("no restore step wrote %s, which names the copy", plan.Copy.From)}
 		case err == nil && c != nil:
 			var times copyTimes
-			readState(work, timesFile, &times)
+			readOwn(work, timesFile, &times)
 			c.Created, c.PrivateSince = times.Created, times.PrivateSince
 			if c.Public {
 				c.PrivateSince = time.Time{}
 			}
+			report.Copy = c
+		}
+	}
+	if plan.State != nil {
+		// a close: the copy the coordinator named, as the file the close steps wrote again shows it
+		c := &Copy{ID: plan.CopyID, Name: plan.CopyName, Public: true}
+		err := CheckCopy(*c, plan.CopyName)
+		if err == nil {
+			err = readState(c, *plan.State, work)
+		}
+		switch {
+		case err != nil && report.Failed == nil:
+			report.Failed = &StepFailure{Step: "report", Message: err.Error()}
+		case err == nil:
 			report.Copy = c
 		}
 	}

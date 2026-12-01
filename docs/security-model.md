@@ -102,7 +102,7 @@ writes nothing to the provider. A point that leaves a listing before the time it
 (`yoink_external_points_removed_early_total`), since that is the sign of a deletion by hand.
 
 Restoring an external point makes a copy at the provider and, for a restore test, deletes it again, with a second
-credential that could delete a live store. Four things bound it:
+credential that could delete a live store. Six things bound it:
 
 - **The credential is short-lived.** The hosting mints it; a Secret unchanged for longer than `restoreMaxAge` starts
   no restore. Only the restore and release steps get it, never the list or verify steps.
@@ -111,6 +111,12 @@ credential that could delete a live store. Four things bound it:
   release steps nothing else that names an object.
 - **A public copy is not read.** Verify does not start while the copy is not shown reachable only privately, and the
   record holds the seconds it was exposed.
+- **A public copy is not kept.** A copy that is not shown reachable only privately when its restore ends, however
+  it ends, is closed by the procedure's close action or released. The data set warns from the start of the restore
+  steps until then (`ExternalCopyPublic`), and the warning outlives the Restore: deleting it removes nothing.
+- **A lost copy is looked for.** A copy its restore steps did not report is found by its name in the list action's
+  output, where the procedure declares how that shows copies. Without that declaration the platform cannot find it:
+  the data set warns until a person removes the copy at the provider and confirms it.
 - **The store's credential stays scoped.** Verify gets exactly the granted keys, in a Secret its Job owns.
 
 The copy's isolation is its provider's, which the record states (`isolation: provider`).

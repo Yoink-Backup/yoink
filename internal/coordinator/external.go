@@ -90,7 +90,7 @@ func recordExternal(ctx context.Context, platform dynamic.Interface, ds *unstruc
 }
 
 // setDataSetCondition stores one condition of a DataSet's status when its status, reason or message changed; the
-// transition time stays while the status does.
+// transition time stays while the status does. ds becomes the DataSet as stored.
 func setDataSetCondition(ctx context.Context, platform dynamic.Interface, ds *unstructured.Unstructured, want map[string]any, now time.Time) error {
 	kind := want["type"]
 	conditions, _, _ := unstructured.NestedSlice(ds.Object, "status", "conditions")
@@ -119,6 +119,11 @@ func setDataSetCondition(ctx context.Context, platform dynamic.Interface, ds *un
 	if err != nil {
 		return err
 	}
-	_, err = platform.Resource(BoundSets).Namespace(ds.GetNamespace()).Patch(ctx, ds.GetName(), types.MergePatchType, patch, metav1.PatchOptions{}, "status")
-	return err
+	saved, err := platform.Resource(BoundSets).Namespace(ds.GetNamespace()).Patch(ctx, ds.GetName(), types.MergePatchType, patch, metav1.PatchOptions{}, "status")
+	if err != nil {
+		return err
+	}
+	// the next condition of the same pass is set on what this one left
+	ds.Object = saved.Object
+	return nil
 }

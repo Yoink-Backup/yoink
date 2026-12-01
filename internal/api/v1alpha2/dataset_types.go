@@ -497,6 +497,15 @@ type DataSetExternal struct {
 	// What the points belong to at their maker's.
 	// +optional
 	Resource *DataSetExternalResource `json:"resource,omitempty"`
+	// The copies restores of the data set's points made that are not dealt with: not released, and reachable
+	// publicly, not released after a release was due, or left by a Restore that was deleted before it ended. They
+	// come from the journal's ledger of copies, so they stay when their Restores are deleted, until a release or a close is
+	// recorded or a person confirms that the copy is gone (the DataSet's annotation
+	// yoink-backup.org/external-copies-gone, which names the copies).
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=atomic
+	// +optional
+	OpenCopies []DataSetExternalCopy `json:"openCopies,omitempty"`
 	// The schedule the points' maker follows, as it reports it; the platform never sets it.
 	// +optional
 	Schedule *DataSetExternalSchedule `json:"schedule,omitempty"`
@@ -666,6 +675,38 @@ type DataSetStoreRelease struct {
 
 func init() {
 	knownTypes = append(knownTypes, &DataSet{}, &DataSetList{})
+}
+
+// DataSetExternalCopy is a copy a restore of an external point made that is not dealt with.
+type DataSetExternalCopy struct {
+	// The name the platform gave the copy.
+	// +kubebuilder:validation:MaxLength=63
+	// +required
+	CopyName string `json:"copyName"`
+	// When the restore finished; unset while it runs, or when its Restore was deleted before it ended.
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	Finished string `json:"finished,omitempty"`
+	// The copy's name at its maker's, when the restore reported it or a listing found it.
+	// +kubebuilder:validation:MaxLength=1024
+	// +optional
+	ID string `json:"id,omitempty"`
+	// Since when the copy counts as reachable publicly; unset for a copy shown reachable only privately.
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	PublicSince string `json:"publicSince,omitempty"`
+	// The Restore's name.
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	Restore string `json:"restore"`
+	// The Restore's UID.
+	// +kubebuilder:validation:MaxLength=64
+	// +required
+	UID string `json:"uid"`
+	// Why the copy may still exist at the points' maker.
+	// +kubebuilder:validation:MaxLength=1024
+	// +optional
+	Unreleased string `json:"unreleased,omitempty"`
 }
 
 // DataSetRestore is one finished restore of the data set: a restore test or a restore a person asked for.

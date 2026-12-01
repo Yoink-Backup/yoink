@@ -43,6 +43,8 @@ spec:
 {{- end }}
 {{- if and .Values.metrics.prometheusRules .Values.reader.enabled }}
 {{- $days := int (required "metrics.quotaBreachDays" .Values.metrics.quotaBreachDays) }}
+{{- $graceMinutes := int (required "metrics.externalCopyPublicGraceMinutes" .Values.metrics.externalCopyPublicGraceMinutes) }}
+{{- $grace := mul $graceMinutes 60 }}
 ---
 # External points: what someone else makes, which the platform only lists. A failed listing blinds every alert on its
 # data sets' age, so it has an alert of its own with the policy as source; yoink_external_dataset_info joins a data
@@ -81,7 +83,19 @@ spec:
           labels: {severity: warning}
           annotations:
             summary: "A restore of {{`{{ $labels.dataset }}`}} left a copy at the points' maker"
-            description: "A restore of an external point made a copy that is not released, which costs money and holds data. The DataSet's condition ExternalCopyUnreleased names the Restores, and each Restore's status.external.unreleased says why; a release that failed is tried again every 10 minutes."
+            description: "A restore of an external point made a copy that is not released, which costs money and holds data. The DataSet's condition ExternalCopyUnreleased names the Restores and its status.external.openCopies says why for each, also after the Restore is deleted; a release that failed is tried again every 10 minutes. A copy whose restore steps ended without reporting it is looked for by its name (yoink-copy-<the Restore's UID, 12 hex digits>) only where the procedure's list action shows copies (externalPoints.copies); without that the platform cannot find it, so look for that name at the points' maker, remove the copy there, and then name it in the DataSet's annotation yoink-backup.org/external-copies-gone."
+        - alert: YoinkExternalCopyPublic
+          expr: max by (dataset) (yoink_external_copies_public) > 0
+          labels: {severity: warning}
+          annotations:
+            summary: "A copy of {{`{{ $labels.dataset }}`}} is not shown reachable only privately"
+            description: "A restore of an external point made a copy of the store's data that counts as reachable publicly: from the start of its restore steps until a step shows it private, it is released, or it is known that none was made. This is expected for the minutes a restore takes to close its copy. The DataSet's condition ExternalCopyPublic names the Restores, and its status.external.openCopies each copy."
+        - alert: YoinkExternalCopyPublicTooLong
+          expr: max by (dataset) (yoink_external_copy_public_seconds) > {{ $grace }}
+          labels: {severity: critical}
+          annotations:
+            summary: "A copy of {{`{{ $labels.dataset }}`}} has been reachable publicly for more than {{ $graceMinutes }} minutes"
+            description: "A copy of the store's data that a restore of an external point made is still not shown reachable only privately. A restore that ends closes such a copy with the procedure's close action or releases it, so either the restore still runs, its release fails (YoinkExternalCopyUnreleased), or its restore steps ended without reporting the copy. In the last case the platform finds the copy only where the procedure's list action shows copies (externalPoints.copies); without that it cannot, so look for the name in the DataSet's status.external.openCopies (yoink-copy-<the Restore's UID, 12 hex digits>) at the points' maker, close or remove the copy there, and then name it in the DataSet's annotation yoink-backup.org/external-copies-gone. Deleting the Restore does not end this alert."
         - alert: YoinkExternalRestoreCredentialStale
           expr: max by (source) (yoink_external_restore_credential_age_seconds) > 86400
           for: 1h
