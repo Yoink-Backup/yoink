@@ -1,6 +1,8 @@
 package offline
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -32,7 +34,8 @@ func TestAProcedureStepGetsThePlansObjectSettings(t *testing.T) {
 	}
 	r := &SwitchoverSteps{}
 	compare := b.Plan.Spec.Phases.Precheck.Steps[0]
-	set, err := r.parameters(e, compare)
+	work := t.TempDir()
+	set, err := r.parameters(e, compare, work)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,12 +43,17 @@ func TestAProcedureStepGetsThePlansObjectSettings(t *testing.T) {
 		!slices.Equal(set["run"], []string{"--run-id", e.Journal.ID}) || !slices.Equal(set["expect"], []string{"--expect", "disjoint"}) {
 		t.Fatalf("%q", set)
 	}
-	if p := set["policy"]; p[0] != "--policy" || p[1] != "/procedure/policy-base.json" || p[len(p)-2] != "--policy-json" {
+	// the plan's own document is a file of the step's /work, in the plan's order
+	if p := set["policy"]; p[0] != "--policy" || p[1] != "/procedure/policy-base.json" || p[len(p)-2] != "--policy" ||
+		p[len(p)-1] != switchover.PolicyMount+"/policies/6.json" {
 		t.Fatalf("policy %q", p)
+	}
+	if _, err := os.Stat(filepath.Join(work, "policies", "6.json")); err != nil {
+		t.Fatal(err)
 	}
 	other := compare
 	other.DataSet = "shop/orders"
-	if set, _ := r.parameters(e, other); len(set) != 1 {
+	if set, _ := r.parameters(e, other, work); len(set) != 1 {
 		t.Fatalf("another data set's procedure got the object settings: %q", set)
 	}
 }

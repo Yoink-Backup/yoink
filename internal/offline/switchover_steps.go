@@ -69,10 +69,6 @@ func (r *SwitchoverSteps) RunStep(ctx context.Context, e *switchover.Engine, ref
 	if err != nil {
 		return err
 	}
-	set, err := r.parameters(e, s)
-	if err != nil {
-		return err
-	}
 	bindings := map[string]map[string]string{}
 	refresh := map[string]func(context.Context, func(map[string]string) error){}
 	for own, planName := range s.Bind {
@@ -106,6 +102,10 @@ func (r *SwitchoverSteps) RunStep(ctx context.Context, e *switchover.Engine, ref
 	if err := os.MkdirAll(work, 0o700); err != nil {
 		return err
 	}
+	set, err := r.parameters(e, s, work)
+	if err != nil {
+		return err
+	}
 	worker, err := r.Env.stepProgram(runtime.GOOS, r.Worker, r.Bundles, dir)
 	if err != nil {
 		return err
@@ -136,12 +136,13 @@ func (r *SwitchoverSteps) RunStep(ctx context.Context, e *switchover.Engine, ref
 }
 
 // parameters are the step's parameters: for the procedure of the plan's cluster-state data set its object settings
-// (policy documents, mode, unmatched, the run's ID), and the step's own set over them.
-func (r *SwitchoverSteps) parameters(e *switchover.Engine, s v1alpha2.SwitchoverPlanStep) (map[string][]string, error) {
+// (policy documents, as files of work where they are not the runtime's, mode, unmatched, the run's ID), and the step's
+// own set over them.
+func (r *SwitchoverSteps) parameters(e *switchover.Engine, s v1alpha2.SwitchoverPlanStep, work string) (map[string][]string, error) {
 	set := map[string][]string{}
 	plan := e.Bundle().Plan.Spec
 	if plan.Source.ClusterState != nil && plan.Source.ClusterState.DataSet == s.DataSet {
-		policy, err := e.Bundle().PolicyArgs()
+		policy, err := e.Bundle().PolicyArgs(work)
 		if err != nil {
 			return nil, err
 		}

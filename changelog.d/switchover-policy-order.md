@@ -1,0 +1,1 @@
+- A switchover plan's `objects.policy` documents merge in the plan's order, whatever kind each is: the run hands a file beside the plan or an inline document to the cluster-state procedure as a file of the step's `/work`, and `cluster_state.py` merges `--policy` and `--policy-json` in the order given instead of files first, so a plan document listed before the shipped ones wins.

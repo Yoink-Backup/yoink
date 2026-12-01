@@ -65,8 +65,9 @@ takes every object, and the shipped documents stop controllers from acting on th
 ## Policy documents
 
 A policy document (format `cluster-state-policy/v1`, JSON) sorts every object of a point into one class and says, per
-mode, which classes a restore takes. The procedure merges the documents of its parameter `policy` in order
-(`--policy <file>` for each, or `--policy-json <document>` inline). `cluster_state.py classify` prints the dry run of
+mode, which classes a restore takes. The procedure merges the documents of its parameter `policy` in the order
+given (`--policy <file>` for each, or `--policy-json <document>` inline, interleaved as you like), and the first
+matching class and identity rule decides. `cluster_state.py classify` prints the dry run of
 a restore under them: each class's objects counted per resource, and every object no class takes.
 
 | Class | Meaning |

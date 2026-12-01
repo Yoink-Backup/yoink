@@ -108,13 +108,61 @@ func TestThePolicyDocumentsBecomeTheProceduresArguments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	args, err := b.PolicyArgs()
+	work := t.TempDir()
+	args, err := b.PolicyArgs(work)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if args[0] != "--policy" || args[1] != "/procedure/policy-base.json" || args[len(args)-2] != "--policy-json" ||
-		!strings.Contains(args[len(args)-1], `"format":"cluster-state-policy/v1"`) {
-		t.Fatalf("policy arguments: %q", args)
+	last := args[len(args)-1]
+	raw, err := os.ReadFile(filepath.Join(work, strings.TrimPrefix(last, PolicyMount+"/")))
+	if args[0] != "--policy" || args[1] != "/procedure/policy-base.json" || args[len(args)-2] != "--policy" ||
+		!strings.HasPrefix(last, PolicyMount+"/policies/") || err != nil || !strings.Contains(string(raw), `"format":"cluster-state-policy/v1"`) {
+		t.Fatalf("policy arguments: %q (%v)", args, err)
+	}
+}
+
+// The plan's order is the policy's order, whatever kind each document is: a plan document listed before the
+// runtime's files comes before them, as a file of the step's /work, since every cluster_state.py merges its --policy
+// files in the order given (and an older one merges them before any --policy-json).
+func TestThePolicyDocumentsKeepThePlansOrder(t *testing.T) {
+	plan := filepath.Join(t.TempDir(), "plan.yaml")
+	raw, err := os.ReadFile(filepath.Join("testdata", "fresh", "plan.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := `      - {format: cluster-state-policy/v1, identities: [{group: example.org, kind: Bucket, path: spec.forProvider.name}]}` + "\n"
+	edited := strings.Replace(string(raw), "    policy:\n", "    policy:\n"+first, 1)
+	if err := os.WriteFile(plan, []byte(edited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hosting, _ := os.ReadFile(filepath.Join("testdata", "fresh", "policy-hosting.yaml"))
+	if err := os.WriteFile(filepath.Join(filepath.Dir(plan), "policy-hosting.yaml"), hosting, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b, err := Load([]string{plan, filepath.Join("testdata", "actions.yaml")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := t.TempDir()
+	args, err := b.PolicyArgs(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for i := 0; i < len(args); i += 2 {
+		if args[i] != "--policy" {
+			t.Fatalf("policy arguments: %q", args)
+		}
+		paths = append(paths, args[i+1])
+	}
+	want := []string{PolicyMount + "/policies/1.json", "/procedure/policy-base.json", "/procedure/policy-kubernetes.json",
+		"/procedure/policy-argo-cd.json", "/procedure/policy-helm.json", "/procedure/policy-crossplane.json", PolicyMount + "/policies/7.json"}
+	if !slices.Equal(paths, want) {
+		t.Fatalf("policy paths %q, want %q", paths, want)
+	}
+	doc, err := os.ReadFile(filepath.Join(work, "policies", "1.json"))
+	if err != nil || !strings.Contains(string(doc), `"identities"`) {
+		t.Fatalf("the first document: %s %v", doc, err)
 	}
 }
 
