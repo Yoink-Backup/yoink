@@ -18,6 +18,7 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 // +kubebuilder:printcolumn:name="Lock",type=string,JSONPath=`.status.conditions[?(@.type=="LockCorrect")].reason`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 // +kubebuilder:validation:XValidation:rule=`!has(oldSelf.spec) || !has(oldSelf.spec.subjectRef) || (has(self.spec) && has(self.spec.subjectRef) && self.spec.subjectRef == oldSelf.spec.subjectRef)`,message=`A procedure-bound DataSet must retain its subject.`
+// +kubebuilder:validation:XValidation:rule=`!has(oldSelf.spec) || (has(self.spec) && (has(self.spec.points) ? self.spec.points : 'Sealed') == (has(oldSelf.spec.points) ? oldSelf.spec.points : 'Sealed'))`,message=`A DataSet's points stay Sealed or External: register another DataSet instead.`
 type DataSet struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -55,6 +56,14 @@ type DataSetSpec struct {
 	// +kubebuilder:validation:Enum="1h";"2h";"3h";"4h";"6h";"8h";"12h";"24h"
 	// +optional
 	Interval string `json:"interval,omitempty"`
+	// Whose the data set's recovery points are. Sealed: the platform's own, which it captures, seals into its locked
+	// stores, copies and retains. External: someone else's, such as the snapshots a store's provider makes on its own
+	// schedule. The platform never captures, copies or retains an External data set's points, they hold no lock of the
+	// platform's and count as no copy of any plan, and its DataSet registers no protection of its subject.
+	// +kubebuilder:validation:Enum="Sealed";"External"
+	// +kubebuilder:default="Sealed"
+	// +optional
+	Points string `json:"points,omitempty"`
 	// +required
 	ProcedureRef DataSetProcedureRef `json:"procedureRef"`
 	// +optional

@@ -25,6 +25,14 @@ A **DataSet** registers one store for protection. It names its subject (the stor
 its inputs (the store's credentials and other objects a backup reads), its procedure and its tier. Enrollment creates
 DataSets for you; you rarely write one by hand.
 
+A DataSet's points are the platform's own unless it says otherwise. `spec.points: External` declares that someone
+else makes them, such as the snapshots a store's provider takes on its own schedule: Yoink! never captures, copies or
+retains such points, and they hold no lock of the platform's.
+
+!!! warning
+    An External DataSet is no backup of record. It registers no protection of its store and counts as no copy of any
+    plan: only the store's Sealed DataSet does. A DataSet stays Sealed or External for good.
+
 **Enrollment** (`yoink enrollment`) reads the admins' `BackupEnrollmentPolicy` objects, finds matching stores through
 the metadata API and registers each as a DataSet. The tier comes from the store's own `yoink-backup.org/tier`
 annotation, else its namespace's, else the policy's cluster default. A value that names no tier leaves the DataSet

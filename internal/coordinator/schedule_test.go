@@ -82,6 +82,49 @@ func TestSchedulerCreatesOneBackupPerSlotAndNeverOverlapsRuns(t *testing.T) {
 	}
 }
 
+// An External DataSet's points are someone else's: the scheduler starts no Backup and no restore test for it, and
+// records no next run, while a Sealed one beside it runs as ever.
+func TestTheSchedulerNeverCapturesAnExternalDataSet(t *testing.T) {
+	tier := object(g, "BackupTier", "", "t1", map[string]any{"captureEvery": "6h", "restoreTests": []any{map[string]any{"every": "24h", "select": []any{"latest"}}}})
+	external := registered("orders-snapshots", "t1", "Registered")
+	if err := unstructured.SetNestedField(external.Object, "External", "spec", "points"); err != nil {
+		t.Fatal(err)
+	}
+	sealed := registered("orders", "t1", "Registered")
+	if err := unstructured.SetNestedField(sealed.Object, "Sealed", "spec", "points"); err != nil {
+		t.Fatal(err)
+	}
+	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
+		Backups: "BackupList", Tiers: "BackupTierList", BoundSets: "DataSetList", Restores: "RestoreList",
+	}, tier, external, sealed)
+	now := time.Date(2026, 11, 27, 13, 47, 0, 0, time.UTC)
+	s := &Scheduler{Platform: coordinatorAPI.Dynamic(platform), Now: func() time.Time { return now }}
+	if err := s.Pass(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	runs, err := platform.Resource(Backups).Namespace("shop").List(t.Context(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs.Items) != 1 || runs.Items[0].GetName() != "orders-20261127t1200z" {
+		t.Fatalf("want only the sealed DataSet's run, got %d runs", len(runs.Items))
+	}
+	tests, err := platform.Resource(Restores).Namespace("shop").List(t.Context(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tests.Items) != 0 {
+		t.Fatalf("an External DataSet got %d restore tests", len(tests.Items))
+	}
+	got, err := platform.Resource(BoundSets).Namespace("shop").Get(t.Context(), "orders-snapshots", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next, found, _ := unstructured.NestedMap(got.Object, "status", "nextBackup"); found {
+		t.Fatalf("an External DataSet has a next backup: %v", next)
+	}
+}
+
 func TestCadences(t *testing.T) {
 	for in, want := range map[string]time.Duration{"30m": 30 * time.Minute, "6h": 6 * time.Hour, "1d": 24 * time.Hour} {
 		if got, err := api.ParseCadence(in); err != nil || got != want {

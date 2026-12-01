@@ -51,6 +51,11 @@ var (
 func Key(name string) string { return Domain + "/" + name }
 
 // The names (Key) of the platform's labels that say which data set an object belongs to and that data set's kind.
+// PointsExternal is the DataSet spec.points of a data set whose recovery points someone else makes, such as a store's
+// provider: the platform observes them and never captures, copies or retains them. Unset or "Sealed", the points are
+// the platform's own.
+const PointsExternal = "External"
+
 const (
 	NameDataSet = "data-set"
 	NameKind    = "kind"

@@ -114,6 +114,7 @@ func (s *Scheduler) Pass(ctx context.Context) error {
 			ProcedureRef struct {
 				Name string `json:"name"`
 			} `json:"procedureRef"`
+			Points string `json:"points"`
 		}
 		var status struct {
 			api.ScheduleStatus
@@ -127,8 +128,9 @@ func (s *Scheduler) Pass(ctx context.Context) error {
 		}
 		name := status.Enrollment.Tier
 		t, ok := tiers[name]
-		if reg.ProcedureRef.Name == "" || status.Enrollment.State != "Registered" || !ok {
-			// a DataSet the scheduler does not serve has no next run
+		if reg.ProcedureRef.Name == "" || reg.Points == api.PointsExternal || status.Enrollment.State != "Registered" || !ok {
+			// a DataSet the scheduler does not serve has no next run: one that is not registered, and one whose points
+			// are someone else's, which the platform never captures
 			errs = append(errs, s.record(ctx, &ds, status.ScheduleStatus, api.ScheduleStatus{}))
 			continue
 		}
