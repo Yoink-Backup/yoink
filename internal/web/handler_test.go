@@ -36,8 +36,7 @@ const restore = `{
     "spec":{"dataSetRef":{"name":"orders"},"recoveryPointRef":{"id":"sha256:1111111111111111111111111111111111111111111111111111111111111111"},"mode":"beside",
         "authorization":{"cluster":"cell","dataSetUID":"orders-uid","dataSetGeneration":1,"subjectUID":"s","requestedBy":"oidc:jonas"}},
     "status":{
-        "phase":"Succeeded","steps":[{"name":"restore-1","state":"Succeeded","message":"3 tables restored"}],
-        "record":"cell/payments/orders/records/restore/2026/11/25/20261125t040000z.json"
+        "phase":"Succeeded","steps":[{"name":"restore-1","state":"Succeeded","message":"3 tables restored"}]
     }
 }`
 
@@ -173,7 +172,7 @@ func TestStatusReadsOnlyBackupObjectsWithTheCurrentCaller(t *testing.T) {
 	if s.InventoryScope != "registeredDataSets" || len(s.DataSets) != 1 || s.DataSets[0].Name != "orders" || s.DataSets[0].Tier != "t1" {
 		t.Fatalf("inventory: %+v", s)
 	}
-	if len(s.Restores) != 1 || len(s.Restores[0].Steps) != 1 || s.Restores[0].Record == "" {
+	if len(s.Restores) != 1 || len(s.Restores[0].Steps) != 1 {
 		t.Fatalf("status: %+v", s)
 	}
 	page := request(h, "GET", "/datasets", "viewer").Body.String() + request(h, "GET", "/clusters/cell/namespaces/payments/datasets/orders", "viewer").Body.String() +

@@ -170,8 +170,8 @@ func dataSet(namespace, name string, spec map[string]any) *unstructured.Unstruct
 		"metadata": map[string]any{"namespace": namespace, "name": name}, "spec": spec}}
 }
 
-// The reader finds what it observes in the cluster's DataSets: those with an objectPrefix source. A DataSet it cannot
-// follow is named and does not hide the others.
+// The reader finds what it observes in the cluster's DataSets: those with an objectPrefix source, and every data
+// set's newest finished restores. A DataSet it cannot follow is named and does not hide the others.
 func TestTheSourcesAreTheDataSetsWithAnObjectPrefix(t *testing.T) {
 	source := func(every string) map[string]any {
 		return map[string]any{"points": "External", "source": map[string]any{"objectPrefix": map[string]any{
@@ -186,14 +186,22 @@ func TestTheSourcesAreTheDataSetsWithAnObjectPrefix(t *testing.T) {
 	snapshots.Object["status"] = map[string]any{"external": map[string]any{"lastListed": "2026-12-01T12:00:00Z", "newest": "2026-12-01T11:36:09Z",
 		"resource": map[string]any{"id": "db-1", "location": "region-a"}, "schedule": map[string]any{"every": "1h", "retention": "14d"}}}
 	unlisted := dataSet("shop", "carts-snapshots", listedSpec) // not listed yet
+	// a data set whose restores ended: the coordinator keeps the newest in its status, oldest first
+	restored := dataSet("shop", "carts", map[string]any{"subjectRef": map[string]any{"apiVersion": "example.com/v1", "kind": "Database", "name": "carts"},
+		"procedureRef": map[string]any{"kind": "ClusterBackupProcedure", "name": "database"}})
+	restored.Object["status"] = map[string]any{"restores": []any{
+		map[string]any{"restore": "carts-test-1", "mode": "drill", "tier": "t1", "phase": "Failed", "finished": "2026-11-30T05:00:40Z"},
+		map[string]any{"restore": "carts-copy", "mode": "beside", "tier": "t1", "phase": "Succeeded", "finished": "2026-11-30T09:00:00Z", "seconds": int64(300), "dataAgeSeconds": int64(7200)},
+		map[string]any{"restore": "carts-test-2", "mode": "drill", "tier": "t1", "phase": "Succeeded", "finished": "2026-12-01T05:01:00Z", "seconds": int64(60), "dataAgeSeconds": int64(3600)},
+	}}
 	client := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{api.DataSets: "DataSetList"},
 		dataSet("logs", "archive-ingest", source("30m")),
 		dataSet("logs", "broken", source("soon")),
 		dataSet("shop", "orders", map[string]any{"subjectRef": map[string]any{"apiVersion": "example.com/v1", "kind": "Database", "name": "orders"},
 			"procedureRef": map[string]any{"kind": "ClusterBackupProcedure", "name": "database"}}),
-		snapshots, unlisted,
+		snapshots, unlisted, restored,
 	)
-	got, listed, err := reader.Sources(context.Background(), readerAPI.Dynamic(client))
+	got, listed, restores, err := reader.Sources(context.Background(), readerAPI.Dynamic(client))
 	if err == nil || !strings.Contains(err.Error(), "logs/broken") {
 		t.Fatalf("the DataSet with a wrong interval is not named: %v", err)
 	}
@@ -205,6 +213,12 @@ func TestTheSourcesAreTheDataSetsWithAnObjectPrefix(t *testing.T) {
 	wantListed := reader.Listed{DataSet: "shop/orders-snapshots", Location: "region-a", Newest: time.Date(2026, 12, 1, 11, 36, 9, 0, time.UTC), Every: time.Hour}
 	if len(listed) != 1 || listed[0] != wantListed {
 		t.Fatalf("the listed data sets %+v, want %+v", listed, wantListed)
+	}
+	// each data set's newest restore test and newest restore of a person, whatever lies between them
+	if len(restores) != 2 || restores[0].DataSet != "shop/carts" || restores[0].Type != "drill" || !restores[0].Passed || restores[0].Tier != "t1" ||
+		!restores[0].Finished.Equal(time.Date(2026, 12, 1, 5, 1, 0, 0, time.UTC)) || *restores[0].Seconds != 60 || *restores[0].DataAgeSeconds != 3600 ||
+		restores[1].Type != "restore" || !restores[1].Passed || *restores[1].Seconds != 300 {
+		t.Fatalf("the restores %+v", restores)
 	}
 }
 

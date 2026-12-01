@@ -114,52 +114,92 @@ func restoreEnv(t *testing.T) (*env, *unstructured.Unstructured, catalogs) {
 	return e, restore, catalogs{raw: raw, point: point}
 }
 
+// drillRun moves one drill Restore of restoreEnv's fixture: it reconciles the Restore and ends the Jobs of its steps
+// as their Pods would.
+type drillRun struct {
+	t       *testing.T
+	e       *env
+	restore *unstructured.Unstructured
+	cat     catalogs
+}
+
+func (d drillRun) reconcile() {
+	d.t.Helper()
+	b, err := d.e.platform.Resource(Restores).Namespace(d.restore.GetNamespace()).Get(d.t.Context(), d.restore.GetName(), metav1.GetOptions{})
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	r := d.e.runner()
+	r.Catalogs = d.cat
+	if err := r.ReconcileRestore(d.t.Context(), b); err != nil {
+		d.t.Fatal(err)
+	}
+}
+
+func (d drillRun) status() restoreStatus {
+	b, _ := d.e.platform.Resource(Restores).Namespace(d.restore.GetNamespace()).Get(d.t.Context(), d.restore.GetName(), metav1.GetOptions{})
+	var s restoreStatus
+	_ = api.Decode(b.Object, &s, "status")
+	return s
+}
+
+// finish ends a step's Job with the result its container reports.
+func (d drillRun) finish(job, container string, result any) {
+	d.t.Helper()
+	ns, kube := d.restore.GetNamespace(), d.e.kube
+	j, err := kube.BatchV1().Jobs(ns).Get(d.t.Context(), job, metav1.GetOptions{})
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	raw, _ := json.Marshal(map[string]any{"result": result})
+	if _, err := kube.CoreV1().Pods(ns).Create(d.t.Context(), &core.Pod{
+		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: job + "-pod", Labels: podLabels(j)},
+		Status:     core.PodStatus{ContainerStatuses: []core.ContainerStatus{{Name: stepContainer(j, container), State: core.ContainerState{Terminated: &core.ContainerStateTerminated{Message: string(raw)}}}}},
+	}, metav1.CreateOptions{}); err != nil {
+		d.t.Fatal(err)
+	}
+	j.Status.Conditions = []batch.JobCondition{{Type: batch.JobComplete, Status: core.ConditionTrue}}
+	if _, err := kube.BatchV1().Jobs(ns).UpdateStatus(d.t.Context(), j, metav1.UpdateOptions{}); err != nil {
+		d.t.Fatal(err)
+	}
+}
+
+func (d drillRun) planDigest(job string) string {
+	d.t.Helper()
+	cm, err := d.e.kube.CoreV1().ConfigMaps(d.restore.GetNamespace()).Get(d.t.Context(), job, metav1.GetOptions{})
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(stepPlan(cm))))
+}
+
+// pass runs the drill to its end: the fetch, the target, the restore step and the verify step all succeed.
+func (d drillRun) pass() {
+	d.t.Helper()
+	ns, uid := d.restore.GetNamespace(), string(d.restore.GetUID())
+	d.reconcile()
+	d.finish(shortName(uid, "fetch"), "fetch", map[string]any{"point": point, "run": "20261127t120000z", "files": 1})
+	d.reconcile()
+	pod, err := d.e.kube.CoreV1().Pods(ns).Get(d.t.Context(), shortName(uid, "target-postgres"), metav1.GetOptions{})
+	if err != nil {
+		d.t.Fatalf("target Pod: %v", err)
+	}
+	serviceUp(d.t, pod)
+	if _, err := d.e.kube.CoreV1().Pods(ns).UpdateStatus(d.t.Context(), pod, metav1.UpdateOptions{}); err != nil {
+		d.t.Fatal(err)
+	}
+	for _, job := range []string{shortName(uid, "r1"), shortName(uid, "v1")} {
+		d.reconcile()
+		d.finish(job, "step", map[string]any{"stepDigest": d.planDigest(job)})
+	}
+	d.reconcile()
+}
+
 func TestADrillFetchesStartsTheTargetRunsItsStepsAndRemovesTheTarget(t *testing.T) {
 	e, restore, cat := restoreEnv(t)
 	ns := "shop"
-	reconcile := func() {
-		t.Helper()
-		b, err := e.platform.Resource(Restores).Namespace(ns).Get(t.Context(), restore.GetName(), metav1.GetOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		r := e.runner()
-		r.Catalogs = cat
-		if err := r.ReconcileRestore(t.Context(), b); err != nil {
-			t.Fatal(err)
-		}
-	}
-	status := func() restoreStatus {
-		b, _ := e.platform.Resource(Restores).Namespace(ns).Get(t.Context(), restore.GetName(), metav1.GetOptions{})
-		var s restoreStatus
-		_ = api.Decode(b.Object, &s, "status")
-		return s
-	}
-	finish := func(job, container string, result any) {
-		t.Helper()
-		j, err := e.kube.BatchV1().Jobs(ns).Get(t.Context(), job, metav1.GetOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		raw, _ := json.Marshal(map[string]any{"result": result})
-		if _, err := e.kube.CoreV1().Pods(ns).Create(t.Context(), &core.Pod{
-			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: job + "-pod", Labels: podLabels(j)},
-			Status:     core.PodStatus{ContainerStatuses: []core.ContainerStatus{{Name: stepContainer(j, container), State: core.ContainerState{Terminated: &core.ContainerStateTerminated{Message: string(raw)}}}}},
-		}, metav1.CreateOptions{}); err != nil {
-			t.Fatal(err)
-		}
-		j.Status.Conditions = []batch.JobCondition{{Type: batch.JobComplete, Status: core.ConditionTrue}}
-		if _, err := e.kube.BatchV1().Jobs(ns).UpdateStatus(t.Context(), j, metav1.UpdateOptions{}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	planDigest := func(job string) string {
-		cm, err := e.kube.CoreV1().ConfigMaps(ns).Get(t.Context(), job, metav1.GetOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(stepPlan(cm))))
-	}
+	d := drillRun{t, e, restore, cat}
+	reconcile, status, finish, planDigest := d.reconcile, d.status, d.finish, d.planDigest
 	uid := string(restore.GetUID())
 	// the restore test was asked for a minute ago
 	restore.SetCreationTimestamp(metav1.NewTime(e.now.Add(-time.Minute).Truncate(time.Second)))

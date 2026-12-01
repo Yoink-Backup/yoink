@@ -200,13 +200,14 @@ func runReader(ctx context.Context, args []string, log *slog.Logger) error {
 		if err != nil {
 			log.Error("the placement or the reader's keys", "error", err.Error())
 		}
-		// the observed data sets are read before every poll too; while they cannot be listed, the last ones are polled
-		sources, listed, err := reader.Sources(ctx, dyn)
+		// the observed data sets and every data set's newest restores are read before every poll too; while the
+		// DataSets cannot be listed, the last ones are polled and served
+		sources, listed, restored, err := reader.Sources(ctx, dyn)
 		if err != nil {
 			log.Error("the observed data sets", "error", err.Error())
 		}
-		if sources != nil || listed != nil || err == nil {
-			r.Sources, r.Listed = sources, listed
+		if sources != nil || listed != nil || restored != nil || err == nil {
+			r.Sources, r.Listed, r.Restored = sources, listed, restored
 		}
 		if len(r.Locations) == 0 {
 			// no placement read yet: the capture site is the one location known to be unread

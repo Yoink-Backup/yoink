@@ -43,7 +43,8 @@ func backlog(t *testing.T, start time.Time) (*s3test.Server, *copier.Copier, *ti
 	for i := range 40 {
 		backup(t, srv, start.Add(-time.Duration(i+1)*time.Hour).Format("20060102t150405z"), true)
 	}
-	record, _ := ds.RecordKey("drill", start.Add(-time.Hour).Format("20060102t150405z"))
+	// a record an earlier version wrote
+	record := ds.Prefix() + "records/drill/" + start.Add(-time.Hour).Format("2006/01/02/20060102t150405z") + ".json"
 	srv.Store("a-r730", record, []byte(`{"result":"PASS"}`), start, nil)
 	c := newCopier(t, srv)
 	c.Now = clock.Now

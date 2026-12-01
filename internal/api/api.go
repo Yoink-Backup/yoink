@@ -271,10 +271,6 @@ func FrozenAPIVersion(apiVersion string) bool {
 	return ok && group != "" && version == Version
 }
 
-// RecordSchema is the schema a record names (worker.Record). Records in the buckets that an earlier release wrote name
-// the same schema under its earlier name, and every reader reads a record whatever name it carries.
-const RecordSchema = "yoink.restore/v1"
-
 // StoppedWorkloads is the annotation (Key under the Restore's own group) where the person's program keeps, on a switch's
 // Restore, the workloads it stopped and their replicas, so that a resume or an abort starts them again.
 const StoppedWorkloads = "stopped-workloads"
@@ -398,7 +394,6 @@ type RestoreStatus struct {
 	FinalBackup string             `json:"finalBackup,omitempty"`
 	FinalPoint  string             `json:"finalPoint,omitempty"`
 	Steps       []Step             `json:"steps,omitempty"`
-	Record      string             `json:"record,omitempty"` // the record's key in the records' repository
 	Conditions  []metav1.Condition `json:"conditions,omitempty"`
 }
 
