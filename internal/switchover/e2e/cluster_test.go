@@ -252,6 +252,19 @@ var argoCDImages = map[string]string{
 	"public.ecr.aws/docker/library/redis:8.10.1-alpine": "public.ecr.aws/docker/library/redis@sha256:ef216d85ec44f4fdf7c0e6df2d1757a4734ed32fbb278cabd3181b5a27353b79",
 }
 
+// How often the rig's Argo CD resolves its branches (argocd-cm's timeout.reconciliation, which the repository server's
+// cache of the remote's references lives as long as) and the most jitter it adds (timeout.reconciliation.jitter). A
+// hosting has Argo CD notice a commit at once through its Git server's webhook, which Argo CD's core installation has
+// no server for: the short timeout stands in for it. With Argo CD's defaults, three minutes and one, a commit pushed
+// right after a refresh goes unseen for up to seven minutes.
+const (
+	argoCDReconciliation = 15 * time.Second
+	argoCDJitter         = 5 * time.Second
+)
+
+// argoCDConfigData is the start of argocd-cm's data in Argo CD's installation.
+const argoCDConfigData = "data:\n  resource.customizations.ignoreResourceUpdates.ConfigMap: |\n"
+
 // download fetches a release file and checks its SHA-256.
 func download(t *testing.T, url, sum string) []byte {
 	t.Helper()
@@ -270,13 +283,18 @@ func download(t *testing.T, url, sum string) []byte {
 	return body
 }
 
-// argoCDInstall is Argo CD's core installation with its images by digest.
+// argoCDInstall is Argo CD's core installation with its images by digest and the rig's reconciliation timeout.
 func argoCDInstall(t *testing.T) string {
 	t.Helper()
 	manifest := string(download(t, argoCDManifest, argoCDManifestSHA256))
 	for tag, digest := range argoCDImages {
 		manifest = strings.ReplaceAll(manifest, "image: "+tag+"\n", "image: "+digest+"\n")
 	}
+	if strings.Count(manifest, argoCDConfigData) != 1 {
+		t.Fatalf("Argo CD's installation has no argocd-cm data the rig recognizes")
+	}
+	manifest = strings.Replace(manifest, argoCDConfigData, fmt.Sprintf("data:\n  timeout.reconciliation: %s\n  timeout.reconciliation.jitter: %s\n%s",
+		argoCDReconciliation, argoCDJitter, strings.TrimPrefix(argoCDConfigData, "data:\n")), 1)
 	for _, line := range strings.Split(manifest, "\n") {
 		if image, ok := strings.CutPrefix(strings.TrimSpace(line), "image: "); ok && !strings.Contains(image, "@sha256:") {
 			t.Fatalf("Argo CD's installation runs %s, which the rig has no digest of", image)
