@@ -252,6 +252,14 @@ type DataSetStatus struct {
 	RefusedRestoreTest *DataSetRefusedRun `json:"refusedRestoreTest,omitempty"`
 	// +optional
 	RestoreTestSchedule string `json:"restoreTestSchedule,omitempty"`
+	// The newest finished restores of the data set, oldest first: restore tests and restores a person asked for,
+	// with who asked or which tier rule, the point, how it ended, how long it took and how old the data was. Beside
+	// the newest 10 it keeps the newest restore test and the newest restore of a person when they are older. They
+	// stay when their Restores are deleted; the journal keeps the full records.
+	// +kubebuilder:validation:MaxItems=12
+	// +listType=atomic
+	// +optional
+	Restores []DataSetRestore `json:"restores,omitempty"`
 	// +optional
 	Schedule string `json:"schedule,omitempty"`
 	// A backup slot held up by an unfinished earlier run of the data set (blockedBy, a Backup): the current slot
@@ -489,13 +497,6 @@ type DataSetExternal struct {
 	// What the points belong to at their maker's.
 	// +optional
 	Resource *DataSetExternalResource `json:"resource,omitempty"`
-	// The newest finished restores of the data set's points, oldest first: who restored which point, how it ended,
-	// how long the copy was exposed and whether it is released. They stay when their Restores are deleted; the
-	// journal keeps the full records.
-	// +kubebuilder:validation:MaxItems=10
-	// +listType=atomic
-	// +optional
-	Restores []DataSetExternalRestore `json:"restores,omitempty"`
 	// The schedule the points' maker follows, as it reports it; the platform never sets it.
 	// +optional
 	Schedule *DataSetExternalSchedule `json:"schedule,omitempty"`
@@ -667,19 +668,22 @@ func init() {
 	knownTypes = append(knownTypes, &DataSet{}, &DataSetList{})
 }
 
-// DataSetExternalRestore is one finished restore of an external point of the data set.
-type DataSetExternalRestore struct {
-	// The copy's name at its maker's, when the restore made one.
+// DataSetRestore is one finished restore of the data set: a restore test or a restore a person asked for.
+type DataSetRestore struct {
+	// The copy the restore made: a separate copy's new store, or an external point's copy at its maker's.
 	// +kubebuilder:validation:MaxLength=1024
 	// +optional
 	Copy string `json:"copy,omitempty"`
-	// The longest the copy was reachable publicly.
+	// How old the restored data was when the restore was requested, from the point's time.
+	// +optional
+	DataAgeSeconds *int64 `json:"dataAgeSeconds,omitempty"`
+	// The longest an external point's copy was reachable publicly.
 	// +optional
 	ExposedSeconds *int64 `json:"exposedSeconds,omitempty"`
 	// +kubebuilder:validation:Format=date-time
 	// +required
 	Finished string `json:"finished"`
-	// drill or beside.
+	// drill, beside or into.
 	// +kubebuilder:validation:MaxLength=32
 	// +optional
 	Mode string `json:"mode,omitempty"`
@@ -687,11 +691,15 @@ type DataSetExternalRestore struct {
 	// +kubebuilder:validation:MaxLength=32
 	// +required
 	Phase string `json:"phase"`
-	// The point restored, by its maker's name.
+	// The point restored: its ID, or an external point's name at its maker's.
 	// +kubebuilder:validation:MaxLength=256
 	// +optional
 	Point string `json:"point,omitempty"`
-	// When a release removed the copy.
+	// Why the person asked for it.
+	// +kubebuilder:validation:MaxLength=256
+	// +optional
+	Reason string `json:"reason,omitempty"`
+	// When a release removed an external point's copy.
 	// +kubebuilder:validation:Format=date-time
 	// +optional
 	Released string `json:"released,omitempty"`
@@ -703,7 +711,14 @@ type DataSetExternalRestore struct {
 	// +kubebuilder:validation:MaxLength=253
 	// +required
 	Restore string `json:"restore"`
-	// Why a copy may still exist at the points' maker.
+	// How long it took, from its request to its end.
+	// +optional
+	Seconds *int64 `json:"seconds,omitempty"`
+	// The tier whose recovery targets it is held to: the rule's of a scheduled restore test, else the data set's.
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	Tier string `json:"tier,omitempty"`
+	// Why an external point's copy may still exist at the points' maker.
 	// +kubebuilder:validation:MaxLength=1024
 	// +optional
 	Unreleased string `json:"unreleased,omitempty"`

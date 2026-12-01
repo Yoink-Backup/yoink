@@ -161,6 +161,11 @@ func TestADrillFetchesStartsTheTargetRunsItsStepsAndRemovesTheTarget(t *testing.
 		return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(stepPlan(cm))))
 	}
 	uid := string(restore.GetUID())
+	// the restore test was asked for a minute ago
+	restore.SetCreationTimestamp(metav1.NewTime(e.now.Add(-time.Minute).Truncate(time.Second)))
+	if _, err := e.platform.Resource(Restores).Namespace(ns).Update(t.Context(), restore, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
 
 	reconcile()
 	fetch := shortName(uid, "fetch")
@@ -224,6 +229,34 @@ func TestADrillFetchesStartsTheTargetRunsItsStepsAndRemovesTheTarget(t *testing.
 	secrets, _ := e.kube.CoreV1().Secrets(ns).List(t.Context(), metav1.ListOptions{})
 	if len(secrets.Items) != 1 {
 		t.Fatalf("only the source credential may remain, found %d Secrets", len(secrets.Items))
+	}
+	// the passed restore test left its record in the journal before it reported its end: the point, the outcome, how
+	// long it took, how old the data was and the data set's tier
+	records, err := RestoreRecords(t.Context(), e.kube, testJournal, ns, "orders")
+	if err != nil || len(records) != 1 {
+		t.Fatalf("records: %+v, %v", records, err)
+	}
+	rec := records[0]
+	if rec.Restore != "orders-drill" || rec.UID != uid || rec.Mode != api.ModeDrill || !rec.Passed() || rec.Class != "Verified" || rec.Tier != "t1" ||
+		rec.Point != point || rec.Backup != "20261127t120000z" || rec.Started == "" || rec.Finished == "" || int64(rec.Seconds) != 60 || rec.External != nil {
+		t.Fatalf("record: %+v", rec)
+	}
+	made, _ := time.Parse(time.RFC3339, "2026-11-27T12:00:00Z")
+	if want := e.now.Add(-time.Minute).Truncate(time.Second).Sub(made).Seconds(); rec.DataAgeSeconds == nil || *rec.DataAgeSeconds != want {
+		t.Fatalf("the data's age is the request's time less the point's: %v, want %v", rec.DataAgeSeconds, want)
+	}
+	// and in short in the DataSet's status, which stays when the Restore is deleted
+	ds, _ := e.platform.Resource(BoundSets).Namespace(ns).Get(t.Context(), "orders", metav1.GetOptions{})
+	shown, _, _ := unstructured.NestedSlice(ds.Object, "status", "restores")
+	if len(shown) != 1 {
+		t.Fatalf("the DataSet's status: %v", shown)
+	}
+	if got := shown[0].(map[string]any); got["restore"] != "orders-drill" || got["mode"] != api.ModeDrill || got["phase"] != api.Succeeded || got["tier"] != "t1" ||
+		got["point"] != point || got["seconds"] != int64(60) || got["dataAgeSeconds"] == nil {
+		t.Fatalf("the DataSet's status: %v", got)
+	}
+	if tier, _, _ := unstructured.NestedString(ds.Object, "status", "enrollment", "tier"); tier != "t1" {
+		t.Fatal("the record's patch keeps the rest of the DataSet's status")
 	}
 }
 
@@ -345,6 +378,12 @@ func TestAFailedRestoreLeavesNoStepRunning(t *testing.T) {
 	}
 	if s := got.Steps[2]; s.State != api.Failed || s.Message != "stopped: the restore failed" {
 		t.Fatalf("an interrupted step names why it stopped: %+v", s)
+	}
+	// a failed restore leaves its record too, with its cause
+	records, err := RestoreRecords(t.Context(), e.kube, testJournal, restore.GetNamespace(), "orders")
+	if err != nil || len(records) != 1 || records[0].Passed() || records[0].Phase != api.Failed || records[0].Class != "PlatformError" ||
+		records[0].Message != "target: exceeded quota" || records[0].Point != point {
+		t.Fatalf("records: %+v, %v", records, err)
 	}
 }
 

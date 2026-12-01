@@ -2,9 +2,7 @@ package coordinator
 
 import (
 	"bytes"
-	"compress/gzip"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,7 +24,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/kubernetes"
 )
 
 const (
@@ -792,182 +789,8 @@ func (r *Runner) endExternal(ctx context.Context, restore *unstructured.Unstruct
 		}
 	}
 	// the record first: a Restore that says it ended has its record in the journal
-	if err := r.keepExternalRecord(ctx, restore, spec, status); err != nil {
-		return fmt.Errorf("the restore's record in the journal: %w", err)
-	}
-	if err := r.showExternalRestores(ctx, restore.GetNamespace(), spec.DataSetRef.Name); err != nil {
-		return fmt.Errorf("the restore's record in the DataSet's status: %w", err)
+	if err := r.recordRestore(ctx, restore, spec, status); err != nil {
+		return err
 	}
 	return r.writeRestore(ctx, restore, status)
-}
-
-// maxExternalRecords is how many restores of a data set's external points the journal keeps, the newest.
-const maxExternalRecords = 500
-
-// externalRecordsKey is the key of a data set's records in its ConfigMap: JSON, gzip-compressed.
-const externalRecordsKey = "restores.json.gz"
-
-// ExternalRestoreRecord is the record of one finished restore of an external point, kept in the journal: it outlives
-// the Restore, so who restored which point, how it ended, how long the copy was exposed and whether it was released
-// stay known after the Restore is deleted or pruned.
-type ExternalRestoreRecord struct {
-	Restore   string `json:"restore"`
-	UID       string `json:"uid"`
-	Namespace string `json:"namespace"`
-	DataSet   string `json:"dataSet"`
-	Mode      string `json:"mode"`
-	// RequestedBy is the person admission recorded; Schedule the tier rule of a scheduled restore test.
-	RequestedBy string         `json:"requestedBy,omitempty"`
-	Reason      string         `json:"reason,omitempty"`
-	Schedule    map[string]any `json:"schedule,omitempty"`
-	Started     string         `json:"started,omitempty"`
-	Finished    string         `json:"finished"`
-	// Phase is how the restore ended, Class and Message its outcome condition's reason and message.
-	Phase    string          `json:"phase"`
-	Class    string          `json:"class,omitempty"`
-	Message  string          `json:"message,omitempty"`
-	External restoreExternal `json:"external"`
-}
-
-// ExternalRecordsName names the ConfigMap in the journal that holds the records of a data set's restores of external
-// points.
-func ExternalRecordsName(namespace, dataSet string) string {
-	return fmt.Sprintf("yoink-external-restores-%x", sha256.Sum256([]byte(namespace+"/"+dataSet)))[:48]
-}
-
-// ExternalRestoreRecords reads the records of a data set's restores of external points from the journal, oldest
-// first; none when no restore of it ended yet.
-func ExternalRestoreRecords(ctx context.Context, kube kubernetes.Interface, journal, namespace, dataSet string) ([]ExternalRestoreRecord, error) {
-	cm, err := kube.CoreV1().ConfigMaps(journal).Get(ctx, ExternalRecordsName(namespace, dataSet), metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return unpackRecords(cm.BinaryData[externalRecordsKey])
-}
-
-func unpackRecords(raw []byte) ([]ExternalRestoreRecord, error) {
-	if len(raw) == 0 {
-		return nil, nil
-	}
-	zr, err := gzip.NewReader(bytes.NewReader(raw))
-	if err != nil {
-		return nil, err
-	}
-	var records []ExternalRestoreRecord
-	return records, json.NewDecoder(zr).Decode(&records)
-}
-
-// keepExternalRecord writes a finished Restore's record into its data set's ConfigMap in the journal: once per
-// Restore, by its UID, keeping the newest maxExternalRecords.
-func (r *Runner) keepExternalRecord(ctx context.Context, restore *unstructured.Unstructured, spec restoreSpec, status restoreStatus) error {
-	record := ExternalRestoreRecord{Restore: restore.GetName(), UID: string(restore.GetUID()), Namespace: restore.GetNamespace(), DataSet: spec.DataSetRef.Name,
-		Mode: spec.Mode, RequestedBy: spec.Authorization.RequestedBy, Reason: spec.Reason, Finished: stamp(r.Now()), Phase: status.Phase}
-	if created := restore.GetCreationTimestamp(); !created.IsZero() {
-		record.Started = stamp(created.Time)
-	}
-	record.Schedule, _, _ = unstructured.NestedMap(restore.Object, "spec", "schedule")
-	if c := meta.FindStatusCondition(status.Conditions, Succeeded); c != nil {
-		record.Class, record.Message = c.Reason, c.Message
-	}
-	if status.External != nil {
-		record.External = *status.External
-	}
-	maps := r.Kube.CoreV1().ConfigMaps(r.Journal)
-	name := ExternalRecordsName(record.Namespace, record.DataSet)
-	cm, err := maps.Get(ctx, name, metav1.GetOptions{})
-	missing := apierrors.IsNotFound(err)
-	if err != nil && !missing {
-		return err
-	}
-	var records []ExternalRestoreRecord
-	if !missing {
-		// records that do not read back are not worth losing this one for
-		records, _ = unpackRecords(cm.BinaryData[externalRecordsKey])
-	}
-	if slices.ContainsFunc(records, func(have ExternalRestoreRecord) bool { return have.UID == record.UID }) {
-		return nil
-	}
-	records = append(records, record)
-	if len(records) > maxExternalRecords {
-		records = records[len(records)-maxExternalRecords:]
-	}
-	raw, err := json.Marshal(records)
-	if err != nil {
-		return err
-	}
-	var packed bytes.Buffer
-	zw := gzip.NewWriter(&packed)
-	if _, err := zw.Write(raw); err != nil {
-		return err
-	}
-	if err := zw.Close(); err != nil {
-		return err
-	}
-	if missing {
-		_, err = maps.Create(ctx, &core.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{Namespace: r.Journal, Name: name, Labels: map[string]string{api.Key("component"): "external-restore-records"},
-				Annotations: map[string]string{api.Key("data-set"): record.Namespace + "/" + record.DataSet}},
-			BinaryData: map[string][]byte{externalRecordsKey: packed.Bytes()},
-		}, metav1.CreateOptions{})
-		return err
-	}
-	copy := cm.DeepCopy()
-	copy.BinaryData = map[string][]byte{externalRecordsKey: packed.Bytes()}
-	_, err = maps.Update(ctx, copy, metav1.UpdateOptions{})
-	return err
-}
-
-// shownExternalRestores is how many finished restores a DataSet's status shows, the newest.
-const shownExternalRestores = 10
-
-// externalRestoreSummary is one finished restore in a DataSet's status.external.restores.
-type externalRestoreSummary struct {
-	Restore        string `json:"restore"`
-	Mode           string `json:"mode,omitempty"`
-	RequestedBy    string `json:"requestedBy,omitempty"`
-	Finished       string `json:"finished"`
-	Phase          string `json:"phase"`
-	Point          string `json:"point,omitempty"`
-	Copy           string `json:"copy,omitempty"`
-	ExposedSeconds *int64 `json:"exposedSeconds,omitempty"`
-	Released       string `json:"released,omitempty"`
-	Unreleased     string `json:"unreleased,omitempty"`
-}
-
-// showExternalRestores writes the newest of the journal's records into the DataSet's status.external.restores, where
-// whoever may read the DataSet sees them after their Restores are gone.
-func (r *Runner) showExternalRestores(ctx context.Context, namespace, dataSet string) error {
-	records, err := ExternalRestoreRecords(ctx, r.Kube, r.Journal, namespace, dataSet)
-	if err != nil {
-		return err
-	}
-	if len(records) > shownExternalRestores {
-		records = records[len(records)-shownExternalRestores:]
-	}
-	shown := make([]externalRestoreSummary, len(records))
-	for i, rec := range records {
-		shown[i] = externalRestoreSummary{Restore: rec.Restore, Mode: rec.Mode, RequestedBy: rec.RequestedBy, Finished: rec.Finished, Phase: rec.Phase,
-			ExposedSeconds: rec.External.ExposedSeconds, Released: rec.External.Released, Unreleased: rec.External.Unreleased}
-		if len(shown[i].Unreleased) > maxListError {
-			shown[i].Unreleased = shown[i].Unreleased[:maxListError]
-		}
-		if p := rec.External.Point; p != nil {
-			shown[i].Point = p.ID
-		}
-		if c := rec.External.Copy; c != nil {
-			shown[i].Copy = c.Name
-		}
-	}
-	patch, err := json.Marshal(map[string]any{"status": map[string]any{"external": map[string]any{"restores": shown}}})
-	if err != nil {
-		return err
-	}
-	_, err = r.Platform.Resource(BoundSets).Namespace(namespace).Patch(ctx, dataSet, types.MergePatchType, patch, metav1.PatchOptions{FieldManager: "yoink-external"}, "status")
-	if apierrors.IsNotFound(err) {
-		return nil // the journal keeps the record of a data set that is gone
-	}
-	return err
 }

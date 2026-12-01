@@ -616,29 +616,29 @@ func TestAFinishedExternalRestoreLeavesItsRecordInTheJournal(t *testing.T) {
 	e.move()
 	e.end("verify", true, "")
 	e.move()
-	if got, _ := ExternalRestoreRecords(t.Context(), e.kube, testJournal, "shop", "orders-snapshots"); len(got) != 0 {
+	if got, _ := RestoreRecords(t.Context(), e.kube, testJournal, "shop", "orders-snapshots"); len(got) != 0 {
 		t.Fatalf("a record before the restore ended: %+v", got)
 	}
 	e.end("release-1", true, "")
 	e.move()
-	records, err := ExternalRestoreRecords(t.Context(), e.kube, testJournal, "shop", "orders-snapshots")
+	records, err := RestoreRecords(t.Context(), e.kube, testJournal, "shop", "orders-snapshots")
 	if err != nil || len(records) != 1 {
 		t.Fatalf("records: %+v, %v", records, err)
 	}
 	r := records[0]
 	if r.Restore != "orders-snapshots-test" || r.UID != restoreUID || r.Mode != api.ModeDrill || r.RequestedBy != "alex@example.com" || r.Reason != "the state before the upgrade" ||
-		r.Phase != api.Succeeded || r.Finished == "" || r.External.Point.ID != "snap-2" || r.External.Copy.ID != "copy-1" || *r.External.ExposedSeconds != 120 || r.External.Released == "" {
+		r.Phase != api.Succeeded || r.Finished == "" || r.Point != "snap-2" || r.External.Point.ID != "snap-2" || r.External.Copy.ID != "copy-1" || *r.External.ExposedSeconds != 120 || r.External.Released == "" {
 		t.Fatalf("record: %+v", r)
 	}
 	// the DataSet's status shows it to whoever may read the DataSet
 	ds, _ := e.platform.Resource(BoundSets).Namespace("shop").Get(t.Context(), "orders-snapshots", metav1.GetOptions{})
-	shown, _, _ := unstructured.NestedSlice(ds.Object, "status", "external", "restores")
+	shown, _, _ := unstructured.NestedSlice(ds.Object, "status", "restores")
 	if len(shown) != 1 || shown[0].(map[string]any)["restore"] != "orders-snapshots-test" || shown[0].(map[string]any)["requestedBy"] != "alex@example.com" ||
 		shown[0].(map[string]any)["point"] != "snap-2" || shown[0].(map[string]any)["exposedSeconds"] != int64(120) {
 		t.Fatalf("the DataSet's status: %v", shown)
 	}
 	// the Restore goes; its record stays, and a record is never written twice
-	if err := e.runner.keepExternalRecord(t.Context(), e.restore(), requestOf(e.restore()), e.move()); err != nil {
+	if err := e.runner.recordRestore(t.Context(), e.restore(), requestOf(e.restore()), e.move()); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.platform.Resource(Restores).Namespace("shop").Delete(t.Context(), "orders-snapshots-test", metav1.DeleteOptions{}); err != nil {
@@ -648,10 +648,10 @@ func TestAFinishedExternalRestoreLeavesItsRecordInTheJournal(t *testing.T) {
 	other.SetUID("ffffffff-0000-0000-0000-000000000000")
 	failed := restoreStatus{Phase: api.Failed, External: &restoreExternal{Unreleased: "a copy named yoink-copy-ffffffff0000 may exist"}}
 	failed.outcome(metav1.ConditionFalse, "PlatformError", "restore: the restore Job ended without a report", 1, e.now)
-	if err := e.runner.keepExternalRecord(t.Context(), other, requestOf(other), failed); err != nil {
+	if err := e.runner.recordRestore(t.Context(), other, requestOf(other), failed); err != nil {
 		t.Fatal(err)
 	}
-	records, err = ExternalRestoreRecords(t.Context(), e.kube, testJournal, "shop", "orders-snapshots")
+	records, err = RestoreRecords(t.Context(), e.kube, testJournal, "shop", "orders-snapshots")
 	if err != nil || len(records) != 2 || records[0].UID != restoreUID || records[1].Phase != api.Failed || records[1].Class != "PlatformError" ||
 		!strings.Contains(records[1].External.Unreleased, "may exist") {
 		t.Fatalf("records: %+v, %v", records, err)

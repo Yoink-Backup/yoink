@@ -84,17 +84,17 @@ func TestTheSummaryOfExternalPointsSaysWhatTheyAreNot(t *testing.T) {
 func TestTheCardListsTheFinishedRestoresOfExternalPoints(t *testing.T) {
 	display := pages(place{})
 	exposed := int64(120)
-	r := external(func(x *statusview.ExternalPoints) {
-		x.Restores = []statusview.ExternalRestore{
-			{Restore: "db-snapshots-test-latest-1", Mode: "drill", Finished: measured(time.Hour), Phase: "Succeeded", Point: "snap-2", Copy: "yoink-copy-0a1b2c3d4e5f", ExposedSeconds: &exposed, Released: measured(time.Hour)},
-			{Restore: "db-snapshots-x", Mode: "beside", RequestedBy: "alex@example.com", Finished: measured(time.Minute), Phase: "Failed", Point: "snap-3", Unreleased: "a copy named yoink-copy-ffffffffffff may exist"},
-		}
-	})
+	took := int64(200)
+	r := external(nil)
+	r.Finished = []statusview.FinishedRestore{
+		{Restore: "db-snapshots-test-latest-1", Mode: "drill", Finished: measured(time.Hour), Phase: "Succeeded", Point: "snap-2", Copy: "yoink-copy-0a1b2c3d4e5f", Seconds: &took, ExposedSeconds: &exposed, Released: measured(time.Hour)},
+		{Restore: "db-snapshots-x", Mode: "beside", RequestedBy: "alex@example.com", Reason: "the state before the upgrade", Finished: measured(time.Minute), Phase: "Failed", Point: "snap-3", Unreleased: "a copy named yoink-copy-ffffffffffff may exist"},
+	}
 	var out bytes.Buffer
 	if err := display.ExecuteTemplate(&out, "dataset-external", r); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`id="external-restores"`, "db-snapshots-test-latest-1", "a tier's rule", "alex@example.com", "<code>snap-2</code>", "removed", "at most 120 s",
+	for _, want := range []string{`id="finished-restores"`, "db-snapshots-test-latest-1", "a tier's rule", "alex@example.com", "the state before the upgrade", "3 min 20 s", "<code>snap-2</code>", "removed", "at most 120 s",
 		"Not released", "a copy named yoink-copy-ffffffffffff may exist", `<span class="badge warn">Failed</span>`, "separate copy"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the card lacks %s:\n%s", want, out.String())
@@ -102,5 +102,29 @@ func TestTheCardListsTheFinishedRestoresOfExternalPoints(t *testing.T) {
 	}
 	if strings.Contains(out.String(), `class="badge ok"`) {
 		t.Errorf("the card shows external points as healthy protection:\n%s", out.String())
+	}
+}
+
+// A Sealed data set's page lists its newest finished restores too, from the records its status keeps: a restore test
+// that passed, how long it took and how old its data was, and a person's restore with its reason.
+func TestTheSummaryListsTheFinishedRestoresOfASealedDataSet(t *testing.T) {
+	display := pages(place{})
+	took, age := int64(95), int64(3*3600)
+	finished := []statusview.FinishedRestore{
+		{Restore: "orders-test-latest-1", Mode: "drill", Tier: "t1", Finished: measured(time.Hour), Phase: "Succeeded", Point: "sha256:aa", Seconds: &took, DataAgeSeconds: &age},
+		{Restore: "orders-copy", Mode: "beside", RequestedBy: "alex@example.com", Reason: "compare the rows of last week", Finished: measured(time.Minute), Phase: "Failed", Point: "sha256:bb", Copy: "orders-copy-1"},
+	}
+	var out bytes.Buffer
+	if err := display.ExecuteTemplate(&out, "dataset-finished", map[string]any{"Restores": finished, "External": false}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`<h2 id="finished-title">Finished restores</h2>`, "orders-test-latest-1", "restore test", "a tier's rule", "1 min 35 s", "3 h", "separate copy <code>orders-copy-1</code>",
+		"alex@example.com", "compare the rows of last week", `<span class="badge warn">Failed</span>`} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the card lacks %s:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "points' maker") {
+		t.Errorf("a Sealed data set's restores name no maker:\n%s", out.String())
 	}
 }

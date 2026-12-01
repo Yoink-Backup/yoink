@@ -94,6 +94,7 @@ func pages(p place) *template.Template {
 		"everyOf":   everyOf,
 		"ref":       func(t metav1.Time) *metav1.Time { return &t },
 		"bytes":     api.ByteSize,
+		"seconds":   func(s int64) string { return duration(time.Duration(s) * time.Second) },
 		"instant": func(t *metav1.Time) string {
 			if t == nil {
 				return ""
