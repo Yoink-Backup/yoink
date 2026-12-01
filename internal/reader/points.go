@@ -145,6 +145,7 @@ func (s *pointListing) observe(ctx context.Context, p *bucketPoll, previous *buc
 		p.newest[key], p.runs[key] = float64(b.Modified.Unix()), b.Run
 		p.labels[key] = map[string]string{"dataset": b.DataSet.String(), "location": s.location.Name}
 		p.tiers[key] = m.Tier
+		p.logical[key] = m.LogicalBytes()
 		if m.IntervalSeconds > 0 {
 			p.interval[key] = float64(m.IntervalSeconds)
 		}

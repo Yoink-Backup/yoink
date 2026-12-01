@@ -454,6 +454,24 @@ stores through the placement. For each data set the reader also serves the sites
 platform.json), and how many failure domains hold a complete copy of its newest point (`yoink_point_domains`) against
 how many the plan requires (`yoink_required_domains`): an alert compares them without naming a site.
 
+From the same listings the reader measures what each repository holds of each data set, by `dataset`, `location` (the
+site) and `repository` (the `BackupStore`'s name); no series names a point:
+
+| Metric | Meaning |
+| --- | --- |
+| `yoink_stored_bytes` | Every object of the data set in the repository, as stored (compressed and encrypted): its points' parts and manifests, the objects they reference, its records. Objects of runs that never sealed count too, since they stay locked |
+| `yoink_logical_bytes` | What the data set's newest complete point in the repository captured, before compression and encryption; only for a repository that holds points |
+| `yoink_projected_stored_bytes` | The stored bytes expected once as much expires as is written |
+| `yoink_stored_bytes_measured_timestamp_seconds` | When the repository was last listed (by `location` and `repository`). A repository that cannot be listed keeps its last sizes and this time |
+
+The projection rests on the repositories' own rule: every object stays for its repository's lock and is disposed of
+after it. A data set whose oldest object in a repository is as old as the lock holds what it will keep holding, so its
+projection is its stored size. A younger one keeps growing until its oldest objects expire: the projection adds its
+recent growth (what was written in the last 7 days, without the data set's first day, which is its first full copy)
+for the days left. It does not foresee a change of the data's own size or of its tier, or data stored again although
+it did not change, such as a chunk stored again when its copy leaves the reuse window. The findings the reader serves
+at `/v1/findings` carry the same sizes per data set, site and repository.
+
 Every identity's `--key-dir` (and `yoink api`'s `--catalog-key-dir`) holds one directory per site, named after the site,
 each with the files `access_key` and `secret_key`: a directory per site of the plans (`<key-dir>/site-a/`,
 `<key-dir>/site-b/`; the broker's writer only its `--site`'s, the capture site; the archive API's catalog one per site of
@@ -1327,8 +1345,13 @@ backup run's point in the cluster's repositories.
   and the manifest's `kind`) is read from the repositories, never stored: `yoink api` lists `<cluster>/<namespace>/` in
   the in-region and the remote repository (and each region's objects repository, for the points that reference stored
   objects) and reads each point's manifest, its clear catalog and its file list, never a part. It carries the point's ID (its manifest's SHA-256, what a Restore names), run, times, kind, tier, size and digest,
+  what it captured (`logicalBytes`) and what the repositories hold for it (`storedBytes`, the sum of its copies),
   the registration its catalog was frozen for, the Backup that made it, a copy per repository that holds it with the age
-  reader's state (`Visible`, `MissingParts`, `Unverified`) and the manifest's lock, and whether a DataSet of its name
+  reader's state (`Visible`, `MissingParts`, `Unverified`), the manifest's lock and the copy's `size` (`ownBytes`: its
+  own objects; `referencedBytes`: every object it references, in full; `storedBytes`: both; `uniqueBytes`: its own
+  objects and the referenced ones no other point of the data set at that site references, absent while a manifest of
+  the data set there cannot be read; no `size` where the site's objects repository is not listed for a point that
+  references objects), and whether a DataSet of its name
   exists now, which `yoink api` asks with its own ServiceAccount (`get` on `datasets`); a get adds the point's files. It
   is read-only: get and list, no watch. A namespace's listing is kept 60 s in each replica; a get reads its point fresh.
   The repositories are read with an identity of their own, `backup-catalog-<cluster>`, which may only list and read

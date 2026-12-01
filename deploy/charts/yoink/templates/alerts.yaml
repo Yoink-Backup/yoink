@@ -40,6 +40,29 @@ spec:
           annotations:
             summary: "The coordinator has not read the enrollment's coverage for an hour"
             description: "YoinkSubjectUnprotected sees no newly unprotected subject meanwhile; the leading coordinator's log names the failed enrollment coverage pass."
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: yoink-storage
+spec:
+  groups:
+    - name: yoink-storage
+      rules:
+        - alert: YoinkSizesStale
+          expr: time() - max by (location, repository) (yoink_stored_bytes_measured_timestamp_seconds) > 3 * 3600
+          for: 15m
+          labels: {severity: warning}
+          annotations:
+            summary: "The sizes in the repository {{`{{ $labels.repository }}`}} at {{`{{ $labels.location }}`}} were last measured over three hours ago"
+            description: "The age reader could not list the repository since, so its data sets' stored bytes, their projection and every quota that counts them show an earlier state. The reader's log names the failed listing; yoink_reader_up says whether the location is read at all."
+        - alert: YoinkSizesUnknown
+          expr: absent(yoink_stored_bytes_measured_timestamp_seconds)
+          for: 1h
+          labels: {severity: warning}
+          annotations:
+            summary: "No repository's sizes are measured"
+            description: "The age reader serves no measurement of any repository: it does not run, is not scraped, or follows no plan. Stored bytes and quotas are unknown meanwhile."
 {{- end }}
 {{- if and .Values.metrics.prometheusRules .Values.recoveryBundle.enabled }}
 ---

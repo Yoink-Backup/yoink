@@ -85,10 +85,15 @@ no tier.
 | `kubectl get backups,restores -n <namespace>` | Runs with their phase |
 | The console (`yoink web`), **Runs** | Every backup, restore test and restore, why it started, its steps and their logs |
 | `kubectl get steplogs -n <namespace>` | Kept step logs, if you may read the namespace's Pod logs |
-| The reader's metrics | Age of the newest point per site, copies against the plan, lock findings, restore test results |
+| The reader's metrics | Age of the newest point per site, copies against the plan, lock findings, restore test results, stored and logical bytes per site and repository |
 
 Alert on `yoink_newest_timestamp_seconds` against the tier's interval, on `yoink_point_domains` below
 `yoink_required_domains`, on `yoink_object_lock_wrong`, and on `yoink_restore_passed` of the newest restore test.
+
+Watch `yoink_stored_bytes` per data set, site and repository for what your object storage holds, and
+`yoink_projected_stored_bytes` for what it will hold once the retention is full. The chart's rules
+(`metrics.prometheusRules`) alert when a repository's sizes were last measured over three hours ago
+(`YoinkSizesStale`) or no repository is measured at all (`YoinkSizesUnknown`).
 
 A failed run names a class of the failure catalog in `reason` (for example `OutOfMemory`, `QuotaExceeded`,
 `AuthenticationFailed`, `TargetNotIsolated`), which the console explains in plain words.

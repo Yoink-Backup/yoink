@@ -190,6 +190,21 @@ type Finding struct {
 	Run         string           `json:"run,omitempty"`    // that backup's run
 	Wrong       map[string]int64 `json:"wrong,omitempty"`  // kind (shorter, longer, mode, legal_hold) => objects
 	Unread      int64            `json:"unread,omitempty"` // objects whose lock the poll could not read
+	// Sizes are what each repository of the location holds of the data set, by the repository's name.
+	Sizes []RepositorySize `json:"sizes,omitempty"`
+}
+
+// RepositorySize is what one repository (a BackupStore) holds of one data set, as the age reader's listing of it
+// counts: the bytes of every object as stored (compressed and encrypted), what the newest complete point there
+// captured (0 for a repository that holds no points), and the stored bytes the reader expects once as much expires as
+// is written. Measured is when the repository was listed; an older time than the poll's means it could not be listed
+// since.
+type RepositorySize struct {
+	Repository     string    `json:"repository"`
+	StoredBytes    int64     `json:"storedBytes"`
+	LogicalBytes   int64     `json:"logicalBytes,omitempty"`
+	ProjectedBytes int64     `json:"projectedBytes"`
+	Measured       time.Time `json:"measured"`
 }
 
 // FindingsPath is where the age reader serves its Findings.

@@ -73,10 +73,13 @@ type Reader struct {
 	Placement placement.Placement
 	// CopyBudget is how long the copier may take for one hop, from a copy to the next (Platform.CopyBudget)
 	CopyBudget time.Duration
+	// Growth is how far back a data set's recent growth is measured for its projected size; zero is GrowthWindow
+	Growth time.Duration
 
 	newest, interval, wrong, up, polled, visible            *metrics.Family
 	planned, delayBudget, pointDomains, requiredDomains     *metrics.Family
 	restoreTime, restoreAge, restorePassed, restoreFinished *metrics.Family
+	stored, logical, projected, measured                    *metrics.Family
 
 	mu sync.Mutex // one poll at a time
 	// cache guards checked and manifests, which the locations' polls share while they run side by side
@@ -102,6 +105,7 @@ func (r *Reader) Findings() api.Findings {
 		out.DataSets[ds] = map[string]api.Finding{}
 		for l, f := range locations {
 			f.Wrong = maps.Clone(f.Wrong)
+			f.Sizes = slices.Clone(f.Sizes)
 			if f.LatestPoint != nil {
 				copy := *f.LatestPoint
 				f.LatestPoint = &copy
@@ -142,6 +146,10 @@ func (r *Reader) Register(reg *metrics.Registry) {
 	r.restoreTime = reg.New("yoink_restore_seconds", "gauge", "How long a data set's newest restore test (type drill) or restore (type restore) took, from its record.")
 	r.restoreAge = reg.New("yoink_restore_data_age_seconds", "gauge", "How old the data the newest restore test or restore restored was, from its record.")
 	r.restorePassed = reg.New("yoink_restore_passed", "gauge", "Whether the newest restore test or restore passed (1) or failed (0), from its record.")
+	r.stored = reg.New("yoink_stored_bytes", "gauge", "The bytes a repository holds of a data set, as stored (compressed and encrypted): every object of all its points, by location and repository.")
+	r.logical = reg.New("yoink_logical_bytes", "gauge", "The bytes the data set's newest complete point in a repository captured, before compression and encryption, by location and repository.")
+	r.projected = reg.New("yoink_projected_stored_bytes", "gauge", "The bytes a repository is expected to hold of a data set once as much expires as is written: its stored bytes plus its recent growth until its oldest objects' lock ends.")
+	r.measured = reg.New("yoink_stored_bytes_measured_timestamp_seconds", "gauge", "When a repository was last listed, which measures its data sets' sizes, by location.")
 	r.restoreFinished = reg.New("yoink_restore_timestamp_seconds", "gauge", "When the newest restore test or restore ended, from its record.")
 }
 
@@ -196,6 +204,9 @@ type bucketPoll struct {
 	records  map[string]recordOf          // location|data set|type => the newest record's key and run
 	unread   map[string]int64             // location|data set => objects whose lock could not be read
 	found    map[string]bool              // data sets with any object
+	sizes    map[string]repositorySize    // data set => what the repository holds of it
+	logical  map[string]int64             // location|data set => what its newest complete backup captured
+	listed   time.Time                    // when the listing was read
 }
 
 // storedObjects lists the location's objects store, by key; nil when the site has none or it cannot be listed, which
@@ -238,6 +249,7 @@ func (r *Reader) Poll(ctx context.Context) {
 	unread := map[string]int64{}
 	latest := map[string]api.VisiblePoint{}
 	var unlisted []string // locations with a repository that could not be listed
+	sizes, measured := map[string]repositorySize{}, map[string]time.Time{}
 	seen := map[string]bool{}
 	// the locations are read side by side, each its buckets in turn, and what they found is taken in their order
 	polls := make([][]targetPoll, len(r.Locations))
@@ -277,6 +289,11 @@ func (r *Reader) Poll(ctx context.Context) {
 			}
 			if p == nil {
 				continue
+			}
+			measured[l.Name+"|"+t.repository] = p.listed
+			for ds, size := range p.sizes {
+				size.logical = p.logical[l.Name+"|"+ds]
+				sizes[l.Name+"|"+ds+"|"+t.repository] = size
 			}
 			for k, point := range p.latest {
 				if point.Run > latest[k].Run || (point.Run == latest[k].Run && visibility(point.State) > visibility(latest[k].State)) {
@@ -341,7 +358,7 @@ func (r *Reader) Poll(ctx context.Context) {
 			delete(r.manifests, id)
 		}
 	}
-	r.keepFindings(newestValues, newestRuns, wrongCounts, unread, unlisted, latest)
+	r.keepFindings(newestValues, newestRuns, wrongCounts, unread, unlisted, latest, r.serveSizes(sizes, measured))
 	r.served = restores
 	r.serveRestores(restores)
 	if r.newest != nil {
@@ -437,13 +454,20 @@ func (r *Reader) servePlans(newest map[string]float64, runs, tiers map[string]st
 
 // keepFindings turns a poll's values, keyed location|data set (newest, unread) and location|data set|kind (wrong), and
 // the locations it could not list into the Findings the controller reads.
-func (r *Reader) keepFindings(newest map[string]float64, runs map[string]string, wrong map[string]float64, unread map[string]int64, unlisted []string, latest map[string]api.VisiblePoint) {
+func (r *Reader) keepFindings(newest map[string]float64, runs map[string]string, wrong map[string]float64, unread map[string]int64, unlisted []string, latest map[string]api.VisiblePoint, sizes map[string]map[string][]api.RepositorySize) {
 	f := api.Findings{Polled: r.Now().UTC(), DataSets: map[string]map[string]api.Finding{}, Unlisted: unlisted}
 	at := func(location, ds string) api.Finding {
 		if f.DataSets[ds] == nil {
 			f.DataSets[ds] = map[string]api.Finding{}
 		}
 		return f.DataSets[ds][location]
+	}
+	for ds, locations := range sizes {
+		for location, list := range locations {
+			e := at(location, ds)
+			e.Sizes = list
+			f.DataSets[ds][location] = e
+		}
 	}
 	for k, point := range latest {
 		location, ds, _ := strings.Cut(k, "|")
@@ -491,8 +515,10 @@ type targetPoll struct {
 // target is one bucket a location polls.
 type target struct {
 	bucket string
-	client store.Store
-	poll   func(ctx context.Context, seen map[string]bool) (*bucketPoll, bool, error)
+	// repository is the store's name, the series' repository
+	repository string
+	client     store.Store
+	poll       func(ctx context.Context, seen map[string]bool) (*bucketPoll, bool, error)
 }
 
 // targets are the buckets of a location: its stores of points, records and objects.
@@ -505,7 +531,7 @@ func (r *Reader) targets(l Location) []target {
 			}
 			return r.pollBucket(ctx, l, t, seen)
 		}
-		out = append(out, target{t.Store.Bucket, t.Client, poll})
+		out = append(out, target{t.Store.Bucket, t.Store.Name, t.Client, poll})
 	}
 	return out
 }
@@ -522,6 +548,7 @@ func (r *Reader) pollBucket(ctx context.Context, l Location, t Target, seen map[
 		newest: map[string]float64{}, runs: map[string]string{}, labels: map[string]map[string]string{},
 		interval: map[string]float64{}, wrong: map[string]float64{}, unread: map[string]int64{}, found: map[string]bool{},
 		records: map[string]recordOf{}, tiers: map[string]string{}, latest: map[string]api.VisiblePoint{},
+		sizes: measure(objects, t.Store.Days, cmp.Or(r.Growth, GrowthWindow), r.Now()), logical: map[string]int64{}, listed: r.Now(),
 	}
 	var reads []lockRead
 	r.cache.Lock()
