@@ -62,6 +62,11 @@ func TestTheActionsReadAndRegisterWithArgoCD(t *testing.T) {
 		if !strings.Contains(res.Stdout, "core/ConfigMap app/old") {
 			t.Fatalf("the summary names no resource pending prune: %s", res.Stdout)
 		}
+		// an OutOfSync Application fails a step with failOn outOfSync at once, not at its timeout
+		res = r.Must(t, 1, "argo-await-synced", "run", map[string]any{"applications": []string{"prunes"}, "failOn": []string{"outOfSync"}, "timeout": "5m"}, api)
+		if drifted, _ := res.Summary["outOfSync"].([]any); len(drifted) != 1 || drifted[0] != "prunes" {
+			t.Fatalf("the summary names no OutOfSync Application: %s", res.Stdout)
+		}
 	})
 
 	t.Run("argo-diff-gate", func(t *testing.T) {

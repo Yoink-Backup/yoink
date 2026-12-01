@@ -337,3 +337,18 @@ def test_sync_fails_when_the_requested_sync_fails(api: FakeAPI, tmp_path: Path, 
     thread.join()
     assert time.monotonic() - started < 10
     assert "refused" in summary(tmp_path)["applications"]["shop"]
+
+
+def test_await_synced_fails_at_once_on_an_out_of_sync_application(api: FakeAPI, tmp_path: Path) -> None:
+    api.store.add(held("web", "web", SYNCED))
+    api.store.add(held("drifted", "shop", {"sync": {"status": "OutOfSync"}, "health": {"status": "Healthy"}}))
+    base = ["await-synced", "--credentials", str(api.binding)]
+    started = time.monotonic()
+    assert argo.main([*base, "--fail-on", "pendingPrune", "outOfSync", "--timeout", "1h"]) == 1
+    assert time.monotonic() - started < 10
+    assert summary(tmp_path)["outOfSync"] == ["drifted"]
+    # without it the step waits for the Application to sync (here: its timeout)
+    assert argo.main([*base, "--timeout", "0s"]) == 1
+    assert "outOfSync" not in summary(tmp_path)
+    # an excepted namespace's Application is not looked at, and Synced ones pass
+    assert argo.main([*base, "--fail-on", "outOfSync", "--except-namespace", "shop", "--timeout", "1h"]) == 0

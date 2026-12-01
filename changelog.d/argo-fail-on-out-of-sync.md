@@ -1,0 +1,1 @@
+- The switchover action `argo-await-synced` takes `failOn: [outOfSync]`, beside `pendingPrune`: an Application that reports `OutOfSync` fails the step at once and the summary names it, so a precheck after a restore does not wait out a drift the restore caused.
