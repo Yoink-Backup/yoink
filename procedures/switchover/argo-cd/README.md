@@ -90,5 +90,6 @@ hold lasted, the release syncs the held Applications again.
 After a restore every Application should be synced already. A precheck that waits for it would wait out a drift the
 restore caused, so give it `failOn: [pendingPrune, outOfSync]`: an Application that reports `OutOfSync` or would
 prune a resource fails the step at once, and the summary names it (`outOfSync`, `pendingPrune`). Without `outOfSync`
-the step waits for an `OutOfSync` Application until its timeout.
+the step waits for an `OutOfSync` Application until its timeout. A finished hook that Argo CD flags as requiring pruning does not count, in this
+step or in `argo-diff-gate`: a sync never prunes a hook, its delete policy removes it.
 

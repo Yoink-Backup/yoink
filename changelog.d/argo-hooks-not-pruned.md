@@ -1,0 +1,1 @@
+- The switchover actions `argo-await-synced` (`failOn: [pendingPrune]`) and `argo-diff-gate` no longer count a finished hook that Argo CD flags as requiring pruning: a sync never prunes a hook, its delete policy removes it, so a precheck does not fail on a chart's leftover pre-install hooks.

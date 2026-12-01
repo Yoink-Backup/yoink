@@ -75,7 +75,10 @@ def test_an_application_is_synced_at_its_revision_healthy_and_idle(
 
 def test_await_synced_fails_at_once_on_a_pending_prune(api: FakeAPI, tmp_path: Path) -> None:
     prune = {"version": "v1", "kind": "ConfigMap", "namespace": "app", "name": "old", "requiresPruning": True}
-    api.store.add(app("web", SYNCED | {"resources": [prune]}))
+    # a finished hook stays until its delete policy removes it: Argo CD flags it but never prunes it
+    hook = {"group": "batch", "kind": "Job", "namespace": "app", "name": "seed", "requiresPruning": True, "hook": True}
+    api.store.add(app("web", SYNCED | {"resources": [prune, hook]}))
+    api.store.add(app("hooked", SYNCED | {"resources": [hook]}))
     base = ["await-synced", "--credentials", str(api.binding), "--selector", "tier=web"]
     assert argo.main([*base, "--timeout", "0s"]) == 0
     assert argo.main([*base, "--fail-on", "pendingPrune", "--timeout", "1h"]) == 1
@@ -128,6 +131,7 @@ def test_the_diff_gate_blocks_what_a_sync_would_destroy_in_the_protected_classes
     resources = [
         {"group": "example.org", "kind": "Bucket", "name": "data", "status": "OutOfSync", "health": {"status": "Missing"}},
         {"kind": "PersistentVolume", "name": "pv-1", "status": "Synced", "requiresPruning": True},
+        {"kind": "PersistentVolume", "name": "pv-hook", "status": "Synced", "requiresPruning": True, "hook": True},
         {"kind": "ConfigMap", "namespace": "app", "name": "carried", "status": "OutOfSync", "requiresPruning": True},
         {"kind": "ConfigMap", "namespace": "app", "name": "replaced", "status": "OutOfSync"},
         {"kind": "ConfigMap", "namespace": "app", "name": "plain", "status": "OutOfSync", "requiresPruning": True},
