@@ -70,8 +70,15 @@ def test_the_summary_says_the_state_and_what_comes_next(page: Page, console: Con
     expect(backups.locator("dd").nth(1).locator(".skipped").get_by_role("link")).to_have_attribute(
         "href", "/clusters/east/namespaces/shop/runs/payments-20261127t0800z"
     )
-    expect(backups.locator("dd").nth(2)).to_contain_text("sha256:4f1d0c2a9b8e")
+    # the newest point by its name, which opens its page; its ID is there
+    expect(backups.locator("dd").nth(2)).not_to_contain_text("sha256:")
+    expect(backups.locator("dd").nth(2).get_by_role("link").first).to_have_text(
+        re.compile(r"^Point of \d+ \w+ \d{4} \d\d:\d\d UTC$")
+    )
     expect(backups.locator("dd").nth(2).get_by_role("link").first).to_have_attribute(
+        "href", PAYMENTS + "/points/20261127t080130z"
+    )
+    expect(backups.locator("dd").nth(2).get_by_role("link", name="payments-20261127t0800z")).to_have_attribute(
         "href", "/clusters/east/namespaces/shop/runs/payments-20261127t0800z"
     )
     tests = page.locator("#restore-tests")
@@ -81,10 +88,47 @@ def test_the_summary_says_the_state_and_what_comes_next(page: Page, console: Con
     expect(tests.locator("dd").nth(1).locator(".why")).to_have_text(
         "Why then: tier T2 tests a restore of the newest point every day, at fixed slots counted from midnight UTC."
     )
-    expect(page.locator("#copies .gap")).to_have_text("Where the copies of a data set lie is not reported yet.")
-    how = page.get_by_role("complementary", name="How do I")
-    expect(how).to_contain_text("find out why a backup failed?")
-    expect(how.get_by_role("link", name="The run and its log")).to_have_attribute("href", FAILED_BACKUP)
+    # the page explains itself where each thing is: it has no block of questions and answers
+    expect(page.locator("main").get_by_role("complementary")).to_have_count(0)
+    expect(page.locator("main")).not_to_contain_text("How do I")
+    restore = page.locator("#restore").get_by_role("link")
+    expect(restore).to_have_count(2)
+    expect(restore.nth(0)).to_contain_text("Test a restore")
+    expect(restore.nth(0)).to_have_attribute("href", PAYMENTS + "?do=test")
+    expect(restore.nth(1)).to_contain_text("Restore a separate copy")
+    expect(restore.nth(1)).to_have_attribute("href", PAYMENTS + "?do=beside")
+
+
+def test_an_explanation_is_never_colored_as_a_warning(page: Page) -> None:
+    """Amber is for what needs a person, red for what failed, green for what worked: why a run is due when it is due is
+    plain information, in the page's muted text color on no colored ground."""
+    page.goto(PAYMENTS)
+    tokens = page.evaluate(
+        """() => {
+          const probe = document.createElement("span");
+          document.body.append(probe);
+          const colors = {};
+          for (const name of ["warn", "warn-soft", "fail", "fail-soft", "ok", "ok-soft", "muted"]) {
+            probe.style.color = `var(--${name})`;
+            colors[name] = getComputedStyle(probe).color;
+          }
+          probe.remove();
+          return colors;
+        }"""
+    )
+    severity = {color for name, color in tokens.items() if name != "muted"}
+    explanations = page.locator(".why, .hint, .note, .gap, .reason")
+    assert explanations.count() >= 4
+    for explanation in explanations.all():
+        style = explanation.evaluate(
+            "node => { const s = getComputedStyle(node); return [s.color, s.backgroundColor, s.borderLeftColor]; }"
+        )
+        assert not severity & set(style), (explanation.text_content(), style)
+    why = page.locator("#backups .why")
+    assert why.evaluate("node => getComputedStyle(node).color") == tokens["muted"]
+    # what needs a person keeps its tone: the slot that passed without a backup
+    skipped = page.locator("#backups .skipped")
+    assert skipped.evaluate("node => getComputedStyle(node).color") == tokens["warn"]
 
 
 def test_a_restore_test_and_the_running_backup_are_on_the_summary(page: Page, console: Console) -> None:

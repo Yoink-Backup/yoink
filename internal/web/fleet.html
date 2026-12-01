@@ -1,18 +1,20 @@
-{{define "namespace-entry"}}<form class="namespace-entry" method="get" action="{{list .View "" ""}}">{{if .Frame.ClusterField}}<input type="hidden" name="cluster" value="{{.Cluster}}">{{end}}
-<label for="namespace-entry">Namespace</label><div><input id="namespace-entry" name="namespace" value="{{.Namespace}}" placeholder="Namespace name" required maxlength="63" autocomplete="off">
-<button type="submit">View namespace</button></div>
+{{/* Opening a namespace by its name, for a person who may not list them: Action is the list, Cluster its cluster when the
+     query names one, Namespace the one shown. */}}
+{{define "namespace-entry"}}<form class="namespace-entry form-row" method="get" action="{{.Action}}">{{with .Cluster}}<input type="hidden" name="cluster" value="{{.}}">{{end}}
+<label for="namespace-entry">Namespace</label><input id="namespace-entry" name="namespace" value="{{.Namespace}}" required maxlength="63" autocomplete="off" aria-describedby="namespace-entry-hint">
+<p class="hint" id="namespace-entry-hint">The name of a namespace your sign-in may read.</p>
+<button type="submit">Open namespace</button>
 </form>{{end}}
 {{/* A list the cluster refused: the page keeps its name and says what is missing. */}}
 {{define "denied"}}<!doctype html><html lang="en"><head>{{template "head" (printf "%s · Yoink!" (label .View))}}</head>
 <body>{{template "frame" .Frame}}<main id="main" class="page" tabindex="-1" data-view="{{.View}}"><div class="heading"><h1>{{label .View}}</h1></div>
 <div class="banner off"><h2>You may not list the backup records here</h2><p>Cluster <strong>{{.Cluster}}</strong> answered <code>forbidden</code> when the console asked, with your sign-in, for the data sets and restores in {{if .Namespace}}namespace <strong>{{.Namespace}}</strong>{{else}}every namespace{{end}}.</p>
-<p>Enter a namespace where your Kubernetes identity can list data sets and restores.</p>
-{{template "namespace-entry" .}}</div></main></body></html>{{end}}
+{{template "namespace-entry" (dict "Action" (list .View "" "") "Cluster" (and .Frame.ClusterField .Cluster) "Namespace" .Namespace)}}</div></main></body></html>{{end}}
 {{define "fleet"}}<!doctype html>
 <html lang="en"><head>{{template "head" (printf "%s · Yoink!" (label .View))}}<script defer src="/assets/records.js"></script></head>
 <body>{{template "frame" (frame .View .Selected .Namespace .Namespaces .Viewer)}}
 <main id="main" class="page fleet" tabindex="-1" data-view="{{.View}}" data-stream="{{.Stream}}">{{template "view-heading" .Heading}}
-{{if .Restricted}}<details class="direct-namespace"><summary>Open a known namespace</summary><form method="get" action="{{list .View "" ""}}">{{if .Selected}}<input type="hidden" name="cluster" value="{{.Selected}}">{{end}}<label>Namespace <input name="namespace" required maxlength="63"></label><button>Open namespace</button></form></details>{{end}}
+{{if .Restricted}}<div class="banner off"><p>Your sign-in may not list every namespace of every cluster, so this list may lack records you can read.</p>{{template "namespace-entry" (dict "Action" (list .View "" "") "Cluster" .Selected "Namespace" "")}}</div>{{end}}
 <nav class="fleet-clusters" aria-label="Cluster access">{{range .Results}}<a class="fleet-cluster" data-cluster="{{.Cluster}}" href="{{list $.View .Cluster $.Namespace}}"><strong>{{.Cluster}}</strong><span class="badge {{if .Status}}ok{{else}}warn{{end}}">{{.State}}</span></a>{{end}}</nav>
 {{if eq .View "datasets"}}{{template "dataset-filters" .Filters}}{{template "record-location"}}
 <section id="datasets" aria-labelledby="view-title">

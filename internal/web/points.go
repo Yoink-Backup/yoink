@@ -86,10 +86,10 @@ func (p pointView) MadeByHref() string {
 }
 
 // copyView is one copy of a point: its site, the plan's copies there and the site's failure domain, its state in words
-// and tone, and until when its manifest is locked.
+// and tone with what a state other than complete means (Why), and until when its manifest is locked.
 type copyView struct {
-	Site, Copy, FailureDomain, Bucket, State, Tone string
-	LockedUntil                                    *metav1.Time
+	Site, Copy, FailureDomain, Bucket, State, Tone, Why string
+	LockedUntil                                         *metav1.Time
 	// Unplanned says that no copy of the plan lies at the site: the copy stays restorable until its lock ends
 	Unplanned bool
 }
@@ -120,9 +120,13 @@ func (p pointView) Copies() []copyView {
 		case repository.CopyVisible:
 			v.State, v.Tone = "Complete", "ok"
 		case repository.CopyMissingParts:
-			v.State, v.Tone = "Parts missing", "fail"
+			v.State, v.Tone, v.Why = "Parts missing", "fail", "the store lacks some of the copy's objects"
 		default:
-			v.State, v.Tone = "Not checked", "warn"
+			// nothing is known to be wrong: no tone
+			v.State, v.Tone, v.Why = "Not checked", "off", "the copy's parts were not checked"
+		}
+		if v.Unplanned {
+			v.Why = strings.TrimPrefix(v.Why+"; no copy of the plan lies at this site, and this one stays restorable until its lock ends", "; ")
 		}
 		copies = append(copies, v)
 	}
@@ -131,7 +135,7 @@ func (p pointView) Copies() []copyView {
 			continue
 		}
 		found[c.Site] = true
-		v := copyView{Site: c.Site, State: "Missing", Tone: "fail"}
+		v := copyView{Site: c.Site, State: "Missing", Tone: "fail", Why: "the plan of the point's tier names a copy at this site, and none is there"}
 		v.Copy, v.FailureDomain = names(c.Site)
 		copies = append(copies, v)
 	}
@@ -235,9 +239,10 @@ type pointPage struct {
 	Point  pointView
 	// FilesNote says why the point's files are not listed.
 	FilesNote string
-	// NoRestore says why the point cannot be restored now; TestHref and BesideHref open the forms when it can.
-	NoRestore            string
-	TestHref, BesideHref string
+	// NoRestore says why the point cannot be restored now; Restore are its two restores when it can, each opening its
+	// form on the data set's page with this point chosen.
+	NoRestore string
+	Restore   []restoreChoice
 }
 
 // Title is the page's title: the point's name, then its data set's.
@@ -326,8 +331,10 @@ func showPoint(page *template.Template, clients func(string) (kubernetes.Interfa
 			}
 			if v.NoRestore == "" {
 				page := here.dataSetHref(here.Cluster, namespace, name)
-				v.TestHref = withQuery(page, url.Values{"do": {doTest}, "point": {point.Spec.ID}})
-				v.BesideHref = withQuery(page, url.Values{"do": {doBeside}, "point": {point.Spec.ID}})
+				// whether the person may is the form's to say: it knows the right and who holds it
+				v.Restore = restoreChoices(func(do string) string {
+					return withQuery(page, url.Values{"do": {do}, "point": {point.Spec.ID}})
+				}, func(string) bool { return true }, "")
 			}
 			v.Viewer = <-viewerRead
 			err = page.ExecuteTemplate(&out, "point", v)

@@ -563,13 +563,13 @@ func TestNamespaceStatusWithOnlyLocalListPermission(t *testing.T) {
 		path, body, want string
 		code             int
 	}{
-		{"/", "", "View namespace", 403},
+		{"/", "", "Open namespace", 403},
 		{"/?namespace=payments", "", "payments", 200},
 		{"/api/v1/status?namespace=payments", "", `"namespace":"payments"`, 200},
 		{"/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"backup_status","arguments":{"namespace":"payments"}}}`, "structuredContent", 200},
 		{"/?namespace=payments&namespace=other", "", "Bad Request", 400},
 		{"/?namespace=..%2F", "", "Bad Request", 400},
-		{"/?namespace=", "", "View namespace", 403}, // the scope form's "All namespaces": every namespace
+		{"/?namespace=", "", "Open namespace", 403}, // the scope form's "All namespaces": every namespace
 		{"/mcp", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"backup_status","arguments":{"namespace":null}}}`, "-32602", 200},
 	} {
 		method := http.MethodGet

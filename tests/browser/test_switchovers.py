@@ -56,6 +56,10 @@ def test_a_switchovers_page_shows_every_phase_and_step_at_its_own_url(page: Page
     expect(page.locator("#points")).to_contain_text("shop/payments")
     created = page.locator("[id='step-provision.create-cluster']")
     expect(created).to_contain_text("Undone")
+    # what an unusual state means stands at the step that has it, not in a legend, and carries no warning
+    expect(created).to_contain_text("Undone: the step ran, and the rollback took it back through its action's undo.")
+    expect(created.locator("summary .badge")).to_have_class("badge off")
+    expect(page.locator("#phases")).not_to_contain_text("Succeeded: done.")
     expect(created).to_contain_text("https://east.example.com:6443")
     expect(created).to_contain_text("before the step ran by oidc:operator")
     # every step is open: nothing is hidden

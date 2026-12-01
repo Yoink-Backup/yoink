@@ -25,9 +25,9 @@
 <dt>Next</dt><dd>{{with $d.Schedule.NextBackup}}{{template "when" (ref .At)}}<p class="why"><b>Why then:</b> tier {{upper .Tier}} backs up {{everyOf .Every}}, at fixed slots counted from midnight UTC.</p>
 {{else}}{{if .RunningBackup}}The slot after the running backup gets its backup once that one has finished: the schedule starts none while one runs.
 {{else}}{{with .NextBackup}}{{template "when" .}}<p class="why"><b>Why then:</b> tier {{$.TierWords}} backs up {{$.Every}}, at fixed slots counted from midnight UTC.</p>{{else}}<span class="gap-inline">{{if ne $d.Binding.State "Registered"}}None: the platform schedules no backup of a data set that is not registered.{{else}}Tier {{$.TierWords}} cannot be read with your sign-in, so when the next backup is due is not shown.{{end}}</span>{{end}}{{end}}{{end}}
-{{with $d.Schedule.WaitingSlot}}<p class="waiting">The backup of the slot of {{.Slot.UTC.Format "2 Jan 15:04"}} UTC waits for <a href="{{$.RunHref .BlockedBy}}">{{.BlockedBy}}</a>, which has not finished; it starts once that one ends.</p>{{end}}
-{{with $d.Schedule.SkippedSlot}}<p class="skipped">The slot of {{.Slot.UTC.Format "2 Jan 15:04"}} UTC passed without a backup: <a href="{{$.RunHref .BlockedBy}}">{{.BlockedBy}}</a> had not finished.</p>{{end}}</dd>
-<dt>Newest point</dt><dd>{{with $d.Procedure.Sealed}}{{with .Point}}<code>{{.ID}}</code>{{end}}<small class="reason">made by <a href="{{$.RunHref .Name}}">{{.Name}}</a>{{with .Point}}, {{bytes .Bytes}}{{end}}, sealed {{template "ago" .Finished}}</small><small class="reason"><a href="{{$.TabHref "points"}}">Its recovery points</a></small>{{else}}None yet.{{end}}</dd>
+{{with $d.Schedule.WaitingSlot}}<p class="waiting warn tone-text">The backup of the slot of {{.Slot.UTC.Format "2 Jan 15:04"}} UTC waits for <a href="{{$.RunHref .BlockedBy}}">{{.BlockedBy}}</a>, which has not finished; it starts once that one ends.</p>{{end}}
+{{with $d.Schedule.SkippedSlot}}<p class="skipped warn tone-text">The slot of {{.Slot.UTC.Format "2 Jan 15:04"}} UTC passed without a backup: <a href="{{$.RunHref .BlockedBy}}">{{.BlockedBy}}</a> had not finished.</p>{{end}}</dd>
+<dt>Newest point</dt><dd>{{with $d.Procedure.Sealed}}{{if and .Point .Point.Run .Finished}}<a href="{{$d.Page}}/points/{{.Point.Run}}">Point of {{.Finished.UTC.Format "2 Jan 2006 15:04"}} UTC</a>{{else}}Sealed {{template "ago" .Finished}}{{end}}<small class="reason">made by <a href="{{$.RunHref .Name}}">{{.Name}}</a>{{with .Point}}, {{bytes .Bytes}}{{end}}, sealed {{template "ago" .Finished}}</small><small class="reason"><a href="{{$.TabHref "points"}}">Every recovery point and where its copies lie</a></small>{{else}}None yet: the first complete backup makes one.{{end}}</dd>
 </dl></section>
 <section class="card" id="restore-tests" aria-labelledby="tests-title"><h2 id="tests-title">Restore tests</h2><dl class="kv">
 <dt>Last</dt><dd>{{with .LastTest}}{{template "dataset-run" (dict "Run" . "Tier" $.TierWords)}}{{else}}No restore test has run yet.{{end}}</dd>
@@ -35,20 +35,11 @@
 {{else}}{{with .NextTest}}{{template "when" .}}<p class="why"><b>Why then:</b> tier {{$.TierWords}} tests a restore of {{range $i, $r := $.RunRules}}{{if $i}} and {{end}}{{$r.Points}} {{$r.Every}}{{end}}, at fixed slots counted from midnight UTC.</p>
 {{else}}{{if ne $d.Binding.State "Registered"}}None: the platform schedules no restore test of a data set that is not registered.{{else if not .Tier}}<span class="gap-inline">Tier {{.TierWords}} cannot be read with your sign-in, so when the next restore test is due is not shown.</span>{{else if not .TestRules}}None: tier {{.TierWords}} has no restore-test rule.{{else if not $d.Procedure.Sealed}}None is due yet: the tier tests the newest point, and the data set has none.{{else}}None is due: the platform tests only the newest point yet, which no rule of tier {{.TierWords}} selects.{{end}}{{end}}
 {{end}}
-{{with $d.Schedule.RefusedRestoreTest}}<p class="refused">The restore test of the slot of {{.Slot.UTC.Format "2 Jan 15:04"}} UTC did not start: the cluster refused to create it ({{.Class}}){{with .Rule}}, rule {{.}} of its tier{{end}}. The refusal said: {{.Message}} {{with explain .Class}}{{.Action}}{{end}}</p>{{end}}</dd>
+{{with $d.Schedule.RefusedRestoreTest}}<p class="refused warn tone-text">The restore test of the slot of {{.Slot.UTC.Format "2 Jan 15:04"}} UTC did not start: the cluster refused to create it ({{.Class}}){{with .Rule}}, rule {{.}} of its tier{{end}}. The refusal said: {{.Message}} {{with explain .Class}}{{.Action}}{{end}}</p>{{end}}</dd>
 </dl></section>
 </div>
-<section class="card" id="copies" aria-labelledby="copies-title"><h2 id="copies-title">Copies</h2>
-<p class="gap">Where the copies of a data set lie is not reported yet.</p>
-</section>
-{{with $d.Controls}}{{if .PointRestore}}<section class="card" id="restore" aria-labelledby="restore-title"><h2 id="restore-title">Restore</h2>{{template "dataset-actions" $d}}</section>{{end}}{{end}}
-<aside class="how card" aria-labelledby="how-title"><h2 id="how-title">How do I …</h2><ul>
-{{with $d.State}}{{if .RunName}}<li><b>find out why {{if eq .Label "Backup failed"}}a backup{{else}}a restore test{{end}} failed?</b> <a href="{{$.RunHref .RunName}}">The run and its log</a> say what happened and what to do.</li>{{end}}{{end}}
-<li><b>see every backup and restore test of it?</b> <a href="{{.TabHref "runs"}}">Its runs</a> list them, newest first.</li>
-<li><b>read what the platform reports about it, word for word?</b> <a href="{{.TabHref "events"}}">Its conditions and Events</a>.</li>
-<li><b>back it up now or check that a restore works?</b> <a href="{{.TabHref ""}}?do=backup">Back up now</a> and <a href="{{.TabHref ""}}?do=test">Test a restore</a> say what happens and which right each needs.</li>
-{{with $d.Controls}}{{if .PointRestore}}<li><b>restore it?</b> <a href="#restore">Restore</a> above requests a drill or a copy beside the live data of a recovery point.</li>{{end}}{{end}}
-</ul></aside>{{end}}
+{{with .Restore}}<section class="card" id="restore" aria-labelledby="restore-title"><h2 id="restore-title">Restore</h2>
+<p class="hint">Each opens its form, where you pick the recovery point.</p>{{template "restore-choices" .}}</section>{{end}}{{end}}
 
 {{/* One run on the summary: its outcome, when it started and why. */}}
 {{define "dataset-run"}}{{$r := .Run}}<a href="{{$r.Href}}"><span class="badge {{$r.Tone}}">{{$r.State}}</span></a> {{template "when" $r.StartedAt}}
@@ -84,18 +75,26 @@
 
 {{/* An action of a page's header: a link that opens its form, locked when the person may not do it, which the form
      explains. */}}
-{{define "action-button"}}<a class="action-button" href="{{.Href}}"{{if not .May}} aria-disabled="true"{{end}}>{{if not .May}}<svg class="lock" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4.5 7V5a3.5 3.5 0 0 1 7 0v2h.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zm1.5 0h4V5a2 2 0 0 0-4 0z" fill="currentColor"/></svg>{{end}}{{.Label}}</a>{{end}}
+{{define "lock"}}<svg class="lock" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4.5 7V5a3.5 3.5 0 0 1 7 0v2h.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zm1.5 0h4V5a2 2 0 0 0-4 0z" fill="currentColor"/></svg>{{end}}
+{{define "action-button"}}<a class="action-button" href="{{.Href}}"{{if not .May}} aria-disabled="true"{{end}}>{{if not .May}}{{template "lock"}}{{end}}{{.Label}}</a>{{end}}
 
-{{/* An action's form, open because the URL names it: what will happen, the right it needs, what the platform does not
-     take yet, the same from elsewhere and its one named button. A live update keeps it as it is. */}}
+{{/* The two restores of a recovery point, each a link that opens its form and says in one line what it does and what it
+     touches; the open form's own is marked. */}}
+{{define "restore-choices"}}<ul class="choices">{{range .}}<li><a class="choice" href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}{{if not .May}} aria-disabled="true"{{end}}><strong>{{if not .May}}{{template "lock"}}{{end}}{{.Title}}</strong><span>{{.What}}</span></a></li>{{end}}</ul>{{end}}
+
+{{/* An action's form, open because the URL names it: what will happen, its fields each with its label above and its
+     hint below, the same from elsewhere, the right it needs and its one named button. A live update keeps it as it is. */}}
 {{define "action-form"}}{{$f := .Form}}{{$r := $f.Right}}<dialog class="action-form" id="action" open aria-labelledby="action-title" data-live="keep" data-modal data-cancel="{{$f.Cancel}}">
-<form method="post" action="{{$f.Post}}"><h2 id="action-title">{{$f.Title}}</h2>
-<p>{{$f.What}}</p>
-{{with $f.Points}}<label class="field">Recovery point <select name="point">{{range .}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>{{end}}
+<form class="stack" method="post" action="{{$f.Post}}"><h2 id="action-title">{{$f.Title}}</h2>
+{{with $f.What}}<p>{{.}}</p>{{end}}
+{{with $f.Choices}}<div class="field" role="group" aria-labelledby="action-choice"><span class="field-label" id="action-choice">What to do</span>{{template "restore-choices" .}}</div>{{end}}
+{{with $f.Points}}<div class="field"><label for="action-point">Recovery point</label><select id="action-point" name="point" aria-describedby="action-point-hint" autofocus>{{range .}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+<p class="hint" id="action-point-hint">The data set's sealed points, newest first: when each was sealed, its size, and how its last restore test in the cluster ended.</p></div>{{end}}
 {{with $f.PointNote}}<p class="banner warn">{{.}}</p>{{end}}
-{{if $f.Gap}}<p class="banner off">{{$f.Gap}}</p>{{else if not $r.Needs}}<p class="rights denied">{{$r.Blocked}}</p>{{else}}<p class="rights {{if $r.May}}ok{{else}}denied{{end}}">{{if $r.Allowed}}You may do this. It needs: {{$r.Needs}}.{{else}}You may not do this. It needs: {{$r.Needs}}. Your sign-in{{if .Viewer.Known}} {{.Viewer.User}}{{with .Viewer.Groups}} (groups {{join . ", "}}){{end}}{{end}} does not have it. {{with $r.Holder}}The group {{.}} has it: ask to join it, or send this link to someone in it; the form opens as you see it.{{else}}The console is not told which group holds this right.{{end}}{{end}}{{with $r.Blocked}} {{.}}{{end}}</p>{{end}}
-{{if $f.Reason}}<label class="field"><span>Why? <span class="muted">({{if $f.ReasonRequired}}required{{else}}optional{{end}}, shown on the run)</span></span> <input name="reason" maxlength="1024" autocomplete="off"{{if $f.ReasonRequired}} required{{end}}></label>{{end}}
-{{with $f.Equivalents}}<section class="equivalent" aria-label="The same from elsewhere"><h3>The same from elsewhere</h3>{{range .}}<h4>{{.Tool}}</h4>{{with .Gap}}<p class="gap">{{.}}</p>{{else}}<pre class="terminal">{{.Text}}</pre>{{end}}{{end}}</section>{{end}}
+{{if $f.Reason}}<div class="field"><label for="action-reason">Reason <span class="field-flag">{{if $f.ReasonRequired}}required{{else}}optional{{end}}</span></label><input id="action-reason" name="reason" maxlength="1024" autocomplete="off" aria-describedby="action-reason-hint"{{if $f.ReasonRequired}} required{{end}}{{if not $f.Points}} autofocus{{end}}>
+<p class="hint" id="action-reason-hint">Why you ask, in your words. The run shows it to everyone who may read it.</p></div>{{end}}
+{{with $f.Equivalents}}<details class="equivalent" data-key="equivalent"><summary>The same from a terminal or over MCP</summary>{{range .}}<h3>{{.Tool}}</h3>{{with .Gap}}<p class="gap">{{.}}</p>{{else}}<pre class="terminal">{{.Text}}</pre>{{end}}{{end}}</details>{{end}}
 {{range $f.Fields}}<input type="hidden" name="{{index . 0}}" value="{{index . 1}}">{{end}}
+{{if $f.Gap}}<p class="banner off">{{$f.Gap}}</p>{{else if not $r.Needs}}<p class="rights warn">{{$r.Blocked}}</p>{{else}}<p class="rights {{if $r.May}}ok{{else}}warn{{end}}">{{if $r.Allowed}}You may do this. It needs: {{$r.Needs}}.{{else}}You may not do this. It needs: {{$r.Needs}}. Your sign-in{{if .Viewer.Known}} {{.Viewer.User}}{{with .Viewer.Groups}} (groups {{join . ", "}}){{end}}{{end}} does not have it. {{with $r.Holder}}The group {{.}} has it: ask to join it, or send this link to someone in it; the form opens as you see it.{{else}}The console is not told which group holds this right.{{end}}{{end}}{{with $r.Blocked}} {{.}}{{end}}</p>{{end}}
 <div class="form-foot"><a class="action-button secondary" href="{{$f.Cancel}}">Cancel</a><button type="submit"{{if $f.Disabled}} disabled{{end}}>{{$f.Button}}</button></div>
 </form></dialog>{{end}}

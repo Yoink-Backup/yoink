@@ -47,6 +47,14 @@ func (r runView) Href() string { return r.Place.runHref(r.Cluster, r.Namespace, 
 // DataSetHref is the run's data set's page.
 func (r runView) DataSetHref() string { return r.Place.dataSetHref(r.Cluster, r.Namespace, r.DataSet) }
 
+// PointHref is the page of the recovery point a backup sealed; "" for a run that sealed none.
+func (r runView) PointHref() string {
+	if r.Point == nil || r.Point.Run == "" {
+		return ""
+	}
+	return r.DataSetHref() + "/points/" + r.Point.Run
+}
+
 // StartedAt is when the run started, or was made before it started.
 func (r runView) StartedAt() *meta.Time {
 	when := r.When()

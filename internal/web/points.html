@@ -44,9 +44,9 @@
 {{range $p.Files}}<tr class="record-row"><th scope="row"><code>{{.Path}}</code></th><td data-label="Size">{{bytes .Bytes}}</td><td data-label="SHA-256"><code class="wrap">{{.SHA256}}</code></td></tr>{{end}}
 </tbody></table></div>{{else}}<p class="gap">The point's file list names no file.</p>{{end}}{{end}}</section>
 <section class="card" id="copies" aria-labelledby="copies-title"><h2 id="copies-title">Where it lies and how long</h2>
-{{if $p.Copies}}<div class="table-wrap"><table class="records"><thead><tr><th scope="col">Site</th><th scope="col">Copy</th><th scope="col">State</th><th scope="col">Locked until</th><th scope="col">Bucket</th></tr></thead><tbody>
-{{range $p.Copies}}<tr class="record-row"><th scope="row">{{.Site}}{{with .FailureDomain}}<small class="reason">failure domain {{.}}</small>{{end}}</th><td data-label="Copy">{{with .Copy}}{{.}}{{else}}<span class="gap-inline">{{if .Unplanned}}No plan's copy{{else}}Not read{{end}}</span>{{end}}</td><td data-label="State"><span class="badge {{.Tone}}">{{.State}}</span>{{if .Unplanned}} <span class="badge warn">Unplanned</span>{{end}}</td><td data-label="Locked until">{{if eq .State "Missing"}}<span class="gap-inline">Not there</span>{{else}}{{with .LockedUntil}}{{.UTC.Format "2 Jan 2006 15:04"}} UTC{{else}}<span class="gap-inline">Lock not read</span>{{end}}{{end}}</td><td data-label="Bucket">{{with .Bucket}}<code>{{.}}</code>{{end}}</td></tr>{{end}}
-</tbody></table></div><p class="note">Complete: every part of the copy is there. Parts missing: the store lacks some of its objects. Not checked: the copy's parts were not checked. Missing: the plan of the point's tier names a copy at the site, and none is there. Unplanned: no copy of the plan lies at the site; the copy stays restorable until its lock ends. Until its lock ends, nobody can delete or change the copy.</p>
+{{if $p.Copies}}<p class="hint">Nobody can delete or change a copy before its lock ends.</p><div class="table-wrap"><table class="records"><thead><tr><th scope="col">Site</th><th scope="col">Copy</th><th scope="col">State</th><th scope="col">Locked until</th><th scope="col">Bucket</th></tr></thead><tbody>
+{{range $p.Copies}}<tr class="record-row"><th scope="row">{{.Site}}{{with .FailureDomain}}<small class="reason">failure domain {{.}}</small>{{end}}</th><td data-label="Copy">{{with .Copy}}{{.}}{{else}}<span class="gap-inline">{{if .Unplanned}}No plan's copy{{else}}Not read{{end}}</span>{{end}}</td><td data-label="State"><span class="badge {{.Tone}}">{{.State}}</span>{{if .Unplanned}} <span class="badge warn">Unplanned</span>{{end}}{{with .Why}}<small class="reason">{{.}}</small>{{end}}</td><td data-label="Locked until">{{if eq .State "Missing"}}<span class="gap-inline">Not there</span>{{else}}{{with .LockedUntil}}{{.UTC.Format "2 Jan 2006 15:04"}} UTC{{else}}<span class="gap-inline">Lock not read</span>{{end}}{{end}}</td><td data-label="Bucket">{{with .Bucket}}<code>{{.}}</code>{{end}}</td></tr>{{end}}
+</tbody></table></div>
 {{else}}<p class="gap">No repository's listing holds the point's manifest.</p>{{end}}</section>
 <section class="card" id="made" aria-labelledby="made-title"><h2 id="made-title">How it was made</h2><dl class="kv">
 <dt>Run</dt><dd>{{with $p.Spec.MadeBy}}{{.Kind}} <a href="{{$p.MadeByHref}}">{{.Name}}</a>{{else}}Not recorded{{end}}<small class="reason">repository run <code>{{$p.Spec.Run}}</code></small></dd>
@@ -55,8 +55,7 @@
 <dt>Engine</dt><dd>{{range $i, $e := $p.Engine}}{{if $i}}, {{end}}{{$e}}{{else}}Not recorded{{end}}</dd>
 </dl></section>
 <section class="card" id="restore" aria-labelledby="restore-title"><h2 id="restore-title">Restore it</h2>
-{{with .NoRestore}}<p class="gap">{{.}}</p>{{else}}<p>Test it in a throwaway target, or restore it into a new database beside the live one. Each opens its form, which says what happens and which right it needs.</p>
-<div class="actions"><a class="action-button" href="{{.TestHref}}">Test this point</a> <a class="action-button" href="{{.BesideHref}}">Restore beside the live data</a></div>{{end}}</section>
+{{with .NoRestore}}<p class="gap">{{.}}</p>{{else}}<p class="hint">Each opens its form on the data set's page, with this point chosen.</p>{{template "restore-choices" .Restore}}{{end}}</section>
 </main></body></html>{{end}}
 
 {{/* A point page without its point: the repositories hold none of that name, or it could not be read. */}}

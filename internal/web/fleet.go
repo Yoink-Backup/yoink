@@ -189,7 +189,7 @@ func fleetOverview(names []string, consoles map[string]*clusterConsole, display 
 					case "/points":
 						result.Points = consoles[name].points(ctx, token, ns, dataset)
 					default:
-						result.Activity = newDashboard(s, nil, place{Fleet: true, Clusters: names, Cluster: name}).Activity
+						result.Activity = newDashboard(s, place{Fleet: true, Clusters: names, Cluster: name}).Activity
 						for i := range result.Activity {
 							result.Activity[i].Cluster = name
 						}

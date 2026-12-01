@@ -144,15 +144,12 @@ type dataSetRecord struct {
 	Fleet         bool
 	Place         place
 	Health        dataSetHealth
-	Controls      browserControls
 	LatestRequest recordLink
 	// Procedure is a procedure-bound data set's evidence: its runs, restore tests and tier cadence.
 	Procedure procedureEvidence
 	// Events are the Events on the data set, newest first; EventsNote says why there are none to show.
 	Events     []statusview.Event
 	EventsNote string
-	// Scope is the namespace the page is limited to, which a job form returns to.
-	Scope string
 }
 
 // dataSetRecords are a page's data set table and its health tiles.
@@ -263,9 +260,9 @@ func (d dashboard) Records() dataSetRecords {
 	for _, set := range d.DataSets {
 		key := set.Namespace + "/" + set.Name
 		records = append(records, dataSetRecord{DataSet: set, Cluster: d.Cluster, Health: assessHealth(set, evidence[key], now), Procedure: evidence[key],
-			Place:    d.Place,
-			Controls: d.JobControls[key], LatestRequest: d.LatestRequest[key], Scope: d.Namespace,
-			Events: d.DataSetEvents[key], EventsNote: d.EventsNote})
+			Place:         d.Place,
+			LatestRequest: d.LatestRequest[key],
+			Events:        d.DataSetEvents[key], EventsNote: d.EventsNote})
 	}
 	sortRecords(records)
 	return records
