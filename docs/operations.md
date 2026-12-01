@@ -124,7 +124,24 @@ When a quota is exceeded:
 | The reader's metrics | Age of the newest point per site, copies against the plan, lock findings, restore test results, stored and logical bytes per site and repository |
 
 Alert on `yoink_newest_timestamp_seconds` against the tier's interval, on `yoink_point_domains` below
-`yoink_required_domains`, on `yoink_object_lock_wrong`, and on `yoink_restore_passed` of the newest restore test.
+`yoink_required_domains` and on `yoink_object_lock_wrong`.
+
+For restore tests the chart's rules (`metrics.prometheusRules`) alert, per data set:
+
+| Alert | When | What to do |
+| --- | --- | --- |
+| `YoinkRestoreTestFailed` | The newest finished restore test did not pass (`yoink_restore_passed{type="drill"}` is 0) | Open the Restore the DataSet's `status.restores` names: its status and the console's **Runs** say which step failed and why. The alert ends with the next restore test that passes |
+| `YoinkRestoreTestMissing` | The newest finished restore test ended longer ago than the cadence of the tier rule the scheduler runs for the data set (`yoink_restore_test_interval_seconds`) plus a margin of a quarter of it, at least an hour | Read the DataSet's `status.nextRestoreTest` and `status.refusedRestoreTest`, and the leading coordinator's log for a failed schedule pass; a restore test that runs far longer than before shows in **Runs** |
+| `YoinkRestoreTestNeverFinished` | A tier rule tests the data set, but no restore test of it has finished for a day | As above. The first restore test is created as soon as the data set has a point |
+
+So a restore test that stops arriving alerts as one that fails does; it never reads as healthy. The series come from
+the [record](reference.md#restore-records) the coordinator writes of every Restore before it reports its end. A
+restore a person asked for (`type="restore"`) counts as no restore test. A data set whose tier has no restore-test
+rule has no `yoink_restore_test_interval_seconds` and none of these alerts.
+
+!!! note
+    These rules judge the restore tests' outcome and arrival, not your recovery targets. To hold a tier to its
+    targets, alert on `yoink_restore_seconds` and `yoink_restore_data_age_seconds` by `tier` with your own thresholds.
 
 For [external points](reference.md#external-points) the chart's rules alert on a listing that fails
 (`YoinkExternalListFailed`, by `source`, the policy), on a schedule the points' maker has switched off

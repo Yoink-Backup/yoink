@@ -202,20 +202,22 @@ func (s *Scheduler) Pass(ctx context.Context) error {
 }
 
 // nextTest is the restore test due next among a tier's rules that the scheduler runs: a "latest" rule, once the
-// DataSet has a sealed point.
+// DataSet has a sealed point; of rules due at the same time, the more frequent one's.
 func nextTest(now time.Time, tier string, rules []tierTest, latest string) *api.NextRun {
 	if latest == "" {
 		return nil
 	}
 	var next *api.NextRun
+	var cadence time.Duration // the next's
 	for i, rule := range rules {
 		every, err := api.ParseCadence(rule.Every)
 		if err != nil || !slices.Contains(rule.Select, "latest") {
 			continue
 		}
 		at := Slot(now, every).Add(every)
-		if next == nil || at.Before(next.At.Time) {
-			next = &api.NextRun{At: metav1.NewTime(at), Tier: tier, Every: rule.Every, Rule: i + 1, Select: "latest"}
+		// of rules due together the more frequent one is the next: its cadence is the one the tests are expected at
+		if next == nil || at.Before(next.At.Time) || (at.Equal(next.At.Time) && every < cadence) {
+			next, cadence = &api.NextRun{At: metav1.NewTime(at), Tier: tier, Every: rule.Every, Rule: i + 1, Select: "latest"}, every
 		}
 	}
 	return next

@@ -85,10 +85,13 @@ type Reader struct {
 	// Restored are each data set's newest finished restore test and restore, as the coordinator keeps them in the
 	// DataSets' status from the records it writes into the journal: the restore series
 	Restored []Restored
+	// RestoreTests are how often each data set's restore test is due, as the scheduler says in the DataSets' status
+	RestoreTests []RestoreTest
 
 	newest, interval, wrong, up, polled, visible            *metrics.Family
 	planned, delayBudget, pointDomains, requiredDomains     *metrics.Family
 	restoreTime, restoreAge, restorePassed, restoreFinished *metrics.Family
+	restoreTestEvery                                        *metrics.Family
 	stored, logical, projected, measured                    *metrics.Family
 
 	mu sync.Mutex // one poll at a time
@@ -160,6 +163,7 @@ func (r *Reader) Register(reg *metrics.Registry) {
 	r.logical = reg.New("yoink_logical_bytes", "gauge", "The bytes the data set's newest complete point in a repository captured, before compression and encryption, by location and repository.")
 	r.projected = reg.New("yoink_projected_stored_bytes", "gauge", "The bytes a repository is expected to hold of a data set once as much expires as is written: its stored bytes plus its recent growth until its oldest objects' lock ends.")
 	r.measured = reg.New("yoink_stored_bytes_measured_timestamp_seconds", "gauge", "When a repository was last listed, which measures its data sets' sizes, by location.")
+	r.restoreTestEvery = reg.New("yoink_restore_test_interval_seconds", "gauge", "How often a data set's restore test is due: the cadence of the tier rule the scheduler runs for it.")
 	r.restoreFinished = reg.New("yoink_restore_timestamp_seconds", "gauge", "When the newest restore test or restore ended, from its record.")
 }
 
@@ -680,7 +684,7 @@ func (r *Reader) readLocks(ctx context.Context, l Location, client store.Store, 
 }
 
 // serveRestores replaces the restore series with each data set's newest finished restore test and restore
-// (Restored), keyed data set|type. They lie in no location: the journal is the cluster's. A restore whose record
+// (Restored), keyed data set|type, and how often its restore test is due (RestoreTests). They lie in no location: the journal is the cluster's. A restore whose record
 // knows no duration or data age, as one that failed before it found its point, has no series of that.
 func (r *Reader) serveRestores() {
 	if r.restoreTime == nil {
@@ -702,6 +706,11 @@ func (r *Reader) serveRestores() {
 	for f, v := range values {
 		f.Replace(v, labels)
 	}
+	every, everyLabels := map[string]float64{}, map[string]map[string]string{}
+	for _, t := range r.RestoreTests {
+		every[t.DataSet], everyLabels[t.DataSet] = t.Every.Seconds(), map[string]string{"dataset": t.DataSet, "tier": t.Tier}
+	}
+	r.restoreTestEvery.Replace(every, everyLabels)
 }
 
 // Unread says of each location that this poll read none of its repositories, as when the reader's key cannot be read:

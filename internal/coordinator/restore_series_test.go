@@ -30,10 +30,11 @@ func TestAPassedRestoreTestShowsInTheReadersRestoreSeries(t *testing.T) {
 	r.Register(reg)
 	poll := func() string {
 		t.Helper()
-		var err error
-		if _, _, r.Restored, err = reader.Sources(t.Context(), e.platform); err != nil {
+		observed, err := reader.Sources(t.Context(), e.platform)
+		if err != nil {
 			t.Fatal(err)
 		}
+		r.Restored = observed.Restored
 		r.Poll(t.Context())
 		var out bytes.Buffer
 		reg.Write(&out)

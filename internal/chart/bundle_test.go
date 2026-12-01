@@ -84,3 +84,20 @@ func TestTheExternalPointsAlertOnAFailedListingADisabledScheduleAndEarlyRemovals
 		}
 	}
 }
+
+// The restore tests' rules alert on a newest restore test that did not pass, on one that is older than the cadence of
+// the data set's tier rule with its margin, and on a data set whose rule has produced no finished restore test, so
+// restore tests that stop arriving never read as healthy.
+func TestTheRestoreTestsAlertWhenOneFailsOrStopsArriving(t *testing.T) {
+	rules := toJSON(t, named(t, render(t, "metrics.prometheusRules=true"), "PrometheusRule", "yoink-restore-tests"))
+	for _, want := range []string{
+		"YoinkRestoreTestFailed", `min by (dataset, tier) (yoink_restore_passed{type=\"drill\"}) == 0`,
+		"YoinkRestoreTestMissing", `time() - max by (dataset) (yoink_restore_timestamp_seconds{type=\"drill\"})`,
+		"on (dataset) group_left (tier)", "yoink_restore_test_interval_seconds + clamp_min(0.25 * yoink_restore_test_interval_seconds, 3600)",
+		"YoinkRestoreTestNeverFinished", `unless on (dataset) max by (dataset) (yoink_restore_timestamp_seconds{type=\"drill\"})`,
+	} {
+		if !strings.Contains(rules, want) {
+			t.Errorf("the restore tests' rules lack %s: %s", want, rules)
+		}
+	}
+}

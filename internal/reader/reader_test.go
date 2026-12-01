@@ -326,9 +326,11 @@ func TestTheNewestFinishedRestoresAreServed(t *testing.T) {
 		{DataSet: "web-app/web-app-postgresql", Type: "restore", Tier: "T2", Passed: true, Finished: finished, Seconds: &long},
 		{DataSet: "web-app/untiered", Type: "drill", Passed: true, Finished: finished},
 	}
+	r.RestoreTests = []reader.RestoreTest{{DataSet: "web-app/web-app-postgresql", Tier: "T2", Every: 24 * time.Hour}}
 	r.Poll(context.Background())
 	out := series(reg)
 	for _, want := range []string{
+		`yoink_restore_test_interval_seconds{dataset="web-app/web-app-postgresql",tier="T2"} 86400`,
 		`yoink_restore_seconds{dataset="web-app/web-app-postgresql",tier="T2",type="drill"} 120`,
 		`yoink_restore_data_age_seconds{dataset="web-app/web-app-postgresql",tier="T2",type="drill"} 7200`,
 		`yoink_restore_passed{dataset="web-app/web-app-postgresql",tier="T2",type="drill"} 0`,
