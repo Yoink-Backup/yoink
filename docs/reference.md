@@ -121,7 +121,9 @@ refuses any other combination. A driver that lacked one of the five would fail e
     Retention Lock, so the `gcs` driver's tests run against a stand-in written from Google's documentation
     (`internal/gcs/gcstest`), which proves the driver against that reading of it, not against the service. The reader
     checks the lock of every object on the real backend, so a lock that does not hold shows in
-    `yoink_object_lock_wrong`.
+    `yoink_object_lock_wrong`. A driver's status becomes **Verified** with a passing run of the same proofs against
+    the service itself, locks and refused deletes included ([real-service CI](real-service-ci.md)); until the
+    project's accounts for that run exist, `azureBlob` stands on Azurite and `gcs` on the stand-in.
 
 ### A tier across three backends
 

@@ -262,6 +262,32 @@ func Checksum(data []byte) string {
 	return base64.StdEncoding.EncodeToString(sum[:])
 }
 
+// OpenSummed streams an object's current version with its length and its SHA-256 (base64): the one the backend stored
+// it with, or, when the backend keeps none, one read from the object first, which is then opened once more. An object
+// whose length changed between the two reads fails; one whose bytes changed fails at the store that verifies the
+// checksum. The caller closes the reader. The copier streams its copies so.
+func OpenSummed(ctx context.Context, src Store, key string) (io.ReadCloser, int64, string, error) {
+	body, size, checksum, err := src.OpenChecked(ctx, key)
+	if err != nil || checksum != "" {
+		return body, size, checksum, err
+	}
+	h := sha256.New()
+	n, err := io.Copy(h, body)
+	body.Close()
+	if err != nil {
+		return nil, 0, "", err
+	}
+	body, again, _, err := src.OpenChecked(ctx, key)
+	if err != nil {
+		return nil, 0, "", err
+	}
+	if n != size || again != size {
+		body.Close()
+		return nil, 0, "", fmt.Errorf("%s changed while it was copied", key)
+	}
+	return body, size, base64.StdEncoding.EncodeToString(h.Sum(nil)), nil
+}
+
 // ReadLimited reads r whole, refusing more than limit bytes.
 func ReadLimited(r io.Reader, limit int64) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(r, limit+1))

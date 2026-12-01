@@ -66,6 +66,16 @@ PUBLIC_HOSTS = (
     # the Google Cloud Storage driver's specifications and its XML API's endpoint
     "cloud.google.com",
     "storage.googleapis.com",
+    # the real-service runs' sign-in (docs/real-service-ci.md): GitHub's OIDC issuer, Azure Resource Manager and Blob
+    # Storage, and Google Cloud's token exchange, service account credentials and OAuth scopes
+    "token.actions.githubusercontent.com",
+    "management.azure.com",
+    "blob.core.windows.net",
+    "sts.googleapis.com",
+    "iamcredentials.googleapis.com",
+    "iam.googleapis.com",
+    "iam.gserviceaccount.com",
+    "www.googleapis.com",
     # S3-compatible backends whose stores the chart warns of (storageCatalog.unverifiedBackends)
     "backblazeb2.com",
     "wasabisys.com",

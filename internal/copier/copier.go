@@ -20,11 +20,8 @@ package copier
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -445,28 +442,12 @@ func (c *Copier) copyObject(ctx context.Context, src, dst *listing, key string, 
 // it with, which the store verifies, or, when the source keeps none, one the copier reads the object once more for.
 // An object that changed between the two reads fails; one the store holds already answers its 412.
 func (c *Copier) streamObject(ctx context.Context, src, dst *listing, key string) error {
-	body, size, checksum, err := src.client.OpenChecked(ctx, key)
+	body, size, checksum, err := store.OpenSummed(ctx, src.client, key)
 	if err != nil {
 		c.Log.Warn("read failed", "store", src.store.Name, "key", key, "error", err.Error())
 		return err
 	}
-	defer func() { body.Close() }()
-	if checksum == "" {
-		h := sha256.New()
-		n, err := io.Copy(h, body)
-		if err != nil {
-			return err
-		}
-		body.Close()
-		checksum = base64.StdEncoding.EncodeToString(h.Sum(nil))
-		var again int64
-		if body, again, _, err = src.client.OpenChecked(ctx, key); err != nil {
-			return err
-		}
-		if n != size || again != size {
-			return fmt.Errorf("%s changed while it was copied", key)
-		}
-	}
+	defer body.Close()
 	before := c.now()
 	if _, err := dst.client.PutStream(ctx, key, body, size, checksum, true); err != nil {
 		return err

@@ -61,10 +61,7 @@ func Run(t *testing.T, b Backend) {
 			t.Fatalf("Put named version %q, Head %q", version, info.VersionID)
 		}
 		if b.LockDays > 0 {
-			want := time.Now().AddDate(0, 0, b.LockDays)
-			if info.Lock.Mode != store.Compliance || info.Lock.Until.Sub(want).Abs() > time.Hour || info.Lock.LegalHold {
-				t.Fatalf("lock %+v, want COMPLIANCE until about %s", info.Lock, want)
-			}
+			CheckLock(t, s, "c/ns/ds/backups/run/data/00000.age", "", b.LockDays)
 		}
 		if _, err := s.Get(ctx, "c/ns/ds/backups/run/data/00000.age", "", "", 3); err == nil {
 			t.Fatal("Get read more than its limit")
@@ -162,6 +159,9 @@ func Run(t *testing.T, b Backend) {
 		if len(objects) != 1 || objects[0].MD5 != hex.EncodeToString(m[:]) {
 			t.Fatalf("the streamed object lists as %+v", objects)
 		}
+		if b.LockDays > 0 {
+			CheckLock(t, s, "stream/whole", "", b.LockDays)
+		}
 		_, err = s.PutStream(ctx, "stream/whole", bytes.NewReader(body), int64(len(body)), sum, true)
 		if store.StatusOf(err) != http.StatusPreconditionFailed {
 			t.Fatalf("a streamed write over an existing object: %v, want 412", err)
@@ -194,6 +194,9 @@ func Run(t *testing.T, b Backend) {
 		}
 		if got, _ := s.Get(ctx, "granted", "", "", 1<<20); !bytes.Equal(got, body) {
 			t.Fatalf("granted object reads %q", got)
+		}
+		if b.LockDays > 0 {
+			CheckLock(t, s, "granted", "", b.LockDays)
 		}
 		again, err := s.GrantPut("granted", store.SumsOf([]byte("other")), time.Hour)
 		if err != nil {
@@ -312,6 +315,21 @@ func Run(t *testing.T, b Backend) {
 			t.Fatalf("Head by version = %+v, %v", info, err)
 		}
 	})
+}
+
+// CheckLock fails the test unless the object (its version, unless "") is locked in compliance mode, without a legal
+// hold, until about days from now: the lock every write of a repository gets.
+func CheckLock(t *testing.T, s store.Store, key, version string, days int) store.Info {
+	t.Helper()
+	info, err := s.Head(context.Background(), key, version)
+	if err != nil {
+		t.Fatalf("Head %s: %v", key, err)
+	}
+	want := time.Now().AddDate(0, 0, days)
+	if info.Lock.Mode != store.Compliance || info.Lock.Until.Sub(want).Abs() > time.Hour || info.Lock.LegalHold {
+		t.Fatalf("%s is locked %+v, want COMPLIANCE until about %s", key, info.Lock, want)
+	}
+	return info
 }
 
 // RunRemover runs the checks of a store whose driver removes objects (store.Remover), against a bucket that locks
