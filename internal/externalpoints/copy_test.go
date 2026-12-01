@@ -1,0 +1,234 @@
+package externalpoints_test
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Yoink-Backup/yoink/internal/externalpoints"
+)
+
+// The fake provider's answers: the copy a restore makes, first reachable publicly, then only privately.
+const (
+	copyMade    = `{"id": "copy-1", "name": "yoink-copy-0a1b2c3d4e5f", "source": {"id": "live-1"}}`
+	copyPublic  = `{"id": "copy-1", "endpoints": [{"ip": "203.0.113.7", "port": 5432, "public": {}}]}`
+	copyPrivate = `{"id": "copy-1", "endpoints": [{"ip": "10.0.0.7", "port": 5432, "private": {"network": "n-1"}}]}`
+)
+
+const copyName = "yoink-copy-0a1b2c3d4e5f"
+
+var copyMapping = externalpoints.CopyMapping{From: "copy.json", ID: "id", Name: "name",
+	State: &externalpoints.CopyStateMapping{From: "ready.json", Outputs: map[string]string{"host": "endpoints.0.ip", "port": "endpoints.0.port"},
+		Public: &externalpoints.Condition{Items: "endpoints", Path: "public"}}}
+
+// provider writes a fake provider's answer and returns the step that prints it into a file of /work.
+func provider(t *testing.T, action, step, answer, stdout string, args ...string) externalpoints.ActionPlan {
+	t.Helper()
+	src := filepath.Join(t.TempDir(), "answer.json")
+	if err := os.WriteFile(src, []byte(answer), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return externalpoints.ActionPlan{Action: action, Step: step, Copy: &copyMapping, CopyName: copyName,
+		StepPlan: externalpoints.StepPlan{Exec: append([]string{tool(t)}, args...), Env: map[string]string{"LIST_TOOL": src}, Stdout: stdout}}
+}
+
+func report(t *testing.T, work string) (externalpoints.RunReport, error) {
+	t.Helper()
+	var out bytes.Buffer
+	failed := externalpoints.ReportRun(externalpoints.ReportPlan{Copy: &copyMapping, CopyName: copyName}, work, &out)
+	got, err := externalpoints.ReadRunReport(&out)
+	if err != nil {
+		t.Fatalf("the report does not read back: %v", err)
+	}
+	return got, failed
+}
+
+// A restore's steps make the copy and close its public endpoint; the report names the copy, what its maker says of it
+// and from when to when it was reachable publicly.
+func TestARestoreReportsItsCopyAndWhenItBecamePrivate(t *testing.T) {
+	work := t.TempDir()
+	clock := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	now := func() time.Time { clock = clock.Add(30 * time.Second); return clock }
+	for _, plan := range []externalpoints.ActionPlan{
+		provider(t, "restore", "restore-1", copyMade, "/work/copy.json"),
+		provider(t, "restore", "restore-2", copyPublic, "/work/public.json", "endpoint", "create", "$(copy.id)"),
+		provider(t, "restore", "restore-3", copyPrivate, "/work/ready.json", "get", "$(copy.id)"),
+	} {
+		if err := externalpoints.RunAction(t.Context(), plan, work, os.Stdout, os.Stderr, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, failed := report(t, work)
+	if failed != nil || got.Failed != nil || got.Copy == nil {
+		t.Fatalf("report: %+v, %v", got, failed)
+	}
+	c := got.Copy
+	if c.ID != "copy-1" || c.Name != copyName || c.Public || c.Outputs["host"] != "10.0.0.7" || c.Outputs["port"] != "5432" {
+		t.Fatalf("copy: %+v", c)
+	}
+	// the copy counts as exposed from the start of the step that made it to the end of the step that showed it private
+	if exposed := c.PrivateSince.Sub(c.Created); exposed != 90*time.Second {
+		t.Fatalf("exposed %s (created %s, private since %s)", exposed, c.Created, c.PrivateSince)
+	}
+}
+
+// A copy whose maker still reports a public endpoint, or of which no step read the state, counts as public.
+func TestACopyThatWasNeverShownPrivateCountsAsPublic(t *testing.T) {
+	for name, steps := range map[string][]string{"still public": {copyMade, copyPublic}, "state never read": {copyMade}} {
+		t.Run(name, func(t *testing.T) {
+			work := t.TempDir()
+			files := []string{"/work/copy.json", "/work/ready.json"}
+			for i, answer := range steps {
+				if err := externalpoints.RunAction(t.Context(), provider(t, "restore", "restore", answer, files[i]), work, os.Stdout, os.Stderr, time.Now); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, _ := report(t, work)
+			if got.Copy == nil || !got.Copy.Public || !got.Copy.PrivateSince.IsZero() {
+				t.Fatalf("copy: %+v", got.Copy)
+			}
+		})
+	}
+}
+
+// A restore step that fails ends the steps after it, and the report still names the copy made so far, so it can be
+// released; the report's own outcome is the failure.
+func TestAFailedRestoreStepStillReportsTheCopy(t *testing.T) {
+	work := t.TempDir()
+	if err := externalpoints.RunAction(t.Context(), provider(t, "restore", "restore-1", copyMade, "/work/copy.json"), work, os.Stdout, os.Stderr, time.Now); err != nil {
+		t.Fatal(err)
+	}
+	failing := provider(t, "restore", "restore-2", "", "/work/public.json")
+	failing.Env["LIST_TOOL"] = "fail"
+	var stderr bytes.Buffer
+	if err := externalpoints.RunAction(t.Context(), failing, work, os.Stdout, &stderr, time.Now); err != nil {
+		t.Fatalf("a failed restore step ends its container, not the Pod: %v", err)
+	}
+	if !strings.Contains(stderr.String(), "the provider refused the key") {
+		t.Fatalf("the tool's own words are missing: %q", stderr.String())
+	}
+	// the step after the failed one does not run
+	after := provider(t, "restore", "restore-3", copyPrivate, "/work/ready.json")
+	if err := externalpoints.RunAction(t.Context(), after, work, os.Stdout, os.Stderr, time.Now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(work, "ready.json")); err == nil {
+		t.Fatal("a step ran after a failed one")
+	}
+	got, failed := report(t, work)
+	if failed == nil || got.Failed == nil || got.Failed.Step != "restore-2" || !strings.Contains(got.Failed.Message, "exit status 3") {
+		t.Fatalf("failure: %+v, %v", got.Failed, failed)
+	}
+	if got.Copy == nil || got.Copy.ID != "copy-1" || !got.Copy.Public {
+		t.Fatalf("copy: %+v", got.Copy)
+	}
+}
+
+// The copy a restore step reports must carry the name the coordinator gave it: a mapping that reads another object's
+// ID, such as the live store's, yields no copy at all, so nothing of it can ever reach a release.
+func TestACopyUnderAnotherNameIsNoCopy(t *testing.T) {
+	for name, answer := range map[string]string{
+		"another object's name": `{"id": "live-1", "name": "orders"}`,
+		"no name":               `{"id": "live-1"}`,
+		"no id":                 `{"name": "` + copyName + `"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			work := t.TempDir()
+			if err := externalpoints.RunAction(t.Context(), provider(t, "restore", "restore-1", answer, "/work/copy.json"), work, os.Stdout, os.Stderr, time.Now); err != nil {
+				t.Fatal(err)
+			}
+			got, failed := report(t, work)
+			if failed == nil || got.Copy != nil || got.Failed == nil {
+				t.Fatalf("report: %+v, %v", got, failed)
+			}
+		})
+	}
+}
+
+// CheckCopy is the release's guard: only a copy under the coordinator's own name and prefix, with an ID that is none
+// of the store's or the point's.
+func TestOnlyTheRunsOwnCopyPassesTheReleaseGuard(t *testing.T) {
+	good := externalpoints.Copy{ID: "copy-1", Name: copyName}
+	if err := externalpoints.CheckCopy(good, copyName, "live-1", "point-1"); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		copy     externalpoints.Copy
+		expected string
+	}{
+		"no id":                   {externalpoints.Copy{Name: copyName}, copyName},
+		"the store's own id":      {externalpoints.Copy{ID: "live-1", Name: copyName}, copyName},
+		"the point's id":          {externalpoints.Copy{ID: "point-1", Name: copyName}, copyName},
+		"another run's copy":      {externalpoints.Copy{ID: "copy-2", Name: "yoink-copy-ffffffffffff"}, copyName},
+		"a name without a prefix": {externalpoints.Copy{ID: "copy-1", Name: "orders"}, "orders"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := externalpoints.CheckCopy(c.copy, c.expected, "live-1", "point-1"); err == nil {
+				t.Fatal("the guard let it pass")
+			}
+		})
+	}
+	if got := externalpoints.CopyName("0A1B2C3D-4e5f-6789"); got != copyName {
+		t.Fatalf("copy name %q", got)
+	}
+}
+
+// A release step refuses to start without the copy's ID and its prefixed name, whatever its command says, and a step
+// that still names a value nobody gave it never starts its tool.
+func TestAReleaseStepRefusesWhatIsNotACopy(t *testing.T) {
+	for name, plan := range map[string]externalpoints.ActionPlan{
+		"no id":         {Action: "release", CopyName: copyName, StepPlan: externalpoints.StepPlan{Exec: []string{tool(t), "delete"}}},
+		"no prefix":     {Action: "release", CopyName: "orders", CopyID: "live-1", StepPlan: externalpoints.StepPlan{Exec: []string{tool(t), "delete", "live-1"}}},
+		"unknown value": {Action: "release", CopyName: copyName, CopyID: "copy-1", StepPlan: externalpoints.StepPlan{Exec: []string{tool(t), "delete", "$(point.id)"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			plan.Env = map[string]string{"LIST_TOOL": "fail"}
+			var stderr bytes.Buffer
+			err := externalpoints.RunAction(t.Context(), plan, t.TempDir(), os.Stdout, &stderr, time.Now)
+			if err == nil || strings.Contains(stderr.String(), "the provider refused the key") {
+				t.Fatalf("the release step ran its tool: %v, %q", err, stderr.String())
+			}
+		})
+	}
+	// a verify or release step that fails fails its container: nothing runs after it
+	plan := externalpoints.ActionPlan{Action: "release", CopyName: copyName, CopyID: "copy-1",
+		StepPlan: externalpoints.StepPlan{Exec: []string{tool(t), "delete", "copy-1"}, Env: map[string]string{"LIST_TOOL": "fail"}}}
+	if err := externalpoints.RunAction(t.Context(), plan, t.TempDir(), os.Stdout, os.Stderr, time.Now); err == nil {
+		t.Fatal("a failed release step reported success")
+	}
+}
+
+// A step that outlives its time is ended, and a restore still reports.
+func TestAStepThatOutlivesItsTimeIsEnded(t *testing.T) {
+	work := t.TempDir()
+	plan := externalpoints.ActionPlan{Action: "restore", Step: "restore-1", Copy: &copyMapping, CopyName: copyName, TimeoutSeconds: 1,
+		StepPlan: externalpoints.StepPlan{Exec: []string{tool(t)}, Env: map[string]string{"LIST_TOOL": "hang"}, Stdout: "/work/copy.json"}}
+	started := time.Now()
+	if err := externalpoints.RunAction(t.Context(), plan, work, os.Stdout, os.Stderr, time.Now); err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(started) > 20*time.Second {
+		t.Fatal("the step was not ended")
+	}
+	got, failed := report(t, work)
+	if failed == nil || got.Failed == nil || got.Failed.Step != "restore-1" {
+		t.Fatalf("report: %+v", got)
+	}
+}
+
+// A point carries the further values its maker lists with it, which a restore step reads as $(point.outputs.<name>),
+// and a path may name an item of a list by its position.
+func TestAPointCarriesItsDeclaredOutputs(t *testing.T) {
+	m := externalpoints.Mapping{Points: externalpoints.PointsMapping{From: "s.json", ID: "id", Resource: "instance", CreatedAt: "created",
+		Outputs: map[string]string{"size": "node.type", "first": "tags.0"}}}
+	l, err := externalpoints.Map(m, map[string][]byte{"s.json": []byte(`[{"id": "p1", "instance": "i1", "created": "2026-12-01T10:00:00Z", "node": {"type": "small"}, "tags": ["a", "b"]}]`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := l.Points[0].Outputs; o["size"] != "small" || o["first"] != "a" {
+		t.Fatalf("outputs: %v", o)
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/externalpoints"
 )
@@ -18,6 +19,9 @@ func TestMain(m *testing.M) {
 	case tool == "fail":
 		fmt.Fprintln(os.Stderr, "the provider refused the key")
 		os.Exit(3)
+	case tool == "hang":
+		time.Sleep(time.Minute)
+		os.Exit(5)
 	case tool != "":
 		raw, err := os.ReadFile(tool)
 		if err != nil {

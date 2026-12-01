@@ -332,3 +332,104 @@ spec:
 		t.Fatalf("a procedure's points changed: %v", errs)
 	}
 }
+
+// A procedure of External points may restore, verify and release copies of its points: its steps are commands of the
+// tool's own image and nothing of a sealed procedure's, a restore names the copy it makes and how to release it, and
+// only a verify step binds the store's credential.
+func TestAProcedureOfExternalPointsRestoresVerifiesAndReleasesCopies(t *testing.T) {
+	v, s := validator(t, "backup.yoink-backup.org_clusterbackupprocedures.yaml")
+	const head = `
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ClusterBackupProcedure
+metadata: {name: snapshots}
+spec:
+  subjectTypes: [{apiVersion: example.com/v1, kind: Database}]
+  runtimeRef: {kind: ClusterBackupRuntime, name: provider-cli}
+  points: External
+`
+	const mapping = `  externalPoints:
+    points: {from: snapshots.json, id: id, resource: instance_id, createdAt: created_at, outputs: {size: node_type}}
+    copy:
+      from: copy.json
+      id: id
+      name: name
+      state: {from: ready.json, outputs: {host: endpoints.0.ip}, public: {items: endpoints, path: load_balancer}}
+    verifyBinding: {grantRef: database-reader, configRef: database-env}
+`
+	const actions = `  actions:
+    list: [{exec: [cli, snapshot, list], stdout: {file: /work/snapshots.json}}]
+    restore:
+      - {exec: [cli, snapshot, restore, "$(point.id)", "name=$(copy.name)"], stdout: {file: /work/copy.json}}
+      - {exec: [cli, instance, get, "$(copy.id)"], stdout: {file: /work/ready.json}}
+    verify:
+      - {bind: store, runtimeRef: {kind: ClusterBackupRuntime, name: database}, exec: [dump, --file, /dev/null], env: {HOST: "$(copy.outputs.host)"}}
+    release:
+      - {exec: [cli, instance, delete, "$(copy.id)"]}
+`
+	for name, c := range map[string]struct{ spec, refused string }{
+		"restore, verify and release": {mapping + actions, ""},
+		"a restore without a release": {mapping + strings.Split(actions, "    release:")[0], "names the copy it makes"},
+		"a restore without a copy":    {strings.Split(mapping, "    copy:")[0] + actions, "names the copy it makes"},
+		"a release without a restore": {strings.Split(mapping, "    copy:")[0] + `  actions:
+    list: [{exec: [cli, snapshot, list], stdout: {file: /work/snapshots.json}}]
+    release: [{exec: [cli, instance, delete, "$(copy.id)"]}]
+`, "names the copy it makes"},
+		"a verify without a restore": {`  externalPoints:
+    points: {from: snapshots.json, id: id, resource: instance_id, createdAt: created_at}
+  actions:
+    list: [{exec: [cli, snapshot, list], stdout: {file: /work/snapshots.json}}]
+    verify: [{exec: [dump]}]
+`, "names the copy it makes"},
+		"a copy no restore step writes":  {strings.Replace(mapping, "from: copy.json", "from: other.json", 1) + actions, "files that a restore step writes"},
+		"a state no restore step writes": {strings.Replace(mapping, "from: ready.json", "from: other.json", 1) + actions, "files that a restore step writes"},
+		"a restore step that binds":      {mapping + strings.Replace(actions, `- {exec: [cli, instance, get`, `- {bind: store, exec: [cli, instance, get`, 1), "commands of the tool's own image"},
+		"a restore step that materializes": {mapping + strings.Replace(actions, `- {exec: [cli, instance, get, "$(copy.id)"], stdout: {file: /work/ready.json}}`,
+			`- {exec: [cli, instance, get], stdout: {file: /work/ready.json}, materialize: {artifact: a, destination: work/x}}`, 1), "commands of the tool's own image"},
+		"a verify step with input":            {mapping + strings.Replace(actions, "exec: [dump, --file, /dev/null]", "exec: [dump], stdin: {artifact: dump}", 1), "commands of the tool's own image"},
+		"a verify step of another binding":    {mapping + strings.Replace(actions, "bind: store", "bind: target", 1), "binds the store"},
+		"a bound verify step without a grant": {strings.Split(mapping, "    verifyBinding:")[0] + actions, "binds the store"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := validate(t, v, s, head+c.spec)
+			if (c.refused == "") != (got == "") || !strings.Contains(got, c.refused) {
+				t.Fatalf("want %q, got %q", c.refused, got)
+			}
+		})
+	}
+	sealed := strings.Replace(head, "  points: External\n", "", 1) + `  targetProfileRef: t
+  artifacts: {dump: {type: file, path: /point/dump}}
+  actions:
+    capture: [{exec: [capture]}]
+    restore: [{exec: [restore]}]
+    verify: [{exec: [verify]}]
+    release: [{exec: [release]}]
+`
+	if got := validate(t, v, s, sealed); !strings.Contains(got, "neither a list action") {
+		t.Fatalf("a Sealed procedure with a release action: %q", got)
+	}
+}
+
+// An ExternalPointPolicy may name a second credential for restores, and how old it may grow.
+func TestAnExternalPointPolicyNamesItsRestoreCredential(t *testing.T) {
+	v, s := validator(t, "backup.yoink-backup.org_externalpointpolicies.yaml")
+	const head = `
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ExternalPointPolicy
+metadata: {name: snapshots}
+spec:
+  procedureRef: {kind: ClusterBackupProcedure, name: snapshots}
+  subjects: [{apiVersion: example.com/v1, kind: Database, resourceIDFrom: status.id}]
+`
+	for name, c := range map[string]struct{ spec, refused string }{
+		"both credentials":               {"  credentials: {secretRef: {name: lister}, restoreSecretRef: {name: restorer}, restoreMaxAge: 2h}\n", ""},
+		"one Secret for both":            {"  credentials: {secretRef: {name: lister}, restoreSecretRef: {name: lister}}\n", "Secret of its own"},
+		"a max age without a credential": {"  credentials: {secretRef: {name: lister}, restoreMaxAge: 2h}\n", "belongs to restoreSecretRef"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := validate(t, v, s, head+c.spec)
+			if (c.refused == "") != (got == "") || !strings.Contains(got, c.refused) {
+				t.Fatalf("want %q, got %q", c.refused, got)
+			}
+		})
+	}
+}

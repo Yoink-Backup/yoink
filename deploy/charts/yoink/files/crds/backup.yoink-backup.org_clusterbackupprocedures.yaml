@@ -1063,7 +1063,129 @@ spec:
                     minItems: 1
                     type: array
                     x-kubernetes-list-type: atomic
+                  release:
+                    description: |-
+                      Removes the copy a restore of an external point made, for a procedure of External points. The steps run after
+                      every restore test, also a failed one, in the platform's namespace for external points with the policy's restore
+                      credential. They read only the copy the same run's restore steps reported, as $(copy.id), $(copy.name) and
+                      $(copy.outputs.<name>), the policy's $(source.<name>) and $(point.location): never the point's or the store's
+                      own ID. A step may run again after it succeeded, so its command must not fail for a copy that is already gone.
+                    items:
+                      description: |-
+                        ProcedureReleaseStep is a step of a release action: a command of the tool's own image that removes the copy a
+                        restore of an external point made.
+                      properties:
+                        env:
+                          additionalProperties:
+                            maxLength: 8192
+                            type: string
+                          description: The step's environment beside the policy's
+                            restore credential.
+                          maxProperties: 64
+                          type: object
+                        exec:
+                          description: Argument vector.
+                          items:
+                            maxLength: 8192
+                            type: string
+                          maxItems: 256
+                          minItems: 1
+                          type: array
+                          x-kubernetes-validations:
+                          - message: A command requires a literal executable name.
+                            rule: size(self[0]) > 0 && !self[0].contains('$(')
+                        resources:
+                          description: |-
+                            The container's size: limits of cpu and memory, both required, and optional requests within them. Without it,
+                            the coordinator's defaults apply.
+                          properties:
+                            limits:
+                              properties:
+                                cpu:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                                memory:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                              required:
+                              - cpu
+                              - memory
+                              type: object
+                            requests:
+                              properties:
+                                cpu:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                                memory:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                              type: object
+                          required:
+                          - limits
+                          type: object
+                          x-kubernetes-validations:
+                          - message: The limits of cpu and memory are positive quantities.
+                            rule: isQuantity(self.limits.cpu) && isQuantity(self.limits.memory)
+                              && quantity(self.limits.cpu).isGreaterThan(quantity('0'))
+                              && quantity(self.limits.memory).isGreaterThan(quantity('0'))
+                          - message: A request is a quantity no larger than its limit.
+                            rule: '!has(self.requests) || ((!has(self.requests.cpu)
+                              || (isQuantity(self.requests.cpu) && isQuantity(self.limits.cpu)
+                              && quantity(self.requests.cpu).compareTo(quantity(self.limits.cpu))
+                              <= 0)) && (!has(self.requests.memory) || (isQuantity(self.requests.memory)
+                              && isQuantity(self.limits.memory) && quantity(self.requests.memory).compareTo(quantity(self.limits.memory))
+                              <= 0)))'
+                        runtimeRef:
+                          description: The runtime whose image the step runs in; the
+                            procedure's when unset.
+                          properties:
+                            kind:
+                              enum:
+                              - BackupRuntime
+                              - ClusterBackupRuntime
+                              type: string
+                            name:
+                              maxLength: 253
+                              minLength: 1
+                              type: string
+                          required:
+                          - kind
+                          - name
+                          type: object
+                        writablePaths:
+                          description: Directories the tool writes besides /work and
+                            /tmp, each an empty directory of its own for the step's
+                            run.
+                          items:
+                            maxLength: 512
+                            pattern: ^(/(\.[-_A-Za-z0-9][-._A-Za-z0-9]*|\.\.[-._A-Za-z0-9]+|[-_A-Za-z0-9][-._A-Za-z0-9]*))+$
+                            type: string
+                            x-kubernetes-validations:
+                            - message: A writable path is a directory of its own,
+                                outside the step runner's directories.
+                              rule: '![''/point'', ''/work'', ''/tmp'', ''/tools'',
+                                ''/yoink'', ''/run/yoink'', ''/bindings''].exists(r,
+                                self == r || self.startsWith(r + ''/''))'
+                          maxItems: 8
+                          type: array
+                          x-kubernetes-list-type: set
+                      required:
+                      - exec
+                      type: object
+                    maxItems: 16
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: atomic
                   restore:
+                    description: |-
+                      For a procedure of External points, the steps make a copy of the point at its maker's, under the name the
+                      platform gives it as $(copy.name), in the platform's namespace for external points with the policy's restore
+                      credential. They read $(point.id), $(point.location), $(point.outputs.<name>), $(resource.id), the policy's
+                      $(source.<name>) and, after the step that writes externalPoints.copy's file, $(copy.id).
                     items:
                       properties:
                         bind:
@@ -1340,6 +1462,11 @@ spec:
                     type: array
                     x-kubernetes-list-type: atomic
                   verify:
+                    description: |-
+                      For a procedure of External points, the steps read the copy a restore made, in the platform's namespace for
+                      external points without any credential of the points' maker: a step that binds the store gets the store's own
+                      credential, copied for the run (externalPoints.verifyBinding). They read $(copy.id), $(copy.name),
+                      $(copy.outputs.<name>) and the policy's $(source.<name>).
                     items:
                       properties:
                         bind:
@@ -1699,6 +1826,94 @@ spec:
                   How the list action's output maps to external points, for a procedure of External points: where each of a
                   point's fields stands in the tool's own JSON. No script lies between the tool and the platform.
                 properties:
+                  allowPublicVerify:
+                    description: |-
+                      Lets the verify steps start while the copy is still reachable publicly, or while no restore step showed that it
+                      is not. Without it, a restore whose copy is not shown reachable only privately fails before verify and releases
+                      the copy.
+                    type: boolean
+                  copy:
+                    description: Where a restore step's output names the copy it made,
+                      for a procedure that restores.
+                    properties:
+                      from:
+                        description: The file the restore step that makes the copy
+                          writes.
+                        maxLength: 506
+                        pattern: ^([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                        type: string
+                      id:
+                        description: The copy's name at its maker's, which the later
+                          steps read as $(copy.id).
+                        maxLength: 253
+                        pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                        type: string
+                      name:
+                        description: The name the copy was made under, which must
+                          be the one the platform gave it.
+                        maxLength: 253
+                        pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                        type: string
+                      state:
+                        description: Where a later restore step's output holds the
+                          finished copy.
+                        properties:
+                          from:
+                            description: The file that holds the finished copy, which
+                              a restore step after the one that makes the copy writes.
+                            maxLength: 506
+                            pattern: ^([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                            type: string
+                          outputs:
+                            additionalProperties:
+                              description: |-
+                                ExternalPointsPath is where a field stands within one item of the tool's JSON: keys joined by dots. A key that is a
+                                number names the item at that position of a list, counted from 0.
+                              maxLength: 253
+                              pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                              type: string
+                            description: |-
+                              Values of the copy by name, such as its host and port, which the verify and release steps read as
+                              $(copy.outputs.<name>).
+                            maxProperties: 16
+                            type: object
+                            x-kubernetes-validations:
+                            - message: An output's name starts with a letter and holds
+                                letters, digits, _ and -.
+                              rule: self.all(k, k.matches('^[A-Za-z][A-Za-z0-9_-]{0,62}$'))
+                          public:
+                            description: |-
+                              Holds while the copy is reachable from outside its private network. The copy counts as public until a restore
+                              step's output shows that this does not hold; the time from the start of the step that made the copy until then is
+                              recorded as the seconds it was exposed.
+                            properties:
+                              equals:
+                                maxLength: 253
+                                type: string
+                              items:
+                                description: The list whose items are looked at; the
+                                  document itself when unset.
+                                maxLength: 253
+                                pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                                type: string
+                              path:
+                                description: |-
+                                  ExternalPointsPath is where a field stands within one item of the tool's JSON: keys joined by dots. A key that is a
+                                  number names the item at that position of a list, counted from 0.
+                                maxLength: 253
+                                pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                                type: string
+                            required:
+                            - path
+                            type: object
+                        required:
+                        - from
+                        type: object
+                    required:
+                    - from
+                    - id
+                    - name
+                    type: object
                   points:
                     description: Where the points stand in a file a list step writes.
                     properties:
@@ -1736,6 +1951,23 @@ spec:
                         maxLength: 253
                         pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
                         type: string
+                      outputs:
+                        additionalProperties:
+                          description: |-
+                            ExternalPointsPath is where a field stands within one item of the tool's JSON: keys joined by dots. A key that is a
+                            number names the item at that position of a list, counted from 0.
+                          maxLength: 253
+                          pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                          type: string
+                        description: |-
+                          Further values of a point by name, such as the size of the store it was taken of, which a restore step reads as
+                          $(point.outputs.<name>).
+                        maxProperties: 16
+                        type: object
+                        x-kubernetes-validations:
+                        - message: An output's name starts with a letter and holds
+                            letters, digits, _ and -.
+                          rule: self.all(k, k.matches('^[A-Za-z][A-Za-z0-9_-]{0,62}$'))
                       ready:
                         description: Tells a point that can be restored from one still
                           being made; without it every listed point counts.
@@ -1744,9 +1976,9 @@ spec:
                             maxLength: 253
                             type: string
                           path:
-                            description: 'ExternalPointsPath is where a field stands
-                              within one item of the tool''s JSON: keys joined by
-                              dots.'
+                            description: |-
+                              ExternalPointsPath is where a field stands within one item of the tool's JSON: keys joined by dots. A key that is a
+                              number names the item at that position of a list, counted from 0.
                             maxLength: 253
                             pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
                             type: string
@@ -1812,6 +2044,28 @@ spec:
                     required:
                     - from
                     - resource
+                    type: object
+                  verifyBinding:
+                    description: |-
+                      The grant and format that give a verify step with bind: store the store's own credential: the grant resolves
+                      against the DataSet's store in the DataSet's namespace, and the platform copies exactly the granted keys into
+                      its namespace for external points for the verify Job, which owns the copy.
+                    properties:
+                      configRef:
+                        description: The ClusterBindingFormat that places the granted
+                          keys in the step's environment.
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      grantRef:
+                        description: The ClusterBackupGrant that names the store's
+                          Secret and its keys.
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                    required:
+                    - configRef
+                    - grantRef
                     type: object
                 required:
                 - points
@@ -2070,10 +2324,11 @@ spec:
                 has(s.outputs) && self.chain.to in s.outputs))'
             - message: A procedure of Sealed points declares capture, restore and
                 verify actions, artifacts and a target profile, and neither a list
-                action nor externalPoints.
+                action, a release action nor externalPoints.
               rule: (has(self.points) && self.points == 'External') || (has(self.actions.capture)
                 && has(self.actions.restore) && has(self.actions.verify) && has(self.artifacts)
-                && has(self.targetProfileRef) && !has(self.actions.list) && !has(self.externalPoints))
+                && has(self.targetProfileRef) && !has(self.actions.list) && !has(self.actions.release)
+                && !has(self.externalPoints))
             - message: 'A procedure of External points declares a list action and
                 externalPoints, and nothing of a capture: someone else makes its points.'
               rule: '!(has(self.points) && self.points == ''External'') || (has(self.actions.list)
@@ -2085,6 +2340,33 @@ spec:
               rule: '!has(self.externalPoints) || (self.actions.list.exists(s, s.stdout.file
                 == ''/work/'' + self.externalPoints.points.from) && (!has(self.externalPoints.schedule)
                 || self.actions.list.exists(s, s.stdout.file == ''/work/'' + self.externalPoints.schedule.from)))'
+            - message: A procedure of External points that restores names the copy
+                it makes (externalPoints.copy) and declares the release action that
+                removes it; verify and release come only with a restore.
+              rule: '!(has(self.points) && self.points == ''External'') || ((has(self.actions.restore)
+                == has(self.actions.release)) && (has(self.actions.restore) == has(self.externalPoints.copy))
+                && (!has(self.actions.verify) || has(self.actions.restore)))'
+            - message: externalPoints.copy reads files that a restore step writes.
+              rule: '!has(self.externalPoints) || !has(self.externalPoints.copy) ||
+                (has(self.actions.restore) && self.actions.restore.exists(s, has(s.stdout)
+                && has(s.stdout.file) && s.stdout.file == ''/work/'' + self.externalPoints.copy.from)
+                && (!has(self.externalPoints.copy.state) || self.actions.restore.exists(s,
+                has(s.stdout) && has(s.stdout.file) && s.stdout.file == ''/work/''
+                + self.externalPoints.copy.state.from)))'
+            - message: 'The restore and verify steps of a procedure of External points
+                are commands of the tool''s own image: exec, env, resources, runtimeRef,
+                a file of /work for the output and writablePaths.'
+              rule: '!(has(self.points) && self.points == ''External'') || ((!has(self.actions.restore)
+                || self.actions.restore.all(s, !has(s.bind) && !has(s.failures) &&
+                !has(s.materialize) && !has(s.stdin) && !has(s.seedFromImage) && (!has(s.stdout)
+                || has(s.stdout.file)))) && (!has(self.actions.verify) || self.actions.verify.all(s,
+                !has(s.failures) && !has(s.stdin) && !has(s.seedFromImage) && (!has(s.stdout)
+                || has(s.stdout.file)))))'
+            - message: A verify step of a procedure of External points binds the store
+                alone, with the grant and format externalPoints.verifyBinding names.
+              rule: '!(has(self.points) && self.points == ''External'') || !has(self.actions.verify)
+                || self.actions.verify.all(s, !has(s.bind) || (s.bind == ''store''
+                && has(self.externalPoints.verifyBinding)))'
             - message: 'A procedure''s points stay Sealed or External: declare another
                 procedure instead.'
               rule: '(has(self.points) ? self.points : ''Sealed'') == (has(oldSelf.points)

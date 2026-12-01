@@ -1192,6 +1192,8 @@ spec:
   pollEvery: 15m
   credentials:
     secretRef: {name: <lister-key>}     # in the namespace for external points; its keys are the steps' environment
+    restoreSecretRef: {name: <restore-key>}   # optional: the restore and release steps' credential, short-lived
+    restoreMaxAge: 2h                   # how old it may grow before the policy says it looks long-lived
   source:
     project: <project>                  # $(source.project) in the list steps
   subjects:
@@ -1220,6 +1222,80 @@ chart's rules alert on each ([operations](operations.md)).
 !!! note
     A list step reads only `$(source.<name>)` and the credential's variables. It sees no store, no data and no
     Secret of a data namespace, and its runtime's `files` are not mounted.
+
+### Restore, verify and release a copy
+
+A procedure of External points may also declare how to restore a point: as a copy at the points' maker, which the
+`verify` steps read and the `release` steps remove again. Declare all three to make a policy's points restorable;
+without them the points are observed only.
+
+```yaml
+spec:
+  points: External
+  actions:
+    restore:                            # makes the copy, under the name the platform gives it
+      - exec: [<cli>, snapshot, restore, "$(point.id)", "name=$(copy.name)", "size=$(point.outputs.size)", --wait, --output, json]
+        stdout: {file: /work/copy.json}
+      - exec: [<cli>, endpoint, create, "$(copy.id)", "private-network=$(source.network)"]
+      - exec: [<cli>, endpoint, delete-public, "$(copy.id)"]
+      - exec: [<cli>, instance, get, "$(copy.id)", --output, json]
+        stdout: {file: /work/ready.json}
+    verify:                             # reads the copy with the store's own tool and credential
+      - runtimeRef: {kind: ClusterBackupRuntime, name: <store-image>}
+        bind: store
+        env: {HOST: "$(copy.outputs.host)", PORT: "$(copy.outputs.port)"}
+        exec: [<dump-tool>, --file, /dev/null]
+    release:                            # removes the copy; safe to run again
+      - exec: [<cli>, instance, delete, "$(copy.id)", "region=$(point.location)", --wait]
+  externalPoints:
+    points:
+      outputs: {size: node_type}        # further values of a point, $(point.outputs.<name>)
+    copy:
+      from: copy.json                   # the file the step that makes the copy writes
+      id: id                            # $(copy.id) in the steps after it
+      name: name                        # must report $(copy.name) back
+      state:
+        from: ready.json                # what a later step read of the finished copy
+        outputs: {host: endpoints.0.ip, port: endpoints.0.port}
+        public: {items: endpoints, path: load_balancer}   # holds while the copy is reachable publicly
+    verifyBinding: {grantRef: <store-reader>, configRef: <store-env>}
+```
+
+| Action | Runs with | Reads |
+| --- | --- | --- |
+| `restore` | The policy's restore credential (`credentials.restoreSecretRef`) | `$(point.id)`, `$(point.location)`, `$(point.outputs.<name>)`, `$(resource.id)`, `$(copy.name)`, `$(source.<name>)` and, after the step that writes the copy's file, `$(copy.id)` |
+| `verify` | No credential of the points' maker; a step with `bind: store` gets the store's own, through `verifyBinding` | `$(copy.id)`, `$(copy.name)`, `$(copy.outputs.<name>)`, `$(source.<name>)` |
+| `release` | The policy's restore credential | `$(copy.id)`, `$(copy.name)`, `$(copy.outputs.<name>)`, `$(point.location)`, `$(source.<name>)` |
+
+The steps are commands of the tool's own image like list steps: `exec`, `env`, `resources`, `runtimeRef`,
+`writablePaths` and, for restore and verify, `stdout.file`. A path in `externalPoints` may name an item of a list by
+its position (`endpoints.0.ip`).
+
+The release deletes at the points' maker with a credential that could delete a live store, so the copy's ID reaches
+it one way only:
+
+- **The platform names the copy.** `$(copy.name)` starts with `yoink-copy-` and ends with the Restore's UID. The
+  step that makes the copy must report that name back at `copy.name`; an output under any other name, or without an
+  ID, is no copy and fails the restore.
+- **A release names only that copy.** Its steps get `$(copy.id)` from the same run's restore report and nothing else
+  that names an object: `$(point.id)` and `$(resource.id)` are not theirs, and a step that still names a value it was
+  not given never starts its tool. The step's own program refuses to start without the copy's ID and prefixed name.
+- **A failed restore still reports.** A restore step that fails keeps the later ones from running, and the Job's last
+  container reports the copy made so far, so it is released.
+
+The copy counts as reachable publicly until a restore step's output shows that `state.public` does not hold. The
+report carries when the step that made the copy started and when the step that showed it private ended: the time
+between is the longest the copy was exposed. A procedure whose maker's copies are never public, or that accepts a
+public copy, sets `externalPoints.allowPublicVerify: true`; without it the verify steps do not start for a copy that
+is not shown private.
+
+!!! warning
+    A release step may run again after it succeeded. Write its command so that it does not fail for a copy that is
+    already gone, or wrap the tool's own "ignore missing" option.
+
+!!! note
+    The coordinator does not run these actions yet: this release adds their declarations and the program the steps
+    start with (`yoink external-step`, `yoink external-report`).
 
 ## Coordinate procedure runs
 

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -38,6 +39,8 @@ type PointsMapping struct {
 	Location  string `json:"location,omitempty"`
 	// Ready tells a point that can be restored from one still being made; without it every point is ready.
 	Ready *Match `json:"ready,omitempty"`
+	// Outputs are further values of a point, by name, which a restore step reads as $(point.outputs.<name>).
+	Outputs map[string]string `json:"outputs,omitempty"`
 }
 
 // Match is a field and the value it must have.
@@ -65,6 +68,8 @@ type Point struct {
 	SizeBytes int64     `json:"sizeBytes,omitempty"`
 	Location  string    `json:"location,omitempty"`
 	Ready     bool      `json:"ready"`
+	// Outputs are the further values the procedure maps of the point, for its restore steps.
+	Outputs map[string]string `json:"outputs,omitempty"`
 }
 
 // Schedule is the schedule a resource's points are made on, as their maker reports it.
@@ -136,6 +141,18 @@ func Map(m Mapping, files map[string][]byte) (Listing, error) {
 				return l, fail(r.Path, err)
 			}
 			p.Ready = state == r.Equals
+		}
+		for name, path := range m.Points.Outputs {
+			v, err := text(item, path, false)
+			if err != nil {
+				return l, fail(path, err)
+			}
+			if v != "" {
+				if p.Outputs == nil {
+					p.Outputs = map[string]string{}
+				}
+				p.Outputs[name] = v
+			}
 		}
 		l.Points = append(l.Points, p)
 	}
@@ -250,15 +267,24 @@ func itemsOf(files map[string][]byte, name, path string) ([]map[string]any, erro
 	return out, nil
 }
 
-// field is the value at a path of keys joined by dots, and whether it is there.
+// field is the value at a path of keys joined by dots, and whether it is there. A key that is a number names the
+// item at that position of a list, counted from 0.
 func field(item map[string]any, path string) (any, bool) {
 	var v any = item
 	for _, key := range strings.Split(path, ".") {
-		m, ok := v.(map[string]any)
-		if !ok {
-			return nil, false
-		}
-		if v, ok = m[key]; !ok {
+		switch at := v.(type) {
+		case map[string]any:
+			var ok bool
+			if v, ok = at[key]; !ok {
+				return nil, false
+			}
+		case []any:
+			i, err := strconv.Atoi(key)
+			if err != nil || i < 0 || i >= len(at) {
+				return nil, false
+			}
+			v = at[i]
+		default:
 			return nil, false
 		}
 	}

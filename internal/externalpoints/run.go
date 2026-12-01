@@ -18,19 +18,41 @@ import (
 // MaxOutput bounds a list step's standard output: a listing of some thousand points is a few megabytes.
 const MaxOutput = 64 << 20
 
-// StepPlan is what one list step's container runs: the tool's argument vector, the variables it adds to the
-// container's environment, and the file under the work directory its standard output becomes.
+// StepPlan is what one step's container runs: the tool's argument vector, the variables it adds to the container's
+// environment, and the file under the work directory its standard output becomes (a list step always names one).
 type StepPlan struct {
 	Exec   []string          `json:"exec"`
 	Env    map[string]string `json:"env,omitempty"`
-	Stdout string            `json:"stdout"`
+	Stdout string            `json:"stdout,omitempty"`
 }
 
 // RunStep runs a list step's tool and keeps its standard output as the plan's file under work, whole and only when
 // the tool succeeded; the tool's standard error goes to stderr. It never replaces a file.
 func RunStep(ctx context.Context, plan StepPlan, work string, stderr io.Writer) error {
+	if plan.Stdout == "" {
+		return errors.New("the list step names no file for its output")
+	}
+	return runTool(ctx, plan, work, io.Discard, stderr)
+}
+
+// runTool runs a step's tool. Its standard output becomes the plan's file under work, whole and only when the tool
+// succeeded, never replacing a file; without a file it goes to stdout. The tool's standard error goes to stderr.
+func runTool(ctx context.Context, plan StepPlan, work string, stdout, stderr io.Writer) error {
 	if len(plan.Exec) == 0 || plan.Exec[0] == "" {
-		return errors.New("the list step names no command")
+		return errors.New("the step names no command")
+	}
+	cmd := exec.CommandContext(ctx, plan.Exec[0], plan.Exec[1:]...)
+	cmd.Env = os.Environ()
+	for k, v := range plan.Env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	cmd.Stderr = stderr
+	if plan.Stdout == "" {
+		cmd.Stdout = stdout
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("%s: %w", plan.Exec[0], err)
+		}
+		return nil
 	}
 	name, err := workFile(plan.Stdout)
 	if err != nil {
@@ -49,13 +71,8 @@ func RunStep(ctx context.Context, plan StepPlan, work string, stderr io.Writer) 
 	}
 	defer os.Remove(tmp.Name())
 	defer tmp.Close()
-	cmd := exec.CommandContext(ctx, plan.Exec[0], plan.Exec[1:]...)
-	cmd.Env = os.Environ()
-	for k, v := range plan.Env {
-		cmd.Env = append(cmd.Env, k+"="+v)
-	}
 	out := &limited{w: tmp, left: MaxOutput}
-	cmd.Stdout, cmd.Stderr = out, stderr
+	cmd.Stdout = out
 	if err := cmd.Run(); err != nil {
 		if out.over {
 			return fmt.Errorf("%s printed more than %d bytes", plan.Exec[0], MaxOutput)
@@ -124,7 +141,10 @@ func Report(m Mapping, work string, w io.Writer) error {
 type reportLine struct {
 	Point    *Point    `json:"point,omitempty"`
 	Schedule *Schedule `json:"schedule,omitempty"`
-	End      *struct {
+	// Copy and Failed are a run's report's (ReportRun).
+	Copy   *Copy        `json:"copy,omitempty"`
+	Failed *StepFailure `json:"failed,omitempty"`
+	End    *struct {
 		Lines  int    `json:"lines"`
 		SHA256 string `json:"sha256"`
 	} `json:"end,omitempty"`
@@ -132,42 +152,65 @@ type reportLine struct {
 
 // WriteReport writes a listing as its report (Report).
 func WriteReport(l Listing, w io.Writer) error {
+	var lines []reportLine
+	for _, p := range l.Points {
+		lines = append(lines, reportLine{Point: &p})
+	}
+	for _, s := range l.Schedules {
+		lines = append(lines, reportLine{Schedule: &s})
+	}
+	return writeLines(lines, w)
+}
+
+// writeLines writes a report: one JSON line each and a last line that counts and digests them.
+func writeLines(lines []reportLine, w io.Writer) error {
 	sum := sha256.New()
-	lines := 0
-	line := func(v reportLine) error {
+	for _, v := range lines {
 		raw, err := json.Marshal(v)
 		if err != nil {
 			return err
 		}
 		raw = append(raw, '\n')
-		if v.End == nil {
-			sum.Write(raw)
-			lines++
-		}
-		_, err = w.Write(raw)
-		return err
-	}
-	for _, p := range l.Points {
-		if err := line(reportLine{Point: &p}); err != nil {
+		sum.Write(raw)
+		if _, err := w.Write(raw); err != nil {
 			return err
 		}
 	}
-	for _, s := range l.Schedules {
-		if err := line(reportLine{Schedule: &s}); err != nil {
-			return err
-		}
-	}
-	end := reportLine{End: &struct {
+	raw, err := json.Marshal(reportLine{End: &struct {
 		Lines  int    `json:"lines"`
 		SHA256 string `json:"sha256"`
-	}{lines, fmt.Sprintf("%x", sum.Sum(nil))}}
-	return line(end)
+	}{len(lines), fmt.Sprintf("%x", sum.Sum(nil))}})
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(append(raw, '\n'))
+	return err
 }
 
 // ReadReport reads a listing back from its report. A report without its last line, or whose lines differ from what
 // that line counts and digests, is an error: a log cut short is no listing.
 func ReadReport(r io.Reader) (Listing, error) {
 	var l Listing
+	err := readLines(r, "listing", func(v reportLine) bool {
+		switch {
+		case v.Point != nil:
+			l.Points = append(l.Points, *v.Point)
+		case v.Schedule != nil:
+			l.Schedules = append(l.Schedules, *v.Schedule)
+		default:
+			return false
+		}
+		return true
+	})
+	if err != nil {
+		return Listing{}, err
+	}
+	return l, nil
+}
+
+// readLines reads a report's lines up to its last one, which must count and digest them; take refuses a line that is
+// none of the report's.
+func readLines(r io.Reader, what string, take func(reportLine) bool) error {
 	sum := sha256.New()
 	lines := 0
 	scan := bufio.NewScanner(r)
@@ -179,27 +222,23 @@ func ReadReport(r io.Reader) (Listing, error) {
 		}
 		var v reportLine
 		if err := json.Unmarshal(raw, &v); err != nil {
-			return Listing{}, fmt.Errorf("line %d of the listing's report is no JSON", lines+1)
+			return fmt.Errorf("line %d of the %s's report is no JSON", lines+1, what)
 		}
-		switch {
-		case v.End != nil:
+		if v.End != nil {
 			if v.End.Lines != lines || v.End.SHA256 != fmt.Sprintf("%x", sum.Sum(nil)) {
-				return Listing{}, errors.New("the listing's report differs from what its last line counts")
+				return fmt.Errorf("the %s's report differs from what its last line counts", what)
 			}
-			return l, nil
-		case v.Point != nil:
-			l.Points = append(l.Points, *v.Point)
-		case v.Schedule != nil:
-			l.Schedules = append(l.Schedules, *v.Schedule)
-		default:
-			return Listing{}, fmt.Errorf("line %d of the listing's report holds neither a point nor a schedule", lines+1)
+			return nil
+		}
+		if !take(v) {
+			return fmt.Errorf("line %d of the %s's report holds nothing of a %s", lines+1, what, what)
 		}
 		sum.Write(raw)
 		sum.Write([]byte{'\n'})
 		lines++
 	}
 	if err := scan.Err(); err != nil {
-		return Listing{}, err
+		return err
 	}
-	return Listing{}, errors.New("the listing's report ends without its last line")
+	return fmt.Errorf("the %s's report ends without its last line", what)
 }
