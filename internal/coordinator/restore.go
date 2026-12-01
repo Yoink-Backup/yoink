@@ -121,6 +121,8 @@ type restoreStatus struct {
 	Isolation *RestoreIsolation `json:"isolation,omitempty"`
 	// ObjectSets are what the materialize steps did with their object sets.
 	ObjectSets []RestoreObjectSet `json:"objectSets,omitempty"`
+	// External is what a restore of an external point did at the points' maker.
+	External *restoreExternal `json:"external,omitempty"`
 }
 
 // Succeeded is a procedure Restore's outcome condition: Unknown while it runs, False with the cause as soon as it is
@@ -274,6 +276,12 @@ func (r *Runner) ReconcileRestore(ctx context.Context, restore *unstructured.Uns
 	}
 	if spec.DataSetRef.Name == "" || (spec.RecoveryPointRef.ID == "") != (spec.Mode == api.ModeInto) || api.RestoreFinished(status.Phase) || restore.GetDeletionTimestamp() != nil {
 		return nil
+	}
+	// a point someone else made restores as a copy at its maker, by its procedure's own actions
+	if ds, external, err := r.externalSet(ctx, restore.GetNamespace(), spec.DataSetRef.Name); err != nil {
+		return err
+	} else if external {
+		return r.reconcileExternal(ctx, restore, ds, spec, status)
 	}
 	// a stop ends a restore that has no outcome yet; one whose outcome is recorded only finishes its removal below, so a
 	// late stop never hides why it failed

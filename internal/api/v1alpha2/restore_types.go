@@ -270,6 +270,9 @@ type RestoreStatus struct {
 	// +listMapKey=type
 	// +optional
 	Conditions []Condition `json:"conditions,omitempty"`
+	// What a restore of an external point did at the points' maker: the restore's record.
+	// +optional
+	External *RestoreExternal `json:"external,omitempty"`
 	// an into's: the Backup it took of its data set before it restores
 	// +kubebuilder:validation:MaxLength=253
 	// +optional
@@ -509,4 +512,82 @@ type RestoreStepRuntime struct {
 
 func init() {
 	knownTypes = append(knownTypes, &Restore{}, &RestoreList{})
+}
+
+// RestoreExternal is what a restore of an external point did at the points' maker: the point, the copy it made, how
+// long the copy was reachable publicly and whether the copy is gone again.
+type RestoreExternal struct {
+	// The copy as the restore steps reported it.
+	// +optional
+	Copy *RestoreExternalCopy `json:"copy,omitempty"`
+	// The name the coordinator gave the copy before any step ran.
+	// +kubebuilder:validation:MaxLength=63
+	// +optional
+	CopyName string `json:"copyName,omitempty"`
+	// How old the policy's restore credential was when the restore started.
+	// +optional
+	CredentialAgeSeconds int64 `json:"credentialAgeSeconds,omitempty"`
+	// The longest the copy was reachable publicly: from the start of the step that made it to the end of the step
+	// that showed it reachable only privately. Unset for a copy never shown private.
+	// +optional
+	ExposedSeconds *int64 `json:"exposedSeconds,omitempty"`
+	// Who isolates the copy: provider, the points' maker. The platform's own isolation check cannot run in it.
+	// +kubebuilder:validation:MaxLength=32
+	// +optional
+	Isolation string `json:"isolation,omitempty"`
+	// The point restored, as the listing made for this Restore held it.
+	// +optional
+	Point *RestoreExternalPoint `json:"point,omitempty"`
+	// How many release attempts started.
+	// +optional
+	ReleaseAttempts int `json:"releaseAttempts,omitempty"`
+	// When the newest release attempt started.
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	ReleaseTried string `json:"releaseTried,omitempty"`
+	// When a release removed the copy.
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	Released string `json:"released,omitempty"`
+	// Why a copy may still exist at the points' maker.
+	// +kubebuilder:validation:MaxLength=32768
+	// +optional
+	Unreleased string `json:"unreleased,omitempty"`
+}
+
+// RestoreExternalCopy is the copy a restore of an external point made.
+type RestoreExternalCopy struct {
+	// When the step that made the copy started.
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	Created string `json:"created,omitempty"`
+	// +kubebuilder:validation:MaxLength=1024
+	// +required
+	ID string `json:"id"`
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	Name string `json:"name"`
+	// +kubebuilder:validation:MaxProperties=16
+	// +optional
+	Outputs map[string]StringUpTo8192 `json:"outputs,omitempty"`
+	// When the step that showed the copy reachable only privately ended.
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	PrivateSince string `json:"privateSince,omitempty"`
+	// True unless a restore step showed the copy reachable only privately.
+	// +required
+	Public bool `json:"public"`
+}
+
+// RestoreExternalPoint is the external point a Restore restored.
+type RestoreExternalPoint struct {
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	Created string `json:"created,omitempty"`
+	// +kubebuilder:validation:MaxLength=256
+	// +required
+	ID string `json:"id"`
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	Location string `json:"location,omitempty"`
 }

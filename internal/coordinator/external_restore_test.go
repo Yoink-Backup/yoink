@@ -1,0 +1,599 @@
+package coordinator
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/externalpoints"
+
+	batch "k8s.io/api/batch/v1"
+	core "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	kruntime "k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	dynfake "k8s.io/client-go/dynamic/fake"
+)
+
+// restorableProcedure is the snapshots procedure with restore, verify and release actions: the fake provider's.
+func restorableProcedure(change func(spec map[string]any)) *unstructured.Unstructured {
+	p := snapshotProcedure()
+	spec := p.Object["spec"].(map[string]any)
+	actions := spec["actions"].(map[string]any)
+	actions["restore"] = []any{
+		map[string]any{"exec": []any{"cli", "snapshot", "restore", "$(point.id)", "name=$(copy.name)", "size=$(point.outputs.size)", "region=$(point.location)"}, "stdout": map[string]any{"file": "/work/copy.json"}},
+		map[string]any{"exec": []any{"cli", "endpoint", "private", "$(copy.id)", "network=$(source.network)"}},
+		map[string]any{"exec": []any{"cli", "instance", "get", "$(copy.id)"}, "stdout": map[string]any{"file": "/work/ready.json"}},
+	}
+	actions["verify"] = []any{map[string]any{"bind": "store", "runtimeRef": map[string]any{"kind": "ClusterBackupRuntime", "name": "provider-cli"},
+		"exec": []any{"dump", "--file", "/dev/null"}, "env": map[string]any{"HOST": "$(copy.outputs.host)"}}}
+	actions["release"] = []any{map[string]any{"exec": []any{"cli", "instance", "delete", "$(copy.id)", "region=$(point.location)"}}}
+	ep := spec["externalPoints"].(map[string]any)
+	ep["points"].(map[string]any)["outputs"] = map[string]any{"size": "node_type"}
+	ep["copy"] = map[string]any{"from": "copy.json", "id": "id", "name": "name",
+		"state": map[string]any{"from": "ready.json", "outputs": map[string]any{"host": "endpoints.0.ip"}, "public": map[string]any{"items": "endpoints", "path": "public"}}}
+	ep["verifyBinding"] = map[string]any{"grantRef": "database-reader", "configRef": "database-env"}
+	if change != nil {
+		change(spec)
+	}
+	return p
+}
+
+// storeSubject answers for the DataSet's store, the binding's source.
+type storeSubject struct{ Registrations }
+
+func (storeSubject) BindingSource(_ context.Context, namespace, apiVersion, kind, name string, uid types.UID) (*unstructured.Unstructured, error) {
+	if namespace != "shop" || kind != "Database" || name != "orders" || uid != "uid-orders" {
+		return nil, fmt.Errorf("unexpected binding source %s/%s %s", namespace, name, uid)
+	}
+	return &unstructured.Unstructured{Object: map[string]any{"apiVersion": apiVersion, "kind": kind,
+		"metadata": map[string]any{"namespace": namespace, "name": name, "uid": string(uid)}, "status": map[string]any{"secretName": "orders-credentials"}}}, nil
+}
+
+// copyRestoreEnv is a Runner over the lister's fake cluster with one External DataSet, its restorable procedure, a fresh
+// restore credential and one Restore of the point snap-2.
+type copyRestoreEnv struct {
+	*listEnv
+	runner  *Runner
+	reports map[string]string
+}
+
+const restoreUID = "0a1b2c3d-4e5f-6789-aaaa-bbbbbbbbbbbb"
+
+var restoreCopy = externalpoints.CopyName(restoreUID)
+
+func newCopyRestoreEnv(t *testing.T, mode string, change func(spec map[string]any)) *copyRestoreEnv {
+	t.Helper()
+	policy := snapshotPolicy()
+	_ = unstructured.SetNestedField(policy.Object, "provider-restorer", "spec", "credentials", "restoreSecretRef", "name")
+	_ = unstructured.SetNestedField(policy.Object, "network-1", "spec", "source", "network")
+	restore := object(g, "Restore", "shop", "orders-snapshots-test", map[string]any{"mode": mode, "dataSetRef": map[string]any{"name": "orders-snapshots"},
+		"recoveryPointRef": map[string]any{"id": "snap-2"}, "authorization": map[string]any{"subjectUID": "uid-orders"}})
+	restore.SetUID(restoreUID)
+	grant := object(g, "ClusterBackupGrant", "", "database-reader", map[string]any{"subjects": []any{map[string]any{"apiVersion": "stores.example.com/v1", "kind": "Database",
+		"secret": map[string]any{"nameFrom": "status.secretName"}, "keys": []any{"password", "user"}}}})
+	format := object(g, "ClusterBindingFormat", "", "database-env", map[string]any{"env": map[string]any{"DB_PASSWORD": "password", "DB_USER": "user"}})
+	e := newListEnv(t)
+	e.platform = dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
+		BoundSets: "DataSetList", Policies: "ExternalPointPolicyList", ClusterProcedures: "ClusterBackupProcedureList", Runtimes: "ClusterBackupRuntimeList",
+		Restores: "RestoreList", Grants: "ClusterBackupGrantList", Formats: "ClusterBindingFormatList",
+	}, policy, restorableProcedure(change), providerRuntime(), snapshotSet("orders-snapshots", "instance-1"), restore, grant, format)
+	e.lister.Platform = coordinatorAPI.Dynamic(e.platform)
+	for _, s := range []*core.Secret{
+		{ObjectMeta: metav1.ObjectMeta{Namespace: listNamespace, Name: "provider-restorer", CreationTimestamp: metav1.NewTime(e.now.Add(-30 * time.Minute))}},
+		{ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: "orders-credentials"}, Data: map[string][]byte{"password": []byte("secret"), "user": []byte("orders"), "admin": []byte("never")}},
+	} {
+		if _, err := e.kube.CoreV1().Secrets(s.Namespace).Create(t.Context(), s, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := &copyRestoreEnv{listEnv: e, reports: map[string]string{}}
+	e.lister.Logs = func(_ context.Context, _, pod, _ string) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(r.reports[strings.TrimSuffix(pod, "-x")])), nil
+	}
+	r.runner = &Runner{Cluster: "east", Kube: e.lister.Kube, Platform: e.lister.Platform, Journal: testJournal, Now: func() time.Time { return e.now },
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), External: e.lister, Registrations: storeSubject{}}
+	return r
+}
+
+func (e *copyRestoreEnv) restore() *unstructured.Unstructured {
+	e.t.Helper()
+	obj, err := e.platform.Resource(Restores).Namespace("shop").Get(e.t.Context(), "orders-snapshots-test", metav1.GetOptions{})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return obj
+}
+
+// move makes passes over the Restore until one changes nothing, as the coordinator's loop does.
+func (e *copyRestoreEnv) move() restoreStatus {
+	e.t.Helper()
+	for range 8 {
+		obj := e.restore()
+		version := obj.GetResourceVersion()
+		if err := e.runner.ReconcileRestore(e.t.Context(), obj); err != nil {
+			e.t.Fatal(err)
+		}
+		if obj.GetResourceVersion() == version {
+			break
+		}
+	}
+	var status restoreStatus
+	if err := api.Decode(e.restore().Object, &status, "status"); err != nil {
+		e.t.Fatal(err)
+	}
+	return status
+}
+
+func (e *copyRestoreEnv) job(action string) *batch.Job {
+	e.t.Helper()
+	job, err := e.kube.BatchV1().Jobs(listNamespace).Get(e.t.Context(), shortName(restoreUID, "x-"+action), metav1.GetOptions{})
+	if err != nil {
+		e.t.Fatalf("the %s Job: %v (Jobs: %v)", action, err, e.jobNames())
+	}
+	return job
+}
+
+func (e *copyRestoreEnv) jobNames() []string {
+	var names []string
+	for _, j := range e.jobs() {
+		names = append(names, j.Name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// end ends an action's Job as the Job controller would, with the report its last container printed.
+func (e *copyRestoreEnv) end(action string, ok bool, report string) {
+	e.t.Helper()
+	job := e.job(action)
+	pod := &core.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: listNamespace, Name: job.Name + "-x", Labels: map[string]string{"job-name": job.Name}}}
+	if _, err := e.kube.CoreV1().Pods(listNamespace).Create(e.t.Context(), pod, metav1.CreateOptions{}); err != nil {
+		e.t.Fatal(err)
+	}
+	condition := batch.JobComplete
+	if !ok {
+		condition = batch.JobFailed
+	}
+	job.Status.Conditions = []batch.JobCondition{{Type: condition, Status: core.ConditionTrue, LastTransitionTime: metav1.NewTime(e.now)}}
+	if _, err := e.kube.BatchV1().Jobs(listNamespace).UpdateStatus(e.t.Context(), job, metav1.UpdateOptions{}); err != nil {
+		e.t.Fatal(err)
+	}
+	e.reports[job.Name] = report
+}
+
+// listed ends the Restore's own list Job with a listing: two points of the DataSet's store, one of another's.
+func (e *copyRestoreEnv) listed() {
+	e.t.Helper()
+	old, fresh := listedPoint("snap-1", "instance-1", e.now.Add(-25*time.Hour), 10), listedPoint("snap-2", "instance-1", e.now.Add(-time.Hour), 10)
+	fresh.Outputs = map[string]string{"size": "small"}
+	other := listedPoint("snap-9", "instance-9", e.now.Add(-time.Hour), 10)
+	making := listedPoint("snap-3", "instance-1", e.now.Add(-time.Minute), 0)
+	making.Ready = false
+	var b bytes.Buffer
+	if err := externalpoints.WriteReport(externalpoints.Listing{Points: []externalpoints.Point{old, fresh, other, making}}, &b); err != nil {
+		e.t.Fatal(err)
+	}
+	e.end("list", true, b.String())
+}
+
+// runReport is the report a restore Job's last container printed.
+func runReport(t *testing.T, r externalpoints.RunReport) string {
+	t.Helper()
+	var b strings.Builder
+	if err := externalpoints.WriteRunReport(r, &b); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+func (e *copyRestoreEnv) privateCopy() *externalpoints.Copy {
+	return &externalpoints.Copy{ID: "copy-1", Name: restoreCopy, Outputs: map[string]string{"host": "10.0.0.7"},
+		Created: e.now.Add(-5 * time.Minute), PrivateSince: e.now.Add(-3 * time.Minute)}
+}
+
+// plans are the plans of a Job's step containers.
+func plans(t *testing.T, job *batch.Job) []externalpoints.ActionPlan {
+	t.Helper()
+	var out []externalpoints.ActionPlan
+	for _, c := range job.Spec.Template.Spec.InitContainers[1:] {
+		var plan externalpoints.ActionPlan
+		if err := json.Unmarshal([]byte(c.Env[0].Value), &plan); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, plan)
+	}
+	return out
+}
+
+func credentialOf(job *batch.Job) string {
+	var names []string
+	for _, c := range job.Spec.Template.Spec.InitContainers[1:] {
+		for _, from := range c.EnvFrom {
+			names = append(names, from.SecretRef.Name)
+		}
+	}
+	slices.Sort(names)
+	return strings.Join(slices.Compact(names), ",")
+}
+
+// A restore test of an external point lists the points again, restores the point as a copy under the coordinator's
+// name with the restore credential, verifies the copy with the store's own credential and no other, releases it with
+// the ID the restore reported, and records the point, the copy and the seconds it was exposed.
+func TestADrillOfAnExternalPointRestoresVerifiesAndReleasesItsCopy(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeDrill, nil)
+	if st := e.move(); st.Phase != api.Running || stepState(st, "list") != api.Running {
+		t.Fatalf("status: %+v", st)
+	}
+	if list := e.job("list"); credentialOf(list) != "provider-lister" {
+		t.Fatalf("the list Job's credential: %s", credentialOf(list))
+	}
+	e.listed()
+	st := e.move()
+	if st.External.Point == nil || st.External.Point.ID != "snap-2" || stepState(st, "restore") != api.Running || st.External.CredentialAgeSeconds != 1800 {
+		t.Fatalf("status: %+v", st.External)
+	}
+	restore := e.job("restore")
+	steps := plans(t, restore)
+	if credentialOf(restore) != "provider-restorer" || len(steps) != 3 || steps[0].CopyName != restoreCopy || steps[0].TimeoutSeconds != 600 ||
+		strings.Join(steps[0].Exec, " ") != "cli snapshot restore snap-2 name="+restoreCopy+" size=small region=region-a" ||
+		strings.Join(steps[1].Exec, " ") != "cli endpoint private $(copy.id) network=network-1" {
+		t.Fatalf("the restore Job: %s, %+v", credentialOf(restore), steps)
+	}
+	if restore.Labels[LabelExternalPolicy] != "" {
+		t.Fatal("a restore Job carries the label of the Jobs whose report is a listing")
+	}
+	e.end("restore", true, runReport(t, externalpoints.RunReport{Copy: e.privateCopy()}))
+	st = e.move()
+	if st.External.Copy == nil || st.External.Copy.ID != "copy-1" || st.External.ExposedSeconds == nil || *st.External.ExposedSeconds != 120 || stepState(st, "verify") != api.Running {
+		t.Fatalf("status: %+v", st.External)
+	}
+	verify := e.job("verify")
+	step := verify.Spec.Template.Spec.InitContainers[1]
+	if credentialOf(verify) != "" || len(step.Env) != 3 || step.Env[1].Name != "DB_PASSWORD" || step.Env[1].ValueFrom.SecretKeyRef.Name != verify.Name+"-grant" ||
+		plans(t, verify)[0].Env["HOST"] != "10.0.0.7" {
+		t.Fatalf("the verify Job: %+v", step)
+	}
+	// the store's credential is copied for the run: exactly the granted keys, owned by the verify Job
+	grant, err := e.kube.CoreV1().Secrets(listNamespace).Get(t.Context(), verify.Name+"-grant", metav1.GetOptions{})
+	if err != nil || len(grant.Data) != 2 || string(grant.Data["password"]) != "secret" || grant.OwnerReferences[0].Name != verify.Name {
+		t.Fatalf("the granted copy: %+v, %v", grant, err)
+	}
+	e.end("verify", true, "")
+	st = e.move()
+	if stepState(st, "release") != api.Running || st.Phase != api.Running {
+		t.Fatalf("status: %+v", st)
+	}
+	release := e.job("release-1")
+	rel := plans(t, release)
+	if credentialOf(release) != "provider-restorer" || rel[0].CopyID != "copy-1" || rel[0].CopyName != restoreCopy || strings.Join(rel[0].Exec, " ") != "cli instance delete copy-1 region=region-a" {
+		t.Fatalf("the release Job: %+v", rel)
+	}
+	e.end("release-1", true, "")
+	st = e.move()
+	c := st.Conditions[0]
+	if st.Phase != api.Succeeded || c.Reason != "Verified" || st.External.Released == "" || st.External.Isolation != "provider" ||
+		!strings.Contains(c.Message, "at most 120 seconds") || !strings.Contains(c.Message, "The copy was removed") || !strings.Contains(c.Message, "no capture to compare") {
+		t.Fatalf("outcome: %s, %+v, %+v", st.Phase, c, st.External)
+	}
+}
+
+// The point a Restore names must stand in the fresh listing as a ready point of the DataSet's own store: a point that
+// is gone, another store's, or still being made restores nothing.
+func TestARestoreOfAPointThatIsNotTheDataSetsRestoresNothing(t *testing.T) {
+	for name, tc := range map[string]struct{ id, refused string }{
+		"a point that is not listed":    {"snap-0", "not listed"},
+		"a point of another store":      {"snap-9", "belongs to another resource"},
+		"a point that is not ready":     {"snap-3", "not ready"},
+		"the store's own id as a point": {"instance-1", "not listed"},
+		"another run's copy as a point": {"yoink-copy-ffffffffffff", "not listed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newCopyRestoreEnv(t, api.ModeDrill, nil)
+			obj := e.restore()
+			_ = unstructured.SetNestedField(obj.Object, tc.id, "spec", "recoveryPointRef", "id")
+			if _, err := e.platform.Resource(Restores).Namespace("shop").Update(t.Context(), obj, metav1.UpdateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			e.move()
+			e.listed()
+			st := e.move()
+			if st.Phase != api.Failed || !strings.Contains(st.cause(), tc.refused) || len(e.jobNames()) != 1 {
+				t.Fatalf("status: %s %q, Jobs %v", st.Phase, st.cause(), e.jobNames())
+			}
+		})
+	}
+}
+
+// What a restore reports is a copy only under the name the coordinator gave this run's copy and with an ID that is
+// neither the store's nor the point's. Anything else is never recorded, so no release is ever given it.
+func TestWhatIsNotThisRunsCopyIsNeverReleased(t *testing.T) {
+	for name, c := range map[string]externalpoints.Copy{
+		"the store's own id":      {ID: "instance-1", Name: restoreCopy},
+		"the point's id":          {ID: "snap-2", Name: restoreCopy},
+		"a name without a prefix": {ID: "copy-1", Name: "orders"},
+		"another run's copy":      {ID: "copy-7", Name: "yoink-copy-ffffffffffff"},
+		"no id":                   {Name: restoreCopy},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newCopyRestoreEnv(t, api.ModeDrill, nil)
+			e.move()
+			e.listed()
+			e.move()
+			e.end("restore", true, runReport(t, externalpoints.RunReport{Copy: &c}))
+			st := e.move()
+			if st.Phase != api.Failed || st.External.Copy != nil || !strings.Contains(st.cause(), "no copy of this run") {
+				t.Fatalf("status: %s %q %+v", st.Phase, st.cause(), st.External)
+			}
+			for _, job := range e.jobNames() {
+				if strings.Contains(job, "release") || strings.Contains(job, "verify") {
+					t.Fatalf("a %s ran for what is no copy", job)
+				}
+			}
+		})
+	}
+}
+
+// The verify steps do not start for a copy that is not shown reachable only privately, unless the procedure accepts
+// that; the copy is released all the same.
+func TestVerifyDoesNotStartWhileTheCopyIsPublic(t *testing.T) {
+	public := externalpoints.Copy{ID: "copy-1", Name: restoreCopy, Public: true, Outputs: map[string]string{"host": "203.0.113.7"}}
+	e := newCopyRestoreEnv(t, api.ModeDrill, nil)
+	e.move()
+	e.listed()
+	e.move()
+	e.end("restore", true, runReport(t, externalpoints.RunReport{Copy: &public}))
+	st := e.move()
+	if !strings.Contains(st.cause(), "not shown reachable only privately") || st.Conditions[0].Reason != "TargetNotIsolated" || st.External.ExposedSeconds != nil {
+		t.Fatalf("status: %q %+v", st.cause(), st.Conditions)
+	}
+	if names := strings.Join(e.jobNames(), " "); strings.Contains(names, "verify") || !strings.Contains(names, "release-1") {
+		t.Fatalf("Jobs: %s", names)
+	}
+	e.end("release-1", true, "")
+	if st = e.move(); st.Phase != api.Failed || st.External.Released == "" {
+		t.Fatalf("status: %s %+v", st.Phase, st.External)
+	}
+
+	allowed := newCopyRestoreEnv(t, api.ModeDrill, func(spec map[string]any) { spec["externalPoints"].(map[string]any)["allowPublicVerify"] = true })
+	allowed.move()
+	allowed.listed()
+	allowed.move()
+	allowed.end("restore", true, runReport(t, externalpoints.RunReport{Copy: &public}))
+	if st := allowed.move(); stepState(st, "verify") != api.Running {
+		t.Fatalf("a procedure that accepts a public copy: %+v", st.Steps)
+	}
+}
+
+// A restore credential that has not changed for longer than the policy lets it grow, or that is missing, starts no
+// restore: nothing is made at the points' maker.
+func TestAStaleRestoreCredentialStartsNoRestore(t *testing.T) {
+	for name, age := range map[string]time.Duration{"stale": 3 * time.Hour, "missing": 0} {
+		t.Run(name, func(t *testing.T) {
+			e := newCopyRestoreEnv(t, api.ModeDrill, nil)
+			secrets := e.kube.CoreV1().Secrets(listNamespace)
+			if err := secrets.Delete(t.Context(), "provider-restorer", metav1.DeleteOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			want := "does not exist"
+			if age > 0 {
+				want = "has not changed for 3h0m0s"
+				if _, err := secrets.Create(t.Context(), &core.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: listNamespace, Name: "provider-restorer",
+					CreationTimestamp: metav1.NewTime(e.now.Add(-age))}}, metav1.CreateOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e.move()
+			e.listed()
+			st := e.move()
+			if st.Phase != api.Failed || !strings.Contains(st.cause(), want) || len(e.jobNames()) != 1 {
+				t.Fatalf("status: %s %q, Jobs %v", st.Phase, st.cause(), e.jobNames())
+			}
+		})
+	}
+}
+
+// A credential's age counts from its last change, not from its creation: a Secret that a generator rewrites stays
+// fresh however old the object is.
+func TestACredentialsAgeCountsFromItsLastChange(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	written, earlier := metav1.NewTime(now.Add(-10*time.Minute)), metav1.NewTime(now.Add(-24*time.Hour))
+	secret := &core.Secret{ObjectMeta: metav1.ObjectMeta{CreationTimestamp: metav1.NewTime(now.Add(-48 * time.Hour)),
+		ManagedFields: []metav1.ManagedFieldsEntry{{Time: &earlier}, {Time: &written}, {}}}}
+	if got := secretChanged(secret); !got.Equal(written.Time) {
+		t.Fatalf("changed %s", got)
+	}
+	if got := secretChanged(&core.Secret{ObjectMeta: metav1.ObjectMeta{CreationTimestamp: earlier}}); !got.Equal(earlier.Time) {
+		t.Fatalf("changed %s", got)
+	}
+}
+
+// A drill whose restore or verify failed still releases the copy the restore reported, and a release that fails is
+// tried again with a new Job until one succeeds; until then the Restore says that the copy is not released.
+func TestAFailedDrillStillReleasesAndAFailedReleaseIsTriedAgain(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeDrill, nil)
+	e.move()
+	e.listed()
+	e.move()
+	// the second restore step failed after the first made the copy
+	made := externalpoints.Copy{ID: "copy-1", Name: restoreCopy, Public: true}
+	e.end("restore", false, runReport(t, externalpoints.RunReport{Copy: &made, Failed: &externalpoints.StepFailure{Step: "restore-2", Message: "cli: exit status 3"}}))
+	st := e.move()
+	if !strings.Contains(st.cause(), "restore-2 failed: cli: exit status 3") || stepState(st, "release") != api.Running || st.Phase != api.Running {
+		t.Fatalf("status: %s %q %+v", st.Phase, st.cause(), st.Steps)
+	}
+	e.end("release-1", false, "")
+	st = e.move()
+	if st.Phase != api.Running || !strings.Contains(st.External.Unreleased, "release attempt 1") || st.External.Released != "" {
+		t.Fatalf("status: %s %+v", st.Phase, st.External)
+	}
+	// no second attempt before its time
+	e.now = e.now.Add(5 * time.Minute)
+	if e.move(); slices.Contains(e.jobNames(), shortName(restoreUID, "x-release-2")) {
+		t.Fatal("a release attempt started before its time")
+	}
+	e.now = e.now.Add(6 * time.Minute)
+	if st = e.move(); st.External.ReleaseAttempts != 2 {
+		t.Fatalf("status: %+v", st.External)
+	}
+	if got := plans(t, e.job("release-2")); got[0].CopyID != "copy-1" {
+		t.Fatalf("the second release: %+v", got)
+	}
+	e.end("release-2", true, "")
+	st = e.move()
+	if st.Phase != api.Failed || st.External.Released == "" || st.External.Unreleased != "" || !strings.Contains(st.cause(), "restore-2 failed") {
+		t.Fatalf("status: %s %q %+v", st.Phase, st.cause(), st.External)
+	}
+}
+
+// A restore Job that ended without a report names no copy: nothing is released by guesswork, and the Restore says
+// which name a copy may carry at the points' maker.
+func TestARestoreJobWithoutAReportLeavesAWarningAndReleasesNothing(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeDrill, nil)
+	e.move()
+	e.listed()
+	e.move()
+	e.end("restore", false, `{"copy":{"id":"copy-1","name":"`+restoreCopy+`","public":true}}`+"\n")
+	st := e.move()
+	if st.Phase != api.Failed || st.External.Copy != nil || !strings.Contains(st.External.Unreleased, "a copy named "+restoreCopy+" may exist") {
+		t.Fatalf("status: %s %+v", st.Phase, st.External)
+	}
+	if names := strings.Join(e.jobNames(), " "); strings.Contains(names, "release") {
+		t.Fatalf("Jobs: %s", names)
+	}
+}
+
+// A beside keeps its copy for the person: no release ever runs, and the outcome names the copy.
+func TestABesideOfAnExternalPointKeepsItsCopy(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeBeside, nil)
+	e.move()
+	e.listed()
+	e.move()
+	e.end("restore", true, runReport(t, externalpoints.RunReport{Copy: e.privateCopy()}))
+	e.move()
+	e.end("verify", true, "")
+	st := e.move()
+	if st.Phase != api.Succeeded || st.Conditions[0].Reason != "Restored" || !strings.Contains(st.Conditions[0].Message, "The copy "+restoreCopy+" (copy-1) stays") {
+		t.Fatalf("status: %s %+v", st.Phase, st.Conditions)
+	}
+	if names := strings.Join(e.jobNames(), " "); strings.Contains(names, "release") {
+		t.Fatalf("Jobs: %s", names)
+	}
+}
+
+// A step reads only what its action is given: a release step that names the point or the store, a verify step that
+// names the point, and a restore step that names an unknown value never become a Job.
+func TestAStepThatNamesWhatItsActionIsNotGivenNeverRuns(t *testing.T) {
+	scalars := copyScalars(map[string]string{"project": "p"}, externalpoints.Copy{ID: "copy-1", Name: restoreCopy})
+	for _, arg := range []string{"$(point.id)", "$(resource.id)", "$(copy.outputs.host)", "$(anything)"} {
+		if _, err := actionPlan(externalpoints.ActionRelease, 0, externalStep{Exec: []string{"cli", "delete", arg}}, scalars, externalpoints.ActionPlan{}); err == nil {
+			t.Fatalf("a release step was given %s", arg)
+		}
+	}
+	plan, err := actionPlan(externalpoints.ActionRelease, 0, externalStep{Exec: []string{"cli", "delete", "$(copy.id)", "project=$(source.project)"}}, scalars, externalpoints.ActionPlan{})
+	if err != nil || strings.Join(plan.(externalpoints.ActionPlan).Exec, " ") != "cli delete copy-1 project=p" {
+		t.Fatalf("plan: %+v, %v", plan, err)
+	}
+	// a release step in the procedure that names the point's ID fails the release without a Job, and the copy stays
+	// reported as not released
+	e := newCopyRestoreEnv(t, api.ModeDrill, func(spec map[string]any) {
+		spec["actions"].(map[string]any)["release"] = []any{map[string]any{"exec": []any{"cli", "snapshot", "delete", "$(point.id)"}}}
+	})
+	e.move()
+	e.listed()
+	e.move()
+	e.end("restore", true, runReport(t, externalpoints.RunReport{Copy: e.privateCopy()}))
+	e.move()
+	e.end("verify", true, "")
+	st := e.move()
+	if st.Phase != api.Running || !strings.Contains(st.External.Unreleased, "a release step reads no $(point.id)") {
+		t.Fatalf("status: %s %+v", st.Phase, st.External)
+	}
+	if names := strings.Join(e.jobNames(), " "); strings.Contains(names, "release") {
+		t.Fatalf("Jobs: %s", names)
+	}
+}
+
+// A Restore into a store, or of a data set whose policy names no restore credential, fails before anything runs.
+func TestAnExternalRestoreThatCannotRunFailsBeforeAnyJob(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeDrill, nil)
+	p, _ := e.platform.Resource(Policies).Get(t.Context(), "database-snapshots", metav1.GetOptions{})
+	unstructured.RemoveNestedField(p.Object, "spec", "credentials", "restoreSecretRef")
+	if _, err := e.platform.Resource(Policies).Update(t.Context(), p, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if st := e.move(); st.Phase != api.Failed || !strings.Contains(st.cause(), "names no restore credential") || len(e.jobNames()) != 0 {
+		t.Fatalf("status: %s %q", st.Phase, st.cause())
+	}
+}
+
+// A policy says whether its restore credential is fresh, and serves its age; a data set says while a restore left a
+// copy that is not released, and how many did.
+func TestThePolicySaysAStaleCredentialAndTheDataSetAnUnreleasedCopy(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeDrill, nil)
+	condition := func(obj *unstructured.Unstructured, kind string) (status, message string) {
+		conditions, _, _ := unstructured.NestedSlice(obj.Object, "status", "conditions")
+		for _, c := range conditions {
+			if m := c.(map[string]any); m["type"] == kind {
+				return m["status"].(string), m["message"].(string)
+			}
+		}
+		return "", ""
+	}
+	policy := func() *unstructured.Unstructured {
+		p, err := e.platform.Resource(Policies).Get(t.Context(), "database-snapshots", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	set := func() *unstructured.Unstructured {
+		ds, err := e.platform.Resource(BoundSets).Namespace("shop").Get(t.Context(), "orders-snapshots", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ds
+	}
+	e.pass()
+	if st, _ := condition(policy(), ConditionCredentialFresh); st != "True" || !strings.Contains(e.series(), `yoink_external_restore_credential_age_seconds{source="database-snapshots"} 1800`) {
+		t.Fatalf("fresh: %s\n%s", st, e.series())
+	}
+	if st, _ := condition(set(), ConditionCopyUnreleased); st != "" || !strings.Contains(e.series(), `yoink_external_copies_unreleased{dataset="shop/orders-snapshots"} 0`) {
+		t.Fatalf("no copy: %q\n%s", st, e.series())
+	}
+	e.now = e.now.Add(2 * time.Hour)
+	e.pass()
+	if st, message := condition(policy(), ConditionCredentialFresh); st != "False" || !strings.Contains(message, "looks long-lived") {
+		t.Fatalf("stale: %s %s", st, message)
+	}
+	// a restore whose release failed leaves its copy
+	obj := e.restore()
+	_ = unstructured.SetNestedField(obj.Object, "release attempt 1 failed", "status", "external", "unreleased")
+	if _, err := e.platform.Resource(Restores).Namespace("shop").UpdateStatus(t.Context(), obj, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	e.pass()
+	if st, message := condition(set(), ConditionCopyUnreleased); st != "True" || !strings.Contains(message, "orders-snapshots-test") ||
+		!strings.Contains(e.series(), `yoink_external_copies_unreleased{dataset="shop/orders-snapshots"} 1`) {
+		t.Fatalf("unreleased: %s %s\n%s", st, message, e.series())
+	}
+	obj = e.restore()
+	unstructured.RemoveNestedField(obj.Object, "status", "external", "unreleased")
+	if _, err := e.platform.Resource(Restores).Namespace("shop").UpdateStatus(t.Context(), obj, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	e.pass()
+	if st, _ := condition(set(), ConditionCopyUnreleased); st != "False" {
+		t.Fatalf("released: %s", st)
+	}
+}

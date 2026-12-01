@@ -97,9 +97,23 @@ Points someone else makes, such as a provider's snapshots, hold no lock of the p
 provider's account can delete them, and they lie where the store lies. Yoink! therefore lists them and never counts
 them: an External DataSet is no registration of its store, no copy of any plan and no part of any quota, and a store
 with nothing else is `ObservedOnly`. The list Jobs run in a namespace of their own with the policy's credential, in
-the provider's own image by digest; the container that reports the listing holds no credential, and the platform
+the provider's own image by digest; the container that reports the listing holds no credential, and listing
 writes nothing to the provider. A point that leaves a listing before the time its maker said it expires is counted
 (`yoink_external_points_removed_early_total`), since that is the sign of a deletion by hand.
+
+Restoring an external point makes a copy at the provider and, for a restore test, deletes it again, with a second
+credential that could delete a live store. Four things bound it:
+
+- **The credential is short-lived.** The hosting mints it; a Secret unchanged for longer than `restoreMaxAge` starts
+  no restore. Only the restore and release steps get it, never the list or verify steps.
+- **A release names only this run's copy.** The platform names the copy (`yoink-copy-<restore>`), accepts its ID only
+  from a restore output that reports that name back, refuses an ID that is the store's or the point's, and gives the
+  release steps nothing else that names an object.
+- **A public copy is not read.** Verify does not start while the copy is not shown reachable only privately, and the
+  record holds the seconds it was exposed.
+- **The store's credential stays scoped.** Verify gets exactly the granted keys, in a Secret its Job owns.
+
+The copy's isolation is its provider's, which the record states (`isolation: provider`).
 
 ## Roles
 

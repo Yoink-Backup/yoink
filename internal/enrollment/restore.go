@@ -28,6 +28,9 @@ type RestoreSource struct {
 	BesideAllowed bool
 	// IntoTargets are the kinds of existing store the procedure restores into (IntoTargets).
 	IntoTargets []StoreType
+	// External marks a DataSet of External points: its restore makes a copy at the points' maker, as a drill or
+	// beside the store, never into a store.
+	External bool
 }
 
 // Identity is a data set's identity apart from its registration: the store of one API version, kind and name that a
@@ -101,6 +104,12 @@ func (c Controller) registeredSubject(ctx context.Context, namespace, name strin
 		if err := c.storeExists(ctx, spec.SubjectRef); err != nil {
 			return attrs, err
 		}
+	}
+	if spec.Points == api.PointsExternal {
+		if checkRegistration != nil {
+			return attrs, errors.New("a DataSet of External points is never captured")
+		}
+		return c.externalSubject(ctx, obj, spec)
 	}
 	var observed struct {
 		Enrollment struct {
@@ -193,4 +202,80 @@ func (c Controller) storeExists(ctx context.Context, s subject) error {
 		return missing
 	}
 	return err
+}
+
+// NotRestorableError is a restore of an External DataSet whose points can only be observed, and why.
+type NotRestorableError struct{ Reason string }
+
+func (e NotRestorableError) Error() string {
+	return "the points of this data set are observed only: " + e.Reason
+}
+
+// externalSubject resolves the store of an External DataSet for a restore of one of its points. Such a DataSet is no
+// registration: it restores when its ExternalPointPolicy names a restore credential and its procedure a restore
+// action, and the store it was enrolled for is still the one it names.
+func (c Controller) externalSubject(ctx context.Context, obj *unstructured.Unstructured, spec registration) (RestoreSource, error) {
+	var attrs RestoreSource
+	policy := obj.GetLabels()[LabelExternalPolicy]
+	switch {
+	case obj.GetDeletionTimestamp() != nil || spec.SubjectRef.Name == "":
+		return attrs, errors.New("a current External DataSet of a store is required")
+	case policy == "" || spec.ProcedureRef.Name == "":
+		return attrs, NotRestorableError{"no ExternalPointPolicy lists them with a procedure"}
+	case obj.GetAnnotations()[AnnotationExternalResource] == "":
+		return attrs, NotRestorableError{"the store names no resource at the points' maker yet"}
+	}
+	held, err := c.Platform.Resource(externalPolicies).Get(ctx, policy, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return attrs, NotRestorableError{"the ExternalPointPolicy " + policy + " does not exist"}
+	}
+	if err != nil {
+		return attrs, err
+	}
+	var declared struct {
+		ProcedureRef Procedure `json:"procedureRef"`
+		Credentials  struct {
+			RestoreSecretRef *struct {
+				Name string `json:"name"`
+			} `json:"restoreSecretRef"`
+		} `json:"credentials"`
+	}
+	if err := api.Decode(held.Object, &declared, "spec"); err != nil {
+		return attrs, err
+	}
+	if declared.ProcedureRef != spec.ProcedureRef {
+		return attrs, errors.New("the DataSet's procedure is not its policy's")
+	}
+	if declared.Credentials.RestoreSecretRef == nil || declared.Credentials.RestoreSecretRef.Name == "" {
+		return attrs, NotRestorableError{"the ExternalPointPolicy " + policy + " names no restore credential (credentials.restoreSecretRef)"}
+	}
+	proc, err := c.Platform.Resource(sets.GroupVersion().WithResource("clusterbackupprocedures")).Get(ctx, spec.ProcedureRef.Name, metav1.GetOptions{})
+	if err != nil {
+		return attrs, err
+	}
+	if restore, _, _ := unstructured.NestedSlice(proc.Object, "spec", "actions", "restore"); len(restore) == 0 {
+		return attrs, NotRestorableError{"the procedure " + spec.ProcedureRef.Name + " declares no restore action"}
+	}
+	gvr, namespaced, served, err := c.discoverKind(spec.SubjectRef.APIVersion, spec.SubjectRef.Kind)
+	if err != nil {
+		return attrs, err
+	}
+	if !served {
+		return attrs, MissingStoreError{Namespace: spec.SubjectRef.Namespace, Kind: spec.SubjectRef.Kind, Name: spec.SubjectRef.Name}
+	}
+	scope := ""
+	if namespaced {
+		scope = spec.SubjectRef.Namespace
+	}
+	store, err := c.Metadata.Resource(gvr).Namespace(scope).Get(ctx, spec.SubjectRef.Name, metav1.GetOptions{})
+	if err != nil {
+		return attrs, err
+	}
+	if original := obj.GetAnnotations()[api.Key("enrolled-source-uid")]; original != "" && original != string(store.GetUID()) {
+		return attrs, errors.New("enrollment subject identity changed")
+	}
+	identity := Identity{Cluster: c.Cluster, Namespace: obj.GetNamespace(), APIVersion: spec.SubjectRef.APIVersion, Kind: spec.SubjectRef.Kind, Name: spec.SubjectRef.Name}
+	return RestoreSource{External: true, Cluster: c.Cluster, DataSetUID: obj.GetUID(), DataSetGeneration: obj.GetGeneration(), SubjectUID: store.GetUID(), Identity: identity,
+		Procedure: spec.ProcedureRef, BesideAllowed: true,
+		ResourceAttributes: authorizationv1.ResourceAttributes{Namespace: scope, Verb: "update", Group: gvr.Group, Version: gvr.Version, Resource: gvr.Resource, Name: spec.SubjectRef.Name}}, nil
 }

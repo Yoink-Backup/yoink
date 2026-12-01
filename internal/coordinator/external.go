@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 
@@ -85,4 +86,38 @@ func recordExternal(ctx context.Context, platform dynamic.Interface, ds *unstruc
 		return fmt.Errorf("the external points of DataSet %s/%s: %w", ds.GetNamespace(), ds.GetName(), err)
 	}
 	return nil
+}
+
+// setDataSetCondition stores one condition of a DataSet's status when its status, reason or message changed; the
+// transition time stays while the status does.
+func setDataSetCondition(ctx context.Context, platform dynamic.Interface, ds *unstructured.Unstructured, want map[string]any, now time.Time) error {
+	kind := want["type"]
+	conditions, _, _ := unstructured.NestedSlice(ds.Object, "status", "conditions")
+	at := -1
+	for i, c := range conditions {
+		if m, ok := c.(map[string]any); ok && m["type"] == kind {
+			at = i
+			if m["status"] == want["status"] && m["reason"] == want["reason"] && m["message"] == want["message"] {
+				return nil
+			}
+			if m["status"] == want["status"] {
+				want["lastTransitionTime"] = m["lastTransitionTime"]
+			}
+		}
+	}
+	if want["lastTransitionTime"] == nil {
+		want["lastTransitionTime"] = now.UTC().Format(time.RFC3339)
+	}
+	if at < 0 {
+		conditions = append(conditions, want)
+	} else {
+		conditions[at] = want
+	}
+	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"resourceVersion": ds.GetResourceVersion()},
+		"status": map[string]any{"conditions": conditions}})
+	if err != nil {
+		return err
+	}
+	_, err = platform.Resource(BoundSets).Namespace(ds.GetNamespace()).Patch(ctx, ds.GetName(), types.MergePatchType, patch, metav1.PatchOptions{}, "status")
+	return err
 }

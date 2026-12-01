@@ -8,10 +8,13 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	fakediscovery "k8s.io/client-go/discovery/fake"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	metadatafake "k8s.io/client-go/metadata/fake"
 	kt "k8s.io/client-go/testing"
+
+	"github.com/Yoink-Backup/yoink/internal/api"
 )
 
 var widgets = schema.GroupVersionResource{Group: "test.example", Version: "v1", Resource: "widgets"}
@@ -161,5 +164,80 @@ func TestAnOptedOutStoreWithAnExternalDataSetIsObservedOnly(t *testing.T) {
 	}
 	if got := states(results); got != "shop/carts=Disabled shop/orders=ObservedOnly" {
 		t.Fatalf("%s", got)
+	}
+}
+
+// A point of an External DataSet restores when its policy names a restore credential and its procedure a restore
+// action: the requester needs the right to update the store, and the restore is marked as one of external points.
+// Otherwise the points are observed only, and the refusal says why.
+func TestAnExternalDataSetRestoresWhenItsPolicyAndProcedureSayHow(t *testing.T) {
+	ctx := t.Context()
+	set := func() *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]any{"apiVersion": sets.GroupVersion().String(), "kind": "DataSet",
+			"metadata": map[string]any{"namespace": "app", "name": "orders-snapshots", "uid": "set-1", "generation": int64(1),
+				"labels":      map[string]any{LabelExternalPolicy: "snapshots"},
+				"annotations": map[string]any{AnnotationExternalResource: "instance-1", api.Key("enrolled-source-uid"): "uid-orders"}},
+			"spec": map[string]any{"points": "External", "subjectRef": map[string]any{"apiVersion": "test.example/v1", "kind": "Widget", "name": "orders"},
+				"procedureRef": map[string]any{"kind": "ClusterBackupProcedure", "name": "widget-snapshots"}}}}
+	}
+	for name, tc := range map[string]struct {
+		credential, action bool
+		change             func(ds *unstructured.Unstructured)
+		storeUID           string
+		refused            string
+	}{
+		"restorable":              {true, true, nil, "uid-orders", ""},
+		"no restore credential":   {false, true, nil, "uid-orders", "names no restore credential"},
+		"no restore action":       {true, false, nil, "uid-orders", "declares no restore action"},
+		"no policy":               {true, true, func(ds *unstructured.Unstructured) { ds.SetLabels(nil) }, "uid-orders", "no ExternalPointPolicy lists them"},
+		"another store by a name": {true, true, nil, "uid-recreated", "identity changed"},
+		"no resource yet": {true, true, func(ds *unstructured.Unstructured) {
+			ds.SetAnnotations(map[string]string{api.Key("enrolled-source-uid"): "uid-orders"})
+		}, "uid-orders", "names no resource"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ds := set()
+			if tc.change != nil {
+				tc.change(ds)
+			}
+			c, platform := externalEnv(t, ds)
+			md := metadatafake.NewSimpleMetadataClient(runtime.NewScheme())
+			md.PrependReactor("get", "widgets", func(kt.Action) (bool, runtime.Object, error) {
+				return true, &metav1.PartialObjectMetadata{ObjectMeta: metav1.ObjectMeta{Namespace: "app", Name: "orders", UID: types.UID(tc.storeUID)}}, nil
+			})
+			c.Metadata = md
+			if tc.credential {
+				p, _ := platform.Resource(externalPolicies).Get(ctx, "snapshots", metav1.GetOptions{})
+				_ = unstructured.SetNestedField(p.Object, "restorer", "spec", "credentials", "restoreSecretRef", "name")
+				if _, err := platform.Resource(externalPolicies).Update(ctx, p, metav1.UpdateOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.action {
+				p, _ := platform.Resource(sets.GroupVersion().WithResource("clusterbackupprocedures")).Get(ctx, "widget-snapshots", metav1.GetOptions{})
+				_ = unstructured.SetNestedSlice(p.Object, []any{map[string]any{"exec": []any{"cli", "restore"}}}, "spec", "actions", "restore")
+				if _, err := platform.Resource(sets.GroupVersion().WithResource("clusterbackupprocedures")).Update(ctx, p, metav1.UpdateOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			source, err := as(c, resolverAPI).RestoreSubject(ctx, "app", "orders-snapshots")
+			if tc.refused != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.refused) {
+					t.Fatalf("want %q, got %v", tc.refused, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := source.ResourceAttributes
+			if !source.External || !source.BesideAllowed || source.SubjectUID != "uid-orders" || source.DataSetUID != "set-1" ||
+				a.Verb != "update" || a.Resource != "widgets" || a.Namespace != "app" || a.Name != "orders" || source.Identity.Name != "orders" {
+				t.Fatalf("source: %+v", source)
+			}
+			if _, err := as(c, resolverAPI).CaptureSubject(ctx, "app", "orders-snapshots", nil); err == nil {
+				t.Fatal("an External DataSet passed as a capture's subject")
+			}
+		})
 	}
 }

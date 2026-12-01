@@ -48,6 +48,16 @@ func Handler(resolve func(context.Context, string, string) (enrollment.RestoreSo
 				if errors.As(err, &missing) {
 					response.Result.Message = missing.Error()
 				}
+				// the points of an External DataSet restore only when its policy and procedure say how, and only as a
+				// copy at their maker
+				var observed enrollment.NotRestorableError
+				if errors.As(err, &observed) {
+					response.Result.Message = observed.Error()
+				}
+				if err == nil && source.External && obj.spec.Mode != api.ModeDrill && obj.spec.Mode != api.ModeBeside {
+					err = errExternalMode
+					response.Result.Message = err.Error()
+				}
 				// the scheduler, and only it, records a tier rule when it requests a drill; an update keeps the spec, so
 				// whoever may restore the data set may change a scheduled drill's metadata
 				// the same for a replacement check (replacements.go of the coordinator): a drill that records the
@@ -260,6 +270,10 @@ func refusedBeside(ctx context.Context, spec procedureSpec, req *admissionv1.Adm
 	if !source.BesideAllowed {
 		return enrollment.BesideRefusedError{Procedure: source.Procedure}
 	}
+	if source.External {
+		// the copy of an external point is made at the points' maker: no store is created in the cluster
+		return nil
+	}
 	create := source.ResourceAttributes
 	create.Verb, create.Name = "create", ""
 	if !mayRestore(ctx, reviews, req, create) {
@@ -267,6 +281,9 @@ func refusedBeside(ctx context.Context, spec procedureSpec, req *admissionv1.Adm
 	}
 	return nil
 }
+
+// errExternalMode refuses a restore of an external point that is neither a drill nor beside.
+var errExternalMode = errors.New("an external point restores as a copy at its maker, as a drill or beside the store, never into a store")
 
 // errNoBesideStore refuses a restore beside whose requester may not create a store of the data set's kind.
 var errNoBesideStore = errors.New("a restore beside creates a new store of the data set's kind in its namespace, which its requester may not create")

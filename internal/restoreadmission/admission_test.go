@@ -735,3 +735,48 @@ func TestAPersonsRestoreIsRefusedWithoutTheRightToUpdateTheStore(t *testing.T) {
 		}
 	}
 }
+
+// A restore of an external point is a drill or a beside, by whoever may update the store; into a store it is refused,
+// and a data set whose points are observed only says why.
+func TestARestoreOfAnExternalPointIsADrillOrABeside(t *testing.T) {
+	client := fake.NewClientset()
+	var asked []string
+	client.PrependReactor("create", "subjectaccessreviews", func(a ktesting.Action) (bool, runtime.Object, error) {
+		asked = append(asked, a.(ktesting.CreateAction).GetObject().(*authorizationv1.SubjectAccessReview).Spec.ResourceAttributes.Verb)
+		return true, &authorizationv1.SubjectAccessReview{Status: authorizationv1.SubjectAccessReviewStatus{Allowed: true}}, nil
+	})
+	source := enrollment.RestoreSource{ResourceAttributes: authorizationv1.ResourceAttributes{Verb: "update", Resource: "databases", Namespace: "shop", Name: "orders"},
+		Cluster: "lab", DataSetUID: "set-uid", DataSetGeneration: 1, SubjectUID: "source-uid", Identity: shopOrders, External: true, BesideAllowed: true}
+	spec := func(mode string) map[string]any {
+		s := map[string]any{"mode": mode, "dataSetRef": map[string]string{"name": "orders"}, "reason": "the state before the upgrade"}
+		if mode == "into" {
+			s["target"] = map[string]string{"apiVersion": "v1", "kind": "ConfigMap", "name": "other"}
+		} else {
+			s["recoveryPointRef"] = map[string]string{"id": "snap-2"}
+		}
+		return s
+	}
+	resolve := func(context.Context, string, string) (enrollment.RestoreSource, error) { return source, nil }
+	handler := Handler(resolve, nil, nil, reviewerAPI.Kube(client).AuthorizationV1().SubjectAccessReviews(), true, "")
+	for mode, allowed := range map[string]bool{"drill": true, "beside": true, "into": false} {
+		asked = nil
+		reply := review(t, handler, "/bind-restore", "requester", spec(mode))
+		if reply.Allowed != allowed {
+			t.Fatalf("%s: %+v", mode, reply.Result)
+		}
+		if !allowed && reply.Result.Message != errExternalMode.Error() {
+			t.Fatalf("%s: %q", mode, reply.Result.Message)
+		}
+		if allowed && strings.Join(asked, " ") != "update" {
+			t.Fatalf("%s asked for %v: the copy is made at the points' maker, so only the store's update is asked", mode, asked)
+		}
+	}
+	observed := enrollment.NotRestorableError{Reason: "the ExternalPointPolicy snapshots names no restore credential (credentials.restoreSecretRef)"}
+	handler = Handler(func(context.Context, string, string) (enrollment.RestoreSource, error) {
+		return enrollment.RestoreSource{}, observed
+	}, nil, nil,
+		reviewerAPI.Kube(client).AuthorizationV1().SubjectAccessReviews(), true, "")
+	if reply := review(t, handler, "/bind-restore", "requester", spec("drill")); reply.Allowed || reply.Result.Message != observed.Error() {
+		t.Fatalf("observed only: %+v", reply.Result)
+	}
+}

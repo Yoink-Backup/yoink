@@ -108,6 +108,9 @@ type Runner struct {
 	// CaptureRefused says why the platform refuses a new capture of a data set now, "" when it does not
 	// (Storage.CaptureRefused): a Backup of such a data set, a person's request included, fails before it starts.
 	CaptureRefused func(namespace, name string) string
+	// External runs the actions of the Restores of external points, in the platform's namespace for them; nil
+	// restores none.
+	External *Lister
 
 	// logsMu guards keptLogs, the StepLogs keepLogs handled per running run (its UID).
 	logsMu   sync.Mutex
