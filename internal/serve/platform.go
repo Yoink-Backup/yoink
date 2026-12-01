@@ -202,12 +202,12 @@ func runReader(ctx context.Context, args []string, log *slog.Logger) error {
 		}
 		// the observed data sets and every data set's newest restores are read before every poll too; while the
 		// DataSets cannot be listed, the last ones are polled and served
-		sources, listed, restored, err := reader.Sources(ctx, dyn)
+		observed, err := reader.Sources(ctx, dyn)
 		if err != nil {
 			log.Error("the observed data sets", "error", err.Error())
 		}
-		if sources != nil || listed != nil || restored != nil || err == nil {
-			r.Sources, r.Listed, r.Restored = sources, listed, restored
+		if observed.Sources != nil || observed.Listed != nil || observed.Restored != nil || observed.RestoreTests != nil || err == nil {
+			r.Sources, r.Listed, r.Restored, r.RestoreTests = observed.Sources, observed.Listed, observed.Restored, observed.RestoreTests
 		}
 		if len(r.Locations) == 0 {
 			// no placement read yet: the capture site is the one location known to be unread

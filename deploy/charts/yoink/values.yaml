@@ -269,7 +269,8 @@ web:
 # Prometheus Operator PodMonitors for the components' metrics
 metrics:
   podMonitors: false
-  # a PrometheusRule of the platform's alerts (templates/alerts.yaml): the recovery bundle's, for a start
+  # PrometheusRules of the platform's alerts (templates/alerts.yaml): replacements and enrollment, and with the
+  # reader external points, restore tests (one that failed or stopped arriving), storage and quotas
   prometheusRules: false
   # YoinkQuotaProjectedBreach fires when a storage quota's scope is projected over its limit and, at its recent
   # growth, reaches the limit within this many days

@@ -443,7 +443,11 @@ request to its end (`yoink_restore_seconds`) and how old the restored data was a
 (`yoink_restore_data_age_seconds`: the data a restore at that moment loses). The series carry `dataset`, `type` and
 `tier` and no `location`: the journal is the cluster's. The coordinator writes the record before the Restore reports
 its end, so the series follow at the reader's next poll; a restore whose record knows no duration or data age, as one
-that failed before it found its point, has no series of that. The records earlier versions wrote into the records'
+that failed before it found its point, has no series of that. `yoink_restore_test_interval_seconds{dataset, tier}` is how
+often a data set's restore test is due: the cadence of the tier rule the scheduler runs for it, from the DataSet's
+`status.nextRestoreTest` (of rules due at the same time, the more frequent one's); a data set no rule tests has
+none. The chart's rules alert on a restore test that failed or stopped arriving
+([operations](operations.md#watch-runs)). The records earlier versions wrote into the records'
 repository serve no series: nothing writes them any more, so the newest one would stand for the newest restore test
 for good. The reader still checks their locks.
 

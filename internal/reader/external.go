@@ -57,18 +57,37 @@ type Restored struct {
 	Seconds, DataAgeSeconds *int64
 }
 
-// Sources are what the reader takes from the cluster's DataSets: the External ones it serves an age for (those with
-// an objectPrefix source, which it observes itself, and those whose points a procedure lists, as their status says)
-// and every data set's newest finished restore test and restore, as its status says. A DataSet whose source cannot
-// be followed is named in the error and left out; the others are returned beside it.
-func Sources(ctx context.Context, client dynamic.Interface) ([]Source, []Listed, []Restored, error) {
+// RestoreTest is how often a data set's restore test is due: the cadence of the tier rule the coordinator's
+// scheduler runs for it, as the DataSet's status.nextRestoreTest says. A data set the scheduler tests on no rule has
+// none.
+type RestoreTest struct {
+	DataSet string // namespace/name
+	Tier    string
+	Every   time.Duration
+}
+
+// Observed is what the reader takes from the cluster's DataSets: the External ones it serves an age for (Sources,
+// those with an objectPrefix source, which it observes itself, and Listed, those whose points a procedure lists, as
+// their status says), every data set's newest finished restore test and restore (Restored) and how often its
+// restore test is due (RestoreTests), as its status says.
+type Observed struct {
+	Sources      []Source
+	Listed       []Listed
+	Restored     []Restored
+	RestoreTests []RestoreTest
+}
+
+// Sources reads the cluster's DataSets for what the reader serves of them. A DataSet whose source cannot be followed
+// is named in the error and left out; the others are returned beside it.
+func Sources(ctx context.Context, client dynamic.Interface) (Observed, error) {
 	sets, err := client.Resource(api.DataSets).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("list DataSets: %w", err)
+		return Observed{}, fmt.Errorf("list DataSets: %w", err)
 	}
 	var out []Source
 	var listed []Listed
 	var restored []Restored
+	var tests []RestoreTest
 	var errs []error
 	for _, ds := range sets.Items {
 		var spec struct {
@@ -91,6 +110,9 @@ func Sources(ctx context.Context, client dynamic.Interface) ([]Source, []Listed,
 		}
 		name := ds.GetNamespace() + "/" + ds.GetName()
 		restored = append(restored, restoredOf(name, ds.Object)...)
+		if t, ok := restoreTestOf(name, ds.Object); ok {
+			tests = append(tests, t)
+		}
 		if err := api.Decode(ds.Object, &spec, "spec"); err != nil {
 			errs = append(errs, fmt.Errorf("DataSet %s: %w", name, err))
 			continue
@@ -118,7 +140,26 @@ func Sources(ctx context.Context, client dynamic.Interface) ([]Source, []Listed,
 			Driver: o.Backend.Driver, Endpoint: o.Backend.Endpoint, Region: o.Backend.Region, PathStyle: o.Backend.Addressing == "path",
 			Bucket: o.Backend.Bucket, AccountKey: o.Backend.Credential == "accountKey"}})
 	}
-	return out, listed, restored, errors.Join(errs...)
+	return Observed{Sources: out, Listed: listed, Restored: restored, RestoreTests: tests}, errors.Join(errs...)
+}
+
+// restoreTestOf is how often a DataSet's restore test is due, from its status.nextRestoreTest; false for a data set
+// the scheduler tests on no rule.
+func restoreTestOf(name string, ds map[string]any) (RestoreTest, bool) {
+	var status struct {
+		NextRestoreTest *struct {
+			Tier  string `json:"tier"`
+			Every string `json:"every"`
+		} `json:"nextRestoreTest"`
+	}
+	if err := api.Decode(ds, &status, "status"); err != nil || status.NextRestoreTest == nil {
+		return RestoreTest{}, false
+	}
+	every, err := api.ParseCadence(status.NextRestoreTest.Every)
+	if err != nil || every <= 0 {
+		return RestoreTest{}, false
+	}
+	return RestoreTest{DataSet: name, Tier: status.NextRestoreTest.Tier, Every: every}, true
 }
 
 // restoredOf is what a DataSet's status.restores says of its newest finished restore test and its newest finished

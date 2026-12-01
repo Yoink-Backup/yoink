@@ -189,7 +189,7 @@ func TestTheSourcesAreTheDataSetsWithAnObjectPrefix(t *testing.T) {
 	// a data set whose restores ended: the coordinator keeps the newest in its status, oldest first
 	restored := dataSet("shop", "carts", map[string]any{"subjectRef": map[string]any{"apiVersion": "example.com/v1", "kind": "Database", "name": "carts"},
 		"procedureRef": map[string]any{"kind": "ClusterBackupProcedure", "name": "database"}})
-	restored.Object["status"] = map[string]any{"restores": []any{
+	restored.Object["status"] = map[string]any{"nextRestoreTest": map[string]any{"at": "2026-12-02T05:00:00Z", "tier": "t1", "every": "1d", "rule": int64(1), "select": "latest"}, "restores": []any{
 		map[string]any{"restore": "carts-test-1", "mode": "drill", "tier": "t1", "phase": "Failed", "finished": "2026-11-30T05:00:40Z"},
 		map[string]any{"restore": "carts-copy", "mode": "beside", "tier": "t1", "phase": "Succeeded", "finished": "2026-11-30T09:00:00Z", "seconds": int64(300), "dataAgeSeconds": int64(7200)},
 		map[string]any{"restore": "carts-test-2", "mode": "drill", "tier": "t1", "phase": "Succeeded", "finished": "2026-12-01T05:01:00Z", "seconds": int64(60), "dataAgeSeconds": int64(3600)},
@@ -201,7 +201,8 @@ func TestTheSourcesAreTheDataSetsWithAnObjectPrefix(t *testing.T) {
 			"procedureRef": map[string]any{"kind": "ClusterBackupProcedure", "name": "database"}}),
 		snapshots, unlisted, restored,
 	)
-	got, listed, restores, err := reader.Sources(context.Background(), readerAPI.Dynamic(client))
+	observed, err := reader.Sources(context.Background(), readerAPI.Dynamic(client))
+	got, listed, restores := observed.Sources, observed.Listed, observed.Restored
 	if err == nil || !strings.Contains(err.Error(), "logs/broken") {
 		t.Fatalf("the DataSet with a wrong interval is not named: %v", err)
 	}
@@ -219,6 +220,10 @@ func TestTheSourcesAreTheDataSetsWithAnObjectPrefix(t *testing.T) {
 		!restores[0].Finished.Equal(time.Date(2026, 12, 1, 5, 1, 0, 0, time.UTC)) || *restores[0].Seconds != 60 || *restores[0].DataAgeSeconds != 3600 ||
 		restores[1].Type != "restore" || !restores[1].Passed || *restores[1].Seconds != 300 {
 		t.Fatalf("the restores %+v", restores)
+	}
+	// and how often its restore test is due, by the tier rule the scheduler runs for it
+	if want := (reader.RestoreTest{DataSet: "shop/carts", Tier: "t1", Every: 24 * time.Hour}); len(observed.RestoreTests) != 1 || observed.RestoreTests[0] != want {
+		t.Fatalf("the restore tests %+v, want %+v", observed.RestoreTests, want)
 	}
 }
 

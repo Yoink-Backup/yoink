@@ -574,3 +574,15 @@ func TestADrillThatLeftACopyIsNotPruned(t *testing.T) {
 		t.Fatalf("kept %v", names)
 	}
 }
+
+// When two rules' next slots fall together, the next restore test is the more frequent rule's: the cadence the
+// DataSet's status names is the one its restore tests are expected at, whichever rule the tier lists first.
+func TestTheNextRestoreTestOfRulesDueTogetherIsTheMoreFrequentRules(t *testing.T) {
+	// Monday 7 December 2026 starts a day's slot and a week's
+	now := time.Date(2026, 12, 6, 13, 0, 0, 0, time.UTC)
+	rules := []tierTest{{Every: "7d", Select: []string{"latest"}}, {Every: "1d", Select: []string{"latest"}}}
+	next := nextTest(now, "t1", rules, "sha256:aa")
+	if next == nil || !next.At.Time.Equal(time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)) || next.Every != "1d" || next.Rule != 2 {
+		t.Fatalf("the next restore test: %+v", next)
+	}
+}
