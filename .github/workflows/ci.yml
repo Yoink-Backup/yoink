@@ -48,7 +48,7 @@ jobs:
         run: go tool staticcheck ./...
       - name: the CRDs take every object of the base's (cmd/crd-compat)
         if: matrix.check == 'crd-compat'
-        run: go run ./cmd/crd-compat --base ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: go run ./cmd/crd-compat --base "${{ github.event.pull_request.base.sha || github.event.before }}" --default-branch "${{ github.event.repository.default_branch }}"
       - name: unit tests with the race detector
         if: matrix.check == 'unit'
         env:
