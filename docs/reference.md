@@ -655,7 +655,7 @@ Each DataSet links to the cluster that owns it under `/clusters/<name>/`. The cl
 
 `yoink web --cluster <name>` serves the local cluster's backup status at `/` and the same view as JSON at
 `GET /api/v1/status`. The data set list shows each procedure-bound DataSet's tier, its newest backup and restore test,
-and its next ones. Restore history lists retained Restore requests with their steps, times and record keys. All times on the page are UTC.
+and its next ones. Restore history lists retained Restore requests with their steps and times; a data set's page lists its newest finished restores from the [records](#restore-records) its status keeps after their Restores are deleted. All times on the page are UTC.
 
 The Yoink! Ribbon Lift mark shows a cobalt magpie lifting a gold cassette by its tape on warm ivory (`#FFF5DF`).
 The activity board shows running backups, restore tests and restores with their reported phase, step and elapsed time.
@@ -1326,8 +1326,7 @@ coordinator then runs one Job per action in the namespace for external points:
 | Where | What it records |
 | --- | --- |
 | The Restore's `status.external` | The restore's record: `point` (`id`, `created`, `location`), `copyName`, `copy` (`id`, `name`, `outputs`, `public`, `created`, `privateSince`), `exposedSeconds`, `isolation: provider`, `credentialAgeSeconds`, `released`, `releaseAttempts`, `releaseTried` and `unreleased` (why a copy may still exist) |
-| The journal | The record of every finished restore, which outlives the Restore: one ConfigMap per data set (`yoink-external-restores-<digest of namespace/name>`, annotated `yoink-backup.org/data-set`, key `restores.json.gz`) with the newest 500 records, each with the Restore's name and UID, the mode, who asked (`requestedBy`, or the tier rule in `schedule`) and why, when it started and finished, how it ended (`phase`, `class`, `message`) and the whole `status.external`. A Restore reports its end only after its record is written |
-| The DataSet's `status.external.restores` | The newest 10 of those records in short (`restore`, `mode`, `requestedBy`, `finished`, `phase`, `point`, `copy`, `exposedSeconds`, `released`, `unreleased`), which the console lists on the data set's page under **Restores of these points** |
+| The journal and the DataSet's `status.restores` | The [restore's record](#restore-records), which outlives the Restore, with the whole `status.external`; the DataSet's status shows `copy`, `exposedSeconds`, `released` and `unreleased` of it, which the console lists on the data set's page under **Restores of these points** |
 | The Restore's steps | `list`, `restore`, `verify` and `release`, each with its state and message; the Jobs stay for an hour with their steps' logs |
 | The DataSet's condition `ExternalCopyUnreleased` | True while a Restore of its points left a copy that is not released, with the Restores' names; `yoink_external_copies_unreleased{dataset}` counts them |
 | The policy's condition `RestoreCredentialFresh` | False while the restore credential is missing or older than `restoreMaxAge`; `yoink_external_restore_credential_age_seconds{source}` is its age |
@@ -1352,8 +1351,8 @@ stays, request a Restore with `mode: beside` and a reason.
 
 The record says `isolation: provider`, since the platform's isolation check cannot run inside a copy its maker
 hosts, and the outcome says that an external point has no capture to compare the copy with: verify shows that the
-copy reads, not that it equals something sealed. The record lies in the journal, which the coordinator writes with
-its own role, so it needs no grant from the broker; no restore writes a record object into a repository.
+copy reads, not that it equals something sealed. The record lies in the journal like every restore's, which the
+coordinator writes with its own role, so it needs no grant from the broker.
 
 !!! warning
     A copy whose ID the platform does not know is never released by guesswork. When a restore Job ends without its
@@ -1602,6 +1601,21 @@ a rollout's health check can require a recent pass.
   `apiVersion`, `kind` and `name`). A point an earlier registration took, before the store and its DataSet were
   deleted and recreated, restores into the recreated store, and the Restore records that registration's DataSet UID
   in `status.pointDataSetUID`; a point of another store is refused (`InvalidDeclaration`, naming both). Selecting the oldest retained point, and modes other than `drill`, follow.
+- <a id="restore-records"></a>**Restore records.** Every Restore leaves a record that outlives it, whatever its
+  mode (a restore test, a separate copy, an `into`, also as a switchover's data step) and whoever made its point.
+  When a Restore ends, the coordinator writes the record into the journal and only then reports the end in the
+  Restore's status: one ConfigMap per data set (`yoink-restores-<digest of namespace/name>`, labelled
+  `yoink-backup.org/component: restore-records`, annotated `yoink-backup.org/data-set`, key `restores.json.gz`) with
+  the newest 500 records, oldest first. A record holds the Restore's `restore` name and `uid`, `namespace`,
+  `dataSet` and `mode`; who asked (`requestedBy`, or the tier rule in `schedule`) and the `reason`; the `tier` its
+  times are held to (the rule's, else the data set's); `started` (the request) and `finished`, `seconds` between
+  them, and `dataAgeSeconds`, from the point's time to the request, which is what a restore at that moment loses;
+  how it ended (`phase`, and `class` and `message` of its outcome); the `point` and the `backup` run it lies in; the
+  `target` store a separate copy made or an `into` wrote; and for an external point the whole `status.external`.
+  The DataSet's `status.restores` shows the newest 10 in short (`restore`, `mode`, `requestedBy`, `reason`, `tier`,
+  `finished`, `phase`, `point`, `seconds`, `dataAgeSeconds`, `copy`) and, when they are older than those, the newest
+  restore test and the newest restore a person asked for; the console lists them on the data set's page under
+  **Finished restores**. No restore writes a record object into a repository.
 - **Runtime files.** A runtime may add `files` to its image for every step that runs it (`mountPath`, `items`: each
   file's name and content, at most 64), mounted read-only and executable from the step's plan ConfigMap; the step runs
   only when they match its frozen document byte for byte. The mount path is absolute, outside the step runner's

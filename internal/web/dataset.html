@@ -40,6 +40,7 @@
 </dl></section>
 </div>
 {{template "dataset-storage" $d.StorageView}}
+{{template "dataset-finished" (dict "Restores" $d.Finished "External" false)}}
 {{with .Restore}}<section class="card" id="restore" aria-labelledby="restore-title"><h2 id="restore-title">Restore</h2>
 <p class="hint">Each opens its form, where you pick the recovery point.</p>{{template "restore-choices" .}}</section>{{end}}{{end}}{{end}}
 
@@ -56,14 +57,19 @@
 {{if .RemovedEarly}}<dt>Removed early</dt><dd><span class="badge warn">{{.RemovedEarly}}</span><small class="reason">left the listing before the time their maker said they expire</small></dd>{{end}}
 <dt>Last listed</dt><dd>{{with .LastListed}}{{template "ago" .}}{{else}}<span class="gap-inline">Never</span>{{end}}{{with .ListError}}<p class="refused warn tone-text">The newest listing failed: {{.}}</p>{{end}}</dd>
 </dl>
-{{if .Restores}}<h3 id="external-restores">Restores of these points</h3>
-<p class="hint">The newest finished restores, kept here after their Restores are deleted; the platform's journal keeps every record.</p>
-<div class="table-wrap"><table class="records"><thead><tr><th scope="col">Finished</th><th scope="col">Restore</th><th scope="col">Asked by</th><th scope="col">Point</th><th scope="col">Outcome</th><th scope="col">Copy</th></tr></thead><tbody>
-{{range .Restores}}<tr><td>{{with .Finished}}{{template "when" .}}{{end}}</td><td><code>{{.Restore}}</code><small class="reason">{{if eq .Mode "beside"}}separate copy{{else}}restore test{{end}}</small></td>
-<td>{{with .RequestedBy}}{{.}}{{else}}a tier's rule{{end}}</td><td><code>{{.Point}}</code></td>
+{{end}}{{template "dataset-finished" (dict "Restores" .Finished "External" true)}}</section>{{end}}
+
+{{/* The newest finished restores of the data set, from the records its status keeps after their Restores are gone:
+     in the card of an External data set's points, and as a card of its own below a Sealed one's. */}}
+{{define "dataset-finished"}}{{if .Restores}}{{if .External}}<h3 id="finished-restores">Restores of these points</h3>{{else}}<section class="card" id="finished-restores" aria-labelledby="finished-title"><h2 id="finished-title">Finished restores</h2>{{end}}
+<p class="hint">The newest finished restore tests and restores, kept here after their Restores are deleted; the platform's journal keeps every record.</p>
+<div class="table-wrap"><table class="records"><thead><tr><th scope="col">Finished</th><th scope="col">Restore</th><th scope="col">Asked by</th><th scope="col">Point</th><th scope="col">Outcome</th><th scope="col">Took</th>{{if .External}}<th scope="col">Copy</th>{{else}}<th scope="col">Data age</th>{{end}}</tr></thead><tbody>
+{{range .Restores}}<tr><td>{{with .Finished}}{{template "when" .}}{{end}}</td><td><code>{{.Restore}}</code><small class="reason">{{if eq .Mode "beside"}}separate copy{{with .Copy}}{{if not $.External}} <code>{{.}}</code>{{end}}{{end}}{{else if eq .Mode "into"}}restore into a store{{else}}restore test{{end}}</small></td>
+<td>{{with .RequestedBy}}{{.}}{{else}}a tier's rule{{end}}{{with .Reason}}<small class="reason">{{.}}</small>{{end}}</td><td><code>{{.Point}}</code></td>
 <td>{{if eq .Phase "Succeeded"}}Succeeded{{else}}<span class="badge warn">{{.Phase}}</span>{{end}}</td>
-<td>{{if .Unreleased}}<span class="badge warn">Not released</span><small class="reason">{{.Unreleased}}</small>{{else if .Released}}removed{{else if .Copy}}<code>{{.Copy}}</code> stays at the points' maker{{else}}none made{{end}}{{with .ExposedSeconds}}<small class="reason">reachable publicly for at most {{.}} s</small>{{end}}</td></tr>
-{{end}}</tbody></table></div>{{end}}{{end}}</section>{{end}}
+<td>{{with .Seconds}}{{seconds .}}{{end}}</td>
+{{if $.External}}<td>{{if .Unreleased}}<span class="badge warn">Not released</span><small class="reason">{{.Unreleased}}</small>{{else if .Released}}removed{{else if .Copy}}<code>{{.Copy}}</code> stays at the points' maker{{else}}none made{{end}}{{with .ExposedSeconds}}<small class="reason">reachable publicly for at most {{.}} s</small>{{end}}</td>{{else}}<td>{{with .DataAgeSeconds}}{{seconds .}}{{end}}</td>{{end}}</tr>
+{{end}}</tbody></table></div>{{if not .External}}</section>{{end}}{{end}}{{end}}
 
 {{/* What the repositories hold of the data set, per site and repository, and the storage quotas that apply to it with
      the one that binds. */}}

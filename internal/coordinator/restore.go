@@ -1217,7 +1217,8 @@ func stepJobs(uid string, steps []api.Step) []string {
 	return jobs
 }
 
-// finishRestore removes the private target and the run volume and writes the Restore's outcome.
+// finishRestore removes the private target and the run volume, writes the restore's record into the journal and then
+// the Restore's outcome.
 func (r *Runner) finishRestore(ctx context.Context, restore *unstructured.Unstructured, status restoreStatus, cause error) error {
 	ns, uid := restore.GetNamespace(), string(restore.GetUID())
 	if cause != nil && status.cause() != cause.Error() {
@@ -1282,6 +1283,10 @@ func (r *Runner) finishRestore(ctx context.Context, restore *unstructured.Unstru
 	default:
 		status.Phase = api.Succeeded
 		status.outcome(metav1.ConditionTrue, "Verified", "restored and verified in a private target, which was removed", restore.GetGeneration(), r.Now())
+	}
+	// the record first: a Restore that says it ended has its record in the journal
+	if err := r.recordRestore(ctx, restore, requestOf(restore), status); err != nil {
+		return err
 	}
 	return r.writeRestore(ctx, restore, status)
 }
