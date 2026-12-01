@@ -225,12 +225,17 @@ func (c *cluster) audit(since time.Time) []auditEvent {
 		if err := json.Unmarshal(sc.Bytes(), &e); err != nil {
 			c.l.t.Fatalf("%s's audit log: %v", c.name, err)
 		}
-		if e.succeeded() && !e.StageTimestamp.Before(since) {
+		if e.succeeded() {
 			events = append(events, e)
 		}
 	}
 	slices.SortStableFunc(events, func(a, b auditEvent) int { return a.StageTimestamp.Compare(b.StageTimestamp) })
-	return events
+	return writtenSince(events, since)
+}
+
+// writtenSince are the writes at or after the time.
+func writtenSince(events []auditEvent, since time.Time) []auditEvent {
+	return slices.DeleteFunc(slices.Clone(events), func(e auditEvent) bool { return e.StageTimestamp.Before(since) })
 }
 
 // ---- Argo CD ----

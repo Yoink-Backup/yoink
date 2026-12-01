@@ -212,7 +212,8 @@ func TestAFreshSwitchoverFillsATargetItsOwnArgoCDBuiltWithoutFightingIt(t *testi
 	}
 	failOn(t, "the run",
 		untouchedStamps(target, j.ID, started),
-		noFights(target, started),
+		// the target's own Argo CD may still be building it while the run's provision waits for it
+		noFights(target, provisioned(j)),
 		noFights(source, started),
 		untouchedBy(source, runUser, started),
 		managersClean(source),
