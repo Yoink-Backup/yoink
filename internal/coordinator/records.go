@@ -6,8 +6,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	core "k8s.io/api/core/v1"
@@ -123,28 +125,80 @@ func (r *Runner) recordRestore(ctx context.Context, restore *unstructured.Unstru
 	if spec.DataSetRef.Name == "" {
 		return nil
 	}
-	tier, err := r.restoreTier(ctx, restore)
+	tier, err := r.dataSetTier(ctx, restore.GetNamespace(), spec.DataSetRef.Name)
 	if err != nil {
 		return fmt.Errorf("the restore's tier: %w", err)
 	}
-	records, err := r.keepRecord(ctx, r.recordOf(restore, spec, status, tier))
+	return r.keepAndShow(ctx, restore.GetNamespace(), spec.DataSetRef.Name, recordOf(restore, spec, status, tier, r.Now()))
+}
+
+// keepAndShow writes records of one data set's finished Restores into the journal and the newest into its status.
+func (r *Runner) keepAndShow(ctx context.Context, namespace, dataSet string, add ...RestoreRecord) error {
+	records, err := r.keepRecords(ctx, namespace, dataSet, add...)
 	if err != nil {
 		return fmt.Errorf("the restore's record in the journal: %w", err)
 	}
-	if err := r.showRestores(ctx, restore.GetNamespace(), spec.DataSetRef.Name, records); err != nil {
+	if err := r.showRestores(ctx, namespace, dataSet, records); err != nil {
 		return fmt.Errorf("the restore's record in the DataSet's status: %w", err)
 	}
 	return nil
 }
 
-// restoreTier is the tier a Restore's times are held to: the tier of the rule that scheduled it, else its data set's
-// as the enrollment records it; "" for a data set without one or one that is gone.
-func (r *Runner) restoreTier(ctx context.Context, restore *unstructured.Unstructured) (string, error) {
-	if tier, _, _ := unstructured.NestedString(restore.Object, "spec", "schedule", "tier"); tier != "" {
-		return tier, nil
+// RecordFinished writes the record of every finished Restore that has none: one that ended before the coordinator
+// kept records of every restore. Each gets the time its outcome was recorded as its end and joins its data set's
+// records in the order they ended, so the DataSets' status and the restore series say how the newest restores went
+// without waiting for the next one. Every Restore that ends later is recorded as it ends, so once the records of all
+// the given Restores are written the Runner does not look again.
+func (r *Runner) RecordFinished(ctx context.Context, restores []unstructured.Unstructured) error {
+	if r.recorded {
+		return nil
 	}
-	name, _, _ := unstructured.NestedString(restore.Object, "spec", "dataSetRef", "name")
-	ds, err := r.Platform.Resource(BoundSets).Namespace(restore.GetNamespace()).Get(ctx, name, metav1.GetOptions{})
+	type dataSet struct{ namespace, name string }
+	finished := map[dataSet][]*unstructured.Unstructured{}
+	for i := range restores {
+		restore := &restores[i]
+		spec := requestOf(restore)
+		if phase, _, _ := unstructured.NestedString(restore.Object, "status", "phase"); spec.DataSetRef.Name != "" && api.RestoreFinished(phase) {
+			k := dataSet{restore.GetNamespace(), spec.DataSetRef.Name}
+			finished[k] = append(finished[k], restore)
+		}
+	}
+	var errs []error
+	for ds, ended := range finished {
+		have, err := RestoreRecords(ctx, r.Kube, r.Journal, ds.namespace, ds.name)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		tier, err := r.dataSetTier(ctx, ds.namespace, ds.name)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		var add []RestoreRecord
+		for _, restore := range ended {
+			var status restoreStatus
+			if slices.ContainsFunc(have, func(rec RestoreRecord) bool { return rec.UID == string(restore.GetUID()) }) || api.Decode(restore.Object, &status, "status") != nil {
+				continue
+			}
+			at := restore.GetCreationTimestamp().Time
+			if c := meta.FindStatusCondition(status.Conditions, Succeeded); c != nil && !c.LastTransitionTime.IsZero() {
+				at = c.LastTransitionTime.Time
+			}
+			add = append(add, recordOf(restore, requestOf(restore), status, tier, at))
+		}
+		if len(add) > 0 {
+			errs = append(errs, r.keepAndShow(ctx, ds.namespace, ds.name, add...))
+		}
+	}
+	err := errors.Join(errs...)
+	r.recorded = err == nil
+	return err
+}
+
+// dataSetTier is a data set's tier as the enrollment records it; "" for a data set without one or one that is gone.
+func (r *Runner) dataSetTier(ctx context.Context, namespace, name string) (string, error) {
+	ds, err := r.Platform.Resource(BoundSets).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return "", nil
 	}
@@ -155,9 +209,12 @@ func (r *Runner) restoreTier(ctx context.Context, restore *unstructured.Unstruct
 	return tier, nil
 }
 
-// recordOf is the record of a Restore that ends now with the given status.
-func (r *Runner) recordOf(restore *unstructured.Unstructured, spec restoreSpec, status restoreStatus, tier string) RestoreRecord {
-	now := r.Now()
+// recordOf is the record of a Restore that ended at the given time with the given status. Its tier is the tier of
+// the rule that scheduled it, else its data set's.
+func recordOf(restore *unstructured.Unstructured, spec restoreSpec, status restoreStatus, tier string, now time.Time) RestoreRecord {
+	if scheduled, _, _ := unstructured.NestedString(restore.Object, "spec", "schedule", "tier"); scheduled != "" {
+		tier = scheduled
+	}
 	record := RestoreRecord{Restore: restore.GetName(), UID: string(restore.GetUID()), Namespace: restore.GetNamespace(), DataSet: spec.DataSetRef.Name,
 		Mode: spec.Mode, RequestedBy: spec.Authorization.RequestedBy, Reason: spec.Reason, Tier: tier, Finished: stamp(now), Phase: status.Phase,
 		Point: spec.RecoveryPointRef.ID, Backup: status.Backup, Target: status.Target}
@@ -198,11 +255,12 @@ func (r *Runner) recordOf(restore *unstructured.Unstructured, spec restoreSpec, 
 	return record
 }
 
-// keepRecord writes a finished Restore's record into its data set's ConfigMap in the journal: once per Restore, by
-// its UID, keeping the newest maxRestoreRecords. It returns the data set's records, oldest first.
-func (r *Runner) keepRecord(ctx context.Context, record RestoreRecord) ([]RestoreRecord, error) {
+// keepRecords writes finished Restores' records into their data set's ConfigMap in the journal: each once, by its
+// Restore's UID, in the order the restores ended, keeping the newest maxRestoreRecords. It returns the data set's
+// records, oldest first.
+func (r *Runner) keepRecords(ctx context.Context, namespace, dataSet string, add ...RestoreRecord) ([]RestoreRecord, error) {
 	maps := r.Kube.CoreV1().ConfigMaps(r.Journal)
-	name := RestoreRecordsName(record.Namespace, record.DataSet)
+	name := RestoreRecordsName(namespace, dataSet)
 	cm, err := maps.Get(ctx, name, metav1.GetOptions{})
 	missing := apierrors.IsNotFound(err)
 	if err != nil && !missing {
@@ -210,13 +268,20 @@ func (r *Runner) keepRecord(ctx context.Context, record RestoreRecord) ([]Restor
 	}
 	var records []RestoreRecord
 	if !missing {
-		// records that do not read back are not worth losing this one for
+		// records that do not read back are not worth losing these for
 		records, _ = unpackRecords(cm.BinaryData[restoreRecordsKey])
 	}
-	if slices.ContainsFunc(records, func(have RestoreRecord) bool { return have.UID == record.UID }) {
+	before := len(records)
+	for _, record := range add {
+		if !slices.ContainsFunc(records, func(have RestoreRecord) bool { return have.UID == record.UID }) {
+			records = append(records, record)
+		}
+	}
+	if len(records) == before {
 		return records, nil
 	}
-	records = append(records, record)
+	// a record of a restore that ended earlier than the newest kept one takes its place among them
+	slices.SortStableFunc(records, func(a, b RestoreRecord) int { return strings.Compare(a.Finished, b.Finished) })
 	if len(records) > maxRestoreRecords {
 		records = records[len(records)-maxRestoreRecords:]
 	}
@@ -227,7 +292,7 @@ func (r *Runner) keepRecord(ctx context.Context, record RestoreRecord) ([]Restor
 	if missing {
 		_, err = maps.Create(ctx, &core.ConfigMap{
 			ObjectMeta: metav1.ObjectMeta{Namespace: r.Journal, Name: name, Labels: map[string]string{api.Key("component"): "restore-records"},
-				Annotations: map[string]string{api.Key("data-set"): record.Namespace + "/" + record.DataSet}},
+				Annotations: map[string]string{api.Key("data-set"): namespace + "/" + dataSet}},
 			BinaryData: map[string][]byte{restoreRecordsKey: packed},
 		}, metav1.CreateOptions{})
 		return records, err
