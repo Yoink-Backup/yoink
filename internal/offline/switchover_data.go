@@ -19,6 +19,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/api"
 	v1alpha2 "github.com/Yoink-Backup/yoink/internal/api/v1alpha2"
 	"github.com/Yoink-Backup/yoink/internal/flagset"
+	"github.com/Yoink-Backup/yoink/internal/kubeapi"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/switchover"
@@ -297,7 +298,7 @@ func (r *SwitchoverSteps) client(keys map[string]string) (dynamic.Interface, err
 	if r.Dynamic != nil {
 		return r.Dynamic(keys)
 	}
-	cfg, err := switchover.RESTConfig(keys)
+	cfg, err := kubeapi.RESTConfig(keys)
 	if err != nil {
 		return nil, err
 	}

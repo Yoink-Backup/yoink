@@ -117,7 +117,9 @@ spec:
         TIMEOUT = 60
         SUMMARY = Path("/work/out/summary.json")
         RECORD = Path("/work/record.json")
-        NOT_FOUND, CONFLICT = 404, 409
+        UNAUTHORIZED, NOT_FOUND, CONFLICT = 401, 404, 409
+        # how long a step waits after a 401 for the switchover to renew an expiring token, and how often it looks
+        RENEWAL_WAIT, RENEWAL_POLL = 180, 1.0
 
 
         class APIError(Exception):
@@ -151,11 +153,34 @@ spec:
                 return base + (f"/{quote(name, safe='')}" if name else "")
 
 
+        class Token:
+            """A binding's bearer token: its file, read again for every request, since the switchover renews the token of a
+            binding given as a kubeconfig while a step runs, and writes the key expires beside it then; or a fixed value."""
+
+            def __init__(self, value: str = "", path: Path | None = None) -> None:
+                self.value, self.path = value, path
+
+            def current(self) -> str:
+                return self.path.read_text(encoding="utf-8").strip() if self.path else self.value
+
+            def renewed(self, refused: str) -> bool:
+                """After a 401: whether a renewed token replaced the refused one, waiting up to RENEWAL_WAIT seconds for it
+                when the binding's token expires (the key expires beside it); a token that does not expire is not renewed."""
+                if self.path is None or not (self.path.parent / "expires").is_file():
+                    return False
+                deadline = time.monotonic() + RENEWAL_WAIT
+                while self.current() == refused:
+                    if time.monotonic() > deadline:
+                        return False
+                    time.sleep(RENEWAL_POLL)
+                return True
+
+
         class API:
             """A Kubernetes API server, signed in to with a bearer token."""
 
-            def __init__(self, server: str, token: str, ca_file: str | None) -> None:
-                self.server, self.token = server.rstrip("/"), token
+            def __init__(self, server: str, token: str | Token, ca_file: str | None) -> None:
+                self.server, self.token = server.rstrip("/"), token if isinstance(token, Token) else Token(token)
                 self.context = ssl.create_default_context(cafile=ca_file) if ca_file else ssl.create_default_context()
                 self.resources: list[Resource] | None = None
 
@@ -164,26 +189,31 @@ spec:
                 """The API server of a binding's directory: the files server, token and optionally ca.crt."""
                 d = Path(directory)
                 server = (d / "server").read_text(encoding="utf-8").strip()
-                token = (d / "token").read_text(encoding="utf-8").strip()
                 ca = d / "ca.crt"
-                return cls(server, token, str(ca) if ca.is_file() else None)
+                return cls(server, Token(path=d / "token"), str(ca) if ca.is_file() else None)
 
             def request(self, method: str, path: str, body: Any = None, content_type: str = "application/json") -> Any:
                 data = json.dumps(body).encode() if body is not None else None
-                headers = {"Authorization": f"Bearer {self.token}", "Accept": "application/json"}
-                if data is not None:
-                    headers["Content-Type"] = content_type
-                req = urllib.request.Request(self.server + path, data=data, headers=headers, method=method)
-                try:
-                    with urllib.request.urlopen(req, timeout=TIMEOUT, context=self.context) as answer:
-                        return json.loads(answer.read() or b"{}")
-                except urllib.error.HTTPError as e:
-                    # the answer's message only: it names the object and the reason, never the object's data
+                token, renewed = self.token.current(), False
+                while True:
+                    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+                    if data is not None:
+                        headers["Content-Type"] = content_type
+                    req = urllib.request.Request(self.server + path, data=data, headers=headers, method=method)
                     try:
-                        reason = json.loads(e.read()).get("message", e.reason)
-                    except ValueError:
-                        reason = str(e.reason)
-                    raise APIError(e.code, reason) from None
+                        with urllib.request.urlopen(req, timeout=TIMEOUT, context=self.context) as answer:
+                            return json.loads(answer.read() or b"{}")
+                    except urllib.error.HTTPError as e:
+                        if e.code == UNAUTHORIZED and not renewed and self.token.renewed(token):
+                            # the token expired while the step ran: once more with the renewed one
+                            token, renewed = self.token.current(), True
+                            continue
+                        # the answer's message only: it names the object and the reason, never the object's data
+                        try:
+                            reason = json.loads(e.read()).get("message", e.reason)
+                        except ValueError:
+                            reason = str(e.reason)
+                        raise APIError(e.code, reason) from None
 
             def get(self, path: str) -> Any:
                 return self.request("GET", path)

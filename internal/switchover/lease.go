@@ -10,14 +10,15 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
+
+	"github.com/Yoink-Backup/yoink/internal/kubeapi"
 )
 
 // LeaseName is the Lease that holds a cluster for one switchover run.
 const LeaseName = "yoink-switchover"
 
 // KubernetesLease holds a cluster for a run with a coordination.k8s.io Lease in Namespace, signed in with the
-// person's binding (the keys server, token and ca.crt): a second run finds it and is told who holds it.
+// person's binding (of the format kubernetes-api): a second run finds it and is told who holds it.
 type KubernetesLease struct {
 	Namespace string
 	Now       func() time.Time
@@ -28,14 +29,9 @@ func client(binding string) (kubernetes.Interface, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg := &rest.Config{
-		Host:            strings.TrimSpace(string(keys["server"])),
-		BearerToken:     strings.TrimSpace(string(keys["token"])),
-		TLSClientConfig: rest.TLSClientConfig{CAData: keys["ca.crt"]},
-		Timeout:         30 * time.Second,
-	}
-	if cfg.Host == "" {
-		return nil, fmt.Errorf("the binding %s names no server", binding)
+	cfg, err := kubeapi.RESTConfig(stringKeys(keys))
+	if err != nil {
+		return nil, fmt.Errorf("the binding %s: %w", binding, err)
 	}
 	return kubernetes.NewForConfig(cfg)
 }
@@ -87,18 +83,4 @@ func (l KubernetesLease) Release(ctx context.Context, binding, runID string) err
 		return nil
 	}
 	return c.CoordinationV1().Leases(l.Namespace).Delete(ctx, LeaseName, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &live.UID}})
-}
-
-// RESTConfig is a client configuration for a binding's keys: server, token and ca.crt.
-func RESTConfig(keys map[string]string) (*rest.Config, error) {
-	cfg := &rest.Config{
-		Host:            strings.TrimSpace(keys["server"]),
-		BearerToken:     strings.TrimSpace(keys["token"]),
-		TLSClientConfig: rest.TLSClientConfig{CAData: []byte(keys["ca.crt"])},
-		Timeout:         30 * time.Second,
-	}
-	if cfg.Host == "" {
-		return nil, fmt.Errorf("the binding names no server")
-	}
-	return cfg, nil
 }

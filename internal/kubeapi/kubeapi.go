@@ -1,0 +1,373 @@
+// Package kubeapi signs in to the Kubernetes API server of a binding of the format kubernetes-api. The binding is
+// either static, the keys server, token and ca.crt, or the key kubeconfig: a kubeconfig whose current context's user is
+// an exec credential plugin (client.authentication.k8s.io), such as an OIDC login, whose tokens may last minutes while a
+// run lasts hours.
+//
+// The program's own clients (RESTConfig) take a kubeconfig's token from the plugin as client-go's exec provider does:
+// cached, taken again when it expires and after a 401, and also ahead of its expiry, and they repeat a request the
+// server refused with 401 once with the new token. A step in a container or in a cluster cannot run the person's plugin:
+// it gets StepKeys, the static keys with the token of the moment and the key expires, and Keep rewrites them before the
+// token expires for as long as the step runs. One token cache per kubeconfig serves all of them, so the plugin runs
+// once per token, not once per client.
+package kubeapi
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/term"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+)
+
+// Format is the binding format of a Kubernetes API, which a switchover plan's API bindings have.
+const Format = "kubernetes-api"
+
+// The keys of a binding of the format kubernetes-api.
+const (
+	ServerKey     = "server"
+	TokenKey      = "token"
+	CAKey         = "ca.crt"
+	KubeconfigKey = "kubeconfig"
+	// ExpiresKey is when the token of a step's keys expires (RFC 3339); only a kubeconfig's StepKeys carry it, and a
+	// reader that is refused with 401 waits for a new token then.
+	ExpiresKey = "expires"
+)
+
+const (
+	// timeout bounds a request of the program's clients.
+	timeout = 30 * time.Second
+	// maxMargin is how long before a token's expiry at most the next one is taken; a third of its lifetime when
+	// shorter.
+	maxMargin = 2 * time.Minute
+	// retryEvery is how often a plugin runs again that handed out the same token, or failed, while the cached one
+	// still lasts.
+	retryEvery = 5 * time.Second
+	// pluginTimeout bounds one run of the plugin, an interactive sign-in included.
+	pluginTimeout = 5 * time.Minute
+)
+
+// Refreshing tells whether a binding's keys are a kubeconfig, whose token changes while a run lasts.
+func Refreshing(keys map[string]string) bool {
+	return strings.TrimSpace(keys[KubeconfigKey]) != ""
+}
+
+// RESTConfig is a client configuration for a binding's keys: the static server, token and ca.crt, or the kubeconfig's
+// current context, whose exec plugin's token is taken again before it expires and after a 401.
+func RESTConfig(keys map[string]string) (*rest.Config, error) {
+	if !Refreshing(keys) {
+		cfg := &rest.Config{
+			Host:            strings.TrimSpace(keys[ServerKey]),
+			BearerToken:     strings.TrimSpace(keys[TokenKey]),
+			TLSClientConfig: rest.TLSClientConfig{CAData: []byte(keys[CAKey])},
+			Timeout:         timeout,
+		}
+		if cfg.Host == "" {
+			return nil, errors.New("the binding names no server")
+		}
+		return cfg, nil
+	}
+	c, err := credentialOf(keys[KubeconfigKey])
+	if err != nil {
+		return nil, err
+	}
+	cfg := rest.CopyConfig(c.cfg)
+	if c.exec != nil {
+		cfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper { return &bearer{c: c, next: rt} }
+	}
+	return cfg, nil
+}
+
+// StepKeys are a binding's keys as a step receives them: static keys as they are; for a kubeconfig the keys server,
+// ca.crt and token, with the token valid now, and expires when it expires.
+func StepKeys(ctx context.Context, keys map[string]string) (map[string]string, error) {
+	if !Refreshing(keys) {
+		return keys, nil
+	}
+	c, err := credentialOf(keys[KubeconfigKey])
+	if err != nil {
+		return nil, err
+	}
+	return c.stepKeys(ctx)
+}
+
+// Keep hands write a kubeconfig binding's StepKeys each time its token changes, until ctx ends: a step's files or
+// Secret, so that a step that outlives a token goes on with the next. A static binding's keys never change, and Keep
+// returns at once. What fails on the way is told to warn and tried again.
+func Keep(ctx context.Context, keys map[string]string, warn io.Writer, write func(map[string]string) error) {
+	if !Refreshing(keys) {
+		return
+	}
+	c, err := credentialOf(keys[KubeconfigKey])
+	if err != nil {
+		fmt.Fprintf(warn, "the binding's token is not renewed: %v\n", err)
+		return
+	}
+	if c.exec == nil {
+		return
+	}
+	last := ""
+	if current, err := c.stepKeys(ctx); err == nil {
+		last = current[TokenKey]
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(c.wait()):
+		}
+		current, err := c.stepKeys(ctx)
+		if err != nil {
+			if ctx.Err() == nil {
+				fmt.Fprintf(warn, "the binding's token is not renewed: %v\n", err)
+			}
+			continue
+		}
+		if current[TokenKey] == last {
+			continue
+		}
+		if err := write(current); err != nil {
+			fmt.Fprintf(warn, "the binding's renewed token is not handed on: %v\n", err)
+			continue
+		}
+		last = current[TokenKey]
+	}
+}
+
+// credential is a kubeconfig's sign-in: its client configuration, and for an exec plugin the token cache.
+type credential struct {
+	cfg    *rest.Config
+	server string
+	ca     []byte
+	exec   *clientcmdapi.ExecConfig
+
+	mu        sync.Mutex
+	token     string
+	expiry    time.Time // zero: the token does not expire
+	refreshAt time.Time // when the next token is taken, ahead of the expiry
+	retryAt   time.Time // when a plugin that handed out the same token or failed runs again
+	forcedAt  time.Time // when a 401 last made the plugin run
+}
+
+var (
+	credentialsMu sync.Mutex
+	credentials   = map[[sha256.Size]byte]*credential{}
+)
+
+// credentialOf is the one credential of a kubeconfig, whose token cache every client and step of the program share.
+func credentialOf(kubeconfig string) (*credential, error) {
+	sum := sha256.Sum256([]byte(kubeconfig))
+	credentialsMu.Lock()
+	defer credentialsMu.Unlock()
+	if c, ok := credentials[sum]; ok {
+		return c, nil
+	}
+	c, err := parse([]byte(kubeconfig))
+	if err != nil {
+		return nil, err
+	}
+	credentials[sum] = c
+	return c, nil
+}
+
+func parse(kubeconfig []byte) (*credential, error) {
+	raw, err := clientcmd.Load(kubeconfig)
+	if err != nil {
+		return nil, fmt.Errorf("the binding's kubeconfig: %w", err)
+	}
+	cfg, err := clientcmd.NewDefaultClientConfig(*raw, &clientcmd.ConfigOverrides{}).ClientConfig()
+	if err != nil {
+		return nil, fmt.Errorf("the binding's kubeconfig: %w", err)
+	}
+	cfg.Timeout = timeout
+	c := &credential{cfg: cfg, server: strings.TrimSpace(cfg.Host), ca: cfg.CAData}
+	if len(c.ca) == 0 && cfg.CAFile != "" {
+		if c.ca, err = os.ReadFile(cfg.CAFile); err != nil {
+			return nil, fmt.Errorf("the binding's kubeconfig: %w", err)
+		}
+	}
+	if cfg.ExecProvider != nil {
+		c.exec = cfg.ExecProvider
+		// the credential takes the plugin's tokens itself, so that the program's clients and its steps share them
+		cfg.ExecProvider = nil
+	}
+	return c, nil
+}
+
+// stepKeys are the static keys of the credential's token now.
+func (c *credential) stepKeys(ctx context.Context) (map[string]string, error) {
+	if c.server == "" {
+		return nil, errors.New("the binding's kubeconfig names no server")
+	}
+	keys := map[string]string{ServerKey: c.server, CAKey: string(c.ca)}
+	if c.exec == nil {
+		if c.cfg.BearerToken == "" {
+			return nil, errors.New("the binding's kubeconfig signs in with neither an exec plugin nor a token, which a step cannot use")
+		}
+		keys[TokenKey] = c.cfg.BearerToken
+		return keys, nil
+	}
+	token, expiry, err := c.current(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	keys[TokenKey] = token
+	if !expiry.IsZero() {
+		keys[ExpiresKey] = expiry.UTC().Format(time.RFC3339)
+	}
+	return keys, nil
+}
+
+// current is the cached token while it is not due, else the plugin's. With refused set (the token a 401 refused), the
+// plugin runs at once, unless the cache holds another token already or it ran for a 401 a moment ago.
+func (c *credential) current(ctx context.Context, refused string) (string, time.Time, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := time.Now()
+	switch {
+	case refused != "":
+		if c.token != refused || now.Sub(c.forcedAt) < time.Second {
+			return c.token, c.expiry, nil
+		}
+		c.forcedAt = now
+	case c.token == "":
+	case c.expiry.IsZero(), now.Before(c.refreshAt), now.Before(c.retryAt) && now.Before(c.expiry):
+		return c.token, c.expiry, nil
+	}
+	token, expiry, err := c.run(ctx)
+	if err != nil {
+		if c.token != "" && (c.expiry.IsZero() || now.Before(c.expiry)) {
+			c.retryAt = now.Add(retryEvery)
+			return c.token, c.expiry, nil
+		}
+		return "", time.Time{}, err
+	}
+	if token == c.token {
+		// a plugin that hands out its cached token until it expires: ask again shortly
+		c.retryAt = now.Add(retryEvery)
+		return c.token, c.expiry, nil
+	}
+	c.token, c.expiry, c.retryAt = token, expiry, time.Time{}
+	if !expiry.IsZero() {
+		c.refreshAt = expiry.Add(-min(expiry.Sub(now)/3, maxMargin))
+	}
+	return c.token, c.expiry, nil
+}
+
+// wait is how long Keep sleeps until the token may change: until it is due, at most a second.
+func (c *credential) wait() time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	next := c.refreshAt
+	if c.retryAt.After(next) {
+		next = c.retryAt
+	}
+	return min(max(time.Until(next), 50*time.Millisecond), time.Second)
+}
+
+// execCredential is the plugin's answer, of client.authentication.k8s.io/v1 or v1beta1.
+type execCredential struct {
+	APIVersion string `json:"apiVersion"`
+	Kind       string `json:"kind"`
+	Status     *struct {
+		Token                 string     `json:"token"`
+		ExpirationTimestamp   *time.Time `json:"expirationTimestamp"`
+		ClientCertificateData string     `json:"clientCertificateData"`
+	} `json:"status"`
+}
+
+// run runs the plugin as client-go runs it: its arguments and environment, KUBERNETES_EXEC_INFO, the terminal's stdin
+// when it may be interactive and there is one, and its standard error on the program's.
+func (c *credential) run(ctx context.Context) (string, time.Time, error) {
+	ctx, cancel := context.WithTimeout(ctx, pluginTimeout)
+	defer cancel()
+	interactive := c.exec.InteractiveMode != clientcmdapi.NeverExecInteractiveMode && term.IsTerminal(int(os.Stdin.Fd()))
+	if c.exec.InteractiveMode == clientcmdapi.AlwaysExecInteractiveMode && !interactive {
+		return "", time.Time{}, fmt.Errorf("the exec plugin %s needs a terminal", c.exec.Command)
+	}
+	spec := map[string]any{"interactive": interactive}
+	if c.exec.ProvideClusterInfo {
+		spec["cluster"] = map[string]any{"server": c.server, "certificate-authority-data": c.ca}
+	}
+	info, err := json.Marshal(map[string]any{"apiVersion": c.exec.APIVersion, "kind": "ExecCredential", "spec": spec})
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	cmd := exec.CommandContext(ctx, c.exec.Command, c.exec.Args...)
+	cmd.Env = os.Environ()
+	for _, e := range c.exec.Env {
+		cmd.Env = append(cmd.Env, e.Name+"="+e.Value)
+	}
+	cmd.Env = append(cmd.Env, "KUBERNETES_EXEC_INFO="+string(info))
+	if interactive {
+		cmd.Stdin = os.Stdin
+	}
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return "", time.Time{}, fmt.Errorf("the exec plugin %s: %w", c.exec.Command, err)
+	}
+	var cred execCredential
+	if err := json.Unmarshal(out.Bytes(), &cred); err != nil {
+		return "", time.Time{}, fmt.Errorf("the exec plugin %s wrote no ExecCredential: %w", c.exec.Command, err)
+	}
+	switch {
+	case cred.Kind != "ExecCredential" || cred.APIVersion != c.exec.APIVersion:
+		return "", time.Time{}, fmt.Errorf("the exec plugin %s wrote %s %s, not an ExecCredential of %s", c.exec.Command, cred.APIVersion, cred.Kind, c.exec.APIVersion)
+	case cred.Status == nil || cred.Status.Token == "" && cred.Status.ClientCertificateData != "":
+		return "", time.Time{}, fmt.Errorf("the exec plugin %s hands out a client certificate, not a token, which steps cannot use", c.exec.Command)
+	case cred.Status.Token == "":
+		return "", time.Time{}, fmt.Errorf("the exec plugin %s handed out no token", c.exec.Command)
+	}
+	var expiry time.Time
+	if cred.Status.ExpirationTimestamp != nil {
+		expiry = *cred.Status.ExpirationTimestamp
+	}
+	return cred.Status.Token, expiry, nil
+}
+
+// bearer signs a request in with the credential's token, and repeats one the server refused with 401 once with the
+// next token, when the plugin hands out another and the request's body can be sent again.
+type bearer struct {
+	c    *credential
+	next http.RoundTripper
+}
+
+func (b *bearer) RoundTrip(req *http.Request) (*http.Response, error) {
+	token, _, err := b.c.current(req.Context(), "")
+	if err != nil {
+		return nil, err
+	}
+	first := req.Clone(req.Context())
+	first.Header.Set("Authorization", "Bearer "+token)
+	resp, err := b.next.RoundTrip(first)
+	if err != nil || resp.StatusCode != http.StatusUnauthorized || req.Body != nil && req.GetBody == nil {
+		return resp, err
+	}
+	fresh, _, err := b.c.current(req.Context(), token)
+	if err != nil || fresh == token {
+		return resp, nil
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	again := req.Clone(req.Context())
+	if req.GetBody != nil {
+		if again.Body, err = req.GetBody(); err != nil {
+			return nil, err
+		}
+	}
+	again.Header.Set("Authorization", "Bearer "+fresh)
+	return b.next.RoundTrip(again)
+}

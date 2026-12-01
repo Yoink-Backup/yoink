@@ -12,6 +12,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 	v1alpha2 "github.com/Yoink-Backup/yoink/internal/api/v1alpha2"
+	"github.com/Yoink-Backup/yoink/internal/kubeapi"
 )
 
 // Record is the run's Switchover object: its journal without outputs marked secret, which the journal never holds.
@@ -83,7 +84,7 @@ type KubernetesRecords struct{}
 
 // Write creates the record or replaces the run's earlier one.
 func (KubernetesRecords) Write(ctx context.Context, keys map[string]string, r *v1alpha2.Switchover) error {
-	cfg, err := RESTConfig(keys)
+	cfg, err := kubeapi.RESTConfig(keys)
 	if err != nil {
 		return err
 	}

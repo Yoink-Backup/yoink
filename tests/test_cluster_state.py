@@ -1450,3 +1450,25 @@ def test_reconcile_brings_the_target_up_to_a_newer_point_and_touches_only_what_t
         cs.main(["reconcile", "--server", turl, "--qps", "0", *PAUSE, *stamp], io.BytesIO(second), out, {"KUBE_TOKEN": TOKEN})
         again = json.loads(out.getvalue())["counts"]
         assert (again["created"], again["updated"], again["deleted"]) == (0, 0, 0)
+
+
+def test_a_credentials_token_is_read_again_and_a_renewed_one_waited_for(
+    server: tuple[str, Store], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url, _ = server
+    binding = tmp_path / "binding"
+    binding.mkdir()
+    (binding / "server").write_text(url)
+    (binding / "token").write_text(TOKEN)
+    api = cs.connect(cs.command_line().parse_args(["capture", "--credentials", str(binding)]), {})
+    assert "groups" in api.get("/apis")
+    # the switchover renewed the token of a binding that expires; the API server takes only the new one
+    monkeypatch.setattr(cs, "RENEWAL_POLL", 0.01)
+    monkeypatch.setattr(sys.modules[__name__], "TOKEN", "renewed-token")
+    with pytest.raises(cs.APIError, match="401"):
+        api.get("/apis")
+    (binding / "expires").write_text("2027-01-14T09:20:00Z")
+    renew = threading.Timer(0.2, (binding / "token").write_text, ["renewed-token"])
+    renew.start()
+    assert "groups" in api.get("/apis")
+    renew.join()

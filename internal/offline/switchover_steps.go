@@ -74,12 +74,17 @@ func (r *SwitchoverSteps) RunStep(ctx context.Context, e *switchover.Engine, ref
 		return err
 	}
 	bindings := map[string]map[string]string{}
+	refresh := map[string]func(context.Context, func(map[string]string) error){}
 	for own, planName := range s.Bind {
-		keys, err := e.Keys(planName)
+		// a kubeconfig's step gets the static keys with the token of the moment, which the replay renews
+		keys, renew, err := e.StepKeys(ctx, planName)
 		if err != nil {
 			return fmt.Errorf("binding %s: %w", own, err)
 		}
 		bindings[own] = keys
+		if renew != nil {
+			refresh[own] = renew
+		}
 	}
 	network := s.Network
 	switch {
@@ -113,7 +118,7 @@ func (r *SwitchoverSteps) RunStep(ctx context.Context, e *switchover.Engine, ref
 		timeout = time.Hour
 	}
 	report, err := replay.Replay(ctx, replay.Options{
-		Point: point, Parent: dir, Current: r.Current, Bundles: r.Bundles, Worker: worker, Bindings: bindings,
+		Point: point, Parent: dir, Current: r.Current, Bundles: r.Bundles, Worker: worker, Bindings: bindings, Refresh: refresh,
 		Network: network, StepTimeout: timeout, Action: s.Action, Set: set, Keep: true, Engine: r.Engine, Work: work,
 		Out: e.Output(), Err: r.Env.Err,
 	})
