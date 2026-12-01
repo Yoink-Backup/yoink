@@ -290,7 +290,7 @@ func (d *dnsServer) binding() string {
 
 // dnsChange is one RR change of the update log.
 type dnsChange struct {
-	Message string // the time and client handle of the update message, the same for every change one message makes
+	Message string // the update message that made the change, the same for every change one message makes
 	Client  string // the client's address
 	Name    string
 	Type    string
@@ -298,27 +298,53 @@ type dnsChange struct {
 	Value   string
 }
 
-// updateLine is BIND's log line of one change an update makes:
+// BIND's log lines of one signed update message: the approval of its signature, then a line per change it makes:
 //
+//	client @0x... 192.0.2.5#4711/key switchover: signer "switchover" approved
 //	client @0x... 192.0.2.5#4711/key switchover: updating zone 'example.test/IN': adding an RR at 'a.example.test' A 192.0.2.1
 //	client @0x... 192.0.2.5#4711/key switchover: updating zone 'example.test/IN': deleting rrset at 'a.example.test' A
-var updateLine = regexp.MustCompile(`^(\S+ \S+) client (@0x[0-9a-f]+) ([0-9.]+)#\d+.*updating zone '[^']*': (adding an RR|deleting an RR|deleting rrset) at '([^']+)' (\S+)\s*(.*)$`)
+var (
+	updateClient = regexp.MustCompile(`^(\S+ \S+) client (@0x[0-9a-f]+) (([0-9.]+)#\d+)\S* \S+: (.*)$`)
+	updateChange = regexp.MustCompile(`^updating zone '[^']*': (adding an RR|deleting an RR|deleting rrset) at '([^']+)' (\S+)\s*(.*)$`)
+)
 
 // changes is every change the zone took since the server started, oldest first.
 func (d *dnsServer) changes() []dnsChange {
+	return parseChanges(d.l.logs(d.container))
+}
+
+// parseChanges is every change of a DNS server's log, oldest first, each with the update message that made it. The
+// server logs each change on a line of its own with the time it logged that line, and reuses a client's handle for
+// later connections, so neither tells one message from the next: a message starts at the approval of its signature,
+// and the changes logged for that connection (handle, address and port) after it are its own.
+func parseChanges(log string) []dnsChange {
 	var out []dnsChange
-	for _, line := range strings.Split(d.l.logs(d.container), "\n") {
-		m := updateLine.FindStringSubmatch(strings.TrimSpace(line))
+	messages := map[string]string{} // connection -> its current message
+	count := 0
+	for _, line := range strings.Split(log, "\n") {
+		m := updateClient.FindStringSubmatch(strings.TrimSpace(line))
 		if m == nil {
 			continue
 		}
+		connection := m[2] + " " + m[3]
+		start := func() { count++; messages[connection] = fmt.Sprintf("update %d, %s %s", count, m[1], m[2]) }
+		if strings.HasPrefix(m[5], "signer ") && strings.HasSuffix(m[5], " approved") {
+			start()
+			continue
+		}
+		c := updateChange.FindStringSubmatch(m[5])
+		if c == nil {
+			continue
+		}
+		if messages[connection] == "" { // an unsigned message, which the rig's server refuses
+			start()
+		}
 		op := "delete"
-		if m[4] == "adding an RR" {
+		if c[1] == "adding an RR" {
 			op = "add"
 		}
-		// the server reuses a client's handle for later messages: the time it logged the change tells them apart
-		out = append(out, dnsChange{Message: m[1] + " " + m[2], Client: m[3], Name: strings.TrimSuffix(m[5], "."), Type: m[6], Op: op,
-			Value: strings.TrimSpace(m[7])})
+		out = append(out, dnsChange{Message: messages[connection], Client: m[4], Name: strings.TrimSuffix(c[2], "."), Type: c[3], Op: op,
+			Value: strings.TrimSpace(c[4])})
 	}
 	return out
 }
