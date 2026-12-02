@@ -36,7 +36,7 @@ func TestTheCRDsNameTheConditionsTheCoordinatorSets(t *testing.T) {
 		named[crd.Metadata.Name] = strings.Split(crd.Metadata.Annotations["backup.yoink-backup.org/condition-types"], ",")
 	}
 	for crd, types := range map[string][]string{
-		"datasets.backup.yoink-backup.org":                {ConditionCopyUnreleased, ConditionCopyPublic, "RecoveryBundle"},
+		"datasets.backup.yoink-backup.org":                {ConditionCopyUnreleased, ConditionCopyPublic, "RecoveryBundle", ConditionTierKnown},
 		"restores.backup.yoink-backup.org":                {Succeeded},
 		"clusterbackupimports.backup.yoink-backup.org":    {"Ready"},
 		"externalpointpolicies.backup.yoink-backup.org":   {ConditionCredentialFresh},
