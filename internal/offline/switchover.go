@@ -195,7 +195,7 @@ type terminal struct {
 	who   string
 }
 
-func (t *terminal) Confirm(ref, message string, show []string, phrase string) (string, error) {
+func (t *terminal) Confirm(ctx context.Context, ref, message string, show []string, phrase string) (string, error) {
 	if given, ok := t.given[ref]; ok {
 		if given != phrase {
 			return "", fmt.Errorf("the confirmation given for %s is not its phrase", ref)
@@ -207,9 +207,26 @@ func (t *terminal) Confirm(ref, message string, show []string, phrase string) (s
 		fmt.Fprintf(t.out, "  %s\n", line)
 	}
 	fmt.Fprintf(t.out, "Type %s to confirm: ", phrase)
-	line, err := t.in.ReadString('\n')
-	if err != nil && line == "" {
-		return "", fmt.Errorf("%s waits for a confirmation: %w", ref, err)
+	type read struct {
+		line string
+		err  error
+	}
+	answer := make(chan read, 1)
+	go func() {
+		line, err := t.in.ReadString('\n')
+		answer <- read{line, err}
+	}()
+	var line string
+	select {
+	case <-ctx.Done():
+		// Ctrl-C or SIGTERM at the prompt: the run is interrupted there and asks again when it resumes
+		fmt.Fprintln(t.out)
+		return "", ctx.Err()
+	case got := <-answer:
+		if got.err != nil && got.line == "" {
+			return "", fmt.Errorf("%s waits for a confirmation: %w", ref, got.err)
+		}
+		line = got.line
 	}
 	if strings.TrimSpace(line) != phrase {
 		return "", fmt.Errorf("%s was not confirmed", ref)

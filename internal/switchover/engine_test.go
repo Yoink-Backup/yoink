@@ -24,6 +24,10 @@ type fakeEngine struct {
 	calls []string
 	// exit codes of the check program by step, 0 by default
 	checks map[string]int
+	// signal is called when the act program of the step of that name runs, as a person's Ctrl-C or a SIGTERM
+	// would arrive while it runs: the step then ends as docker run ends on the signal, with 130
+	signalAt string
+	signal   func()
 }
 
 func (f *fakeEngine) Pull(context.Context, string) error { return nil }
@@ -64,6 +68,10 @@ func (f *fakeEngine) Run(_ context.Context, c replay.Container, _ io.Reader, std
 	work := mounts["/work"]
 	switch filepath.Base(c.Entrypoint) {
 	case "act":
+		if f.signalAt != "" && name == f.signalAt {
+			f.signal()
+			return 130, nil
+		}
 		fmt.Fprintf(stdout, "acting %s\n", name)
 		if err := os.WriteFile(filepath.Join(work, "record.json"), []byte(`{"did":"`+name+`"}`), 0o600); err != nil {
 			return 1, err
@@ -185,7 +193,7 @@ spec:
 
 type person struct{ asked []string }
 
-func (p *person) Confirm(ref, message string, show []string, phrase string) (string, error) {
+func (p *person) Confirm(_ context.Context, ref, message string, show []string, phrase string) (string, error) {
 	p.asked = append(p.asked, ref+": "+message+" "+strings.Join(show, ","))
 	return "a person", nil
 }
@@ -452,5 +460,89 @@ func TestRetireAndDiscardEndARunAndTheTargetGetsItsRecord(t *testing.T) {
 	}
 	if j, _ := ReadJournal(dir); j.Outcome != Discarded || f.called("act discarded") != 1 {
 		t.Fatalf("discard: %s", j.Outcome)
+	}
+}
+
+// A run that a signal (Ctrl-C, SIGTERM) stops is Interrupted, not Failed: the step it stopped in, its phase and the
+// run say so, and the same directory resumes it as a killed program's, the step running again by its action's rules.
+func TestASignalledRunIsInterruptedAndResumes(t *testing.T) {
+	b, p, dir := engineBundle(t, enginePlan), &person{}, t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f := &fakeEngine{signalAt: "third", signal: cancel}
+	err := open(t, b, dir, f, p, nil).Run(ctx)
+	if err == nil || !strings.Contains(err.Error(), "interrupted") {
+		t.Fatalf("the signalled run: %v", err)
+	}
+	j, err := ReadJournal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := j.Phases[2].Steps[0]
+	if j.Outcome != Interrupted || j.Phases[2].State != Interrupted || step.State != Interrupted || step.Attempts[0].Ended == nil {
+		t.Fatalf("journal: outcome %s, precheck %s, its step %+v", j.Outcome, j.Phases[2].State, step)
+	}
+	f.signalAt = ""
+	given := func(o *Options) { o.Bind = map[string]string{"targetApi": apiKeys(t)} }
+	if err := open(t, b, dir, f, p, given).Run(context.Background()); err != nil {
+		t.Fatalf("the resumed run: %v", err)
+	}
+	if j, _ = ReadJournal(dir); j.Outcome != Succeeded || f.called("act third") != 2 {
+		t.Fatalf("the resumed run: %s, calls %v", j.Outcome, f.calls)
+	}
+}
+
+// A signal while the run waits for a person's confirmation interrupts the run there; the confirmation is asked again
+// when it resumes.
+func TestASignalAtAConfirmationInterruptsTheRun(t *testing.T) {
+	b, f, dir := engineBundle(t, enginePlan), &fakeEngine{}, t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	waiting := &signalled{cancel: cancel}
+	err := open(t, b, dir, f, &person{}, func(o *Options) { o.Confirm = waiting }).Run(ctx)
+	if err == nil || !strings.Contains(err.Error(), "interrupted") {
+		t.Fatalf("the signalled run: %v", err)
+	}
+	j, _ := ReadJournal(dir)
+	if j.Outcome != Interrupted || j.Phases[1].State != Interrupted || j.Phases[1].Steps[0].State != Pending {
+		t.Fatalf("journal: %s, restore %s, its step %s", j.Outcome, j.Phases[1].State, j.Phases[1].Steps[0].State)
+	}
+	p := &person{}
+	if err := open(t, b, dir, f, p, func(o *Options) { o.Bind = map[string]string{"targetApi": apiKeys(t)} }).Run(context.Background()); err != nil {
+		t.Fatalf("the resumed run: %v", err)
+	}
+	if len(p.asked) == 0 || !strings.HasPrefix(p.asked[0], "restore.second") {
+		t.Fatalf("asked %v", p.asked)
+	}
+}
+
+// signalled is a person at the terminal who presses Ctrl-C at the first confirmation: the confirmation ends with the
+// context's error.
+type signalled struct{ cancel func() }
+
+func (s *signalled) Confirm(ctx context.Context, _, _ string, _ []string, _ string) (string, error) {
+	s.cancel()
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+
+// A run interrupted while it waits for the confirmation after a step asks for it again when it resumes, instead of
+// taking the finished step as confirmed.
+func TestASignalAtTheConfirmationAfterAStepAsksItAgain(t *testing.T) {
+	b, f, dir := engineBundle(t, strings.Replace(enginePlan, "confirm: before", "confirm: after", 1)), &fakeEngine{}, t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := open(t, b, dir, f, &person{}, func(o *Options) { o.Confirm = &signalled{cancel: cancel} }).Run(ctx); err == nil {
+		t.Fatal("the signalled run ended")
+	}
+	p := &person{}
+	if err := open(t, b, dir, f, p, func(o *Options) { o.Bind = map[string]string{"targetApi": apiKeys(t)} }).Run(context.Background()); err != nil {
+		t.Fatalf("the resumed run: %v", err)
+	}
+	if len(p.asked) == 0 || !strings.HasPrefix(p.asked[0], "restore.second: restore.second ran. Go on?") {
+		t.Fatalf("asked %v", p.asked)
+	}
+	if j, _ := ReadJournal(dir); len(j.Phases[1].Steps[0].Confirmation) != 1 || f.called("act once") != 1 {
+		t.Fatalf("confirmations %+v, calls %v", j.Phases[1].Steps[0].Confirmation, f.calls)
 	}
 }
