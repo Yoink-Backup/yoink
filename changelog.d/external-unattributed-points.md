@@ -1,0 +1,1 @@
+- A listed external point whose resource is missing or empty, such as a snapshot of a store its maker deleted, no longer fails the whole listing: it is skipped and counted in the policy's `status.unattributedPoints` and `yoink_external_points_unattributed{source}`, and the coordinator logs the count once per listing.

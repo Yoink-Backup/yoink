@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"regexp"
 	"slices"
 	"strings"
@@ -86,7 +87,10 @@ type Lister struct {
 	// Logs reads a container's log; nil reads it from the API server.
 	Logs func(ctx context.Context, namespace, pod, container string) (io.ReadCloser, error)
 
-	up, listed, removed, disabled, info, credential, unreleased, public, publicSeconds *metrics.Family
+	// Log says, once per listing, how many points it holds that name no resource; nil says nothing.
+	Log *slog.Logger
+
+	up, listed, removed, disabled, info, credential, unreleased, public, publicSeconds, unattributed *metrics.Family
 }
 
 // listPolicy is what the lister reads of an ExternalPointPolicy.
@@ -823,8 +827,13 @@ func (l *Lister) apply(ctx context.Context, policy *unstructured.Unstructured, l
 	if l.up != nil {
 		l.up.Set(map[string]string{"source": policy.GetName()}, 1)
 		l.listed.Set(map[string]string{"source": policy.GetName()}, float64(at.Unix()))
+		l.unattributed.Set(map[string]string{"source": policy.GetName()}, float64(listing.Unattributed))
 	}
-	errs = append(errs, l.status(ctx, policy, map[string]any{"lastListed": stamp(at), "points": int64(len(listing.Points)), "listError": nil}))
+	if listing.Unattributed > 0 && l.Log != nil {
+		l.Log.Info("listing holds points of no resource", "policy", policy.GetName(), "points", len(listing.Points), "unattributed", listing.Unattributed)
+	}
+	errs = append(errs, l.status(ctx, policy, map[string]any{"lastListed": stamp(at), "points": int64(len(listing.Points)),
+		"unattributedPoints": int64(listing.Unattributed), "listError": nil}))
 	return errors.Join(errs...)
 }
 
@@ -945,6 +954,7 @@ func (l *Lister) keep(ctx context.Context, policy string, listing externalpoints
 // and the points that left a listing before the time their maker said they expire.
 func (l *Lister) Register(reg *metrics.Registry) {
 	l.up = reg.New("yoink_external_list_up", "gauge", "Whether the newest listing of an ExternalPointPolicy's points succeeded (1) or failed (0), by source (the policy).")
+	l.unattributed = reg.New("yoink_external_points_unattributed", "gauge", "The points of an ExternalPointPolicy's newest successful listing that name no resource, by source (the policy): points of a store their maker deleted, which belong to no data set.")
 	l.listed = reg.New("yoink_external_list_timestamp_seconds", "gauge", "When an ExternalPointPolicy's points were last listed with success, by source (the policy).")
 	l.removed = reg.New("yoink_external_points_removed_early_total", "counter", "External points of a data set that left their listing before the time their maker said they expire.")
 	l.disabled = reg.New("yoink_external_schedule_disabled", "gauge", "Whether the maker of a data set's external points has its schedule switched off (1), as the newest listing reported it.")

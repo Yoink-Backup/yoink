@@ -1238,16 +1238,21 @@ the DataSet in place of the store's, and since there is no store to bind, a veri
 | --- | --- |
 | Enrollment | Reads each store the policy selects and registers one External DataSet per resource, `<store><suffix>` in the store's namespace, as the store's child. The DataSet carries the label `yoink-backup.org/external-point-policy` and the annotation `yoink-backup.org/external-resource`, which follows the store. With `resourceIDPattern`, an RE2 with exactly one capture group, the group's match within the value at `resourceIDFrom` is the resource, for a store that names it with more than the points do (such as `<region>/<id>`); a value it does not match names no resource yet, and a pattern that does not compile or has other than one group fails the policy. A store that names no resource yet gets its DataSet once it does; a store marked by `notOwnerWhen` gets none; of two stores that own one resource, the first by name has the DataSet. Enrollment never deletes a DataSet |
 | Coordinator | Runs one Job per policy and poll in the namespace for external points (`--external-points-namespace`, the chart's `externalPoints.namespace`): each list step in its runtime's image by digest, started by the platform's program, with the policy's credential as its environment. The last container holds no credential, maps the files to points and prints the listing, which the coordinator reads from its log. A Job stays for an hour after it ended, with its steps' logs |
-| Status | Each DataSet's `status.external`: `resource` (`id`, `location`), `points`, `newest`, `oldest`, `storedBytes`, `schedule` (`every`, `retention`, `disabled`), `removedEarly`, `lastListed` and `listError`. Only points that are ready count. The policy's status holds `lastListed`, `points` and `listError`. The whole listing is one ConfigMap per policy in the journal, rewritten only when its points change |
+| Status | Each DataSet's `status.external`: `resource` (`id`, `location`), `points`, `newest`, `oldest`, `storedBytes`, `schedule` (`every`, `retention`, `disabled`), `removedEarly`, `lastListed` and `listError`. Only points that are ready count. The policy's status holds `lastListed`, `points`, `unattributedPoints` and `listError`. The whole listing is one ConfigMap per policy in the journal, rewritten only when its points change |
 | Age reader | Serves `yoink_newest_timestamp_seconds` and `yoink_interval_seconds` (the provider's schedule) for each listed DataSet with `dataset` `<namespace>/<name>` and `location` the points' location, so the alert that judges every data set's age judges these too |
 
 A listing that fails is never an empty listing: the DataSets keep what the last one showed, `listError` says why, and
 `yoink_external_list_up{source}` (the policy) turns 0. `yoink_external_list_timestamp_seconds{source}` is when the
-last listing succeeded, and `yoink_external_points_removed_early_total{dataset}` counts the points that left a
+last listing succeeded, `yoink_external_points_unattributed{source}` counts its points that name no resource, and `yoink_external_points_removed_early_total{dataset}` counts the points that left a
 listing before the time their maker said they expire.
 `yoink_external_schedule_disabled{dataset, location}` is 1 while the points' maker reports its schedule as switched
 off, and `yoink_external_dataset_info{dataset, location, source}` joins a data set to the policy that lists it. The
 chart's rules alert on each ([operations](operations.md)).
+
+A listed point whose resource path is missing or empty, such as a snapshot its maker keeps of a store it deleted,
+belongs to no store: the listing skips it and counts it in the policy's `status.unattributedPoints`, and the
+coordinator logs the count once per listing. A point that names a resource still fails the listing when it lacks
+its ID or its creation time.
 
 !!! note
     A list step reads only `$(source.<name>)` and the credential's variables. It sees no store, no data and no

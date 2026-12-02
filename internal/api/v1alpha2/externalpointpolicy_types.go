@@ -243,6 +243,11 @@ type ExternalPointPolicyStatus struct {
 	// +kubebuilder:validation:Minimum=0
 	// +optional
 	Points int64 `json:"points,omitempty"`
+	// How many points the newest successful listing holds that name no resource, such as those of a store their maker
+	// deleted: they belong to no data set and are not among points.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	UnattributedPoints int64 `json:"unattributedPoints,omitempty"`
 }
 
 func init() {
