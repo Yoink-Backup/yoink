@@ -1,0 +1,1 @@
+- Runtime bundle publication checks and counts each shared image blob once per store.

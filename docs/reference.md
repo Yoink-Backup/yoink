@@ -788,13 +788,15 @@ success (`every`) and an hour after a failure (`retryAfter`). The Job installs t
 Backup froze (`Backup.status.runtimeImages`) as `--require`. It needs no ServiceAccount token. The coordinator records
 each run in the ConfigMap `yoink-recovery-bundle` of the journal (`state.json`: the bundle's directory and SHA-256, its
 images, what was missing, and per data set the frozen images the stores lack), sets the condition `RecoveryBundle` of
-each such DataSet (`False`, reason `ImagesMissing`, naming the images, which its console page shows), and serves:
+each such DataSet, and serves the metrics below. The condition is `False` (`ImagesMissing`) for confirmed missing images, which the DataSet’s console page names.
+If the report lists only some missing images, a DataSet with no named match is `Unknown` (`IncompleteBundleReport`)
+until a complete report establishes coverage.
 
 | Metric | Meaning |
 | --- | --- |
 | `yoink_recovery_bundle_success_timestamp_seconds` | When a bundle run last succeeded |
 | `yoink_recovery_bundle_images_missing` | Declared runtime images the last run could not pull |
-| `yoink_recovery_bundle_point_images_missing{dataset}` | Images the data set's (`<namespace>/<name>`) points froze that the stores lack |
+| `yoink_recovery_bundle_point_images_missing{dataset}` | Confirmed missing images for the data set (`<namespace>/<name>`). A partial report yields a lower bound for known misses and omits the series when coverage is unknown |
 
 With `metrics.prometheusRules` the chart adds the alerts `YoinkRecoveryBundlePointImagesMissing`,
 `YoinkRecoveryBundleImagesMissing` and `YoinkRecoveryBundleStale` (no success for two days).
@@ -809,9 +811,9 @@ yoink bundle --cluster staging --bucket region-a/<bundle bucket> --bucket region
 
 Every blob lies once under `blobs/sha256/<hex>`, shared by all bundles and clusters; each bundle's `bundle.json`,
 `index.json` and `oci-layout` lie under `bundles/<cluster>/<yyyymmddThhmmssZ>/`. An image goes up config and layers first
-and its manifest last, every blob before the bundle's files, so a store that holds a manifest holds its image. A run
-pulls only the images a store lacks (by their manifest) and writes a blob again when its lock ends within
-`--relock-within` (default a year), which locks the new version anew: a blob stays locked for as long as bundles name it.
+and its manifest last, every blob before the bundle's files. A run checks the manifest, config and each layer in every store.
+It pulls an image if a store lacks any of its blobs or a blob's lock ends within
+`--relock-within` (default a year). It writes each missing or expiring blob using the store’s current retention policy.
 It writes a new bundle directory only when the binary or the images changed, or when the newest bundle's own lock ends
 within that window; otherwise it keeps the newest one. An image no declared source supplies is left out and named, as
 is a required image no store holds; the run then fails after publishing the rest. It prints the bundle's `bundle.json`
@@ -1464,13 +1466,13 @@ them to find a copy whose restore steps ended without reporting it, such as a re
 time, and to watch every copy that is not dealt with independently of what its steps report.
 
 While a copy of one of the policy's DataSets is not dealt with, from the start of its restore steps until it is gone,
-the policy's listing runs every minute instead of at `pollEvery`, with the list credential. Where the procedure says
+the policy's listing runs every 30 seconds instead of at `pollEvery`, with the list credential. Where the procedure says
 where the listing holds each copy's access list (`copies.restricted: {from, items, address}`: a file that maps each
 copy's ID to its access list, `items` and `address` within that list as for `copy.state.restricted`), a listed copy
 that is public and whose list does not lie within `copyAccess.allowedAddresses` is exposed; without `restricted`,
 every public listed copy is. The ledger records since when the listing shows a copy exposed (`observedExposedSince`)
 and for how long it did in stretches that ended (`observedExposedSeconds`), and
-`yoink_external_copy_exposed_seconds` counts from the older of that and the steps' own observation. Once the listing
+`yoink_external_copy_exposed_seconds` counts from the older of that and the steps' own observation, and `yoink_external_copy_exposed_since_timestamp_seconds` is that start as a Unix time, which the chart's `YoinkExternalCopyExposed` ages itself (`time() - …> 60`), so it fires between the coordinator's passes. Once the listing
 has shown a copy exposed for longer than `copyAccess.releaseExposedAfter` (default `1m`), the coordinator ends the
 restore: it deletes its running restore, verify or close Job, fails the Restore (`TargetNotIsolated`), takes the
 copy's ID from the listing where no report named it yet, and starts the release at once, also for a `beside`.
@@ -1568,10 +1570,10 @@ procedure declares no `externalPoints.copies`, or one of a Restore that was dele
 
 | Where | What it records |
 | --- | --- |
-| The Restore's `status.external` | The restore's record: `point` (`id`, `created`, `location`), `copyName`, `copy` (`id`, `name`, `outputs`, `public`, `restricted`, `created`, `privateSince`, `shownPublic`, `exposedSeconds`), `exposedSeconds` (how long the copy was exposed, all stretches summed), `isolation: provider`, `credentialAgeSeconds`, `publicSince` (since when the copy counts as reachable publicly), `closed`, `findAttempts`, `findTried`, `released`, `releaseAttempts`, `releaseTried` and `unreleased` (why a copy may still exist) |
+| The Restore's `status.external` | The restore's record: `point` (`id`, `created`, `location`), `copyName`, `copy` (`id`, `name`, `outputs`, `public`, `restricted`, `created`, `privateSince`, `shownPublic`, `exposedSeconds`), `exposedSeconds` (how long the copy was exposed, all stretches summed), `isolation: provider`, `credentialAgeSeconds`, `publicSince` (since when the copy counts as reachable publicly), `closed`, `exposedRelease` (when the coordinator ended the restore for an exposure its listing saw), `findAttempts`, `findTried`, `released`, `releaseAttempts`, `releaseTried` and `unreleased` (why a copy may still exist) |
 | The journal and the DataSet's `status.restores` | The [restore's record](#restore-records), which outlives the Restore, with the whole `status.external`; the DataSet's status shows `copy`, `exposedSeconds`, `released` and `unreleased` of it, which the console lists on the data set's page under **Restores of these points** |
 | The Restore's steps | `list`, `restore`, `verify`, `find`, `close` and `release`, each with its state and message; the Jobs stay for an hour with their steps' logs |
-| The journal's ledger of copies and the DataSet's `status.external.openCopies` | The copies that are not dealt with (`copyName`, `id`, `restore`, `uid`, `finished`, `publicSince`, `unreleased`), from the start of the restore steps and also of Restores that are deleted: one ConfigMap per data set (`yoink-external-copies-<digest of namespace/name>`, annotated `yoink-backup.org/data-set`, key `copies.json.gz`), which also keeps `confirmedGone` for a copy a person confirmed gone. The console lists them on the data set's page under **Copies that are not dealt with** |
+| The journal's ledger of copies and the DataSet's `status.external.openCopies` | The copies that are not dealt with (`copyName`, `id`, `restore`, `uid`, `finished`, `publicSince`, `exposedSince`, `restricted`, `unreleased`, and the listing's `observed`, `observedID`, `observedExposedSince`, `observedExposedSeconds`), from the start of the restore steps and also of Restores that are deleted: one ConfigMap per data set (`yoink-external-copies-<digest of namespace/name>`, annotated `yoink-backup.org/data-set`, key `copies.json.gz`), which also keeps `confirmedGone` for a copy a person confirmed gone. The console lists them on the data set's page under **Copies that are not dealt with** |
 | The DataSet's condition `ExternalCopyUnreleased` | True while a copy may still exist that should be gone: a release was due and did not succeed, the copy was not reported, or its Restore was deleted before it ended. It names the Restores; `yoink_external_copies_unreleased{dataset}` counts them |
 | The DataSet's condition `ExternalCopyPublic` | True while a copy is not shown reachable only privately, with the Restores' names and since when; `yoink_external_copies_public{dataset}` counts them and `yoink_external_copy_public_seconds{dataset}` is how long the oldest has counted as public. `yoink_external_copy_exposed_seconds{dataset}` is how long the oldest has been exposed by its steps' own state: from the end of the step whose `copy.state` file first showed `state.public` holding without the access list's restriction, while no later one showed it private or restricted, and 0 while no state showed it public, such as while the copy is provisioned without an endpoint, and once it is released. Alert on it for a short exposure limit |
 | The policy's condition `RestoreCredentialFresh` | False while the restore credential is missing or older than `restoreMaxAge`; `yoink_external_restore_credential_age_seconds{source}` is its age |

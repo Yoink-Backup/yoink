@@ -1,0 +1,1 @@
+- Writing a runtime bundle with duplicate image pins preserves the input so a repeated write produces the same recovery record.

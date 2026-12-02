@@ -73,6 +73,9 @@ func TestLoadRefusesAnIncompleteOrUnknownPlatform(t *testing.T) {
 	head := `{"cluster":"lab","captureSite":"region-a","defaultTier":"t2","objectsClass":"r60"`
 	for name, text := range map[string]string{
 		"good":                 head + `}`,
+		"good whitespace":      head + "}\n\t",
+		"second document":      head + "} {}",
+		"trailing junk":        head + "} !",
 		"good budget":          head + `,"copyBudgetSeconds":3600}`,
 		"no capture site":      `{"cluster":"lab","defaultTier":"t2","objectsClass":"r60"}`,
 		"no default tier":      `{"cluster":"lab","captureSite":"region-a","objectsClass":"r60"}`,

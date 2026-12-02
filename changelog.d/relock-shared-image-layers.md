@@ -1,0 +1,1 @@
+- Check the config and layers in every recovery bundle store before reusing a runtime image, so shared blobs nearing the end of their lock are renewed.

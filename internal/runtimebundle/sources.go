@@ -21,7 +21,9 @@ type imageSource struct {
 	Registry       string `json:"registry"`
 	RecoveryBundle *bool  `json:"recoveryBundle"`
 }
-type runtimeImage struct {
+
+// ImageDeclaration names a runtime image pin and its ordered recovery sources.
+type ImageDeclaration struct {
 	Digest   string        `json:"digest"`
 	Platform string        `json:"platform"`
 	Sources  []imageSource `json:"sources"`
@@ -30,47 +32,56 @@ type runtimeImage struct {
 var registrySource = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*|\[[a-f0-9:]+\])(:[0-9]+)?(/[a-z0-9]+(([.]|_{1,2}|-+)[a-z0-9]+)*)+$`)
 var linuxPlatform = regexp.MustCompile(`^linux/[a-z0-9]+(/[a-z0-9][a-z0-9._-]*)?$`)
 
-func declaredImage(raw []byte, pin string) (runtimeImage, error) {
+// ValidRegistryRepository reports whether a repository can supply a pinned runtime image.
+func ValidRegistryRepository(name string) bool {
+	return len(name) <= 512 && registrySource.MatchString(name)
+}
+
+func declaredImage(raw []byte, pin string) (ImageDeclaration, error) {
 	var decl struct {
 		APIVersion, Kind string
 		Metadata         struct {
 			Name, Namespace, UID string
 			Generation           int64
 		}
-		Spec struct{ Image runtimeImage }
+		Spec struct{ Image ImageDeclaration }
 	}
 	if len(raw) > 1<<20 || fmt.Sprintf("sha256:%x", sha256.Sum256(raw)) != pin {
-		return runtimeImage{}, errors.New("frozen runtime size or digest mismatch")
+		return ImageDeclaration{}, errors.New("frozen runtime size or digest mismatch")
 	}
 	if err := json.Unmarshal(raw, &decl); err != nil {
-		return runtimeImage{}, err
+		return ImageDeclaration{}, err
 	}
 	meta := decl.Metadata
 	if !api.FrozenAPIVersion(decl.APIVersion) || meta.Name == "" || meta.UID == "" || meta.Generation < 1 || !(decl.Kind == "BackupRuntime" && meta.Namespace != "" || decl.Kind == "ClusterBackupRuntime" && meta.Namespace == "") {
-		return runtimeImage{}, errors.New("expected a frozen namespaced or shared backup runtime")
+		return ImageDeclaration{}, errors.New("expected a frozen namespaced or shared backup runtime")
 	}
-	image := decl.Spec.Image
+	return decl.Spec.Image, decl.Spec.Image.Validate()
+}
+
+// Validate checks the runtime image pin and its ordered sources for bundling and recovery.
+func (image ImageDeclaration) Validate() error {
 	if _, err := digestHex(image.Digest); err != nil {
-		return image, err
+		return err
 	}
 	if !linuxPlatform.MatchString(image.Platform) || len(image.Sources) == 0 || len(image.Sources) > 16 {
-		return image, errors.New("invalid runtime platform or source count")
+		return errors.New("invalid runtime platform or source count")
 	}
 	bundles := 0
 	for _, s := range image.Sources {
 		if s.RecoveryBundle != nil {
 			if !*s.RecoveryBundle || s.Registry != "" {
-				return image, errors.New("invalid retained image source")
+				return errors.New("invalid retained image source")
 			}
 			bundles++
-		} else if len(s.Registry) > 512 || !registrySource.MatchString(s.Registry) {
-			return image, errors.New("invalid registry repository in runtime declaration")
+		} else if !ValidRegistryRepository(s.Registry) {
+			return errors.New("invalid registry repository in runtime declaration")
 		}
 	}
 	if bundles != 1 {
-		return image, errors.New("a runtime needs exactly one retained bundle source")
+		return errors.New("a runtime needs exactly one retained bundle source")
 	}
-	return image, nil
+	return nil
 }
 
 // Materialize tries the approved declaration's sources in order and returns a private, verified OCI layout.
@@ -129,7 +140,7 @@ func MaterializeImage(ctx context.Context, digest, platform string, registries [
 		return "", errors.New("invalid platform or source timeout")
 	}
 	for i, registry := range registries {
-		if len(registry) > 512 || !registrySource.MatchString(registry) {
+		if !ValidRegistryRepository(registry) {
 			return "", fmt.Errorf("invalid registry repository %q", registry)
 		}
 		path, err := pullVerified(ctx, registry, digest, platform, parent, timeout, pull)
@@ -148,10 +159,10 @@ func MaterializeImage(ctx context.Context, digest, platform string, registries [
 func pullVerified(ctx context.Context, registry, digest, platform, parent string, timeout time.Duration, pull PullImage) (string, error) {
 	attempt, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	return stageRegistry(attempt, registry, runtimeImage{Digest: digest, Platform: platform}, parent, pull)
+	return stageRegistry(attempt, registry, ImageDeclaration{Digest: digest, Platform: platform}, parent, pull)
 }
 
-func stageRegistry(ctx context.Context, registry string, image runtimeImage, parent string, pull PullImage) (path string, err error) {
+func stageRegistry(ctx context.Context, registry string, image ImageDeclaration, parent string, pull PullImage) (path string, err error) {
 	work, err := os.MkdirTemp(parent, "yoink-pull-")
 	if err != nil {
 		return "", err

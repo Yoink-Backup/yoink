@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
+	"unicode/utf8"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/failure"
@@ -18,11 +20,27 @@ import (
 // reportLimit is what Kubernetes keeps of a container's termination message.
 const reportLimit = 4096
 
-// failedReport is the report of a failed program: its error, cut to half the termination message, and its class.
+// failedReport preserves the failure class and up to half a termination message of diagnostic
+// text, shortened further when JSON escaping would exceed Kubernetes' byte limit.
 func failedReport(err error) api.StepReport {
-	report := api.StepReport{Error: err.Error(), Class: string(failure.ClassOf(err))}
-	if len(report.Error) > reportLimit/2 {
-		report.Error = report.Error[:reportLimit/2]
+	detail := err.Error()
+	end := min(len(detail), reportLimit/2)
+	for end > 0 && end < len(detail) && !utf8.RuneStart(detail[end]) {
+		end--
+	}
+	report := api.StepReport{Error: detail[:end], Class: string(failure.ClassOf(err))}
+	// Only strings are populated in a failure report, so marshaling cannot fail.
+	fits := func(candidate api.StepReport) bool {
+		raw, _ := json.Marshal(candidate)
+		return len(raw) <= reportLimit
+	}
+	if !fits(report) {
+		runes := []rune(report.Error)
+		count := sort.Search(len(runes), func(i int) bool {
+			report.Error = string(runes[:i+1])
+			return !fits(report)
+		})
+		report.Error = string(runes[:count])
 	}
 	return report
 }

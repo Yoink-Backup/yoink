@@ -5,13 +5,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/bundlestore"
+	"github.com/Yoink-Backup/yoink/internal/runtimebundle"
 	"github.com/Yoink-Backup/yoink/internal/runtimebundle/bundletest"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
@@ -51,6 +55,52 @@ func copyLayout(t *testing.T, from, to string) error {
 	})
 }
 
+func TestBundleValidatesRuntimeInputBeforePublishing(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	for name, input := range map[string]string{
+		"null list":               "null",
+		"missing image":           `[{"metadata":{"name":"worker"},"spec":{}}]`,
+		"bad digest":              `[{"spec":{"image":{"digest":"sha256:abc","platform":"linux/amd64"}}}]`,
+		"bad platform":            `[{"spec":{"image":{"digest":"` + digest + `","platform":"linux"}}}]`,
+		"bad registry":            `[{"spec":{"image":{"digest":"` + digest + `","platform":"linux/amd64","sources":[{"registry":"repository:latest"}]}}}]`,
+		"missing retained source": `[{"spec":{"image":{"digest":"` + digest + `","platform":"linux/amd64","sources":[{"registry":"registry.example/library/tool"}]}}}]`,
+		"empty array":             "[]",
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := s3test.New(map[string]string{"bundler": "b"})
+			t.Cleanup(srv.Close)
+			srv.AddBucket("bundles-a", "region-a", 730, map[string][]string{"bundler": {s3test.Put, s3test.Get, s3test.List}})
+			dir := t.TempDir()
+			file := filepath.Join(dir, "runtimes.json")
+			if err := os.WriteFile(file, []byte(input), 0600); err != nil {
+				t.Fatal(err)
+			}
+			deps := bundleDeps{
+				now:    time.Now,
+				getenv: func(k string) string { return map[string]string{s3.EnvAccessKey: "bundler", s3.EnvSecretKey: "b"}[k] },
+				client: func(region string, _ func(string) string, creds store.Credentials) *s3.Client {
+					return srv.Client(region, creds.AccessKey)
+				},
+				executable: func() (string, error) { return bundletest.Binary(t, "the program"), nil },
+				pull:       func(context.Context, string, string, string, string) error { return errors.New("image unavailable") },
+			}
+			args := []string{"--cluster", "staging", "--bucket", "region-a/bundles-a", "--s3-endpoint", "region-a=" + srv.URL, "--stage-in", dir, "--runtimes", file}
+			var out, diagnostics bytes.Buffer
+			err := runBundle(t.Context(), args, &out, &diagnostics, deps)
+			// An empty cluster runtime list can be serialized as null by the coordinator.
+			if input == "[]" || input == "null" {
+				if err != nil || len(srv.Keys("bundles-a")) != 4 {
+					t.Fatalf("empty runtime list: run = %v, stored objects = %d, want a binary-only bundle", err, len(srv.Keys("bundles-a")))
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "runtime") || len(srv.Keys("bundles-a")) != 0 {
+				t.Fatalf("run = %v, stored objects = %d, want an input error before publication", err, len(srv.Keys("bundles-a")))
+			}
+		})
+	}
+}
+
 func TestTheBundleHoldsEveryDeclaredImageOnceAndPullsOnlyWhatTheStoresLack(t *testing.T) {
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 	srv := s3test.New(map[string]string{"bundler": "b"})
@@ -59,7 +109,7 @@ func TestTheBundleHoldsEveryDeclaredImageOnceAndPullsOnlyWhatTheStoresLack(t *te
 	for region, bucket := range map[string]string{"region-a": "bundles-a", "region-b": "bundles-b"} {
 		srv.AddBucket(bucket, region, 730, map[string][]string{"bundler": {s3test.Put, s3test.Get, s3test.List}})
 	}
-	postgres, postgresDigest := bundletest.Image(t, "a database")
+	postgres, postgresDigest := bundletest.ImageWithoutMediaType(t, "a database")
 	python, pythonDigest := bundletest.Image(t, "an interpreter")
 	images := map[string]string{"registry.example/library/postgres": postgres, "registry.example/library/python": python}
 	raws := [][]byte{
@@ -171,6 +221,22 @@ func TestAnImageArgumentIsKeptFromItsFirstSourceThatSuppliesIt(t *testing.T) {
 	}
 }
 
+func TestMissingRequiredChecksEachUnbundledPinOnceInArgumentOrder(t *testing.T) {
+	srv := s3test.New(map[string]string{"bundler": "b"})
+	t.Cleanup(srv.Close)
+	srv.AddBucket("bundles-a", "region-a", 730, map[string][]string{"bundler": {s3test.Get}})
+	stores := []bundlestore.Store{bundlestore.S3{Client: srv.Client("region-a", "bundler"), Region: "region-a", Bucket: "bundles-a"}}
+	held := runtimebundle.BundleImage{Digest: "sha256:" + strings.Repeat("a", 64), Platform: "linux/amd64"}
+	otherPlatform := requiredImage{held.Digest, "linux/arm64"}
+	otherDigest := requiredImage{"sha256:" + strings.Repeat("b", 64), held.Platform}
+	required := []requiredImage{otherDigest, {held.Digest, held.Platform}, otherPlatform, otherDigest, otherPlatform}
+	got, err := missingRequired(t.Context(), stores, []runtimebundle.BundleImage{held}, required)
+	want := []string{otherDigest.digest + "=" + otherDigest.platform, otherPlatform.digest + "=" + otherPlatform.platform}
+	if err != nil || !slices.Equal(got, want) || srv.Count(http.MethodHead) != 2 {
+		t.Fatalf("missing = %v, err=%v, HEAD requests=%d; want %v and two requests", got, err, srv.Count(http.MethodHead), want)
+	}
+}
+
 // The images earlier points froze must stay in the stores: a run checks each one it is told points need, and its
 // summary names those no store holds, so the platform reports a point the bundle cannot replay.
 func TestTheSummaryNamesTheImagesPointsNeedThatTheStoresLack(t *testing.T) {
@@ -197,9 +263,32 @@ func TestTheSummaryNamesTheImagesPointsNeedThatTheStoresLack(t *testing.T) {
 	args := []string{"--cluster", "staging", "--bucket", "region-a/bundles-a", "--s3-endpoint", "region-a=" + srv.URL, "--s3-path-style",
 		"--stage-in", t.TempDir(), "--summary", summary,
 		"--require", toolDigest + "=linux/amd64", "--require", goneDigest + "=linux/amd64"}
+	for _, bad := range [][]string{
+		{"--require", "no-platform"},
+		{"--require", "sha256:abc=linux/amd64"},
+		{"--require", toolDigest + "=wrong"},
+		{"--source-timeout", "0s"},
+		{"--relock-within", "-1h"},
+		{"--image", "registry.example/library/tool@sha256:abc"},
+		{"--image", "@" + toolDigest},
+		{"--image-platform", "wrong", "--image", "registry.example/library/tool@" + toolDigest},
+	} {
+		t.Run(strings.Join(bad, " "), func(t *testing.T) {
+			var out, diagnostics bytes.Buffer
+			err := runBundle(t.Context(), append(args, bad...), &out, &diagnostics, deps)
+			if keys := srv.Keys("bundles-a"); len(keys) != 0 {
+				t.Fatalf("invalid option published %d objects", len(keys))
+			}
+			if err == nil || !strings.Contains(err.Error(), strings.TrimLeft(bad[0], "-")) {
+				t.Fatalf("want an error naming %s, got %v", bad[0], err)
+			}
+		})
+	}
 	var out, diagnostics bytes.Buffer
+	// An existing image for another architecture is missing for the requested platform.
+	args = append(args, "--require", toolDigest+"=linux/arm64")
 	err := runBundle(t.Context(), args, &out, &diagnostics, deps)
-	if err == nil || !strings.Contains(err.Error(), "1 image") {
+	if err == nil || !strings.Contains(err.Error(), "2 image") {
 		t.Fatalf("run = %v: want the missing required image reported", err)
 	}
 	raw, err := os.ReadFile(summary)
@@ -210,8 +299,34 @@ func TestTheSummaryNamesTheImagesPointsNeedThatTheStoresLack(t *testing.T) {
 	if err := json.Unmarshal(raw, &s); err != nil {
 		t.Fatal(err)
 	}
-	if s.Images != 1 || len(s.Missing) != 0 || len(s.RequiredMissing) != 1 || s.RequiredMissing[0] != goneDigest+"=linux/amd64" ||
+	if s.Images != 1 || len(s.Missing) != 0 || len(s.RequiredMissing) != 2 || s.RequiredMissing[0] != goneDigest+"=linux/amd64" || s.RequiredMissing[1] != toolDigest+"=linux/arm64" ||
 		!strings.HasPrefix(s.Prefix, "bundles/staging/") || !strings.HasPrefix(s.Digest, "sha256:") {
 		t.Fatalf("summary %s", raw)
 	}
+	t.Run("a large missing-image report fits the termination message", func(t *testing.T) {
+		const count = 30
+		deps.pull = func(context.Context, string, string, string, string) error { return errors.New("image unavailable") }
+		for i := range count {
+			digest := fmt.Sprintf("sha256:%064x", i)
+			args = append(args, "--image", "registry.example/library/tool@"+digest, "--require", digest+"=linux/amd64")
+		}
+		if err := runBundle(t.Context(), args, &out, &diagnostics, deps); err == nil {
+			t.Fatal("run succeeded with missing images")
+		}
+		raw, err := os.ReadFile(summary)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(raw) > reportLimit {
+			t.Fatalf("summary needs %d bytes, Kubernetes keeps %d", len(raw), reportLimit)
+		}
+		var report bundlestore.Summary
+		if err := json.Unmarshal(raw, &report); err != nil {
+			t.Fatal(err)
+		}
+		if report.MissingCount != count || report.RequiredMissingCount != count+2 ||
+			len(report.Missing) == 0 || len(report.RequiredMissing) != bundlestore.MaxListed || report.Digest == "" {
+			t.Fatalf("unexpected summary: %s", raw)
+		}
+	})
 }

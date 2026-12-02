@@ -1,0 +1,1 @@
+- Keep complete Pod log lines at the run page’s display boundary and report incomplete reads when the response exceeds its input limit.

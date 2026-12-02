@@ -1,0 +1,1 @@
+- The coordinator checks bundle store URLs and duplicate regions when loading its configuration, before starting a bundle Job.

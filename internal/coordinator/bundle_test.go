@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	kt "k8s.io/client-go/testing"
 )
 
 type bundleEnv struct {
@@ -109,6 +111,31 @@ func (e *bundleEnv) end(job batch.Job, succeeded bool, summary bundlestore.Summa
 	}
 }
 
+func TestPointImageRequirementsAreSortedAndUniqueForEachDataSet(t *testing.T) {
+	e := newBundleEnv(t)
+	backups := e.platform.Resource(Backups).Namespace("shop")
+	backup, err := backups.Get(t.Context(), "orders-1", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := map[string]any{"digest": toolDigest, "platform": "linux/amd64"}
+	last := map[string]any{"digest": strings.TrimSuffix(frozenImage, "=linux/amd64"), "platform": "linux/amd64"}
+	backup.Object["status"] = map[string]any{"phase": PhaseSucceeded, "runtimeImages": []any{last, first, last}}
+	if _, err := backups.Update(t.Context(), backup, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	second := object(g, "Backup", "shop", "billing-1", map[string]any{"dataSetRef": map[string]any{"name": "billing"}})
+	second.Object["status"] = map[string]any{"phase": PhaseSucceeded, "runtimeImages": []any{last}}
+	if _, err := backups.Create(t.Context(), second, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	byDataSet, all, err := e.bundler.pointImages(t.Context())
+	want := []string{toolDigest + "=linux/amd64", frozenImage}
+	if err != nil || !slices.Equal(byDataSet["shop/orders"], want) || !slices.Equal(byDataSet["shop/billing"], []string{frozenImage}) || !slices.Equal(all, want) {
+		t.Fatalf("pointImages = %v, %v, %v; want %v for the data set and cluster", byDataSet, all, err, want)
+	}
+}
+
 func TestTheBundleJobRunsTheProgramInTheToolImageWithTheRuntimesAndTheImagesPointsNeed(t *testing.T) {
 	e := newBundleEnv(t)
 	e.pass()
@@ -188,6 +215,29 @@ func TestAnEndedRunIsRecordedAndTheNextRunsOnlyOnAChangeOrWhenDue(t *testing.T) 
 	}
 }
 
+func TestBundleSummaryIsRetriedAfterAPodListError(t *testing.T) {
+	e := newBundleEnv(t)
+	e.pass()
+	want := bundlestore.NewSummary("bundles/east/20261130T120000Z/", toolDigest, 2, nil, nil)
+	e.end(e.jobs()[0], true, want)
+	unavailable := errors.New("pod list temporarily unavailable")
+	fail := true
+	e.kube.PrependReactor("list", "pods", func(kt.Action) (bool, kruntime.Object, error) {
+		return fail, nil, unavailable
+	})
+	if err := e.bundler.Pass(t.Context()); !errors.Is(err, unavailable) {
+		t.Errorf("pass during outage = %v, want the pod list error", err)
+	}
+	if s := e.state(); s.EndedAt != nil {
+		t.Errorf("marked the run ended before reading its summary")
+	}
+	fail = false
+	e.pass()
+	if s := e.state(); !s.Succeeded || s.Summary == nil || s.Summary.Digest != want.Digest || len(e.jobs()) != 1 {
+		t.Fatalf("state after retry = %+v, want the completed job's summary", s)
+	}
+}
+
 func TestASucceededBundleRunsAgainADayLater(t *testing.T) {
 	e := newBundleEnv(t)
 	e.pass()
@@ -205,19 +255,52 @@ func TestASucceededBundleRunsAgainADayLater(t *testing.T) {
 	}
 }
 
+func TestBundleStageSizeBoundsTheJobVolume(t *testing.T) {
+	for _, tc := range []struct{ size, want string }{{"", "8Gi"}, {"512Mi", "512Mi"}, {"0", ""}, {"-1Gi", ""}} {
+		t.Run("size="+tc.size, func(t *testing.T) {
+			e := newBundleEnv(t)
+			e.bundler.Config.StageSize = tc.size
+			err := e.bundler.Config.Validate()
+			if tc.want == "" {
+				if err == nil || !strings.Contains(err.Error(), "stageSize") {
+					t.Fatalf("Validate() = %v, want a stageSize error", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.pass()
+			jobs := e.jobs()
+			if len(jobs) != 1 {
+				t.Fatalf("got %d bundle Jobs, want one", len(jobs))
+			}
+			for _, volume := range jobs[0].Spec.Template.Spec.Volumes {
+				if volume.Name == "stage" && volume.EmptyDir != nil && volume.EmptyDir.SizeLimit != nil && volume.EmptyDir.SizeLimit.String() == tc.want {
+					return
+				}
+			}
+			t.Errorf("bundle Job lacks a stage volume limited to %s", tc.want)
+		})
+	}
+}
+
 func TestTheBundleConfigurationIsChecked(t *testing.T) {
 	good := newBundleEnv(t).bundler.Config
 	if err := good.Validate(); err != nil {
 		t.Fatalf("a good configuration was refused: %v", err)
 	}
 	for name, change := range map[string]func(*BundleConfig){
-		"a tool image by tag":       func(c *BundleConfig) { c.ToolImage = "registry.example/crane:debug" },
-		"no store":                  func(c *BundleConfig) { c.Stores = nil },
-		"a store of no endpoint":    func(c *BundleConfig) { c.Stores = append(c.Stores, "region-c/bundles-c") },
-		"no secret":                 func(c *BundleConfig) { c.CredentialsSecret = "" },
-		"an endpoint without TLS":   func(c *BundleConfig) { c.Endpoints[0] = "region-a=http://s3.region-a.example.com" },
-		"an extra image by tag":     func(c *BundleConfig) { c.Images = []string{"registry.example/yoink:main"} },
-		"a stage size of no amount": func(c *BundleConfig) { c.StageSize = "lots" },
+		"a tool image by tag":          func(c *BundleConfig) { c.ToolImage = "registry.example/crane:debug" },
+		"no store":                     func(c *BundleConfig) { c.Stores = nil },
+		"a store of no endpoint":       func(c *BundleConfig) { c.Stores = append(c.Stores, "region-c/bundles-c") },
+		"no secret":                    func(c *BundleConfig) { c.CredentialsSecret = "" },
+		"an endpoint without a host":   func(c *BundleConfig) { c.Endpoints[0] = "region-a=https://" },
+		"an endpoint with a path":      func(c *BundleConfig) { c.Endpoints[0] = "region-a=https://s3.example.com/bucket" },
+		"two endpoints for one region": func(c *BundleConfig) { c.Endpoints = append(c.Endpoints, c.Endpoints[0]) },
+		"an endpoint without TLS":      func(c *BundleConfig) { c.Endpoints[0] = "region-a=http://s3.region-a.example.com" },
+		"an extra image by tag":        func(c *BundleConfig) { c.Images = []string{"registry.example/yoink:main"} },
+		"a stage size of no amount":    func(c *BundleConfig) { c.StageSize = "lots" },
 	} {
 		c := good
 		c.Stores, c.Endpoints, c.Images = slices.Clone(good.Stores), slices.Clone(good.Endpoints), slices.Clone(good.Images)
@@ -228,11 +311,19 @@ func TestTheBundleConfigurationIsChecked(t *testing.T) {
 	}
 	path := t.TempDir() + "/bundle.json"
 	raw, _ := json.Marshal(good)
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
+	if err := os.WriteFile(path, append(raw, '\n'), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if c, err := LoadBundleConfig(path); err != nil || c.ToolImage != good.ToolImage {
 		t.Fatalf("LoadBundleConfig = %+v, %v", c, err)
+	}
+	for _, suffix := range []string{" {}", " !"} {
+		if err := os.WriteFile(path, append(raw, suffix...), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadBundleConfig(path); err == nil || !strings.Contains(err.Error(), path) {
+			t.Errorf("LoadBundleConfig with suffix %q: %v", suffix, err)
+		}
 	}
 }
 
@@ -258,6 +349,53 @@ func TestADataSetSaysWhetherTheBundleHoldsTheImagesItsPointsNeed(t *testing.T) {
 	c := conditions[0].(map[string]any)
 	if c["type"] != "RecoveryBundle" || c["status"] != "False" || c["reason"] != "ImagesMissing" || !strings.Contains(c["message"].(string), frozenImage) {
 		t.Fatalf("condition %v", c)
+	}
+}
+
+func TestIncompleteBundleReportDoesNotClaimUnlistedImagesAreHeld(t *testing.T) {
+	e := newBundleEnv(t)
+	sets := e.platform.Resource(api.DataSets).Namespace("shop")
+	for _, name := range []string{"orders", "billing"} {
+		if _, err := sets.Create(t.Context(), object(g, "DataSet", "shop", name, map[string]any{}), metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	needed := map[string][]string{"shop/orders": {frozenImage}, "shop/billing": {toolDigest + "=linux/amd64"}}
+	summary := bundlestore.NewSummary("bundles/east/20261130T120000Z/", toolDigest, 2, nil, nil)
+	state := bundlestore.State{Summary: &summary}
+	check := func(name, want string) {
+		t.Helper()
+		ds, err := sets.Get(t.Context(), name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		conditions, _, _ := unstructured.NestedSlice(ds.Object, "status", "conditions")
+		if len(conditions) != 1 || conditions[0].(map[string]any)["status"] != want {
+			t.Errorf("%s conditions = %v, want %s", name, conditions, want)
+		}
+	}
+	if err := e.bundler.record(t.Context(), state, needed); err != nil {
+		t.Fatal(err)
+	}
+	summary.RequiredMissing, summary.RequiredMissingCount = []string{frozenImage}, 2
+	if err := e.bundler.record(t.Context(), state, needed); err != nil {
+		t.Fatal(err)
+	}
+	check("orders", "False")
+	if count, ok := e.bundler.Metrics.PointMissing.Value(map[string]string{"dataset": "shop/orders"}); !ok || count != 1 {
+		t.Errorf("confirmed missing count = %v, present %t", count, ok)
+	}
+	check("billing", "Unknown")
+	if _, ok := e.bundler.Metrics.PointMissing.Value(map[string]string{"dataset": "shop/billing"}); ok {
+		t.Error("reported a count for data set with unknown missing images")
+	}
+	summary.RequiredMissingCount = 1
+	if err := e.bundler.record(t.Context(), state, needed); err != nil {
+		t.Fatal(err)
+	}
+	check("billing", "True")
+	if count, ok := e.bundler.Metrics.PointMissing.Value(map[string]string{"dataset": "shop/billing"}); !ok || count != 0 {
+		t.Errorf("complete report missing count = %v, present %t", count, ok)
 	}
 }
 

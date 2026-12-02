@@ -1,0 +1,1 @@
+- Recovery bundle reconciliation lists each DataSet’s required runtime images in a stable order and avoids repeated scans of previously seen images.

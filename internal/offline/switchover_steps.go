@@ -110,6 +110,7 @@ func (r *SwitchoverSteps) RunStep(ctx context.Context, e *switchover.Engine, ref
 	if err != nil {
 		return err
 	}
+	defer worker.close()
 	timeout := r.StepTimeout
 	if s.Timeout != nil && s.Timeout.Duration > 0 {
 		timeout = s.Timeout.Duration
@@ -118,7 +119,7 @@ func (r *SwitchoverSteps) RunStep(ctx context.Context, e *switchover.Engine, ref
 		timeout = time.Hour
 	}
 	report, err := replay.Replay(ctx, replay.Options{
-		Point: point, Parent: dir, Current: r.Current, Bundles: r.Bundles, Worker: worker, Bindings: bindings, Refresh: refresh,
+		Point: point, Parent: dir, Current: r.Current, Bundles: r.Bundles, Worker: worker.path, Bindings: bindings, Refresh: refresh,
 		Network: network, StepTimeout: timeout, Action: s.Action, Set: set, Keep: true, Engine: r.Engine, Work: work,
 		Out: e.Output(), Err: r.Env.Err,
 	})

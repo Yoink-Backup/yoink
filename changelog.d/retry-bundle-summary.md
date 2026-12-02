@@ -1,0 +1,1 @@
+- The coordinator retries reading a finished bundle Job’s recovery summary after a temporary Kubernetes API failure.

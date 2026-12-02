@@ -45,6 +45,29 @@ func TestAKeptLogKeepsItsHeadAndTail(t *testing.T) {
 	}
 }
 
+func TestKeptLogPreservesTheEntireLogAtTheArchiveLimit(t *testing.T) {
+	line := strings.Repeat("x", archive.MaxLog-1) + "\n"
+	got, original, err := keptLog(strings.NewReader(line), archive.MaxLog)
+	if err != nil || original != int64(len(line)) || got != line {
+		t.Fatalf("kept %d of %d bytes, original=%d, err=%v", len(got), len(line), original, err)
+	}
+}
+
+func TestValidSuffixCountsSourceBytesAcrossInvalidUTF8(t *testing.T) {
+	got, consumed := validSuffix([]byte("前ab\xffé界"), len("b�é界"))
+	if got != "b�é界" || consumed != len("b\xffé界") {
+		t.Fatalf("suffix %q from %d source bytes", got, consumed)
+	}
+}
+
+func BenchmarkKeptShortLog(b *testing.B) {
+	const line = "database restore complete\n"
+	b.ReportAllocs()
+	for b.Loop() {
+		_, _, _ = keptLog(strings.NewReader(line), archive.MaxLog)
+	}
+}
+
 // stepLogs are the StepLogs the coordinator created through the API.
 func stepLogs(t *testing.T, e *env) []archive.StepLog {
 	t.Helper()

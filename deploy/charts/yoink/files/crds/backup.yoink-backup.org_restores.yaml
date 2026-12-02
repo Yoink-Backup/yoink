@@ -512,6 +512,12 @@ spec:
                       the restore started.
                     format: int64
                     type: integer
+                  exposedRelease:
+                    description: |-
+                      When the coordinator ended the restore because the policy's listing showed the copy admitting addresses beyond
+                      the allowed ones for longer than copyAccess.releaseExposedAfter: the copy is released, whatever the mode.
+                    format: date-time
+                    type: string
                   exposedSeconds:
                     description: |-
                       How long the steps showed the copy admitting addresses beyond the policy's allowed ones (any address, without

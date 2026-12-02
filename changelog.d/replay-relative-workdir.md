@@ -1,0 +1,1 @@
+- Offline replay accepts a relative work directory with `--in`, including `.`, when mounting files into its step and service containers.

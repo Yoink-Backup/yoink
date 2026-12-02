@@ -402,7 +402,10 @@ spec:
 		"a restore step that binds":      {mapping + strings.Replace(actions, `- {exec: [cli, instance, get`, `- {bind: store, exec: [cli, instance, get`, 1), "commands of the tool's own image"},
 		"a restore step that materializes": {mapping + strings.Replace(actions, `- {exec: [cli, instance, get, "$(copy.id)"], stdout: {file: /work/ready.json}}`,
 			`- {exec: [cli, instance, get], stdout: {file: /work/ready.json}, materialize: {artifact: a, destination: work/x}}`, 1), "commands of the tool's own image"},
-		"a verify step with input":           {mapping + strings.Replace(actions, "exec: [dump, --file, /dev/null]", "exec: [dump], stdin: {artifact: dump}", 1), "commands of the tool's own image"},
+		"a verify step with input": {mapping + strings.Replace(actions, "exec: [dump, --file, /dev/null]", "exec: [dump], stdin: {artifact: dump}", 1), "commands of the tool's own image"},
+		// a restore step's declared failures class its tool's message (a refused grant), as a sealed procedure's do
+		"a restore step with declared failures": {mapping + strings.Replace(actions, `- {exec: [cli, instance, get, "$(copy.id)"], stdout: {file: /work/ready.json}}`,
+			`- {exec: [cli, instance, get, "$(copy.id)"], stdout: {file: /work/ready.json}, failures: [{class: PermissionDenied, pattern: "not managed"}]}`, 1), ""},
 		"a verify step of another binding":   {mapping + strings.Replace(actions, "bind: store", "bind: target", 1), "binds the store"},
 		"a close that reads the copy again":  {mapping + actions + closing, ""},
 		"copies in the list action's output": {strings.Replace(mapping, "    copy:", "    copies: {from: snapshots.json, id: id, name: name, public: {items: endpoints, path: public}}\n    copy:", 1) + actions, ""},

@@ -3043,13 +3043,13 @@ spec:
                 + self.externalPoints.copy.state.from)))'
             - message: 'The restore and verify steps of a procedure of External points
                 are commands of the tool''s own image: exec, env, resources, runtimeRef,
-                a file of /work for the output and writablePaths.'
+                a file of /work for the output and writablePaths, and a restore step''s
+                declared failures.'
               rule: '!(has(self.points) && self.points == ''External'') || ((!has(self.actions.restore)
-                || self.actions.restore.all(s, !has(s.bind) && !has(s.failures) &&
-                !has(s.materialize) && !has(s.stdin) && !has(s.seedFromImage) && (!has(s.stdout)
-                || has(s.stdout.file)))) && (!has(self.actions.verify) || self.actions.verify.all(s,
-                !has(s.failures) && !has(s.stdin) && !has(s.seedFromImage) && (!has(s.stdout)
-                || has(s.stdout.file)))))'
+                || self.actions.restore.all(s, !has(s.bind) && !has(s.materialize)
+                && !has(s.stdin) && !has(s.seedFromImage) && (!has(s.stdout) || has(s.stdout.file))))
+                && (!has(self.actions.verify) || self.actions.verify.all(s, !has(s.failures)
+                && !has(s.stdin) && !has(s.seedFromImage) && (!has(s.stdout) || has(s.stdout.file)))))'
             - message: A verify step of a procedure of External points binds the store
                 alone, with the grant and format externalPoints.verifyBinding names.
               rule: '!(has(self.points) && self.points == ''External'') || !has(self.actions.verify)

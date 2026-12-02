@@ -1,0 +1,1 @@
+- Reject zero or negative recovery-bundle staging volume limits when loading the coordinator configuration.

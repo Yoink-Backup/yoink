@@ -165,6 +165,19 @@ func TestAFollowedLogCutsLongLinesAndKeepsGoing(t *testing.T) {
 	}
 }
 
+func TestFollowedLogKeepsAllNewLinesWithinOneSecond(t *testing.T) {
+	const cursor = "2026-11-28T10:00:02Z"
+	const first = "2026-11-28T10:00:02.1Z first"
+	const second = "2026-11-28T10:00:02.1Z second"
+	const third = "2026-11-28T10:00:02.100001Z third"
+	input := cursor + " already shown\n" + first + "\n" + second + "\n" + third + "\n"
+	var sent []string
+	last := relayLines(strings.NewReader(input), cursor, func(line string) { sent = append(sent, line) })
+	if strings.Join(sent, "\n") != strings.Join([]string{first, second, third}, "\n") || last != "2026-11-28T10:00:02.100001Z" {
+		t.Fatalf("sent %q, last %q", sent, last)
+	}
+}
+
 func TestALineTheStreamBreaksInIsLeftForTheNextFollow(t *testing.T) {
 	var sent []string
 	last := relayLines(strings.NewReader("2026-11-28T10:00:02Z whole\n2026-11-28T10:00:03Z cut sh"), "", func(line string) { sent = append(sent, line) })
@@ -178,6 +191,43 @@ func TestALogsTailKeepsItsNewestWholeLines(t *testing.T) {
 	tail, err := logTail(strings.NewReader(old + "\n2026-11-28T10:00:00Z error: the end\n"))
 	if err != nil || tail != "2026-11-28T10:00:00Z error: the end\n" {
 		t.Errorf("got %q, %v", tail[:min(len(tail), 80)], err)
+	}
+}
+
+func TestLogTailKeepsAWholeLineExactlyAtTheBoundary(t *testing.T) {
+	const limit = 64 << 10
+	want := "first complete line\n"
+	want += strings.Repeat("x", limit-len(want)-1) + "\n"
+	got, err := logTail(strings.NewReader("old\n" + want))
+	if err != nil || got != want {
+		t.Fatalf("got %d bytes, err=%v; want both complete lines", len(got), err)
+	}
+}
+
+func TestLogTailShowsTheDiagnosticAtTheEndOfAnOversizedLine(t *testing.T) {
+	const stamp = "2026-11-28T10:00:00.123456Z"
+	for _, end := range []string{"", "\n"} {
+		raw := "older line\n" + stamp + " " + strings.Repeat("x", 70<<10) + " connection failed" + end
+		got, err := logTail(strings.NewReader(raw))
+		if err != nil || len(got) > 64<<10 || !strings.HasPrefix(got, stamp+" ") || !strings.HasSuffix(got, " connection failed"+end) {
+			t.Errorf("newline=%t: got %d bytes, err=%v; want the last line's timestamp and final diagnostic", end != "", len(got), err)
+		}
+	}
+}
+
+func TestLogTailKeepsTheDisplayBoundAfterUTF8Repair(t *testing.T) {
+	const stamp = "2026-11-28T10:00:00Z"
+	raw := stamp + " " + strings.Repeat("x\xff", 24<<10) + " diagnostic\n"
+	got, err := logTail(strings.NewReader(raw))
+	if err != nil || len(got) > 64<<10 || !strings.HasPrefix(got, stamp+" ") || !strings.HasSuffix(got, " diagnostic\n") {
+		t.Fatalf("repaired log tail = %d bytes, err=%v", len(got), err)
+	}
+}
+
+func TestLogTailDetectsAnIncompleteResponse(t *testing.T) {
+	tail, err := logTail(strings.NewReader(strings.Repeat("x", 16<<20) + "\nlast line\n"))
+	if err == nil || tail != "" {
+		t.Fatalf("read limit hid the last line: returned %d bytes, err=%v", len(tail), err)
 	}
 }
 

@@ -1,12 +1,12 @@
 package coordinator
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -17,6 +17,8 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/bundlestore"
 	"github.com/Yoink-Backup/yoink/internal/metrics"
+	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/strictjson"
 
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
@@ -58,8 +60,8 @@ type BundleConfig struct {
 }
 
 // condition sets the DataSet's condition RecoveryBundle: True while the bundle stores hold every image its points froze,
-// False naming those they lack. It writes only a change, under the DataSet's resourceVersion.
-func (b *Bundler) condition(ctx context.Context, key string, missing []string) error {
+// False for confirmed missing images, and Unknown when an incomplete list cannot establish coverage.
+func (b *Bundler) condition(ctx context.Context, key string, missing []string, incomplete bool) error {
 	namespace, name, _ := strings.Cut(key, "/")
 	sets := b.Platform.Resource(api.DataSets).Namespace(namespace)
 	ds, err := sets.Get(ctx, name, metav1.GetOptions{})
@@ -73,8 +75,11 @@ func (b *Bundler) condition(ctx context.Context, key string, missing []string) e
 		"message": "The recovery bundle stores hold every runtime image this data set's points froze.", "observedGeneration": ds.GetGeneration()}
 	if len(missing) > 0 {
 		want["status"], want["reason"] = "False", "ImagesMissing"
-		want["message"] = fmt.Sprintf("The recovery bundle stores lack %d runtime image(s) this data set's points froze, so a restore without the "+
+		want["message"] = fmt.Sprintf("The bundle report identified %d missing runtime image(s) this data set's points froze, so a restore without the "+
 			"cluster's registry cannot run their steps: %s", len(missing), strings.Join(missing, ", "))
+	} else if incomplete {
+		want["status"], want["reason"] = "Unknown", "IncompleteBundleReport"
+		want["message"] = "The bundle run reported more missing images than it could name. It could not confirm whether the stores hold all images this data set's points need."
 	}
 	return setDataSetCondition(ctx, b.Platform, ds, want, b.Now())
 }
@@ -86,9 +91,7 @@ func LoadBundleConfig(path string) (*BundleConfig, error) {
 		return nil, err
 	}
 	var c BundleConfig
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&c); err != nil {
+	if err := strictjson.Decode(raw, &c); err != nil {
 		return nil, fmt.Errorf("the bundle configuration %s: %w", path, err)
 	}
 	return &c, c.Validate()
@@ -105,18 +108,22 @@ func (c BundleConfig) Validate() error {
 	if len(c.Stores) == 0 || c.CredentialsSecret == "" {
 		return errors.New("the bundle names at least one store and its credentialsSecret")
 	}
-	regions := map[string]bool{}
-	for _, e := range c.Endpoints {
-		region, base, ok := strings.Cut(e, "=")
-		if !ok || region == "" || !strings.HasPrefix(base, "https://") {
-			return fmt.Errorf("the bundle's endpoint %q is no <region>=https://<host>", e)
+	addresses, err := s3.ParseAddresses(c.Endpoints, c.PathStyle)
+	if err != nil {
+		return fmt.Errorf("bundle endpoints: %w", err)
+	}
+	for region, address := range addresses {
+		if !strings.HasPrefix(address.Base(), "https://") {
+			return fmt.Errorf("the bundle's endpoint for region %q requires HTTPS", region)
 		}
-		regions[region] = true
 	}
 	for _, s := range c.Stores {
 		region, bucket, ok := strings.Cut(s, "/")
-		if !ok || bucket == "" || strings.Contains(bucket, "/") || !regions[region] {
-			return fmt.Errorf("the bundle's store %q is no <region>/<bucket> of a region its endpoints name", s)
+		if !ok || bucket == "" || strings.Contains(bucket, "/") {
+			return fmt.Errorf("the bundle's store %q is no <region>/<bucket>", s)
+		}
+		if err := addresses.Require(region); err != nil {
+			return fmt.Errorf("the bundle's store %q: %w", s, err)
 		}
 	}
 	for _, i := range c.Images {
@@ -124,12 +131,22 @@ func (c BundleConfig) Validate() error {
 			return fmt.Errorf("the bundle's image %q is no image pinned by its digest", i)
 		}
 	}
-	if c.StageSize != "" {
-		if _, err := resource.ParseQuantity(c.StageSize); err != nil {
-			return fmt.Errorf("the bundle's stageSize: %w", err)
-		}
+	_, sizeErr := c.stageLimit()
+	return sizeErr
+}
+
+func (c BundleConfig) stageLimit() (resource.Quantity, error) {
+	if c.StageSize == "" {
+		return resource.MustParse("8Gi"), nil
 	}
-	return nil
+	size, err := resource.ParseQuantity(c.StageSize)
+	if err != nil {
+		return resource.Quantity{}, fmt.Errorf("the bundle's stageSize: %w", err)
+	}
+	if size.Sign() <= 0 {
+		return resource.Quantity{}, errors.New("the bundle's stageSize must be positive")
+	}
+	return size, nil
 }
 
 const bundleLabel = "bundle"
@@ -176,7 +193,11 @@ func (b *Bundler) Pass(ctx context.Context) error {
 		case err != nil:
 			return err
 		case job.Status.Succeeded > 0 || job.Status.Failed > 0:
-			summary, message := b.summary(ctx, job)
+			pods, err := b.Kube.CoreV1().Pods(b.jobNamespace()).List(ctx, metav1.ListOptions{LabelSelector: "batch.kubernetes.io/job-name=" + job.Name})
+			if err != nil {
+				return err
+			}
+			summary, message := bundleSummary(pods.Items)
 			b.ended(&state, job.Status.Succeeded > 0, message, summary)
 		default:
 			return b.record(ctx, state, needed) // running
@@ -232,13 +253,9 @@ func (b *Bundler) ended(state *bundlestore.State, succeeded bool, message string
 	}
 }
 
-// summary reads the ended Job's summary from its Pod's termination message, and a message for a failed one.
-func (b *Bundler) summary(ctx context.Context, job *batch.Job) (*bundlestore.Summary, string) {
-	pods, err := b.Kube.CoreV1().Pods(b.jobNamespace()).List(ctx, metav1.ListOptions{LabelSelector: "batch.kubernetes.io/job-name=" + job.Name})
-	if err != nil {
-		return nil, err.Error()
-	}
-	for _, pod := range pods.Items {
+// bundleSummary reads the ended Job's summary from its Pod's termination message, and a message for a failed one.
+func bundleSummary(pods []core.Pod) (*bundlestore.Summary, string) {
+	for _, pod := range pods {
 		for _, cs := range pod.Status.ContainerStatuses {
 			if cs.Name != "bundle" || cs.State.Terminated == nil {
 				continue
@@ -264,11 +281,10 @@ func (b *Bundler) pointImages(ctx context.Context) (map[string][]string, []strin
 	if err != nil {
 		return nil, nil, err
 	}
-	byDataSet := map[string][]string{}
-	var required []string
+	pins := map[string]map[string]struct{}{}
 	for _, item := range list.Items {
 		var s RunStatus
-		if err := api.Decode(item.Object, &s, "status"); err != nil || s.Phase != PhaseSucceeded {
+		if err := api.Decode(item.Object, &s, "status"); err != nil || s.Phase != PhaseSucceeded || len(s.RuntimeImages) == 0 {
 			continue
 		}
 		var spec struct {
@@ -278,18 +294,20 @@ func (b *Bundler) pointImages(ctx context.Context) (map[string][]string, []strin
 		}
 		_ = api.Decode(item.Object, &spec, "spec")
 		key := item.GetNamespace() + "/" + spec.DataSetRef.Name
+		if pins[key] == nil {
+			pins[key] = map[string]struct{}{}
+		}
 		for _, image := range s.RuntimeImages {
-			r := image.Digest + "=" + image.Platform
-			if !slices.Contains(required, r) {
-				required = append(required, r)
-			}
-			if !slices.Contains(byDataSet[key], r) {
-				byDataSet[key] = append(byDataSet[key], r)
-			}
+			pins[key][image.Digest+"="+image.Platform] = struct{}{}
 		}
 	}
-	slices.Sort(required)
-	return byDataSet, required, nil
+	byDataSet := make(map[string][]string, len(pins))
+	required := map[string]struct{}{}
+	for key, images := range pins {
+		byDataSet[key] = slices.Sorted(maps.Keys(images))
+		maps.Copy(required, images)
+	}
+	return byDataSet, slices.Sorted(maps.Keys(required)), nil
 }
 
 // input lists the cluster's runtimes and digests what a bundle run depends on: every runtime's image (digest,
@@ -366,11 +384,9 @@ func (b *Bundler) start(ctx context.Context, name string, runtimes []json.RawMes
 	for _, r := range required {
 		args = append(args, "--require", r)
 	}
-	stage := resource.MustParse("8Gi")
-	if b.Config.StageSize != "" {
-		if stage, err = resource.ParseQuantity(b.Config.StageSize); err != nil {
-			return fmt.Errorf("the bundle's stageSize: %w", err)
-		}
+	stage, err := b.Config.stageLimit()
+	if err != nil {
+		return err
 	}
 	resources := core.ResourceRequirements{
 		Requests: core.ResourceList{core.ResourceCPU: resource.MustParse("100m"), core.ResourceMemory: resource.MustParse("128Mi")},
@@ -456,9 +472,11 @@ func (b *Bundler) state(ctx context.Context) (bundlestore.State, error) {
 // sets the metrics from it.
 func (b *Bundler) record(ctx context.Context, s bundlestore.State, needed map[string][]string) error {
 	s.Needed = map[string][]string{}
-	lacking := []string{}
+	var lacking []string
+	incomplete := false
 	if s.Summary != nil {
 		lacking = s.Summary.RequiredMissing
+		incomplete = s.Summary.RequiredMissingCount > len(lacking)
 	}
 	values, labelSets := map[string]float64{}, map[string]map[string]string{}
 	for key, images := range needed {
@@ -470,7 +488,9 @@ func (b *Bundler) record(ctx context.Context, s bundlestore.State, needed map[st
 		}
 		// the data set as every per-data-set series names it: <namespace>/<name>, never a label "namespace", which the
 		// scrape's own target label would shadow
-		values[key], labelSets[key] = float64(len(missing)), map[string]string{"dataset": key}
+		if !incomplete || len(missing) > 0 {
+			values[key], labelSets[key] = float64(len(missing)), map[string]string{"dataset": key}
+		}
 		if len(missing) > 0 {
 			s.Needed[key] = missing
 		}
@@ -478,7 +498,7 @@ func (b *Bundler) record(ctx context.Context, s bundlestore.State, needed map[st
 	b.Metrics.PointMissing.Replace(values, labelSets)
 	if s.Summary != nil {
 		for key := range needed {
-			if err := b.condition(ctx, key, s.Needed[key]); err != nil {
+			if err := b.condition(ctx, key, s.Needed[key], incomplete); err != nil {
 				b.Log.Error("the recovery bundle's condition of a data set", "dataSet", key, "error", err)
 			}
 		}

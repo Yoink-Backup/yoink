@@ -14,6 +14,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/flagset"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/store"
+	"github.com/Yoink-Backup/yoink/internal/strictjson"
 )
 
 const auditPurpose = "application/vnd.yoink.version-lock-audit.v1+json"
@@ -134,7 +135,7 @@ func (e *Env) auditVersions(ctx context.Context, args []string) error {
 		return err
 	}
 	var scope versionAudit
-	if err := decodeSignedJSON(raw, &scope); err != nil {
+	if err := strictjson.Decode(raw, &scope); err != nil {
 		return err
 	}
 	if scope.Version != 1 || scope.Point != *point || scope.Site != stores.dataSite || scope.BucketURL == "" || !signingRegion.MatchString(scope.Region) || scope.RecoverThrough.IsZero() || (scope.DisposeBy != nil && scope.DisposeBy.Before(scope.RecoverThrough)) {

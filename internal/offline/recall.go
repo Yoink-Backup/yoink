@@ -14,6 +14,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/flagset"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/store"
+	"github.com/Yoink-Backup/yoink/internal/strictjson"
 )
 
 const recallPurpose = "application/vnd.yoink.archive-recall.v1+json"
@@ -74,7 +75,7 @@ func (e *Env) archiveRecall(ctx context.Context, args []string) error {
 		return err
 	}
 	var b recallBatch
-	if err := decodeSignedJSON(raw, &b); err != nil {
+	if err := strictjson.Decode(raw, &b); err != nil {
 		return err
 	}
 	if b.Version != 1 || b.Point != *point || b.Site != stores.dataSite || b.BucketURL == "" || !signingRegion.MatchString(b.Region) || b.MaxDays <= 0 || b.RequestBefore.IsZero() || *days > b.MaxDays {

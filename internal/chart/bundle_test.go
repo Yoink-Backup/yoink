@@ -117,3 +117,14 @@ func TestAPublicCopyAlertsAndCriticallyAfterTheGracePeriod(t *testing.T) {
 		t.Errorf("the grace period does not follow the values: %s", rules)
 	}
 }
+
+// A copy exposed beyond its allowed addresses alerts critically once the copy watch has seen it so for a minute: the
+// alert ages the stretch's start itself, so it fires between the coordinator's passes, before the release a minute in.
+func TestAnExposedCopyAlertsOnItsStretchsStart(t *testing.T) {
+	rules := toJSON(t, named(t, render(t, "metrics.prometheusRules=true"), "PrometheusRule", "yoink-external-points"))
+	for _, want := range []string{"YoinkExternalCopyExposed", "time() - max by (dataset) (yoink_external_copy_exposed_since_timestamp_seconds) \\u003e 60", `"severity":"critical"`} {
+		if !strings.Contains(rules, want) {
+			t.Errorf("the external points' rules lack %s: %s", want, rules)
+		}
+	}
+}

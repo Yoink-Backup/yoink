@@ -12,6 +12,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/dsse"
 	"github.com/Yoink-Backup/yoink/internal/flagset"
 	"github.com/Yoink-Backup/yoink/internal/repository"
+	"github.com/Yoink-Backup/yoink/internal/strictjson"
 )
 
 const historyPurpose = "application/vnd.yoink.drill-history.v1+json"
@@ -55,7 +56,7 @@ func readHistoryReceipt(path string, keys []string) (historyReceipt, error) {
 	if err != nil {
 		return r, err
 	}
-	if err := decodeSignedJSON(raw, &r); err != nil {
+	if err := strictjson.Decode(raw, &r); err != nil {
 		return r, err
 	}
 	if r.Version != 1 || r.DataSet.Validate() != nil || r.UID == "" || r.Cutoff.IsZero() || r.WindowStart.IsZero() || !r.WindowStart.Before(r.Cutoff) {

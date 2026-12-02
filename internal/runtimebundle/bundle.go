@@ -64,6 +64,12 @@ type Blob struct {
 
 var binaryPlatform = regexp.MustCompile(`^[a-z0-9]+/[a-z0-9]+$`)
 
+// ValidImagePin reports whether a digest and Linux platform can identify a bundle image.
+func ValidImagePin(digest, platform string) bool {
+	_, err := digestHex(digest)
+	return err == nil && linuxPlatform.MatchString(platform)
+}
+
 // Validate checks the bundle's fields without reading any blob.
 func (b Bundle) Validate() error {
 	if b.Version < 1 || b.Cluster == "" || b.Created.IsZero() {
@@ -74,7 +80,7 @@ func (b Bundle) Validate() error {
 	}
 	seen := map[string]bool{}
 	for _, image := range b.Images {
-		if _, err := digestHex(image.Digest); err != nil || image.Size <= 0 || !linuxPlatform.MatchString(image.Platform) {
+		if image.Size <= 0 || !ValidImagePin(image.Digest, image.Platform) {
 			return fmt.Errorf("image %s: a bundle's image names its digest, size and Linux platform", image.Digest)
 		}
 		if image.MediaType != ociManifest && image.MediaType != dockerManifest {
@@ -92,8 +98,18 @@ func (b Bundle) Validate() error {
 	return nil
 }
 
+// SortedImages returns a copy in bundle record order with each digest and platform listed once.
+func (b Bundle) SortedImages() []BundleImage {
+	images := append([]BundleImage{}, b.Images...)
+	slices.SortFunc(images, compareImages)
+	return slices.CompactFunc(images, func(a, b BundleImage) bool { return compareImages(a, b) == 0 })
+}
+
 func compareImages(a, b BundleImage) int {
-	return strings.Compare(a.Digest+" "+a.Platform, b.Digest+" "+b.Platform)
+	if a.Digest != b.Digest {
+		return strings.Compare(a.Digest, b.Digest)
+	}
+	return strings.Compare(a.Platform, b.Platform)
 }
 
 // ImageBlobs lists the blobs of a verified image in a layout in upload order: its config and layers first, its
@@ -204,11 +220,7 @@ func (b Bundle) Index() ([]byte, error) {
 // Write sorts the bundle's images and writes bundle.json, index.json and oci-layout into dir, whose blobs it must
 // already hold, and returns the SHA-256 of bundle.json.
 func Write(dir string, b Bundle) (string, error) {
-	slices.SortFunc(b.Images, compareImages)
-	b.Images = slices.CompactFunc(b.Images, func(x, y BundleImage) bool { return compareImages(x, y) == 0 })
-	if b.Images == nil {
-		b.Images = []BundleImage{}
-	}
+	b.Images = b.SortedImages()
 	if err := b.Validate(); err != nil {
 		return "", err
 	}

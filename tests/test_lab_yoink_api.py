@@ -4,7 +4,8 @@ the caller's identity, kubectl's discovery and tables, the namespace controller'
 namespace goes, and the recovery points read from two repositories with the server's own ServiceAccount asking whether
 their DataSets exist. It builds the program's image and the fake object storage's with podman, starts a kind cluster from kind's node image (Docker Hub or DOCKER_HUB_MIRROR's copy)
 image and removes it again. It takes some minutes, so it runs only with YOINK_KIND_LAB=1 (needs kind, podman, kubectl,
-go); never in CI.
+go); never in CI. YOINK_KIND_LAB_KEEP=1 retains the cluster for inspection. Use kind get clusters to find its
+archive-lab name and kind get kubeconfig --name <name> to retrieve its configuration.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
 ROOT = Path(__file__).resolve().parent.parent
-CLUSTER = "yoink-lab"
+CLUSTER = f"yoink-archive-lab-{secrets.token_hex(6)}"
 # Docker Hub and the Go module proxy, or the hosting's mirrors of them (DOCKER_HUB_MIRROR, GOPROXY and GOSUMDB)
 MIRROR = os.environ.get("DOCKER_HUB_MIRROR", "docker.io")
 NODE = f"{MIRROR}/{(ROOT / 'tests/lab/kind-node.txt').read_text(encoding='utf-8').strip()}"
@@ -66,12 +67,18 @@ def wait(what: str, ok: Callable[[], bool], timeout: float = 300) -> None:
 
 
 @pytest.fixture(scope="module")
-def lab() -> Iterator[None]:
+def _private_kubeconfig(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("KUBECONFIG", str(tmp_path_factory.mktemp("archive-lab") / "kubeconfig"))
+        yield
+
+
+@pytest.fixture(scope="module")
+def lab(_private_kubeconfig: None) -> Iterator[None]:
     kind = {"KIND_EXPERIMENTAL_PROVIDER": "podman"}
     build = [f"--build-arg={k}={v}" for k, v in PROXY.items()]
-    run("podman", "build", "-q", "-t", "localhost/yoink-lab/yoink:lab", "--build-arg=VERSION=0.0.0-lab", *build, ".")
+    run("podman", "build", "-q", "-t", "localhost/yoink-lab/yoink:lab", "--build-arg=VERSION=0.0.0-ci", *build, ".")
     run("podman", "build", "-q", "-t", "localhost/yoink-lab/fakes3:lab", "-f", "tests/lab/fakes3/Dockerfile", *build, ".")
-    run("kind", "delete", "cluster", "--name", CLUSTER, env=kind, check=False)
     run("kind", "create", "cluster", "--name", CLUSTER, "--image", NODE, "--wait", "120s", env=kind)
     try:
         for image in ("localhost/yoink-lab/yoink:lab", "localhost/yoink-lab/fakes3:lab"):

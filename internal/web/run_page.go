@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	authorizationv1 "k8s.io/api/authorization/v1"
 	batch "k8s.io/api/batch/v1"
@@ -20,13 +21,16 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 	"sigs.k8s.io/yaml"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/statusview"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // runHref is a run's page: /clusters/<cluster>/namespaces/<namespace>/runs/<name>, on a fleet's console and on a
@@ -482,23 +486,42 @@ func describeJob(j *batch.Job) *jobFacts {
 	return facts
 }
 
+// jobPods lists the attempts of each Job once during a single run-page request.
+type jobPods struct {
+	client coreclient.PodInterface
+	listed map[types.UID][]core.Pod
+}
+
+func (r jobPods) owned(ctx context.Context, uid types.UID) ([]core.Pod, error) {
+	if pods, ok := r.listed[uid]; ok {
+		return pods, nil
+	}
+	list, err := r.client.List(ctx, meta.ListOptions{LabelSelector: "batch.kubernetes.io/controller-uid=" + string(uid)})
+	if err != nil {
+		return nil, err
+	}
+	pods := slices.DeleteFunc(list.Items, func(p core.Pod) bool {
+		owner := meta.GetControllerOf(&p)
+		return owner == nil || owner.UID != uid
+	})
+	slices.SortFunc(pods, func(a, b core.Pod) int { return a.CreationTimestamp.Compare(b.CreationTimestamp.Time) })
+	r.listed[uid] = pods
+	return pods, nil
+}
+
 // attempts reads a step's Pods, the attempts of its Jobs, with each one's exit, and the newest attempt's log.
-func (s *stepView) attempts(ctx context.Context, client kubernetes.Interface, namespace string, jobs []batch.Job) {
+func (s *stepView) attempts(ctx context.Context, reader jobPods, jobs []batch.Job) {
 	// the platform records each attempt on the step; the Pods still in the cluster stand in where it recorded none
 	recorded := len(s.Attempts) > 0
 	var newest *core.Pod
 	for _, j := range jobs {
-		pods, err := client.CoreV1().Pods(namespace).List(ctx, meta.ListOptions{LabelSelector: "batch.kubernetes.io/controller-uid=" + string(j.UID)})
+		pods, err := reader.owned(ctx, j.UID)
 		if err != nil {
 			s.LogNote = "You may not list this step's Pods, so its log is not shown."
 			return
 		}
-		slices.SortFunc(pods.Items, func(a, b core.Pod) int { return a.CreationTimestamp.Compare(b.CreationTimestamp.Time) })
-		for i := range pods.Items {
-			p := &pods.Items[i]
-			if owner := meta.GetControllerOf(p); owner == nil || owner.UID != j.UID {
-				continue
-			}
+		for i := range pods {
+			p := &pods[i]
 			if !recorded {
 				s.Attempts = append(s.Attempts, attemptOf(p))
 			}
@@ -515,7 +538,7 @@ func (s *stepView) attempts(ctx context.Context, client kubernetes.Interface, na
 		container = s.Key
 	}
 	lines := int64(300)
-	stream, err := client.CoreV1().Pods(namespace).GetLogs(newest.Name, &core.PodLogOptions{Container: container, Timestamps: true, TailLines: &lines}).Stream(ctx)
+	stream, err := reader.client.GetLogs(newest.Name, &core.PodLogOptions{Container: container, Timestamps: true, TailLines: &lines}).Stream(ctx)
 	if err != nil {
 		s.LogNote = "The log of this step's newest attempt could not be read."
 		if apierrors.IsForbidden(err) {
@@ -533,20 +556,38 @@ func (s *stepView) attempts(ctx context.Context, client kubernetes.Interface, na
 	s.LogPod, s.LogContainer = newest.Name, container
 }
 
-// logTail is the end of a log, at most 64 KiB of whole lines: the newest ones, which a failure ends with.
+// logTail shows the newest whole log lines in 64 KiB. If the last line alone exceeds
+// that window, it keeps its timestamp for live following and marks the omitted text.
 func logTail(stream io.Reader) (string, error) {
 	const most = 64 << 10
-	raw, err := io.ReadAll(io.LimitReader(stream, 16<<20))
+	raw, err := store.ReadLimited(stream, 16<<20)
 	if err != nil {
 		return "", err
 	}
-	if len(raw) > most {
-		raw = raw[len(raw)-most:]
-		if i := bytes.IndexByte(raw, '\n'); i >= 0 {
-			raw = raw[i+1:] // a line cut at its start is no line
+	offset := max(0, len(raw)-most)
+	text := strings.ToValidUTF8(string(raw[offset:]), "\uFFFD")
+	start := max(0, len(text)-most)
+	if start == 0 && (offset == 0 || raw[offset-1] == '\n') || start > 0 && text[start-1] == '\n' {
+		return text[start:], nil
+	}
+	if i := strings.IndexByte(text[start:], '\n'); i >= 0 && start+i+1 < len(text) {
+		return text[start+i+1:], nil
+	}
+
+	// The final line alone exceeds the window. Keep its timestamp when supplied by Kubernetes.
+	last := bytes.TrimSuffix(raw, []byte{'\n'})
+	last = last[bytes.LastIndexByte(last, '\n')+1:]
+	prefix := "[…] "
+	if stamp, _, found := bytes.Cut(last[:min(len(last), len(time.RFC3339Nano)+1)], []byte(" ")); found {
+		if _, err := time.Parse(time.RFC3339Nano, string(stamp)); err == nil {
+			prefix = string(stamp) + " " + prefix
 		}
 	}
-	return strings.ToValidUTF8(string(raw), "\uFFFD"), nil
+	start = max(start, len(text)+len(prefix)-most)
+	for start < len(text) && !utf8.RuneStart(text[start]) {
+		start++
+	}
+	return prefix + text[start:], nil
 }
 
 // recordedAttempt is one attempt of a step as the platform recorded it: its Pod, node, times and how it ended.
@@ -689,6 +730,7 @@ func (v *runPage) complete(ctx context.Context, client kubernetes.Interface, dyn
 	}
 	failed := false
 	var pods []string
+	reader := jobPods{client: client.CoreV1().Pods(run.Namespace), listed: make(map[types.UID][]core.Pod)}
 	for _, s := range run.Steps {
 		step := stepView{RunStep: s, Name: stepName(s)}
 		for _, a := range s.Attempts {
@@ -698,7 +740,7 @@ func (v *runPage) complete(ctx context.Context, client kubernetes.Interface, dyn
 		failed = failed || s.State == api.Failed
 		if found := jobs[s.Key]; len(found) > 0 {
 			step.JobSpec = describeJob(&found[len(found)-1])
-			step.attempts(ctx, client, run.Namespace, found)
+			step.attempts(ctx, reader, found)
 			// a procedure's step records no times of its own: its attempts' are
 			if n := len(step.Attempts); n > 0 && step.Started == nil {
 				step.Started = step.Attempts[0].Started

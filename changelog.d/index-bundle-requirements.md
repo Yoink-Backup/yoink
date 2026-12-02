@@ -1,0 +1,1 @@
+- Checking the runtime images required by recovery points no longer repeatedly scans the full bundle for each image.

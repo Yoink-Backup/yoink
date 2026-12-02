@@ -456,6 +456,24 @@ spec:
                             reported it or a listing found it.
                           maxLength: 1024
                           type: string
+                        observed:
+                          description: When the policy's listing last showed the copy,
+                            and the copy's ID there.
+                          format: date-time
+                          type: string
+                        observedExposedSeconds:
+                          description: How long the listing showed it so in stretches
+                            a later listing ended.
+                          format: int64
+                          type: integer
+                        observedExposedSince:
+                          description: Since when the policy's listing shows the copy
+                            admitting addresses beyond the allowed ones.
+                          format: date-time
+                          type: string
+                        observedID:
+                          maxLength: 1024
+                          type: string
                         publicSince:
                           description: Since when the copy counts as reachable publicly;
                             unset for a copy shown reachable only privately.

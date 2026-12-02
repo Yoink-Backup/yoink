@@ -1,0 +1,1 @@
+- Reject malformed required and additional image pins, invalid image repositories and invalid duration options before writing a recovery bundle to object storage.

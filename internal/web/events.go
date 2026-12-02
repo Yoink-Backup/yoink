@@ -233,6 +233,10 @@ func followLog(client func(token string) (kubernetes.Interface, error)) logFollo
 func relayLines(stream io.Reader, after string, send func(string)) string {
 	const most = 64 << 10
 	reader := bufio.NewReaderSize(stream, most)
+	// Only the cursor from before this stream identifies lines already shown.
+	// Several new lines can share one timestamp.
+	resume, _ := time.Parse(time.RFC3339Nano, after)
+	latest := resume
 	var line []byte
 	for {
 		part, err := reader.ReadSlice('\n')
@@ -247,9 +251,13 @@ func relayLines(stream io.Reader, after string, send func(string)) string {
 		}
 		text := strings.ToValidUTF8(strings.TrimRight(string(line), "\r\n"), "\uFFFD")
 		line = line[:0]
-		if stamp, _, _ := strings.Cut(text, " "); text != "" && (after == "" || stamp > after) {
+		stamp, _, _ := strings.Cut(text, " ")
+		at, err := time.Parse(time.RFC3339Nano, stamp)
+		if err == nil && at.After(resume) {
 			send(text)
-			after = stamp
+			if at.After(latest) {
+				latest, after = at, stamp
+			}
 		}
 	}
 }
