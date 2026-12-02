@@ -1,0 +1,1 @@
+- A condition of external points (`copy.state.public`, `copies.public`) may hold for an item that lacks a field (`absent: true`), so a public condition can name what a private endpoint has and count every other endpoint, also one a tool shows in an unexpected shape, as public.

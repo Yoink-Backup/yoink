@@ -24,6 +24,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/deploy"
 	"github.com/Yoink-Backup/yoink/internal/cli"
+	"github.com/Yoink-Backup/yoink/internal/coordinator"
 	"github.com/Yoink-Backup/yoink/internal/crdcheck"
 	"github.com/Yoink-Backup/yoink/internal/deploycheck"
 	"github.com/Yoink-Backup/yoink/internal/flagset"
@@ -173,6 +174,8 @@ func deployedProgram(ctx context.Context) deploycheck.Program {
 		},
 		// the command's own checks of its arguments, on the same cancelled context: none reaches out
 		Validate: func(line []string) error { return serve.Validate(ctx, line) },
+		// the coordinator's checks of the policies and procedures of external points, as it builds their Jobs
+		Declarations: coordinator.CheckExternalPoints,
 	}
 }
 
