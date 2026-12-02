@@ -5,8 +5,6 @@
 package config
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -17,6 +15,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/placement"
 	"github.com/Yoink-Backup/yoink/internal/store"
+	"github.com/Yoink-Backup/yoink/internal/strictjson"
 )
 
 // Platform is a cluster's part of the placement.
@@ -45,9 +44,7 @@ func Load(path string) (Platform, error) {
 	if err != nil {
 		return p, err
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&p); err != nil {
+	if err := strictjson.Decode(data, &p); err != nil {
 		return p, fmt.Errorf("%s: %w", path, err)
 	}
 	if p.Cluster == "" || p.CaptureSite == "" || p.DefaultTier == "" || p.ObjectsClass == "" {

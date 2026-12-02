@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/dsse"
+	"github.com/Yoink-Backup/yoink/internal/strictjson"
 )
 
 type recoveryInventory struct {
@@ -30,7 +31,7 @@ func readInventory(path, pin string, keys []string) (recoveryInventory, error) {
 	if pin != "" && pin != digest {
 		return inv, errors.New("signed recovery inventory differs from the independently pinned payload")
 	}
-	if err := decodeSignedJSON(raw, &inv); err != nil {
+	if err := strictjson.Decode(raw, &inv); err != nil {
 		return inv, err
 	}
 	inv.PayloadDigest = digest
