@@ -1,0 +1,1 @@
+- The console cancels a pending refresh retry when a new cluster event refreshes the page or the tab is hidden.
