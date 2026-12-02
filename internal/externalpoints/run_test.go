@@ -143,3 +143,44 @@ func TestAReportCutShortIsNoListing(t *testing.T) {
 		t.Fatalf("an empty listing's report: %+v, %v", l, err)
 	}
 }
+
+// A report is read from its container's log, where the program's own diagnostics stand beside it, such as its start-up
+// line about the memory limit or a later warning: only the report's own marked lines are read. A marked line that is
+// no record still fails the report.
+func TestAReportReadsBackBesideTheProgramsOtherLines(t *testing.T) {
+	var report bytes.Buffer
+	if err := externalpoints.WriteReport(listing(t), &report); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.SplitAfter(strings.TrimSuffix(report.String(), "\n"), "\n")
+	var log strings.Builder
+	log.WriteString("yoink: soft memory limit 57 MiB, 90% of the container's\n")
+	for i, line := range lines {
+		log.WriteString(line)
+		if i == 0 {
+			log.WriteString("yoink: warning: something worth saying\n{\"point\": \"a line that looks like JSON but is no record of the report\"}\n\n")
+		}
+	}
+	log.WriteString("\nyoink: done\n")
+	got, err := externalpoints.ReadReport(strings.NewReader(log.String()))
+	if err != nil || !reflect.DeepEqual(got, listing(t)) {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	// a marked line that is no record fails
+	broken := strings.Replace(report.String(), "{", "{broken", 1)
+	if _, err := externalpoints.ReadReport(strings.NewReader(broken)); err == nil || !strings.Contains(err.Error(), "no JSON") {
+		t.Fatalf("a broken record: %v", err)
+	}
+	// so does a report whose marked lines were cut short
+	if _, err := externalpoints.ReadReport(strings.NewReader(lines[0])); err == nil {
+		t.Fatal("a report cut short read back")
+	}
+	// and a run's report reads the same way
+	var run bytes.Buffer
+	if err := externalpoints.WriteRunReport(externalpoints.RunReport{Copy: &externalpoints.Copy{ID: "copy-1", Name: "yoink-copy-0a1b2c3d4e5f"}}, &run); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := externalpoints.ReadRunReport(strings.NewReader("yoink: soft memory limit 57 MiB, 90% of the container's\n" + run.String())); err != nil || r.Copy == nil || r.Copy.ID != "copy-1" {
+		t.Fatalf("a run's report: %+v, %v", r, err)
+	}
+}
