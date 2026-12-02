@@ -69,8 +69,8 @@ func (c *Copier) copyReferences(ctx context.Context, cp, from placement.Copy, m 
 // referenceCounts looks up counts for immutable object IDs reused from older manifests of a data set.
 func (l *listing) referenceCounts(ctx context.Context, ds repository.DataSet) (map[string]int, error) {
 	out := make(map[string]int)
-	for key := range l.objects {
-		if !strings.HasPrefix(key, ds.Prefix()+"backups/") || !strings.HasSuffix(key, "/"+repository.ManifestName) {
+	for _, key := range l.below(ds.Prefix() + "backups/") {
+		if !strings.HasSuffix(key, "/"+repository.ManifestName) {
 			continue
 		}
 		m, err := l.manifest(ctx, key)

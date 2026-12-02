@@ -1,0 +1,1 @@
+- Copying an older point now looks up shared-object part counts within its data set, avoiding a scan of unrelated data sets in the source store.
