@@ -1,0 +1,1 @@
+- A switchover run classifies the newest point of its cluster-state data set before it provisions anything and stops on objects the restore would refuse, and a resumed or rolled-back run takes, with `--accept-plan-change`, a plan that changed only in steps of a started phase that are pending or failed (not a failed action with an undo), so a fixed policy needs no new run.

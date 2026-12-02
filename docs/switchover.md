@@ -106,9 +106,13 @@ yoink --offline switchover run --plan <plan>.yaml --plan <actions>.yaml --in <pr
 - **One plan per run**: the journal pins the plan's digest, which covers what the run executes: the plan, the actions
   its steps name with their runtimes (image and inline scripts), its bindings' formats and the content of its policy
   documents beside the plan or inline (a path inside the procedure's runtime is the point's, which its ID pins). The
-  run hands its steps the policy documents as it read them with the plan. A plan whose steps, actions or runtimes
-  changed in a phase the run started is refused; one that changed only in phases it has not started needs
-  `--accept-plan-change`. An action, runtime or format no step names is not part of the digest.
+  run hands its steps the policy documents as it read them with the plan. The journal also pins each step's digest.
+  A plan that changed only in what the run has not done is taken with `--accept-plan-change`: phases it has not
+  started, and in a started phase steps that are pending or failed, so you can fix a step that failed (a policy that
+  missed objects) and resume, or roll back, the same run. A change of a step that succeeded, was skipped, runs or was
+  interrupted is refused, and so is one of a failed action with an undo (a rollback undoes it as it ran) or a new
+  order of the steps that ran: start a new run. A run of an older program, whose journal has no step digests, takes
+  no change of a started phase. An action, runtime or format no step names is not part of the digest.
 - **One release**: before it acts on a cluster whose API binding it has, the run checks that the cluster's Yoink!
   takes what this program writes there (Backups, the import, Restores, DataSets and the run's record): each of
   those CRDs as the cluster serves it must keep every field of this program's, take the values it takes and require
@@ -188,7 +192,10 @@ The procedure of the plan's `source.clusterState` data set receives the plan's o
 the step's `set` over them. With `--point <cluster-state point>.tar`, `switchover plan` runs that procedure's
 `classify` and adds the object classes, every unmatched object and every transform's changes to the review. Under
 `unmatched: fail` every unmatched object is a problem, and so is a transform that failed in any case: the plan cannot
-run until the policy classes them.
+run until the policy classes them. A new run checks the same before it provisions anything: it fetches the newest
+point of the data set (or takes the one `--point` gives) and stops with the problems before its first step, so a gap
+in the policy costs no target that is built and torn down. The object restore still takes the newest point when it
+runs; a plan whose object restore takes another point (`final`, a run's) is not checked ahead.
 
 ## End a switchover
 

@@ -73,6 +73,12 @@ type StepRunner interface {
 	RunStep(ctx context.Context, e *Engine, ref StepRef, s v1alpha2.SwitchoverPlanStep, rec *StepRecord) error
 }
 
+// ObjectChecker is a StepRunner that checks, before a new run provisions anything, that the point its object restore
+// will take restores under the plan's policy, so that a gap in the policy stops the run before it builds the target.
+type ObjectChecker interface {
+	CheckObjects(ctx context.Context, e *Engine) error
+}
+
 // RecordWriter writes a run's Switchover record into a cluster, signed in with a binding's keys.
 type RecordWriter interface {
 	Write(ctx context.Context, keys map[string]string, r *v1alpha2.Switchover) error
@@ -127,7 +133,7 @@ func Open(o Options) (*Engine, error) {
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		j = &Journal{Version: 1, ID: NewRunID(o.Now()), Mode: o.Bundle.Plan.Spec.Mode, Outcome: Running, Started: o.Now().UTC()}
-		j.Plan.Name, j.Plan.Digest, j.Plan.Phases = o.Bundle.Plan.Name, o.Bundle.Digest, phaseDigests(o.Bundle)
+		j.Plan.Name, j.Plan.Digest, j.Plan.Phases, j.Plan.Steps = o.Bundle.Plan.Name, o.Bundle.Digest, phaseDigests(o.Bundle), stepDigests(o.Bundle)
 		j.Source.Cluster, j.Target.Cluster = o.Bundle.Plan.Spec.Source.Cluster, o.Bundle.Plan.Spec.Target.Cluster
 		if err := j.write(o.Dir); err != nil {
 			return nil, err
@@ -146,8 +152,11 @@ func Open(o Options) (*Engine, error) {
 	return e, nil
 }
 
-// checkPlan refuses a plan that is not the journal's, unless only phases the run has not started changed and the
-// person accepts that.
+// checkPlan refuses a plan that is not the journal's, unless the person accepts it and it changed only in what the run
+// has not done: phases it has not started, and in a started phase only steps that have not taken effect (pending, or
+// failed, unless it is an action a rollback would undo), with the steps that did in the same order. A step that succeeded, was
+// skipped, runs or was interrupted keeps its definition, so a resume and a rollback act on what the run recorded. A
+// journal without step digests (an older program's) takes no change of a started phase.
 func checkPlan(j *Journal, b *Bundle, accept bool) error {
 	if j.Plan.Digest == b.Digest {
 		return nil
@@ -155,22 +164,98 @@ func checkPlan(j *Journal, b *Bundle, accept bool) error {
 	if j.Plan.Name != b.Plan.Name {
 		return fmt.Errorf("the directory holds the run %s of the plan %s, not of %s", j.ID, j.Plan.Name, b.Plan.Name)
 	}
-	now := phaseDigests(b)
+	now, steps := phaseDigests(b), stepDigests(b)
 	var changed []string
-	for _, phase := range append(append([]string{}, Phases...), "retire", "rollback", "discard") {
+	for _, phase := range allPhases {
 		if now[phase] == j.Plan.Phases[phase] {
 			continue
 		}
-		if p := j.findPhase(phase); p != nil && p.State != Pending {
+		p := j.findPhase(phase)
+		if p == nil || p.State == Pending {
+			changed = append(changed, phase)
+			continue
+		}
+		if j.Plan.Steps == nil {
 			return fmt.Errorf("the plan changed in the phase %s, which the run %s started: start a new run instead", phase, j.ID)
 		}
-		changed = append(changed, phase)
+		inPhase, err := changedSteps(j, p, b, steps)
+		if err != nil {
+			return err
+		}
+		changed = append(changed, inPhase...)
 	}
 	if !accept {
-		return fmt.Errorf("the plan changed in the phases %s, which the run %s has not started: run again with --accept-plan-change to take it", strings.Join(changed, ", "), j.ID)
+		return fmt.Errorf("the plan changed in %s, which the run %s has not done: run again with --accept-plan-change to take it", strings.Join(changed, ", "), j.ID)
 	}
-	j.Plan.Digest, j.Plan.Phases = b.Digest, now
+	j.Plan.Digest, j.Plan.Phases, j.Plan.Steps = b.Digest, now, steps
 	return nil
+}
+
+// undoable tells whether a step of the run, as the plan now has it or as it ran, is an action a rollback undoes.
+func undoable(b *Bundle, j *Journal, phase, name string) bool {
+	if s, ok := findStep(b.Plan, StepRef{phase, name}); ok && s.Type == "action" {
+		if a := b.Actions[s.ActionRef]; a == nil || a.Spec.Undo != nil {
+			return true
+		}
+	}
+	if p := j.findPhase(phase); p != nil {
+		if rec := p.findStep(name); rec != nil && rec.Type == "action" && rec.Undo != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// changedSteps are the steps (<phase>.<step>) of a started phase that the plan changed, added or removed; an error when
+// one of them took effect or the steps that did are in another order now.
+func changedSteps(j *Journal, p *PhaseRecord, b *Bundle, steps map[string]string) ([]string, error) {
+	var names, done []string
+	for _, s := range PhaseSteps(b.Plan, p.Name) {
+		names = append(names, s.Name)
+	}
+	for _, rec := range p.Steps {
+		if !slices.Contains(names, rec.Name) {
+			names = append(names, rec.Name)
+		}
+	}
+	var changed []string
+	for _, name := range names {
+		ref := p.Name + "." + name
+		state := Pending
+		if rec := p.findStep(name); rec != nil {
+			state = rec.State
+		}
+		if state != Pending && state != Failed {
+			done = append(done, name)
+		}
+		if steps[ref] == j.Plan.Steps[ref] {
+			continue
+		}
+		if state != Pending && state != Failed {
+			return nil, fmt.Errorf("the plan changed in the step %s, which %s in the run %s: start a new run instead", ref, strings.ToLower(state), j.ID)
+		}
+		if state == Failed && undoable(b, j, p.Name, name) {
+			// a rollback undoes a failed action, which may have acted in part, with the undo the run started it with
+			return nil, fmt.Errorf("the plan changed in the step %s, a failed action with an undo, in the run %s: start a new run instead", ref, j.ID)
+		}
+		changed = append(changed, ref)
+	}
+	var order []string
+	for _, s := range PhaseSteps(b.Plan, p.Name) {
+		if slices.Contains(done, s.Name) {
+			order = append(order, s.Name)
+		}
+	}
+	var ran []string
+	for _, rec := range p.Steps {
+		if slices.Contains(done, rec.Name) {
+			ran = append(ran, rec.Name)
+		}
+	}
+	if !slices.Equal(order, ran) {
+		return nil, fmt.Errorf("the plan reordered the steps of the phase %s that the run %s took: start a new run instead", p.Name, j.ID)
+	}
+	return changed, nil
 }
 
 func (j *Journal) findPhase(name string) *PhaseRecord {
@@ -209,6 +294,14 @@ func (e *Engine) Run(ctx context.Context) error {
 	}
 	if err := e.takeLeases(ctx); err != nil {
 		return err
+	}
+	if checker, ok := e.o.Procedures.(ObjectChecker); ok && e.Journal.findPhase("provision") == nil {
+		// a new run: nothing is built yet, so a point the object restore would refuse costs nothing but this check
+		if err := checker.CheckObjects(ctx, e); err != nil {
+			j.Outcome = Failed
+			_ = e.save()
+			return fmt.Errorf("before provision: %w", err)
+		}
 	}
 	j.Outcome = Running
 	for _, phase := range Phases {

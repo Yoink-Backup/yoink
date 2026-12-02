@@ -30,6 +30,8 @@ type fakeEngine struct {
 	signal   func()
 	// onAct is called with the name of each act program that runs, as what the step does outside the run happens
 	onAct func(name string)
+	// failAct is the name of an act program that exits 1, as a step that fails
+	failAct string
 }
 
 func (f *fakeEngine) Pull(context.Context, string) error { return nil }
@@ -76,6 +78,9 @@ func (f *fakeEngine) Run(_ context.Context, c replay.Container, _ io.Reader, std
 		}
 		if f.onAct != nil {
 			f.onAct(name)
+		}
+		if f.failAct != "" && name == f.failAct {
+			return 1, nil
 		}
 		fmt.Fprintf(stdout, "acting %s\n", name)
 		if err := os.WriteFile(filepath.Join(work, "record.json"), []byte(`{"did":"`+name+`"}`), 0o600); err != nil {
@@ -358,7 +363,7 @@ func TestAChangedPlanIsRefusedUnlessOnlyUnstartedPhasesChanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	started := engineBundle(t, strings.Replace(enginePlan, "with: {what: first, also: [x, y]}", "with: {what: first}", 1))
-	if _, err := Open(Options{Bundle: started, Dir: dir, Engine: f}); err == nil || !strings.Contains(err.Error(), "changed in the phase provision, which the run") {
+	if _, err := Open(Options{Bundle: started, Dir: dir, Engine: f}); err == nil || !strings.Contains(err.Error(), "the step provision.first, which succeeded in the run") {
 		t.Fatalf("a change in a started phase: %v", err)
 	}
 	later := engineBundle(t, strings.Replace(enginePlan, "with: {what: fourth}", "with: {what: fifth}", 1))
@@ -372,6 +377,62 @@ func TestAChangedPlanIsRefusedUnlessOnlyUnstartedPhasesChanged(t *testing.T) {
 	if err := e.Run(context.Background()); err != nil || f.called("act fifth") != 1 {
 		t.Fatalf("the run with the accepted plan: %v, %v", err, f.calls)
 	}
+}
+
+// A step that failed has done nothing the run relies on: a plan that changed only in steps of a started phase that have
+// not succeeded (the failed one, those after it) is taken with --accept-plan-change, so the person fixes the plan and
+// resumes, or rolls back, the same run; a change of a step that succeeded is still refused.
+func TestAPlanChangedOnlyInStepsThatHaveNotSucceededIsTakenOnAccept(t *testing.T) {
+	// the precheck's step is a probe that a rollback does not undo, as a procedure step whose policy was wrong
+	probe := strings.Replace(enginePlan, "        - {name: third, type: action, actionRef: touch, with: {what: third}, bind: {api: targetApi}}",
+		"        - {name: third, type: action, actionRef: probe, with: {what: third}, bind: {api: targetApi}}", 1) +
+		"---\napiVersion: backup.yoink-backup.org/v1alpha2\nkind: SwitchoverAction\nmetadata: {name: probe}\nspec:\n" +
+		"  runtimeRef: {kind: ClusterBackupRuntime, name: shell}\n  parameters:\n    what: {type: string}\n" +
+		"  bindings:\n    api: {formatRef: kubernetes-api}\n  run: {exec: [/act, '$(parameters.what)']}\n"
+	b, f, p, dir := engineBundle(t, probe), &fakeEngine{failAct: "third"}, &person{}, t.TempDir()
+	if err := open(t, b, dir, f, p, nil).Run(context.Background()); err == nil || !strings.Contains(err.Error(), "precheck.third") {
+		t.Fatalf("the failing step: %v", err)
+	}
+	fixed := engineBundle(t, probeFixed(probe))
+	if _, err := Open(Options{Bundle: fixed, Dir: dir, Engine: f}); err == nil || !strings.Contains(err.Error(), "precheck.third, which the run") || !strings.Contains(err.Error(), "--accept-plan-change") {
+		t.Fatalf("a change of the failed step without accept: %v", err)
+	}
+	succeeded := engineBundle(t, strings.Replace(probeFixed(probe), "with: {what: first, also: [x, y]}", "with: {what: first}", 1))
+	if _, err := Open(Options{Bundle: succeeded, Dir: dir, Engine: f, AcceptPlanChange: true}); err == nil || !strings.Contains(err.Error(), "provision.first, which succeeded") {
+		t.Fatalf("a change of a step that succeeded: %v", err)
+	}
+	// a failed action that a rollback undoes keeps its definition
+	undone := t.TempDir()
+	f2 := &fakeEngine{failAct: "third"}
+	if err := open(t, engineBundle(t, enginePlan), undone, f2, p, nil).Run(context.Background()); err == nil {
+		t.Fatal("the failing step ran")
+	}
+	if _, err := Open(Options{Bundle: engineBundle(t, strings.Replace(enginePlan, "with: {what: third}", "with: {what: third-fixed}", 1)), Dir: undone, Engine: f2, AcceptPlanChange: true}); err == nil || !strings.Contains(err.Error(), "a failed action with an undo") {
+		t.Fatalf("a change of a failed action with an undo: %v", err)
+	}
+	bind := map[string]string{"targetApi": apiKeys(t)}
+	// a rollback of the run with the fixed plan undoes what succeeded, as the run recorded it
+	rollback := t.TempDir()
+	if err := os.CopyFS(rollback, os.DirFS(dir)); err != nil {
+		t.Fatal(err)
+	}
+	f.calls = nil
+	if err := open(t, fixed, rollback, f, p, func(o *Options) { o.AcceptPlanChange, o.Bind = true, bind }).Rollback(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"undo once", "undo first"}; !slices.Equal(f.calls, want) {
+		t.Fatalf("undo %v, want %v", f.calls, want)
+	}
+	f.calls = nil
+	e := open(t, fixed, dir, f, p, func(o *Options) { o.AcceptPlanChange, o.Bind = true, bind })
+	if err := e.Run(context.Background()); err != nil || f.called("act third-fixed") != 1 || f.called("act first") != 0 {
+		t.Fatalf("the resumed run: %v, %v", err, f.calls)
+	}
+}
+
+// probeFixed is the plan with the precheck's probe fixed.
+func probeFixed(probe string) string {
+	return strings.Replace(probe, "actionRef: probe, with: {what: third}", "actionRef: probe, with: {what: third-fixed}", 1)
 }
 
 func TestParametersExpandIntoTheCommand(t *testing.T) {
@@ -695,5 +756,39 @@ func TestADiscardResumedAfterTheTargetWentTakesNoLeaseThere(t *testing.T) {
 	}
 	if j, _ := ReadJournal(dir); j.Outcome != Discarded || f.called("act discarded") != 1 {
 		t.Fatalf("discard: %s, calls %v", j.Outcome, f.calls)
+	}
+}
+
+type checkingSteps struct {
+	err     error
+	checked int
+}
+
+func (c *checkingSteps) RunStep(context.Context, *Engine, StepRef, v1alpha2.SwitchoverPlanStep, *StepRecord) error {
+	return errors.New("no procedure steps here")
+}
+
+func (c *checkingSteps) CheckObjects(context.Context, *Engine) error {
+	c.checked++
+	return c.err
+}
+
+// A new run checks the point of its object restore before it provisions anything: a point the restore would refuse
+// stops the run before its first step, and a resumed run, which built its target already, is not checked again.
+func TestANewRunChecksItsObjectsBeforeItProvisions(t *testing.T) {
+	b, f, p, dir := engineBundle(t, enginePlan), &fakeEngine{}, &person{}, t.TempDir()
+	refused := &checkingSteps{err: errors.New("3 objects of the point no class takes")}
+	if err := open(t, b, dir, f, p, func(o *Options) { o.Procedures = refused }).Run(context.Background()); err == nil || !strings.Contains(err.Error(), "before provision: 3 objects") {
+		t.Fatalf("a point the restore refuses: %v", err)
+	}
+	if len(f.calls) != 0 || refused.checked != 1 {
+		t.Fatalf("the run acted before the check: %v", f.calls)
+	}
+	fixed := &checkingSteps{}
+	if err := open(t, b, dir, f, p, func(o *Options) { o.Procedures, o.Until = fixed, "provision" }).Run(context.Background()); err != nil || fixed.checked != 1 {
+		t.Fatalf("the run after the fix: %v, checked %d", err, fixed.checked)
+	}
+	if err := open(t, b, dir, f, p, func(o *Options) { o.Procedures = fixed; o.Bind = map[string]string{"targetApi": apiKeys(t)} }).Run(context.Background()); err != nil || fixed.checked != 1 {
+		t.Fatalf("a resumed run is not checked again: %v, checked %d", err, fixed.checked)
 	}
 }

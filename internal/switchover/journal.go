@@ -42,6 +42,9 @@ type Journal struct {
 		Name   string            `json:"name"`
 		Digest string            `json:"digest"`
 		Phases map[string]string `json:"phases"`
+		// Steps are the digests of each step (<phase>.<step>), by which a resumed run tells which steps a changed plan
+		// changed; a journal of an older program has none.
+		Steps map[string]string `json:"steps,omitempty"`
 	} `json:"plan"`
 	Source  ClusterRecord   `json:"source"`
 	Target  ClusterRecord   `json:"target"`
@@ -144,6 +147,16 @@ func (j *Journal) phase(name string) *PhaseRecord {
 	return &j.Phases[len(j.Phases)-1]
 }
 
+// findStep is the record of the step of that name, nil when it never ran.
+func (p *PhaseRecord) findStep(name string) *StepRecord {
+	for i := range p.Steps {
+		if p.Steps[i].Name == name {
+			return &p.Steps[i]
+		}
+	}
+	return nil
+}
+
 func (p *PhaseRecord) step(name, typ string) *StepRecord {
 	for i := range p.Steps {
 		if p.Steps[i].Name == name {
@@ -160,6 +173,17 @@ func phaseDigests(b *Bundle) map[string]string {
 	out := map[string]string{}
 	for _, phase := range allPhases {
 		out[phase] = b.digestOf(append([]v1alpha2.SwitchoverPlanStep{}, PhaseSteps(b.Plan, phase)...))
+	}
+	return out
+}
+
+// stepDigests are the digests of the plan's steps by <phase>.<step>, each as its phase's digest covers it.
+func stepDigests(b *Bundle) map[string]string {
+	out := map[string]string{}
+	for _, phase := range allPhases {
+		for _, s := range PhaseSteps(b.Plan, phase) {
+			out[phase+"."+s.Name] = b.digestOf([]v1alpha2.SwitchoverPlanStep{s})
+		}
 	}
 	return out
 }
