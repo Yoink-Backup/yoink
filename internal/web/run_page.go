@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	authorizationv1 "k8s.io/api/authorization/v1"
 	batch "k8s.io/api/batch/v1"
@@ -555,22 +556,38 @@ func (s *stepView) attempts(ctx context.Context, reader jobPods, jobs []batch.Jo
 	s.LogPod, s.LogContainer = newest.Name, container
 }
 
-// logTail is the end of a log, at most 64 KiB of whole lines: the newest ones, which a failure ends with.
+// logTail shows the newest whole log lines in 64 KiB. If the last line alone exceeds
+// that window, it keeps its timestamp for live following and marks the omitted text.
 func logTail(stream io.Reader) (string, error) {
 	const most = 64 << 10
 	raw, err := store.ReadLimited(stream, 16<<20)
 	if err != nil {
 		return "", err
 	}
-	if start := len(raw) - most; start > 0 {
-		if raw[start-1] != '\n' {
-			if i := bytes.IndexByte(raw[start:], '\n'); i >= 0 {
-				start += i + 1
-			}
-		}
-		raw = raw[start:]
+	offset := max(0, len(raw)-most)
+	text := strings.ToValidUTF8(string(raw[offset:]), "\uFFFD")
+	start := max(0, len(text)-most)
+	if start == 0 && (offset == 0 || raw[offset-1] == '\n') || start > 0 && text[start-1] == '\n' {
+		return text[start:], nil
 	}
-	return strings.ToValidUTF8(string(raw), "\uFFFD"), nil
+	if i := strings.IndexByte(text[start:], '\n'); i >= 0 && start+i+1 < len(text) {
+		return text[start+i+1:], nil
+	}
+
+	// The final line alone exceeds the window. Keep its timestamp when supplied by Kubernetes.
+	last := bytes.TrimSuffix(raw, []byte{'\n'})
+	last = last[bytes.LastIndexByte(last, '\n')+1:]
+	prefix := "[…] "
+	if stamp, _, found := bytes.Cut(last[:min(len(last), len(time.RFC3339Nano)+1)], []byte(" ")); found {
+		if _, err := time.Parse(time.RFC3339Nano, string(stamp)); err == nil {
+			prefix = string(stamp) + " " + prefix
+		}
+	}
+	start = max(start, len(text)+len(prefix)-most)
+	for start < len(text) && !utf8.RuneStart(text[start]) {
+		start++
+	}
+	return prefix + text[start:], nil
 }
 
 // recordedAttempt is one attempt of a step as the platform recorded it: its Pod, node, times and how it ended.
