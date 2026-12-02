@@ -43,7 +43,8 @@
       fields[key] = state.get(key);
       // a value the link names that the list does not know stays chosen, as such, and filters nothing
       const named = new URLSearchParams(location.search).get(key) ?? "";
-      if (named && !fields[key] && !Array.from(select.options, option => option.value).includes(named)) {
+      select.querySelector("option[data-unknown]")?.remove();
+      if (named && !fields[key]) {
         const option = document.createElement("option");
         option.value = named;
         option.textContent = named + " (unknown)";
@@ -54,9 +55,6 @@
     }
     if (sortable) sort = {key: state.get("sort"), direction: state.get("order")};
     if (query) query.value = state.get("q");
-  }
-  function save() {
-    state.set({...(tiles.length ? {[filterKey]: filter} : {}), ...fields, ...(sortable ? {sort: sort.key, order: sort.direction} : {}), ...(query ? {q: query.value.trim()} : {})});
   }
   load();
   // the filters work with scripts only, so they show only then
@@ -156,7 +154,10 @@
     const filtering = Boolean(filter || query?.value.trim() || Object.values(fields).some(Boolean));
     const message = filtering && total ? (shown.datasets ? shown.datasets + " of " + total + " data sets" : "No matching data sets.") : "";
     if (result && result.textContent !== message) result.textContent = message;
-    if (clear) clear.hidden = !filtering;
+    if (clear) {
+      const params = new URLSearchParams(location.search);
+      clear.hidden = !filtering && !params.get(filterKey) && !selects.some(select => params.get(select.dataset.filterField));
+    }
     if (counter) {
       const text = total + " data sets";
       if (counter.textContent !== text) counter.textContent = text;
@@ -165,13 +166,11 @@
   }
 
   function clearFilters() {
-    filter = "";
-    for (const select of selects) {
-      fields[select.dataset.filterField] = "";
-      select.value = "";
-    }
-    if (query) query.value = "";
-    save();
+    const values = Object.fromEntries(selects.map(select => [select.dataset.filterField, ""]));
+    if (tiles.length) values[filterKey] = "";
+    if (query) values.q = "";
+    state.set(values);
+    load();
     refilter();
   }
 
@@ -191,16 +190,18 @@
   for (const tile of tiles) {
     tile.addEventListener("click", () => {
       filter = filter === tile.dataset.filter ? "" : tile.dataset.filter;
-      save();
+      state.set({[filterKey]: filter});
       refilter();
     });
   }
-  query?.addEventListener("input", () => { save(); refilter(); });
+  query?.addEventListener("input", () => { state.set({q: query.value.trim()}); refilter(); });
   // a select applies at once
   for (const select of selects) {
     select.addEventListener("change", () => {
-      fields[select.dataset.filterField] = select.selectedOptions[0]?.hasAttribute("data-unknown") ? "" : select.value;
-      save();
+      const key = select.dataset.filterField;
+      fields[key] = select.value;
+      state.set({[key]: select.value});
+      select.querySelector("option[data-unknown]")?.remove();
       refilter();
     });
   }
@@ -211,7 +212,7 @@
     if (header) {
       const next = header.parentElement.dataset.sort;
       sort = {key: next, direction: sort.key === next && sort.direction === "ascending" ? "descending" : "ascending"};
-      save();
+      state.set({sort: sort.key, order: sort.direction});
       sorting = true; // the person's own sort reorders the list they are in
       apply();
       sorting = false;

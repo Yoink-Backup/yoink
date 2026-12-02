@@ -1,0 +1,1 @@
+- Editing a data set filter preserves unrelated values in a shared link, including filters this console reports as unknown.
