@@ -8,6 +8,7 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Namespaced,path=restores,singular=restore
+// +kubebuilder:metadata:annotations="backup.yoink-backup.org/condition-types=Succeeded"
 // +kubebuilder:subresource:status
 // +kubebuilder:printcolumn:name="Data set",type=string,JSONPath=`.spec.dataSetRef.name`
 // +kubebuilder:printcolumn:name="Mode",type=string,JSONPath=`.spec.mode`

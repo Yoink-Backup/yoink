@@ -37,6 +37,8 @@ type Bundle struct {
 	policies []policyDocument
 	// policyErr is why a policy document could not be read, a problem of the plan.
 	policyErr error
+	// kinds are what the files' CustomResourceDefinitions say of their kinds' conditions, by <group>/<plural>.
+	kinds map[string]kind
 }
 
 // policyDocument is one of the plan's policy documents: a path inside the procedure's runtime, or a document.
@@ -54,6 +56,7 @@ func Load(paths []string) (*Bundle, error) {
 		Actions:  map[string]*v1alpha2.SwitchoverAction{},
 		Runtimes: map[string]*v1alpha2.ClusterBackupRuntime{},
 		Formats:  map[string]*v1alpha2.ClusterBindingFormat{},
+		kinds:    map[string]kind{},
 	}
 	for _, path := range paths {
 		raw, err := os.ReadFile(path)
@@ -203,6 +206,14 @@ func (b *Bundle) add(path string, data []byte) error {
 				return err
 			}
 		}
+		return nil
+	}
+	if h.APIVersion == "apiextensions.k8s.io/v1" && h.Kind == "CustomResourceDefinition" {
+		var c crd
+		if err := json.Unmarshal(data, &c); err != nil {
+			return fmt.Errorf("CustomResourceDefinition: %w", err)
+		}
+		b.kinds[c.resource()] = c.kind()
 		return nil
 	}
 	if h.APIVersion != api.Group+"/v1alpha2" {

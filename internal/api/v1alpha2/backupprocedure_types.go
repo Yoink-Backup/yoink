@@ -7,6 +7,7 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Namespaced,path=backupprocedures,singular=backupprocedure
+// +kubebuilder:metadata:annotations="backup.yoink-backup.org/condition-types=ReplacementsVerified"
 // +kubebuilder:subresource:status
 type BackupProcedure struct {
 	metav1.TypeMeta   `json:",inline"`
@@ -35,6 +36,7 @@ type BackupProcedureList struct {
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Cluster,path=clusterbackupprocedures,singular=clusterbackupprocedure
+// +kubebuilder:metadata:annotations="backup.yoink-backup.org/condition-types=ReplacementsVerified"
 // +kubebuilder:subresource:status
 type ClusterBackupProcedure struct {
 	metav1.TypeMeta   `json:",inline"`

@@ -420,6 +420,26 @@ type SwitchoverActionSpec struct {
 	// Whether run may be repeated after an interruption.
 	// +optional
 	Idempotent bool `json:"idempotent,omitempty"`
+	// The parameters that name what the action waits for, so that a plan's review refuses a wait on a condition the
+	// resource's kind never sets.
+	// +optional
+	Waits *SwitchoverActionWait `json:"waits,omitempty"`
+}
+
+// ---
+// SwitchoverActionWait is a part of the SwitchoverAction schema: the parameters of an action that waits on a
+// condition of a resource's objects.
+type SwitchoverActionWait struct {
+	// The parameter that names the resource, as <group>/<resource> (core/<resource> for the core group).
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +required
+	Resource string `json:"resource,omitempty"`
+	// The parameter that names the condition, as <type>=<status> or <type>; an empty value waits on none.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +required
+	Condition string `json:"condition,omitempty"`
 }
 
 // ---
@@ -436,10 +456,16 @@ type SwitchoverActionRuntimeRef struct {
 
 // ---
 // SwitchoverActionParameter is a part of the SwitchoverAction schema.
+// +kubebuilder:validation:XValidation:rule=`!has(self.enum) || self.type == 'string' || self.type == 'list'`,message=`Only a string or a list parameter names the values it takes.`
 type SwitchoverActionParameter struct {
 	// +kubebuilder:validation:Enum=string;list;bool;number;object
 	// +required
 	Type string `json:"type,omitempty"`
+	// The values the action takes: a string parameter's value, or each item of a list parameter, is one of them.
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=set
+	// +optional
+	Enum []StringUpTo512 `json:"enum,omitempty"`
 	// The value when a step sets none; without one the parameter is required.
 	// +optional
 	Default *apiextensionsv1.JSON `json:"default,omitempty"`

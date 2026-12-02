@@ -9,6 +9,7 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Cluster,path=externalpointpolicies,singular=externalpointpolicy
+// +kubebuilder:metadata:annotations="backup.yoink-backup.org/condition-types=RestoreCredentialFresh"
 // +kubebuilder:subresource:status
 // +kubebuilder:validation:XValidation:rule=`size(self.metadata.name) <= 63`,message=`An ExternalPointPolicy's name is at most 63 characters: it labels the policy's DataSets and Jobs.`
 // +kubebuilder:printcolumn:name="Procedure",type=string,JSONPath=`.spec.procedureRef.name`

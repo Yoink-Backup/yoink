@@ -40,3 +40,25 @@ func TestTheRulesOfASwitchoverPlan(t *testing.T) {
 		}
 	}
 }
+
+// A parameter names the values it takes only when it is a string or a list.
+func TestOnlyAStringOrListParameterNamesItsValues(t *testing.T) {
+	v, s := validator(t, "backup.yoink-backup.org_switchoveractions.yaml")
+	action := `apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverAction
+metadata: {name: a}
+spec:
+  runtimeRef: {kind: ClusterBackupRuntime, name: shell}
+  parameters:
+    mode: {type: %s, enum: ["true", "false"]}
+  run: {exec: [/act]}
+`
+	for _, typ := range []string{"string", "list"} {
+		if got := validate(t, v, s, strings.Replace(action, "%s", typ, 1)); got != "" {
+			t.Errorf("a %s parameter with an enum: %s", typ, got)
+		}
+	}
+	if got := validate(t, v, s, strings.Replace(action, "%s", "bool", 1)); !strings.Contains(got, "Only a string or a list parameter names the values it takes") {
+		t.Errorf("a bool parameter with an enum: %q", got)
+	}
+}

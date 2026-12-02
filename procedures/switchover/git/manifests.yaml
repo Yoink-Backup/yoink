@@ -36,7 +36,7 @@ spec:
     values: {type: list, default: [], description: "<name>=<value> for the template"}
     message: {type: string, default: "", description: "The commit message; Switchover: change <path> when empty"}
     reviewBranch: {type: string, default: "", description: "A branch to push to instead, for a person to merge"}
-    reviewRequest: {type: string, default: "", description: "gitlab or github: open a merge or pull request of reviewBranch into branch; none when empty"}
+    reviewRequest: {type: string, default: "", enum: ["", gitlab, github], description: "gitlab or github: open a merge or pull request of reviewBranch into branch; none when empty"}
     reviewLabels: {type: list, default: [], description: The labels of the review request}
     reviewProject: {type: string, default: "", description: "The repository's path on the forge; the clone URL's path when empty"}
     forgeApi: {type: string, default: "", description: "The forge's API base URL; derived from the clone URL when empty"}

@@ -114,6 +114,15 @@ spec:
                     description:
                       maxLength: 1024
                       type: string
+                    enum:
+                      description: 'The values the action takes: a string parameter''s
+                        value, or each item of a list parameter, is one of them.'
+                      items:
+                        maxLength: 512
+                        type: string
+                      maxItems: 64
+                      type: array
+                      x-kubernetes-list-type: set
                     type:
                       enum:
                       - string
@@ -125,6 +134,11 @@ spec:
                   required:
                   - type
                   type: object
+                  x-kubernetes-validations:
+                  - message: Only a string or a list parameter names the values it
+                      takes.
+                    rule: '!has(self.enum) || self.type == ''string'' || self.type
+                      == ''list'''
                 description: The action's parameters, by name.
                 maxProperties: 32
                 type: object
@@ -171,6 +185,27 @@ spec:
                     type: array
                 required:
                 - exec
+                type: object
+              waits:
+                description: |-
+                  The parameters that name what the action waits for, so that a plan's review refuses a wait on a condition the
+                  resource's kind never sets.
+                properties:
+                  condition:
+                    description: The parameter that names the condition, as <type>=<status>
+                      or <type>; an empty value waits on none.
+                    maxLength: 63
+                    minLength: 1
+                    type: string
+                  resource:
+                    description: The parameter that names the resource, as <group>/<resource>
+                      (core/<resource> for the core group).
+                    maxLength: 63
+                    minLength: 1
+                    type: string
+                required:
+                - condition
+                - resource
                 type: object
             required:
             - run

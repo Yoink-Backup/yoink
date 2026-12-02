@@ -7,6 +7,7 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Namespaced,path=backupruntimes,singular=backupruntime
+// +kubebuilder:metadata:annotations="backup.yoink-backup.org/condition-types=ReplacementsVerified"
 // +kubebuilder:subresource:status
 type BackupRuntime struct {
 	metav1.TypeMeta   `json:",inline"`
@@ -35,6 +36,7 @@ type BackupRuntimeList struct {
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Cluster,path=clusterbackupruntimes,singular=clusterbackupruntime
+// +kubebuilder:metadata:annotations="backup.yoink-backup.org/condition-types=ReplacementsVerified"
 // +kubebuilder:subresource:status
 type ClusterBackupRuntime struct {
 	metav1.TypeMeta   `json:",inline"`

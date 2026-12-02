@@ -124,10 +124,13 @@ spec:
   runtimeRef: {kind: ClusterBackupRuntime, name: shell}
   parameters:
     resources: {type: list}
-    condition: {type: string}
+    resource: {type: string, default: ""}
+    condition: {type: string, default: ""}
+    field: {type: string, default: ""}
     timeout: {type: string, default: 15m}
   bindings:
     api: {formatRef: kubernetes-api}
+  waits: {resource: resource, condition: condition}
   run: {exec: [/bin/true]}
   idempotent: true
 ---

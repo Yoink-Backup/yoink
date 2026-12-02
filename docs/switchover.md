@@ -65,8 +65,18 @@ yoink --offline switchover plan --plan <plan>.yaml --plan <actions>.yaml [--json
 
 It exits 1 when the plan cannot run, naming each problem: an action, runtime or binding format the files do not
 declare, a step that binds too little or a binding of another format, a parameter the action lacks or of the wrong
-type, a binding used before the step that provides it, or a mode's rule broken (a `fresh` target takes a name of its
-own and freezes nothing; an `adopt` target takes the source's).
+type, a value the parameter's `enum` does not take (for a list, each item), a binding used before the step that
+provides it, or a mode's rule broken (a `fresh` target takes a name of its own and freezes nothing; an `adopt` target
+takes the source's).
+
+An action that waits on a condition names the parameters of the resource and the condition in its `waits` (as
+`wait-condition` does), and the review refuses a condition the resource's kind never sets. It knows a kind from a
+`CustomResourceDefinition` among the `--plan` files, else from the platform's own CRDs: a CRD whose annotation
+`backup.yoink-backup.org/condition-types` lists the condition types its controllers set (the platform's CRDs carry
+it) takes only those, and a CRD whose status has no `conditions` takes none. Add the annotation to your own tools'
+CRDs and give them with `--plan` to have their waits checked too; a kind the review does not know is not checked. A
+DataSet sets no `Ready` condition: wait on `status.enrollment.state=Registered` with `field` instead, and on a
+Backup's `status.phase`.
 
 ## Run a switchover
 

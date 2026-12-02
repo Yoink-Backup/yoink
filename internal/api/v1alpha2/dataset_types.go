@@ -8,6 +8,7 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Namespaced,path=datasets,singular=dataset
+// +kubebuilder:metadata:annotations="backup.yoink-backup.org/condition-types=ExternalCopyUnreleased,ExternalCopyPublic,RecoveryBundle"
 // +kubebuilder:subresource:status
 // +kubebuilder:printcolumn:name="Tier",type=string,JSONPath=`.status.tier`
 // +kubebuilder:printcolumn:name="Interval",type=string,JSONPath=`.status.interval`
