@@ -1,0 +1,1 @@
+- The reports that external-point Jobs print, listings and restore runs alike, mark each of their lines, and the coordinator reads only the marked ones from the container's log: the program's start-up line about the memory limit, or any later warning, no longer fails every listing with "line 1 of the listing's report is no JSON".

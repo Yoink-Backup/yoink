@@ -193,7 +193,11 @@ func WriteReport(l Listing, w io.Writer) error {
 	return writeLines(lines, w)
 }
 
-// writeLines writes a report: one JSON line each and a last line that counts and digests them.
+// reportMarker starts every line of a report. A report is read from its container's log, where whatever else the
+// program writes, such as its start-up line or a warning, stands beside it: only marked lines are the report's.
+const reportMarker = "yoink-report "
+
+// writeLines writes a report: one marked JSON line each and a last line that counts and digests them.
 func writeLines(lines []reportLine, w io.Writer) error {
 	sum := sha256.New()
 	for _, v := range lines {
@@ -203,7 +207,7 @@ func writeLines(lines []reportLine, w io.Writer) error {
 		}
 		raw = append(raw, '\n')
 		sum.Write(raw)
-		if _, err := w.Write(raw); err != nil {
+		if _, err := w.Write(append([]byte(reportMarker), raw...)); err != nil {
 			return err
 		}
 	}
@@ -214,7 +218,7 @@ func writeLines(lines []reportLine, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	_, err = w.Write(append(raw, '\n'))
+	_, err = w.Write(append(append([]byte(reportMarker), raw...), '\n'))
 	return err
 }
 
@@ -243,16 +247,16 @@ func ReadReport(r io.Reader) (Listing, error) {
 	return l, nil
 }
 
-// readLines reads a report's lines up to its last one, which must count and digest them; take refuses a line that is
-// none of the report's.
+// readLines reads a report's marked lines up to its last one, which must count and digest them; take refuses a line
+// that is none of the report's. A line without the marker is the program's own, never the report's, and is skipped.
 func readLines(r io.Reader, what string, take func(reportLine) bool) error {
 	sum := sha256.New()
 	lines := 0
 	scan := bufio.NewScanner(r)
 	scan.Buffer(make([]byte, 64<<10), 1<<20)
 	for scan.Scan() {
-		raw := scan.Bytes()
-		if len(bytes.TrimSpace(raw)) == 0 {
+		raw, marked := bytes.CutPrefix(scan.Bytes(), []byte(reportMarker))
+		if !marked {
 			continue
 		}
 		var v reportLine
