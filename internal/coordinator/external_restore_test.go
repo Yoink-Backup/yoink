@@ -203,7 +203,7 @@ func runReport(t *testing.T, r externalpoints.RunReport) string {
 
 func (e *copyRestoreEnv) privateCopy() *externalpoints.Copy {
 	return &externalpoints.Copy{ID: "copy-1", Name: restoreCopy, Outputs: map[string]string{"host": "10.0.0.7"},
-		Created: e.now.Add(-5 * time.Minute), PrivateSince: e.now.Add(-3 * time.Minute)}
+		Created: e.now.Add(-5 * time.Minute), PrivateSince: e.now.Add(-3 * time.Minute), ExposedSeconds: 120}
 }
 
 // plans are the plans of a Job's step containers, without the inspects between them (inspects).
@@ -322,7 +322,7 @@ func TestADrillOfAnExternalPointRestoresVerifiesAndReleasesItsCopy(t *testing.T)
 	st = e.move()
 	c := st.Conditions[0]
 	if st.Phase != api.Succeeded || c.Reason != "Verified" || st.External.Released == "" || st.External.Isolation != "provider" ||
-		!strings.Contains(c.Message, "at most 120 seconds") || !strings.Contains(c.Message, "The copy was removed") || !strings.Contains(c.Message, "no capture to compare") {
+		!strings.Contains(c.Message, "beyond the allowed ones for 120 seconds") || !strings.Contains(c.Message, "The copy was removed") || !strings.Contains(c.Message, "no capture to compare") {
 		t.Fatalf("outcome: %s, %+v, %+v", st.Phase, c, st.External)
 	}
 }
@@ -393,7 +393,7 @@ func TestVerifyDoesNotStartWhileTheCopyIsPublic(t *testing.T) {
 	e.move()
 	e.end("restore", true, runReport(t, externalpoints.RunReport{Copy: &public}))
 	st := e.move()
-	if !strings.Contains(st.cause(), "not shown reachable only privately") || st.Conditions[0].Reason != "TargetNotIsolated" || st.External.ExposedSeconds != nil {
+	if !strings.Contains(st.cause(), "not shown reachable only privately") || st.Conditions[0].Reason != "TargetNotIsolated" || st.External.ExposedSeconds == nil || *st.External.ExposedSeconds != 0 {
 		t.Fatalf("status: %q %+v", st.cause(), st.Conditions)
 	}
 	if names := strings.Join(e.jobNames(), " "); strings.Contains(names, "verify") || !strings.Contains(names, "release-1") {

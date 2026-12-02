@@ -115,12 +115,12 @@ func pages(p place) *template.Template {
 		"everyOf":   everyOf,
 		"ref":       func(t metav1.Time) *metav1.Time { return &t },
 		"bytes":     api.ByteSize,
-		// how long a restore's copy was reachable publicly
+		// how long a restore's copy admitted addresses beyond its allowed ones
 		"exposure": func(s *int64) string {
 			if *s == 0 {
-				return "never reachable publicly"
+				return "never exposed beyond its allowed addresses"
 			}
-			return "reachable publicly for at most " + duration(time.Duration(*s)*time.Second)
+			return "exposed beyond its allowed addresses for " + duration(time.Duration(*s)*time.Second)
 		},
 		"since":   func(t *metav1.Time) string { return duration(time.Since(t.Time)) },
 		"seconds": func(s int64) string { return duration(time.Duration(s) * time.Second) },

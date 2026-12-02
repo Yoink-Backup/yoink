@@ -525,8 +525,9 @@ type RestoreExternal struct {
 	// How old the policy's restore credential was when the restore started.
 	// +optional
 	CredentialAgeSeconds int64 `json:"credentialAgeSeconds,omitempty"`
-	// The longest the copy was reachable publicly: from the start of the step that made it to the end of the step
-	// that showed it reachable only privately. Unset for a copy never shown private.
+	// How long the steps showed the copy admitting addresses beyond the policy's allowed ones (any address, without
+	// an allowed list), all stretches summed: each from the end of the step whose state opened it to the end of the
+	// step whose state showed the copy restricted or private, or to its close or release.
 	// +optional
 	ExposedSeconds *int64 `json:"exposedSeconds,omitempty"`
 	// Who isolates the copy: provider, the points' maker. The platform's own isolation check cannot run in it.
@@ -593,10 +594,14 @@ type RestoreExternalCopy struct {
 	// +kubebuilder:validation:Format=date-time
 	// +optional
 	PrivateSince string `json:"privateSince,omitempty"`
-	// When the step ended whose state first showed the copy reachable publicly, while no later one showed it private.
+	// When the step ended whose state first showed the copy admitting addresses beyond the allowed ones, while no
+	// later one showed it private or restricted.
 	// +kubebuilder:validation:Format=date-time
 	// +optional
 	ShownPublic string `json:"shownPublic,omitempty"`
+	// How long the restore steps showed the copy so, in the stretches a later step of theirs ended.
+	// +optional
+	ExposedSeconds int64 `json:"exposedSeconds,omitempty"`
 	// True while the copy's access list admits only the policy's allowed addresses: reachable, but not exposed.
 	// +optional
 	Restricted bool `json:"restricted,omitempty"`
