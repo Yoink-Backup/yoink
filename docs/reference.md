@@ -788,13 +788,15 @@ success (`every`) and an hour after a failure (`retryAfter`). The Job installs t
 Backup froze (`Backup.status.runtimeImages`) as `--require`. It needs no ServiceAccount token. The coordinator records
 each run in the ConfigMap `yoink-recovery-bundle` of the journal (`state.json`: the bundle's directory and SHA-256, its
 images, what was missing, and per data set the frozen images the stores lack), sets the condition `RecoveryBundle` of
-each such DataSet (`False`, reason `ImagesMissing`, naming the images, which its console page shows), and serves:
+each such DataSet, and serves the metrics below. The condition is `False` (`ImagesMissing`) for confirmed missing images, which the DataSet’s console page names.
+If the report lists only some missing images, a DataSet with no named match is `Unknown` (`IncompleteBundleReport`)
+until a complete report establishes coverage.
 
 | Metric | Meaning |
 | --- | --- |
 | `yoink_recovery_bundle_success_timestamp_seconds` | When a bundle run last succeeded |
 | `yoink_recovery_bundle_images_missing` | Declared runtime images the last run could not pull |
-| `yoink_recovery_bundle_point_images_missing{dataset}` | Images the data set's (`<namespace>/<name>`) points froze that the stores lack |
+| `yoink_recovery_bundle_point_images_missing{dataset}` | Confirmed missing images for the data set (`<namespace>/<name>`). A partial report yields a lower bound for known misses and omits the series when coverage is unknown |
 
 With `metrics.prometheusRules` the chart adds the alerts `YoinkRecoveryBundlePointImagesMissing`,
 `YoinkRecoveryBundleImagesMissing` and `YoinkRecoveryBundleStale` (no success for two days).

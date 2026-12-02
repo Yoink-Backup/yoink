@@ -58,8 +58,8 @@ type BundleConfig struct {
 }
 
 // condition sets the DataSet's condition RecoveryBundle: True while the bundle stores hold every image its points froze,
-// False naming those they lack. It writes only a change, under the DataSet's resourceVersion.
-func (b *Bundler) condition(ctx context.Context, key string, missing []string) error {
+// False for confirmed missing images, and Unknown when an incomplete list cannot establish coverage.
+func (b *Bundler) condition(ctx context.Context, key string, missing []string, incomplete bool) error {
 	namespace, name, _ := strings.Cut(key, "/")
 	sets := b.Platform.Resource(api.DataSets).Namespace(namespace)
 	ds, err := sets.Get(ctx, name, metav1.GetOptions{})
@@ -73,8 +73,11 @@ func (b *Bundler) condition(ctx context.Context, key string, missing []string) e
 		"message": "The recovery bundle stores hold every runtime image this data set's points froze.", "observedGeneration": ds.GetGeneration()}
 	if len(missing) > 0 {
 		want["status"], want["reason"] = "False", "ImagesMissing"
-		want["message"] = fmt.Sprintf("The recovery bundle stores lack %d runtime image(s) this data set's points froze, so a restore without the "+
+		want["message"] = fmt.Sprintf("The bundle report identified %d missing runtime image(s) this data set's points froze, so a restore without the "+
 			"cluster's registry cannot run their steps: %s", len(missing), strings.Join(missing, ", "))
+	} else if incomplete {
+		want["status"], want["reason"] = "Unknown", "IncompleteBundleReport"
+		want["message"] = "The bundle run reported more missing images than it could name. It could not confirm whether the stores hold all images this data set's points need."
 	}
 	return setDataSetCondition(ctx, b.Platform, ds, want, b.Now())
 }
@@ -456,9 +459,11 @@ func (b *Bundler) state(ctx context.Context) (bundlestore.State, error) {
 // sets the metrics from it.
 func (b *Bundler) record(ctx context.Context, s bundlestore.State, needed map[string][]string) error {
 	s.Needed = map[string][]string{}
-	lacking := []string{}
+	var lacking []string
+	incomplete := false
 	if s.Summary != nil {
 		lacking = s.Summary.RequiredMissing
+		incomplete = s.Summary.RequiredMissingCount > len(lacking)
 	}
 	values, labelSets := map[string]float64{}, map[string]map[string]string{}
 	for key, images := range needed {
@@ -470,7 +475,9 @@ func (b *Bundler) record(ctx context.Context, s bundlestore.State, needed map[st
 		}
 		// the data set as every per-data-set series names it: <namespace>/<name>, never a label "namespace", which the
 		// scrape's own target label would shadow
-		values[key], labelSets[key] = float64(len(missing)), map[string]string{"dataset": key}
+		if !incomplete || len(missing) > 0 {
+			values[key], labelSets[key] = float64(len(missing)), map[string]string{"dataset": key}
+		}
 		if len(missing) > 0 {
 			s.Needed[key] = missing
 		}
@@ -478,7 +485,7 @@ func (b *Bundler) record(ctx context.Context, s bundlestore.State, needed map[st
 	b.Metrics.PointMissing.Replace(values, labelSets)
 	if s.Summary != nil {
 		for key := range needed {
-			if err := b.condition(ctx, key, s.Needed[key]); err != nil {
+			if err := b.condition(ctx, key, s.Needed[key], incomplete); err != nil {
 				b.Log.Error("the recovery bundle's condition of a data set", "dataSet", key, "error", err)
 			}
 		}

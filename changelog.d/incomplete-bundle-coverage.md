@@ -1,0 +1,1 @@
+- DataSets report unknown recovery bundle coverage when a partial missing-image list cannot establish that all their images are held.
