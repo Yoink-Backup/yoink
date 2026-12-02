@@ -1,0 +1,1 @@
+- Keep step logs up to the full 1 MiB archive limit intact and allocate their buffers as the log arrives.
