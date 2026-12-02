@@ -87,10 +87,12 @@ yoink --offline switchover run --plan <plan>.yaml --plan <actions>.yaml --in <pr
   a secret output stays in the program's memory only and is removed from the disk.
 - **Journal**: `switchover.json` in `--in` records every step, attempt, exit code, output and confirmation. Each step's
   output goes to `logs/<phase>-<n>-<step>.log`.
-- **Resume**: run again with the same `--in`. A finished step never runs again. A step the program was interrupted in
-  runs its action's `check` (exit 0: done); without one it runs again if the action is `idempotent`, and otherwise the
-  run stops until you say what happened with `--resolve <phase>.<step>=done` or `=redo`. Bindings that came from a
-  secret output are gone with the program: give them again with `--bind`.
+- **Resume**: run again with the same `--in`. Ctrl-C or SIGTERM stops a run as `Interrupted`, not `Failed`: the
+  step it stopped in, its phase and the run say so, and a confirmation it waited for is asked again. A finished step
+  never runs again. A step the program was interrupted in runs its action's `check` (exit 0: done); without one it
+  runs again if the action is `idempotent`, and otherwise the run stops until you say what happened with
+  `--resolve <phase>.<step>=done` or `=redo`. Bindings that came from a secret output are gone with the program: give
+  them again with `--bind`.
 - **One plan per run**: the journal pins the plan's digest, which covers what the run executes: the plan, the actions
   its steps name with their runtimes (image and inline scripts), its bindings' formats and the content of its policy
   documents beside the plan or inline (a path inside the procedure's runtime is the point's, which its ID pins). The

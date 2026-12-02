@@ -54,9 +54,9 @@ type Options struct {
 }
 
 // Confirmer asks a person to confirm: it shows the message and what the step names, and returns who confirmed
-// once they gave the phrase.
+// once they gave the phrase, or the context's error when the run is interrupted while it waits.
 type Confirmer interface {
-	Confirm(ref, message string, show []string, phrase string) (by string, err error)
+	Confirm(ctx context.Context, ref, message string, show []string, phrase string) (by string, err error)
 }
 
 // The bindings a data step names (bind): the reader credential for the source's repositories, with the keys
@@ -235,15 +235,28 @@ func (e *Engine) runPhase(ctx context.Context, phase string, steps []v1alpha2.Sw
 	for i, s := range steps {
 		ref := StepRef{phase, s.Name}
 		builtIn := (i == 0 && (phase == "freeze" || phase == "retire" || phase == "discard")) || (s.Type == "procedure" && s.Action == "release")
-		if err := e.runStep(ctx, ref, s, builtIn); err != nil {
-			p.State = Failed
-			e.Journal.Outcome = Failed
-			if errors.Is(err, errInterrupted) {
+		err := ctx.Err()
+		if err == nil {
+			err = e.runStep(ctx, ref, s, builtIn)
+		}
+		if err == nil {
+			continue
+		}
+		if errors.Is(err, errInterrupted) {
+			p.State, e.Journal.Outcome = Failed, Failed
+			return err
+		}
+		if ctx.Err() != nil {
+			// a signal (Ctrl-C, SIGTERM) stopped the run: no failure of the step, which resumes by its action's rules
+			p.State, e.Journal.Outcome = Interrupted, Interrupted
+			if err := e.save(); err != nil {
 				return err
 			}
-			_ = e.save()
-			return fmt.Errorf("%s: %w", ref, err)
+			return fmt.Errorf("%s: interrupted: run again with the same --in to resume", ref)
 		}
+		p.State, e.Journal.Outcome = Failed, Failed
+		_ = e.save()
+		return fmt.Errorf("%s: %w", ref, err)
 	}
 	p.State = Succeeded
 	return e.save()
@@ -254,14 +267,21 @@ func (e *Engine) runStep(ctx context.Context, ref StepRef, s v1alpha2.Switchover
 	rec := p.step(s.Name, s.Type)
 	rec.Action = s.ActionRef
 	if rec.State == Succeeded || rec.State == Skipped {
-		return e.restoreOutputs(ref, s, rec)
+		if err := e.restoreOutputs(ref, s, rec); err != nil {
+			return err
+		}
+		if rec.State == Succeeded && s.Confirm == "after" {
+			// a run interrupted while it waited for the confirmation after the step asks for it again
+			return e.confirm(ctx, ref, "after", fmt.Sprintf("%s ran. Go on?", ref), s.Show, s.Phrase, rec)
+		}
+		return nil
 	}
 	if skip, why := e.skipped(ctx, s); skip {
 		rec.State, rec.Error = Skipped, why
 		fmt.Fprintf(e.o.Out, "%s: skipped, %s\n", ref, why)
 		return e.save()
 	}
-	if rec.State == Running {
+	if rec.State == Running || rec.State == Interrupted {
 		done, err := e.resume(ctx, ref, s, rec)
 		if err != nil {
 			return err
@@ -271,7 +291,7 @@ func (e *Engine) runStep(ctx context.Context, ref StepRef, s v1alpha2.Switchover
 		}
 	}
 	if s.Type == "confirm" {
-		if err := e.confirm(ref, "step", s.Message, s.Show, s.Phrase, rec); err != nil {
+		if err := e.confirm(ctx, ref, "step", s.Message, s.Show, s.Phrase, rec); err != nil {
 			return err
 		}
 		rec.State = Succeeded
@@ -279,7 +299,7 @@ func (e *Engine) runStep(ctx context.Context, ref StepRef, s v1alpha2.Switchover
 	}
 	if s.Confirm == "before" || builtIn {
 		message := fmt.Sprintf("Run %s (%s)?", ref, runs(e.o.Bundle, s))
-		if err := e.confirm(ref, "before", message, s.Show, s.Phrase, rec); err != nil {
+		if err := e.confirm(ctx, ref, "before", message, s.Show, s.Phrase, rec); err != nil {
 			return err
 		}
 	}
@@ -305,6 +325,10 @@ func (e *Engine) runStep(ctx context.Context, ref StepRef, s v1alpha2.Switchover
 	}
 	end := e.o.Now().UTC()
 	rec.Attempts[len(rec.Attempts)-1].Ended = &end
+	if err != nil && ctx.Err() != nil {
+		rec.State, rec.Error = Interrupted, ""
+		return err
+	}
 	if err != nil {
 		rec.State, rec.Error = Failed, err.Error()
 		if s.OnFailure == "continue" {
@@ -333,7 +357,7 @@ func (e *Engine) finish(ctx context.Context, ref StepRef, s v1alpha2.SwitchoverP
 	}
 	if s.Confirm == "after" {
 		message := fmt.Sprintf("%s ran. Go on?", ref)
-		if err := e.confirm(ref, "after", message, s.Show, s.Phrase, rec); err != nil {
+		if err := e.confirm(ctx, ref, "after", message, s.Show, s.Phrase, rec); err != nil {
 			return err
 		}
 		return e.save()
@@ -342,7 +366,7 @@ func (e *Engine) finish(ctx context.Context, ref StepRef, s v1alpha2.SwitchoverP
 	return nil
 }
 
-// resume decides what to do with a step the journal shows as running: the program stopped inside it. A check that
+// resume decides what to do with a step the journal shows as running or interrupted: the program stopped inside it. A check that
 // passes says it is done; an idempotent action runs again; otherwise the person says (Resolve).
 func (e *Engine) resume(ctx context.Context, ref StepRef, s v1alpha2.SwitchoverPlanStep, rec *StepRecord) (bool, error) {
 	if s.Type == "action" {
@@ -396,7 +420,7 @@ func (e *Engine) sourceReachable(ctx context.Context) bool {
 	return reachable(ctx, src)
 }
 
-func (e *Engine) confirm(ref StepRef, point, message string, show []string, phrase string, rec *StepRecord) error {
+func (e *Engine) confirm(ctx context.Context, ref StepRef, point, message string, show []string, phrase string, rec *StepRecord) error {
 	for _, c := range rec.Confirmation {
 		if c.Point == point {
 			return nil
@@ -412,7 +436,7 @@ func (e *Engine) confirm(ref StepRef, point, message string, show []string, phra
 	for _, name := range show {
 		lines = append(lines, name+": "+e.output(name))
 	}
-	by, err := e.o.Confirm.Confirm(ref.String(), message, lines, phrase)
+	by, err := e.o.Confirm.Confirm(ctx, ref.String(), message, lines, phrase)
 	if err != nil {
 		return err
 	}
@@ -449,7 +473,7 @@ func (e *Engine) Rollback(ctx context.Context) error {
 		}
 		for si := len(p.Steps) - 1; si >= 0; si-- {
 			rec := &p.Steps[si]
-			if rec.State != Succeeded && rec.State != Running && rec.State != Failed {
+			if rec.State != Succeeded && rec.State != Running && rec.State != Interrupted && rec.State != Failed {
 				continue
 			}
 			ref := StepRef{p.Name, rec.Name}

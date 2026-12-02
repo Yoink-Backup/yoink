@@ -27,6 +27,9 @@ const (
 	Undone     = "Undone"
 	Stopped    = "Stopped"
 	RolledBack = "RolledBack"
+	// Interrupted is a step, phase or run that a signal (Ctrl-C, SIGTERM) stopped: no failure, resumed with the same
+	// directory.
+	Interrupted = "Interrupted"
 )
 
 // Journal is a run's record: what ran, when, with which result, who confirmed what. A run resumes from it; outputs
