@@ -30,6 +30,11 @@ type runtimeImage struct {
 var registrySource = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*|\[[a-f0-9:]+\])(:[0-9]+)?(/[a-z0-9]+(([.]|_{1,2}|-+)[a-z0-9]+)*)+$`)
 var linuxPlatform = regexp.MustCompile(`^linux/[a-z0-9]+(/[a-z0-9][a-z0-9._-]*)?$`)
 
+// ValidRegistryRepository reports whether a repository can supply a pinned runtime image.
+func ValidRegistryRepository(name string) bool {
+	return len(name) <= 512 && registrySource.MatchString(name)
+}
+
 func declaredImage(raw []byte, pin string) (runtimeImage, error) {
 	var decl struct {
 		APIVersion, Kind string
@@ -63,7 +68,7 @@ func declaredImage(raw []byte, pin string) (runtimeImage, error) {
 				return image, errors.New("invalid retained image source")
 			}
 			bundles++
-		} else if len(s.Registry) > 512 || !registrySource.MatchString(s.Registry) {
+		} else if !ValidRegistryRepository(s.Registry) {
 			return image, errors.New("invalid registry repository in runtime declaration")
 		}
 	}
@@ -129,7 +134,7 @@ func MaterializeImage(ctx context.Context, digest, platform string, registries [
 		return "", errors.New("invalid platform or source timeout")
 	}
 	for i, registry := range registries {
-		if len(registry) > 512 || !registrySource.MatchString(registry) {
+		if !ValidRegistryRepository(registry) {
 			return "", fmt.Errorf("invalid registry repository %q", registry)
 		}
 		path, err := pullVerified(ctx, registry, digest, platform, parent, timeout, pull)
