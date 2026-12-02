@@ -1,0 +1,1 @@
+- The console checks a recovery point file’s SHA-256 before completing its download, so browsers report an interrupted transfer if the file differs.

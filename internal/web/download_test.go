@@ -161,10 +161,26 @@ func TestTheConsoleStreamsAPointsFileInRanges(t *testing.T) {
 		resp.Header.Get("Content-Disposition") != `attachment; filename=orders-20261202t210139z.tar` || resp.Header.Get("Content-Type") != "application/x-tar" {
 		t.Fatalf("dora's tar: %d %v %q %v", resp.StatusCode, err, body, resp.Header)
 	}
-	// a file that differs from its SHA-256 is cut off before its end
-	a.digest["/point/dump"] = "sha256:" + strings.Repeat("0", 64)
-	if _, body, err := get(t, srv, base+"?path=%2Fpoint%2Fdump", "dora"); err == nil && body == a.files["/point/dump"] {
-		t.Fatal("a file that differs from its SHA-256 was downloaded whole")
+}
+
+// The client must see an incomplete download when the digest fails, even after the response has streamed.
+func TestTheConsoleDoesNotCompleteACorruptDownload(t *testing.T) {
+	for _, size := range []int{0, 1, 256 << 10} {
+		t.Run(strconv.Itoa(size), func(t *testing.T) {
+			a := newArchiveAPI()
+			a.files["/point/dump"] = strings.Repeat("x", size)
+			a.perRequest = 64 << 10
+			srv := httptest.NewServer(testConsole(t, a.serve, false, ""))
+			t.Cleanup(srv.Close)
+			url := "/clusters/cell/namespaces/shop/datasets/orders/points/20261202t210139z/download?path=%2Fpoint%2Fdump"
+			if _, body, err := get(t, srv, url, "dora"); err == nil || (size > 0 && len(body) >= size) {
+				t.Fatalf("client received %d of %d bytes, error %v", len(body), size, err)
+			}
+			a.digest["/point/dump"] = fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(a.files["/point/dump"])))
+			if resp, body, err := get(t, srv, url, "dora"); err != nil || resp.StatusCode != http.StatusOK || body != a.files["/point/dump"] {
+				t.Fatalf("verified download: HTTP %d, %d of %d bytes, error %v", resp.StatusCode, len(body), size, err)
+			}
+		})
 	}
 }
 
