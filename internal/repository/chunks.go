@@ -82,7 +82,7 @@ type ChunkedFile struct {
 // leave the point.
 func (x *ChunkIndex) Validate() error {
 	for i, c := range x.Chunks {
-		if !IsObjectPartName(ObjectPartName(c.ID, 0)) || len(c.Parts) != 1 || c.Parts[0].Name != ObjectPartName(c.ID, 0) ||
+		if !IsObjectID(c.ID) || len(c.Parts) != 1 || c.Parts[0].Name != ObjectPartName(c.ID, 0) ||
 			(c.Compression != CompressionNone && c.Compression != CompressionZstd) || c.Size < 0 || c.Size > MaxChunk {
 			return fmt.Errorf("chunk %d of the index is invalid", i)
 		}

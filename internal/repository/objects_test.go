@@ -2,6 +2,7 @@ package repository_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -86,6 +87,24 @@ func TestAStoredObjectIsReusedOnlyWithinTheReuseWindow(t *testing.T) {
 		o := repository.BucketObject{StoredAt: c.stored}
 		if got := o.Reusable(run); got != c.reuse {
 			t.Errorf("stored %s, run %s: reusable %v, want %v", c.stored, run, got, c.reuse)
+		}
+	}
+}
+
+func BenchmarkValidateManifestReferences(b *testing.B) {
+	m := repository.Manifest{
+		Kind: "bucket", DataSet: repository.DataSet{Cluster: "lab", Namespace: "app", Name: "blobs"},
+		Run: "20261125t040000z", Recipients: []string{"age1x"},
+		Payload: repository.Payload{Parts: []repository.Part{{Name: repository.PartName(0), SHA256: "x"}}},
+	}
+	for i := range 10_000 {
+		m.References = append(m.References, fmt.Sprintf("%032x", i))
+		m.ReferencePartCounts = append(m.ReferencePartCounts, 1)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := m.Validate(); err != nil {
+			b.Fatal(err)
 		}
 	}
 }
