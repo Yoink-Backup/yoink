@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/externalpoints"
 
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -56,6 +57,13 @@ type ExternalCopy struct {
 	ExposedSince string `json:"exposedSince,omitempty"`
 	// Restricted is a copy whose access list its steps showed within the policy's allowed addresses.
 	Restricted bool `json:"restricted,omitempty"`
+	// Observed is when the policy's listing last showed the copy, ObservedID its ID there. ObservedExposedSince is
+	// since when the listing shows it admitting addresses beyond the allowed ones, ObservedExposedSeconds how long
+	// it did in the stretches a later listing ended: the platform's own observation, beside what the steps report.
+	Observed               string `json:"observed,omitempty"`
+	ObservedID             string `json:"observedID,omitempty"`
+	ObservedExposedSince   string `json:"observedExposedSince,omitempty"`
+	ObservedExposedSeconds int64  `json:"observedExposedSeconds,omitempty"`
 	// Unreleased says why the copy may still exist at the points' maker.
 	Unreleased string `json:"unreleased,omitempty"`
 	// ConfirmedGone is when a person confirmed that the copy is gone, by naming it in the DataSet's annotation
@@ -200,6 +208,9 @@ func (r *Runner) trackCopy(ctx context.Context, restore *unstructured.Unstructur
 				entry.Finished = copies[i].Finished
 			}
 			entry.ConfirmedGone = copies[i].ConfirmedGone
+			// what the listing observed is the lister's to write
+			entry.Observed, entry.ObservedID = copies[i].Observed, copies[i].ObservedID
+			entry.ObservedExposedSince, entry.ObservedExposedSeconds = copies[i].ObservedExposedSince, copies[i].ObservedExposedSeconds
 			copies[i] = entry
 		}
 		return copies
@@ -216,6 +227,35 @@ func confirmCopiesGone(ctx context.Context, kube kubernetes.Interface, platform 
 		for i := range copies {
 			if slices.Contains(uids, copies[i].UID) && copies[i].ConfirmedGone == "" {
 				copies[i].ConfirmedGone = stamp(at)
+			}
+		}
+		return copies
+	})
+}
+
+// observeCopies records in a data set's ledger what a listing at time at showed of its copies: each entry's copy by
+// the name the coordinator gave it, and whether it admits addresses beyond the allowed ones. A stretch of exposure
+// starts with the first listing that shows it and ends with the first that shows the copy restricted, private or
+// gone.
+func observeCopies(ctx context.Context, kube kubernetes.Interface, platform dynamic.Interface, journal, namespace, dataSet string, listed []externalpoints.ListedCopy, at time.Time) error {
+	return changeCopies(ctx, kube, platform, journal, namespace, dataSet, func(copies []ExternalCopy) []ExternalCopy {
+		for i := range copies {
+			c := &copies[i]
+			if c.ConfirmedGone != "" {
+				continue
+			}
+			j := slices.IndexFunc(listed, func(l externalpoints.ListedCopy) bool { return l.Name == c.CopyName })
+			exposed := j >= 0 && listed[j].Exposed()
+			if j >= 0 {
+				c.Observed, c.ObservedID = stamp(at), listed[j].ID
+			}
+			since, err := time.Parse(time.RFC3339, c.ObservedExposedSince)
+			switch {
+			case exposed && c.ObservedExposedSince == "":
+				c.ObservedExposedSince = stamp(at)
+			case !exposed && err == nil:
+				c.ObservedExposedSeconds += max(int64(at.Sub(since)/time.Second), 0)
+				c.ObservedExposedSince = ""
 			}
 		}
 		return copies

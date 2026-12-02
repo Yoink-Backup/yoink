@@ -72,6 +72,10 @@ type restoreExternal struct {
 	ExposedSince string `json:"exposedSince,omitempty"`
 	// Closed is when the procedure's close action showed a kept copy reachable only privately.
 	Closed string `json:"closed,omitempty"`
+	// ExposedRelease is when the coordinator ended the restore because the policy's listing showed the copy admitting
+	// addresses beyond the allowed ones for longer than the policy allows (copyAccess.releaseExposedAfter): the copy
+	// is released, whatever the mode.
+	ExposedRelease string `json:"exposedRelease,omitempty"`
 	// FindAttempts and FindTried count and date the looks for a copy the restore steps did not report.
 	FindAttempts int    `json:"findAttempts,omitempty"`
 	FindTried    string `json:"findTried,omitempty"`
@@ -276,6 +280,11 @@ func (r *Runner) reconcileExternal(ctx context.Context, restore, ds *unstructure
 	}
 	l := r.External
 	job := func(action string) string { return shortName(uid, "x-"+action) }
+	if why, err := r.releaseExposed(ctx, restore, spec, &status, run, uid); err != nil {
+		return err
+	} else if why != "" {
+		cause = cmpErr(cause, failure.Classed(failure.TargetNotIsolated, errors.New(why)))
+	}
 	labels := func(action string) map[string]string {
 		return map[string]string{api.Key(labelExternalRestore): run.policy.GetName(), api.Key("run"): uid, api.Key("component"): "external-" + action}
 	}
@@ -425,7 +434,7 @@ func (r *Runner) reconcileExternal(ctx context.Context, restore, ds *unstructure
 	// 5. what becomes of the copy: a drill's always goes, also a failed drill's; a beside's stays for the person,
 	// unless it is not shown reachable only privately: then its public access is closed, or it goes too
 	if x.Copy != nil && x.Released == "" {
-		keep := spec.Mode == api.ModeBeside
+		keep := spec.Mode == api.ModeBeside && x.ExposedRelease == ""
 		if keep && x.Copy.Public {
 			closed, done, err := r.closeExternal(ctx, &status, run, uid)
 			if err != nil {
@@ -1237,4 +1246,80 @@ func (r *Runner) endExternal(ctx context.Context, restore *unstructured.Unstruct
 		return err
 	}
 	return r.writeRestore(ctx, restore, status)
+}
+
+// releaseExposedDefault is how long the policy's listing may show a copy exposed before its release starts, unless
+// the policy says otherwise (copyAccess.releaseExposedAfter).
+const releaseExposedDefault = time.Minute
+
+func releaseExposedAfter(spec listPolicy) time.Duration {
+	if spec.CopyAccess != nil {
+		if d, err := time.ParseDuration(spec.CopyAccess.ReleaseExposedAfter); err == nil && d > 0 {
+			return d
+		}
+	}
+	return releaseExposedDefault
+}
+
+// releaseExposed ends a restore whose copy the policy's listing has shown admitting addresses beyond the allowed ones
+// for longer than the policy allows, whatever its steps report: it stops the restore's running Jobs, takes the copy
+// from the listing where no report named it yet, and leaves the copy to the release, which starts at once. It says
+// why, once it ended the restore so; a restore it ended stays ended.
+func (r *Runner) releaseExposed(ctx context.Context, restore *unstructured.Unstructured, spec restoreSpec, status *restoreStatus, run externalRun, uid string) (string, error) {
+	x := status.External
+	if x.ExposedRelease != "" || x.Released != "" || spec.DataSetRef.Name == "" {
+		return "", nil
+	}
+	copies, err := ExternalCopies(ctx, r.Kube, r.Journal, restore.GetNamespace(), spec.DataSetRef.Name)
+	if err != nil {
+		return "", err
+	}
+	i := slices.IndexFunc(copies, func(c ExternalCopy) bool { return c.UID == uid })
+	if i < 0 {
+		return "", nil
+	}
+	entry := copies[i]
+	since, err := time.Parse(time.RFC3339, entry.ObservedExposedSince)
+	limit := releaseExposedAfter(run.spec)
+	if err != nil || r.Now().Sub(since) <= limit {
+		return "", nil
+	}
+	why := fmt.Sprintf("the policy's listing has shown the copy %s admitting addresses beyond the allowed ones since %s, longer than %s: "+
+		"the coordinator ended the restore and releases the copy", x.CopyName, entry.ObservedExposedSince, cadenceOrSeconds(limit))
+	background := metav1.DeletePropagationBackground
+	for _, action := range []string{"restore", "verify", "close"} {
+		if stepState(*status, action) != api.Running {
+			continue
+		}
+		if err := ignoreGone(r.Kube.BatchV1().Jobs(r.External.Namespace).Delete(ctx, shortName(uid, "x-"+action), metav1.DeleteOptions{PropagationPolicy: &background})); err != nil {
+			return "", err
+		}
+		_ = failStep(status, action, failure.TargetNotIsolated, errors.New(why), r.Now())
+	}
+	x.ExposedRelease = stamp(r.Now())
+	if x.ExposedSince == "" {
+		x.ExposedSince = entry.ObservedExposedSince
+	}
+	if x.Copy == nil && entry.ObservedID != "" {
+		pointID := ""
+		if x.Point != nil {
+			pointID = x.Point.ID
+		}
+		c := externalpoints.Copy{ID: entry.ObservedID, Name: x.CopyName, Public: true}
+		if err := externalpoints.CheckCopy(c, externalpoints.CopyName(uid), run.resource, pointID); err != nil {
+			x.Unreleased = clip("the listed copy is not this run's and is never released: " + err.Error())
+		} else {
+			c.Created, _ = time.Parse(time.RFC3339, x.PublicSince)
+			x.Copy, x.Unreleased = &c, ""
+		}
+	}
+	return why, nil
+}
+
+// cadenceOrSeconds writes a duration as a cadence, or in seconds below a minute.
+func cadenceOrSeconds(d time.Duration) string {
+	if c := cadence(d); c != "" && d%time.Minute == 0 {
+		return c
+	}
+	return fmt.Sprintf("%ds", int64(d/time.Second))
 }

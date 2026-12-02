@@ -25,6 +25,9 @@ type StepPlan struct {
 	Exec   []string          `json:"exec"`
 	Env    map[string]string `json:"env,omitempty"`
 	Stdout string            `json:"stdout,omitempty"`
+	// ForEach runs the step once per item of a list (list, restore and close steps); with Stdout, the file maps each
+	// item's key to what the tool printed for it.
+	ForEach *ForEach `json:"forEach,omitempty"`
 }
 
 // RunStep runs a list step's tool and keeps its standard output as the plan's file under work, whole and only when
@@ -32,6 +35,9 @@ type StepPlan struct {
 func RunStep(ctx context.Context, plan StepPlan, work string, stderr io.Writer) error {
 	if plan.Stdout == "" {
 		return errors.New("the list step names no file for its output")
+	}
+	if plan.ForEach != nil {
+		return runEach(ctx, *plan.ForEach, plan, work, io.Discard, stderr, toolOptions{})
 	}
 	return runTool(ctx, plan, work, io.Discard, stderr, toolOptions{})
 }
@@ -41,6 +47,32 @@ func RunStep(ctx context.Context, plan StepPlan, work string, stderr io.Writer) 
 type toolOptions struct {
 	replace bool
 	secrets []string
+	// check refuses a step before any tool starts, such as one that still names a value nobody gave it.
+	check func(StepPlan) error
+}
+
+// writeWork writes a file of the work directory whole, replacing one only when replace says so.
+func writeWork(work, name string, raw []byte, replace bool) error {
+	target := filepath.Join(work, name)
+	if _, err := os.Lstat(target); err == nil && !replace {
+		return fmt.Errorf("%s exists already", name)
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(target), ".list-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	defer tmp.Close()
+	if _, err := tmp.Write(raw); err != nil {
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), target)
 }
 
 // runTool runs a step's tool. Its standard output becomes the plan's file under work, whole and only when the tool
@@ -140,6 +172,9 @@ func Report(m Mapping, work string, w io.Writer) error {
 	}
 	if m.Copies != nil && !slices.Contains(names, m.Copies.From) {
 		names = append(names, m.Copies.From)
+	}
+	if m.Copies != nil && m.Copies.Restricted != nil && !slices.Contains(names, m.Copies.Restricted.From) {
+		names = append(names, m.Copies.Restricted.From)
 	}
 	for _, from := range names {
 		name, err := workFile(from)

@@ -291,8 +291,9 @@ func TestAListingBecomesEachDataSetsStatus(t *testing.T) {
 	// the Job's outcome is recorded once
 	writes := len(e.platform.Actions())
 	e.pass()
-	if n := len(e.platform.Actions()) - writes; n > 3 { // the pass lists the policies and, for the series, the DataSets and the Restores
-		t.Fatalf("%d further requests for a recorded Job", n-3)
+	// the pass lists the policies, the policy's DataSets for copies to watch and, for the series, the DataSets and the Restores
+	if n := len(e.platform.Actions()) - writes; n > 4 {
+		t.Fatalf("%d further requests for a recorded Job", n-4)
 	}
 }
 

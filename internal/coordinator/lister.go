@@ -111,7 +111,8 @@ type listPolicy struct {
 		RestoreMaxAge string `json:"restoreMaxAge"`
 	} `json:"credentials"`
 	CopyAccess *struct {
-		AllowedAddresses []string `json:"allowedAddresses"`
+		AllowedAddresses    []string `json:"allowedAddresses"`
+		ReleaseExposedAfter string   `json:"releaseExposedAfter"`
 	} `json:"copyAccess"`
 }
 
@@ -266,8 +267,10 @@ func (l *Lister) copies(ctx context.Context, sets []unstructured.Unstructured) e
 			if c.Unreleased != "" || (c.Finished == "" && !exists) {
 				left = append(left, c.Restore)
 			}
-			if since, err := time.Parse(time.RFC3339, c.ExposedSince); err == nil && c.PublicSince != "" && (oldestExposed.IsZero() || since.Before(oldestExposed)) {
-				oldestExposed = since
+			for _, at := range []string{c.ExposedSince, c.ObservedExposedSince} {
+				if since, err := time.Parse(time.RFC3339, at); err == nil && c.PublicSince != "" && (oldestExposed.IsZero() || since.Before(oldestExposed)) {
+					oldestExposed = since
+				}
 			}
 			if since, err := time.Parse(time.RFC3339, c.PublicSince); err == nil {
 				open = append(open, c.Restore)
@@ -405,6 +408,16 @@ func (l *Lister) pass(ctx context.Context, policy *unstructured.Unstructured) er
 			return err
 		}
 	}
+	// while a copy is not dealt with, the listing watches it: a poll every minute, where the listing shows copies
+	if every > copyWatchEvery {
+		watching, err := l.watching(ctx, policy, spec)
+		if err != nil {
+			return err
+		}
+		if watching {
+			every = copyWatchEvery
+		}
+	}
 	// a poll is due once: the policy's status names the newest poll a Job was started for, which outlives the Job
 	slot := l.Now().UTC().Truncate(every)
 	last, _, _ := unstructured.NestedString(policy.Object, "status", "lastPoll")
@@ -498,7 +511,7 @@ func (l *Lister) build(ctx context.Context, policy *unstructured.Unstructured, s
 		Name: name, Labels: map[string]string{LabelExternalPolicy: policy.GetName(), api.Key("component"): "list"},
 		Action: "list", Steps: proc.Actions.List, Runtime: proc.RuntimeRef, Credential: credential, Command: "list-step",
 		Plan: func(_ int, step externalStep) (any, error) {
-			plan := externalpoints.StepPlan{Stdout: step.Stdout.File, Env: map[string]string{}}
+			plan := externalpoints.StepPlan{Stdout: step.Stdout.File, Env: map[string]string{}, ForEach: step.ForEach}
 			for _, arg := range step.Exec {
 				v, err := expandSource(arg, spec.Source)
 				if err != nil {
@@ -514,8 +527,20 @@ func (l *Lister) build(ctx context.Context, policy *unstructured.Unstructured, s
 			}
 			return plan, nil
 		},
-		ReportCommand: "list-report", Report: proc.ExternalPoints.Mapping,
+		ReportCommand: "list-report", Report: listMapping(proc, spec),
 	})
+}
+
+// listMapping is the procedure's mapping of the listing with the policy's allowed addresses, by which the report
+// judges whether a listed copy's access list restricts it.
+func listMapping(proc listProcedure, spec listPolicy) externalpoints.Mapping {
+	m := proc.ExternalPoints.Mapping
+	if m.Copies != nil {
+		copies := *m.Copies
+		copies.AllowedAddresses = allowedAddresses(spec)
+		m.Copies = &copies
+	}
+	return m
 }
 
 // externalJob is the Job of one action of a procedure of External points.
@@ -712,8 +737,8 @@ func (l *Lister) record(ctx context.Context, policy *unstructured.Unstructured, 
 	}
 	if message != "" {
 		err = l.failed(ctx, policy, message)
-	} else {
-		err = l.apply(ctx, policy, listing, ended(job))
+	} else if err = l.apply(ctx, policy, listing, ended(job)); err == nil {
+		err = l.observe(ctx, policy, listing, ended(job))
 	}
 	if err != nil {
 		return err
@@ -976,4 +1001,53 @@ func (l *Lister) Register(reg *metrics.Registry) {
 	l.publicSeconds = reg.New("yoink_external_copy_public_seconds", "gauge", "How long the data set's oldest copy that is not shown reachable only privately has counted as public; 0 without one.")
 	l.exposedSeconds = reg.New("yoink_external_copy_exposed_seconds", "gauge", "How long the data set's oldest copy has been shown admitting addresses beyond its allowed ones by its steps' own state (externalPoints.copy.state.public without the restriction), with no later state showing it private or restricted; 0 without one, such as while a copy is provisioned without an endpoint. A Restore's exposedSeconds sums the same stretches.")
 	l.info = reg.New("yoink_external_dataset_info", "gauge", "1 per data set whose external points a policy lists, with the points' location and the policy as source: joins a data set's series to yoink_external_list_up.")
+}
+
+// copyWatchEvery is how often a policy's listing runs while a copy its restores made is not dealt with.
+const copyWatchEvery = time.Minute
+
+// watching reports whether the policy's listing watches copies: its procedure's listing shows them, and one of its
+// DataSets has a copy that is not dealt with, from the start of its restore steps until it is gone.
+func (l *Lister) watching(ctx context.Context, policy *unstructured.Unstructured, spec listPolicy) (bool, error) {
+	sets, err := l.dataSets(ctx, policy.GetName())
+	if err != nil {
+		return false, err
+	}
+	open := slices.ContainsFunc(sets, func(ds unstructured.Unstructured) bool {
+		copies, _, _ := unstructured.NestedSlice(ds.Object, "status", "external", "openCopies")
+		return len(copies) > 0
+	})
+	if !open {
+		return false, nil
+	}
+	proc, err := l.procedure(ctx, spec)
+	if err != nil {
+		return false, nil // a procedure that does not read is the poll's own failure to report
+	}
+	return proc.ExternalPoints != nil && proc.ExternalPoints.Copies != nil, nil
+}
+
+// observe records what a listing at time at showed of the copies in the ledger of each of the policy's DataSets that
+// has copies not dealt with, where the procedure's listing shows copies.
+func (l *Lister) observe(ctx context.Context, policy *unstructured.Unstructured, listing externalpoints.Listing, at time.Time) error {
+	var spec listPolicy
+	if err := api.Decode(policy.Object, &spec, "spec"); err != nil {
+		return err
+	}
+	if watching, err := l.watching(ctx, policy, spec); err != nil || !watching {
+		return err
+	}
+	sets, err := l.dataSets(ctx, policy.GetName())
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for i := range sets {
+		ds := &sets[i]
+		if copies, _, _ := unstructured.NestedSlice(ds.Object, "status", "external", "openCopies"); len(copies) == 0 {
+			continue
+		}
+		errs = append(errs, observeCopies(ctx, l.Kube, l.Platform, l.Journal, ds.GetNamespace(), ds.GetName(), listing.Copies, at))
+	}
+	return errors.Join(errs...)
 }

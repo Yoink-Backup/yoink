@@ -79,6 +79,13 @@ spec:
                       rule: 'self.all(c, isCIDR(c) && (cidr(c).ip().family() == 4
                         ? cidr(c).prefixLength() >= 24 : cidr(c).prefixLength() >=
                         56))'
+                  releaseExposedAfter:
+                    description: |-
+                      How long the coordinator's listing may show a copy admitting addresses beyond these before the coordinator
+                      ends the copy's restore and releases the copy; 1m when unset. It reads each copy's access list where the
+                      procedure's externalPoints.copies.restricted says, every minute while a copy is not dealt with.
+                    pattern: ^[1-9][0-9]{0,4}(s|m)$
+                    type: string
                 required:
                 - allowedAddresses
                 type: object

@@ -11,6 +11,8 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/externalpoints"
 	"github.com/Yoink-Backup/yoink/internal/failure"
 
+	batch "k8s.io/api/batch/v1"
+	core "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -495,4 +497,119 @@ func stepMessage(st restoreStatus, name string) string {
 		}
 	}
 	return ""
+}
+
+// polled ends the policy's own poll Job that runs, as the Job controller would, with a listing of these copies.
+func (e *copyRestoreEnv) polled(copies ...externalpoints.ListedCopy) {
+	e.t.Helper()
+	for _, job := range e.jobs() {
+		if done, _ := jobEnded(&job); done || !strings.HasPrefix(job.Name, "yoink-list-") {
+			continue
+		}
+		var b bytes.Buffer
+		if err := externalpoints.WriteReport(externalpoints.Listing{Copies: copies}, &b); err != nil {
+			e.t.Fatal(err)
+		}
+		pod := &core.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: listNamespace, Name: job.Name + "-x", Labels: map[string]string{"job-name": job.Name}}}
+		if _, err := e.kube.CoreV1().Pods(listNamespace).Create(e.t.Context(), pod, metav1.CreateOptions{}); err != nil {
+			e.t.Fatal(err)
+		}
+		at := metav1.NewTime(e.now)
+		job.Status.Conditions = []batch.JobCondition{{Type: batch.JobComplete, Status: core.ConditionTrue, LastTransitionTime: at}}
+		job.Status.CompletionTime = &at
+		if _, err := e.kube.BatchV1().Jobs(listNamespace).UpdateStatus(e.t.Context(), &job, metav1.UpdateOptions{}); err != nil {
+			e.t.Fatal(err)
+		}
+		e.reports[job.Name] = b.String()
+		return
+	}
+	e.t.Fatalf("no poll Job runs: %v", e.jobNames())
+}
+
+func (e *copyRestoreEnv) polls() int {
+	n := 0
+	for _, job := range e.jobs() {
+		if strings.HasPrefix(job.Name, "yoink-list-") {
+			n++
+		}
+	}
+	return n
+}
+
+// While a copy is not dealt with, the policy's listing watches it every minute, independent of what the restore steps
+// report: the time it shows the copy admitting addresses beyond the allowed ones is the exposure metric's, and once it
+// is longer than the policy allows, the coordinator ends the restore, its running Job too, and releases the copy it
+// took from the listing, also a beside's.
+func TestTheListingWatchesAnOpenCopyAndReleasesOneExposedTooLong(t *testing.T) {
+	for _, mode := range []string{api.ModeDrill, api.ModeBeside} {
+		t.Run(mode, func(t *testing.T) {
+			e := newCopyRestoreEnv(t, mode, func(spec map[string]any) { restrictedProcedure(spec); listsCopies(spec) })
+			e.restricts()
+			e.move()
+			e.listed()
+			if st := e.move(); stepState(st, "restore") != api.Running {
+				t.Fatalf("the restore: %+v", st.Steps)
+			}
+			// the poll of 12:00 is due; the copy is ready with an access list open to every address
+			e.pass()
+			e.polled(externalpoints.ListedCopy{ID: "copy-1", Name: restoreCopy, Public: true})
+			e.pass()
+			if open := e.openCopies(); len(open) != 1 || open[0].ObservedExposedSince != stamp(e.now) || open[0].ObservedID != "copy-1" {
+				t.Fatalf("the observation: %+v", open)
+			}
+			// a minute later the next poll is due, not a quarter of an hour later
+			before := e.polls()
+			e.now = e.now.Add(time.Minute)
+			e.pass()
+			if e.polls() != before+1 || !strings.Contains(e.series(), `yoink_external_copy_exposed_seconds{dataset="shop/orders-snapshots"} 60`) {
+				t.Fatalf("%d polls, was %d:\n%s", e.polls(), before, e.series())
+			}
+			// within the policy's minute nothing ends the restore
+			if st := e.move(); stepState(st, "restore") != api.Running || st.External.ExposedRelease != "" {
+				t.Fatalf("a copy exposed for a minute: %+v %+v", st.Steps, st.External)
+			}
+			e.now = e.now.Add(30 * time.Second)
+			st := e.move()
+			x := st.External
+			if x.ExposedRelease == "" || stepState(st, "restore") != api.Failed || st.Conditions[0].Reason != "TargetNotIsolated" || !strings.Contains(st.cause(), "admitting addresses beyond the allowed ones") ||
+				x.Copy == nil || x.Copy.ID != "copy-1" || stepState(st, "release") != api.Running {
+				t.Fatalf("a copy exposed for 90 seconds: %q %+v %+v", st.cause(), st.Steps, x)
+			}
+			names := strings.Join(e.jobNames(), " ")
+			if strings.Contains(names, shortName(restoreUID, "x-restore")) || !strings.Contains(names, shortName(restoreUID, "x-release-1")) {
+				t.Fatalf("Jobs: %s", names)
+			}
+			if release := plans(t, e.job("release-1")); release[0].CopyID != "copy-1" {
+				t.Fatalf("the release: %+v", release)
+			}
+			e.end("release-1", true, "")
+			if st = e.move(); st.Phase != api.Failed || st.External.Released == "" || st.External.ExposedSeconds == nil || *st.External.ExposedSeconds != 90 {
+				t.Fatalf("the end: %s %+v", st.Phase, st.External)
+			}
+		})
+	}
+}
+
+// A copy the listing shows restricted to the allowed addresses, or private, is not exposed: no stretch starts, and an
+// open one ends with the time it lasted.
+func TestTheListingSeesARestrictedCopyAsNotExposed(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeDrill, func(spec map[string]any) { restrictedProcedure(spec); listsCopies(spec) })
+	e.restricts()
+	e.move()
+	e.listed()
+	e.move()
+	e.pass()
+	e.polled(externalpoints.ListedCopy{ID: "copy-1", Name: restoreCopy, Public: true})
+	e.pass()
+	e.now = e.now.Add(time.Minute)
+	e.pass()
+	e.polled(externalpoints.ListedCopy{ID: "copy-1", Name: restoreCopy, Public: true, Restricted: true})
+	e.pass()
+	if open := e.openCopies(); len(open) != 1 || open[0].ObservedExposedSince != "" || open[0].ObservedExposedSeconds != 60 {
+		t.Fatalf("the observation: %+v", open)
+	}
+	e.now = e.now.Add(5 * time.Minute)
+	if st := e.move(); stepState(st, "restore") != api.Running || st.External.ExposedRelease != "" {
+		t.Fatalf("a restricted copy: %+v %+v", st.Steps, st.External)
+	}
 }

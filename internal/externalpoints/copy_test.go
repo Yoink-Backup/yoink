@@ -440,6 +440,39 @@ func TestACopyWhoseAccessListStaysWithinTheAllowedAddressesIsRestricted(t *testi
 	}
 }
 
+// A listing tells a listed copy whose access list admits only the allowed addresses: the access lists stand in a file
+// that maps each copy's ID to its list, as a step for each listed copy writes it. A copy without a list there, one
+// with an address beyond the allowed ones and one with an empty list are not restricted; a private one never is.
+func TestAListingTellsTheCopiesRestrictedToTheAllowedAddresses(t *testing.T) {
+	m := externalpoints.Mapping{Points: externalpoints.PointsMapping{From: "s.json", ID: "id", Resource: "instance", CreatedAt: "created"},
+		Copies: &externalpoints.CopiesMapping{From: "i.json", ID: "id", Name: "name", Public: &externalpoints.Condition{Items: "endpoints", Path: "public"},
+			Restricted: &externalpoints.RestrictionMapping{From: "acls.json", Address: "ip"}, AllowedAddresses: []string{"192.0.2.0/24"}}}
+	files := map[string][]byte{"s.json": []byte(`[]`), "i.json": []byte(`[
+		{"id": "copy-1", "name": "yoink-copy-000000000001", "endpoints": [{"public": {}}]},
+		{"id": "copy-2", "name": "yoink-copy-000000000002", "endpoints": [{"public": {}}]},
+		{"id": "copy-3", "name": "yoink-copy-000000000003", "endpoints": [{"public": {}}]},
+		{"id": "copy-4", "name": "yoink-copy-000000000004", "endpoints": [{"public": {}}]},
+		{"id": "copy-5", "name": "yoink-copy-000000000005", "endpoints": [{"private": {}}]}]`),
+		"acls.json": []byte(`{"copy-1": [{"ip": "192.0.2.10/32"}], "copy-2": [{"ip": "192.0.2.10/32"}, {"ip": "0.0.0.0/0"}], "copy-4": [], "copy-5": [{"ip": "192.0.2.10/32"}]}`)}
+	l, err := externalpoints.Map(m, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]externalpoints.ListedCopy{}
+	for _, c := range l.Copies {
+		got[c.ID] = c
+	}
+	if !got["copy-1"].Restricted || got["copy-2"].Restricted || got["copy-3"].Restricted || got["copy-4"].Restricted || got["copy-5"].Restricted || got["copy-5"].Public ||
+		!got["copy-1"].Public || got["copy-1"].Exposed() || !got["copy-2"].Exposed() || !got["copy-3"].Exposed() || got["copy-5"].Exposed() {
+		t.Fatalf("copies: %+v", l.Copies)
+	}
+	// without the file no copy is restricted: a listing that misses it is an error, not a reason to trust the copies
+	delete(files, "acls.json")
+	if _, err := externalpoints.Map(m, files); err == nil {
+		t.Fatal("a listing without the file of the access lists")
+	}
+}
+
 // A copy's exposure is the time its steps' state showed it admitting addresses beyond the allowed list, summed over
 // every such stretch: from the end of the step whose state first showed it so to the end of the step whose state showed
 // it restricted again. An open stretch is the report's ShownPublic, for the coordinator to count on.
