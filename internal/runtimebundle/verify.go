@@ -23,6 +23,14 @@ const (
 	dockerGzipLayer = "application/vnd.docker.image.rootfs.diff.tar.gzip"
 )
 
+// ImageManifestType resolves the optional mediaType of a platform-specific image manifest.
+func ImageManifestType(declared string) string {
+	if declared == "" {
+		return ociManifest
+	}
+	return declared
+}
+
 type descriptor struct {
 	Digest    string `json:"digest"`
 	MediaType string `json:"mediaType"`
@@ -180,10 +188,7 @@ func verify(ctx context.Context, layout, digest, platform string, destination bl
 	if m.SchemaVersion != 2 || m.ArtifactType != "" || m.Layers == nil {
 		return verifiedImage{}, errors.New("expected a platform-specific image manifest")
 	}
-	media := m.MediaType
-	if media == "" {
-		media = ociManifest
-	}
+	media := ImageManifestType(m.MediaType)
 	var configType string
 	switch media {
 	case ociManifest:

@@ -1,1 +1,1 @@
-- Check the platform recorded in a stored image before reusing it for a recovery bundle or counting it as available to a recovery point.
+- Reuse stored runtime images with the same platform checks and default OCI manifest media type used when they were first acquired.

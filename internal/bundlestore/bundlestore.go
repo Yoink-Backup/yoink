@@ -149,7 +149,7 @@ func manifestBlobs(raw []byte, digest string) (string, []string, error) {
 			return "", nil, fmt.Errorf("manifest %s names an invalid blob %q", digest, d)
 		}
 	}
-	return m.MediaType, names, nil
+	return runtimebundle.ImageManifestType(m.MediaType), names, nil
 }
 
 // Publish writes a bundle assembled in dir into every store: the binary and the blobs of the images in pulled (those

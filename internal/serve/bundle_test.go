@@ -59,7 +59,7 @@ func TestTheBundleHoldsEveryDeclaredImageOnceAndPullsOnlyWhatTheStoresLack(t *te
 	for region, bucket := range map[string]string{"region-a": "bundles-a", "region-b": "bundles-b"} {
 		srv.AddBucket(bucket, region, 730, map[string][]string{"bundler": {s3test.Put, s3test.Get, s3test.List}})
 	}
-	postgres, postgresDigest := bundletest.Image(t, "a database")
+	postgres, postgresDigest := bundletest.ImageWithoutMediaType(t, "a database")
 	python, pythonDigest := bundletest.Image(t, "an interpreter")
 	images := map[string]string{"registry.example/library/postgres": postgres, "registry.example/library/python": python}
 	raws := [][]byte{
