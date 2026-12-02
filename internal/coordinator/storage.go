@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -92,11 +91,8 @@ func ReaderFindings(base string, client *http.Client) func(context.Context) (api
 			return f, fmt.Errorf("the age reader's findings: %w", err)
 		}
 		defer resp.Body.Close()
-		if resp.StatusCode == http.StatusServiceUnavailable {
-			body, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
-			if strings.TrimSpace(string(body)) == api.NotPolled {
-				return f, fmt.Errorf("the age reader's findings: %w", ErrNotPolled)
-			}
+		if resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get(api.FindingsStateHeader) == api.FindingsNotPolled {
+			return f, fmt.Errorf("the age reader's findings: %w", ErrNotPolled)
 		}
 		if resp.StatusCode != http.StatusOK {
 			return f, fmt.Errorf("the age reader's findings: %s", resp.Status)

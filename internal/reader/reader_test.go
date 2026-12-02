@@ -232,17 +232,18 @@ func TestAReaderWithoutItsKeySaysItReadNothing(t *testing.T) {
 // DataSets show.
 func TestTheFindingsWaitForTheFirstPoll(t *testing.T) {
 	_, r, _ := setup(t)
-	serve := func() int {
+	serve := func() (int, string) {
 		rec := httptest.NewRecorder()
 		r.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, api.FindingsPath, nil))
-		return rec.Code
+		return rec.Code, rec.Header().Get(api.FindingsStateHeader)
 	}
-	if code := serve(); code != http.StatusServiceUnavailable {
-		t.Fatalf("before the first poll: %d", code)
+	// the coordinator tells the wait from a failure by the state header alone
+	if code, state := serve(); code != http.StatusServiceUnavailable || state != api.FindingsNotPolled {
+		t.Fatalf("before the first poll: %d, state %q", code, state)
 	}
 	r.Poll(context.Background())
-	if code := serve(); code != http.StatusOK {
-		t.Fatalf("after the first poll: %d", code)
+	if code, state := serve(); code != http.StatusOK || state != "" {
+		t.Fatalf("after the first poll: %d, state %q", code, state)
 	}
 }
 

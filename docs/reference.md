@@ -631,7 +631,7 @@ the BackupQuota's name, empty for a data set's own; `namespace`: empty for the c
 | `yoink_quota_projected_bytes` | The stored bytes the scope is expected to hold once as much expires as is written (the sum of its data sets' `yoink_projected_stored_bytes`) |
 | `yoink_quota_refusing` | 1 while the quota refuses new captures: `Refuse` and exceeded |
 | `yoink_quota_evaluated_timestamp_seconds` | When the quotas were last evaluated (no labels) |
-| `yoink_quota_pending` | 1 while the coordinator waits for the age reader's first poll, which ends with the reader's first complete listing, before it evaluates the quotas; 0 once it has (no labels) |
+| `yoink_quota_pending` | 1 while the coordinator waits for the age reader's first poll before it evaluates the quotas (the reader answers 503 with the header `Yoink-Findings-State: not-polled` until then); 0 once it has (no labels) |
 
 The chart's rules (`metrics.prometheusRules`):
 

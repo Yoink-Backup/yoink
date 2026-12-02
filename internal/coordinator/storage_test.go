@@ -397,15 +397,16 @@ func TestReaderFindingsReadTheReadersAddress(t *testing.T) {
 		t.Fatalf("%+v %v", f, err)
 	}
 	unpolled := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, api.NotPolled, http.StatusServiceUnavailable)
+		w.Header().Set(api.FindingsStateHeader, api.FindingsNotPolled)
+		http.Error(w, "anything", http.StatusServiceUnavailable)
 	}))
 	defer unpolled.Close()
 	if _, err := ReaderFindings(unpolled.URL, unpolled.Client())(t.Context()); !errors.Is(err, ErrNotPolled) {
 		t.Fatalf("a reader that has not polled yet: %v, want ErrNotPolled", err)
 	}
-	// any other unavailable answer, such as a proxy's, is a failure
+	// any other unavailable answer, such as a proxy's, is a failure, whatever its body says
 	unavailable := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "upstream connect error", http.StatusServiceUnavailable)
+		http.Error(w, "not polled yet", http.StatusServiceUnavailable)
 	}))
 	defer unavailable.Close()
 	if _, err := ReaderFindings(unavailable.URL, unavailable.Client())(t.Context()); err == nil || errors.Is(err, ErrNotPolled) {

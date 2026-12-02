@@ -136,7 +136,8 @@ func (r *Reader) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		f := r.Findings()
 		if f.Polled.IsZero() {
-			http.Error(w, api.NotPolled, http.StatusServiceUnavailable)
+			w.Header().Set(api.FindingsStateHeader, api.FindingsNotPolled)
+			http.Error(w, "not polled yet", http.StatusServiceUnavailable)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
