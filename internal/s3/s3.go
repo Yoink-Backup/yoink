@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"net/http"
 	"net/url"
 	"sort"
@@ -387,31 +388,25 @@ func (c *Client) Head(ctx context.Context, bucket, key string) (http.Header, err
 	return resp.Header, nil
 }
 
-// Empty says whether a bucket holds no object, from a listing of at most one key.
+// Empty checks one key per page and stops as soon as the bucket proves nonempty.
 func (c *Client) Empty(ctx context.Context, bucket string) (bool, error) {
-	q := url.Values{"list-type": {"2"}, "max-keys": {"1"}}
-	resp, err := c.do(ctx, http.MethodGet, c.base(bucket)+"/?"+q.Encode(), nil, nil)
-	if err != nil {
-		return false, err
+	for page, err := range c.listPages(ctx, bucket, url.Values{"max-keys": {"1"}}, 1<<20) {
+		if err != nil {
+			return false, err
+		}
+		if len(page.Contents) > 0 {
+			return false, nil
+		}
+		if page.IsTruncated == nil || !*page.IsTruncated && page.NextContinuationToken != "" {
+			return false, fmt.Errorf("list %s: inconclusive pagination state when checking an empty bucket", bucket)
+		}
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		return false, errorOf("ListObjectsV2", bucket, "list "+bucket, resp)
-	}
-	body, err := store.ReadLimited(resp.Body, 1<<20)
-	if err != nil {
-		return false, err
-	}
-	var page listResult
-	if err := xml.Unmarshal(body, &page); err != nil {
-		return false, err
-	}
-	return len(page.Contents) == 0, nil
+	return true, nil
 }
 
 type listResult struct {
 	XMLName               xml.Name `xml:"ListBucketResult"`
-	IsTruncated           bool     `xml:"IsTruncated"`
+	IsTruncated           *bool    `xml:"IsTruncated"`
 	NextContinuationToken string   `xml:"NextContinuationToken"`
 	Contents              []struct {
 		ETag         string `xml:"ETag"`
@@ -424,47 +419,61 @@ type listResult struct {
 // List returns every object under prefix (ListObjectsV2, all pages).
 func (c *Client) List(ctx context.Context, bucket, prefix string) ([]store.Object, error) {
 	var out []store.Object
-	token := ""
-	seen := map[string]bool{}
-	for {
-		q := url.Values{"list-type": {"2"}, "prefix": {prefix}}
-		if token != "" {
-			q.Set("continuation-token", token)
-		}
-		resp, err := c.do(ctx, http.MethodGet, c.base(bucket)+"/?"+q.Encode(), nil, nil)
+	for page, err := range c.listPages(ctx, bucket, url.Values{"prefix": {prefix}}, 64<<20) {
 		if err != nil {
 			return nil, err
-		}
-		if resp.StatusCode/100 != 2 {
-			err := errorOf("ListObjectsV2", bucket, "list "+bucket, resp)
-			resp.Body.Close()
-			return nil, err
-		}
-		body, err := store.ReadLimited(resp.Body, 64<<20)
-		resp.Body.Close()
-		if err != nil {
-			return nil, err
-		}
-		var page listResult
-		if err := xml.Unmarshal(body, &page); err != nil {
-			return nil, fmt.Errorf("list %s: no ListBucketResult: %w", bucket, err)
 		}
 		for _, o := range page.Contents {
 			modified, _ := time.Parse(time.RFC3339, o.LastModified)
 			out = append(out, store.Object{ETag: o.ETag, MD5: md5Of(o.ETag), Key: o.Key, Size: o.Size, LastModified: modified.UTC()})
 		}
-		if !page.IsTruncated {
-			return out, nil
-		}
-		if page.NextContinuationToken == "" {
-			return nil, fmt.Errorf("list %s: truncated without a continuation token", bucket)
-		}
-		token = page.NextContinuationToken
-		if seen[token] {
-			return nil, fmt.Errorf("list %s: repeated continuation token", bucket)
-		}
-		seen[token] = true
 	}
+	return out, nil
+}
+
+func (c *Client) listPages(ctx context.Context, bucket string, q url.Values, limit int64) iter.Seq2[*listResult, error] {
+	return func(yield func(*listResult, error) bool) {
+		q.Set("list-type", "2")
+		q.Del("continuation-token")
+		seen := map[string]bool{}
+		for {
+			page, err := c.listPage(ctx, bucket, q, limit)
+			if !yield(page, err) || err != nil || page.IsTruncated == nil || !*page.IsTruncated {
+				return
+			}
+			token := page.NextContinuationToken
+			if token == "" {
+				yield(nil, fmt.Errorf("list %s: truncated without a continuation token", bucket))
+				return
+			}
+			if seen[token] {
+				yield(nil, fmt.Errorf("list %s: repeated continuation token", bucket))
+				return
+			}
+			seen[token] = true
+			q.Set("continuation-token", token)
+		}
+	}
+}
+
+func (c *Client) listPage(ctx context.Context, bucket string, q url.Values, limit int64) (*listResult, error) {
+	resp, err := c.do(ctx, http.MethodGet, c.base(bucket)+"/?"+q.Encode(), nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return nil, errorOf("ListObjectsV2", bucket, "list "+bucket, resp)
+	}
+	body, err := store.ReadLimited(resp.Body, limit)
+	if err != nil {
+		return nil, err
+	}
+	var page listResult
+	if err := xml.Unmarshal(body, &page); err != nil {
+		return nil, fmt.Errorf("list %s: no ListBucketResult: %w", bucket, err)
+	}
+	return &page, nil
 }
 
 // CreateBucket makes a bucket in the client's region (path-style on an Endpoint); a bucket the key owns already counts
