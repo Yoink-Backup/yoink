@@ -6,6 +6,8 @@ of the format kubernetes-api (--credentials <directory>).
 
   run|check|undo --repository <dir> --credentials <dir> --branch <branch> --path <path> [--template <text>]
                  [--value <name>=<value>...] [--message <text>] [--review-branch <branch>]
+                 [--review-request gitlab|github [--review-label <label>...] [--review-project <path>]
+                  [--forge-api <url>]]
                  [--wait-resource <group>/<resource> --wait-namespace <ns> --wait-name <name> --revision-field <path>]
                  --timeout <duration>
 
@@ -19,6 +21,11 @@ sources reports status.sync.revisions instead, which status.sync.revision then r
 the content and the cluster reports it applied. undo puts the content before back the same way, unless someone changed
 the file since run.
 
+With --review-request it also opens a merge request (GitLab) or pull request (GitHub) of --review-branch into --branch
+with the --review-label labels, or finds the open one a run before opened, through the forge's API (--forge-api, by
+default the clone URL's host's) and the repository binding's key apiToken, else its password. While it waits it prints
+where it is to standard error, at once and then every minute: the request to merge, or what the cluster reports.
+
 It writes its summary to /work/out/summary.json and exits 1 when the change was not applied in time."""
 
 # a script of a runtime, not a package, which runs the image's git
@@ -28,22 +35,33 @@ from __future__ import annotations
 
 import argparse
 import base64
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 from string import Template
+from typing import TYPE_CHECKING, Any
+from urllib.parse import quote, urlencode, urlparse
 
 from kube import API, duration, finish, lookup, read_record, wait, write_record
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 CHECKOUT = Path("/tmp/repository")  # noqa: S108 (the step's own scratch directory)
 SHA = re.compile(r"\b[0-9a-f]{40}\b")
 # an Argo CD Application's applied commit, and with several sources (spec.sources) the list of them, one per source
 SINGLE_SOURCE, MULTI_SOURCE = "status.sync.revision", "status.sync.revisions"
 PUSH_ATTEMPTS = 5
+# how often a wait prints where it is, in seconds
+PROGRESS_INTERVAL = 60
+FORGE_TIMEOUT = 30
 
 
 class Repository:
@@ -54,6 +72,9 @@ class Repository:
         self.url = (d / "url").read_text(encoding="utf-8").strip()
         user = (d / "username").read_text(encoding="utf-8").strip()
         password = (d / "password").read_text(encoding="utf-8").strip()
+        api_token = d / "apiToken"
+        # the forge API's token: the binding's apiToken, else the password that pushes
+        self.api_token = api_token.read_text(encoding="utf-8").strip() if api_token.is_file() else password
         token = base64.b64encode(f"{user}:{password}".encode()).decode()
         self.header = f"http.extraHeader=Authorization: Basic {token}"
         self.branch = branch
@@ -109,6 +130,89 @@ class Repository:
         raise SystemExit(f"the push to {to} was rejected {PUSH_ATTEMPTS} times")
 
 
+def project_of(url: str) -> str:
+    """The repository's path on its forge, from its clone URL: group/project without .git."""
+    path = urlparse(url).path.strip("/")
+    return path.removesuffix(".git")
+
+
+def forge_api(forge: str, url: str) -> str:
+    """The forge's API base URL for a clone URL: GitLab's /api/v4, github.com's api.github.com, and a GitHub Enterprise
+    server's /api/v3."""
+    parsed = urlparse(url)
+    base = f"{parsed.scheme}://{parsed.netloc.rpartition('@')[2]}"
+    if forge == "gitlab":
+        return base + "/api/v4"
+    if parsed.hostname == "github.com":
+        return "https://api.github.com"
+    return base + "/api/v3"
+
+
+class Forge:
+    """The forge's API, signed in with a bearer token, which opens a review request of one branch into another: a
+    GitLab merge request or a GitHub pull request."""
+
+    def __init__(self, kind: str, api: str, project: str, token: str) -> None:
+        self.kind, self.api, self.project, self.token = kind, api.rstrip("/"), project, token
+
+    def call(self, method: str, path: str, body: Any = None) -> Any:
+        data = None if body is None else json.dumps(body).encode()
+        request = urllib.request.Request(self.api + path, data=data, method=method)  # noqa: S310 (the forge's URL)
+        request.add_header("Authorization", f"Bearer {self.token}")
+        request.add_header("Accept", "application/vnd.github+json" if self.kind == "github" else "application/json")
+        if data is not None:
+            request.add_header("Content-Type", "application/json")
+        try:
+            with urllib.request.urlopen(request, timeout=FORGE_TIMEOUT) as response:  # noqa: S310
+                return json.loads(response.read() or b"null")
+        except urllib.error.HTTPError as e:
+            detail = e.read(2048).decode(errors="replace")
+            raise SystemExit(f"the forge answered {method} {path} with {e.code}: {detail}") from None
+        except OSError as e:
+            raise SystemExit(f"the forge did not answer {method} {path}: {e}") from None
+
+    def request(self, source: str, target: str, title: str, labels: list[str]) -> str:
+        """Opens the review request of source into target with labels, or finds the open one and adds the labels it
+        lacks; returns its web URL."""
+        if self.kind == "gitlab":
+            base = f"/projects/{quote(self.project, safe='')}/merge_requests"
+            query = urlencode({"source_branch": source, "target_branch": target, "state": "opened"})
+            found = self.call("GET", f"{base}?{query}")
+            if found:
+                mr = found[0]
+                if set(labels) - set(mr.get("labels") or []):
+                    mr = self.call("PUT", f"{base}/{mr['iid']}", {"add_labels": ",".join(labels)})
+                return str(mr["web_url"])
+            body = {"source_branch": source, "target_branch": target, "title": title, "labels": ",".join(labels)}
+            return str(self.call("POST", base, body)["web_url"])
+        base = f"/repos/{self.project}"
+        owner = self.project.split("/", 1)[0]
+        query = urlencode({"head": f"{owner}:{source}", "base": target, "state": "open"})
+        found = self.call("GET", f"{base}/pulls?{query}")
+        pr = found[0] if found else self.call("POST", f"{base}/pulls", {"head": source, "base": target, "title": title})
+        have = {label["name"] if isinstance(label, dict) else label for label in pr.get("labels") or []}
+        if set(labels) - have:
+            self.call("POST", f"{base}/issues/{pr['number']}/labels", {"labels": labels})
+        return str(pr["html_url"])
+
+
+class Progress:
+    """Prints where a wait is to standard error, which reaches the person who runs the switchover: at the first look,
+    then at most every PROGRESS_INTERVAL seconds."""
+
+    def __init__(self, timeout: float) -> None:
+        self.start, self.timeout, self.last = time.monotonic(), timeout, None
+
+    def note(self, what: str) -> None:
+        now = time.monotonic()
+        if self.last is not None and now - self.last < PROGRESS_INTERVAL:
+            return
+        self.last = now
+        waited = int(now - self.start)
+        sys.stderr.write(f"{what}: {waited // 60}m{waited % 60:02d}s of {int(self.timeout) // 60}m\n")
+        sys.stderr.flush()
+
+
 def render(args: argparse.Namespace) -> str:
     values = {}
     for pair in args.value:
@@ -122,12 +226,16 @@ def render(args: argparse.Namespace) -> str:
         raise SystemExit(f"the template names a value that is not given or is malformed: {e}") from None
 
 
-def holding(repo: Repository, path: str, content: str | None, timeout: float) -> tuple[bool, str]:
-    """Waits until the branch holds the content at path; returns whether it did and the branch's head then."""
+def holding(repo: Repository, path: str, content: str | None, timeout: float, note: Callable[[], None]) -> tuple[bool, str]:
+    """Waits until the branch holds the content at path; returns whether it did and the branch's head then. Each look
+    that finds it not yet held calls note, which says where the wait is."""
 
     def attempt() -> tuple[bool, str]:
         head = repo.fetch(repo.branch)
-        return repo.content(head, path) == content, head
+        held = repo.content(head, path) == content
+        if not held:
+            note()
+        return held, head
 
     return wait(timeout, attempt, interval=5)
 
@@ -153,21 +261,37 @@ def reported(api: API | None, repo: Repository, revision: str, args: argparse.Na
 
 
 def change(api: API | None, args: argparse.Namespace, content: str | None, deadline: float) -> tuple[bool, dict[str, str]]:
-    """Asks for the file's new content and waits until the branch holds it and the cluster applied it."""
+    """Asks for the file's new content, opens the review request when asked, and waits until the branch holds it and
+    the cluster applied it, noting where it is meanwhile."""
     repo = Repository(args.repository, args.branch)
     head = repo.fetch(args.branch)
     summary = {"branch": args.branch, "path": args.path}
+    progress = Progress(max(deadline - time.monotonic(), 0))
+    merge = args.review_branch
     if repo.content(head, args.path) != content:
         to = args.review_branch or args.branch
         summary["commit"] = repo.commit_and_push(args.path, content, args.message, to)
         summary["pushedTo"] = to
-    held, head = holding(repo, args.path, content, max(deadline - time.monotonic(), 0))
+        if args.review_request:
+            project = args.review_project or project_of(repo.url)
+            forge = Forge(
+                args.review_request, args.forge_api or forge_api(args.review_request, repo.url), project, repo.api_token
+            )
+            summary["request"] = forge.request(args.review_branch, args.branch, args.message.splitlines()[0], args.review_label)
+            merge = f"{args.review_branch} ({summary['request']})"
+            sys.stderr.write(f"opened {summary['request']}: merge {args.review_branch} into {args.branch}\n")
+    what = f"waiting for {args.branch} to hold {args.path} from {merge}"
+    held, head = holding(repo, args.path, content, max(deadline - time.monotonic(), 0), lambda: progress.note(what))
     if not held:
-        return False, summary | {"waiting": f"{args.branch} does not hold the change yet (merge {args.review_branch})"}
+        return False, summary | {"waiting": f"{args.branch} does not hold the change yet (merge {merge})"}
     summary["revision"] = head
 
     def attempt() -> tuple[bool, str]:
-        return reported(api, repo, head, args)
+        applied, seen = reported(api, repo, head, args)
+        if not applied:
+            target = f"{args.wait_resource} {args.wait_namespace}/{args.wait_name}"
+            progress.note(f"waiting for {target} to report {head} or later (reports {seen})")
+        return applied, seen
 
     applied, seen = wait(max(deadline - time.monotonic(), 0), attempt, interval=5)
     summary["reported"] = seen
@@ -180,6 +304,8 @@ def main(argv: list[str]) -> int:
     args = command_line().parse_args(argv)
     if args.mode != "undo" and not args.path:
         raise SystemExit("run and check need --path")
+    if args.review_request and not args.review_branch:
+        raise SystemExit("--review-request needs --review-branch, the branch the request merges")
     deadline = time.monotonic() + duration(args.timeout)
     api = API.from_binding(args.credentials) if args.wait_resource else None
     if args.mode == "check":
@@ -222,6 +348,10 @@ def command_line() -> argparse.ArgumentParser:
     parser.add_argument("--value", nargs="*", action="extend", default=[])
     parser.add_argument("--message", default="")
     parser.add_argument("--review-branch", default="")
+    parser.add_argument("--review-request", default="", choices=("", "gitlab", "github"))
+    parser.add_argument("--review-label", nargs="*", action="extend", default=[])
+    parser.add_argument("--review-project", default="")
+    parser.add_argument("--forge-api", default="")
     parser.add_argument("--wait-resource", default="")
     parser.add_argument("--wait-namespace", default="")
     parser.add_argument("--wait-name", default="")

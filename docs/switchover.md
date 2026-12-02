@@ -309,6 +309,8 @@ The plan holds, restores, then releases:
             path: clusters/<target>/yoink-values.yaml
             template: "switchover:\n  holdNamespaces: []\n"
             reviewBranch: switchover/<run>-release
+            reviewRequest: gitlab    # or github: opens the request to merge, labelled for your review flow
+            reviewLabels: [<label>]
             waitResource: argoproj.io/applications
             waitNamespace: argocd
             waitName: <the target's Yoink! app>
