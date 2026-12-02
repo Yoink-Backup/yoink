@@ -144,8 +144,10 @@ directory you give with `--bind <binding>=<dir>`, in one of two forms:
 
 The static form suits a service account token that outlives the run. The kubeconfig form suits your own sign-in,
 whose tokens may last minutes while a run lasts hours: its user is a `client.authentication.k8s.io/v1` (or `v1beta1`)
-exec plugin, such as an OIDC login, which runs on your workstation with its arguments and environment and may ask
-you in the terminal. Name files of the kubeconfig (the CA, the plugin) by absolute path, or embed the CA as
+exec plugin, such as an OIDC login, which runs on your workstation with its arguments and environment, but never on
+the terminal: the run takes tokens while a step runs or a confirmation waits for you, so the plugin runs as not
+interactive with no standard input, and its messages (a sign-in URL, a device code) appear marked as the plugin's.
+Use a plugin that signs in through a browser or a device code; one whose `interactiveMode` is `Always` is refused. Name files of the kubeconfig (the CA, the plugin) by absolute path, or embed the CA as
 `certificate-authority-data`; the plugin must hand out tokens, not client certificates. The run takes a token from
 the plugin when it needs one, keeps it until shortly before it expires (a third of its lifetime, at most two
 minutes), and takes the next one then, or at once after a 401; a plugin that hands out its cached token until it

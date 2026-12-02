@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -23,6 +24,8 @@ import (
 const (
 	dirEnv      = "YOINK_TEST_EXEC_PLUGIN_DIR"
 	lifetimeEnv = "YOINK_TEST_EXEC_PLUGIN_LIFETIME_MS"
+	// stdinEnv has the plugin record its KUBERNETES_EXEC_INFO and what it read on its standard input
+	stdinEnv = "YOINK_TEST_EXEC_PLUGIN_STDIN"
 )
 
 // Main runs the test binary as the exec credential plugin when a kubeconfig of Kubeconfig started it, and the tests
@@ -55,6 +58,17 @@ func plugin(dir string) int {
 		if !os.IsExist(err) {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
+		}
+	}
+	if os.Getenv(stdinEnv) != "" {
+		// what an OIDC login prints before it opens a browser
+		fmt.Fprint(os.Stderr, "signed in")
+		read, _ := io.ReadAll(os.Stdin)
+		for name, content := range map[string]string{"info": os.Getenv("KUBERNETES_EXEC_INFO"), "stdin": string(read)} {
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%s-%d", name, n)), []byte(content), 0o600); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 1
+			}
 		}
 	}
 	expiry := time.Now().Add(time.Duration(lifetime) * time.Millisecond)
@@ -151,6 +165,19 @@ func (s *Server) CA() []byte {
 // Kubeconfig is a kubeconfig for the server whose user is the plugin, handing out tokens that last lifetime.
 func (s *Server) Kubeconfig(t *testing.T, lifetime time.Duration) string {
 	t.Helper()
+	return s.kubeconfig(t, lifetime, t.TempDir(), "Never", "")
+}
+
+// InteractiveKubeconfig is a Kubeconfig whose plugin may use the terminal when there is one (interactiveMode
+// IfAvailable), as an OIDC login's does, and records in dir, for its nth call, the KUBERNETES_EXEC_INFO it got
+// (info-<n>) and what it read on its standard input (stdin-<n>).
+func (s *Server) InteractiveKubeconfig(t *testing.T, lifetime time.Duration, dir string) string {
+	t.Helper()
+	return s.kubeconfig(t, lifetime, dir, "IfAvailable", "1")
+}
+
+func (s *Server) kubeconfig(t *testing.T, lifetime time.Duration, dir, mode, stdin string) string {
+	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -173,13 +200,14 @@ users:
       exec:
         apiVersion: client.authentication.k8s.io/v1
         command: %s
-        interactiveMode: Never
+        interactiveMode: %s
         env:
           - {name: %s, value: %q}
           - {name: %s, value: "%d"}
+          - {name: %s, value: %q}
           # the race detector's default sleeps a second before a test binary exits, longer than a token lasts
           - {name: GORACE, value: atexit_sleep_ms=0}
-`, s.URL, b64(ca), self, dirEnv, t.TempDir(), lifetimeEnv, lifetime.Milliseconds())
+`, s.URL, b64(ca), self, mode, dirEnv, dir, lifetimeEnv, lifetime.Milliseconds(), stdinEnv, stdin)
 }
 
 // Binding is a binding directory holding only the key kubeconfig.

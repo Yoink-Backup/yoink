@@ -22,11 +22,11 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
-	"golang.org/x/term"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
@@ -277,6 +277,37 @@ func (c *credential) wait() time.Duration {
 	return min(max(time.Until(next), 50*time.Millisecond), time.Second)
 }
 
+// pluginErr is where a plugin's standard error goes: the program's; the tests read it.
+var pluginErr io.Writer = os.Stderr
+
+// prefixed writes each line to w behind prefix, a last line without its end at flush.
+type prefixed struct {
+	prefix string
+	w      io.Writer
+	line   []byte
+}
+
+func (p *prefixed) Write(b []byte) (int, error) {
+	p.line = append(p.line, b...)
+	for {
+		i := bytes.IndexByte(p.line, '\n')
+		if i < 0 {
+			return len(b), nil
+		}
+		if _, err := fmt.Fprintf(p.w, "%s%s\n", p.prefix, p.line[:i]); err != nil {
+			return len(b), err
+		}
+		p.line = p.line[i+1:]
+	}
+}
+
+func (p *prefixed) flush() {
+	if len(p.line) > 0 {
+		fmt.Fprintf(p.w, "%s%s\n", p.prefix, p.line)
+		p.line = nil
+	}
+}
+
 // execCredential is the plugin's answer, of client.authentication.k8s.io/v1 or v1beta1.
 type execCredential struct {
 	APIVersion string `json:"apiVersion"`
@@ -288,16 +319,20 @@ type execCredential struct {
 	} `json:"status"`
 }
 
-// run runs the plugin as client-go runs it: its arguments and environment, KUBERNETES_EXEC_INFO, the terminal's stdin
-// when it may be interactive and there is one, and its standard error on the program's.
+// run runs the plugin as client-go runs it, its arguments and environment and KUBERNETES_EXEC_INFO, but never on the
+// terminal: the program takes tokens while a step runs or a confirmation waits for the person's answer, so a plugin
+// that read the terminal would take that answer, and its prompts would interleave with the program's. It runs as not
+// interactive with no standard input, and its standard error, such as a sign-in URL, on the program's, each line
+// marked as the plugin's. A plugin whose kubeconfig says it always needs the terminal is refused.
 func (c *credential) run(ctx context.Context) (string, time.Time, error) {
 	ctx, cancel := context.WithTimeout(ctx, pluginTimeout)
 	defer cancel()
-	interactive := c.exec.InteractiveMode != clientcmdapi.NeverExecInteractiveMode && term.IsTerminal(int(os.Stdin.Fd()))
-	if c.exec.InteractiveMode == clientcmdapi.AlwaysExecInteractiveMode && !interactive {
-		return "", time.Time{}, fmt.Errorf("the exec plugin %s needs a terminal", c.exec.Command)
+	if c.exec.InteractiveMode == clientcmdapi.AlwaysExecInteractiveMode {
+		return "", time.Time{}, fmt.Errorf("the exec plugin %s needs the terminal, which a switchover's prompts use: "+
+			"set its interactiveMode to IfAvailable or Never and have it sign in without the terminal (a browser or a device code), "+
+			"or give the binding as a token", c.exec.Command)
 	}
-	spec := map[string]any{"interactive": interactive}
+	spec := map[string]any{"interactive": false}
 	if c.exec.ProvideClusterInfo {
 		spec["cluster"] = map[string]any{"server": c.server, "certificate-authority-data": c.ca}
 	}
@@ -311,11 +346,10 @@ func (c *credential) run(ctx context.Context) (string, time.Time, error) {
 		cmd.Env = append(cmd.Env, e.Name+"="+e.Value)
 	}
 	cmd.Env = append(cmd.Env, "KUBERNETES_EXEC_INFO="+string(info))
-	if interactive {
-		cmd.Stdin = os.Stdin
-	}
 	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, os.Stderr
+	stderr := &prefixed{prefix: "exec plugin " + filepath.Base(c.exec.Command) + ": ", w: pluginErr}
+	defer stderr.flush()
+	cmd.Stdout, cmd.Stderr = &out, stderr
 	if err := cmd.Run(); err != nil {
 		return "", time.Time{}, fmt.Errorf("the exec plugin %s: %w", c.exec.Command, err)
 	}
