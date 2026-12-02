@@ -555,6 +555,14 @@ Use `yoink status --cluster <cluster>` for a JSON inventory of registered DataSe
 Operators with a namespace Role can enter that namespace on the web status page, request `/api/v1/status?namespace=payments`, pass `{"namespace":"payments"}` to the MCP tool `backup_status`, or run `yoink status --cluster <cluster> --namespace payments`. These requests list only DataSets and Restores in that namespace with the caller's identity.
 
 
+### Held namespaces
+
+A namespace labelled `yoink-backup.org/hold` (any value) is held: the scheduler starts no Backup and no restore
+test of its DataSets and records why in `status.refusedBackup` or `status.refusedRestoreTest` (class `NamespaceHeld`),
+with the namespace's annotation of the same key as the message. Set it wherever something else holds the namespace's
+writers, such as a restore whose data step has not restored their stores yet, so that no run's Pods meet that hold and
+fail. Scheduled runs start again with the next slot once the label is gone; a person's Backup or Restore is not held.
+
 ## Storage quotas
 
 A storage quota limits stored bytes: what the platform's own repositories hold of a scope, all copies at all sites,

@@ -28,6 +28,8 @@ const (
 	QuotaExceeded Class = "QuotaExceeded"
 	// StorageQuotaExceeded: a storage quota whose enforcement is Refuse is exceeded, so the capture did not start.
 	StorageQuotaExceeded Class = "StorageQuotaExceeded"
+	// NamespaceHeld: the data set's namespace is held (label yoink-backup.org/hold), so no scheduled run started.
+	NamespaceHeld Class = "NamespaceHeld"
 	// VerifyMismatch: data did not match the length or checksum its record holds.
 	VerifyMismatch Class = "VerifyMismatch"
 	// InvalidDeclaration: a declaration the step needs (procedure, grant, binding format, target profile) is missing
@@ -100,6 +102,10 @@ var catalog = map[Class]entry{
 	StorageQuotaExceeded: {Explanation: Explanation{
 		Summary: "A storage quota that refuses new captures is exceeded, so the backup did not start. Nothing was deleted, and the existing recovery points stay restorable.",
 		Action:  "Read which quota in the message. Ask the platform's operators to raise it, lower what the data set keeps, or wait until stored points expire; backups start again once the quota's scope is below its limit.",
+	}},
+	NamespaceHeld: {Explanation: Explanation{
+		Summary: "The data set's namespace is held, as while a restore's writers wait for their stores, so the scheduled backup or restore test did not start. Nothing was deleted.",
+		Action:  "Read why in the message. Scheduled runs start again with the next slot once the namespace's hold label is gone.",
 	}},
 	VerifyMismatch: {Explanation: Explanation{
 		Summary: "The data did not match the size or checksum its backup recorded.",

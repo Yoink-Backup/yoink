@@ -707,3 +707,54 @@ func TestAnExternalDataSetOfAnUnregisteredStoreIsTestedOnTheTierItsStoreNames(t 
 		t.Fatalf("a data set whose store names no tier any more: %+v", next.NextRestoreTest)
 	}
 }
+
+// A namespace labelled LabelHold is held, such as while a restore's writers wait for their stores: the scheduler starts
+// no Backup and no restore test of its DataSets, whose Pods the hold would refuse, and the DataSet says why; once the
+// label is gone, the slot's Backup starts.
+func TestTheSchedulerStartsNothingInAHeldNamespace(t *testing.T) {
+	tier := object(g, "BackupTier", "", "t1", map[string]any{"captureEvery": "6h", "restoreTests": []any{map[string]any{"every": "6h", "select": []any{"latest"}}}})
+	shop := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{
+		"name": "shop", "labels": map[string]any{LabelHold: "true"}, "annotations": map[string]any{LabelHold: "a restore's data step has not restored the stores yet"},
+	}}}
+	done := object(g, "Backup", "shop", "orders-20261127t0600z", map[string]any{"dataSetRef": map[string]any{"name": "orders"}})
+	done.Object["status"] = map[string]any{"phase": PhaseSucceeded, "point": map[string]any{"digest": "sha256:aa"}}
+	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
+		Backups: "BackupList", Tiers: "BackupTierList", BoundSets: "DataSetList", Restores: "RestoreList", Namespaces: "NamespaceList",
+	}, tier, registered("orders", "t1", "Registered"), shop, done)
+	now := time.Date(2026, 11, 27, 13, 47, 0, 0, time.UTC)
+	s := &Scheduler{Platform: coordinatorAPI.Dynamic(platform), Now: func() time.Time { return now }}
+	count := func(gvr schema.GroupVersionResource) int {
+		l, err := platform.Resource(gvr).Namespace("shop").List(t.Context(), metav1.ListOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(l.Items)
+	}
+	if err := s.Pass(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if count(Backups) != 1 || count(Restores) != 0 {
+		t.Fatalf("a held namespace got %d Backups and %d restore tests", count(Backups)-1, count(Restores))
+	}
+	ds, err := platform.Resource(BoundSets).Namespace("shop").Get(t.Context(), "orders", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var status api.ScheduleStatus
+	if err := api.Decode(ds.Object, &status, "status"); err != nil {
+		t.Fatal(err)
+	}
+	if r := status.RefusedBackup; r == nil || r.Class != failure.NamespaceHeld || !strings.Contains(r.Message, "has not restored the stores yet") {
+		t.Fatalf("the DataSet must say that its namespace is held: %+v", r)
+	}
+	delete(shop.Object["metadata"].(map[string]any), "labels")
+	if _, err := platform.Resource(Namespaces).Update(t.Context(), shop, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Pass(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if count(Backups) != 2 {
+		t.Fatal("once the hold is gone, the slot's Backup starts")
+	}
+}
