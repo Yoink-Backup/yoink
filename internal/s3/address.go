@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/Yoink-Backup/yoink/internal/store"
@@ -33,6 +34,8 @@ func ParseAddress(raw string, pathStyle bool) (Address, error) {
 	port := u.Port()
 	if port == "" {
 		port = map[string]string{"https": "443", "http": "80"}[u.Scheme]
+	} else if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+		return Address{}, fmt.Errorf("object storage port %q must be between 1 and 65535", port)
 	}
 	return Address{base: u.Scheme + "://" + u.Host, host: u.Hostname(), port: port, pathStyle: pathStyle}, nil
 }
