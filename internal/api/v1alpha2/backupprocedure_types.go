@@ -406,9 +406,14 @@ type ProcedureExternalPointsFileOutput struct {
 	Path ExternalPointsPath `json:"path,omitempty"`
 }
 
-// ProcedureExternalPointsCondition holds for a document that has a value at path, equal to equals when that is set;
-// with items, when any item of the list there has.
+// ProcedureExternalPointsCondition holds for a document that has a value at path, equal to equals when that is set, or
+// with absent, that has none there; with items, when any item of the list there does.
+// +kubebuilder:validation:XValidation:rule=`!(has(self.absent) && self.absent) || !has(self.equals)`,message=`A condition that holds for an absent field names no value.`
 type ProcedureExternalPointsCondition struct {
+	// Holds for an item that has no value at path instead, such as an endpoint without a private network: an item a
+	// tool shows otherwise than expected then counts, for a public condition, as public.
+	// +optional
+	Absent bool `json:"absent,omitempty"`
 	// +kubebuilder:validation:MaxLength=253
 	// +optional
 	Equals string `json:"equals,omitempty"`

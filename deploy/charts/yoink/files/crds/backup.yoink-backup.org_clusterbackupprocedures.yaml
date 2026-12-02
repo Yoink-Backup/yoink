@@ -2342,6 +2342,11 @@ spec:
                           Holds while the copy is reachable from outside its private network. Without it every listed copy counts as
                           public.
                         properties:
+                          absent:
+                            description: |-
+                              Holds for an item that has no value at path instead, such as an endpoint without a private network: an item a
+                              tool shows otherwise than expected then counts, for a public condition, as public.
+                            type: boolean
                           equals:
                             maxLength: 253
                             type: string
@@ -2361,6 +2366,10 @@ spec:
                         required:
                         - path
                         type: object
+                        x-kubernetes-validations:
+                        - message: A condition that holds for an absent field names
+                            no value.
+                          rule: '!(has(self.absent) && self.absent) || !has(self.equals)'
                       restricted:
                         description: |-
                           Where a list step's file maps each copy's ID to its access list, as a list step for each listed copy writes it
@@ -2512,6 +2521,11 @@ spec:
                               step's output shows that this does not hold; the time from the start of the step that made the copy until then is
                               recorded as the seconds it was exposed.
                             properties:
+                              absent:
+                                description: |-
+                                  Holds for an item that has no value at path instead, such as an endpoint without a private network: an item a
+                                  tool shows otherwise than expected then counts, for a public condition, as public.
+                                type: boolean
                               equals:
                                 maxLength: 253
                                 type: string
@@ -2531,6 +2545,10 @@ spec:
                             required:
                             - path
                             type: object
+                            x-kubernetes-validations:
+                            - message: A condition that holds for an absent field
+                                names no value.
+                              rule: '!(has(self.absent) && self.absent) || !has(self.equals)'
                           restricted:
                             description: |-
                               Where the copy's access list stands: a copy that public holds for is restricted, reachable but not exposed,

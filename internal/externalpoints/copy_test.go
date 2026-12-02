@@ -2,6 +2,7 @@ package externalpoints_test
 
 import (
 	"bytes"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -577,5 +578,30 @@ func TestACopysStateComesFromSeveralFilesAndAVerifyStepGetsAnOutputAsAFile(t *te
 	verify.Files = map[string]string{"/etc/ca.pem": "x"}
 	if err := externalpoints.RunAction(t.Context(), verify, t.TempDir(), os.Stdout, os.Stderr, time.Now); err == nil {
 		t.Fatal("a file outside the step's own directories was written")
+	}
+}
+
+// A public condition may hold for an item that lacks a field, such as an endpoint without the private network's
+// details: a tool that leaves out an empty field of a public endpoint, or names it otherwise, still shows the copy
+// public, and an item it cannot tell apart counts as public too.
+func TestAConditionMayHoldForAnItemThatLacksAField(t *testing.T) {
+	m := externalpoints.Mapping{Points: externalpoints.PointsMapping{From: "s.json", ID: "id", Resource: "instance", CreatedAt: "created"},
+		Copies: &externalpoints.CopiesMapping{From: "i.json", ID: "id", Name: "name", Public: &externalpoints.Condition{Items: "endpoints", Path: "private_network", Absent: true}}}
+	files := map[string][]byte{"s.json": []byte(`[]`), "i.json": []byte(`[
+		{"id": "copy-1", "name": "yoink-copy-000000000001", "endpoints": [{"ip": "203.0.113.7", "port": 2483, "name": null}]},
+		{"id": "copy-2", "name": "yoink-copy-000000000002", "endpoints": [{"ip": "203.0.113.8", "load_balancer": {}}]},
+		{"id": "copy-3", "name": "yoink-copy-000000000003", "endpoints": [{"ip": "10.0.0.7", "private_network": {"id": "n-1"}}]},
+		{"id": "copy-4", "name": "yoink-copy-000000000004", "endpoints": [{"ip": "10.0.0.8", "private_network": {"id": "n-1"}}, {"ip": "203.0.113.9"}]},
+		{"id": "copy-5", "name": "yoink-copy-000000000005", "endpoints": []}]`)}
+	l, err := externalpoints.Map(m, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public := map[string]bool{}
+	for _, c := range l.Copies {
+		public[c.ID] = c.Public
+	}
+	if want := map[string]bool{"copy-1": true, "copy-2": true, "copy-3": false, "copy-4": true, "copy-5": false}; !maps.Equal(public, want) {
+		t.Fatalf("public %v, want %v", public, want)
 	}
 }
