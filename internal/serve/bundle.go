@@ -104,16 +104,12 @@ func runBundle(ctx context.Context, args []string, out, diagnostics io.Writer, d
 	var pulled []runtimebundle.BundleImage
 	var missing []string
 	for _, d := range declared {
-		fresh, err := bundlestore.ImageFresh(ctx, stores, d.digest, now, *relock)
+		stored, err := bundlestore.FreshImage(ctx, stores, d.digest, d.platform, d.ref(), now, *relock)
 		if err != nil {
 			return err
 		}
-		if fresh {
-			image, err := bundlestore.StoredImage(ctx, stores[0], d.digest, d.platform, d.ref())
-			if err != nil {
-				return err
-			}
-			b.Images = append(b.Images, image)
+		if stored != nil {
+			b.Images = append(b.Images, *stored)
 			continue
 		}
 		image, err := pullImage(ctx, dir, *parent, d, *timeout, deps.pull, diagnostics)
@@ -191,11 +187,11 @@ func missingRequired(ctx context.Context, stores []bundlestore.Store, held []run
 		if slices.ContainsFunc(held, func(i runtimebundle.BundleImage) bool { return i.Digest == digest && i.Platform == platform }) {
 			continue
 		}
-		fresh, err := bundlestore.ImageFresh(ctx, stores, digest, time.Time{}, 0)
+		stored, err := bundlestore.FreshImage(ctx, stores, digest, platform, "", time.Time{}, 0)
 		if err != nil {
 			return nil, err
 		}
-		if !fresh && !slices.Contains(missing, r) {
+		if stored == nil && !slices.Contains(missing, r) {
 			missing = append(missing, r)
 		}
 	}
