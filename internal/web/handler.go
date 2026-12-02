@@ -74,6 +74,13 @@ func pages(p place) *template.Template {
 		"progress":      progressOf,
 		"titled":        titled,
 		"conditionTone": conditionTone,
+		// a finished restore's outcome in the words of its run's page: a restore test that succeeded passed
+		"finishedWord": func(r statusview.FinishedRestore) string {
+			if r.Phase == api.Succeeded && r.Mode != api.ModeBeside && r.Mode != api.ModeInto {
+				return "Passed"
+			}
+			return r.Phase
+		},
 		// a data set's finished restores as every list of runs shows them: the newest first
 		"newestFirst": func(r []statusview.FinishedRestore) []statusview.FinishedRestore {
 			r = slices.Clone(r)

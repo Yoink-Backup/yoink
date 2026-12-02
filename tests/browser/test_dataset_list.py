@@ -131,3 +131,15 @@ def test_a_data_set_that_is_not_registered_has_no_next_backup(page: Page, consol
     page.goto("/datasets?cluster=east")
     expect(cell(page, "shop/carts", "State")).to_have_text("Registration problem")
     expect(cell(page, "shop/carts", "Next backup")).to_have_text("None: not registered")
+
+
+def test_the_overdue_chip_counts_what_the_overviews_tile_counts(page: Page) -> None:
+    page.goto("/")
+    tile = page.get_by_role("region", name="Health").get_by_role("button", name=re.compile(r"^Overdue\b"))
+    overdue = tile.locator("strong").text_content()
+    page.goto("/datasets")
+    late = chip(page, "Overdue")
+    # a data set that failed and is overdue as well counts under both chips, as it does on the overview
+    expect(late).to_contain_text(overdue or "")
+    late.click()
+    assert len(rows(page)) == int(overdue or 0)

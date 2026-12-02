@@ -262,7 +262,7 @@
     "restores": [
      {
       "restore": "search-index-test-20261125",
-      "mode": "test",
+      "mode": "drill",
       "tier": "t1",
       "finished": "2026-11-25T07:20:00Z",
       "phase": "Succeeded",
@@ -275,7 +275,7 @@
      },
      {
       "restore": "search-index-test-20261126",
-      "mode": "test",
+      "mode": "drill",
       "tier": "t1",
       "finished": "2026-11-26T07:12:00Z",
       "phase": "Failed",

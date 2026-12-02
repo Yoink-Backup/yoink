@@ -81,10 +81,10 @@ def test_a_running_duration_counts_on_in_its_element_without_reading_the_page(br
 
 def test_every_finished_restore_shows_its_outcome_in_the_pill_of_its_tone(page: Page) -> None:
     page.goto("/clusters/east/namespaces/shop/datasets/orders")
-    outcomes = page.locator("#finished-restores tbody tr td:nth-child(5) .badge")
+    outcomes = page.locator("#finished-restores td[data-label=Outcome] .badge")
     expect(outcomes).to_have_count(4)
     tones = {(badge.text_content(), (badge.get_attribute("class") or "").split()[-1]) for badge in outcomes.all()}
-    assert tones == {("Succeeded", "ok"), ("Failed", "fail"), ("Aborted", "fail")}
+    assert tones == {("Passed", "ok"), ("Succeeded", "ok"), ("Failed", "fail"), ("Aborted", "fail")}
     # newest first, like every other list of runs
     first = page.locator("#finished-restores tbody tr").first
     expect(first).to_contain_text("orders-test-latest-20261127t1000z")

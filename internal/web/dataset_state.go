@@ -150,9 +150,14 @@ func (s dataSetState) StatusKey() string {
 	return "off"
 }
 
-// Statuses are the record's keys in the list's state filter: its state's, and "running" while a run of it runs.
+// Statuses are the record's keys in the list's state filter: its state's, "late" while it is overdue, and "running" while
+// a run of it runs.
 func (r dataSetRecord) Statuses() string {
 	keys := r.State().StatusKey()
+	// a failing data set that is overdue as well counts under both, as the overview's tiles count it
+	if r.Health.Overdue && keys != "late" {
+		keys += " late"
+	}
 	if r.Health.Running {
 		keys += " running"
 	}

@@ -756,7 +756,7 @@
     "restores": [
      {
       "restore": "orders-test-20261120t1000z",
-      "mode": "test",
+      "mode": "drill",
       "tier": "t2",
       "finished": "2026-11-20T10:03:10Z",
       "phase": "Aborted",
@@ -778,7 +778,7 @@
      },
      {
       "restore": "orders-test-20261126t1000z",
-      "mode": "test",
+      "mode": "drill",
       "tier": "t2",
       "finished": "2026-11-26T10:04:40Z",
       "phase": "Failed",
@@ -788,7 +788,7 @@
      },
      {
       "restore": "orders-test-latest-20261127t1000z",
-      "mode": "test",
+      "mode": "drill",
       "tier": "t2",
       "finished": "2026-11-27T10:01:58Z",
       "phase": "Succeeded",
