@@ -203,6 +203,14 @@ spec:
                       maxLength: 253
                       pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
                       type: string
+                    resourceIDPattern:
+                      description: |-
+                        A regular expression (RE2) with exactly one capture group, for a store that names its resource with more than
+                        the points do, such as "<region>/<id>" where a point's resource is the bare ID: the group's match within the
+                        value at resourceIDFrom is the resource. A value it does not match names no resource yet. A pattern that does not
+                        compile or has other than one group fails the policy. Unset, the whole value is the resource.
+                      maxLength: 1024
+                      type: string
                     scope:
                       default: Namespaced
                       enum:

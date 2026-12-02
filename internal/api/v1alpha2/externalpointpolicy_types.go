@@ -148,6 +148,13 @@ type ExternalPointPolicySubject struct {
 	// names it. A store that does not say yet gets its DataSet once it does.
 	// +required
 	ResourceIDFrom ExternalPointsPath `json:"resourceIDFrom,omitempty"`
+	// A regular expression (RE2) with exactly one capture group, for a store that names its resource with more than
+	// the points do, such as "<region>/<id>" where a point's resource is the bare ID: the group's match within the
+	// value at resourceIDFrom is the resource. A value it does not match names no resource yet. A pattern that does not
+	// compile or has other than one group fails the policy. Unset, the whole value is the resource.
+	// +kubebuilder:validation:MaxLength=1024
+	// +optional
+	ResourceIDPattern string `json:"resourceIDPattern,omitempty"`
 	// +kubebuilder:validation:Enum="Namespaced";"Cluster"
 	// +kubebuilder:default="Namespaced"
 	// +optional
