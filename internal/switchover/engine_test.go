@@ -28,6 +28,8 @@ type fakeEngine struct {
 	// would arrive while it runs: the step then ends as docker run ends on the signal, with 130
 	signalAt string
 	signal   func()
+	// onAct is called with the name of each act program that runs, as what the step does outside the run happens
+	onAct func(name string)
 }
 
 func (f *fakeEngine) Pull(context.Context, string) error { return nil }
@@ -71,6 +73,9 @@ func (f *fakeEngine) Run(_ context.Context, c replay.Container, _ io.Reader, std
 		if f.signalAt != "" && name == f.signalAt {
 			f.signal()
 			return 130, nil
+		}
+		if f.onAct != nil {
+			f.onAct(name)
 		}
 		fmt.Fprintf(stdout, "acting %s\n", name)
 		if err := os.WriteFile(filepath.Join(work, "record.json"), []byte(`{"did":"`+name+`"}`), 0o600); err != nil {
@@ -594,5 +599,101 @@ func TestARunStopsAtATargetOfAnIncompatibleRelease(t *testing.T) {
 	}
 	if len(c.needs) != 1 {
 		t.Fatalf("checks %v", c.needs)
+	}
+}
+
+// leaseLog is a LeaseKeeper that records what it takes and releases, by binding directory; a directory in gone is
+// a cluster that no longer exists, whose API answers with an error.
+type leaseLog struct {
+	taken, released []string
+	gone            map[string]bool
+}
+
+func (l *leaseLog) Take(_ context.Context, binding, _, _ string) error {
+	if l.gone[binding] {
+		return errors.New("tls: failed to verify certificate")
+	}
+	l.taken = append(l.taken, binding)
+	return nil
+}
+
+func (l *leaseLog) Release(_ context.Context, binding, _ string) error {
+	if l.gone[binding] {
+		return errors.New("tls: failed to verify certificate")
+	}
+	l.released = append(l.released, binding)
+	return nil
+}
+
+// A discard step that declares removesTarget takes the target cluster, and the run's lease in it, away: once it is
+// done, the discard neither releases that lease nor takes it again when resumed, and says nothing about a lease that
+// stays. A discard without such a step still releases the target's lease.
+func TestADiscardStepThatRemovesTheTargetTakesItsLeaseWithIt(t *testing.T) {
+	removing := strings.Replace(retirePhases, "{what: discarded}, bind: {api: targetApi}}", "{what: discarded}, bind: {api: targetApi}, removesTarget: true}", 1)
+	for _, tc := range []struct {
+		name, phases string
+		released     int
+	}{{"removes the target", removing, 0}, {"keeps the target", retirePhases, 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, f, p, dir := engineBundle(t, enginePlan+tc.phases), &fakeEngine{}, &person{}, t.TempDir()
+			keys := apiKeys(t)
+			leases := &leaseLog{gone: map[string]bool{}}
+			var errOut strings.Builder
+			given := func(o *Options) {
+				o.Bind = map[string]string{"targetApi": keys}
+				o.Leases = leases
+				o.Err = &errOut
+			}
+			if err := open(t, b, dir, f, p, func(o *Options) { given(o); o.Until = "precheck" }).Run(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			released := len(leases.released)
+			f.onAct = func(what string) {
+				if what == "discarded" && tc.released == 0 {
+					leases.gone[keys] = true
+				}
+			}
+			if err := open(t, b, dir, f, p, given).Discard(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if j, _ := ReadJournal(dir); j.Outcome != Discarded {
+				t.Fatalf("discard: %s", j.Outcome)
+			}
+			if got := len(leases.released) - released; got != tc.released || strings.Contains(errOut.String(), "stays") {
+				t.Fatalf("released %d (want %d), said %q", got, tc.released, errOut.String())
+			}
+		})
+	}
+}
+
+// A discard interrupted after its step removed the target resumes without the target: it takes no lease there again.
+func TestADiscardResumedAfterTheTargetWentTakesNoLeaseThere(t *testing.T) {
+	phases := strings.Replace(retirePhases, "{what: discarded}, bind: {api: targetApi}}",
+		"{what: discarded}, bind: {api: targetApi}, removesTarget: true}\n        - {name: tidy, type: action, actionRef: touch, with: {what: tidied}, bind: {api: targetApi}}", 1)
+	b, p, dir := engineBundle(t, enginePlan+phases), &person{}, t.TempDir()
+	keys := apiKeys(t)
+	leases := &leaseLog{gone: map[string]bool{}}
+	given := func(o *Options) { o.Bind = map[string]string{"targetApi": keys}; o.Leases = leases }
+	f := &fakeEngine{}
+	if err := open(t, b, dir, f, p, func(o *Options) { given(o); o.Until = "precheck" }).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.signalAt, f.signal = "tidied", cancel
+	f.onAct = func(what string) {
+		if what == "discarded" {
+			leases.gone[keys] = true
+		}
+	}
+	if err := open(t, b, dir, f, p, given).Discard(ctx); err == nil {
+		t.Fatal("the interrupted discard ended")
+	}
+	f.signalAt = ""
+	if err := open(t, b, dir, f, p, given).Discard(context.Background()); err != nil {
+		t.Fatalf("the resumed discard: %v", err)
+	}
+	if j, _ := ReadJournal(dir); j.Outcome != Discarded || f.called("act discarded") != 1 {
+		t.Fatalf("discard: %s, calls %v", j.Outcome, f.calls)
 	}
 }

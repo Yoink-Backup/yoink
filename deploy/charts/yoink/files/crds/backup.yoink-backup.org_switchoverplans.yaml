@@ -248,6 +248,11 @@ spec:
                               description: latest, final or a point's ID.
                               maxLength: 64
                               type: string
+                            removesTarget:
+                              description: |-
+                                A discard step only: once it is done the target cluster no longer exists, and the run's lease there went with
+                                it, so the discard neither releases that lease nor takes it again when it resumes.
+                              type: boolean
                             select:
                               description: The data step's pairs of spec.data.map,
                                 by source data set; all by default.
@@ -408,6 +413,11 @@ spec:
                               description: latest, final or a point's ID.
                               maxLength: 64
                               type: string
+                            removesTarget:
+                              description: |-
+                                A discard step only: once it is done the target cluster no longer exists, and the run's lease there went with
+                                it, so the discard neither releases that lease nor takes it again when it resumes.
+                              type: boolean
                             select:
                               description: The data step's pairs of spec.data.map,
                                 by source data set; all by default.
@@ -567,6 +577,11 @@ spec:
                               description: latest, final or a point's ID.
                               maxLength: 64
                               type: string
+                            removesTarget:
+                              description: |-
+                                A discard step only: once it is done the target cluster no longer exists, and the run's lease there went with
+                                it, so the discard neither releases that lease nor takes it again when it resumes.
+                              type: boolean
                             select:
                               description: The data step's pairs of spec.data.map,
                                 by source data set; all by default.
@@ -725,6 +740,11 @@ spec:
                               description: latest, final or a point's ID.
                               maxLength: 64
                               type: string
+                            removesTarget:
+                              description: |-
+                                A discard step only: once it is done the target cluster no longer exists, and the run's lease there went with
+                                it, so the discard neither releases that lease nor takes it again when it resumes.
+                              type: boolean
                             select:
                               description: The data step's pairs of spec.data.map,
                                 by source data set; all by default.
@@ -883,6 +903,11 @@ spec:
                               description: latest, final or a point's ID.
                               maxLength: 64
                               type: string
+                            removesTarget:
+                              description: |-
+                                A discard step only: once it is done the target cluster no longer exists, and the run's lease there went with
+                                it, so the discard neither releases that lease nor takes it again when it resumes.
+                              type: boolean
                             select:
                               description: The data step's pairs of spec.data.map,
                                 by source data set; all by default.
@@ -1041,6 +1066,11 @@ spec:
                               description: latest, final or a point's ID.
                               maxLength: 64
                               type: string
+                            removesTarget:
+                              description: |-
+                                A discard step only: once it is done the target cluster no longer exists, and the run's lease there went with
+                                it, so the discard neither releases that lease nor takes it again when it resumes.
+                              type: boolean
                             select:
                               description: The data step's pairs of spec.data.map,
                                 by source data set; all by default.
@@ -1200,6 +1230,11 @@ spec:
                               description: latest, final or a point's ID.
                               maxLength: 64
                               type: string
+                            removesTarget:
+                              description: |-
+                                A discard step only: once it is done the target cluster no longer exists, and the run's lease there went with
+                                it, so the discard neither releases that lease nor takes it again when it resumes.
+                              type: boolean
                             select:
                               description: The data step's pairs of spec.data.map,
                                 by source data set; all by default.
@@ -1359,6 +1394,11 @@ spec:
                               description: latest, final or a point's ID.
                               maxLength: 64
                               type: string
+                            removesTarget:
+                              description: |-
+                                A discard step only: once it is done the target cluster no longer exists, and the run's lease there went with
+                                it, so the discard neither releases that lease nor takes it again when it resumes.
+                              type: boolean
                             select:
                               description: The data step's pairs of spec.data.map,
                                 by source data set; all by default.
@@ -1517,6 +1557,11 @@ spec:
                               description: latest, final or a point's ID.
                               maxLength: 64
                               type: string
+                            removesTarget:
+                              description: |-
+                                A discard step only: once it is done the target cluster no longer exists, and the run's lease there went with
+                                it, so the discard neither releases that lease nor takes it again when it resumes.
+                              type: boolean
                             select:
                               description: The data step's pairs of spec.data.map,
                                 by source data set; all by default.

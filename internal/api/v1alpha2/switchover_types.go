@@ -316,6 +316,10 @@ type SwitchoverPlanStep struct {
 	Network string `json:"network,omitempty"`
 	// +optional
 	Timeout *metav1.Duration `json:"timeout,omitempty"`
+	// A discard step only: once it is done the target cluster no longer exists, and the run's lease there went with
+	// it, so the discard neither releases that lease nor takes it again when it resumes.
+	// +optional
+	RemovesTarget bool `json:"removesTarget,omitempty"`
 
 	// A procedure step's data set, <namespace>/<data set>.
 	// +kubebuilder:validation:MaxLength=317

@@ -1,0 +1,1 @@
+- A `discard` step may declare `removesTarget: true`: once it is done the discard neither gives back nor takes again the run's Lease in the deleted target cluster, instead of reporting a Lease that stays through an API name that still answers after the cluster is gone; the field is refused on steps of other phases.
