@@ -22,7 +22,11 @@ const copyName = "yoink-copy-0a1b2c3d4e5f"
 
 var copyMapping = externalpoints.CopyMapping{From: "copy.json", ID: "id", Name: "name",
 	State: &externalpoints.CopyStateMapping{From: "ready.json", Outputs: map[string]string{"host": "endpoints.0.ip", "port": "endpoints.0.port"},
-		Public: &externalpoints.Condition{Items: "endpoints", Path: "public"}}}
+		Public: &externalpoints.Condition{Items: "endpoints", Path: "public"}},
+	Inspect: &externalpoints.InspectMapping{From: "inspected.json", ID: "id", Name: "name"}}
+
+// inspected is what the fake provider shows of the copy when an inspect reads it by its ID.
+const inspected = `{"id": "copy-1", "name": "` + copyName + `"}`
 
 // provider writes a fake provider's answer and returns the step that prints it into a file of /work.
 func provider(t *testing.T, action, step, answer, stdout string, args ...string) externalpoints.ActionPlan {
@@ -54,7 +58,9 @@ func TestARestoreReportsItsCopyAndWhenItBecamePrivate(t *testing.T) {
 	now := func() time.Time { clock = clock.Add(30 * time.Second); return clock }
 	for _, plan := range []externalpoints.ActionPlan{
 		provider(t, "restore", "restore-1", copyMade, "/work/copy.json"),
+		inspectStep(t, "restore-2", "restore", inspected, ""),
 		provider(t, "restore", "restore-2", copyPublic, "/work/public.json", "endpoint", "create", "$(copy.id)"),
+		inspectStep(t, "restore-3", "restore", inspected, ""),
 		provider(t, "restore", "restore-3", copyPrivate, "/work/ready.json", "get", "$(copy.id)"),
 	} {
 		if err := externalpoints.RunAction(t.Context(), plan, work, os.Stdout, os.Stderr, now); err != nil {
@@ -69,8 +75,9 @@ func TestARestoreReportsItsCopyAndWhenItBecamePrivate(t *testing.T) {
 	if c.ID != "copy-1" || c.Name != copyName || c.Public || c.Outputs["host"] != "10.0.0.7" || c.Outputs["port"] != "5432" {
 		t.Fatalf("copy: %+v", c)
 	}
-	// the copy counts as exposed from the start of the step that made it to the end of the step that showed it private
-	if exposed := c.PrivateSince.Sub(c.Created); exposed != 90*time.Second {
+	// the copy counts as exposed from the start of the step that made it to the end of the step that showed it private:
+	// five readings of the clock, with the inspects between the steps
+	if exposed := c.PrivateSince.Sub(c.Created); exposed != 150*time.Second {
 		t.Fatalf("exposed %s (created %s, private since %s)", exposed, c.Created, c.PrivateSince)
 	}
 }
@@ -250,10 +257,13 @@ func TestACloseStartsOnlyForACopyAndReportsWhetherItIsStillPublic(t *testing.T) 
 	closed := func(answers ...string) (externalpoints.RunReport, error) {
 		work := t.TempDir()
 		for _, answer := range answers {
+			guard := inspectStep(t, "close-1", "close", inspected, "")
 			plan := provider(t, "close", "close-1", answer, "/work/ready.json", "get", "copy-1")
-			plan.Copy, plan.CopyID = nil, "copy-1"
-			if err := externalpoints.RunAction(t.Context(), plan, work, os.Stdout, os.Stderr, time.Now); err != nil {
-				t.Fatal(err)
+			guard.Copy, guard.CopyID, plan.Copy, plan.CopyID = nil, "copy-1", nil, "copy-1"
+			for _, p := range []externalpoints.ActionPlan{guard, plan} {
+				if err := externalpoints.RunAction(t.Context(), p, work, os.Stdout, os.Stderr, time.Now); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
 		var out bytes.Buffer

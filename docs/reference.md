@@ -1239,8 +1239,9 @@ chart's rules alert on each ([operations](operations.md)).
 ### Restore, verify and release a copy
 
 A procedure of External points may also declare how to restore a point: as a copy at the points' maker, which the
-`verify` steps read and the `release` steps remove again. Declare all three to make a policy's points restorable;
-without them the points are observed only. Two optional declarations keep a copy from staying on a public endpoint:
+`verify` steps read and the `release` steps remove again. Declare these three and `inspect`, the step that reads the
+copy at its maker right before every step that acts on it, to make a policy's points restorable; without them the
+points are observed only. Two optional declarations keep a copy from staying on a public endpoint:
 a `close` action, and where the list action shows copies (`externalPoints.copies`).
 
 ```yaml
@@ -1250,10 +1251,12 @@ spec:
     restore:                            # makes the copy, under the name the platform gives it
       - exec: [<cli>, snapshot, restore, "$(point.id)", "name=$(copy.name)", "size=$(point.outputs.size)", --wait, --output, json]
         stdout: {file: /work/copy.json}
-      - exec: [<cli>, endpoint, create, "$(copy.id)", "private-network=$(source.network)"]
-      - exec: [<cli>, endpoint, delete-public, "$(copy.id)"]
       - exec: [<cli>, instance, get, "$(copy.id)", --output, json]
-        stdout: {file: /work/ready.json}
+        stdout: {file: /work/ready.json}                  # the copy as it is now
+      - exec: [<cli>, endpoint, delete, "$(copy.outputs.publicEndpoint)"]   # read from ready.json as it stands
+      - exec: [<cli>, endpoint, create, "$(copy.id)", "private-network=$(source.network)"]
+      - exec: [<cli>, instance, get, "$(copy.id)", --output, json]
+        stdout: {file: /work/ready.json}                  # read again: the steps after this one see the new state
     verify:                             # reads the copy with the store's own tool and credential
       - runtimeRef: {kind: ClusterBackupRuntime, name: <store-image>}
         bind: store
@@ -1261,6 +1264,9 @@ spec:
         exec: [<dump-tool>, --file, /dev/null]
     release:                            # removes the copy; safe to run again
       - exec: [<cli>, instance, delete, "$(copy.id)", "region=$(point.location)", --wait]
+    inspect:                            # one step: reads the object the copy's ID names, right before each step that acts on it
+      - exec: [<cli>, instance, get, "$(copy.id)", --output, json]
+        stdout: {file: /work/inspected.json}
     close:                              # optional: closes the public access of a copy that is kept
       - exec: [<cli>, endpoint, delete-public, "$(copy.id)"]
       - exec: [<cli>, instance, get, "$(copy.id)", --output, json]
@@ -1274,8 +1280,12 @@ spec:
       name: name                        # must report $(copy.name) back
       state:
         from: ready.json                # what a later step read of the finished copy
-        outputs: {host: endpoints.0.ip, port: endpoints.0.port}
+        outputs: {host: endpoints.0.ip, port: endpoints.0.port, publicEndpoint: endpoints.0.id}
         public: {items: endpoints, path: load_balancer}   # holds while the copy is reachable publicly
+      inspect:                          # where the inspect step's file names the object it read
+        from: inspected.json
+        id: id                          # must be the copy's ID
+        name: name                      # must be $(copy.name)
     copies:                             # optional: where the list action's output shows copies
       from: instances.json              # a file a list step writes
       id: id
@@ -1286,14 +1296,17 @@ spec:
 
 | Action | Runs with | Reads |
 | --- | --- | --- |
-| `restore` | The policy's restore credential (`credentials.restoreSecretRef`) | `$(point.id)`, `$(point.location)`, `$(point.outputs.<name>)`, `$(resource.id)`, `$(copy.name)`, `$(source.<name>)` and, after the step that writes the copy's file, `$(copy.id)` |
+| `restore` | The policy's restore credential (`credentials.restoreSecretRef`) | `$(point.id)`, `$(point.location)`, `$(point.outputs.<name>)`, `$(resource.id)`, `$(copy.name)`, `$(source.<name>)`; after the step that writes the copy's file, `$(copy.id)`; and after a step that writes the file of `copy.state`, `$(copy.outputs.<name>)` as that file stands right before the step |
 | `verify` | No credential of the points' maker; a step with `bind: store` gets the store's own, through `verifyBinding` | `$(copy.id)`, `$(copy.name)`, `$(copy.outputs.<name>)`, `$(source.<name>)` |
 | `release` | The policy's restore credential | `$(copy.id)`, `$(copy.name)`, `$(copy.outputs.<name>)`, `$(point.location)`, `$(source.<name>)` |
 | `close` | The policy's restore credential | What a release step reads |
+| `inspect` | The policy's restore credential | `$(copy.id)`, `$(copy.name)`, `$(point.location)`, `$(source.<name>)` |
 
 The steps are commands of the tool's own image like list steps: `exec`, `env`, `resources`, `runtimeRef`,
-`writablePaths` and, for restore, verify and close, `stdout.file`. A path in `externalPoints` may name an item of a list by
-its position (`endpoints.0.ip`).
+`writablePaths` and, for restore, verify, close and inspect, `stdout.file`. A path in `externalPoints` may name an item of a list by
+its position (`endpoints.0.ip`). A step's file is never replaced, except the file of `copy.state` by a later restore
+step, so that the steps after it read the copy as it is then. `copy.from` and `copy.state.from` may name the same
+file; it is then written once, and a copy read again needs a state file of its own.
 
 The release deletes at the points' maker with a credential that could delete a live store, so the copy's ID reaches
 it one way only:
@@ -1305,6 +1318,16 @@ it one way only:
   that names an object: `$(point.id)` and `$(resource.id)` are not theirs, and a step that still names a value it was
   not given never starts its tool. The step's own program refuses to start without the copy's ID and prefixed name.
   A close step is held to the same.
+- **Every call on the copy is inspected first.** Right before each release and close step, and each restore step
+  that names `$(copy.id)` or `$(copy.outputs.<name>)`, the platform runs the inspect step (container `inspect-<n>`
+  before step `<n>`). It reads the object the copy's ID names at the points' maker into the file of
+  `copy.inspect`. The next step's own program starts its tool only when that file shows the copy's ID at
+  `inspect.id` and this run's `$(copy.name)` at `inspect.name`, and each inspect serves one step. Otherwise the step
+  fails without calling its tool: a restore step as a failed restore step, whose copy is still reported and
+  released, a release or close step as a failed attempt. So even an ID that resolves to another object never reaches
+  a call that changes it.
+- **A step names only what its file holds.** A restore step that names `$(copy.outputs.<name>)` before a step wrote
+  that output into the file of `copy.state` fails without calling its tool.
 - **A failed restore still reports.** A restore step that fails keeps the later ones from running, and the Job's last
   container reports the copy made so far, so it is released.
 

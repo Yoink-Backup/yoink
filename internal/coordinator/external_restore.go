@@ -133,7 +133,42 @@ func (r *Runner) externalRun(ctx context.Context, ds *unstructured.Unstructured)
 	if len(run.proc.Actions.Restore) == 0 || len(run.proc.Actions.Release) == 0 || run.proc.ExternalPoints.Copy == nil {
 		return run, declaration(fmt.Errorf("the procedure %s declares no restore and release actions with externalPoints.copy: its points are observed only", run.spec.ProcedureRef.Name))
 	}
+	if len(run.proc.Actions.Inspect) != 1 || run.proc.ExternalPoints.Copy.Inspect == nil {
+		return run, declaration(fmt.Errorf("the procedure %s declares no inspect action with externalPoints.copy.inspect: no step acts on a copy that is not inspected right before it", run.spec.ProcedureRef.Name))
+	}
 	return run, nil
+}
+
+// guard has the inspect step run right before each step of an action's Job that acts on the copy: every release and
+// close step, and every restore step that names a value of the copy. The step's own program then starts its tool only
+// when the inspect showed, at the points' maker, the object of the copy's ID under this run's name of the copy. The
+// inspect reads the copy's ID (filled by its program), $(copy.name), $(point.location) and $(source.<name>).
+func guard(j *externalJob, run externalRun, location, copyName string, base externalpoints.ActionPlan) {
+	inspect := run.proc.Actions.Inspect[0]
+	scalars := sourceScalars(run.spec.Source)
+	scalars["point.location"], scalars["copy.name"] = location, copyName
+	action := j.Action
+	j.Inspect = &inspect
+	j.Guarded = func(step externalStep) bool {
+		return action != externalpoints.ActionRestore || externalpoints.NamesCopy(externalpoints.StepPlan{Exec: step.Exec, Env: step.Env})
+	}
+	j.InspectPlan = func(i int) (any, error) {
+		plan := base
+		plan.Inspect, plan.Guards, plan.GuardsAction = run.proc.ExternalPoints.Copy.Inspect, fmt.Sprintf("%s-%d", action, i+1), action
+		return actionPlan(externalpoints.ActionInspect, i, inspect, scalars, plan, "copy.id")
+	}
+}
+
+// restoreKeeps are the values of the copy a restore step's own program fills: $(copy.id) and the outputs of the
+// copy's state.
+func restoreKeeps(m *externalpoints.CopyMapping) []string {
+	keep := []string{"copy.id"}
+	if m.State != nil {
+		for name := range m.State.Outputs {
+			keep = append(keep, "copy.outputs."+name)
+		}
+	}
+	return keep
 }
 
 // reconcileExternal makes the next move of a Restore of an external point: a point someone else made, which restores
@@ -477,15 +512,18 @@ func (r *Runner) closeExternal(ctx context.Context, status *restoreStatus, run e
 	scalars := copyScalars(run.spec.Source, *x.Copy)
 	scalars["point.location"] = x.Point.Location
 	_, job, err := r.externalJob(ctx, status, "close", name, func() (*batch.Job, error) {
-		return l.job(ctx, externalJob{
+		base := externalpoints.ActionPlan{CopyName: x.Copy.Name, CopyID: x.Copy.ID}
+		j := externalJob{
 			Name: name, Action: externalpoints.ActionClose, Steps: run.proc.Actions.Close, Runtime: run.proc.RuntimeRef,
 			Labels:     map[string]string{api.Key(labelExternalRestore): run.policy.GetName(), api.Key("run"): uid, api.Key("component"): "external-close"},
 			Credential: run.spec.Credentials.RestoreSecretRef.Name, Command: "external-step",
 			Plan: func(i int, step externalStep) (any, error) {
-				return actionPlan(externalpoints.ActionClose, i, step, scalars, externalpoints.ActionPlan{CopyName: x.Copy.Name, CopyID: x.Copy.ID})
+				return actionPlan(externalpoints.ActionClose, i, step, scalars, base)
 			},
 			ReportCommand: "external-report", Report: externalpoints.ReportPlan{State: state, CopyName: x.Copy.Name, CopyID: x.Copy.ID},
-		})
+		}
+		guard(&j, run, x.Point.Location, x.Copy.Name, base)
+		return l.job(ctx, j)
 	})
 	switch {
 	case err != nil && classOf(err, "") == failure.InvalidDeclaration:
@@ -722,17 +760,19 @@ func (r *Runner) startExternalRestore(ctx context.Context, status *restoreStatus
 		scalars["point.outputs."+k] = v
 	}
 	timeout := int(l.Deadline / time.Second)
+	base := externalpoints.ActionPlan{Copy: run.proc.ExternalPoints.Copy, CopyName: x.CopyName, TimeoutSeconds: timeout}
 	_, _, err = r.externalJob(ctx, status, "restore", name, func() (*batch.Job, error) {
-		return l.job(ctx, externalJob{
+		j := externalJob{
 			Name: name, Labels: labels, Action: externalpoints.ActionRestore, Steps: run.proc.Actions.Restore, Runtime: run.proc.RuntimeRef,
 			Credential: run.spec.Credentials.RestoreSecretRef.Name, Command: "external-step",
 			Plan: func(i int, step externalStep) (any, error) {
-				return actionPlan(externalpoints.ActionRestore, i, step, scalars,
-					externalpoints.ActionPlan{Copy: run.proc.ExternalPoints.Copy, CopyName: x.CopyName, TimeoutSeconds: timeout}, "copy.id")
+				return actionPlan(externalpoints.ActionRestore, i, step, scalars, base, restoreKeeps(run.proc.ExternalPoints.Copy)...)
 			},
 			// every step is ended after its own time, within the Job's, so a step that hangs still leaves a report
 			ReportCommand: "external-report", Report: externalpoints.ReportPlan{Copy: run.proc.ExternalPoints.Copy, CopyName: x.CopyName},
-		})
+		}
+		guard(&j, run, point.Location, x.CopyName, base)
+		return l.job(ctx, j)
 	})
 	if err != nil {
 		if classOf(err, "") == failure.InvalidDeclaration {
@@ -897,15 +937,18 @@ func (r *Runner) releaseExternal(ctx context.Context, status *restoreStatus, run
 	scalars := copyScalars(run.spec.Source, *x.Copy)
 	scalars["point.location"] = x.Point.Location
 	build := func() (*batch.Job, error) {
-		return l.job(ctx, externalJob{
+		base := externalpoints.ActionPlan{CopyName: x.Copy.Name, CopyID: x.Copy.ID}
+		j := externalJob{
 			Name: name, Action: externalpoints.ActionRelease, Steps: run.proc.Actions.Release, Runtime: run.proc.RuntimeRef,
 			Labels:     map[string]string{api.Key(labelExternalRestore): run.policy.GetName(), api.Key("run"): uid, api.Key("component"): "external-release"},
 			Credential: run.spec.Credentials.RestoreSecretRef.Name, Command: "external-step",
 			Plan: func(i int, step externalStep) (any, error) {
-				return actionPlan(externalpoints.ActionRelease, i, step, scalars, externalpoints.ActionPlan{CopyName: x.Copy.Name, CopyID: x.Copy.ID})
+				return actionPlan(externalpoints.ActionRelease, i, step, scalars, base)
 			},
 			ReportCommand: "external-report", Report: externalpoints.ReportPlan{},
-		})
+		}
+		guard(&j, run, x.Point.Location, x.Copy.Name, base)
+		return l.job(ctx, j)
 	}
 	if stepState(*status, "release") == api.Failed {
 		// the last attempt failed: the next one starts once releaseRetry passed since it started

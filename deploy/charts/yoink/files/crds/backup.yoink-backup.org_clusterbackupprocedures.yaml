@@ -572,6 +572,139 @@ spec:
                     - message: An action's name is a DNS label.
                       rule: self.all(k, k.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')
                         && size(k) <= 63)
+                  inspect:
+                    description: |-
+                      Reads, for a procedure of External points that restores, the object the copy's ID names at the points' maker,
+                      right before every step that acts on the copy: each release and close step, and each restore step that names
+                      $(copy.id) or $(copy.outputs.<name>). Its one step reads the copy by $(copy.id) with the policy's restore
+                      credential and writes the file externalPoints.copy.inspect reads. The step after it starts its tool only when
+                      that file shows the copy's ID under this run's $(copy.name); otherwise it fails without calling the tool, so a
+                      step never acts on an object the run did not make. It reads $(copy.id), $(copy.name), $(point.location) and the
+                      policy's $(source.<name>).
+                    items:
+                      description: |-
+                        ProcedureInspectStep is the step of an inspect action: a command of the tool's own image that reads the object the
+                        copy's ID names at the points' maker and prints it as JSON.
+                      properties:
+                        env:
+                          additionalProperties:
+                            maxLength: 8192
+                            type: string
+                          description: The step's environment beside the policy's
+                            restore credential.
+                          maxProperties: 64
+                          type: object
+                        exec:
+                          description: Argument vector; one argument names $(copy.id).
+                          items:
+                            maxLength: 8192
+                            type: string
+                          maxItems: 256
+                          minItems: 1
+                          type: array
+                          x-kubernetes-validations:
+                          - message: A command requires a literal executable name.
+                            rule: size(self[0]) > 0 && !self[0].contains('$(')
+                          - message: An inspect step reads the copy by $(copy.id).
+                            rule: self.exists(a, a.contains('$(copy.id)'))
+                        resources:
+                          description: |-
+                            The container's size: limits of cpu and memory, both required, and optional requests within them. Without it,
+                            the coordinator's defaults apply.
+                          properties:
+                            limits:
+                              properties:
+                                cpu:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                                memory:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                              required:
+                              - cpu
+                              - memory
+                              type: object
+                            requests:
+                              properties:
+                                cpu:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                                memory:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                              type: object
+                          required:
+                          - limits
+                          type: object
+                          x-kubernetes-validations:
+                          - message: The limits of cpu and memory are positive quantities.
+                            rule: isQuantity(self.limits.cpu) && isQuantity(self.limits.memory)
+                              && quantity(self.limits.cpu).isGreaterThan(quantity('0'))
+                              && quantity(self.limits.memory).isGreaterThan(quantity('0'))
+                          - message: A request is a quantity no larger than its limit.
+                            rule: '!has(self.requests) || ((!has(self.requests.cpu)
+                              || (isQuantity(self.requests.cpu) && isQuantity(self.limits.cpu)
+                              && quantity(self.requests.cpu).compareTo(quantity(self.limits.cpu))
+                              <= 0)) && (!has(self.requests.memory) || (isQuantity(self.requests.memory)
+                              && isQuantity(self.limits.memory) && quantity(self.requests.memory).compareTo(quantity(self.limits.memory))
+                              <= 0)))'
+                        runtimeRef:
+                          description: The runtime whose image the step runs in; the
+                            procedure's when unset.
+                          properties:
+                            kind:
+                              enum:
+                              - BackupRuntime
+                              - ClusterBackupRuntime
+                              type: string
+                            name:
+                              maxLength: 253
+                              minLength: 1
+                              type: string
+                          required:
+                          - kind
+                          - name
+                          type: object
+                        stdout:
+                          description: 'The file of /work the standard output becomes:
+                            the file externalPoints.copy.inspect reads.'
+                          properties:
+                            file:
+                              maxLength: 512
+                              pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                              type: string
+                          required:
+                          - file
+                          type: object
+                        writablePaths:
+                          description: Directories the tool writes besides /work and
+                            /tmp, each an empty directory of its own for the step's
+                            run.
+                          items:
+                            maxLength: 512
+                            pattern: ^(/(\.[-_A-Za-z0-9][-._A-Za-z0-9]*|\.\.[-._A-Za-z0-9]+|[-_A-Za-z0-9][-._A-Za-z0-9]*))+$
+                            type: string
+                            x-kubernetes-validations:
+                            - message: A writable path is a directory of its own,
+                                outside the step runner's directories.
+                              rule: '![''/point'', ''/work'', ''/tmp'', ''/tools'',
+                                ''/yoink'', ''/run/yoink'', ''/bindings''].exists(r,
+                                self == r || self.startsWith(r + ''/''))'
+                          maxItems: 8
+                          type: array
+                          x-kubernetes-list-type: set
+                      required:
+                      - exec
+                      - stdout
+                      type: object
+                    maxItems: 1
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: atomic
                   into:
                     items:
                       description: |-
@@ -2034,6 +2167,35 @@ spec:
                         maxLength: 253
                         pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
                         type: string
+                      inspect:
+                        description: |-
+                          Where the inspect step's output names the object it read by the copy's ID: required for a procedure that
+                          restores. The platform compares that object's ID and name with this run's copy right before every step that acts
+                          on the copy.
+                        properties:
+                          from:
+                            description: The file the inspect step writes; no other
+                              step writes it.
+                            maxLength: 506
+                            pattern: ^([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                            type: string
+                          id:
+                            description: The object's ID at its maker's, which must
+                              be the copy's ID.
+                            maxLength: 253
+                            pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                            type: string
+                          name:
+                            description: The name the object was made under, which
+                              must be this run's $(copy.name).
+                            maxLength: 253
+                            pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                            type: string
+                        required:
+                        - from
+                        - id
+                        - name
+                        type: object
                       name:
                         description: The name the copy was made under, which must
                           be the one the platform gave it.
@@ -2045,8 +2207,10 @@ spec:
                           finished copy.
                         properties:
                           from:
-                            description: The file that holds the finished copy, which
-                              a restore step after the one that makes the copy writes.
+                            description: |-
+                              The file that holds the finished copy, which a restore step after the one that makes the copy writes. Later
+                              restore steps may write it again, so the steps after them read the copy anew; when it is the file of the copy
+                              itself (from), it is written once.
                             maxLength: 506
                             pattern: ^([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
                             type: string
@@ -2059,8 +2223,9 @@ spec:
                               pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
                               type: string
                             description: |-
-                              Values of the copy by name, such as its host and port, which the verify and release steps read as
-                              $(copy.outputs.<name>).
+                              Values of the copy by name, such as its host and port, which the verify, release and close steps read as
+                              $(copy.outputs.<name>), and the restore steps after one that wrote the file, as the file stands right before
+                              each of them.
                             maxProperties: 16
                             type: object
                             x-kubernetes-validations:
@@ -2510,11 +2675,11 @@ spec:
                 has(s.outputs) && self.chain.to in s.outputs))'
             - message: A procedure of Sealed points declares capture, restore and
                 verify actions, artifacts and a target profile, and neither a list
-                action, a release or close action nor externalPoints.
+                action, a release, close or inspect action nor externalPoints.
               rule: (has(self.points) && self.points == 'External') || (has(self.actions.capture)
                 && has(self.actions.restore) && has(self.actions.verify) && has(self.artifacts)
                 && has(self.targetProfileRef) && !has(self.actions.list) && !has(self.actions.release)
-                && !has(self.actions.close) && !has(self.externalPoints))
+                && !has(self.actions.close) && !has(self.actions.inspect) && !has(self.externalPoints))
             - message: 'A procedure of External points declares a list action and
                 externalPoints, and nothing of a capture: someone else makes its points.'
               rule: '!(has(self.points) && self.points == ''External'') || (has(self.actions.list)
@@ -2561,6 +2726,25 @@ spec:
                 && has(self.externalPoints.copy.state) && has(self.externalPoints.copy.state.public)
                 && self.actions.close.exists(s, has(s.stdout) && s.stdout.file ==
                 ''/work/'' + self.externalPoints.copy.state.from))'
+            - message: A procedure of External points that restores declares the inspect
+                action, one step that reads the copy by $(copy.id), and externalPoints.copy.inspect,
+                where its output names that object; an inspect action comes only with
+                a restore.
+              rule: '!(has(self.points) && self.points == ''External'') || (has(self.actions.restore)
+                == has(self.actions.inspect) && (!has(self.actions.restore) || (has(self.externalPoints.copy)
+                && has(self.externalPoints.copy.inspect))))'
+            - message: The inspect step writes the file externalPoints.copy.inspect
+                reads, and no other step writes it.
+              rule: '!has(self.actions.inspect) || !has(self.externalPoints) || !has(self.externalPoints.copy)
+                || !has(self.externalPoints.copy.inspect) || (self.actions.inspect.all(s,
+                s.stdout.file == ''/work/'' + self.externalPoints.copy.inspect.from)
+                && self.externalPoints.copy.inspect.from != self.externalPoints.copy.from
+                && (!has(self.externalPoints.copy.state) || self.externalPoints.copy.inspect.from
+                != self.externalPoints.copy.state.from) && (!has(self.actions.restore)
+                || self.actions.restore.all(s, !has(s.stdout) || !has(s.stdout.file)
+                || s.stdout.file != ''/work/'' + self.externalPoints.copy.inspect.from))
+                && (!has(self.actions.close) || self.actions.close.all(s, !has(s.stdout)
+                || s.stdout.file != ''/work/'' + self.externalPoints.copy.inspect.from)))'
             - message: externalPoints.copies reads a file that a list step writes.
               rule: '!has(self.externalPoints) || !has(self.externalPoints.copies)
                 || self.actions.list.exists(s, s.stdout.file == ''/work/'' + self.externalPoints.copies.from)'

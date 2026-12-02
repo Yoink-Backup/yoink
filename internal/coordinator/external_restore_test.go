@@ -38,10 +38,12 @@ func restorableProcedure(change func(spec map[string]any)) *unstructured.Unstruc
 	actions["verify"] = []any{map[string]any{"bind": "store", "runtimeRef": map[string]any{"kind": "ClusterBackupRuntime", "name": "provider-cli"},
 		"exec": []any{"dump", "--file", "/dev/null"}, "env": map[string]any{"HOST": "$(copy.outputs.host)"}}}
 	actions["release"] = []any{map[string]any{"exec": []any{"cli", "instance", "delete", "$(copy.id)", "region=$(point.location)"}}}
+	actions["inspect"] = []any{map[string]any{"exec": []any{"cli", "instance", "get", "$(copy.id)", "region=$(point.location)"}, "stdout": map[string]any{"file": "/work/inspected.json"}}}
 	ep := spec["externalPoints"].(map[string]any)
 	ep["points"].(map[string]any)["outputs"] = map[string]any{"size": "node_type"}
 	ep["copy"] = map[string]any{"from": "copy.json", "id": "id", "name": "name",
-		"state": map[string]any{"from": "ready.json", "outputs": map[string]any{"host": "endpoints.0.ip"}, "public": map[string]any{"items": "endpoints", "path": "public"}}}
+		"state":   map[string]any{"from": "ready.json", "outputs": map[string]any{"host": "endpoints.0.ip"}, "public": map[string]any{"items": "endpoints", "path": "public"}},
+		"inspect": map[string]any{"from": "inspected.json", "id": "id", "name": "name"}}
 	ep["verifyBinding"] = map[string]any{"grantRef": "database-reader", "configRef": "database-env"}
 	if change != nil {
 		change(spec)
@@ -202,11 +204,34 @@ func (e *copyRestoreEnv) privateCopy() *externalpoints.Copy {
 		Created: e.now.Add(-5 * time.Minute), PrivateSince: e.now.Add(-3 * time.Minute)}
 }
 
-// plans are the plans of a Job's step containers.
+// plans are the plans of a Job's step containers, without the inspects between them (inspects).
 func plans(t *testing.T, job *batch.Job) []externalpoints.ActionPlan {
+	t.Helper()
+	return containerPlans(t, job, false)
+}
+
+// inspects are the plans of a Job's inspect containers.
+func inspects(t *testing.T, job *batch.Job) []externalpoints.ActionPlan {
+	t.Helper()
+	return containerPlans(t, job, true)
+}
+
+// containers are the names of a Job's step containers, inspects among them, in their order.
+func containers(job *batch.Job) string {
+	var names []string
+	for _, c := range job.Spec.Template.Spec.InitContainers[1:] {
+		names = append(names, c.Name)
+	}
+	return strings.Join(names, " ")
+}
+
+func containerPlans(t *testing.T, job *batch.Job, inspect bool) []externalpoints.ActionPlan {
 	t.Helper()
 	var out []externalpoints.ActionPlan
 	for _, c := range job.Spec.Template.Spec.InitContainers[1:] {
+		if strings.HasPrefix(c.Name, "inspect-") != inspect {
+			continue
+		}
 		var plan externalpoints.ActionPlan
 		if err := json.Unmarshal([]byte(c.Env[0].Value), &plan); err != nil {
 			t.Fatal(err)
@@ -253,6 +278,14 @@ func TestADrillOfAnExternalPointRestoresVerifiesAndReleasesItsCopy(t *testing.T)
 	if restore.Labels[LabelExternalPolicy] != "" {
 		t.Fatal("a restore Job carries the label of the Jobs whose report is a listing")
 	}
+	// the steps that name the copy each run right after an inspect of it, with the restore credential
+	guards := inspects(t, restore)
+	if got := containers(restore); got != "restore-1 inspect-2 restore-2 inspect-3 restore-3" || len(guards) != 2 ||
+		guards[0].Guards != "restore-2" || guards[0].GuardsAction != "restore" || guards[0].Inspect == nil || guards[0].Inspect.From != "inspected.json" ||
+		guards[0].Copy == nil || guards[0].CopyName != restoreCopy || guards[0].CopyID != "" ||
+		strings.Join(guards[0].Exec, " ") != "cli instance get $(copy.id) region=region-a" || guards[1].Guards != "restore-3" {
+		t.Fatalf("the restore Job's inspects: %s, %+v", got, guards)
+	}
 	e.end("restore", true, runReport(t, externalpoints.RunReport{Copy: e.privateCopy()}))
 	st = e.move()
 	if st.External.Copy == nil || st.External.Copy.ID != "copy-1" || st.External.ExposedSeconds == nil || *st.External.ExposedSeconds != 120 || stepState(st, "verify") != api.Running {
@@ -278,6 +311,10 @@ func TestADrillOfAnExternalPointRestoresVerifiesAndReleasesItsCopy(t *testing.T)
 	rel := plans(t, release)
 	if credentialOf(release) != "provider-restorer" || rel[0].CopyID != "copy-1" || rel[0].CopyName != restoreCopy || strings.Join(rel[0].Exec, " ") != "cli instance delete copy-1 region=region-a" {
 		t.Fatalf("the release Job: %+v", rel)
+	}
+	if guard := inspects(t, release); containers(release) != "inspect-1 release-1" || guard[0].Guards != "release-1" || guard[0].GuardsAction != "release" ||
+		guard[0].CopyID != "copy-1" || guard[0].CopyName != restoreCopy || strings.Join(guard[0].Exec, " ") != "cli instance get $(copy.id) region=region-a" {
+		t.Fatalf("the release Job's inspect: %s, %+v", containers(release), guard)
 	}
 	e.end("release-1", true, "")
 	st = e.move()
@@ -654,5 +691,49 @@ func TestAFinishedExternalRestoreLeavesItsRecordInTheJournal(t *testing.T) {
 	if err != nil || len(records) != 2 || records[0].UID != restoreUID || records[1].Phase != api.Failed || records[1].Class != "PlatformError" ||
 		!strings.Contains(records[1].External.Unreleased, "may exist") {
 		t.Fatalf("records: %+v, %v", records, err)
+	}
+}
+
+// A procedure that restores without an inspect action, or without saying where its output names the object it read,
+// restores nothing: no step may act on a copy that is not inspected right before it.
+func TestAnExternalRestoreWithoutAnInspectFailsBeforeAnyJob(t *testing.T) {
+	for name, change := range map[string]func(spec map[string]any){
+		"no inspect action": func(spec map[string]any) { delete(spec["actions"].(map[string]any), "inspect") },
+		"no inspect mapping": func(spec map[string]any) {
+			delete(spec["externalPoints"].(map[string]any)["copy"].(map[string]any), "inspect")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newCopyRestoreEnv(t, api.ModeDrill, change)
+			st := e.move()
+			if st.Phase != api.Failed || !strings.Contains(st.cause(), "inspect") || len(e.jobNames()) != 0 {
+				t.Fatalf("status: %s %q, Jobs %v", st.Phase, st.cause(), e.jobNames())
+			}
+		})
+	}
+}
+
+// A restore step reads the copy's outputs from its state file as the step's own program fills them: the coordinator
+// keeps $(copy.outputs.<name>) of a declared output for it, and refuses one the procedure does not declare.
+func TestARestoreStepMayNameTheCopysDeclaredOutputs(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeDrill, func(spec map[string]any) {
+		restore := spec["actions"].(map[string]any)["restore"].([]any)
+		restore[1] = map[string]any{"exec": []any{"cli", "endpoint", "check", "$(copy.outputs.host)"}}
+	})
+	e.move()
+	e.listed()
+	e.move()
+	restore := e.job("restore")
+	if steps := plans(t, restore); strings.Join(steps[1].Exec, " ") != "cli endpoint check $(copy.outputs.host)" || containers(restore) != "restore-1 inspect-2 restore-2 inspect-3 restore-3" {
+		t.Fatalf("the restore Job: %s, %+v", containers(restore), steps)
+	}
+	e = newCopyRestoreEnv(t, api.ModeDrill, func(spec map[string]any) {
+		restore := spec["actions"].(map[string]any)["restore"].([]any)
+		restore[1] = map[string]any{"exec": []any{"cli", "endpoint", "check", "$(copy.outputs.port)"}}
+	})
+	e.move()
+	e.listed()
+	if st := e.move(); st.Phase != api.Failed || !strings.Contains(st.cause(), "$(copy.outputs.port)") {
+		t.Fatalf("status: %s %q", st.Phase, st.cause())
 	}
 }

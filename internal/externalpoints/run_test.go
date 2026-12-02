@@ -14,7 +14,17 @@ import (
 )
 
 // TestMain lets the test binary stand in for a provider's tool: with LIST_TOOL set it prints that file, or fails.
+// With TOOL_ARGS set it first appends its arguments as one line to that file, so a test sees whether, and with what,
+// a step started its tool.
 func TestMain(m *testing.M) {
+	if calls := os.Getenv("TOOL_ARGS"); calls != "" {
+		f, err := os.OpenFile(calls, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			os.Exit(6)
+		}
+		fmt.Fprintln(f, strings.Join(os.Args[1:], " "))
+		f.Close()
+	}
 	switch tool := os.Getenv("LIST_TOOL"); {
 	case tool == "fail":
 		fmt.Fprintln(os.Stderr, "the provider refused the key")

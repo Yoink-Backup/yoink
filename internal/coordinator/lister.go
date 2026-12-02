@@ -137,6 +137,7 @@ type listProcedure struct {
 		Verify  []externalStep `json:"verify"`
 		Release []externalStep `json:"release"`
 		Close   []externalStep `json:"close"`
+		Inspect []externalStep `json:"inspect"`
 	} `json:"actions"`
 	ExternalPoints *struct {
 		externalpoints.Mapping
@@ -516,6 +517,11 @@ type externalJob struct {
 	Plan    func(i int, step externalStep) (any, error)
 	// StepEnv are further variables of a step's container, from Secrets of the Job's own.
 	StepEnv func(step externalStep) []core.EnvVar
+	// Inspect is the step that runs right before each step Guarded holds for, as container inspect-<n> before step n,
+	// with InspectPlan's plan for it.
+	Inspect     *externalStep
+	Guarded     func(step externalStep) bool
+	InspectPlan func(i int) (any, error)
 	// ReportCommand ends the Job with the report it prints from Report; the report's container holds no credential.
 	ReportCommand string
 	Report        any
@@ -543,44 +549,61 @@ func (l *Lister) job(ctx context.Context, j externalJob) (*batch.Job, error) {
 	if j.Credential != "" {
 		credential = []core.EnvFromSource{{SecretRef: &core.SecretEnvSource{LocalObjectReference: core.LocalObjectReference{Name: j.Credential}, Optional: &no}}}
 	}
-	for i, step := range j.Steps {
-		plan, err := j.Plan(i, step)
-		if err != nil {
-			return nil, err
-		}
+	container := func(name string, step externalStep, plan any, extra []core.EnvVar) error {
 		ref := j.Runtime
 		if step.RuntimeRef != nil {
 			ref = *step.RuntimeRef
 		}
 		image, runAs, err := l.runtime(ctx, ref.Kind, ref.Name)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		resources := l.Resources
 		if step.Resources != nil {
 			if resources, err = step.Resources.Requirements(); err != nil {
-				return nil, fmt.Errorf("%s step %d's resources: %w", j.Action, i+1, err)
+				return fmt.Errorf("%s's resources: %w", name, err)
 			}
 		}
 		raw, err := json.Marshal(plan)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		mounts := []core.VolumeMount{{Name: "tools", MountPath: toolsPath, ReadOnly: true}, {Name: "tmp", MountPath: "/tmp"}, {Name: "work", MountPath: "/work"}}
 		for k, p := range step.WritablePaths {
-			volume := fmt.Sprintf("writable-%d-%d", i, k)
+			volume := fmt.Sprintf("writable-%d-%d", len(inits), k)
 			volumes = append(volumes, core.Volume{Name: volume, VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{}}})
 			mounts = append(mounts, core.VolumeMount{Name: volume, MountPath: p})
 		}
-		env := []core.EnvVar{{Name: ListPlanEnv, Value: string(raw)}}
-		if j.StepEnv != nil {
-			env = append(env, j.StepEnv(step)...)
-		}
+		env := append([]core.EnvVar{{Name: ListPlanEnv, Value: string(raw)}}, extra...)
 		inits = append(inits, core.Container{
-			Name: fmt.Sprintf("%s-%d", j.Action, i+1), Image: image, Command: []string{toolsPath + "/yoink"}, Args: []string{j.Command},
+			Name: name, Image: image, Command: []string{toolsPath + "/yoink"}, Args: []string{j.Command},
 			Env: env, EnvFrom: credential, VolumeMounts: mounts,
 			SecurityContext: ContainerSecurity(runAs, nil), Resources: resources,
 		})
+		return nil
+	}
+	for i, step := range j.Steps {
+		plan, err := j.Plan(i, step)
+		if err != nil {
+			return nil, err
+		}
+		if j.Inspect != nil && j.Guarded(step) {
+			// right before the step, the object its copy's ID names at the points' maker is read again
+			guard, err := j.InspectPlan(i)
+			if err != nil {
+				return nil, err
+			}
+			if err := container(fmt.Sprintf("inspect-%d", i+1), *j.Inspect, guard, nil); err != nil {
+				return nil, err
+			}
+		}
+		var extra []core.EnvVar
+		if j.StepEnv != nil {
+			extra = j.StepEnv(step)
+		}
+		if err := container(fmt.Sprintf("%s-%d", j.Action, i+1), step, plan, extra); err != nil {
+			return nil, err
+		}
 	}
 	report, err := json.Marshal(j.Report)
 	if err != nil {
