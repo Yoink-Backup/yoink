@@ -254,21 +254,18 @@ func declaredImages(raws [][]byte, extra []string, extraPlatform string) ([]decl
 			d.registries = append(d.registries, registry)
 		}
 	}
-	for _, raw := range raws {
+	for i, raw := range raws {
 		var r struct {
 			Spec struct {
-				Image struct {
-					Digest, Platform string
-					Sources          []struct{ Registry string }
-				}
+				Image runtimebundle.ImageDeclaration
 			}
 		}
 		if err := json.Unmarshal(raw, &r); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("runtime declaration %d: %w", i+1, err)
 		}
 		image := r.Spec.Image
-		if image.Digest == "" {
-			continue
+		if err := image.Validate(); err != nil {
+			return nil, fmt.Errorf("runtime declaration %d: %w", i+1, err)
 		}
 		add(image.Digest, image.Platform, "")
 		for _, s := range image.Sources {

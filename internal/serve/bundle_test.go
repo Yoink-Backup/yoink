@@ -52,6 +52,52 @@ func copyLayout(t *testing.T, from, to string) error {
 	})
 }
 
+func TestBundleValidatesRuntimeInputBeforePublishing(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	for name, input := range map[string]string{
+		"null list":               "null",
+		"missing image":           `[{"metadata":{"name":"worker"},"spec":{}}]`,
+		"bad digest":              `[{"spec":{"image":{"digest":"sha256:abc","platform":"linux/amd64"}}}]`,
+		"bad platform":            `[{"spec":{"image":{"digest":"` + digest + `","platform":"linux"}}}]`,
+		"bad registry":            `[{"spec":{"image":{"digest":"` + digest + `","platform":"linux/amd64","sources":[{"registry":"repository:latest"}]}}}]`,
+		"missing retained source": `[{"spec":{"image":{"digest":"` + digest + `","platform":"linux/amd64","sources":[{"registry":"registry.example/library/tool"}]}}}]`,
+		"empty array":             "[]",
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := s3test.New(map[string]string{"bundler": "b"})
+			t.Cleanup(srv.Close)
+			srv.AddBucket("bundles-a", "region-a", 730, map[string][]string{"bundler": {s3test.Put, s3test.Get, s3test.List}})
+			dir := t.TempDir()
+			file := filepath.Join(dir, "runtimes.json")
+			if err := os.WriteFile(file, []byte(input), 0600); err != nil {
+				t.Fatal(err)
+			}
+			deps := bundleDeps{
+				now:    time.Now,
+				getenv: func(k string) string { return map[string]string{s3.EnvAccessKey: "bundler", s3.EnvSecretKey: "b"}[k] },
+				client: func(region string, _ func(string) string, creds store.Credentials) *s3.Client {
+					return srv.Client(region, creds.AccessKey)
+				},
+				executable: func() (string, error) { return bundletest.Binary(t, "the program"), nil },
+				pull:       func(context.Context, string, string, string, string) error { return errors.New("image unavailable") },
+			}
+			args := []string{"--cluster", "staging", "--bucket", "region-a/bundles-a", "--s3-endpoint", "region-a=" + srv.URL, "--stage-in", dir, "--runtimes", file}
+			var out, diagnostics bytes.Buffer
+			err := runBundle(t.Context(), args, &out, &diagnostics, deps)
+			// An empty cluster runtime list can be serialized as null by the coordinator.
+			if input == "[]" || input == "null" {
+				if err != nil || len(srv.Keys("bundles-a")) != 4 {
+					t.Fatalf("empty runtime list: run = %v, stored objects = %d, want a binary-only bundle", err, len(srv.Keys("bundles-a")))
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "runtime") || len(srv.Keys("bundles-a")) != 0 {
+				t.Fatalf("run = %v, stored objects = %d, want an input error before publication", err, len(srv.Keys("bundles-a")))
+			}
+		})
+	}
+}
+
 func TestTheBundleHoldsEveryDeclaredImageOnceAndPullsOnlyWhatTheStoresLack(t *testing.T) {
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
 	srv := s3test.New(map[string]string{"bundler": "b"})

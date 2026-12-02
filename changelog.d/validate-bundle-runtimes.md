@@ -1,0 +1,1 @@
+- Bundle publication checks runtime image declarations before writing to its stores and identifies malformed entries by position.
