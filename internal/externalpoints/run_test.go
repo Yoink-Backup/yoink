@@ -29,6 +29,14 @@ func TestMain(m *testing.M) {
 	case tool == "fail":
 		fmt.Fprintln(os.Stderr, "the provider refused the key")
 		os.Exit(3)
+	case tool == "echo" || tool == "echo-fail":
+		// a tool that repeats what it was given, as some do in their messages
+		fmt.Fprintf(os.Stderr, "called with %s, PW=%s\n", strings.Join(os.Args[1:], " "), os.Getenv("PW"))
+		if tool == "echo-fail" {
+			os.Exit(3)
+		}
+		fmt.Printf(`{"args": %q, "pw": %q, "inherited": %q}`, strings.Join(os.Args[1:], " "), os.Getenv("PW"), os.Getenv("YOINK_RUN_PASSWORD"))
+		os.Exit(0)
 	case tool == "hang":
 		time.Sleep(time.Minute)
 		os.Exit(5)

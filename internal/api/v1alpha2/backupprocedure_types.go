@@ -81,6 +81,7 @@ type ClusterBackupProcedureList struct {
 // +kubebuilder:validation:XValidation:rule=`!has(self.actions.close) || (has(self.externalPoints) && has(self.externalPoints.copy) && has(self.externalPoints.copy.state) && has(self.externalPoints.copy.state.public) && self.actions.close.exists(s, has(s.stdout) && s.stdout.file == '/work/' + self.externalPoints.copy.state.from))`,message=`A close action writes the file of externalPoints.copy.state again, whose public condition then shows whether the copy is still reachable publicly.`
 // +kubebuilder:validation:XValidation:rule=`!(has(self.points) && self.points == 'External') || (has(self.actions.restore) == has(self.actions.inspect) && (!has(self.actions.restore) || (has(self.externalPoints.copy) && has(self.externalPoints.copy.inspect))))`,message=`A procedure of External points that restores declares the inspect action, one step that reads the copy by $(copy.id), and externalPoints.copy.inspect, where its output names that object; an inspect action comes only with a restore.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.actions.inspect) || !has(self.externalPoints) || !has(self.externalPoints.copy) || !has(self.externalPoints.copy.inspect) || (self.actions.inspect.all(s, s.stdout.file == '/work/' + self.externalPoints.copy.inspect.from) && self.externalPoints.copy.inspect.from != self.externalPoints.copy.from && (!has(self.externalPoints.copy.state) || self.externalPoints.copy.inspect.from != self.externalPoints.copy.state.from) && (!has(self.actions.restore) || self.actions.restore.all(s, !has(s.stdout) || !has(s.stdout.file) || s.stdout.file != '/work/' + self.externalPoints.copy.inspect.from)) && (!has(self.actions.close) || self.actions.close.all(s, !has(s.stdout) || s.stdout.file != '/work/' + self.externalPoints.copy.inspect.from)))`,message=`The inspect step writes the file externalPoints.copy.inspect reads, and no other step writes it.`
+// +kubebuilder:validation:XValidation:rule=`(!has(self.externalPoints) || !has(self.externalPoints.runSecrets) || has(self.actions.restore)) && [has(self.actions.release) ? self.actions.release.map(s, [s.exec, has(s.env) ? s.env.map(k, s.env[k]) : []]) : [], has(self.actions.list) ? self.actions.list.map(s, [s.exec, has(s.env) ? s.env.map(k, s.env[k]) : []]) : [], has(self.actions.inspect) ? self.actions.inspect.map(s, [s.exec, has(s.env) ? s.env.map(k, s.env[k]) : []]) : []].all(action, action.all(step, step.all(values, values.all(v, !v.contains('$(run.')))))`,message=`Run secrets come only with a restore, and no list, inspect or release step names one: only restore, verify and close steps read $(run.<name>).`
 // +kubebuilder:validation:XValidation:rule=`!has(self.externalPoints) || !has(self.externalPoints.copies) || self.actions.list.exists(s, s.stdout.file == '/work/' + self.externalPoints.copies.from)`,message=`externalPoints.copies reads a file that a list step writes.`
 // +kubebuilder:validation:XValidation:rule=`(has(self.points) ? self.points : 'Sealed') == (has(oldSelf.points) ? oldSelf.points : 'Sealed')`,message=`A procedure's points stay Sealed or External: declare another procedure instead.`
 type BackupProcedureSpec struct {
@@ -183,6 +184,17 @@ type ProcedureExternalPoints struct {
 	// Where a restore step's output names the copy it made, for a procedure that restores.
 	// +optional
 	Copy *ProcedureExternalPointsCopy `json:"copy,omitempty"`
+	// Secrets of each run, for a procedure that restores: for every Restore the platform mints, before the restore
+	// steps, one fresh random value per name (32 URL-safe characters) in a Secret of its namespace for external points,
+	// and deletes it when the Restore ends. The restore, verify and close steps read a value as $(run.<name>) in their
+	// arguments and environment; list, inspect and release steps never get one. Such as a one-off password a restore
+	// step sets on the copy's admin user and the verify step connects with, so verifying needs no credential of the
+	// live store. The values stand nowhere else: not in the Jobs, the Restore, its records or the steps' kept logs,
+	// from which the steps' program redacts them.
+	// +kubebuilder:validation:MaxItems=8
+	// +listType=set
+	// +optional
+	RunSecrets []ExternalPointsRunSecret `json:"runSecrets,omitempty"`
 	// The grant and format that give a verify step with bind: store the store's own credential: the grant resolves
 	// against the DataSet's store in the DataSet's namespace, and the platform copies exactly the granted keys into
 	// its namespace for external points for the verify Job, which owns the copy.
@@ -196,6 +208,10 @@ type ProcedureExternalPoints struct {
 	// +optional
 	Schedule *ProcedureExternalPointsSchedule `json:"schedule,omitempty"`
 }
+
+// ExternalPointsRunSecret names a run secret: lowercase letters and digits, starting with a letter.
+// +kubebuilder:validation:Pattern=`^[a-z][a-z0-9]{0,31}$`
+type ExternalPointsRunSecret string
 
 // ExternalPointsFile is the name of a file under /work that a list step's standard output becomes.
 // +kubebuilder:validation:Pattern=`^([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$`

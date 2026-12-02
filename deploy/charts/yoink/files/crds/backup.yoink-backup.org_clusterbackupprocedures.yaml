@@ -2354,6 +2354,23 @@ spec:
                     - id
                     - resource
                     type: object
+                  runSecrets:
+                    description: |-
+                      Secrets of each run, for a procedure that restores: for every Restore the platform mints, before the restore
+                      steps, one fresh random value per name (32 URL-safe characters) in a Secret of its namespace for external points,
+                      and deletes it when the Restore ends. The restore, verify and close steps read a value as $(run.<name>) in their
+                      arguments and environment; list, inspect and release steps never get one. Such as a one-off password a restore
+                      step sets on the copy's admin user and the verify step connects with, so verifying needs no credential of the
+                      live store. The values stand nowhere else: not in the Jobs, the Restore, its records or the steps' kept logs,
+                      from which the steps' program redacts them.
+                    items:
+                      description: 'ExternalPointsRunSecret names a run secret: lowercase
+                        letters and digits, starting with a letter.'
+                      pattern: ^[a-z][a-z0-9]{0,31}$
+                      type: string
+                    maxItems: 8
+                    type: array
+                    x-kubernetes-list-type: set
                   schedule:
                     description: |-
                       Where the schedule each resource's points are made on stands, as their maker reports it. The platform reads it
@@ -2745,6 +2762,16 @@ spec:
                 || s.stdout.file != ''/work/'' + self.externalPoints.copy.inspect.from))
                 && (!has(self.actions.close) || self.actions.close.all(s, !has(s.stdout)
                 || s.stdout.file != ''/work/'' + self.externalPoints.copy.inspect.from)))'
+            - message: 'Run secrets come only with a restore, and no list, inspect
+                or release step names one: only restore, verify and close steps read
+                $(run.<name>).'
+              rule: '(!has(self.externalPoints) || !has(self.externalPoints.runSecrets)
+                || has(self.actions.restore)) && [has(self.actions.release) ? self.actions.release.map(s,
+                [s.exec, has(s.env) ? s.env.map(k, s.env[k]) : []]) : [], has(self.actions.list)
+                ? self.actions.list.map(s, [s.exec, has(s.env) ? s.env.map(k, s.env[k])
+                : []]) : [], has(self.actions.inspect) ? self.actions.inspect.map(s,
+                [s.exec, has(s.env) ? s.env.map(k, s.env[k]) : []]) : []].all(action,
+                action.all(step, step.all(values, values.all(v, !v.contains(''$(run.'')))))'
             - message: externalPoints.copies reads a file that a list step writes.
               rule: '!has(self.externalPoints) || !has(self.externalPoints.copies)
                 || self.actions.list.exists(s, s.stdout.file == ''/work/'' + self.externalPoints.copies.from)'

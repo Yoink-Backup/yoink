@@ -142,6 +142,9 @@ type ActionPlan struct {
 	Inspect      *InspectMapping `json:"inspect,omitempty"`
 	Guards       string          `json:"guards,omitempty"`
 	GuardsAction string          `json:"guardsAction,omitempty"`
+	// RunSecrets are the run secrets the step names as $(run.<name>), whose values its container's variables hold
+	// (RunSecretEnv); only restore, verify and close steps are given any.
+	RunSecrets []string `json:"runSecrets,omitempty"`
 }
 
 // ReportPlan is what the last container of an action's Job reports from: a restore's from the copy's mapping, a
@@ -211,11 +214,18 @@ func RunAction(ctx context.Context, plan ActionPlan, work string, stdout, stderr
 		}
 	}
 	started := now()
-	var err error
-	if plan.Action == ActionInspect {
-		err = inspect(ctx, plan, work, stderr)
-	} else {
-		err = runAction(ctx, plan, work, stdout, stderr)
+	values, err := runSecrets(plan)
+	if err == nil {
+		plan.StepPlan = expandRunSecrets(plan.StepPlan, values)
+		if plan.Action == ActionInspect {
+			err = inspect(ctx, plan, work, stderr)
+		} else {
+			err = runAction(ctx, plan, work, stdout, stderr, slices.Collect(maps.Values(values)))
+		}
+	}
+	if err != nil && len(values) > 0 {
+		// no message of the step's carries a run secret
+		err = errors.New(redact(err.Error(), values))
 	}
 	if !soft {
 		return err
@@ -247,7 +257,7 @@ func RunAction(ctx context.Context, plan ActionPlan, work string, stdout, stderr
 	return writeState(work, timesFile, times)
 }
 
-func runAction(ctx context.Context, plan ActionPlan, work string, stdout, stderr io.Writer) error {
+func runAction(ctx context.Context, plan ActionPlan, work string, stdout, stderr io.Writer, secrets []string) error {
 	step := plan.StepPlan
 	replace := false
 	if plan.Action == ActionRestore && plan.Copy != nil {
@@ -289,7 +299,7 @@ func runAction(ctx context.Context, plan ActionPlan, work string, stdout, stderr
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(plan.TimeoutSeconds)*time.Second)
 		defer cancel()
 	}
-	err := runTool(ctx, step, work, stdout, stderr, replace)
+	err := runTool(ctx, step, work, stdout, stderr, toolOptions{replace: replace, secrets: secrets})
 	if err != nil && ctx.Err() == context.DeadlineExceeded && plan.TimeoutSeconds > 0 {
 		return fmt.Errorf("%s was ended after its %d seconds", step.Exec[0], plan.TimeoutSeconds)
 	}
@@ -380,7 +390,7 @@ func inspect(ctx context.Context, plan ActionPlan, work string, stderr io.Writer
 	}
 	inspectPlan := plan
 	inspectPlan.Action, inspectPlan.StepPlan = ActionVerify, step // runs as a plain step: nothing of a restore's copy
-	if err := runAction(ctx, inspectPlan, work, io.Discard, stderr); err != nil {
+	if err := runAction(ctx, inspectPlan, work, io.Discard, stderr, nil); err != nil {
 		return err
 	}
 	doc, err := document(work, m.From)

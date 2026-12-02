@@ -143,6 +143,7 @@ type listProcedure struct {
 		externalpoints.Mapping
 		AllowPublicVerify bool                        `json:"allowPublicVerify"`
 		Copy              *externalpoints.CopyMapping `json:"copy"`
+		RunSecrets        []string                    `json:"runSecrets"`
 		VerifyBinding     *struct {
 			GrantRef  string `json:"grantRef"`
 			ConfigRef string `json:"configRef"`

@@ -1,0 +1,1 @@
+- A procedure of External points may declare `externalPoints.runSecrets`: fresh random values per Restore, in a Secret of the namespace for external points that is deleted when the Restore ends, which its restore, verify and close steps read as `$(run.<name>)` and the steps' program redacts from everything they write.

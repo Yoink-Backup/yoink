@@ -3722,6 +3722,11 @@ func (in *ProcedureExternalPoints) DeepCopyInto(out *ProcedureExternalPoints) {
 		*out = new(ProcedureExternalPointsCopy)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.RunSecrets != nil {
+		in, out := &in.RunSecrets, &out.RunSecrets
+		*out = make([]ExternalPointsRunSecret, len(*in))
+		copy(*out, *in)
+	}
 	if in.VerifyBinding != nil {
 		in, out := &in.VerifyBinding, &out.VerifyBinding
 		*out = new(ProcedureExternalPointsBinding)
