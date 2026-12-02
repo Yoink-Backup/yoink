@@ -1,0 +1,1 @@
+- The run page shows the diagnostic at the end of an oversized Pod log line and retains its timestamp for live following.
