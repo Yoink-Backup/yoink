@@ -80,6 +80,8 @@ func TestTheChartShipsTheGeneratedCRDsUnchanged(t *testing.T) {
 			"argocd.argoproj.io/sync-options":       "Prune=false",
 			"argocd.argoproj.io/sync-wave":          "-1",
 			"controller-gen.kubebuilder.io/version": dig(g, "metadata", "annotations", "controller-gen.kubebuilder.io/version").(string),
+			// the release whose chart applied it, which a switchover checks its own against
+			"backup.yoink-backup.org/version": "0.0.0",
 		} {
 			if annotations[k] != v {
 				t.Errorf("%s: annotation %s is %v, want %s", name, k, annotations[k], v)

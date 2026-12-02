@@ -546,3 +546,53 @@ func TestASignalAtTheConfirmationAfterAStepAsksItAgain(t *testing.T) {
 		t.Fatalf("confirmations %+v, calls %v", j.Phases[1].Steps[0].Confirmation, f.calls)
 	}
 }
+
+// compat is a CompatChecker that answers in order (whether the platform is there, the error), and then that it is
+// there and compatible.
+type compat struct {
+	answers []compatAnswer
+	needs   []bool
+}
+
+type compatAnswer struct {
+	ok  bool
+	err error
+}
+
+func (c *compat) Check(_ context.Context, _ map[string]string, need bool) (bool, error) {
+	c.needs = append(c.needs, need)
+	if len(c.answers) == 0 {
+		return true, nil
+	}
+	a := c.answers[0]
+	c.answers = c.answers[1:]
+	return a.ok, a.err
+}
+
+// The run checks the platform of the target as soon as it has the target's binding, before each step until the
+// platform is there and found compatible; an incompatible one stops the run before the step that would act on it.
+func TestARunStopsAtATargetOfAnIncompatibleRelease(t *testing.T) {
+	b, f, p, dir := engineBundle(t, enginePlan), &fakeEngine{}, &person{}, t.TempDir()
+	incompatible := errors.New("the cluster runs Yoink! 0.24.0, whose CRDs do not take what this yoink 0.26.0 writes")
+	// the target's binding comes from provision.kubeconfig: before provision.first it has no platform yet, before
+	// restore.second it is incompatible
+	c := &compat{answers: []compatAnswer{{false, nil}, {false, incompatible}}}
+	err := open(t, b, dir, f, p, func(o *Options) { o.Compat = c }).Run(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "restore.second: the cluster of targetApi: the cluster runs Yoink! 0.24.0") {
+		t.Fatalf("the run: %v", err)
+	}
+	if f.called("act once") != 0 || f.called("act first") != 1 || !slices.Equal(c.needs, []bool{false, false}) {
+		t.Fatalf("calls %v, checks %v", f.calls, c.needs)
+	}
+	// once compatible, checked never again
+	c.needs = nil
+	if err := open(t, b, dir, f, p, func(o *Options) {
+		o.Compat = c
+		o.Bind = map[string]string{"targetApi": apiKeys(t)}
+	}).Run(context.Background()); err != nil {
+		t.Fatalf("the resumed run: %v", err)
+	}
+	if len(c.needs) != 1 {
+		t.Fatalf("checks %v", c.needs)
+	}
+}

@@ -109,6 +109,14 @@ yoink --offline switchover run --plan <plan>.yaml --plan <actions>.yaml --in <pr
   run hands its steps the policy documents as it read them with the plan. A plan whose steps, actions or runtimes
   changed in a phase the run started is refused; one that changed only in phases it has not started needs
   `--accept-plan-change`. An action, runtime or format no step names is not part of the digest.
+- **One release**: before it acts on a cluster whose API binding it has, the run checks that the cluster's Yoink!
+  takes what this program writes there (Backups, the import, Restores, DataSets and the run's record): each of
+  those CRDs as the cluster serves it must keep every field of this program's, take the values it takes and require
+  nothing more; their status does not matter. A cluster whose Yoink! does not is refused, naming its release (the
+  annotation `backup.yoink-backup.org/version` that the chart stamps on its CRDs) and this program's, and what
+  differs: run the switchover with the yoink of the cluster's release, or update the cluster first. A target without
+  Yoink! yet, as before its provision, is checked again before each step until it has one, and a data or backup step
+  needs it. `switchover plan --bind <binding>=<dir>` checks the clusters of the bindings you give the same way.
 - **One run per cluster**: the run holds a Lease `yoink-switchover` in the namespace `--lease-namespace` (default
   `kube-system`) of each cluster whose API binding it has, with the person's identity; a second run is refused and told
   who holds it. The run gives the Leases back when it ends.

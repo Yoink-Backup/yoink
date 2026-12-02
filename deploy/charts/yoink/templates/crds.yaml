@@ -1,11 +1,13 @@
 {{- /* The platform's custom resources (internal/api/v1alpha2), as controller-gen generated them into files/crds from
-the Go types: rendered unchanged but for the annotations of values crds. Never edit those files: change the Go types
+the Go types: rendered unchanged but for the annotations of values crds and the release's version. Never edit those files: change the Go types
 and run `go generate ./internal/api/v1alpha2`. Deleting a CRD deletes every object of its kind, so they stay when the
 release goes (crds.keep). */ -}}
 {{- if .Values.crds.install }}
 {{- range $path, $_ := .Files.Glob "files/crds/*.yaml" }}
 {{- $crd := $.Files.Get $path | fromYaml }}
 {{- $annotations := merge (dict) ($.Values.crds.annotations | default dict) ($crd.metadata.annotations | default dict) }}
+{{- /* the release whose chart applied them, which a switchover checks against its own (docs/switchover.md) */ -}}
+{{- $_ := set $annotations "backup.yoink-backup.org/version" $.Chart.AppVersion }}
 {{- if $.Values.crds.keep }}
 {{- $_ := set $annotations "helm.sh/resource-policy" "keep" }}
 {{- end }}

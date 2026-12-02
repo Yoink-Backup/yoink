@@ -27,7 +27,7 @@ func (e *Env) switchoverCommand(ctx context.Context, args []string) error {
 	}
 	switch args[0] {
 	case "plan":
-		return e.switchoverPlan(args[1:])
+		return e.switchoverPlan(ctx, args[1:])
 	case "run", "rollback", "retire", "discard":
 		return e.switchoverRun(ctx, args[0], args[1:])
 	case "status":
@@ -36,7 +36,7 @@ func (e *Env) switchoverCommand(ctx context.Context, args []string) error {
 	return usageError{fmt.Errorf("switchover has no command %q", args[0])}
 }
 
-func (e *Env) switchoverPlan(args []string) error {
+func (e *Env) switchoverPlan(ctx context.Context, args []string) error {
 	fs := flagset.New("switchover plan", flag.ContinueOnError)
 	fs.SetOutput(e.Err)
 	var plans stringList
@@ -46,6 +46,8 @@ func (e *Env) switchoverPlan(args []string) error {
 	catalog := fs.String("catalog", "", "the current declarations (JSON or YAML): procedures' extra actions and replacements")
 	worker := fs.String("worker", "", "the Linux yoink program the classify step runs; by default this one, on Linux")
 	engine := fs.String("engine", "", "podman or docker; by default podman, else docker, on PATH")
+	binds := pairs{}
+	fs.Var(binds, "bind", "<binding>=<directory of key files>: the source's or target's API binding, whose cluster's Yoink! is checked against this program's (repeatable)")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || len(plans) == 0 {
 		return usageError{errors.New("switchover plan needs --plan <file> (repeatable)")}
 	}
@@ -54,6 +56,7 @@ func (e *Env) switchoverPlan(args []string) error {
 		return err
 	}
 	r := switchover.Report(b)
+	r.Problems = append(r.Problems, e.compatProblems(ctx, b, binds)...)
 	if *point != "" {
 		if r.Classification, err = e.classify(b, *point, *catalog, *worker, *engine); err != nil {
 			r.Problems = append(r.Problems, "classify: "+err.Error())
@@ -122,6 +125,7 @@ func (e *Env) switchoverRun(ctx context.Context, command string, args []string) 
 		Bundle: b, Dir: *in, Until: *until, Bind: binds, Engine: cli, Bundles: bundles, Out: e.Out, Err: e.Err,
 		Confirm: &terminal{in: bufio.NewReader(cmpReader(e.In)), out: e.Err, given: confirms, who: who}, Person: who, Now: now,
 		Resolve: resolves, AcceptPlanChange: *accept, Records: switchover.KubernetesRecords{},
+		Compat: switchover.KubernetesCompat{Version: e.Version},
 	}
 	steps := &SwitchoverSteps{Env: e, Points: points, Identity: *identity, Stores: StoreArgs(b.Plan.Spec.Repositories), Worker: *worker, Bundles: bundles, Engine: cli}
 	if *catalog != "" {
@@ -154,6 +158,26 @@ func (e *Env) switchoverRun(ctx context.Context, command string, args []string) 
 	}
 	fmt.Fprintf(e.Out, "run %s: %s\n", run.Journal.ID, run.Journal.Outcome)
 	return err
+}
+
+// compatProblems checks the clusters of the plan's API bindings given with --bind: one whose Yoink! does not take what
+// this program writes is a problem; one without Yoink! yet, as a target before its provision, is none.
+func (e *Env) compatProblems(ctx context.Context, b *switchover.Bundle, binds map[string]string) []string {
+	var problems []string
+	for _, name := range []string{b.Plan.Spec.Source.APIBinding, b.Plan.Spec.Target.APIBinding} {
+		dir, ok := binds[name]
+		if name == "" || !ok {
+			continue
+		}
+		keys, err := switchover.ReadKeys(dir)
+		if err == nil {
+			_, err = switchover.KubernetesCompat{Version: e.Version}.Check(ctx, keys, false)
+		}
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("the cluster of %s: %v", name, err))
+		}
+	}
+	return problems
 }
 
 func (e *Env) switchoverStatus(args []string) error {
