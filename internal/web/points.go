@@ -1,7 +1,6 @@
 package web
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -312,20 +311,19 @@ func showPoint(page *template.Template, clients func(string) (kubernetes.Interfa
 		go func() { viewerRead <- who(ctx, token) }()
 		_, dyn, err := clients(token)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError)
+			clientFailed(w, r, page, here.Cluster, err)
 			return
 		}
 		point, err := statusview.ReadRecoveryPoint(ctx, dyn, namespace, archive.PointName(name, run))
 		missing := pointMissing{Cluster: here.Cluster, Namespace: namespace, Name: name, Run: run,
 			List: place{Fleet: true}.listHref("points", here.Cluster, namespace, url.Values{"dataset": {name}}, "")}
-		var out bytes.Buffer
 		code := http.StatusOK
 		switch {
 		case apierrors.IsUnauthorized(err):
 			writeError(w, http.StatusUnauthorized)
 			return
 		case errors.Is(err, context.DeadlineExceeded):
-			writeError(w, http.StatusGatewayTimeout)
+			readFailed(w, r, page, here.Cluster, err)
 			return
 		case isPointNotFound(err):
 			code = http.StatusNotFound
@@ -339,7 +337,7 @@ func showPoint(page *template.Template, clients func(string) (kubernetes.Interfa
 		}
 		if err != nil {
 			missing.Viewer = <-viewerRead
-			err = page.ExecuteTemplate(&out, "point-missing", missing)
+			servePage(w, r, page, "point-missing", missing, code)
 		} else {
 			points := []pointView{{RecoveryPoint: point, Place: here, Cluster: here.Cluster}}
 			withPlans(r.Context(), dyn, points)
@@ -370,15 +368,8 @@ func showPoint(page *template.Template, clients func(string) (kubernetes.Interfa
 				}, func(string) bool { return true }, "")
 			}
 			v.Viewer = <-viewerRead
-			err = page.ExecuteTemplate(&out, "point", v)
+			servePage(w, r, page, "point", v, code)
 		}
-		if err != nil {
-			writeError(w, http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(code)
-		_, _ = out.WriteTo(w)
 	}
 }
 

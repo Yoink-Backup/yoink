@@ -47,6 +47,14 @@
 <main id="main" class="page" tabindex="-1">{{template "breadcrumbs" (crumbs "runs" .Frame.Cluster .Frame.Namespace (crumb "Restore request" ""))}}<div class="heading"><h1>Restore request</h1></div>{{if .Restore}}<p>The request name is already in use. <a href="{{.Restore}}">View the existing restore request</a></p>{{else}}<p>The cluster could not confirm the source version from your restore form. Review the current data set.</p>{{end}}
 <p><a href="{{.Source}}">Reopen {{.DataSet}}</a></p></main></body></html>{{end}}
 
+{{/* A page the console could not show: what failed and the cause in its own words, the status code, and where to go on.
+     It needs no frame, whose reads may be what failed. */}}
+{{define "failure"}}<!doctype html>
+<html lang="en"><head>{{template "head" .Title}}</head><body>
+<main id="main" class="page failure-page" tabindex="-1"><p>{{template "brand"}}</p><div class="heading"><h1>{{.Heading}}</h1></div>
+<div class="banner fail" role="alert"><h2>Why</h2><p class="verbatim">{{.Cause}}</p><p class="muted">HTTP {{.Code}}. The console's log holds the same cause.</p></div>
+<p><a href="{{.Path}}">Try again</a> · <a href="/">Overview</a></p></main></body></html>{{end}}
+
 {{/* A state, everywhere: its word in the pill of its tone on the severity scale (pill.go). No other template draws one. */}}
 {{define "status"}}<span class="badge {{.Tone}}"{{with .Progress}} data-progress="{{.}}"{{end}}{{with .Title}} title="{{.}}"{{end}}>{{.Word}}</span>{{end}}
 {{/* A time relative to now in words that change once a minute ("3 minutes ago"), which live.js keeps current, with its

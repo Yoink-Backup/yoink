@@ -1,7 +1,6 @@
 package web
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -210,17 +209,11 @@ func fleetOverview(names []string, consoles map[string]*clusterConsole, display 
 			_ = json.NewEncoder(w).Encode(v)
 			return
 		}
-		var out bytes.Buffer
 		page := map[string]string{"/runs": "runs", "/points": "points"}[r.URL.Path]
 		if page == "" {
 			page = "fleet"
 		}
-		if err := display.ExecuteTemplate(&out, page, v); err != nil {
-			writeError(w, http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = out.WriteTo(w)
+		servePage(w, r, display, page, v, http.StatusOK)
 	}
 }
 

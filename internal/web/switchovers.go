@@ -1,7 +1,6 @@
 package web
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -372,13 +371,7 @@ func serveSwitchovers(names []string, consoles map[string]*clusterConsole, displ
 			})
 		}
 		group.Wait()
-		var out bytes.Buffer
-		if err := display.ExecuteTemplate(&out, "switchovers", l); err != nil {
-			writeError(w, http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = out.WriteTo(w)
+		servePage(w, r, display, "switchovers", l, http.StatusOK)
 	}
 }
 
@@ -418,7 +411,7 @@ func showSwitchover(page *template.Template, dyn func(string) (dynamic.Interface
 		go func() { viewerRead <- who(ctx, token) }()
 		client, err := dyn(token)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError)
+			clientFailed(w, r, page, here.Cluster, err)
 			return
 		}
 		found, err := statusview.ReadSwitchover(ctx, client, name)
@@ -429,7 +422,7 @@ func showSwitchover(page *template.Template, dyn func(string) (dynamic.Interface
 			writeError(w, http.StatusUnauthorized)
 			return
 		case errors.Is(err, context.DeadlineExceeded):
-			writeError(w, http.StatusGatewayTimeout)
+			readFailed(w, r, page, here.Cluster, err)
 			return
 		case isObjectNotFound(err):
 			code, v.Heading = http.StatusNotFound, "No such switchover"
@@ -442,14 +435,7 @@ func showSwitchover(page *template.Template, dyn func(string) (dynamic.Interface
 			v.Switchover = &switchoverView{Switchover: found, Cluster: here.Cluster, Place: here, PointRuns: pointRuns(ctx, client, found.Spec.Points)}
 		}
 		v.Viewer = <-viewerRead
-		var out bytes.Buffer
-		if err := page.ExecuteTemplate(&out, "switchover", v); err != nil {
-			writeError(w, http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(code)
-		_, _ = out.WriteTo(w)
+		servePage(w, r, page, "switchover", v, code)
 	}
 }
 

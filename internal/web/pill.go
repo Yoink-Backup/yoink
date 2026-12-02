@@ -1,6 +1,10 @@
 package web
 
-import "github.com/Yoink-Backup/yoink/internal/api"
+import (
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/Yoink-Backup/yoink/internal/api"
+)
 
 // pill is a state as the console shows it, everywhere: its word and its tone on the severity scale, drawn by the
 // "status" template alone. Progress names what the state is of for the live region's announcement ("Backup"); Title
@@ -48,13 +52,15 @@ func statusWord(word string) string {
 	return word
 }
 
-// conditionTone is the tone of a condition's status: True ok, False failed, Unknown off.
-func conditionTone(status string) string {
+// conditionPill is a condition's status as its pill: True ok, False failed, Unknown off. It takes the status's own type,
+// which a template cannot pass to a function of a plain string.
+func conditionPill(status metav1.ConditionStatus) pill {
+	tone := "off"
 	switch status {
-	case "True":
-		return "ok"
-	case "False":
-		return "fail"
+	case metav1.ConditionTrue:
+		tone = "ok"
+	case metav1.ConditionFalse:
+		tone = "fail"
 	}
-	return "off"
+	return pill{Tone: tone, Word: string(status)}
 }
