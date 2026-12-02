@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -82,12 +81,6 @@ func pages(p place) *template.Template {
 				return "Passed"
 			}
 			return r.Phase
-		},
-		// a data set's finished restores as every list of runs shows them: the newest first
-		"newestFirst": func(r []statusview.FinishedRestore) []statusview.FinishedRestore {
-			r = slices.Clone(r)
-			slices.Reverse(r)
-			return r
 		},
 		"label": viewLabel,
 		// view is a section's list in this place's cluster, at a record's fragment; list is the same in any cluster

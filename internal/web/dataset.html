@@ -36,7 +36,7 @@
 
 {{/* The summary tab: backups and restore tests with when the next are due and why, the newest finished restores, and
      the tasks the page supports. */}}
-{{define "dataset-summary"}}{{$d := .Record}}{{if $d.External}}{{template "dataset-external" $d}}{{else}}<div class="grid two">
+{{define "dataset-summary"}}{{$d := .Record}}{{if $d.External}}{{template "dataset-external" .}}{{else}}<div class="grid two">
 <section class="card" id="backups" aria-labelledby="backups-title"><h2 id="backups-title">Backups</h2><dl class="kv">
 <dt>Last</dt><dd>{{with .LastBackup}}{{template "dataset-run" (dict "Run" . "Tier" $.TierWords)}}{{else}}{{if $d.Procedure.Unreadable}}<span class="gap-inline">Your sign-in may not read this cluster's Backups.</span>{{else}}No backup has run yet.{{end}}{{end}}</dd>
 <dt>Next</dt><dd>{{with $d.Schedule.NextBackup}}{{template "when" (ref .At)}}<p class="why"><b>Why then:</b> tier {{upper .Tier}} backs up {{everyOf .Every}}, at fixed slots counted from midnight UTC.</p>
@@ -56,19 +56,19 @@
 {{with $d.Schedule.RefusedRestoreTest}}<p class="refused warn tone-text">The restore test of the slot of {{.Slot.UTC.Format "2 Jan 15:04"}} UTC did not start: the cluster refused to create it ({{.Class}}){{with .Rule}}, rule {{.}} of its tier{{end}}. The refusal said: {{.Message}} {{with explain .Class}}{{.Action}}{{end}}</p>{{end}}</dd>
 </dl></section>
 </div>
-{{template "dataset-finished" (dict "Restores" .FinishedShown "More" .FinishedMore "External" false "Runs" $d.RunHrefs)}}
+{{template "dataset-finished" .}}
 {{with .Restore}}<section class="card" id="restore" aria-labelledby="restore-title"><h2 id="restore-title">Restore</h2>
 <p class="hint">Each opens its form, where you pick the recovery point.</p>{{template "restore-choices" .}}</section>{{end}}{{end}}{{end}}
 
 {{/* The points someone else makes of the data set, as the platform observes them, and what they are not. */}}
-{{define "dataset-external"}}{{$x := .ExternalPoints}}<section class="card" id="external-points" aria-labelledby="external-title"><h2 id="external-title">External points</h2>
+{{define "dataset-external"}}{{$d := .Record}}{{$x := $d.ExternalPoints}}<section class="card" id="external-points" aria-labelledby="external-title"><h2 id="external-title">External points</h2>
 <p class="note"><strong>Not locked.</strong> Someone else makes these points, such as the store's provider: whoever administers their maker can delete them, and they lie where the store lies. The platform observes them, holds no copy of them and counts them as no backup.</p>
 {{with $x}}<dl class="kv">
 <dt>Listed by</dt><dd>{{if .Policy}}policy <code>{{.Policy}}</code>{{with .ResourceID}}, as resource <code>{{.}}</code>{{end}}{{else if .Source}}the age reader: {{.Source}}{{else}}<span class="gap-inline">No policy or source names it</span>{{end}}</dd>
-<dt>Points</dt><dd>{{if .LastListed}}{{.Points}}{{with $.ExternalSize}}<small class="reason">{{.}} as their maker reports it; they count toward no quota</small>{{end}}{{else}}<span class="gap-inline">Not listed yet</span>{{end}}</dd>
+<dt>Points</dt><dd>{{if .LastListed}}{{.Points}}{{with $d.ExternalSize}}<small class="reason">{{.}} as their maker reports it; they count toward no quota</small>{{end}}{{else}}<span class="gap-inline">Not listed yet</span>{{end}}</dd>
 <dt>Newest</dt><dd>{{with .Newest}}{{template "when" .}}{{else}}<span class="gap-inline">None</span>{{end}}</dd>
 {{with .Oldest}}<dt>Oldest</dt><dd>{{template "when" .}}</dd>{{end}}
-<dt>Made</dt><dd>{{with $.ExternalEvery}}{{.}}{{if $x.Every}}<small class="reason">the maker's own schedule, which the platform reads and never sets{{with $.ExternalRetention}}; it keeps a point for {{.}}{{end}}</small>{{else}}<small class="reason">as the data set expects</small>{{end}}{{else}}<span class="gap-inline">Their maker reports no schedule</span>{{end}}{{if .ScheduleDisabled}} {{template "status" (pill "warn" "Switched off")}}{{end}}</dd>
+<dt>Made</dt><dd>{{with $d.ExternalEvery}}{{.}}{{if $x.Every}}<small class="reason">the maker's own schedule, which the platform reads and never sets{{with $d.ExternalRetention}}; it keeps a point for {{.}}{{end}}</small>{{else}}<small class="reason">as the data set expects</small>{{end}}{{else}}<span class="gap-inline">Their maker reports no schedule</span>{{end}}{{if .ScheduleDisabled}} {{template "status" (pill "warn" "Switched off")}}{{end}}</dd>
 {{with .Location}}<dt>Where</dt><dd>{{.}}</dd>{{end}}
 {{if .RemovedEarly}}<dt>Removed early</dt><dd>{{template "status" (pill "warn" (print .RemovedEarly))}}<small class="reason">left the listing before the time their maker said they expire</small></dd>{{end}}
 <dt>Last listed</dt><dd>{{with .LastListed}}{{template "ago" .}}{{else}}<span class="gap-inline">Never</span>{{end}}{{with .ListError}}<p class="refused warn tone-text">The newest listing failed: {{.}}</p>{{end}}</dd>
@@ -80,19 +80,19 @@
 <td data-label="Reachable">{{with .PublicSince}}{{template "status" (pill "warn" "Not shown private")}}<small class="reason">since {{template "when" .}}</small>{{else}}only privately{{end}}</td>
 <td data-label="Why it is still there">{{with .Unreleased}}{{.}}{{else}}its restore has not dealt with it yet{{end}}</td></tr>
 {{end}}</tbody></table></div>{{end}}
-{{end}}{{template "dataset-finished" (dict "Restores" (newestFirst .Finished) "External" true "Runs" .RunHrefs)}}</section>{{end}}
+{{end}}{{template "dataset-finished" .}}</section>{{end}}
 
 {{/* The newest finished restores of the data set, from the records its status keeps after their Restores are gone:
      in the card of an External data set's points, and as a card of its own below a Sealed one's. */}}
-{{define "dataset-finished"}}{{if .Restores}}{{if .External}}<h3 id="finished-restores">Restores of these points</h3>{{else}}<section class="card" id="finished-restores" aria-labelledby="finished-title"><h2 id="finished-title">Finished restores</h2>{{end}}
+{{define "dataset-finished"}}{{$d := .Record}}{{with .FinishedShown}}{{if $d.External}}<h3 id="finished-restores">Restores of these points</h3>{{else}}<section class="card" id="finished-restores" aria-labelledby="finished-title"><h2 id="finished-title">Finished restores</h2>{{end}}
 <p class="hint">The newest finished restore tests and restores, kept here after their Restores are deleted; the platform's journal keeps every record.</p>
-<div class="table-wrap"><table class="records"><thead><tr><th scope="col">Finished</th><th scope="col">Restore</th><th scope="col">Asked by</th><th scope="col">Point</th><th scope="col">Outcome</th><th scope="col">Took</th>{{if .External}}<th scope="col">Copy</th>{{else}}<th scope="col">Data age</th>{{end}}</tr></thead><tbody>
-{{range $r := .Restores}}<tr class="record-row"><th scope="row">{{with .Finished}}{{template "when" .}}{{else}}<span class="muted">Not recorded</span>{{end}}</th>{{$run := ""}}{{with $.Runs}}{{$run = index . $r.Restore}}{{end}}<td data-label="Restore">{{if $run}}<a href="{{$run}}"><code>{{$r.Restore}}</code></a>{{else}}<code>{{$r.Restore}}</code>{{end}}<small class="reason">{{if eq .Mode "beside"}}separate copy{{with .Copy}}{{if not $.External}} <code>{{.}}</code>{{end}}{{end}}{{else if eq .Mode "into"}}restore into a store{{else}}restore test{{end}}</small></td>
+<div class="table-wrap"><table class="records"><thead><tr><th scope="col">Finished</th><th scope="col">Restore</th><th scope="col">Asked by</th><th scope="col">Point</th><th scope="col">Outcome</th><th scope="col">Took</th>{{if $d.External}}<th scope="col">Copy</th>{{else}}<th scope="col">Data age</th>{{end}}</tr></thead><tbody>
+{{range $r := .}}<tr class="record-row"><th scope="row">{{with .Finished}}{{template "when" .}}{{else}}<span class="muted">Not recorded</span>{{end}}</th>{{$run := ""}}{{with $d.RunHrefs}}{{$run = index . $r.Restore}}{{end}}<td data-label="Restore">{{if $run}}<a href="{{$run}}"><code>{{$r.Restore}}</code></a>{{else}}<code>{{$r.Restore}}</code>{{end}}<small class="reason">{{if eq .Mode "beside"}}separate copy{{with .Copy}}{{if not $d.External}} <code>{{.}}</code>{{end}}{{end}}{{else if eq .Mode "into"}}restore into a store{{else}}restore test{{end}}</small></td>
 <td data-label="Asked by">{{with .RequestedBy}}{{.}}{{else}}a tier's rule{{end}}{{with .Reason}}<small class="reason">{{.}}</small>{{end}}</td><td data-label="Point"><code>{{.Point}}</code></td>
 <td data-label="Outcome">{{template "status" (status (finishedWord .))}}</td>
 <td data-label="Took">{{with .Seconds}}{{seconds .}}{{else}}<span class="muted">Not recorded</span>{{end}}</td>
-{{if $.External}}<td data-label="Copy">{{if .Unreleased}}{{template "status" (pill "warn" "Not released")}}<small class="reason">{{.Unreleased}}</small>{{else if .Released}}removed{{else if .Copy}}<code>{{.Copy}}</code> stays at the points' maker{{else}}none made{{end}}{{with .ExposedSeconds}}<small class="reason">{{exposure .}}</small>{{end}}</td>{{else}}<td data-label="Data age" class="nowrap">{{with .DataAgeSeconds}}{{seconds .}}{{else}}<span class="muted">Not recorded</span>{{end}}</td>{{end}}</tr>
-{{end}}</tbody></table></div>{{template "show-more" .More}}{{if not .External}}</section>{{end}}{{end}}{{end}}
+{{if $d.External}}<td data-label="Copy">{{if .Unreleased}}{{template "status" (pill "warn" "Not released")}}<small class="reason">{{.Unreleased}}</small>{{else if .Released}}removed{{else if .Copy}}<code>{{.Copy}}</code> stays at the points' maker{{else}}none made{{end}}{{with .ExposedSeconds}}<small class="reason">{{exposure .}}</small>{{end}}</td>{{else}}<td data-label="Data age" class="nowrap">{{with .DataAgeSeconds}}{{seconds .}}{{else}}<span class="muted">Not recorded</span>{{end}}</td>{{end}}</tr>
+{{end}}</tbody></table></div>{{template "show-more" $.FinishedMore}}{{if not $d.External}}</section>{{end}}{{end}}{{end}}
 
 {{/* What the repositories hold of the data set, per site and repository, and the storage quotas that apply to it with
      the one that binds. */}}

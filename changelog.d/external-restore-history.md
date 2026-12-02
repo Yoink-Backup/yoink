@@ -1,0 +1,1 @@
+- External data sets show their three newest finished restores in the summary, with a link to the full retained history.
