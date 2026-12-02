@@ -37,6 +37,10 @@ cluster-scoped, so every plan can name them.
 - **Record.** An action with an undo writes, before its first change, what it is about to change and the values
   before to `/work/record.json`. Its `undo` reads that record, so an undo after an interruption takes back exactly what
   happened.
+- **Parameters.** A parameter whose script takes only some values names them in `enum` (for a list, each item's), so
+  `switchover plan` refuses another value before the run. An action that waits on a condition of a resource names
+  the two parameters in `waits: {resource: <parameter>, condition: <parameter>}`, so the review refuses a condition
+  the kind never sets (docs/switchover.md "Review a plan").
 - **Owners.** No action patches a live object that a configuration manager would revert. A change to something an
   owner manages goes through the owner: a commit and a wait, or the owner's documented pause.
 

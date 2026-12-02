@@ -22,6 +22,7 @@ spec:
     failOn:
       type: list
       default: []
+      enum: [pendingPrune, outOfSync]
       description: "pendingPrune fails when an Application would prune a resource, outOfSync when one reports OutOfSync"
     exceptNamespaces: {type: list, default: [], description: Destination namespaces whose Applications are not awaited (held)}
     timeout: {type: string, default: 10m}

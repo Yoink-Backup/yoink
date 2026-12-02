@@ -4,7 +4,8 @@
 // action's parameters as a procedure step's are, and the container under the platform's security context
 // (containertest). Loading checks every object against its generated CRD (schema and rules) and decodes it strictly
 // into the API's types; Validate checks what the switchover checks of an action before it runs one: its runtime is
-// declared beside it and its arguments name only declared parameters.
+// declared beside it, its arguments name only declared parameters, its defaults are values it takes and its waits
+// names its parameters.
 package actiontest
 
 import (
@@ -26,6 +27,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/containertest"
 	"github.com/Yoink-Backup/yoink/internal/coordinator"
 	"github.com/Yoink-Backup/yoink/internal/replay"
+	"github.com/Yoink-Backup/yoink/internal/switchover"
 )
 
 // Group is the API group and version of the switchover's resources.
@@ -234,6 +236,9 @@ func (s *Set) Validate(t *testing.T, formats ...string) {
 			if !slices.Contains(known, decl.FormatRef) {
 				t.Errorf("%s: binding %s has the unknown format %s", name, b, decl.FormatRef)
 			}
+		}
+		for _, problem := range switchover.ActionProblems(&v1alpha2.SwitchoverAction{Spec: a}) {
+			t.Errorf("%s: %s", name, problem)
 		}
 		if !slices.ContainsFunc(a.Outputs, func(o v1alpha2.SwitchoverActionOutput) bool { return o.Path == "/work/out/summary.json" }) {
 			t.Errorf("%s declares no output of its summary, /work/out/summary.json", name)

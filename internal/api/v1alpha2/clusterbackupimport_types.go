@@ -12,6 +12,7 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Cluster,path=clusterbackupimports,singular=clusterbackupimport
+// +kubebuilder:metadata:annotations="backup.yoink-backup.org/condition-types=Ready"
 // +kubebuilder:subresource:status
 // +kubebuilder:printcolumn:name="Source",type=string,JSONPath=`.spec.sourceCluster`
 // +kubebuilder:printcolumn:name="Expires",type=string,JSONPath=`.spec.expires`

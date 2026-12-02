@@ -70,9 +70,11 @@ spec:
         - name: datasets-registered
           type: action
           actionRef: wait-condition
+          # a DataSet reports its registration in status.enrollment, not as a condition
           with:
-            resources: [datasets.backup.yoink-backup.org/shop/orders, datasets.backup.yoink-backup.org/shop/images]
-            condition: Registered
+            resource: backup.yoink-backup.org/datasets
+            resources: [shop/orders, shop/images]
+            field: status.enrollment.state=Registered
           bind: {api: targetApi}
           network: default
     restore:
@@ -133,7 +135,7 @@ spec:
         - name: first-backups
           type: action
           actionRef: wait-condition
-          with: {resources: [datasets.backup.yoink-backup.org/shop/orders], condition: Protected, timeout: 90m}
+          with: {resource: backup.yoink-backup.org/datasets, resources: [shop/orders], field: status.lastBackup.phase=Succeeded, timeout: 90m}
           bind: {api: targetApi}
           network: default
     rollback:

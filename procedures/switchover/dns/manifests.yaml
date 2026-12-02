@@ -22,7 +22,7 @@ spec:
   runtimeRef: {kind: ClusterBackupRuntime, name: switchover-dns}
   parameters:
     name: {type: string}
-    type: {type: string, default: A}
+    type: {type: string, default: A, enum: [A, AAAA, CNAME, TXT]}
     expect: {type: list, description: The values every resolver must answer}
     resolvers: {type: list, description: "<address>[:<port>] of each resolver to ask"}
     timeout: {type: string, default: 10m}
@@ -52,7 +52,7 @@ spec:
     server: {type: string, description: "<address>[:<port>] of the zone's primary"}
     zone: {type: string}
     name: {type: string}
-    type: {type: string, default: CNAME}
+    type: {type: string, default: CNAME, enum: [A, AAAA, CNAME, TXT]}
     value: {type: string}
     ttl: {type: string, default: "300"}
   bindings:

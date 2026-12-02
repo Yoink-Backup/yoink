@@ -145,6 +145,9 @@ func validateStep(b *Bundle, ref StepRef, s v1alpha2.SwitchoverPlanStep, binding
 		if _, ok := b.Runtimes[action.Spec.RuntimeRef.Name]; !ok {
 			add("action %s runs in ClusterBackupRuntime %s, which the files do not declare", action.Name, action.Spec.RuntimeRef.Name)
 		}
+		for _, problem := range ActionProblems(action) {
+			add("action %s: %s", action.Name, problem)
+		}
 		for _, name := range sortedKeys(s.With) {
 			param, ok := action.Spec.Parameters[name]
 			if !ok {
@@ -153,6 +156,17 @@ func validateStep(b *Bundle, ref StepRef, s v1alpha2.SwitchoverPlanStep, binding
 			}
 			if !ofType(s.With[name].Raw, param.Type) {
 				add("parameter %s of action %s is a %s", name, action.Name, param.Type)
+				continue
+			}
+			if bad := notTaken(param, s.With[name].Raw); bad != "" {
+				add("parameter %s of action %s takes %s, not %s", name, action.Name, enumList(param), bad)
+			}
+		}
+		if w := action.Spec.Waits; w != nil {
+			if params, err := parameters(action, s.With); err == nil {
+				for _, problem := range b.waitProblems(&waitParams{w.Resource, w.Condition}, params) {
+					add("%s", problem)
+				}
 			}
 		}
 		for _, name := range sortedKeys(action.Spec.Parameters) {
@@ -245,4 +259,64 @@ func ofType(raw []byte, typ string) bool {
 		return typ == "object"
 	}
 	return false
+}
+
+// ActionProblems are what keeps an action from running whatever a step sets: a default that is none of its
+// parameter's enum, and a waits that names a parameter the action does not declare as a string.
+func ActionProblems(a *v1alpha2.SwitchoverAction) []string {
+	var problems []string
+	for _, name := range sortedKeys(a.Spec.Parameters) {
+		param := a.Spec.Parameters[name]
+		if len(param.Enum) > 0 && param.Type != "string" && param.Type != "list" {
+			problems = append(problems, fmt.Sprintf("parameter %s is a %s, which names no values it takes", name, param.Type))
+			continue
+		}
+		if param.Default != nil {
+			if bad := notTaken(param, param.Default.Raw); bad != "" {
+				problems = append(problems, fmt.Sprintf("the default of parameter %s is %s, which it does not take (%s)", name, bad, enumList(param)))
+			}
+		}
+	}
+	if w := a.Spec.Waits; w != nil {
+		for _, name := range []string{w.Resource, w.Condition} {
+			if p, ok := a.Spec.Parameters[name]; !ok || p.Type != "string" {
+				problems = append(problems, fmt.Sprintf("waits names %s, which is no string parameter of the action", name))
+			}
+		}
+	}
+	return problems
+}
+
+// notTaken is the first value of raw, a string or each item of a list, that is none of the parameter's enum; empty
+// when the parameter names no values or takes them all.
+func notTaken(p v1alpha2.SwitchoverActionParameter, raw []byte) string {
+	if len(p.Enum) == 0 {
+		return ""
+	}
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return ""
+	}
+	values := []any{v}
+	if list, ok := v.([]any); ok {
+		values = list
+	}
+	for _, item := range values {
+		str := scalar(item)
+		if !slices.ContainsFunc(p.Enum, func(e v1alpha2.StringUpTo512) bool { return string(e) == str }) {
+			return str
+		}
+	}
+	return ""
+}
+
+func enumList(p v1alpha2.SwitchoverActionParameter) string {
+	values := make([]string, len(p.Enum))
+	for i, e := range p.Enum {
+		values[i] = string(e)
+	}
+	if len(values) < 2 {
+		return strings.Join(values, "")
+	}
+	return strings.Join(values[:len(values)-1], ", ") + " or " + values[len(values)-1]
 }

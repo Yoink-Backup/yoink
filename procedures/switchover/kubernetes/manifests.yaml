@@ -47,6 +47,8 @@ spec:
     timeout: {type: string, default: 5m}
   bindings:
     api: {formatRef: kubernetes-api}
+  # switchover plan refuses a condition the resource's kind never sets, as its CRD declares
+  waits: {resource: resource, condition: condition}
   run:
     exec: [python3, /procedure/kubernetes.py, wait-condition, --credentials, /bindings/api, --resource, $(parameters.resource),
            --namespace, $(parameters.namespace), --name, $(parameters.name), --selector, $(parameters.selector),
@@ -76,7 +78,7 @@ spec:
     manifest: {type: string}
     namespace: {type: string, default: ""}
     fieldManager: {type: string, default: yoink-switchover}
-    force: {type: string, default: "false"}
+    force: {type: string, default: "false", enum: ["true", "false"]}
     refuseManaged:
       type: list
       default: [argocd.argoproj.io/tracking-id, argocd.argoproj.io/instance, kustomize.toolkit.fluxcd.io/name,
