@@ -809,9 +809,9 @@ yoink bundle --cluster staging --bucket region-a/<bundle bucket> --bucket region
 
 Every blob lies once under `blobs/sha256/<hex>`, shared by all bundles and clusters; each bundle's `bundle.json`,
 `index.json` and `oci-layout` lie under `bundles/<cluster>/<yyyymmddThhmmssZ>/`. An image goes up config and layers first
-and its manifest last, every blob before the bundle's files, so a store that holds a manifest holds its image. A run
-pulls only the images a store lacks (by their manifest) and writes a blob again when its lock ends within
-`--relock-within` (default a year), which locks the new version anew: a blob stays locked for as long as bundles name it.
+and its manifest last, every blob before the bundle's files. A run checks the manifest, config and each layer in every store.
+It pulls an image if a store lacks any of its blobs or a blob's lock ends within
+`--relock-within` (default a year). It writes each missing or expiring blob using the store’s current retention policy.
 It writes a new bundle directory only when the binary or the images changed, or when the newest bundle's own lock ends
 within that window; otherwise it keeps the newest one. An image no declared source supplies is left out and named, as
 is a required image no store holds; the run then fails after publishing the rest. It prints the bundle's `bundle.json`

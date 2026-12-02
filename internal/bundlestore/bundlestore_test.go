@@ -95,9 +95,9 @@ func TestASecondRunWritesOnlyWhatChangedAndRelocksWhatIsAboutToBeUnlocked(t *tes
 	if _, _, err := bundlestore.Publish(t.Context(), dir, b, b.Images, s.stores, s.now, 365*24*time.Hour, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
-	fresh, err := bundlestore.ImageFresh(t.Context(), s.stores, b.Images[0].Digest, s.now, 365*24*time.Hour)
-	if err != nil || !fresh {
-		t.Fatalf("ImageFresh after publish = %v, %v", fresh, err)
+	fresh, err := bundlestore.FreshImage(t.Context(), s.stores, b.Images[0].Digest, "linux/amd64", "", s.now, 365*24*time.Hour)
+	if err != nil || fresh == nil {
+		t.Fatalf("FreshImage after publish = %v, %v", fresh, err)
 	}
 	// an hour later nothing changed: nothing goes up, and the newest bundle stays the one
 	later := s.now.Add(time.Hour)
@@ -110,7 +110,7 @@ func TestASecondRunWritesOnlyWhatChangedAndRelocksWhatIsAboutToBeUnlocked(t *tes
 	}
 	// 400 days on, the image's lock ends within the relock window: it is no longer fresh, and its blobs go up again
 	far := s.now.AddDate(0, 0, 400)
-	if fresh, _ := bundlestore.ImageFresh(t.Context(), s.stores, b.Images[0].Digest, far, 365*24*time.Hour); fresh {
+	if fresh, _ := bundlestore.FreshImage(t.Context(), s.stores, b.Images[0].Digest, "linux/amd64", "", far, 365*24*time.Hour); fresh != nil {
 		t.Fatal("an image locked for less than the relock window counted as fresh")
 	}
 	s.srv.Now = func() time.Time { return far }
@@ -124,15 +124,51 @@ func TestASecondRunWritesOnlyWhatChangedAndRelocksWhatIsAboutToBeUnlocked(t *tes
 	}
 }
 
+func TestFreshImageChecksSharedBlobsInEveryStore(t *testing.T) {
+	s := setup(t)
+	dir, b := assemble(t, s.now, "shared layer")
+	blobs, err := runtimebundle.ImageBlobs(t.Context(), dir, b.Images[0].Digest, "linux/amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A layer uploaded with an earlier bundle at one site can expire long before a newer manifest.
+	layer := blobs[1]
+	key := bundlestore.BlobKey(layer.Digest)
+	s.srv.Store("bundles-b", key, []byte("shared layer"), s.now.AddDate(-1, 0, 0), &s3test.Object{LockMode: "COMPLIANCE", LockUntil: s.now.Add(48 * time.Hour)})
+	publish := func(now time.Time) {
+		t.Helper()
+		if _, _, err := bundlestore.Publish(t.Context(), dir, b, b.Images, s.stores, now, 24*time.Hour, &bytes.Buffer{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publish(s.now)
+	later := s.now.Add(36 * time.Hour)
+	fresh, err := bundlestore.FreshImage(t.Context(), s.stores, b.Images[0].Digest, "linux/amd64", "", later, 24*time.Hour)
+	if err != nil || fresh != nil {
+		t.Fatalf("shared layer nearing expiry: entry=%v, err=%v", fresh, err)
+	}
+	s.srv.Now = func() time.Time { return later }
+	publish(later)
+	fresh, err = bundlestore.FreshImage(t.Context(), s.stores, b.Images[0].Digest, "linux/amd64", "", later, 24*time.Hour)
+	if err != nil || fresh == nil {
+		t.Fatalf("relocked layer: entry=%v, err=%v", fresh, err)
+	}
+	s.srv.Delete("bundles-a", bundlestore.BlobKey(blobs[0].Digest))
+	fresh, err = bundlestore.FreshImage(t.Context(), s.stores, b.Images[0].Digest, "linux/amd64", "", time.Time{}, 0)
+	if err != nil || fresh != nil {
+		t.Fatalf("config missing from one site: entry=%v, err=%v", fresh, err)
+	}
+}
+
 func TestAStoredImageIsNamedFromItsManifestWithoutPullingIt(t *testing.T) {
 	s := setup(t)
 	dir, b := assemble(t, s.now, "layer a")
 	if _, _, err := bundlestore.Publish(t.Context(), dir, b, b.Images, s.stores, s.now, time.Hour, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := bundlestore.StoredImage(t.Context(), s.stores[0], b.Images[0].Digest, "linux/amd64", "registry.example/library/tool")
-	if err != nil || got != b.Images[0] {
-		t.Fatalf("StoredImage = %+v, %v; want %+v", got, err, b.Images[0])
+	got, err := bundlestore.FreshImage(t.Context(), s.stores, b.Images[0].Digest, "linux/amd64", "registry.example/library/tool", s.now, time.Hour)
+	if err != nil || got == nil || *got != b.Images[0] {
+		t.Fatalf("FreshImage = %+v, %v; want %+v", got, err, b.Images[0])
 	}
 }
 
