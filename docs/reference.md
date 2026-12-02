@@ -1068,7 +1068,9 @@ generated credentials, as a Restore's target Pod has them. A service that mounts
 `--config-map <name>=<dir>` or `--secret <name>=<dir>`, a directory with one file per key. To restore into an existing
 endpoint instead, name every binding of the profile: `--bind <binding>=<file>` for a connection binding, a file of the
 binding's keys as `KEY=value` lines, or `KEY=@<file>` for a value of several lines such as a certificate (the keys its
-binding format maps to variables, never the variables themselves),
+binding format maps to variables, never the variables themselves), or a directory with one file per key, the forms
+`switchover run --bind` takes; a Kubernetes API binding (`kubernetes-api`) may be a kubeconfig with an exec plugin, which
+the steps receive as a token valid now and renewed while they run ([API bindings](switchover.md#api-bindings)),
 and `--value <binding>=<value>` for a scalar one; `--network <name>` names the engine network that reaches it. The
 replay then starts no service.
 

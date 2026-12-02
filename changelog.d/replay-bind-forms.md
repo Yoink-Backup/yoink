@@ -1,0 +1,1 @@
+- `yoink --offline replay --bind` takes a binding in the forms `switchover run --bind` takes: a directory of key files beside a file of `KEY=value` lines, and for a Kubernetes API binding a kubeconfig whose exec plugin's token the steps receive as the static keys and have renewed while they run.

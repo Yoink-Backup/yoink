@@ -254,6 +254,9 @@ func readKeys(path string) (map[string][]byte, error) {
 			if !ok || k == "" {
 				return nil, fmt.Errorf("%s, line %d is no KEY=value", path, i+1)
 			}
+			if _, taken := out[k]; taken {
+				return nil, fmt.Errorf("%s, line %d names %s again", path, i+1, k)
+			}
 			if file, ok := strings.CutPrefix(v, "@"); ok {
 				if !filepath.IsAbs(file) {
 					file = filepath.Join(filepath.Dir(path), file)
@@ -505,27 +508,20 @@ func reachable(ctx context.Context, src bindingSource) bool {
 }
 
 // StepKeys are a plan binding's keys as a step receives them, and how the run renews them while the step runs (nil
-// when they do not change): a binding of the format kubernetes-api given as a kubeconfig becomes the keys server,
-// ca.crt, token and expires with a token valid now, which renew hands write again each time the token changes
-// (kubeapi.StepKeys and kubeapi.Keep); any other binding is its keys as they are.
+// when they do not change): kubeapi.ForStep with the plan binding's format, so that a Kubernetes API binding given as
+// a kubeconfig becomes the keys server, ca.crt, token and expires with a token valid now.
 func (e *Engine) StepKeys(ctx context.Context, name string) (map[string]string, func(context.Context, func(map[string]string) error), error) {
 	keys, err := e.Keys(name)
 	if err != nil {
 		return nil, nil, err
 	}
-	api := slices.ContainsFunc(e.o.Bundle.Plan.Spec.Bindings, func(b v1alpha2.SwitchoverPlanBinding) bool {
-		return b.Name == name && b.FormatRef == kubeapi.Format
-	})
-	if !api || !kubeapi.Refreshing(keys) {
-		return keys, nil, nil
+	format := ""
+	for _, b := range e.o.Bundle.Plan.Spec.Bindings {
+		if b.Name == name {
+			format = b.FormatRef
+		}
 	}
-	step, err := kubeapi.StepKeys(ctx, keys)
-	if err != nil {
-		return nil, nil, err
-	}
-	return step, func(ctx context.Context, write func(map[string]string) error) {
-		kubeapi.Keep(ctx, keys, e.o.Err, write)
-	}, nil
+	return kubeapi.ForStep(ctx, format, keys, e.o.Err)
 }
 
 // keep runs renew (none when nil) with write while a step runs, until the returned stop, which waits for it to end.

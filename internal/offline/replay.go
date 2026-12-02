@@ -17,6 +17,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/flagset"
 	"github.com/Yoink-Backup/yoink/internal/replay"
 	"github.com/Yoink-Backup/yoink/internal/runtimebundle"
+	"github.com/Yoink-Backup/yoink/internal/switchover"
 )
 
 // pairs is a repeatable name=value flag.
@@ -50,7 +51,7 @@ func (e *Env) replayPoint(ctx context.Context, args []string) error {
 	engine := fs.String("engine", "", "podman or docker; by default podman, else docker, on PATH")
 	worker := fs.String("worker", "", "the Linux yoink program the steps run; by default this one, on Linux")
 	bindFiles, values, configMaps, secrets := pairs{}, pairs{}, pairs{}, pairs{}
-	fs.Var(bindFiles, "bind", "<binding>=<file of KEY=value lines>: a binding's keys, for an existing target or a prepare step (repeatable)")
+	fs.Var(bindFiles, "bind", "<binding>=<directory of key files, or file of KEY=value lines>: a binding's keys, for an existing target or a prepare step, a Kubernetes API's also as a kubeconfig (repeatable)")
 	fs.Var(values, "value", "<binding>=<value>: a target profile's scalar binding of an existing target (repeatable)")
 	fs.Var(configMaps, "config-map", "<name>=<dir>: the files of a ConfigMap a recovery service mounts (repeatable)")
 	fs.Var(secrets, "secret", "<name>=<dir>: the files of a Secret a recovery service mounts (repeatable)")
@@ -84,10 +85,8 @@ func (e *Env) replayPoint(ctx context.Context, args []string) error {
 	if opts.Worker, err = e.stepProgram(runtime.GOOS, opts.Worker, bundles, *in); err != nil {
 		return err
 	}
-	for name, file := range bindFiles {
-		if opts.Bindings[name], err = readKeys(file); err != nil {
-			return fmt.Errorf("--bind %s: %w", name, err)
-		}
+	if opts.Bindings, err = bindingKeys(bindFiles); err != nil {
+		return err
 	}
 	for _, dirs := range []pairs{configMaps, secrets} {
 		for name, dir := range dirs {
@@ -176,39 +175,19 @@ func copyBlob(bundle string, f runtimebundle.BundleFile, dir string) (string, er
 	return path, nil
 }
 
-// readKeys reads a binding's keys: KEY=value lines, or KEY=@<file> for a value that is a file's contents (a
-// certificate of several lines), relative to the keys' file; blank lines and lines starting with # are left out.
-func readKeys(path string) (map[string]string, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
+// bindingKeys are the keys of the --bind bindings, in the forms switchover run --bind takes (switchover.ReadKeys): a
+// directory of key files, the static form or a kubeconfig, or a file of KEY=value lines (KEY=@<file> for a value
+// that is a file's contents).
+func bindingKeys(binds pairs) (map[string]map[string]string, error) {
+	out := map[string]map[string]string{}
+	for name, path := range binds {
+		keys, err := switchover.ReadKeys(path)
+		if err != nil {
+			return nil, fmt.Errorf("--bind %s: %w", name, err)
+		}
+		out[name] = keys
 	}
-	keys := map[string]string{}
-	for i, line := range strings.Split(string(raw), "\n") {
-		line = strings.TrimRight(line, "\r")
-		if strings.TrimSpace(line) == "" || strings.HasPrefix(strings.TrimSpace(line), "#") {
-			continue
-		}
-		k, v, ok := strings.Cut(line, "=")
-		if !ok || k == "" {
-			return nil, fmt.Errorf("line %d is no KEY=value", i+1)
-		}
-		if _, taken := keys[k]; taken {
-			return nil, fmt.Errorf("line %d names %s again", i+1, k)
-		}
-		if file, ok := strings.CutPrefix(v, "@"); ok {
-			if !filepath.IsAbs(file) {
-				file = filepath.Join(filepath.Dir(path), file)
-			}
-			content, err := os.ReadFile(file)
-			if err != nil {
-				return nil, fmt.Errorf("line %d: %w", i+1, err)
-			}
-			v = string(content)
-		}
-		keys[k] = v
-	}
-	return keys, nil
+	return out, nil
 }
 
 // parameterValues are the --set values: each a JSON list of strings, the shape a procedure's parameters have.
