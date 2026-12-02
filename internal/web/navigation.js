@@ -101,26 +101,49 @@
   const toggle = document.querySelector(".menu-toggle");
   const drawer = document.getElementById("sidebar");
   const backdrop = document.querySelector(".drawer-backdrop");
-  if (toggle && drawer && backdrop) {
+  const closeButton = drawer?.querySelector(".drawer-close");
+  if (toggle && drawer && backdrop && closeButton) {
+    const background = document.querySelectorAll(".skip, .scopebar, main");
     toggle.hidden = false;
     const open = () => toggle.getAttribute("aria-expanded") === "true";
     const show = expanded => {
       toggle.setAttribute("aria-expanded", String(expanded));
       drawer.classList.toggle("open", expanded);
-      backdrop.hidden = !expanded;
+      backdrop.hidden = closeButton.hidden = !expanded;
+      for (const element of background) element.inert = expanded;
+      if (expanded) {
+        drawer.setAttribute("role", "dialog");
+        drawer.setAttribute("aria-label", "Menu");
+        drawer.setAttribute("aria-modal", "true");
+      } else {
+        for (const attribute of ["role", "aria-label", "aria-modal"]) drawer.removeAttribute(attribute);
+      }
       document.documentElement.classList.toggle("drawer-open", expanded);
     };
     toggle.addEventListener("click", () => {
       show(!open());
       if (open()) drawer.querySelector("nav a")?.focus();
     });
-    document.addEventListener("keydown", event => {
-      if (event.key !== "Escape" || !open()) return;
+    const dismiss = () => {
       show(false);
       toggle.focus();
+    };
+    drawer.addEventListener("keydown", event => {
+      if (!open()) return;
+      if (event.key === "Escape") {
+        dismiss();
+      } else if (event.key === "Tab") {
+        const controls = drawer.querySelectorAll("a[href], button");
+        const first = controls[0], last = controls[controls.length - 1];
+        if (event.target === (event.shiftKey ? first : last)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        }
+      }
     });
-    backdrop.addEventListener("click", () => show(false));
-    drawer.addEventListener("click", event => { if (event.target.closest("a")) show(false); });
+    closeButton.addEventListener("click", dismiss);
+    backdrop.addEventListener("click", dismiss);
+    drawer.addEventListener("click", event => { if (open() && event.target.closest("a")) dismiss(); });
     // a window widened past the drawer's width has no drawer to keep open
     matchMedia("(min-width: 860px)").addEventListener("change", event => { if (event.matches) show(false); });
   }

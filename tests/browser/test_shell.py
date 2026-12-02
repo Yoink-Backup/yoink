@@ -174,6 +174,33 @@ def test_below_860_px_the_sidebar_is_a_drawer(browser: Browser, console: Console
     context.close()
 
 
+def test_open_drawer_keeps_the_background_out_of_keyboard_navigation(phone: Page) -> None:
+    phone.goto("/?cluster=east")
+    toggle = phone.get_by_role("button", name="Menu", exact=True)
+    toggle.click()
+    drawer = phone.locator("#sidebar")
+    drawer.get_by_role("link").last.focus()
+    phone.keyboard.press("Tab")
+    expect(drawer.get_by_role("link").first).to_be_focused()
+    phone.keyboard.press("Shift+Tab")
+    expect(drawer.get_by_role("link").last).to_be_focused()
+    main = phone.locator("main")
+    main.focus()
+    expect(drawer.get_by_role("link").last).to_be_focused()
+    drawer.get_by_role("button", name="Close menu").click()
+    expect(toggle).to_be_focused()
+    expect(phone.get_by_role("main")).to_be_visible()
+    toggle.click()
+    phone.locator(".drawer-backdrop").click(position={"x": 350, "y": 120})
+    expect(toggle).to_be_focused()
+    toggle.click()
+    phone.set_viewport_size({"width": 1000, "height": 900})
+    expect(main).to_have_js_property("inert", False)
+    main.focus()
+    expect(main).to_be_focused()
+    expect(drawer.get_by_role("button", name="Close menu")).to_be_hidden()
+
+
 def test_at_860_px_the_sidebar_is_fixed(browser: Browser, console: Console) -> None:
     context = open_context(browser, console, OPERATOR, 860, 900)
     view = context.new_page()
