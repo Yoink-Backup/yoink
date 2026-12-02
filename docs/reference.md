@@ -1948,7 +1948,10 @@ a rollout's health check can require a recent pass.
   omits fails here, as does a deployed command that does not validate its line. Every file a
   command reads at start (`serve.DeploymentFiles`, such as the copier's and the reader's `platform.json`) must come from
   a ConfigMap or Secret of the render through the container's mounts and pass the check the command runs on it, which
-  also gets the whole render, for a check that reads what else the deployment declares. It
+  also gets the whole render, for a check that reads what else the deployment declares. The render's ExternalPointPolicies
+  and their ClusterBackupProcedures then run through the coordinator's own checks of every step of every action, with
+  the values the action gives it (the policy's source, a point's and the copy's declared outputs), as the coordinator
+  runs them when it builds each Job: a step it would refuse fails the render, named by policy, action and step. It
   prints a line per container that fits and fails with every one that does not, so a deployment that runs it with the
   binary of exactly the image it pins learns of a chart that does not fit before it deploys.
 

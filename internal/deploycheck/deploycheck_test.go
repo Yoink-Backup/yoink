@@ -204,3 +204,24 @@ func TestACommandLineTheBuildRefusesAtStartFails(t *testing.T) {
 		t.Fatalf("validated %q, want the expanded line %q", validated[len(validated)-1], want)
 	}
 }
+
+// The build checks what a render declares for it beside its containers, such as its procedures and policies: what the
+// build would refuse when it reads them fails the render, and each object the check passes is a line.
+func TestTheBuildsDeclarationsCheckRunsOnTheRender(t *testing.T) {
+	declared := `apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ExternalPointPolicy
+metadata: {name: snapshots}
+spec: {procedureRef: {kind: ClusterBackupProcedure, name: snapshots}}`
+	p := program()
+	var seen []string
+	p.Declarations = func(objects []map[string]any) error {
+		for _, o := range objects {
+			seen = append(seen, o["kind"].(string))
+		}
+		return errors.New("ExternalPointPolicy snapshots: list step 2: a list step reads only $(source.<name>)")
+	}
+	_, err := Check(strings.NewReader(render(`copier, --config=/etc/yoink/platform.json`, `{"cluster":"a"}`, declared, "", "null")), image, p)
+	if err == nil || !strings.Contains(err.Error(), "the render's declarations: ExternalPointPolicy snapshots: list step 2") || !slices.Contains(seen, "ExternalPointPolicy") {
+		t.Fatalf("the declarations' check: %v (%v)", err, seen)
+	}
+}

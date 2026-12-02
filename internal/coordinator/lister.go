@@ -518,29 +518,32 @@ func (l *Lister) build(ctx context.Context, policy *unstructured.Unstructured, s
 	return l.job(ctx, externalJob{
 		Name: name, Labels: map[string]string{LabelExternalPolicy: policy.GetName(), api.Key("component"): "list"},
 		Action: "list", Steps: proc.Actions.List, Runtime: proc.RuntimeRef, Credential: credential, Command: "list-step",
-		Plan: func(_ int, step externalStep) (any, error) {
-			plan := externalpoints.StepPlan{Stdout: step.Stdout.File, Env: map[string]string{}, ForEach: step.ForEach}
-			var each string
-			if step.ForEach != nil {
-				each = step.ForEach.As
-			}
-			for _, arg := range step.Exec {
-				v, err := expandSource(arg, spec.Source, each)
-				if err != nil {
-					return nil, err
-				}
-				plan.Exec = append(plan.Exec, v)
-			}
-			for k, value := range step.Env {
-				var err error
-				if plan.Env[k], err = expandSource(value, spec.Source, each); err != nil {
-					return nil, err
-				}
-			}
-			return plan, nil
-		},
+		Plan:          func(_ int, step externalStep) (any, error) { return listStepPlan(step, spec.Source) },
 		ReportCommand: "list-report", Report: listMapping(proc, spec),
 	})
+}
+
+// listStepPlan is what a list step runs: its arguments and environment with the policy's source filled in.
+func listStepPlan(step externalStep, source map[string]string) (externalpoints.StepPlan, error) {
+	plan := externalpoints.StepPlan{Stdout: step.Stdout.File, Env: map[string]string{}, ForEach: step.ForEach}
+	var each string
+	if step.ForEach != nil {
+		each = step.ForEach.As
+	}
+	for _, arg := range step.Exec {
+		v, err := expandSource(arg, source, each)
+		if err != nil {
+			return plan, err
+		}
+		plan.Exec = append(plan.Exec, v)
+	}
+	for k, value := range step.Env {
+		var err error
+		if plan.Env[k], err = expandSource(value, source, each); err != nil {
+			return plan, err
+		}
+	}
+	return plan, nil
 }
 
 // listMapping is the procedure's mapping of the listing with the policy's allowed addresses, by which the report

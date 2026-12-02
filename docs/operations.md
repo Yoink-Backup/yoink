@@ -25,8 +25,9 @@ helm template yoink oci://ghcr.io/yoink-backup/charts/yoink --version 0.0.0-main
 yoink check-deployment --image ghcr.io/yoink-backup/yoink@sha256:<digest> rendered.yaml
 ```
 
-`check-deployment` fails on a container whose command, flags or mounted files the build does not accept, so a chart and
-an image that do not fit are caught before they run. Each image carries the roles its build needs at
+`check-deployment` fails on a container whose command, flags or mounted files the build does not accept, and on a
+policy or procedure of external points with a step the coordinator would refuse, so a chart and an image that do not
+fit are caught before they run. Each image carries the roles its build needs at
 `/permissions.yaml` (`yoink permissions` prints the same).
 
 The notebook program is the same binary: install it with `go install github.com/Yoink-Backup/yoink/cmd/yoink@<version>`,

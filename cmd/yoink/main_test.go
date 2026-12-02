@@ -220,8 +220,32 @@ func TestCheckDeploymentChecksARenderWithTheBuildsOwnChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out, errs := execute(t, "0.27.0", "check-deployment", "--image", checkedImage, file)
-	if code != 0 || out != "ok Deployment backup/backup-copier container copier: copier\n" {
+	if code != 0 || out != "ok Deployment backup/backup-copier container copier: copier\nok the render's declarations\n" {
 		t.Errorf("a fitting render: code %d, stdout %q, stderr %q", code, out, errs)
+	}
+	// a procedure of external points whose list step the coordinator refuses fails the render
+	declared := copierRender("copier, --config=/etc/yoink/platform.json, --key-dir=/k", platform) + `---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ExternalPointPolicy
+metadata: {name: snapshots}
+spec: {procedureRef: {kind: ClusterBackupProcedure, name: snapshots}, source: {project: p-1}}
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ClusterBackupProcedure
+metadata: {name: snapshots}
+spec:
+  points: External
+  actions: {list: [{exec: [cli, list, "$(copy.id)"], stdout: {file: /work/s.json}}]}
+  externalPoints: {points: {from: s.json, id: id, resource: r, createdAt: c}}
+`
+	if err := os.WriteFile(file, []byte(declared), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errs := execute(t, "0.27.0", "check-deployment", "--image", checkedImage, file); code == 0 || !strings.Contains(errs, "ExternalPointPolicy snapshots: list step 1: a list step reads only $(source.<name>)") {
+		t.Errorf("a refused list step: code %d, stderr %q", code, errs)
+	}
+	if err := os.WriteFile(file, []byte(copierRender("copier, --config=/etc/yoink/platform.json, --key-dir=/k", platform)), 0o600); err != nil {
+		t.Fatal(err)
 	}
 	for name, c := range map[string]struct{ args, platform, want string }{
 		"an unknown flag":    {"copier, --retired=1", platform, "flag provided but not defined: -retired"},

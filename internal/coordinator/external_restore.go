@@ -172,8 +172,7 @@ func (r *Runner) externalRun(ctx context.Context, ds *unstructured.Unstructured)
 // inspect reads the copy's ID (filled by its program), $(copy.name), $(point.location) and $(source.<name>).
 func guard(j *externalJob, run externalRun, location, copyName string, base externalpoints.ActionPlan) {
 	inspect := run.proc.Actions.Inspect[0]
-	scalars := sourceScalars(run.spec.Source)
-	scalars["point.location"], scalars["copy.name"] = location, copyName
+	scalars := inspectScalars(run.spec, location, copyName)
 	action := j.Action
 	j.Inspect = &inspect
 	j.Guarded = func(step externalStep) bool {
@@ -576,8 +575,7 @@ func (r *Runner) closeExternal(ctx context.Context, status *restoreStatus, run e
 		return refuse(failure.InvalidDeclaration, errors.New("the procedure's externalPoints.copy.state names no public condition, so no close can show the copy reachable only privately"))
 	}
 	name := shortName(uid, "x-close")
-	scalars := copyScalars(run.spec.Source, *x.Copy)
-	scalars["point.location"], scalars[allowedScalar] = x.Point.Location, strings.Join(allowedAddresses(run.spec), ",")
+	scalars := closeScalars(run.spec, *x.Copy, x.Point.Location)
 	_, job, err := r.externalJob(ctx, status, "close", name, func() (*batch.Job, error) {
 		if err := r.runSecretsKept(ctx, uid, run.proc.Actions.Close); err != nil {
 			return nil, err
@@ -830,6 +828,47 @@ func sourceScalars(source map[string]string) map[string]string {
 }
 
 // copyScalars are what the verify and release steps read of the copy; nothing of the point or the store.
+// restoreScalars are the values a restore step reads: the policy's source, the point, the store's resource, the
+// copy's name and the allowed addresses.
+func restoreScalars(spec listPolicy, point externalpoints.Point, resource, copyName string) map[string]string {
+	scalars := sourceScalars(spec.Source)
+	scalars["point.id"], scalars["point.location"], scalars["resource.id"], scalars["copy.name"] = point.ID, point.Location, resource, copyName
+	for k, v := range point.Outputs {
+		scalars["point.outputs."+k] = v
+	}
+	scalars[allowedScalar] = strings.Join(allowedAddresses(spec), ",")
+	return scalars
+}
+
+// inspectScalars are the values an inspect step reads: the policy's source, the point's location and the copy's name.
+func inspectScalars(spec listPolicy, location, copyName string) map[string]string {
+	scalars := sourceScalars(spec.Source)
+	scalars["point.location"], scalars["copy.name"] = location, copyName
+	return scalars
+}
+
+// closeScalars are the values a close step reads: the copy's, the point's location and the allowed addresses.
+func closeScalars(spec listPolicy, c externalpoints.Copy, location string) map[string]string {
+	scalars := copyScalars(spec.Source, c)
+	scalars["point.location"], scalars[allowedScalar] = location, strings.Join(allowedAddresses(spec), ",")
+	return scalars
+}
+
+// releaseScalars are the values a release step reads: the copy's and the point's location.
+func releaseScalars(spec listPolicy, c externalpoints.Copy, location string) map[string]string {
+	scalars := copyScalars(spec.Source, c)
+	scalars["point.location"] = location
+	return scalars
+}
+
+// verifyPlan is what a verify step runs; a verify step of external points binds the store alone.
+func verifyPlan(i int, step externalStep, scalars map[string]string, base externalpoints.ActionPlan, keep []string) (any, error) {
+	if step.Bind != "" && step.Bind != "store" {
+		return nil, fmt.Errorf("verify step %d binds %s: a verify step of external points binds the store alone", i+1, step.Bind)
+	}
+	return actionPlan(externalpoints.ActionVerify, i, step, scalars, base, keep...)
+}
+
 func copyScalars(source map[string]string, c externalpoints.Copy) map[string]string {
 	out := sourceScalars(source)
 	out["copy.id"], out["copy.name"] = c.ID, c.Name
@@ -861,14 +900,9 @@ func (r *Runner) startExternalRestore(ctx context.Context, status *restoreStatus
 		return nil
 	}
 	uid := string(restore.GetUID())
-	scalars := sourceScalars(run.spec.Source)
-	scalars["point.id"], scalars["point.location"], scalars["resource.id"], scalars["copy.name"] = point.ID, point.Location, run.resource, x.CopyName
-	for k, v := range point.Outputs {
-		scalars["point.outputs."+k] = v
-	}
+	scalars := restoreScalars(run.spec, point, run.resource, x.CopyName)
 	timeout := int(l.Deadline / time.Second)
 	mapping := copyMapping(run)
-	scalars[allowedScalar] = strings.Join(allowedAddresses(run.spec), ",")
 	base := externalpoints.ActionPlan{Copy: mapping, CopyName: x.CopyName, TimeoutSeconds: timeout}
 	_, _, err = r.externalJob(ctx, status, "restore", name, func() (*batch.Job, error) {
 		j := externalJob{
@@ -951,10 +985,7 @@ func (r *Runner) verifyJob(ctx context.Context, run externalRun, x *restoreExter
 	return l.job(ctx, externalJob{
 		Name: name, Labels: labels, Action: externalpoints.ActionVerify, Steps: run.proc.Actions.Verify, Runtime: run.proc.RuntimeRef, Command: "external-step",
 		Plan: func(i int, step externalStep) (any, error) {
-			if step.Bind != "" && step.Bind != "store" {
-				return nil, fmt.Errorf("verify step %d binds %s: a verify step of external points binds the store alone", i+1, step.Bind)
-			}
-			return actionPlan(externalpoints.ActionVerify, i, step, scalars, externalpoints.ActionPlan{CopyName: x.Copy.Name, CopyID: x.Copy.ID}, runKeeps(run)...)
+			return verifyPlan(i, step, scalars, externalpoints.ActionPlan{CopyName: x.Copy.Name, CopyID: x.Copy.ID}, runKeeps(run))
 		},
 		StepEnv: func(step externalStep) []core.EnvVar {
 			env := runSecretEnv(uid, step)
@@ -1050,8 +1081,7 @@ func (r *Runner) releaseExternal(ctx context.Context, status *restoreStatus, run
 	}
 	attempt := max(x.ReleaseAttempts, 1)
 	name := shortName(uid, fmt.Sprintf("x-release-%d", attempt))
-	scalars := copyScalars(run.spec.Source, *x.Copy)
-	scalars["point.location"] = x.Point.Location
+	scalars := releaseScalars(run.spec, *x.Copy, x.Point.Location)
 	build := func() (*batch.Job, error) {
 		base := externalpoints.ActionPlan{CopyName: x.Copy.Name, CopyID: x.Copy.ID}
 		j := externalJob{
