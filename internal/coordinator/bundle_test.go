@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	kt "k8s.io/client-go/testing"
 )
 
 type bundleEnv struct {
@@ -185,6 +187,29 @@ func TestAnEndedRunIsRecordedAndTheNextRunsOnlyOnAChangeOrWhenDue(t *testing.T) 
 	e.pass()
 	if len(e.jobs()) != 3 {
 		t.Fatalf("%d Jobs an hour after a failure, want 3", len(e.jobs()))
+	}
+}
+
+func TestBundleSummaryIsRetriedAfterAPodListError(t *testing.T) {
+	e := newBundleEnv(t)
+	e.pass()
+	want := bundlestore.NewSummary("bundles/east/20261130T120000Z/", toolDigest, 2, nil, nil)
+	e.end(e.jobs()[0], true, want)
+	unavailable := errors.New("pod list temporarily unavailable")
+	fail := true
+	e.kube.PrependReactor("list", "pods", func(kt.Action) (bool, kruntime.Object, error) {
+		return fail, nil, unavailable
+	})
+	if err := e.bundler.Pass(t.Context()); !errors.Is(err, unavailable) {
+		t.Errorf("pass during outage = %v, want the pod list error", err)
+	}
+	if s := e.state(); s.EndedAt != nil {
+		t.Errorf("marked the run ended before reading its summary")
+	}
+	fail = false
+	e.pass()
+	if s := e.state(); !s.Succeeded || s.Summary == nil || s.Summary.Digest != want.Digest || len(e.jobs()) != 1 {
+		t.Fatalf("state after retry = %+v, want the completed job's summary", s)
 	}
 }
 
