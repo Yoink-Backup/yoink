@@ -66,7 +66,7 @@ func TestExternalPointsAreObservedAndNeverProtected(t *testing.T) {
 func TestTheSummaryOfExternalPointsSaysWhatTheyAreNot(t *testing.T) {
 	display := pages(place{})
 	var out bytes.Buffer
-	if err := display.ExecuteTemplate(&out, "dataset-external", external(nil)); err != nil {
+	if err := display.ExecuteTemplate(&out, "dataset-external", dataSetPage{Record: external(nil)}); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{`id="external-points"`, "Not locked", "336", "900 GB", "region-a", "every hour", "<code>database-snapshots</code>", "<code>db-1</code>", "counts them as no backup"} {
@@ -91,7 +91,7 @@ func TestTheCardListsTheFinishedRestoresOfExternalPoints(t *testing.T) {
 		{Restore: "db-snapshots-x", Mode: "beside", RequestedBy: "alex@example.com", Reason: "the state before the upgrade", Finished: measured(time.Minute), Phase: "Failed", Point: "snap-3", Unreleased: "a copy named yoink-copy-ffffffffffff may exist"},
 	}
 	var out bytes.Buffer
-	if err := display.ExecuteTemplate(&out, "dataset-external", r); err != nil {
+	if err := display.ExecuteTemplate(&out, "dataset-external", dataSetPage{Record: r}); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{`id="finished-restores"`, "db-snapshots-test-latest-1", "a tier's rule", "alex@example.com", "the state before the upgrade", "3 min 20 s", "<code>snap-2</code>", "removed", "exposed beyond its allowed addresses for 2 min",
@@ -116,7 +116,8 @@ func TestTheSummaryListsTheFinishedRestoresOfASealedDataSet(t *testing.T) {
 		{Restore: "orders-copy", Mode: "beside", RequestedBy: "alex@example.com", Reason: "compare the rows of last week", Finished: measured(time.Minute), Phase: "Failed", Point: "sha256:bb", Copy: "orders-copy-1"},
 	}
 	var out bytes.Buffer
-	if err := display.ExecuteTemplate(&out, "dataset-finished", map[string]any{"Restores": finished, "External": false, "Runs": map[string]string{"orders-copy": "/runs/orders-copy"}}); err != nil {
+	record := dataSetRecord{DataSet: statusview.DataSet{Finished: finished}, RunHrefs: map[string]string{"orders-copy": "/runs/orders-copy"}}
+	if err := display.ExecuteTemplate(&out, "dataset-finished", dataSetPage{Record: record}); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{`<h2 id="finished-title">Finished restores</h2>`, "orders-test-latest-1", "restore test", "a tier's rule", "1 min 35 s", "3 h", "separate copy <code>orders-copy-1</code>",
@@ -141,7 +142,7 @@ func TestTheCardListsTheCopiesThatAreNotDealtWith(t *testing.T) {
 		}
 	})
 	var out bytes.Buffer
-	if err := display.ExecuteTemplate(&out, "dataset-external", r); err != nil {
+	if err := display.ExecuteTemplate(&out, "dataset-external", dataSetPage{Record: r}); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{`id="external-copies"`, "<code>yoink-copy-0a1b2c3d4e5f</code>", "Not shown private", "the restore Job ended without a report", "did not end, or still runs",
@@ -151,7 +152,42 @@ func TestTheCardListsTheCopiesThatAreNotDealtWith(t *testing.T) {
 		}
 	}
 	out.Reset()
-	if err := display.ExecuteTemplate(&out, "dataset-external", external(nil)); err != nil || strings.Contains(out.String(), `id="external-copies"`) {
+	if err := display.ExecuteTemplate(&out, "dataset-external", dataSetPage{Record: external(nil)}); err != nil || strings.Contains(out.String(), `id="external-copies"`) {
 		t.Fatalf("a data set without such a copy lists some: %v", err)
+	}
+}
+
+func TestExternalRestoreHistoryShowsTheNewestFewAndLinksToAll(t *testing.T) {
+	display := pages(place{})
+	record := external(nil)
+	for _, name := range []string{"oldest", "second", "third", "newest"} {
+		record.Finished = append(record.Finished, statusview.FinishedRestore{Restore: name, Phase: "Succeeded"})
+	}
+	for _, all := range []bool{false, true} {
+		var out bytes.Buffer
+		if err := display.ExecuteTemplate(&out, "dataset-summary", dataSetPage{Record: record, ShowAll: all}); err != nil {
+			t.Fatal(err)
+		}
+		html := out.String()
+		if strings.Contains(html, "<code>oldest</code>") != all {
+			t.Errorf("show all %v: wrong visibility for oldest restore", all)
+		}
+		names := []string{"newest", "third", "second"}
+		href := record.Page() + "?show=all#finished-restores"
+		if all {
+			names = append(names, "oldest")
+			href = record.Page() + "#finished-restores"
+		}
+		if !strings.Contains(html, `href="`+href+`"`) {
+			t.Errorf("show all %v: missing link to %s", all, href)
+		}
+		last := -1
+		for _, name := range names {
+			at := strings.Index(html, "<code>"+name+"</code>")
+			if at <= last {
+				t.Fatalf("show all %v: restore %s missing or out of order", all, name)
+			}
+			last = at
+		}
 	}
 }

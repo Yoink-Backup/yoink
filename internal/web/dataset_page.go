@@ -88,9 +88,13 @@ func newestFew[T any](items []T, few int, all bool) []T {
 
 // FinishedShown are the finished restores the summary lists, newest first: the newest few, or all of them.
 func (v dataSetPage) FinishedShown() []statusview.FinishedRestore {
-	finished := slices.Clone(v.Record.Finished)
-	slices.Reverse(finished)
-	return newestFew(finished, fewFinished, v.ShowAll)
+	finished := v.Record.Finished
+	if !v.ShowAll && len(finished) > fewFinished {
+		finished = finished[len(finished)-fewFinished:]
+	}
+	shown := slices.Clone(finished)
+	slices.Reverse(shown)
+	return shown
 }
 
 // RunsShown are the runs the Runs tab lists: the newest few, or all of them.
