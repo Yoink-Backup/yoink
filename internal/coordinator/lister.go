@@ -110,6 +110,9 @@ type listPolicy struct {
 		} `json:"restoreSecretRef"`
 		RestoreMaxAge string `json:"restoreMaxAge"`
 	} `json:"credentials"`
+	CopyAccess *struct {
+		AllowedAddresses []string `json:"allowedAddresses"`
+	} `json:"copyAccess"`
 }
 
 // externalRef names a runtime.
@@ -121,6 +124,7 @@ type externalRef struct {
 // externalStep is a step of a list, restore, verify or release action as the coordinator reads it.
 type externalStep struct {
 	Bind       string            `json:"bind"`
+	Files      map[string]string `json:"files"`
 	Exec       []string          `json:"exec"`
 	Env        map[string]string `json:"env"`
 	Resources  *api.Resources    `json:"resources"`

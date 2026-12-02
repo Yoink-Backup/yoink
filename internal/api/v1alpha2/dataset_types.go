@@ -671,6 +671,9 @@ type DataSetExternalCopy struct {
 	// +kubebuilder:validation:Format=date-time
 	// +optional
 	ExposedSince string `json:"exposedSince,omitempty"`
+	// True while the copy's access list admits only the policy's allowed addresses.
+	// +optional
+	Restricted bool `json:"restricted,omitempty"`
 	// The Restore's name.
 	// +kubebuilder:validation:MaxLength=253
 	// +required

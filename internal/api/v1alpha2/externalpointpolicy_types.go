@@ -44,6 +44,11 @@ type ExternalPointPolicySpec struct {
 	// become the steps' environment variables. A read-only key is enough for listing. No data namespace holds it.
 	// +optional
 	Credentials *ExternalPointPolicyCredentials `json:"credentials,omitempty"`
+	// Who a restore's copy may admit: a copy whose access list admits only these addresses is restricted, reachable
+	// but not exposed, and passes to verify. The restore and close steps read them as $(copy.allowedAddresses): an
+	// argument that is nothing else becomes one argument per address, anywhere else they are joined by commas.
+	// +optional
+	CopyAccess *ExternalPointPolicyCopyAccess `json:"copyAccess,omitempty"`
 	// How each store's External DataSet is named.
 	// +optional
 	DataSetName *ExternalPointPolicyDataSetName `json:"dataSetName,omitempty"`
@@ -185,6 +190,18 @@ type ExternalPointPolicySubject struct {
 	// +kubebuilder:validation:MaxLength=317
 	// +optional
 	TierAnnotation string `json:"tierAnnotation,omitempty"`
+}
+
+// ExternalPointPolicyCopyAccess names the addresses a restore's copy may admit.
+type ExternalPointPolicyCopyAccess struct {
+	// CIDRs, each at most a /24 of IPv4 or a /56 of IPv6: never every address.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=16
+	// +kubebuilder:validation:items:MaxLength=64
+	// +kubebuilder:validation:XValidation:rule=`self.all(c, isCIDR(c) && (cidr(c).ip().family() == 4 ? cidr(c).prefixLength() >= 24 : cidr(c).prefixLength() >= 56))`,message=`An allowed address is a CIDR of at most a /24 of IPv4 or a /56 of IPv6.`
+	// +listType=set
+	// +required
+	AllowedAddresses []string `json:"allowedAddresses,omitempty"`
 }
 
 // ExternalPointPolicyResource is a resource at the points' maker that no Kubernetes object stands for.

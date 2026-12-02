@@ -57,6 +57,31 @@ spec:
           spec:
             description: ExternalPointPolicySpec is what an ExternalPointPolicy declares.
             properties:
+              copyAccess:
+                description: |-
+                  Who a restore's copy may admit: a copy whose access list admits only these addresses is restricted, reachable
+                  but not exposed, and passes to verify. The restore and close steps read them as $(copy.allowedAddresses): an
+                  argument that is nothing else becomes one argument per address, anywhere else they are joined by commas.
+                properties:
+                  allowedAddresses:
+                    description: 'CIDRs, each at most a /24 of IPv4 or a /56 of IPv6:
+                      never every address.'
+                    items:
+                      maxLength: 64
+                      type: string
+                    maxItems: 16
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: set
+                    x-kubernetes-validations:
+                    - message: An allowed address is a CIDR of at most a /24 of IPv4
+                        or a /56 of IPv6.
+                      rule: 'self.all(c, isCIDR(c) && (cidr(c).ip().family() == 4
+                        ? cidr(c).prefixLength() >= 24 : cidr(c).prefixLength() >=
+                        56))'
+                required:
+                - allowedAddresses
+                type: object
               credentials:
                 description: |-
                   The credential the list steps run with: a Secret of the platform's namespace for external points, whose keys

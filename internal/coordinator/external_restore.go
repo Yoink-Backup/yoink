@@ -175,6 +175,26 @@ func runKeeps(run externalRun) []string {
 	return keep
 }
 
+// allowedAddresses are the policy's copyAccess.allowedAddresses.
+func allowedAddresses(spec listPolicy) []string {
+	if spec.CopyAccess == nil {
+		return nil
+	}
+	return spec.CopyAccess.AllowedAddresses
+}
+
+// copyMapping is the procedure's externalPoints.copy with the policy's allowed addresses, by which the steps' program
+// judges whether the copy's access list restricts it.
+func copyMapping(run externalRun) *externalpoints.CopyMapping {
+	m := *run.proc.ExternalPoints.Copy
+	if m.State != nil {
+		state := *m.State
+		state.AllowedAddresses = allowedAddresses(run.spec)
+		m.State = &state
+	}
+	return &m
+}
+
 // restoreKeeps are the values of the copy a restore step's own program fills: $(copy.id) and the outputs of the
 // copy's state.
 func restoreKeeps(m *externalpoints.CopyMapping) []string {
@@ -335,7 +355,7 @@ func (r *Runner) reconcileExternal(ctx context.Context, restore, ds *unstructure
 
 	// 3. the gate and the verify steps
 	if cause == nil && x.Copy != nil && stepState(status, "verify") != api.Succeeded {
-		if x.Copy.Public && !run.proc.ExternalPoints.AllowPublicVerify {
+		if x.Copy.Public && !x.Copy.Restricted && !run.proc.ExternalPoints.AllowPublicVerify {
 			cause = failStep(&status, "verify", failure.TargetNotIsolated, errors.New("the copy is not shown reachable only privately, so the verify steps did not start "+
 				"(the procedure's externalPoints.copy.state.public, or allowPublicVerify to accept a public copy)"), r.Now())
 		} else if len(run.proc.Actions.Verify) == 0 {
@@ -400,7 +420,11 @@ func (r *Runner) reconcileExternal(ctx context.Context, restore, ds *unstructure
 				return r.saveExternal(ctx, restore, spec, status)
 			}
 			if keep = closed; !closed && cause == nil {
-				cause = failure.Classed(failure.TargetNotIsolated, errors.New("the copy was not shown reachable only privately when the restore ended, so it is released instead of kept"))
+				why := "the copy was not shown reachable only privately when the restore ended, so it is released instead of kept"
+				if x.Copy.Restricted {
+					why = "the copy was only restricted to the policy's allowed addresses when the restore ended: a copy that is kept must be private, so it is released instead"
+				}
+				cause = failure.Classed(failure.TargetNotIsolated, errors.New(why))
 				status.outcome(metav1.ConditionFalse, string(failure.TargetNotIsolated), cause.Error(), restore.GetGeneration(), r.Now())
 			}
 		}
@@ -523,13 +547,13 @@ func (r *Runner) closeExternal(ctx context.Context, status *restoreStatus, run e
 	if err := externalpoints.CheckCopy(*x.Copy, externalpoints.CopyName(uid), run.resource, x.Point.ID); err != nil {
 		return refuse(failure.InvalidDeclaration, fmt.Errorf("the recorded copy is not this run's and is never closed: %w", err))
 	}
-	state := run.proc.ExternalPoints.Copy.State
+	state := copyMapping(run).State
 	if state == nil || state.Public == nil {
 		return refuse(failure.InvalidDeclaration, errors.New("the procedure's externalPoints.copy.state names no public condition, so no close can show the copy reachable only privately"))
 	}
 	name := shortName(uid, "x-close")
 	scalars := copyScalars(run.spec.Source, *x.Copy)
-	scalars["point.location"] = x.Point.Location
+	scalars["point.location"], scalars[allowedScalar] = x.Point.Location, strings.Join(allowedAddresses(run.spec), ",")
 	_, job, err := r.externalJob(ctx, status, "close", name, func() (*batch.Job, error) {
 		if err := r.runSecretsKept(ctx, uid, run.proc.Actions.Close); err != nil {
 			return nil, err
@@ -578,7 +602,7 @@ func (r *Runner) closeExternal(ctx context.Context, status *restoreStatus, run e
 		seconds := int64(now.Sub(since) / time.Second)
 		x.ExposedSeconds = &seconds
 	}
-	x.Copy.Public, x.Copy.PrivateSince = false, now
+	x.Copy.Public, x.Copy.Restricted, x.Copy.PrivateSince = false, false, now
 	for k, v := range report.Copy.Outputs {
 		if x.Copy.Outputs == nil {
 			x.Copy.Outputs = map[string]string{}
@@ -706,6 +730,10 @@ func (r *Runner) externalReport(ctx context.Context, job string) (externalpoints
 	return report, nil
 }
 
+// allowedScalar names the policy's allowed addresses for the copy, comma-joined, or one argument each where an
+// argument is nothing else.
+const allowedScalar = "copy.allowedAddresses"
+
 var scalar = regexp.MustCompile(`\$\(([^)]*)\)`)
 
 // expandScalars replaces every $(name) of a value with the scalar of that name. A name in keep stays as it is, for the
@@ -734,6 +762,13 @@ func actionPlan(action string, i int, step externalStep, scalars map[string]stri
 	plan.Action, plan.Step = action, fmt.Sprintf("%s-%d", action, i+1)
 	plan.Stdout, plan.Env = step.Stdout.File, map[string]string{}
 	for _, arg := range step.Exec {
+		if list, ok := scalars[allowedScalar]; ok && arg == "$("+allowedScalar+")" {
+			// the allowed addresses as an argument of their own: one argument each, as a tool takes a list
+			if list != "" {
+				plan.Exec = append(plan.Exec, strings.Split(list, ",")...)
+			}
+			continue
+		}
 		v, err := expandScalars(arg, action, scalars, keep...)
 		if err != nil {
 			return nil, err
@@ -746,6 +781,16 @@ func actionPlan(action string, i int, step externalStep, scalars map[string]stri
 			return nil, err
 		}
 		plan.Env[k] = v
+	}
+	if len(step.Files) > 0 {
+		plan.Files = map[string]string{}
+		for path, value := range step.Files {
+			v, err := expandScalars(value, action, scalars, keep...)
+			if err != nil {
+				return nil, err
+			}
+			plan.Files[path] = v
+		}
 	}
 	// only a step whose action keeps $(run.<name>) for its program gets here naming one
 	plan.RunSecrets = externalpoints.NamesRunSecrets(step.Exec, step.Env)
@@ -798,7 +843,9 @@ func (r *Runner) startExternalRestore(ctx context.Context, status *restoreStatus
 		scalars["point.outputs."+k] = v
 	}
 	timeout := int(l.Deadline / time.Second)
-	base := externalpoints.ActionPlan{Copy: run.proc.ExternalPoints.Copy, CopyName: x.CopyName, TimeoutSeconds: timeout}
+	mapping := copyMapping(run)
+	scalars[allowedScalar] = strings.Join(allowedAddresses(run.spec), ",")
+	base := externalpoints.ActionPlan{Copy: mapping, CopyName: x.CopyName, TimeoutSeconds: timeout}
 	_, _, err = r.externalJob(ctx, status, "restore", name, func() (*batch.Job, error) {
 		j := externalJob{
 			Name: name, Labels: labels, Action: externalpoints.ActionRestore, Steps: run.proc.Actions.Restore, Runtime: run.proc.RuntimeRef,
@@ -808,7 +855,7 @@ func (r *Runner) startExternalRestore(ctx context.Context, status *restoreStatus
 			},
 			StepEnv: func(step externalStep) []core.EnvVar { return runSecretEnv(uid, step) },
 			// every step is ended after its own time, within the Job's, so a step that hangs still leaves a report
-			ReportCommand: "external-report", Report: externalpoints.ReportPlan{Copy: run.proc.ExternalPoints.Copy, CopyName: x.CopyName},
+			ReportCommand: "external-report", Report: externalpoints.ReportPlan{Copy: mapping, CopyName: x.CopyName},
 		}
 		guard(&j, run, point.Location, x.CopyName, base)
 		return l.job(ctx, j)

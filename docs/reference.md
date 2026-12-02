@@ -1375,6 +1375,40 @@ credential of the live store.
     A tool that writes a value in another form, such as encoded or split, is not redacted. Prefer the tool's options
     that read a password from an environment variable over one in its arguments.
 
+A copy may also be **restricted**: reachable from outside, but only from named addresses. The policy names them
+(`copyAccess.allowedAddresses`, CIDRs of at most a /24 of IPv4 or a /56 of IPv6, never every address), and the
+procedure says where the copy's access list stands (`copy.state.restricted: {from, items, address}`: a file of its
+own or the state's, the list in it, its top level when `items` is unset, and each rule's address or CIDR). After each
+step the copy is private when `state.public` does not hold, restricted when it holds and every rule lies within the
+allowed addresses, and public otherwise, also for an access list that is missing, empty or unreadable. A restricted
+copy passes to verify and does not count as exposed; a copy that is kept (`beside`) must still be private, so a
+restricted one is closed or released, and the Restore says so. The restore and close steps read the allowed
+addresses as `$(copy.allowedAddresses)`: an argument that is exactly that becomes one argument per address, as a
+tool that takes a list of positional arguments needs; anywhere else, such as in `env`, they are joined by commas.
+
+Further values of the copy may come from files of their own (`copy.state.fileOutputs: {<name>: {from, path}}`), such
+as its certificate, read like `outputs`. A verify step that needs one as a file names it in `files`, a path under
+`/tmp` or `/work` and its content, such as `{/tmp/ca.pem: "$(copy.outputs.ca)"}`; its program writes the file before
+the tool starts.
+
+```yaml
+spec:
+  copyAccess:                           # in the ExternalPointPolicy
+    allowedAddresses: [192.0.2.0/24]
+---
+  externalPoints:                       # in the procedure
+    copy:
+      state:
+        from: ready.json
+        public: {items: endpoints, path: load_balancer}
+        restricted: {from: acl.json, address: ip}           # a restore step: <cli> acl set $(copy.allowedAddresses) ...
+        fileOutputs: {ca: {from: cert.json, path: content}}
+  actions:
+    verify:
+      - files: {/tmp/ca.pem: "$(copy.outputs.ca)"}
+        exec: [<dump-tool>, "sslrootcert=/tmp/ca.pem"]
+```
+
 The copy counts as reachable publicly until a restore step's output shows that `state.public` does not hold. The
 report carries when the step that made the copy started and when the step that showed it private ended: the time
 between is the longest the copy was exposed. A procedure whose maker's copies are never public, or that accepts a
@@ -1425,8 +1459,8 @@ coordinator then runs one Job per action in the namespace for external points:
 2. **Restore.** The restore steps, with the restore credential. The Restore fails before this Job when that Secret is
    missing or has not changed for longer than `restoreMaxAge`, so nothing is made with a credential that looks
    long-lived.
-3. **Gate.** A copy that is not shown reachable only privately fails the Restore before verify, unless the procedure
-   sets `allowPublicVerify`.
+3. **Gate.** A copy that is neither shown reachable only privately nor restricted fails the Restore before verify,
+   unless the procedure sets `allowPublicVerify`.
 4. **Verify.** The verify steps, without any credential of the points' maker. For a step with `bind: store` the
    coordinator copies exactly the keys the grant gives of the store's Secret into the namespace for external points,
    as a Secret the verify Job owns, and the format names the variables.

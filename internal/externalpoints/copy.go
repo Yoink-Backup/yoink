@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -71,6 +72,28 @@ type CopyStateMapping struct {
 	// Public holds while the copy is reachable from outside its private network. Without it, or before a step wrote
 	// the file, the copy counts as public.
 	Public *Condition `json:"public,omitempty"`
+	// Restricted says where the copy's access list stands: a public copy whose list admits only addresses within
+	// AllowedAddresses is restricted, reachable but not exposed.
+	Restricted *RestrictionMapping `json:"restricted,omitempty"`
+	// FileOutputs are values of the copy that files other than From hold.
+	FileOutputs map[string]FileOutput `json:"fileOutputs,omitempty"`
+	// AllowedAddresses are the policy's (copyAccess.allowedAddresses), which the coordinator gives the steps' program.
+	AllowedAddresses []string `json:"allowedAddresses,omitempty"`
+}
+
+// RestrictionMapping says where a file of the restore or close steps holds the copy's access list: the list at Items
+// of the file From (the state's file when unset; the file's top level when Items is unset), each rule's address
+// (an address or a CIDR) at Address.
+type RestrictionMapping struct {
+	From    string `json:"from,omitempty"`
+	Items   string `json:"items,omitempty"`
+	Address string `json:"address"`
+}
+
+// FileOutput is a value of the copy at Path of the file From.
+type FileOutput struct {
+	From string `json:"from"`
+	Path string `json:"path"`
 }
 
 // Condition holds for a document when it has a value at Path, equal to Equals when that is set; with Items, when any
@@ -88,6 +111,9 @@ type Copy struct {
 	Outputs map[string]string `json:"outputs,omitempty"`
 	// Public is true unless a restore step showed the copy reachable only privately.
 	Public bool `json:"public"`
+	// Restricted is true for a public copy whose access list admits only the policy's allowed addresses: reachable,
+	// but not exposed.
+	Restricted bool `json:"restricted,omitempty"`
 	// Created is when the step that made the copy started, PrivateSince when the step that showed it reachable only
 	// privately ended: the time between them is the longest the copy was reachable publicly.
 	Created      time.Time `json:"created,omitzero"`
@@ -146,6 +172,9 @@ type ActionPlan struct {
 	Inspect      *InspectMapping `json:"inspect,omitempty"`
 	Guards       string          `json:"guards,omitempty"`
 	GuardsAction string          `json:"guardsAction,omitempty"`
+	// Files are files a verify step's program writes before its tool starts, by path under /tmp or the work
+	// directory, such as an output of the copy that the tool reads from a file.
+	Files map[string]string `json:"files,omitempty"`
 	// RunSecrets are the run secrets the step names as $(run.<name>), whose values its container's variables hold
 	// (RunSecretEnv); only restore, verify and close steps are given any.
 	RunSecrets []string `json:"runSecrets,omitempty"`
@@ -256,10 +285,10 @@ func RunAction(ctx context.Context, plan ActionPlan, work string, stdout, stderr
 	if !c.Public && times.PrivateSince.IsZero() {
 		times.PrivateSince = now().UTC()
 	}
-	switch shown := shownPublic(*plan.Copy, work); {
+	switch shown := shownPublic(*plan.Copy, work) && !c.Restricted; {
 	case shown && times.ShownPublic.IsZero():
 		times.ShownPublic = now().UTC()
-	case !shown && !c.Public:
+	case !shown && (!c.Public || c.Restricted):
 		times.ShownPublic = time.Time{}
 	}
 	if times == before {
@@ -268,9 +297,38 @@ func RunAction(ctx context.Context, plan ActionPlan, work string, stdout, stderr
 	return writeState(work, timesFile, times)
 }
 
+// FileRoots are the directories besides the work directory a step's Files may lie in.
+var FileRoots = []string{"/tmp"}
+
+// writeFiles writes a step's Files, each within FileRoots or the work directory.
+func writeFiles(files map[string]string, work string) error {
+	for path, content := range files {
+		clean := filepath.Clean(path)
+		if !filepath.IsAbs(clean) || !slices.ContainsFunc(append(slices.Clone(FileRoots), work, "/work"), func(root string) bool {
+			rel, err := filepath.Rel(root, clean)
+			return err == nil && filepath.IsLocal(rel) && !strings.HasPrefix(rel, ".yoink")
+		}) {
+			return fmt.Errorf("the step's file %s lies outside /tmp and /work", path)
+		}
+		if strings.HasPrefix(clean, "/work/") {
+			clean = filepath.Join(work, strings.TrimPrefix(clean, "/work/"))
+		}
+		if err := os.MkdirAll(filepath.Dir(clean), 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(clean, []byte(content), 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func runAction(ctx context.Context, plan ActionPlan, work string, stdout, stderr io.Writer, secrets []string) error {
 	step := plan.StepPlan
 	replace := false
+	if err := writeFiles(plan.Files, work); err != nil {
+		return err
+	}
 	if plan.Action == ActionRestore && plan.Copy != nil {
 		if NamesCopy(step) {
 			// the copy's values are known once the step that makes the copy wrote its file, and read as the restore
@@ -459,9 +517,42 @@ func readCopy(m CopyMapping, expected, work string) (*Copy, error) {
 	return c, nil
 }
 
-// readState reads what a state file says of a copy: its outputs, and whether it is still public. Before a step wrote
-// the file, and without a public condition, the copy stays public.
+// readState reads what a state file says of a copy: its outputs, and whether it is still public, and restricted.
+// Before a step wrote the file, and without a public condition, the copy stays public.
 func readState(c *Copy, m CopyStateMapping, work string) error {
+	c.Restricted = false
+	for name, o := range m.FileOutputs {
+		doc, found, err := jsonFile(work, o.From)
+		if err != nil {
+			return err
+		}
+		if !found {
+			continue
+		}
+		var v string
+		switch at := doc.(type) {
+		case string:
+			if o.Path != "" {
+				return fmt.Errorf("%s: a string, which has no %s", o.From, o.Path)
+			}
+			v = at // the file is the value, such as a certificate a tool prints as one JSON string
+		case map[string]any:
+			if o.Path == "" {
+				return fmt.Errorf("%s: an object, not the value itself: name its path", o.From)
+			}
+			if v, err = text(at, o.Path, false); err != nil {
+				return fmt.Errorf("%s: %s: %w", o.From, o.Path, err)
+			}
+		default:
+			return fmt.Errorf("%s: neither a string nor an object", o.From)
+		}
+		if v != "" {
+			if c.Outputs == nil {
+				c.Outputs = map[string]string{}
+			}
+			c.Outputs[name] = v
+		}
+	}
 	state, err := document(work, m.From)
 	if err != nil || state == nil {
 		return err
@@ -481,7 +572,64 @@ func readState(c *Copy, m CopyStateMapping, work string) error {
 	if m.Public != nil {
 		c.Public = m.Public.holds(state)
 	}
+	if c.Public && m.Restricted != nil {
+		c.Restricted = restricted(*m.Restricted, m.From, m.AllowedAddresses, work)
+	}
 	return nil
+}
+
+// restricted reports whether the copy's access list admits only addresses within the allowed ones: it is readable,
+// holds at least one rule, and every rule's address or CIDR lies within one allowed CIDR. Anything else, an access
+// list that is missing, empty or unreadable among it, is no restriction.
+func restricted(m RestrictionMapping, stateFile string, allowed []string, work string) bool {
+	var prefixes []netip.Prefix
+	for _, a := range allowed {
+		if p, err := netip.ParsePrefix(a); err == nil {
+			prefixes = append(prefixes, p.Masked())
+		}
+	}
+	from := m.From
+	if from == "" {
+		from = stateFile
+	}
+	doc, found, err := jsonFile(work, from)
+	if err != nil || !found {
+		return false
+	}
+	list := doc
+	if m.Items != "" {
+		obj, ok := doc.(map[string]any)
+		if !ok {
+			return false
+		}
+		list, _ = field(obj, m.Items)
+	}
+	rules, _ := list.([]any)
+	if len(rules) == 0 || len(prefixes) == 0 {
+		return false
+	}
+	for _, r := range rules {
+		rule, ok := r.(map[string]any)
+		if !ok {
+			return false
+		}
+		address, err := text(rule, m.Address, true)
+		if err != nil {
+			return false
+		}
+		p, err := netip.ParsePrefix(address)
+		if err != nil {
+			ip, err := netip.ParseAddr(address)
+			if err != nil {
+				return false
+			}
+			p = netip.PrefixFrom(ip, ip.BitLen())
+		}
+		if !slices.ContainsFunc(prefixes, func(a netip.Prefix) bool { return a.Bits() <= p.Bits() && a.Contains(p.Addr()) }) {
+			return false
+		}
+	}
+	return true
 }
 
 // shownPublic reports whether the copy's state file, as it stands, shows the copy reachable publicly: it exists and
@@ -518,6 +666,28 @@ func (c Condition) holds(doc map[string]any) bool {
 		}
 	}
 	return false
+}
+
+// jsonFile is the JSON value a file of the work directory holds, whatever its kind; not found when no step wrote it.
+func jsonFile(work, from string) (any, bool, error) {
+	name, err := workFile(from)
+	if err != nil {
+		return nil, false, err
+	}
+	raw, err := os.ReadFile(filepath.Join(work, name))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	var doc any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&doc); err != nil {
+		return nil, false, fmt.Errorf("%s: no JSON", from)
+	}
+	return doc, true, nil
 }
 
 // document is the JSON object a file of the work directory holds; nil when no step wrote the file.
@@ -587,7 +757,8 @@ func ReportRun(plan ReportPlan, work string, w io.Writer) error {
 			c.Created, c.PrivateSince, c.ShownPublic = times.Created, times.PrivateSince, times.ShownPublic
 			if c.Public {
 				c.PrivateSince = time.Time{}
-			} else {
+			}
+			if !c.Public || c.Restricted {
 				c.ShownPublic = time.Time{}
 			}
 			report.Copy = c

@@ -54,6 +54,8 @@ type ExternalCopy struct {
 	PublicSince string `json:"publicSince,omitempty"`
 	// ExposedSince is since when a step's state showed the copy reachable publicly (restoreExternal.ExposedSince).
 	ExposedSince string `json:"exposedSince,omitempty"`
+	// Restricted is a copy whose access list its steps showed within the policy's allowed addresses.
+	Restricted bool `json:"restricted,omitempty"`
 	// Unreleased says why the copy may still exist at the points' maker.
 	Unreleased string `json:"unreleased,omitempty"`
 	// ConfirmedGone is when a person confirmed that the copy is gone, by naming it in the DataSet's annotation
@@ -178,7 +180,7 @@ func (r *Runner) trackCopy(ctx context.Context, restore *unstructured.Unstructur
 	}
 	entry := ExternalCopy{CopyName: x.CopyName, Restore: restore.GetName(), UID: string(restore.GetUID()), PublicSince: x.PublicSince, ExposedSince: x.ExposedSince, Unreleased: x.Unreleased}
 	if x.Copy != nil {
-		entry.ID = x.Copy.ID
+		entry.ID, entry.Restricted = x.Copy.ID, x.Copy.Restricted
 	}
 	finished := api.RestoreFinished(status.Phase)
 	if finished {
