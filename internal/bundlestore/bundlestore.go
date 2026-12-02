@@ -3,7 +3,7 @@
 // same kind of store as the backups. A store holds every blob once under blobs/sha256/<hex>, shared by all bundles
 // and clusters, and each bundle's bundle.json, index.json and oci-layout under bundles/<cluster>/<time>/. A blob goes
 // up before what names it: an image's config and layers before its manifest, every blob before the bundle files, so a
-// store that holds a manifest holds its image and one that holds a bundle.json holds the whole bundle.
+// bundle becomes visible after its dependencies are written.
 //
 // The store's own default lock (S3 Object Lock) locks every write; nothing here deletes. A blob whose lock ends within
 // the relock window is written again, which locks the new version anew, so a blob stays locked for as long as
@@ -65,34 +65,67 @@ func Fresh(exists bool, lockedUntil, now time.Time, relock time.Duration) bool {
 	return exists && (lockedUntil.IsZero() || lockedUntil.After(now.Add(relock)))
 }
 
-// ImageFresh says whether every store holds an image fresh, by its manifest, which goes up last.
-func ImageFresh(ctx context.Context, stores []Store, digest string, now time.Time, relock time.Duration) (bool, error) {
-	for _, s := range stores {
-		exists, until, err := s.Head(ctx, BlobKey(digest))
-		if err != nil {
-			return false, fmt.Errorf("%s: %w", s, err)
+// FreshImage reads the stored manifest and returns its bundle entry if every store holds the
+// manifest, config and layers beyond the relock window. A missing or expiring blob returns nil.
+func FreshImage(ctx context.Context, stores []Store, digest, platform, ref string, now time.Time, relock time.Duration) (*runtimebundle.BundleImage, error) {
+	if len(stores) == 0 {
+		return nil, nil
+	}
+	check := func(d string) (bool, error) {
+		for _, s := range stores {
+			exists, until, err := s.Head(ctx, BlobKey(d))
+			if err != nil {
+				return false, fmt.Errorf("%s: %w", s, err)
+			}
+			if !Fresh(exists, until, now, relock) {
+				return false, nil
+			}
 		}
-		if !Fresh(exists, until, now, relock) {
-			return false, nil
+		return true, nil
+	}
+	if ok, err := check(digest); err != nil || !ok {
+		return nil, err
+	}
+	raw, err := stores[0].Get(ctx, BlobKey(digest), maxMetadata)
+	if err != nil {
+		return nil, err
+	}
+	m, names, err := manifestBlobs(raw, digest)
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range names {
+		if ok, err := check(d); err != nil || !ok {
+			return nil, err
 		}
 	}
-	return true, nil
+	return &runtimebundle.BundleImage{Digest: digest, MediaType: m, Size: int64(len(raw)), Platform: platform, Ref: ref}, nil
 }
 
-// StoredImage is the bundle entry of an image a store holds, read from its stored manifest.
-func StoredImage(ctx context.Context, s Store, digest, platform, ref string) (runtimebundle.BundleImage, error) {
-	raw, err := s.Get(ctx, BlobKey(digest), maxMetadata)
-	if err != nil {
-		return runtimebundle.BundleImage{}, err
-	}
+// manifestBlobs verifies the manifest and reads its media type and referenced blobs.
+func manifestBlobs(raw []byte, digest string) (string, []string, error) {
 	if got := fmt.Sprintf("sha256:%x", sha256.Sum256(raw)); got != digest {
-		return runtimebundle.BundleImage{}, fmt.Errorf("%s holds %s as %s", s, digest, got)
+		return "", nil, fmt.Errorf("manifest %s has digest %s", digest, got)
 	}
-	var m struct{ MediaType string }
+	var m struct {
+		MediaType string
+		Config    struct{ Digest string }
+		Layers    []struct{ Digest string }
+	}
 	if err := json.Unmarshal(raw, &m); err != nil {
-		return runtimebundle.BundleImage{}, fmt.Errorf("manifest %s: %w", digest, err)
+		return "", nil, fmt.Errorf("manifest %s: %w", digest, err)
 	}
-	return runtimebundle.BundleImage{Digest: digest, MediaType: m.MediaType, Size: int64(len(raw)), Platform: platform, Ref: ref}, nil
+	names := []string{m.Config.Digest}
+	for _, layer := range m.Layers {
+		names = append(names, layer.Digest)
+	}
+	for _, d := range names {
+		sum, ok := strings.CutPrefix(d, "sha256:")
+		if !ok || len(sum) != 64 || strings.Trim(sum, "0123456789abcdef") != "" {
+			return "", nil, fmt.Errorf("manifest %s names an invalid blob %q", digest, d)
+		}
+	}
+	return m.MediaType, names, nil
 }
 
 // Publish writes a bundle assembled in dir into every store: the binary and the blobs of the images in pulled (those
@@ -262,21 +295,11 @@ func Fetch(ctx context.Context, s Store, prefix, dir, want string) (runtimebundl
 		if err != nil {
 			return b, digest, err
 		}
-		var manifest struct {
-			Config struct{ Digest string }
-			Layers []struct{ Digest string }
-		}
-		if err := json.Unmarshal(m, &manifest); err != nil {
-			return b, digest, fmt.Errorf("manifest %s: %w", image.Digest, err)
-		}
-		names := []string{manifest.Config.Digest}
-		for _, l := range manifest.Layers {
-			names = append(names, l.Digest)
+		_, names, err := manifestBlobs(m, image.Digest)
+		if err != nil {
+			return b, digest, err
 		}
 		for _, d := range names {
-			if !strings.HasPrefix(d, "sha256:") || len(d) != 71 || strings.ContainsAny(d[7:], "/.") {
-				return b, digest, fmt.Errorf("manifest %s names an invalid blob %q", image.Digest, d)
-			}
 			if err := get(d); err != nil {
 				return b, digest, err
 			}

@@ -111,7 +111,7 @@ func TestPostgresClusterLoss(t *testing.T) {
 		if err != nil || len(points) != 1 {
 			t.Fatalf("recovered point: %v, %v", points, err)
 		}
-		drillCommand(t, work, l.worker, "--offline", "replay", points[0], "--in", work, "--catalog", declFile, "--worker", l.worker, "--engine", provider, "--network", l.network, "--bind", "targetWriter="+binding, "--bind", "targetReader="+binding, "--value", "database=restored")
+		drillCommand(t, work, l.worker, "--offline", "replay", points[0], "--in", ".", "--catalog", declFile, "--worker", l.worker, "--engine", provider, "--network", l.network, "--bind", "targetWriter="+binding, "--bind", "targetReader="+binding, "--value", "database=restored")
 	}
 	got := l.sql(target, "restored", "SELECT id, cents FROM orders ORDER BY id")
 	if got != "1|125\n2|375" {

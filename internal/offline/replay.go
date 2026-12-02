@@ -70,21 +70,29 @@ func (e *Env) replayPoint(ctx context.Context, args []string) error {
 	if err := fs.Parse(rest); err != nil || fs.NArg() > 0 || point == "" || *in == "" {
 		return usageError{errors.New("replay needs <point>.tar (an offline restore's) and --in <private directory>")}
 	}
-	if info, err := os.Stat(*in); err != nil || !info.IsDir() {
+	// The step engine bind-mounts files below this directory, including a worker
+	// extracted from a recovery bundle. Its host paths must be absolute.
+	parent, err := filepath.Abs(*in)
+	if err != nil {
+		return err
+	}
+	if info, err := os.Stat(parent); err != nil || !info.IsDir() {
 		return fmt.Errorf("--in %s is no directory", *in)
 	}
 	opts := replay.Options{
-		Point: point, Manifest: *manifest, Parent: *in, Bundles: bundles, Worker: *worker, Values: values,
+		Point: point, Manifest: *manifest, Parent: parent, Bundles: bundles, Worker: *worker, Values: values,
 		ConfigMaps: configMaps, Secrets: secrets, Network: *network, StepTimeout: *timeout, Keep: *keep, Out: e.Out, Err: e.Err,
 		Bindings: map[string]map[string]string{}, Action: *action,
 	}
-	var err error
 	if opts.Set, err = parameterValues(sets); err != nil {
 		return usageError{err}
 	}
-	if opts.Worker, err = e.stepProgram(runtime.GOOS, opts.Worker, bundles, *in); err != nil {
+	program, err := e.stepProgram(runtime.GOOS, opts.Worker, bundles, parent)
+	if err != nil {
 		return err
 	}
+	defer program.close()
+	opts.Worker = program.path
 	if opts.Bindings, err = bindingKeys(bindFiles); err != nil {
 		return err
 	}
@@ -117,15 +125,28 @@ func (e *Env) replayPoint(ctx context.Context, args []string) error {
 	return err
 }
 
+type stepWorker struct {
+	path      string
+	temporary bool
+}
+
+func (w stepWorker) close() {
+	if w.temporary {
+		_ = os.Remove(w.path)
+	}
+}
+
 // stepProgram is the Linux yoink program the steps run: the named one; else this one on Linux; else the binary of the
 // first recovery bundle that carries a Linux one, copied into the replay's directory and checked against the SHA-256
 // and size its bundle.json records.
-func (e *Env) stepProgram(goos, named string, bundles []string, in string) (string, error) {
+func (e *Env) stepProgram(goos, named string, bundles []string, in string) (stepWorker, error) {
 	if named != "" {
-		return filepath.Abs(named)
+		path, err := filepath.Abs(named)
+		return stepWorker{path: path}, err
 	}
 	if goos == "linux" {
-		return os.Executable()
+		path, err := os.Executable()
+		return stepWorker{path: path}, err
 	}
 	for _, dir := range bundles {
 		raw, err := os.ReadFile(filepath.Join(dir, runtimebundle.BundleName))
@@ -134,7 +155,7 @@ func (e *Env) stepProgram(goos, named string, bundles []string, in string) (stri
 		}
 		b, _, err := runtimebundle.ReadBundle(raw, "")
 		if err != nil {
-			return "", fmt.Errorf("--bundle %s: %w", dir, err)
+			return stepWorker{}, fmt.Errorf("--bundle %s: %w", dir, err)
 		}
 		if b.Newer() {
 			fmt.Fprintf(e.Err, "yoink: the bundle %s is of format %d, newer than this program's; it reads what it knows\n", dir, b.Version)
@@ -144,35 +165,37 @@ func (e *Env) stepProgram(goos, named string, bundles []string, in string) (stri
 		}
 		return copyBlob(dir, b.Binary, in)
 	}
-	return "", usageError{errors.New("the steps run a Linux yoink program: name it with --worker, or a --bundle that carries one")}
+	return stepWorker{}, usageError{errors.New("the steps run a Linux yoink program: name it with --worker, or a --bundle that carries one")}
 }
 
 // copyBlob copies a bundle's file into dir as an executable, checked against its SHA-256 and size.
-func copyBlob(bundle string, f runtimebundle.BundleFile, dir string) (string, error) {
+func copyBlob(bundle string, f runtimebundle.BundleFile, dir string) (stepWorker, error) {
 	hex, ok := strings.CutPrefix(f.Digest, "sha256:")
 	if !ok || strings.ContainsAny(hex, "/.") {
-		return "", fmt.Errorf("the bundle's binary has an invalid digest %q", f.Digest)
+		return stepWorker{}, fmt.Errorf("the bundle's binary has an invalid digest %q", f.Digest)
 	}
 	src, err := os.Open(filepath.Join(bundle, "blobs", "sha256", hex))
 	if err != nil {
-		return "", err
+		return stepWorker{}, err
 	}
 	defer src.Close()
-	path := filepath.Join(dir, "yoink-"+hex[:12])
-	dst, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o700)
+	dst, err := os.CreateTemp(dir, "yoink-worker-*")
 	if err != nil {
-		return "", err
+		return stepWorker{}, err
 	}
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(dst, h), io.LimitReader(src, f.Size+1))
-	if err = errors.Join(err, dst.Close()); err == nil && (n != f.Size || fmt.Sprintf("sha256:%x", h.Sum(nil)) != f.Digest) {
+	if err == nil && (n != f.Size || fmt.Sprintf("sha256:%x", h.Sum(nil)) != f.Digest) {
 		err = errors.New("the bundle's binary differs from its bundle.json")
 	}
-	if err != nil {
-		_ = os.Remove(path)
-		return "", err
+	if err == nil {
+		err = dst.Chmod(0o700)
 	}
-	return path, nil
+	if err = errors.Join(err, dst.Close()); err != nil {
+		_ = os.Remove(dst.Name())
+		return stepWorker{}, err
+	}
+	return stepWorker{path: dst.Name(), temporary: true}, nil
 }
 
 // bindingKeys are the keys of the --bind bindings, in the forms switchover run --bind takes (switchover.ReadKeys): a

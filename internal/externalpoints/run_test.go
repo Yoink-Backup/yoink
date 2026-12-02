@@ -51,6 +51,13 @@ func TestMain(m *testing.M) {
 		os.Stdout.Write(raw)
 		os.Exit(0)
 	}
+	// The provider subprocesses exit synchronously. Avoid the race runtime's
+	// one-second exit delay on each invocation, preserving explicit race settings.
+	if _, set := os.LookupEnv("GORACE"); !set {
+		if err := os.Setenv("GORACE", "atexit_sleep_ms=0"); err != nil {
+			panic(err)
+		}
+	}
 	os.Exit(m.Run())
 }
 
