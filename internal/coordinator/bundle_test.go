@@ -261,13 +261,16 @@ func TestTheBundleConfigurationIsChecked(t *testing.T) {
 		t.Fatalf("a good configuration was refused: %v", err)
 	}
 	for name, change := range map[string]func(*BundleConfig){
-		"a tool image by tag":       func(c *BundleConfig) { c.ToolImage = "registry.example/crane:debug" },
-		"no store":                  func(c *BundleConfig) { c.Stores = nil },
-		"a store of no endpoint":    func(c *BundleConfig) { c.Stores = append(c.Stores, "region-c/bundles-c") },
-		"no secret":                 func(c *BundleConfig) { c.CredentialsSecret = "" },
-		"an endpoint without TLS":   func(c *BundleConfig) { c.Endpoints[0] = "region-a=http://s3.region-a.example.com" },
-		"an extra image by tag":     func(c *BundleConfig) { c.Images = []string{"registry.example/yoink:main"} },
-		"a stage size of no amount": func(c *BundleConfig) { c.StageSize = "lots" },
+		"a tool image by tag":          func(c *BundleConfig) { c.ToolImage = "registry.example/crane:debug" },
+		"no store":                     func(c *BundleConfig) { c.Stores = nil },
+		"a store of no endpoint":       func(c *BundleConfig) { c.Stores = append(c.Stores, "region-c/bundles-c") },
+		"no secret":                    func(c *BundleConfig) { c.CredentialsSecret = "" },
+		"an endpoint without a host":   func(c *BundleConfig) { c.Endpoints[0] = "region-a=https://" },
+		"an endpoint with a path":      func(c *BundleConfig) { c.Endpoints[0] = "region-a=https://s3.example.com/bucket" },
+		"two endpoints for one region": func(c *BundleConfig) { c.Endpoints = append(c.Endpoints, c.Endpoints[0]) },
+		"an endpoint without TLS":      func(c *BundleConfig) { c.Endpoints[0] = "region-a=http://s3.region-a.example.com" },
+		"an extra image by tag":        func(c *BundleConfig) { c.Images = []string{"registry.example/yoink:main"} },
+		"a stage size of no amount":    func(c *BundleConfig) { c.StageSize = "lots" },
 	} {
 		c := good
 		c.Stores, c.Endpoints, c.Images = slices.Clone(good.Stores), slices.Clone(good.Endpoints), slices.Clone(good.Images)

@@ -18,6 +18,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/bundlestore"
 	"github.com/Yoink-Backup/yoink/internal/metrics"
+	"github.com/Yoink-Backup/yoink/internal/s3"
 
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
@@ -109,18 +110,22 @@ func (c BundleConfig) Validate() error {
 	if len(c.Stores) == 0 || c.CredentialsSecret == "" {
 		return errors.New("the bundle names at least one store and its credentialsSecret")
 	}
-	regions := map[string]bool{}
-	for _, e := range c.Endpoints {
-		region, base, ok := strings.Cut(e, "=")
-		if !ok || region == "" || !strings.HasPrefix(base, "https://") {
-			return fmt.Errorf("the bundle's endpoint %q is no <region>=https://<host>", e)
+	addresses, err := s3.ParseAddresses(c.Endpoints, c.PathStyle)
+	if err != nil {
+		return fmt.Errorf("bundle endpoints: %w", err)
+	}
+	for region, address := range addresses {
+		if !strings.HasPrefix(address.Base(), "https://") {
+			return fmt.Errorf("the bundle's endpoint for region %q requires HTTPS", region)
 		}
-		regions[region] = true
 	}
 	for _, s := range c.Stores {
 		region, bucket, ok := strings.Cut(s, "/")
-		if !ok || bucket == "" || strings.Contains(bucket, "/") || !regions[region] {
-			return fmt.Errorf("the bundle's store %q is no <region>/<bucket> of a region its endpoints name", s)
+		if !ok || bucket == "" || strings.Contains(bucket, "/") {
+			return fmt.Errorf("the bundle's store %q is no <region>/<bucket>", s)
+		}
+		if err := addresses.Require(region); err != nil {
+			return fmt.Errorf("the bundle's store %q: %w", s, err)
 		}
 	}
 	for _, i := range c.Images {
