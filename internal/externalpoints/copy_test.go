@@ -367,3 +367,131 @@ func TestACopysExposureStartsWhenAStateShowsItPublic(t *testing.T) {
 		t.Fatalf("a copy a later state showed private: %+v, %v", got.Copy, failed)
 	}
 }
+
+// A copy whose maker shows a public endpoint whose access list admits only addresses within the policy's allowed
+// list is restricted: reachable, but not exposed, and verify may read it. An empty access list, or one with any
+// address beyond the allowed list, leaves it public and exposed from that observation.
+func TestACopyWhoseAccessListStaysWithinTheAllowedAddressesIsRestricted(t *testing.T) {
+	mapping := copyMapping
+	state := *mapping.State
+	state.Restricted = &externalpoints.RestrictionMapping{Items: "acl", Address: "ip"}
+	state.AllowedAddresses = []string{"192.0.2.0/24", "2001:db8:1::/56"}
+	mapping.State = &state
+	withACL := func(rules ...string) string {
+		var items []string
+		for _, r := range rules {
+			items = append(items, `{"ip": "`+r+`"}`)
+		}
+		return `{"id": "copy-1", "endpoints": [{"ip": "203.0.113.7", "port": 5432, "public": {}}], "acl": [` + strings.Join(items, ", ") + `]}`
+	}
+	clock := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	now := func() time.Time { clock = clock.Add(30 * time.Second); return clock }
+	step := func(name, answer, stdout string, args ...string) externalpoints.ActionPlan {
+		p := provider(t, "restore", name, answer, stdout, args...)
+		p.Copy = &mapping
+		return p
+	}
+	guard := func(name string) externalpoints.ActionPlan {
+		p := inspectStep(t, name, "restore", inspected, "")
+		p.Copy = &mapping
+		return p
+	}
+	readBack := func(work string) *externalpoints.Copy {
+		t.Helper()
+		var out bytes.Buffer
+		_ = externalpoints.ReportRun(externalpoints.ReportPlan{Copy: &mapping, CopyName: copyName}, work, &out)
+		got, err := externalpoints.ReadRunReport(&out)
+		if err != nil || got.Copy == nil {
+			t.Fatalf("report: %+v, %v", got, err)
+		}
+		return got.Copy
+	}
+	run := func(work string, plans ...externalpoints.ActionPlan) {
+		t.Helper()
+		for _, p := range plans {
+			if err := externalpoints.RunAction(t.Context(), p, work, os.Stdout, os.Stderr, now); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// a deny-all list, then the allowed addresses: restricted throughout, never exposed
+	work := t.TempDir()
+	run(work, step("restore-1", copyMade, "/work/copy.json"), guard("restore-2"), step("restore-2", withACL(), "/work/ready.json", "get", "$(copy.id)"))
+	if c := readBack(work); c.Restricted {
+		t.Fatalf("an empty list while the endpoint is public is no restriction: %+v", c)
+	}
+	work = t.TempDir()
+	run(work, step("restore-1", copyMade, "/work/copy.json"), guard("restore-2"), step("restore-2", withACL("192.0.2.10/32", "2001:db8:1:5::/64", "192.0.2.77"), "/work/ready.json", "get", "$(copy.id)"))
+	if c := readBack(work); !c.Public || !c.Restricted || !c.ShownPublic.IsZero() {
+		t.Fatalf("a copy within the allowed addresses: %+v", c)
+	}
+	// the list widens to every address: exposed from that observation
+	run(work, guard("restore-3"), step("restore-3", withACL("192.0.2.10/32", "0.0.0.0/0"), "/work/ready.json", "get", "$(copy.id)"))
+	if c := readBack(work); c.Restricted || c.ShownPublic.IsZero() {
+		t.Fatalf("a copy open to every address: %+v", c)
+	}
+	// one address beyond the list, and an empty list, are exposed too
+	for name, answer := range map[string]string{"beyond": withACL("192.0.2.10/32", "198.51.100.0/24"), "empty": withACL(), "wider": withACL("192.0.2.0/23")} {
+		work := t.TempDir()
+		run(work, step("restore-1", copyMade, "/work/copy.json"), guard("restore-2"), step("restore-2", answer, "/work/ready.json", "get", "$(copy.id)"))
+		if c := readBack(work); c.Restricted || c.ShownPublic.IsZero() {
+			t.Fatalf("%s: %+v", name, c)
+		}
+	}
+}
+
+// The copy's state may come from several files: the access list from a file of its own, whose top level is the list,
+// and an output from a file of its own, such as the copy's certificate. A verify step gets such an output as a file it
+// names, written before its tool starts.
+func TestACopysStateComesFromSeveralFilesAndAVerifyStepGetsAnOutputAsAFile(t *testing.T) {
+	mapping := copyMapping
+	state := *mapping.State
+	state.Restricted = &externalpoints.RestrictionMapping{From: "acl.json", Address: "ip"}
+	state.FileOutputs = map[string]externalpoints.FileOutput{"ca": {From: "cert.json", Path: "content"}, "root": {From: "root.json"}}
+	state.AllowedAddresses = []string{"192.0.2.0/24"}
+	mapping.State = &state
+	work := t.TempDir()
+	step := func(name, answer, stdout string, args ...string) externalpoints.ActionPlan {
+		p := provider(t, "restore", name, answer, stdout, args...)
+		p.Copy = &mapping
+		return p
+	}
+	guard := func(name string) externalpoints.ActionPlan {
+		p := inspectStep(t, name, "restore", inspected, "")
+		p.Copy = &mapping
+		return p
+	}
+	for _, p := range []externalpoints.ActionPlan{
+		step("restore-1", copyMade, "/work/copy.json"),
+		guard("restore-2"), step("restore-2", copyPublic, "/work/ready.json", "get", "$(copy.id)"),
+		guard("restore-3"), step("restore-3", `[{"ip": "192.0.2.10/32", "description": "the verifier"}]`, "/work/acl.json", "acl", "$(copy.id)"),
+		guard("restore-4"), step("restore-4", `{"content": "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"}`, "/work/cert.json", "cert", "$(copy.id)"),
+		// a tool that prints the value itself as one JSON string
+		guard("restore-5"), step("restore-5", `"-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----\n"`, "/work/root.json", "root-cert", "$(copy.id)"),
+	} {
+		if err := externalpoints.RunAction(t.Context(), p, work, os.Stdout, os.Stderr, time.Now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out bytes.Buffer
+	_ = externalpoints.ReportRun(externalpoints.ReportPlan{Copy: &mapping, CopyName: copyName}, work, &out)
+	got, err := externalpoints.ReadRunReport(&out)
+	if err != nil || got.Copy == nil || !got.Copy.Restricted || !strings.HasPrefix(got.Copy.Outputs["ca"], "-----BEGIN CERTIFICATE-----\n") || !strings.Contains(got.Copy.Outputs["root"], "MIIC") || got.Copy.Outputs["host"] != "203.0.113.7" {
+		t.Fatalf("report: %+v, %v", got.Copy, err)
+	}
+	// the verify step's file holds the output; a file outside /tmp and /work is refused before the tool starts
+	dir := t.TempDir()
+	ca := filepath.Join(dir, "ca.pem")
+	verify := externalpoints.ActionPlan{Action: "verify", Step: "verify-1", Files: map[string]string{ca: got.Copy.Outputs["ca"]},
+		StepPlan: externalpoints.StepPlan{Exec: []string{tool(t)}, Env: map[string]string{"LIST_TOOL": filepath.Join(dir, "ca.pem")}}}
+	externalpoints.FileRoots = []string{dir}
+	defer func() { externalpoints.FileRoots = nil }()
+	var stdout bytes.Buffer
+	if err := externalpoints.RunAction(t.Context(), verify, t.TempDir(), &stdout, os.Stderr, time.Now); err != nil || !strings.Contains(stdout.String(), "BEGIN CERTIFICATE") {
+		t.Fatalf("the verify step's file: %q, %v", stdout.String(), err)
+	}
+	verify.Files = map[string]string{"/etc/ca.pem": "x"}
+	if err := externalpoints.RunAction(t.Context(), verify, t.TempDir(), os.Stdout, os.Stderr, time.Now); err == nil {
+		t.Fatal("a file outside the step's own directories was written")
+	}
+}

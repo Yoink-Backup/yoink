@@ -83,6 +83,7 @@ type ClusterBackupProcedureList struct {
 // +kubebuilder:validation:XValidation:rule=`!has(self.actions.inspect) || !has(self.externalPoints) || !has(self.externalPoints.copy) || !has(self.externalPoints.copy.inspect) || (self.actions.inspect.all(s, s.stdout.file == '/work/' + self.externalPoints.copy.inspect.from) && self.externalPoints.copy.inspect.from != self.externalPoints.copy.from && (!has(self.externalPoints.copy.state) || self.externalPoints.copy.inspect.from != self.externalPoints.copy.state.from) && (!has(self.actions.restore) || self.actions.restore.all(s, !has(s.stdout) || !has(s.stdout.file) || s.stdout.file != '/work/' + self.externalPoints.copy.inspect.from)) && (!has(self.actions.close) || self.actions.close.all(s, !has(s.stdout) || s.stdout.file != '/work/' + self.externalPoints.copy.inspect.from)))`,message=`The inspect step writes the file externalPoints.copy.inspect reads, and no other step writes it.`
 // +kubebuilder:validation:XValidation:rule=`(!has(self.externalPoints) || !has(self.externalPoints.runSecrets) || has(self.actions.restore)) && (!has(self.actions.release) || self.actions.release.map(s, has(s.env) ? s.exec + s.env.map(k, s.env[k]) : s.exec).all(values, values.all(v, !v.contains('$(run.')))) && (!has(self.actions.list) || self.actions.list.map(s, has(s.env) ? s.exec + s.env.map(k, s.env[k]) : s.exec).all(values, values.all(v, !v.contains('$(run.')))) && (!has(self.actions.inspect) || self.actions.inspect.map(s, has(s.env) ? s.exec + s.env.map(k, s.env[k]) : s.exec).all(values, values.all(v, !v.contains('$(run.'))))`,message=`Run secrets come only with a restore, and no list, inspect or release step names one: only restore, verify and close steps read $(run.<name>).`
 // +kubebuilder:validation:XValidation:rule=`!has(self.externalPoints) || !has(self.externalPoints.copies) || self.actions.list.exists(s, s.stdout.file == '/work/' + self.externalPoints.copies.from)`,message=`externalPoints.copies reads a file that a list step writes.`
+// +kubebuilder:validation:XValidation:rule=`(has(self.points) && self.points == 'External') || !has(self.actions.verify) || self.actions.verify.all(s, !has(s.files))`,message=`Only a verify step of External points writes files of the copy's outputs.`
 // +kubebuilder:validation:XValidation:rule=`(has(self.points) ? self.points : 'Sealed') == (has(oldSelf.points) ? oldSelf.points : 'Sealed')`,message=`A procedure's points stay Sealed or External: declare another procedure instead.`
 type BackupProcedureSpec struct {
 	// +required
@@ -351,6 +352,39 @@ type ProcedureExternalPointsCopyState struct {
 	// recorded as the seconds it was exposed.
 	// +optional
 	Public *ProcedureExternalPointsCondition `json:"public,omitempty"`
+	// Where the copy's access list stands: a copy that public holds for is restricted, reachable but not exposed,
+	// while every rule of its access list admits only addresses within the policy's copyAccess.allowedAddresses. An
+	// access list that is missing, empty or unreadable, or one rule beyond them, leaves it public. A restricted copy
+	// passes to verify; a copy that is kept must still be private.
+	// +optional
+	Restricted *ProcedureExternalPointsRestriction `json:"restricted,omitempty"`
+	// Values of the copy by name that files other than from hold, such as its certificate, read like outputs.
+	// +kubebuilder:validation:MaxProperties=8
+	// +kubebuilder:validation:XValidation:rule=`self.all(k, k.matches('^[A-Za-z][A-Za-z0-9_-]{0,62}$'))`,message=`An output's name starts with a letter and holds letters, digits, _ and -.`
+	// +optional
+	FileOutputs map[string]ProcedureExternalPointsFileOutput `json:"fileOutputs,omitempty"`
+}
+
+// ProcedureExternalPointsRestriction is where a file of the restore or close steps holds the copy's access list.
+type ProcedureExternalPointsRestriction struct {
+	// The file; the state's when unset.
+	// +optional
+	From ExternalPointsFile `json:"from,omitempty"`
+	// The list of rules within the file's document; the document itself, a list, when unset.
+	// +optional
+	Items ExternalPointsPath `json:"items,omitempty"`
+	// Where a rule holds the address or CIDR it admits.
+	// +required
+	Address ExternalPointsPath `json:"address,omitempty"`
+}
+
+// ProcedureExternalPointsFileOutput is a value of the copy at a path of a file of the restore or close steps.
+type ProcedureExternalPointsFileOutput struct {
+	// +required
+	From ExternalPointsFile `json:"from,omitempty"`
+	// Where the value stands in the file's object; unset when the file is the value itself, one JSON string.
+	// +optional
+	Path ExternalPointsPath `json:"path,omitempty"`
 }
 
 // ProcedureExternalPointsCondition holds for a document that has a value at path, equal to equals when that is set;
@@ -1078,6 +1112,13 @@ type VerifyStep struct {
 	// +kubebuilder:validation:MaxLength=128
 	// +optional
 	Bind string `json:"bind,omitempty"`
+	// Files the step's program writes before the tool starts, for a procedure of External points: by path under /tmp
+	// or /work, their content, which may name $(copy.outputs.<name>), such as the copy's certificate for a tool that
+	// reads it from a file.
+	// +kubebuilder:validation:MaxProperties=8
+	// +kubebuilder:validation:XValidation:rule=`self.all(k, k.matches('^/(tmp|work)/[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$'))`,message=`A step's file lies under /tmp or /work.`
+	// +optional
+	Files map[string]StringUpTo8192 `json:"files,omitempty"`
 	// +kubebuilder:validation:MaxProperties=128
 	// +optional
 	Env map[string]StringUpTo8192 `json:"env,omitempty"`

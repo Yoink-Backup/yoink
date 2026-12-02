@@ -597,6 +597,9 @@ type RestoreExternalCopy struct {
 	// +kubebuilder:validation:Format=date-time
 	// +optional
 	ShownPublic string `json:"shownPublic,omitempty"`
+	// True while the copy's access list admits only the policy's allowed addresses: reachable, but not exposed.
+	// +optional
+	Restricted bool `json:"restricted,omitempty"`
 	// True unless a restore step showed the copy reachable only privately.
 	// +required
 	Public bool `json:"public"`

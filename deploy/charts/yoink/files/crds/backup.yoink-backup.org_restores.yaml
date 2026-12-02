@@ -482,6 +482,10 @@ spec:
                         description: True unless a restore step showed the copy reachable
                           only privately.
                         type: boolean
+                      restricted:
+                        description: 'True while the copy''s access list admits only
+                          the policy''s allowed addresses: reachable, but not exposed.'
+                        type: boolean
                       shownPublic:
                         description: When the step ended whose state first showed
                           the copy reachable publicly, while no later one showed it

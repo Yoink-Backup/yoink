@@ -919,3 +919,71 @@ func TestAResourceWithoutAnObjectHasNoStoreToBind(t *testing.T) {
 		t.Fatalf("status: %q %+v, Jobs %v", st.cause(), st.Conditions, e.jobNames())
 	}
 }
+
+// restricts gives the policy allowed addresses and the procedure an access list in the copy's state, which a restore
+// step sets to the allowed addresses.
+func (e *copyRestoreEnv) restricts() {
+	e.t.Helper()
+	p, _ := e.platform.Resource(Policies).Get(e.t.Context(), "database-snapshots", metav1.GetOptions{})
+	_ = unstructured.SetNestedStringSlice(p.Object, []string{"192.0.2.0/24", "2001:db8:1::/56"}, "spec", "copyAccess", "allowedAddresses")
+	if _, err := e.platform.Resource(Policies).Update(e.t.Context(), p, metav1.UpdateOptions{}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func restrictedProcedure(spec map[string]any) {
+	state := spec["externalPoints"].(map[string]any)["copy"].(map[string]any)["state"].(map[string]any)
+	state["restricted"] = map[string]any{"from": "acl.json", "address": "ip"}
+	actions := spec["actions"].(map[string]any)
+	restore := actions["restore"].([]any)
+	actions["restore"] = append(restore, map[string]any{"exec": []any{"cli", "acl", "set", "$(copy.allowedAddresses)", "instance-id=$(copy.id)"},
+		"env": map[string]any{"ALLOWED": "$(copy.allowedAddresses)"}, "stdout": map[string]any{"file": "/work/acl.json"}})
+	verify := actions["verify"].([]any)[0].(map[string]any)
+	verify["files"] = map[string]any{"/tmp/ca.pem": "$(copy.outputs.host)"}
+}
+
+// A copy restricted to the policy's allowed addresses passes the gate to verify; the restore steps get the allowed
+// addresses one argument each where an argument is nothing else, else joined, and the steps' program gets them to
+// judge the access list.
+func TestARestrictedCopyPassesTheGateToVerify(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeDrill, restrictedProcedure)
+	e.restricts()
+	e.move()
+	e.listed()
+	e.move()
+	restore := e.job("restore")
+	steps := plans(t, restore)
+	last := steps[len(steps)-1]
+	if got := strings.Join(last.Exec, " "); got != "cli acl set 192.0.2.0/24 2001:db8:1::/56 instance-id=$(copy.id)" || last.Env["ALLOWED"] != "192.0.2.0/24,2001:db8:1::/56" {
+		t.Fatalf("the restore step: %q %v", got, last.Env)
+	}
+	if st := last.Copy.State; st == nil || strings.Join(st.AllowedAddresses, ",") != "192.0.2.0/24,2001:db8:1::/56" || st.Restricted == nil || st.Restricted.From != "acl.json" {
+		t.Fatalf("the restore step's mapping: %+v", last.Copy)
+	}
+	restricted := externalpoints.Copy{ID: "copy-1", Name: restoreCopy, Public: true, Restricted: true, Outputs: map[string]string{"host": "203.0.113.7"}}
+	e.end("restore", true, runReport(t, externalpoints.RunReport{Copy: &restricted}))
+	st := e.move()
+	if stepState(st, "verify") != api.Running {
+		t.Fatalf("the verify of a restricted copy: %q %+v", st.cause(), st.Steps)
+	}
+	if v := plans(t, e.job("verify"))[0]; v.Files["/tmp/ca.pem"] != "203.0.113.7" {
+		t.Fatalf("the verify step's files: %+v", v.Files)
+	}
+}
+
+// A copy that stays must be private: a beside whose copy is only restricted is released, and says why.
+func TestABesidesRestrictedCopyIsNotKept(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeBeside, restrictedProcedure)
+	e.restricts()
+	e.move()
+	e.listed()
+	e.move()
+	restricted := externalpoints.Copy{ID: "copy-1", Name: restoreCopy, Public: true, Restricted: true, Outputs: map[string]string{"host": "203.0.113.7"}}
+	e.end("restore", true, runReport(t, externalpoints.RunReport{Copy: &restricted}))
+	e.move()
+	e.end("verify", true, "")
+	st := e.move()
+	if !strings.Contains(st.cause(), "restricted") || !strings.Contains(st.cause(), "private") || !slices.Contains(e.jobNames(), shortName(restoreUID, "x-release-1")) {
+		t.Fatalf("status: %q, Jobs %v", st.cause(), e.jobNames())
+	}
+}

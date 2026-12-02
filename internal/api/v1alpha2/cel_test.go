@@ -553,3 +553,87 @@ spec:
 		t.Fatalf("a Sealed DataSet with a procedure and no subject: %q", got)
 	}
 }
+
+// A policy's copyAccess names the addresses a restricted copy may admit: narrow CIDRs only, never every address.
+func TestAnExternalPointPolicysAllowedAddressesAreNarrow(t *testing.T) {
+	v, s := validator(t, "backup.yoink-backup.org_externalpointpolicies.yaml")
+	const head = `
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ExternalPointPolicy
+metadata: {name: snapshots}
+spec:
+  procedureRef: {kind: ClusterBackupProcedure, name: snapshots}
+  subjects: [{apiVersion: example.com/v1, kind: Database, resourceIDFrom: status.id}]
+  copyAccess:
+    allowedAddresses: `
+	for addresses, refused := range map[string]bool{
+		`["192.0.2.0/24", "192.0.2.7/32", "2001:db8:1::/56", "2001:db8:1:2::1/128"]`: false,
+		"[0.0.0.0/0]":       true,
+		`["::/0"]`:          true,
+		"[192.0.2.0/23]":    true,
+		`["2001:db8::/48"]`: true,
+		"[192.0.2.7]":       true,
+		"[not-an-address]":  true,
+	} {
+		got := validate(t, v, s, head+addresses+"\n")
+		if refused != strings.Contains(got, "allowed address") {
+			t.Fatalf("%s: %q", addresses, got)
+		}
+	}
+}
+
+// A copy's state may read its access list and further outputs from files of their own, and a verify step of External
+// points may write outputs of the copy into files; a Sealed procedure's verify steps write none.
+func TestACopysStateReadsSeveralFiles(t *testing.T) {
+	v, s := validator(t, "backup.yoink-backup.org_clusterbackupprocedures.yaml")
+	const doc = `
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ClusterBackupProcedure
+metadata: {name: snapshots}
+spec:
+  subjectTypes: [{apiVersion: example.com/v1, kind: Database}]
+  runtimeRef: {kind: ClusterBackupRuntime, name: provider-cli}
+  points: External
+  externalPoints:
+    points: {from: snapshots.json, id: id, resource: instance_id, createdAt: created_at}
+    copy:
+      from: copy.json
+      id: id
+      name: name
+      state:
+        from: ready.json
+        public: {items: endpoints, path: load_balancer}
+        restricted: {from: acl.json, address: ip}
+        fileOutputs: {ca: {from: cert.json, path: content}}
+      inspect: {from: inspected.json, id: id, name: name}
+  actions:
+    list: [{exec: [cli, snapshot, list], stdout: {file: /work/snapshots.json}}]
+    restore:
+      - {exec: [cli, snapshot, restore, "name=$(copy.name)"], stdout: {file: /work/copy.json}}
+      - {exec: [cli, instance, get, "$(copy.id)"], stdout: {file: /work/ready.json}}
+    verify:
+      - {exec: [dump], files: {/tmp/ca.pem: "$(copy.outputs.ca)"}}
+    release: [{exec: [cli, instance, delete, "$(copy.id)"]}]
+    inspect: [{exec: [cli, instance, get, "$(copy.id)"], stdout: {file: /work/inspected.json}}]
+`
+	if got := validate(t, v, s, doc); got != "" {
+		t.Fatalf("a state of several files: %q", got)
+	}
+	sealed := `
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ClusterBackupProcedure
+metadata: {name: database}
+spec:
+  subjectTypes: [{apiVersion: example.com/v1, kind: Database}]
+  runtimeRef: {kind: ClusterBackupRuntime, name: database}
+  targetProfileRef: t
+  artifacts: {dump: {type: file, path: /point/dump}}
+  actions:
+    capture: [{exec: [capture]}]
+    restore: [{exec: [restore]}]
+    verify: [{exec: [verify], files: {/tmp/x: y}}]
+`
+	if got := validate(t, v, s, sealed); !strings.Contains(got, "files") {
+		t.Fatalf("a Sealed verify step with files: %q", got)
+	}
+}

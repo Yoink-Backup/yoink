@@ -465,6 +465,10 @@ spec:
                           description: The Restore's name.
                           maxLength: 253
                           type: string
+                        restricted:
+                          description: True while the copy's access list admits only
+                            the policy's allowed addresses.
+                          type: boolean
                         uid:
                           description: The Restore's UID.
                           maxLength: 64

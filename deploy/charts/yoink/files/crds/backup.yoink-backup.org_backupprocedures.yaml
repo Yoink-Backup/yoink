@@ -421,6 +421,19 @@ spec:
                             maxItems: 32
                             type: array
                             x-kubernetes-list-type: atomic
+                          files:
+                            additionalProperties:
+                              maxLength: 8192
+                              type: string
+                            description: |-
+                              Files the step's program writes before the tool starts, for a procedure of External points: by path under /tmp
+                              or /work, their content, which may name $(copy.outputs.<name>), such as the copy's certificate for a tool that
+                              reads it from a file.
+                            maxProperties: 8
+                            type: object
+                            x-kubernetes-validations:
+                            - message: A step's file lies under /tmp or /work.
+                              rule: self.all(k, k.matches('^/(tmp|work)/[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$'))
                           resources:
                             description: |-
                               The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
@@ -1775,6 +1788,19 @@ spec:
                           maxItems: 32
                           type: array
                           x-kubernetes-list-type: atomic
+                        files:
+                          additionalProperties:
+                            maxLength: 8192
+                            type: string
+                          description: |-
+                            Files the step's program writes before the tool starts, for a procedure of External points: by path under /tmp
+                            or /work, their content, which may name $(copy.outputs.<name>), such as the copy's certificate for a tool that
+                            reads it from a file.
+                          maxProperties: 8
+                          type: object
+                          x-kubernetes-validations:
+                          - message: A step's file lies under /tmp or /work.
+                            rule: self.all(k, k.matches('^/(tmp|work)/[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$'))
                         resources:
                           description: |-
                             The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
@@ -2206,6 +2232,37 @@ spec:
                         description: Where a later restore step's output holds the
                           finished copy.
                         properties:
+                          fileOutputs:
+                            additionalProperties:
+                              description: ProcedureExternalPointsFileOutput is a
+                                value of the copy at a path of a file of the restore
+                                or close steps.
+                              properties:
+                                from:
+                                  description: ExternalPointsFile is the name of a
+                                    file under /work that a list step's standard output
+                                    becomes.
+                                  maxLength: 506
+                                  pattern: ^([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                                  type: string
+                                path:
+                                  description: Where the value stands in the file's
+                                    object; unset when the file is the value itself,
+                                    one JSON string.
+                                  maxLength: 253
+                                  pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                                  type: string
+                              required:
+                              - from
+                              type: object
+                            description: Values of the copy by name that files other
+                              than from hold, such as its certificate, read like outputs.
+                            maxProperties: 8
+                            type: object
+                            x-kubernetes-validations:
+                            - message: An output's name starts with a letter and holds
+                                letters, digits, _ and -.
+                              rule: self.all(k, k.matches('^[A-Za-z][A-Za-z0-9_-]{0,62}$'))
                           from:
                             description: |-
                               The file that holds the finished copy, which a restore step after the one that makes the copy writes. Later
@@ -2256,6 +2313,33 @@ spec:
                                 type: string
                             required:
                             - path
+                            type: object
+                          restricted:
+                            description: |-
+                              Where the copy's access list stands: a copy that public holds for is restricted, reachable but not exposed,
+                              while every rule of its access list admits only addresses within the policy's copyAccess.allowedAddresses. An
+                              access list that is missing, empty or unreadable, or one rule beyond them, leaves it public. A restricted copy
+                              passes to verify; a copy that is kept must still be private.
+                            properties:
+                              address:
+                                description: Where a rule holds the address or CIDR
+                                  it admits.
+                                maxLength: 253
+                                pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                                type: string
+                              from:
+                                description: The file; the state's when unset.
+                                maxLength: 506
+                                pattern: ^([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                                type: string
+                              items:
+                                description: The list of rules within the file's document;
+                                  the document itself, a list, when unset.
+                                maxLength: 253
+                                pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                                type: string
+                            required:
+                            - address
                             type: object
                         required:
                         - from
@@ -2777,6 +2861,10 @@ spec:
             - message: externalPoints.copies reads a file that a list step writes.
               rule: '!has(self.externalPoints) || !has(self.externalPoints.copies)
                 || self.actions.list.exists(s, s.stdout.file == ''/work/'' + self.externalPoints.copies.from)'
+            - message: Only a verify step of External points writes files of the copy's
+                outputs.
+              rule: (has(self.points) && self.points == 'External') || !has(self.actions.verify)
+                || self.actions.verify.all(s, !has(s.files))
             - message: 'A procedure''s points stay Sealed or External: declare another
                 procedure instead.'
               rule: '(has(self.points) ? self.points : ''Sealed'') == (has(oldSelf.points)
