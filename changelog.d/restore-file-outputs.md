@@ -1,0 +1,1 @@
+- A restore step of External points may name an output of the copy that a file of its own holds (`copy.state.fileOutputs`), such as its certificate: the coordinator refused it as a value restore steps do not read.
