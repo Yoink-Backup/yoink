@@ -1,0 +1,1 @@
+- Resume interrupted recovery-bundle Job starts from the coordinator journal, preventing duplicate Jobs after a temporary Kubernetes API failure.

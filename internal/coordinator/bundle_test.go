@@ -17,6 +17,7 @@ import (
 
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	kruntime "k8s.io/apimachinery/pkg/runtime"
@@ -88,7 +89,7 @@ func (e *bundleEnv) state() bundlestore.State {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	return s
+	return s.State
 }
 
 // end ends the bundle Job with a Pod whose bundle container left the summary as its termination message.
@@ -165,6 +166,127 @@ func TestTheBundleJobRunsTheProgramInTheToolImageWithTheRuntimesAndTheImagesPoin
 	e.pass()
 	if len(e.jobs()) != 1 {
 		t.Fatal("a second Job started while the first runs")
+	}
+}
+
+func TestBundleStartRetriesAfterAPartialWrite(t *testing.T) {
+	for _, failure := range []string{"job response", "plan write", "journal write", "journal acknowledgement"} {
+		t.Run(failure, func(t *testing.T) {
+			e := newBundleEnv(t)
+			outage := errors.New("temporary API failure")
+			failing := true
+			e.kube.PrependReactor("create", "*", func(a kt.Action) (bool, kruntime.Object, error) {
+				if !failing {
+					return false, nil, nil
+				}
+				obj := a.(kt.CreateAction).GetObject()
+				switch v := obj.(type) {
+				case *batch.Job:
+					if failure == "job response" {
+						if err := e.kube.Tracker().Create(a.GetResource(), v, a.GetNamespace()); err != nil {
+							t.Fatal(err)
+						}
+						return true, nil, outage
+					}
+				case *core.ConfigMap:
+					if (failure == "journal write" && v.Name == bundlestore.StateName) ||
+						(failure == "plan write" && v.Name != bundlestore.StateName) {
+						return true, nil, outage
+					}
+				}
+				return false, nil, nil
+			})
+			e.kube.PrependReactor("update", "configmaps", func(a kt.Action) (bool, kruntime.Object, error) {
+				if failing && failure == "journal acknowledgement" {
+					return true, nil, outage
+				}
+				return false, nil, nil
+			})
+			if err := e.bundler.Pass(t.Context()); !errors.Is(err, outage) {
+				t.Fatalf("interrupted pass = %v, want the injected failure", err)
+			}
+			failing = false
+			e.now = e.now.Add(time.Minute)
+			e.pass()
+			jobs := e.jobs()
+			if len(jobs) != 1 || e.state().Job != jobs[0].Name {
+				t.Fatalf("got %d Jobs, journal records %q; want one tracked Job", len(jobs), e.state().Job)
+			}
+			plan, err := e.kube.CoreV1().ConfigMaps(testJournal).Get(t.Context(), jobs[0].Name, metav1.GetOptions{})
+			if err != nil || !strings.Contains(plan.Data["runtimes.json"], toolDigest) {
+				t.Fatalf("missing runtime plan for %s: %v", jobs[0].Name, err)
+			}
+		})
+	}
+}
+
+func TestInterruptedBundleRefusesAJobWithDifferentInputs(t *testing.T) {
+	e := newBundleEnv(t)
+	fail := true
+	e.kube.PrependReactor("create", "jobs", func(kt.Action) (bool, kruntime.Object, error) {
+		return fail, nil, errors.New("unavailable")
+	})
+	if err := e.bundler.Pass(t.Context()); err == nil {
+		t.Fatal("expected a Job creation failure")
+	}
+	fail = false
+	state := e.state()
+	if _, err := e.kube.BatchV1().Jobs(testJournal).Create(t.Context(), &batch.Job{
+		ObjectMeta: metav1.ObjectMeta{Name: state.Job},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.bundler.Pass(t.Context()); err == nil || !strings.Contains(err.Error(), "does not match") {
+		t.Fatalf("retried start with an unrelated Job: %v", err)
+	}
+	if _, err := e.kube.CoreV1().ConfigMaps(testJournal).Get(t.Context(), state.Job, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("unexpected runtime plan lookup result: %v", err)
+	}
+}
+
+func TestInterruptedBundleWithChangedInputs(t *testing.T) {
+	for _, planWritten := range []bool{false, true} {
+		t.Run(map[bool]string{false: "missing plan", true: "written plan"}[planWritten], func(t *testing.T) {
+			e := newBundleEnv(t)
+			outage := errors.New("temporary API failure")
+			failing := true
+			e.kube.PrependReactor("*", "configmaps", func(a kt.Action) (bool, kruntime.Object, error) {
+				if !failing {
+					return false, nil, nil
+				}
+				if c, ok := a.(kt.CreateAction); a.GetVerb() == "create" && ok {
+					cm := c.GetObject().(*core.ConfigMap)
+					if cm.Name != bundlestore.StateName && !planWritten {
+						return true, nil, outage
+					}
+				}
+				if a.GetVerb() == "update" && planWritten {
+					return true, nil, outage
+				}
+				return false, nil, nil
+			})
+			if err := e.bundler.Pass(t.Context()); !errors.Is(err, outage) {
+				t.Fatalf("interrupted pass = %v", err)
+			}
+			old := e.jobs()[0]
+			failing = false
+			e.bundler.Config.Namespace = "recovery"
+			e.now = e.now.Add(time.Minute)
+			e.pass()
+			if planWritten {
+				if s := e.state(); s.Starting || s.Job != old.Name || s.JobNamespace != testJournal {
+					t.Fatalf("lost the Job with the completed plan: %+v", s)
+				}
+				e.end(old, true, bundlestore.NewSummary("bundles/east/run/", toolDigest, 1, nil, nil))
+				e.pass()
+			} else if jobs := e.jobs(); len(jobs) != 0 {
+				t.Fatalf("obsolete Job without a plan remains: %s", jobs[0].Name)
+			}
+			jobs, err := e.kube.BatchV1().Jobs("recovery").List(t.Context(), metav1.ListOptions{})
+			if err != nil || len(jobs.Items) != 1 || e.state().Job != jobs.Items[0].Name {
+				t.Fatalf("new namespace Jobs = %v, error %v", jobs, err)
+			}
+		})
 	}
 }
 
@@ -332,7 +454,7 @@ func TestIncompleteBundleReportDoesNotClaimUnlistedImagesAreHeld(t *testing.T) {
 	}
 	needed := map[string][]string{"shop/orders": {frozenImage}, "shop/billing": {toolDigest + "=linux/amd64"}}
 	summary := bundlestore.NewSummary("bundles/east/20261130T120000Z/", toolDigest, 2, nil, nil)
-	state := bundlestore.State{Summary: &summary}
+	state := &bundleJournal{State: bundlestore.State{Summary: &summary}}
 	check := func(name, want string) {
 		t.Helper()
 		ds, err := sets.Get(t.Context(), name, metav1.GetOptions{})
