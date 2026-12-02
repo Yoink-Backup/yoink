@@ -1,0 +1,89 @@
+"""An object's page answers first whether all is well and what happens next, in a short summary under its state; the
+details follow under their headings, and a long list shows its newest few with a link to all of it, which the URL
+keeps."""
+
+from __future__ import annotations
+
+import re
+
+import pytest
+from playwright.sync_api import Page, expect
+
+ORDERS = "/clusters/east/namespaces/shop/datasets/orders"
+PAYMENTS_POINT = "/clusters/east/namespaces/shop/datasets/payments/points/20261127t080130z"
+
+
+def glance(page: Page) -> dict[str, str]:
+    """The summary's facts by their names."""
+    region = page.get_by_role("region", name="At a glance")
+    names = [str(t).strip() for t in region.locator("dt").all_text_contents()]
+    values = [" ".join(str(t).split()) for t in region.locator("dd").all_text_contents()]
+    return dict(zip(names, values, strict=True))
+
+
+@pytest.mark.parametrize("tab", ["", "?tab=points", "?tab=runs", "?tab=storage", "?tab=events"])
+def test_a_data_sets_summary_says_whether_it_is_ok_and_what_comes_next_on_every_tab(page: Page, tab: str) -> None:
+    page.goto(ORDERS + tab)
+    facts = glance(page)
+    assert list(facts) == ["Newest point", "Next backup", "Last restore test", "Next restore test", "Stored"]
+    assert facts["Newest point"].startswith("2"), facts
+    assert re.search(r"ago$", facts["Newest point"]), facts
+    assert facts["Next backup"].startswith("in "), facts
+    assert facts["Last restore test"].startswith("Passed"), facts
+    assert facts["Next restore test"].startswith("in "), facts
+    # the binding quota is the storage's problem to name: the namespace's is nearly full
+    assert facts["Stored"] == "21 GB Namespace quota shop 92 %", facts
+    region = page.get_by_role("region", name="At a glance")
+    # each fact leads to its details, one click away
+    expect(region.get_by_role("link", name=re.compile("^2 Dec|^27 Nov"))).to_have_attribute(
+        "href", re.compile(r"/points/\d{8}t\d{6}z$")
+    )
+    expect(region.get_by_role("link", name="Passed")).to_have_attribute("href", re.compile(r"/runs/orders-test-latest-"))
+    # storage is a tab of its own, as its sites and quotas are details
+    expect(region.get_by_role("link", name="21 GB")).to_have_attribute("href", ORDERS + "?tab=storage")
+    # the summary sits between the state and the tabs, so every tab shows it
+    assert page.evaluate(
+        "document.querySelector('#state').compareDocumentPosition(document.querySelector('#glance'))"
+        " & Node.DOCUMENT_POSITION_FOLLOWING"
+    )
+
+
+def test_a_failing_data_sets_summary_names_its_problem_with_a_link(page: Page) -> None:
+    page.goto("/clusters/east/namespaces/shop/datasets/payments")
+    state = page.locator("#state")
+    expect(state.get_by_role("link", name="The run and its log")).to_be_visible()
+    expect(page.get_by_role("region", name="At a glance")).to_be_visible()
+
+
+def test_the_finished_restores_show_the_newest_few_and_all_on_request(page: Page) -> None:
+    page.goto(ORDERS)
+    rows = page.locator("#finished-restores tbody tr")
+    expect(rows).to_have_count(3)
+    more = page.locator("#finished-restores").get_by_role("link", name="Show all 4 finished restores")
+    expect(more).to_have_attribute("href", ORDERS + "?show=all#finished-restores")
+    more.click()
+    page.wait_for_url(re.compile(r"\?show=all#finished-restores$"))
+    expect(rows).to_have_count(4)
+    fewer = page.locator("#finished-restores").get_by_role("link", name="Show the newest 3")
+    expect(fewer).to_have_attribute("href", ORDERS + "#finished-restores")
+    # the tabs keep the choice: it is the page's state, and a shared link opens the same
+    expect(page.get_by_role("navigation", name="orders").get_by_role("link", name="Runs")).to_have_attribute(
+        "href", ORDERS + "?show=all&tab=runs"
+    )
+
+
+def test_a_link_with_an_unknown_show_value_is_refused(page: Page) -> None:
+    response = page.goto(ORDERS + "?show=some")
+    assert response is not None
+    assert response.status == 400
+
+
+def test_a_points_summary_says_what_it_holds_whether_its_copies_are_there_and_whether_it_restores(page: Page) -> None:
+    page.goto(PAYMENTS_POINT)
+    facts = glance(page)
+    assert list(facts) == ["Data as of", "Captured", "Copies", "Locked until", "Restore"]
+    assert facts["Copies"] == "2 of 2 complete", facts
+    assert facts["Restore"] == "Possible", facts
+    region = page.get_by_role("region", name="At a glance")
+    expect(region.get_by_role("link", name="2 of 2 complete")).to_have_attribute("href", "#copies")
+    expect(region.get_by_role("link", name="Possible")).to_have_attribute("href", "#restore")

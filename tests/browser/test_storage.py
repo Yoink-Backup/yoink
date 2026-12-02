@@ -5,6 +5,7 @@ when a person should act."""
 from __future__ import annotations
 
 import copy
+import re
 from typing import TYPE_CHECKING, Any
 
 from playwright.sync_api import Page, expect
@@ -61,7 +62,7 @@ def test_a_point_without_measured_copies_says_so(page: Page) -> None:
 
 
 def test_a_data_set_shows_its_storage_per_location_and_the_quota_that_binds(page: Page) -> None:
-    page.goto(PAYMENTS)
+    page.goto(PAYMENTS + "?tab=storage")
     storage = page.locator("#storage")
     expect(storage.locator("dt", has_text="Stored").locator("+ dd")).to_contain_text("17 GB")
     expect(storage.locator("dt", has_text="Newest point").locator("+ dd")).to_contain_text("7.3 GB")
@@ -101,6 +102,7 @@ def test_a_data_set_whose_sizes_are_not_recorded_says_so(page: Page) -> None:
     row = page.locator("tbody[data-record]").first
     expect(row.locator("td[data-label=Stored]")).to_have_text("Not measured")
     row.locator("th a").first.click()
+    page.get_by_role("navigation", name=re.compile(".")).get_by_role("link", name="Storage").click()
     expect(page.locator("#storage")).to_contain_text("The platform has recorded no sizes for this data set yet")
 
 
@@ -109,7 +111,7 @@ def test_a_data_set_without_a_quota_is_unlimited(page: Page, console: Console) -
     status: dict[str, Any] = copy.deepcopy(cluster.find("DataSet", "idp", "postgresql")["status"])
     status["storage"]["quotas"] = []
     cluster.update("DataSet", "idp", "postgresql", {"status": status})
-    page.goto("/clusters/east/namespaces/idp/datasets/postgresql")
+    page.goto("/clusters/east/namespaces/idp/datasets/postgresql?tab=storage")
     expect(page.locator("#storage")).to_contain_text("No storage quota applies: this data set may store without limit.")
     expect(page.locator("#storage .quota")).to_have_count(0)
 
@@ -178,6 +180,7 @@ def test_a_quota_that_refuses_backups_fails_the_data_set_and_says_why(page: Page
     expect(state.locator("h2")).to_have_text("Backups refused")
     expect(state).to_contain_text("Namespace shop's quota shop is exceeded")
     expect(state).to_contain_text(REFUSAL[1:])
+    page.goto(CARTS + "?tab=storage")
     storage = page.locator("#storage")
     namespace = storage.locator(".quota").nth(1)
     expect(namespace).to_have_class("quota fail")
@@ -194,8 +197,17 @@ def test_a_quota_that_refuses_backups_fails_the_data_set_and_says_why(page: Page
 
 def test_the_storage_views_fit_a_phone(phone: Page, console: Console) -> None:
     refuse(console)
-    for path in (PAYMENTS, CARTS, NEWEST, PAYMENTS + "?tab=points", "/datasets?cluster=east&namespace=shop", "/datasets", "/"):
+    for path in (
+        PAYMENTS,
+        PAYMENTS + "?tab=storage",
+        CARTS,
+        NEWEST,
+        PAYMENTS + "?tab=points",
+        "/datasets?cluster=east&namespace=shop",
+        "/datasets",
+        "/",
+    ):
         phone.goto(path)
         assert fits(phone), f"{path} scrolls sideways on a phone"
-    phone.goto(PAYMENTS)
+    phone.goto(PAYMENTS + "?tab=storage")
     expect(phone.locator("#storage .quota").nth(1).locator("progress")).to_be_visible()

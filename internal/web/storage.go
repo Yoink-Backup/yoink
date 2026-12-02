@@ -182,6 +182,16 @@ type storageView struct {
 	ExternalOnly bool
 }
 
+// Binding is the quota with the least room left among those that apply, nil when none does.
+func (v storageView) Binding() *quotaBar {
+	for i := range v.Quotas {
+		if v.Quotas[i].Binding {
+			return &v.Quotas[i]
+		}
+	}
+	return nil
+}
+
 // StorageView is the data set's storage as its page shows it.
 func (r dataSetRecord) StorageView() storageView {
 	v := storageView{OwnQuota: r.Quota, ExternalOnly: r.External}

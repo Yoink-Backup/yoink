@@ -30,7 +30,7 @@ func (p place) dataSetHref(cluster, namespace, name string) string {
 func (r dataSetRecord) Page() string { return r.Place.dataSetHref(r.Cluster, r.Namespace, r.Name) }
 
 // dataSetTabs are the tabs of a data set's page, in order: its key in the URL (the summary has none) and its name.
-var dataSetTabs = [][2]string{{"", "Summary"}, {"points", "Recovery points"}, {"runs", "Runs"}, {"events", "Conditions and events"}}
+var dataSetTabs = [][2]string{{"", "Summary"}, {"points", "Recovery points"}, {"runs", "Runs"}, {"storage", "Storage"}, {"events", "Conditions and events"}}
 
 // pageTab is one tab of a data set's page.
 type pageTab struct {
@@ -38,8 +38,9 @@ type pageTab struct {
 	Current     bool
 }
 
-// dataSetPage is a data set's page: its state, its backups and restore tests with what is due next and why, its copies
-// and the tasks it supports (the summary), its runs, or its conditions and Events.
+// dataSetPage is a data set's page: its state and its summary at a glance, then its backups and restore tests with what
+// is due next and why and the tasks it supports (the summary tab), its points, its runs, its storage, or its conditions
+// and Events.
 type dataSetPage struct {
 	Viewer viewer
 	Stream string
@@ -66,6 +67,76 @@ type dataSetPage struct {
 	UnknownDo string
 	// Restore are the two restores of the data set's points, which the summary explains.
 	Restore []restoreChoice
+	// ShowAll shows every entry of the page's long lists (?show=all), which otherwise show their newest few.
+	ShowAll bool
+}
+
+// The newest few a long list shows until the person asks for all of it: the summary's finished restores, and the rows of
+// the Runs and Recovery points tabs.
+const (
+	fewFinished = 3
+	fewRows     = 10
+)
+
+// newestFew is a list's newest few, or all of it.
+func newestFew[T any](items []T, few int, all bool) []T {
+	if all || len(items) <= few {
+		return items
+	}
+	return items[:few]
+}
+
+// FinishedShown are the finished restores the summary lists, newest first: the newest few, or all of them.
+func (v dataSetPage) FinishedShown() []statusview.FinishedRestore {
+	finished := slices.Clone(v.Record.Finished)
+	slices.Reverse(finished)
+	return newestFew(finished, fewFinished, v.ShowAll)
+}
+
+// RunsShown are the runs the Runs tab lists: the newest few, or all of them.
+func (v dataSetPage) RunsShown() []runView { return newestFew(v.Runs, fewRows, v.ShowAll) }
+
+// PointsShown are the points the Recovery points tab lists: the newest few, or all of them.
+func (v dataSetPage) PointsShown() []pointView { return newestFew(v.Points, fewRows, v.ShowAll) }
+
+// showMore is the line under a list that shows only part of it: how much it shows and the link to the rest, or back
+// to the newest few.
+type showMore struct {
+	Shown, Total int
+	Noun, Href   string
+	// All says that the list shows all of it, and Href leads back to the newest few.
+	All bool
+}
+
+// more is the line under a list of total entries of which few show, at a fragment of the page's tab; nil for a list
+// short enough to show whole.
+func (v dataSetPage) more(total, few int, noun, fragment string) *showMore {
+	if total <= few {
+		return nil
+	}
+	m := &showMore{Shown: few, Total: total, Noun: noun, All: v.ShowAll}
+	query := url.Values{}
+	if v.Tab != "" {
+		query.Set("tab", v.Tab)
+	}
+	if !v.ShowAll {
+		query.Set("show", "all")
+	}
+	m.Href = withQuery(v.Record.Page(), query) + "#" + fragment
+	return m
+}
+
+// FinishedMore is the line under the summary's finished restores.
+func (v dataSetPage) FinishedMore() *showMore {
+	return v.more(len(v.Record.Finished), fewFinished, "finished restores", "finished-restores")
+}
+
+// RunsMore is the line under the Runs tab's runs.
+func (v dataSetPage) RunsMore() *showMore { return v.more(len(v.Runs), fewRows, "runs", "runs") }
+
+// PointsMore is the line under the Recovery points tab's points.
+func (v dataSetPage) PointsMore() *showMore {
+	return v.more(len(v.Points), fewRows, "recovery points", "points")
 }
 
 // Title is the page's title: its kind and its name.
@@ -180,6 +251,9 @@ func (v dataSetPage) href(tab, do string) string {
 	if do != "" {
 		query.Set("do", do)
 	}
+	if v.ShowAll {
+		query.Set("show", "all") // the person's choice is the page's state, which its tabs and forms keep
+	}
 	return withQuery(v.Record.Page(), query)
 }
 
@@ -204,7 +278,7 @@ func showDataSet(page *template.Template, read func(context.Context, string, str
 		namespace, name := r.PathValue("namespace"), r.PathValue("name")
 		query, err := url.ParseQuery(r.URL.RawQuery)
 		if err != nil || !statusview.ValidNamespace(namespace) || len(validation.IsDNS1123Subdomain(name)) != 0 ||
-			!onlyOnce(query, "tab", "do", "point") || (query.Has("point") && (!slices.Contains([]string{doTest, doBeside}, query.Get("do")) || !pointID.MatchString(query.Get("point")))) {
+			!onlyOnce(query, "tab", "do", "point", "show") || (query.Has("show") && query.Get("show") != "all") || (query.Has("point") && (!slices.Contains([]string{doTest, doBeside}, query.Get("do")) || !pointID.MatchString(query.Get("point")))) {
 			writeError(w, http.StatusBadRequest)
 			return
 		}
@@ -224,7 +298,7 @@ func showDataSet(page *template.Template, read func(context.Context, string, str
 			readFailed(w, r, page, here.Cluster, err)
 			return
 		default:
-			v, found := dataSetPageOf(ctx, s, here, name, query.Get("tab"), token, runs)
+			v, found := dataSetPageOf(ctx, s, here, name, query.Get("tab"), query.Has("show"), token, runs)
 			if found {
 				client, dyn, err := clients(token)
 				if err != nil {
@@ -250,13 +324,13 @@ func showDataSet(page *template.Template, read func(context.Context, string, str
 }
 
 // dataSetPageOf builds the page of the data set name of a namespace's status, or reports that it has none.
-func dataSetPageOf(ctx context.Context, s Status, here place, name, tab, token string, runs runReader) (dataSetPage, bool) {
+func dataSetPageOf(ctx context.Context, s Status, here place, name, tab string, all bool, token string, runs runReader) (dataSetPage, bool) {
 	records := newDashboard(s, here).Records()
 	i := slices.IndexFunc(records, func(r dataSetRecord) bool { return r.Name == name })
 	if i < 0 {
 		return dataSetPage{}, false
 	}
-	v := dataSetPage{Record: records[i], Tab: tab, Stream: here.streamHref(here.Cluster, s.Namespace, &s)}
+	v := dataSetPage{Record: records[i], Tab: tab, Stream: here.streamHref(here.Cluster, s.Namespace, &s), ShowAll: all}
 	if !slices.ContainsFunc(dataSetTabs, func(t [2]string) bool { return t[0] == tab }) {
 		v.UnknownTab, v.Tab = tab, ""
 	}
