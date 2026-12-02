@@ -95,7 +95,7 @@
     return url.href;
   }
   function open() {
-    if (leaving || document.hidden) return;
+    if (leaving || document.hidden || !main.dataset.stream) return;
     source = new EventSource(streamURL());
     source.followed = followed(main.dataset.stream);
     source.addEventListener("open", () => {
@@ -203,7 +203,8 @@
     const changed = Array.from(after).filter(([name, state]) => before.has(name) && before.get(name) !== state).slice(0, 3);
     if (changed.length && announcer) announcer.textContent = changed.map(([name, state]) => name + " · " + state).join(". ");
     if (page.title && document.title !== page.title) document.title = page.title;
-    if (source && source.followed !== followed(main.dataset.stream)) {
+    main.dataset.stream = next.dataset.stream || "";
+    if (source && (!main.dataset.stream || source.followed !== followed(main.dataset.stream))) {
       close();
       open();
     }

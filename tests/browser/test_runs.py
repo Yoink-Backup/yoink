@@ -414,3 +414,18 @@ def test_an_empty_kept_log_says_so(page: Page, console: Console) -> None:
     step = page.locator("#step-1")
     expect(step.locator("pre.log")).to_have_count(0)
     expect(step).to_contain_text("The platform kept this step's log; its container wrote nothing to it.")
+
+
+def test_open_run_page_starts_following_a_step_as_it_runs(page: Page, console: Console) -> None:
+    cluster = console.clusters["east"]
+    name = "payments-20261127t1100z"
+    step = {"index": 1, "phase": "capture", "state": "Pending"}
+    cluster.update("Backup", "shop", name, {"status": {"phase": "Pending", "steps": [step]}})
+    page.goto(FAILED_BACKUP)
+    following(page)
+    pod = "yk-backup-p11-c1-a1-7xq2z"
+    with page.expect_request(lambda r: parse_qs(urlsplit(r.url).query).get("log") == [pod + "/capture"], timeout=10000):
+        cluster.update("Backup", "shop", name, {"status": {"phase": "Running", "steps": [{**step, "state": "Running"}]}})
+    stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cluster.append_log("shop", pod, "capture", f"{stamp} copying table orders")
+    expect(page.locator("#step-1 pre.log")).to_contain_text("copying table orders")

@@ -1,0 +1,1 @@
+- An open run page now starts following the container log when a step begins running.
