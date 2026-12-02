@@ -1,0 +1,1 @@
+- Every minted run secret holds at least one lowercase and one uppercase letter, a digit and one of `-_.~`, 32 characters drawn uniformly from the system's random source, so a password rule that asks for each class accepts it.

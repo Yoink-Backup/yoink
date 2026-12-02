@@ -777,7 +777,7 @@ func TestARestoresRunSecretsReachOnlyTheStepsThatNameThemAndGoWhenItEnds(t *test
 		t.Fatalf("the run's secrets: %v", err)
 	}
 	value := string(secret.Data["password"])
-	if len(secret.Data) != 1 || len(value) != 32 || strings.Trim(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_") != "" ||
+	if len(secret.Data) != 1 || len(value) != 32 || strings.Trim(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.~") != "" ||
 		secret.Labels[api.Key("run")] != restoreUID || secret.Labels[api.Key("component")] != "external-run-secrets" {
 		t.Fatalf("the run's secrets: %+v", secret)
 	}
