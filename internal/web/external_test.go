@@ -94,14 +94,15 @@ func TestTheCardListsTheFinishedRestoresOfExternalPoints(t *testing.T) {
 	if err := display.ExecuteTemplate(&out, "dataset-external", r); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`id="finished-restores"`, "db-snapshots-test-latest-1", "a tier's rule", "alex@example.com", "the state before the upgrade", "3 min 20 s", "<code>snap-2</code>", "removed", "at most 120 s",
-		"Not released", "a copy named yoink-copy-ffffffffffff may exist", `<span class="badge warn">Failed</span>`, "separate copy"} {
+	for _, want := range []string{`id="finished-restores"`, "db-snapshots-test-latest-1", "a tier's rule", "alex@example.com", "the state before the upgrade", "3 min 20 s", "<code>snap-2</code>", "removed", "at most 2 min",
+		"Not released", "a copy named yoink-copy-ffffffffffff may exist", `<span class="badge fail">Failed</span>`, "separate copy"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the card lacks %s:\n%s", want, out.String())
 		}
 	}
-	if strings.Contains(out.String(), `class="badge ok"`) {
-		t.Errorf("the card shows external points as healthy protection:\n%s", out.String())
+	// a restore's outcome takes the scale like every state; nothing else in the card looks like healthy protection
+	if n := strings.Count(out.String(), `class="badge ok"`); n != 1 || !strings.Contains(out.String(), `<span class="badge ok">Succeeded</span>`) {
+		t.Errorf("the card shows %d green pills, not the one of the restore that succeeded:\n%s", n, out.String())
 	}
 }
 
@@ -119,7 +120,7 @@ func TestTheSummaryListsTheFinishedRestoresOfASealedDataSet(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{`<h2 id="finished-title">Finished restores</h2>`, "orders-test-latest-1", "restore test", "a tier's rule", "1 min 35 s", "3 h", "separate copy <code>orders-copy-1</code>",
-		"alex@example.com", "compare the rows of last week", `<span class="badge warn">Failed</span>`} {
+		"alex@example.com", "compare the rows of last week", `<span class="badge fail">Failed</span>`, `<span class="badge ok">Succeeded</span>`} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the card lacks %s:\n%s", want, out.String())
 		}

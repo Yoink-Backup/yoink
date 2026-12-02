@@ -28,16 +28,16 @@
 {{range .Runs}}<tr class="record-row{{if eq .Outcome "failed"}} problem fail{{end}}" id="run-{{.Cluster}}/{{.Namespace}}/{{.Name}}" data-key="{{.Cluster}}/{{.Namespace}}/{{.Name}}">
 <th scope="row"><span class="record-name"><a href="{{.Href}}">{{.KindLabel}}</a><span class="mono run-name">{{.Name}}</span></span></th>
 {{if $.DataSet}}<td data-label="Data set">{{if .DataSet}}<a href="{{.DataSetHref}}">{{.DataSet}}</a>{{else}}<span class="muted">Not named</span>{{end}}<small class="reason">{{.Namespace}} · {{.Cluster}}</small></td>{{end}}
-<td data-label="Outcome"><span class="badge {{.Tone}}" data-progress="{{.KindLabel}}">{{.State}}</span>{{if eq .Outcome "failed"}}{{with .Explanation}}<small class="reason cause">{{.Summary}}</small>{{else}}{{with .Message}}<small class="reason cause">{{.}}</small>{{end}}{{end}}{{end}}</td>
+<td data-label="Outcome">{{template "status" (pill .Tone .State | progress .KindLabel)}}{{if eq .Outcome "failed"}}{{with .Explanation}}<small class="reason cause">{{.Summary}}</small>{{else}}{{with .Message}}<small class="reason cause">{{.}}</small>{{end}}{{end}}{{end}}</td>
 <td data-label="Started">{{template "when" .StartedAt}}</td>
 <td data-label="Why">{{.Why}}</td>
-<td data-label="Took">{{.Took}}</td></tr>{{end}}
+<td data-label="Took">{{template "took" .}}</td></tr>{{end}}
 </tbody></table></div>{{end}}
 
 {{define "run-choice"}}<div class="filter-field"><label for="runs-{{.Name}}">{{.Label}}</label><select id="runs-{{.Name}}" name="{{.Name}}">{{range .Options}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></div>{{end}}
 
-{{/* A time as "24 min ago · 28 Nov 08:25 UTC". */}}
-{{define "when"}}{{template "ago" .}} <small>· {{.UTC.Format "2 Jan 15:04"}} UTC</small>{{end}}
+{{/* A time as "24 minutes ago · 28 Nov 08:25 UTC"; in a table cell the date goes below, without its dot. */}}
+{{define "when"}}{{template "ago" .}} <small class="at"><span class="sep">· </span>{{.UTC.Format "2 Jan 15:04"}} UTC</small>{{end}}
 
 {{/* A run's page: one layout for backups, restore tests and restores. */}}
 {{define "run"}}<!doctype html><html lang="en"><head>{{template "head" .Title}}</head><body>
@@ -61,7 +61,7 @@
 </section>
 <section id="events" aria-labelledby="events-title"><h2 id="events-title">Events</h2>
 {{if .Events}}<div class="table-wrap"><table class="records events"><thead><tr><th scope="col">When</th><th scope="col">Type</th><th scope="col">Reason</th><th scope="col">Message</th><th scope="col">From</th></tr></thead><tbody>
-{{range .Events}}<tr class="record-row"><th scope="row">{{template "ago" (ref .Last)}}{{if gt .Count 1}} <small>· {{.Count}} times</small>{{end}}</th><td data-label="Type"><span class="badge {{.Tone}}">{{.Type}}</span></td><td data-label="Reason"><code>{{.Reason}}</code></td><td data-label="Message" class="verbatim">{{.Message}}</td><td data-label="From">{{with .Source}}{{.}}{{else}}Not recorded{{end}}</td></tr>{{end}}
+{{range .Events}}<tr class="record-row"><th scope="row">{{template "ago" (ref .Last)}}{{if gt .Count 1}} <small>· {{.Count}} times</small>{{end}}</th><td data-label="Type">{{template "status" (pill .Tone .Type)}}</td><td data-label="Reason"><code>{{.Reason}}</code></td><td data-label="Message" class="verbatim">{{.Message}}</td><td data-label="From">{{with .Source}}{{.}}{{else}}Not recorded{{end}}</td></tr>{{end}}
 </tbody></table></div>{{else}}<p class="gap">{{.EventsNote}}</p>{{end}}</section>
 <details class="card" data-key="terminal"><summary>The same from a terminal</summary><pre class="terminal">{{range .Terminal}}{{.}}
 {{end}}</pre><p class="note">The console's MCP server answers <code>backup_status</code> with <code>{"namespace": "{{.Run.Namespace}}"}</code> in cluster {{.Run.Cluster}}.</p></details>
@@ -69,19 +69,19 @@
 </main></body></html>{{end}}
 
 {{/* The outcome banner: running with its step, failed with the failure block, or what the run left. */}}
-{{define "run-outcome"}}{{$r := .Run}}{{if eq $r.Outcome "stopped"}}<div class="banner off" role="status"><h2><span class="badge off">Stopped</span></h2><p>{{with $r.Stop}}{{.Said}}.{{else}}A person stopped it.{{end}} The platform ended its running step and removed what it made; the data set's next run follows its schedule.</p></div>
-{{else if eq $r.Outcome "running"}}<div class="banner run" role="status"><h2><span class="badge run">{{$r.State}}</span>{{with $r.Running}} {{stepname .}}{{end}}</h2>{{with $r.Stop}}<p class="stopping"><b>Stopping.</b> {{.RequestedBy}} asked for it{{with .Reason}}: “{{.}}”{{end}}; the platform ends its running step now.</p>{{end}}<p>Started {{template "when" $r.StartedAt}}. This page follows the run; you can leave and come back.</p>{{with $r.Message}}<p>The platform said: “{{.}}”.</p>{{end}}</div>
-{{else if eq $r.Outcome "failed"}}{{$step := $r.FailedStep}}<div class="banner fail" role="status"><h2><span class="badge fail">Failed</span>{{with $step}} at step {{.Number}}, “{{stepname .}}”{{if gt .Attempt 1}}, after {{.Attempt}} attempts{{end}}{{end}}</h2>
+{{define "run-outcome"}}{{$r := .Run}}{{if eq $r.Outcome "stopped"}}<div class="banner off" role="status"><h2>{{template "status" (pill "off" "Stopped")}}</h2><p>{{with $r.Stop}}{{.Said}}.{{else}}A person stopped it.{{end}} The platform ended its running step and removed what it made; the data set's next run follows its schedule.</p></div>
+{{else if eq $r.Outcome "running"}}<div class="banner run" role="status"><h2>{{template "status" (pill "run" $r.State)}}{{with $r.Running}} {{stepname .}}{{end}}</h2>{{with $r.Stop}}<p class="stopping"><b>Stopping.</b> {{.RequestedBy}} asked for it{{with .Reason}}: “{{.}}”{{end}}; the platform ends its running step now.</p>{{end}}<p>Running for {{template "elapsed" $r.StartedAt}}, since {{$r.StartedAt.UTC.Format "2 Jan 15:04"}} UTC. This page follows the run; you can leave and come back.</p>{{with $r.Message}}<p>The platform said: “{{.}}”.</p>{{end}}</div>
+{{else if eq $r.Outcome "failed"}}{{$step := $r.FailedStep}}<div class="banner fail" role="status"><h2>{{template "status" (pill "fail" "Failed")}}{{with $step}} at step {{.Number}}, “{{stepname .}}”{{if gt .Attempt 1}}, after {{.Attempt}} attempts{{end}}{{end}}</h2>
 {{with $r.Explanation}}<p><b>In plain words:</b> {{.Summary}}</p>{{else}}<p><b>In plain words:</b> <span class="gap-inline">The platform gave no classification of this failure, so only its own words follow.</span></p>{{end}}
 {{$said := $r.Message}}{{with $step}}{{if and .Message (not (contains $said .Message))}}{{if $said}}{{$said = printf "%s\n%s" $said .Message}}{{else}}{{$said = .Message}}{{end}}{{end}}{{end}}
 {{with $said}}<p><b>What the platform said:</b></p><pre class="cause fail">{{.}}</pre>{{else}}<p class="gap">The platform recorded no message for this failure.</p>{{end}}
 {{with $r.Explanation}}<p><b>What to do:</b> {{.Action}}{{with $step}} <a href="#step-{{.Number}}">Step {{.Number}}</a> below holds everything the platform recorded of it.{{end}}</p>
 {{else}}{{with $step}}<p><b>What to do:</b> open <a href="#step-{{.Number}}">step {{.Number}}</a> below: it holds everything the platform recorded of it.</p>{{end}}{{end}}</div>
-{{else if eq $r.Outcome "succeeded"}}<div class="banner ok" role="status"><h2><span class="badge ok">{{$r.State}}</span>{{with $r.Finished}} in {{dur $r.StartedAt.Time .Time}}{{end}}</h2>
+{{else if eq $r.Outcome "succeeded"}}<div class="banner ok" role="status"><h2>{{template "status" (pill "ok" $r.State)}}{{with $r.Finished}} in {{dur $r.StartedAt.Time .Time}}{{end}}</h2>
 <p>{{if eq $r.Kind "backup"}}{{with $r.Point}}It left {{if .Run}}<a href="{{$r.PointHref}}">the recovery point of {{with $r.Finished}}{{.UTC.Format "2 Jan 2006 15:04"}} UTC{{else}}this run{{end}}</a>{{else}}a recovery point{{end}} ({{bytes .Bytes}}).{{else}}It reported no point.{{end}}
 {{else if eq $r.Kind "test"}}The point restored and passed its checks; the throwaway target is removed.{{with .Restore}}{{with .Outcome.Message}} The platform said: “{{.}}”.{{end}}{{end}}
 {{else}}The restored data is beside the live data; the app is untouched.{{end}}</p>{{if and $r.Message (ne $r.Kind "test")}}<p>The platform said: “{{$r.Message}}”.</p>{{end}}</div>
-{{else}}<div class="banner off" role="status"><h2><span class="badge {{$r.Tone}}">{{$r.State}}</span></h2><p>The run has not started a step yet.</p></div>{{end}}{{end}}
+{{else}}<div class="banner off" role="status"><h2>{{template "status" (pill $r.Tone $r.State)}}</h2><p>The run has not started a step yet.</p></div>{{end}}{{end}}
 
 {{/* Why the run started: its tier's schedule slot or restore-test rule, or a person; and when the next one is due. */}}
 {{define "run-why"}}{{$r := .Run}}{{$rule := $r.Trigger.Rule}}{{if eq $r.Trigger.By "schedule"}}<p>{{with $r.Trigger.Slot}}The schedule started it, for the slot of {{.UTC.Format "2 Jan 2006 15:04"}} UTC{{with $rule}} of tier {{upper .Tier}}, which backs up {{everyOf .Every}}{{else}}{{with $.Set}}{{with .Tier}} of tier {{upper .}}{{end}}{{end}}{{end}}{{else}}The schedule{{with $rule}} of tier {{upper .Tier}}, which backs up {{everyOf .Every}},{{else}}{{with $.Set}}{{with .Tier}} of tier {{upper .}}{{end}}{{end}}{{end}} started it{{end}}.</p>{{with .NextSlot}}<p class="why"><b>Next:</b> {{template "when" .}}, as the tier backs up {{every $.Cadence}}.</p>{{end}}
@@ -103,7 +103,7 @@
 {{/* One step: its number, plain name, duration and state; open, what the platform said, its Job as it ran, each
      attempt and the newest attempt's log. */}}
 {{define "run-step"}}{{$s := .Step}}{{$p := .Page}}<li><details class="step {{$s.Tone}}" id="step-{{$s.Number}}" data-key="step-{{$s.Number}}" data-open="{{$s.Open}}"{{if $s.Open}} open{{end}}>
-<summary><span class="num step-number">{{$s.Number}}</span><span class="step-title">{{$s.Name}}</span><span class="muted num">{{$s.Took}}</span><span class="badge {{$s.Tone}}">{{$s.Word}}</span></summary>
+<summary><span class="num step-number">{{$s.Number}}</span><span class="step-title">{{$s.Name}}</span><span class="muted num">{{template "took" $s}}</span>{{template "status" (pill $s.Tone $s.Word)}}</summary>
 <div class="step-body">
 {{if $s.NotRun}}<p class="gap">Not run, because an earlier step failed.</p>{{end}}
 {{if eq $s.Tone "fail"}}{{with $s.Explanation}}<p><b>In plain words:</b> {{.Summary}}</p><p><b>What to do:</b> {{.Action}}</p>{{end}}{{end}}
@@ -119,7 +119,7 @@
 {{else}}{{if not $s.NotRun}}<dt>Job</dt><dd>{{with $s.Job}}<code>{{.}}</code> {{end}}<span class="gap">{{if and $s.Job $s.Kept}}This Job is no longer in the cluster, so its command and attempts are not shown; the platform kept its log, below.{{else if $s.Job}}This Job is no longer in the cluster, so its command, attempts and log are not shown.{{else}}The platform records no Job for this step.{{end}}</span></dd>{{end}}{{end}}
 </dl>
 {{if $s.Attempts}}<h4>Attempts</h4><div class="table-wrap"><table class="records attempts"><thead><tr><th scope="col">Pod</th><th scope="col">Node</th><th scope="col">Started</th><th scope="col">Took</th><th scope="col">Exit</th><th scope="col">Outcome</th></tr></thead><tbody>
-{{range $s.Attempts}}<tr class="record-row"><th scope="row"><span class="mono">{{.Pod}}</span></th><td data-label="Node">{{with .Node}}<span class="mono">{{.}}</span>{{else}}Not recorded{{end}}</td><td data-label="Started">{{with .Started}}{{.UTC.Format "2 Jan 15:04:05"}} UTC{{else}}Not started{{end}}</td><td data-label="Took">{{.Took}}</td><td data-label="Exit">{{with .Exit}}{{.}}{{else}}Not ended{{end}}{{with .Reason}} <small>{{.}}</small>{{end}}{{with .Message}}<small class="reason">{{.}}</small>{{end}}</td><td data-label="Outcome"><span class="badge {{.Tone}}">{{.Word}}</span></td></tr>{{end}}
+{{range $s.Attempts}}<tr class="record-row"><th scope="row"><span class="mono">{{.Pod}}</span></th><td data-label="Node">{{with .Node}}<span class="mono">{{.}}</span>{{else}}Not recorded{{end}}</td><td data-label="Started">{{with .Started}}{{.UTC.Format "2 Jan 15:04:05"}} UTC{{else}}Not started{{end}}</td><td data-label="Took">{{template "took" .}}</td><td data-label="Exit">{{with .Exit}}{{.}}{{else}}Not ended{{end}}{{with .Reason}} <small>{{.}}</small>{{end}}{{with .Message}}<small class="reason">{{.}}</small>{{end}}</td><td data-label="Outcome">{{template "status" (pill .Tone .Word)}}</td></tr>{{end}}
 </tbody></table></div>{{else}}{{if and $s.State (not $s.NotRun)}}<p class="gap">The platform recorded no attempt of this step.</p>{{end}}{{end}}
 {{if or $s.Log $s.Follow}}{{if $s.Kept}}<h4>Kept log <small>of {{$s.LogPod}} / {{$s.LogContainer}}</small></h4>{{else}}<h4>Log <small>of {{$s.LogPod}} / {{$s.LogContainer}}, its last 300 lines{{if $s.Follow}} and every line it writes now{{end}}</small></h4>{{end}}<pre class="log" tabindex="0" aria-label="Log of step {{$s.Number}}" data-key="log-{{$s.LogPod}}/{{$s.LogContainer}}"{{if $s.Follow}} data-follow data-live="keep"{{end}}>{{$s.Log}}</pre>
 <p class="note">{{if $s.Kept}}The platform kept this log when the attempt ended; it stays as long as the run.{{with $s.Cut}} It cut the middle: {{.}} are kept.{{end}}{{else}}The container's output while its Pod exists; the platform keeps it when the attempt ends.{{end}}</p>

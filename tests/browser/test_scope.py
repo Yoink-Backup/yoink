@@ -16,7 +16,7 @@ def query(page: Page) -> dict[str, list[str]]:
 
 def test_the_console_shows_the_fixtures_of_both_clusters(page: Page) -> None:
     page.goto("/datasets")
-    expect(page.locator("#datasets tbody[data-record]")).to_have_count(10)
+    expect(page.locator("#datasets tbody[data-record]")).to_have_count(11)
     page.goto("/datasets?cluster=east")
     expect(page.locator("#datasets tbody[data-record]")).to_have_count(8)
     page.goto("/runs")

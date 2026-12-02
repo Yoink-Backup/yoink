@@ -12,7 +12,22 @@
   const pill = document.getElementById("live-pill");
   const announcer = document.getElementById("live-announce");
 
-  // Relative times count on with the same words as the server's ("24 min ago"), every second while the page is live.
+  // Relative times say what the server's do ("3 minutes ago", "yesterday", records.go age) and change at most once a
+  // minute; durations of what still runs count on by the second ("2 min 16 s so far"). Only those elements change.
+  const relative = new Intl.RelativeTimeFormat("en", {numeric: "auto"});
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const MINUTE = 60000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
+  function ago(at, now) {
+    const ms = now - at, span = Math.abs(ms), sign = ms > 0 ? -1 : 1;
+    if (span < MINUTE) return ms >= 0 ? "less than a minute ago" : "in less than a minute";
+    if (span < HOUR) return relative.format(sign * Math.floor(span / MINUTE), "minute");
+    if (span < DAY) return relative.format(sign * Math.floor(span / HOUR), "hour");
+    // a day or more away, days count by the UTC calendar every date of the console is in
+    const days = Math.abs(Math.floor(now / DAY) - Math.floor(at / DAY));
+    if (days < 7) return relative.format(sign * days, "day");
+    const date = new Date(at);
+    return date.getUTCDate() + " " + months[date.getUTCMonth()] + " " + date.getUTCFullYear();
+  }
   function duration(ms) {
     const s = Math.round(Math.max(0, ms) / 1000), m = Math.floor(s / 60), h = Math.floor(s / 3600);
     if (s < 60) return s + " s";
@@ -22,10 +37,11 @@
     return Math.floor(h / 24) + " d" + (h % 24 ? " " + h % 24 + " h" : "");
   }
   function tick(root = document, now = Date.now()) {
-    for (const time of root.querySelectorAll("time[data-rel]")) {
+    for (const time of root.querySelectorAll("time[data-rel], time[data-elapsed]")) {
       const at = Date.parse(time.dateTime);
       if (!Number.isFinite(at)) continue;
-      const text = at > now ? "in " + duration(at - now) : duration(now - at) + " ago";
+      const suffix = time.dataset.elapsed;
+      const text = suffix === undefined ? ago(at, now) : duration(now - at) + (suffix ? " " + suffix : "");
       if (time.textContent !== text) time.textContent = text;
     }
   }

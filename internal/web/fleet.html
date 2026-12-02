@@ -15,7 +15,7 @@
 <body>{{template "frame" (frame .View .Selected .Namespace .Namespaces .Viewer)}}
 <main id="main" class="page fleet" tabindex="-1" data-view="{{.View}}" data-stream="{{.Stream}}">{{template "view-heading" .Heading}}
 {{if .Restricted}}<div class="banner off"><p>Your sign-in may not list every namespace of every cluster, so this list may lack records you can read.</p>{{template "namespace-entry" (dict "Action" (list .View "" "") "Cluster" .Selected "Namespace" "")}}</div>{{end}}
-<nav class="fleet-clusters" aria-label="Cluster access">{{range .Results}}<a class="fleet-cluster" data-cluster="{{.Cluster}}" href="{{list $.View .Cluster $.Namespace}}"><strong>{{.Cluster}}</strong><span class="badge {{if .Status}}ok{{else}}warn{{end}}">{{.State}}</span></a>{{end}}</nav>
+<nav class="fleet-clusters" aria-label="Cluster access">{{range .Results}}<a class="fleet-cluster" data-cluster="{{.Cluster}}" href="{{list $.View .Cluster $.Namespace}}"><strong>{{.Cluster}}</strong>{{if .Status}}{{template "status" (pill "ok" .State)}}{{else}}{{template "status" (pill "warn" .State)}}{{end}}</a>{{end}}</nav>
 {{if eq .View "datasets"}}{{template "storage-summary" .Storage}}
 {{template "dataset-filters" .Filters}}{{template "record-location"}}
 <section id="datasets" aria-labelledby="view-title">

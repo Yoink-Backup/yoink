@@ -63,10 +63,10 @@ def test_the_state_chips_filter_and_live_in_the_url(page: Page) -> None:
     expect(failing).to_have_attribute("aria-pressed", "true")
     expect(page).to_have_url(re.compile(r"status=fail"))
     assert sorted(rows(page)) == ["idp/postgresql", "product/translator-db", "shop/payments", "wiki/postgresql"]
-    expect(page.get_by_role("status").filter(has_text="4 of 10 data sets")).to_have_count(1)
+    expect(page.get_by_role("status").filter(has_text="4 of 11 data sets")).to_have_count(1)
     failing.click()
     expect(failing).to_have_attribute("aria-pressed", "false")
-    assert len(rows(page)) == 10
+    assert len(rows(page)) == 11
     chip(page, "Running now").click()
     assert rows(page) == ["relay-engine/relay"]
 

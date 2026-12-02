@@ -404,17 +404,78 @@ func countHealth(records []dataSetRecord) healthCounts {
 	return c
 }
 
-// age is how long ago t was, or how long until it, in the console's words: "24 min ago", "3 h 5 min ago", "in 2 d 8 h".
-// live.js counts it on with the same words.
+// age is when t was or will be, in words that change at most once a minute, the way people say it: "less than a minute
+// ago", "1 minute ago", "3 hours ago", "yesterday" (by the UTC calendar), "in 2 days", and from a week on its date, "27 Nov 2026". It never
+// counts seconds, so that a page shows no ticking numbers; the time's title holds the exact instant. live.js says the
+// same with Intl.RelativeTimeFormat, testdata/relative-times.json holds the cases both agree on.
 func age(t *metav1.Time, now time.Time) string {
 	if t == nil || t.IsZero() {
 		return ""
 	}
 	d := now.Sub(t.Time)
-	if d < 0 {
-		return "in " + duration(-d)
+	future := d < 0
+	if future {
+		d = -d
 	}
-	return duration(d) + " ago"
+	say := func(n int, unit string) string {
+		words := strconv.Itoa(n) + " " + unit
+		if n != 1 {
+			words += "s"
+		}
+		if future {
+			return "in " + words
+		}
+		return words + " ago"
+	}
+	switch {
+	case d < time.Minute:
+		if future {
+			return "in less than a minute"
+		}
+		return "less than a minute ago"
+	case d < time.Hour:
+		return say(int(d/time.Minute), "minute")
+	case d < 24*time.Hour:
+		return say(int(d/time.Hour), "hour")
+	}
+	// a day or more away, days count by the UTC calendar every date of the console is in
+	day := func(at time.Time) int64 {
+		y, m, d := at.UTC().Date()
+		return time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Unix() / 86400
+	}
+	days := day(now) - day(t.Time)
+	if future {
+		days = -days
+	}
+	switch {
+	case days == 1 && future:
+		return "tomorrow"
+	case days == 1:
+		return "yesterday"
+	case days < 7:
+		return say(int(days), "day")
+	}
+	return t.UTC().Format("2 Jan 2006")
+}
+
+// elapsed is how long ago t was as a span, in the words of age: "less than a minute", "3 hours", "2 days".
+func elapsed(t *metav1.Time, now time.Time) string {
+	d := max(now.Sub(t.Time), 0)
+	plural := func(n time.Duration, unit string) string {
+		if n == 1 {
+			return "1 " + unit
+		}
+		return strconv.Itoa(int(n)) + " " + unit + "s"
+	}
+	switch {
+	case d < time.Minute:
+		return "less than a minute"
+	case d < time.Hour:
+		return plural(d/time.Minute, "minute")
+	case d < 24*time.Hour:
+		return plural(d/time.Hour, "hour")
+	}
+	return plural(d/(24*time.Hour), "day")
 }
 
 // duration is a span in the console's words: "45 s", "3 min 20 s" (under ten minutes), "24 min", "5 h 10 min", "2 d 8 h".
