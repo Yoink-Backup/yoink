@@ -1,0 +1,1 @@
+- The procedures' rule that keeps run secrets from list, inspect and release steps compiles where list literals must be homogeneous too, so tools that evaluate the CRDs' rules as admission policies read it; a test compiles every CRD rule that way.
