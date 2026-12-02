@@ -123,12 +123,13 @@ type externalRef struct {
 
 // externalStep is a step of a list, restore, verify or release action as the coordinator reads it.
 type externalStep struct {
-	Bind       string            `json:"bind"`
-	Files      map[string]string `json:"files"`
-	Exec       []string          `json:"exec"`
-	Env        map[string]string `json:"env"`
-	Resources  *api.Resources    `json:"resources"`
-	RuntimeRef *externalRef      `json:"runtimeRef"`
+	Bind       string                  `json:"bind"`
+	Files      map[string]string       `json:"files"`
+	ForEach    *externalpoints.ForEach `json:"forEach"`
+	Exec       []string                `json:"exec"`
+	Env        map[string]string       `json:"env"`
+	Resources  *api.Resources          `json:"resources"`
+	RuntimeRef *externalRef            `json:"runtimeRef"`
 	Stdout     struct {
 		File string `json:"file"`
 	} `json:"stdout"`

@@ -637,3 +637,44 @@ spec:
 		t.Fatalf("a Sealed verify step with files: %q", got)
 	}
 }
+
+// A restore or close step of External points may run once per item of a list; such a step writes no file. (That only
+// such a step names $(each.<as>.<path>) the coordinator checks: a rule over every argument costs too much here.)
+func TestAStepOfExternalPointsMayRunForEachItemOfAList(t *testing.T) {
+	v, s := validator(t, "backup.yoink-backup.org_clusterbackupprocedures.yaml")
+	const head = `
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ClusterBackupProcedure
+metadata: {name: snapshots}
+spec:
+  subjectTypes: [{apiVersion: example.com/v1, kind: Database}]
+  runtimeRef: {kind: ClusterBackupRuntime, name: provider-cli}
+  points: External
+  externalPoints:
+    points: {from: snapshots.json, id: id, resource: instance_id, createdAt: created_at}
+    copy: {from: copy.json, id: id, name: name, inspect: {from: inspected.json, id: id, name: name}}
+  actions:
+    list: [{exec: [cli, snapshot, list], stdout: {file: /work/snapshots.json}}]
+    release: [{exec: [cli, instance, delete, "$(copy.id)"]}]
+    inspect: [{exec: [cli, instance, get, "$(copy.id)"], stdout: {file: /work/inspected.json}}]
+    restore:
+      - {exec: [cli, snapshot, restore, "name=$(copy.name)"], stdout: {file: /work/copy.json}}
+      - {exec: [cli, database, list, "$(copy.id)"], stdout: {file: /work/dbs.json}}
+`
+	for name, c := range map[string]struct{ step, refused string }{
+		"for each item": {`      - forEach: {from: dbs.json, as: db, where: {path: name, notEquals: rdb}}
+        exec: [cli, privilege, set, "$(copy.id)", "database-name=$(each.db.name)"]
+`, ""},
+		"for each item, writing a file": {`      - forEach: {from: dbs.json, as: db}
+        exec: [cli, privilege, set, "database-name=$(each.db.name)"]
+        stdout: {file: /work/out.json}
+`, "writes no file"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := validate(t, v, s, head+c.step)
+			if (c.refused == "") != (got == "") || !strings.Contains(got, c.refused) {
+				t.Fatalf("want %q, got %q", c.refused, got)
+			}
+		})
+	}
+}

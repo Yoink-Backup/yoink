@@ -175,6 +175,8 @@ type ActionPlan struct {
 	// Files are files a verify step's program writes before its tool starts, by path under /tmp or the work
 	// directory, such as an output of the copy that the tool reads from a file.
 	Files map[string]string `json:"files,omitempty"`
+	// ForEach runs the step once per item of a list (restore and close steps).
+	ForEach *ForEach `json:"forEach,omitempty"`
 	// RunSecrets are the run secrets the step names as $(run.<name>), whose values its container's variables hold
 	// (RunSecretEnv); only restore, verify and close steps are given any.
 	RunSecrets []string `json:"runSecrets,omitempty"`
@@ -353,26 +355,124 @@ func runAction(ctx context.Context, plan ActionPlan, work string, stdout, stderr
 			replace = true
 		}
 	}
-	for _, v := range step.Exec {
-		if m := placeholder.FindString(v); m != "" {
-			return fmt.Errorf("the step names %s, which it was not given", m)
+	steps := []StepPlan{step}
+	if plan.ForEach != nil {
+		var err error
+		if steps, err = eachStep(*plan.ForEach, step, work); err != nil {
+			return err
 		}
 	}
-	for _, v := range step.Env {
-		if m := placeholder.FindString(v); m != "" {
-			return fmt.Errorf("the step names %s, which it was not given", m)
+	for _, step := range steps {
+		if err := given(step); err != nil {
+			return err
 		}
 	}
+	// one time for the step, however many items it runs for
 	if plan.TimeoutSeconds > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(plan.TimeoutSeconds)*time.Second)
 		defer cancel()
 	}
-	err := runTool(ctx, step, work, stdout, stderr, toolOptions{replace: replace, secrets: secrets})
-	if err != nil && ctx.Err() == context.DeadlineExceeded && plan.TimeoutSeconds > 0 {
-		return fmt.Errorf("%s was ended after its %d seconds", step.Exec[0], plan.TimeoutSeconds)
+	for _, step := range steps {
+		err := runTool(ctx, step, work, stdout, stderr, toolOptions{replace: replace, secrets: secrets})
+		if err != nil && ctx.Err() == context.DeadlineExceeded && plan.TimeoutSeconds > 0 {
+			return fmt.Errorf("%s was ended after its %d seconds", step.Exec[0], plan.TimeoutSeconds)
+		}
+		if err != nil {
+			return err // the first failure ends the step
+		}
 	}
-	return err
+	return nil
+}
+
+// given refuses a step that still names a value nobody gave it.
+func given(step StepPlan) error {
+	for _, v := range append(slices.Clone(step.Exec), slices.Collect(maps.Values(step.Env))...) {
+		if m := placeholder.FindString(v); m != "" {
+			return fmt.Errorf("the step names %s, which it was not given", m)
+		}
+	}
+	return nil
+}
+
+// ForEach runs a step once per item of a list in a file an earlier step of the action wrote: the list at Items of
+// From (its top level when unset), the items Where holds for, with each item's fields as $(each.<As>.<path>).
+type ForEach struct {
+	From  string     `json:"from"`
+	Items string     `json:"items,omitempty"`
+	As    string     `json:"as"`
+	Where *ItemMatch `json:"where,omitempty"`
+}
+
+// ItemMatch holds for an item whose value at Path equals Equals, when set, and differs from NotEquals, when set.
+type ItemMatch struct {
+	Path      string `json:"path"`
+	Equals    string `json:"equals,omitempty"`
+	NotEquals string `json:"notEquals,omitempty"`
+}
+
+// eachStep is the step once per item of its list: an empty list is no step, and an item that lacks a field the
+// step names refuses the step before any of them runs.
+func eachStep(f ForEach, step StepPlan, work string) ([]StepPlan, error) {
+	if step.Stdout != "" {
+		return nil, errors.New("a step for each item of a list writes no file")
+	}
+	doc, found, err := jsonFile(work, f.From)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, fmt.Errorf("no earlier step of the action wrote %s, whose items the step runs for", f.From)
+	}
+	list := doc
+	if f.Items != "" {
+		obj, ok := doc.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("%s: no object holds %s", f.From, f.Items)
+		}
+		list, _ = field(obj, f.Items)
+	}
+	items, ok := list.([]any)
+	if !ok {
+		return nil, fmt.Errorf("%s: no list of items", f.From)
+	}
+	pattern := regexp.MustCompile(`\$\(each\.` + regexp.QuoteMeta(f.As) + `\.([A-Za-z0-9_.-]+)\)`)
+	var out []StepPlan
+	for n, v := range items {
+		item, ok := v.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("%s: item %d is no object", f.From, n+1)
+		}
+		if w := f.Where; w != nil {
+			got, _ := text(item, w.Path, false)
+			if (w.Equals != "" && got != w.Equals) || (w.NotEquals != "" && got == w.NotEquals) {
+				continue
+			}
+		}
+		var missing string
+		expand := func(v string) string {
+			return pattern.ReplaceAllStringFunc(v, func(m string) string {
+				path := pattern.FindStringSubmatch(m)[1]
+				got, err := text(item, path, true)
+				if err != nil && missing == "" {
+					missing = m
+				}
+				return got
+			})
+		}
+		each := StepPlan{Exec: make([]string, len(step.Exec)), Env: map[string]string{}}
+		for i, arg := range step.Exec {
+			each.Exec[i] = expand(arg)
+		}
+		for k, v := range step.Env {
+			each.Env[k] = expand(v)
+		}
+		if missing != "" {
+			return nil, fmt.Errorf("%s: item %d has no value for %s", f.From, n+1, missing)
+		}
+		out = append(out, each)
+	}
+	return out, nil
 }
 
 // sameFile reports whether two names, under /work or not, are one file of the work directory.

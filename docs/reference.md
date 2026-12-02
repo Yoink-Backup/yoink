@@ -1409,6 +1409,22 @@ spec:
         exec: [<dump-tool>, "sslrootcert=/tmp/ca.pem"]
 ```
 
+A restore or close step may run once per item of a list that an earlier step of the same action wrote, for a tool
+without a shell that takes one item per call: `forEach: {from, items, as, where}` names the file, the list in it (its
+top level when `items` is unset), the name the step reads an item by and, optionally, which items count
+(`where: {path, equals}` or `{path, notEquals}`). The step's arguments and environment read the item's fields as
+`$(each.<as>.<path>)`. An empty list runs the tool not at all, the first call that fails ends the step, an item that
+lacks a field the step names fails it before any call, and all calls share the step's own time. Such a step writes
+no file, and only such a step names `$(each.…)`.
+
+```yaml
+    restore:
+      - exec: [<cli>, database, list, "instance-id=$(copy.id)", --output, json]
+        stdout: {file: /work/dbs.json}
+      - forEach: {from: dbs.json, as: db, where: {path: name, notEquals: <system-database>}}
+        exec: [<cli>, privilege, set, "instance-id=$(copy.id)", "database-name=$(each.db.name)", user-name=<verifier>, permission=readonly]
+```
+
 The copy counts as reachable publicly until a restore step's output shows that `state.public` does not hold. The
 report carries when the step that made the copy started and when the step that showed it private ended: the time
 between is the longest the copy was exposed. A procedure whose maker's copies are never public, or that accepts a
