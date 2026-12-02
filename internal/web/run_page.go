@@ -20,9 +20,11 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 	"sigs.k8s.io/yaml"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
@@ -483,23 +485,42 @@ func describeJob(j *batch.Job) *jobFacts {
 	return facts
 }
 
+// jobPods lists the attempts of each Job once during a single run-page request.
+type jobPods struct {
+	client coreclient.PodInterface
+	listed map[types.UID][]core.Pod
+}
+
+func (r jobPods) owned(ctx context.Context, uid types.UID) ([]core.Pod, error) {
+	if pods, ok := r.listed[uid]; ok {
+		return pods, nil
+	}
+	list, err := r.client.List(ctx, meta.ListOptions{LabelSelector: "batch.kubernetes.io/controller-uid=" + string(uid)})
+	if err != nil {
+		return nil, err
+	}
+	pods := slices.DeleteFunc(list.Items, func(p core.Pod) bool {
+		owner := meta.GetControllerOf(&p)
+		return owner == nil || owner.UID != uid
+	})
+	slices.SortFunc(pods, func(a, b core.Pod) int { return a.CreationTimestamp.Compare(b.CreationTimestamp.Time) })
+	r.listed[uid] = pods
+	return pods, nil
+}
+
 // attempts reads a step's Pods, the attempts of its Jobs, with each one's exit, and the newest attempt's log.
-func (s *stepView) attempts(ctx context.Context, client kubernetes.Interface, namespace string, jobs []batch.Job) {
+func (s *stepView) attempts(ctx context.Context, reader jobPods, jobs []batch.Job) {
 	// the platform records each attempt on the step; the Pods still in the cluster stand in where it recorded none
 	recorded := len(s.Attempts) > 0
 	var newest *core.Pod
 	for _, j := range jobs {
-		pods, err := client.CoreV1().Pods(namespace).List(ctx, meta.ListOptions{LabelSelector: "batch.kubernetes.io/controller-uid=" + string(j.UID)})
+		pods, err := reader.owned(ctx, j.UID)
 		if err != nil {
 			s.LogNote = "You may not list this step's Pods, so its log is not shown."
 			return
 		}
-		slices.SortFunc(pods.Items, func(a, b core.Pod) int { return a.CreationTimestamp.Compare(b.CreationTimestamp.Time) })
-		for i := range pods.Items {
-			p := &pods.Items[i]
-			if owner := meta.GetControllerOf(p); owner == nil || owner.UID != j.UID {
-				continue
-			}
+		for i := range pods {
+			p := &pods[i]
 			if !recorded {
 				s.Attempts = append(s.Attempts, attemptOf(p))
 			}
@@ -516,7 +537,7 @@ func (s *stepView) attempts(ctx context.Context, client kubernetes.Interface, na
 		container = s.Key
 	}
 	lines := int64(300)
-	stream, err := client.CoreV1().Pods(namespace).GetLogs(newest.Name, &core.PodLogOptions{Container: container, Timestamps: true, TailLines: &lines}).Stream(ctx)
+	stream, err := reader.client.GetLogs(newest.Name, &core.PodLogOptions{Container: container, Timestamps: true, TailLines: &lines}).Stream(ctx)
 	if err != nil {
 		s.LogNote = "The log of this step's newest attempt could not be read."
 		if apierrors.IsForbidden(err) {
@@ -692,6 +713,7 @@ func (v *runPage) complete(ctx context.Context, client kubernetes.Interface, dyn
 	}
 	failed := false
 	var pods []string
+	reader := jobPods{client: client.CoreV1().Pods(run.Namespace), listed: make(map[types.UID][]core.Pod)}
 	for _, s := range run.Steps {
 		step := stepView{RunStep: s, Name: stepName(s)}
 		for _, a := range s.Attempts {
@@ -701,7 +723,7 @@ func (v *runPage) complete(ctx context.Context, client kubernetes.Interface, dyn
 		failed = failed || s.State == api.Failed
 		if found := jobs[s.Key]; len(found) > 0 {
 			step.JobSpec = describeJob(&found[len(found)-1])
-			step.attempts(ctx, client, run.Namespace, found)
+			step.attempts(ctx, reader, found)
 			// a procedure's step records no times of its own: its attempts' are
 			if n := len(step.Attempts); n > 0 && step.Started == nil {
 				step.Started = step.Attempts[0].Started
