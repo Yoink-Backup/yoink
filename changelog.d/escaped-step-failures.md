@@ -1,0 +1,1 @@
+- Step failure reports preserve their failure class and a complete diagnostic prefix when JSON escaping or multibyte text reaches the Kubernetes termination-message limit.

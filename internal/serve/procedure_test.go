@@ -46,3 +46,28 @@ func TestStepReportCarriesTheResultOrTheFailure(t *testing.T) {
 		t.Fatal("a result beyond the report limit must fail the step instead of being cut")
 	}
 }
+
+func TestStepFailureSurvivesJSONEscapingAndUTF8Boundaries(t *testing.T) {
+	for name, detail := range map[string]string{
+		"escaped diagnostic":   strings.Repeat("<&>", 700),
+		"multibyte diagnostic": strings.Repeat("界", 700),
+	} {
+		t.Run(name, func(t *testing.T) {
+			message := filepath.Join(t.TempDir(), "termination-log")
+			if err := writeStepReport("", message, failure.Classed(failure.ToolFailed, errors.New(detail))); err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(message)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var report api.StepReport
+			if err := json.Unmarshal(raw, &report); err != nil {
+				t.Fatal(err)
+			}
+			if len(raw) > reportLimit || report.Class != string(failure.ToolFailed) || report.Error == "" || !strings.HasPrefix(detail, report.Error) {
+				t.Fatalf("invalid failure report: %d bytes, class %q, original error prefix %t", len(raw), report.Class, strings.HasPrefix(detail, report.Error))
+			}
+		})
+	}
+}
