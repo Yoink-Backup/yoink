@@ -146,6 +146,8 @@ section, article, tbody[data-record] { scroll-margin-top: 5rem; }
 .at, time { white-space: nowrap; }
 td .at { display: block; }
 td .at .sep { display: none; }
+/* a time a week or more away says its date already: no second one beside it */
+time[data-dated] + .at { display: none; }
 /* a sentence in its tone's color, for a state said in words */
 .tone-text { color: var(--c); }
 /* check, cross, triangle, dash, and the running ring (dotted under reduced motion) */
@@ -368,9 +370,16 @@ button[value="test"], button[value="request-point-beside"] { background: var(--s
   .scopebar form { flex: 1 1 14rem; flex-wrap: nowrap; }
   .scope-field { flex: 1 1 0; }
   .scope-field label, .scope-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .scope-field select { min-width: 0; width: 100%; }
+  .scope-field select { min-width: 0; width: 100%; padding-inline: .45rem .2rem; font-size: .875rem; }
   select, input, button, .person-button { min-height: 44px; }
-  .person-button { max-width: 10rem; }
+  /* one row: the menu, both scope selects, and the person menu as a 44 px button whose name stays its accessible name */
+  .scopebar { flex-wrap: nowrap; }
+  .scopebar form { flex: 1 1 0; }
+  .scopebar:has(.live-pill:not([hidden])) { flex-wrap: wrap; }
+  .person { flex: none; }
+  .person-button { width: 44px; padding: 0; justify-content: center; }
+  .person-button::before { content: ""; width: 20px; height: 20px; background: radial-gradient(circle at 50% 30%, currentColor 0 22%, transparent 24%), radial-gradient(ellipse 50% 40% at 50% 100%, currentColor 0 98%, transparent 100%); }
+  .person-id { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .page { padding: 1rem 1rem 3rem; }
   h1 { font-size: 1.3125rem; }
   section, article, tbody[data-record] { scroll-margin-top: 7rem; }

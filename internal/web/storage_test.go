@@ -37,6 +37,17 @@ func quotaOf(level, name string, used, limit int64, state string) statusview.Sto
 // A quota's bar takes a colour only when a person should act: none while its scope is within its limit, amber when it
 // is nearly full or projected over its limit, red once it is exceeded. A quota that refuses says what it stops and
 // that nothing is deleted.
+func TestAQuotaNamedAfterItsLevelIsNamedOnce(t *testing.T) {
+	for name, want := range map[string]string{"cluster": "Cluster quota", "Cluster": "Cluster quota", "": "Cluster quota", "everything": "Cluster quota everything"} {
+		if got := newQuotaBar(statusview.StorageQuota{Level: "Cluster", Name: name}, "").Title; got != want {
+			t.Errorf("%q: %q, want %q", name, got, want)
+		}
+	}
+	if got := newQuotaBar(statusview.StorageQuota{Level: "Namespace", Name: "shop"}, "shop").Title; got != "Namespace quota shop" {
+		t.Errorf("a namespace's quota: %q", got)
+	}
+}
+
 func TestAQuotaBarIsNeutralUnlessAPersonShouldAct(t *testing.T) {
 	within := newQuotaBar(quotaOf("Cluster", "everything", 10*gb, 100*gb, "Ok"), "shop")
 	if within.Tone != "off" || within.State != "Within its limit" || within.Percent != 10 || within.Means() != "" || within.Title != "Cluster quota everything" {

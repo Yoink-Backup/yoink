@@ -44,8 +44,8 @@
 <dt>Ended</dt><dd>{{with .Spec.Ended}}{{template "when" .}}{{else}}Not recorded{{end}}</dd>
 </dl></section>
 <section class="card" id="points" aria-labelledby="points-title"><h2 id="points-title">Points it took</h2>
-{{with .PointNames}}<div class="table-wrap"><table class="records"><thead><tr><th scope="col">Data set</th><th scope="col">Point</th></tr></thead><tbody>
-{{range .}}<tr class="record-row"><th scope="row"><code>{{.}}</code></th><td data-label="Point"><code class="wrap">{{$s.Point .}}</code></td></tr>{{end}}
+{{with .TakenPoints}}<div class="table-wrap"><table class="records"><thead><tr><th scope="col">Data set</th><th scope="col">Point</th></tr></thead><tbody>
+{{range .}}<tr class="record-row"><th scope="row"><code>{{.DataSet}}</code></th><td data-label="Point">{{if .Href}}<a href="{{.Href}}" title="{{.ID}}"><code>{{.Short}}</code></a>{{else}}<code title="{{.ID}}">{{.Short}}</code><small class="reason">no longer listed in this cluster</small>{{end}}</td></tr>{{end}}
 </tbody></table></div>{{else}}<p class="gap">The run recorded no point.</p>{{end}}</section>
 </div>
 <section id="phases" aria-labelledby="phases-title"><h2 id="phases-title">Phases and steps</h2>

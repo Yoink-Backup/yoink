@@ -36,6 +36,10 @@ func switchoverAPI(t *testing.T) http.HandlerFunc {
 			list(w, "Switchover", switchoverRolledBack+","+switchoverRetired, "")
 		case prefix + "/20261129t101500z-k3f9":
 			object(w, "Switchover", switchoverRolledBack)
+		case "/apis/archive.yoink-backup.org/v1alpha1/namespaces/shop/recoverypoints":
+			// the point the rolled-back run took of shop/orders, which the cluster still lists
+			list(w, "RecoveryPoint", `{"apiVersion":"archive.yoink-backup.org/v1alpha1","kind":"RecoveryPoint","metadata":{"name":"orders.20261129t100000z","namespace":"shop"},`+
+				`"spec":{"dataSet":{"name":"orders"},"id":"sha256:point-orders","run":"20261129t100000z"}}`, "")
 		case prefix + "/gone":
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusNotFound)
@@ -76,7 +80,10 @@ func TestASwitchoversPageShowsEveryPhaseAndStep(t *testing.T) {
 		t.Fatalf("HTTP %d", w.Code)
 	}
 	for _, want := range []string{
-		"<h1>20261129t101500z-k3f9</h1>", "move-to-b", "sha256:abc", "shop/orders", "sha256:point-orders",
+		"<h1>20261129t101500z-k3f9</h1>", "move-to-b", "sha256:abc", "shop/orders",
+		`<a href="/clusters/cell/namespaces/shop/datasets/orders/points/20261129t100000z" title="sha256:point-orders"><code>sha256:point-orders</code></a>`,
+		// the provision phase's only step was undone: the phase did not succeed
+		`id="phase-provision">provision <span class="badge off">Undone</span></h3>`,
 		`id="step-provision.create-cluster"`, "cluster-create", `<span class="badge off">Undone</span>`, "Undone: the step ran, and the rollback took it back through its action&#39;s undo.", "https://cell.example.com:6443",
 		"before the step ran by <strong>oidc:jonas</strong>", `id="step-restore.orders"`, "failed after 2 attempts",
 		"psql: connection refused\nthe target&#39;s store is not ready</pre>", `href="#step-restore.orders"`,

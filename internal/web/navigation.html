@@ -16,7 +16,7 @@
 <form method="get" action="{{.Action}}" data-scope>
 {{if .ClusterField}}<div class="scope-field"><label for="scope-cluster">Cluster</label><select id="scope-cluster" name="cluster">{{range .Clusters}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></div>
 {{else}}{{range .Clusters}}<div class="scope-field"><span class="scope-label">Cluster</span><strong class="scope-fixed">{{.Label}}</strong></div>{{end}}{{end}}
-<div class="scope-field"><label for="scope-namespace">Namespace</label><select id="scope-namespace" name="namespace" data-namespace-picker{{if .NamespaceOff}} disabled{{end}}><option value="">{{if .NamespaceOff}}Pick a cluster first{{else}}All namespaces{{end}}</option>{{range .Namespaces}}<option value="{{.}}"{{if eq . $.Namespace}} selected{{end}}>{{.}}{{if and $.UnknownNamespace (eq . $.Namespace)}} (no records you can read){{end}}</option>{{end}}</select></div>
+<div class="scope-field"><label for="scope-namespace">Namespace</label><select id="scope-namespace" name="namespace" data-namespace-picker{{if .NamespaceOff}} disabled title="Pick a cluster to choose one of its namespaces"{{end}}><option value="">All namespaces</option>{{range .Namespaces}}<option value="{{.}}"{{if eq . $.Namespace}} selected{{end}}>{{.}}{{if and $.UnknownNamespace (eq . $.Namespace)}} (no records you can read){{end}}</option>{{end}}</select></div>
 <button type="submit" class="apply">Apply</button></form>
 <span class="live-pill warn" id="live-pill" role="status" hidden><i aria-hidden="true"></i><span>Live updates interrupted · retrying</span></span>
 {{template "person" .}}
@@ -51,7 +51,7 @@
 {{define "status"}}<span class="badge {{.Tone}}"{{with .Progress}} data-progress="{{.}}"{{end}}{{with .Title}} title="{{.}}"{{end}}>{{.Word}}</span>{{end}}
 {{/* A time relative to now in words that change once a minute ("3 minutes ago"), which live.js keeps current, with its
      exact UTC instant as its title and machine-readable datetime. */}}
-{{define "ago"}}<time datetime="{{instant .}}" data-rel title="{{date .}}">{{ago .}}</time>{{end}}
+{{define "ago"}}<time datetime="{{instant .}}" data-rel{{if dated .}} data-dated{{end}} title="{{date .}}">{{ago .}}</time>{{end}}
 {{/* How long something took; while it runs, from its start, which live.js counts on by the second in this element alone. */}}
 {{define "elapsed"}}<time datetime="{{instant .}}" data-elapsed="" title="since {{date .}}">{{since .}}</time>{{end}}
 {{define "took"}}{{with .Since}}<time datetime="{{instant .}}" data-elapsed="{{$.Suffix}}" title="since {{date .}}">{{$.Took}}</time>{{else}}{{.Took}}{{end}}{{end}}

@@ -116,11 +116,11 @@ func TestTheSummaryListsTheFinishedRestoresOfASealedDataSet(t *testing.T) {
 		{Restore: "orders-copy", Mode: "beside", RequestedBy: "alex@example.com", Reason: "compare the rows of last week", Finished: measured(time.Minute), Phase: "Failed", Point: "sha256:bb", Copy: "orders-copy-1"},
 	}
 	var out bytes.Buffer
-	if err := display.ExecuteTemplate(&out, "dataset-finished", map[string]any{"Restores": finished, "External": false}); err != nil {
+	if err := display.ExecuteTemplate(&out, "dataset-finished", map[string]any{"Restores": finished, "External": false, "Runs": map[string]string{"orders-copy": "/runs/orders-copy"}}); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{`<h2 id="finished-title">Finished restores</h2>`, "orders-test-latest-1", "restore test", "a tier's rule", "1 min 35 s", "3 h", "separate copy <code>orders-copy-1</code>",
-		"alex@example.com", "compare the rows of last week", `<span class="badge fail">Failed</span>`, `<span class="badge ok">Passed</span>`} {
+		"alex@example.com", "compare the rows of last week", `<a href="/runs/orders-copy"><code>orders-copy</code></a>`, `<code>orders-test-latest-1</code><small`, `<span class="badge fail">Failed</span>`, `<span class="badge ok">Passed</span>`} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the card lacks %s:\n%s", want, out.String())
 		}

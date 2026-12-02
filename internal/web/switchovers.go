@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -32,6 +33,9 @@ type switchoverView struct {
 	v1alpha2.Switchover
 	Cluster string
 	Place   place
+	// PointRuns are the runs of the points the run took, by data set, that the record's cluster still lists; a point it
+	// no longer lists, or the person may not read, has none.
+	PointRuns map[string]string
 }
 
 // Href is the switchover's page.
@@ -139,11 +143,36 @@ func (p switchoverPhase) Tone() string { return statusTone(p.State) }
 // Word is the phase's state in words.
 func (p switchoverPhase) Word() string { return statusWord(p.State) }
 
+// undoneState is the state a phase shows: the run records a phase as succeeded once its steps did, also when its
+// rollback took them back afterwards. Such a phase left nothing behind: it shows "Undone" when the rollback took back
+// every step that ran, and "RolledBack" when it took back some of them.
+func undoneState(p v1alpha2.SwitchoverPhaseRecord) string {
+	if p.State != api.Succeeded {
+		return p.State
+	}
+	undone, kept := 0, 0
+	for _, step := range p.Steps {
+		switch step.State {
+		case "Undone":
+			undone++
+		case api.Succeeded:
+			kept++
+		}
+	}
+	switch {
+	case undone == 0:
+		return p.State
+	case kept == 0:
+		return "Undone"
+	}
+	return "RolledBack"
+}
+
 // Phases are the run's phases as they ran, each step with its phase.
 func (s switchoverView) Phases() []switchoverPhase {
 	phases := make([]switchoverPhase, 0, len(s.Spec.Phases))
 	for _, p := range s.Spec.Phases {
-		phase := switchoverPhase{Name: p.Name, State: p.State}
+		phase := switchoverPhase{Name: p.Name, State: undoneState(p)}
 		for _, step := range p.Steps {
 			phase.Steps = append(phase.Steps, switchoverStep{step, p.Name})
 		}
@@ -165,6 +194,59 @@ func (s switchoverView) Failures() []switchoverStep {
 	return failed
 }
 
+// pointRuns finds the run of each point a switchover took among its data set's recovery points, so that its page can
+// link them; a point the cluster does not list, or that the person may not read, stays unlinked.
+func pointRuns(ctx context.Context, client dynamic.Interface, points map[string]string) map[string]string {
+	runs := map[string]string{}
+	for dataSet, id := range points {
+		namespace, name, ok := strings.Cut(dataSet, "/")
+		if !ok || id == "" {
+			continue
+		}
+		listed, err := statusview.ReadRecoveryPoints(ctx, client, namespace, name)
+		if err != nil {
+			continue
+		}
+		for _, p := range listed {
+			if p.Spec.ID == id {
+				runs[dataSet] = p.Spec.Run
+				break
+			}
+		}
+	}
+	return runs
+}
+
+// takenPoint is a point a switchover took: its data set, its ID in full and short, and its page while the cluster lists
+// it.
+type takenPoint struct {
+	DataSet, ID, Short, Href string
+}
+
+// TakenPoints are the points the run took, by data set in order.
+func (s switchoverView) TakenPoints() []takenPoint {
+	points := make([]takenPoint, 0, len(s.Spec.Points))
+	for _, dataSet := range s.PointNames() {
+		id := s.Spec.Points[dataSet]
+		p := takenPoint{DataSet: dataSet, ID: id, Short: shortID(id)}
+		if run, ok := s.PointRuns[dataSet]; ok {
+			namespace, name, _ := strings.Cut(dataSet, "/")
+			p.Href = s.Place.dataSetHref(s.Cluster, namespace, name) + "/points/" + run
+		}
+		points = append(points, p)
+	}
+	return points
+}
+
+// shortID is a point ID as people compare it: its algorithm and the first 12 digits of its digest.
+func shortID(id string) string {
+	algorithm, digest, ok := strings.Cut(id, ":")
+	if !ok || len(digest) <= 12 {
+		return id
+	}
+	return algorithm + ":" + digest[:12]
+}
+
 // PointNames are the data sets the run took points of, in order.
 func (s switchoverView) PointNames() []string {
 	names := make([]string, 0, len(s.Spec.Points))
@@ -174,9 +256,6 @@ func (s switchoverView) PointNames() []string {
 	slices.Sort(names)
 	return names
 }
-
-// Point is the point the run took of a data set.
-func (s switchoverView) Point(dataSet string) string { return s.Spec.Points[dataSet] }
 
 // Terminal is the kubectl command that shows the record.
 func (s switchoverView) Terminal() string {
@@ -287,7 +366,7 @@ func serveSwitchovers(names []string, consoles map[string]*clusterConsole, displ
 					result.Notice = switchoversNotice(err, name, "list")
 				}
 				for _, s := range found {
-					result.Items = append(result.Items, switchoverView{s, name, consoles[name].place})
+					result.Items = append(result.Items, switchoverView{Switchover: s, Cluster: name, Place: consoles[name].place})
 				}
 				l.Results[i] = result
 			})
@@ -360,7 +439,7 @@ func showSwitchover(page *template.Template, dyn func(string) (dynamic.Interface
 		case err != nil:
 			code, v.Heading, v.Missing = http.StatusServiceUnavailable, "The switchover cannot be shown now", switchoversNotice(err, here.Cluster, "get")
 		default:
-			v.Switchover = &switchoverView{found, here.Cluster, here}
+			v.Switchover = &switchoverView{Switchover: found, Cluster: here.Cluster, Place: here, PointRuns: pointRuns(ctx, client, found.Spec.Points)}
 		}
 		v.Viewer = <-viewerRead
 		var out bytes.Buffer

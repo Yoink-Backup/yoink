@@ -68,6 +68,8 @@ func pages(p place) *template.Template {
 			return t.Unix()
 		},
 		"ago": func(t *metav1.Time) string { return age(t, time.Now()) },
+		// a time a week or more away, which its relative words say by its date alone
+		"dated": func(t *metav1.Time) bool { return dated(t, time.Now()) },
 		// a state's pill: status for a state word, pill for a tone the caller decided; progress and titled add to it
 		"status":        statusPill,
 		"pill":          tonedPill,
