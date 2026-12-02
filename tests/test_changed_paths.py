@@ -53,6 +53,14 @@ def test_a_change_below_a_prefix_runs(root: Path, tmp_path_factory: pytest.TempP
     assert output.read_text(encoding="utf-8") == "run=true\n"
 
 
+def test_changed_paths_preserve_git_filenames(root: Path) -> None:
+    base = git(root, "rev-parse", "HEAD")
+    paths = ["procedures/café.txt", "docs/two\nlines.md"]
+    for path in paths:
+        commit(root, path)
+    assert changed_paths.changed(root, base) == sorted(paths)
+
+
 def test_a_change_elsewhere_does_not_run(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     base = git(root, "rev-parse", "HEAD")
     commit(root, "internal/switchoverlike.go")

@@ -13,6 +13,7 @@ Usage: scripts/changed_paths.py [--root <dir>] [--output <file>] <base> <prefix>
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -30,15 +31,14 @@ def changed(root: Path, base: str) -> list[str] | None:
         msg = "git is not installed"
         raise FileNotFoundError(msg)
     result = subprocess.run(
-        [executable, "diff", "--name-only", "--no-renames", f"{base}...HEAD"],
+        [executable, "diff", "--name-only", "-z", "--no-renames", f"{base}...HEAD"],
         cwd=root,
         capture_output=True,
-        text=True,
         check=False,
     )
     if result.returncode != 0:
         return None
-    return [line for line in result.stdout.splitlines() if line]
+    return [os.fsdecode(path) for path in result.stdout.split(b"\0") if path]
 
 
 def main(argv: list[str] | None = None) -> int:
