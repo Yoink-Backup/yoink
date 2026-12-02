@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -126,5 +127,21 @@ func TestRecordsGoToEveryRecordCopy(t *testing.T) {
 		if srv.Object(bucket, record) == nil {
 			t.Errorf("no record in %s", bucket)
 		}
+	}
+}
+
+func TestANewReplicaFallsBackWhenItsPreferredSourceManifestCannotBeRead(t *testing.T) {
+	srv := chainStand(t)
+	const run = "20261124t040000z"
+	backup(t, srv, run, true)
+	key := manifestKey(run)
+	// The first leg can write the second site's copy, but its manifest cannot be read back there.
+	srv.Refuse = func(method, bucket, k string) bool { return method == http.MethodGet && bucket == "b-r30" && k == key }
+	res, err := copierOf(srv, config.Platform{Cluster: "steel"}, placementtest.Read(t, chain())).Once(t.Context())
+	if err != nil || res.Failed != 0 || res.Copied != 2 {
+		t.Fatalf("chain with unreadable intermediate manifest: %+v, %v", res, err)
+	}
+	if got := srv.Object("c-r30", key); got == nil || !bytes.Equal(got.Body, srv.Object("a-r30", key).Body) {
+		t.Fatal("third site did not receive the primary site's manifest")
 	}
 }

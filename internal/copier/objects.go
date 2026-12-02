@@ -36,7 +36,7 @@ func (c *Copier) copyReferences(ctx context.Context, cp, from placement.Copy, m 
 		if err != nil {
 			return false, 0, err
 		}
-		if known, err = c.referenceCounts(ctx, points, m.DataSet); err != nil {
+		if known, err = points.referenceCounts(ctx, m.DataSet); err != nil {
 			return false, 0, err
 		}
 	}
@@ -67,13 +67,13 @@ func (c *Copier) copyReferences(ctx context.Context, cp, from placement.Copy, m 
 }
 
 // referenceCounts looks up counts for immutable object IDs reused from older manifests of a data set.
-func (c *Copier) referenceCounts(ctx context.Context, l *listing, ds repository.DataSet) (map[string]int, error) {
+func (l *listing) referenceCounts(ctx context.Context, ds repository.DataSet) (map[string]int, error) {
 	out := make(map[string]int)
 	for key := range l.objects {
 		if !strings.HasPrefix(key, ds.Prefix()+"backups/") || !strings.HasSuffix(key, "/"+repository.ManifestName) {
 			continue
 		}
-		m, err := c.manifest(ctx, l, key)
+		m, err := l.manifest(ctx, key)
 		if err != nil {
 			return nil, err
 		}

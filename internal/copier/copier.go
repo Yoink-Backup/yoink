@@ -56,8 +56,7 @@ type Copier struct {
 	over  atomic.Bool // the current part's share is spent
 
 	listings  map[string]*listing // store name => its objects, as listed and as the copier wrote them
-	manifests map[string]*repository.Manifest
-	unplanned map[string]bool // manifest keys routed by the default tier in this pass
+	unplanned map[string]bool     // manifest keys routed by the default tier in this pass
 }
 
 func (c *Copier) now() time.Time {
@@ -87,7 +86,7 @@ func (r *Result) merge(o Result) {
 
 // Once writes what the plans' copies lack: every plan's copies in the plan's order, then the records.
 func (c *Copier) Once(ctx context.Context) (Result, error) {
-	c.listings, c.manifests, c.unplanned = map[string]*listing{}, map[string]*repository.Manifest{}, map[string]bool{}
+	c.listings, c.unplanned = map[string]*listing{}, map[string]bool{}
 	var total Result
 	errs := c.Placement.Errors()
 	// the pass's parts: each plan's copies, then the records
@@ -161,11 +160,12 @@ func (c *Copier) logCopy(plan, copyName, site string, r Result, began time.Time)
 
 // listing is one store's objects below the cluster's prefix.
 type listing struct {
-	mu      sync.Mutex // the object workers' writes
-	client  store.Store
-	store   placement.Store
-	objects map[string]time.Time // key => when it was written there
-	sorted  []string             // the listed keys, sorted once (below)
+	mu        sync.Mutex // the object workers' writes
+	client    store.Store
+	store     placement.Store
+	objects   map[string]time.Time            // key => when it was written there
+	sorted    []string                        // the listed keys, sorted once (below)
+	manifests map[string]*repository.Manifest // checked manifests from this store only
 }
 
 func (l *listing) has(key string) bool {
@@ -215,7 +215,7 @@ func (c *Copier) list(ctx context.Context, site string, st placement.Store) (*li
 	if err != nil {
 		return nil, fmt.Errorf("list %s: %w", st.Bucket, err)
 	}
-	l := &listing{client: client, store: st, objects: map[string]time.Time{}}
+	l := &listing{client: client, store: st, objects: map[string]time.Time{}, manifests: map[string]*repository.Manifest{}}
 	for _, o := range objects {
 		l.objects[o.Key] = o.LastModified
 	}
@@ -304,7 +304,7 @@ func (c *Copier) copyPoint(ctx context.Context, plan placement.Plan, cp placemen
 		if !s.l.has(key) {
 			continue
 		}
-		m, err := c.manifest(ctx, s.l, key)
+		m, err := s.l.manifest(ctx, key)
 		if err != nil {
 			c.Log.Warn("manifest not read", "key", key, "source", s.copy.Name, "error", err.Error())
 			unread = append(unread, err)
@@ -456,9 +456,9 @@ func (c *Copier) streamObject(ctx context.Context, src, dst *listing, key string
 	return nil
 }
 
-// manifest reads and checks a manifest once per pass.
-func (c *Copier) manifest(ctx context.Context, l *listing, key string) (*repository.Manifest, error) {
-	if m, ok := c.manifests[key]; ok {
+// manifest reads and checks a manifest in this store once per pass.
+func (l *listing) manifest(ctx context.Context, key string) (*repository.Manifest, error) {
+	if m, ok := l.manifests[key]; ok {
 		return m, nil
 	}
 	data, err := l.client.Get(ctx, key, "", "", 4<<20)
@@ -472,7 +472,7 @@ func (c *Copier) manifest(ctx context.Context, l *listing, key string) (*reposit
 	if want, _ := m.DataSet.BackupDir(m.Run); want != strings.TrimSuffix(key, repository.ManifestName) {
 		return nil, fmt.Errorf("%s: manifest outside its data set or run", key)
 	}
-	c.manifests[key] = m
+	l.manifests[key] = m
 	return m, nil
 }
 

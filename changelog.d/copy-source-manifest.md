@@ -1,0 +1,1 @@
+- A chained repository copy now validates each source’s own manifest and can fall back to the primary when an intermediate site cannot serve it.
