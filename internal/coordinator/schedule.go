@@ -19,16 +19,24 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/tools/record"
 )
 
-// Tiers are the admin's BackupTiers; DataSets v1alpha2 are the registrations the scheduler serves.
+// Tiers are the admin's BackupTiers; DataSets v1alpha2 are the registrations the scheduler serves; Namespaces are read
+// for their hold.
 var (
-	Tiers     = api.BackupTiers
-	BoundSets = api.DataSets
+	Tiers      = api.BackupTiers
+	BoundSets  = api.DataSets
+	Namespaces = schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}
 )
+
+// LabelHold on a Namespace holds it: the scheduler starts no Backup and no restore test of its DataSets, and records
+// why on each (class NamespaceHeld). Whatever holds the namespace's writers sets it, such as a restore whose data step
+// has not restored their stores yet, so that no run's Pods meet the hold; the annotation of the same key says why.
+var LabelHold = api.Key("hold")
 
 // Scheduler creates one Backup per registered DataSet and tier slot. A slot whose Backup cannot start because an
 // earlier run of the same DataSet is still going waits for it; once the slot has passed without its Backup it is
@@ -123,6 +131,7 @@ func (s *Scheduler) Pass(ctx context.Context) error {
 		}
 	}
 	storeTiers := registeredStoreTiers(sets.Items)
+	held := s.holds()
 	for _, ds := range sets.Items {
 		var reg struct {
 			ProcedureRef struct {
@@ -156,7 +165,12 @@ func (s *Scheduler) Pass(ctx context.Context) error {
 			}
 			rules := tiers[name].ExternalPoints.RestoreTests
 			next := api.ScheduleStatus{}
-			if len(rules) > 0 {
+			if why, err := held(ctx, ds.GetNamespace()); err != nil || why != "" {
+				errs = append(errs, err)
+				if why != "" {
+					next.RefusedRestoreTest = &api.RefusedRun{Slot: metav1.NewTime(s.Now()), Class: failure.NamespaceHeld, Message: why}
+				}
+			} else if len(rules) > 0 {
 				latest, _, _ := unstructured.NestedString(ds.Object, "status", "external", "newestPoint")
 				refusal, err := s.scheduleTests(ctx, &ds, name, rules, latest)
 				errs = append(errs, err)
@@ -179,13 +193,25 @@ func (s *Scheduler) Pass(ctx context.Context) error {
 		}
 		now := s.Now()
 		latest := api.NewestPoint(runs.Items, ds.GetNamespace(), ds.GetName())
+		slot := Slot(now, t.every)
+		hold, err := held(ctx, ds.GetNamespace())
+		if err != nil || hold != "" {
+			// a held namespace (or one whose hold cannot be read) gets no run: its Pods would meet the hold
+			errs = append(errs, err)
+			next := status.ScheduleStatus
+			if hold != "" {
+				next.RefusedBackup = &api.RefusedRun{Slot: metav1.NewTime(slot), Class: failure.NamespaceHeld, Message: hold}
+				next.NextBackup = &api.NextRun{At: metav1.NewTime(slot.Add(t.every)), Tier: name, Every: t.CaptureEvery}
+			}
+			errs = append(errs, s.record(ctx, &ds, status.ScheduleStatus, next))
+			continue
+		}
 		refusal, err := s.scheduleTests(ctx, &ds, name, t.RestoreTests, latest)
 		errs = append(errs, err)
 		key := ds.GetNamespace() + "/" + ds.GetName()
 		if refusal != nil {
 			refused[key], refusedLabels[key] = 1, map[string]string{"namespace": ds.GetNamespace(), "data_set": ds.GetName()}
 		}
-		slot := Slot(now, t.every)
 		next := api.ScheduleStatus{
 			NextBackup:         &api.NextRun{At: metav1.NewTime(slot.Add(t.every)), Tier: name, Every: t.CaptureEvery},
 			NextRestoreTest:    nextTest(now, name, t.RestoreTests, latest),
@@ -217,6 +243,32 @@ func (s *Scheduler) Pass(ctx context.Context) error {
 		s.UnknownTier.Replace(unknown, unknownLabels)
 	}
 	return errors.Join(errs...)
+}
+
+// holds returns, for one pass, why a namespace is held ("" when it is not), reading each namespace once: the annotation
+// LabelHold of a namespace labelled LabelHold, or a default. A namespace that does not exist holds nothing.
+func (s *Scheduler) holds() func(context.Context, string) (string, error) {
+	seen := map[string]string{}
+	return func(ctx context.Context, namespace string) (string, error) {
+		if why, ok := seen[namespace]; ok {
+			return why, nil
+		}
+		ns, err := s.Platform.Resource(Namespaces).Get(ctx, namespace, metav1.GetOptions{})
+		why := ""
+		switch {
+		case apierrors.IsNotFound(err):
+		case err != nil:
+			return "", fmt.Errorf("namespace %s: %w", namespace, err)
+		case ns.GetLabels()[LabelHold] != "":
+			why = ns.GetAnnotations()[LabelHold]
+			if why == "" {
+				why = "the namespace is held (label " + LabelHold + ")"
+			}
+			why = "namespace " + namespace + " is held: " + why
+		}
+		seen[namespace] = why
+		return why, nil
+	}
 }
 
 // nextTest is the restore test due next among a tier's rules that the scheduler runs: a "latest" rule, once the

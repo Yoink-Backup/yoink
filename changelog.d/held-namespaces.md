@@ -1,0 +1,1 @@
+- The scheduler starts no Backup and no restore test in a namespace labelled `yoink-backup.org/hold`, and the DataSet records why (class `NamespaceHeld`), so runs no longer fail against another hold of the namespace, such as a restore whose writers wait for their stores.
