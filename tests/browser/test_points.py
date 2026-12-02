@@ -248,9 +248,12 @@ def test_a_points_files_download_only_for_who_may_download_them(browser: Browser
     href = one.get_attribute("href")
     assert href is not None
     assert "/download?path=%2Fpoint%2F" in href
-    with page.expect_download() as downloaded:
-        one.click()
-    assert downloaded.value.suggested_filename == href.rsplit("%2F", 1)[-1]
+    # the browser's download manager asks without the test's sign-in header, which a real sign-in proxy adds to every
+    # request; the link's answer is read with it instead
+    answer = page.request.get(href)
+    assert answer.status == 200
+    assert answer.headers["content-disposition"] == "attachment; filename=" + href.rsplit("%2F", 1)[-1]
+    assert answer.body() == b"/point/" + href.rsplit("%2F", 1)[-1].encode()
     console.clusters["east"].denied[OPERATOR] = frozenset({"recoverypoints/download"})
     page.goto(NEWEST)
     expect(files.get_by_role("link", name="Download all files (.tar)")).to_have_count(0)
