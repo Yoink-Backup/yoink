@@ -1,6 +1,7 @@
 package kubeapi
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -116,4 +117,48 @@ func TestStepKeysAreStaticAndKeepRenewsThem(t *testing.T) {
 		t.Fatalf("static step keys %v", got)
 	}
 	Keep(context.Background(), static, os.Stderr, func(map[string]string) error { t.Error("a static binding changed"); return nil })
+}
+
+// A kubeconfig's plugin never shares the terminal with the program: a token is taken while a step runs or a
+// confirmation waits, so a plugin that read the terminal would take the person's answer, and its own prompts would
+// interleave with the program's. It runs as not interactive, with no standard input, even when it may use the
+// terminal; a plugin that always needs the terminal is refused with what to do. Its standard error, such as a
+// sign-in URL, reaches the person marked as the plugin's.
+func TestAPluginNeverGetsTheTerminal(t *testing.T) {
+	stdin := os.Stdin
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString("the person's answer to a confirmation\n"); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+	os.Stdin = r
+	t.Cleanup(func() { os.Stdin = stdin })
+
+	srv := kubeapitest.NewServer(t)
+	dir := t.TempDir()
+	keys := map[string]string{KubeconfigKey: srv.InteractiveKubeconfig(t, time.Minute, dir)}
+	var stderr bytes.Buffer
+	pluginErr = &stderr
+	t.Cleanup(func() { pluginErr = os.Stderr })
+	if _, err := StepKeys(context.Background(), keys); err != nil {
+		t.Fatal(err)
+	}
+	if want := "exec plugin " + filepath.Base(os.Args[0]) + ": signed in\n"; stderr.String() != want {
+		t.Errorf("the plugin's standard error %q, want %q", stderr.String(), want)
+	}
+	info, err := os.ReadFile(filepath.Join(dir, "info-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, _ := os.ReadFile(filepath.Join(dir, "stdin-1"))
+	if !strings.Contains(string(info), `"interactive":false`) || len(read) != 0 {
+		t.Fatalf("the plugin got %s and read %q", info, read)
+	}
+	always := map[string]string{KubeconfigKey: strings.Replace(srv.InteractiveKubeconfig(t, time.Minute, t.TempDir()), "interactiveMode: IfAvailable", "interactiveMode: Always", 1)}
+	if _, err := StepKeys(context.Background(), always); err == nil || !strings.Contains(err.Error(), "needs the terminal, which a switchover's prompts use") {
+		t.Fatalf("a plugin that always needs the terminal: %v", err)
+	}
 }
