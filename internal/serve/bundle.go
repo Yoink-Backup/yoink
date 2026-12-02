@@ -258,12 +258,15 @@ func declaredImages(raws [][]byte, extra []string, extraPlatform string) ([]decl
 	}
 	for _, ref := range extra {
 		name, digest, ok := strings.Cut(ref, "@")
-		if !ok || !strings.HasPrefix(digest, "sha256:") {
-			return nil, fmt.Errorf("--image %q is no <repository>[:tag]@sha256:<digest>", ref)
+		if !ok || !runtimebundle.ValidImagePin(digest, extraPlatform) {
+			return nil, fmt.Errorf("--image %q and --image-platform %q must name a SHA-256 digest and a Linux platform", ref, extraPlatform)
 		}
 		// a tag beside the digest is informational: the digest pins the image
 		if i := strings.LastIndex(name, ":"); i > strings.LastIndex(name, "/") {
 			name = name[:i]
+		}
+		if !runtimebundle.ValidRegistryRepository(name) {
+			return nil, fmt.Errorf("--image %q names an invalid registry repository", ref)
 		}
 		add(digest, extraPlatform, name)
 	}

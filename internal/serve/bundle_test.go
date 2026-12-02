@@ -197,7 +197,16 @@ func TestTheSummaryNamesTheImagesPointsNeedThatTheStoresLack(t *testing.T) {
 	args := []string{"--cluster", "staging", "--bucket", "region-a/bundles-a", "--s3-endpoint", "region-a=" + srv.URL, "--s3-path-style",
 		"--stage-in", t.TempDir(), "--summary", summary,
 		"--require", toolDigest + "=linux/amd64", "--require", goneDigest + "=linux/amd64"}
-	for _, bad := range [][]string{{"--require", "no-platform"}, {"--require", "sha256:abc=linux/amd64"}, {"--require", toolDigest + "=wrong"}, {"--source-timeout", "0s"}, {"--relock-within", "-1h"}} {
+	for _, bad := range [][]string{
+		{"--require", "no-platform"},
+		{"--require", "sha256:abc=linux/amd64"},
+		{"--require", toolDigest + "=wrong"},
+		{"--source-timeout", "0s"},
+		{"--relock-within", "-1h"},
+		{"--image", "registry.example/library/tool@sha256:abc"},
+		{"--image", "@" + toolDigest},
+		{"--image-platform", "wrong", "--image", "registry.example/library/tool@" + toolDigest},
+	} {
 		t.Run(strings.Join(bad, " "), func(t *testing.T) {
 			var out, diagnostics bytes.Buffer
 			err := runBundle(t.Context(), append(args, bad...), &out, &diagnostics, deps)
