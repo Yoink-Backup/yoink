@@ -122,7 +122,9 @@ def test_a_failed_procedure_backup_says_where_and_why(page: Page) -> None:
     page.goto(FAILED_BACKUP)
     expect(page).to_have_title("Failed · Run payments-20261127t1100z · Yoink!")
     expect(page.get_by_role("heading", level=1)).to_have_text("payments-20261127t1100z")
-    expect(page.locator(".breadcrumbs li")).to_have_text(["Runs", "Cluster east", "Namespace shop", "Run payments-20261127t1100z"])
+    expect(page.locator(".breadcrumbs li")).to_have_text(
+        ["Runs", "Cluster east", "Namespace shop", "Run payments-20261127t1100z"]
+    )
     expect(page.locator("#main-menu [aria-current=page]")).to_have_text("Runs")
     banner = page.locator(".banner.fail")
     expect(banner).to_contain_text("at step 1, “Capture step 1”")
