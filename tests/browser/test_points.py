@@ -244,7 +244,7 @@ def test_a_points_files_download_only_for_who_may_download_them(browser: Browser
     files = page.locator("#files")
     whole = files.get_by_role("link", name="Download all files (.tar)")
     expect(whole).to_be_visible()
-    one = files.get_by_role("link", name="Download").first
+    one = files.get_by_role("link", name="Download", exact=True).first
     href = one.get_attribute("href")
     assert href is not None
     assert "/download?path=%2Fpoint%2F" in href
