@@ -5,8 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -394,10 +397,54 @@ func TestReaderFindingsReadTheReadersAddress(t *testing.T) {
 		t.Fatalf("%+v %v", f, err)
 	}
 	unpolled := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "not polled yet", http.StatusServiceUnavailable)
+		w.Header().Set(api.FindingsStateHeader, api.FindingsNotPolled)
+		http.Error(w, "anything", http.StatusServiceUnavailable)
 	}))
 	defer unpolled.Close()
-	if _, err := ReaderFindings(unpolled.URL, unpolled.Client())(t.Context()); err == nil {
-		t.Fatal("a reader that has not polled yet gave findings")
+	if _, err := ReaderFindings(unpolled.URL, unpolled.Client())(t.Context()); !errors.Is(err, ErrNotPolled) {
+		t.Fatalf("a reader that has not polled yet: %v, want ErrNotPolled", err)
+	}
+	// any other unavailable answer, such as a proxy's, is a failure, whatever its body says
+	unavailable := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "not polled yet", http.StatusServiceUnavailable)
+	}))
+	defer unavailable.Close()
+	if _, err := ReaderFindings(unavailable.URL, unavailable.Client())(t.Context()); err == nil || errors.Is(err, ErrNotPolled) {
+		t.Fatalf("another 503: %v, want a failure", err)
+	}
+}
+
+// A new age reader answers 503 until its first poll ends, which takes up to half an hour where it lists many points.
+// Until then the storage pass waits: it is no failure, it says so once at info and serves yoink_quota_pending 1, and it
+// evaluates nothing, so no status or quota series changes. The first findings end the wait.
+func TestStoragePassWaitsForTheReadersFirstPoll(t *testing.T) {
+	e := newStorageEnv(t, registered("orders", "t1", "Registered"))
+	var logs bytes.Buffer
+	e.storage.Log = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	e.err = fmt.Errorf("the age reader's findings: %w", ErrNotPolled)
+	e.pass()
+	e.pass()
+	if strings.Contains(logs.String(), "level=ERROR") || strings.Count(logs.String(), "level=INFO") != 1 {
+		t.Fatalf("the wait is logged once at info, never as an error:\n%s", logs.String())
+	}
+	series := e.series()
+	if !strings.Contains(series, "\nyoink_quota_pending 1") || strings.Contains(series, "\nyoink_quota_evaluated_timestamp_seconds ") {
+		t.Fatalf("while waiting, pending and not evaluated:\n%s", series)
+	}
+	if st := e.storageOf("orders"); !reflect.DeepEqual(st, storageStatus{}) {
+		t.Fatalf("a status written while waiting: %+v", st)
+	}
+	e.err = nil
+	e.holds("shop/orders", 8*gib)
+	e.pass()
+	series = e.series()
+	if !strings.Contains(series, "\nyoink_quota_pending 0") || !strings.Contains(series, "\nyoink_quota_evaluated_timestamp_seconds ") {
+		t.Fatalf("after the first findings, evaluated and no longer pending:\n%s", series)
+	}
+	// a failure after that is one again
+	e.err = errors.New("the age reader's findings: 500 Internal Server Error")
+	e.now = e.now.Add(time.Hour)
+	if err := e.storage.Pass(t.Context()); err == nil {
+		t.Fatal("a failed read after the first poll passed")
 	}
 }

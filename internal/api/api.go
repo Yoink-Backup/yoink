@@ -202,6 +202,14 @@ type RepositorySize struct {
 // FindingsPath is where the age reader serves its Findings.
 const FindingsPath = "/v1/findings"
 
+// FindingsStateHeader is the header the age reader sets on an answer at FindingsPath that carries no findings, with
+// the reason as its value; the coordinator reads the reason from it alone, never from the body.
+const FindingsStateHeader = "Yoink-Findings-State"
+
+// FindingsNotPolled is FindingsStateHeader's value on the age reader's 503 before its first poll has ended: it has
+// found nothing yet, which is no finding.
+const FindingsNotPolled = "not-polled"
+
 // Location is a DataSet's newest backup and its objects' locks in one location, as the age reader found them.
 type Location struct {
 	LatestPoint *VisiblePoint    `json:"latestPoint,omitempty"`
