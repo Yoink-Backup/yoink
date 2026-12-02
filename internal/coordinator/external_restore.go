@@ -784,6 +784,10 @@ func actionPlan(action string, i int, step externalStep, scalars map[string]stri
 		return nil, fmt.Errorf("%s step %d: %w", action, i+1, err)
 	}
 	plan.Failures = step.Failures
+	if m := externalpoints.ArgumentRunSecret(step.Exec); m != "" {
+		// the system's process list and a crash's dump show a process's arguments
+		return nil, fmt.Errorf("%s step %d names %s in an argument: a run secret reaches a tool only through its environment", action, i+1, m)
+	}
 	if f := step.ForEach; f != nil {
 		if action != externalpoints.ActionRestore && action != externalpoints.ActionClose {
 			return nil, fmt.Errorf("a %s step runs for no list", action)
@@ -825,7 +829,7 @@ func actionPlan(action string, i int, step externalStep, scalars map[string]stri
 		}
 	}
 	// only a step whose action keeps $(run.<name>) for its program gets here naming one
-	plan.RunSecrets = externalpoints.NamesRunSecrets(step.Exec, step.Env)
+	plan.RunSecrets = externalpoints.NamesRunSecrets(step.Env)
 	return plan, nil
 }
 

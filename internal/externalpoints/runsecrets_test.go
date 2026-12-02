@@ -14,18 +14,20 @@ import (
 // runSecret is a run secret's value as the platform mints it.
 var runSecret = externalpoints.NewRunSecret()
 
-// A restore, verify or close step reads the run's secrets as $(run.<name>) in its arguments and environment, from the
-// variable the platform gives its container; the tool never inherits that variable, and the step's program redacts
-// the values from everything it writes: the tool's output and standard error and its own messages.
+// A restore, verify or close step reads the run's secrets as $(run.<name>) in its environment, from the variable the
+// platform gives its container; the tool never inherits that variable nor gets the value as an argument, and the
+// step's program redacts the values from everything it writes: the tool's output and standard error and its own
+// messages, also when the tool repeats its environment.
 func TestARunSecretFillsTheStepAndNeverShowsInWhatItWrites(t *testing.T) {
 	t.Setenv(externalpoints.RunSecretEnv("password"), runSecret)
 	for _, action := range []string{externalpoints.ActionRestore, externalpoints.ActionVerify, externalpoints.ActionClose} {
 		for _, fails := range []bool{false, true} {
 			work := t.TempDir()
 			record, called := calls(t)
+			given := filepath.Join(t.TempDir(), "env")
 			plan := externalpoints.ActionPlan{Action: action, Step: action + "-1", RunSecrets: []string{"password"}, CopyName: copyName, CopyID: "copy-1",
-				StepPlan: externalpoints.StepPlan{Exec: []string{tool(t), "user", "set", "--password=$(run.password)"}, Stdout: "/work/out.json",
-					Env: map[string]string{"LIST_TOOL": "echo", "PW": "$(run.password)", "TOOL_ARGS": record}}}
+				StepPlan: externalpoints.StepPlan{Exec: []string{tool(t), "user", "set"}, Stdout: "/work/out.json",
+					Env: map[string]string{"LIST_TOOL": "echo", "PW": "$(run.password)", "TOOL_ARGS": record, "TOOL_ENV": given}}}
 			if fails {
 				plan.Env["LIST_TOOL"] = "echo-fail"
 			}
@@ -39,8 +41,11 @@ func TestARunSecretFillsTheStepAndNeverShowsInWhatItWrites(t *testing.T) {
 			}
 			var stdout, stderr bytes.Buffer
 			err := externalpoints.RunAction(t.Context(), plan, work, &stdout, &stderr, time.Now)
-			if c := called(); len(c) != 1 || c[0] != "user set --password="+runSecret {
-				t.Fatalf("%s: the tool was not given the secret: %q", action, c)
+			if c := called(); len(c) != 1 || c[0] != "user set" {
+				t.Fatalf("%s: the tool's arguments: %q", action, c)
+			}
+			if got, _ := os.ReadFile(given); string(got) != runSecret {
+				t.Fatalf("%s: the tool was not given the secret in its environment: %q", action, got)
 			}
 			written := stdout.String() + stderr.String()
 			if err != nil {
@@ -58,6 +63,36 @@ func TestARunSecretFillsTheStepAndNeverShowsInWhatItWrites(t *testing.T) {
 			if !fails && (!strings.Contains(string(out), `"pw": "[redacted]"`) || !strings.Contains(string(out), `"inherited": ""`)) {
 				t.Fatalf("%s: the output %s", action, out)
 			}
+		}
+	}
+}
+
+// A run secret never reaches a tool's arguments, where the system's process list and a crash's dump show it: a plan
+// that names one in an argument, as no coordinator writes it, never starts its tool, and its failure names the
+// placeholder, not the value.
+func TestARunSecretNeverReachesAToolsArguments(t *testing.T) {
+	t.Setenv(externalpoints.RunSecretEnv("password"), runSecret)
+	for _, action := range []string{externalpoints.ActionRestore, externalpoints.ActionVerify, externalpoints.ActionClose} {
+		work := t.TempDir()
+		record, called := calls(t)
+		plan := externalpoints.ActionPlan{Action: action, Step: action + "-1", RunSecrets: []string{"password"}, CopyName: copyName, CopyID: "copy-1",
+			StepPlan: externalpoints.StepPlan{Exec: []string{tool(t), "user", "set", "--password=$(run.password)"},
+				Env: map[string]string{"LIST_TOOL": "echo", "PW": "$(run.password)", "TOOL_ARGS": record}}}
+		if action == externalpoints.ActionClose {
+			guard := inspectStep(t, "close-1", "close", inspected, "")
+			guard.Copy, guard.CopyID = nil, "copy-1"
+			if _, err := run(t, guard, work); err != nil {
+				t.Fatal(err)
+			}
+		}
+		stderr, err := run(t, plan, work)
+		failed, _ := os.ReadFile(filepath.Join(work, ".yoink", "failed.json"))
+		message := string(failed)
+		if err != nil {
+			message += err.Error()
+		}
+		if len(called()) != 0 || !strings.Contains(message, "$(run.password)") || strings.Contains(message+stderr, runSecret) {
+			t.Fatalf("%s: calls %q, failure %q", action, called(), message)
 		}
 	}
 }
@@ -88,14 +123,14 @@ func TestOnlyRestoreVerifyAndCloseStepsGetRunSecrets(t *testing.T) {
 		t.Setenv(externalpoints.RunSecretEnv("password"), runSecret)
 		record, called := calls(t)
 		plan := externalpoints.ActionPlan{Action: action, Step: action + "-1", RunSecrets: []string{"password"}, CopyName: copyName, CopyID: "copy-1",
-			StepPlan: externalpoints.StepPlan{Exec: []string{tool(t), "x", "$(run.password)"}, Env: map[string]string{"LIST_TOOL": "echo", "TOOL_ARGS": record}}}
+			StepPlan: externalpoints.StepPlan{Exec: []string{tool(t), "x"}, Env: map[string]string{"LIST_TOOL": "echo", "TOOL_ARGS": record, "PW": "$(run.password)"}}}
 		if _, err := run(t, plan, t.TempDir()); err == nil || len(called()) != 0 {
 			t.Fatalf("a %s step was given a run secret: %v, %q", action, err, called())
 		}
 	}
 	record, called := calls(t)
 	plan := externalpoints.ActionPlan{Action: externalpoints.ActionVerify, Step: "verify-1", RunSecrets: []string{"token"}, CopyName: copyName, CopyID: "copy-1",
-		StepPlan: externalpoints.StepPlan{Exec: []string{tool(t), "x", "$(run.token)"}, Env: map[string]string{"LIST_TOOL": "echo", "TOOL_ARGS": record}}}
+		StepPlan: externalpoints.StepPlan{Exec: []string{tool(t), "x"}, Env: map[string]string{"LIST_TOOL": "echo", "TOOL_ARGS": record, "PW": "$(run.token)"}}}
 	if _, err := run(t, plan, t.TempDir()); err == nil || !strings.Contains(err.Error(), "run.token") || len(called()) != 0 {
 		t.Fatalf("a step without its secret's variable: %v, %q", err, called())
 	}
