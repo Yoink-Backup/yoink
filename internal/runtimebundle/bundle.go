@@ -64,6 +64,12 @@ type Blob struct {
 
 var binaryPlatform = regexp.MustCompile(`^[a-z0-9]+/[a-z0-9]+$`)
 
+// ValidImagePin reports whether a digest and Linux platform can identify a bundle image.
+func ValidImagePin(digest, platform string) bool {
+	_, err := digestHex(digest)
+	return err == nil && linuxPlatform.MatchString(platform)
+}
+
 // Validate checks the bundle's fields without reading any blob.
 func (b Bundle) Validate() error {
 	if b.Version < 1 || b.Cluster == "" || b.Created.IsZero() {
@@ -74,7 +80,7 @@ func (b Bundle) Validate() error {
 	}
 	seen := map[string]bool{}
 	for _, image := range b.Images {
-		if _, err := digestHex(image.Digest); err != nil || image.Size <= 0 || !linuxPlatform.MatchString(image.Platform) {
+		if image.Size <= 0 || !ValidImagePin(image.Digest, image.Platform) {
 			return fmt.Errorf("image %s: a bundle's image names its digest, size and Linux platform", image.Digest)
 		}
 		if image.MediaType != ociManifest && image.MediaType != dockerManifest {

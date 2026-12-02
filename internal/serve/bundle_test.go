@@ -197,6 +197,18 @@ func TestTheSummaryNamesTheImagesPointsNeedThatTheStoresLack(t *testing.T) {
 	args := []string{"--cluster", "staging", "--bucket", "region-a/bundles-a", "--s3-endpoint", "region-a=" + srv.URL, "--s3-path-style",
 		"--stage-in", t.TempDir(), "--summary", summary,
 		"--require", toolDigest + "=linux/amd64", "--require", goneDigest + "=linux/amd64"}
+	for _, bad := range [][]string{{"--require", "no-platform"}, {"--require", "sha256:abc=linux/amd64"}, {"--require", toolDigest + "=wrong"}, {"--source-timeout", "0s"}, {"--relock-within", "-1h"}} {
+		t.Run(strings.Join(bad, " "), func(t *testing.T) {
+			var out, diagnostics bytes.Buffer
+			err := runBundle(t.Context(), append(args, bad...), &out, &diagnostics, deps)
+			if keys := srv.Keys("bundles-a"); len(keys) != 0 {
+				t.Fatalf("invalid option published %d objects", len(keys))
+			}
+			if err == nil || !strings.Contains(err.Error(), strings.TrimLeft(bad[0], "-")) {
+				t.Fatalf("want an error naming %s, got %v", bad[0], err)
+			}
+		})
+	}
 	var out, diagnostics bytes.Buffer
 	err := runBundle(t.Context(), args, &out, &diagnostics, deps)
 	if err == nil || !strings.Contains(err.Error(), "1 image") {
