@@ -1,0 +1,1 @@
+- Report the expiration encoded in signed S3, Google Cloud Storage and Azure Blob URLs so clients can refresh grants on time.

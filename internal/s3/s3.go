@@ -175,7 +175,9 @@ func (c *Client) presign(method, bucket, key string, params, headers map[string]
 	if err != nil {
 		return store.Grant{}, err
 	}
-	when := c.now()
+	// Both the signed timestamp and the lifetime are encoded in whole seconds.
+	when := c.now().Truncate(time.Second)
+	expires = expires.Truncate(time.Second)
 	stamp := when.Format(timeFormat)
 	signed := map[string]string{"host": u.Host}
 	sent := map[string]string{}
