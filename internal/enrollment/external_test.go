@@ -288,3 +288,84 @@ func TestAnExternalPointPolicysResourceIDPatternTakesTheResourceFromTheStoresFie
 		}
 	}
 }
+
+// A policy's tierAnnotation names the store's annotation that holds its tier: enrollment writes that tier on the
+// store's External DataSet (yoink-backup.org/external-tier), follows it when it changes and removes it with the
+// store's annotation. A subject's own tierAnnotation stands before the policy's.
+func TestAnExternalDataSetCarriesTheTierItsStoreNames(t *testing.T) {
+	ctx := t.Context()
+	tiered := func(name, instance string, annotations map[string]string) *unstructured.Unstructured {
+		w := widget("shop", name, instance, nil)
+		w.SetAnnotations(annotations)
+		return w
+	}
+	c, platform := externalEnv(t,
+		tiered("orders", "db-1", map[string]string{"example.com/tier": "t1", "other.example/tier": "t3"}),
+		tiered("carts", "db-2", nil),
+		tiered("users", "db-3", map[string]string{"example.com/tier": ""}),
+	)
+	p, _ := platform.Resource(externalPolicies).Get(ctx, "snapshots", metav1.GetOptions{})
+	_ = unstructured.SetNestedField(p.Object, "example.com/tier", "spec", "tierAnnotation")
+	if _, err := platform.Resource(externalPolicies).Update(ctx, p, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	tierOf := func(name string) (string, bool) {
+		t.Helper()
+		ds, err := platform.Resource(sets).Namespace("shop").Get(ctx, name+"-snapshots", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, ok := ds.GetAnnotations()[AnnotationExternalTier]
+		return v, ok
+	}
+	reconcile := func() {
+		t.Helper()
+		if _, err := as(c, runnerAPI).ReconcileExternal(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reconcile()
+	if v, ok := tierOf("orders"); v != "t1" {
+		t.Fatalf("orders: %q %v", v, ok)
+	}
+	for _, name := range []string{"carts", "users"} {
+		if v, ok := tierOf(name); ok {
+			t.Fatalf("%s names no tier, its DataSet carries %q", name, v)
+		}
+	}
+	// the store's tier changes, then goes
+	orders, _ := platform.Resource(widgets).Namespace("shop").Get(ctx, "orders", metav1.GetOptions{})
+	orders.SetAnnotations(map[string]string{"example.com/tier": "t2", "other.example/tier": "t3"})
+	if _, err := platform.Resource(widgets).Namespace("shop").Update(ctx, orders, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	reconcile()
+	if v, _ := tierOf("orders"); v != "t2" {
+		t.Fatalf("orders after its change: %q", v)
+	}
+	// the subject's own annotation stands before the policy's
+	p, _ = platform.Resource(externalPolicies).Get(ctx, "snapshots", metav1.GetOptions{})
+	subjects, _, _ := unstructured.NestedSlice(p.Object, "spec", "subjects")
+	subjects[0].(map[string]any)["tierAnnotation"] = "other.example/tier"
+	_ = unstructured.SetNestedSlice(p.Object, subjects, "spec", "subjects")
+	if _, err := platform.Resource(externalPolicies).Update(ctx, p, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	reconcile()
+	if v, _ := tierOf("orders"); v != "t3" {
+		t.Fatalf("orders by its subject's annotation: %q", v)
+	}
+	orders, _ = platform.Resource(widgets).Namespace("shop").Get(ctx, "orders", metav1.GetOptions{})
+	orders.SetAnnotations(nil)
+	if _, err := platform.Resource(widgets).Namespace("shop").Update(ctx, orders, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	reconcile()
+	if v, ok := tierOf("orders"); ok {
+		t.Fatalf("orders names no tier any more, its DataSet carries %q", v)
+	}
+	ds, _ := platform.Resource(sets).Namespace("shop").Get(ctx, "orders-snapshots", metav1.GetOptions{})
+	if ds.GetAnnotations()[AnnotationExternalResource] != "db-1" {
+		t.Fatalf("the resource went with the tier: %v", ds.GetAnnotations())
+	}
+}

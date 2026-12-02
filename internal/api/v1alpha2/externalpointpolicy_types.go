@@ -61,6 +61,15 @@ type ExternalPointPolicySpec struct {
 	// +kubebuilder:validation:XValidation:rule=`self.all(k, k.matches('^[A-Za-z][A-Za-z0-9_-]{0,62}$'))`,message=`A source parameter's name starts with a letter and holds letters, digits, _ and -.`
 	// +optional
 	Source map[string]StringUpTo8192 `json:"source,omitempty"`
+	// The annotation of a store that names its tier, such as yoink-backup.org/tier, for every subject that names
+	// none of its own. A store that no Sealed DataSet registers gets its External DataSet's points restore-tested on
+	// the externalPoints.restoreTests of the tier its annotation names; the tier of a Sealed registration always wins.
+	// Without the annotation, or with an empty value, the points are observed only. A tier that does not exist is the
+	// DataSet's condition TierKnown and yoink_external_tier_unknown, and no test.
+	// +kubebuilder:validation:XValidation:rule=`self.matches('^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$') && (!self.contains('/') || self.indexOf('/') <= 253)`,message=`A tierAnnotation is a qualified annotation key: an optional DNS subdomain prefix of at most 253 characters and a slash, and a name of at most 63.`
+	// +kubebuilder:validation:MaxLength=317
+	// +optional
+	TierAnnotation string `json:"tierAnnotation,omitempty"`
 	// The stores whose points the policy observes.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
@@ -160,6 +169,11 @@ type ExternalPointPolicySubject struct {
 	// +kubebuilder:default="Namespaced"
 	// +optional
 	Scope string `json:"scope,omitempty"`
+	// The annotation of these stores that names their tier, in place of the policy's tierAnnotation.
+	// +kubebuilder:validation:XValidation:rule=`self.matches('^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$') && (!self.contains('/') || self.indexOf('/') <= 253)`,message=`A tierAnnotation is a qualified annotation key: an optional DNS subdomain prefix of at most 253 characters and a slash, and a name of at most 63.`
+	// +kubebuilder:validation:MaxLength=317
+	// +optional
+	TierAnnotation string `json:"tierAnnotation,omitempty"`
 }
 
 // ExternalPointPolicyStatus is what the coordinator saw of the policy's newest listing.

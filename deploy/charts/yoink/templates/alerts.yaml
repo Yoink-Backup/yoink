@@ -71,6 +71,13 @@ spec:
           annotations:
             summary: "The schedule that makes the points of {{`{{ $labels.dataset }}`}} is switched off"
             description: "The points' maker reports its schedule as disabled, so no new point comes until someone switches it on again. The platform reads the schedule and never sets it: whoever declares the store does."
+        - alert: YoinkExternalTierUnknown
+          expr: max by (namespace, data_set) (yoink_external_tier_unknown) == 1
+          for: 15m
+          labels: {severity: warning}
+          annotations:
+            summary: "The store of {{`{{ $labels.namespace }}`}}/{{`{{ $labels.data_set }}`}} names a tier that does not exist"
+            description: "The External DataSet's store names a tier, by the ExternalPointPolicy's tierAnnotation, that no BackupTier declares, so its points are observed only and not restore-tested. The DataSet's condition TierKnown names the tier; correct the store's annotation or declare the tier."
         - alert: YoinkExternalPointsRemovedEarly
           expr: max by (dataset) (increase(yoink_external_points_removed_early_total[1h])) > 0
           labels: {severity: warning}

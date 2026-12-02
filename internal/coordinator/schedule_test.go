@@ -600,3 +600,110 @@ func TestADaysSlotStartsAtMidnightAndAWeeksOnAMonday(t *testing.T) {
 		}
 	}
 }
+
+// An External DataSet whose store no Sealed DataSet registers takes its tier from the tier its enrollment read off the
+// store (the annotation yoink-backup.org/external-tier), and its points are tested on that tier's rules for external
+// points. A Sealed registration's tier always wins, an absent tier leaves the points observed only, a tier that does
+// not exist is a condition and a series and no test, and the schedule follows the tier when it changes.
+func TestAnExternalDataSetOfAnUnregisteredStoreIsTestedOnTheTierItsStoreNames(t *testing.T) {
+	tier := object(g, "BackupTier", "", "t1", map[string]any{"captureEvery": "6h",
+		"externalPoints": map[string]any{"restoreTests": []any{map[string]any{"every": "7d", "select": []any{"latest"}}}}})
+	plain := object(g, "BackupTier", "", "t2", map[string]any{"captureEvery": "6h"})
+	external := func(store, tier string) *unstructured.Unstructured {
+		ds := object(g, "DataSet", "shop", store+"-snapshots", map[string]any{"points": "External",
+			"subjectRef":   map[string]any{"apiVersion": "platform.example/v1", "kind": "Database", "name": store},
+			"procedureRef": map[string]any{"kind": "ClusterBackupProcedure", "name": "snapshots"}})
+		ds.SetLabels(map[string]string{LabelExternalPolicy: "database-snapshots"})
+		if tier != "" {
+			ds.SetAnnotations(map[string]string{AnnotationExternalTier: tier})
+		}
+		_ = unstructured.SetNestedField(ds.Object, "snap-"+store, "status", "external", "newestPoint")
+		return ds
+	}
+	sealed := registered("users", "t2", "Registered")
+	_ = unstructured.SetNestedMap(sealed.Object, map[string]any{"apiVersion": "platform.example/v1", "kind": "Database", "name": "users"}, "spec", "subjectRef")
+	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
+		Backups: "BackupList", Tiers: "BackupTierList", BoundSets: "DataSetList", Restores: "RestoreList",
+	}, tier, plain,
+		external("orders", "t1"),        // its store names t1
+		external("metrics", ""),         // its store names no tier
+		sealed, external("users", "t1"), // registered with t2, which wins
+		external("carts", "t9"), // a tier that does not exist
+	)
+	now := time.Date(2026, 11, 27, 13, 47, 0, 0, time.UTC)
+	unknown := (&metrics.Registry{}).New("yoink_external_tier_unknown", "gauge", "")
+	s := &Scheduler{Platform: coordinatorAPI.Dynamic(platform), Now: func() time.Time { return now }, UnknownTier: unknown}
+	pass := func() string {
+		t.Helper()
+		if err := s.Pass(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		tests, err := platform.Resource(Restores).Namespace("shop").List(t.Context(), metav1.ListOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var drills []string
+		for _, r := range tests.Items {
+			set, _, _ := unstructured.NestedString(r.Object, "spec", "dataSetRef", "name")
+			tier, _, _ := unstructured.NestedString(r.Object, "spec", "schedule", "tier")
+			drills = append(drills, set+"@"+tier)
+		}
+		slices.Sort(drills)
+		return strings.Join(drills, " ")
+	}
+	if got := pass(); got != "orders-snapshots@t1" {
+		t.Fatalf("drills: %s", got)
+	}
+	if next := schedule(t, platform, "orders-snapshots"); next.NextRestoreTest == nil || next.NextRestoreTest.Tier != "t1" {
+		t.Fatalf("the next restore test: %+v", next.NextRestoreTest)
+	}
+	for _, name := range []string{"metrics-snapshots", "users-snapshots", "carts-snapshots"} {
+		if next := schedule(t, platform, name); next.NextRestoreTest != nil {
+			t.Fatalf("%s has a next restore test: %+v", name, next.NextRestoreTest)
+		}
+	}
+	condition := func(name string) map[string]any {
+		ds, _ := platform.Resource(BoundSets).Namespace("shop").Get(t.Context(), name, metav1.GetOptions{})
+		conditions, _, _ := unstructured.NestedSlice(ds.Object, "status", "conditions")
+		for _, c := range conditions {
+			if m := c.(map[string]any); m["type"] == ConditionTierKnown {
+				return m
+			}
+		}
+		return nil
+	}
+	if c := condition("carts-snapshots"); c == nil || c["status"] != "False" || c["reason"] != "UnknownTier" || !strings.Contains(c["message"].(string), "t9") {
+		t.Fatalf("the condition of an unknown tier: %v", c)
+	}
+	if v, ok := unknown.Value(map[string]string{"namespace": "shop", "data_set": "carts-snapshots"}); !ok || v != 1 {
+		t.Fatalf("the series of an unknown tier: %v %v", v, ok)
+	}
+	if c := condition("orders-snapshots"); c != nil {
+		t.Fatalf("a data set whose tier always existed carries %v", c)
+	}
+	// the store names a tier that exists now: the condition clears, the series goes and its points are tested
+	ds, _ := platform.Resource(BoundSets).Namespace("shop").Get(t.Context(), "carts-snapshots", metav1.GetOptions{})
+	ds.SetAnnotations(map[string]string{AnnotationExternalTier: "t1"})
+	if _, err := platform.Resource(BoundSets).Namespace("shop").Update(t.Context(), ds, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := pass(); got != "carts-snapshots@t1 orders-snapshots@t1" {
+		t.Fatalf("drills: %s", got)
+	}
+	if c := condition("carts-snapshots"); c == nil || c["status"] != "True" {
+		t.Fatalf("the condition once the tier exists: %v", c)
+	}
+	if _, ok := unknown.Value(map[string]string{"namespace": "shop", "data_set": "carts-snapshots"}); ok {
+		t.Fatal("the series of an unknown tier stayed")
+	}
+	// the store names no tier any more: no next restore test
+	ds, _ = platform.Resource(BoundSets).Namespace("shop").Get(t.Context(), "orders-snapshots", metav1.GetOptions{})
+	ds.SetAnnotations(nil)
+	if _, err := platform.Resource(BoundSets).Namespace("shop").Update(t.Context(), ds, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	pass()
+	if next := schedule(t, platform, "orders-snapshots"); next.NextRestoreTest != nil {
+		t.Fatalf("a data set whose store names no tier any more: %+v", next.NextRestoreTest)
+	}
+}

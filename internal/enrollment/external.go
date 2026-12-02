@@ -1,6 +1,7 @@
 package enrollment
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"regexp"
@@ -23,6 +24,8 @@ var (
 	LabelExternalPolicy = api.Key("external-point-policy")
 	// AnnotationExternalResource names the resource the points belong to at their maker's, as the store says it.
 	AnnotationExternalResource = api.Key("external-resource")
+	// AnnotationExternalTier names the tier the store names in the policy's tierAnnotation, absent when it names none.
+	AnnotationExternalTier = api.Key("external-tier")
 )
 
 // DefaultExternalSuffix follows a store's name in its External DataSet's, unless the policy names another.
@@ -30,8 +33,9 @@ const DefaultExternalSuffix = "-external"
 
 // externalPolicy is the spec of an ExternalPointPolicy as enrollment reads it.
 type externalPolicy struct {
-	ProcedureRef Procedure `json:"procedureRef"`
-	DataSetName  struct {
+	ProcedureRef   Procedure `json:"procedureRef"`
+	TierAnnotation string    `json:"tierAnnotation"`
+	DataSetName    struct {
 		Suffix string `json:"suffix"`
 	} `json:"dataSetName"`
 	Subjects []struct {
@@ -41,6 +45,7 @@ type externalPolicy struct {
 		LabelSelector        string `json:"labelSelector"`
 		ResourceIDFrom       string `json:"resourceIDFrom"`
 		ResourceIDPattern    string `json:"resourceIDPattern"`
+		TierAnnotation       string `json:"tierAnnotation"`
 		DataSetNamespace     string `json:"dataSetNamespace"`
 		DataSetNamespaceFrom string `json:"dataSetNamespaceFrom"`
 		NotOwnerWhen         *struct {
@@ -227,7 +232,12 @@ func (c Controller) reconcileExternalPolicy(ctx context.Context, policy *unstruc
 				results = append(results, result(ExternalSharedResource))
 				continue
 			}
-			state, err := c.observe(ctx, policy.GetName(), p.ProcedureRef, key, store, suffix, id)
+			tierAnnotation := cmp.Or(s.TierAnnotation, p.TierAnnotation)
+			tier := ""
+			if tierAnnotation != "" {
+				tier = store.GetAnnotations()[tierAnnotation]
+			}
+			state, err := c.observe(ctx, policy.GetName(), p.ProcedureRef, key, store, suffix, id, tier)
 			if err != nil {
 				return results, err
 			}
@@ -240,16 +250,21 @@ func (c Controller) reconcileExternalPolicy(ctx context.Context, policy *unstruc
 	return results, nil
 }
 
-// observe makes sure a store's External DataSet exists and names the store's resource.
-func (c Controller) observe(ctx context.Context, policy string, procedure Procedure, key subject, store *unstructured.Unstructured, suffix, id string) (string, error) {
+// observe makes sure a store's External DataSet exists and names the store's resource and the tier the store names,
+// none when tier is "".
+func (c Controller) observe(ctx context.Context, policy string, procedure Procedure, key subject, store *unstructured.Unstructured, suffix, id, tier string) (string, error) {
 	name := key.Name + suffix
 	held, err := c.Platform.Resource(sets).Namespace(key.Namespace).Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
+		annotations := map[string]any{AnnotationExternalResource: id, api.Key("enrolled-source-uid"): string(store.GetUID())}
+		if tier != "" {
+			annotations[AnnotationExternalTier] = tier
+		}
 		obj := &unstructured.Unstructured{Object: map[string]any{
 			"apiVersion": sets.GroupVersion().String(), "kind": "DataSet",
 			"metadata": map[string]any{"name": name, "namespace": key.Namespace,
 				"labels":      map[string]any{LabelExternalPolicy: policy},
-				"annotations": map[string]any{AnnotationExternalResource: id, api.Key("enrolled-source-uid"): string(store.GetUID())}},
+				"annotations": annotations},
 			"spec": map[string]any{"points": api.PointsExternal,
 				"subjectRef":   map[string]any{"apiVersion": key.APIVersion, "kind": key.Kind, "name": key.Name},
 				"procedureRef": map[string]any{"kind": procedure.Kind, "name": procedure.Name}},
@@ -269,7 +284,8 @@ func (c Controller) observe(ctx context.Context, policy string, procedure Proced
 		// a DataSet of that name that is not this store's under this policy: enrollment never takes one over
 		return "NameConflict", nil
 	}
-	if held.GetAnnotations()[AnnotationExternalResource] == id {
+	heldTier, hasTier := held.GetAnnotations()[AnnotationExternalTier]
+	if held.GetAnnotations()[AnnotationExternalResource] == id && heldTier == tier && hasTier == (tier != "") {
 		return ExternalObserved, nil
 	}
 	copy := held.DeepCopy()
@@ -278,6 +294,11 @@ func (c Controller) observe(ctx context.Context, policy string, procedure Proced
 		annotations = map[string]string{}
 	}
 	annotations[AnnotationExternalResource] = id
+	if tier != "" {
+		annotations[AnnotationExternalTier] = tier
+	} else {
+		delete(annotations, AnnotationExternalTier)
+	}
 	copy.SetAnnotations(annotations)
 	_, err = c.Platform.Resource(sets).Namespace(key.Namespace).Update(ctx, copy, metav1.UpdateOptions{FieldManager: "yoink-enrollment"})
 	return ExternalObserved, err

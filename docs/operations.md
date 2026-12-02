@@ -145,7 +145,8 @@ rule has no `yoink_restore_test_interval_seconds` and none of these alerts.
 
 For [external points](reference.md#external-points) the chart's rules alert on a listing that fails
 (`YoinkExternalListFailed`, by `source`, the policy), on a schedule the points' maker has switched off
-(`YoinkExternalScheduleDisabled`), on points removed before they expire (`YoinkExternalPointsRemovedEarly`), on a
+(`YoinkExternalScheduleDisabled`), on a store that names a tier that does not exist (`YoinkExternalTierUnknown`), on
+points removed before they expire (`YoinkExternalPointsRemovedEarly`), on a
 restore's copy that is not released (`YoinkExternalCopyUnreleased`), on a copy that is reachable publicly
 (`YoinkExternalCopyPublic`, and critically `YoinkExternalCopyPublicTooLong` after
 `metrics.externalCopyPublicGraceMinutes`, 10 by default) and on a restore credential that has not changed

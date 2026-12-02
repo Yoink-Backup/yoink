@@ -473,3 +473,36 @@ spec:
 		})
 	}
 }
+
+// An ExternalPointPolicy's tierAnnotation, for the policy and for one subject, is a qualified annotation key.
+func TestAnExternalPointPolicysTierAnnotationIsAnAnnotationKey(t *testing.T) {
+	v, s := validator(t, "backup.yoink-backup.org_externalpointpolicies.yaml")
+	const head = `
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ExternalPointPolicy
+metadata: {name: snapshots}
+spec:
+  procedureRef: {kind: ClusterBackupProcedure, name: snapshots}
+`
+	subject := func(key string) string {
+		return "  subjects: [{apiVersion: example.com/v1, kind: Database, resourceIDFrom: status.id, tierAnnotation: '" + key + "'}]\n"
+	}
+	plain := "  subjects: [{apiVersion: example.com/v1, kind: Database, resourceIDFrom: status.id}]\n"
+	for name, c := range map[string]struct{ spec, refused string }{
+		"a prefixed key":          {"  tierAnnotation: yoink-backup.org/tier\n" + plain, ""},
+		"a key without a prefix":  {"  tierAnnotation: tier\n" + plain, ""},
+		"a subject's own key":     {subject("stores.example.com/backup-tier"), ""},
+		"two slashes":             {"  tierAnnotation: a/b/c\n" + plain, "qualified annotation key"},
+		"an upper-case prefix":    {"  tierAnnotation: Example.com/tier\n" + plain, "qualified annotation key"},
+		"a name of 64 characters": {"  tierAnnotation: example.com/" + strings.Repeat("a", 64) + "\n" + plain, "qualified annotation key"},
+		"a subject's empty name":  {subject("example.com/"), "qualified annotation key"},
+		"a space":                 {subject("example.com/back up"), "qualified annotation key"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := validate(t, v, s, head+c.spec)
+			if (c.refused == "") != (got == "") || !strings.Contains(got, c.refused) {
+				t.Fatalf("want %q, got %q", c.refused, got)
+			}
+		})
+	}
+}
