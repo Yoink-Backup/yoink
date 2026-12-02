@@ -367,6 +367,8 @@ button[value="test"], button[value="request-point-beside"] { background: var(--s
   .sidebar { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: .75rem; }
   .js .sidebar { display: none; position: fixed; inset: 0 auto 0 0; width: min(260px, 85vw); height: auto; border-right: 1px solid var(--line); box-shadow: var(--shadow); z-index: 40; padding: 1rem .75rem; }
   .js .sidebar.open { display: block; }
+  .sidebar.open .sidebar-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+  .drawer-close { min-height: 44px; }
   .drawer-open { overflow: hidden; }
   .drawer-open .drawer-backdrop { display: block; position: fixed; inset: 0; background: var(--scrim); z-index: 35; }
   .js .menu-toggle { display: inline-grid; place-items: center; width: 44px; min-height: 44px; padding: 0; background: var(--surface); color: var(--text); border-color: var(--line); align-self: end; }

@@ -1,0 +1,1 @@
+- The mobile navigation drawer keeps keyboard focus inside the menu, includes a Close button, and returns focus to the menu button when dismissed.

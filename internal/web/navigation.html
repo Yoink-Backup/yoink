@@ -8,7 +8,7 @@
      the cluster and the namespace, which apply as soon as they change (navigation.js), the interruption of live updates
      (live.js) and the person menu. The page's main element follows it. */}}
 {{define "frame"}}<a class="skip" href="#main">Skip to content</a>
-<aside class="sidebar" id="sidebar"><div class="sidebar-head">{{template "brand"}}</div>
+<aside class="sidebar" id="sidebar"><div class="sidebar-head">{{template "brand"}}<button type="button" class="drawer-close" aria-label="Close menu" hidden>Close</button></div>
 <nav class="global-menu" id="main-menu" aria-label="Main navigation"><ul>{{range .Links}}<li><a href="{{.Href}}" data-nav="{{.Key}}"{{if eq .Key $.Current}} aria-current="page"{{end}}>{{.Label}}</a></li>{{end}}</ul></nav></aside>
 <div class="drawer-backdrop" hidden></div>
 <header class="scopebar" role="region" aria-label="Scope">
