@@ -27,6 +27,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/statusview"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // runHref is a run's page: /clusters/<cluster>/namespaces/<namespace>/runs/<name>, on a fleet's console and on a
@@ -536,15 +537,17 @@ func (s *stepView) attempts(ctx context.Context, client kubernetes.Interface, na
 // logTail is the end of a log, at most 64 KiB of whole lines: the newest ones, which a failure ends with.
 func logTail(stream io.Reader) (string, error) {
 	const most = 64 << 10
-	raw, err := io.ReadAll(io.LimitReader(stream, 16<<20))
+	raw, err := store.ReadLimited(stream, 16<<20)
 	if err != nil {
 		return "", err
 	}
-	if len(raw) > most {
-		raw = raw[len(raw)-most:]
-		if i := bytes.IndexByte(raw, '\n'); i >= 0 {
-			raw = raw[i+1:] // a line cut at its start is no line
+	if start := len(raw) - most; start > 0 {
+		if raw[start-1] != '\n' {
+			if i := bytes.IndexByte(raw[start:], '\n'); i >= 0 {
+				start += i + 1
+			}
 		}
+		raw = raw[start:]
 	}
 	return strings.ToValidUTF8(string(raw), "\uFFFD"), nil
 }

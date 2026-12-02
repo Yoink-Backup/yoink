@@ -181,6 +181,23 @@ func TestALogsTailKeepsItsNewestWholeLines(t *testing.T) {
 	}
 }
 
+func TestLogTailKeepsAWholeLineExactlyAtTheBoundary(t *testing.T) {
+	const limit = 64 << 10
+	want := "first complete line\n"
+	want += strings.Repeat("x", limit-len(want)-1) + "\n"
+	got, err := logTail(strings.NewReader("old\n" + want))
+	if err != nil || got != want {
+		t.Fatalf("got %d bytes, err=%v; want both complete lines", len(got), err)
+	}
+}
+
+func TestLogTailDetectsAnIncompleteResponse(t *testing.T) {
+	tail, err := logTail(strings.NewReader(strings.Repeat("x", 16<<20) + "\nlast line\n"))
+	if err == nil || tail != "" {
+		t.Fatalf("read limit hid the last line: returned %d bytes, err=%v", len(tail), err)
+	}
+}
+
 func TestARunsPageFollowsTheEventsOfItsRunOnly(t *testing.T) {
 	extra, ok := liveEvents(url.Values{"events": {"Backup/orders-1"}})
 	if !ok || len(extra) != 1 || extra[0].field != "involvedObject.kind=Backup,involvedObject.name=orders-1" || extra[0].resource.Resource != "events" {
