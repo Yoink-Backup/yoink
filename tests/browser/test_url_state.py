@@ -124,3 +124,22 @@ def test_an_unknown_filter_value_is_reported(page: Page) -> None:
     notice = page.get_by_role("region", name="Scope").locator(".state-notice")
     expect(notice).to_contain_text("bogus")
     expect(notice).to_contain_text("nonsense")
+
+
+def test_editing_one_filter_preserves_unknown_values_in_the_link(page: Page) -> None:
+    page.goto("/datasets?cluster=east&tier=T9&status=bogus&sort=nonsense")
+    search = page.get_by_role("searchbox", name="Search")
+    search.fill("shop")
+    expected = {"cluster": ["east"], "tier": ["T9"], "status": ["bogus"], "sort": ["nonsense"], "q": ["shop"]}
+    assert query(page.url) == expected
+    page.reload()
+    notice = page.locator(".state-notice")
+    for value in ("T9", "bogus", "nonsense"):
+        expect(notice).to_contain_text(value)
+    tier = page.get_by_role("combobox", name="Tier")
+    pick(tier, "T2")
+    expect(notice).not_to_contain_text("T9")
+    expect(tier.locator('option[value="T9"]')).to_have_count(0)
+    page.get_by_role("button", name="Clear filters").click()
+    assert query(page.url) == {"cluster": ["east"], "sort": ["nonsense"]}
+    expect(notice).to_contain_text("nonsense")
