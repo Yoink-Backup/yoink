@@ -58,3 +58,25 @@ func TestAPassedRestoreTestShowsInTheReadersRestoreSeries(t *testing.T) {
 		}
 	}
 }
+
+// A replacement check's record and its DataSet's summary say it is one, so the reader keeps it apart from the restore
+// tests, and the status keeps the newest restore test however many replacement checks follow it.
+func TestAReplacementChecksRecordSaysItIsOne(t *testing.T) {
+	restore := object(g, "Restore", "shop", "orders-replace-0a1b2c3d4e", map[string]any{"mode": "drill", "dataSetRef": map[string]any{"name": "orders"},
+		"replacementCheck": map[string]any{"kind": "ClusterBackupRuntime", "name": "postgres-17"}})
+	now := time.Date(2026, 11, 30, 6, 0, 0, 0, time.UTC)
+	rec := recordOf(restore, restoreSpec{Mode: "drill"}, restoreStatus{Phase: "Succeeded"}, "t1", now)
+	if rec.Check != "replacement" || summaryOf(rec).Check != "replacement" {
+		t.Fatalf("record %+v", rec)
+	}
+	test := RestoreRecord{Restore: "orders-test", Mode: "drill", Phase: "Failed", Finished: stamp(now.Add(-time.Hour))}
+	records := []RestoreRecord{test}
+	for i := range shownRestores + 2 {
+		r := rec
+		r.Restore = fmt.Sprintf("orders-replace-%d", i)
+		records = append(records, r)
+	}
+	if shown := shownRecords(records); shown[0].Restore != "orders-test" {
+		t.Fatalf("the newest restore test went from the status: %+v", shown[0])
+	}
+}

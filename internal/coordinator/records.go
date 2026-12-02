@@ -39,6 +39,9 @@ type RestoreRecord struct {
 	Namespace string `json:"namespace"`
 	DataSet   string `json:"dataSet"`
 	Mode      string `json:"mode"`
+	// Check is "replacement" for a replacement check (spec.replacementCheck): a drill of an older point with the
+	// procedure that replaces its frozen one, which is no restore test of the data set's newest point.
+	Check string `json:"check,omitempty"`
 	// RequestedBy is the person admission recorded; Schedule the tier rule of a scheduled restore test.
 	RequestedBy string         `json:"requestedBy,omitempty"`
 	Reason      string         `json:"reason,omitempty"`
@@ -219,6 +222,9 @@ func recordOf(restore *unstructured.Unstructured, spec restoreSpec, status resto
 		Mode: spec.Mode, RequestedBy: spec.Authorization.RequestedBy, Reason: spec.Reason, Tier: tier, Finished: stamp(now), Phase: status.Phase,
 		Point: spec.RecoveryPointRef.ID, Backup: status.Backup, Target: status.Target}
 	record.Schedule, _, _ = unstructured.NestedMap(restore.Object, "spec", "schedule")
+	if _, found, _ := unstructured.NestedMap(restore.Object, "spec", "replacementCheck"); found {
+		record.Check = checkReplacement
+	}
 	if c := meta.FindStatusCondition(status.Conditions, Succeeded); c != nil {
 		record.Class, record.Message = c.Reason, c.Message
 	}
@@ -313,6 +319,7 @@ const (
 type restoreSummary struct {
 	Restore        string `json:"restore"`
 	Mode           string `json:"mode,omitempty"`
+	Check          string `json:"check,omitempty"`
 	RequestedBy    string `json:"requestedBy,omitempty"`
 	Reason         string `json:"reason,omitempty"`
 	Tier           string `json:"tier,omitempty"`
@@ -327,14 +334,17 @@ type restoreSummary struct {
 	Unreleased     string `json:"unreleased,omitempty"`
 }
 
+// checkReplacement is the Check of a replacement check's record.
+const checkReplacement = "replacement"
+
 // shownRecords are the records a DataSet's status shows, oldest first: the newest shownRestores and, when they are
-// older than those, the newest restore test and the newest restore a person asked for, so the status always says how
-// each of the two last went.
+// older than those, the newest restore test, the newest restore a person asked for and the newest replacement check,
+// so the status always says how each of the three last went.
 func shownRecords(records []RestoreRecord) []RestoreRecord {
 	from := max(0, len(records)-shownRestores)
 	shown := slices.Clone(records[from:])
-	for _, test := range []bool{false, true} {
-		is := func(rec RestoreRecord) bool { return (rec.Mode == api.ModeDrill) == test }
+	for _, kind := range []string{"restore", "drill", checkReplacement} {
+		is := func(rec RestoreRecord) bool { return recordKind(rec) == kind }
 		if slices.ContainsFunc(shown, is) {
 			continue
 		}
@@ -348,8 +358,20 @@ func shownRecords(records []RestoreRecord) []RestoreRecord {
 	return shown
 }
 
+// recordKind is what the reader's restore series call a record: a replacement check, a restore test (drill) or a
+// restore a person asked for.
+func recordKind(rec RestoreRecord) string {
+	switch {
+	case rec.Check == checkReplacement:
+		return checkReplacement
+	case rec.Mode == api.ModeDrill:
+		return "drill"
+	}
+	return "restore"
+}
+
 func summaryOf(rec RestoreRecord) restoreSummary {
-	s := restoreSummary{Restore: rec.Restore, Mode: rec.Mode, RequestedBy: rec.RequestedBy, Reason: rec.Reason, Tier: rec.Tier, Finished: rec.Finished,
+	s := restoreSummary{Restore: rec.Restore, Mode: rec.Mode, Check: rec.Check, RequestedBy: rec.RequestedBy, Reason: rec.Reason, Tier: rec.Tier, Finished: rec.Finished,
 		Phase: rec.Phase, Point: rec.Point}
 	if len(s.Reason) > maxReason {
 		s.Reason = s.Reason[:maxReason]

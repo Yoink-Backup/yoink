@@ -168,6 +168,7 @@ func restoredOf(name string, ds map[string]any) []Restored {
 	var status struct {
 		Restores []struct {
 			Mode           string `json:"mode"`
+			Check          string `json:"check"`
 			Tier           string `json:"tier"`
 			Phase          string `json:"phase"`
 			Finished       string `json:"finished"`
@@ -185,14 +186,18 @@ func restoredOf(name string, ds map[string]any) []Restored {
 			continue
 		}
 		kind := "restore"
-		if s.Mode == api.ModeDrill {
+		switch {
+		case s.Check == "replacement":
+			// a replacement check restores an older point: never the newest restore test of the data set's points
+			kind = "replacement"
+		case s.Mode == api.ModeDrill:
 			kind = "drill"
 		}
 		newest[kind] = Restored{DataSet: name, Type: kind, Tier: s.Tier, Passed: s.Phase == api.Succeeded, Finished: finished,
 			Seconds: s.Seconds, DataAgeSeconds: s.DataAgeSeconds}
 	}
 	var out []Restored
-	for _, kind := range []string{"drill", "restore"} {
+	for _, kind := range []string{"drill", "restore", "replacement"} {
 		if r, ok := newest[kind]; ok {
 			out = append(out, r)
 		}

@@ -685,8 +685,14 @@ type DataSetExternalCopy struct {
 	Unreleased string `json:"unreleased,omitempty"`
 }
 
-// DataSetRestore is one finished restore of the data set: a restore test or a restore a person asked for.
+// DataSetRestore is one finished restore of the data set: a restore test, a restore a person asked for or a
+// replacement check.
 type DataSetRestore struct {
+	// "replacement" for a replacement check: a drill of an older point with the procedure that replaces its frozen
+	// one, whose series carry type="replacement", apart from the restore tests'.
+	// +kubebuilder:validation:Enum="replacement"
+	// +optional
+	Check string `json:"check,omitempty"`
 	// The copy the restore made: a separate copy's new store, or an external point's copy at its maker's.
 	// +kubebuilder:validation:MaxLength=1024
 	// +optional

@@ -1,0 +1,1 @@
+- A replacement check's restore series carry `type="replacement"` (its record and the DataSet's `status.restores` say `check: replacement`), so `yoink_restore_passed{type="drill"}` is the newest restore test's again and a replacement check of an older point that passes no longer hides a failed restore test.
