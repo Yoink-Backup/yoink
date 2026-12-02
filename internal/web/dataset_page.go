@@ -289,6 +289,10 @@ func dataSetPageOf(ctx context.Context, s Status, here place, name, tab, token s
 		v.Runs = append(v.Runs, runView{r, here})
 	}
 	slices.SortStableFunc(v.Runs, func(a, b runView) int { return cmp.Or(b.When().Compare(a.When().Time), cmp.Compare(a.Name, b.Name)) })
+	v.Record.RunHrefs = make(map[string]string, len(v.Runs))
+	for _, r := range v.Runs {
+		v.Record.RunHrefs[r.Name] = r.Href()
+	}
 	v.RunsNotice = index.Notice
 	v.EventsNote = s.EventsNote
 	if s.EventsDenied {

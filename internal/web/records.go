@@ -163,6 +163,9 @@ type dataSetRecord struct {
 	// Events are the Events on the data set, newest first; EventsNote says why there are none to show.
 	Events     []statusview.Event
 	EventsNote string
+	// RunHrefs are the pages of the data set's runs the cluster still has, by name: its page reads them, so that a
+	// finished restore links its run while it exists.
+	RunHrefs map[string]string
 }
 
 // dataSetRecords are a page's data set table and its health tiles.
@@ -409,8 +412,20 @@ func countHealth(records []dataSetRecord) healthCounts {
 // counts seconds, so that a page shows no ticking numbers; the time's title holds the exact instant. live.js says the
 // same with Intl.RelativeTimeFormat, testdata/relative-times.json holds the cases both agree on.
 func age(t *metav1.Time, now time.Time) string {
+	words, _ := ageWords(t, now)
+	return words
+}
+
+// dated says whether age says t by its date, a week or more away: a page then shows no second date beside it.
+func dated(t *metav1.Time, now time.Time) bool {
+	_, date := ageWords(t, now)
+	return date
+}
+
+// ageWords is age, and whether it is a date.
+func ageWords(t *metav1.Time, now time.Time) (string, bool) {
 	if t == nil || t.IsZero() {
-		return ""
+		return "", false
 	}
 	d := now.Sub(t.Time)
 	future := d < 0
@@ -430,13 +445,13 @@ func age(t *metav1.Time, now time.Time) string {
 	switch {
 	case d < time.Minute:
 		if future {
-			return "in less than a minute"
+			return "in less than a minute", false
 		}
-		return "less than a minute ago"
+		return "less than a minute ago", false
 	case d < time.Hour:
-		return say(int(d/time.Minute), "minute")
+		return say(int(d/time.Minute), "minute"), false
 	case d < 24*time.Hour:
-		return say(int(d/time.Hour), "hour")
+		return say(int(d/time.Hour), "hour"), false
 	}
 	// a day or more away, days count by the UTC calendar every date of the console is in
 	day := func(at time.Time) int64 {
@@ -449,13 +464,13 @@ func age(t *metav1.Time, now time.Time) string {
 	}
 	switch {
 	case days == 1 && future:
-		return "tomorrow"
+		return "tomorrow", false
 	case days == 1:
-		return "yesterday"
+		return "yesterday", false
 	case days < 7:
-		return say(int(days), "day")
+		return say(int(days), "day"), false
 	}
-	return t.UTC().Format("2 Jan 2006")
+	return t.UTC().Format("2 Jan 2006"), true
 }
 
 // elapsed is how long ago t was as a span, in the words of age: "less than a minute", "3 hours", "2 days".

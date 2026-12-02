@@ -168,6 +168,9 @@ func (r runView) Took() string {
 	return "Not started"
 }
 
+// Cause is why the run failed, in words, with the reason code they stand for.
+func (r runView) Cause() cause { return causeOf(r.Explanation, r.Message, r.Reason) }
+
 // Since is when the run started while it runs, which the page counts on from; nil once it ended.
 func (r runView) Since() *meta.Time {
 	if r.Finished != nil || r.Outcome != statusview.OutcomeRunning {

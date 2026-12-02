@@ -65,14 +65,7 @@ func (r dataSetRecord) backupFailure() (dataSetState, bool) {
 	if b == nil || b.Phase != api.RunFailed {
 		return dataSetState{}, false
 	}
-	words := b.Message
-	if b.Explanation != nil {
-		words = b.Explanation.Summary
-	}
-	if words == "" {
-		words = "The platform recorded no message for this failure."
-	}
-	return dataSetState{"fail", "Backup failed", words, b.Name}, true
+	return dataSetState{"fail", "Backup failed", causeOf(b.Explanation, b.Message, b.Reason).Sentence(), b.Name}, true
 }
 
 // withOverdue adds to a failure that the data set is overdue as well.
@@ -89,14 +82,7 @@ func (r dataSetRecord) testFailure() (dataSetState, bool) {
 	if d == nil || d.Outcome.Status != metav1.ConditionFalse {
 		return dataSetState{}, false
 	}
-	words := d.Outcome.Message
-	if d.Explanation != nil {
-		words = d.Explanation.Summary
-	}
-	if words == "" {
-		words = "The platform recorded no message for this failure."
-	}
-	return dataSetState{"fail", "Restore test failed", words, d.Name}, true
+	return dataSetState{"fail", "Restore test failed", causeOf(d.Explanation, d.Outcome.Message, d.Outcome.Reason).Sentence(), d.Name}, true
 }
 
 // lastGoodWords says how old the newest complete backup is.

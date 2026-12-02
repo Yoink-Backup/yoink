@@ -76,7 +76,7 @@ def test_a_data_set_shows_its_storage_per_location_and_the_quota_that_binds(page
     quotas = storage.locator(".quota")
     expect(quotas).to_have_count(3)
     cluster, namespace, own = quotas.nth(0), quotas.nth(1), quotas.nth(2)
-    expect(cluster.locator("strong")).to_have_text("Cluster quota cluster")
+    expect(cluster.locator("strong")).to_have_text("Cluster quota")
     expect(cluster.locator(".quota-use")).to_have_text("512 GB of 2.0 TB · 25 %")
     # within its limit: no colour, no badge
     expect(cluster).to_have_class("quota off")
@@ -127,7 +127,7 @@ def test_a_namespaces_list_sums_its_storage_and_shows_its_quota(page: Page) -> N
     expect(summary.locator("table.storage-places tbody tr").first.locator("td[data-label=Stored]")).to_have_text("23 GB")
     quotas = summary.locator(".quota")
     expect(quotas).to_have_count(2)
-    expect(quotas.nth(0).locator("strong")).to_have_text("Cluster quota cluster")
+    expect(quotas.nth(0).locator("strong")).to_have_text("Cluster quota")
     expect(quotas.nth(1).locator("strong")).to_have_text("Namespace quota shop")
     # the list's own column, with the binding quota where it needs a person
     payments = page.locator('tbody[data-subject="shop/payments"] td[data-label=Stored]')

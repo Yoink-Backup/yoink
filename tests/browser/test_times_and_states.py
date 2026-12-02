@@ -7,7 +7,7 @@ import json
 import re
 from datetime import datetime
 
-from conftest import BACKUP_OPERATOR, ROOT, Console, open_context
+from conftest import BACKUP_OPERATOR, OPERATOR, ROOT, Console, open_context
 from playwright.sync_api import Browser, Page, expect
 
 VECTORS = json.loads((ROOT / "internal" / "web" / "testdata" / "relative-times.json").read_text(encoding="utf-8"))
@@ -96,3 +96,53 @@ def test_a_pill_on_a_banner_stands_out_from_it(page: Page) -> None:
     pill = banner.locator(".badge")
     background = pill.evaluate("e => getComputedStyle(e).backgroundColor")
     assert background != banner.evaluate("e => getComputedStyle(e).backgroundColor")
+
+
+def test_a_time_a_week_away_shows_its_date_once(page: Page) -> None:
+    page.goto("/clusters/east/namespaces/shop/datasets/orders")
+    row = page.locator("#finished-restores tbody tr", has_text="orders-test-20261120t1000z")
+    expect(row.locator("time[data-dated]")).to_have_text(re.compile(r"^\d{1,2} [A-Z][a-z]{2} \d{4}$"))
+    expect(row.locator(".at")).to_be_hidden()
+    recent = page.locator("#finished-restores tbody tr", has_text="orders-test-20261126t1000z")
+    expect(recent.locator(".at")).to_be_visible()
+
+
+def test_a_failure_the_platform_gave_only_a_code_reads_as_a_sentence_with_its_code(page: Page) -> None:
+    page.goto("/runs?cluster=east&namespace=wiki")
+    cause = page.locator("tr", has_text="postgresql-drill-20261126").locator(".cause")
+    expect(cause).to_have_text("The checks of the restored data failed. VerifyFailed")
+    expect(cause.locator("code")).to_have_text("VerifyFailed")
+
+
+def test_a_finished_restore_links_its_run_while_the_cluster_has_it(page: Page) -> None:
+    page.goto("/clusters/east/namespaces/shop/datasets/orders")
+    table = page.locator("#finished-restores")
+    expect(table.get_by_role("link", name="orders-test-latest-20261127t1000z")).to_have_attribute(
+        "href", "/clusters/east/namespaces/shop/runs/orders-test-latest-20261127t1000z"
+    )
+    expect(table.get_by_role("link", name="orders-test-20261126t1000z")).to_have_count(0)
+
+
+def test_a_switchover_links_the_points_it_took(page: Page) -> None:
+    page.goto("/clusters/east/switchovers/20261127t090000z-m4x2")
+    point = page.locator("#points").get_by_role("link", name="sha256:4f1d0c2a9b8e")
+    expect(point).to_have_attribute("title", "sha256:4f1d0c2a9b8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a392817065f4e")
+    # the provision phase's only step was undone by the rollback: it did not succeed
+    expect(page.locator("#phase-provision .badge")).to_have_text("Undone")
+    point.click()
+    expect(page).to_have_url(re.compile(r"/clusters/east/namespaces/shop/datasets/payments/points/20261127t080130z$"))
+
+
+def test_a_phones_scope_bar_is_one_row(browser: Browser, console: Console) -> None:
+    context = open_context(browser, console, OPERATOR, 390, 844)
+    page = context.new_page()
+    page.goto("/datasets")
+    bar = page.get_by_role("region", name="Scope")
+    person = page.locator("#person > summary")
+    expect(person).to_have_accessible_name(re.compile(r"Signed in as oidc:operator"))
+    tops = {round(box["y"]) for box in (e.bounding_box() for e in [person, bar.get_by_role("combobox", name="Cluster"), bar.get_by_role("combobox", name="Namespace")]) if box}
+    assert len(tops) == 1, f"the scope bar wraps: {tops}"
+    box = person.bounding_box()
+    assert box
+    assert box["x"] + box["width"] <= 390
+    context.close()

@@ -247,9 +247,10 @@ def test_a_classified_failure_says_it_in_plain_words_and_what_to_do(page: Page) 
     expect(row.locator("td[data-label=Outcome]")).to_contain_text("The step could not sign in to the data store.")
 
 
-def test_an_unclassified_failure_says_so_once(page: Page) -> None:
+def test_an_unclassified_failure_says_its_reason_in_words_once(page: Page) -> None:
     page.goto(FAILED_DRILL)
-    expect(page.locator(".banner.fail")).to_contain_text("The platform gave no classification")
+    # no class of the failure catalog: the reason code's words, with the code beside them
+    expect(page.locator(".banner.fail")).to_contain_text("In plain words: The checks of the restored data failed. VerifyFailed")
     expect(page.locator("#step-3")).not_to_contain_text("In plain words")
 
 

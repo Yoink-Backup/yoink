@@ -19,14 +19,15 @@
   const MINUTE = 60000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
   function ago(at, now) {
     const ms = now - at, span = Math.abs(ms), sign = ms > 0 ? -1 : 1;
-    if (span < MINUTE) return ms >= 0 ? "less than a minute ago" : "in less than a minute";
-    if (span < HOUR) return relative.format(sign * Math.floor(span / MINUTE), "minute");
-    if (span < DAY) return relative.format(sign * Math.floor(span / HOUR), "hour");
+    if (span < MINUTE) return [ms >= 0 ? "less than a minute ago" : "in less than a minute", false];
+    if (span < HOUR) return [relative.format(sign * Math.floor(span / MINUTE), "minute"), false];
+    if (span < DAY) return [relative.format(sign * Math.floor(span / HOUR), "hour"), false];
     // a day or more away, days count by the UTC calendar every date of the console is in
     const days = Math.abs(Math.floor(now / DAY) - Math.floor(at / DAY));
-    if (days < 7) return relative.format(sign * days, "day");
+    if (days < 7) return [relative.format(sign * days, "day"), false];
+    // a date stands alone: the page shows no second date beside it (data-dated)
     const date = new Date(at);
-    return date.getUTCDate() + " " + months[date.getUTCMonth()] + " " + date.getUTCFullYear();
+    return [date.getUTCDate() + " " + months[date.getUTCMonth()] + " " + date.getUTCFullYear(), true];
   }
   function duration(ms) {
     const s = Math.round(Math.max(0, ms) / 1000), m = Math.floor(s / 60), h = Math.floor(s / 3600);
@@ -41,7 +42,14 @@
       const at = Date.parse(time.dateTime);
       if (!Number.isFinite(at)) continue;
       const suffix = time.dataset.elapsed;
-      const text = suffix === undefined ? ago(at, now) : duration(now - at) + (suffix ? " " + suffix : "");
+      let text;
+      if (suffix === undefined) {
+        const [words, dated] = ago(at, now);
+        text = words;
+        if (time.hasAttribute("data-dated") !== dated) time.toggleAttribute("data-dated", dated);
+      } else {
+        text = duration(now - at) + (suffix ? " " + suffix : "");
+      }
       if (time.textContent !== text) time.textContent = text;
     }
   }

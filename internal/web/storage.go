@@ -37,16 +37,25 @@ type quotaBar struct {
 	Forecast bool
 }
 
+// quotaTitle names a quota by its level and its name, once: a quota named after its level ("cluster") is the level's
+// quota, not "Cluster quota cluster".
+func quotaTitle(level, name, word string) string {
+	if name == "" || strings.EqualFold(name, word) {
+		return level
+	}
+	return level + " " + name
+}
+
 // newQuotaBar reads a quota of a data set's status in namespace ns.
 func newQuotaBar(q statusview.StorageQuota, ns string) quotaBar {
 	b := quotaBar{Level: q.Level, Name: q.Name, Used: api.ByteSize(q.UsedBytes), Limit: api.ByteSize(q.LimitBytes), Projected: api.ByteSize(q.ProjectedBytes),
 		Binding: q.Binding, Refuses: q.Enforcement == "Refuse"}
 	switch q.Level {
 	case "Cluster":
-		b.Title, b.Scope = "Cluster quota "+q.Name, "every data set of the cluster"
+		b.Title, b.Scope = quotaTitle("Cluster quota", q.Name, "cluster"), "every data set of the cluster"
 	case "Namespace":
 		b.Namespace = ns
-		b.Title, b.Scope = "Namespace quota "+q.Name, "every data set of namespace "+ns
+		b.Title, b.Scope = quotaTitle("Namespace quota", q.Name, "namespace"), "every data set of namespace "+ns
 	default:
 		b.Namespace = ns
 		b.Title, b.Scope = "Its own quota", "this data set alone"
