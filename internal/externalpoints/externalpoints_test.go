@@ -1,6 +1,7 @@
 package externalpoints_test
 
 import (
+	"bytes"
 	"reflect"
 	"strings"
 	"testing"
@@ -137,5 +138,39 @@ func TestAPointThatLeftBeforeItsExpiryWasRemovedEarly(t *testing.T) {
 	got = externalpoints.RemovedEarly(before, now, at("2026-12-02T00:00:00Z"))
 	if len(got) != 1 || got[0].ID != "s1" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// A point whose resource is empty or missing belongs to no store, such as a point whose store its maker deleted: the
+// listing counts it and goes on. A point that names a resource still needs its other required fields.
+func TestAPointOfNoResourceIsCountedAndSkipped(t *testing.T) {
+	m := externalpoints.Mapping{Points: externalpoints.PointsMapping{From: "s.json", ID: "id", Resource: "instance", CreatedAt: "created"}}
+	files := map[string][]byte{"s.json": []byte(`[
+		{"id": "p1", "instance": "i1", "created": "2026-12-01T10:00:00Z"},
+		{"id": "p2", "instance": "", "instance_name": "gone", "created": "2026-12-01T10:00:00Z"},
+		{"id": "p3", "instance_name": "gone"},
+		{"instance": ""},
+		{"id": "p5", "instance": "i2", "created": "2026-12-01T11:00:00Z"}]`)}
+	l, err := externalpoints.Map(m, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(l.Points) != 2 || l.Points[0].ID != "p1" || l.Points[1].ID != "p5" || l.Unattributed != 3 {
+		t.Fatalf("listing: %+v", l)
+	}
+	var out bytes.Buffer
+	if err := externalpoints.WriteReport(l, &out); err != nil {
+		t.Fatal(err)
+	}
+	if back, err := externalpoints.ReadReport(&out); err != nil || back.Unattributed != 3 || len(back.Points) != 2 {
+		t.Fatalf("the report: %+v, %v", back, err)
+	}
+	for name, item := range map[string]string{
+		"a resource without an id":        `[{"instance": "i1", "created": "2026-12-01T10:00:00Z"}]`,
+		"a resource without its creation": `[{"id": "p1", "instance": "i1"}]`,
+	} {
+		if _, err := externalpoints.Map(m, map[string][]byte{"s.json": []byte(item)}); err == nil {
+			t.Fatalf("%s was listed", name)
+		}
 	}
 }

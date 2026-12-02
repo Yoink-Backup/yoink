@@ -152,7 +152,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	if *listNamespace != "" {
 		// the points someone else makes: each ExternalPointPolicy's list action, once per poll
 		lister := &coordinator.Lister{Kube: kube, Platform: platform, Namespace: *listNamespace, Journal: *journal, PlatformImage: *image,
-			Deadline: *listDeadline, Resources: coordinator.DefaultStepResources, Now: time.Now}
+			Deadline: *listDeadline, Resources: coordinator.DefaultStepResources, Now: time.Now, Log: log}
 		lister.Register(reg)
 		// and their restores: the procedure's restore, verify and release actions, in the same namespace
 		runner.External = lister

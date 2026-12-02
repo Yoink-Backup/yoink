@@ -106,6 +106,9 @@ type Listing struct {
 	Schedules []Schedule `json:"schedules,omitempty"`
 	// Copies are the listed items that carry the platform's own name of a copy (CopyPrefix), and no others.
 	Copies []ListedCopy `json:"copies,omitempty"`
+	// Unattributed counts the listed points that name no resource, such as those whose store their maker deleted:
+	// they belong to no store and are not among Points.
+	Unattributed int `json:"unattributed,omitempty"`
 }
 
 // Summary is what a listing holds of one resource: its ready points, the newest and the oldest of them, what their
@@ -122,7 +125,7 @@ type Summary struct {
 
 // Map reads the points and schedules from the list action's files (by name) as the mapping says. An output that does
 // not fit the mapping is an error that names the file, the item and the field, never a value: a failed listing is no
-// empty one.
+// empty one. A point whose resource is missing or empty belongs to no store: it is counted (Unattributed), not read.
 func Map(m Mapping, files map[string][]byte) (Listing, error) {
 	var l Listing
 	items, err := itemsOf(files, m.Points.From, m.Points.Items)
@@ -135,6 +138,13 @@ func Map(m Mapping, files map[string][]byte) (Listing, error) {
 			return fmt.Errorf("%s: point %d: %s: %w", m.Points.From, i+1, path, err)
 		}
 		p := Point{Ready: true}
+		if p.Resource, err = text(item, m.Points.Resource, false); err != nil {
+			return l, fail(m.Points.Resource, err)
+		}
+		if p.Resource == "" {
+			l.Unattributed++
+			continue
+		}
 		if p.ID, err = text(item, m.Points.ID, true); err != nil {
 			return l, fail(m.Points.ID, err)
 		}
@@ -142,9 +152,6 @@ func Map(m Mapping, files map[string][]byte) (Listing, error) {
 			return l, fail(m.Points.ID, errors.New("the listing names the point twice"))
 		}
 		seen[p.ID] = true
-		if p.Resource, err = text(item, m.Points.Resource, true); err != nil {
-			return l, fail(m.Points.Resource, err)
-		}
 		if p.Created, err = instant(item, m.Points.CreatedAt, true); err != nil {
 			return l, fail(m.Points.CreatedAt, err)
 		}

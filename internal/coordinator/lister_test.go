@@ -452,3 +452,17 @@ func TestAResourcesDataSetTakesItsPointsFromTheListing(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// A listing's points of no resource are counted in the policy's status and series, never a failed listing.
+func TestAListingsPointsOfNoResourceAreCounted(t *testing.T) {
+	e := newListEnv(t, snapshotSet("orders-snapshots", "db-1"))
+	e.pass()
+	e.finish(&externalpoints.Listing{Points: []externalpoints.Point{listedPoint("s1", "db-1", e.now.Add(-time.Hour), 10)}, Unattributed: 34}, nil)
+	e.pass()
+	if st := e.policyStatus(); st["unattributedPoints"] != int64(34) || st["points"] != int64(1) || st["listError"] != nil {
+		t.Fatalf("the policy's status: %v", st)
+	}
+	if out := e.series(); !strings.Contains(out, `yoink_external_points_unattributed{source="database-snapshots"} 34`) || !strings.Contains(out, `yoink_external_list_up{source="database-snapshots"} 1`) {
+		t.Fatalf("the series:\n%s", out)
+	}
+}

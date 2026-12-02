@@ -163,8 +163,9 @@ func Report(m Mapping, work string, w io.Writer) error {
 type reportLine struct {
 	Point    *Point    `json:"point,omitempty"`
 	Schedule *Schedule `json:"schedule,omitempty"`
-	// Found is a copy a listing holds.
-	Found *ListedCopy `json:"found,omitempty"`
+	// Found is a copy a listing holds; Unattributed counts its points of no resource.
+	Found        *ListedCopy `json:"found,omitempty"`
+	Unattributed *int        `json:"unattributed,omitempty"`
 	// Copy and Failed are a run's report's (ReportRun).
 	Copy   *Copy        `json:"copy,omitempty"`
 	Failed *StepFailure `json:"failed,omitempty"`
@@ -185,6 +186,9 @@ func WriteReport(l Listing, w io.Writer) error {
 	}
 	for _, c := range l.Copies {
 		lines = append(lines, reportLine{Found: &c})
+	}
+	if l.Unattributed > 0 {
+		lines = append(lines, reportLine{Unattributed: &l.Unattributed})
 	}
 	return writeLines(lines, w)
 }
@@ -226,6 +230,8 @@ func ReadReport(r io.Reader) (Listing, error) {
 			l.Schedules = append(l.Schedules, *v.Schedule)
 		case v.Found != nil:
 			l.Copies = append(l.Copies, *v.Found)
+		case v.Unattributed != nil:
+			l.Unattributed = *v.Unattributed
 		default:
 			return false
 		}
