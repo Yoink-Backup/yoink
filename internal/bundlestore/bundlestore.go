@@ -338,7 +338,7 @@ func Fetch(ctx context.Context, s Store, prefix, dir, want string) (runtimebundl
 
 // Summary is what a bundle run reports for the platform to record: the bundle it published or kept, how many images it
 // holds, the declared images no source supplied (Missing) and the images points need that a store lacks
-// (RequiredMissing), each as <digest>=<platform>. It fits a container's termination message: each list holds at most
+// (RequiredMissing), each as <digest>=<platform>. Each list holds at most
 // MaxListed entries, and the counts say how many there were.
 type Summary struct {
 	Prefix               string   `json:"prefix"`

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -237,4 +238,30 @@ func TestTheSummaryNamesTheImagesPointsNeedThatTheStoresLack(t *testing.T) {
 		!strings.HasPrefix(s.Prefix, "bundles/staging/") || !strings.HasPrefix(s.Digest, "sha256:") {
 		t.Fatalf("summary %s", raw)
 	}
+	t.Run("a large missing-image report fits the termination message", func(t *testing.T) {
+		const count = 30
+		deps.pull = func(context.Context, string, string, string, string) error { return errors.New("image unavailable") }
+		for i := range count {
+			digest := fmt.Sprintf("sha256:%064x", i)
+			args = append(args, "--image", "registry.example/library/tool@"+digest, "--require", digest+"=linux/amd64")
+		}
+		if err := runBundle(t.Context(), args, &out, &diagnostics, deps); err == nil {
+			t.Fatal("run succeeded with missing images")
+		}
+		raw, err := os.ReadFile(summary)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(raw) > reportLimit {
+			t.Fatalf("summary needs %d bytes, Kubernetes keeps %d", len(raw), reportLimit)
+		}
+		var report bundlestore.Summary
+		if err := json.Unmarshal(raw, &report); err != nil {
+			t.Fatal(err)
+		}
+		if report.MissingCount != count || report.RequiredMissingCount != count+2 ||
+			len(report.Missing) == 0 || len(report.RequiredMissing) != bundlestore.MaxListed || report.Digest == "" {
+			t.Fatalf("unexpected summary: %s", raw)
+		}
+	})
 }
