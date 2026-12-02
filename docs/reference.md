@@ -1434,7 +1434,11 @@ coordinator then runs one Job per action in the namespace for external points:
    and is then closed or released like a reported one. A listing started an hour after the restore steps ended that
    holds no such copy shows that none was made.
 6. **Close or release.** For a drill the release always, also after a failure or a stop: one Job per attempt, a new
-   one every 10 minutes until one succeeds. A beside keeps its copy for the person, and the outcome names it, unless
+   one every minute while the copy is not shown reachable only privately and every 10 minutes otherwise, until one
+   succeeds. Every attempt inspects the copy first, so one whose inspect cannot show this run's copy fails without
+   calling the tool. Where the procedure declares `externalPoints.copies`, a failed attempt is followed by a listing
+   (Job `x-gone-<attempt>`): when it holds no copy of the copy's name, the copy counts as gone at its maker, such as
+   one a person deleted there, and is released. A beside keeps its copy for the person, and the outcome names it, unless
    the copy is not shown reachable only privately: then the close steps run, and a copy they do not show private is
    released.
 

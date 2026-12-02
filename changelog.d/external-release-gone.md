@@ -1,0 +1,1 @@
+- A release of a restore copy that may be public is tried again every minute instead of every 10, still inspecting the copy before each attempt, and where the procedure declares `externalPoints.copies` a copy the list action no longer shows after a failed attempt counts as gone and released, such as one a person deleted at its maker.

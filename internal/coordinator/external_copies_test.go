@@ -408,3 +408,68 @@ func TestACopysExposureFollowsTheStateItsStepsObserved(t *testing.T) {
 		t.Fatalf("a released copy:\n%s", e.series())
 	}
 }
+
+// A release of a copy that is still public is tried again after a minute, not after the ten a private one waits: the
+// guard before it stays, so each attempt still inspects the copy first.
+func TestAPublicCopysReleaseIsTriedAgainWithinAMinute(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeDrill, nil)
+	e.move()
+	e.listed()
+	e.move()
+	e.end("restore", false, runReport(t, externalpoints.RunReport{Copy: e.publicCopy(), Failed: &externalpoints.StepFailure{Step: "restore-2", Message: "cli: exit status 3"}}))
+	e.move()
+	e.end("release-1", false, "")
+	e.move()
+	e.now = e.now.Add(30 * time.Second)
+	if e.move(); slices.Contains(e.jobNames(), shortName(restoreUID, "x-release-2")) {
+		t.Fatal("a release attempt started before its time")
+	}
+	e.now = e.now.Add(31 * time.Second)
+	if st := e.move(); st.External.ReleaseAttempts != 2 || containers(e.job("release-2")) != "inspect-1 release-1" {
+		t.Fatalf("status: %+v", st.External)
+	}
+}
+
+// A copy that a release could not remove, such as because its inspect finds no such object any more, counts as gone
+// once the list action's output, where the procedure says it shows copies, holds no copy of its name: a copy a person
+// deleted at its maker closes. A listing that still holds it leaves it to the next attempt.
+func TestACopyTheListingNoLongerHoldsIsGone(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeDrill, listsCopies)
+	e.move()
+	e.listed()
+	e.move()
+	e.end("restore", false, runReport(t, externalpoints.RunReport{Copy: e.publicCopy(), Failed: &externalpoints.StepFailure{Step: "restore-2", Message: "cli: exit status 3"}}))
+	e.move()
+	e.end("release-1", false, "") // the inspect found no object of the copy's ID
+	e.move()
+	st := e.move()
+	if !slices.Contains(e.jobNames(), shortName(restoreUID, "x-gone-1")) || st.External.Released != "" {
+		t.Fatalf("no look whether the copy is gone: %v %+v", e.jobNames(), st.External)
+	}
+	// the listing still holds it: the next release attempt follows
+	e.end("gone-1", true, findListing(t, externalpoints.ListedCopy{ID: "copy-1", Name: restoreCopy, Public: true}))
+	e.move()
+	e.now = e.now.Add(61 * time.Second)
+	if st = e.move(); st.External.ReleaseAttempts != 2 || st.External.Released != "" {
+		t.Fatalf("status: %+v", st.External)
+	}
+	e.end("release-2", false, "")
+	e.move()
+	e.move()
+	// now the listing holds no copy of its name: it is gone, and the drill ends with it released
+	e.end("gone-2", true, findListing(t, externalpoints.ListedCopy{ID: "copy-7", Name: "yoink-copy-ffffffffffff"}))
+	st = e.move()
+	if st.Phase != api.Failed || st.External.Released == "" || st.External.Unreleased != "" || st.External.PublicSince != "" || len(e.openCopies()) != 0 ||
+		!strings.Contains(stepMessage(st, "release"), "no longer lists") {
+		t.Fatalf("status: %s %+v %v", st.Phase, st.External, st.Steps)
+	}
+}
+
+func stepMessage(st restoreStatus, name string) string {
+	for _, s := range st.Steps {
+		if s.Name == name {
+			return s.Message
+		}
+	}
+	return ""
+}

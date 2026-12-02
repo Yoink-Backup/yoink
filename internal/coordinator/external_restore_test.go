@@ -464,8 +464,8 @@ func TestAFailedDrillStillReleasesAndAFailedReleaseIsTriedAgain(t *testing.T) {
 	e.move()
 	e.listed()
 	e.move()
-	// the second restore step failed after the first made the copy
-	made := externalpoints.Copy{ID: "copy-1", Name: restoreCopy, Public: true}
+	// the second restore step failed after the first made the copy, which a state showed private
+	made := externalpoints.Copy{ID: "copy-1", Name: restoreCopy}
 	e.end("restore", false, runReport(t, externalpoints.RunReport{Copy: &made, Failed: &externalpoints.StepFailure{Step: "restore-2", Message: "cli: exit status 3"}}))
 	st := e.move()
 	if !strings.Contains(st.cause(), "restore-2 failed: cli: exit status 3") || stepState(st, "release") != api.Running || st.Phase != api.Running {
