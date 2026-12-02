@@ -367,7 +367,11 @@ func (r *Runner) reconcileExternal(ctx context.Context, restore, ds *unstructure
 			}
 			switch {
 			case report.Failed != nil:
-				cause = cmpErr(cause, failStep(&status, "restore", failure.ToolFailed, fmt.Errorf("%s failed: %s", report.Failed.Step, report.Failed.Message), r.Now()))
+				class := failure.ToolFailed
+				if c := report.Failed.Class; failure.Declarable(c) {
+					class = failure.Class(c)
+				}
+				cause = cmpErr(cause, failStep(&status, "restore", class, fmt.Errorf("%s failed: %s", report.Failed.Step, report.Failed.Message), r.Now()))
 			case state != jobSucceeded || report.Copy == nil:
 				cause = cmpErr(cause, failStep(&status, "restore", failure.ToolFailed, errors.New("the restore Job failed: its steps' logs say why"), r.Now()))
 			default:
@@ -776,6 +780,10 @@ func expandScalars(value, action string, scalars map[string]string, keep ...stri
 func actionPlan(action string, i int, step externalStep, scalars map[string]string, plan externalpoints.ActionPlan, keep ...string) (any, error) {
 	plan.Action, plan.Step = action, fmt.Sprintf("%s-%d", action, i+1)
 	plan.Stdout, plan.Env = step.Stdout.File, map[string]string{}
+	if err := failure.CheckDeclared(step.Failures); err != nil {
+		return nil, fmt.Errorf("%s step %d: %w", action, i+1, err)
+	}
+	plan.Failures = step.Failures
 	if f := step.ForEach; f != nil {
 		if action != externalpoints.ActionRestore && action != externalpoints.ActionClose {
 			return nil, fmt.Errorf("a %s step runs for no list", action)

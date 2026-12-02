@@ -1,6 +1,8 @@
 package externalpoints_test
 
 import (
+	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/externalpoints"
+	"github.com/Yoink-Backup/yoink/internal/failure"
 )
 
 // A restore or close step with forEach runs once per item of a list an earlier step wrote, with the item's fields as
@@ -89,4 +92,40 @@ func TestAStepRunsOncePerItemOfAList(t *testing.T) {
 		}
 	})
 	_ = time.Now
+}
+
+// A restore step whose tool fails with a message one of the step's declared failures matches fails with that class, and
+// a step for each item names the item it failed for, so a refused grant on one database reads as that, not as a tool
+// that failed somewhere.
+func TestAStepsDeclaredFailureClassesItsToolsMessage(t *testing.T) {
+	work := t.TempDir()
+	if err := os.WriteFile(filepath.Join(work, "dbs.json"), []byte(`[{"name": "orders", "tool": "echo"}, {"name": "relay", "tool": "fail"}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plan := externalpoints.ActionPlan{Action: "restore", Step: "restore-8", Failures: []failure.Declared{{Class: "PermissionDenied", Pattern: "refused the key"}},
+		StepPlan: externalpoints.StepPlan{ForEach: &externalpoints.ForEach{From: "dbs.json", As: "db"},
+			Exec: []string{tool(t), "privilege", "set", "database-name=$(each.db.name)"}, Env: map[string]string{"LIST_TOOL": "$(each.db.tool)"}}}
+	if err := externalpoints.RunAction(t.Context(), plan, work, io.Discard, io.Discard, time.Now); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(work, ".yoink", "failed.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var failed externalpoints.StepFailure
+	if err := json.Unmarshal(raw, &failed); err != nil || failed.Class != "PermissionDenied" || !strings.Contains(failed.Message, "relay") || strings.Contains(failed.Message, "orders") {
+		t.Fatalf("the failure: %+v (%v)", failed, err)
+	}
+	// without a declared failure that matches, the class stays the tool's own failure
+	work2 := t.TempDir()
+	_ = os.WriteFile(filepath.Join(work2, "dbs.json"), []byte(`[{"name": "relay", "tool": "fail"}]`), 0o600)
+	plan.Failures = []failure.Declared{{Class: "PermissionDenied", Pattern: "no such message"}}
+	if err := externalpoints.RunAction(t.Context(), plan, work2, io.Discard, io.Discard, time.Now); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = os.ReadFile(filepath.Join(work2, ".yoink", "failed.json"))
+	failed = externalpoints.StepFailure{}
+	if err := json.Unmarshal(raw, &failed); err != nil || failed.Class != "" || !strings.Contains(failed.Message, "relay") {
+		t.Fatalf("an unmatched failure: %+v (%v)", failed, err)
+	}
 }

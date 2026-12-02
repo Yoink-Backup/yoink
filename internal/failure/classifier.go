@@ -1,37 +1,35 @@
-package procedure
+package failure
 
 import (
 	"bytes"
 	"regexp"
-
-	"github.com/Yoink-Backup/yoink/internal/failure"
 )
 
 // maxLine is how much of one line of a tool's standard error the classifier looks at.
 const maxLine = 4096
 
-// classifier reads a tool's standard error line by line and keeps the class of the first line one of its action's
+// Classifier reads a tool's standard error line by line and keeps the class of the first line one of its action's
 // declared failures matches, in their declared order. It keeps no line.
-type classifier struct {
+type Classifier struct {
 	patterns []*regexp.Regexp
-	classes  []failure.Class
+	classes  []Class
 	line     []byte
-	class    failure.Class
+	class    Class
 }
 
-func newClassifier(failures []failure.Declared) (*classifier, error) {
-	if err := failure.CheckDeclared(failures); err != nil {
+func NewClassifier(failures []Declared) (*Classifier, error) {
+	if err := CheckDeclared(failures); err != nil {
 		return nil, err
 	}
-	c := &classifier{}
+	c := &Classifier{}
 	for _, f := range failures {
-		c.patterns, c.classes = append(c.patterns, regexp.MustCompile(f.Pattern)), append(c.classes, failure.Class(f.Class))
+		c.patterns, c.classes = append(c.patterns, regexp.MustCompile(f.Pattern)), append(c.classes, Class(f.Class))
 	}
 	return c, nil
 }
 
 // Write looks at every complete line; it never fails, so the tool never blocks on it.
-func (c *classifier) Write(p []byte) (int, error) {
+func (c *Classifier) Write(p []byte) (int, error) {
 	n := len(p)
 	for len(p) > 0 {
 		i := bytes.IndexByte(p, '\n')
@@ -46,7 +44,7 @@ func (c *classifier) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-func (c *classifier) match() {
+func (c *Classifier) match() {
 	if c.class == "" {
 		for i, re := range c.patterns {
 			if re.Match(c.line) {
@@ -58,13 +56,13 @@ func (c *classifier) match() {
 	c.line = c.line[:0]
 }
 
-// failed classes a program's failure: the declared class its standard error showed, else ToolFailed.
-func (c *classifier) failed(err error) error {
+// Failed classes a program's failure: the declared class its standard error showed, else ToolFailed.
+func (c *Classifier) Failed(err error) error {
 	if len(c.line) > 0 {
 		c.match()
 	}
 	if c.class != "" {
-		return failure.Classed(c.class, err)
+		return Classed(c.class, err)
 	}
-	return failure.Classed(failure.ToolFailed, err)
+	return Classed(ToolFailed, err)
 }
