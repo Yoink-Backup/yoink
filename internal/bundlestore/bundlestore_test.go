@@ -89,6 +89,25 @@ func TestAPublishedBundleIsFetchedAndVerifiedFromEitherRegion(t *testing.T) {
 	}
 }
 
+func TestNewestFindsOnlyCompletedTimestampedBundles(t *testing.T) {
+	s := setup(t)
+	reader := bundlestore.S3{Client: s.srv.Client("region-a", "reader"), Region: "region-a", Bucket: "bundles-a"}
+	put := func(key string) { s.srv.Store("bundles-a", "bundles/staging/"+key, nil, s.now, nil) }
+	put("20261201T120000Z/index.json")
+	put("20261131T120000Z/bundle.json")
+	put("notes/bundle.json")
+	put("20261201T120000Z/old/bundle.json")
+	if got, err := bundlestore.Newest(t.Context(), reader, "staging"); err == nil || got != "" {
+		t.Fatalf("no completed bundle: got %q, err=%v", got, err)
+	}
+	put("20261130T120000Z/bundle.json")
+	put("20261129T120000Z/bundle.json")
+	got, err := bundlestore.Newest(t.Context(), reader, "staging")
+	if err != nil || got != bundlestore.Prefix("staging", s.now) {
+		t.Fatalf("newest completed bundle: got %q, err=%v", got, err)
+	}
+}
+
 func TestASecondRunWritesOnlyWhatChangedAndRelocksWhatIsAboutToBeUnlocked(t *testing.T) {
 	s := setup(t)
 	dir, b := assemble(t, s.now, "layer a")
