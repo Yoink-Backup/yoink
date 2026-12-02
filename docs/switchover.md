@@ -91,8 +91,12 @@ yoink --offline switchover run --plan <plan>.yaml --plan <actions>.yaml --in <pr
   runs its action's `check` (exit 0: done); without one it runs again if the action is `idempotent`, and otherwise the
   run stops until you say what happened with `--resolve <phase>.<step>=done` or `=redo`. Bindings that came from a
   secret output are gone with the program: give them again with `--bind`.
-- **One plan per run**: the journal pins the plan's digest. A plan that changed in a phase the run started is refused;
-  one that changed only in phases it has not started needs `--accept-plan-change`.
+- **One plan per run**: the journal pins the plan's digest, which covers what the run executes: the plan, the actions
+  its steps name with their runtimes (image and inline scripts), its bindings' formats and the content of its policy
+  documents beside the plan or inline (a path inside the procedure's runtime is the point's, which its ID pins). The
+  run hands its steps the policy documents as it read them with the plan. A plan whose steps, actions or runtimes
+  changed in a phase the run started is refused; one that changed only in phases it has not started needs
+  `--accept-plan-change`. An action, runtime or format no step names is not part of the digest.
 - **One run per cluster**: the run holds a Lease `yoink-switchover` in the namespace `--lease-namespace` (default
   `kube-system`) of each cluster whose API binding it has, with the person's identity; a second run is refused and told
   who holds it. The run gives the Leases back when it ends.

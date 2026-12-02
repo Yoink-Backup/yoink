@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	v1alpha2 "github.com/Yoink-Backup/yoink/internal/api/v1alpha2"
 )
 
 // JournalFile is the run's journal in its directory.
@@ -149,13 +151,12 @@ func (p *PhaseRecord) step(name, typ string) *StepRecord {
 	return &p.Steps[len(p.Steps)-1]
 }
 
-// phaseDigests are the digests of each phase's steps, which tell a plan changed in a phase a run started from one
-// changed in a phase it has not.
+// phaseDigests are the digests of each phase's steps with what they execute (Bundle.digestOf), which tell a plan
+// changed in a phase a run started from one changed in a phase it has not.
 func phaseDigests(b *Bundle) map[string]string {
 	out := map[string]string{}
-	for _, phase := range append(append([]string{}, Phases...), "retire", "rollback", "discard") {
-		raw, _ := json.Marshal(PhaseSteps(b.Plan, phase))
-		out[phase] = digest(raw)
+	for _, phase := range allPhases {
+		out[phase] = b.digestOf(append([]v1alpha2.SwitchoverPlanStep{}, PhaseSteps(b.Plan, phase)...))
 	}
 	return out
 }

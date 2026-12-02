@@ -47,6 +47,9 @@ func Validate(b *Bundle) []string {
 	default:
 		add("mode %q is neither fresh nor adopt", p.Mode)
 	}
+	if b.policyErr != nil {
+		add("objects: %v", b.policyErr)
+	}
 	bindings := map[string]v1alpha2.SwitchoverPlanBinding{}
 	for _, bd := range p.Bindings {
 		bindings[bd.Name] = bd

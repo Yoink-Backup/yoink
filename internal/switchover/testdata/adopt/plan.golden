@@ -1,5 +1,5 @@
 SwitchoverPlan prod-to-new-zone (adopt): prod -> prod
-digest sha256:35c304876c1528272a2242b2a2ec312c041d9700794d262ece5a30aa151c6960
+digest sha256:6923222bc6ca96e0891ce85884f620ef99b9000966051b878133b0c1a3c0c798
 
 repositories:
   site-a: region-a/backups-prod, objects region-a/backups-prod-objects at https://s3.region-a.example.com
