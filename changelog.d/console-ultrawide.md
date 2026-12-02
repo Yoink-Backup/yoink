@@ -1,0 +1,1 @@
+- Use the available width for console tables and detail pages, and show live activity beside attention items on wide displays.

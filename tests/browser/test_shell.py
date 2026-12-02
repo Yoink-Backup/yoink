@@ -351,3 +351,33 @@ def test_no_page_has_redundant_chrome(page: Page, path: str) -> None:
     expect(page.get_by_role("button", name=re.compile("Refresh|Apply"))).to_have_count(0)
     expect(page.get_by_text(re.compile(r"^Updated "))).to_have_count(0)
     expect(page.locator(".sidebar")).not_to_contain_text(re.compile("console", re.IGNORECASE))
+
+
+@pytest.mark.parametrize("width", [390, 1280, 1920, 3440])
+def test_content_uses_the_available_width(page: Page, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": 1440})
+    page.goto("/datasets?cluster=east")
+    main = page.get_by_role("main").bounding_box()
+    assert main is not None
+    available = page.evaluate("document.documentElement.clientWidth")
+    assert abs(main["x"] + main["width"] - available) <= 1
+    assert page.evaluate("document.documentElement.scrollWidth") == available
+    if width >= 860:
+        table = page.locator("#datasets table").bounding_box()
+        assert table is not None
+        assert available - (table["x"] + table["width"]) < 40
+
+
+def test_ultrawide_overview_places_activity_beside_attention(page: Page) -> None:
+    page.set_viewport_size({"width": 3440, "height": 1440})
+    page.goto("/")
+    activity = page.locator("#activity").bounding_box()
+    attention = page.locator("#attention").bounding_box()
+    assert activity is not None
+    assert attention is not None
+    assert abs(activity["y"] - attention["y"]) <= 1
+    assert attention["x"] >= activity["x"] + activity["width"]
+    storage = page.locator(".storage-attention").first.bounding_box()
+    assert storage is not None
+    assert abs(storage["y"] - attention["y"]) <= 1
+    assert storage["x"] >= attention["x"] + attention["width"]

@@ -15,6 +15,7 @@
 </section>
 {{else}}{{template "view-heading" .Heading}}
 {{template "health" .Tiles}}
+<div class="overview-panels">
 <section id="activity" aria-labelledby="activity-title"><h2 id="activity-title">Live activity</h2>
 <div class="activity-board" data-active="{{len .Activity}}">
 {{range .Activity}}{{template "operation" .}}{{end}}
@@ -22,6 +23,7 @@
 </div></section>
 {{template "attention" .Attention}}
 {{template "storage-attention" .Storage}}
+</div>
 {{end}}
 </main>
 </body>
