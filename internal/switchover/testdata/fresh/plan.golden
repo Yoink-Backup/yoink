@@ -1,5 +1,5 @@
 SwitchoverPlan cluster-a-to-cluster-b-drill (fresh): cluster-a -> cluster-b
-digest sha256:623e0de38f3a9d79d3c20f3ae45cb154ca875610030f3a12a260516770f4d2a0
+digest sha256:71fd3465f15a33269c94f10d0d6adc00ed7fc2b36c44bcf8b005e157174fc18c
 
 repositories:
   site-a: region-a/backups-a, objects region-a/backups-a-objects at https://s3.region-a.example.com

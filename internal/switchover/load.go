@@ -29,8 +29,20 @@ type Bundle struct {
 	Formats  map[string]*v1alpha2.ClusterBindingFormat
 	// PlanFile is the file the plan came from: a policy document the plan names by a relative path lies beside it.
 	PlanFile string
-	// Digest is the SHA-256 of the plan's canonical JSON, which a run's journal pins.
+	// Digest is the SHA-256 of what the run executes, which a run's journal pins: the plan, the actions its steps
+	// name with their runtimes, its bindings' formats and its policy documents' content (digestOf).
 	Digest string
+	// policies are the plan's policy documents as Load read them: a path inside the procedure's runtime, or a
+	// document's JSON (inline, or a file beside the plan read once), which the run hands to its steps.
+	policies []policyDocument
+	// policyErr is why a policy document could not be read, a problem of the plan.
+	policyErr error
+}
+
+// policyDocument is one of the plan's policy documents: a path inside the procedure's runtime, or a document.
+type policyDocument struct {
+	Runtime  string          `json:"runtime,omitempty"`
+	Document json.RawMessage `json:"document,omitempty"`
 }
 
 var documentSeparator = regexp.MustCompile(`(?m)^---[ \t]*$`)
@@ -64,12 +76,111 @@ func Load(paths []string) (*Bundle, error) {
 	if b.Plan == nil {
 		return nil, errors.New("the files declare no SwitchoverPlan")
 	}
-	canonical, err := json.Marshal(b.Plan.Spec)
-	if err != nil {
-		return nil, err
-	}
-	b.Digest = digest(canonical)
+	b.policies, b.policyErr = b.readPolicies()
+	b.Digest = b.digestOf(nil)
 	return b, nil
+}
+
+// readPolicies reads the plan's policy documents once: a path inside the runtime as it is, a file beside the plan
+// or an inline document as its JSON.
+func (b *Bundle) readPolicies() ([]policyDocument, error) {
+	if b.Plan.Spec.Objects == nil {
+		return nil, nil
+	}
+	var out []policyDocument
+	for i, entry := range b.Plan.Spec.Objects.Policy {
+		var path string
+		if json.Unmarshal(entry.Raw, &path) == nil {
+			if filepath.IsAbs(path) {
+				out = append(out, policyDocument{Runtime: path})
+				continue
+			}
+			raw, err := os.ReadFile(filepath.Join(filepath.Dir(b.PlanFile), path))
+			if err != nil {
+				return nil, fmt.Errorf("policy document %d: %w", i+1, err)
+			}
+			doc, err := yaml.YAMLToJSON(raw)
+			if err != nil {
+				return nil, fmt.Errorf("policy document %s: %w", path, err)
+			}
+			out = append(out, policyDocument{Document: doc})
+			continue
+		}
+		var parsed map[string]any
+		if err := json.Unmarshal(entry.Raw, &parsed); err != nil {
+			return nil, fmt.Errorf("policy document %d is neither a path nor a document", i+1)
+		}
+		doc, _ := json.Marshal(parsed)
+		out = append(out, policyDocument{Document: doc})
+	}
+	return out, nil
+}
+
+// digested is what a digest covers: the plan's steps (or its whole spec), the actions they name, the runtimes those
+// run in, the binding formats they use, and the policy documents' content.
+type digested struct {
+	Spec     any                                          `json:"spec"`
+	Actions  map[string]v1alpha2.SwitchoverActionSpec     `json:"actions"`
+	Runtimes map[string]v1alpha2.BackupRuntimeSpec        `json:"runtimes"`
+	Formats  map[string]v1alpha2.ClusterBindingFormatSpec `json:"formats"`
+	Policies []policyDocument                             `json:"policies,omitempty"`
+}
+
+// digestOf is the SHA-256 of what a run executes: of the whole plan when steps is nil, else of those steps (a
+// phase's), each with the actions the steps name, their runtimes (image and inline files) and binding formats, the
+// formats of the plan bindings they bind, and the policy documents' content when a step is a procedure step of the
+// plan's cluster-state data set, which receives them. An action, runtime or format no step names is not part of it.
+func (b *Bundle) digestOf(steps []v1alpha2.SwitchoverPlanStep) string {
+	d := digested{
+		Actions:  map[string]v1alpha2.SwitchoverActionSpec{},
+		Runtimes: map[string]v1alpha2.BackupRuntimeSpec{},
+		Formats:  map[string]v1alpha2.ClusterBindingFormatSpec{},
+	}
+	spec := b.Plan.Spec
+	whole := steps == nil
+	if whole {
+		d.Spec = spec
+		for _, phase := range allPhases {
+			steps = append(steps, PhaseSteps(b.Plan, phase)...)
+		}
+		for _, bd := range spec.Bindings {
+			b.addFormat(&d, bd.FormatRef)
+		}
+		d.Policies = b.policies
+	} else {
+		d.Spec = steps
+	}
+	formatOf := map[string]string{}
+	for _, bd := range spec.Bindings {
+		formatOf[bd.Name] = bd.FormatRef
+	}
+	for _, s := range steps {
+		for _, planName := range s.Bind {
+			b.addFormat(&d, formatOf[planName])
+		}
+		if s.Type == "procedure" && spec.Source.ClusterState != nil && s.DataSet == spec.Source.ClusterState.DataSet {
+			d.Policies = b.policies
+		}
+		action, ok := b.Actions[s.ActionRef]
+		if s.Type != "action" || !ok {
+			continue
+		}
+		d.Actions[action.Name] = action.Spec
+		if rt, ok := b.Runtimes[action.Spec.RuntimeRef.Name]; ok {
+			d.Runtimes[rt.Name] = rt.Spec
+		}
+		for _, bd := range action.Spec.Bindings {
+			b.addFormat(&d, bd.FormatRef)
+		}
+	}
+	raw, _ := json.Marshal(d)
+	return digest(raw)
+}
+
+func (b *Bundle) addFormat(d *digested, name string) {
+	if f, ok := b.Formats[name]; ok {
+		d.Formats[name] = f.Spec
+	}
 }
 
 type header struct {
@@ -137,6 +248,9 @@ func (b *Bundle) add(path string, data []byte) error {
 // Phases are the phases a run takes, in order; retire and rollback are commands of their own.
 var Phases = []string{"provision", "restore", "precheck", "freeze", "activate", "verify"}
 
+// allPhases are a plan's phases: those a run takes, then those of their own commands.
+var allPhases = append(append([]string{}, Phases...), "retire", "rollback", "discard")
+
 // PhaseSteps returns a phase's steps by name, nil for an absent phase.
 func PhaseSteps(p *v1alpha2.SwitchoverPlan, phase string) []v1alpha2.SwitchoverPlanStep {
 	ph := map[string]*v1alpha2.SwitchoverPlanPhase{
@@ -155,42 +269,25 @@ const PolicyMount = "/work"
 
 // PolicyArgs are the procedure's policy arguments for the plan's object restore, one --policy <path> per document in
 // the plan's order, which is the order the procedure merges them in (the first matching rule decides): a path inside
-// the runtime as it is, and a file beside the plan or an inline document written to work/policies/<n>.json, which the
-// step sees below PolicyMount. Every document is a file, since every cluster_state.py merges its --policy files in the
+// the runtime as it is, and a file beside the plan (as Load read it, which the digest covers) or an inline document
+// written to work/policies/<n>.json, which the step sees below PolicyMount. Every document is a file, since every cluster_state.py merges its --policy files in the
 // order given, and an older one merges them before any --policy-json.
 func (b *Bundle) PolicyArgs(work string) ([]string, error) {
-	if b.Plan.Spec.Objects == nil {
-		return nil, nil
+	if b.policyErr != nil {
+		return nil, b.policyErr
 	}
 	var out []string
-	for i, entry := range b.Plan.Spec.Objects.Policy {
-		var doc []byte
-		var path string
-		if json.Unmarshal(entry.Raw, &path) == nil {
-			if filepath.IsAbs(path) {
-				out = append(out, "--policy", path)
-				continue
-			}
-			raw, err := os.ReadFile(filepath.Join(filepath.Dir(b.PlanFile), path))
-			if err != nil {
-				return nil, fmt.Errorf("policy document %d: %w", i+1, err)
-			}
-			if doc, err = yaml.YAMLToJSON(raw); err != nil {
-				return nil, fmt.Errorf("policy document %s: %w", path, err)
-			}
-		} else {
-			var parsed map[string]any
-			if err := json.Unmarshal(entry.Raw, &parsed); err != nil {
-				return nil, fmt.Errorf("policy document %d is neither a path nor a document", i+1)
-			}
-			doc, _ = json.Marshal(parsed)
+	for i, doc := range b.policies {
+		if doc.Runtime != "" {
+			out = append(out, "--policy", doc.Runtime)
+			continue
 		}
 		dir := filepath.Join(work, "policies")
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, err
 		}
 		name := fmt.Sprintf("%d.json", i+1)
-		if err := os.WriteFile(filepath.Join(dir, name), doc, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), doc.Document, 0o644); err != nil {
 			return nil, err
 		}
 		out = append(out, "--policy", PolicyMount+"/policies/"+name)
