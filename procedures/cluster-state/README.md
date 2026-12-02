@@ -198,7 +198,9 @@ The capture leaves out:
   CertificateRequests, Orders and Challenges, the API server's IPAddresses of Services' cluster IPs, and Yoink!'s own Backups and Restores, whose history lies in the
   repositories and which would run again.
 - What controllers make again: Endpoints and EndpointSlices of Services with a selector, ReplicaSets a Deployment owns,
-  service account token Secrets, and the `kube-root-ca.crt` ConfigMaps.
+  service account token Secrets, the Secrets Yoink! makes for one of its runs (label `yoink-backup.org/run`), and the
+  `kube-root-ca.crt` ConfigMaps. A restore also leaves these out of a point that an older capture made, so no policy needs
+  to class them.
 - Objects being deleted.
 - Aggregated APIs, which the API server does not store.
 

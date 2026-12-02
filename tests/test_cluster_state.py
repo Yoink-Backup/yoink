@@ -952,6 +952,30 @@ def test_a_policy_document_is_checked_and_the_documents_merge_in_order() -> None
     assert merged.holds("fresh") == []
 
 
+def test_a_runs_own_secrets_are_neither_captured_nor_restored_from_an_older_point(
+    server: tuple[str, Store], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Secrets that Yoink! labels as a run's own (its step credentials) belong to the run, which no point holds: a
+    capture leaves them out as made again, and a point captured before that leaves them out at classify and restore, so
+    a restore under --unmatched fail never stops on them."""
+    url, store = server
+    seed(store)
+    store.add("", "secrets", {"metadata": meta("orders-run-seal", "app", labels={cs.RUN_LABEL: "backup-uid"}), "data": {}})
+    files = members(capture(url))
+    assert "objects/core/secrets/app/orders-run-seal.json" not in files
+    assert json.loads(files[cs.INDEX])["excluded"]["regenerated"]["core/secrets"] == 2
+    # a point of an older capture, which kept them
+    with monkeypatch.context() as m:
+        m.setattr(cs, "regenerated", lambda *_: False)
+        older = capture(url)
+    assert "objects/core/secrets/app/orders-run-seal.json" in members(older)
+    report = classify(older, *fresh_policy(tmp_path), "--mode", "fresh", "--unmatched", "fail")
+    assert not [ref for ref in report["unmatched"] if "orders-run-seal" in ref]
+    for turl, tstore in serve(Store(RESOURCES)):
+        restore(turl, older, *PAUSE)
+        assert ("", "secrets", "app", "orders-run-seal") not in tstore.objects
+
+
 def classify(archive: bytes, *args: str) -> dict[str, Any]:
     out = io.BytesIO()
     # classify reads only the point: it needs no API server

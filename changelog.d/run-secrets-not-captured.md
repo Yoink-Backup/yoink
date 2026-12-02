@@ -1,0 +1,1 @@
+- The cluster-state procedure leaves the Secrets Yoink! makes for one of its runs (label `yoink-backup.org/run`) out of a capture, and a restore leaves them out of an older point too, so a restore with `--unmatched fail` no longer stops on them.
