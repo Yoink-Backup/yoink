@@ -19,6 +19,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/dispatch"
 	"github.com/Yoink-Backup/yoink/internal/externalpoints"
+	"github.com/Yoink-Backup/yoink/internal/failure"
 	"github.com/Yoink-Backup/yoink/internal/metrics"
 
 	batch "k8s.io/api/batch/v1"
@@ -125,6 +126,7 @@ type externalRef struct {
 // externalStep is a step of a list, restore, verify or release action as the coordinator reads it.
 type externalStep struct {
 	Bind       string                  `json:"bind"`
+	Failures   []failure.Declared      `json:"failures"`
 	Files      map[string]string       `json:"files"`
 	ForEach    *externalpoints.ForEach `json:"forEach"`
 	Exec       []string                `json:"exec"`

@@ -402,7 +402,7 @@ func execute(ctx context.Context, s Step, pin, point, work, attempt string) erro
 		defer workOutput.Close()
 		cmd.Stdout = workOutput
 	}
-	classes, err := newClassifier(s.Failures)
+	classes, err := failure.NewClassifier(s.Failures)
 	if err != nil {
 		return err
 	}
@@ -417,7 +417,7 @@ func execute(ctx context.Context, s Step, pin, point, work, attempt string) erro
 		}
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
-			return classes.failed(fmt.Errorf("native command exited with code %d", exitErr.ExitCode()))
+			return classes.Failed(fmt.Errorf("native command exited with code %d", exitErr.ExitCode()))
 		}
 		// the program did not start, or the platform's streams to it failed: not the program's failure
 		return errors.New("native command or stream failed")

@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/Yoink-Backup/yoink/internal/failure"
 )
 
 // CopyPrefix starts the name of every copy a restore of an external point makes. The coordinator names the copy, the
@@ -133,6 +135,9 @@ type Copy struct {
 type StepFailure struct {
 	Step    string `json:"step"`
 	Message string `json:"message"`
+	// Class is the failure class one of the step's declared failures matched in its tool's standard error; empty for
+	// a tool that failed otherwise.
+	Class string `json:"class,omitempty"`
 }
 
 // RunReport is what a restore action's Job reports: the copy, when its steps made one, and the step that failed.
@@ -180,6 +185,8 @@ type ActionPlan struct {
 	// Files are files a verify step's program writes before its tool starts, by path under /tmp or the work
 	// directory, such as an output of the copy that the tool reads from a file.
 	Files map[string]string `json:"files,omitempty"`
+	// Failures are the step's declared failures: a tool that fails with a line one of them matches fails with its class.
+	Failures []failure.Declared `json:"failures,omitempty"`
 	// RunSecrets are the run secrets the step names as $(run.<name>), whose values its container's variables hold
 	// (RunSecretEnv); only restore, verify and close steps are given any.
 	RunSecrets []string `json:"runSecrets,omitempty"`
@@ -254,25 +261,39 @@ func RunAction(ctx context.Context, plan ActionPlan, work string, stdout, stderr
 		}
 	}
 	started := now()
+	classes, err := failure.NewClassifier(plan.Failures)
+	if err != nil {
+		return fmt.Errorf("the %s step's failures: %w", plan.Step, err)
+	}
 	values, err := runSecrets(plan)
 	if err == nil {
 		plan.StepPlan = expandRunSecrets(plan.StepPlan, values)
+		toolErr := io.MultiWriter(stderr, classes)
 		if plan.Action == ActionInspect {
-			err = inspect(ctx, plan, work, stderr)
+			err = inspect(ctx, plan, work, toolErr)
 		} else {
-			err = runAction(ctx, plan, work, stdout, stderr, slices.Collect(maps.Values(values)))
+			err = runAction(ctx, plan, work, stdout, toolErr, slices.Collect(maps.Values(values)))
 		}
 	}
 	if err != nil && len(values) > 0 {
 		// no message of the step's carries a run secret
 		err = errors.New(redact(err.Error(), values))
 	}
+	class := ""
+	if err != nil {
+		if c := failure.ClassOf(classes.Failed(err)); c != failure.ToolFailed {
+			class = string(c)
+		}
+	}
 	if !soft {
+		if class != "" {
+			return failure.Classed(failure.Class(class), err)
+		}
 		return err
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)
-		return writeState(work, failedFile, StepFailure{Step: plan.Step, Message: err.Error()})
+		return writeState(work, failedFile, StepFailure{Step: plan.Step, Message: err.Error(), Class: class})
 	}
 	if plan.Copy == nil || plan.Action == ActionInspect {
 		return nil
@@ -384,7 +405,7 @@ func runAction(ctx context.Context, plan ActionPlan, work string, stdout, stderr
 // ends it. A step that writes a file writes it once, a map of each item's key to what its tool printed for the item,
 // as JSON: an empty map for no item.
 func runEach(ctx context.Context, f ForEach, step StepPlan, work string, stdout, stderr io.Writer, opts toolOptions) error {
-	steps, keys, err := eachStep(f, step, work)
+	steps, keys, labels, err := eachStep(f, step, work)
 	if err != nil {
 		return err
 	}
@@ -396,9 +417,9 @@ func runEach(ctx context.Context, f ForEach, step StepPlan, work string, stdout,
 		}
 	}
 	if step.Stdout == "" {
-		for _, s := range steps {
+		for i, s := range steps {
 			if err := runTool(ctx, s, work, stdout, stderr, opts); err != nil {
-				return err
+				return fmt.Errorf("for %s: %w", labels[i], err)
 			}
 		}
 		return nil
@@ -416,7 +437,7 @@ func runEach(ctx context.Context, f ForEach, step StepPlan, work string, stdout,
 	for i, s := range steps {
 		s.Stdout = filepath.Join(filepath.Base(scratch), fmt.Sprintf("%d.json", i))
 		if err := runTool(ctx, s, work, stdout, stderr, toolOptions{secrets: opts.secrets}); err != nil {
-			return err
+			return fmt.Errorf("for %s: %w", labels[i], err)
 		}
 		raw, err := os.ReadFile(filepath.Join(work, s.Stdout))
 		if err != nil {
@@ -466,36 +487,36 @@ type ItemMatch struct {
 
 // eachStep is the step once per item of its list, with each item's key where the step writes a file: an empty list is
 // no step, and an item that lacks a field the step names, or its key, refuses the step before any of them runs.
-func eachStep(f ForEach, step StepPlan, work string) ([]StepPlan, []string, error) {
+func eachStep(f ForEach, step StepPlan, work string) ([]StepPlan, []string, []string, error) {
 	if step.Stdout != "" && f.Key == "" {
-		return nil, nil, errors.New("a step for each item of a list that writes a file names the key its items are kept by (forEach.key)")
+		return nil, nil, nil, errors.New("a step for each item of a list that writes a file names the key its items are kept by (forEach.key)")
 	}
 	doc, found, err := jsonFile(work, f.From)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if !found {
-		return nil, nil, fmt.Errorf("no earlier step of the action wrote %s, whose items the step runs for", f.From)
+		return nil, nil, nil, fmt.Errorf("no earlier step of the action wrote %s, whose items the step runs for", f.From)
 	}
 	list := doc
 	if f.Items != "" {
 		obj, ok := doc.(map[string]any)
 		if !ok {
-			return nil, nil, fmt.Errorf("%s: no object holds %s", f.From, f.Items)
+			return nil, nil, nil, fmt.Errorf("%s: no object holds %s", f.From, f.Items)
 		}
 		list, _ = field(obj, f.Items)
 	}
 	items, ok := list.([]any)
 	if !ok {
-		return nil, nil, fmt.Errorf("%s: no list of items", f.From)
+		return nil, nil, nil, fmt.Errorf("%s: no list of items", f.From)
 	}
 	pattern := regexp.MustCompile(`\$\(each\.` + regexp.QuoteMeta(f.As) + `\.([A-Za-z0-9_.-]+)\)`)
 	var out []StepPlan
-	var keys []string
+	var keys, labels []string
 	for n, v := range items {
 		item, ok := v.(map[string]any)
 		if !ok {
-			return nil, nil, fmt.Errorf("%s: item %d is no object", f.From, n+1)
+			return nil, nil, nil, fmt.Errorf("%s: item %d is no object", f.From, n+1)
 		}
 		if w := f.Where; w != nil {
 			got, _ := text(item, w.Path, false)
@@ -504,12 +525,16 @@ func eachStep(f ForEach, step StepPlan, work string) ([]StepPlan, []string, erro
 			}
 		}
 		var missing string
+		var named []string
 		expand := func(v string) string {
 			return pattern.ReplaceAllStringFunc(v, func(m string) string {
 				path := pattern.FindStringSubmatch(m)[1]
 				got, err := text(item, path, true)
 				if err != nil && missing == "" {
 					missing = m
+				}
+				if p := path + "=" + got; !slices.Contains(named, p) {
+					named = append(named, p)
 				}
 				return got
 			})
@@ -522,21 +547,22 @@ func eachStep(f ForEach, step StepPlan, work string) ([]StepPlan, []string, erro
 			each.Env[k] = expand(v)
 		}
 		if missing != "" {
-			return nil, nil, fmt.Errorf("%s: item %d has no value for %s", f.From, n+1, missing)
+			return nil, nil, nil, fmt.Errorf("%s: item %d has no value for %s", f.From, n+1, missing)
 		}
 		if f.Key != "" {
 			key, err := text(item, f.Key, true)
 			if err != nil {
-				return nil, nil, fmt.Errorf("%s: item %d: %s: %w", f.From, n+1, f.Key, err)
+				return nil, nil, nil, fmt.Errorf("%s: item %d: %s: %w", f.From, n+1, f.Key, err)
 			}
 			if slices.Contains(keys, key) {
-				return nil, nil, fmt.Errorf("%s: two items have the key %s", f.From, key)
+				return nil, nil, nil, fmt.Errorf("%s: two items have the key %s", f.From, key)
 			}
 			keys = append(keys, key)
 		}
 		out = append(out, each)
+		labels = append(labels, fmt.Sprintf("%s %d (%s)", f.As, n+1, strings.Join(named, ", ")))
 	}
-	return out, keys, nil
+	return out, keys, labels, nil
 }
 
 // sameFile reports whether two names, under /work or not, are one file of the work directory.

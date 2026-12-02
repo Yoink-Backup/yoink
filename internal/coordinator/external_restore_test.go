@@ -1016,3 +1016,24 @@ func TestARestoreStepForEachItemKeepsItsPlaceholders(t *testing.T) {
 		t.Fatalf("an item outside forEach: %s %q", st.Phase, st.cause())
 	}
 }
+
+// A restore step that fails with a declared failure's class fails the Restore with that class and the step's message,
+// which names the item a step for each item failed for; a step's declared failures reach its plan.
+func TestARestoreStepsDeclaredFailureClassesTheRestore(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeDrill, func(spec map[string]any) {
+		restore := spec["actions"].(map[string]any)["restore"].([]any)
+		restore[1].(map[string]any)["failures"] = []any{map[string]any{"class": "PermissionDenied", "pattern": "not managed by RDB service"}}
+	})
+	e.move()
+	e.listed()
+	e.move()
+	if steps := plans(t, e.job("restore")); len(steps[1].Failures) != 1 || steps[1].Failures[0].Class != "PermissionDenied" {
+		t.Fatalf("the step's plan: %+v", steps[1])
+	}
+	e.end("restore", false, runReport(t, externalpoints.RunReport{Copy: e.privateCopy(),
+		Failed: &externalpoints.StepFailure{Step: "restore-2", Class: "PermissionDenied", Message: "for db 2 (name=relay): cli: exit status 1"}}))
+	st := e.move()
+	if st.Conditions[0].Reason != "PermissionDenied" || !strings.Contains(st.cause(), "name=relay") || stepState(st, "restore") != api.Failed {
+		t.Fatalf("status: %s %q", st.Conditions[0].Reason, st.cause())
+	}
+}
