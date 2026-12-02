@@ -721,9 +721,17 @@ spec:
                   the newest 10 it keeps the newest restore test and the newest restore of a person when they are older. They
                   stay when their Restores are deleted; the journal keeps the full records.
                 items:
-                  description: 'DataSetRestore is one finished restore of the data
-                    set: a restore test or a restore a person asked for.'
+                  description: |-
+                    DataSetRestore is one finished restore of the data set: a restore test, a restore a person asked for or a
+                    replacement check.
                   properties:
+                    check:
+                      description: |-
+                        "replacement" for a replacement check: a drill of an older point with the procedure that replaces its frozen
+                        one, whose series carry type="replacement", apart from the restore tests'.
+                      enum:
+                      - replacement
+                      type: string
                     copy:
                       description: 'The copy the restore made: a separate copy''s
                         new store, or an external point''s copy at its maker''s.'

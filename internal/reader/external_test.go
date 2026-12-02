@@ -3,6 +3,7 @@ package reader_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -261,5 +262,46 @@ func TestAPrefixWithAnUnknownPartIsNotListed(t *testing.T) {
 	r.Poll(context.Background())
 	if got := r.Findings().External["logs/archive-ingest"]; !strings.Contains(got.Error, "%j") || !got.Newest.IsZero() {
 		t.Fatalf("the finding %+v", got)
+	}
+}
+
+// A replacement check restores an older point with the procedure that replaces its frozen one, not the data set's
+// newest point: its series carry type="replacement", and the drill series stay the newest restore test's, so a
+// replacement check that passes after a failed restore test never hides the failure.
+func TestAReplacementCheckHasSeriesOfItsOwn(t *testing.T) {
+	restores := func(entries ...map[string]any) []reader.Restored {
+		t.Helper()
+		ds := dataSet("shop", "carts", map[string]any{"subjectRef": map[string]any{"apiVersion": "example.com/v1", "kind": "Database", "name": "carts"},
+			"procedureRef": map[string]any{"kind": "ClusterBackupProcedure", "name": "database"}})
+		list := make([]any, len(entries))
+		for i, e := range entries {
+			list[i] = e
+		}
+		ds.Object["status"] = map[string]any{"restores": list}
+		client := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{api.DataSets: "DataSetList"}, ds)
+		observed, err := reader.Sources(context.Background(), readerAPI.Dynamic(client))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return observed.Restored
+	}
+	kinds := func(got []reader.Restored) string {
+		var out []string
+		for _, r := range got {
+			out = append(out, fmt.Sprintf("%s=%v", r.Type, r.Passed))
+		}
+		return strings.Join(out, " ")
+	}
+	test := func(phase, finished string) map[string]any {
+		return map[string]any{"restore": "carts-test", "mode": "drill", "tier": "t1", "phase": phase, "finished": finished}
+	}
+	check := func(phase, finished string) map[string]any {
+		return map[string]any{"restore": "carts-replace-0a1b2c3d4e", "mode": "drill", "check": "replacement", "tier": "t1", "phase": phase, "finished": finished}
+	}
+	if got := kinds(restores(test("Failed", "2026-11-30T05:00:00Z"), check("Succeeded", "2026-11-30T06:00:00Z"))); got != "drill=false replacement=true" {
+		t.Fatalf("a replacement check that passed after a failed restore test: %s", got)
+	}
+	if got := kinds(restores(check("Failed", "2026-11-30T05:00:00Z"), test("Succeeded", "2026-11-30T06:00:00Z"))); got != "drill=true replacement=false" {
+		t.Fatalf("a restore test that passed after a failed replacement check: %s", got)
 	}
 }

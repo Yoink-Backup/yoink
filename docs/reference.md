@@ -435,8 +435,10 @@ store of the plans with a HEAD: COMPLIANCE mode, retained until its write plus i
 hold. `yoink_object_lock_wrong{dataset, location, kind}` counts the objects whose lock is `shorter`, `longer`, of
 another `mode`, or under a `legal_hold`; no series names an object key.
 
-It serves each data set's newest finished restore test (`type="drill"`) and restore a person asked for
-(`type="restore"`: a separate copy or an `into`) from the [restore's record](#restore-records), as the coordinator
+It serves each data set's newest finished restore test (`type="drill"`: a scheduled one or a person's drill), restore a
+person asked for (`type="restore"`: a separate copy or an `into`) and replacement check (`type="replacement"`, a
+drill of an older point with the procedure that replaces its frozen one, which never counts as the data set's
+restore test) from the [restore's record](#restore-records), as the coordinator
 keeps it in the DataSet's `status.restores`, with the `tier` the record names: whether it passed
 (`yoink_restore_passed`, 1 or 0), when it ended (`yoink_restore_timestamp_seconds`), how long it took from its
 request to its end (`yoink_restore_seconds`) and how old the restored data was at the request, from the point's time
