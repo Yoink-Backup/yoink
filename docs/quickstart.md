@@ -160,8 +160,7 @@ Add `YOINK_DRILL_HANDOFF=1` to the test command. After the loss, it prints a tem
 local account so the operator can read the temporary kit and reach the container engine. The kit includes a lab
 escrow key, a read-only site key, trusted CA, procedure declarations, Yoink binary and credentials for the empty target.
 
-Set `KIT` to the printed absolute path. The replay engine bind-mounts its work directory into step containers,
-so pass the absolute working directory to `--in`. Run the following in the second shell:
+Set `KIT` to the printed absolute path. Run the following in the second shell:
 
 ```shell
 (
@@ -173,7 +172,7 @@ so pass the absolute working directory to `--in`. Run the following in the secon
   SSL_CERT_FILE="$KIT/store-ca.pem" "$KIT/yoink" --offline restore shop/orders \
     --s3-endpoint "region-b=$ENDPOINT" --s3-path-style --bucket region-b/b-r30 \
     --identity "$KIT/escrow.key" --to .
-  "$KIT/yoink" --offline replay ./*.tar --in "$PWD" --catalog "$KIT/declarations.yaml" \
+  "$KIT/yoink" --offline replay ./*.tar --in . --catalog "$KIT/declarations.yaml" \
     --worker "$KIT/yoink" --engine "$ENGINE" --network "$NETWORK" \
     --bind "targetWriter=$KIT/target.env" --bind "targetReader=$KIT/target.env" --value database=restored
   "$ENGINE" exec "$TARGET" psql -X -At -v ON_ERROR_STOP=1 -U postgres -d restored \

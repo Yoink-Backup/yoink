@@ -169,6 +169,23 @@ func (f fixture) replay(t *testing.T, engine *fakeEngine, args ...string) (int, 
 	return code, out, work
 }
 
+func TestReplayFromRelativeWorkDirectory(t *testing.T) {
+	f := newFixture(t, nil)
+	t.Chdir(t.TempDir())
+	engine := &fakeEngine{}
+	code, out, _ := f.replay(t, engine, "--in", ".")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	for _, c := range append(slices.Clone(engine.started), engine.runs...) {
+		for _, m := range c.Mounts {
+			if !filepath.IsAbs(m.Source) {
+				t.Fatalf("container %s mounts relative host path %q", c.Name, m.Source)
+			}
+		}
+	}
+}
+
 func TestAReplayStartsTheTargetWithoutAWayOutAndRunsEachStepInItsOwnContainer(t *testing.T) {
 	f := newFixture(t, nil)
 	engine := &fakeEngine{}
