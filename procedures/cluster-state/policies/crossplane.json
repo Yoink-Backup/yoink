@@ -15,6 +15,8 @@
   ]}
  ],
  "identities": [
+  {"match": {"group": "*.sql.crossplane.io"}, "field": null},
+  {"match": {"group": "*.sql.m.crossplane.io"}, "field": null},
   {"match": {"category": "managed"}, "field": "metadata.annotations.crossplane\\.io/external-name"}
  ],
  "adopt": {
