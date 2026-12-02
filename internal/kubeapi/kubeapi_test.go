@@ -26,11 +26,37 @@ func kubeconfigKeys(t *testing.T, srv *kubeapitest.Server, lifetime time.Duratio
 	return map[string]string{KubeconfigKey: string(raw)}
 }
 
-// The program's clients of a kubeconfig binding keep working over many short tokens, and every client of one
-// kubeconfig shares its tokens: none of their requests is refused.
+// The program's clients of one kubeconfig share its tokens: three clients that sign in at once run the plugin once.
+func TestClientsOfAKubeconfigShareItsToken(t *testing.T) {
+	srv := kubeapitest.NewServer(t)
+	keys := kubeconfigKeys(t, srv, time.Hour)
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Go(func() {
+			cfg, err := RESTConfig(keys)
+			if err == nil {
+				var client kubernetes.Interface
+				if client, err = kubernetes.NewForConfig(cfg); err == nil {
+					_, err = client.Discovery().ServerVersion()
+				}
+			}
+			if err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if srv.Tokens() != 1 {
+		t.Fatalf("three clients signed in with %d tokens", srv.Tokens())
+	}
+}
+
+// The program's clients of a kubeconfig binding keep working over many short tokens: none of their requests is
+// refused while the plugin hands out three.
 func TestClientsOfAKubeconfigOutliveItsTokens(t *testing.T) {
 	srv := kubeapitest.NewServer(t)
 	keys := kubeconfigKeys(t, srv, 600*time.Millisecond)
+	done := make(chan struct{})
 	var wg sync.WaitGroup
 	for range 3 {
 		wg.Go(func() {
@@ -44,18 +70,22 @@ func TestClientsOfAKubeconfigOutliveItsTokens(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			for end := time.Now().Add(2 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+			for {
 				if _, err := client.Discovery().ServerVersion(); err != nil {
 					t.Error(err)
 					return
 				}
+				select {
+				case <-done:
+					return
+				case <-time.After(20 * time.Millisecond):
+				}
 			}
 		})
 	}
+	kubeapitest.Until(t, "three tokens of 0.6 s", func() bool { return srv.Tokens() >= 3 })
+	close(done)
 	wg.Wait()
-	if srv.Tokens() < 3 || srv.Tokens() > 6 {
-		t.Fatalf("the clients signed in with %d tokens of 0.6 s over 2 s", srv.Tokens())
-	}
 }
 
 // A request the server refuses with 401 is sent again once with the next token: a server whose clock runs ahead.
@@ -99,18 +129,21 @@ func TestStepKeysAreStaticAndKeepRenewsThem(t *testing.T) {
 	if _, ok := step[KubeconfigKey]; ok {
 		t.Fatal("a step gets the kubeconfig")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	// Keep runs until it handed on two tokens after the first, however long the plugin takes to hand them out
+	ctx, cancel := context.WithTimeout(context.Background(), kubeapitest.Patience)
 	defer cancel()
 	tokens := map[string]bool{step[TokenKey]: true}
 	Keep(ctx, keys, os.Stderr, func(k map[string]string) error {
 		if !kubeapitest.Valid(k[TokenKey], time.Now()) {
 			t.Errorf("Keep handed on an expired token")
 		}
-		tokens[k[TokenKey]] = true
+		if tokens[k[TokenKey]] = true; len(tokens) >= 3 {
+			cancel()
+		}
 		return nil
 	})
 	if len(tokens) < 3 {
-		t.Fatalf("Keep handed on %d tokens of 0.6 s over 2 s", len(tokens))
+		t.Fatalf("Keep handed on %d tokens of 0.6 s in %s", len(tokens), kubeapitest.Patience)
 	}
 	static := map[string]string{ServerKey: "https://api.example.com", TokenKey: "t"}
 	if got, _ := StepKeys(context.Background(), static); got[TokenKey] != "t" || len(got) != 2 {
