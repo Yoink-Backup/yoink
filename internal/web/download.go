@@ -148,7 +148,6 @@ func servePointDownload(files pointFiles) http.HandlerFunc {
 		w.Header().Set("Content-Type", kind)
 		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
-		w.WriteHeader(http.StatusOK)
 		next := func(offset int64) (*http.Response, error) {
 			return files.read(r.Context(), token, namespace, name, run, archive.PointDownloadOptions{Path: file, Offset: offset, Length: downloadRange})
 		}
@@ -159,13 +158,35 @@ func servePointDownload(files pointFiles) http.HandlerFunc {
 	}
 }
 
+// digestWriter forwards a file as it is hashed. It verifies the digest before sending the write that would
+// complete the client's Content-Length, so a mismatch is visible even if earlier bytes are already on the wire.
+type digestWriter struct {
+	out       io.Writer
+	whole     hash.Hash
+	want      string
+	remaining int64
+}
+
+// Write forwards p only if a completed file matches its expected digest.
+func (d *digestWriter) Write(p []byte) (int, error) {
+	_, _ = d.whole.Write(p)
+	d.remaining -= int64(len(p))
+	if d.remaining == 0 && fmt.Sprintf("sha256:%x", d.whole.Sum(nil)) != d.want {
+		return 0, errors.New("the download does not match the file's SHA-256")
+	}
+	return d.out.Write(p)
+}
+
 // streamRanges writes size bytes to w, from first and then from the next ranges, each from where the one before
 // ended, and checks the whole against digest (sha256:<hex>) where one is given.
 func streamRanges(w io.Writer, first *http.Response, size int64, digest string, next func(offset int64) (*http.Response, error)) error {
-	var whole hash.Hash
 	if digest != "" {
-		whole = sha256.New()
-		w = io.MultiWriter(w, whole)
+		w = &digestWriter{out: w, whole: sha256.New(), want: digest, remaining: size}
+		if size == 0 {
+			first.Body.Close()
+			_, err := w.Write(nil)
+			return err
+		}
 	}
 	resp := first
 	var offset int64
@@ -185,9 +206,6 @@ func streamRanges(w io.Writer, first *http.Response, size int64, digest string, 
 		if resp, err = next(offset); err != nil {
 			return err
 		}
-	}
-	if whole != nil && fmt.Sprintf("sha256:%x", whole.Sum(nil)) != digest {
-		return errors.New("the download does not match the file's SHA-256")
 	}
 	return nil
 }
