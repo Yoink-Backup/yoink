@@ -12,6 +12,11 @@ It also serves the cluster's recovery points (RecoveryPoint), read from the repo
 own that only reads (keys.catalog), so a data set's points stay discoverable after its database is gone; who may read
 them is who may read DataSets. Its serving certificate comes from a CA of this namespace, as the restore reviewer's,
 which cert-manager's cainjector writes into the APIService; the server reloads a renewed certificate from its files.
+
+A point's files download through its subresource recoverypoints/download, a right of its own that no built-in role
+aggregates: the hosting binds the ClusterRole yoink-point-downloader to whom it chooses. The server holds no key: it
+passes the person on to the broker with its own token (audience backup-broker), which asks the cluster again, decrypts
+and records the download.
 */}}
 {{- if .Values.archive.enabled }}
 {{- $cfg := .Values.archive }}
@@ -112,6 +117,14 @@ metadata:
 rules:
   - {apiGroups: [archive.yoink-backup.org], resources: [steplogs], verbs: [get, list]}
 ---
+# downloading recovery points' files (recoverypoints/download): aggregated into no role, since reading a point must not
+# imply its data; bind it in the namespaces whose points a person or an agent may download
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: yoink-point-downloader}
+rules:
+  - {apiGroups: [archive.yoink-backup.org], resources: [recoverypoints/download], verbs: [get]}
+---
 apiVersion: v1
 kind: Service
 metadata: {name: {{ $service }}}
@@ -155,6 +168,8 @@ spec:
             - --catalog-key-dir=/etc/yoink-api/catalog
             - --log-key-dir=/etc/yoink-api/logs
             - {{ printf "--log-site=%s" $capture.name | quote }}
+            # the broker decrypts a download's files; the server only passes them on
+            - {{ printf "--broker=%s" (include "yoink.brokerURL" $) | quote }}
             - --secure-port=8443
             - --tls-cert-file=/etc/yoink-api/tls/tls.crt
             - --tls-private-key-file=/etc/yoink-api/tls/tls.key
@@ -169,6 +184,7 @@ spec:
             - {name: catalog, mountPath: /etc/yoink-api/catalog, readOnly: true}
             # the log bucket's key, read from its files at every use, so a rotated key needs no restart
             - {name: logs, mountPath: /etc/yoink-api/logs, readOnly: true}
+            - {name: broker-token, mountPath: /var/run/secrets/backup-broker, readOnly: true}
             - {name: tmp, mountPath: /tmp}
       volumes:
         - {name: serving, secret: {secretName: yoink-api-tls}}
@@ -191,6 +207,10 @@ spec:
               - {key: access_key, path: {{ printf "%s/access_key" $capture.name }}}
               - {key: secret_key, path: {{ printf "%s/secret_key" $capture.name }}}
               {{- end }}
+        - name: broker-token
+          projected:
+            sources:
+              - serviceAccountToken: {audience: backup-broker, expirationSeconds: 3600, path: token}
         - {name: tmp, emptyDir: {sizeLimit: 16Mi}}
 ---
 # the API server answers the archive API's requests only while a replica serves them: one stays while a node drains

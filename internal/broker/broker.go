@@ -58,6 +58,7 @@ type Config struct {
 	ReadFor      time.Duration // how long a read grant lasts
 	PartSize     int
 	Coordinator  string // the coordinator's ServiceAccount, <namespace>/<name>: the one reader of points' catalogs
+	Archive      string // the archive API's ServiceAccount, <namespace>/<name>: the one that asks for downloads (download.go)
 }
 
 // Reviewer authenticates a worker's token: its namespace and ServiceAccount.
@@ -80,16 +81,24 @@ type Server struct {
 	Imports ImportPlaces
 	// OpenImport opens a bucket of an import's repository with the import's credential; tests point it at the stand-in.
 	OpenImport func(repo api.ImportRepository, bucket string, key store.Credentials) (store.Store, error)
-	Log        *slog.Logger
-	grants     *metrics.Family
-	refused    *metrics.Family
-	verdicts   verdicts
+	// Downloads asks the cluster whether a person may download a point; nil serves no download.
+	Downloads DownloadAuthorizer
+	// Audit records each download served as an Event; nil records them in the log and metrics only.
+	Audit         DownloadRecorder
+	Log           *slog.Logger
+	grants        *metrics.Family
+	downloads     *metrics.Family
+	downloadBytes *metrics.Family
+	refused       *metrics.Family
+	verdicts      verdicts
 }
 
 // Register adds the broker's metrics to a registry.
 func (s *Server) Register(r *metrics.Registry) {
 	s.grants = r.New("yoink_broker_grants_total", "counter", "Grants the broker signed, by kind (begin, upload, read, objects).")
 	s.refused = r.New("yoink_broker_refusals_total", "counter", "Requests the broker refused, by reason.")
+	s.downloads = r.New("yoink_broker_downloads_total", "counter", "Download requests of recovery points' files, by data set and outcome (served, failed, refused).")
+	s.downloadBytes = r.New("yoink_broker_download_bytes_total", "counter", "Bytes of recovery points' files the broker served in downloads, by data set.")
 }
 
 // Begin is a seal's first request: the run's ID and the recipients to encrypt to.
@@ -176,7 +185,7 @@ func refuse(status int, reason string, format string, args ...any) error {
 	return &refusal{status, reason, fmt.Errorf(format, args...)}
 }
 
-// Handler is the broker's HTTP API: POST /v1/begin, /v1/upload, /v1/uploads, /v1/stored, /v1/written, /v1/read, /v1/objects, /v1/catalog and /v1/chain (the coordinator); GET /healthz.
+// Handler is the broker's HTTP API: POST /v1/begin, /v1/upload, /v1/uploads, /v1/stored, /v1/written, /v1/read, /v1/objects, /v1/catalog and /v1/chain (the coordinator), /v1/download (the archive API); GET /healthz.
 func (s *Server) Handler(reg *metrics.Registry) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
@@ -191,6 +200,7 @@ func (s *Server) Handler(reg *metrics.Registry) http.Handler {
 	mux.HandleFunc("POST /v1/read", handle(s, s.read))
 	mux.HandleFunc("POST /v1/objects", handle(s, s.objects))
 	mux.HandleFunc("POST /v1/catalog", s.catalog)
+	mux.HandleFunc("POST /v1/download", s.download)
 	mux.HandleFunc("POST /v1/chain", func(w http.ResponseWriter, r *http.Request) { coordinatorOnly(s, w, r, "chain", s.pointChain) })
 	return mux
 }

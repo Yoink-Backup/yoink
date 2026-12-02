@@ -101,6 +101,10 @@ spec:
             - {{ printf "--coordinator=%s/yoink-coordinator" $.Release.Namespace | quote }}
             # the namespace of the ClusterBackupImports' Secrets: the platform's own
             - {{ printf "--import-namespace=%s" $.Release.Namespace | quote }}
+            {{- if $.Values.archive.enabled }}
+            # the archive API's account, the one that asks for downloads of points' files (recoverypoints/download)
+            - {{ printf "--archive=%s/yoink-api" $.Release.Namespace | quote }}
+            {{- end }}
           ports: [{ name: http, containerPort: {{ .port }} }]
           readinessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 10 }
           livenessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 30, failureThreshold: 5 }

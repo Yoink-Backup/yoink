@@ -299,48 +299,9 @@ func readChunkIndex(r io.Reader, checks map[string]string) (*ChunkIndex, error) 
 
 // expandFile writes one file of a chunked point, its chunks read ExpandWorkers ahead and written in order.
 func expandFile(ctx context.Context, out *tar.Writer, x *ChunkIndex, f ChunkedFile, read ChunkReader) error {
-	if err := out.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: "point/" + f.Path, Size: f.Size, Mode: 0o644, ModTime: time.Unix(0, 0).UTC(), Format: tar.FormatPAX}); err != nil {
+	if err := out.WriteHeader(FileHeader(f)); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	type result struct {
-		data []byte
-		err  error
-	}
-	pending := make([]chan result, len(f.Chunks))
-	start := func(k int) {
-		ch := make(chan result, 1)
-		pending[k] = ch
-		go func() {
-			c := x.Chunks[f.Chunks[k]]
-			stored, err := read(ctx, x, f.Chunks[k])
-			if err == nil {
-				stored, err = Decompress(stored, c)
-			}
-			ch <- result{stored, err}
-		}()
-	}
-	for k := range min(ExpandWorkers, len(f.Chunks)) {
-		start(k)
-	}
-	whole := sha256.New()
-	for k := range f.Chunks {
-		res := <-pending[k]
-		pending[k] = nil
-		if res.err != nil {
-			return res.err
-		}
-		if next := k + ExpandWorkers; next < len(f.Chunks) {
-			start(next)
-		}
-		whole.Write(res.data)
-		if _, err := out.Write(res.data); err != nil {
-			return err
-		}
-	}
-	if fmt.Sprintf("sha256:%x", whole.Sum(nil)) != f.Digest {
-		return fmt.Errorf("file %s does not match its SHA-256 in the chunk index", f.Path)
-	}
-	return nil
+	_, err := writeFileRange(ctx, out, x, f, 0, f.Size, read)
+	return err
 }

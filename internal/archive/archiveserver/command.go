@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -23,6 +24,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/archive"
 	"github.com/Yoink-Backup/yoink/internal/backend"
+	"github.com/Yoink-Backup/yoink/internal/broker"
 	"github.com/Yoink-Backup/yoink/internal/config"
 	"github.com/Yoink-Backup/yoink/internal/flagset"
 	"github.com/Yoink-Backup/yoink/internal/repository"
@@ -35,7 +37,8 @@ import (
 // (delegation: the front proxy's client certificate, TokenReview and SubjectAccessReview), keeping its logs in one
 // bucket of any driver at --log-site with the key in --log-key-dir/<log site> and decrypting them with the age identity derived from the
 // seed in --identity-seed, and reading the cluster's recovery points from the repositories of --points with the
-// read-only catalog identity's key in --catalog-key-dir, which is never the log bucket's. Both keys are read from their
+// read-only catalog identity's key in --catalog-key-dir, which is never the log bucket's, and serving downloads of
+// their files through the broker at --broker, which alone decrypts them (download.go). Both keys are read from their
 // files at every use, so a rotated key needs no restart. Asked for help, it returns flag.ErrHelp.
 //
 // The API server's own options add their flags to a pflag set; the command parses them with the set of
@@ -68,6 +71,8 @@ func Run(ctx context.Context, args []string, stopDelay time.Duration) error {
 	siteRegions := fs.StringArray("site", nil, "<site>=<region>: the region of a site of --points, whose --s3-endpoint serves its repositories (repeatable; default: the region named like the site)")
 	catalogKeyDir := fs.String("catalog-key-dir", "", "the catalog identity's keys, which may only list and read the repositories: per site of --points a directory <site> with the files access_key and secret_key")
 	stop := fs.Duration("stop-delay", stopDelay, "how long the server keeps taking requests, its readiness failing, after it is told to stop and before it drains")
+	brokerURL := fs.String("broker", "", "the broker's address, which decrypts the points' files for their downloads (recoverypoints/download); empty serves no download")
+	brokerToken := fs.String("broker-token-file", "/var/run/secrets/backup-broker/token", "the server's projected ServiceAccount token for the broker (audience backup-broker)")
 	selfSigned := fs.StringSlice("self-signed-for", nil, "a lab's: serve a self-signed certificate for these names instead of --tls-cert-file")
 	parsed := flagset.New("api", flag.ContinueOnError)
 	fs.VisitAll(func(f *pflag.Flag) { parsed.Var(f.Value, f.Name, f.Usage) })
@@ -177,7 +182,12 @@ func Run(ctx context.Context, args []string, stopDelay time.Duration) error {
 	points := &archive.Points{Cluster: *cluster, Repositories: repos, DataSets: clusterDataSets{dyn},
 		Open: keyStores(addresses, regionOf, backends, *catalogKeyDir)}
 	store := logStore(keyStores(addresses, regionOf, backends, *logKeyDir), *logSite, *bucket, identity)
-	server, err := NewServer(generic, Config{Store: store, Points: points})
+	c := Config{Store: store, Points: points}
+	if *brokerURL != "" {
+		// no overall timeout: a download streams for as long as its range takes, within the API server's request timeout
+		c.Downloads = &broker.Client{URL: *brokerURL, TokenFile: *brokerToken, HTTP: &http.Client{}}
+	}
+	server, err := NewServer(generic, c)
 	if err != nil {
 		return err
 	}

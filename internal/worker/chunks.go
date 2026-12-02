@@ -296,13 +296,9 @@ func (r *chunkReader) read(ctx context.Context, x *repository.ChunkIndex, i int)
 	if int64(len(sealed)) != p.Size || store.Checksum(sealed) != p.SHA256 {
 		return nil, failure.Classed(failure.VerifyMismatch, errors.New("a stored chunk is not as indexed"))
 	}
-	plain, err := repository.Open(sealed, id)
+	plain, err := repository.OpenStored(sealed, c, id)
 	if err != nil {
 		return nil, failure.Classed(failure.VerifyMismatch, err)
-	}
-	sum := sha256.Sum256(plain)
-	if int64(len(plain)) != c.StoredSize || hex.EncodeToString(sum[:]) != c.StoredSHA256 {
-		return nil, failure.Classed(failure.VerifyMismatch, errors.New("a stored chunk does not match its size and SHA-256"))
 	}
 	return plain, nil
 }

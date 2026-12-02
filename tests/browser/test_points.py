@@ -246,3 +246,26 @@ def test_a_data_set_the_console_cannot_read_is_never_called_missing(browser: Bro
     )
     expect(restore).not_to_contain_text("Recreate")
     page.context.close()
+
+
+def test_a_points_files_download_only_for_who_may_download_them(browser: Browser, console: Console) -> None:
+    page = open_context(browser, console, OPERATOR).new_page()
+    page.goto(NEWEST)
+    files = page.locator("#files")
+    whole = files.get_by_role("link", name="Download all files (.tar)")
+    expect(whole).to_be_visible()
+    one = files.get_by_role("link", name="Download", exact=True).first
+    href = one.get_attribute("href")
+    assert href is not None
+    assert "/download?path=%2Fpoint%2F" in href
+    # the browser's download manager asks without the test's sign-in header, which a real sign-in proxy adds to every
+    # request; the link's answer is read with it instead
+    answer = page.request.get(href)
+    assert answer.status == 200
+    assert answer.headers["content-disposition"] == "attachment; filename=" + href.rsplit("%2F", 1)[-1]
+    assert answer.body() == b"/point/" + href.rsplit("%2F", 1)[-1].encode()
+    console.clusters["east"].denied[OPERATOR] = frozenset({"recoverypoints/download"})
+    page.goto(NEWEST)
+    expect(files.get_by_role("link", name="Download all files (.tar)")).to_have_count(0)
+    expect(files).to_contain_text("Downloading this point's files needs the right get recoverypoints/download in namespace shop")
+    del console.clusters["east"].denied[OPERATOR]

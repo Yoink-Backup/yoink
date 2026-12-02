@@ -329,8 +329,33 @@ class Handler(BaseHTTPRequestHandler):
             self.watch(resource, api_version, namespace, query)
         elif route["sub"] == "log" and query.get("follow") == "true":
             self.follow(f"{namespace}/{name}/{query.get('container', '')}", query.get("sinceTime", ""))
+        elif resource == "recoverypoints" and route["sub"] == "download":
+            self.download(namespace, str(name), query)
         else:
             self.reply(*self.read(resource, api_version, namespace, name, route["sub"], query))
+
+    def download(self, namespace: str | None, name: str, query: dict[str, str]) -> None:
+        """A range of a point's file, or of the tar of all its files, as the archive API streams it: the file's path as
+        its content, and the whole length in Yoink-Size."""
+        token = self.headers.get("Authorization", "").removeprefix("Bearer ")
+        if "recoverypoints/download" in self.cluster.denied.get(token, frozenset()):
+            self.reply(403, status_error(403, "Forbidden", 'cannot get resource "recoverypoints/download"'))
+            return
+        status, point = self.read("recoverypoints", "archive.yoink-backup.org/v1alpha1", namespace, name, None, {})
+        files = [] if status != 200 or isinstance(point, str) else point.get("files", [])
+        path = query.get("path", "")
+        if status != 200 or (path and path not in {f["path"] for f in files}):
+            self.reply(404, status_error(404, "NotFound", f'recoverypoints "{name}" not found'))
+            return
+        whole = (path or "a tar of " + ", ".join(f["path"] for f in files)).encode()
+        offset = int(query.get("offset", "0"))
+        data = whole[offset : offset + int(query.get("length", str(len(whole))))]
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Yoink-Size", str(len(whole)))
+        self.end_headers()
+        self.wfile.write(data)
 
     def read(
         self, resource: str, api_version: str, namespace: str | None, name: str | None, sub: str | None, query: dict[str, str]
@@ -524,7 +549,9 @@ def review(cluster: Cluster, token: str, body: Object) -> tuple[int, Object]:
     allowed = cluster.tokens[token]
     resource = attributes.get("resource", "")
     namespace = attributes.get("namespace") or None
-    reads = attributes.get("verb") in {"get", "list", "watch"} and resource not in cluster.denied.get(token, frozenset())
+    denied = cluster.denied.get(token, frozenset())
+    sub = attributes.get("subresource", "")
+    reads = attributes.get("verb") in {"get", "list", "watch"} and resource not in denied and f"{resource}/{sub}" not in denied
     # a creator of runs may also stop them, a patch of their spec (a role such as a hosting's backup operators'), and
     # a creator of stores may update them
     creates = attributes.get("verb") in {"create", "patch", "update"} and resource in cluster.creators.get(token, frozenset())

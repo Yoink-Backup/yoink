@@ -309,6 +309,18 @@ type pointPage struct {
 	// form on the data set's page with this point chosen.
 	NoRestore string
 	Restore   []restoreChoice
+	// MayDownload says whether the person may download the point's files; NoDownload says why not, in one sentence.
+	MayDownload bool
+	NoDownload  string
+}
+
+// DownloadHref downloads one of the point's files (by its path in the file list), or all of them as a tar (no path).
+func (v pointPage) DownloadHref(file string) string {
+	href := v.Point.Href() + "/download"
+	if file != "" {
+		href += "?" + url.Values{"path": {file}}.Encode()
+	}
+	return href
 }
 
 // Title is the page's title: the point's name, then its data set's, each with its kind.
@@ -326,7 +338,7 @@ type pointMissing struct {
 
 // showPoint serves a recovery point's page: /namespaces/<namespace>/datasets/<name>/points/<run> below its cluster.
 func showPoint(page *template.Template, clients func(string) (kubernetes.Interface, dynamic.Interface, error),
-	read func(context.Context, string, string) (Status, error), here place, who func(context.Context, string) viewer) http.HandlerFunc {
+	read func(context.Context, string, string) (Status, error), here place, who func(context.Context, string) viewer, holders RightHolders) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		htmlHeaders(w)
 		token := bearer(r.Header)
@@ -343,7 +355,7 @@ func showPoint(page *template.Template, clients func(string) (kubernetes.Interfa
 		defer cancel()
 		viewerRead := make(chan viewer, 1)
 		go func() { viewerRead <- who(ctx, token) }()
-		_, dyn, err := clients(token)
+		core, dyn, err := clients(token)
 		if err != nil {
 			clientFailed(w, r, page, here.Cluster, err)
 			return
@@ -379,6 +391,7 @@ func showPoint(page *template.Template, clients func(string) (kubernetes.Interfa
 			if point.Files == nil {
 				v.FilesNote = "The point's file list could not be read."
 			}
+			v.MayDownload, v.NoDownload = mayDownload(ctx, core, holders, namespace, point.Name)
 			var set *statusview.DataSet
 			if point.Spec.DataSet.Exists {
 				// a DataSet the archive API saw that the console cannot read is never called missing

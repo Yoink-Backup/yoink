@@ -254,6 +254,7 @@ func brokerFlags(args []string) (c broker.Config, open func(string, store.Creden
 	listenFlag := fs.String("listen", ":8080", "the API's address")
 	stopDelay := fs.Duration("stop-delay", StopDelay, "how long the server keeps taking requests, its readiness failing, after it is told to stop and before it drains")
 	fs.StringVar(&c.Coordinator, "coordinator", "", "the coordinator's ServiceAccount, <namespace>/<name>: the one reader of points' catalogs")
+	fs.StringVar(&c.Archive, "archive", "", "the archive API's ServiceAccount, <namespace>/<name>: the one that asks for downloads of points' files; empty serves none")
 	audienceFlag := fs.String("audience", "backup-broker", "the audience of the workers' tokens")
 	importNamespace := fs.String("import-namespace", "", "the namespace of the ClusterBackupImports' Secrets, the platform's own; empty serves no import")
 	driver := fs.String("driver", s3.Driver, "the in-region repositories' backend: "+strings.Join(backend.Drivers, ", "))
@@ -322,6 +323,12 @@ func runBroker(ctx context.Context, args []string, log *slog.Logger) error {
 		Imports:    broker.KubeImports{Dyn: dyn, Core: core, Namespace: serving.importNamespace},
 		OpenImport: openImport,
 		Now:        time.Now, Open: open, Log: log,
+	}
+	if c.Archive != "" {
+		// a download's person is asked about with a SubjectAccessReview and recorded as an Event on the DataSet
+		instance, _ := os.Hostname()
+		downloads := broker.KubeDownloads{Core: core, Dyn: dyn, Instance: instance}
+		s.Downloads, s.Audit = downloads, downloads
 	}
 	reg := &metrics.Registry{}
 	s.Register(reg)

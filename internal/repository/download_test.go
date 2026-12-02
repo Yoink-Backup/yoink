@@ -1,0 +1,133 @@
+package repository
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+// indexOf reads the chunk index of a chunked point archive.
+func indexOf(t *testing.T, archive []byte, checks map[string]string) *ChunkIndex {
+	t.Helper()
+	_, x, err := ReadPointIndexes(bytes.NewReader(archive), checks)
+	if err != nil || x == nil {
+		t.Fatalf("the point's chunk index: %v", err)
+	}
+	return x
+}
+
+func readRange(t *testing.T, target *Download, x *ChunkIndex, read ChunkReader, offset, length int64) []byte {
+	t.Helper()
+	var out bytes.Buffer
+	n, err := target.WriteRange(context.Background(), &out, x, read, offset, length)
+	if err != nil {
+		t.Fatalf("range %d+%d: %v", offset, length, err)
+	}
+	if n != int64(out.Len()) {
+		t.Fatalf("range %d+%d: counted %d of %d bytes", offset, length, n, out.Len())
+	}
+	return out.Bytes()
+}
+
+// A download of a file reads exactly the requested range, from the chunks that hold it only, and the whole file at
+// once, which it checks against the file's SHA-256.
+func TestADownloadReadsARangeOfAFileFromItsChunksOnly(t *testing.T) {
+	dump := randomBytes(7, 9<<20)
+	files := map[string][]byte{"dump": dump, "database.json": []byte(`{"format":2}`)}
+	archive, checks, stored := chunkedPoint(t, files, []string{"database.json", "dump"})
+	x := indexOf(t, archive, checks)
+	var reads atomic.Int64
+	read := func(ctx context.Context, x *ChunkIndex, i int) ([]byte, error) {
+		reads.Add(1)
+		return readStored(stored)(ctx, x, i)
+	}
+	target, err := FileDownload(x, "dump")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target.Size != int64(len(dump)) || target.Digest != x.Files[1].Digest {
+		t.Fatalf("the file's download: %d bytes, %s", target.Size, target.Digest)
+	}
+	if got := readRange(t, target, x, read, 0, target.Size); !bytes.Equal(got, dump) {
+		t.Fatal("the whole file did not come back")
+	}
+	whole := reads.Load()
+	reads.Store(0)
+	// a range in the middle that ends past the file's end reads to the end
+	offset := int64(len(dump)) - 3<<19
+	if got := readRange(t, target, x, read, offset, 4<<20); !bytes.Equal(got, dump[offset:]) {
+		t.Fatal("the file's tail did not come back")
+	}
+	if reads.Load() >= whole {
+		t.Fatalf("the tail read %d of the file's %d chunks", reads.Load(), whole)
+	}
+	if got := readRange(t, target, x, read, int64(len(dump)), 10); len(got) != 0 {
+		t.Fatal("a range at the end read bytes")
+	}
+	if _, err := FileDownload(x, "missing"); err == nil {
+		t.Fatal("a file the point lacks was downloaded")
+	}
+	if _, err := target.WriteRange(context.Background(), io.Discard, x, read, -1, 10); err == nil {
+		t.Fatal("a negative offset was read")
+	}
+}
+
+// A changed chunk ends a download with an error, and a whole file that does not match its SHA-256 too.
+func TestADownloadRefusesAChangedChunk(t *testing.T) {
+	files := map[string][]byte{"dump": randomBytes(8, 3<<20)}
+	archive, checks, stored := chunkedPoint(t, files, []string{"dump"})
+	x := indexOf(t, archive, checks)
+	bad := map[string][]byte{}
+	for k, v := range stored {
+		bad[k] = append(bytes.Clone(v[:len(v)-1]), v[len(v)-1]^1)
+	}
+	target, _ := FileDownload(x, "dump")
+	if _, err := target.WriteRange(context.Background(), io.Discard, x, readStored(bad), 0, target.Size); err == nil {
+		t.Fatal("a changed chunk was downloaded")
+	}
+	x.Files[0].Digest = "sha256:" + strings.Repeat("0", 64)
+	target, _ = FileDownload(x, "dump")
+	if _, err := target.WriteRange(context.Background(), io.Discard, x, readStored(stored), 0, target.Size); err == nil {
+		t.Fatal("a file that does not match its SHA-256 was downloaded whole")
+	}
+}
+
+// The tar of a point's files is the files' part of what a restore expands, byte for byte, and any range of it reads
+// the same bytes as the whole.
+func TestThePointsTarIsItsExpandedFilesAndReadsInRanges(t *testing.T) {
+	big := randomBytes(9, 5<<20)
+	long := strings.Repeat("deep/", 30) + "name.json" // a path beyond the 100 bytes of a plain tar header
+	files := map[string][]byte{"dump": big, "small": []byte("abc"), long: []byte(`{}`), "empty": {}}
+	names := []string{"dump", "empty", long, "small"}
+	archive, checks, stored := chunkedPoint(t, files, names)
+	x := indexOf(t, archive, checks)
+	target := TarDownload(x)
+	whole := readRange(t, target, x, readStored(stored), 0, target.Size)
+	if int64(len(whole)) != target.Size {
+		t.Fatalf("the tar holds %d bytes, its download says %d", len(whole), target.Size)
+	}
+	got := untar(t, whole)
+	if len(got) != len(names) {
+		t.Fatalf("the tar holds %d files", len(got))
+	}
+	for _, name := range names {
+		if !bytes.Equal(got["point/"+name], files[name]) {
+			t.Fatalf("%s did not come back", name)
+		}
+	}
+	var expanded bytes.Buffer
+	if err := Expand(context.Background(), bytes.NewReader(archive), &expanded, checks, readStored(stored)); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(expanded.Bytes(), whole[:target.Size-1024]) {
+		t.Fatal("the tar's files differ from what a restore expands")
+	}
+	for _, cut := range [][2]int64{{0, 100}, {511, 2}, {1000, 3 << 20}, {target.Size - 1500, 1500}, {target.Size - 10, 100}} {
+		if got := readRange(t, target, x, readStored(stored), cut[0], cut[1]); !bytes.Equal(got, whole[cut[0]:min(cut[0]+cut[1], target.Size)]) {
+			t.Fatalf("range %d+%d differs from the whole tar's", cut[0], cut[1])
+		}
+	}
+}
