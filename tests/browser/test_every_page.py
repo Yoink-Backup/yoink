@@ -75,5 +75,15 @@ def test_every_linked_page_renders(console: Console, token: str) -> None:
         assert len(seen) < MOST_PAGES, "the crawl does not end"
     assert not failed, "\n".join(failed)
     # the crawl reached every kind of page, also each data set's every tab
-    for kind in ("/datasets/", "/runs/", "/points/", "/switchovers/", "?tab=events", "?tab=runs", "?tab=points", "?do="):
+    for kind in (
+        "/datasets/",
+        "/runs/",
+        "/points/",
+        "/switchovers/",
+        "?tab=events",
+        "?tab=runs",
+        "?tab=points",
+        "?do=",
+        "?logs=raw",
+    ):
         assert any(kind in path for path in seen), f"the crawl reached no {kind} page"

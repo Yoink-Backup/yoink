@@ -110,9 +110,13 @@
     source.addEventListener("log", event => {
       const log = main.querySelector("pre.log[data-follow]");
       if (!log) return;
-      const following = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+      // the raw log takes the line as it came; the view beside it, when the page shows one, classifies it
+      const view = log.nextElementSibling?.matches("[data-log-view]") ? log.nextElementSibling : null;
+      const shown = view || log;
+      const following = shown.scrollTop + shown.clientHeight >= shown.scrollHeight - 4;
       log.append(event.data + "\n");
-      if (following) log.scrollTop = log.scrollHeight;
+      if (view) window.yoinkStepLog?.append(view, event.data);
+      if (following) shown.scrollTop = shown.scrollHeight;
     });
     source.addEventListener("access", () => read());
     source.addEventListener("error", () => {
@@ -157,6 +161,7 @@
       if (leaving) return;
       readFailures = 0;
       apply(page, next);
+      window.yoinkStepLog?.wire(main);
       if (interrupted) recover();
     } catch {
       if (leaving || document.hidden) return;

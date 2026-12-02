@@ -1791,10 +1791,10 @@
     "pod": "yk-backup-p08-c1-a1-k2m4p",
     "node": "node-b",
     "container": "step",
-    "bytes": 61,
-    "original": 61
+    "bytes": 646,
+    "original": 18988
    },
-   "log": "2026-11-27T08:00:40Z pg_dump: dumped 12 tables of payments\n"
+   "log": "{\"time\":\"2026-11-27T08:00:31.204Z\",\"level\":\"INFO\",\"msg\":\"native command started\",\"stepDigest\":\"sha256:5c1e0a7b9d2f4e6c8a0b1c3d5e7f9a2b4c6d8e0f1a3b5c7d9e1f3a5b7c9d1e3f\",\"phase\":\"capture\",\"step\":1,\"program\":\"pg_dump\",\"argc\":5}\npg_dump: last built-in OID is 16383\npg_dump: reading extensions\n    pg_dump: identifying extension members\n[… 18342 bytes cut …]\npg_dump: dumped 12 tables of payments\n{\"time\":\"2026-11-27T08:00:40.517Z\",\"level\":\"INFO\",\"msg\":\"native command finished\",\"stepDigest\":\"sha256:5c1e0a7b9d2f4e6c8a0b1c3d5e7f9a2b4c6d8e0f1a3b5c7d9e1f3a5b7c9d1e3f\",\"phase\":\"capture\",\"step\":1,\"program\":\"pg_dump\",\"exitCode\":0,\"duration\":\"9.313s\"}\n"
   },
   {
    "apiVersion": "archive.yoink-backup.org/v1alpha1",
@@ -2296,6 +2296,6 @@
   "artifact-keeper/postgresql-backup-29929426-x7k2p/worker": "2026-11-27T10:46:01Z dump started\n2026-11-27T10:46:39Z 48211337 bytes written to region-a\n2026-11-27T10:46:41Z backup 20261127t104603z complete\n",
   "idp/postgresql-backup-29929436-q9w4m/worker": "2026-11-27T11:56:02Z dump started\n2026-11-27T11:57:09Z upload to region-a failed: connection reset by peer\n2026-11-27T11:57:10Z backup failed in step upload\n",
   "relay-engine/relay-backup-29929558-m2n8d/worker": "2026-11-27T11:58:01Z dump started\n",
-  "shop/yk-backup-p11-c1-a1-7xq2z/capture": "2026-11-27T11:00:07Z pg_dump: error: connection to server failed: FATAL: password authentication failed\n"
+  "shop/yk-backup-p11-c1-a1-7xq2z/capture": "2026-11-27T11:00:03.120000000Z {\"time\":\"2026-11-27T11:00:03.119Z\",\"level\":\"INFO\",\"msg\":\"native command started\",\"stepDigest\":\"sha256:5c1e0a7b9d2f4e6c8a0b1c3d5e7f9a2b4c6d8e0f1a3b5c7d9e1f3a5b7c9d1e3f\",\"phase\":\"capture\",\"step\":1,\"program\":\"pg_dump\",\"argc\":4}\n2026-11-27T11:00:07.001000000Z {\"level\":\"error\",\"msg\":\"the tool's own JSON line\"}\n2026-11-27T11:00:07.002000000Z pg_dump: error: connection to server failed: FATAL: password authentication failed\n2026-11-27T11:00:07.010000000Z {\"time\":\"2026-11-27T11:00:07.009Z\",\"level\":\"ERROR\",\"msg\":\"native command finished\",\"stepDigest\":\"sha256:5c1e0a7b9d2f4e6c8a0b1c3d5e7f9a2b4c6d8e0f1a3b5c7d9e1f3a5b7c9d1e3f\",\"phase\":\"capture\",\"step\":1,\"program\":\"pg_dump\",\"exitCode\":1,\"duration\":\"3.89s\"}\n"
  }
 }

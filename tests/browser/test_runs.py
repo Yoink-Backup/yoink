@@ -340,7 +340,7 @@ def test_a_steps_kept_log_shows_once_its_pod_is_gone(page: Page) -> None:
     page.goto(SEALED_BACKUP)
     step = page.locator("#step-1")
     expect(step.locator("h4", has_text="Log")).to_have_text("Kept log of yk-backup-p08-c1-a1-k2m4p / step")
-    expect(step.locator("pre.log")).to_have_text("2026-11-27T08:00:40Z pg_dump: dumped 12 tables of payments")
+    expect(step.locator("pre.log")).to_contain_text("pg_dump: dumped 12 tables of payments")
     expect(step).to_contain_text("The platform kept this log when the attempt ended; it stays as long as the run.")
     expect(step).to_contain_text(
         "This Job is no longer in the cluster, so its command and attempts are not shown; the platform kept its log, below."
