@@ -289,7 +289,8 @@ func (e *Env) classify(b *switchover.Bundle, point, catalog, worker, engine stri
 	if err != nil {
 		return nil, err
 	}
-	o := replay.Options{Point: point, Parent: dir, Work: work, Worker: program, Action: "classify", Set: set, Keep: true, Engine: cli, Out: e.Err, Err: e.Err, StepTimeout: time.Hour}
+	defer program.close()
+	o := replay.Options{Point: point, Parent: dir, Work: work, Worker: program.path, Action: "classify", Set: set, Keep: true, Engine: cli, Out: e.Err, Err: e.Err, StepTimeout: time.Hour}
 	if catalog != "" {
 		raw, err := os.ReadFile(catalog)
 		if err != nil {

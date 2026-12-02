@@ -1,0 +1,1 @@
+- Allow repeated and concurrent offline replays in the same private directory on non-Linux hosts by giving each invocation its own verified bundle worker and removing it when the invocation ends.
