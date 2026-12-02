@@ -1,0 +1,1 @@
+- Reduce allocations when encoding S3 object keys and signing request URLs.
