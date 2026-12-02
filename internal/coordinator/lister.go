@@ -459,7 +459,8 @@ func listJobName(policy string, slot time.Time) string {
 var sourceParameter = regexp.MustCompile(`\$\(source\.([A-Za-z][A-Za-z0-9_-]{0,62})\)`)
 
 // expandSource replaces every $(source.<name>) of a value with the policy's parameter of that name.
-func expandSource(value string, source map[string]string) (string, error) {
+// A step for each item of a list (each, its forEach.as) keeps $(each.<each>.<path>), which its program fills per item.
+func expandSource(value string, source map[string]string, each string) (string, error) {
 	var missing string
 	out := sourceParameter.ReplaceAllStringFunc(value, func(m string) string {
 		name := sourceParameter.FindStringSubmatch(m)[1]
@@ -472,7 +473,14 @@ func expandSource(value string, source map[string]string) (string, error) {
 	if missing != "" {
 		return "", fmt.Errorf("the policy's source names no %q, which a list step reads as $(source.%s)", missing, missing)
 	}
-	if strings.Contains(out, "$(") {
+	rest := out
+	if each != "" {
+		rest = regexp.MustCompile(`\$\(each\.`+regexp.QuoteMeta(each)+`\.[A-Za-z0-9_.-]+\)`).ReplaceAllString(out, "")
+	}
+	if strings.Contains(rest, "$(") {
+		if each != "" {
+			return "", fmt.Errorf("a list step for each item reads only $(source.<name>) and $(each.%s.<path>), not %q", each, value)
+		}
 		return "", fmt.Errorf("a list step reads only $(source.<name>), not %q", value)
 	}
 	return out, nil
@@ -512,8 +520,12 @@ func (l *Lister) build(ctx context.Context, policy *unstructured.Unstructured, s
 		Action: "list", Steps: proc.Actions.List, Runtime: proc.RuntimeRef, Credential: credential, Command: "list-step",
 		Plan: func(_ int, step externalStep) (any, error) {
 			plan := externalpoints.StepPlan{Stdout: step.Stdout.File, Env: map[string]string{}, ForEach: step.ForEach}
+			var each string
+			if step.ForEach != nil {
+				each = step.ForEach.As
+			}
 			for _, arg := range step.Exec {
-				v, err := expandSource(arg, spec.Source)
+				v, err := expandSource(arg, spec.Source, each)
 				if err != nil {
 					return nil, err
 				}
@@ -521,7 +533,7 @@ func (l *Lister) build(ctx context.Context, policy *unstructured.Unstructured, s
 			}
 			for k, value := range step.Env {
 				var err error
-				if plan.Env[k], err = expandSource(value, spec.Source); err != nil {
+				if plan.Env[k], err = expandSource(value, spec.Source, each); err != nil {
 					return nil, err
 				}
 			}
