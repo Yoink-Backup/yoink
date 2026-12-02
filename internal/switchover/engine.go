@@ -607,7 +607,7 @@ func (e *Engine) takeLeases(ctx context.Context) error {
 		src, ok := e.bindings[name]
 		leased := e.leases[name] || e.o.Leases == nil || src.dir == ""
 		checked := e.compatible[name] || e.o.Compat == nil
-		if name == "" || !ok || leased && checked {
+		if name == "" || !ok || leased && checked || name == spec.Target.APIBinding && e.targetRemoved() {
 			continue
 		}
 		if name == spec.Source.APIBinding && !reachable(ctx, src) {
@@ -653,13 +653,37 @@ func (e *Engine) releaseLeases(ctx context.Context) {
 	if e.o.Leases == nil {
 		return
 	}
+	target := e.o.Bundle.Plan.Spec.Target.APIBinding
 	for _, name := range e.Journal.Leases {
+		if name == target && e.targetRemoved() {
+			continue
+		}
 		if src, ok := e.bindings[name]; ok && src.dir != "" {
 			if err := e.o.Leases.Release(ctx, src.dir, e.Journal.ID); err != nil {
 				fmt.Fprintf(e.o.Err, "the lease in the cluster of %s stays: %v\n", name, err)
 			}
 		}
 	}
+}
+
+// targetRemoved tells whether a discard step that removes the target is done: the target cluster, and the run's
+// lease in it, no longer exist.
+func (e *Engine) targetRemoved() bool {
+	p := e.Journal.findPhase("discard")
+	if p == nil {
+		return false
+	}
+	for _, s := range PhaseSteps(e.o.Bundle.Plan, "discard") {
+		if !s.RemovesTarget {
+			continue
+		}
+		for _, r := range p.Steps {
+			if r.Name == s.Name && r.State == Succeeded {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func appendOnce(list []string, v string) []string {

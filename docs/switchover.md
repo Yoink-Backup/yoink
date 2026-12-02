@@ -199,7 +199,9 @@ run until the policy classes them.
   resources and records.
 - `switchover discard --plan ... --in <dir>` runs a `fresh` plan's `discard` steps, which remove the target instead,
   behind their own confirmation; the source was never touched. A discarded run, like a retired one, does not run
-  again.
+  again. Mark the step that deletes the target cluster as a whole with `removesTarget: true`: once it is done, the
+  run's Lease went with the cluster, so the discard does not try to give it back, and a resumed discard does not try
+  to take it, through an API name that may still answer for a while after the cluster is gone.
 
 When a run succeeds, is rolled back or retires its source, it writes its record, a `Switchover` named after the run's
 ID, into the target with the target's API binding, so the target's console lists it under

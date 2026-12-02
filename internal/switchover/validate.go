@@ -115,6 +115,9 @@ func Validate(b *Bundle) []string {
 					add("%s uses binding %s before %s provides it", ref, planName, from)
 				}
 			}
+			if s.RemovesTarget && phase != "discard" {
+				add("%s: only a discard step removes the target", ref)
+			}
 			problems = append(problems, validateStep(b, ref, s, bindings)...)
 		}
 	}
