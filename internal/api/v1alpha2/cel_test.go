@@ -622,6 +622,14 @@ spec:
 	if got := validate(t, v, s, doc); got != "" {
 		t.Fatalf("a state of several files: %q", got)
 	}
+	// a restore step that runs a client of the copy reads its certificate from a file as a verify step does
+	restoreFile := strings.Replace(doc, `      - {exec: [cli, instance, get, "$(copy.id)"], stdout: {file: /work/ready.json}}
+`, `      - {exec: [cli, instance, get, "$(copy.id)"], stdout: {file: /work/ready.json}}
+      - {exec: [client, grant], files: {/tmp/ca.pem: "$(copy.outputs.ca)"}}
+`, 1)
+	if got := validate(t, v, s, restoreFile); got != "" {
+		t.Fatalf("a restore step with files: %q", got)
+	}
 	sealed := `
 apiVersion: backup.yoink-backup.org/v1alpha2
 kind: ClusterBackupProcedure
@@ -638,6 +646,10 @@ spec:
 `
 	if got := validate(t, v, s, sealed); !strings.Contains(got, "files") {
 		t.Fatalf("a Sealed verify step with files: %q", got)
+	}
+	sealedRestore := strings.Replace(strings.Replace(sealed, ", files: {/tmp/x: y}", "", 1), "restore: [{exec: [restore]}]", "restore: [{exec: [restore], files: {/tmp/x: y}}]", 1)
+	if got := validate(t, v, s, sealedRestore); !strings.Contains(got, "files") {
+		t.Fatalf("a Sealed restore step with files: %q", got)
 	}
 }
 
@@ -668,6 +680,13 @@ spec:
 		"for each item": {`      - forEach: {from: dbs.json, as: db, where: {path: name, notEquals: rdb}}
         exec: [cli, privilege, set, "$(copy.id)", "database-name=$(each.db.name)"]
 `, ""},
+		// several conditions, each of where's form, every one of which an item meets; a boolean field reads as its JSON text
+		"for each item meeting every condition": {`      - forEach: {from: dbs.json, as: db, where: {path: managed, equals: "true"}, whereAll: [{path: name, notEquals: rdb}, {path: name, prefix: app}]}
+        exec: [cli, privilege, set, "$(copy.id)", "database-name=$(each.db.name)"]
+`, ""},
+		"a condition without a value": {`      - forEach: {from: dbs.json, as: db, whereAll: [{path: name}]}
+        exec: [cli, privilege, set, "$(copy.id)", "database-name=$(each.db.name)"]
+`, "Name the value"},
 		"for each item, writing a file": {`      - forEach: {from: dbs.json, as: db}
         exec: [cli, privilege, set, "database-name=$(each.db.name)"]
         stdout: {file: /work/out.json}

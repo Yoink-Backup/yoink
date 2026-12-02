@@ -1397,9 +1397,10 @@ addresses as `$(copy.allowedAddresses)`: an argument that is exactly that become
 tool that takes a list of positional arguments needs; anywhere else, such as in `env`, they are joined by commas.
 
 Further values of the copy may come from files of their own (`copy.state.fileOutputs: {<name>: {from, path}}`), such
-as its certificate, read like `outputs`. A verify step that needs one as a file names it in `files`, a path under
-`/tmp` or `/work` and its content, such as `{/tmp/ca.pem: "$(copy.outputs.ca)"}`; its program writes the file before
-the tool starts.
+as its certificate, read like `outputs`. A restore or verify step that needs one as a file names it in `files`, a path
+under `/tmp` or `/work` and its content, such as `{/tmp/ca.pem: "$(copy.outputs.ca)"}`; its program writes the file
+before the tool starts. A file holds values of the copy alone, never `$(run.<name>)` or `$(each.…)`, and a restore
+step that names the copy in a file runs right after an inspect, like one that names it in its arguments.
 
 ```yaml
 spec:
@@ -1422,7 +1423,8 @@ spec:
 A restore or close step may run once per item of a list that an earlier step of the same action wrote, for a tool
 without a shell that takes one item per call: `forEach: {from, items, as, where}` names the file, the list in it (its
 top level when `items` is unset), the name the step reads an item by and, optionally, which items count
-(`where: {path, equals}`, `{path, notEquals}` or `{path, prefix}`). The step's arguments and environment read the item's fields as
+(`where: {path, equals}`, `{path, notEquals}` or `{path, prefix}`), with `whereAll`, a list of further conditions of
+that form, each of which an item must meet as well. A boolean or number reads as its JSON text (`equals: "false"`). The step's arguments and environment read the item's fields as
 `$(each.<as>.<path>)`. An empty list runs the tool not at all, the first call that fails ends the step, an item that
 lacks a field the step names fails it before any call, and all calls share the step's own time. Such a step writes
 no file, and only such a step names `$(each.…)`.

@@ -388,6 +388,8 @@ func text(item map[string]any, path string, required bool) (string, error) {
 		}
 	case json.Number:
 		return s.String(), nil
+	case bool:
+		return strconv.FormatBool(s), nil
 	case nil:
 		if !required {
 			return "", nil
