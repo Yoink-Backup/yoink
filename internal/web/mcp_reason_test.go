@@ -20,7 +20,7 @@ func TestMCPToolsAskForAReasonWhereAPersonMustGiveOne(t *testing.T) {
 	h := statusMCP(nil, func(_ context.Context, _ string, req jobRequest) (string, int) {
 		got = append(got, req)
 		return "r", http.StatusCreated
-	})
+	}, nil)
 	call := func(body string) string {
 		r := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
 		r.Header.Set("Authorization", "Bearer staff-operator")

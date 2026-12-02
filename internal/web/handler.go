@@ -316,7 +316,17 @@ func clusterHandler(cluster, kubeContext, server string, cert []byte, jobs Jobs,
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = b.WriteTo(w)
 	}
+	clients := func(token string) (kubernetes.Interface, dynamic.Interface, error) {
+		client, err := core(token)
+		if err != nil {
+			return nil, nil, err
+		}
+		dyn, err := dynamicClient(token)
+		return client, dyn, err
+	}
 	follow := followCluster(dynamicClient)
+	// points' files, which the console and the MCP server read with the caller's token
+	files := pointFiles{cfg: cfg, client: callerClient}
 	rights := serveRights(core)
 	mux := http.NewServeMux()
 	if fleet {
@@ -348,7 +358,7 @@ func clusterHandler(cluster, kubeContext, server string, cert []byte, jobs Jobs,
 	}
 	// Staff MCP mutations stay local to the cluster that hosts that server.
 	if !fleet {
-		mux.HandleFunc("POST /mcp", statusMCP(readStatus, start))
+		mux.HandleFunc("POST /mcp", statusMCP(readStatus, start, &mcpPoints{files: files, clients: clients, cluster: cluster}))
 	}
 	for _, name := range assetNames {
 		mux.HandleFunc("GET /assets/"+name, serveAsset(name))
@@ -384,14 +394,6 @@ func clusterHandler(cluster, kubeContext, server string, cert []byte, jobs Jobs,
 		mux.HandleFunc("GET /points", single)
 		mux.HandleFunc("GET /switchovers", serveSwitchovers([]string{cluster}, consoles, page))
 	}
-	clients := func(token string) (kubernetes.Interface, dynamic.Interface, error) {
-		client, err := core(token)
-		if err != nil {
-			return nil, nil, err
-		}
-		dyn, err := dynamicClient(token)
-		return client, dyn, err
-	}
 	console.points = func(ctx context.Context, token, namespace, dataSet string) pointIndex {
 		_, dyn, err := clients(token)
 		if err != nil {
@@ -403,8 +405,10 @@ func clusterHandler(cluster, kubeContext, server string, cert []byte, jobs Jobs,
 	dataSet := showDataSet(page, readStatus, console.runs, here, who, clients, jobs)
 	mux.HandleFunc("GET /namespaces/{namespace}/runs/{name}", run)
 	mux.HandleFunc("GET /namespaces/{namespace}/datasets/{name}", dataSet)
-	point := showPoint(page, clients, readStatus, here, who)
+	point := showPoint(page, clients, readStatus, here, who, jobs.Holders)
 	mux.HandleFunc("GET /namespaces/{namespace}/datasets/{name}/points/{run}", point)
+	download := servePointDownload(files)
+	mux.HandleFunc("GET /namespaces/{namespace}/datasets/{name}/points/{run}/download", download)
 	switchover := showSwitchover(page, dynamicClient, here, who)
 	mux.HandleFunc("GET /switchovers/{name}", switchover)
 	if !fleet {
@@ -412,6 +416,7 @@ func clusterHandler(cluster, kubeContext, server string, cert []byte, jobs Jobs,
 		mux.HandleFunc("GET /clusters/"+cluster+"/namespaces/{namespace}/runs/{name}", run)
 		mux.HandleFunc("GET /clusters/"+cluster+"/namespaces/{namespace}/datasets/{name}", dataSet)
 		mux.HandleFunc("GET /clusters/"+cluster+"/namespaces/{namespace}/datasets/{name}/points/{run}", point)
+		mux.HandleFunc("GET /clusters/"+cluster+"/namespaces/{namespace}/datasets/{name}/points/{run}/download", download)
 		mux.HandleFunc("GET /clusters/"+cluster+"/switchovers/{name}", switchover)
 	}
 	mux.HandleFunc("GET /runs/detail", runDetailRedirect(here))

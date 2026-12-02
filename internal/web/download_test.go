@@ -1,0 +1,245 @@
+package web_test
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	authorizationv1 "k8s.io/api/authorization/v1"
+	"k8s.io/client-go/kubernetes/scheme"
+
+	"github.com/Yoink-Backup/yoink/internal/archive"
+)
+
+const pointBase = "/apis/" + archive.Group + "/" + archive.Version + "/namespaces/shop/recoverypoints/orders.20261202t210139z"
+
+// archiveAPI is the cluster's archive API as the console sees it: one point of shop/orders with two files, which dora
+// may download and alice may only read. Each download answers at most perRequest bytes of the asked range, so a
+// console that reads a large file must ask in ranges.
+type archiveAPI struct {
+	files      map[string]string
+	digest     map[string]string
+	perRequest int
+	mu         sync.Mutex
+	asked      []string
+}
+
+func newArchiveAPI() *archiveAPI {
+	a := &archiveAPI{files: map[string]string{"/point/dump": strings.Repeat("0123456789", 7), "/point/meta/database.json": `{"major":17}`},
+		digest: map[string]string{}, perRequest: 16}
+	for p, body := range a.files {
+		a.digest[p] = fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(body)))
+	}
+	return a
+}
+
+func (a *archiveAPI) serve(w http.ResponseWriter, r *http.Request) {
+	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	switch {
+	case r.Method == http.MethodPost && r.URL.Path == "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews":
+		body, _ := io.ReadAll(r.Body)
+		object, _, _ := scheme.Codecs.UniversalDeserializer().Decode(body, nil, nil)
+		review := object.(*authorizationv1.SelfSubjectAccessReview)
+		attrs := review.Spec.ResourceAttributes
+		allowed := token == "dora" && attrs.Subresource == archive.DownloadSubresource && attrs.Namespace == "shop" && attrs.Resource == archive.RecoveryPointResource
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		fmt.Fprintf(w, `{"apiVersion":"authorization.k8s.io/v1","kind":"SelfSubjectAccessReview","status":{"allowed":%t}}`, allowed)
+	case r.Method == http.MethodGet && r.URL.Path == pointBase:
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"apiVersion":%q,"kind":"RecoveryPoint","metadata":{"name":"orders.20261202t210139z","namespace":"shop"},
+			"spec":{"dataSet":{"name":"orders","exists":false},"run":"20261202t210139z","id":"sha256:point"},
+			"files":[{"path":"/point/dump","bytes":70,"sha256":%q},{"path":"/point/meta/database.json","bytes":12,"sha256":%q}]}`,
+			archive.Group+"/"+archive.Version, a.digest["/point/dump"], a.digest["/point/meta/database.json"])
+	case r.Method == http.MethodGet && r.URL.Path == pointBase+"/"+archive.DownloadSubresource:
+		a.mu.Lock()
+		a.asked = append(a.asked, token+" "+r.URL.RawQuery)
+		a.mu.Unlock()
+		if token != "dora" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			fmt.Fprint(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Forbidden","code":403,"message":"recoverypoints.archive.yoink-backup.org \"orders.20261202t210139z\" is forbidden: User \"alice\" cannot get resource \"recoverypoints/download\""}`)
+			return
+		}
+		q := r.URL.Query()
+		body, ok := a.files[q.Get("path")]
+		digest := a.digest[q.Get("path")]
+		if q.Get("path") == "" {
+			body, ok, digest = "a tar of both files", true, ""
+		}
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		offset, _ := strconv.Atoi(q.Get("offset"))
+		length, _ := strconv.Atoi(q.Get("length"))
+		end := min(offset+min(length, a.perRequest), len(body))
+		w.Header().Set("Yoink-Size", strconv.Itoa(len(body)))
+		if digest != "" {
+			w.Header().Set("Yoink-Digest", digest)
+		}
+		_, _ = io.WriteString(w, body[min(offset, end):end])
+	default:
+		w.WriteHeader(http.StatusNotFound)
+	}
+}
+
+func pointPage(t *testing.T, h http.Handler, token string) string {
+	t.Helper()
+	w := request(h, http.MethodGet, "/clusters/cell/namespaces/shop/datasets/orders/points/20261202t210139z", token)
+	if w.Code != http.StatusOK {
+		t.Fatalf("the point's page for %s: %d %s", token, w.Code, w.Body.String())
+	}
+	return w.Body.String()
+}
+
+// The point's page offers its files' downloads, each file's and all of them as one tar, only to a person who may
+// download the point; everyone else reads why, in one sentence.
+func TestThePointPageOffersDownloadsOnlyToWhoMayDownload(t *testing.T) {
+	a := newArchiveAPI()
+	h := testConsole(t, a.serve, false, "")
+	page := pointPage(t, h, "dora")
+	for _, want := range []string{
+		`href="/clusters/cell/namespaces/shop/datasets/orders/points/20261202t210139z/download?path=%2Fpoint%2Fdump"`,
+		`href="/clusters/cell/namespaces/shop/datasets/orders/points/20261202t210139z/download"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("dora's page lacks %s", want)
+		}
+	}
+	page = pointPage(t, h, "alice")
+	if strings.Contains(page, "points/20261202t210139z/download") {
+		t.Fatal("alice's page offers a download")
+	}
+	if !strings.Contains(page, "Downloading this point&#39;s files needs the right get recoverypoints/download in namespace shop") {
+		t.Fatal("alice's page does not say why she cannot download")
+	}
+}
+
+func get(t *testing.T, srv *httptest.Server, path, token string) (*http.Response, string, error) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		// a download cut off before its headers
+		return &http.Response{}, "", err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	return resp, string(body), err
+}
+
+// A download streams the file in ranges the archive API answers, with the person's own token, as an attachment of
+// the file's length, and checks the whole against the file's SHA-256; the tar of all files streams the same way.
+func TestTheConsoleStreamsAPointsFileInRanges(t *testing.T) {
+	a := newArchiveAPI()
+	srv := httptest.NewServer(testConsole(t, a.serve, false, ""))
+	t.Cleanup(srv.Close)
+	base := "/clusters/cell/namespaces/shop/datasets/orders/points/20261202t210139z/download"
+	resp, body, err := get(t, srv, base+"?path=%2Fpoint%2Fdump", "dora")
+	if err != nil || resp.StatusCode != http.StatusOK || body != a.files["/point/dump"] {
+		t.Fatalf("dora's download: %d %v %q", resp.StatusCode, err, body)
+	}
+	if resp.Header.Get("Content-Length") != "70" || resp.Header.Get("Content-Disposition") != `attachment; filename=dump` ||
+		resp.Header.Get("Content-Type") != "application/octet-stream" || resp.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("the download's headers: %v", resp.Header)
+	}
+	if len(a.asked) != 5 {
+		t.Fatalf("the console asked %d times for 70 bytes in ranges of 16: %v", len(a.asked), a.asked)
+	}
+	resp, body, err = get(t, srv, base, "dora")
+	if err != nil || resp.StatusCode != http.StatusOK || body != "a tar of both files" ||
+		resp.Header.Get("Content-Disposition") != `attachment; filename=orders-20261202t210139z.tar` || resp.Header.Get("Content-Type") != "application/x-tar" {
+		t.Fatalf("dora's tar: %d %v %q %v", resp.StatusCode, err, body, resp.Header)
+	}
+	// a file that differs from its SHA-256 is cut off before its end
+	a.digest["/point/dump"] = "sha256:" + strings.Repeat("0", 64)
+	if _, body, err := get(t, srv, base+"?path=%2Fpoint%2Fdump", "dora"); err == nil && body == a.files["/point/dump"] {
+		t.Fatal("a file that differs from its SHA-256 was downloaded whole")
+	}
+}
+
+// A person the cluster does not allow gets the API server's refusal in one sentence, and the console asks with their
+// own token only.
+func TestTheConsoleRefusesADownloadTheClusterRefuses(t *testing.T) {
+	a := newArchiveAPI()
+	srv := httptest.NewServer(testConsole(t, a.serve, false, ""))
+	t.Cleanup(srv.Close)
+	base := "/clusters/cell/namespaces/shop/datasets/orders/points/20261202t210139z/download"
+	resp, body, _ := get(t, srv, base+"?path=%2Fpoint%2Fdump", "alice")
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "cannot get resource \"recoverypoints/download\"") {
+		t.Fatalf("alice's download: %d %q", resp.StatusCode, body)
+	}
+	if len(a.asked) != 1 || !strings.HasPrefix(a.asked[0], "alice ") {
+		t.Fatalf("the console asked: %v", a.asked)
+	}
+	if resp, _, _ := get(t, srv, base+"?path=%2Fpoint%2Fmissing", "dora"); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("a missing file: %d", resp.StatusCode)
+	}
+	if resp, _, _ := get(t, srv, base+"?path=dump&other=1", "dora"); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("an unknown query: %d", resp.StatusCode)
+	}
+}
+
+func mcpCall(t *testing.T, h http.Handler, token, body string) map[string]any {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
+	r.Header.Set("Authorization", "Bearer "+token)
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	var out map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	return out
+}
+
+// The MCP server lists a point's files and reads a range of one, at most its cap at once, with the caller's token:
+// text comes back as text, the range's place and the file's size and SHA-256 with it; a refused caller gets an error
+// result.
+func TestTheMCPServerReadsAPointsFilesWithTheCallersRight(t *testing.T) {
+	a := newArchiveAPI()
+	a.perRequest = 1 << 30
+	h := testConsole(t, a.serve, false, "")
+	listed := fmt.Sprint(mcpCall(t, h, "dora", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	if !strings.Contains(listed, "list_point_files") || !strings.Contains(listed, "read_point_file") {
+		t.Fatalf("the tools: %s", listed)
+	}
+	files := mcpCall(t, h, "dora", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_point_files","arguments":{"namespace":"shop","dataSet":"orders","run":"20261202t210139z"}}}`)
+	structured := files["result"].(map[string]any)["structuredContent"].(map[string]any)
+	if fmt.Sprint(structured["mayDownload"]) != "true" || !strings.Contains(fmt.Sprint(structured["files"]), "/point/meta/database.json") {
+		t.Fatalf("the files: %v", files)
+	}
+	read := mcpCall(t, h, "dora", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_point_file","arguments":{"namespace":"shop","dataSet":"orders","run":"20261202t210139z","path":"/point/dump","offset":10,"length":20}}}`)
+	result := read["result"].(map[string]any)
+	got := result["structuredContent"].(map[string]any)
+	text := result["content"].([]any)[0].(map[string]any)["text"]
+	if text != a.files["/point/dump"][10:30] || got["size"] != float64(70) || got["offset"] != float64(10) || got["bytes"] != float64(20) ||
+		got["sha256"] != a.digest["/point/dump"] || got["complete"] != false {
+		t.Fatalf("the range: %v", read)
+	}
+	// a binary range comes back as a blob
+	a.files["/point/dump"] = "\xff\xfe\x00binary"
+	read = mcpCall(t, h, "dora", `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"read_point_file","arguments":{"namespace":"shop","dataSet":"orders","run":"20261202t210139z","path":"/point/dump"}}}`)
+	resource := read["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["resource"].(map[string]any)
+	if blob, _ := base64.StdEncoding.DecodeString(fmt.Sprint(resource["blob"])); string(blob) != "\xff\xfe\x00binary" {
+		t.Fatalf("the binary range: %v", read)
+	}
+	if out := fmt.Sprint(mcpCall(t, h, "dora", `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"read_point_file","arguments":{"namespace":"shop","dataSet":"orders","run":"20261202t210139z","path":"/point/dump","length":2000000}}}`)); !strings.Contains(out, "at most") {
+		t.Fatalf("a range over the cap: %s", out)
+	}
+	refused := mcpCall(t, h, "alice", `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"read_point_file","arguments":{"namespace":"shop","dataSet":"orders","run":"20261202t210139z","path":"/point/dump"}}}`)
+	if r := refused["result"].(map[string]any); r["isError"] != true || !strings.Contains(fmt.Sprint(r["content"]), "recoverypoints/download") {
+		t.Fatalf("alice's read: %v", refused)
+	}
+}

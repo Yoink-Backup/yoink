@@ -59,8 +59,10 @@ const maxBody = 8 * archive.MaxLog
 // recovery points and how it learns and judges its callers. The program delegates the last to the cluster's API server;
 // a test supplies its own.
 type Config struct {
-	Store         archive.Store
-	Points        *archive.Points
+	Store  archive.Store
+	Points *archive.Points
+	// Downloads reads points' files for their downloads (download.go); nil serves none.
+	Downloads     Downloader
 	Authenticator authenticator.Request
 	Authorizer    authorizer.Authorizer
 }
@@ -88,11 +90,13 @@ func NewServer(generic *genericapiserver.RecommendedConfig, c Config) (*generica
 	if err != nil {
 		return nil, err
 	}
-	group := genericapiserver.NewDefaultAPIGroupInfo(archive.Group, Scheme, metav1.ParameterCodec, Codecs)
+	// the scheme's own parameter codec, which reads a download's query into its options (archive.PointDownloadOptions)
+	group := genericapiserver.NewDefaultAPIGroupInfo(archive.Group, Scheme, runtime.NewParameterCodec(Scheme), Codecs)
 	group.NegotiatedSerializer = textOnly{Codecs}
 	group.VersionedResourcesStorageMap[archive.Version] = map[string]rest.Storage{
 		archive.StepLogResource:       &StepLogREST{Store: c.Store},
 		archive.RecoveryPointResource: &RecoveryPointREST{Points: c.Points},
+		archive.RecoveryPointResource + "/" + archive.DownloadSubresource: &PointDownloadREST{Downloads: c.Downloads},
 	}
 	if err := server.InstallAPIGroup(&group); err != nil {
 		return nil, fmt.Errorf("install the archive API: %w", err)

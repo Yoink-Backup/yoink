@@ -124,6 +124,20 @@ func ReadIdentity(text string) (*age.X25519Identity, error) {
 	return nil, errors.New("no age identity (AGE-SECRET-KEY-1…) was given")
 }
 
+// OpenStored decrypts a chunk's stored copy and checks its plaintext, the compressed bytes, against the chunk's stored
+// size and SHA-256.
+func OpenStored(sealed []byte, c Chunk, identities ...age.Identity) ([]byte, error) {
+	plain, err := Open(sealed, identities...)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(plain)
+	if int64(len(plain)) != c.StoredSize || hex.EncodeToString(sum[:]) != c.StoredSHA256 {
+		return nil, errors.New("a stored chunk does not match its size and SHA-256")
+	}
+	return plain, nil
+}
+
 // Getter reads one object of a backup's directory by its name in it (a part or the manifest).
 type Getter func(ctx context.Context, name string) ([]byte, error)
 

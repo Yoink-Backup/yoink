@@ -42,7 +42,7 @@ func needsReason(kind string) bool {
 	return kind == requestPointBeside
 }
 
-func statusMCP(read func(context.Context, string, string) (Status, error), start jobStarter) http.HandlerFunc {
+func statusMCP(read func(context.Context, string, string) (Status, error), start jobStarter, points *mcpPoints) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if len(r.Header.Values("Origin")) != 0 {
@@ -134,6 +134,9 @@ func statusMCP(read func(context.Context, string, string) (Status, error), start
 					})
 				}
 			}
+			if points != nil {
+				tools = append(tools, mcpPointTools()...)
+			}
 			response["result"] = mcpObject{"tools": tools}
 		case "tools/call":
 			var params struct {
@@ -219,6 +222,15 @@ func statusMCP(read func(context.Context, string, string) (Status, error), start
 				response["result"] = mcpObject{
 					"structuredContent": details,
 					"content":           []mcpObject{{"type": "text", "text": message + job.Namespace + "/" + name}},
+				}
+				break
+			}
+			if points != nil && (params.Name == "list_point_files" || params.Name == "read_point_file") {
+				result, rpcError := points.call(r.Context(), token, params.Name, params.Arguments)
+				if rpcError != nil {
+					response["error"] = rpcError
+				} else {
+					response["result"] = result
 				}
 				break
 			}

@@ -109,3 +109,69 @@ func unreached(err error) bool {
 	var op *net.OpError
 	return errors.As(err, &op) && op.Op == "dial"
 }
+
+// DownloadError is the broker's refusal of a download: its HTTP status and message.
+type DownloadError struct {
+	Status  int
+	Message string
+}
+
+func (e *DownloadError) Error() string {
+	return fmt.Sprintf("the broker refused the download: %d %s", e.Status, e.Message)
+}
+
+// Download asks the broker for a range of a point's file or tar (download.go) and returns its answer to stream, which
+// the caller closes; a refusal is a *DownloadError. A broker that could not be reached is tried again as for Post.
+func (c *Client) Download(ctx context.Context, in DownloadRequest) (*http.Response, error) {
+	body, err := json.Marshal(in)
+	if err != nil {
+		return nil, err
+	}
+	retryFor := c.RetryFor
+	if retryFor <= 0 {
+		retryFor = DefaultRetryFor
+	}
+	deadline := time.Now().Add(retryFor)
+	wait := 250 * time.Millisecond
+	for {
+		resp, err := c.downloadOnce(ctx, body)
+		var refused *DownloadError
+		again := err != nil && (unreached(err) || errors.As(err, &refused) && refused.Status == http.StatusServiceUnavailable)
+		if !again || time.Now().Add(wait).After(deadline) {
+			return resp, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("%w (after: %w)", ctx.Err(), err)
+		case <-time.After(wait):
+		}
+		wait = min(2*wait, 10*time.Second)
+	}
+}
+
+func (c *Client) downloadOnce(ctx context.Context, body []byte) (*http.Response, error) {
+	token, err := os.ReadFile(c.TokenFile)
+	if err != nil {
+		return nil, fmt.Errorf("the ServiceAccount token: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(c.URL, "/")+"/v1/download", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		var u *url.Error
+		if errors.As(err, &u) {
+			return nil, fmt.Errorf("%s: %w", u.Op, u.Err)
+		}
+		return nil, fmt.Errorf("the broker: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		defer resp.Body.Close()
+		message, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		return nil, &DownloadError{Status: resp.StatusCode, Message: strings.TrimSpace(string(message))}
+	}
+	return resp, nil
+}

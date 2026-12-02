@@ -41,8 +41,8 @@
 <dt>Payload digest</dt><dd>{{with $p.Spec.Digest}}<code class="wrap">{{.}}</code>{{else}}Not recorded{{end}}</dd>
 </dl></section>
 <section class="card" id="files" aria-labelledby="files-title"><h2 id="files-title">Files</h2>
-{{with .FilesNote}}<p class="gap">{{.}}</p>{{else}}{{if $p.Files}}<div class="table-wrap"><table class="records"><thead><tr><th scope="col">Path</th><th scope="col">Size</th><th scope="col">SHA-256</th></tr></thead><tbody>
-{{range $p.Files}}<tr class="record-row"><th scope="row"><code>{{.Path}}</code></th><td data-label="Size">{{bytes .Bytes}}</td><td data-label="SHA-256"><code class="wrap">{{.SHA256}}</code></td></tr>{{end}}
+{{with .FilesNote}}<p class="gap">{{.}}</p>{{else}}{{if $p.Files}}{{$page := .}}{{if .MayDownload}}<p class="hint"><a class="action-button secondary" href="{{.DownloadHref ""}}" download>Download all files (.tar)</a> Each download is recorded on the data set with your name.</p>{{else}}<p class="hint">{{.NoDownload}}</p>{{end}}<div class="table-wrap"><table class="records"><thead><tr><th scope="col">Path</th><th scope="col">Size</th><th scope="col">SHA-256</th>{{if .MayDownload}}<th scope="col"><span class="sr-only">Download</span></th>{{end}}</tr></thead><tbody>
+{{range $p.Files}}<tr class="record-row"><th scope="row"><code>{{.Path}}</code></th><td data-label="Size">{{bytes .Bytes}}</td><td data-label="SHA-256"><code class="wrap">{{.SHA256}}</code></td>{{if $page.MayDownload}}<td><a href="{{$page.DownloadHref .Path}}" download>Download</a></td>{{end}}</tr>{{end}}
 </tbody></table></div>{{else}}<p class="gap">The point's file list names no file.</p>{{end}}{{end}}</section>
 <section class="card" id="copies" aria-labelledby="copies-title"><h2 id="copies-title">Where it lies and how long</h2>
 {{if $p.Copies}}<p class="hint">Nobody can delete or change a copy before its lock ends.</p><div class="table-wrap"><table class="records"><thead><tr><th scope="col">Site</th><th scope="col">Copy</th><th scope="col">State</th><th scope="col">Stored</th><th scope="col">Only this point</th><th scope="col">Locked until</th><th scope="col">Bucket</th></tr></thead><tbody>

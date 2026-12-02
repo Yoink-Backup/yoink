@@ -35,6 +35,12 @@ Steps hold no storage key. The broker holds the cluster's writer key and signs r
 uploads only for a seal of a `Backup` that finished its capture, reads only while an unfinished `Restore` names the
 point.
 
+A person or agent downloads a point's files without a restore only with the right `get` on `recoverypoints/download` in
+its namespace, which reading a point does not include and no built-in role aggregates. The broker decrypts the
+download itself, for the archive API's account only, after it asked the cluster with a SubjectAccessReview whether the
+person the API server authenticated holds that right; no key leaves it, so the console, the MCP server and the archive
+API never hold one. Every download is recorded as an Event on its DataSet, in the broker's log and in its metrics.
+
 ## Restore targets
 
 A restore test runs restored data, which may contain anything the app ever stored, including its credentials. The

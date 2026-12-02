@@ -1,0 +1,297 @@
+package web
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"hash"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"path"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	authorizationv1 "k8s.io/api/authorization/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+
+	"github.com/Yoink-Backup/yoink/internal/archive"
+	"github.com/Yoink-Backup/yoink/internal/repository"
+	"github.com/Yoink-Backup/yoink/internal/statusview"
+)
+
+// A point's files download through the archive API's subresource recoverypoints/download with the person's own token:
+// the API server allows it only to who holds that right in the point's namespace, and the broker behind it decrypts
+// and records the download. The console holds no key and keeps nothing: it streams each range on as it arrives.
+
+// downloadRange is the most the console asks the archive API for at once, half the broker's maximum, so that every
+// request ends well within the API server's request timeout.
+const downloadRange = 32 << 20
+
+// mcpReadLimit is the most an MCP tool reads of a file at once.
+const mcpReadLimit = 1 << 20
+
+// downloadRight is the right a download needs, in kubectl auth can-i's words, by which web.rightHolders names its group.
+var downloadRight = "get " + archive.RecoveryPointResource + "/" + archive.DownloadSubresource + "." + archive.Group
+
+// downloadRefused is the API server's answer to a download it did not serve: its status and message.
+type downloadRefused struct {
+	code    int
+	message string
+}
+
+func (e *downloadRefused) Error() string { return e.message }
+
+// pointFiles reads points' files through the cluster's archive API with a caller's token.
+type pointFiles struct {
+	cfg    *rest.Config
+	client func(token string) *http.Client
+}
+
+// read asks for one range of a point's file, or of the tar of all its files (no path), and returns the answer to stream.
+func (f pointFiles) read(ctx context.Context, token, namespace, dataSet, run string, o archive.PointDownloadOptions) (*http.Response, error) {
+	u := strings.TrimSuffix(f.cfg.Host, "/") + "/apis/" + archive.Group + "/" + archive.Version + "/namespaces/" + url.PathEscape(namespace) +
+		"/" + archive.RecoveryPointResource + "/" + url.PathEscape(archive.PointName(dataSet, run)) + "/" + archive.DownloadSubresource
+	if q := o.Query().Encode(); q != "" {
+		u += "?" + q
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", f.cfg.UserAgent)
+	resp, err := f.client(token).Do(req)
+	if err != nil {
+		return nil, &downloadRefused{http.StatusBadGateway, "The archive API does not answer, so the point's files cannot be downloaded now."}
+	}
+	if resp.StatusCode == http.StatusOK {
+		return resp, nil
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
+	var status metav1.Status
+	message := strings.TrimSpace(string(raw))
+	if json.Unmarshal(raw, &status) == nil && status.Message != "" {
+		message = status.Message
+	}
+	if message == "" {
+		message = http.StatusText(resp.StatusCode)
+	}
+	return nil, &downloadRefused{resp.StatusCode, message}
+}
+
+// mayDownload asks the cluster whether the person may download the point, and names the right and its group when not.
+func mayDownload(ctx context.Context, core kubernetes.Interface, holders RightHolders, namespace, point string) (bool, string) {
+	if mayAccess(ctx, core, authorizationv1.ResourceAttributes{Namespace: namespace, Verb: "get", Group: archive.Group,
+		Resource: archive.RecoveryPointResource, Subresource: archive.DownloadSubresource, Name: point}) {
+		return true, ""
+	}
+	why := "Downloading this point's files needs the right get " + archive.RecoveryPointResource + "/" + archive.DownloadSubresource +
+		" in namespace " + namespace
+	if group := holders[downloadRight]; group != "" {
+		return false, why + ", which the group " + group + " holds."
+	}
+	return false, why + ", which you do not hold; reading a point does not include it."
+}
+
+// servePointDownload streams a point's file (?path=/point/<path>) or the tar of all its files: GET
+// .../datasets/<name>/points/<run>/download below its cluster.
+func servePointDownload(files pointFiles) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		token := bearer(r.Header)
+		if token == "" {
+			writeError(w, http.StatusUnauthorized)
+			return
+		}
+		namespace, name, run := r.PathValue("namespace"), r.PathValue("name"), r.PathValue("run")
+		query, err := url.ParseQuery(r.URL.RawQuery)
+		file := query.Get("path")
+		delete(query, "path")
+		if _, runErr := repository.RunTime(run); err != nil || runErr != nil || len(query) != 0 || !statusview.ValidNamespace(namespace) ||
+			len(validation.IsDNS1123Subdomain(name)) != 0 || (file != "" && !strings.HasPrefix(file, archive.FileRoot)) {
+			writeError(w, http.StatusBadRequest)
+			return
+		}
+		first, err := files.read(r.Context(), token, namespace, name, run, archive.PointDownloadOptions{Path: file, Length: downloadRange})
+		var refused *downloadRefused
+		if errors.As(err, &refused) {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.WriteHeader(refused.code)
+			_, _ = io.WriteString(w, refused.message+"\n")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusBadGateway)
+			return
+		}
+		size, err := strconv.ParseInt(first.Header.Get("Yoink-Size"), 10, 64)
+		if err != nil || size < 0 {
+			first.Body.Close()
+			writeError(w, http.StatusBadGateway)
+			return
+		}
+		filename, kind := path.Base(file), "application/octet-stream"
+		if file == "" {
+			filename, kind = name+"-"+run+".tar", "application/x-tar"
+		}
+		w.Header().Set("Content-Type", kind)
+		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
+		w.WriteHeader(http.StatusOK)
+		next := func(offset int64) (*http.Response, error) {
+			return files.read(r.Context(), token, namespace, name, run, archive.PointDownloadOptions{Path: file, Offset: offset, Length: downloadRange})
+		}
+		if err := streamRanges(w, first, size, first.Header.Get("Yoink-Digest"), next); err != nil {
+			// the answer's length tells the browser that the download ended early
+			panic(http.ErrAbortHandler)
+		}
+	}
+}
+
+// streamRanges writes size bytes to w, from first and then from the next ranges, each from where the one before
+// ended, and checks the whole against digest (sha256:<hex>) where one is given.
+func streamRanges(w io.Writer, first *http.Response, size int64, digest string, next func(offset int64) (*http.Response, error)) error {
+	var whole hash.Hash
+	if digest != "" {
+		whole = sha256.New()
+		w = io.MultiWriter(w, whole)
+	}
+	resp := first
+	var offset int64
+	for {
+		n, err := io.Copy(w, io.LimitReader(resp.Body, size-offset))
+		resp.Body.Close()
+		if err != nil {
+			return err
+		}
+		offset += n
+		if offset >= size {
+			break
+		}
+		if n == 0 {
+			return fmt.Errorf("the archive API answered no byte at %d of %d", offset, size)
+		}
+		if resp, err = next(offset); err != nil {
+			return err
+		}
+	}
+	if whole != nil && fmt.Sprintf("sha256:%x", whole.Sum(nil)) != digest {
+		return errors.New("the download does not match the file's SHA-256")
+	}
+	return nil
+}
+
+// mcpPoints are the MCP server's tools of points' files, which read with the caller's token as the console does.
+type mcpPoints struct {
+	files   pointFiles
+	clients func(token string) (kubernetes.Interface, dynamic.Interface, error)
+	cluster string
+}
+
+// pointArgs are the arguments every tool of a point's files takes.
+type pointArgs struct {
+	Namespace string `json:"namespace"`
+	DataSet   string `json:"dataSet"`
+	Run       string `json:"run"`
+	Path      string `json:"path"`
+	Offset    int64  `json:"offset"`
+	Length    int64  `json:"length"`
+}
+
+// mcpPointTools are the tools' definitions.
+func mcpPointTools() []mcpObject {
+	point := mcpObject{
+		"namespace": mcpObject{"type": "string"}, "dataSet": mcpObject{"type": "string"},
+		"run": mcpObject{"type": "string", "description": "The point's run, as backup_status and the console name it (20261202t210139z)."},
+	}
+	read := mcpObject{"path": mcpObject{"type": "string", "description": "The file as list_point_files names it (/point/<path>)."},
+		"offset": mcpObject{"type": "integer", "minimum": 0, "description": "The first byte to read."},
+		"length": mcpObject{"type": "integer", "minimum": 1, "maximum": mcpReadLimit, "description": "How many bytes to read, at most " + strconv.Itoa(mcpReadLimit) + " (the default)."}}
+	for k, v := range point {
+		read[k] = v
+	}
+	return []mcpObject{
+		{"name": "list_point_files", "description": "List a recovery point's files with their sizes and SHA-256, and whether the caller may download them (get recoverypoints/download in the namespace).",
+			"inputSchema": mcpObject{"type": "object", "required": []string{"namespace", "dataSet", "run"}, "additionalProperties": false, "properties": point},
+			"annotations": mcpObject{"readOnlyHint": true}},
+		{"name": "read_point_file", "description": "Read a range of a recovery point's file with the caller's Kubernetes identity, which needs get recoverypoints/download in the namespace; every read is recorded on the data set. Text comes back as text, other bytes as a base64 blob.",
+			"inputSchema": mcpObject{"type": "object", "required": []string{"namespace", "dataSet", "run", "path"}, "additionalProperties": false, "properties": read},
+			"annotations": mcpObject{"readOnlyHint": true}},
+	}
+}
+
+// call runs a tool of points' files: its result, or the JSON-RPC error of invalid arguments.
+func (m *mcpPoints) call(ctx context.Context, token, name string, raw map[string]json.RawMessage) (result, rpcError mcpObject) {
+	var args pointArgs
+	encoded, _ := json.Marshal(raw)
+	decoder := json.NewDecoder(strings.NewReader(string(encoded)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&args); err != nil {
+		return nil, mcpObject{"code": -32602, "message": "Expected namespace, dataSet, run and, to read, path, offset and length"}
+	}
+	_, runErr := repository.RunTime(args.Run)
+	if !statusview.ValidNamespace(args.Namespace) || len(validation.IsDNS1123Subdomain(args.DataSet)) != 0 || runErr != nil {
+		return nil, mcpObject{"code": -32602, "message": "Expected a namespace, a data set and a run (20261202t210139z)"}
+	}
+	failed := func(message string) mcpObject {
+		return mcpObject{"isError": true, "content": []mcpObject{{"type": "text", "text": message}}}
+	}
+	if name == "list_point_files" {
+		if args.Path != "" || args.Offset != 0 || args.Length != 0 {
+			return nil, mcpObject{"code": -32602, "message": "list_point_files takes namespace, dataSet and run"}
+		}
+		core, dyn, err := m.clients(token)
+		if err != nil {
+			return failed("The point could not be read with the caller's Kubernetes identity."), nil
+		}
+		point, err := statusview.ReadRecoveryPoint(ctx, dyn, args.Namespace, archive.PointName(args.DataSet, args.Run))
+		if err != nil {
+			return failed("The point could not be read with the caller's Kubernetes identity: " + err.Error()), nil
+		}
+		may, why := mayDownload(ctx, core, nil, args.Namespace, point.Name)
+		out := mcpObject{"cluster": m.cluster, "namespace": args.Namespace, "dataSet": args.DataSet, "run": args.Run, "id": point.Spec.ID,
+			"files": point.Files, "mayDownload": may}
+		if !may {
+			out["whyNot"] = why
+		}
+		text, _ := json.Marshal(out)
+		return mcpObject{"structuredContent": out, "content": []mcpObject{{"type": "text", "text": string(text)}}}, nil
+	}
+	length := args.Length
+	if length == 0 {
+		length = mcpReadLimit
+	}
+	if !strings.HasPrefix(args.Path, archive.FileRoot) || args.Offset < 0 || length < 0 || length > mcpReadLimit {
+		return nil, mcpObject{"code": -32602, "message": fmt.Sprintf("Expected a path /point/<path>, an offset of at least 0 and a length of at most %d bytes", mcpReadLimit)}
+	}
+	resp, err := m.files.read(ctx, token, args.Namespace, args.DataSet, args.Run, archive.PointDownloadOptions{Path: args.Path, Offset: args.Offset, Length: length})
+	if err != nil {
+		return failed(err.Error()), nil
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, length))
+	size, sizeErr := strconv.ParseInt(resp.Header.Get("Yoink-Size"), 10, 64)
+	if err != nil || sizeErr != nil {
+		return failed("The archive API's answer ended early."), nil
+	}
+	out := mcpObject{"path": args.Path, "offset": args.Offset, "bytes": len(data), "size": size, "sha256": resp.Header.Get("Yoink-Digest"),
+		"complete": args.Offset+int64(len(data)) >= size}
+	content := mcpObject{"type": "text", "text": string(data)}
+	if !utf8.Valid(data) {
+		content = mcpObject{"type": "resource", "resource": mcpObject{
+			"uri":      "yoink://" + m.cluster + "/namespaces/" + args.Namespace + "/recoverypoints/" + archive.PointName(args.DataSet, args.Run) + args.Path,
+			"mimeType": "application/octet-stream", "blob": base64.StdEncoding.EncodeToString(data)}}
+	}
+	return mcpObject{"structuredContent": out, "content": []mcpObject{content}}, nil
+}

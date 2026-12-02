@@ -31,8 +31,8 @@ var people = authenticator.RequestFunc(func(r *http.Request) (*authenticator.Res
 	return &authenticator.Response{User: &user.DefaultInfo{Name: name, Groups: []string{"system:authenticated"}}}, true, nil
 })
 
-// rights are what the test's RBAC allows: the coordinator creates in every namespace, alice reads in shop only, admin
-// may do anything.
+// rights are what the test's RBAC allows: the coordinator creates in every namespace, alice reads in shop only but
+// downloads no point, dora downloads points in shop only, admin may do anything.
 var rights = authorizer.AuthorizerFunc(func(_ context.Context, a authorizer.Attributes) (authorizer.Decision, string, error) {
 	if !a.IsResourceRequest() {
 		return authorizer.DecisionAllow, "", nil
@@ -42,7 +42,11 @@ var rights = authorizer.AuthorizerFunc(func(_ context.Context, a authorizer.Attr
 		return authorizer.DecisionAllow, "", nil
 	case a.GetUser().GetName() == "system:serviceaccount:backup:yoink-coordinator" && a.GetVerb() == "create":
 		return authorizer.DecisionAllow, "", nil
-	case a.GetUser().GetName() == "alice" && a.GetNamespace() == "shop" && slices.Contains([]string{"get", "list"}, a.GetVerb()):
+	case a.GetUser().GetName() == "alice" && a.GetNamespace() == "shop" && slices.Contains([]string{"get", "list"}, a.GetVerb()) &&
+		a.GetSubresource() != archive.DownloadSubresource:
+		return authorizer.DecisionAllow, "", nil
+	case a.GetUser().GetName() == "dora" && a.GetNamespace() == "shop" && a.GetVerb() == "get" &&
+		a.GetResource() == archive.RecoveryPointResource && a.GetSubresource() == archive.DownloadSubresource:
 		return authorizer.DecisionAllow, "", nil
 	}
 	return authorizer.DecisionNoOpinion, "not in the test's rules", nil
@@ -97,7 +101,7 @@ func TestTheServerServesStepLogsUnderTheCallersRights(t *testing.T) {
 	base := "/apis/" + archive.Group + "/" + archive.Version
 	resp, body := call(t, srv, "alice", http.MethodGet, base, "", "")
 	var discovery metav1.APIResourceList
-	if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &discovery) != nil || len(discovery.APIResources) != 2 {
+	if resp.StatusCode != http.StatusOK || json.Unmarshal([]byte(body), &discovery) != nil || len(discovery.APIResources) != 3 {
 		t.Fatalf("discovery: %d %s", resp.StatusCode, body)
 	}
 	if r := resourceOf(discovery, archive.StepLogResource); r.Name != archive.StepLogResource || !r.Namespaced || r.Kind != "StepLog" ||

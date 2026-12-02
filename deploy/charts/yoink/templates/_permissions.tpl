@@ -10,6 +10,18 @@ rewrites this file. */ -}}
   verbs:
   - create
 - apiGroups:
+  - authorization.k8s.io
+  resources:
+  - subjectaccessreviews
+  verbs:
+  - create
+- apiGroups:
+  - ""
+  resources:
+  - events
+  verbs:
+  - create
+- apiGroups:
   - backup.yoink-backup.org
   resources:
   - restores

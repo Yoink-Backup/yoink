@@ -2,6 +2,7 @@ package archive
 
 import (
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -138,8 +139,17 @@ func AddToScheme(scheme *runtime.Scheme) error {
 	scheme.AddKnownTypes(GroupVersion, kinds...)
 	scheme.AddKnownTypes(internal, kinds...)
 	metav1.AddToGroupVersion(scheme, GroupVersion)
+	// a download's query (download.go), which a connect request's parameter codec reads into its options
+	scheme.AddKnownTypes(GroupVersion, &PointDownloadOptions{})
+	scheme.AddKnownTypes(internal, &PointDownloadOptions{})
+	if err := scheme.AddConversionFunc((*url.Values)(nil), (*PointDownloadOptions)(nil), func(a, b any, s conversion.Scope) error {
+		return pointDownloadFromQuery(a.(*url.Values), b.(*PointDownloadOptions), s)
+	}); err != nil {
+		return err
+	}
 	for _, add := range []func(*runtime.Scheme) error{
 		same((*StepLog).DeepCopy), same((*StepLogList).DeepCopy), same((*RecoveryPoint).DeepCopy), same((*RecoveryPointList).DeepCopy),
+		same(func(o *PointDownloadOptions) *PointDownloadOptions { return o.DeepCopyObject().(*PointDownloadOptions) }),
 	} {
 		if err := add(scheme); err != nil {
 			return err
