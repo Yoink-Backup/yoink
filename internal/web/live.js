@@ -127,14 +127,16 @@
   }
   function close() {
     clearTimeout(retryTimer);
+    clearTimeout(readRetryTimer);
     source?.close();
     source = undefined;
   }
 
   // Read the page again and patch it in place. Reads never overlap: a change during a read reads once more after it.
-  let controller;
+  let controller, readRetryTimer, readFailures = 0;
   async function read() {
-    if (leaving) return;
+    if (leaving || document.hidden) return;
+    clearTimeout(readRetryTimer);
     if (reading) { again = true; return; }
     reading = true;
     controller = new AbortController();
@@ -153,12 +155,13 @@
       const next = page.querySelector("main");
       if (!next) throw Error("no page");
       if (leaving) return;
+      readFailures = 0;
       apply(page, next);
       if (interrupted) recover();
     } catch {
-      if (leaving) return;
+      if (leaving || document.hidden) return;
       interrupt();
-      setTimeout(read, Math.min(15000, 1000 * 2 ** Math.min(retries++, 4)));
+      readRetryTimer = setTimeout(read, Math.min(15000, 1000 * 2 ** Math.min(readFailures++, 4)));
     } finally {
       reading = false;
       if (again && !leaving) { again = false; read(); }

@@ -191,3 +191,22 @@ def test_html_server_error_keeps_the_live_view_and_retries(page: Page, console: 
     outage = False
     expect(backup).to_have_text("Succeeded", timeout=20000)
     expect(pill).to_be_hidden()
+
+
+def test_a_successful_refresh_cancels_the_pending_retry(page: Page, console: Console) -> None:
+    url = "/datasets?cluster=east"
+    page.clock.pause_at("2026-11-27T12:00:00Z")
+    with page.expect_event(
+        "requestfinished", predicate=lambda request: request.resource_type == "fetch" and request.url.endswith(url)
+    ):
+        page.goto(url)
+    page.route("**" + url, lambda route: route.fulfill(status=503, body="Unavailable"), times=1)
+    with page.expect_response(lambda response: response.status == 503):
+        finish_relays_backup(console)
+    set_backup_phase(console.clusters["east"], "relay-engine", "relay", "Failed")
+    badge = page.locator('tbody[data-subject="relay-engine/relay"] td[data-label="Last backup"] .badge')
+    expect(badge).to_have_text("Failed")
+    reads: list[str] = []
+    page.on("request", lambda request: reads.append(request.url) if request.resource_type == "fetch" else None)
+    page.clock.fast_forward(16000)
+    assert reads == []
