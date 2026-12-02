@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"bytes"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -543,7 +544,7 @@ func (e *copyRestoreEnv) polls() int {
 func TestTheListingWatchesAnOpenCopyAndReleasesOneExposedTooLong(t *testing.T) {
 	for _, mode := range []string{api.ModeDrill, api.ModeBeside} {
 		t.Run(mode, func(t *testing.T) {
-			e := newCopyRestoreEnv(t, mode, func(spec map[string]any) { restrictedProcedure(spec); listsCopies(spec) })
+			e := newCopyRestoreEnv(t, mode, func(spec map[string]any) { restrictedProcedure(spec); listsCopyACLs(spec) })
 			e.restricts()
 			e.move()
 			e.listed()
@@ -593,7 +594,7 @@ func TestTheListingWatchesAnOpenCopyAndReleasesOneExposedTooLong(t *testing.T) {
 // A copy the listing shows restricted to the allowed addresses, or private, is not exposed: no stretch starts, and an
 // open one ends with the time it lasted.
 func TestTheListingSeesARestrictedCopyAsNotExposed(t *testing.T) {
-	e := newCopyRestoreEnv(t, api.ModeDrill, func(spec map[string]any) { restrictedProcedure(spec); listsCopies(spec) })
+	e := newCopyRestoreEnv(t, api.ModeDrill, func(spec map[string]any) { restrictedProcedure(spec); listsCopyACLs(spec) })
 	e.restricts()
 	e.move()
 	e.listed()
@@ -611,5 +612,45 @@ func TestTheListingSeesARestrictedCopyAsNotExposed(t *testing.T) {
 	e.now = e.now.Add(5 * time.Minute)
 	if st := e.move(); stepState(st, "restore") != api.Running || st.External.ExposedRelease != "" {
 		t.Fatalf("a restricted copy: %+v %+v", st.Steps, st.External)
+	}
+}
+
+// listsCopyACLs lets the fake provider's list action show the copies restores made and, with a step for each listed
+// copy, each one's access list.
+func listsCopyACLs(spec map[string]any) {
+	listsCopies(spec)
+	actions := spec["actions"].(map[string]any)
+	actions["list"] = append(actions["list"].([]any), map[string]any{
+		"forEach": map[string]any{"from": "instances.json", "as": "copy", "key": "id", "where": map[string]any{"path": "name", "prefix": "yoink-copy-"}},
+		"exec":    []any{"cli", "acl", "list", "instance-id=$(each.copy.id)", "project=$(source.project)"}, "stdout": map[string]any{"file": "/work/acls.json"}})
+	spec["externalPoints"].(map[string]any)["copies"].(map[string]any)["restricted"] = map[string]any{"from": "acls.json", "address": "ip"}
+}
+
+// A list step for each item reads the item's fields as $(each.<as>.<path>) beside the policy's source; it names no
+// other item, and the policy's allowed addresses reach the report, which judges each copy's access list.
+func TestAListStepForEachItemReadsTheItemsFields(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeDrill, func(spec map[string]any) { restrictedProcedure(spec); listsCopyACLs(spec) })
+	e.restricts()
+	e.move()
+	list := e.job("list")
+	steps := list.Spec.Template.Spec.InitContainers
+	var plan externalpoints.StepPlan
+	if err := json.Unmarshal([]byte(steps[len(steps)-1].Env[0].Value), &plan); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(plan.Exec, " ") != "cli acl list instance-id=$(each.copy.id) project=project-1" || plan.ForEach == nil || plan.ForEach.Key != "id" || plan.ForEach.Where.Prefix != "yoink-copy-" {
+		t.Fatalf("the step for each copy: %+v", plan)
+	}
+	if report := list.Spec.Template.Spec.Containers[0].Env[0].Value; !strings.Contains(report, `"allowedAddresses":["192.0.2.0/24","2001:db8:1::/56"]`) || !strings.Contains(report, `"restricted":{"from":"acls.json"`) {
+		t.Fatalf("the report's mapping: %s", report)
+	}
+	// another item's fields are none of the step's
+	e = newCopyRestoreEnv(t, api.ModeDrill, func(spec map[string]any) {
+		listsCopyACLs(spec)
+		list := spec["actions"].(map[string]any)["list"].([]any)
+		list[len(list)-1].(map[string]any)["exec"] = []any{"cli", "acl", "list", "instance-id=$(each.other.id)"}
+	})
+	if st := e.move(); !strings.Contains(st.cause(), "$(each.other.id)") {
+		t.Fatalf("a step naming another item: %q", st.cause())
 	}
 }

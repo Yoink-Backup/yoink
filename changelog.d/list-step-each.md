@@ -1,0 +1,1 @@
+- A list step for each item reads the item's fields as `$(each.<as>.<path>)` beside `$(source.<name>)`; the coordinator refused it before, so a procedure that listed each copy's access list could not list at all.
