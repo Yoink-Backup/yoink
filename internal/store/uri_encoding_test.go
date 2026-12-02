@@ -1,11 +1,11 @@
-package s3_test
+package store_test
 
 import (
 	"fmt"
 	"strings"
 	"testing"
 
-	"github.com/Yoink-Backup/yoink/internal/s3"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 func TestEncodeEveryByte(t *testing.T) {
@@ -18,7 +18,7 @@ func TestEncodeEveryByte(t *testing.T) {
 			if strings.IndexByte(unreserved, b) >= 0 || path && b == '/' {
 				want = raw
 			}
-			if got := s3.Encode(raw, path); got != want {
+			if got := store.EncodeURI(raw, path); got != want {
 				t.Errorf("Encode(%q, %t) = %q, want %q", raw, path, got, want)
 			}
 		}
@@ -38,7 +38,7 @@ func BenchmarkURIEncode(b *testing.B) {
 		b.Run(tc.name, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				s3.Encode(tc.input, tc.path)
+				store.EncodeURI(tc.input, tc.path)
 			}
 		})
 	}
