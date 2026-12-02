@@ -33,6 +33,28 @@ func TestAnAddressNamesABucketByHostOrByPath(t *testing.T) {
 	}
 }
 
+func TestEndpointPortsAreUsableTCPDestinations(t *testing.T) {
+	for _, tc := range []struct{ endpoint, port string }{
+		{"http://store.example.com", "80"},
+		{"https://store.example.com:1", "1"},
+		{"https://[2001:db8::1]:65535", "65535"},
+		{"https://store.example.com:0", ""},
+		{"https://[2001:db8::1]:65536", ""},
+		{"https://store.example.com:999999999999999999999", ""},
+	} {
+		addresses, err := s3.ParseAddresses([]string{"region-a=" + tc.endpoint}, true)
+		if tc.port == "" {
+			if err == nil || !strings.Contains(err.Error(), "region-a") || !strings.Contains(err.Error(), "port") {
+				t.Errorf("%s: expected a port error for region-a, got %v", tc.endpoint, err)
+			}
+			continue
+		}
+		if err != nil || addresses["region-a"].Port() != tc.port {
+			t.Errorf("%s: got port %q, error %v", tc.endpoint, addresses["region-a"].Port(), err)
+		}
+	}
+}
+
 func TestAnAddressIsABaseURLAndNothingElse(t *testing.T) {
 	for _, raw := range []string{"", "s3.example.com", "ftp://s3.example.com", "https://", "https://s3.example.com/prefix",
 		"https://s3.example.com?x=1", "https://s3.example.com#f", "https://user@s3.example.com"} {
