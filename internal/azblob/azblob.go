@@ -28,6 +28,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/md5"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -554,7 +555,11 @@ func (c *Container) PutStream(ctx context.Context, key string, body io.Reader, s
 		if len(data) == 0 {
 			continue
 		}
-		id := base64.StdEncoding.EncodeToString([]byte(fmt.Sprintf("block-%08d", len(ids))))
+		// Block IDs share a namespace across all uploads to this blob. Keep the
+		// 14-byte width of earlier writers for Azure's equal-length requirement.
+		var blockID [14]byte
+		rand.Read(blockID[:])
+		id := base64.StdEncoding.EncodeToString(blockID[:])
 		whole.Write(data)
 		wholeMD5.Write(data)
 		read += int64(len(data))

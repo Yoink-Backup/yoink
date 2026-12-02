@@ -70,6 +70,27 @@ func TestAContainerIsAStoreWithAnAccountKey(t *testing.T) {
 	if err := c.Create(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("overlapping streams", func(t *testing.T) {
+		client := &http.Client{Transport: beforeBlockCommit(func() {
+			// A second writer stages different bytes, then abandons the upload before commit.
+			_, err := c.PutStream(t.Context(), "overlap", strings.NewReader("later"), 5, store.Checksum([]byte("other")), true)
+			if store.StatusOf(err) != http.StatusBadRequest {
+				t.Fatalf("abandoned upload returned %v, want checksum mismatch", err)
+			}
+		})}
+		first, err := azblob.New(azblob.Config{Endpoint: base + "/" + devAccount, Container: "repository", AccountKey: true,
+			HTTP: client, Key: store.Credentials{AccessKey: devAccount, SecretKey: devKey}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := first.PutStream(t.Context(), "overlap", strings.NewReader("first"), 5, store.Checksum([]byte("first")), true); err != nil {
+			t.Fatal(err)
+		}
+		got, err := c.Get(t.Context(), "overlap", "", "", 5)
+		if err != nil || string(got) != "first" {
+			t.Fatalf("committed body %q, error %v, want first writer's bytes", got, err)
+		}
+	})
 	storetest.Run(t, storetest.Backend{Store: c, HTTP: http.DefaultClient})
 	logs, err := azblob.New(azblob.Config{Endpoint: base + "/" + devAccount, Container: "logs", AccountKey: true,
 		Key: store.Credentials{AccessKey: devAccount, SecretKey: devKey}})
@@ -207,4 +228,14 @@ func TestStreamFailsWhenSourceEndsUnexpectedly(t *testing.T) {
 	if !errors.Is(err, io.ErrUnexpectedEOF) || len(committed) != 0 {
 		t.Fatalf("upload after unexpected EOF: %v, want the source error and no commit", err)
 	}
+}
+
+// beforeBlockCommit runs the other writer after staging and just before committing the first writer's blocks.
+type beforeBlockCommit func()
+
+func (f beforeBlockCommit) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Query().Get("comp") == "blocklist" {
+		f()
+	}
+	return http.DefaultTransport.RoundTrip(r)
 }

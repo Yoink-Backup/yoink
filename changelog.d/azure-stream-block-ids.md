@@ -1,0 +1,1 @@
+- Overlapping streamed uploads to the same Azure blob now stage separate blocks, preventing one writer from committing another writer’s bytes.
