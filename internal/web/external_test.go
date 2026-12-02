@@ -94,7 +94,7 @@ func TestTheCardListsTheFinishedRestoresOfExternalPoints(t *testing.T) {
 	if err := display.ExecuteTemplate(&out, "dataset-external", r); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`id="finished-restores"`, "db-snapshots-test-latest-1", "a tier's rule", "alex@example.com", "the state before the upgrade", "3 min 20 s", "<code>snap-2</code>", "removed", "at most 2 min",
+	for _, want := range []string{`id="finished-restores"`, "db-snapshots-test-latest-1", "a tier's rule", "alex@example.com", "the state before the upgrade", "3 min 20 s", "<code>snap-2</code>", "removed", "exposed beyond its allowed addresses for 2 min",
 		"Not released", "a copy named yoink-copy-ffffffffffff may exist", `<span class="badge fail">Failed</span>`, "separate copy"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the card lacks %s:\n%s", want, out.String())

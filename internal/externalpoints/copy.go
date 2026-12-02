@@ -118,10 +118,13 @@ type Copy struct {
 	// privately ended: the time between them is the longest the copy was reachable publicly.
 	Created      time.Time `json:"created,omitzero"`
 	PrivateSince time.Time `json:"privateSince,omitzero"`
-	// ShownPublic is when the step ended whose state file first showed the copy reachable publicly, while no later
-	// one showed it private: the copy is exposed since then. Unset while no state showed it public, such as while it
-	// is provisioned without an endpoint, and for a copy shown private.
+	// ShownPublic is when the step ended whose state file first showed the copy admitting addresses beyond the
+	// allowed ones (any address, without an allowed list), while no later one showed it private or restricted: the copy
+	// is exposed since then. Unset while no state showed it so, such as while it is provisioned without an endpoint.
 	ShownPublic time.Time `json:"shownPublic,omitzero"`
+	// ExposedSeconds is how long the steps' state showed the copy so in the stretches a later step ended, each from
+	// the end of the step that opened it to the end of the one that ended it; an open one is ShownPublic's.
+	ExposedSeconds int64 `json:"exposedSeconds,omitempty"`
 }
 
 // StepFailure is the step that ended a restore action, and why.
@@ -208,9 +211,10 @@ type guardVerdict struct {
 }
 
 type copyTimes struct {
-	Created      time.Time `json:"created,omitzero"`
-	PrivateSince time.Time `json:"privateSince,omitzero"`
-	ShownPublic  time.Time `json:"shownPublic,omitzero"`
+	Created        time.Time `json:"created,omitzero"`
+	PrivateSince   time.Time `json:"privateSince,omitzero"`
+	ShownPublic    time.Time `json:"shownPublic,omitzero"`
+	ExposedSeconds int64     `json:"exposedSeconds,omitempty"`
 }
 
 var placeholder = regexp.MustCompile(`\$\(([^)]*)\)`)
@@ -290,7 +294,9 @@ func RunAction(ctx context.Context, plan ActionPlan, work string, stdout, stderr
 	switch shown := shownPublic(*plan.Copy, work) && !c.Restricted; {
 	case shown && times.ShownPublic.IsZero():
 		times.ShownPublic = now().UTC()
-	case !shown && (!c.Public || c.Restricted):
+	case !shown && (!c.Public || c.Restricted) && !times.ShownPublic.IsZero():
+		// the stretch the copy admitted addresses beyond the allowed ones ends with this step
+		times.ExposedSeconds += int64(now().UTC().Sub(times.ShownPublic) / time.Second)
 		times.ShownPublic = time.Time{}
 	}
 	if times == before {
@@ -854,7 +860,7 @@ func ReportRun(plan ReportPlan, work string, w io.Writer) error {
 		case err == nil && c != nil:
 			var times copyTimes
 			readOwn(work, timesFile, &times)
-			c.Created, c.PrivateSince, c.ShownPublic = times.Created, times.PrivateSince, times.ShownPublic
+			c.Created, c.PrivateSince, c.ShownPublic, c.ExposedSeconds = times.Created, times.PrivateSince, times.ShownPublic, times.ExposedSeconds
 			if c.Public {
 				c.PrivateSince = time.Time{}
 			}

@@ -440,6 +440,57 @@ func TestACopyWhoseAccessListStaysWithinTheAllowedAddressesIsRestricted(t *testi
 	}
 }
 
+// A copy's exposure is the time its steps' state showed it admitting addresses beyond the allowed list, summed over
+// every such stretch: from the end of the step whose state first showed it so to the end of the step whose state showed
+// it restricted again. An open stretch is the report's ShownPublic, for the coordinator to count on.
+func TestACopysExposureSumsEveryStretchBeyondTheAllowedAddresses(t *testing.T) {
+	mapping := copyMapping
+	state := *mapping.State
+	state.Restricted = &externalpoints.RestrictionMapping{Items: "acl", Address: "ip"}
+	state.AllowedAddresses = []string{"192.0.2.0/24"}
+	mapping.State = &state
+	withACL := func(rule string) string {
+		return `{"id": "copy-1", "endpoints": [{"ip": "203.0.113.7", "port": 5432, "public": {}}], "acl": [{"ip": "` + rule + `"}]}`
+	}
+	// every reading of the clock is 30 seconds after the one before
+	clock := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	now := func() time.Time { clock = clock.Add(30 * time.Second); return clock }
+	work := t.TempDir()
+	run := func(plans ...externalpoints.ActionPlan) *externalpoints.Copy {
+		t.Helper()
+		for _, p := range plans {
+			p.Copy = &mapping
+			if err := externalpoints.RunAction(t.Context(), p, work, os.Stdout, os.Stderr, now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var out bytes.Buffer
+		_ = externalpoints.ReportRun(externalpoints.ReportPlan{Copy: &mapping, CopyName: copyName}, work, &out)
+		got, err := externalpoints.ReadRunReport(&out)
+		if err != nil || got.Copy == nil {
+			t.Fatalf("report: %+v, %v", got, err)
+		}
+		return got.Copy
+	}
+	step := func(name, rule string) []externalpoints.ActionPlan {
+		return []externalpoints.ActionPlan{inspectStep(t, name, "restore", inspected, ""), provider(t, "restore", name, withACL(rule), "/work/ready.json", "get", "$(copy.id)")}
+	}
+	// made at 12:00:30; open to every address from the end of restore-2 at 12:02:00
+	c := run(append([]externalpoints.ActionPlan{provider(t, "restore", "restore-1", copyMade, "/work/copy.json")}, step("restore-2", "0.0.0.0/0")...)...)
+	if c.ExposedSeconds != 0 || !c.ShownPublic.Equal(time.Date(2026, 12, 1, 12, 2, 0, 0, time.UTC)) {
+		t.Fatalf("an open stretch: %+v", c)
+	}
+	// restricted at the end of restore-3, 12:03:30: 90 seconds
+	if c = run(step("restore-3", "192.0.2.10/32")...); c.ExposedSeconds != 90 || !c.ShownPublic.IsZero() || !c.Restricted {
+		t.Fatalf("one closed stretch: %+v", c)
+	}
+	// open again from 12:05:00, restricted again at 12:06:30: another 90 seconds
+	run(step("restore-4", "198.51.100.0/24")...)
+	if c = run(step("restore-5", "192.0.2.10/32")...); c.ExposedSeconds != 180 || !c.ShownPublic.IsZero() {
+		t.Fatalf("two closed stretches: %+v", c)
+	}
+}
+
 // The copy's state may come from several files: the access list from a file of its own, whose top level is the list,
 // and an output from a file of its own, such as the copy's certificate. A verify step gets such an output as a file it
 // names, written before its tool starts.

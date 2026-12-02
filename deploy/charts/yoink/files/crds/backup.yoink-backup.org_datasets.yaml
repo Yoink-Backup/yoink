@@ -747,8 +747,8 @@ spec:
                       format: int64
                       type: integer
                     exposedSeconds:
-                      description: The longest an external point's copy was reachable
-                        publicly.
+                      description: How long an external point's copy admitted addresses
+                        beyond the allowed ones, all stretches summed.
                       format: int64
                       type: integer
                     finished:

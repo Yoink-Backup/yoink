@@ -49,8 +49,11 @@ type restoreExternal struct {
 	CopyName string                `json:"copyName,omitempty"`
 	Point    *restoreExternalPoint `json:"point,omitempty"`
 	// Copy is the copy as the restore steps reported it; only its ID ever reaches a release.
-	Copy           *externalpoints.Copy `json:"copy,omitempty"`
-	ExposedSeconds *int64               `json:"exposedSeconds,omitempty"`
+	Copy *externalpoints.Copy `json:"copy,omitempty"`
+	// ExposedSeconds is how long the steps showed the copy admitting addresses beyond the policy's allowed ones (any
+	// address, without an allowed list): the stretches the restore steps ended, and each one ExposedSince opened,
+	// once it ends. It is the measure the exposure metric follows while a stretch is open.
+	ExposedSeconds *int64 `json:"exposedSeconds,omitempty"`
 	// Isolation says who isolates the copy: the points' maker ("provider"), never the platform's own check.
 	Isolation string `json:"isolation,omitempty"`
 	// CredentialAgeSeconds is how old the restore credential was when the restore started.
@@ -72,6 +75,20 @@ type restoreExternal struct {
 	// FindAttempts and FindTried count and date the looks for a copy the restore steps did not report.
 	FindAttempts int    `json:"findAttempts,omitempty"`
 	FindTried    string `json:"findTried,omitempty"`
+}
+
+// endExposure ends the stretch ExposedSince opened, at now, and adds it to ExposedSeconds.
+func (x *restoreExternal) endExposure(now time.Time) {
+	since, err := time.Parse(time.RFC3339, x.ExposedSince)
+	x.ExposedSince = ""
+	if err != nil {
+		return
+	}
+	seconds := max(int64(now.Sub(since)/time.Second), 0)
+	if x.ExposedSeconds != nil {
+		seconds += *x.ExposedSeconds
+	}
+	x.ExposedSeconds = &seconds
 }
 
 type restoreExternalPoint struct {
@@ -324,15 +341,13 @@ func (r *Runner) reconcileExternal(ctx context.Context, restore, ds *unstructure
 			}
 			if c := report.Copy; c != nil {
 				x.Copy = c
+				seconds := c.ExposedSeconds
+				x.ExposedSeconds = &seconds
 				if !c.Public {
 					x.PublicSince = ""
 				}
 				if c.Public && !c.ShownPublic.IsZero() {
 					x.ExposedSince = stamp(c.ShownPublic)
-				}
-				if !c.Public && !c.Created.IsZero() && !c.PrivateSince.IsZero() {
-					seconds := int64(c.PrivateSince.Sub(c.Created) / time.Second)
-					x.ExposedSeconds = &seconds
 				}
 			} else {
 				// steps that failed or were ended say nothing of what their tool had already asked its maker for
@@ -594,14 +609,7 @@ func (r *Runner) closeExternal(ctx context.Context, status *restoreStatus, run e
 		return refuse(failure.TargetNotIsolated, errors.New("the close steps did not show the copy reachable only privately"))
 	}
 	now := r.Now().UTC()
-	since := x.Copy.Created
-	if since.IsZero() {
-		since, _ = time.Parse(time.RFC3339, x.PublicSince)
-	}
-	if !since.IsZero() {
-		seconds := int64(now.Sub(since) / time.Second)
-		x.ExposedSeconds = &seconds
-	}
+	x.endExposure(now)
 	x.Copy.Public, x.Copy.Restricted, x.Copy.PrivateSince = false, false, now
 	for k, v := range report.Copy.Outputs {
 		if x.Copy.Outputs == nil {
@@ -1058,7 +1066,8 @@ func (r *Runner) releaseExternal(ctx context.Context, status *restoreStatus, run
 				return false, err
 			}
 			if gone {
-				x.Released, x.Unreleased, x.PublicSince, x.ExposedSince = stamp(r.Now()), "", "", ""
+				x.endExposure(r.Now())
+				x.Released, x.Unreleased, x.PublicSince = stamp(r.Now()), "", ""
 				setStep(status, "release", api.Succeeded, fmt.Sprintf("the points' maker no longer lists the copy %s (%s): it is gone", x.Copy.Name, x.Copy.ID), r.Now())
 				return true, nil
 			}
@@ -1091,7 +1100,8 @@ func (r *Runner) releaseExternal(ctx context.Context, status *restoreStatus, run
 	case state == jobPending:
 		return false, nil
 	case state == jobSucceeded:
-		x.Released, x.Unreleased, x.PublicSince, x.ExposedSince = stamp(r.Now()), "", "", ""
+		x.endExposure(r.Now())
+		x.Released, x.Unreleased, x.PublicSince = stamp(r.Now()), "", ""
 		setStep(status, "release", api.Succeeded, fmt.Sprintf("removed the copy %s (%s)", x.Copy.Name, x.Copy.ID), r.Now())
 		return true, nil
 	}
@@ -1188,7 +1198,7 @@ func (r *Runner) endExternal(ctx context.Context, restore *unstructured.Unstruct
 	}
 	exposed := ""
 	if x.ExposedSeconds != nil {
-		exposed = fmt.Sprintf(" It was reachable publicly for at most %d seconds.", *x.ExposedSeconds)
+		exposed = fmt.Sprintf(" Its steps showed it admitting addresses beyond the allowed ones for %d seconds.", *x.ExposedSeconds)
 	}
 	switch {
 	case failure.ClassOf(cause) == failure.Stopped:

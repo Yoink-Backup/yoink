@@ -703,7 +703,7 @@ type DataSetRestore struct {
 	// How old the restored data was when the restore was requested, from the point's time.
 	// +optional
 	DataAgeSeconds *int64 `json:"dataAgeSeconds,omitempty"`
-	// The longest an external point's copy was reachable publicly.
+	// How long an external point's copy admitted addresses beyond the allowed ones, all stretches summed.
 	// +optional
 	ExposedSeconds *int64 `json:"exposedSeconds,omitempty"`
 	// +kubebuilder:validation:Format=date-time

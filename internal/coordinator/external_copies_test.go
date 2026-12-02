@@ -31,7 +31,7 @@ func listsCopies(spec map[string]any) {
 
 // publicCopy is the copy as a restore reports it while nothing showed it reachable only privately.
 func (e *copyRestoreEnv) publicCopy() *externalpoints.Copy {
-	return &externalpoints.Copy{ID: "copy-1", Name: restoreCopy, Public: true, Created: e.now, Outputs: map[string]string{"host": "203.0.113.7"}}
+	return &externalpoints.Copy{ID: "copy-1", Name: restoreCopy, Public: true, Created: e.now, ShownPublic: e.now, Outputs: map[string]string{"host": "203.0.113.7"}}
 }
 
 // toPublicCopy moves a Restore to the end of its restore Job, which reports a copy that is still public.
@@ -381,6 +381,8 @@ func TestADeletedRestoresCopyStaysOnTheDataSet(t *testing.T) {
 
 // A copy's exposure counts from the state its steps observed, not from the start of the restore steps: 0 while no
 // state showed the copy public, from the end of the step whose state first did, and 0 again once the copy is released.
+// The restore's record is the same measure summed: the stretches the restore steps closed and the one still open until
+// the release.
 func TestACopysExposureFollowsTheStateItsStepsObserved(t *testing.T) {
 	e := newCopyRestoreEnv(t, api.ModeDrill, nil)
 	e.move()
@@ -393,7 +395,7 @@ func TestACopysExposureFollowsTheStateItsStepsObserved(t *testing.T) {
 		t.Fatalf("a copy no state showed public:\n%s", e.series())
 	}
 	// the restore steps showed the copy public a minute ago, and it is still public at their end
-	public := externalpoints.Copy{ID: "copy-1", Name: restoreCopy, Public: true, Created: e.now.Add(-4 * time.Minute), ShownPublic: e.now.Add(-time.Minute)}
+	public := externalpoints.Copy{ID: "copy-1", Name: restoreCopy, Public: true, Created: e.now.Add(-4 * time.Minute), ShownPublic: e.now.Add(-time.Minute), ExposedSeconds: 30}
 	e.end("restore", true, runReport(t, externalpoints.RunReport{Copy: &public}))
 	e.move()
 	e.now = e.now.Add(30 * time.Second)
@@ -402,10 +404,31 @@ func TestACopysExposureFollowsTheStateItsStepsObserved(t *testing.T) {
 		t.Fatalf("a copy a state showed public:\n%s", e.series())
 	}
 	e.end("release-1", true, "")
-	e.move()
+	st := e.move()
 	e.pass()
 	if !strings.Contains(e.series(), series+"0") {
 		t.Fatalf("a released copy:\n%s", e.series())
+	}
+	if x := st.External; x.ExposedSeconds == nil || *x.ExposedSeconds != 120 || x.Released == "" {
+		t.Fatalf("the record of a copy exposed 30 seconds within its steps and 90 after them: %+v", x)
+	}
+}
+
+// A copy whose steps restricted its access list to the allowed addresses is recorded with the time they showed it
+// admitting more, such as the allow-all list a maker gives a copy when it is ready, not with the time it was reachable.
+func TestARestrictedCopyIsRecordedWithTheTimeItAdmittedMore(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeDrill, nil)
+	e.move()
+	e.listed()
+	e.move()
+	restricted := externalpoints.Copy{ID: "copy-1", Name: restoreCopy, Public: true, Restricted: true, Created: e.now.Add(-4 * time.Minute), ExposedSeconds: 14,
+		Outputs: map[string]string{"host": "203.0.113.7"}}
+	e.end("restore", true, runReport(t, externalpoints.RunReport{Copy: &restricted}))
+	st := e.move()
+	e.pass()
+	if x := st.External; x.ExposedSeconds == nil || *x.ExposedSeconds != 14 || x.ExposedSince != "" ||
+		!strings.Contains(e.series(), `yoink_external_copy_exposed_seconds{dataset="shop/orders-snapshots"} 0`) {
+		t.Fatalf("a restricted copy: %+v\n%s", x, e.series())
 	}
 }
 
