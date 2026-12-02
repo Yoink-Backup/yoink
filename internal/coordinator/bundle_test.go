@@ -278,11 +278,19 @@ func TestTheBundleConfigurationIsChecked(t *testing.T) {
 	}
 	path := t.TempDir() + "/bundle.json"
 	raw, _ := json.Marshal(good)
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
+	if err := os.WriteFile(path, append(raw, '\n'), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if c, err := LoadBundleConfig(path); err != nil || c.ToolImage != good.ToolImage {
 		t.Fatalf("LoadBundleConfig = %+v, %v", c, err)
+	}
+	for _, suffix := range []string{" {}", " !"} {
+		if err := os.WriteFile(path, append(raw, suffix...), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadBundleConfig(path); err == nil || !strings.Contains(err.Error(), path) {
+			t.Errorf("LoadBundleConfig with suffix %q: %v", suffix, err)
+		}
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/retention"
 	"github.com/Yoink-Backup/yoink/internal/store"
+	"github.com/Yoink-Backup/yoink/internal/strictjson"
 )
 
 type policyResource struct {
@@ -51,7 +52,7 @@ func (l policyList) resolve(kind, name string, spec any, strict bool) error {
 		return fmt.Errorf("missing %s %s", kind, name)
 	}
 	if strict {
-		return decodeSignedJSON(raw, spec)
+		return strictjson.Decode(raw, spec)
 	}
 	return json.Unmarshal(raw, spec)
 }
@@ -145,7 +146,7 @@ func (e *Env) planRetention(args []string) error {
 		return err
 	}
 	var journal sealJournal
-	if err := decodeSignedJSON(ledger, &journal); err != nil {
+	if err := strictjson.Decode(ledger, &journal); err != nil {
 		return err
 	}
 	if journal.Version != 1 || journal.DataSet.Validate() != nil || journal.DataSet.String() != name || journal.DataSet.Cluster != *cluster || journal.UID != *uid || journal.Points == nil {

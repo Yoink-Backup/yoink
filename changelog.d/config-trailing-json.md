@@ -1,0 +1,1 @@
+- Reject trailing data in platform and recovery-bundle configuration files so a second configuration cannot be silently ignored.
