@@ -441,6 +441,11 @@ spec:
                           description: The name the platform gave the copy.
                           maxLength: 63
                           type: string
+                        exposedSince:
+                          description: Since when a step's state showed the copy reachable
+                            publicly, while no later one showed it private.
+                          format: date-time
+                          type: string
                         finished:
                           description: When the restore finished; unset while it runs,
                             or when its Restore was deleted before it ended.

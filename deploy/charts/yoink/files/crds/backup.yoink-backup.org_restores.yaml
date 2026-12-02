@@ -482,6 +482,12 @@ spec:
                         description: True unless a restore step showed the copy reachable
                           only privately.
                         type: boolean
+                      shownPublic:
+                        description: When the step ended whose state first showed
+                          the copy reachable publicly, while no later one showed it
+                          private.
+                        format: date-time
+                        type: string
                     required:
                     - id
                     - name
@@ -503,6 +509,12 @@ spec:
                       that showed it reachable only privately. Unset for a copy never shown private.
                     format: int64
                     type: integer
+                  exposedSince:
+                    description: |-
+                      Since when a step's state showed the copy reachable publicly, while no later one showed it private: what its
+                      maker reported, which a copy still being provisioned without an endpoint lacks.
+                    format: date-time
+                    type: string
                   findAttempts:
                     description: |-
                       How many searches for a copy the restore did not report started, and when the newest did: the list action,

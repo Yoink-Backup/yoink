@@ -92,6 +92,10 @@ type Copy struct {
 	// privately ended: the time between them is the longest the copy was reachable publicly.
 	Created      time.Time `json:"created,omitzero"`
 	PrivateSince time.Time `json:"privateSince,omitzero"`
+	// ShownPublic is when the step ended whose state file first showed the copy reachable publicly, while no later
+	// one showed it private: the copy is exposed since then. Unset while no state showed it public, such as while it
+	// is provisioned without an endpoint, and for a copy shown private.
+	ShownPublic time.Time `json:"shownPublic,omitzero"`
 }
 
 // StepFailure is the step that ended a restore action, and why.
@@ -175,6 +179,7 @@ type guardVerdict struct {
 type copyTimes struct {
 	Created      time.Time `json:"created,omitzero"`
 	PrivateSince time.Time `json:"privateSince,omitzero"`
+	ShownPublic  time.Time `json:"shownPublic,omitzero"`
 }
 
 var placeholder = regexp.MustCompile(`\$\(([^)]*)\)`)
@@ -250,6 +255,12 @@ func RunAction(ctx context.Context, plan ActionPlan, work string, stdout, stderr
 	}
 	if !c.Public && times.PrivateSince.IsZero() {
 		times.PrivateSince = now().UTC()
+	}
+	switch shown := shownPublic(*plan.Copy, work); {
+	case shown && times.ShownPublic.IsZero():
+		times.ShownPublic = now().UTC()
+	case !shown && !c.Public:
+		times.ShownPublic = time.Time{}
 	}
 	if times == before {
 		return nil
@@ -473,6 +484,16 @@ func readState(c *Copy, m CopyStateMapping, work string) error {
 	return nil
 }
 
+// shownPublic reports whether the copy's state file, as it stands, shows the copy reachable publicly: it exists and
+// its public condition holds. A copy whose state no step wrote yet counts as public but is not shown so.
+func shownPublic(m CopyMapping, work string) bool {
+	if m.State == nil || m.State.Public == nil {
+		return false
+	}
+	doc, err := document(work, m.State.From)
+	return err == nil && doc != nil && m.State.Public.holds(doc)
+}
+
 // holds reports whether the condition holds for a document.
 func (c Condition) holds(doc map[string]any) bool {
 	match := func(item map[string]any) bool {
@@ -563,9 +584,11 @@ func ReportRun(plan ReportPlan, work string, w io.Writer) error {
 		case err == nil && c != nil:
 			var times copyTimes
 			readOwn(work, timesFile, &times)
-			c.Created, c.PrivateSince = times.Created, times.PrivateSince
+			c.Created, c.PrivateSince, c.ShownPublic = times.Created, times.PrivateSince, times.ShownPublic
 			if c.Public {
 				c.PrivateSince = time.Time{}
+			} else {
+				c.ShownPublic = time.Time{}
 			}
 			report.Copy = c
 		}

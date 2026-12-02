@@ -328,3 +328,42 @@ func TestAListingHoldsTheCopiesRestoresMade(t *testing.T) {
 		t.Fatal("a copy without an ID was listed")
 	}
 }
+
+// A copy's exposure counts from the first state file that showed it public, not from its creation: while its maker
+// provisions it without an endpoint, no state shows it public, and once a state shows it private the exposure ends.
+func TestACopysExposureStartsWhenAStateShowsItPublic(t *testing.T) {
+	clock := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	now := func() time.Time { clock = clock.Add(30 * time.Second); return clock }
+	provisioning := `{"id": "copy-1", "endpoints": []}`
+	run := func(work string, plans ...externalpoints.ActionPlan) {
+		t.Helper()
+		for _, plan := range plans {
+			if err := externalpoints.RunAction(t.Context(), plan, work, os.Stdout, os.Stderr, now); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	ready := func(answer string) []externalpoints.ActionPlan {
+		return []externalpoints.ActionPlan{inspectStep(t, "restore-2", "restore", inspected, ""), provider(t, "restore", "restore-2", answer, "/work/ready.json", "get", "$(copy.id)")}
+	}
+	// still provisioning: no endpoint, so nothing shows it public
+	work := t.TempDir()
+	run(work, provider(t, "restore", "restore-1", copyMade, "/work/copy.json"))
+	run(work, ready(provisioning)...)
+	if got, _ := report(t, work); got.Copy == nil || !got.Copy.ShownPublic.IsZero() {
+		t.Fatalf("a copy no state showed public: %+v", got.Copy)
+	}
+	// a state shows it public: the exposure starts at the end of that step
+	work = t.TempDir()
+	run(work, provider(t, "restore", "restore-1", copyMade, "/work/copy.json"))
+	run(work, ready(copyPublic)...)
+	got, _ := report(t, work)
+	if got.Copy == nil || !got.Copy.Public || got.Copy.ShownPublic.IsZero() || !got.Copy.ShownPublic.After(got.Copy.Created) {
+		t.Fatalf("a copy a state showed public: %+v", got.Copy)
+	}
+	// a later state shows it private: the exposure ends, and the report names no exposure
+	run(work, inspectStep(t, "restore-3", "restore", inspected, ""), provider(t, "restore", "restore-3", copyPrivate, "/work/ready.json", "get", "$(copy.id)"))
+	if got, failed := report(t, work); failed != nil || got.Copy == nil || got.Copy.Public || !got.Copy.ShownPublic.IsZero() || got.Copy.PrivateSince.IsZero() {
+		t.Fatalf("a copy a later state showed private: %+v, %v", got.Copy, failed)
+	}
+}

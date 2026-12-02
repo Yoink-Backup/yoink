@@ -1,0 +1,1 @@
+- `yoink_external_copy_exposed_seconds{dataset}` measures a restore copy's exposure from the state its steps observed: from the first state file that showed the copy public, while no later one showed it private, and 0 while it is provisioned without an endpoint or once it is released; Restore and DataSet status carry `exposedSince`, the copy `shownPublic`.
