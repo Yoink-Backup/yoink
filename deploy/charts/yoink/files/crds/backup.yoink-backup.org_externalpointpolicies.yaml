@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    backup.yoink-backup.org/condition-types: RestoreCredentialFresh
+    backup.yoink-backup.org/condition-types: RestoreCredentialFresh,ResourceConflict
     controller-gen.kubebuilder.io/version: v0.23.0
   name: externalpointpolicies.backup.yoink-backup.org
 spec:
@@ -138,6 +138,55 @@ spec:
                 - kind
                 - name
                 type: object
+              resources:
+                description: |-
+                  Resources at the points' maker that no Kubernetes object stands for, such as a database another tool manages:
+                  each gets an External DataSet of the name it gives, kept like a subject's and deleted when the entry goes.
+                  Reading them needs no right on any store kind. A resource whose DataSet a subject's also is gets none, and the
+                  policy's condition ResourceConflict names it.
+                items:
+                  description: ExternalPointPolicyResource is a resource at the points'
+                    maker that no Kubernetes object stands for.
+                  properties:
+                    dataSet:
+                      description: 'The External DataSet of the resource, by its own
+                        name: no suffix is added.'
+                      properties:
+                        name:
+                          maxLength: 253
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                          type: string
+                        namespace:
+                          maxLength: 63
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                          type: string
+                      required:
+                      - name
+                      - namespace
+                      type: object
+                    resourceID:
+                      description: The resource as its points name it (a listed point's
+                        resource).
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    tier:
+                      description: |-
+                        The tier whose externalPoints.restoreTests test the resource's points, as a store's tierAnnotation names one;
+                        observed only when unset.
+                      maxLength: 63
+                      type: string
+                  required:
+                  - dataSet
+                  - resourceID
+                  type: object
+                maxItems: 128
+                minItems: 1
+                type: array
+                x-kubernetes-list-type: atomic
+                x-kubernetes-validations:
+                - message: Each resource names a DataSet of its own.
+                  rule: self.all(i, self.exists_one(j, j.dataSet == i.dataSet))
               source:
                 additionalProperties:
                   maxLength: 8192
@@ -152,7 +201,8 @@ spec:
                     letters, digits, _ and -.
                   rule: self.all(k, k.matches('^[A-Za-z][A-Za-z0-9_-]{0,62}$'))
               subjects:
-                description: The stores whose points the policy observes.
+                description: The stores whose points the policy observes, by their
+                  Kubernetes objects.
                 items:
                   description: ExternalPointPolicySubject selects stores of one kind
                     and says where each names the resource its points belong to.
@@ -263,8 +313,10 @@ spec:
                     && (!self.contains('/') || self.indexOf('/') <= 253)
             required:
             - procedureRef
-            - subjects
             type: object
+            x-kubernetes-validations:
+            - message: An ExternalPointPolicy observes subjects, resources or both.
+              rule: has(self.subjects) || has(self.resources)
           status:
             description: ExternalPointPolicyStatus is what the coordinator saw of
               the policy's newest listing.
@@ -272,7 +324,8 @@ spec:
               conditions:
                 description: |-
                   RestoreCredentialFresh: whether the restore credential changed within restoreMaxAge. False names a credential
-                  that looks long-lived, or one that is missing.
+                  that looks long-lived, or one that is missing. ResourceConflict: True while a resource names a DataSet a subject's
+                  store also has; the resource then gets none.
                 items:
                   properties:
                     lastTransitionTime:

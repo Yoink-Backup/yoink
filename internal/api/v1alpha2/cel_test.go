@@ -506,3 +506,50 @@ spec:
 		})
 	}
 }
+
+// An ExternalPointPolicy may observe resources that no Kubernetes object stands for, each with a DataSet of its own
+// name: a policy names subjects, resources or both, and no two resources name one DataSet. An External DataSet of
+// such a resource binds a procedure without a subject; a Sealed one never does.
+func TestAnExternalPointPolicyObservesResourcesWithoutAnObject(t *testing.T) {
+	v, s := validator(t, "backup.yoink-backup.org_externalpointpolicies.yaml")
+	const head = `
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ExternalPointPolicy
+metadata: {name: snapshots}
+spec:
+  procedureRef: {kind: ClusterBackupProcedure, name: snapshots}
+`
+	const subjects = "  subjects: [{apiVersion: example.com/v1, kind: Database, resourceIDFrom: status.id}]\n"
+	resources := func(entries ...string) string { return "  resources:\n" + strings.Join(entries, "") }
+	entry := func(id, namespace, name string) string {
+		return "    - {resourceID: " + id + ", dataSet: {namespace: " + namespace + ", name: " + name + "}, tier: t1}\n"
+	}
+	for name, c := range map[string]struct{ spec, refused string }{
+		"resources alone":            {resources(entry("db-1", "ops", "orders-db"), entry("db-2", "ops", "carts-db")), ""},
+		"resources beside subjects":  {subjects + resources(entry("db-1", "ops", "orders-db")), ""},
+		"one DataSet twice":          {resources(entry("db-1", "ops", "orders-db"), entry("db-2", "ops", "orders-db")), "a DataSet of its own"},
+		"one name in two namespaces": {resources(entry("db-1", "ops", "orders-db"), entry("db-2", "shop", "orders-db")), ""},
+		"neither":                    {"", "subjects, resources or both"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := validate(t, v, s, head+c.spec)
+			if (c.refused == "") != (got == "") || !strings.Contains(got, c.refused) {
+				t.Fatalf("want %q, got %q", c.refused, got)
+			}
+		})
+	}
+	v, s = validator(t, "backup.yoink-backup.org_datasets.yaml")
+	const set = `
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: DataSet
+metadata: {name: orders-db, namespace: ops}
+spec:
+  procedureRef: {kind: ClusterBackupProcedure, name: snapshots}
+`
+	if got := validate(t, v, s, set+"  points: External\n"); got != "" {
+		t.Fatalf("an External DataSet of a resource without an object: %q", got)
+	}
+	if got := validate(t, v, s, set); !strings.Contains(got, "Bind a subject and procedure together") {
+		t.Fatalf("a Sealed DataSet with a procedure and no subject: %q", got)
+	}
+}

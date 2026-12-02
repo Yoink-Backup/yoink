@@ -9,7 +9,7 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Cluster,path=externalpointpolicies,singular=externalpointpolicy
-// +kubebuilder:metadata:annotations="backup.yoink-backup.org/condition-types=RestoreCredentialFresh"
+// +kubebuilder:metadata:annotations="backup.yoink-backup.org/condition-types=RestoreCredentialFresh,ResourceConflict"
 // +kubebuilder:subresource:status
 // +kubebuilder:validation:XValidation:rule=`size(self.metadata.name) <= 63`,message=`An ExternalPointPolicy's name is at most 63 characters: it labels the policy's DataSets and Jobs.`
 // +kubebuilder:printcolumn:name="Procedure",type=string,JSONPath=`.spec.procedureRef.name`
@@ -38,6 +38,7 @@ type ExternalPointPolicyList struct {
 }
 
 // ExternalPointPolicySpec is what an ExternalPointPolicy declares.
+// +kubebuilder:validation:XValidation:rule=`has(self.subjects) || has(self.resources)`,message=`An ExternalPointPolicy observes subjects, resources or both.`
 type ExternalPointPolicySpec struct {
 	// The credential the list steps run with: a Secret of the platform's namespace for external points, whose keys
 	// become the steps' environment variables. A read-only key is enough for listing. No data namespace holds it.
@@ -70,12 +71,22 @@ type ExternalPointPolicySpec struct {
 	// +kubebuilder:validation:MaxLength=317
 	// +optional
 	TierAnnotation string `json:"tierAnnotation,omitempty"`
-	// The stores whose points the policy observes.
+	// The stores whose points the policy observes, by their Kubernetes objects.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +listType=atomic
-	// +required
+	// +optional
 	Subjects []ExternalPointPolicySubject `json:"subjects,omitempty"`
+	// Resources at the points' maker that no Kubernetes object stands for, such as a database another tool manages:
+	// each gets an External DataSet of the name it gives, kept like a subject's and deleted when the entry goes.
+	// Reading them needs no right on any store kind. A resource whose DataSet a subject's also is gets none, and the
+	// policy's condition ResourceConflict names it.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=128
+	// +kubebuilder:validation:XValidation:rule=`self.all(i, self.exists_one(j, j.dataSet == i.dataSet))`,message=`Each resource names a DataSet of its own.`
+	// +listType=atomic
+	// +optional
+	Resources []ExternalPointPolicyResource `json:"resources,omitempty"`
 }
 
 // ExternalPointPolicyCredentials names the list steps' credential and, apart from it, the restore and release steps'.
@@ -176,10 +187,40 @@ type ExternalPointPolicySubject struct {
 	TierAnnotation string `json:"tierAnnotation,omitempty"`
 }
 
+// ExternalPointPolicyResource is a resource at the points' maker that no Kubernetes object stands for.
+type ExternalPointPolicyResource struct {
+	// The resource as its points name it (a listed point's resource).
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	ResourceID string `json:"resourceID,omitempty"`
+	// The External DataSet of the resource, by its own name: no suffix is added.
+	// +required
+	DataSet ExternalPointPolicyResourceDataSet `json:"dataSet"`
+	// The tier whose externalPoints.restoreTests test the resource's points, as a store's tierAnnotation names one;
+	// observed only when unset.
+	// +kubebuilder:validation:MaxLength=63
+	// +optional
+	Tier string `json:"tier,omitempty"`
+}
+
+// ExternalPointPolicyResourceDataSet names a resource's External DataSet.
+type ExternalPointPolicyResourceDataSet struct {
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +kubebuilder:validation:MaxLength=63
+	// +required
+	Namespace string `json:"namespace,omitempty"`
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	Name string `json:"name,omitempty"`
+}
+
 // ExternalPointPolicyStatus is what the coordinator saw of the policy's newest listing.
 type ExternalPointPolicyStatus struct {
 	// RestoreCredentialFresh: whether the restore credential changed within restoreMaxAge. False names a credential
-	// that looks long-lived, or one that is missing.
+	// that looks long-lived, or one that is missing. ResourceConflict: True while a resource names a DataSet a subject's
+	// store also has; the resource then gets none.
 	// +listType=map
 	// +listMapKey=type
 	// +optional

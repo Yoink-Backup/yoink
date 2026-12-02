@@ -900,3 +900,22 @@ func TestLeftoverRunSecretsGoOnALaterPass(t *testing.T) {
 		t.Fatalf("deleted %q, want %q", selectors, want)
 	}
 }
+
+// A verify step that binds the store has no store to bind for a resource no Kubernetes object stands for: the verify
+// fails on the declaration, and the copy is released.
+func TestAResourceWithoutAnObjectHasNoStoreToBind(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeDrill, nil)
+	ds, _ := e.platform.Resource(BoundSets).Namespace("shop").Get(t.Context(), "orders-snapshots", metav1.GetOptions{})
+	unstructured.RemoveNestedField(ds.Object, "spec", "subjectRef")
+	if _, err := e.platform.Resource(BoundSets).Namespace("shop").Update(t.Context(), ds, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	e.move()
+	e.listed()
+	e.move()
+	e.end("restore", true, runReport(t, externalpoints.RunReport{Copy: e.privateCopy()}))
+	st := e.move()
+	if !strings.Contains(st.cause(), "no Kubernetes object") || st.Conditions[0].Reason != "InvalidDeclaration" || !strings.Contains(strings.Join(e.jobNames(), " "), "release-1") {
+		t.Fatalf("status: %q %+v, Jobs %v", st.cause(), st.Conditions, e.jobNames())
+	}
+}

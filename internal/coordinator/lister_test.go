@@ -437,3 +437,18 @@ func TestTheListedDataSetsSayTheirPolicyAndASwitchedOffSchedule(t *testing.T) {
 		t.Fatalf("a deleted data set keeps its series:\n%s", out)
 	}
 }
+
+// The DataSet of a policy's resource, which no Kubernetes object stands for, takes its points from the listing like a
+// store's: by the resource it names.
+func TestAResourcesDataSetTakesItsPointsFromTheListing(t *testing.T) {
+	ds := snapshotSet("ledger-db", "db-9")
+	unstructured.RemoveNestedField(ds.Object, "spec", "subjectRef")
+	e := newListEnv(t, ds)
+	e.pass()
+	t0 := e.now.Add(-3 * time.Hour).Truncate(time.Second)
+	e.finish(&externalpoints.Listing{Points: []externalpoints.Point{listedPoint("s1", "db-9", t0, 1000), listedPoint("s2", "db-1", t0, 7)}}, nil)
+	e.pass()
+	if got := e.externalOf("ledger-db"); got.Points != 1 || got.Newest != stamp(t0) || got.Resource == nil || got.Resource.ID != "db-9" {
+		t.Fatalf("%+v", got)
+	}
+}

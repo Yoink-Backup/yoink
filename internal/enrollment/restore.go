@@ -217,8 +217,9 @@ func (e NotRestorableError) Error() string {
 func (c Controller) externalSubject(ctx context.Context, obj *unstructured.Unstructured, spec registration) (RestoreSource, error) {
 	var attrs RestoreSource
 	policy := obj.GetLabels()[LabelExternalPolicy]
+	resource := spec.SubjectRef.Name == "" && obj.GetAnnotations()[AnnotationExternalPointResource] == "true"
 	switch {
-	case obj.GetDeletionTimestamp() != nil || spec.SubjectRef.Name == "":
+	case obj.GetDeletionTimestamp() != nil || (spec.SubjectRef.Name == "" && !resource):
 		return attrs, errors.New("a current External DataSet of a store is required")
 	case policy == "" || spec.ProcedureRef.Name == "":
 		return attrs, NotRestorableError{"no ExternalPointPolicy lists them with a procedure"}
@@ -255,6 +256,13 @@ func (c Controller) externalSubject(ctx context.Context, obj *unstructured.Unstr
 	}
 	if restore, _, _ := unstructured.NestedSlice(proc.Object, "spec", "actions", "restore"); len(restore) == 0 {
 		return attrs, NotRestorableError{"the procedure " + spec.ProcedureRef.Name + " declares no restore action"}
+	}
+	if resource {
+		// no Kubernetes object stands for a policy's resource: its DataSet does, for the right to restore it too
+		identity := Identity{Cluster: c.Cluster, Namespace: obj.GetNamespace(), APIVersion: sets.GroupVersion().String(), Kind: "DataSet", Name: obj.GetName()}
+		return RestoreSource{External: true, Cluster: c.Cluster, DataSetUID: obj.GetUID(), DataSetGeneration: obj.GetGeneration(), SubjectUID: obj.GetUID(), Identity: identity,
+			Procedure: spec.ProcedureRef, BesideAllowed: true,
+			ResourceAttributes: authorizationv1.ResourceAttributes{Namespace: obj.GetNamespace(), Verb: "update", Group: sets.Group, Version: sets.Version, Resource: sets.Resource, Name: obj.GetName()}}, nil
 	}
 	gvr, namespaced, served, err := c.discoverKind(spec.SubjectRef.APIVersion, spec.SubjectRef.Kind)
 	if err != nil {

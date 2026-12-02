@@ -1218,7 +1218,21 @@ spec:
       notOwnerWhen: {path: spec.observeOnly, equals: "true"}   # a store that only reads another's database
   dataSetName: {suffix: -snapshots}
   tierAnnotation: yoink-backup.org/tier   # optional: the store's annotation that names its tier; a subject may name its own
+  resources:                            # optional: stores no Kubernetes object stands for
+    - resourceID: <id>                  # as a listed point's resource names it
+      dataSet: {namespace: <namespace>, name: <data-set>}   # the External DataSet, by this name
+      tier: <tier>                      # optional: as a store's tierAnnotation would name it
 ```
+
+A policy names `subjects`, `resources` or both. A resource is a store that no Kubernetes object stands for, such as
+a database another tool manages, whose ID that tool reports. Enrollment keeps one External DataSet per resource
+under the name it gives, with the label and annotations a subject's DataSet carries and the annotation
+`yoink-backup.org/external-point-resource: "true"`, and deletes it when the policy no longer names the resource. It
+reads no store kind for them. No two resources of a policy name one DataSet. A resource whose DataSet a subject's
+store has gets none: the subject's DataSet keeps its one owner, and the policy's condition `ResourceConflict` names
+the resource until the two differ. A point of a resource's DataSet restores like a store's, with the right to update
+the DataSet in place of the store's, and since there is no store to bind, a verify step reads the copy with a
+[run secret](#restore-verify-and-release-a-copy) rather than `bind: store`.
 
 | Part | What it does |
 | --- | --- |

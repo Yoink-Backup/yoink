@@ -311,8 +311,11 @@ spec:
                 type: object
             type: object
             x-kubernetes-validations:
-            - message: Bind a subject and procedure together before declaring inputs.
-              rule: has(self.subjectRef) == has(self.procedureRef) && (!has(self.inputs)
+            - message: Bind a subject and procedure together before declaring inputs;
+                only External points bind a procedure without a subject, for a resource
+                no Kubernetes object stands for.
+              rule: (has(self.subjectRef) == has(self.procedureRef) || (has(self.procedureRef)
+                && has(self.points) && self.points == 'External')) && (!has(self.inputs)
                 || has(self.subjectRef))
             - message: A procedure-bound DataSet uses platform policy and procedure
                 inputs.

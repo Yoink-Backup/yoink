@@ -7,6 +7,10 @@ cluster:
   - {apiGroups: [backup.yoink-backup.org], resources: [backupquotas], verbs: [list]}
   - {apiGroups: [backup.yoink-backup.org], resources: [backupprocedures, clusterbackupprocedures], verbs: [get]}
   - {apiGroups: [backup.yoink-backup.org], resources: [datasets], verbs: [get, list, create, update]}
+  # an ExternalPointPolicy's resources (ReconcileExternal): the DataSet of a resource the policy no longer names goes,
+  # and the policy's condition ResourceConflict says which resources a subject's DataSet holds
+  - {apiGroups: [backup.yoink-backup.org], resources: [datasets], verbs: [delete]}
+  - {apiGroups: [backup.yoink-backup.org], resources: [externalpointpolicies/status], verbs: [update]}
   # the stores whose points someone else makes (ReconcileExternal): the policies; it reads each store they select
   # whole (subjects: list), for the resource the store names
   - {apiGroups: [backup.yoink-backup.org], resources: [externalpointpolicies], verbs: [list]}
