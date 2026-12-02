@@ -186,7 +186,7 @@ type ProcedureExternalPoints struct {
 	// +optional
 	Copy *ProcedureExternalPointsCopy `json:"copy,omitempty"`
 	// Secrets of each run, for a procedure that restores: for every Restore the platform mints, before the restore
-	// steps, one fresh random value per name (32 URL-safe characters) in a Secret of its namespace for external points,
+	// steps, one fresh random value per name (32 characters of letters, digits and -_.~, with at least one of each) in a Secret of its namespace for external points,
 	// and deletes it when the Restore ends. The restore, verify and close steps read a value as $(run.<name>) in their
 	// arguments and environment; list, inspect and release steps never get one. Such as a one-off password a restore
 	// step sets on the copy's admin user and the verify step connects with, so verifying needs no credential of the

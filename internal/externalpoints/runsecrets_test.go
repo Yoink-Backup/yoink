@@ -11,7 +11,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/externalpoints"
 )
 
-// runSecret is a run secret's value as the platform mints it: 32 URL-safe characters.
+// runSecret is a run secret's value as the platform mints it.
 var runSecret = externalpoints.NewRunSecret()
 
 // A restore, verify or close step reads the run's secrets as $(run.<name>) in its arguments and environment, from the
@@ -74,7 +74,7 @@ func TestARedactedValueSplitAcrossWritesStaysRedacted(t *testing.T) {
 	if err := w.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	if len(runSecret) != 32 || strings.Trim(runSecret, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_") != "" {
+	if len(runSecret) != 32 || strings.Trim(runSecret, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.~") != "" {
 		t.Fatalf("a run secret %q", runSecret)
 	}
 	if got := out.String(); got != "before [redacted] after [redacted]" {
@@ -98,5 +98,37 @@ func TestOnlyRestoreVerifyAndCloseStepsGetRunSecrets(t *testing.T) {
 		StepPlan: externalpoints.StepPlan{Exec: []string{tool(t), "x", "$(run.token)"}, Env: map[string]string{"LIST_TOOL": "echo", "TOOL_ARGS": record}}}
 	if _, err := run(t, plan, t.TempDir()); err == nil || !strings.Contains(err.Error(), "run.token") || len(called()) != 0 {
 		t.Fatalf("a step without its secret's variable: %v, %q", err, called())
+	}
+}
+
+// A run secret satisfies the usual rules for a password: 32 characters with a lowercase and an uppercase letter, a
+// digit and a special character, all safe in arguments, the environment and URLs.
+func TestEveryRunSecretHoldsEveryClassOfCharacter(t *testing.T) {
+	const special = "-_.~"
+	seen := map[string]bool{}
+	for range 10000 {
+		v := externalpoints.NewRunSecret()
+		if len(v) != 32 || seen[v] {
+			t.Fatalf("a run secret %q", v)
+		}
+		seen[v] = true
+		var lower, upper, digit, other bool
+		for _, r := range v {
+			switch {
+			case r >= 'a' && r <= 'z':
+				lower = true
+			case r >= 'A' && r <= 'Z':
+				upper = true
+			case r >= '0' && r <= '9':
+				digit = true
+			case strings.ContainsRune(special, r):
+				other = true
+			default:
+				t.Fatalf("%q holds %q, which is not safe everywhere", v, r)
+			}
+		}
+		if !lower || !upper || !digit || !other {
+			t.Fatalf("%q lacks a class of characters", v)
+		}
 	}
 }

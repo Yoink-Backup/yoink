@@ -1357,7 +1357,7 @@ it one way only:
   container reports the copy made so far, so it is released.
 
 `externalPoints.runSecrets` names values that exist only for one Restore. Before its restore steps, the coordinator
-mints one fresh random value per name (32 URL-safe characters) into a Secret of the namespace for external points,
+mints one fresh random value per name (32 characters of letters, digits and -_.~, with at least one of each) into a Secret of the namespace for external points,
 `yoink-run-<the Restore's UID, 12 hex digits>`, labelled `yoink-backup.org/component: external-run-secrets` and
 `yoink-backup.org/run: <uid>`. A restore, verify or close step that names `$(run.<name>)` in its arguments or
 environment gets the value as a variable of its container from that Secret, and the step's own program fills it in:

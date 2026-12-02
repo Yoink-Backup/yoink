@@ -3,10 +3,10 @@ package externalpoints
 import (
 	"bytes"
 	"crypto/rand"
-	"encoding/base64"
 	"fmt"
 	"io"
 	"maps"
+	"math/big"
 	"os"
 	"regexp"
 	"slices"
@@ -24,11 +24,36 @@ func RunSecretEnv(name string) string {
 	return runSecretEnvPrefix + strings.ToUpper(name)
 }
 
-// NewRunSecret is a fresh value of a run secret: 32 URL-safe characters from the system's random source.
+// The characters of a run secret: letters, digits and the special characters that need no quoting in an argument,
+// the environment or a URL (RFC 3986's unreserved ones).
+const (
+	runSecretLength  = 32
+	runSecretLower   = "abcdefghijklmnopqrstuvwxyz"
+	runSecretUpper   = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	runSecretDigits  = "0123456789"
+	runSecretSpecial = "-_.~"
+)
+
+// NewRunSecret is a fresh value of a run secret: 32 characters from the system's random source, each drawn uniformly
+// from letters, digits and -_.~, with at least one of each of the four classes, as a password rule may ask. A value
+// that lacks a class is drawn again whole, so the values stay uniform among those that hold all four.
 func NewRunSecret() string {
-	b := make([]byte, 24)
-	_, _ = rand.Read(b) // never fails (crypto/rand)
-	return base64.RawURLEncoding.EncodeToString(b)
+	alphabet := runSecretLower + runSecretUpper + runSecretDigits + runSecretSpecial
+	for {
+		b := make([]byte, runSecretLength)
+		for i := range b {
+			n, err := rand.Int(rand.Reader, big.NewInt(int64(len(alphabet))))
+			if err != nil {
+				panic(err) // crypto/rand does not fail
+			}
+			b[i] = alphabet[n.Int64()]
+		}
+		v := string(b)
+		if strings.ContainsAny(v, runSecretLower) && strings.ContainsAny(v, runSecretUpper) &&
+			strings.ContainsAny(v, runSecretDigits) && strings.ContainsAny(v, runSecretSpecial) {
+			return v
+		}
+	}
 }
 
 var runPlaceholder = regexp.MustCompile(`\$\(run\.([a-z][a-z0-9]*)\)`)
