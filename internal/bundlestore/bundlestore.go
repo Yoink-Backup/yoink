@@ -174,6 +174,7 @@ func Publish(ctx context.Context, dir string, b runtimebundle.Bundle, pulled []r
 	if err != nil {
 		return "", "", err
 	}
+	b.Images = b.SortedImages()
 	var firstPrefix, firstDigest string
 	for _, s := range stores {
 		written, kept := 0, 0
@@ -235,18 +236,10 @@ func held(ctx context.Context, s Store, b runtimebundle.Bundle, now time.Time, r
 		return "", "", err
 	}
 	newest, digest, err := runtimebundle.ReadBundle(raw, "")
-	if err != nil || newest.Binary != b.Binary || !slices.Equal(newest.Images, sortedImages(b.Images)) {
+	if err != nil || newest.Binary != b.Binary || !slices.Equal(newest.Images, b.Images) {
 		return "", "", nil
 	}
 	return prefix, digest, nil
-}
-
-func sortedImages(images []runtimebundle.BundleImage) []runtimebundle.BundleImage {
-	out := slices.Clone(images)
-	slices.SortFunc(out, func(a, b runtimebundle.BundleImage) int {
-		return strings.Compare(a.Digest+" "+a.Platform, b.Digest+" "+b.Platform)
-	})
-	return slices.CompactFunc(out, func(a, b runtimebundle.BundleImage) bool { return a.Digest == b.Digest && a.Platform == b.Platform })
 }
 
 func fileSum(file string) (int64, string, error) {
