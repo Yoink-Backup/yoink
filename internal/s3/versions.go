@@ -136,14 +136,15 @@ func (c *Client) GetVersion(ctx context.Context, bucket, key, versionID string, 
 // GetRange reads length bytes of a version of an object (the current one for versionID "") from offset, fewer at its
 // end: one short request per range, so a large object is read without a request that outlives the client's timeout.
 func (c *Client) GetRange(ctx context.Context, bucket, key, versionID string, offset, length int64) ([]byte, error) {
-	if offset < 0 || length < 1 {
-		return nil, fmt.Errorf("get %s: an invalid range", key)
+	header, err := store.RangeHeader(key, offset, length)
+	if err != nil {
+		return nil, err
 	}
 	u := c.ObjectURL(bucket, key)
 	if versionID != "" {
 		u = c.VersionURL(bucket, key, versionID)
 	}
-	resp, err := c.do(ctx, http.MethodGet, u, nil, map[string]string{"Range": fmt.Sprintf("bytes=%d-%d", offset, offset+length-1)})
+	resp, err := c.do(ctx, http.MethodGet, u, nil, map[string]string{"Range": header})
 	if err != nil {
 		return nil, err
 	}

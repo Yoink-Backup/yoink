@@ -3,9 +3,12 @@ package gcs_test
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/gcs"
@@ -107,5 +110,21 @@ func TestAStreamedWriteHoldsOneChunkAtOnce(t *testing.T) {
 	o := srv.Live("repository", "big")
 	if o == nil || !bytes.Equal(o.Body, body) || o.LockMode != store.Compliance {
 		t.Fatal("the streamed object did not land whole and locked")
+	}
+}
+
+func TestStreamFailsWhenSourceErrorsAfterAFullChunk(t *testing.T) {
+	srv := gcstest.New(map[string]string{"writer": "secret"}, "repository")
+	defer srv.Close()
+	b, err := gcs.New(gcs.Config{Endpoint: srv.URL, Bucket: "repository", Key: store.Credentials{AccessKey: "writer", SecretKey: "secret"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := make([]byte, 8<<20)
+	sourceErr := errors.New("source read failed")
+	src := io.MultiReader(bytes.NewReader(body), iotest.ErrReader(sourceErr))
+	_, err = b.PutStream(t.Context(), "copy", src, int64(len(body)), store.Checksum(body), true)
+	if !errors.Is(err, sourceErr) || srv.Live("repository", "copy") != nil {
+		t.Fatalf("upload after source error: %v, want the source error and no object", err)
 	}
 }

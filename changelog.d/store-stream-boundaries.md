@@ -1,0 +1,1 @@
+- Azure Blob Storage and Google Cloud Storage preserve source read errors before committing streamed copies. All three storage drivers reject overflowing byte ranges locally and read objects correctly with the maximum byte limit.

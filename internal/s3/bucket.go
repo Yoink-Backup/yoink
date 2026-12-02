@@ -31,6 +31,11 @@ var _ store.Store = (*Bucket)(nil)
 // Capabilities are S3's with Object Lock: both lock modes, presigned requests, If-None-Match: * (signed into a grant),
 // x-amz-checksum-sha256 and versions.
 func (b *Bucket) Capabilities() store.Capabilities {
+	return Capabilities()
+}
+
+// Capabilities describes the storage operations supported by this driver.
+func Capabilities() store.Capabilities {
 	return store.Capabilities{
 		Driver: Driver, LockModes: []string{store.Compliance, store.Governance}, Presign: true, ConditionalCreate: true,
 		Checksums: []string{store.SHA256}, Versioning: true, MaxObject: MaxObject, LongestGrant: LongestGrant,

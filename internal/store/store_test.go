@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"math"
 	"testing"
 
 	"github.com/Yoink-Backup/yoink/internal/store"
@@ -12,7 +13,6 @@ import (
 // summing is a store whose OpenChecked serves the bodies in turn, with the checksum given, "" for a backend that keeps
 // none; it counts the opens.
 type summing struct {
-	store.Store
 	bodies   [][]byte
 	checksum string
 	opens    int
@@ -54,5 +54,12 @@ func TestOpenSummedRefusesAnObjectThatChangesBetweenItsReads(t *testing.T) {
 	src := &summing{bodies: [][]byte{[]byte("part"), []byte("longer part")}}
 	if _, _, _, err := store.OpenSummed(context.Background(), src, "k"); err == nil {
 		t.Fatal("an object whose length changed between the reads was opened")
+	}
+}
+
+func TestReadLimitedWithMaximumLimit(t *testing.T) {
+	got, err := store.ReadLimited(bytes.NewBufferString("part"), math.MaxInt64)
+	if err != nil || string(got) != "part" {
+		t.Fatalf("got %q, %v", got, err)
 	}
 }

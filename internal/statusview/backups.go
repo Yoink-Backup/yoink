@@ -14,7 +14,7 @@ import (
 
 // ReadBackups lists the caller-visible Backups of the procedure-bound DataSets as runs.
 func ReadBackups(ctx context.Context, client dynamic.Interface, cluster, namespace string) ([]Run, string, error) {
-	return list(ctx, client.Resource(api.Backups).Namespace(namespace), func(o *unstructured.Unstructured) (Run, bool, error) {
+	return list(ctx, client.Resource(api.Backups).Namespace(namespace), "", func(o *unstructured.Unstructured) (Run, bool, error) {
 		r, err := BackupRun(o, cluster)
 		return r, true, err
 	})

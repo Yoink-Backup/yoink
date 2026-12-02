@@ -264,7 +264,7 @@ func ValidNamespace(name string) bool { return len(validation.IsDNS1123Label(nam
 
 // ReadStatus reads with the supplied caller's client. A denied or failed list returns no partial view.
 func ReadStatus(ctx context.Context, client dynamic.Interface, cluster, namespace string) (Status, error) {
-	sets, setVersion, err := list(ctx, client.Resource(api.DataSets).Namespace(namespace), DataSetView)
+	sets, setVersion, err := list(ctx, client.Resource(api.DataSets).Namespace(namespace), "", DataSetView)
 	if err != nil {
 		return Status{}, err
 	}
@@ -284,7 +284,7 @@ func ReadStatus(ctx context.Context, client dynamic.Interface, cluster, namespac
 
 // ReadRestores lists the caller-visible restore requests in creation order, newest first.
 func ReadRestores(ctx context.Context, client dynamic.Interface, cluster, namespace string) ([]Restore, string, error) {
-	restores, restoreVersion, err := list(ctx, client.Resource(api.Restores).Namespace(namespace), func(o *unstructured.Unstructured) (Restore, bool, error) {
+	restores, restoreVersion, err := list(ctx, client.Resource(api.Restores).Namespace(namespace), "", func(o *unstructured.Unstructured) (Restore, bool, error) {
 		return restoreView(o, cluster)
 	})
 	if err != nil {
@@ -458,33 +458,4 @@ func condition(conditions []metav1.Condition, kind string) Condition {
 		return Condition{Status: c.Status, Reason: c.Reason, Message: c.Message}
 	}
 	return Condition{Status: metav1.ConditionUnknown}
-}
-
-// list projects every object the caller may list, leaving out those project says false for.
-func list[T any](ctx context.Context, resource dynamic.ResourceInterface, project func(*unstructured.Unstructured) (T, bool, error)) ([]T, string, error) {
-	var version string
-	items := []T{}
-	opts := metav1.ListOptions{Limit: 200}
-	for {
-		page, err := resource.List(ctx, opts)
-		if err != nil {
-			return nil, "", err
-		}
-		if opts.Continue == "" {
-			version = page.GetResourceVersion()
-		}
-		for i := range page.Items {
-			item, keep, err := project(&page.Items[i])
-			if err != nil {
-				return nil, "", err
-			}
-			if keep {
-				items = append(items, item)
-			}
-		}
-		opts.Continue = page.GetContinue()
-		if opts.Continue == "" {
-			return items, version, nil
-		}
-	}
 }

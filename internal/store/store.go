@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -170,9 +171,17 @@ type Grant struct {
 	VersionHeader string            `json:"versionHeader,omitempty"`
 }
 
+// CheckedOpener opens current object versions with their stored checksums.
+type CheckedOpener interface {
+	// OpenChecked streams an object's current version and answers its length and the SHA-256 (base64) the backend
+	// stored it with, "" when it keeps none; the caller closes it.
+	OpenChecked(ctx context.Context, key string) (io.ReadCloser, int64, string, error)
+}
+
 // Store is one bucket of one backend with one key. Keys are object keys below the bucket; version "" means an object's
 // current version.
 type Store interface {
+	CheckedOpener
 	// Capabilities are the backend kind's.
 	Capabilities() Capabilities
 	// Put writes an object with the checksum its backend verifies; ifAbsent makes it fail with 412 when the object
@@ -180,9 +189,6 @@ type Store interface {
 	Put(ctx context.Context, key string, body []byte, ifAbsent bool) (string, error)
 	// Get reads an object whole, at most limit bytes; tag, unless empty, is a listing's ETag the object must still have.
 	Get(ctx context.Context, key, version, tag string, limit int64) ([]byte, error)
-	// OpenChecked streams an object's current version and answers its length and the SHA-256 (base64) the backend
-	// stored it with, "" when it keeps none; the caller closes it.
-	OpenChecked(ctx context.Context, key string) (io.ReadCloser, int64, string, error)
 	// PutStream writes an object of size bytes as it reads body, without holding it, under checksum (its SHA-256,
 	// base64), which the backend verifies; ifAbsent as Put's.
 	PutStream(ctx context.Context, key string, body io.Reader, size int64, checksum string, ifAbsent bool) (string, error)
@@ -266,7 +272,7 @@ func Checksum(data []byte) string {
 // it with, or, when the backend keeps none, one read from the object first, which is then opened once more. An object
 // whose length changed between the two reads fails; one whose bytes changed fails at the store that verifies the
 // checksum. The caller closes the reader. The copier streams its copies so.
-func OpenSummed(ctx context.Context, src Store, key string) (io.ReadCloser, int64, string, error) {
+func OpenSummed(ctx context.Context, src CheckedOpener, key string) (io.ReadCloser, int64, string, error) {
 	body, size, checksum, err := src.OpenChecked(ctx, key)
 	if err != nil || checksum != "" {
 		return body, size, checksum, err
@@ -288,9 +294,20 @@ func OpenSummed(ctx context.Context, src Store, key string) (io.ReadCloser, int6
 	return body, size, base64.StdEncoding.EncodeToString(h.Sum(nil)), nil
 }
 
+// RangeHeader returns the inclusive HTTP byte range for an object read.
+func RangeHeader(key string, offset, length int64) (string, error) {
+	if offset < 0 || length < 1 || length-1 > math.MaxInt64-offset {
+		return "", fmt.Errorf("get %s: an invalid range", key)
+	}
+	return fmt.Sprintf("bytes=%d-%d", offset, offset+(length-1)), nil
+}
+
 // ReadLimited reads r whole, refusing more than limit bytes.
 func ReadLimited(r io.Reader, limit int64) ([]byte, error) {
-	data, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if limit < math.MaxInt64 {
+		r = io.LimitReader(r, limit+1)
+	}
+	data, err := io.ReadAll(r)
 	if err != nil {
 		return nil, err
 	}

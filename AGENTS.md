@@ -30,4 +30,6 @@ No shell scripts: a CI job's script line starts one program.
 - A pull request that changes what the program does adds one changelog fragment, `changelog.d/<short-slug>.md` with one bullet
   line in the style of CHANGELOG.md, and never edits CHANGELOG.md: only a release pull request does, with
   `scripts/changelog.py` (docs/releasing.md "The changelog").
+- Always open a pull request for repository changes and steward it through merge. Monitor checks and reviews, resolve failures,
+  and verify the merged state unless the operator asks you to stop earlier.
 - Never bypass review or rewrite a published version.

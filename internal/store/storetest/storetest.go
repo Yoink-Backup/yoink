@@ -8,6 +8,7 @@ import (
 	"crypto/md5"
 	"encoding/hex"
 	"io"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -43,6 +44,12 @@ func Run(t *testing.T, b Backend) {
 		t.Fatalf("the driver lacks %v", missing)
 	}
 
+	t.Run("reject overflowing ranges before sending a request", func(t *testing.T) {
+		_, err := s.GetRange(ctx, "range", "", math.MaxInt64, 2)
+		if err == nil || !strings.Contains(err.Error(), "an invalid range") {
+			t.Fatalf("overflowing range: %v", err)
+		}
+	})
 	t.Run("put, get and head", func(t *testing.T) {
 		body := []byte("first part")
 		version, err := s.Put(ctx, "c/ns/ds/backups/run/data/00000.age", body, true)

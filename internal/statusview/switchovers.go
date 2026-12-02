@@ -6,8 +6,6 @@ import (
 	"slices"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
@@ -17,11 +15,7 @@ import (
 // ReadSwitchovers lists the cluster's Switchover records, the runs a switchover wrote into it, newest first. The client
 // is the person's own: the API server decides whether they may list them.
 func ReadSwitchovers(ctx context.Context, client dynamic.Interface) ([]v1alpha2.Switchover, error) {
-	found, _, err := list(ctx, client.Resource(api.Switchovers), func(o *unstructured.Unstructured) (v1alpha2.Switchover, bool, error) {
-		var s v1alpha2.Switchover
-		err := runtime.DefaultUnstructuredConverter.FromUnstructured(o.Object, &s)
-		return s, err == nil, err
-	})
+	found, err := listTyped[v1alpha2.Switchover](ctx, client.Resource(api.Switchovers), "")
 	if err != nil {
 		return nil, err
 	}
@@ -33,13 +27,7 @@ func ReadSwitchovers(ctx context.Context, client dynamic.Interface) ([]v1alpha2.
 
 // ReadSwitchover reads one Switchover record by its name, the run's ID.
 func ReadSwitchover(ctx context.Context, client dynamic.Interface, name string) (v1alpha2.Switchover, error) {
-	var s v1alpha2.Switchover
-	o, err := client.Resource(api.Switchovers).Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		return s, err
-	}
-	err = runtime.DefaultUnstructuredConverter.FromUnstructured(o.Object, &s)
-	return s, err
+	return getTyped[v1alpha2.Switchover](ctx, client.Resource(api.Switchovers), name)
 }
 
 // SwitchoverStarted is when the run started, or when its record was written where it records no start.
