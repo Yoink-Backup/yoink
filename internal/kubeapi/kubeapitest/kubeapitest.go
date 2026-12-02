@@ -221,3 +221,18 @@ func (s *Server) Binding(t *testing.T, lifetime time.Duration) string {
 }
 
 func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+
+// Patience is how long a test waits for the renewals it expects. The plugin is the test binary run again, which takes
+// from milliseconds to over a second to start on a busy machine (the race detector, parallel packages): as long as a
+// short token lasts. A test therefore waits for a number of renewals, never counts the renewals of a fixed time.
+const Patience = time.Minute
+
+// Until waits until done holds, looking every 20 ms, and fails the test naming what it waited for after Patience.
+func Until(t testing.TB, what string, done func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(Patience); !done(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("waited %s for %s", Patience, what)
+		}
+	}
+}

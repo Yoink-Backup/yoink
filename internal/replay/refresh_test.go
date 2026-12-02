@@ -95,7 +95,7 @@ func (r *tokenEngine) Run(ctx context.Context, c replay.Container, stdin io.Read
 		}
 		r.files = append(r.files, names)
 		first, _ := os.ReadFile(filepath.Join(m.Source, "token"))
-		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		for end := time.Now().Add(kubeapitest.Patience); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 			if now, _ := os.ReadFile(filepath.Join(m.Source, "token")); len(now) > 0 && string(now) != string(first) {
 				r.renewed++
 				break

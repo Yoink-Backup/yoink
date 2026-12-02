@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -70,13 +71,14 @@ spec:
   phases:
     provision:
       steps:
-        - {name: long, type: action, actionRef: poll, with: {for: 3s}, bind: {api: targetApi}}
-        - {name: later, type: action, actionRef: poll, with: {for: 2s}, bind: {api: targetApi}, when: sourceReachable}
+        - {name: long, type: action, actionRef: poll, with: {for: "3"}, bind: {api: targetApi}}
+        - {name: later, type: action, actionRef: poll, with: {for: "2"}, bind: {api: targetApi}, when: sourceReachable}
 `
 
 // pollEngine runs /poll as a step that reads its binding as the procedures' Python readers do: the token file again
 // for every request, and on a 401 of a binding with the key expires, the token file again until it changes. It asks
-// the API server every 50 ms for as long as its argument says and fails on any request refused for good.
+// the API server every 50 ms until it signed in with as many tokens as its argument says, so that it outlives that
+// many, however long the plugin takes to hand them out, and fails on any request refused for good.
 type pollEngine struct {
 	fakeEngine
 	mu     sync.Mutex
@@ -102,7 +104,7 @@ func (p *pollEngine) Run(ctx context.Context, c replay.Container, _ io.Reader, s
 		return 1, errors.New("no ca.crt")
 	}
 	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}}
-	length, err := time.ParseDuration(c.Args[0])
+	want, err := strconv.Atoi(c.Args[0])
 	if err != nil {
 		return 1, err
 	}
@@ -116,7 +118,12 @@ func (p *pollEngine) Run(ctx context.Context, c replay.Container, _ io.Reader, s
 		_ = resp.Body.Close()
 		return resp.StatusCode, nil
 	}
-	for end := time.Now().Add(length); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+	used := map[string]bool{}
+	for deadline := time.Now().Add(kubeapitest.Patience); len(used) < want; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			fmt.Fprintf(stdout, "signed in with %d tokens in %s, not %d\n", len(used), kubeapitest.Patience, want)
+			return 1, nil
+		}
 		token := read("token")
 		code, err := ask(token)
 		if err != nil {
@@ -135,6 +142,7 @@ func (p *pollEngine) Run(ctx context.Context, c replay.Container, _ io.Reader, s
 			fmt.Fprintf(stdout, "the API server answered %d\n", code)
 			return 1, nil
 		}
+		used[token] = true
 		p.mu.Lock()
 		p.tokens[token] = true
 		p.mu.Unlock()
@@ -161,22 +169,27 @@ func TestAKubeconfigBindingOutlivesItsShortTokens(t *testing.T) {
 	if j.Outcome != Succeeded || j.Phases[0].Steps[1].State == "skipped" {
 		t.Fatalf("the run: %s, the second step %+v", j.Outcome, j.Phases[0].Steps[1])
 	}
+	// the first step outlives three tokens, the second two, the first of them the first step's last
 	if len(f.tokens) < 4 {
-		t.Fatalf("the steps signed in with %d tokens over 5 s of tokens lasting %s", len(f.tokens), tokenLifetime)
+		t.Fatalf("the steps signed in with %d tokens lasting %s", len(f.tokens), tokenLifetime)
 	}
 }
 
 // A step in a cluster gets the binding as server, ca.crt, token and expires in its Secret, never the kubeconfig, and
-// the run renews the token in the Secret while the Pod runs.
+// the run renews the token in the Secret while the Pod runs: the Pod runs until its Secret got two renewed tokens.
 func TestAStepInAClusterGetsItsTokenRenewedInItsSecret(t *testing.T) {
 	srv := kubeapitest.NewServer(t)
 	binding := srv.Binding(t, tokenLifetime)
-	plan := strings.Replace(refreshPlan, "        - {name: later, type: action, actionRef: poll, with: {for: 2s}, bind: {api: targetApi}, when: sourceReachable}\n",
-		"        - {name: there, type: action, actionRef: poll, with: {for: 1s}, bind: {api: targetApi}, where: target, namespace: checks}\n", 1)
-	plan = strings.Replace(plan, "with: {for: 3s}", "with: {for: 0s}", 1)
+	later := "        - {name: later, type: action, actionRef: poll, with: {for: \"2\"}, bind: {api: targetApi}, when: sourceReachable}\n"
+	if !strings.Contains(refreshPlan, later) {
+		t.Fatal("the plan has no step later to replace")
+	}
+	plan := strings.Replace(refreshPlan, later,
+		"        - {name: there, type: action, actionRef: poll, with: {for: \"1\"}, bind: {api: targetApi}, where: target, namespace: checks}\n", 1)
+	plan = strings.Replace(plan, `with: {for: "3"}`, `with: {for: "0"}`, 1)
 	b := engineBundle(t, plan)
 	client := fake.NewClientset()
-	var created time.Time
+	deadline := time.Now().Add(kubeapitest.Patience)
 	var mu sync.Mutex
 	tokens := map[string]bool{}
 	seen := func(data map[string][]byte) {
@@ -209,10 +222,6 @@ func TestAStepInAClusterGetsItsTokenRenewedInItsSecret(t *testing.T) {
 		seen(patch.Data)
 		return false, nil, nil
 	})
-	client.PrependReactor("create", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
-		created = time.Now()
-		return false, nil, nil
-	})
 	client.PrependReactor("get", "pods", func(a k8stesting.Action) (bool, runtime.Object, error) {
 		get, ok := a.(k8stesting.GetAction)
 		if !ok { // the Pod's log
@@ -221,7 +230,9 @@ func TestAStepInAClusterGetsItsTokenRenewedInItsSecret(t *testing.T) {
 		pod := &core.Pod{}
 		pod.Name, pod.Namespace = get.GetName(), "checks"
 		pod.Status.Phase = core.PodRunning
-		if time.Since(created) > 3*time.Second {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(tokens) >= 3 || time.Now().After(deadline) {
 			pod.Status.Phase = core.PodSucceeded
 		}
 		return true, pod, nil
@@ -239,6 +250,6 @@ func TestAStepInAClusterGetsItsTokenRenewedInItsSecret(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	if len(tokens) < 3 {
-		t.Fatalf("the Secret held %d tokens over the Pod's 3 s", len(tokens))
+		t.Fatalf("the Secret held %d tokens while its Pod ran for %s", len(tokens), kubeapitest.Patience)
 	}
 }
