@@ -674,6 +674,20 @@ type DataSetExternalCopy struct {
 	// True while the copy's access list admits only the policy's allowed addresses.
 	// +optional
 	Restricted bool `json:"restricted,omitempty"`
+	// When the policy's listing last showed the copy, and the copy's ID there.
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	Observed string `json:"observed,omitempty"`
+	// +kubebuilder:validation:MaxLength=1024
+	// +optional
+	ObservedID string `json:"observedID,omitempty"`
+	// Since when the policy's listing shows the copy admitting addresses beyond the allowed ones.
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	ObservedExposedSince string `json:"observedExposedSince,omitempty"`
+	// How long the listing showed it so in stretches a later listing ended.
+	// +optional
+	ObservedExposedSeconds int64 `json:"observedExposedSeconds,omitempty"`
 	// The Restore's name.
 	// +kubebuilder:validation:MaxLength=253
 	// +required

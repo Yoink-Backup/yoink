@@ -558,6 +558,11 @@ type RestoreExternal struct {
 	// +kubebuilder:validation:Format=date-time
 	// +optional
 	ExposedSince string `json:"exposedSince,omitempty"`
+	// When the coordinator ended the restore because the policy's listing showed the copy admitting addresses beyond
+	// the allowed ones for longer than copyAccess.releaseExposedAfter: the copy is released, whatever the mode.
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	ExposedRelease string `json:"exposedRelease,omitempty"`
 	// How many release attempts started.
 	// +optional
 	ReleaseAttempts int `json:"releaseAttempts,omitempty"`
