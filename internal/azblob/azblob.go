@@ -372,7 +372,7 @@ func (c *Container) grant(ctx context.Context, method, key, version, permissions
 		return store.Grant{}, fmt.Errorf("a grant lasts 1 s to %s, not %s", LongestGrant-2*time.Minute, expires)
 	}
 	now := c.now()
-	start, expiry := now.Add(-5*time.Minute), now.Add(expires)
+	start, expiry := now.Add(-5*time.Minute), now.Add(expires).Truncate(time.Second)
 	resource, snapshot := "b", ""
 	if version != "" {
 		resource, snapshot = "bv", version

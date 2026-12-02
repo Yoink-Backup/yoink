@@ -613,7 +613,9 @@ func (b *Bucket) grant(method, key string, query url.Values, headers map[string]
 	if b.cfg.Key.AccessKey == "" {
 		return store.Grant{}, errors.New("the store was opened without a key")
 	}
-	when := b.now()
+	// Both the signed timestamp and the lifetime are encoded in whole seconds.
+	when := b.now().Truncate(time.Second)
+	expires = expires.Truncate(time.Second)
 	signedHeaders := map[string]string{"host": b.base.Host}
 	sent := map[string]string{}
 	for k, v := range headers {
