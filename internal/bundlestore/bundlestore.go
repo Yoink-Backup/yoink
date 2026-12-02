@@ -19,7 +19,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -257,21 +256,29 @@ func fileSum(file string) (int64, string, error) {
 
 // Newest is the directory of a cluster's newest bundle in a store.
 func Newest(ctx context.Context, s Store, cluster string) (string, error) {
-	keys, err := s.List(ctx, "bundles/"+cluster+"/")
+	root := "bundles/" + cluster + "/"
+	keys, err := s.List(ctx, root)
 	if err != nil {
 		return "", err
 	}
-	var dirs []string
-	for _, k := range keys {
-		if path.Base(k) == runtimebundle.BundleName {
-			dirs = append(dirs, path.Dir(k)+"/")
+	var newest string
+	for _, key := range keys {
+		dir, ok := strings.CutSuffix(key, "/"+runtimebundle.BundleName)
+		if !ok || dir <= newest {
+			continue
+		}
+		stamp, ok := strings.CutPrefix(dir, root)
+		if !ok || len(stamp) != len(Stamp) {
+			continue
+		}
+		if _, err := time.Parse(Stamp, stamp); err == nil {
+			newest = dir
 		}
 	}
-	if len(dirs) == 0 {
+	if newest == "" {
 		return "", fmt.Errorf("%s holds no bundle of cluster %s", s, cluster)
 	}
-	slices.Sort(dirs)
-	return dirs[len(dirs)-1], nil
+	return newest + "/", nil
 }
 
 // Fetch downloads the bundle in a store's directory prefix into the empty directory dir and verifies it against want,

@@ -1,0 +1,1 @@
+- Select the newest completed recovery bundle from timestamped bundle directories, so an unrelated or nested bundle.json in the same store cannot hide it.
