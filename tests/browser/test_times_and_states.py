@@ -140,7 +140,9 @@ def test_a_phones_scope_bar_is_one_row(browser: Browser, console: Console) -> No
     bar = page.get_by_role("region", name="Scope")
     person = page.locator("#person > summary")
     expect(person).to_have_accessible_name(re.compile(r"Signed in as oidc:operator"))
-    tops = {round(box["y"]) for box in (e.bounding_box() for e in [person, bar.get_by_role("combobox", name="Cluster"), bar.get_by_role("combobox", name="Namespace")]) if box}
+    controls = [person, bar.get_by_role("combobox", name="Cluster"), bar.get_by_role("combobox", name="Namespace")]
+    boxes = [control.bounding_box() for control in controls]
+    tops = {round(box["y"]) for box in boxes if box}
     assert len(tops) == 1, f"the scope bar wraps: {tops}"
     box = person.bounding_box()
     assert box
