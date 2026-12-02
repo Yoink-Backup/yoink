@@ -2,8 +2,8 @@ package coordinator
 
 import (
 	"bytes"
-	"fmt"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
