@@ -4,6 +4,7 @@ package backend
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -26,34 +27,61 @@ type Spec struct {
 	AccountKey bool
 }
 
+type driver struct {
+	open         func(Spec, store.Credentials) (store.Store, error)
+	capabilities func() store.Capabilities
+}
+
+var drivers = map[string]driver{
+	s3.Driver:     {open: openS3, capabilities: s3.Capabilities},
+	gcs.Driver:    {open: openGCS, capabilities: gcs.Capabilities},
+	azblob.Driver: {open: openAzure, capabilities: azblob.Capabilities},
+}
+
 // Drivers are the backend kinds Open knows, sorted.
-var Drivers = []string{azblob.Driver, gcs.Driver, s3.Driver}
+var Drivers = slices.Sorted(maps.Keys(drivers))
+
+func openS3(s Spec, key store.Credentials) (store.Store, error) {
+	if s.Region == "" {
+		return nil, fmt.Errorf("the s3 driver needs a region")
+	}
+	addr, err := s3.ParseAddress(s.Endpoint, s.PathStyle)
+	if err != nil {
+		return nil, err
+	}
+	return s3.New(s.Region, addr.Bucket, key).Bucket(s.Bucket), nil
+}
+
+func openGCS(s Spec, key store.Credentials) (store.Store, error) {
+	return gcs.New(gcs.Config{Endpoint: s.Endpoint, Bucket: s.Bucket, Key: key, Days: s.Days})
+}
+
+func openAzure(s Spec, key store.Credentials) (store.Store, error) {
+	return azblob.New(azblob.Config{Endpoint: s.Endpoint, Container: s.Bucket, Key: key, AccountKey: s.AccountKey})
+}
+
+func lookup(name string) (driver, error) {
+	d, ok := drivers[name]
+	if !ok {
+		return d, fmt.Errorf("no driver %q, only %s", name, strings.Join(Drivers, ", "))
+	}
+	return d, nil
+}
 
 // Open is the store of a bucket with a key.
 func Open(s Spec, key store.Credentials) (store.Store, error) {
-	switch s.Driver {
-	case s3.Driver:
-		if s.Region == "" {
-			return nil, fmt.Errorf("the s3 driver needs a region")
-		}
-		addr, err := s3.ParseAddress(s.Endpoint, s.PathStyle)
-		if err != nil {
-			return nil, err
-		}
-		return s3.New(s.Region, addr.Bucket, key).Bucket(s.Bucket), nil
-	case gcs.Driver:
-		return gcs.New(gcs.Config{Endpoint: s.Endpoint, Bucket: s.Bucket, Key: key, Days: s.Days})
-	case azblob.Driver:
-		return azblob.New(azblob.Config{Endpoint: s.Endpoint, Container: s.Bucket, Key: key, AccountKey: s.AccountKey})
-	default:
-		return nil, fmt.Errorf("no driver %q, only %s", s.Driver, strings.Join(Drivers, ", "))
+	d, err := lookup(s.Driver)
+	if err != nil {
+		return nil, err
 	}
+	return d.open(s, key)
 }
 
 // Check says what of a Spec its driver cannot use, without a key.
 func Check(s Spec) error {
-	if !slices.Contains(Drivers, s.Driver) {
-		return fmt.Errorf("no driver %q, only %s", s.Driver, strings.Join(Drivers, ", "))
+	d, err := lookup(s.Driver)
+	if err != nil {
+		return err
 	}
 	if s.Bucket == "" {
 		return fmt.Errorf("no bucket")
@@ -61,16 +89,15 @@ func Check(s Spec) error {
 	if !strings.HasPrefix(s.Endpoint, "https://") {
 		return fmt.Errorf("its endpoint is no https base URL")
 	}
-	_, err := Open(s, store.Credentials{})
+	_, err = d.open(s, store.Credentials{})
 	return err
 }
 
 // Capabilities are a driver's capabilities, false for a driver Open does not know.
 func Capabilities(driver string) (store.Capabilities, bool) {
-	s := Spec{Driver: driver, Endpoint: "https://account.example.com", Region: "region", Bucket: "bucket"}
-	st, err := Open(s, store.Credentials{})
-	if err != nil {
+	d, ok := drivers[driver]
+	if !ok {
 		return store.Capabilities{}, false
 	}
-	return st.Capabilities(), true
+	return d.capabilities(), true
 }

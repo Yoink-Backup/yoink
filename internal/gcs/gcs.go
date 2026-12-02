@@ -111,6 +111,11 @@ func (b *Bucket) now() time.Time {
 // Capabilities are Google Cloud Storage's with Object Retention Lock: compliance and governance locks, signed URLs,
 // x-goog-if-generation-match: 0, MD5 and generations.
 func (b *Bucket) Capabilities() store.Capabilities {
+	return Capabilities()
+}
+
+// Capabilities describes the storage operations supported by this driver.
+func Capabilities() store.Capabilities {
 	return store.Capabilities{
 		Driver: Driver, LockModes: []string{store.Compliance, store.Governance}, Presign: true, ConditionalCreate: true,
 		Checksums: []string{store.MD5}, Versioning: true, MaxObject: MaxObject, LongestGrant: LongestGrant,
@@ -312,10 +317,11 @@ func (b *Bucket) Get(ctx context.Context, key, version, tag string, limit int64)
 
 // GetRange reads length bytes of an object (a generation of it) from offset, fewer at its end, in a request of its own.
 func (b *Bucket) GetRange(ctx context.Context, key, version string, offset, length int64) ([]byte, error) {
-	if offset < 0 || length < 1 {
-		return nil, fmt.Errorf("get %s: an invalid range", key)
+	header, err := store.RangeHeader(key, offset, length)
+	if err != nil {
+		return nil, err
 	}
-	resp, err := b.do(ctx, http.MethodGet, key, generation(version), nil, map[string]string{"range": fmt.Sprintf("bytes=%d-%d", offset, offset+length-1)})
+	resp, err := b.do(ctx, http.MethodGet, key, generation(version), nil, map[string]string{"range": header})
 	if err != nil {
 		return nil, err
 	}
@@ -363,7 +369,8 @@ func (b *Bucket) PutStream(ctx context.Context, key string, body io.Reader, size
 		return "", &store.Error{Op: "put " + key, Status: resp.StatusCode}
 	}
 	session := resp.Header.Get("Location")
-	cancel := func() {
+	version, err := b.uploadChunks(ctx, session, key, body, size, checksum)
+	if err != nil {
 		req, err := http.NewRequestWithContext(context.WithoutCancel(ctx), http.MethodDelete, session, nil)
 		if err == nil {
 			if resp, err := b.cfg.HTTP.Do(req); err == nil {
@@ -371,54 +378,44 @@ func (b *Bucket) PutStream(ctx context.Context, key string, body io.Reader, size
 			}
 		}
 	}
+	return version, err
+}
+
+func (b *Bucket) uploadChunks(ctx context.Context, session, key string, body io.Reader, size int64, checksum string) (string, error) {
 	whole, wholeMD5 := sha256.New(), md5.New()
-	current, next := make([]byte, chunkSize), make([]byte, chunkSize)
-	n, err := io.ReadFull(body, current)
 	var offset int64
-	for {
-		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
-			cancel()
-			return "", err
-		}
-		chunk := current[:n]
-		whole.Write(chunk)
-		wholeMD5.Write(chunk)
-		// read ahead, so the chunk that completes the object is known before it is sent
-		m := 0
-		var nextErr error
-		if err == nil {
-			m, nextErr = io.ReadFull(body, next)
-		}
-		last := err != nil || m == 0
-		if !last {
-			if code, err := b.chunk(ctx, session, chunk, offset, -1, ""); err != nil || code != http.StatusPermanentRedirect {
-				cancel()
-				return "", chunkError(key, code, err)
-			}
-			offset += int64(len(chunk))
-			current, next, n, err = next, current, m, nextErr
-			continue
-		}
-		total := offset + int64(len(chunk))
-		if total != size {
-			cancel()
-			return "", fmt.Errorf("put %s: read %d bytes, not %d", key, total, size)
-		}
-		if base64.StdEncoding.EncodeToString(whole.Sum(nil)) != checksum {
-			cancel()
-			return "", &store.Error{Op: "put " + key, Status: http.StatusBadRequest, Code: "BadDigest"}
-		}
-		resp, err := b.send(ctx, session, chunk, offset, total, "md5="+base64.StdEncoding.EncodeToString(wholeMD5.Sum(nil)))
+	var final []byte
+	for part, err := range store.Chunks(body, chunkSize) {
 		if err != nil {
-			cancel()
 			return "", err
 		}
-		defer resp.Body.Close()
-		if resp.StatusCode/100 != 2 {
-			return "", errorOf("put "+key, resp)
+		whole.Write(part.Data)
+		wholeMD5.Write(part.Data)
+		if part.Final {
+			final = part.Data
+			break
 		}
-		return resp.Header.Get(HeaderGeneration), nil
+		if code, err := b.chunk(ctx, session, part.Data, offset, -1, ""); err != nil || code != http.StatusPermanentRedirect {
+			return "", chunkError(key, code, err)
+		}
+		offset += int64(len(part.Data))
 	}
+	total := offset + int64(len(final))
+	if total != size {
+		return "", fmt.Errorf("put %s: read %d bytes, not %d", key, total, size)
+	}
+	if base64.StdEncoding.EncodeToString(whole.Sum(nil)) != checksum {
+		return "", &store.Error{Op: "put " + key, Status: http.StatusBadRequest, Code: "BadDigest"}
+	}
+	resp, err := b.send(ctx, session, final, offset, total, "md5="+base64.StdEncoding.EncodeToString(wholeMD5.Sum(nil)))
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return "", errorOf("put "+key, resp)
+	}
+	return resp.Header.Get(HeaderGeneration), nil
 }
 
 // chunk sends one chunk that does not complete the upload and answers its status.

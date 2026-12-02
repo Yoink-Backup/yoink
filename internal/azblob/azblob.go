@@ -144,6 +144,11 @@ func (c *Container) now() time.Time {
 // Capabilities are Azure Blob's with version-level immutability: locked (compliance) and unlocked (governance)
 // policies, SAS, a create that cannot overwrite, Content-MD5 and versions.
 func (c *Container) Capabilities() store.Capabilities {
+	return Capabilities()
+}
+
+// Capabilities describes the storage operations supported by this driver.
+func Capabilities() store.Capabilities {
 	return store.Capabilities{
 		Driver: Driver, LockModes: []string{store.Compliance, store.Governance}, Presign: true, ConditionalCreate: true,
 		Checksums: []string{store.MD5}, Versioning: true, MaxObject: MaxObject, LongestGrant: LongestGrant,
@@ -502,10 +507,11 @@ func (c *Container) Get(ctx context.Context, key, version, tag string, limit int
 
 // GetRange reads length bytes of a blob (a version of it) from offset, fewer at its end, in a request of its own.
 func (c *Container) GetRange(ctx context.Context, key, version string, offset, length int64) ([]byte, error) {
-	if offset < 0 || length < 1 {
-		return nil, fmt.Errorf("get %s: an invalid range", key)
+	header, err := store.RangeHeader(key, offset, length)
+	if err != nil {
+		return nil, err
 	}
-	resp, err := c.do(ctx, http.MethodGet, c.blobURL(key, versionQuery(version)), nil, map[string]string{"x-ms-range": fmt.Sprintf("bytes=%d-%d", offset, offset+length-1)})
+	resp, err := c.do(ctx, http.MethodGet, c.blobURL(key, versionQuery(version)), nil, map[string]string{"x-ms-range": header})
 	if err != nil {
 		return nil, err
 	}
@@ -538,36 +544,33 @@ const blockSize = 4 << 20
 // discarded by Azure.
 func (c *Container) PutStream(ctx context.Context, key string, body io.Reader, size int64, checksum string, ifAbsent bool) (string, error) {
 	whole, wholeMD5 := sha256.New(), md5.New()
-	buf := make([]byte, blockSize)
 	var ids []string
 	var read int64
-	for n := 0; ; n++ {
-		k, err := io.ReadFull(body, buf)
-		if k > 0 {
-			id := base64.StdEncoding.EncodeToString([]byte(fmt.Sprintf("block-%08d", n)))
-			whole.Write(buf[:k])
-			wholeMD5.Write(buf[:k])
-			read += int64(k)
-			sum := md5.Sum(buf[:k]) // a transport checksum Azure verifies
-			q := url.Values{"comp": {"block"}, "blockid": {id}}
-			resp, perr := c.do(ctx, http.MethodPut, c.blobURL(key, q), buf[:k], map[string]string{"Content-MD5": base64.StdEncoding.EncodeToString(sum[:])})
-			if perr != nil {
-				return "", perr
-			}
-			if resp.StatusCode/100 != 2 {
-				err := errorOf("put block of "+key, resp)
-				resp.Body.Close()
-				return "", err
-			}
-			resp.Body.Close()
-			ids = append(ids, id)
-		}
-		if err == io.EOF || err == io.ErrUnexpectedEOF {
-			break
-		}
+	for chunk, err := range store.Chunks(body, blockSize) {
 		if err != nil {
 			return "", err
 		}
+		data := chunk.Data
+		if len(data) == 0 {
+			continue
+		}
+		id := base64.StdEncoding.EncodeToString([]byte(fmt.Sprintf("block-%08d", len(ids))))
+		whole.Write(data)
+		wholeMD5.Write(data)
+		read += int64(len(data))
+		sum := md5.Sum(data) // a transport checksum Azure verifies
+		q := url.Values{"comp": {"block"}, "blockid": {id}}
+		resp, perr := c.do(ctx, http.MethodPut, c.blobURL(key, q), data, map[string]string{"Content-MD5": base64.StdEncoding.EncodeToString(sum[:])})
+		if perr != nil {
+			return "", perr
+		}
+		if resp.StatusCode/100 != 2 {
+			err := errorOf("put block of "+key, resp)
+			resp.Body.Close()
+			return "", err
+		}
+		resp.Body.Close()
+		ids = append(ids, id)
 	}
 	if read != size {
 		return "", fmt.Errorf("put %s: read %d bytes, not %d", key, read, size)

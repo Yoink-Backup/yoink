@@ -11,6 +11,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
+	"io"
 	"math/big"
 	"net"
 	"net/http"
@@ -21,6 +23,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/azblob"
@@ -184,4 +187,24 @@ func certificate(t *testing.T) (string, *x509.CertPool) {
 	pool := x509.NewCertPool()
 	pool.AppendCertsFromPEM(certPEM)
 	return dir, pool
+}
+
+func TestStreamFailsWhenSourceEndsUnexpectedly(t *testing.T) {
+	committed := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("comp") == "blocklist" {
+			committed <- struct{}{}
+		}
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+	c, err := azblob.New(azblob.Config{Endpoint: srv.URL + "/" + devAccount, Container: "repository", AccountKey: true, Key: store.Credentials{AccessKey: devAccount, SecretKey: accountKey(t)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := io.MultiReader(strings.NewReader("part"), iotest.ErrReader(io.ErrUnexpectedEOF))
+	_, err = c.PutStream(t.Context(), "copy", src, 4, store.Checksum([]byte("part")), true)
+	if !errors.Is(err, io.ErrUnexpectedEOF) || len(committed) != 0 {
+		t.Fatalf("upload after unexpected EOF: %v, want the source error and no commit", err)
+	}
 }
