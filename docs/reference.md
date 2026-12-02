@@ -1212,13 +1212,14 @@ spec:
     - apiVersion: stores.example.com/v1
       kind: Database
       resourceIDFrom: status.instanceId # where the store names its resource at the provider
+      resourceIDPattern: '^[a-z0-9-]+/(.+)$'   # optional: the one group is the resource, as the points name it
       notOwnerWhen: {path: spec.observeOnly, equals: "true"}   # a store that only reads another's database
   dataSetName: {suffix: -snapshots}
 ```
 
 | Part | What it does |
 | --- | --- |
-| Enrollment | Reads each store the policy selects and registers one External DataSet per resource, `<store><suffix>` in the store's namespace, as the store's child. The DataSet carries the label `yoink-backup.org/external-point-policy` and the annotation `yoink-backup.org/external-resource`, which follows the store. A store that names no resource yet gets its DataSet once it does; a store marked by `notOwnerWhen` gets none; of two stores that own one resource, the first by name has the DataSet. Enrollment never deletes a DataSet |
+| Enrollment | Reads each store the policy selects and registers one External DataSet per resource, `<store><suffix>` in the store's namespace, as the store's child. The DataSet carries the label `yoink-backup.org/external-point-policy` and the annotation `yoink-backup.org/external-resource`, which follows the store. With `resourceIDPattern`, an RE2 with exactly one capture group, the group's match within the value at `resourceIDFrom` is the resource, for a store that names it with more than the points do (such as `<region>/<id>`); a value it does not match names no resource yet, and a pattern that does not compile or has other than one group fails the policy. A store that names no resource yet gets its DataSet once it does; a store marked by `notOwnerWhen` gets none; of two stores that own one resource, the first by name has the DataSet. Enrollment never deletes a DataSet |
 | Coordinator | Runs one Job per policy and poll in the namespace for external points (`--external-points-namespace`, the chart's `externalPoints.namespace`): each list step in its runtime's image by digest, started by the platform's program, with the policy's credential as its environment. The last container holds no credential, maps the files to points and prints the listing, which the coordinator reads from its log. A Job stays for an hour after it ended, with its steps' logs |
 | Status | Each DataSet's `status.external`: `resource` (`id`, `location`), `points`, `newest`, `oldest`, `storedBytes`, `schedule` (`every`, `retention`, `disabled`), `removedEarly`, `lastListed` and `listError`. Only points that are ready count. The policy's status holds `lastListed`, `points` and `listError`. The whole listing is one ConfigMap per policy in the journal, rewritten only when its points change |
 | Age reader | Serves `yoink_newest_timestamp_seconds` and `yoink_interval_seconds` (the provider's schedule) for each listed DataSet with `dataset` `<namespace>/<name>` and `location` the points' location, so the alert that judges every data set's age judges these too |

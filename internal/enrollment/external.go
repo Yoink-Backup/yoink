@@ -3,6 +3,7 @@ package enrollment
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -39,6 +40,7 @@ type externalPolicy struct {
 		Scope                string `json:"scope"`
 		LabelSelector        string `json:"labelSelector"`
 		ResourceIDFrom       string `json:"resourceIDFrom"`
+		ResourceIDPattern    string `json:"resourceIDPattern"`
 		DataSetNamespace     string `json:"dataSetNamespace"`
 		DataSetNamespaceFrom string `json:"dataSetNamespaceFrom"`
 		NotOwnerWhen         *struct {
@@ -78,6 +80,34 @@ func field(obj map[string]any, path string) string {
 		return fmt.Sprint(s)
 	}
 	return ""
+}
+
+// resourceIDPattern compiles a subject's resourceIDPattern: an RE2 with exactly one capture group, nil when unset.
+func resourceIDPattern(pattern string) (*regexp.Regexp, error) {
+	if pattern == "" {
+		return nil, nil
+	}
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil, fmt.Errorf("its resourceIDPattern %q does not compile: %w", pattern, err)
+	}
+	if re.NumSubexp() != 1 {
+		return nil, fmt.Errorf("its resourceIDPattern %q has %d capture groups, not exactly one capture group", pattern, re.NumSubexp())
+	}
+	return re, nil
+}
+
+// resourceID is the resource a store's field names: the field itself, or the match of the pattern's one group, ""
+// when the field does not match.
+func resourceID(value string, re *regexp.Regexp) string {
+	if re == nil || value == "" {
+		return value
+	}
+	m := re.FindStringSubmatch(value)
+	if m == nil {
+		return ""
+	}
+	return m[1]
 }
 
 // ReconcileExternal registers one External DataSet per resource the stores of each ExternalPointPolicy name: the
@@ -132,9 +162,15 @@ func (c Controller) reconcileExternalPolicy(ctx context.Context, policy *unstruc
 	if suffix == "" {
 		suffix = DefaultExternalSuffix
 	}
+	patterns := make([]*regexp.Regexp, len(p.Subjects))
+	for i, s := range p.Subjects {
+		if patterns[i], err = resourceIDPattern(s.ResourceIDPattern); err != nil {
+			return nil, fmt.Errorf("%s %s: %w", s.APIVersion, s.Kind, err)
+		}
+	}
 	var results []Result
 	owners := map[string]string{} // resource => the store that has its DataSet
-	for _, s := range p.Subjects {
+	for si, s := range p.Subjects {
 		if !slices.ContainsFunc(recipe.SubjectTypes, func(t subject) bool { return t.APIVersion == s.APIVersion && t.Kind == s.Kind }) {
 			return results, fmt.Errorf("its procedure %s does not accept %s %s", p.ProcedureRef.Name, s.APIVersion, s.Kind)
 		}
@@ -179,7 +215,7 @@ func (c Controller) reconcileExternalPolicy(ctx context.Context, policy *unstruc
 				return Result{Namespace: namespace, Name: store.GetName() + suffix, State: state, SubjectAPIVersion: s.APIVersion, SubjectKind: s.Kind,
 					SubjectName: store.GetName(), Policy: policy.GetName()}
 			}
-			id := field(store.Object, s.ResourceIDFrom)
+			id := resourceID(field(store.Object, s.ResourceIDFrom), patterns[si])
 			switch {
 			case s.NotOwnerWhen != nil && field(store.Object, s.NotOwnerWhen.Path) == s.NotOwnerWhen.Equals:
 				results = append(results, result(ExternalNotOwner))

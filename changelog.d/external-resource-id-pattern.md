@@ -1,0 +1,1 @@
+- An ExternalPointPolicy's subject may take its resource out of the store's field with `resourceIDPattern`, a regular expression with one capture group, for stores that name their resource with more than the points do.

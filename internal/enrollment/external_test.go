@@ -241,3 +241,50 @@ func TestAnExternalDataSetRestoresWhenItsPolicyAndProcedureSayHow(t *testing.T) 
 		})
 	}
 }
+
+// A store may name its resource with more than the points do, such as "<region>/<id>" where the points name the bare
+// ID: resourceIDPattern's one group is the resource. A store whose field does not match names no resource yet, and a
+// pattern that does not compile or has other than one group fails the policy, which then registers nothing.
+func TestAnExternalPointPolicysResourceIDPatternTakesTheResourceFromTheStoresField(t *testing.T) {
+	ctx := t.Context()
+	setPattern := func(t *testing.T, platform *dynamicfake.FakeDynamicClient, pattern string) {
+		t.Helper()
+		p, _ := platform.Resource(externalPolicies).Get(ctx, "snapshots", metav1.GetOptions{})
+		subjects, _, _ := unstructured.NestedSlice(p.Object, "spec", "subjects")
+		subjects[0].(map[string]any)["resourceIDPattern"] = pattern
+		_ = unstructured.SetNestedSlice(p.Object, subjects, "spec", "subjects")
+		if _, err := platform.Resource(externalPolicies).Update(ctx, p, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, platform := externalEnv(t, widget("shop", "orders", "region-a/db-1", nil), widget("shop", "carts", "db-2", nil))
+	setPattern(t, platform, `^[a-z0-9-]+/([0-9a-z-]+)$`)
+	results, err := as(c, runnerAPI).ReconcileExternal(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := states(results), "shop/carts-snapshots=ResourceUnknown shop/orders-snapshots=Observed"; got != want {
+		t.Fatalf("%s\nwant %s", got, want)
+	}
+	ds, err := platform.Resource(sets).Namespace("shop").Get(ctx, "orders-snapshots", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ds.GetAnnotations()[AnnotationExternalResource]; got != "db-1" {
+		t.Fatalf("the DataSet names %q", got)
+	}
+	for pattern, refusal := range map[string]string{
+		`^([a-z`:              "does not compile",
+		`^[a-z0-9-]+/[a-z]+$`: "exactly one capture group",
+		`^([a-z]+)/([a-z]+)$`: "exactly one capture group",
+	} {
+		c, platform := externalEnv(t, widget("shop", "orders", "region-a/db-1", nil))
+		setPattern(t, platform, pattern)
+		if _, err := as(c, runnerAPI).ReconcileExternal(ctx); err == nil || !strings.Contains(err.Error(), refusal) || !strings.Contains(err.Error(), "resourceIDPattern") {
+			t.Fatalf("pattern %q: %v", pattern, err)
+		}
+		if list, _ := platform.Resource(sets).List(ctx, metav1.ListOptions{}); len(list.Items) != 0 {
+			t.Fatalf("pattern %q registered %d DataSets", pattern, len(list.Items))
+		}
+	}
+}
