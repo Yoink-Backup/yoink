@@ -411,6 +411,15 @@ spec:
 		"a close without a restore": {strings.Split(mapping, "    copy:")[0] + `  actions:
     list: [{exec: [cli, snapshot, list], stdout: {file: /work/snapshots.json}}]
 ` + closing, "names the copy it makes"},
+		"run secrets": {strings.Replace(mapping, "    verifyBinding:", "    runSecrets: [password, token2]\n    verifyBinding:", 1) + actions, ""},
+		"run secrets without a restore": {`  externalPoints:
+    points: {from: snapshots.json, id: id, resource: instance_id, createdAt: created_at}
+    runSecrets: [password]
+  actions:
+    list: [{exec: [cli, snapshot, list], stdout: {file: /work/snapshots.json}}]
+`, "Run secrets come only with a restore"},
+		"a release step that names a run secret": {strings.Replace(mapping, "    verifyBinding:", "    runSecrets: [password]\n    verifyBinding:", 1) +
+			strings.Replace(actions, `{exec: [cli, instance, delete, "$(copy.id)"]}`, `{exec: [cli, instance, delete, "$(copy.id)"], env: {P: "$(run.password)"}}`, 1), "no list, inspect or release step names one"},
 		"copies of a file no list step writes": {strings.Replace(mapping, "    copy:", "    copies: {from: instances.json, id: id, name: name}\n    copy:", 1) + actions, "externalPoints.copies reads a file"},
 		"a bound verify step without a grant":  {strings.Split(mapping, "    verifyBinding:")[0] + actions, "binds the store"},
 	} {

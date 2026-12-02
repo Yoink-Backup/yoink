@@ -159,6 +159,16 @@ func guard(j *externalJob, run externalRun, location, copyName string, base exte
 	}
 }
 
+// runKeeps are the run secrets a restore, verify or close step's own program fills: $(run.<name>) of each the
+// procedure declares.
+func runKeeps(run externalRun) []string {
+	var keep []string
+	for _, name := range run.proc.ExternalPoints.RunSecrets {
+		keep = append(keep, "run."+name)
+	}
+	return keep
+}
+
 // restoreKeeps are the values of the copy a restore step's own program fills: $(copy.id) and the outputs of the
 // copy's state.
 func restoreKeeps(m *externalpoints.CopyMapping) []string {
@@ -254,7 +264,7 @@ func (r *Runner) reconcileExternal(ctx context.Context, restore, ds *unstructure
 			x.Point = &restoreExternalPoint{ID: point.ID, Created: stamp(point.Created), Location: point.Location}
 			setStep(&status, "list", api.Succeeded, fmt.Sprintf("point %s of %s is listed and ready", point.ID, stamp(point.Created)), r.Now())
 			// the point's further values are needed once, for the restore steps' plan
-			if cause = r.startExternalRestore(ctx, &status, run, point, job("restore"), labels("restore")); cause == nil {
+			if cause = r.startExternalRestore(ctx, &status, run, restore, point, job("restore"), labels("restore")); cause == nil {
 				return r.saveExternal(ctx, restore, spec, status)
 			}
 		}
@@ -323,7 +333,7 @@ func (r *Runner) reconcileExternal(ctx context.Context, restore, ds *unstructure
 			setStep(&status, "verify", api.Succeeded, "the procedure declares no verify steps: the copy was made, nothing read it", r.Now())
 		} else {
 			name := job("verify")
-			built, state, err := r.externalJob(ctx, &status, "verify", name, func() (*batch.Job, error) { return r.verifyJob(ctx, run, x, name, labels("verify")) })
+			built, state, err := r.externalJob(ctx, &status, "verify", name, func() (*batch.Job, error) { return r.verifyJob(ctx, run, x, uid, name, labels("verify")) })
 			switch {
 			case err != nil && classOf(err, "") == failure.InvalidDeclaration:
 				cause = failStep(&status, "verify", failure.InvalidDeclaration, err, r.Now())
@@ -512,14 +522,18 @@ func (r *Runner) closeExternal(ctx context.Context, status *restoreStatus, run e
 	scalars := copyScalars(run.spec.Source, *x.Copy)
 	scalars["point.location"] = x.Point.Location
 	_, job, err := r.externalJob(ctx, status, "close", name, func() (*batch.Job, error) {
+		if err := r.runSecretsKept(ctx, uid, run.proc.Actions.Close); err != nil {
+			return nil, err
+		}
 		base := externalpoints.ActionPlan{CopyName: x.Copy.Name, CopyID: x.Copy.ID}
 		j := externalJob{
 			Name: name, Action: externalpoints.ActionClose, Steps: run.proc.Actions.Close, Runtime: run.proc.RuntimeRef,
 			Labels:     map[string]string{api.Key(labelExternalRestore): run.policy.GetName(), api.Key("run"): uid, api.Key("component"): "external-close"},
 			Credential: run.spec.Credentials.RestoreSecretRef.Name, Command: "external-step",
 			Plan: func(i int, step externalStep) (any, error) {
-				return actionPlan(externalpoints.ActionClose, i, step, scalars, base)
+				return actionPlan(externalpoints.ActionClose, i, step, scalars, base, runKeeps(run)...)
 			},
+			StepEnv:       func(step externalStep) []core.EnvVar { return runSecretEnv(uid, step) },
 			ReportCommand: "external-report", Report: externalpoints.ReportPlan{State: state, CopyName: x.Copy.Name, CopyID: x.Copy.ID},
 		}
 		guard(&j, run, x.Point.Location, x.Copy.Name, base)
@@ -720,6 +734,8 @@ func actionPlan(action string, i int, step externalStep, scalars map[string]stri
 		}
 		plan.Env[k] = v
 	}
+	// only a step whose action keeps $(run.<name>) for its program gets here naming one
+	plan.RunSecrets = externalpoints.NamesRunSecrets(step.Exec, step.Env)
 	return plan, nil
 }
 
@@ -743,7 +759,7 @@ func copyScalars(source map[string]string, c externalpoints.Copy) map[string]str
 
 // startExternalRestore starts the restore Job for the listed point, unless the policy's restore credential is missing
 // or older than the policy lets it grow: a credential that could delete a store is meant to be minted for the run.
-func (r *Runner) startExternalRestore(ctx context.Context, status *restoreStatus, run externalRun, point externalpoints.Point, name string, labels map[string]string) error {
+func (r *Runner) startExternalRestore(ctx context.Context, status *restoreStatus, run externalRun, restore *unstructured.Unstructured, point externalpoints.Point, name string, labels map[string]string) error {
 	l, x := r.External, status.External
 	age, err := l.credentialAge(ctx, run.spec)
 	if err != nil {
@@ -754,6 +770,15 @@ func (r *Runner) startExternalRestore(ctx context.Context, status *restoreStatus
 			"it is meant to be minted for each run", run.spec.Credentials.RestoreSecretRef.Name, age.Round(time.Minute), limit), r.Now())
 	}
 	x.CredentialAgeSeconds = int64(age / time.Second)
+	if err := r.mintRunSecrets(ctx, run, restore); err != nil {
+		if classOf(err, "") == failure.InvalidDeclaration {
+			return failStep(status, "restore", failure.InvalidDeclaration, err, r.Now())
+		}
+		// the next pass lists again and mints them
+		status.External.Point = nil
+		return nil
+	}
+	uid := string(restore.GetUID())
 	scalars := sourceScalars(run.spec.Source)
 	scalars["point.id"], scalars["point.location"], scalars["resource.id"], scalars["copy.name"] = point.ID, point.Location, run.resource, x.CopyName
 	for k, v := range point.Outputs {
@@ -766,8 +791,9 @@ func (r *Runner) startExternalRestore(ctx context.Context, status *restoreStatus
 			Name: name, Labels: labels, Action: externalpoints.ActionRestore, Steps: run.proc.Actions.Restore, Runtime: run.proc.RuntimeRef,
 			Credential: run.spec.Credentials.RestoreSecretRef.Name, Command: "external-step",
 			Plan: func(i int, step externalStep) (any, error) {
-				return actionPlan(externalpoints.ActionRestore, i, step, scalars, base, restoreKeeps(run.proc.ExternalPoints.Copy)...)
+				return actionPlan(externalpoints.ActionRestore, i, step, scalars, base, append(restoreKeeps(run.proc.ExternalPoints.Copy), runKeeps(run)...)...)
 			},
+			StepEnv: func(step externalStep) []core.EnvVar { return runSecretEnv(uid, step) },
 			// every step is ended after its own time, within the Job's, so a step that hangs still leaves a report
 			ReportCommand: "external-report", Report: externalpoints.ReportPlan{Copy: run.proc.ExternalPoints.Copy, CopyName: x.CopyName},
 		}
@@ -824,7 +850,7 @@ func secretChanged(secret *core.Secret) time.Time {
 
 // verifyJob is the Job of the verify steps: without any credential of the points' maker, and for a step that binds
 // the store with the store's own credential as the binding's format places it.
-func (r *Runner) verifyJob(ctx context.Context, run externalRun, x *restoreExternal, name string, labels map[string]string) (*batch.Job, error) {
+func (r *Runner) verifyJob(ctx context.Context, run externalRun, x *restoreExternal, uid, name string, labels map[string]string) (*batch.Job, error) {
 	l := r.External
 	scalars := copyScalars(run.spec.Source, *x.Copy)
 	var format Format
@@ -834,6 +860,9 @@ func (r *Runner) verifyJob(ctx context.Context, run externalRun, x *restoreExter
 			return nil, err
 		}
 	}
+	if err := r.runSecretsKept(ctx, uid, run.proc.Actions.Verify); err != nil {
+		return nil, err
+	}
 	no := false
 	return l.job(ctx, externalJob{
 		Name: name, Labels: labels, Action: externalpoints.ActionVerify, Steps: run.proc.Actions.Verify, Runtime: run.proc.RuntimeRef, Command: "external-step",
@@ -841,13 +870,13 @@ func (r *Runner) verifyJob(ctx context.Context, run externalRun, x *restoreExter
 			if step.Bind != "" && step.Bind != "store" {
 				return nil, fmt.Errorf("verify step %d binds %s: a verify step of external points binds the store alone", i+1, step.Bind)
 			}
-			return actionPlan(externalpoints.ActionVerify, i, step, scalars, externalpoints.ActionPlan{CopyName: x.Copy.Name, CopyID: x.Copy.ID})
+			return actionPlan(externalpoints.ActionVerify, i, step, scalars, externalpoints.ActionPlan{CopyName: x.Copy.Name, CopyID: x.Copy.ID}, runKeeps(run)...)
 		},
 		StepEnv: func(step externalStep) []core.EnvVar {
+			env := runSecretEnv(uid, step)
 			if step.Bind == "" {
-				return nil
+				return env
 			}
-			var env []core.EnvVar
 			for _, variable := range slices.Sorted(maps.Keys(format.Env)) {
 				env = append(env, core.EnvVar{Name: variable, ValueFrom: &core.EnvVarSource{SecretKeyRef: &core.SecretKeySelector{
 					LocalObjectReference: core.LocalObjectReference{Name: name + "-grant"}, Key: format.Env[variable], Optional: &no}}})
@@ -1052,6 +1081,12 @@ func (r *Runner) endExternal(ctx context.Context, restore *unstructured.Unstruct
 	if cause != nil && left != "" {
 		if c := meta.FindStatusCondition(status.Conditions, Succeeded); c != nil && !strings.Contains(c.Message, strings.TrimSpace(left)) {
 			c.Message = clip(c.Message + left)
+		}
+	}
+	// the run secrets go with the run: nothing reads them after its last step
+	if r.External != nil {
+		if err := r.dropRunSecrets(ctx, string(restore.GetUID())); err != nil {
+			return err
 		}
 	}
 	// the copy's entry and the record first: a Restore that says it ended has both in the journal

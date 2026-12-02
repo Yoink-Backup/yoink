@@ -1294,14 +1294,15 @@ spec:
       name: name                        # only names that start with yoink-copy- are read
       public: {items: endpoints, path: load_balancer}
     verifyBinding: {grantRef: <store-reader>, configRef: <store-env>}
+    runSecrets: [<name>]                # optional: fresh random values per Restore, $(run.<name>)
 ```
 
 | Action | Runs with | Reads |
 | --- | --- | --- |
-| `restore` | The policy's restore credential (`credentials.restoreSecretRef`) | `$(point.id)`, `$(point.location)`, `$(point.outputs.<name>)`, `$(resource.id)`, `$(copy.name)`, `$(source.<name>)`; after the step that writes the copy's file, `$(copy.id)`; and after a step that writes the file of `copy.state`, `$(copy.outputs.<name>)` as that file stands right before the step |
-| `verify` | No credential of the points' maker; a step with `bind: store` gets the store's own, through `verifyBinding` | `$(copy.id)`, `$(copy.name)`, `$(copy.outputs.<name>)`, `$(source.<name>)` |
+| `restore` | The policy's restore credential (`credentials.restoreSecretRef`) | `$(point.id)`, `$(point.location)`, `$(point.outputs.<name>)`, `$(resource.id)`, `$(copy.name)`, `$(source.<name>)`; after the step that writes the copy's file, `$(copy.id)`; and after a step that writes the file of `copy.state`, `$(copy.outputs.<name>)` as that file stands right before the step; `$(run.<name>)` |
+| `verify` | No credential of the points' maker; a step with `bind: store` gets the store's own, through `verifyBinding` | `$(copy.id)`, `$(copy.name)`, `$(copy.outputs.<name>)`, `$(source.<name>)`, `$(run.<name>)` |
 | `release` | The policy's restore credential | `$(copy.id)`, `$(copy.name)`, `$(copy.outputs.<name>)`, `$(point.location)`, `$(source.<name>)` |
-| `close` | The policy's restore credential | What a release step reads |
+| `close` | The policy's restore credential | What a release step reads, and `$(run.<name>)` |
 | `inspect` | The policy's restore credential | `$(copy.id)`, `$(copy.name)`, `$(point.location)`, `$(source.<name>)` |
 
 The steps are commands of the tool's own image like list steps: `exec`, `env`, `resources`, `runtimeRef`,
@@ -1332,6 +1333,25 @@ it one way only:
   that output into the file of `copy.state` fails without calling its tool.
 - **A failed restore still reports.** A restore step that fails keeps the later ones from running, and the Job's last
   container reports the copy made so far, so it is released.
+
+`externalPoints.runSecrets` names values that exist only for one Restore. Before its restore steps, the coordinator
+mints one fresh random value per name (32 URL-safe characters) into a Secret of the namespace for external points,
+`yoink-run-<the Restore's UID, 12 hex digits>`, labelled `yoink-backup.org/component: external-run-secrets` and
+`yoink-backup.org/run: <uid>`. A restore, verify or close step that names `$(run.<name>)` in its arguments or
+environment gets the value as a variable of its container from that Secret, and the step's own program fills it in:
+the plan in the Job holds only the placeholder, and the tool does not inherit the variable. List, inspect and release
+steps never get one. The program replaces every value with `[redacted]` in the tool's output and standard error and
+in its own messages, so the values stand in no Restore status, record, journal entry, event, step message or kept
+log. The Secret is deleted when the Restore ends, after its release or close, and a leftover one of a Restore that
+ended or was deleted goes on the coordinator's next pass.
+
+Use a run secret where the copy needs a credential the live store must not hand out: a restore step sets a one-off
+password on the copy's admin user, and the verify step connects to the copy with it, so verifying needs no
+credential of the live store.
+
+!!! note
+    A tool that writes a value in another form, such as encoded or split, is not redacted. Prefer the tool's options
+    that read a password from an environment variable over one in its arguments.
 
 The copy counts as reachable publicly until a restore step's output shows that `state.public` does not hold. The
 report carries when the step that made the copy started and when the step that showed it private ended: the time

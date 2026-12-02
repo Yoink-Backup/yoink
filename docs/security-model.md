@@ -121,7 +121,9 @@ credential that could delete a live store. Seven things bound it:
 - **A lost copy is looked for.** A copy its restore steps did not report is found by its name in the list action's
   output, where the procedure declares how that shows copies. Without that declaration the platform cannot find it:
   the data set warns until a person removes the copy at the provider and confirms it.
-- **The store's credential stays scoped.** Verify gets exactly the granted keys, in a Secret its Job owns.
+- **The store's credential stays scoped.** Verify gets exactly the granted keys, in a Secret its Job owns. A
+  credential the restore steps set on the copy itself is a run secret: random per Restore, given only to the restore,
+  verify and close steps that name it, redacted from what they write, and deleted when the Restore ends.
 
 The copy's isolation is its provider's, which the record states (`isolation: provider`).
 

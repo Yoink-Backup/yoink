@@ -19,10 +19,12 @@ import (
 // an existing one as started, so a pruned one would start its slot again.
 const History = 3
 
-// CollectJournal deletes the journal's catalogs, approvals and tickets whose Backup or Restore no longer exists. Kubernetes
-// cannot garbage-collect them by owner, since a Backup lives in another namespace.
+// CollectJournal deletes the journal's catalogs, approvals and tickets whose Backup or Restore no longer exists, and the
+// run secrets of the Restores of external points that do not run. Kubernetes cannot garbage-collect them by owner,
+// since a Backup or Restore lives in another namespace.
 func (r *Runner) CollectJournal(ctx context.Context) error {
 	live := map[string]bool{}
+	var running []string // the Restores that have not ended
 	for _, kind := range []schema.GroupVersionResource{Backups, Restores} {
 		runs, err := r.Platform.Resource(kind).List(ctx, metav1.ListOptions{})
 		if err != nil {
@@ -30,6 +32,9 @@ func (r *Runner) CollectJournal(ctx context.Context) error {
 		}
 		for _, b := range runs.Items {
 			live[string(b.GetUID())] = true
+			if phase, _, _ := unstructured.NestedString(b.Object, "status", "phase"); kind == Restores && !terminal(phase) {
+				running = append(running, string(b.GetUID()))
+			}
 		}
 	}
 	selector := metav1.ListOptions{LabelSelector: api.Key("run")}
@@ -52,6 +57,7 @@ func (r *Runner) CollectJournal(ctx context.Context) error {
 			errs = append(errs, ignoreGone(r.Kube.CoordinationV1().Leases(r.Journal).Delete(ctx, l.Name, metav1.DeleteOptions{})))
 		}
 	}
+	errs = append(errs, r.collectRunSecrets(ctx, running))
 	return errors.Join(errs...)
 }
 

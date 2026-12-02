@@ -33,25 +33,37 @@ func RunStep(ctx context.Context, plan StepPlan, work string, stderr io.Writer) 
 	if plan.Stdout == "" {
 		return errors.New("the list step names no file for its output")
 	}
-	return runTool(ctx, plan, work, io.Discard, stderr, false)
+	return runTool(ctx, plan, work, io.Discard, stderr, toolOptions{})
+}
+
+// toolOptions are how a step runs its tool beyond its plan: whether its file may be replaced, and the values that
+// never reach anything the tool writes.
+type toolOptions struct {
+	replace bool
+	secrets []string
 }
 
 // runTool runs a step's tool. Its standard output becomes the plan's file under work, whole and only when the tool
-// succeeded, replacing a file only when replace says so; without a file it goes to stdout. The tool's standard error
-// goes to stderr.
-func runTool(ctx context.Context, plan StepPlan, work string, stdout, stderr io.Writer, replace bool) error {
+// succeeded, replacing a file only when the options say so; without a file it goes to stdout. The tool's standard
+// error goes to stderr. The options' secrets are redacted from both, and the tool never inherits a run secret's
+// variable.
+func runTool(ctx context.Context, plan StepPlan, work string, stdout, stderr io.Writer, opts toolOptions) error {
 	if len(plan.Exec) == 0 || plan.Exec[0] == "" {
 		return errors.New("the step names no command")
 	}
 	cmd := exec.CommandContext(ctx, plan.Exec[0], plan.Exec[1:]...)
-	cmd.Env = os.Environ()
-	for k, v := range plan.Env {
-		cmd.Env = append(cmd.Env, k+"="+v)
-	}
-	cmd.Stderr = stderr
+	cmd.Env = toolEnv(plan.Env)
+	errs := Redactor(stderr, opts.secrets)
+	defer errs.Flush()
+	cmd.Stderr = errs
 	if plan.Stdout == "" {
-		cmd.Stdout = stdout
-		if err := cmd.Run(); err != nil {
+		out := Redactor(stdout, opts.secrets)
+		cmd.Stdout = out
+		err := cmd.Run()
+		if ferr := out.Flush(); err == nil {
+			err = ferr
+		}
+		if err != nil {
 			return fmt.Errorf("%s: %w", plan.Exec[0], err)
 		}
 		return nil
@@ -61,7 +73,7 @@ func runTool(ctx context.Context, plan StepPlan, work string, stdout, stderr io.
 		return err
 	}
 	target := filepath.Join(work, name)
-	if _, err := os.Lstat(target); err == nil && !replace {
+	if _, err := os.Lstat(target); err == nil && !opts.replace {
 		return fmt.Errorf("%s exists already", plan.Stdout)
 	}
 	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
@@ -74,8 +86,13 @@ func runTool(ctx context.Context, plan StepPlan, work string, stdout, stderr io.
 	defer os.Remove(tmp.Name())
 	defer tmp.Close()
 	out := &limited{w: tmp, left: MaxOutput}
-	cmd.Stdout = out
-	if err := cmd.Run(); err != nil {
+	redacted := Redactor(out, opts.secrets)
+	cmd.Stdout = redacted
+	err = cmd.Run()
+	if err == nil {
+		err = redacted.Flush()
+	}
+	if err != nil {
 		if out.over {
 			return fmt.Errorf("%s printed more than %d bytes", plan.Exec[0], MaxOutput)
 		}

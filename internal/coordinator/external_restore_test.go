@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	dynfake "k8s.io/client-go/dynamic/fake"
+	kt "k8s.io/client-go/testing"
 )
 
 // restorableProcedure is the snapshots procedure with restore, verify and release actions: the fake provider's.
@@ -88,7 +90,7 @@ func newCopyRestoreEnv(t *testing.T, mode string, change func(spec map[string]an
 	e := newListEnv(t)
 	e.platform = dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
 		BoundSets: "DataSetList", Policies: "ExternalPointPolicyList", ClusterProcedures: "ClusterBackupProcedureList", Runtimes: "ClusterBackupRuntimeList",
-		Restores: "RestoreList", Grants: "ClusterBackupGrantList", Formats: "ClusterBindingFormatList",
+		Restores: "RestoreList", Grants: "ClusterBackupGrantList", Formats: "ClusterBindingFormatList", Backups: "BackupList",
 	}, policy, restorableProcedure(change), providerRuntime(), snapshotSet("orders-snapshots", "instance-1"), restore, grant, format)
 	e.lister.Platform = coordinatorAPI.Dynamic(e.platform)
 	for _, s := range []*core.Secret{
@@ -735,5 +737,166 @@ func TestARestoreStepMayNameTheCopysDeclaredOutputs(t *testing.T) {
 	e.listed()
 	if st := e.move(); st.Phase != api.Failed || !strings.Contains(st.cause(), "$(copy.outputs.port)") {
 		t.Fatalf("status: %s %q", st.Phase, st.cause())
+	}
+}
+
+// runSecrets gives the fake provider's procedure a run secret: a restore step sets it as the copy's admin password,
+// and the verify step reads the copy with it.
+func runSecrets(spec map[string]any) {
+	spec["externalPoints"].(map[string]any)["runSecrets"] = []any{"password"}
+	actions := spec["actions"].(map[string]any)
+	restore := actions["restore"].([]any)
+	actions["restore"] = append(restore[:2:2], map[string]any{"exec": []any{"cli", "user", "update", "$(copy.id)", "admin", "--password=$(run.password)"}}, restore[2])
+	verify := actions["verify"].([]any)[0].(map[string]any)
+	verify["env"].(map[string]any)["PGPASSWORD"] = "$(run.password)"
+}
+
+// envFrom are a container's variables that come from a Secret's key, as name=secret/key.
+func envFrom(c core.Container) []string {
+	var out []string
+	for _, e := range c.Env {
+		if e.ValueFrom != nil && e.ValueFrom.SecretKeyRef != nil {
+			out = append(out, e.Name+"="+e.ValueFrom.SecretKeyRef.Name+"/"+e.ValueFrom.SecretKeyRef.Key)
+		}
+	}
+	return out
+}
+
+// A procedure's run secrets are minted fresh for each Restore, before its restore Job, in one Secret of the namespace
+// for external points. Only the restore and verify steps that name one get it, from that Secret: neither their plans
+// nor the Jobs, the Restore, the DataSet or the journal ever hold the value, and the release never gets it. The
+// Secret goes when the Restore ends.
+func TestARestoresRunSecretsReachOnlyTheStepsThatNameThemAndGoWhenItEnds(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeDrill, runSecrets)
+	e.move()
+	e.listed()
+	e.move()
+	name := "yoink-run-0a1b2c3d4e5f"
+	secret, err := e.kube.CoreV1().Secrets(listNamespace).Get(t.Context(), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("the run's secrets: %v", err)
+	}
+	value := string(secret.Data["password"])
+	if len(secret.Data) != 1 || len(value) != 32 || strings.Trim(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_") != "" ||
+		secret.Labels[api.Key("run")] != restoreUID || secret.Labels[api.Key("component")] != "external-run-secrets" {
+		t.Fatalf("the run's secrets: %+v", secret)
+	}
+	restore := e.job("restore")
+	steps := restore.Spec.Template.Spec.InitContainers[1:]
+	for _, c := range steps {
+		want := ""
+		if c.Name == "restore-3" {
+			want = "YOINK_RUN_PASSWORD=" + name + "/password"
+		}
+		if got := strings.Join(envFrom(c), " "); got != want {
+			t.Fatalf("%s gets %q, want %q", c.Name, got, want)
+		}
+	}
+	if p := plans(t, restore)[2]; strings.Join(p.Exec, " ") != "cli user update $(copy.id) admin --password=$(run.password)" || strings.Join(p.RunSecrets, ",") != "password" {
+		t.Fatalf("the restore step's plan: %+v", p)
+	}
+	e.end("restore", true, runReport(t, externalpoints.RunReport{Copy: e.privateCopy()}))
+	e.move()
+	verify := e.job("verify")
+	if got := envFrom(verify.Spec.Template.Spec.InitContainers[1]); !slices.Contains(got, "YOINK_RUN_PASSWORD="+name+"/password") {
+		t.Fatalf("the verify step gets %q", got)
+	}
+	e.end("verify", true, "")
+	e.move()
+	release := e.job("release-1")
+	for _, c := range release.Spec.Template.Spec.InitContainers {
+		if len(envFrom(c)) != 0 {
+			t.Fatalf("the release's %s gets %v", c.Name, envFrom(c))
+		}
+	}
+	e.end("release-1", true, "")
+	if st := e.move(); st.Phase != api.Succeeded {
+		t.Fatalf("status: %s %q", st.Phase, st.cause())
+	}
+	if _, err := e.kube.CoreV1().Secrets(listNamespace).Get(t.Context(), name, metav1.GetOptions{}); err == nil {
+		t.Fatal("the run's secrets outlived the Restore")
+	}
+	// the value is nowhere else
+	var written []any
+	for _, j := range e.jobs() {
+		written = append(written, j)
+	}
+	configMaps, _ := e.kube.CoreV1().ConfigMaps("").List(t.Context(), metav1.ListOptions{})
+	events, _ := e.kube.CoreV1().Events("").List(t.Context(), metav1.ListOptions{})
+	sets, _ := e.platform.Resource(BoundSets).List(t.Context(), metav1.ListOptions{})
+	written = append(written, e.restore().Object, configMaps, events, sets)
+	for _, cm := range configMaps.Items {
+		for _, b := range cm.BinaryData {
+			written = append(written, string(gunzipped(t, b)))
+		}
+	}
+	raw, _ := json.Marshal(written)
+	if strings.Contains(string(raw), value) {
+		t.Fatal("a run secret's value is written outside its Secret")
+	}
+}
+
+func gunzipped(t *testing.T, b []byte) []byte {
+	t.Helper()
+	r, err := gzip.NewReader(bytes.NewReader(b))
+	if err != nil {
+		return b
+	}
+	out, _ := io.ReadAll(r)
+	return out
+}
+
+// A release step that names a run secret is never given it: the release fails without a Job.
+func TestAReleaseThatNamesARunSecretNeverRuns(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeDrill, func(spec map[string]any) {
+		runSecrets(spec)
+		spec["actions"].(map[string]any)["release"] = []any{map[string]any{"exec": []any{"cli", "instance", "delete", "$(copy.id)", "--password=$(run.password)"}}}
+	})
+	e.move()
+	e.listed()
+	e.move()
+	e.end("restore", true, runReport(t, externalpoints.RunReport{Copy: e.privateCopy()}))
+	e.move()
+	e.end("verify", true, "")
+	st := e.move()
+	if !strings.Contains(st.External.Unreleased, "$(run.password)") || strings.Contains(strings.Join(e.jobNames(), " "), "release") {
+		t.Fatalf("status: %+v, Jobs %v", st.External, e.jobNames())
+	}
+}
+
+// The run secrets of a Restore that ended or was deleted without removing them go on a later pass; a running
+// Restore's stay.
+func TestLeftoverRunSecretsGoOnALaterPass(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeDrill, runSecrets)
+	e.move()
+	e.listed()
+	e.move() // the running Restore's secrets exist now
+	var selectors []string
+	e.kube.PrependReactor("delete-collection", "secrets", func(a kt.Action) (bool, kruntime.Object, error) {
+		d := a.(kt.DeleteCollectionAction)
+		if d.GetNamespace() == listNamespace {
+			selectors = append(selectors, d.GetListRestrictions().Labels.String())
+		}
+		return false, nil, nil
+	})
+	if err := e.runner.CollectJournal(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	want := api.Key("component") + "=external-run-secrets," + api.Key("run") + " notin (" + restoreUID + ")"
+	if len(selectors) != 1 || selectors[0] != want {
+		t.Fatalf("deleted %q, want %q", selectors, want)
+	}
+	// once the Restore ended, its secrets are no longer kept
+	obj := e.restore()
+	_ = unstructured.SetNestedField(obj.Object, api.Failed, "status", "phase")
+	if _, err := e.platform.Resource(Restores).Namespace("shop").UpdateStatus(t.Context(), obj, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	selectors = nil
+	if err := e.runner.CollectJournal(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if want := api.Key("component") + "=external-run-secrets"; len(selectors) != 1 || selectors[0] != want {
+		t.Fatalf("deleted %q, want %q", selectors, want)
 	}
 }
