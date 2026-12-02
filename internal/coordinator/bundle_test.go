@@ -111,6 +111,31 @@ func (e *bundleEnv) end(job batch.Job, succeeded bool, summary bundlestore.Summa
 	}
 }
 
+func TestPointImageRequirementsAreSortedAndUniqueForEachDataSet(t *testing.T) {
+	e := newBundleEnv(t)
+	backups := e.platform.Resource(Backups).Namespace("shop")
+	backup, err := backups.Get(t.Context(), "orders-1", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := map[string]any{"digest": toolDigest, "platform": "linux/amd64"}
+	last := map[string]any{"digest": strings.TrimSuffix(frozenImage, "=linux/amd64"), "platform": "linux/amd64"}
+	backup.Object["status"] = map[string]any{"phase": PhaseSucceeded, "runtimeImages": []any{last, first, last}}
+	if _, err := backups.Update(t.Context(), backup, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	second := object(g, "Backup", "shop", "billing-1", map[string]any{"dataSetRef": map[string]any{"name": "billing"}})
+	second.Object["status"] = map[string]any{"phase": PhaseSucceeded, "runtimeImages": []any{last}}
+	if _, err := backups.Create(t.Context(), second, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	byDataSet, all, err := e.bundler.pointImages(t.Context())
+	want := []string{toolDigest + "=linux/amd64", frozenImage}
+	if err != nil || !slices.Equal(byDataSet["shop/orders"], want) || !slices.Equal(byDataSet["shop/billing"], []string{frozenImage}) || !slices.Equal(all, want) {
+		t.Fatalf("pointImages = %v, %v, %v; want %v for the data set and cluster", byDataSet, all, err, want)
+	}
+}
+
 func TestTheBundleJobRunsTheProgramInTheToolImageWithTheRuntimesAndTheImagesPointsNeed(t *testing.T) {
 	e := newBundleEnv(t)
 	e.pass()

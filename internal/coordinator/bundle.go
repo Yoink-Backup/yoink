@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -267,11 +268,10 @@ func (b *Bundler) pointImages(ctx context.Context) (map[string][]string, []strin
 	if err != nil {
 		return nil, nil, err
 	}
-	byDataSet := map[string][]string{}
-	var required []string
+	pins := map[string]map[string]struct{}{}
 	for _, item := range list.Items {
 		var s RunStatus
-		if err := api.Decode(item.Object, &s, "status"); err != nil || s.Phase != PhaseSucceeded {
+		if err := api.Decode(item.Object, &s, "status"); err != nil || s.Phase != PhaseSucceeded || len(s.RuntimeImages) == 0 {
 			continue
 		}
 		var spec struct {
@@ -281,18 +281,20 @@ func (b *Bundler) pointImages(ctx context.Context) (map[string][]string, []strin
 		}
 		_ = api.Decode(item.Object, &spec, "spec")
 		key := item.GetNamespace() + "/" + spec.DataSetRef.Name
+		if pins[key] == nil {
+			pins[key] = map[string]struct{}{}
+		}
 		for _, image := range s.RuntimeImages {
-			r := image.Digest + "=" + image.Platform
-			if !slices.Contains(required, r) {
-				required = append(required, r)
-			}
-			if !slices.Contains(byDataSet[key], r) {
-				byDataSet[key] = append(byDataSet[key], r)
-			}
+			pins[key][image.Digest+"="+image.Platform] = struct{}{}
 		}
 	}
-	slices.Sort(required)
-	return byDataSet, required, nil
+	byDataSet := make(map[string][]string, len(pins))
+	required := map[string]struct{}{}
+	for key, images := range pins {
+		byDataSet[key] = slices.Sorted(maps.Keys(images))
+		maps.Copy(required, images)
+	}
+	return byDataSet, slices.Sorted(maps.Keys(required)), nil
 }
 
 // input lists the cluster's runtimes and digests what a bundle run depends on: every runtime's image (digest,
