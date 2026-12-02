@@ -296,9 +296,16 @@ spec:
                               maxLength: 253
                               pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
                               type: string
+                            key:
+                              description: Where an item holds the key a list step's
+                                file keeps its output by, such as its ID.
+                              maxLength: 253
+                              pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                              type: string
                             where:
                               description: Leaves out the items whose value at path
-                                is not equals, or is notEquals.
+                                is not equals, is notEquals, or does not start with
+                                prefix.
                               properties:
                                 equals:
                                   maxLength: 253
@@ -313,13 +320,16 @@ spec:
                                   maxLength: 253
                                   pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
                                   type: string
+                                prefix:
+                                  maxLength: 253
+                                  type: string
                               required:
                               - path
                               type: object
                               x-kubernetes-validations:
                               - message: Name the value an item's field must have,
-                                  or must not.
-                                rule: has(self.equals) || has(self.notEquals)
+                                  must not have, or must start with.
+                                rule: has(self.equals) || has(self.notEquals) || has(self.prefix)
                           required:
                           - as
                           - from
@@ -1100,6 +1110,66 @@ spec:
                           x-kubernetes-validations:
                           - message: A command requires a literal executable name.
                             rule: size(self[0]) > 0 && !self[0].contains('$(')
+                        forEach:
+                          description: |-
+                            Runs the step once per item of a list an earlier list step wrote; its file maps each item's key to what the tool
+                            printed for it, an empty object for no item.
+                          properties:
+                            as:
+                              description: 'The name the step reads an item by: $(each.<as>.<path>).'
+                              pattern: ^[a-z][a-z0-9]{0,30}$
+                              type: string
+                            from:
+                              description: The file; its top level is the list unless
+                                items names where it stands.
+                              maxLength: 506
+                              pattern: ^([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                              type: string
+                            items:
+                              description: |-
+                                ExternalPointsPath is where a field stands within one item of the tool's JSON: keys joined by dots. A key that is a
+                                number names the item at that position of a list, counted from 0.
+                              maxLength: 253
+                              pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                              type: string
+                            key:
+                              description: Where an item holds the key a list step's
+                                file keeps its output by, such as its ID.
+                              maxLength: 253
+                              pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                              type: string
+                            where:
+                              description: Leaves out the items whose value at path
+                                is not equals, is notEquals, or does not start with
+                                prefix.
+                              properties:
+                                equals:
+                                  maxLength: 253
+                                  type: string
+                                notEquals:
+                                  maxLength: 253
+                                  type: string
+                                path:
+                                  description: |-
+                                    ExternalPointsPath is where a field stands within one item of the tool's JSON: keys joined by dots. A key that is a
+                                    number names the item at that position of a list, counted from 0.
+                                  maxLength: 253
+                                  pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                                  type: string
+                                prefix:
+                                  maxLength: 253
+                                  type: string
+                              required:
+                              - path
+                              type: object
+                              x-kubernetes-validations:
+                              - message: Name the value an item's field must have,
+                                  must not have, or must start with.
+                                rule: has(self.equals) || has(self.notEquals) || has(self.prefix)
+                          required:
+                          - as
+                          - from
+                          type: object
                         resources:
                           description: |-
                             The container's size: limits of cpu and memory, both required, and optional requests within them. Without it,
@@ -1193,6 +1263,10 @@ spec:
                       - exec
                       - stdout
                       type: object
+                      x-kubernetes-validations:
+                      - message: A list step for each item of a list keeps each item's
+                          output by its key (forEach.key).
+                        rule: '!has(self.forEach) || has(self.forEach.key)'
                     maxItems: 16
                     minItems: 1
                     type: array
@@ -1582,9 +1656,16 @@ spec:
                               maxLength: 253
                               pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
                               type: string
+                            key:
+                              description: Where an item holds the key a list step's
+                                file keeps its output by, such as its ID.
+                              maxLength: 253
+                              pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                              type: string
                             where:
                               description: Leaves out the items whose value at path
-                                is not equals, or is notEquals.
+                                is not equals, is notEquals, or does not start with
+                                prefix.
                               properties:
                                 equals:
                                   maxLength: 253
@@ -1599,13 +1680,16 @@ spec:
                                   maxLength: 253
                                   pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
                                   type: string
+                                prefix:
+                                  maxLength: 253
+                                  type: string
                               required:
                               - path
                               type: object
                               x-kubernetes-validations:
                               - message: Name the value an item's field must have,
-                                  or must not.
-                                rule: has(self.equals) || has(self.notEquals)
+                                  must not have, or must start with.
+                                rule: has(self.equals) || has(self.notEquals) || has(self.prefix)
                           required:
                           - as
                           - from
@@ -2276,6 +2360,34 @@ spec:
                             type: string
                         required:
                         - path
+                        type: object
+                      restricted:
+                        description: |-
+                          Where a list step's file maps each copy's ID to its access list, as a list step for each listed copy writes it
+                          (forEach.key): a public copy whose list admits only the policy's copyAccess.allowedAddresses is restricted,
+                          one without a list there is not. The coordinator lists the copies every minute while one is not dealt with.
+                        properties:
+                          address:
+                            description: Where a rule holds the address or CIDR it
+                              admits.
+                            maxLength: 253
+                            pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                            type: string
+                          from:
+                            description: 'The file: an object of each copy''s ID to
+                              its access list document.'
+                            maxLength: 506
+                            pattern: ^([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                            type: string
+                          items:
+                            description: The list of rules within a copy's document;
+                              the document itself, a list, when unset.
+                            maxLength: 253
+                            pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                            type: string
+                        required:
+                        - address
+                        - from
                         type: object
                     required:
                     - from

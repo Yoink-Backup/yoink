@@ -178,8 +178,6 @@ type ActionPlan struct {
 	// Files are files a verify step's program writes before its tool starts, by path under /tmp or the work
 	// directory, such as an output of the copy that the tool reads from a file.
 	Files map[string]string `json:"files,omitempty"`
-	// ForEach runs the step once per item of a list (restore and close steps).
-	ForEach *ForEach `json:"forEach,omitempty"`
 	// RunSecrets are the run secrets the step names as $(run.<name>), whose values its container's variables hold
 	// (RunSecretEnv); only restore, verify and close steps are given any.
 	RunSecrets []string `json:"runSecrets,omitempty"`
@@ -361,34 +359,77 @@ func runAction(ctx context.Context, plan ActionPlan, work string, stdout, stderr
 			replace = true
 		}
 	}
-	steps := []StepPlan{step}
-	if plan.ForEach != nil {
-		var err error
-		if steps, err = eachStep(*plan.ForEach, step, work); err != nil {
-			return err
-		}
-	}
-	for _, step := range steps {
-		if err := given(step); err != nil {
-			return err
-		}
-	}
 	// one time for the step, however many items it runs for
 	if plan.TimeoutSeconds > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(plan.TimeoutSeconds)*time.Second)
 		defer cancel()
 	}
-	for _, step := range steps {
-		err := runTool(ctx, step, work, stdout, stderr, toolOptions{replace: replace, secrets: secrets})
-		if err != nil && ctx.Err() == context.DeadlineExceeded && plan.TimeoutSeconds > 0 {
-			return fmt.Errorf("%s was ended after its %d seconds", step.Exec[0], plan.TimeoutSeconds)
-		}
-		if err != nil {
-			return err // the first failure ends the step
+	opts := toolOptions{replace: replace, secrets: secrets, check: given}
+	var err error
+	if step.ForEach != nil {
+		err = runEach(ctx, *step.ForEach, step, work, stdout, stderr, opts)
+	} else if err = given(step); err == nil {
+		err = runTool(ctx, step, work, stdout, stderr, opts)
+	}
+	if err != nil && ctx.Err() == context.DeadlineExceeded && plan.TimeoutSeconds > 0 {
+		return fmt.Errorf("%s was ended after its %d seconds", step.Exec[0], plan.TimeoutSeconds)
+	}
+	return err
+}
+
+// runEach runs a step once per item of its list, after every item's step passed the options' check; the first failure
+// ends it. A step that writes a file writes it once, a map of each item's key to what its tool printed for the item,
+// as JSON: an empty map for no item.
+func runEach(ctx context.Context, f ForEach, step StepPlan, work string, stdout, stderr io.Writer, opts toolOptions) error {
+	steps, keys, err := eachStep(f, step, work)
+	if err != nil {
+		return err
+	}
+	for _, s := range steps {
+		if opts.check != nil {
+			if err := opts.check(s); err != nil {
+				return err
+			}
 		}
 	}
-	return nil
+	if step.Stdout == "" {
+		for _, s := range steps {
+			if err := runTool(ctx, s, work, stdout, stderr, opts); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	name, err := workFile(step.Stdout)
+	if err != nil {
+		return err
+	}
+	scratch, err := os.MkdirTemp(work, ".each-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(scratch)
+	outputs := map[string]json.RawMessage{}
+	for i, s := range steps {
+		s.Stdout = filepath.Join(filepath.Base(scratch), fmt.Sprintf("%d.json", i))
+		if err := runTool(ctx, s, work, stdout, stderr, toolOptions{secrets: opts.secrets}); err != nil {
+			return err
+		}
+		raw, err := os.ReadFile(filepath.Join(work, s.Stdout))
+		if err != nil {
+			return err
+		}
+		if !json.Valid(raw) {
+			return fmt.Errorf("%s printed no JSON for %s", s.Exec[0], keys[i])
+		}
+		outputs[keys[i]] = raw
+	}
+	raw, err := json.Marshal(outputs)
+	if err != nil {
+		return err
+	}
+	return writeWork(work, name, raw, opts.replace)
 }
 
 // given refuses a step that still names a value nobody gave it.
@@ -402,56 +443,61 @@ func given(step StepPlan) error {
 }
 
 // ForEach runs a step once per item of a list in a file an earlier step of the action wrote: the list at Items of
-// From (its top level when unset), the items Where holds for, with each item's fields as $(each.<As>.<path>).
+// From (its top level when unset), the items Where holds for, with each item's fields as $(each.<As>.<path>). A step
+// that writes a file keeps each item's output by the item's value at Key.
 type ForEach struct {
 	From  string     `json:"from"`
 	Items string     `json:"items,omitempty"`
 	As    string     `json:"as"`
 	Where *ItemMatch `json:"where,omitempty"`
+	Key   string     `json:"key,omitempty"`
 }
 
-// ItemMatch holds for an item whose value at Path equals Equals, when set, and differs from NotEquals, when set.
+// ItemMatch holds for an item whose value at Path equals Equals, when set, differs from NotEquals, when set, and
+// starts with Prefix, when set.
 type ItemMatch struct {
 	Path      string `json:"path"`
 	Equals    string `json:"equals,omitempty"`
 	NotEquals string `json:"notEquals,omitempty"`
+	Prefix    string `json:"prefix,omitempty"`
 }
 
-// eachStep is the step once per item of its list: an empty list is no step, and an item that lacks a field the
-// step names refuses the step before any of them runs.
-func eachStep(f ForEach, step StepPlan, work string) ([]StepPlan, error) {
-	if step.Stdout != "" {
-		return nil, errors.New("a step for each item of a list writes no file")
+// eachStep is the step once per item of its list, with each item's key where the step writes a file: an empty list is
+// no step, and an item that lacks a field the step names, or its key, refuses the step before any of them runs.
+func eachStep(f ForEach, step StepPlan, work string) ([]StepPlan, []string, error) {
+	if step.Stdout != "" && f.Key == "" {
+		return nil, nil, errors.New("a step for each item of a list that writes a file names the key its items are kept by (forEach.key)")
 	}
 	doc, found, err := jsonFile(work, f.From)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !found {
-		return nil, fmt.Errorf("no earlier step of the action wrote %s, whose items the step runs for", f.From)
+		return nil, nil, fmt.Errorf("no earlier step of the action wrote %s, whose items the step runs for", f.From)
 	}
 	list := doc
 	if f.Items != "" {
 		obj, ok := doc.(map[string]any)
 		if !ok {
-			return nil, fmt.Errorf("%s: no object holds %s", f.From, f.Items)
+			return nil, nil, fmt.Errorf("%s: no object holds %s", f.From, f.Items)
 		}
 		list, _ = field(obj, f.Items)
 	}
 	items, ok := list.([]any)
 	if !ok {
-		return nil, fmt.Errorf("%s: no list of items", f.From)
+		return nil, nil, fmt.Errorf("%s: no list of items", f.From)
 	}
 	pattern := regexp.MustCompile(`\$\(each\.` + regexp.QuoteMeta(f.As) + `\.([A-Za-z0-9_.-]+)\)`)
 	var out []StepPlan
+	var keys []string
 	for n, v := range items {
 		item, ok := v.(map[string]any)
 		if !ok {
-			return nil, fmt.Errorf("%s: item %d is no object", f.From, n+1)
+			return nil, nil, fmt.Errorf("%s: item %d is no object", f.From, n+1)
 		}
 		if w := f.Where; w != nil {
 			got, _ := text(item, w.Path, false)
-			if (w.Equals != "" && got != w.Equals) || (w.NotEquals != "" && got == w.NotEquals) {
+			if (w.Equals != "" && got != w.Equals) || (w.NotEquals != "" && got == w.NotEquals) || (w.Prefix != "" && !strings.HasPrefix(got, w.Prefix)) {
 				continue
 			}
 		}
@@ -466,7 +512,7 @@ func eachStep(f ForEach, step StepPlan, work string) ([]StepPlan, error) {
 				return got
 			})
 		}
-		each := StepPlan{Exec: make([]string, len(step.Exec)), Env: map[string]string{}}
+		each := StepPlan{Exec: make([]string, len(step.Exec)), Env: map[string]string{}, Stdout: step.Stdout}
 		for i, arg := range step.Exec {
 			each.Exec[i] = expand(arg)
 		}
@@ -474,11 +520,21 @@ func eachStep(f ForEach, step StepPlan, work string) ([]StepPlan, error) {
 			each.Env[k] = expand(v)
 		}
 		if missing != "" {
-			return nil, fmt.Errorf("%s: item %d has no value for %s", f.From, n+1, missing)
+			return nil, nil, fmt.Errorf("%s: item %d has no value for %s", f.From, n+1, missing)
+		}
+		if f.Key != "" {
+			key, err := text(item, f.Key, true)
+			if err != nil {
+				return nil, nil, fmt.Errorf("%s: item %d: %s: %w", f.From, n+1, f.Key, err)
+			}
+			if slices.Contains(keys, key) {
+				return nil, nil, fmt.Errorf("%s: two items have the key %s", f.From, key)
+			}
+			keys = append(keys, key)
 		}
 		out = append(out, each)
 	}
-	return out, nil
+	return out, keys, nil
 }
 
 // sameFile reports whether two names, under /work or not, are one file of the work directory.
@@ -505,7 +561,7 @@ func expandCopy(step StepPlan, c Copy) (StepPlan, error) {
 			return out
 		})
 	}
-	out := StepPlan{Stdout: step.Stdout, Exec: make([]string, len(step.Exec)), Env: map[string]string{}}
+	out := StepPlan{Stdout: step.Stdout, ForEach: step.ForEach, Exec: make([]string, len(step.Exec)), Env: map[string]string{}}
 	for i, arg := range step.Exec {
 		out.Exec[i] = expand(arg)
 	}
@@ -688,12 +744,6 @@ func readState(c *Copy, m CopyStateMapping, work string) error {
 // holds at least one rule, and every rule's address or CIDR lies within one allowed CIDR. Anything else, an access
 // list that is missing, empty or unreadable among it, is no restriction.
 func restricted(m RestrictionMapping, stateFile string, allowed []string, work string) bool {
-	var prefixes []netip.Prefix
-	for _, a := range allowed {
-		if p, err := netip.ParsePrefix(a); err == nil {
-			prefixes = append(prefixes, p.Masked())
-		}
-	}
 	from := m.From
 	if from == "" {
 		from = stateFile
@@ -701,6 +751,18 @@ func restricted(m RestrictionMapping, stateFile string, allowed []string, work s
 	doc, found, err := jsonFile(work, from)
 	if err != nil || !found {
 		return false
+	}
+	return withinAllowed(doc, m, allowed)
+}
+
+// withinAllowed reports whether an access list document admits only addresses within the allowed ones: it holds at
+// least one rule at m.Items, and every rule's address at m.Address lies within one allowed CIDR.
+func withinAllowed(doc any, m RestrictionMapping, allowed []string) bool {
+	var prefixes []netip.Prefix
+	for _, a := range allowed {
+		if p, err := netip.ParsePrefix(a); err == nil {
+			prefixes = append(prefixes, p.Masked())
+		}
 	}
 	list := doc
 	if m.Items != "" {

@@ -27,9 +27,9 @@ func TestAStepRunsOncePerItemOfAList(t *testing.T) {
 	}
 	each := func(record, tool string) externalpoints.ActionPlan {
 		return externalpoints.ActionPlan{Action: "close", Step: "close-1", CopyName: copyName, CopyID: "copy-1",
-			ForEach: &externalpoints.ForEach{From: "dbs.json", As: "db", Where: &externalpoints.ItemMatch{Path: "name", NotEquals: "rdb"}},
-			StepPlan: externalpoints.StepPlan{Exec: []string{tool, "privilege", "set", "database-name=$(each.db.name)", "owner=$(each.db.owner.name)"},
-				Env: map[string]string{"LIST_TOOL": "echo", "TOOL_ARGS": record, "DB": "$(each.db.name)"}}}
+			StepPlan: externalpoints.StepPlan{ForEach: &externalpoints.ForEach{From: "dbs.json", As: "db", Where: &externalpoints.ItemMatch{Path: "name", NotEquals: "rdb"}},
+				Exec: []string{tool, "privilege", "set", "database-name=$(each.db.name)", "owner=$(each.db.owner.name)"},
+				Env:  map[string]string{"LIST_TOOL": "echo", "TOOL_ARGS": record, "DB": "$(each.db.name)"}}}
 	}
 	guard := func(work string) {
 		t.Helper()

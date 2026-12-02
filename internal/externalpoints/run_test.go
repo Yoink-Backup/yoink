@@ -2,7 +2,9 @@ package externalpoints_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -182,5 +184,49 @@ func TestAReportReadsBackBesideTheProgramsOtherLines(t *testing.T) {
 	}
 	if r, err := externalpoints.ReadRunReport(strings.NewReader("yoink: soft memory limit 57 MiB, 90% of the container's\n" + run.String())); err != nil || r.Copy == nil || r.Copy.ID != "copy-1" {
 		t.Fatalf("a run's report: %+v, %v", r, err)
+	}
+}
+
+// A list step may run once for each item of a list an earlier step wrote, such as each listed copy, the items picked
+// by a prefix of their name: its file then maps each item's key to what the tool printed for it, and is written also
+// for no item at all.
+func TestAListStepForEachItemWritesOneFileByTheItemsKey(t *testing.T) {
+	work, src := t.TempDir(), t.TempDir()
+	for name, body := range map[string]string{
+		"instances.json":  `[{"id": "copy-1", "name": "yoink-copy-000000000001"}, {"id": "live-1", "name": "orders"}, {"id": "copy-2", "name": "yoink-copy-000000000002"}]`,
+		"acl-copy-1.json": `[{"ip": "192.0.2.10/32"}]`, "acl-copy-2.json": `[{"ip": "0.0.0.0/0"}]`, "acl-live-1.json": `never read`,
+	} {
+		if err := os.WriteFile(filepath.Join(src, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := externalpoints.RunStep(t.Context(), externalpoints.StepPlan{Exec: []string{tool(t)}, Env: map[string]string{"LIST_TOOL": filepath.Join(src, "instances.json")}, Stdout: "/work/instances.json"}, work, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	each := externalpoints.StepPlan{Exec: []string{tool(t), "acl", "list", "instance-id=$(each.copy.id)"}, Env: map[string]string{"LIST_TOOL": filepath.Join(src, "acl-$(each.copy.id).json")},
+		Stdout: "/work/acls.json", ForEach: &externalpoints.ForEach{From: "instances.json", As: "copy", Key: "id", Where: &externalpoints.ItemMatch{Path: "name", Prefix: "yoink-copy-"}}}
+	if err := externalpoints.RunStep(t.Context(), each, work, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	raw, _ := os.ReadFile(filepath.Join(work, "acls.json"))
+	if err := json.Unmarshal(raw, &got); err != nil || len(got) != 2 || fmt.Sprint(got["copy-1"]) != "[map[ip:192.0.2.10/32]]" || fmt.Sprint(got["copy-2"]) != "[map[ip:0.0.0.0/0]]" {
+		t.Fatalf("the file: %s, %v", raw, err)
+	}
+	// no copy listed: the file is an empty map
+	work = t.TempDir()
+	if err := os.WriteFile(filepath.Join(work, "instances.json"), []byte(`[{"id": "live-1", "name": "orders"}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := externalpoints.RunStep(t.Context(), each, work, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(filepath.Join(work, "acls.json")); string(raw) != "{}" {
+		t.Fatalf("the file for no item: %q", raw)
+	}
+	// a step for each item that writes a file names the key its items are kept by
+	each.ForEach.Key = ""
+	if err := externalpoints.RunStep(t.Context(), each, t.TempDir(), io.Discard); err == nil {
+		t.Fatal("a step for each item wrote a file without a key")
 	}
 }

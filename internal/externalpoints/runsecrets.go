@@ -106,7 +106,7 @@ func expandRunSecrets(step StepPlan, values map[string]string) StepPlan {
 			return m
 		})
 	}
-	out := StepPlan{Stdout: step.Stdout, Exec: make([]string, len(step.Exec)), Env: map[string]string{}}
+	out := StepPlan{Stdout: step.Stdout, ForEach: step.ForEach, Exec: make([]string, len(step.Exec)), Env: map[string]string{}}
 	for i, arg := range step.Exec {
 		out.Exec[i] = expand(arg)
 	}

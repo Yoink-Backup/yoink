@@ -1412,7 +1412,7 @@ spec:
 A restore or close step may run once per item of a list that an earlier step of the same action wrote, for a tool
 without a shell that takes one item per call: `forEach: {from, items, as, where}` names the file, the list in it (its
 top level when `items` is unset), the name the step reads an item by and, optionally, which items count
-(`where: {path, equals}` or `{path, notEquals}`). The step's arguments and environment read the item's fields as
+(`where: {path, equals}`, `{path, notEquals}` or `{path, prefix}`). The step's arguments and environment read the item's fields as
 `$(each.<as>.<path>)`. An empty list runs the tool not at all, the first call that fails ends the step, an item that
 lacks a field the step names fails it before any call, and all calls share the step's own time. Such a step writes
 no file, and only such a step names `$(each.…)`.
@@ -1442,8 +1442,42 @@ and the Restore fails (`TargetNotIsolated`) unless it had failed already.
 `externalPoints.copies` says where a file of the list action shows the copies restores made: `from`, `items`, `id`
 and `name` as for the points, and `public`, the condition that holds while a copy is reachable publicly (without it
 every listed copy counts as public). The platform reads only items whose name starts with `yoink-copy-`. It uses
-them for one thing: to find a copy whose restore steps ended without reporting it, such as a restore Job that was
-ended after its time.
+them to find a copy whose restore steps ended without reporting it, such as a restore Job that was ended after its
+time, and to watch every copy that is not dealt with independently of what its steps report.
+
+While a copy of one of the policy's DataSets is not dealt with, from the start of its restore steps until it is gone,
+the policy's listing runs every minute instead of at `pollEvery`, with the list credential. Where the procedure says
+where the listing holds each copy's access list (`copies.restricted: {from, items, address}`: a file that maps each
+copy's ID to its access list, `items` and `address` within that list as for `copy.state.restricted`), a listed copy
+that is public and whose list does not lie within `copyAccess.allowedAddresses` is exposed; without `restricted`,
+every public listed copy is. The ledger records since when the listing shows a copy exposed (`observedExposedSince`)
+and for how long it did in stretches that ended (`observedExposedSeconds`), and
+`yoink_external_copy_exposed_seconds` counts from the older of that and the steps' own observation. Once the listing
+has shown a copy exposed for longer than `copyAccess.releaseExposedAfter` (default `1m`), the coordinator ends the
+restore: it deletes its running restore, verify or close Job, fails the Restore (`TargetNotIsolated`), takes the
+copy's ID from the listing where no report named it yet, and starts the release at once, also for a `beside`.
+
+A list step may run once per item of a list an earlier list step wrote, such as once per listed copy for a tool that
+shows one access list per call: `forEach: {from, items, as, where, key}` as for a restore step, with `where.prefix`
+to pick the items whose field starts with a value. Its file maps each item's value at `key` to what the tool printed
+for it, and is `{}` for no item.
+
+```yaml
+  actions:
+    list:
+      - exec: [<cli>, instance, list, --output, json]
+        stdout: {file: /work/instances.json}
+      - forEach: {from: instances.json, as: copy, key: id, where: {path: name, prefix: yoink-copy-}}
+        exec: [<cli>, acl, list, "instance-id=$(each.copy.id)", --output, json]
+        stdout: {file: /work/acls.json}
+  externalPoints:
+    copies:
+      from: instances.json
+      id: id
+      name: name
+      public: {items: endpoints, path: load_balancer}
+      restricted: {from: acls.json, address: ip}
+```
 
 !!! warning
     A release step may run again after it succeeded. Write its command so that it does not fail for a copy that is

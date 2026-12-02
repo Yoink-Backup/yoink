@@ -332,6 +332,24 @@ type ProcedureExternalPointsCopies struct {
 	// public.
 	// +optional
 	Public *ProcedureExternalPointsCondition `json:"public,omitempty"`
+	// Where a list step's file maps each copy's ID to its access list, as a list step for each listed copy writes it
+	// (forEach.key): a public copy whose list admits only the policy's copyAccess.allowedAddresses is restricted,
+	// one without a list there is not. The coordinator lists the copies every minute while one is not dealt with.
+	// +optional
+	Restricted *ProcedureExternalPointsListedRestriction `json:"restricted,omitempty"`
+}
+
+// ProcedureExternalPointsListedRestriction is where a list step's file holds the access list of each listed copy.
+type ProcedureExternalPointsListedRestriction struct {
+	// The file: an object of each copy's ID to its access list document.
+	// +required
+	From ExternalPointsFile `json:"from,omitempty"`
+	// The list of rules within a copy's document; the document itself, a list, when unset.
+	// +optional
+	Items ExternalPointsPath `json:"items,omitempty"`
+	// Where a rule holds the address or CIDR it admits.
+	// +required
+	Address ExternalPointsPath `json:"address,omitempty"`
 }
 
 // ProcedureExternalPointsCopyState is where a restore step's output holds the finished copy.
@@ -654,13 +672,16 @@ type ProcedureStepForEach struct {
 	// +kubebuilder:validation:Pattern=`^[a-z][a-z0-9]{0,30}$`
 	// +required
 	As string `json:"as,omitempty"`
-	// Leaves out the items whose value at path is not equals, or is notEquals.
+	// Leaves out the items whose value at path is not equals, is notEquals, or does not start with prefix.
 	// +optional
 	Where *ProcedureStepForEachWhere `json:"where,omitempty"`
+	// Where an item holds the key a list step's file keeps its output by, such as its ID.
+	// +optional
+	Key ExternalPointsPath `json:"key,omitempty"`
 }
 
 // ProcedureStepForEachWhere selects the items of a list a step runs for.
-// +kubebuilder:validation:XValidation:rule=`has(self.equals) || has(self.notEquals)`,message=`Name the value an item's field must have, or must not.`
+// +kubebuilder:validation:XValidation:rule=`has(self.equals) || has(self.notEquals) || has(self.prefix)`,message=`Name the value an item's field must have, must not have, or must start with.`
 type ProcedureStepForEachWhere struct {
 	// +required
 	Path ExternalPointsPath `json:"path,omitempty"`
@@ -670,11 +691,19 @@ type ProcedureStepForEachWhere struct {
 	// +kubebuilder:validation:MaxLength=253
 	// +optional
 	NotEquals string `json:"notEquals,omitempty"`
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	Prefix string `json:"prefix,omitempty"`
 }
 
 // ProcedureListStep is a step of a list action: a command of the tool's own image whose standard output, the tool's
 // JSON, becomes a file of /work.
+// +kubebuilder:validation:XValidation:rule=`!has(self.forEach) || has(self.forEach.key)`,message=`A list step for each item of a list keeps each item's output by its key (forEach.key).`
 type ProcedureListStep struct {
+	// Runs the step once per item of a list an earlier list step wrote; its file maps each item's key to what the tool
+	// printed for it, an empty object for no item.
+	// +optional
+	ForEach *ProcedureStepForEach `json:"forEach,omitempty"`
 	// The step's environment beside the policy's credential. A value may name $(source.<name>), a parameter of the
 	// ExternalPointPolicy's source.
 	// +kubebuilder:validation:MaxProperties=64

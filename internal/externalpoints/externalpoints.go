@@ -26,13 +26,17 @@ type Mapping struct {
 
 // CopiesMapping says where a file of the list action holds the copies that restores of external points made: From,
 // Items, ID and Name as a PointsMapping's, and Public the condition that holds while a copy is reachable from outside
-// its private network (without it every listed copy counts as public).
+// its private network (without it every listed copy counts as public). Restricted says where a file maps each copy's
+// ID to its access list, as a list step for each listed copy writes it (forEach.key), with Items and Address within
+// that list: a public copy whose list admits only AllowedAddresses, the policy's, is restricted.
 type CopiesMapping struct {
-	From   string     `json:"from"`
-	Items  string     `json:"items,omitempty"`
-	ID     string     `json:"id"`
-	Name   string     `json:"name"`
-	Public *Condition `json:"public,omitempty"`
+	From             string              `json:"from"`
+	Items            string              `json:"items,omitempty"`
+	ID               string              `json:"id"`
+	Name             string              `json:"name"`
+	Public           *Condition          `json:"public,omitempty"`
+	Restricted       *RestrictionMapping `json:"restricted,omitempty"`
+	AllowedAddresses []string            `json:"allowedAddresses,omitempty"`
 }
 
 // ListedCopy is a copy a restore made, as its maker lists it.
@@ -40,6 +44,13 @@ type ListedCopy struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Public bool   `json:"public"`
+	// Restricted is a public copy whose access list admits only the policy's allowed addresses.
+	Restricted bool `json:"restricted,omitempty"`
+}
+
+// Exposed reports whether the listed copy admits addresses beyond the allowed ones: public and not restricted.
+func (c ListedCopy) Exposed() bool {
+	return c.Public && !c.Restricted
 }
 
 // PointsMapping says where a file of the list action holds the points. From is the file's name under /work, Items the
@@ -237,6 +248,16 @@ func copiesOf(m CopiesMapping, files map[string][]byte) ([]ListedCopy, error) {
 	if err != nil {
 		return nil, err
 	}
+	var lists map[string]any
+	if r := m.Restricted; r != nil {
+		raw, ok := files[r.From]
+		if !ok {
+			return nil, fmt.Errorf("%s: the list action wrote no such file", r.From)
+		}
+		if err := json.Unmarshal(raw, &lists); err != nil || lists == nil {
+			return nil, fmt.Errorf("%s: no map of each copy's ID to its access list", r.From)
+		}
+	}
 	var out []ListedCopy
 	for i, item := range items {
 		name, err := text(item, m.Name, false)
@@ -249,6 +270,9 @@ func copiesOf(m CopiesMapping, files map[string][]byte) ([]ListedCopy, error) {
 		}
 		if m.Public != nil {
 			c.Public = m.Public.holds(item)
+		}
+		if r := m.Restricted; r != nil && c.Public {
+			c.Restricted = withinAllowed(lists[c.ID], *r, m.AllowedAddresses)
 		}
 		out = append(out, c)
 	}
