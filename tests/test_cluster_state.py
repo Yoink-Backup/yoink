@@ -62,6 +62,9 @@ RESOURCES = [
     ("apiregistration.k8s.io", "v1", "apiservices", "APIService", False, []),
     ("metrics.k8s.io", "v1beta1", "pods", "PodMetrics", True, []),
     ("example.org", "v1", "buckets", "Bucket", True, ["managed", "example"]),
+    # provider-sql's objects inside a database: a role named within the server its provider config reaches
+    ("postgresql.sql.crossplane.io", "v1alpha1", "roles", "Role", False, ["managed", "crossplane"]),
+    ("postgresql.sql.m.crossplane.io", "v1alpha1", "grants", "Grant", True, ["managed", "crossplane"]),
     ("networking.k8s.io", "v1", "ipaddresses", "IPAddress", False, []),
     ("example.org", "v1", "revisions", "Revision", False, []),
     ("example.org", "v1", "configs", "Config", False, []),
@@ -1411,6 +1414,56 @@ def test_compare_finds_a_shared_external_name_in_fresh_mode_and_a_stranger_in_ad
     for turl, _ in target(None):
         with pytest.raises(SystemExit, match=r"compare \(subset\): example.org/buckets app/new"):
             compare(turl, archive, "subset")
+
+
+def test_provider_sql_objects_share_no_external_name_between_two_clusters(server: tuple[str, Store]) -> None:
+    """A provider-sql object (a role, a grant, a database) is named only within the database server its provider config
+    reaches, so a fresh target's own holds the source's name without sharing anything with it: the shipped crossplane.io
+    policy gives provider-sql objects no external identity, and compare passes them in both modes."""
+    url, store = server
+    sql = [
+        (
+            "postgresql.sql.crossplane.io",
+            "roles",
+            {"metadata": {"name": "app", "annotations": {"crossplane.io/external-name": "app"}}},
+        ),
+        (
+            "postgresql.sql.m.crossplane.io",
+            "grants",
+            {"metadata": {"name": "app-read", "namespace": "app", "annotations": {"crossplane.io/external-name": "app-read"}}},
+        ),
+    ]
+
+    def definitions(s: Store) -> None:
+        for group, plural, kind, scope in (
+            ("postgresql.sql.crossplane.io", "roles", "Role", "Cluster"),
+            ("postgresql.sql.m.crossplane.io", "grants", "Grant", "Namespaced"),
+        ):
+            s.add(
+                "apiextensions.k8s.io",
+                "customresourcedefinitions",
+                {
+                    "metadata": {"name": f"{plural}.{group}"},
+                    "spec": {
+                        "group": group,
+                        "scope": scope,
+                        "names": {"plural": plural, "kind": kind, "categories": ["managed", "crossplane"]},
+                        "versions": [{"name": "v1alpha1", "served": True, "storage": True}],
+                    },
+                },
+            )
+
+    seed(store)
+    definitions(store)
+    for group, plural, obj in sql:
+        store.add(group, plural, obj)
+    archive = capture(url)
+    for turl, tstore in serve(Store(RESOURCES)):
+        definitions(tstore)
+        for group, plural, obj in sql:
+            tstore.add(group, plural, json.loads(json.dumps(obj)))
+        assert compare(turl, archive, "disjoint")["problems"] == []
+        assert compare(turl, archive, "subset")["problems"] == []
 
 
 def test_reconcile_brings_the_target_up_to_a_newer_point_and_touches_only_what_the_run_stamped(server: tuple[str, Store]) -> None:

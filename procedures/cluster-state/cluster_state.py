@@ -1036,10 +1036,11 @@ def frozen_annotation(obj: dict[str, Any], changes: list[Change]) -> str:
 @dataclass
 class Identity:
     """Where the objects a selector matches keep their external name: the field that binds them to a resource outside
-    the cluster, which compare checks for sharing."""
+    the cluster, which compare checks for sharing; None for objects that bind none by a name of their own, such as
+    those named only inside a server another object reaches, which compare leaves out."""
 
     selector: Selector
-    path: list[str]
+    path: list[str] | None
 
 
 @dataclass
@@ -1090,11 +1091,13 @@ class Policy:
                     raise SystemExit(f"{where}: stamp names its label")
                 policy.stamp = str(label)
             for entry in d.get("identities") or []:
-                if not isinstance(entry, dict) or not entry.get("field") or not isinstance(entry.get("match"), dict):
+                # a field of null: the objects bind no external resource by a name of their own
+                if not isinstance(entry, dict) or "field" not in entry or not isinstance(entry.get("match"), dict):
                     raise SystemExit(f"{where}: an identity names its match and its field")
-                policy.identities.append(
-                    Identity(Selector.parse(entry["match"], f"{where}, identities"), split_path(str(entry["field"])))
-                )
+                if entry["field"] is not None and not entry["field"]:
+                    raise SystemExit(f"{where}: an identity's field is a path, or null for no external name")
+                path = None if entry["field"] is None else split_path(str(entry["field"]))
+                policy.identities.append(Identity(Selector.parse(entry["match"], f"{where}, identities"), path))
             for mode in MODES:
                 policy.section(mode, d.get(mode) or {}, where)
         return policy
@@ -1821,6 +1824,8 @@ def identities(
     for item in items:
         for rule in policy.identities:
             if rule.selector.matches(item, categories):
+                if rule.path is None:
+                    break
                 found, value = lookup(item.obj, rule.path)
                 out[item.ref] = (item.res.key, str(value) if found and value not in (None, "") else None)
                 break

@@ -141,7 +141,12 @@ An object takes the class of the first rule that matches, in document order. One
   left to its owner, which is dormant itself.
 - `identities` say where objects keep their external name, the field that binds them to a resource outside the
   cluster: `{"match": {"category": "managed"}, "field": "metadata.annotations.crossplane\\.io/external-name"}` (a dot
-  inside a field name is escaped with a backslash). `compare` checks them.
+  inside a field name is escaped with a backslash). `compare` checks them. `"field": null` says the objects bind no
+  external resource by a name of their own, so `compare` leaves them out: objects named only inside a server that
+  another object reaches, such as provider-sql's roles, grants and databases, whose names a fresh target's own
+  server holds too without sharing anything. The shipped `crossplane.json` says so for every provider-sql group
+  (`*.sql.crossplane.io`, `*.sql.m.crossplane.io`) ahead of its rule for managed resources; a document before it may
+  name a field for them instead.
 - `adopt.release` lists the waves in which a release takes the changes back, in order: each names which pauses
   (`pause`: categories or selectors, or `all`), holds (`hold`: selectors or `all`) and dormant workloads (`dormant`:
   selectors, or `rest` for whatever no earlier wave took) it releases, and a `gate` the switchover checks after it.
