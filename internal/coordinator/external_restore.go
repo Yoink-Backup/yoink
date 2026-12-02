@@ -31,6 +31,9 @@ const (
 	DefaultRestoreMaxAge = 2 * time.Hour
 	// releaseRetry is the least time between two attempts to release a copy, and between two looks for a lost one.
 	releaseRetry = 10 * time.Minute
+	// publicReleaseRetry is the least time between two attempts to release a copy that is not shown reachable only
+	// privately: its exposure is the cost of every minute.
+	publicReleaseRetry = time.Minute
 	// lostCopySearch is how long after its restore steps ended a copy they did not report is looked for: a copy that
 	// a listing started after that time does not hold was never made.
 	lostCopySearch = time.Hour
@@ -993,9 +996,26 @@ func (r *Runner) releaseExternal(ctx context.Context, status *restoreStatus, run
 		return l.job(ctx, j)
 	}
 	if stepState(*status, "release") == api.Failed {
-		// the last attempt failed: the next one starts once releaseRetry passed since it started
+		// the last attempt failed: a copy the list action no longer shows is gone, such as one a person deleted or one
+		// whose inspect finds no object any more
+		if run.proc.ExternalPoints.Copies != nil {
+			gone, done, err := r.goneExternal(ctx, run, uid, x)
+			if err != nil || !done {
+				return false, err
+			}
+			if gone {
+				x.Released, x.Unreleased, x.PublicSince, x.ExposedSince = stamp(r.Now()), "", "", ""
+				setStep(status, "release", api.Succeeded, fmt.Sprintf("the points' maker no longer lists the copy %s (%s): it is gone", x.Copy.Name, x.Copy.ID), r.Now())
+				return true, nil
+			}
+		}
+		// the next one starts once the retry time passed since it started: a minute for a copy that may be public
+		retry := releaseRetry
+		if x.Copy.Public {
+			retry = publicReleaseRetry
+		}
 		tried, _ := time.Parse(time.RFC3339, x.ReleaseTried)
-		if r.Now().Sub(tried) < releaseRetry {
+		if r.Now().Sub(tried) < retry {
 			return false, nil
 		}
 		attempt++
@@ -1024,6 +1044,49 @@ func (r *Runner) releaseExternal(ctx context.Context, status *restoreStatus, run
 	x.Unreleased = clip(fmt.Sprintf("release attempt %d of the copy %s (%s) failed: its steps' logs say why; the next attempt follows", attempt, x.Copy.Name, x.Copy.ID))
 	_ = failStep(status, "release", failure.ToolFailed, errors.New(x.Unreleased), r.Now())
 	return false, nil
+}
+
+// goneExternal looks, after a release attempt failed, whether the list action's output still shows the copy: one list
+// Job per attempt, started after the attempt ended. A listing that holds no copy of the copy's name shows it gone; a
+// listing that fails, or holds it, leaves it to the next release attempt.
+func (r *Runner) goneExternal(ctx context.Context, run externalRun, uid string, x *restoreExternal) (gone, done bool, err error) {
+	l := r.External
+	name := shortName(uid, fmt.Sprintf("x-gone-%d", max(x.ReleaseAttempts, 1)))
+	jobs := r.Kube.BatchV1().Jobs(l.Namespace)
+	job, err := jobs.Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		want, err := l.build(ctx, run.policy, run.spec, name)
+		if err != nil {
+			if transient(err) {
+				return false, false, err
+			}
+			return false, true, nil // a list action that cannot run shows nothing gone
+		}
+		if want.Labels == nil {
+			want.Labels = map[string]string{}
+		}
+		want.Labels[api.Key("run")] = uid
+		_, err = jobs.Create(ctx, want, metav1.CreateOptions{})
+		return false, false, err
+	}
+	if err != nil {
+		return false, false, err
+	}
+	ended, ok := jobEnded(job)
+	switch {
+	case !ended:
+		return false, false, nil
+	case !ok:
+		return false, true, nil
+	}
+	listing, err := r.externalListing(ctx, name)
+	if err != nil {
+		if errors.Is(err, errNoReport) || !transient(err) {
+			return false, true, nil
+		}
+		return false, false, err
+	}
+	return !slices.ContainsFunc(listing.Copies, func(c externalpoints.ListedCopy) bool { return c.Name == x.Copy.Name }), true, nil
 }
 
 // saveExternal stores the Restore's status when a move changed it. What it says of the copy goes into the data set's
