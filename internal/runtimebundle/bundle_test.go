@@ -74,6 +74,14 @@ func TestABundleHoldsEveryImageOnceAndTheBinary(t *testing.T) {
 	}
 }
 
+func TestWritingTheSameBundleTwiceProducesTheSameRecord(t *testing.T) {
+	_, want, bundle := assemble(t)
+	got, err := runtimebundle.Write(t.TempDir(), bundle)
+	if err != nil || got != want {
+		t.Fatalf("second write = %q, %v; want %q", got, err, want)
+	}
+}
+
 func TestABundleRefusesAnotherRecordAndChangedBytes(t *testing.T) {
 	dir, digest, b := assemble(t)
 	if _, _, err := runtimebundle.VerifyBundle(t.Context(), dir, "sha256:"+strings.Repeat("0", 64)); err == nil || !strings.Contains(err.Error(), "not the recorded") {

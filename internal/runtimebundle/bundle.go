@@ -98,8 +98,18 @@ func (b Bundle) Validate() error {
 	return nil
 }
 
+// SortedImages returns a copy in bundle record order with each digest and platform listed once.
+func (b Bundle) SortedImages() []BundleImage {
+	images := append([]BundleImage{}, b.Images...)
+	slices.SortFunc(images, compareImages)
+	return slices.CompactFunc(images, func(a, b BundleImage) bool { return compareImages(a, b) == 0 })
+}
+
 func compareImages(a, b BundleImage) int {
-	return strings.Compare(a.Digest+" "+a.Platform, b.Digest+" "+b.Platform)
+	if a.Digest != b.Digest {
+		return strings.Compare(a.Digest, b.Digest)
+	}
+	return strings.Compare(a.Platform, b.Platform)
 }
 
 // ImageBlobs lists the blobs of a verified image in a layout in upload order: its config and layers first, its
@@ -210,11 +220,7 @@ func (b Bundle) Index() ([]byte, error) {
 // Write sorts the bundle's images and writes bundle.json, index.json and oci-layout into dir, whose blobs it must
 // already hold, and returns the SHA-256 of bundle.json.
 func Write(dir string, b Bundle) (string, error) {
-	slices.SortFunc(b.Images, compareImages)
-	b.Images = slices.CompactFunc(b.Images, func(x, y BundleImage) bool { return compareImages(x, y) == 0 })
-	if b.Images == nil {
-		b.Images = []BundleImage{}
-	}
+	b.Images = b.SortedImages()
 	if err := b.Validate(); err != nil {
 		return "", err
 	}
