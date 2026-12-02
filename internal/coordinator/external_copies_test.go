@@ -3,6 +3,7 @@ package coordinator
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -558,12 +559,23 @@ func TestTheListingWatchesAnOpenCopyAndReleasesOneExposedTooLong(t *testing.T) {
 			if open := e.openCopies(); len(open) != 1 || open[0].ObservedExposedSince != stamp(e.now) || open[0].ObservedID != "copy-1" {
 				t.Fatalf("the observation: %+v", open)
 			}
-			// a minute later the next poll is due, not a quarter of an hour later
+			// the stretch's start is a timestamp, which an alert ages by itself between passes
+			since := fmt.Sprintf(`yoink_external_copy_exposed_since_timestamp_seconds{dataset="shop/orders-snapshots"} %d`, e.now.Unix())
+			if !strings.Contains(e.series(), since) {
+				t.Fatalf("no start of the stretch:\n%s", e.series())
+			}
+			// half a minute later the next poll is due, not a quarter of an hour later
 			before := e.polls()
-			e.now = e.now.Add(time.Minute)
+			e.now = e.now.Add(30 * time.Second)
 			e.pass()
-			if e.polls() != before+1 || !strings.Contains(e.series(), `yoink_external_copy_exposed_seconds{dataset="shop/orders-snapshots"} 60`) {
-				t.Fatalf("%d polls, was %d:\n%s", e.polls(), before, e.series())
+			if e.polls() != before+1 {
+				t.Fatalf("%d polls half a minute later, was %d", e.polls(), before)
+			}
+			e.polled(externalpoints.ListedCopy{ID: "copy-1", Name: restoreCopy, Public: true})
+			e.now = e.now.Add(30 * time.Second)
+			e.pass()
+			if !strings.Contains(e.series(), `yoink_external_copy_exposed_seconds{dataset="shop/orders-snapshots"} 60`) || !strings.Contains(e.series(), since) {
+				t.Fatalf("a minute into the stretch:\n%s", e.series())
 			}
 			// within the policy's minute nothing ends the restore
 			if st := e.move(); stepState(st, "restore") != api.Running || st.External.ExposedRelease != "" {

@@ -90,7 +90,7 @@ type Lister struct {
 	// Log says, once per listing, how many points it holds that name no resource; nil says nothing.
 	Log *slog.Logger
 
-	up, listed, removed, disabled, info, credential, unreleased, public, publicSeconds, exposedSeconds, unattributed *metrics.Family
+	up, listed, removed, disabled, info, credential, unreleased, public, publicSeconds, exposedSeconds, exposedSince, unattributed *metrics.Family
 }
 
 // listPolicy is what the lister reads of an ExternalPointPolicy.
@@ -242,6 +242,7 @@ func (l *Lister) copies(ctx context.Context, sets []unstructured.Unstructured) e
 		running[string(restores.Items[i].GetUID())] = !api.RestoreFinished(phase)
 	}
 	unreleased, public, seconds, exposed, labels := map[string]float64{}, map[string]float64{}, map[string]float64{}, map[string]float64{}, map[string]map[string]string{}
+	exposedSince := map[string]float64{}
 	var errs []error
 	for i := range sets {
 		ds := &sets[i]
@@ -294,6 +295,7 @@ func (l *Lister) copies(ctx context.Context, sets []unstructured.Unstructured) e
 		}
 		if !oldestExposed.IsZero() {
 			exposed[name] = max(l.Now().Sub(oldestExposed).Seconds(), 0)
+			exposedSince[name] = float64(oldestExposed.Unix())
 		}
 		slices.Sort(left)
 		slices.Sort(open)
@@ -310,6 +312,7 @@ func (l *Lister) copies(ctx context.Context, sets []unstructured.Unstructured) e
 	l.public.Replace(public, labels)
 	l.publicSeconds.Replace(seconds, labels)
 	l.exposedSeconds.Replace(exposed, labels)
+	l.exposedSince.Replace(exposedSince, labels)
 	return errors.Join(errs...)
 }
 
@@ -1015,11 +1018,13 @@ func (l *Lister) Register(reg *metrics.Registry) {
 	l.public = reg.New("yoink_external_copies_public", "gauge", "The copies restores of a data set's external points made that are not shown reachable only privately: from the start of the restore steps until a step shows the copy private, it is released, or none was made.")
 	l.publicSeconds = reg.New("yoink_external_copy_public_seconds", "gauge", "How long the data set's oldest copy that is not shown reachable only privately has counted as public; 0 without one.")
 	l.exposedSeconds = reg.New("yoink_external_copy_exposed_seconds", "gauge", "How long the data set's oldest copy has been shown admitting addresses beyond its allowed ones by its steps' own state (externalPoints.copy.state.public without the restriction), with no later state showing it private or restricted; 0 without one, such as while a copy is provisioned without an endpoint. A Restore's exposedSeconds sums the same stretches.")
+	l.exposedSince = reg.New("yoink_external_copy_exposed_since_timestamp_seconds", "gauge", "When the data set's oldest exposed copy began to admit addresses beyond its allowed ones, as yoink_external_copy_exposed_seconds counts it, in Unix seconds; no series without one. An alert on time() minus it ages the stretch itself, between the coordinator's passes.")
 	l.info = reg.New("yoink_external_dataset_info", "gauge", "1 per data set whose external points a policy lists, with the points' location and the policy as source: joins a data set's series to yoink_external_list_up.")
 }
 
-// copyWatchEvery is how often a policy's listing runs while a copy its restores made is not dealt with.
-const copyWatchEvery = time.Minute
+// copyWatchEvery is how often a policy's listing runs while a copy its restores made is not dealt with: it reads only
+// the points' maker's listing, so a copy open beyond its allowed addresses is seen within half a minute.
+const copyWatchEvery = 30 * time.Second
 
 // watching reports whether the policy's listing watches copies: its procedure's listing shows them, and one of its
 // DataSets has a copy that is not dealt with, from the start of its restore steps until it is gone.

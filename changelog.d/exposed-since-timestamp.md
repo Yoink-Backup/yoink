@@ -1,0 +1,1 @@
+- `yoink_external_copy_exposed_since_timestamp_seconds{dataset}` is the start of a copy's exposure as a Unix time, and the chart's new critical `YoinkExternalCopyExposed` fires on `time()` minus it after a minute, between the coordinator's passes; the copy watch lists every 30 seconds instead of every minute.

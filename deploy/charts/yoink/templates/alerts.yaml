@@ -103,6 +103,13 @@ spec:
           annotations:
             summary: "A copy of {{`{{ $labels.dataset }}`}} has been reachable publicly for more than {{ $graceMinutes }} minutes"
             description: "A copy of the store's data that a restore of an external point made is still not shown reachable only privately. A restore that ends closes such a copy with the procedure's close action or releases it, so either the restore still runs, its release fails (YoinkExternalCopyUnreleased), or its restore steps ended without reporting the copy. In the last case the platform finds the copy only where the procedure's list action shows copies (externalPoints.copies); without that it cannot, so look for the name in the DataSet's status.external.openCopies (yoink-copy-<the Restore's UID, 12 hex digits>) at the points' maker, close or remove the copy there, and then name it in the DataSet's annotation yoink-backup.org/external-copies-gone. Deleting the Restore does not end this alert."
+        - alert: YoinkExternalCopyExposed
+          # the stretch's start, aged here, not the coordinator's count of it: it fires between the coordinator's passes
+          expr: time() - max by (dataset) (yoink_external_copy_exposed_since_timestamp_seconds) > 60
+          labels: {severity: critical}
+          annotations:
+            summary: "A copy of {{`{{ $labels.dataset }}`}} has admitted addresses beyond its allowed ones for more than a minute"
+            description: "The policy's listing, or a step of the restore that made the copy, has shown it reachable from addresses beyond copyAccess.allowedAddresses for more than a minute. The coordinator ends such a restore and releases the copy once its listing has seen that for longer than copyAccess.releaseExposedAfter; if the alert stays, the release fails (YoinkExternalCopyUnreleased). Close the copy at the points' maker (its access list, its public endpoint) or delete it."
         - alert: YoinkExternalRestoreCredentialStale
           expr: max by (source) (yoink_external_restore_credential_age_seconds) > 86400
           for: 1h
