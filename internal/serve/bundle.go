@@ -157,7 +157,7 @@ func runBundle(ctx context.Context, args []string, out, diagnostics io.Writer, d
 		return err
 	}
 	if *summaryFile != "" {
-		raw, err := json.Marshal(bundlestore.NewSummary(prefix, digest, len(b.Images), missing, requiredMissing))
+		raw, err := bundleReport(bundlestore.NewSummary(prefix, digest, len(b.Images), missing, requiredMissing))
 		if err != nil {
 			return err
 		}
@@ -173,6 +173,25 @@ func runBundle(ctx context.Context, args []string, out, diagnostics io.Writer, d
 		failures = append(failures, fmt.Errorf("the stores lack %d image(s) that points need: %s", len(requiredMissing), strings.Join(requiredMissing, ", ")))
 	}
 	return errors.Join(failures...)
+}
+
+// bundleReport keeps the counts and bundle identity when a container cannot report all the
+// missing image names. The coordinator uses required image names to mark affected recovery points.
+func bundleReport(s bundlestore.Summary) ([]byte, error) {
+	for {
+		raw, err := json.Marshal(s)
+		if err != nil || len(raw) <= reportLimit {
+			return raw, err
+		}
+		switch {
+		case len(s.Missing) > 0:
+			s.Missing = s.Missing[:len(s.Missing)-1]
+		case len(s.RequiredMissing) > 0:
+			s.RequiredMissing = s.RequiredMissing[:len(s.RequiredMissing)-1]
+		default:
+			return nil, errors.New("bundle identity exceeds the termination message limit")
+		}
+	}
 }
 
 // readRuntimes reads a JSON array of runtime declarations.

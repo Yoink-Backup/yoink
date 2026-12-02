@@ -1,0 +1,1 @@
+- Bundle runs with many missing images keep a readable Kubernetes termination message with the bundle identity and complete missing-image counts.
