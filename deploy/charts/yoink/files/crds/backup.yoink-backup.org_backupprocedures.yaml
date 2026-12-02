@@ -330,6 +330,41 @@ spec:
                               - message: Name the value an item's field must have,
                                   must not have, or must start with.
                                 rule: has(self.equals) || has(self.notEquals) || has(self.prefix)
+                            whereAll:
+                              description: |-
+                                Further conditions of where's form, each of which an item must meet as well, such as a boolean field's value
+                                ("true" or "false") and a name it must not have.
+                              items:
+                                description: ProcedureStepForEachWhere selects the
+                                  items of a list a step runs for.
+                                properties:
+                                  equals:
+                                    maxLength: 253
+                                    type: string
+                                  notEquals:
+                                    maxLength: 253
+                                    type: string
+                                  path:
+                                    description: |-
+                                      ExternalPointsPath is where a field stands within one item of the tool's JSON: keys joined by dots. A key that is a
+                                      number names the item at that position of a list, counted from 0.
+                                    maxLength: 253
+                                    pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                                    type: string
+                                  prefix:
+                                    maxLength: 253
+                                    type: string
+                                required:
+                                - path
+                                type: object
+                                x-kubernetes-validations:
+                                - message: Name the value an item's field must have,
+                                    must not have, or must start with.
+                                  rule: has(self.equals) || has(self.notEquals) ||
+                                    has(self.prefix)
+                              maxItems: 8
+                              type: array
+                              x-kubernetes-list-type: atomic
                           required:
                           - as
                           - from
@@ -1166,6 +1201,41 @@ spec:
                               - message: Name the value an item's field must have,
                                   must not have, or must start with.
                                 rule: has(self.equals) || has(self.notEquals) || has(self.prefix)
+                            whereAll:
+                              description: |-
+                                Further conditions of where's form, each of which an item must meet as well, such as a boolean field's value
+                                ("true" or "false") and a name it must not have.
+                              items:
+                                description: ProcedureStepForEachWhere selects the
+                                  items of a list a step runs for.
+                                properties:
+                                  equals:
+                                    maxLength: 253
+                                    type: string
+                                  notEquals:
+                                    maxLength: 253
+                                    type: string
+                                  path:
+                                    description: |-
+                                      ExternalPointsPath is where a field stands within one item of the tool's JSON: keys joined by dots. A key that is a
+                                      number names the item at that position of a list, counted from 0.
+                                    maxLength: 253
+                                    pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                                    type: string
+                                  prefix:
+                                    maxLength: 253
+                                    type: string
+                                required:
+                                - path
+                                type: object
+                                x-kubernetes-validations:
+                                - message: Name the value an item's field must have,
+                                    must not have, or must start with.
+                                  rule: has(self.equals) || has(self.notEquals) ||
+                                    has(self.prefix)
+                              maxItems: 8
+                              type: array
+                              x-kubernetes-list-type: atomic
                           required:
                           - as
                           - from
@@ -1633,6 +1703,20 @@ spec:
                           maxItems: 32
                           type: array
                           x-kubernetes-list-type: atomic
+                        files:
+                          additionalProperties:
+                            maxLength: 8192
+                            type: string
+                          description: |-
+                            Files the step's program writes before the tool starts, for a procedure of External points: by path under /tmp
+                            or /work, their content, which may name $(copy.outputs.<name>), such as the copy's certificate for a client of
+                            the copy that reads it from a file. A step that names the copy in a file runs right after an inspect, as one
+                            that names it in its arguments does.
+                          maxProperties: 8
+                          type: object
+                          x-kubernetes-validations:
+                          - message: A step's file lies under /tmp or /work.
+                            rule: self.all(k, k.matches('^/(tmp|work)/[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$'))
                         forEach:
                           description: |-
                             For a procedure of External points, runs the step once per item of a list an earlier restore step wrote, with
@@ -1690,6 +1774,41 @@ spec:
                               - message: Name the value an item's field must have,
                                   must not have, or must start with.
                                 rule: has(self.equals) || has(self.notEquals) || has(self.prefix)
+                            whereAll:
+                              description: |-
+                                Further conditions of where's form, each of which an item must meet as well, such as a boolean field's value
+                                ("true" or "false") and a name it must not have.
+                              items:
+                                description: ProcedureStepForEachWhere selects the
+                                  items of a list a step runs for.
+                                properties:
+                                  equals:
+                                    maxLength: 253
+                                    type: string
+                                  notEquals:
+                                    maxLength: 253
+                                    type: string
+                                  path:
+                                    description: |-
+                                      ExternalPointsPath is where a field stands within one item of the tool's JSON: keys joined by dots. A key that is a
+                                      number names the item at that position of a list, counted from 0.
+                                    maxLength: 253
+                                    pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                                    type: string
+                                  prefix:
+                                    maxLength: 253
+                                    type: string
+                                required:
+                                - path
+                                type: object
+                                x-kubernetes-validations:
+                                - message: Name the value an item's field must have,
+                                    must not have, or must start with.
+                                  rule: has(self.equals) || has(self.notEquals) ||
+                                    has(self.prefix)
+                              maxItems: 8
+                              type: array
+                              x-kubernetes-list-type: atomic
                           required:
                           - as
                           - from
@@ -3042,9 +3161,9 @@ spec:
                 has(s.stdout) && has(s.stdout.file) && s.stdout.file == ''/work/''
                 + self.externalPoints.copy.state.from)))'
             - message: 'The restore and verify steps of a procedure of External points
-                are commands of the tool''s own image: exec, env, resources, runtimeRef,
-                a file of /work for the output and writablePaths, and a restore step''s
-                declared failures.'
+                are commands of the tool''s own image: exec, env, files, resources,
+                runtimeRef, a file of /work for the output and writablePaths, and
+                a restore step''s declared failures.'
               rule: '!(has(self.points) && self.points == ''External'') || ((!has(self.actions.restore)
                 || self.actions.restore.all(s, !has(s.bind) && !has(s.materialize)
                 && !has(s.stdin) && !has(s.seedFromImage) && (!has(s.stdout) || has(s.stdout.file))))
@@ -3100,10 +3219,11 @@ spec:
                 a list.
               rule: (has(self.points) && self.points == 'External') || !has(self.actions.restore)
                 || self.actions.restore.all(s, !has(s.forEach))
-            - message: Only a verify step of External points writes files of the copy's
-                outputs.
-              rule: (has(self.points) && self.points == 'External') || !has(self.actions.verify)
-                || self.actions.verify.all(s, !has(s.files))
+            - message: Only a restore or verify step of External points writes files
+                of the copy's outputs.
+              rule: (has(self.points) && self.points == 'External') || ((!has(self.actions.restore)
+                || self.actions.restore.all(s, !has(s.files))) && (!has(self.actions.verify)
+                || self.actions.verify.all(s, !has(s.files))))
             - message: 'A procedure''s points stay Sealed or External: declare another
                 procedure instead.'
               rule: '(has(self.points) ? self.points : ''Sealed'') == (has(oldSelf.points)

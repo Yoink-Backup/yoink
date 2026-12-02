@@ -4282,6 +4282,13 @@ func (in *ProcedureRestoreStep) DeepCopyInto(out *ProcedureRestoreStep) {
 		*out = new(ProcedureStepForEach)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.Files != nil {
+		in, out := &in.Files, &out.Files
+		*out = make(map[string]StringUpTo8192, len(*in))
+		for key, val := range *in {
+			(*out)[key] = val
+		}
+	}
 	if in.Env != nil {
 		in, out := &in.Env, &out.Env
 		*out = make(map[string]StringUpTo8192, len(*in))
@@ -4482,6 +4489,11 @@ func (in *ProcedureStepForEach) DeepCopyInto(out *ProcedureStepForEach) {
 		in, out := &in.Where, &out.Where
 		*out = new(ProcedureStepForEachWhere)
 		**out = **in
+	}
+	if in.WhereAll != nil {
+		in, out := &in.WhereAll, &out.WhereAll
+		*out = make([]ProcedureStepForEachWhere, len(*in))
+		copy(*out, *in)
 	}
 }
 

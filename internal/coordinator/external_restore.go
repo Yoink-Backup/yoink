@@ -176,7 +176,7 @@ func guard(j *externalJob, run externalRun, location, copyName string, base exte
 	action := j.Action
 	j.Inspect = &inspect
 	j.Guarded = func(step externalStep) bool {
-		return action != externalpoints.ActionRestore || externalpoints.NamesCopy(externalpoints.StepPlan{Exec: step.Exec, Env: step.Env})
+		return action != externalpoints.ActionRestore || externalpoints.NamesCopy(externalpoints.StepPlan{Exec: step.Exec, Env: step.Env}, step.Files)
 	}
 	j.InspectPlan = func(i int) (any, error) {
 		plan := base
@@ -813,11 +813,13 @@ func actionPlan(action string, i int, step externalStep, scalars map[string]stri
 		plan.Env[k] = v
 	}
 	if len(step.Files) > 0 {
+		// a file holds values of the copy alone: a run secret or an item's field is the arguments' and environment's
+		fileKeep := slices.DeleteFunc(slices.Clone(keep), func(k string) bool { return strings.HasPrefix(k, "run.") || strings.HasPrefix(k, "each.") })
 		plan.Files = map[string]string{}
-		for path, value := range step.Files {
-			v, err := expandScalars(value, action, scalars, keep...)
+		for _, path := range slices.Sorted(maps.Keys(step.Files)) {
+			v, err := expandScalars(step.Files[path], action, scalars, fileKeep...)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("the file %s of %s step %d: %w", path, action, i+1, err)
 			}
 			plan.Files[path] = v
 		}

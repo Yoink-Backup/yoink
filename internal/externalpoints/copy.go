@@ -182,8 +182,8 @@ type ActionPlan struct {
 	Inspect      *InspectMapping `json:"inspect,omitempty"`
 	Guards       string          `json:"guards,omitempty"`
 	GuardsAction string          `json:"guardsAction,omitempty"`
-	// Files are files a verify step's program writes before its tool starts, by path under /tmp or the work
-	// directory, such as an output of the copy that the tool reads from a file.
+	// Files are files a restore or verify step's program writes before its tool starts, by path under /tmp or the
+	// work directory, such as an output of the copy that the tool reads from a file.
 	Files map[string]string `json:"files,omitempty"`
 	// Failures are the step's declared failures: a tool that fails with a line one of them matches fails with its class.
 	Failures []failure.Declared `json:"failures,omitempty"`
@@ -230,10 +230,11 @@ var placeholder = regexp.MustCompile(`\$\(([^)]*)\)`)
 // $(copy.outputs.<name>).
 var copyValue = regexp.MustCompile(`\$\(copy\.(id|outputs\.[A-Za-z0-9_-]+)\)`)
 
-// NamesCopy reports whether a restore step names a value of the copy, so that an inspect must show the copy right
-// before it.
-func NamesCopy(step StepPlan) bool {
-	return slices.ContainsFunc(step.Exec, copyValue.MatchString) || slices.ContainsFunc(slices.Collect(maps.Values(step.Env)), copyValue.MatchString)
+// NamesCopy reports whether a restore step names a value of the copy in its arguments, environment or files, so that
+// an inspect must show the copy right before it.
+func NamesCopy(step StepPlan, files map[string]string) bool {
+	return slices.ContainsFunc(step.Exec, copyValue.MatchString) || slices.ContainsFunc(slices.Collect(maps.Values(step.Env)), copyValue.MatchString) ||
+		slices.ContainsFunc(slices.Collect(maps.Values(files)), copyValue.MatchString)
 }
 
 // RunAction runs one step of a restore, verify, release, close or inspect action in the tool's own image.
@@ -353,13 +354,10 @@ func writeFiles(files map[string]string, work string) error {
 }
 
 func runAction(ctx context.Context, plan ActionPlan, work string, stdout, stderr io.Writer, secrets []string) error {
-	step := plan.StepPlan
+	step, files := plan.StepPlan, plan.Files
 	replace := false
-	if err := writeFiles(plan.Files, work); err != nil {
-		return err
-	}
 	if plan.Action == ActionRestore && plan.Copy != nil {
-		if NamesCopy(step) {
+		if NamesCopy(step, files) {
 			// the copy's values are known once the step that makes the copy wrote its file, and read as the restore
 			// steps' files stand right before this step
 			c, err := readCopy(*plan.Copy, plan.CopyName, work)
@@ -372,6 +370,9 @@ func runAction(ctx context.Context, plan ActionPlan, work string, stdout, stderr
 			if step, err = expandCopy(step, *c); err != nil {
 				return err
 			}
+			if files, err = expandCopyFiles(files, *c); err != nil {
+				return err
+			}
 			if err := takeVerdict(work, plan.Step, c.ID, plan.CopyName); err != nil {
 				return err
 			}
@@ -381,6 +382,12 @@ func runAction(ctx context.Context, plan ActionPlan, work string, stdout, stderr
 		if st := plan.Copy.State; st != nil && step.Stdout != "" && sameFile(step.Stdout, st.From) && !sameFile(st.From, plan.Copy.From) {
 			replace = true
 		}
+	}
+	if err := givenFiles(files); err != nil {
+		return err
+	}
+	if err := writeFiles(files, work); err != nil {
+		return err
 	}
 	// one time for the step, however many items it runs for
 	if plan.TimeoutSeconds > 0 {
@@ -465,15 +472,27 @@ func given(step StepPlan) error {
 	return nil
 }
 
+// givenFiles refuses a step whose file still names a value nobody gave it: a file holds only values of the copy,
+// never a run secret or an item's field.
+func givenFiles(files map[string]string) error {
+	for _, path := range slices.Sorted(maps.Keys(files)) {
+		if m := placeholder.FindString(files[path]); m != "" {
+			return fmt.Errorf("the step's file %s names %s, which it was not given", path, m)
+		}
+	}
+	return nil
+}
+
 // ForEach runs a step once per item of a list in a file an earlier step of the action wrote: the list at Items of
-// From (its top level when unset), the items Where holds for, with each item's fields as $(each.<As>.<path>). A step
+// From (its top level when unset), the items Where and every condition of WhereAll hold for, with each item's fields as $(each.<As>.<path>). A step
 // that writes a file keeps each item's output by the item's value at Key.
 type ForEach struct {
-	From  string     `json:"from"`
-	Items string     `json:"items,omitempty"`
-	As    string     `json:"as"`
-	Where *ItemMatch `json:"where,omitempty"`
-	Key   string     `json:"key,omitempty"`
+	From     string      `json:"from"`
+	Items    string      `json:"items,omitempty"`
+	As       string      `json:"as"`
+	Where    *ItemMatch  `json:"where,omitempty"`
+	WhereAll []ItemMatch `json:"whereAll,omitempty"`
+	Key      string      `json:"key,omitempty"`
 }
 
 // ItemMatch holds for an item whose value at Path equals Equals, when set, differs from NotEquals, when set, and
@@ -483,6 +502,21 @@ type ItemMatch struct {
 	Equals    string `json:"equals,omitempty"`
 	NotEquals string `json:"notEquals,omitempty"`
 	Prefix    string `json:"prefix,omitempty"`
+}
+
+// selects reports whether an item meets Where and every condition of WhereAll.
+func (f ForEach) selects(item map[string]any) bool {
+	conditions := slices.Clone(f.WhereAll)
+	if f.Where != nil {
+		conditions = append(conditions, *f.Where)
+	}
+	return !slices.ContainsFunc(conditions, func(w ItemMatch) bool { return !w.holds(item) })
+}
+
+// holds reports whether an item's value at Path, its JSON text for a number or a boolean, meets the match.
+func (w ItemMatch) holds(item map[string]any) bool {
+	got, _ := text(item, w.Path, false)
+	return (w.Equals == "" || got == w.Equals) && (w.NotEquals == "" || got != w.NotEquals) && (w.Prefix == "" || strings.HasPrefix(got, w.Prefix))
 }
 
 // eachStep is the step once per item of its list, with each item's key where the step writes a file: an empty list is
@@ -518,11 +552,8 @@ func eachStep(f ForEach, step StepPlan, work string) ([]StepPlan, []string, []st
 		if !ok {
 			return nil, nil, nil, fmt.Errorf("%s: item %d is no object", f.From, n+1)
 		}
-		if w := f.Where; w != nil {
-			got, _ := text(item, w.Path, false)
-			if (w.Equals != "" && got != w.Equals) || (w.NotEquals != "" && got == w.NotEquals) || (w.Prefix != "" && !strings.HasPrefix(got, w.Prefix)) {
-				continue
-			}
+		if !f.selects(item) {
+			continue
 		}
 		var missing string
 		var named []string
@@ -598,6 +629,27 @@ func expandCopy(step StepPlan, c Copy) (StepPlan, error) {
 	}
 	if missing != "" {
 		return out, fmt.Errorf("the step names %s, which the copy's state file does not hold (yet)", missing)
+	}
+	return out, nil
+}
+
+// expandCopyFiles fills the copy's values in a step's files as expandCopy does in its arguments.
+func expandCopyFiles(files map[string]string, c Copy) (map[string]string, error) {
+	if len(files) == 0 {
+		return files, nil
+	}
+	paths := slices.Sorted(maps.Keys(files))
+	contents := make([]string, len(paths))
+	for i, path := range paths {
+		contents[i] = files[path]
+	}
+	expanded, err := expandCopy(StepPlan{Exec: contents}, c)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(paths))
+	for i, path := range paths {
+		out[path] = expanded.Exec[i]
 	}
 	return out, nil
 }

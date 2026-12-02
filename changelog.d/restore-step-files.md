@@ -1,0 +1,1 @@
+- A restore step of External points may write `files` of the copy's values, such as its certificate for a client of the copy, and a `forEach` selects items by several conditions (`whereAll`) and by a boolean field's value.

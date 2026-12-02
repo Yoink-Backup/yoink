@@ -740,6 +740,38 @@ func TestARestoreStepMayNameTheCopysDeclaredOutputs(t *testing.T) {
 	}
 }
 
+// A restore step may write files of the copy's outputs, which its own program fills like its arguments: the step counts
+// as naming the copy, so an inspect runs right before it. A file names no run secret or item of a list, which only the
+// arguments and environment read.
+func TestARestoreStepMayWriteFilesOfTheCopysOutputs(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeDrill, func(spec map[string]any) {
+		restore := spec["actions"].(map[string]any)["restore"].([]any)
+		restore[1] = map[string]any{"exec": []any{"client", "grant"}, "files": map[string]any{"/tmp/host": "$(copy.outputs.host)"}}
+	})
+	e.move()
+	e.listed()
+	e.move()
+	restore := e.job("restore")
+	if steps := plans(t, restore); steps[1].Files["/tmp/host"] != "$(copy.outputs.host)" || containers(restore) != "restore-1 inspect-2 restore-2 inspect-3 restore-3" {
+		t.Fatalf("the restore Job: %s, %+v", containers(restore), steps)
+	}
+	for name, content := range map[string]string{"a run secret": "$(run.password)", "an item's field": "$(each.db.name)"} {
+		t.Run(name, func(t *testing.T) {
+			e := newCopyRestoreEnv(t, api.ModeDrill, func(spec map[string]any) {
+				runSecrets(spec)
+				restore := spec["actions"].(map[string]any)["restore"].([]any)
+				restore[1] = map[string]any{"exec": []any{"client", "$(each.db.name)"}, "files": map[string]any{"/tmp/x": content},
+					"forEach": map[string]any{"from": "dbs.json", "as": "db"}}
+			})
+			e.move()
+			e.listed()
+			if st := e.move(); st.Phase != api.Failed || !strings.Contains(st.cause(), "/tmp/x") || !strings.Contains(st.cause(), content) {
+				t.Fatalf("status: %s %q", st.Phase, st.cause())
+			}
+		})
+	}
+}
+
 // runSecrets gives the fake provider's procedure a run secret: a restore step sets it as the copy's admin password,
 // and the verify step reads the copy with it.
 func runSecrets(spec map[string]any) {
