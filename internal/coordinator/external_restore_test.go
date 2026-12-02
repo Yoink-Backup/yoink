@@ -987,3 +987,32 @@ func TestABesidesRestrictedCopyIsNotKept(t *testing.T) {
 		t.Fatalf("status: %q, Jobs %v", st.cause(), e.jobNames())
 	}
 }
+
+// A restore step may run once per item of a list an earlier step wrote: its plan keeps $(each.<as>.<path>) for the
+// step's program and carries the list; a step without forEach that names an item never becomes a Job.
+func TestARestoreStepForEachItemKeepsItsPlaceholders(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeDrill, func(spec map[string]any) {
+		actions := spec["actions"].(map[string]any)
+		restore := actions["restore"].([]any)
+		actions["restore"] = append(restore, map[string]any{"forEach": map[string]any{"from": "dbs.json", "as": "db", "where": map[string]any{"path": "name", "notEquals": "rdb"}},
+			"exec": []any{"cli", "privilege", "set", "instance-id=$(copy.id)", "database-name=$(each.db.name)", "region=$(point.location)"}})
+	})
+	e.move()
+	e.listed()
+	e.move()
+	steps := plans(t, e.job("restore"))
+	last := steps[len(steps)-1]
+	if got := strings.Join(last.Exec, " "); got != "cli privilege set instance-id=$(copy.id) database-name=$(each.db.name) region=region-a" ||
+		last.ForEach == nil || last.ForEach.As != "db" || last.ForEach.Where == nil || last.ForEach.Where.NotEquals != "rdb" {
+		t.Fatalf("the step for each item: %q %+v", got, last.ForEach)
+	}
+	e = newCopyRestoreEnv(t, api.ModeDrill, func(spec map[string]any) {
+		actions := spec["actions"].(map[string]any)
+		actions["restore"] = append(actions["restore"].([]any), map[string]any{"exec": []any{"cli", "privilege", "set", "database-name=$(each.db.name)"}})
+	})
+	e.move()
+	e.listed()
+	if st := e.move(); st.Phase != api.Failed || !strings.Contains(st.cause(), "$(each.db.name)") {
+		t.Fatalf("an item outside forEach: %s %q", st.Phase, st.cause())
+	}
+}

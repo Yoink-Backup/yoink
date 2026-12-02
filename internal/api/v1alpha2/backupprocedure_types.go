@@ -83,6 +83,7 @@ type ClusterBackupProcedureList struct {
 // +kubebuilder:validation:XValidation:rule=`!has(self.actions.inspect) || !has(self.externalPoints) || !has(self.externalPoints.copy) || !has(self.externalPoints.copy.inspect) || (self.actions.inspect.all(s, s.stdout.file == '/work/' + self.externalPoints.copy.inspect.from) && self.externalPoints.copy.inspect.from != self.externalPoints.copy.from && (!has(self.externalPoints.copy.state) || self.externalPoints.copy.inspect.from != self.externalPoints.copy.state.from) && (!has(self.actions.restore) || self.actions.restore.all(s, !has(s.stdout) || !has(s.stdout.file) || s.stdout.file != '/work/' + self.externalPoints.copy.inspect.from)) && (!has(self.actions.close) || self.actions.close.all(s, !has(s.stdout) || s.stdout.file != '/work/' + self.externalPoints.copy.inspect.from)))`,message=`The inspect step writes the file externalPoints.copy.inspect reads, and no other step writes it.`
 // +kubebuilder:validation:XValidation:rule=`(!has(self.externalPoints) || !has(self.externalPoints.runSecrets) || has(self.actions.restore)) && (!has(self.actions.release) || self.actions.release.map(s, has(s.env) ? s.exec + s.env.map(k, s.env[k]) : s.exec).all(values, values.all(v, !v.contains('$(run.')))) && (!has(self.actions.list) || self.actions.list.map(s, has(s.env) ? s.exec + s.env.map(k, s.env[k]) : s.exec).all(values, values.all(v, !v.contains('$(run.')))) && (!has(self.actions.inspect) || self.actions.inspect.map(s, has(s.env) ? s.exec + s.env.map(k, s.env[k]) : s.exec).all(values, values.all(v, !v.contains('$(run.'))))`,message=`Run secrets come only with a restore, and no list, inspect or release step names one: only restore, verify and close steps read $(run.<name>).`
 // +kubebuilder:validation:XValidation:rule=`!has(self.externalPoints) || !has(self.externalPoints.copies) || self.actions.list.exists(s, s.stdout.file == '/work/' + self.externalPoints.copies.from)`,message=`externalPoints.copies reads a file that a list step writes.`
+// +kubebuilder:validation:XValidation:rule=`(has(self.points) && self.points == 'External') || !has(self.actions.restore) || self.actions.restore.all(s, !has(s.forEach))`,message=`Only a restore step of External points runs for each item of a list.`
 // +kubebuilder:validation:XValidation:rule=`(has(self.points) && self.points == 'External') || !has(self.actions.verify) || self.actions.verify.all(s, !has(s.files))`,message=`Only a verify step of External points writes files of the copy's outputs.`
 // +kubebuilder:validation:XValidation:rule=`(has(self.points) ? self.points : 'Sealed') == (has(oldSelf.points) ? oldSelf.points : 'Sealed')`,message=`A procedure's points stay Sealed or External: declare another procedure instead.`
 type BackupProcedureSpec struct {
@@ -579,7 +580,11 @@ type ProcedureReleaseStep struct {
 
 // ProcedureCloseStep is a step of a close action: a command of the tool's own image that closes the public access of
 // the copy a restore of an external point made, or shows what became of it.
+// +kubebuilder:validation:XValidation:rule=`!has(self.forEach) || !has(self.stdout)`,message=`A step for each item of a list writes no file.`
 type ProcedureCloseStep struct {
+	// Runs the step once per item of a list an earlier step of the action wrote.
+	// +optional
+	ForEach *ProcedureStepForEach `json:"forEach,omitempty"`
 	// The step's environment beside the policy's restore credential.
 	// +kubebuilder:validation:MaxProperties=64
 	// +optional
@@ -636,6 +641,35 @@ type ProcedureInspectStep struct {
 	// +listType=set
 	// +optional
 	WritablePaths []ProcedureStepWritablePath `json:"writablePaths,omitempty"`
+}
+
+// ProcedureStepForEach runs a step once per item of a list in a file of /work an earlier step of its action wrote.
+type ProcedureStepForEach struct {
+	// The file; its top level is the list unless items names where it stands.
+	// +required
+	From ExternalPointsFile `json:"from,omitempty"`
+	// +optional
+	Items ExternalPointsPath `json:"items,omitempty"`
+	// The name the step reads an item by: $(each.<as>.<path>).
+	// +kubebuilder:validation:Pattern=`^[a-z][a-z0-9]{0,30}$`
+	// +required
+	As string `json:"as,omitempty"`
+	// Leaves out the items whose value at path is not equals, or is notEquals.
+	// +optional
+	Where *ProcedureStepForEachWhere `json:"where,omitempty"`
+}
+
+// ProcedureStepForEachWhere selects the items of a list a step runs for.
+// +kubebuilder:validation:XValidation:rule=`has(self.equals) || has(self.notEquals)`,message=`Name the value an item's field must have, or must not.`
+type ProcedureStepForEachWhere struct {
+	// +required
+	Path ExternalPointsPath `json:"path,omitempty"`
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	Equals string `json:"equals,omitempty"`
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	NotEquals string `json:"notEquals,omitempty"`
 }
 
 // ProcedureListStep is a step of a list action: a command of the tool's own image whose standard output, the tool's
@@ -922,7 +956,13 @@ type PrepareStepOutputsValue struct {
 // +kubebuilder:validation:XValidation:rule=`has(self.exec) != has(self.materialize)`,message=`Choose one command or materialization step.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.materialize) || !(has(self.runtimeRef) || has(self.env) || has(self.bind) || has(self.stdin) || has(self.stdout))`,message=`A materialization step takes only its own settings.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.seedFromImage) || (has(self.writablePaths) && self.seedFromImage.all(p, p in self.writablePaths))`,message=`A seeded directory is one of the step's writable paths.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.forEach) || !has(self.stdout)`,message=`A step for each item of a list writes no file.`
 type ProcedureRestoreStep struct {
+	// For a procedure of External points, runs the step once per item of a list an earlier restore step wrote, with
+	// the item's fields as $(each.<as>.<path>): none for an empty list, and the first failure ends the step, within the
+	// step's own time.
+	// +optional
+	ForEach *ProcedureStepForEach `json:"forEach,omitempty"`
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
 	// +optional

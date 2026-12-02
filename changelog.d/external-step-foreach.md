@@ -1,0 +1,1 @@
+- A restore or close step of External points may run once per item of a list an earlier step wrote (`forEach: {from, items, as, where}`), reading the item's fields as `$(each.<as>.<path>)`: none for an empty list, the first failure ends the step, all within the step's own time.

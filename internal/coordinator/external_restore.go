@@ -736,8 +736,8 @@ const allowedScalar = "copy.allowedAddresses"
 
 var scalar = regexp.MustCompile(`\$\(([^)]*)\)`)
 
-// expandScalars replaces every $(name) of a value with the scalar of that name. A name in keep stays as it is, for the
-// step's own program to fill; any other name the action was not given is an error, so a step never starts with a
+// expandScalars replaces every $(name) of a value with the scalar of that name. A name in keep, or below a keep that
+// ends with a dot, stays as it is, for the step's own program to fill; any other name the action was not given is an error, so a step never starts with a
 // value that is not its own.
 func expandScalars(value, action string, scalars map[string]string, keep ...string) (string, error) {
 	var unknown string
@@ -746,7 +746,7 @@ func expandScalars(value, action string, scalars map[string]string, keep ...stri
 		if v, ok := scalars[name]; ok {
 			return v
 		}
-		if !slices.Contains(keep, name) {
+		if !slices.ContainsFunc(keep, func(k string) bool { return k == name || (strings.HasSuffix(k, ".") && strings.HasPrefix(name, k)) }) {
 			unknown = name
 		}
 		return m
@@ -761,6 +761,13 @@ func expandScalars(value, action string, scalars map[string]string, keep ...stri
 func actionPlan(action string, i int, step externalStep, scalars map[string]string, plan externalpoints.ActionPlan, keep ...string) (any, error) {
 	plan.Action, plan.Step = action, fmt.Sprintf("%s-%d", action, i+1)
 	plan.Stdout, plan.Env = step.Stdout.File, map[string]string{}
+	if f := step.ForEach; f != nil {
+		if action != externalpoints.ActionRestore && action != externalpoints.ActionClose {
+			return nil, fmt.Errorf("a %s step runs for no list", action)
+		}
+		// each item's fields are the step's program's to fill
+		plan.ForEach, keep = f, append(slices.Clone(keep), "each."+f.As+".")
+	}
 	for _, arg := range step.Exec {
 		if list, ok := scalars[allowedScalar]; ok && arg == "$("+allowedScalar+")" {
 			// the allowed addresses as an argument of their own: one argument each, as a tool takes a list
