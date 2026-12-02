@@ -525,12 +525,8 @@ func cmpOrError(message string, err error, fallback string) string {
 }
 
 func jobDone(job *batch.Job) (finished, failed bool) {
-	for _, c := range job.Status.Conditions {
-		if c.Status == core.ConditionTrue && (c.Type == batch.JobComplete || c.Type == batch.JobFailed) {
-			finished, failed = true, c.Type == batch.JobFailed
-		}
-	}
-	return finished, failed
+	done, succeeded := jobEnded(job)
+	return done, done && !succeeded
 }
 
 func (r *Runner) ensureAccount(ctx context.Context, ns, name string) error {

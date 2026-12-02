@@ -97,11 +97,14 @@ func (e *bundleEnv) end(job batch.Job, succeeded bool, summary bundlestore.Summa
 	e.t.Helper()
 	raw, _ := json.Marshal(summary)
 	code := int32(0)
+	condition := batch.JobFailed
 	if succeeded {
+		condition = batch.JobComplete
 		job.Status.Succeeded = 1
 	} else {
 		job.Status.Failed, code = 1, 1
 	}
+	job.Status.Conditions = []batch.JobCondition{{Type: condition, Status: core.ConditionTrue}}
 	if _, err := e.kube.BatchV1().Jobs(testJournal).UpdateStatus(e.t.Context(), &job, metav1.UpdateOptions{}); err != nil {
 		e.t.Fatal(err)
 	}
@@ -535,5 +538,38 @@ func TestTheBundleJobRunsInTheNamespaceOfItsSecret(t *testing.T) {
 	// the state stays in the journal
 	if _, err := e.kube.CoreV1().ConfigMaps(testJournal).Get(t.Context(), bundlestore.StateName, metav1.GetOptions{}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestBundleWaitsForATerminalCondition(t *testing.T) {
+	e := newBundleEnv(t)
+	e.pass()
+	job := e.jobs()[0]
+	job.Status.Failed = 1
+	if _, err := e.kube.BatchV1().Jobs(testJournal).UpdateStatus(t.Context(), &job, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	e.pass()
+	if e.state().EndedAt != nil {
+		t.Fatal("recorded a failed pod as the end of the job")
+	}
+}
+
+func TestBundleRetriesAfterDeadlineWithoutAPod(t *testing.T) {
+	e := newBundleEnv(t)
+	e.pass()
+	job := e.jobs()[0]
+	job.Status.Conditions = []batch.JobCondition{{Type: batch.JobFailed, Status: core.ConditionTrue, Reason: "DeadlineExceeded", Message: "Job was active longer than specified deadline"}}
+	if _, err := e.kube.BatchV1().Jobs(testJournal).UpdateStatus(t.Context(), &job, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	e.pass()
+	if s := e.state(); s.EndedAt == nil || s.Succeeded || !strings.Contains(s.Message, "DeadlineExceeded") {
+		t.Fatalf("deadline failure was not recorded: %+v", s)
+	}
+	e.now = e.now.Add(time.Hour)
+	e.pass()
+	if got := len(e.jobs()); got != 2 {
+		t.Fatalf("got %d jobs after the retry interval, want 2", got)
 	}
 }
