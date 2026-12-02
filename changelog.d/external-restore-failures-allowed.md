@@ -1,0 +1,1 @@
+- A procedure of External points may declare `failures` on its restore steps: the CRDs refused them although the coordinator honours them since #205.
