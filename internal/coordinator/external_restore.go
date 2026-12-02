@@ -61,6 +61,9 @@ type restoreExternal struct {
 	// PublicSince is since when a copy of this restore counts as reachable publicly: from the start of the restore
 	// steps until a step shows the copy reachable only privately, it is released, or it is known that none was made.
 	PublicSince string `json:"publicSince,omitempty"`
+	// ExposedSince is since when a step's state showed the copy reachable publicly, while no later one showed it
+	// private: the exposure its maker reported, which a copy still being provisioned without an endpoint lacks.
+	ExposedSince string `json:"exposedSince,omitempty"`
 	// Closed is when the procedure's close action showed a kept copy reachable only privately.
 	Closed string `json:"closed,omitempty"`
 	// FindAttempts and FindTried count and date the looks for a copy the restore steps did not report.
@@ -300,6 +303,9 @@ func (r *Runner) reconcileExternal(ctx context.Context, restore, ds *unstructure
 				x.Copy = c
 				if !c.Public {
 					x.PublicSince = ""
+				}
+				if c.Public && !c.ShownPublic.IsZero() {
+					x.ExposedSince = stamp(c.ShownPublic)
 				}
 				if !c.Public && !c.Created.IsZero() && !c.PrivateSince.IsZero() {
 					seconds := int64(c.PrivateSince.Sub(c.Created) / time.Second)
@@ -553,6 +559,10 @@ func (r *Runner) closeExternal(ctx context.Context, status *restoreStatus, run e
 	if err != nil && !errors.Is(err, errNoReport) {
 		return false, false, err
 	}
+	if err == nil && report.Failed == nil && report.Copy != nil && report.Copy.ID == x.Copy.ID && report.Copy.Public && x.ExposedSince == "" {
+		// the close steps' state shows the copy public: it is exposed since at least now
+		x.ExposedSince = stamp(r.Now())
+	}
 	if err != nil || report.Failed != nil || report.Copy == nil || report.Copy.ID != x.Copy.ID || report.Copy.Public {
 		return refuse(failure.TargetNotIsolated, errors.New("the close steps did not show the copy reachable only privately"))
 	}
@@ -572,7 +582,7 @@ func (r *Runner) closeExternal(ctx context.Context, status *restoreStatus, run e
 		}
 		x.Copy.Outputs[k] = v
 	}
-	x.Closed, x.PublicSince = stamp(now), ""
+	x.Closed, x.PublicSince, x.ExposedSince = stamp(now), "", ""
 	setStep(status, "close", api.Succeeded, fmt.Sprintf("closed the public access of the copy %s (%s)", x.Copy.Name, x.Copy.ID), r.Now())
 	return true, true, nil
 }
@@ -1007,7 +1017,7 @@ func (r *Runner) releaseExternal(ctx context.Context, status *restoreStatus, run
 	case state == jobPending:
 		return false, nil
 	case state == jobSucceeded:
-		x.Released, x.Unreleased, x.PublicSince = stamp(r.Now()), "", ""
+		x.Released, x.Unreleased, x.PublicSince, x.ExposedSince = stamp(r.Now()), "", "", ""
 		setStep(status, "release", api.Succeeded, fmt.Sprintf("removed the copy %s (%s)", x.Copy.Name, x.Copy.ID), r.Now())
 		return true, nil
 	}

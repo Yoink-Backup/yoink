@@ -552,6 +552,11 @@ type RestoreExternal struct {
 	// +kubebuilder:validation:Format=date-time
 	// +optional
 	PublicSince string `json:"publicSince,omitempty"`
+	// Since when a step's state showed the copy reachable publicly, while no later one showed it private: what its
+	// maker reported, which a copy still being provisioned without an endpoint lacks.
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	ExposedSince string `json:"exposedSince,omitempty"`
 	// How many release attempts started.
 	// +optional
 	ReleaseAttempts int `json:"releaseAttempts,omitempty"`
@@ -588,6 +593,10 @@ type RestoreExternalCopy struct {
 	// +kubebuilder:validation:Format=date-time
 	// +optional
 	PrivateSince string `json:"privateSince,omitempty"`
+	// When the step ended whose state first showed the copy reachable publicly, while no later one showed it private.
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	ShownPublic string `json:"shownPublic,omitempty"`
 	// True unless a restore step showed the copy reachable only privately.
 	// +required
 	Public bool `json:"public"`

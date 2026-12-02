@@ -90,7 +90,7 @@ type Lister struct {
 	// Log says, once per listing, how many points it holds that name no resource; nil says nothing.
 	Log *slog.Logger
 
-	up, listed, removed, disabled, info, credential, unreleased, public, publicSeconds, unattributed *metrics.Family
+	up, listed, removed, disabled, info, credential, unreleased, public, publicSeconds, exposedSeconds, unattributed *metrics.Family
 }
 
 // listPolicy is what the lister reads of an ExternalPointPolicy.
@@ -235,7 +235,7 @@ func (l *Lister) copies(ctx context.Context, sets []unstructured.Unstructured) e
 		phase, _, _ := unstructured.NestedString(restores.Items[i].Object, "status", "phase")
 		running[string(restores.Items[i].GetUID())] = !api.RestoreFinished(phase)
 	}
-	unreleased, public, seconds, labels := map[string]float64{}, map[string]float64{}, map[string]float64{}, map[string]map[string]string{}
+	unreleased, public, seconds, exposed, labels := map[string]float64{}, map[string]float64{}, map[string]float64{}, map[string]float64{}, map[string]map[string]string{}
 	var errs []error
 	for i := range sets {
 		ds := &sets[i]
@@ -251,7 +251,7 @@ func (l *Lister) copies(ctx context.Context, sets []unstructured.Unstructured) e
 		}
 		gone := strings.FieldsFunc(ds.GetAnnotations()[AnnotationCopiesGone], func(r rune) bool { return r == ',' || r == ' ' })
 		var left, open, confirmed []string
-		var oldest time.Time
+		var oldest, oldestExposed time.Time
 		for _, c := range st.OpenCopies {
 			runs, exists := running[c.UID]
 			if slices.Contains(gone, c.CopyName) && !runs {
@@ -260,6 +260,9 @@ func (l *Lister) copies(ctx context.Context, sets []unstructured.Unstructured) e
 			}
 			if c.Unreleased != "" || (c.Finished == "" && !exists) {
 				left = append(left, c.Restore)
+			}
+			if since, err := time.Parse(time.RFC3339, c.ExposedSince); err == nil && c.PublicSince != "" && (oldestExposed.IsZero() || since.Before(oldestExposed)) {
+				oldestExposed = since
 			}
 			if since, err := time.Parse(time.RFC3339, c.PublicSince); err == nil {
 				open = append(open, c.Restore)
@@ -277,9 +280,12 @@ func (l *Lister) copies(ctx context.Context, sets []unstructured.Unstructured) e
 			}
 		}
 		labels[name] = map[string]string{"dataset": name}
-		unreleased[name], public[name], seconds[name] = float64(len(left)), float64(len(open)), 0
+		unreleased[name], public[name], seconds[name], exposed[name] = float64(len(left)), float64(len(open)), 0, 0
 		if !oldest.IsZero() {
 			seconds[name] = max(l.Now().Sub(oldest).Seconds(), 0)
+		}
+		if !oldestExposed.IsZero() {
+			exposed[name] = max(l.Now().Sub(oldestExposed).Seconds(), 0)
 		}
 		slices.Sort(left)
 		slices.Sort(open)
@@ -295,6 +301,7 @@ func (l *Lister) copies(ctx context.Context, sets []unstructured.Unstructured) e
 	l.unreleased.Replace(unreleased, labels)
 	l.public.Replace(public, labels)
 	l.publicSeconds.Replace(seconds, labels)
+	l.exposedSeconds.Replace(exposed, labels)
 	return errors.Join(errs...)
 }
 
@@ -962,5 +969,6 @@ func (l *Lister) Register(reg *metrics.Registry) {
 	l.unreleased = reg.New("yoink_external_copies_unreleased", "gauge", "The Restores of a data set's external points that left a copy at the points' maker which is not released.")
 	l.public = reg.New("yoink_external_copies_public", "gauge", "The copies restores of a data set's external points made that are not shown reachable only privately: from the start of the restore steps until a step shows the copy private, it is released, or none was made.")
 	l.publicSeconds = reg.New("yoink_external_copy_public_seconds", "gauge", "How long the data set's oldest copy that is not shown reachable only privately has counted as public; 0 without one.")
+	l.exposedSeconds = reg.New("yoink_external_copy_exposed_seconds", "gauge", "How long the data set's oldest copy has been shown reachable publicly by its steps' own state (externalPoints.copy.state.public), with no later state showing it private; 0 without one, such as while a copy is provisioned without an endpoint.")
 	l.info = reg.New("yoink_external_dataset_info", "gauge", "1 per data set whose external points a policy lists, with the points' location and the policy as source: joins a data set's series to yoink_external_list_up.")
 }

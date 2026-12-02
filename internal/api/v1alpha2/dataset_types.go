@@ -667,6 +667,10 @@ type DataSetExternalCopy struct {
 	// +kubebuilder:validation:Format=date-time
 	// +optional
 	PublicSince string `json:"publicSince,omitempty"`
+	// Since when a step's state showed the copy reachable publicly, while no later one showed it private.
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	ExposedSince string `json:"exposedSince,omitempty"`
 	// The Restore's name.
 	// +kubebuilder:validation:MaxLength=253
 	// +required

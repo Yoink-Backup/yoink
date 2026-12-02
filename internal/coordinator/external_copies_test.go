@@ -378,3 +378,33 @@ func TestADeletedRestoresCopyStaysOnTheDataSet(t *testing.T) {
 		t.Fatalf("open copies: %+v", open)
 	}
 }
+
+// A copy's exposure counts from the state its steps observed, not from the start of the restore steps: 0 while no
+// state showed the copy public, from the end of the step whose state first did, and 0 again once the copy is released.
+func TestACopysExposureFollowsTheStateItsStepsObserved(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeDrill, nil)
+	e.move()
+	e.listed()
+	e.move()
+	e.now = e.now.Add(4 * time.Minute)
+	e.pass()
+	const series = `yoink_external_copy_exposed_seconds{dataset="shop/orders-snapshots"} `
+	if !strings.Contains(e.series(), series+"0") {
+		t.Fatalf("a copy no state showed public:\n%s", e.series())
+	}
+	// the restore steps showed the copy public a minute ago, and it is still public at their end
+	public := externalpoints.Copy{ID: "copy-1", Name: restoreCopy, Public: true, Created: e.now.Add(-4 * time.Minute), ShownPublic: e.now.Add(-time.Minute)}
+	e.end("restore", true, runReport(t, externalpoints.RunReport{Copy: &public}))
+	e.move()
+	e.now = e.now.Add(30 * time.Second)
+	e.pass()
+	if !strings.Contains(e.series(), series+"90") || !strings.Contains(e.series(), `yoink_external_copy_public_seconds{dataset="shop/orders-snapshots"} 270`) {
+		t.Fatalf("a copy a state showed public:\n%s", e.series())
+	}
+	e.end("release-1", true, "")
+	e.move()
+	e.pass()
+	if !strings.Contains(e.series(), series+"0") {
+		t.Fatalf("a released copy:\n%s", e.series())
+	}
+}
