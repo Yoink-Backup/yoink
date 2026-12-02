@@ -75,7 +75,7 @@ func (s S3) Download(ctx context.Context, key, path string) (err error) {
 		return err
 	}
 	n, err := io.Copy(f, body)
-	if err = errors.Join(err, f.Close()); err == nil && n != size {
+	if err = errors.Join(err, f.Close()); err == nil && size >= 0 && n != size {
 		err = fmt.Errorf("get %s: %d of %d bytes", key, n, size)
 	}
 	if err != nil {

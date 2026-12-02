@@ -297,7 +297,7 @@ func (c *Client) PutStream(ctx context.Context, bucket, key string, body io.Read
 	return resp.Header.Get(HeaderVersionID), nil
 }
 
-// OpenChecksum streams an object and answers its length and the SHA-256 (base64) it was stored with, "" when the
+// OpenChecksum streams an object and answers its length (-1 when unspecified) and the SHA-256 (base64) it was stored with, "" when the
 // store keeps none for it or keeps one of its parts only (a composite checksum, -<parts>).
 func (c *Client) OpenChecksum(ctx context.Context, bucket, key string) (io.ReadCloser, int64, string, error) {
 	resp, err := c.do(ctx, http.MethodGet, c.ObjectURL(bucket, key), nil, map[string]string{"x-amz-checksum-mode": "ENABLED"})
@@ -307,10 +307,6 @@ func (c *Client) OpenChecksum(ctx context.Context, bucket, key string) (io.ReadC
 	if resp.StatusCode/100 != 2 {
 		defer resp.Body.Close()
 		return nil, 0, "", errorOf("GetObject", bucket, "get "+key, resp)
-	}
-	if resp.ContentLength < 0 {
-		resp.Body.Close()
-		return nil, 0, "", fmt.Errorf("get %s: object storage named no length", key)
 	}
 	checksum := resp.Header.Get(HeaderChecksum)
 	if strings.Contains(checksum, "-") {

@@ -173,7 +173,7 @@ type Grant struct {
 
 // CheckedOpener opens current object versions with their stored checksums.
 type CheckedOpener interface {
-	// OpenChecked streams an object's current version and answers its length and the SHA-256 (base64) the backend
+	// OpenChecked streams an object's current version and answers its length (-1 when unspecified) and the SHA-256 (base64) the backend
 	// stored it with, "" when it keeps none; the caller closes it.
 	OpenChecked(ctx context.Context, key string) (io.ReadCloser, int64, string, error)
 }
@@ -269,12 +269,12 @@ func Checksum(data []byte) string {
 }
 
 // OpenSummed streams an object's current version with its length and its SHA-256 (base64): the one the backend stored
-// it with, or, when the backend keeps none, one read from the object first, which is then opened once more. An object
+// it with. When its checksum or length is unknown, the first read measures both and the object is reopened. An object
 // whose length changed between the two reads fails; one whose bytes changed fails at the store that verifies the
 // checksum. The caller closes the reader. The copier streams its copies so.
 func OpenSummed(ctx context.Context, src CheckedOpener, key string) (io.ReadCloser, int64, string, error) {
 	body, size, checksum, err := src.OpenChecked(ctx, key)
-	if err != nil || checksum != "" {
+	if err != nil || (size >= 0 && checksum != "") {
 		return body, size, checksum, err
 	}
 	h := sha256.New()
@@ -283,15 +283,22 @@ func OpenSummed(ctx context.Context, src CheckedOpener, key string) (io.ReadClos
 	if err != nil {
 		return nil, 0, "", err
 	}
+	if size >= 0 && n != size {
+		return nil, 0, "", fmt.Errorf("get %s: read %d of %d bytes", key, n, size)
+	}
+	computed := base64.StdEncoding.EncodeToString(h.Sum(nil))
+	if checksum != "" && checksum != computed {
+		return nil, 0, "", fmt.Errorf("get %s: stored checksum differs from the downloaded bytes", key)
+	}
 	body, again, _, err := src.OpenChecked(ctx, key)
 	if err != nil {
 		return nil, 0, "", err
 	}
-	if n != size || again != size {
+	if again >= 0 && again != n {
 		body.Close()
 		return nil, 0, "", fmt.Errorf("%s changed while it was copied", key)
 	}
-	return body, size, base64.StdEncoding.EncodeToString(h.Sum(nil)), nil
+	return body, n, computed, nil
 }
 
 // RangeHeader returns the inclusive HTTP byte range for an object read.
