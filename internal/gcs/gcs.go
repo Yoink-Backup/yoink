@@ -124,31 +124,12 @@ func Capabilities() store.Capabilities {
 
 // Encode is the URI encoding of the signatures: every byte but the unreserved ones (and the slash in a path) as %XX.
 func Encode(s string, path bool) string {
-	var out strings.Builder
-	for i := 0; i < len(s); i++ {
-		ch := s[i]
-		switch {
-		case 'A' <= ch && ch <= 'Z', 'a' <= ch && ch <= 'z', '0' <= ch && ch <= '9', ch == '-', ch == '_', ch == '.', ch == '~':
-			out.WriteByte(ch)
-		case ch == '/' && path:
-			out.WriteByte(ch)
-		default:
-			fmt.Fprintf(&out, "%%%02X", ch)
-		}
-	}
-	return out.String()
+	return store.EncodeURI(s, path)
 }
 
 // CanonicalRequest is a request's canonical form for a V4 signature: its method, path, query, the headers it signs and
 // the payload's hash. Headers are by lower-case name; signed names the signed ones, ; separated.
 func CanonicalRequest(method, path string, query url.Values, headers map[string]string, payload string) (canonical, signed string) {
-	var params []string
-	for k, vs := range query {
-		for _, v := range vs {
-			params = append(params, Encode(k, false)+"="+Encode(v, false))
-		}
-	}
-	slices.Sort(params)
 	names := make([]string, 0, len(headers))
 	for name := range headers {
 		names = append(names, name)
@@ -159,7 +140,7 @@ func CanonicalRequest(method, path string, query url.Values, headers map[string]
 		h.WriteString(name + ":" + strings.TrimSpace(headers[name]) + "\n")
 	}
 	signed = strings.Join(names, ";")
-	return strings.Join([]string{method, Encode(path, true), strings.Join(params, "&"), h.String(), signed, payload}, "\n"), signed
+	return strings.Join([]string{method, Encode(path, true), encodeQuery(query), h.String(), signed, payload}, "\n"), signed
 }
 
 // Signature signs a canonical request at when with an HMAC key's secret.

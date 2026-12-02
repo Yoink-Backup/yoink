@@ -1,0 +1,1 @@
+- Reduce allocations when encoding Google Cloud Storage object keys and signed request URLs.
