@@ -199,6 +199,95 @@
    "spec": {
     "captureEvery": "24h"
    }
+  },
+  {
+   "apiVersion": "backup.yoink-backup.org/v1alpha2",
+   "kind": "DataSet",
+   "metadata": {
+    "name": "search-index",
+    "namespace": "product",
+    "uid": "ds-product-search-index",
+    "creationTimestamp": "2026-11-01T08:00:00Z",
+    "generation": 1,
+    "labels": {
+     "yoink-backup.org/external-point-policy": "provider-snapshots"
+    }
+   },
+   "spec": {
+    "points": "External",
+    "procedureRef": {
+     "kind": "ClusterBackupProcedure",
+     "name": "provider-snapshot-v1"
+    },
+    "subjectRef": {
+     "apiVersion": "stores.example.com/v1alpha1",
+     "kind": "ManagedDatabase",
+     "name": "search-index"
+    }
+   },
+   "status": {
+    "enrollment": {
+     "observedGeneration": 1,
+     "policy": "provider",
+     "state": "Registered",
+     "subjectUID": "subject-product-search-index",
+     "tier": "t1"
+    },
+    "external": {
+     "lastListed": "2026-11-27T11:50:00Z",
+     "newest": "2026-11-27T06:00:00Z",
+     "oldest": "2026-11-20T06:00:00Z",
+     "points": 8,
+     "removedEarly": 0,
+     "storedBytes": 46000000000,
+     "resource": {
+      "id": "db-7f3a",
+      "location": "region-a"
+     },
+     "schedule": {
+      "every": "24h",
+      "retention": "168h"
+     },
+     "openCopies": [
+      {
+       "copyName": "search-index-copy-1126",
+       "restore": "search-index-test-20261126",
+       "id": "db-91c2",
+       "finished": "2026-11-26T07:12:00Z",
+       "publicSince": "2026-11-26T07:05:00Z",
+       "unreleased": "the maker refused the release: the copy has a deletion lock"
+      }
+     ]
+    },
+    "restores": [
+     {
+      "restore": "search-index-test-20261125",
+      "mode": "test",
+      "tier": "t1",
+      "finished": "2026-11-25T07:20:00Z",
+      "phase": "Succeeded",
+      "point": "db-7f3a@2026-11-25",
+      "seconds": 900,
+      "dataAgeSeconds": 4800,
+      "copy": "search-index-copy-1125",
+      "exposedSeconds": 0,
+      "released": "2026-11-25T07:21:00Z"
+     },
+     {
+      "restore": "search-index-test-20261126",
+      "mode": "test",
+      "tier": "t1",
+      "finished": "2026-11-26T07:12:00Z",
+      "phase": "Failed",
+      "point": "db-7f3a@2026-11-26",
+      "seconds": 1260,
+      "dataAgeSeconds": 4500,
+      "copy": "search-index-copy-1126",
+      "exposedSeconds": 420,
+      "unreleased": "the maker refused the release: the copy has a deletion lock"
+     }
+    ]
+   }
   }
  ],
  "logs": {}

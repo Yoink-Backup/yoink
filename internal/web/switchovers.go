@@ -56,35 +56,10 @@ func (s switchoverView) Took() string {
 
 // Tone is the outcome's badge: a run that succeeded or retired its source is ok, one rolled back a warning, as is a
 // step undone.
-func (s switchoverView) Tone() string { return switchoverTone(s.Spec.Outcome) }
+func (s switchoverView) Tone() string { return statusTone(s.Spec.Outcome) }
 
 // Word is the outcome in words.
-func (s switchoverView) Word() string { return switchoverWord(s.Spec.Outcome) }
-
-func switchoverTone(state string) string {
-	switch state {
-	case api.Succeeded, "Retired":
-		return "ok"
-	case api.Failed:
-		return "fail"
-	case api.Running:
-		return "run"
-	case "RolledBack":
-		return "warn"
-	}
-	// a step the rollback undid is no problem of its own: the run's outcome carries the warning
-	return "off"
-}
-
-func switchoverWord(state string) string {
-	switch state {
-	case "":
-		return "Not recorded"
-	case "RolledBack":
-		return "Rolled back"
-	}
-	return state
-}
+func (s switchoverView) Word() string { return statusWord(s.Spec.Outcome) }
 
 // ModeWords says what the run's mode means.
 func (s switchoverView) ModeWords() string {
@@ -107,10 +82,10 @@ type switchoverStep struct {
 func (s switchoverStep) ID() string { return "step-" + s.Phase + "." + s.Name }
 
 // Tone is the step's badge.
-func (s switchoverStep) Tone() string { return switchoverTone(s.State) }
+func (s switchoverStep) Tone() string { return statusTone(s.State) }
 
 // Word is the step's state in words.
-func (s switchoverStep) Word() string { return switchoverWord(s.State) }
+func (s switchoverStep) Word() string { return statusWord(s.State) }
 
 // Means says what a state that is neither a success nor a failure means for the step; "" for those two, which their
 // words and the run's message say.
@@ -159,10 +134,10 @@ type switchoverPhase struct {
 }
 
 // Tone is the phase's badge.
-func (p switchoverPhase) Tone() string { return switchoverTone(p.State) }
+func (p switchoverPhase) Tone() string { return statusTone(p.State) }
 
 // Word is the phase's state in words.
-func (p switchoverPhase) Word() string { return switchoverWord(p.State) }
+func (p switchoverPhase) Word() string { return statusWord(p.State) }
 
 // Phases are the run's phases as they ran, each step with its phase.
 func (s switchoverView) Phases() []switchoverPhase {

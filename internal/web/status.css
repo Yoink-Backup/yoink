@@ -140,6 +140,12 @@ section, article, tbody[data-record] { scroll-margin-top: 5rem; }
 .warn { --c: var(--warn); --soft: var(--warn-soft); }
 .fail { --c: var(--fail); --soft: var(--fail-soft); }
 .off { --c: var(--off); --soft: var(--off-soft); }
+/* a pill on a banner of its own tone stands out from it as on any other surface */
+.banner .badge { background: var(--surface); }
+/* a time's date stays whole beside its relative words; in a table cell it goes below them, without its dot */
+.at, time { white-space: nowrap; }
+td .at { display: block; }
+td .at .sep { display: none; }
 /* a sentence in its tone's color, for a state said in words */
 .tone-text { color: var(--c); }
 /* check, cross, triangle, dash, and the running ring (dotted under reduced motion) */

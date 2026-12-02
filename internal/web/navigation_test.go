@@ -1,11 +1,15 @@
 package web
 
 import (
+	"encoding/json"
 	"net/url"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/Yoink-Backup/yoink/internal/statusview"
 )
@@ -193,6 +197,28 @@ func TestHowOftenIsInPeoplesWords(t *testing.T) {
 	for in, want := range map[string]string{"1h0m0s": "every hour", "4h0m0s": "every 4 hours", "30m": "every 30 minutes", "24h": "every day", "48h": "every 2 days", "90m": "every 90 minutes", "weekly": "weekly"} {
 		if got := everyOf(in); got != want {
 			t.Errorf("%s: got %q, want %q", in, got, want)
+		}
+	}
+}
+
+// testdata/relative-times.json: the words a time shows, which live.js must show too (tests/browser/test_live.py).
+func TestRelativeTimesChangeOnlyByTheMinute(t *testing.T) {
+	raw, err := os.ReadFile("testdata/relative-times.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vectors struct {
+		Now   time.Time `json:"now"`
+		Cases [][2]any  `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &vectors); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range vectors.Cases {
+		before, want := time.Duration(c[0].(float64))*time.Second, c[1].(string)
+		at := metav1.NewTime(vectors.Now.Add(-before))
+		if got := age(&at, vectors.Now); got != want {
+			t.Errorf("%v before now: got %q, want %q", before, got, want)
 		}
 	}
 }

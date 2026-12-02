@@ -31,20 +31,6 @@ type dashboard struct {
 	LatestRequest map[string]recordLink
 }
 
-// statusTone is the state a phase shows in its pill: ok, run, warn, fail, or off for what waits or is unknown.
-func statusTone(phase string) string {
-	switch phase {
-	case api.Succeeded, api.RestoreVerified, "Ready", "Registered":
-		return "ok"
-	case api.Failed, api.RestoreAborted, "Incorrect":
-		return "fail"
-	case api.Running, api.RunCaptured, api.RestoreRestoring:
-		return "run"
-	default:
-		return "off"
-	}
-}
-
 // inProgress is a restore phase that is not over: running or pending.
 func inProgress(phase string) bool {
 	return statusTone(phase) == "run" || phase == api.RestorePending

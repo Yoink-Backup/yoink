@@ -752,7 +752,51 @@
        "binding": true
       }
      ]
-    }
+    },
+    "restores": [
+     {
+      "restore": "orders-test-20261120t1000z",
+      "mode": "test",
+      "tier": "t2",
+      "finished": "2026-11-20T10:03:10Z",
+      "phase": "Aborted",
+      "point": "sha256:3c1e9a0b7d",
+      "seconds": 190,
+      "dataAgeSeconds": 3540
+     },
+     {
+      "restore": "orders-beside-20261125",
+      "mode": "beside",
+      "requestedBy": "oidc:anna",
+      "reason": "compare the order totals of 24 Nov",
+      "finished": "2026-11-25T14:20:05Z",
+      "phase": "Succeeded",
+      "point": "sha256:8f2b44c1aa",
+      "seconds": 512,
+      "dataAgeSeconds": 12600,
+      "copy": "orders-copy-1125"
+     },
+     {
+      "restore": "orders-test-20261126t1000z",
+      "mode": "test",
+      "tier": "t2",
+      "finished": "2026-11-26T10:04:40Z",
+      "phase": "Failed",
+      "point": "sha256:9a0c11e2f3",
+      "seconds": 281,
+      "dataAgeSeconds": 3600
+     },
+     {
+      "restore": "orders-test-latest-20261127t1000z",
+      "mode": "test",
+      "tier": "t2",
+      "finished": "2026-11-27T10:01:58Z",
+      "phase": "Succeeded",
+      "point": "sha256:b7d4e2a913",
+      "seconds": 58,
+      "dataAgeSeconds": 3420
+     }
+    ]
    }
   },
   {

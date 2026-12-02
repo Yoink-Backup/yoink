@@ -8,7 +8,7 @@
 {{if $all}}<div class="table-wrap"><table class="records switchovers-table" id="switchovers" aria-label="Switchovers"><thead><tr><th scope="col">Run</th><th scope="col">Outcome</th><th scope="col">Mode</th><th scope="col">From → to</th><th scope="col">Run by</th><th scope="col">Started</th><th scope="col">Took</th></tr></thead><tbody>
 {{range $all}}<tr class="record-row{{if eq .Tone "fail"}} problem fail{{end}}" id="switchover-{{.Cluster}}/{{.Name}}" data-key="{{.Cluster}}/{{.Name}}">
 <th scope="row"><span class="record-name"><a href="{{.Href}}">{{with .Spec.RunID}}{{.}}{{else}}{{.Name}}{{end}}</a><small class="reason">plan {{.Spec.Plan}} · record in {{.Cluster}}</small></span></th>
-<td data-label="Outcome"><span class="badge {{.Tone}}">{{.Word}}</span>{{range .Failures}}<small class="reason cause">{{.Phase}} · {{.Name}}: {{.Error}}</small>{{end}}</td>
+<td data-label="Outcome">{{template "status" (pill .Tone .Word)}}{{range .Failures}}<small class="reason cause">{{.Phase}} · {{.Name}}: {{.Error}}</small>{{end}}</td>
 <td data-label="Mode">{{.Spec.Mode}}</td>
 <td data-label="From → to">{{.Spec.Source}} → {{.Spec.Target}}</td>
 <td data-label="Run by">{{with .Spec.RunBy}}{{.}}{{else}}<span class="muted">Not recorded</span>{{end}}</td>
@@ -27,7 +27,7 @@
 {{template "breadcrumbs" (crumbs "switchovers" .Cluster "" (crumb .Name ""))}}
 {{with .Switchover}}{{$s := .}}
 <div class="heading"><div><h1>{{.Name}}</h1><p class="sub">Switchover {{.Spec.Mode}} from {{.Spec.Source}} to {{.Spec.Target}} · record in {{.Cluster}}</p></div></div>
-{{$failures := .Failures}}<div class="banner {{.Tone}}" role="status" id="outcome"><h2><span class="badge {{.Tone}}">{{.Word}}</span>{{with .Took}} in {{.}}{{end}}</h2>
+{{$failures := .Failures}}<div class="banner {{.Tone}}" role="status" id="outcome"><h2>{{template "status" (pill .Tone .Word)}}{{with .Took}} in {{.}}{{end}}</h2>
 {{if eq .Spec.Outcome "Succeeded"}}<p>The run took its phases to their end; the target runs.</p>
 {{else if eq .Spec.Outcome "Retired"}}<p>The run succeeded and then retired its source.</p>
 {{else if eq .Spec.Outcome "RolledBack"}}<p>The run was rolled back: what ran was taken back, newest first, through each action's undo, then the plan's rollback steps ran.</p>{{end}}
@@ -49,9 +49,9 @@
 </tbody></table></div>{{else}}<p class="gap">The run recorded no point.</p>{{end}}</section>
 </div>
 <section id="phases" aria-labelledby="phases-title"><h2 id="phases-title">Phases and steps</h2>
-{{range .Phases}}<h3 class="phase" id="phase-{{.Name}}">{{.Name}} <span class="badge {{.Tone}}">{{.Word}}</span></h3>
+{{range .Phases}}<h3 class="phase" id="phase-{{.Name}}">{{.Name}} {{template "status" (pill .Tone .Word)}}</h3>
 {{if .Steps}}<ol class="step-list">{{range .Steps}}<li><details class="step {{.Tone}}" id="{{.ID}}" open>
-<summary><span class="step-title">{{.Name}}</span><span class="muted">{{.Type}}{{with .Action}} · {{.}}{{end}}</span><span class="badge {{.Tone}}">{{.Word}}</span></summary>
+<summary><span class="step-title">{{.Name}}</span><span class="muted">{{.Type}}{{with .Action}} · {{.}}{{end}}</span>{{template "status" (pill .Tone .Word)}}</summary>
 <div class="step-body">
 {{with .Error}}<p><b>What the run said:</b></p><pre class="cause fail">{{.}}</pre>{{end}}
 {{with .Means}}<p class="hint">{{.}}</p>{{end}}

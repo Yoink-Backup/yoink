@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -66,8 +67,19 @@ func pages(p place) *template.Template {
 			}
 			return t.Unix()
 		},
-		"ago":   func(t *metav1.Time) string { return age(t, time.Now()) },
-		"tone":  statusTone,
+		"ago": func(t *metav1.Time) string { return age(t, time.Now()) },
+		// a state's pill: status for a state word, pill for a tone the caller decided; progress and titled add to it
+		"status":        statusPill,
+		"pill":          tonedPill,
+		"progress":      progressOf,
+		"titled":        titled,
+		"conditionTone": conditionTone,
+		// a data set's finished restores as every list of runs shows them: the newest first
+		"newestFirst": func(r []statusview.FinishedRestore) []statusview.FinishedRestore {
+			r = slices.Clone(r)
+			slices.Reverse(r)
+			return r
+		},
 		"label": viewLabel,
 		// view is a section's list in this place's cluster, at a record's fragment; list is the same in any cluster
 		"view": func(view, namespace, fragment string) string {
@@ -94,7 +106,15 @@ func pages(p place) *template.Template {
 		"everyOf":   everyOf,
 		"ref":       func(t metav1.Time) *metav1.Time { return &t },
 		"bytes":     api.ByteSize,
-		"seconds":   func(s int64) string { return duration(time.Duration(s) * time.Second) },
+		// how long a restore's copy was reachable publicly
+		"exposure": func(s *int64) string {
+			if *s == 0 {
+				return "never reachable publicly"
+			}
+			return "reachable publicly for at most " + duration(time.Duration(*s)*time.Second)
+		},
+		"since":   func(t *metav1.Time) string { return duration(time.Since(t.Time)) },
+		"seconds": func(s int64) string { return duration(time.Duration(s) * time.Second) },
 		"instant": func(t *metav1.Time) string {
 			if t == nil {
 				return ""
@@ -106,7 +126,7 @@ func pages(p place) *template.Template {
 			if t == nil || t.IsZero() {
 				return "Not reported"
 			}
-			return t.UTC().Format("2006-01-02 15:04 UTC")
+			return t.UTC().Format("2006-01-02 15:04:05 UTC")
 		},
 	}).ParseFS(assets, "status.html", "points.html", "fleet.html", "navigation.html", "runs.html", "records.html", "dataset.html", "switchovers.html"))
 }

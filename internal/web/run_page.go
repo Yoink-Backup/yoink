@@ -168,6 +168,18 @@ func (r runView) Took() string {
 	return "Not started"
 }
 
+// Since is when the run started while it runs, which the page counts on from; nil once it ended.
+func (r runView) Since() *meta.Time {
+	if r.Finished != nil || r.Outcome != statusview.OutcomeRunning {
+		return nil
+	}
+	started := r.When()
+	return &started
+}
+
+// Suffix follows a running run's duration.
+func (r runView) Suffix() string { return "so far" }
+
 // runPage is a run's page: the run, its data set when the caller may read it, its steps grouped by phase with what the
 // cluster still holds of their Jobs and Pods, how to read it from a terminal, and its object.
 type runPage struct {
@@ -267,6 +279,17 @@ func (s stepView) Took() string {
 	return duration(time.Since(s.Started.Time))
 }
 
+// Since is when the step started while it runs; nil once it ended.
+func (s stepView) Since() *meta.Time {
+	if s.Finished != nil || s.Tone() != "run" {
+		return nil
+	}
+	return s.Started
+}
+
+// Suffix follows a running step's duration: none, its pill says it runs.
+func (s stepView) Suffix() string { return "" }
+
 type jobFacts struct {
 	Name, UID, ServiceAccount string
 	Containers                []containerFacts
@@ -317,6 +340,17 @@ func (a attemptView) Took() string {
 	}
 	return duration(time.Since(a.Started.Time)) + " so far"
 }
+
+// Since is when the attempt started while it runs; nil once it ended.
+func (a attemptView) Since() *meta.Time {
+	if a.Finished != nil || a.Tone != "run" {
+		return nil
+	}
+	return a.Started
+}
+
+// Suffix follows a running attempt's duration.
+func (a attemptView) Suffix() string { return "so far" }
 
 // stepName is a step's plain name: its own, or its phase and number where the platform names it only by its place.
 func stepName(s statusview.RunStep) string {

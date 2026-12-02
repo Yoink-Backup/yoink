@@ -14,9 +14,9 @@
 </main></body></html>{{end}}
 
 {{/* The state banner: the health in the console's words, why, the run that decided it, and the run in progress. */}}
-{{define "dataset-state"}}{{$s := .Record.State}}<div class="banner {{$s.Tone}}" id="state" role="status"><h2><span class="badge {{$s.Tone}}">{{$s.Label}}</span></h2>
+{{define "dataset-state"}}{{$s := .Record.State}}<div class="banner {{$s.Tone}}" id="state" role="status"><h2>{{template "status" (pill $s.Tone $s.Label)}}</h2>
 <p>{{$s.Sentence}}{{with $s.RunName}} <a href="{{$.RunHref .}}">The run and its log</a>{{end}}</p>
-{{with .Running}}<p class="running"><span class="badge run">{{.State}}</span> {{.KindLabel}} <a href="{{.Href}}">{{.Name}}</a>, started {{template "ago" .StartedAt}}.</p>{{end}}</div>{{end}}
+{{with .Running}}<p class="running">{{template "status" (pill "run" .State)}} {{.KindLabel}} <a href="{{.Href}}">{{.Name}}</a>, started {{template "ago" .StartedAt}}.</p>{{end}}</div>{{end}}
 
 {{/* The summary: backups, restore tests, copies, and the tasks the page supports. */}}
 {{define "dataset-summary"}}{{$d := .Record}}{{if $d.External}}{{template "dataset-external" $d}}{{template "dataset-storage" $d.StorageView}}{{else}}<div class="grid two">
@@ -40,7 +40,7 @@
 </dl></section>
 </div>
 {{template "dataset-storage" $d.StorageView}}
-{{template "dataset-finished" (dict "Restores" $d.Finished "External" false)}}
+{{template "dataset-finished" (dict "Restores" (newestFirst $d.Finished) "External" false)}}
 {{with .Restore}}<section class="card" id="restore" aria-labelledby="restore-title"><h2 id="restore-title">Restore</h2>
 <p class="hint">Each opens its form, where you pick the recovery point.</p>{{template "restore-choices" .}}</section>{{end}}{{end}}{{end}}
 
@@ -52,19 +52,19 @@
 <dt>Points</dt><dd>{{if .LastListed}}{{.Points}}{{with $.ExternalSize}}<small class="reason">{{.}} as their maker reports it; they count toward no quota</small>{{end}}{{else}}<span class="gap-inline">Not listed yet</span>{{end}}</dd>
 <dt>Newest</dt><dd>{{with .Newest}}{{template "when" .}}{{else}}<span class="gap-inline">None</span>{{end}}</dd>
 {{with .Oldest}}<dt>Oldest</dt><dd>{{template "when" .}}</dd>{{end}}
-<dt>Made</dt><dd>{{with $.ExternalEvery}}{{.}}{{if $x.Every}}<small class="reason">the maker's own schedule, which the platform reads and never sets{{with $.ExternalRetention}}; it keeps a point for {{.}}{{end}}</small>{{else}}<small class="reason">as the data set expects</small>{{end}}{{else}}<span class="gap-inline">Their maker reports no schedule</span>{{end}}{{if .ScheduleDisabled}} <span class="badge warn">Switched off</span>{{end}}</dd>
+<dt>Made</dt><dd>{{with $.ExternalEvery}}{{.}}{{if $x.Every}}<small class="reason">the maker's own schedule, which the platform reads and never sets{{with $.ExternalRetention}}; it keeps a point for {{.}}{{end}}</small>{{else}}<small class="reason">as the data set expects</small>{{end}}{{else}}<span class="gap-inline">Their maker reports no schedule</span>{{end}}{{if .ScheduleDisabled}} {{template "status" (pill "warn" "Switched off")}}{{end}}</dd>
 {{with .Location}}<dt>Where</dt><dd>{{.}}</dd>{{end}}
-{{if .RemovedEarly}}<dt>Removed early</dt><dd><span class="badge warn">{{.RemovedEarly}}</span><small class="reason">left the listing before the time their maker said they expire</small></dd>{{end}}
+{{if .RemovedEarly}}<dt>Removed early</dt><dd>{{template "status" (pill "warn" (print .RemovedEarly))}}<small class="reason">left the listing before the time their maker said they expire</small></dd>{{end}}
 <dt>Last listed</dt><dd>{{with .LastListed}}{{template "ago" .}}{{else}}<span class="gap-inline">Never</span>{{end}}{{with .ListError}}<p class="refused warn tone-text">The newest listing failed: {{.}}</p>{{end}}</dd>
 </dl>
 {{if .OpenCopies}}<h3 id="external-copies">Copies that are not dealt with</h3>
 <p class="hint">Copies of this store's data that restores made at the points' maker and that are reachable publicly, not released, or left by a Restore that was deleted before it ended. They stay here after their Restores are deleted, until the platform releases or closes them or someone confirms that they are gone.</p>
 <div class="table-wrap"><table class="records"><thead><tr><th scope="col">Copy</th><th scope="col">Restore</th><th scope="col">Reachable</th><th scope="col">Why it is still there</th></tr></thead><tbody>
 {{range .OpenCopies}}<tr><td><code>{{.CopyName}}</code>{{with .ID}}<small class="reason">{{.}}</small>{{end}}</td><td><code>{{.Restore}}</code>{{if not .Finished}}<small class="reason">did not end, or still runs</small>{{end}}</td>
-<td>{{with .PublicSince}}<span class="badge warn">Not shown private</span><small class="reason">since {{template "when" .}}</small>{{else}}only privately{{end}}</td>
+<td>{{with .PublicSince}}{{template "status" (pill "warn" "Not shown private")}}<small class="reason">since {{template "when" .}}</small>{{else}}only privately{{end}}</td>
 <td>{{with .Unreleased}}{{.}}{{else}}its restore has not dealt with it yet{{end}}</td></tr>
 {{end}}</tbody></table></div>{{end}}
-{{end}}{{template "dataset-finished" (dict "Restores" .Finished "External" true)}}</section>{{end}}
+{{end}}{{template "dataset-finished" (dict "Restores" (newestFirst .Finished) "External" true)}}</section>{{end}}
 
 {{/* The newest finished restores of the data set, from the records its status keeps after their Restores are gone:
      in the card of an External data set's points, and as a card of its own below a Sealed one's. */}}
@@ -73,9 +73,9 @@
 <div class="table-wrap"><table class="records"><thead><tr><th scope="col">Finished</th><th scope="col">Restore</th><th scope="col">Asked by</th><th scope="col">Point</th><th scope="col">Outcome</th><th scope="col">Took</th>{{if .External}}<th scope="col">Copy</th>{{else}}<th scope="col">Data age</th>{{end}}</tr></thead><tbody>
 {{range .Restores}}<tr><td>{{with .Finished}}{{template "when" .}}{{end}}</td><td><code>{{.Restore}}</code><small class="reason">{{if eq .Mode "beside"}}separate copy{{with .Copy}}{{if not $.External}} <code>{{.}}</code>{{end}}{{end}}{{else if eq .Mode "into"}}restore into a store{{else}}restore test{{end}}</small></td>
 <td>{{with .RequestedBy}}{{.}}{{else}}a tier's rule{{end}}{{with .Reason}}<small class="reason">{{.}}</small>{{end}}</td><td><code>{{.Point}}</code></td>
-<td>{{if eq .Phase "Succeeded"}}Succeeded{{else}}<span class="badge warn">{{.Phase}}</span>{{end}}</td>
-<td>{{with .Seconds}}{{seconds .}}{{end}}</td>
-{{if $.External}}<td>{{if .Unreleased}}<span class="badge warn">Not released</span><small class="reason">{{.Unreleased}}</small>{{else if .Released}}removed{{else if .Copy}}<code>{{.Copy}}</code> stays at the points' maker{{else}}none made{{end}}{{with .ExposedSeconds}}<small class="reason">reachable publicly for at most {{.}} s</small>{{end}}</td>{{else}}<td>{{with .DataAgeSeconds}}{{seconds .}}{{end}}</td>{{end}}</tr>
+<td>{{template "status" (status .Phase)}}</td>
+<td class="nowrap">{{with .Seconds}}{{seconds .}}{{end}}</td>
+{{if $.External}}<td>{{if .Unreleased}}{{template "status" (pill "warn" "Not released")}}<small class="reason">{{.Unreleased}}</small>{{else if .Released}}removed{{else if .Copy}}<code>{{.Copy}}</code> stays at the points' maker{{else}}none made{{end}}{{with .ExposedSeconds}}<small class="reason">{{exposure .}}</small>{{end}}</td>{{else}}<td class="nowrap">{{with .DataAgeSeconds}}{{seconds .}}{{end}}</td>{{end}}</tr>
 {{end}}</tbody></table></div>{{if not .External}}</section>{{end}}{{end}}{{end}}
 
 {{/* What the repositories hold of the data set, per site and repository, and the storage quotas that apply to it with
@@ -99,7 +99,7 @@
 {{end}}</section>{{end}}
 
 {{/* One run on the summary: its outcome, when it started and why. */}}
-{{define "dataset-run"}}{{$r := .Run}}<a href="{{$r.Href}}"><span class="badge {{$r.Tone}}">{{$r.State}}</span></a> {{template "when" $r.StartedAt}}
+{{define "dataset-run"}}{{$r := .Run}}<a href="{{$r.Href}}">{{template "status" (pill $r.Tone $r.State)}}</a> {{template "when" $r.StartedAt}}
 <small class="reason">{{if eq $r.Trigger.By "schedule"}}The schedule started it{{else if eq $r.Trigger.By "rule"}}{{with $r.Trigger.Rule}}Rule {{.Rule}} of tier {{upper .Tier}} started it{{else}}{{with $.Tier}}Tier {{.}}'s{{else}}Its tier's{{end}} restore-test rule started it{{end}}{{else if $r.Trigger.Person}}{{$r.Trigger.Person}} requested it{{with $r.Trigger.Reason}}: “{{.}}”{{end}}{{else if eq $r.Trigger.By "person"}}A person requested it; who is not recorded{{else}}Whether a schedule or a person started it is not recorded{{end}}{{if or (eq $r.Trigger.By "schedule") (eq $r.Trigger.By "rule")}}{{with $r.Trigger.Slot}}, for the slot of {{.UTC.Format "2 Jan 15:04"}} UTC{{end}}{{end}}.</small>{{end}}
 
 {{/* The data set's runs, newest first. */}}
@@ -109,13 +109,13 @@
 
 {{/* The data set's conditions and Events, verbatim. */}}
 {{define "dataset-events"}}{{$d := .Record}}<section id="conditions" aria-labelledby="conditions-title"><h2 id="conditions-title">Conditions</h2>
-{{with $d.Binding}}<p>Enrollment <span class="badge {{tone .State}}">{{.State}}</span>{{with .Policy}} by policy <code>{{.}}</code>{{end}}, procedure {{.Procedure.Kind}} <code>{{.Procedure.Name}}</code>, subject {{.Subject.Kind}} <code>{{.Subject.Name}}</code>{{with .Inputs}}, inputs {{range $name, $ref := .}}<code>{{$name}}</code> ({{$ref.Kind}} <code>{{$ref.Name}}</code>) {{end}}{{end}}.</p>{{end}}
+{{with $d.Binding}}<p>Enrollment {{template "status" (status .State)}}{{with .Policy}} by policy <code>{{.}}</code>{{end}}, procedure {{.Procedure.Kind}} <code>{{.Procedure.Name}}</code>, subject {{.Subject.Kind}} <code>{{.Subject.Name}}</code>{{with .Inputs}}, inputs {{range $name, $ref := .}}<code>{{$name}}</code> ({{$ref.Kind}} <code>{{$ref.Name}}</code>) {{end}}{{end}}.</p>{{end}}
 {{if $d.Conditions}}<div class="table-wrap"><table class="records"><thead><tr><th scope="col">Condition</th><th scope="col">Status</th><th scope="col">Reason</th><th scope="col">Message</th><th scope="col">Since</th></tr></thead><tbody>
-{{range $d.Conditions}}<tr class="record-row"><th scope="row"><code>{{.Type}}</code></th><td data-label="Status"><span class="badge {{if eq .Status "True"}}ok{{else if eq .Status "False"}}fail{{else}}off{{end}}">{{.Status}}</span></td><td data-label="Reason">{{with .Reason}}<code>{{.}}</code>{{else}}<span class="gap-inline">None given</span>{{end}}</td><td data-label="Message">{{with .Message}}<span class="verbatim">{{.}}</span>{{else}}<span class="gap-inline">None given</span>{{end}}</td><td data-label="Since">{{with .Changed}}{{template "when" .}}{{else}}<span class="gap-inline">Not recorded</span>{{end}}</td></tr>{{end}}
+{{range $d.Conditions}}<tr class="record-row"><th scope="row"><code>{{.Type}}</code></th><td data-label="Status">{{template "status" (pill (conditionTone .Status) .Status)}}</td><td data-label="Reason">{{with .Reason}}<code>{{.}}</code>{{else}}<span class="gap-inline">None given</span>{{end}}</td><td data-label="Message">{{with .Message}}<span class="verbatim">{{.}}</span>{{else}}<span class="gap-inline">None given</span>{{end}}</td><td data-label="Since">{{with .Changed}}{{template "when" .}}{{else}}<span class="gap-inline">Not recorded</span>{{end}}</td></tr>{{end}}
 </tbody></table></div>{{else}}<p class="gap">The platform reports no conditions on this data set.</p>{{end}}</section>
 <section id="events" aria-labelledby="events-title"><h2 id="events-title">Events</h2>
 {{if $d.Events}}<div class="table-wrap"><table class="records events"><thead><tr><th scope="col">When</th><th scope="col">Type</th><th scope="col">Reason</th><th scope="col">Message</th><th scope="col">From</th></tr></thead><tbody>
-{{range $d.Events}}<tr class="record-row"><th scope="row">{{template "ago" (ref .Last)}}{{if gt .Count 1}} <small>· {{.Count}} times</small>{{end}}</th><td data-label="Type"><span class="badge {{.Tone}}">{{.Type}}</span></td><td data-label="Reason"><code>{{.Reason}}</code></td><td data-label="Message" class="verbatim">{{.Message}}</td><td data-label="From">{{with .Source}}{{.}}{{else}}Not recorded{{end}}</td></tr>{{end}}
+{{range $d.Events}}<tr class="record-row"><th scope="row">{{template "ago" (ref .Last)}}{{if gt .Count 1}} <small>· {{.Count}} times</small>{{end}}</th><td data-label="Type">{{template "status" (pill .Tone .Type)}}</td><td data-label="Reason"><code>{{.Reason}}</code></td><td data-label="Message" class="verbatim">{{.Message}}</td><td data-label="From">{{with .Source}}{{.}}{{else}}Not recorded{{end}}</td></tr>{{end}}
 </tbody></table></div><p class="note">Each run's own Events are on its page.</p>
 {{else}}<p class="gap">{{with .EventsNote}}{{.}}{{else}}No Events are on this data set: the cluster keeps Events for an hour. Each run's own Events are on its page.{{end}}</p>{{end}}</section>{{end}}
 

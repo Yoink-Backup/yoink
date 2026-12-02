@@ -104,7 +104,7 @@ func (r dataSetRecord) lastGoodWords(now time.Time) string {
 	if r.Health.LastGood == nil {
 		return "No backup has completed since it was registered " + age(&r.Created, now) + "."
 	}
-	return "Its newest complete backup is " + strings.TrimSuffix(age(r.Health.LastGood, now), " ago") + " old."
+	return "Its newest complete backup is " + elapsed(r.Health.LastGood, now) + " old."
 }
 
 // cadenceWords says how often the data set is backed up, as far as the console knows: "Tier T2 backs up every hour".
@@ -236,13 +236,13 @@ func externalState(d statusview.DataSet, now time.Time) dataSetState {
 	case x.Newest == nil:
 		return dataSetState{"warn", "No point", "The listing of " + age(x.LastListed, now) + " holds no point of it. " + externalNote, ""}
 	case overdue(interval, x.Newest, d.Created, now):
-		return dataSetState{"warn", "Overdue", "Its newest point is " + strings.TrimSuffix(age(x.Newest, now), " ago") + " old; one is made " + every(interval) + ". " + externalNote, ""}
+		return dataSetState{"warn", "Overdue", "Its newest point is " + elapsed(x.Newest, now) + " old; one is made " + every(interval) + ". " + externalNote, ""}
 	case x.RemovedEarly > 0:
 		return dataSetState{"warn", "Points removed early", plural(x.RemovedEarly, "point") + " left the listing before the time their maker said they expire: someone deleted them. " + externalNote, ""}
 	}
-	words := "Its newest point is " + strings.TrimSuffix(age(x.Newest, now), " ago") + " old"
+	words := "Its newest point is " + elapsed(x.Newest, now) + " old"
 	if x.Points > 0 {
-		words = plural(x.Points, "point") + ", the newest " + strings.TrimSuffix(age(x.Newest, now), " ago") + " old"
+		words = plural(x.Points, "point") + ", the newest " + elapsed(x.Newest, now) + " old"
 	}
 	if interval > 0 {
 		words += ", made " + every(interval)

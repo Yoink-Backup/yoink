@@ -47,5 +47,11 @@
 <main id="main" class="page" tabindex="-1">{{template "breadcrumbs" (crumbs "runs" .Frame.Cluster .Frame.Namespace (crumb "Restore request" ""))}}<div class="heading"><h1>Restore request</h1></div>{{if .Restore}}<p>The request name is already in use. <a href="{{.Restore}}">View the existing restore request</a></p>{{else}}<p>The cluster could not confirm the source version from your restore form. Review the current data set.</p>{{end}}
 <p><a href="{{.Source}}">Reopen {{.DataSet}}</a></p></main></body></html>{{end}}
 
-{{/* A time relative to now, which live.js keeps counting, with its UTC time as its title. */}}
+{{/* A state, everywhere: its word in the pill of its tone on the severity scale (pill.go). No other template draws one. */}}
+{{define "status"}}<span class="badge {{.Tone}}"{{with .Progress}} data-progress="{{.}}"{{end}}{{with .Title}} title="{{.}}"{{end}}>{{.Word}}</span>{{end}}
+{{/* A time relative to now in words that change once a minute ("3 minutes ago"), which live.js keeps current, with its
+     exact UTC instant as its title and machine-readable datetime. */}}
 {{define "ago"}}<time datetime="{{instant .}}" data-rel title="{{date .}}">{{ago .}}</time>{{end}}
+{{/* How long something took; while it runs, from its start, which live.js counts on by the second in this element alone. */}}
+{{define "elapsed"}}<time datetime="{{instant .}}" data-elapsed="" title="since {{date .}}">{{since .}}</time>{{end}}
+{{define "took"}}{{with .Since}}<time datetime="{{instant .}}" data-elapsed="{{$.Suffix}}" title="since {{date .}}">{{$.Took}}</time>{{else}}{{.Took}}{{end}}{{end}}

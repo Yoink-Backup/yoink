@@ -82,7 +82,7 @@ def test_a_new_cluster_opens_the_sections_list_in_it_with_every_namespace(page: 
     page.goto("/datasets?cluster=east&namespace=idp")
     pick(page.get_by_role("combobox", name="Cluster"), "west")
     page.wait_for_url(re.compile(r"/datasets\?cluster=west$"))
-    expect(page.locator("#datasets tbody[data-record]")).to_have_count(2)
+    expect(page.locator("#datasets tbody[data-record]")).to_have_count(3)
     pick(page.get_by_role("combobox", name="Cluster"), "")
     page.wait_for_url(re.compile(r"/datasets$"))
 
