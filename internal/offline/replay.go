@@ -70,19 +70,24 @@ func (e *Env) replayPoint(ctx context.Context, args []string) error {
 	if err := fs.Parse(rest); err != nil || fs.NArg() > 0 || point == "" || *in == "" {
 		return usageError{errors.New("replay needs <point>.tar (an offline restore's) and --in <private directory>")}
 	}
-	if info, err := os.Stat(*in); err != nil || !info.IsDir() {
+	// The step engine bind-mounts files below this directory, including a worker
+	// extracted from a recovery bundle. Its host paths must be absolute.
+	parent, err := filepath.Abs(*in)
+	if err != nil {
+		return err
+	}
+	if info, err := os.Stat(parent); err != nil || !info.IsDir() {
 		return fmt.Errorf("--in %s is no directory", *in)
 	}
 	opts := replay.Options{
-		Point: point, Manifest: *manifest, Parent: *in, Bundles: bundles, Worker: *worker, Values: values,
+		Point: point, Manifest: *manifest, Parent: parent, Bundles: bundles, Worker: *worker, Values: values,
 		ConfigMaps: configMaps, Secrets: secrets, Network: *network, StepTimeout: *timeout, Keep: *keep, Out: e.Out, Err: e.Err,
 		Bindings: map[string]map[string]string{}, Action: *action,
 	}
-	var err error
 	if opts.Set, err = parameterValues(sets); err != nil {
 		return usageError{err}
 	}
-	if opts.Worker, err = e.stepProgram(runtime.GOOS, opts.Worker, bundles, *in); err != nil {
+	if opts.Worker, err = e.stepProgram(runtime.GOOS, opts.Worker, bundles, parent); err != nil {
 		return err
 	}
 	if opts.Bindings, err = bindingKeys(bindFiles); err != nil {
