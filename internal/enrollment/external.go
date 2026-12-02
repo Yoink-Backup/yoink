@@ -9,8 +9,10 @@ import (
 	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
@@ -26,7 +28,14 @@ var (
 	AnnotationExternalResource = api.Key("external-resource")
 	// AnnotationExternalTier names the tier the store names in the policy's tierAnnotation, absent when it names none.
 	AnnotationExternalTier = api.Key("external-tier")
+	// AnnotationExternalPointResource marks the External DataSet of a policy's resource, which no Kubernetes object
+	// stands for: enrollment deletes it when the policy no longer names the resource.
+	AnnotationExternalPointResource = api.Key("external-point-resource")
 )
+
+// ConditionResourceConflict is the ExternalPointPolicy condition that is True while a resource of the policy names
+// the DataSet a subject's store has; the resource then gets none, and the DataSet keeps its one owner.
+const ConditionResourceConflict = "ResourceConflict"
 
 // DefaultExternalSuffix follows a store's name in its External DataSet's, unless the policy names another.
 const DefaultExternalSuffix = "-external"
@@ -53,6 +62,14 @@ type externalPolicy struct {
 			Equals string `json:"equals"`
 		} `json:"notOwnerWhen"`
 	} `json:"subjects"`
+	Resources []struct {
+		ResourceID string `json:"resourceID"`
+		DataSet    struct {
+			Namespace string `json:"namespace"`
+			Name      string `json:"name"`
+		} `json:"dataSet"`
+		Tier string `json:"tier"`
+	} `json:"resources"`
 }
 
 // The states of a store an ExternalPointPolicy selects.
@@ -65,6 +82,8 @@ const (
 	ExternalNotOwner = "NotOwner"
 	// ExternalSharedResource: another store of the policy names the same resource as its own and has its DataSet.
 	ExternalSharedResource = "SharedResource"
+	// ExternalResourceConflict: a resource of the policy names the DataSet a subject's store has; it gets none.
+	ExternalResourceConflict = "ResourceConflict"
 )
 
 // field is the string at a path of keys joined by dots in an object, "" when there is none; a number or a boolean
@@ -247,7 +266,121 @@ func (c Controller) reconcileExternalPolicy(ctx context.Context, policy *unstruc
 			results = append(results, result(state))
 		}
 	}
-	return results, nil
+	return c.reconcileResources(ctx, policy, p, results)
+}
+
+// reconcileResources keeps the External DataSets of a policy's resources, the stores no Kubernetes object stands
+// for: one per resource, of the name it gives, and none for a resource whose DataSet a subject's store has, which the
+// policy's condition ResourceConflict names. A DataSet whose resource the policy no longer names is deleted. It reads
+// no store kind.
+func (c Controller) reconcileResources(ctx context.Context, policy *unstructured.Unstructured, p externalPolicy, results []Result) ([]Result, error) {
+	bySubject := map[string]bool{}
+	for _, r := range results {
+		bySubject[r.Namespace+"/"+r.Name] = true
+	}
+	wanted := map[string]bool{}
+	var conflicts []string
+	for _, r := range p.Resources {
+		key := r.DataSet.Namespace + "/" + r.DataSet.Name
+		result := Result{Namespace: r.DataSet.Namespace, Name: r.DataSet.Name, Policy: policy.GetName()}
+		if bySubject[key] {
+			conflicts = append(conflicts, key)
+			result.State = ExternalResourceConflict
+			results = append(results, result)
+			continue
+		}
+		wanted[key] = true
+		state, err := c.observeResource(ctx, policy.GetName(), p.ProcedureRef, r.DataSet.Namespace, r.DataSet.Name, r.ResourceID, r.Tier)
+		if err != nil {
+			return results, err
+		}
+		result.State = state
+		results = append(results, result)
+	}
+	err := c.listPlatform(ctx, sets, "", func(ds *unstructured.Unstructured) error {
+		if ds.GetLabels()[LabelExternalPolicy] != policy.GetName() || ds.GetAnnotations()[AnnotationExternalPointResource] != "true" ||
+			wanted[ds.GetNamespace()+"/"+ds.GetName()] || ds.GetDeletionTimestamp() != nil {
+			return nil
+		}
+		err := c.Platform.Resource(sets).Namespace(ds.GetNamespace()).Delete(ctx, ds.GetName(), metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: ptr(ds.GetUID())}})
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return err
+	})
+	if err != nil {
+		return results, err
+	}
+	return results, c.resourceConflict(ctx, policy, conflicts)
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// observeResource makes sure a resource's External DataSet exists and names the resource and its tier. A DataSet of
+// that name that is not this policy's resource's is never taken over.
+func (c Controller) observeResource(ctx context.Context, policy string, procedure Procedure, namespace, name, id, tier string) (string, error) {
+	held, err := c.Platform.Resource(sets).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		annotations := map[string]any{AnnotationExternalResource: id, AnnotationExternalPointResource: "true"}
+		if tier != "" {
+			annotations[AnnotationExternalTier] = tier
+		}
+		obj := &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": sets.GroupVersion().String(), "kind": "DataSet",
+			"metadata": map[string]any{"name": name, "namespace": namespace, "labels": map[string]any{LabelExternalPolicy: policy}, "annotations": annotations},
+			"spec":     map[string]any{"points": api.PointsExternal, "procedureRef": map[string]any{"kind": procedure.Kind, "name": procedure.Name}},
+		}}
+		_, err = c.Platform.Resource(sets).Namespace(namespace).Create(ctx, obj, metav1.CreateOptions{FieldManager: "yoink-enrollment"})
+		return ExternalObserved, err
+	}
+	if err != nil {
+		return "", err
+	}
+	spec, err := readRegistration(held)
+	if err != nil {
+		return "", err
+	}
+	if spec.Points != api.PointsExternal || held.GetLabels()[LabelExternalPolicy] != policy || held.GetAnnotations()[AnnotationExternalPointResource] != "true" || spec.SubjectRef.Name != "" {
+		return "NameConflict", nil
+	}
+	return ExternalObserved, c.follow(ctx, held, id, tier)
+}
+
+// resourceConflict records on the policy which of its resources name a DataSet a subject's store has. A policy that
+// never had a conflict carries no condition.
+func (c Controller) resourceConflict(ctx context.Context, policy *unstructured.Unstructured, conflicts []string) error {
+	var status struct {
+		Conditions []metav1.Condition `json:"conditions"`
+	}
+	_ = api.Decode(policy.Object, &status, "status")
+	want := metav1.Condition{Type: ConditionResourceConflict, Status: metav1.ConditionFalse, Reason: "NoConflict", ObservedGeneration: policy.GetGeneration(),
+		Message: "Every resource of the policy has a DataSet of its own."}
+	if len(conflicts) > 0 {
+		want.Status, want.Reason = metav1.ConditionTrue, "SubjectHasTheDataSet"
+		want.Message = fmt.Sprintf("These resources name the DataSet a subject's store has, so they get none: %s.", strings.Join(conflicts, ", "))
+	}
+	held := meta.FindStatusCondition(status.Conditions, want.Type)
+	if held == nil && len(conflicts) == 0 {
+		return nil
+	}
+	if held != nil && held.Status == want.Status && held.Reason == want.Reason && held.Message == want.Message {
+		return nil
+	}
+	meta.SetStatusCondition(&status.Conditions, want)
+	copy := policy.DeepCopy()
+	conditions := make([]any, 0, len(status.Conditions))
+	for _, c := range status.Conditions {
+		m, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&c)
+		if err != nil {
+			return err
+		}
+		conditions = append(conditions, m)
+	}
+	if err := unstructured.SetNestedSlice(copy.Object, conditions, "status", "conditions"); err != nil {
+		return err
+	}
+	_, err := c.Platform.Resource(externalPolicies).UpdateStatus(ctx, copy, metav1.UpdateOptions{FieldManager: "yoink-enrollment"})
+	return err
 }
 
 // observe makes sure a store's External DataSet exists and names the store's resource and the tier the store names,
@@ -284,9 +417,14 @@ func (c Controller) observe(ctx context.Context, policy string, procedure Proced
 		// a DataSet of that name that is not this store's under this policy: enrollment never takes one over
 		return "NameConflict", nil
 	}
+	return ExternalObserved, c.follow(ctx, held, id, tier)
+}
+
+// follow has an External DataSet name the resource and the tier its store or entry names now.
+func (c Controller) follow(ctx context.Context, held *unstructured.Unstructured, id, tier string) error {
 	heldTier, hasTier := held.GetAnnotations()[AnnotationExternalTier]
 	if held.GetAnnotations()[AnnotationExternalResource] == id && heldTier == tier && hasTier == (tier != "") {
-		return ExternalObserved, nil
+		return nil
 	}
 	copy := held.DeepCopy()
 	annotations := copy.GetAnnotations()
@@ -300,6 +438,6 @@ func (c Controller) observe(ctx context.Context, policy string, procedure Proced
 		delete(annotations, AnnotationExternalTier)
 	}
 	copy.SetAnnotations(annotations)
-	_, err = c.Platform.Resource(sets).Namespace(key.Namespace).Update(ctx, copy, metav1.UpdateOptions{FieldManager: "yoink-enrollment"})
-	return ExternalObserved, err
+	_, err := c.Platform.Resource(sets).Namespace(held.GetNamespace()).Update(ctx, copy, metav1.UpdateOptions{FieldManager: "yoink-enrollment"})
+	return err
 }

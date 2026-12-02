@@ -369,3 +369,137 @@ func TestAnExternalDataSetCarriesTheTierItsStoreNames(t *testing.T) {
 		t.Fatalf("the resource went with the tier: %v", ds.GetAnnotations())
 	}
 }
+
+// A policy's resources are stores no Kubernetes object stands for: each gets an External DataSet of the name it gives,
+// with the resource and the tier, and none of a subject's own. Reading them needs no right on a store kind. A
+// resource whose DataSet a subject's store has gets none and raises the policy's condition ResourceConflict, and a
+// DataSet whose entry went is deleted.
+func TestAnExternalPointPolicysResourcesHaveDataSetsOfTheirOwn(t *testing.T) {
+	ctx := t.Context()
+	c, platform := externalEnv(t, widget("shop", "orders", "db-1", nil))
+	setResources := func(entries ...any) {
+		t.Helper()
+		p, _ := platform.Resource(externalPolicies).Get(ctx, "snapshots", metav1.GetOptions{})
+		if len(entries) == 0 {
+			unstructured.RemoveNestedField(p.Object, "spec", "resources")
+		} else {
+			_ = unstructured.SetNestedSlice(p.Object, entries, "spec", "resources")
+		}
+		if _, err := platform.Resource(externalPolicies).Update(ctx, p, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entry := func(id, namespace, name, tier string) any {
+		e := map[string]any{"resourceID": id, "dataSet": map[string]any{"namespace": namespace, "name": name}}
+		if tier != "" {
+			e["tier"] = tier
+		}
+		return e
+	}
+	conflict := func() map[string]any {
+		p, _ := platform.Resource(externalPolicies).Get(ctx, "snapshots", metav1.GetOptions{})
+		conditions, _, _ := unstructured.NestedSlice(p.Object, "status", "conditions")
+		for _, c := range conditions {
+			if m := c.(map[string]any); m["type"] == ConditionResourceConflict {
+				return m
+			}
+		}
+		return nil
+	}
+	setResources(entry("db-9", "ops", "ledger-db", "t1"), entry("db-1", "shop", "orders-snapshots", ""))
+	results, err := as(c, runnerAPI).ReconcileExternal(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := states(results), "shop/orders-snapshots=Observed ops/ledger-db=Observed shop/orders-snapshots=ResourceConflict"; got != want {
+		t.Fatalf("%s\nwant %s", got, want)
+	}
+	ds, err := platform.Resource(sets).Namespace("ops").Get(ctx, "ledger-db", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, _ := readRegistration(ds)
+	if spec.Points != "External" || spec.SubjectRef.Name != "" || spec.ProcedureRef.Name != "widget-snapshots" || ds.GetLabels()[LabelExternalPolicy] != "snapshots" ||
+		ds.GetAnnotations()[AnnotationExternalResource] != "db-9" || ds.GetAnnotations()[AnnotationExternalTier] != "t1" || len(ds.GetOwnerReferences()) != 0 {
+		t.Fatalf("the resource's DataSet: %v", ds.Object)
+	}
+	// the subject's DataSet stays the subject's, with one owner, and the policy says why the resource has none
+	orders, _ := platform.Resource(sets).Namespace("shop").Get(ctx, "orders-snapshots", metav1.GetOptions{})
+	if spec, _ := readRegistration(orders); spec.SubjectRef.Name != "orders" || len(orders.GetOwnerReferences()) != 1 || orders.GetAnnotations()[AnnotationExternalResource] != "db-1" {
+		t.Fatalf("the subject's DataSet: %v", orders.Object)
+	}
+	if c := conflict(); c == nil || c["status"] != "True" || !strings.Contains(c["message"].(string), "shop/orders-snapshots") {
+		t.Fatalf("the conflict: %v", c)
+	}
+	// the entries change: the resource that went loses its DataSet, the conflict clears, a subject's stays
+	setResources(entry("db-8", "ops", "stock-db", ""))
+	if _, err := as(c, runnerAPI).ReconcileExternal(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := platform.Resource(sets).Namespace("ops").Get(ctx, "ledger-db", metav1.GetOptions{}); err == nil {
+		t.Fatal("the DataSet of a resource that went stays")
+	}
+	if _, err := platform.Resource(sets).Namespace("shop").Get(ctx, "orders-snapshots", metav1.GetOptions{}); err != nil {
+		t.Fatalf("a subject's DataSet went: %v", err)
+	}
+	if c := conflict(); c == nil || c["status"] != "False" {
+		t.Fatalf("the conflict once resolved: %v", c)
+	}
+	// a policy of resources alone reads no store kind
+	p, _ := platform.Resource(externalPolicies).Get(ctx, "snapshots", metav1.GetOptions{})
+	unstructured.RemoveNestedField(p.Object, "spec", "subjects")
+	if _, err := platform.Resource(externalPolicies).Update(ctx, p, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	platform.ClearActions()
+	if _, err := as(c, runnerAPI).ReconcileExternal(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range platform.Actions() {
+		if a.GetResource().Resource == "widgets" {
+			t.Fatalf("a policy of resources alone read %v", a)
+		}
+	}
+	if _, err := platform.Resource(sets).Namespace("ops").Get(ctx, "stock-db", metav1.GetOptions{}); err != nil {
+		t.Fatalf("the resource's DataSet: %v", err)
+	}
+}
+
+// A point of a resource's External DataSet restores like a store's, and since no Kubernetes object stands for the
+// resource, the DataSet does: the requester needs the right to update it, and the restore names it as its store.
+func TestAResourcesExternalDataSetRestoresOnTheRightToUpdateIt(t *testing.T) {
+	ctx := t.Context()
+	ds := &unstructured.Unstructured{Object: map[string]any{"apiVersion": sets.GroupVersion().String(), "kind": "DataSet",
+		"metadata": map[string]any{"namespace": "ops", "name": "ledger-db", "uid": "set-9", "generation": int64(1),
+			"labels":      map[string]any{LabelExternalPolicy: "snapshots"},
+			"annotations": map[string]any{AnnotationExternalResource: "db-9", AnnotationExternalPointResource: "true"}},
+		"spec": map[string]any{"points": "External", "procedureRef": map[string]any{"kind": "ClusterBackupProcedure", "name": "widget-snapshots"}}}}
+	c, platform := externalEnv(t, ds)
+	p, _ := platform.Resource(externalPolicies).Get(ctx, "snapshots", metav1.GetOptions{})
+	_ = unstructured.SetNestedField(p.Object, "restorer", "spec", "credentials", "restoreSecretRef", "name")
+	if _, err := platform.Resource(externalPolicies).Update(ctx, p, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	proc, _ := platform.Resource(sets.GroupVersion().WithResource("clusterbackupprocedures")).Get(ctx, "widget-snapshots", metav1.GetOptions{})
+	_ = unstructured.SetNestedSlice(proc.Object, []any{map[string]any{"exec": []any{"cli", "restore"}}}, "spec", "actions", "restore")
+	if _, err := platform.Resource(sets.GroupVersion().WithResource("clusterbackupprocedures")).Update(ctx, proc, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	source, err := as(c, resolverAPI).RestoreSubject(ctx, "ops", "ledger-db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := source.ResourceAttributes
+	if !source.External || source.SubjectUID != "set-9" || source.DataSetUID != "set-9" || source.Identity.Kind != "DataSet" || source.Identity.Name != "ledger-db" ||
+		a.Verb != "update" || a.Group != sets.Group || a.Resource != "datasets" || a.Namespace != "ops" || a.Name != "ledger-db" {
+		t.Fatalf("source: %+v", source)
+	}
+	// a DataSet without a subject that is no policy's resource is no store's
+	unstructured.RemoveNestedField(ds.Object, "metadata", "annotations", AnnotationExternalPointResource)
+	if _, err := platform.Resource(sets).Namespace("ops").Update(ctx, ds, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := as(c, resolverAPI).RestoreSubject(ctx, "ops", "ledger-db"); err == nil {
+		t.Fatal("a DataSet of no store restored")
+	}
+}

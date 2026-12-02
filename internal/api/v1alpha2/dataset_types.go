@@ -43,7 +43,7 @@ type DataSetList struct {
 
 // ---
 // DataSetSpec is a part of the DataSet schema.
-// +kubebuilder:validation:XValidation:rule=`has(self.subjectRef) == has(self.procedureRef) && (!has(self.inputs) || has(self.subjectRef))`,message=`Bind a subject and procedure together before declaring inputs.`
+// +kubebuilder:validation:XValidation:rule=`(has(self.subjectRef) == has(self.procedureRef) || (has(self.procedureRef) && has(self.points) && self.points == 'External')) && (!has(self.inputs) || has(self.subjectRef))`,message=`Bind a subject and procedure together before declaring inputs; only External points bind a procedure without a subject, for a resource no Kubernetes object stands for.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.subjectRef) || !(has(self.interval) || has(self.restoreTest))`,message=`A procedure-bound DataSet uses platform policy and procedure inputs.`
 // +kubebuilder:validation:XValidation:rule=`has(self.procedureRef) != has(self.source)`,message=`A DataSet binds a subject and a procedure, or names the source its points are observed at, never both.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.source) || (has(self.points) && self.points == 'External' && !has(self.interval) && !has(self.restoreTest) && !has(self.compression) && !has(self.quota))`,message=`A source observes points someone else makes: its DataSet's points are External, and it declares no interval, restore test, compression or quota.`

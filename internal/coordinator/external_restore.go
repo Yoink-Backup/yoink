@@ -891,6 +891,9 @@ func (r *Runner) verifyJob(ctx context.Context, run externalRun, x *restoreExter
 // store's Secret, and the format that places it. Only Secret keys cross into the namespace for external points.
 func (r *Runner) verifyBinding(ctx context.Context, run externalRun, subjectUID types.UID) (Granted, Format, *unstructured.Unstructured, error) {
 	b := run.proc.ExternalPoints.VerifyBinding
+	if run.subject.Name == "" {
+		return Granted{}, Format{}, nil, declaration(errors.New("a verify step binds the store, but no Kubernetes object stands for this data set's resource: read the copy with a run secret instead"))
+	}
 	if b == nil {
 		return Granted{}, Format{}, nil, declaration(errors.New("a verify step binds the store, but the procedure names no externalPoints.verifyBinding"))
 	}

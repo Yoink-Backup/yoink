@@ -484,6 +484,18 @@ rewrites this file. */ -}}
 - apiGroups:
   - backup.yoink-backup.org
   resources:
+  - datasets
+  verbs:
+  - delete
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
+  - externalpointpolicies/status
+  verbs:
+  - update
+- apiGroups:
+  - backup.yoink-backup.org
+  resources:
   - externalpointpolicies
   verbs:
   - list
