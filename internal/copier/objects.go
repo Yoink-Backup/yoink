@@ -91,7 +91,7 @@ func (c *Copier) referenceCounts(ctx context.Context, l *listing, ds repository.
 // back: a later run stores its object again. Older manifests need a count from another manifest of this data set.
 func requiredParts(m *repository.Manifest, known map[string]int, stored map[string]time.Time, days int, until time.Time) (bool, error) {
 	for i, id := range m.References {
-		if !repository.IsObjectPartName(repository.ObjectPartName(id, 0)) {
+		if !repository.IsObjectID(id) {
 			return false, nil
 		}
 		count, recorded := known[id]

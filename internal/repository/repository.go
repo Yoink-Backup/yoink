@@ -226,7 +226,7 @@ func (m *Manifest) Validate() error {
 		seen := make(map[string]bool, len(m.References))
 		for i, n := range m.ReferencePartCounts {
 			id := m.References[i]
-			if n < 1 || n > 100000 || seen[id] || !IsObjectPartName(ObjectPartName(id, 0)) {
+			if n < 1 || n > 100000 || seen[id] || !IsObjectID(id) {
 				return fmt.Errorf("invalid reference or part count at index %d", i)
 			}
 			seen[id] = true

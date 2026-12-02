@@ -1,0 +1,1 @@
+- Large manifests and chunk indexes now validate their object IDs with fewer allocations.
