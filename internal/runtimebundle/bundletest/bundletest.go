@@ -14,6 +14,17 @@ import (
 // layout and its manifest's digest.
 func Image(t testing.TB, layer string) (string, string) {
 	t.Helper()
+	return image(t, layer, true)
+}
+
+// ImageWithoutMediaType writes an image whose manifest omits its optional mediaType field.
+func ImageWithoutMediaType(t testing.TB, layer string) (string, string) {
+	t.Helper()
+	return image(t, layer, false)
+}
+
+func image(t testing.TB, layer string, explicitMediaType bool) (string, string) {
+	t.Helper()
 	dir := t.TempDir()
 	blobs := filepath.Join(dir, "blobs", "sha256")
 	if err := os.MkdirAll(blobs, 0700); err != nil {
@@ -31,7 +42,11 @@ func Image(t testing.TB, layer string) (string, string) {
 	cfg, _ := json.Marshal(map[string]any{"os": "linux", "architecture": "amd64", "rootfs": map[string]any{"type": "layers", "diff_ids": []string{fmt.Sprintf("sha256:%x", sha256.Sum256(body))}}})
 	c := pack(cfg, "application/vnd.oci.image.config.v1+json")
 	manifest := "application/vnd.oci.image.manifest.v1+json"
-	raw, _ := json.Marshal(map[string]any{"schemaVersion": 2, "mediaType": manifest, "config": c, "layers": []any{l}})
+	doc := map[string]any{"schemaVersion": 2, "config": c, "layers": []any{l}}
+	if explicitMediaType {
+		doc["mediaType"] = manifest
+	}
+	raw, _ := json.Marshal(doc)
 	m := pack(raw, manifest)
 	if err := os.WriteFile(filepath.Join(dir, "oci-layout"), []byte(`{"imageLayoutVersion":"1.0.0"}`), 0600); err != nil {
 		t.Fatal(err)
