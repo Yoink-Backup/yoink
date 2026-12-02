@@ -536,6 +536,60 @@ func TestProcedureBindingShowsEnrollmentWithoutClaimingLegacyRuns(t *testing.T) 
 	}
 }
 
+// A data set's conditions show on its events tab in each status the API allows, each in its pill: a condition's status
+// is a typed string, which the page's functions take as the word it is.
+func TestTheEventsTabShowsConditionsOfEveryStatus(t *testing.T) {
+	const set = `{"metadata":{"namespace":"shop","name":"shop","generation":1},"spec":{"subjectRef":{"apiVersion":"v1","kind":"ServiceAccount","name":"reader"},"procedureRef":{"kind":"BackupProcedure","name":"native"}},` +
+		`"status":{"enrollment":{"observedGeneration":1,"state":"Registered","tier":"hourly"},"conditions":[` +
+		`{"type":"RecoveryBundle","status":"True","reason":"ImagesHeld","message":"every image is held","lastTransitionTime":"2026-11-30T11:18:23Z"},` +
+		`{"type":"Mirrored","status":"False","reason":"MirrorMissing","message":"no mirror holds it","lastTransitionTime":"2026-11-30T11:18:23Z"},` +
+		`{"type":"Checked","status":"Unknown","reason":"","message":""}]}}`
+	h := handler(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/datasets"):
+			list(w, "DataSet", set, "")
+		case strings.HasSuffix(r.URL.Path, "/restores"):
+			list(w, "Restore", "", "")
+		case strings.HasSuffix(r.URL.Path, "/backups"):
+			list(w, "Backup", "", "")
+		default:
+			notFound(w)
+		}
+	})
+	w := request(h, "GET", "/clusters/cell/namespaces/shop/datasets/shop?tab=events", "viewer")
+	if w.Code != http.StatusOK {
+		t.Fatalf("code %d: %s", w.Code, w.Body.String())
+	}
+	for _, want := range []string{`<span class="badge ok">True</span>`, `<span class="badge fail">False</span>`, `<span class="badge off">Unknown</span>`,
+		"<code>RecoveryBundle</code>", "every image is held", "<code>MirrorMissing</code>", "no mirror holds it"} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Errorf("the tab lacks %s", want)
+		}
+	}
+}
+
+// A page whose read of its cluster fails says which cluster did not answer and what it answered, instead of a bare
+// status code.
+func TestAPageWhoseReadFailsSaysWhy(t *testing.T) {
+	h := handler(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","message":"etcdserver: request timed out","reason":"InternalError","code":500}`))
+	})
+	for _, path := range []string{"/clusters/cell/namespaces/shop/datasets/orders?tab=events", "/datasets?namespace=shop"} {
+		w := request(h, "GET", path, "viewer")
+		body := w.Body.String()
+		if w.Code != http.StatusBadGateway {
+			t.Errorf("%s: code %d", path, w.Code)
+		}
+		for _, want := range []string{"<h1>Cluster cell did not answer the console&#39;s read</h1>", "etcdserver: request timed out", "HTTP 502"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s lacks %s:\n%s", path, want, body)
+			}
+		}
+	}
+}
+
 func TestNamespaceStatusWithOnlyLocalListPermission(t *testing.T) {
 	h := handler(t, func(w http.ResponseWriter, r *http.Request) {
 		if procedureReads(w, r) {

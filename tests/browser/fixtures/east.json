@@ -329,7 +329,16 @@
        "binding": true
       }
      ]
-    }
+    },
+    "conditions": [
+     {
+      "type": "RecoveryBundle",
+      "status": "Unknown",
+      "reason": "",
+      "message": "",
+      "observedGeneration": 1
+     }
+    ]
    }
   },
   {
@@ -796,6 +805,16 @@
       "seconds": 58,
       "dataAgeSeconds": 3420
      }
+    ],
+    "conditions": [
+     {
+      "type": "RecoveryBundle",
+      "status": "True",
+      "reason": "ImagesHeld",
+      "message": "The recovery bundle stores hold every runtime image this data set's points froze.",
+      "observedGeneration": 1,
+      "lastTransitionTime": "2026-11-27T09:00:00Z"
+     }
     ]
    }
   },
@@ -1236,7 +1255,17 @@
        "state": "Ok"
       }
      ]
-    }
+    },
+    "conditions": [
+     {
+      "type": "RecoveryBundle",
+      "status": "False",
+      "reason": "ImagesMissing",
+      "message": "No recovery bundle store holds the runtime image of the capture step.",
+      "observedGeneration": 1,
+      "lastTransitionTime": "2026-11-27T08:05:00Z"
+     }
+    ]
    }
   },
   {

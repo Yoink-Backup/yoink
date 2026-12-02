@@ -75,7 +75,7 @@ func pages(p place) *template.Template {
 		"pill":          tonedPill,
 		"progress":      progressOf,
 		"titled":        titled,
-		"conditionTone": conditionTone,
+		"conditionPill": conditionPill,
 		// a finished restore's outcome in the words of its run's page: a restore test that succeeded passed
 		"finishedWord": func(r statusview.FinishedRestore) string {
 			if r.Phase == api.Succeeded && r.Mode != api.ModeBeside && r.Mode != api.ModeInto {
@@ -292,28 +292,28 @@ func clusterHandler(cluster, kubeContext, server string, cert []byte, jobs Jobs,
 					return
 				}
 				writeError(w, http.StatusForbidden)
-			case errors.Is(err, context.DeadlineExceeded):
+			case r.URL.Path == "/api/v1/status" && errors.Is(err, context.DeadlineExceeded):
 				writeError(w, http.StatusGatewayTimeout)
-			default:
+			case r.URL.Path == "/api/v1/status":
 				writeError(w, http.StatusBadGateway)
+			default:
+				readFailed(w, r, page, cluster, err)
 			}
 			return
 		}
-		var b bytes.Buffer
-		if r.URL.Path == "/api/v1/status" {
-			err = json.NewEncoder(&b).Encode(s)
-			w.Header().Set("Content-Type", "application/json")
-		} else {
+		if r.URL.Path != "/api/v1/status" {
 			view := newDashboard(s, here)
 			view.View = viewOf(r.URL.Path)
 			view.Viewer = <-viewerRead
-			err = page.Execute(&b, view)
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			servePage(w, r, page, "status.html", view, http.StatusOK)
+			return
 		}
-		if err != nil {
+		var b bytes.Buffer
+		if err := json.NewEncoder(&b).Encode(s); err != nil {
 			writeError(w, http.StatusInternalServerError)
 			return
 		}
+		w.Header().Set("Content-Type", "application/json")
 		_, _ = b.WriteTo(w)
 	}
 	follow := followCluster(dynamicClient)

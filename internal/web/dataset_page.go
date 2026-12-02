@@ -1,10 +1,8 @@
 package web
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"errors"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -216,28 +214,21 @@ func showDataSet(page *template.Template, read func(context.Context, string, str
 		go func() { viewerRead <- who(ctx, token) }()
 		s, err := read(ctx, token, namespace)
 		missing := dataSetView{Cluster: here.Cluster, Namespace: namespace, Name: name, List: here.listHref("datasets", here.Cluster, namespace, nil, "")}
-		var out bytes.Buffer
-		code := http.StatusOK
 		switch {
 		case apierrors.IsUnauthorized(err):
 			writeError(w, http.StatusUnauthorized)
-			return
 		case apierrors.IsForbidden(err):
-			code = http.StatusForbidden
 			missing.Viewer = <-viewerRead
-			err = page.ExecuteTemplate(&out, "dataset-denied", missing)
-		case errors.Is(err, context.DeadlineExceeded):
-			writeError(w, http.StatusGatewayTimeout)
-			return
+			servePage(w, r, page, "dataset-denied", missing, http.StatusForbidden)
 		case err != nil:
-			writeError(w, http.StatusBadGateway)
+			readFailed(w, r, page, here.Cluster, err)
 			return
 		default:
 			v, found := dataSetPageOf(ctx, s, here, name, query.Get("tab"), token, runs)
 			if found {
 				client, dyn, err := clients(token)
 				if err != nil {
-					writeError(w, http.StatusInternalServerError)
+					clientFailed(w, r, page, here.Cluster, err)
 					return
 				}
 				// the points tab lists them, and a restore's form offers them
@@ -248,21 +239,13 @@ func showDataSet(page *template.Template, read func(context.Context, string, str
 				v.actions(ctx, client, jobs, here, s.Backups, query.Get("do"), query.Get("point"))
 			}
 			if !found {
-				code = http.StatusNotFound
 				missing.Viewer = <-viewerRead
-				err = page.ExecuteTemplate(&out, "dataset-missing", missing)
-				break
+				servePage(w, r, page, "dataset-missing", missing, http.StatusNotFound)
+				return
 			}
 			v.Viewer = <-viewerRead
-			err = page.ExecuteTemplate(&out, "dataset", v)
+			servePage(w, r, page, "dataset", v, http.StatusOK)
 		}
-		if err != nil {
-			writeError(w, http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(code)
-		_, _ = out.WriteTo(w)
 	}
 }
 

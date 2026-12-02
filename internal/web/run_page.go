@@ -370,14 +370,18 @@ func stepName(s statusview.RunStep) string {
 	return s.Phase
 }
 
-// runError answers a failed read of a run's objects with the API server's status, never its message.
-func runError(w http.ResponseWriter, err error) {
+// runError answers a failed read of a run's objects: a sign-in the cluster refused as such, any other failure with the
+// API server's status and its answer, which the person's own sign-in read.
+func runError(w http.ResponseWriter, r *http.Request, page *template.Template, cluster string, err error) {
 	var status *apierrors.StatusError
-	if errors.As(err, &status) && status.ErrStatus.Code >= 400 && status.ErrStatus.Code < 600 {
-		writeError(w, int(status.ErrStatus.Code))
-		return
+	switch {
+	case apierrors.IsUnauthorized(err):
+		writeError(w, http.StatusUnauthorized)
+	case errors.As(err, &status) && status.ErrStatus.Code >= 400 && status.ErrStatus.Code < 600:
+		failPage(w, r, page, int(status.ErrStatus.Code), "Cluster "+cluster+" refused the console's read of the run", err)
+	default:
+		readFailed(w, r, page, cluster, err)
 	}
-	writeError(w, http.StatusBadGateway)
 }
 
 // findRun reads a run of a namespace by name: a Backup or a procedure Restore. found is false when it is neither.
@@ -667,7 +671,7 @@ func showRun(page *template.Template, client func(string) (kubernetes.Interface,
 		}
 		core, dyn, err := client(token)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError)
+			clientFailed(w, r, page, here.Cluster, err)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
@@ -676,7 +680,7 @@ func showRun(page *template.Template, client func(string) (kubernetes.Interface,
 		go func() { viewerRead <- who(ctx, token) }()
 		run, found, err := findRun(ctx, dyn, here.Cluster, namespace, name)
 		if err != nil && !apierrors.IsForbidden(err) {
-			runError(w, err)
+			runError(w, r, page, here.Cluster, err)
 			return
 		}
 		v := runPage{Run: runView{run, here}, Stream: here.streamHref(here.Cluster, namespace)}
@@ -692,15 +696,8 @@ func showRun(page *template.Template, client func(string) (kubernetes.Interface,
 			v.stop(ctx, core, jobs, here, query.Get("do"))
 		}
 		v.Viewer = <-viewerRead
-		var out bytes.Buffer
 		template := map[int]string{http.StatusOK: "run", http.StatusForbidden: "run-denied", http.StatusNotFound: "run-missing"}[code]
-		if err := page.ExecuteTemplate(&out, template, v); err != nil {
-			writeError(w, http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(code)
-		_, _ = out.WriteTo(w)
+		servePage(w, r, page, template, v, code)
 	}
 }
 
