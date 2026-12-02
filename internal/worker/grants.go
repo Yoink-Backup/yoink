@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"maps"
 	"sync"
 	"time"
 
@@ -46,28 +47,41 @@ func (g *partGrants) grant(ctx context.Context, o repository.BucketObject, n int
 	if gr, ok := g.grants[name]; ok && gr.Expires.After(g.job.Now().Add(time.Minute)) {
 		return gr, g.id, nil
 	}
-	// the object's remaining parts, then the objects after it, as many parts as one batch takes
-	batch := []repository.BucketObject{{Parts: o.Parts[n:]}}
-	parts := len(o.Parts) - n
-	if i, ok := g.at[o.ID]; ok {
-		for _, next := range g.objects[i+1:] {
-			if parts+len(next.Parts) > broker.MaxObjects {
-				break
-			}
-			batch, parts = append(batch, next), parts+len(next.Parts)
-		}
-	}
-	grants, id, err := g.job.objectGrants(ctx, g.point, batch)
-	if err != nil {
+	req := broker.Objects{DataSet: g.job.DataSet, Point: g.point, Objects: g.batch(o, n)}
+	var answer broker.ObjectsAnswer
+	if err := g.job.Broker.Post(ctx, "/v1/objects", req, &answer, answerLimit); err != nil {
 		return store.Grant{}, nil, err
 	}
-	for k, v := range grants {
-		g.grants[k] = v
-	}
-	g.id = id
-	gr, ok := g.grants[name]
+	gr, ok := answer.Grants[name]
 	if !ok {
 		return store.Grant{}, nil, errors.New("the broker granted no read of a stored part")
 	}
-	return gr, g.id, nil
+	id, err := repository.ReadIdentity(answer.Identity)
+	if err != nil {
+		return store.Grant{}, nil, err
+	}
+	maps.Copy(g.grants, answer.Grants)
+	g.id = id
+	return gr, id, nil
+}
+
+// batch takes at most one broker request's worth of parts, starting at n.
+// A batch may end partway through either this object or a following object.
+func (g *partGrants) batch(o repository.BucketObject, n int) []broker.ObjectRef {
+	var refs []broker.ObjectRef
+	appendParts := func(parts []repository.ObjectPart) {
+		for _, p := range parts[:min(len(parts), broker.MaxObjects-len(refs))] {
+			refs = append(refs, broker.ObjectRef{Name: p.Name, VersionID: p.VersionID})
+		}
+	}
+	appendParts(o.Parts[n:])
+	if i, ok := g.at[o.ID]; ok {
+		for _, next := range g.objects[i+1:] {
+			if len(refs) == broker.MaxObjects {
+				break
+			}
+			appendParts(next.Parts)
+		}
+	}
+	return refs
 }

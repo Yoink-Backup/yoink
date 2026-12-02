@@ -309,38 +309,6 @@ func (s *objectStore) upload(ctx context.Context, name string, sealed []byte) (s
 	return s.job.upload(ctx, g, s.begin.Run, name, sealed)
 }
 
-// objectGrants has the broker grant reads of the objects' parts by version, in batches it takes, and decodes the
-// namespace's identity that opens them; nil for no object.
-func (j *Job) objectGrants(ctx context.Context, point string, objects []repository.BucketObject) (map[string]store.Grant, *age.X25519Identity, error) {
-	var refs []broker.ObjectRef
-	for _, o := range objects {
-		for _, p := range o.Parts {
-			refs = append(refs, broker.ObjectRef{Name: p.Name, VersionID: p.VersionID})
-		}
-	}
-	if len(refs) == 0 {
-		return nil, nil, nil
-	}
-	grants := map[string]store.Grant{}
-	var identity string
-	for start := 0; start < len(refs); start += broker.MaxObjects {
-		var answer broker.ObjectsAnswer
-		req := broker.Objects{DataSet: j.DataSet, Point: point, Objects: refs[start:min(start+broker.MaxObjects, len(refs))]}
-		if err := j.Broker.Post(ctx, "/v1/objects", req, &answer, answerLimit); err != nil {
-			return nil, nil, err
-		}
-		for k, g := range answer.Grants {
-			grants[k] = g
-		}
-		identity = answer.Identity
-	}
-	id, err := repository.ReadIdentity(identity)
-	if err != nil {
-		return nil, nil, err
-	}
-	return grants, id, nil
-}
-
 func (j *Job) read(ctx context.Context, g store.Grant) ([]byte, error) {
 	resp, err := store.Send(ctx, j.HTTP, g, nil)
 	if err != nil {

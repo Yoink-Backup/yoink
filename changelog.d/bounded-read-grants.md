@@ -1,0 +1,1 @@
+- Fetch multipart restore read grants one broker batch at a time, filling available slots from subsequent objects.
