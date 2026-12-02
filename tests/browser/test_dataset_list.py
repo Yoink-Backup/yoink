@@ -143,3 +143,17 @@ def test_the_overdue_chip_counts_what_the_overviews_tile_counts(page: Page) -> N
     expect(late).to_contain_text(overdue or "")
     late.click()
     assert len(rows(page)) == int(overdue or 0)
+
+
+@pytest.mark.parametrize("column", ["backup", "point", "stored"])
+def test_sort_indicator_matches_numeric_row_order(page: Page, column: str) -> None:
+    page.goto(f"/datasets?cluster=east&sort={column}")
+    header = page.locator(f'th[data-sort="{column}"]')
+    records = page.locator("#datasets tbody[data-record]")
+    for direction in ("descending", "ascending"):
+        raw = records.evaluate_all("(rows, key) => rows.map(row => row.getAttribute(key))", f"data-sort-{column}")
+        values = [int(value) for value in raw]
+        assert len(set(values)) > 1
+        assert values == sorted(values, reverse=direction == "descending")
+        expect(header).to_have_attribute("aria-sort", direction)
+        header.get_by_role("button").click()

@@ -65,12 +65,16 @@
   // data set and a restore, or a data set in two clusters
   const key = record => [record.parentElement?.dataset.records, record.dataset.cluster || "", record.id, record.dataset.uid || "", record.dataset.subject].join("\n");
 
+  // These columns start newest or largest first. The URL's order toggles that default.
+  const descendingFirst = new Set(["backup", "point", "stored"]);
+
   function compare(a, b) {
     const field = "sort" + sort.key[0].toUpperCase() + sort.key.slice(1);
     const x = a.dataset[field] ?? "", y = b.dataset[field] ?? "";
-    const numeric = sort.key === "health" || sort.key === "backup" || sort.key === "point" || sort.key === "stored";
+    const reverse = descendingFirst.has(sort.key);
+    const numeric = sort.key === "health" || reverse;
     let order = numeric ? Number(x) - Number(y) : x.localeCompare(y);
-    if (sort.key === "backup" || sort.key === "point" || sort.key === "stored") order = -order; // newest, or largest, first when ascending
+    if (reverse) order = -order;
     if (!order) order = (Number(a.dataset.sortHealth) - Number(b.dataset.sortHealth)) || (a.dataset.sortCluster ?? "").localeCompare(b.dataset.sortCluster ?? "") || a.dataset.sortName.localeCompare(b.dataset.sortName);
     return sort.direction === "ascending" ? order : -order;
   }
@@ -104,8 +108,9 @@
         const held = root === document && list.matches(":hover, :focus-within") && !sorting;
         const ordered = all.slice().sort(compare);
         if (!held && ordered.some((record, i) => record !== all[i])) for (const record of ordered) list.append(record);
+        const descending = descendingFirst.has(sort.key) !== (sort.direction === "descending");
         for (const th of list.querySelectorAll("th[data-sort]")) {
-          if (th.dataset.sort === sort.key) th.setAttribute("aria-sort", sort.direction);
+          if (th.dataset.sort === sort.key) th.setAttribute("aria-sort", descending ? "descending" : "ascending");
           else th.removeAttribute("aria-sort");
         }
       }
