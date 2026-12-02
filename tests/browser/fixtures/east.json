@@ -1871,12 +1871,12 @@
    },
    "files": [
     {
-     "path": "database.dump",
+     "path": "/point/database.dump",
      "bytes": 5242000,
      "sha256": "sha256:1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f"
     },
     {
-     "path": "globals.sql",
+     "path": "/point/globals.sql",
      "bytes": 880,
      "sha256": "sha256:2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e"
     }
