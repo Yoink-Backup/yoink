@@ -10,7 +10,10 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any
+from urllib.parse import parse_qs, unquote, urlparse
 
 import pytest
 
@@ -235,3 +238,153 @@ def test_the_undo_waits_for_a_multi_source_application(argo: tuple[FakeAPI, Path
     application(api, {"status": "Synced", "revisions": [OTHER_REPOSITORY, git(origin, "rev-parse", "main")]})
     assert run_argo(argo, "undo") == 0
     assert git(origin, "show", "main:apps/web.yaml") == "replicas: 1"
+
+
+class Forge:
+    """A forge's API on a local port, in GitLab's or GitHub's dialect: the review requests it holds, and every request it
+    got with the token it was signed in with."""
+
+    def __init__(self, dialect: str) -> None:
+        self.dialect = dialect
+        self.requests: list[dict[str, Any]] = []
+        self.calls: list[tuple[str, str, dict[str, list[str]], Any, str | None]] = []
+        forge = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_: object) -> None:
+                pass
+
+            def answer(self, status: int, body: object) -> None:
+                data = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self) -> None:
+                self.handle_call("GET")
+
+            def do_POST(self) -> None:
+                self.handle_call("POST")
+
+            def do_PUT(self) -> None:
+                self.handle_call("PUT")
+
+            def handle_call(self, method: str) -> None:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"null")
+                url = urlparse(self.path)
+                forge.calls.append((method, unquote(url.path), parse_qs(url.query), body, self.headers.get("Authorization")))
+                status, out = forge.route(method, unquote(url.path), parse_qs(url.query), body)
+                self.answer(status, out)
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+
+    def route(self, method: str, path: str, query: dict[str, list[str]], body: Any) -> tuple[int, Any]:  # noqa: PLR0911
+        if self.dialect == "gitlab":
+            if method == "GET" and path.endswith("/merge_requests"):
+                found = [r for r in self.requests if r["source_branch"] == query["source_branch"][0] and r["state"] == "opened"]
+                return 200, found
+            if method == "POST" and path.endswith("/merge_requests"):
+                labels = [label for label in body["labels"].split(",") if label]
+                request = body | {"iid": len(self.requests) + 1, "state": "opened", "labels": labels}
+                request["web_url"] = f"{self.url}/mr/{request['iid']}"
+                self.requests.append(request)
+                return 201, request
+            if method == "PUT" and "/merge_requests/" in path:
+                request = self.requests[int(path.rsplit("/", 1)[1]) - 1]
+                request["labels"] = sorted({*request["labels"], *body["add_labels"].split(",")})
+                return 200, request
+        else:
+            if method == "GET" and path.endswith("/pulls"):
+                head = query["head"][0].split(":", 1)[1]
+                return 200, [r for r in self.requests if r["head"] == head and r["state"] == "open"]
+            if method == "POST" and path.endswith("/pulls"):
+                request = body | {"number": len(self.requests) + 1, "state": "open", "labels": []}
+                request["html_url"] = f"{self.url}/pull/{request['number']}"
+                self.requests.append(request)
+                return 201, request
+            if method == "POST" and path.endswith("/labels"):
+                request = self.requests[int(path.split("/")[-2]) - 1]
+                request["labels"] = sorted({*request["labels"], *body["labels"]})
+                return 200, [{"name": label} for label in request["labels"]]
+        return 404, {"message": f"no route {method} {path}"}
+
+
+@pytest.fixture(params=["gitlab", "github"])
+def forge(request: pytest.FixtureRequest) -> Iterator[Forge]:
+    f = Forge(request.param)
+    yield f
+    f.server.shutdown()
+
+
+def review(forge: Forge, *extra: str) -> tuple[str, ...]:
+    return ("--review-branch", "switchover", "--review-request", forge.dialect, "--forge-api", forge.url, *extra)
+
+
+def test_a_change_for_review_opens_one_request_with_its_labels(env: tuple[FakeAPI, Path], forge: Forge, tmp_path: Path) -> None:
+    labels = ("--review-label", "merge", "--review-label", "switchover")
+    assert run(env, "run", *TEMPLATE, *review(forge, "--review-project", "group/config", *labels)) == 1
+    assert len(forge.requests) == 1
+    request = forge.requests[0]
+    got = summary(tmp_path)
+    if forge.dialect == "gitlab":
+        assert (request["source_branch"], request["target_branch"], request["labels"]) == (
+            "switchover",
+            "main",
+            ["merge", "switchover"],
+        )
+        assert forge.calls[-1][1] == "/projects/group/config/merge_requests"
+        assert got["request"] == request["web_url"]
+    else:
+        assert (request["head"], request["base"], request["labels"]) == ("switchover", "main", ["merge", "switchover"])
+        assert forge.calls[-1][1] == "/repos/group/config/issues/1/labels"
+        assert got["request"] == request["html_url"]
+    assert request["title"] == "Switchover: change apps/web.yaml"
+    # the repository binding's token signs the request in
+    assert {call[4] for call in forge.calls} == {"Bearer secret"}
+    # a resumed run finds the open request again and opens no second one
+    assert run(env, "run", *TEMPLATE, *review(forge, "--review-project", "group/config", *labels)) == 1
+    assert len(forge.requests) == 1
+    assert summary(tmp_path)["request"] == got["request"]
+
+
+def test_the_review_request_signs_in_with_the_bindings_api_token_when_it_has_one(env: tuple[FakeAPI, Path], forge: Forge) -> None:
+    (env[1] / "apiToken").write_text("api-secret\n")
+    assert run(env, "run", *TEMPLATE, *review(forge, "--review-project", "group/config")) == 1
+    assert {call[4] for call in forge.calls} == {"Bearer api-secret"}
+
+
+def test_the_review_project_and_the_forge_api_come_from_the_clone_url() -> None:
+    assert gc.project_of("https://git.example.com/group/sub/config.git") == "group/sub/config"
+    assert gc.project_of("https://git.example.com/group/config") == "group/config"
+    assert gc.forge_api("gitlab", "https://git.example.com/group/config.git") == "https://git.example.com/api/v4"
+    assert gc.forge_api("github", "https://github.com/owner/config.git") == "https://api.github.com"
+    assert gc.forge_api("github", "https://git.example.com/owner/config.git") == "https://git.example.com/api/v3"
+
+
+def test_a_review_request_needs_a_review_branch(env: tuple[FakeAPI, Path]) -> None:
+    with pytest.raises(SystemExit, match="--review-request needs --review-branch"):
+        run(env, "run", *TEMPLATE, "--review-request", "gitlab")
+
+
+def test_the_wait_for_the_merge_and_the_apply_reports_its_progress(
+    env: tuple[FakeAPI, Path], forge: Forge, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the wait looks three times, and each look reports where it is
+    monkeypatch.setattr(gc, "PROGRESS_INTERVAL", 0)
+
+    def thrice(_timeout: float, attempt: Any, **_: Any) -> Any:
+        attempt()
+        attempt()
+        return attempt()
+
+    monkeypatch.setattr(gc, "wait", thrice)
+    assert run(env, "run", *TEMPLATE, *review(forge, "--review-project", "group/config")) == 1
+    err = capsys.readouterr().err
+    url = forge.requests[0].get("web_url") or forge.requests[0].get("html_url")
+    assert f"opened {url}" in err
+    assert err.count(f"waiting for main to hold apps/web.yaml from switchover ({url})") == 3
