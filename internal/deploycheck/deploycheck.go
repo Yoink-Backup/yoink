@@ -1,7 +1,8 @@
 // Package deploycheck checks a deployment's rendered manifests against this build, before the deployment runs it: every
 // container of the build's image must run one of its in-cluster commands, with flags its flag set takes and values they
 // parse and that pass the checks the command runs on them at start, and every file a command reads at start must be in
-// the render and pass the check the command runs on it. A
+// the render and pass the check the command runs on it, and what the render declares for the build beside its
+// containers, such as its procedures and policies, must pass the checks the build runs when it reads them. A
 // deployment runs it with the binary of exactly the image it pins (`yoink check-deployment`), so a render that does
 // not fit that build fails there instead of crash-looping in the cluster.
 package deploycheck
@@ -42,6 +43,9 @@ type Program struct {
 	// Validate, if set, runs a command line (the command, its subcommand and its expanded arguments) through the
 	// build's own checks of its arguments, without a cluster, keys or files: what the command refuses at start
 	Validate func(line []string) error
+	// Declarations, if set, runs the render's objects through the build's own checks of what a deployment declares
+	// for it beside its containers, such as its procedures and policies: what the build refuses when it reads them
+	Declarations func(objects []map[string]any) error
 }
 
 // Check reads the rendered manifests and checks every container that runs image. It returns one line per container
@@ -90,6 +94,17 @@ func Check(manifests io.Reader, image string, p Program) ([]string, error) {
 	}
 	if len(lines) == 0 && len(errs) == 0 {
 		return nil, fmt.Errorf("no container runs %s", image)
+	}
+	if p.Declarations != nil {
+		all := make([]map[string]any, 0, len(objects))
+		for _, o := range objects {
+			all = append(all, o)
+		}
+		if err := p.Declarations(all); err != nil {
+			errs = append(errs, fmt.Errorf("the render's declarations: %w", err))
+		} else {
+			lines = append(lines, "ok the render's declarations")
+		}
 	}
 	return lines, errors.Join(errs...)
 }

@@ -96,12 +96,14 @@ type FileOutput struct {
 	Path string `json:"path"`
 }
 
-// Condition holds for a document when it has a value at Path, equal to Equals when that is set; with Items, when any
-// item of the list there has.
+// Condition holds for a document when it has a value at Path, equal to Equals when that is set, or, with Absent, when
+// it has none there; with Items, when any item of the list there does. Absent lets a public condition name what a
+// private item has, so an item a tool shows otherwise than expected counts as public.
 type Condition struct {
 	Items  string `json:"items,omitempty"`
 	Path   string `json:"path"`
 	Equals string `json:"equals,omitempty"`
+	Absent bool   `json:"absent,omitempty"`
 }
 
 // Copy is the copy a restore of an external point made, as the restore's steps reported it.
@@ -814,6 +816,9 @@ func shownPublic(m CopyMapping, work string) bool {
 func (c Condition) holds(doc map[string]any) bool {
 	match := func(item map[string]any) bool {
 		_, ok := field(item, c.Path)
+		if c.Absent {
+			return !ok
+		}
 		if !ok {
 			return false
 		}

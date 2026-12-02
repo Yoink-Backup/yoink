@@ -1,0 +1,1 @@
+- `yoink check-deployment` runs the render's ExternalPointPolicies and their procedures through the coordinator's own checks of every action's steps, with the values each action gives them, so a step the coordinator would refuse fails the render instead of a listing or a restore in the cluster.

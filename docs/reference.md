@@ -1313,7 +1313,7 @@ spec:
       state:
         from: ready.json                # what a later step read of the finished copy
         outputs: {host: endpoints.0.ip, port: endpoints.0.port, publicEndpoint: endpoints.0.id}
-        public: {items: endpoints, path: load_balancer}   # holds while the copy is reachable publicly
+        public: {items: endpoints, path: private_network, absent: true}   # an endpoint without a private network is public
       inspect:                          # where the inspect step's file names the object it read
         from: inspected.json
         id: id                          # must be the copy's ID
@@ -1322,7 +1322,7 @@ spec:
       from: instances.json              # a file a list step writes
       id: id
       name: name                        # only names that start with yoink-copy- are read
-      public: {items: endpoints, path: load_balancer}
+      public: {items: endpoints, path: private_network, absent: true}
     verifyBinding: {grantRef: <store-reader>, configRef: <store-env>}
     runSecrets: [<name>]                # optional: fresh random values per Restore, $(run.<name>)
 ```
@@ -1408,7 +1408,7 @@ spec:
     copy:
       state:
         from: ready.json
-        public: {items: endpoints, path: load_balancer}
+        public: {items: endpoints, path: private_network, absent: true}
         restricted: {from: acl.json, address: ip}           # a restore step: <cli> acl set $(copy.allowedAddresses) ...
         fileOutputs: {ca: {from: cert.json, path: content}}
   actions:
@@ -1433,8 +1433,18 @@ no file, and only such a step names `$(each.…)`.
         exec: [<cli>, privilege, set, "instance-id=$(copy.id)", "database-name=$(each.db.name)", user-name=<verifier>, permission=readonly]
 ```
 
-The copy counts as reachable publicly until a restore step's output shows that `state.public` does not hold. It is
-exposed while a step's state shows it admitting addresses beyond the policy's allowed ones (any address, without
+The copy counts as reachable publicly until a restore step's output shows that `state.public` does not hold. A
+condition (`{items, path, equals}`) holds when any item has a value at `path`, equal to `equals` when set; with
+`absent: true` it holds when an item has none there. Write the public condition as what a private endpoint has, with
+`absent: true`, rather than what a public one has: a tool that leaves out an empty field of a public endpoint, or one
+that shows an endpoint in a shape the procedure does not know, then counts the copy as public instead of private.
+
+!!! warning
+    A provider CLI may omit an empty object from its JSON, such as a public endpoint's `load_balancer: {}`. A public
+    condition on that field then never holds and every copy counts as private. Name the private endpoint's field with
+    `absent: true` instead.
+
+It is exposed while a step's state shows it admitting addresses beyond the policy's allowed ones (any address, without
 `copyAccess.allowedAddresses`): from the end of the step whose state first shows it so to the end of the step whose
 state shows it restricted or private, or to its close or release. The Restore's `exposedSeconds` sums these stretches,
 the measure `yoink_external_copy_exposed_seconds` follows while one is open. A procedure whose maker's copies are never public, or that accepts a
@@ -1483,7 +1493,7 @@ for it, and is `{}` for no item.
       from: instances.json
       id: id
       name: name
-      public: {items: endpoints, path: load_balancer}
+      public: {items: endpoints, path: private_network, absent: true}
       restricted: {from: acls.json, address: ip}
 ```
 
@@ -1956,7 +1966,10 @@ a rollout's health check can require a recent pass.
   omits fails here, as does a deployed command that does not validate its line. Every file a
   command reads at start (`serve.DeploymentFiles`, such as the copier's and the reader's `platform.json`) must come from
   a ConfigMap or Secret of the render through the container's mounts and pass the check the command runs on it, which
-  also gets the whole render, for a check that reads what else the deployment declares. It
+  also gets the whole render, for a check that reads what else the deployment declares. The render's ExternalPointPolicies
+  and their ClusterBackupProcedures then run through the coordinator's own checks of every step of every action, with
+  the values the action gives it (the policy's source, a point's and the copy's declared outputs), as the coordinator
+  runs them when it builds each Job: a step it would refuse fails the render, named by policy, action and step. It
   prints a line per container that fits and fails with every one that does not, so a deployment that runs it with the
   binary of exactly the image it pins learns of a chart that does not fit before it deploys.
 
