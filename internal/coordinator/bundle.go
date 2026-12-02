@@ -131,12 +131,22 @@ func (c BundleConfig) Validate() error {
 			return fmt.Errorf("the bundle's image %q is no image pinned by its digest", i)
 		}
 	}
-	if c.StageSize != "" {
-		if _, err := resource.ParseQuantity(c.StageSize); err != nil {
-			return fmt.Errorf("the bundle's stageSize: %w", err)
-		}
+	_, sizeErr := c.stageLimit()
+	return sizeErr
+}
+
+func (c BundleConfig) stageLimit() (resource.Quantity, error) {
+	if c.StageSize == "" {
+		return resource.MustParse("8Gi"), nil
 	}
-	return nil
+	size, err := resource.ParseQuantity(c.StageSize)
+	if err != nil {
+		return resource.Quantity{}, fmt.Errorf("the bundle's stageSize: %w", err)
+	}
+	if size.Sign() <= 0 {
+		return resource.Quantity{}, errors.New("the bundle's stageSize must be positive")
+	}
+	return size, nil
 }
 
 const bundleLabel = "bundle"
@@ -374,11 +384,9 @@ func (b *Bundler) start(ctx context.Context, name string, runtimes []json.RawMes
 	for _, r := range required {
 		args = append(args, "--require", r)
 	}
-	stage := resource.MustParse("8Gi")
-	if b.Config.StageSize != "" {
-		if stage, err = resource.ParseQuantity(b.Config.StageSize); err != nil {
-			return fmt.Errorf("the bundle's stageSize: %w", err)
-		}
+	stage, err := b.Config.stageLimit()
+	if err != nil {
+		return err
 	}
 	resources := core.ResourceRequirements{
 		Requests: core.ResourceList{core.ResourceCPU: resource.MustParse("100m"), core.ResourceMemory: resource.MustParse("128Mi")},

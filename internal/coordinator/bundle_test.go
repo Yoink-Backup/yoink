@@ -255,6 +255,36 @@ func TestASucceededBundleRunsAgainADayLater(t *testing.T) {
 	}
 }
 
+func TestBundleStageSizeBoundsTheJobVolume(t *testing.T) {
+	for _, tc := range []struct{ size, want string }{{"", "8Gi"}, {"512Mi", "512Mi"}, {"0", ""}, {"-1Gi", ""}} {
+		t.Run("size="+tc.size, func(t *testing.T) {
+			e := newBundleEnv(t)
+			e.bundler.Config.StageSize = tc.size
+			err := e.bundler.Config.Validate()
+			if tc.want == "" {
+				if err == nil || !strings.Contains(err.Error(), "stageSize") {
+					t.Fatalf("Validate() = %v, want a stageSize error", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.pass()
+			jobs := e.jobs()
+			if len(jobs) != 1 {
+				t.Fatalf("got %d bundle Jobs, want one", len(jobs))
+			}
+			for _, volume := range jobs[0].Spec.Template.Spec.Volumes {
+				if volume.Name == "stage" && volume.EmptyDir != nil && volume.EmptyDir.SizeLimit != nil && volume.EmptyDir.SizeLimit.String() == tc.want {
+					return
+				}
+			}
+			t.Errorf("bundle Job lacks a stage volume limited to %s", tc.want)
+		})
+	}
+}
+
 func TestTheBundleConfigurationIsChecked(t *testing.T) {
 	good := newBundleEnv(t).bundler.Config
 	if err := good.Validate(); err != nil {
