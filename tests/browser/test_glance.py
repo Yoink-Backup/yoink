@@ -5,9 +5,14 @@ keeps."""
 from __future__ import annotations
 
 import re
+from datetime import datetime
+from typing import TYPE_CHECKING
 
 import pytest
 from playwright.sync_api import Page, expect
+
+if TYPE_CHECKING:
+    from conftest import Console
 
 ORDERS = "/clusters/east/namespaces/shop/datasets/orders"
 PAYMENTS_POINT = "/clusters/east/namespaces/shop/datasets/payments/points/20261127t080130z"
@@ -22,11 +27,16 @@ def glance(page: Page) -> dict[str, str]:
 
 
 @pytest.mark.parametrize("tab", ["", "?tab=points", "?tab=runs", "?tab=storage", "?tab=events"])
-def test_a_data_sets_summary_says_whether_it_is_ok_and_what_comes_next_on_every_tab(page: Page, tab: str) -> None:
+def test_a_data_sets_summary_says_whether_it_is_ok_and_what_comes_next_on_every_tab(
+    page: Page, console: Console, tab: str
+) -> None:
+    status = console.clusters["east"].find("Backup", "shop", "orders-20261127t1100z")["status"]
+    finished = datetime.fromisoformat(status["finishedAt"])
+    point_label = f"{finished.day} {finished:%b %H:%M} UTC"
     page.goto(ORDERS + tab)
     facts = glance(page)
     assert list(facts) == ["Newest point", "Next backup", "Last restore test", "Next restore test", "Stored"]
-    assert facts["Newest point"].startswith("2"), facts
+    assert facts["Newest point"].startswith(point_label + " "), facts
     assert re.search(r"ago$", facts["Newest point"]), facts
     assert facts["Next backup"].startswith("in "), facts
     assert facts["Last restore test"].startswith("Passed"), facts
@@ -35,8 +45,8 @@ def test_a_data_sets_summary_says_whether_it_is_ok_and_what_comes_next_on_every_
     assert facts["Stored"] == "21 GB Namespace quota shop 92 %", facts
     region = page.get_by_role("region", name="At a glance")
     # each fact leads to its details, one click away
-    expect(region.get_by_role("link", name=re.compile("^2 Dec|^27 Nov"))).to_have_attribute(
-        "href", re.compile(r"/points/\d{8}t\d{6}z$")
+    expect(region.get_by_role("link", name=point_label, exact=True)).to_have_attribute(
+        "href", f"{ORDERS}/points/{status['point']['run']}"
     )
     expect(region.get_by_role("link", name="Passed")).to_have_attribute("href", re.compile(r"/runs/orders-test-latest-"))
     # storage is a tab of its own, as its sites and quotas are details
