@@ -135,6 +135,57 @@ yoink --offline restore shop/<data set> --s3-endpoint region-b=https://<storage 
   --bucket region-b/points-site-b --identity escrow.key --to ./restored
 ```
 
+## PostgreSQL cluster-loss drill
+
+From a Linux/amd64 checkout, run this standalone drill with Go, kind, kubectl and Podman (or set `YOINK_ENGINE=docker`).
+It uses a fresh kubeconfig, a randomly named kind cluster and two local S3 test servers. It pulls the pinned public
+kind and procedure images. No installed Yoink release, cloud credentials or paid services are needed.
+
+```shell
+YOINK_KIND_LAB=1 YOINK_PROCEDURE_IMAGES=1 YOINK_ENGINE=podman go test -count=1 -timeout=30m -v -run '^TestPostgresClusterLoss$' ./internal/replay
+```
+
+The source is a real PostgreSQL pod. The harness runs the shipped logical capture procedure, seals its point, and
+uses the copier to copy it to the second server. It then stops the primary server, deletes the cluster and removes
+the plaintext capture. From a clean directory, the checkout's binary restores from the secondary over TLS using a
+read-only credential and the escrowed key. It replays into a new PostgreSQL server. The final query must return
+the two committed orders and exclude the rolled-back order. The test prints the point ID and elapsed time from loss
+to that query and cleans up its temporary resources. This exercises the recovery data path. Chart installation,
+controller scheduling and cloud retention enforcement are covered separately.
+
+### Hand the recovery to another operator
+
+Add `YOINK_DRILL_HANDOFF=1` to the test command. After the loss, it prints a temporary kit directory and waits up to
+20 minutes. Leave the test running. Give the operator that path and this section. Use a second shell under the same
+local account so the operator can read the temporary kit and reach the container engine. The kit includes a lab
+escrow key, a read-only site key, trusted CA, procedure declarations, Yoink binary and credentials for the empty target.
+
+Set `KIT` to the printed absolute path. The replay engine bind-mounts its work directory into step containers,
+so pass the absolute working directory to `--in`. Run the following in the second shell:
+
+```shell
+(
+  set -eu
+  . "$KIT/lab.env"
+  export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+  export KUBECONFIG="$KIT/no-cluster"
+  cd "$(mktemp -d "$KIT/recovery.XXXXXX")"
+  SSL_CERT_FILE="$KIT/store-ca.pem" "$KIT/yoink" --offline restore shop/orders \
+    --s3-endpoint "region-b=$ENDPOINT" --s3-path-style --bucket region-b/b-r30 \
+    --identity "$KIT/escrow.key" --to .
+  "$KIT/yoink" --offline replay ./*.tar --in "$PWD" --catalog "$KIT/declarations.yaml" \
+    --worker "$KIT/yoink" --engine "$ENGINE" --network "$NETWORK" \
+    --bind "targetWriter=$KIT/target.env" --bind "targetReader=$KIT/target.env" --value database=restored
+  "$ENGINE" exec "$TARGET" psql -X -At -v ON_ERROR_STOP=1 -U postgres -d restored \
+    -c 'SELECT id, cents FROM orders ORDER BY id'
+  touch "$KIT/complete"
+)
+```
+
+Expected rows are `1|125` and `2|375`. The harness independently queries the target before reporting success.
+Its elapsed time includes the operator handoff. Save the commit SHA, point ID, elapsed time and any unclear
+instructions alongside the exercise record.
+
 ## Further reading
 
 - [Concepts](concepts.md)

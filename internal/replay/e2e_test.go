@@ -339,22 +339,24 @@ func phases(r replay.Report) map[string]int {
 	return out
 }
 
+func postgresImage(t *testing.T, objs []*unstructured.Unstructured) string {
+	t.Helper()
+	var rt struct {
+		Image replay.RuntimeImage `json:"image"`
+	}
+	if err := api.Decode(find(t, objs, "ClusterBackupRuntime", "postgres-17-server").Object, &rt, "spec"); err != nil {
+		t.Fatal(err)
+	}
+	if len(rt.Image.Sources) == 0 || rt.Image.Sources[0].Registry == "" {
+		t.Fatal("PostgreSQL runtime has no source registry")
+	}
+	return rt.Image.Sources[0].Registry + "@" + rt.Image.Digest
+}
+
 func TestAPostgreSQLPointReplaysIntoItsRecoveryServiceAndIntoAnExistingServer(t *testing.T) {
 	l := newLab(t)
 	objs := rendered(t, "../../procedures/postgres/values.yaml")
-	server := find(t, objs, "ClusterBackupRuntime", "postgres-17-server")
-	var rt struct {
-		Image struct {
-			Digest  string `json:"digest"`
-			Sources []struct {
-				Registry string `json:"registry"`
-			} `json:"sources"`
-		} `json:"image"`
-	}
-	if err := api.Decode(server.Object, &rt, "spec"); err != nil {
-		t.Fatal(err)
-	}
-	image := rt.Image.Sources[0].Registry + "@" + rt.Image.Digest
+	image := postgresImage(t, objs)
 	password := rand.Text()
 	source := l.postgres(image, password)
 	l.sql(source, "postgres", "CREATE ROLE shop_owner NOLOGIN; CREATE DATABASE orders OWNER shop_owner;")

@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 CLUSTER = "yoink-lab"
 # Docker Hub and the Go module proxy, or the hosting's mirrors of them (DOCKER_HUB_MIRROR, GOPROXY and GOSUMDB)
 MIRROR = os.environ.get("DOCKER_HUB_MIRROR", "docker.io")
-NODE = f"{MIRROR}/kindest/node:v1.35.0@sha256:452d707d4862f52530247495d180205e029056831160e22870e37e3f6c1ac31f"
+NODE = f"{MIRROR}/{(ROOT / 'tests/lab/kind-node.txt').read_text(encoding='utf-8').strip()}"
 PROXY = {
     "DOCKER_HUB_MIRROR": MIRROR,
     "GOPROXY": os.environ.get("GOPROXY", "https://proxy.golang.org"),
