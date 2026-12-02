@@ -126,6 +126,8 @@ DEFAULT_EXCLUDE = frozenset(
         "networking.k8s.io/ipaddresses",
     }
 )
+# the label Yoink! sets on what it makes for one of its runs, such as a run's step Secrets
+RUN_LABEL = "yoink-backup.org/run"
 # the controllers that write Endpoints and EndpointSlices of Services with a selector
 ENDPOINT_CHANGE = "endpoints.kubernetes.io/last-change-trigger-time"
 SLICE_MANAGERS = frozenset({"endpointslice-controller.k8s.io", "endpointslicemirroring-controller.k8s.io"})
@@ -302,7 +304,8 @@ def discover(api: API) -> list[Resource]:
 
 def regenerated(res: Resource, obj: dict[str, Any]) -> bool:
     """Whether a controller makes the object again from another object: managed endpoints, controller-owned replica
-    sets, token Secrets of service accounts and the cluster's root certificate in every namespace."""
+    sets, token Secrets of service accounts, the Secrets Yoink! makes for one of its runs (RUN_LABEL: they belong to the
+    run, which no point holds, and the next run gets its own) and the cluster's root certificate in every namespace."""
     meta = obj.get("metadata") or {}
     if res.key == "core/endpoints":
         return ENDPOINT_CHANGE in (meta.get("annotations") or {})
@@ -311,7 +314,7 @@ def regenerated(res: Resource, obj: dict[str, Any]) -> bool:
     if res.key == "apps/replicasets":
         return any(o.get("controller") for o in meta.get("ownerReferences") or [])
     if res.key == "core/secrets":
-        return bool(obj.get("type") == "kubernetes.io/service-account-token")
+        return obj.get("type") == "kubernetes.io/service-account-token" or RUN_LABEL in (meta.get("labels") or {})
     if res.key == "core/configmaps":
         return bool(meta.get("name") == "kube-root-ca.crt")
     return False
@@ -555,7 +558,11 @@ def read_archive(source: IO[bytes]) -> tuple[dict[str, Any], list[Item]]:
         if key not in resources:
             problems.append(f"{e.path} belongs to no indexed resource")
             continue
-        items.append(Item(resources[key], json.loads(data)))
+        obj = json.loads(data)
+        # what a capture today leaves out as made again, which an older capture may have kept (a run's Secrets): a
+        # restore never takes it, so no policy needs to class it
+        if not regenerated(resources[key], obj):
+            items.append(Item(resources[key], obj))
     problems += [f"{name} is not indexed" for name in files]
     if problems:
         raise SystemExit("; ".join(problems[:20]))
