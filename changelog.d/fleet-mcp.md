@@ -1,0 +1,1 @@
+- A fleet console serves each cluster's MCP server at `/clusters/<cluster>/mcp` with the tools that read (`backup_status`, `list_point_files`, `read_point_file`), so an agent reads a cluster's points' files through the fleet with the caller's own identity; the tools that start or stop runs stay with a cluster's own console.

@@ -77,8 +77,14 @@ func TestFleetIsolatesCallersFailuresAndClusterOperations(t *testing.T) {
 	if detail.Code != 200 || !strings.Contains(detail.Body.String(), `action="/"`) || !strings.Contains(detail.Body.String(), `<option value="alpha" selected>`) {
 		t.Error("namespace navigation lost the cluster")
 	}
-	if w := request(h, "POST", "/clusters/alpha/mcp", "viewer"); w.Code != http.StatusNotFound && w.Code != http.StatusMethodNotAllowed {
-		t.Fatal("fleet unexpectedly mounted a cluster MCP server")
+	// a cluster's MCP server in the fleet only reads (TestAFleetServesEachClustersReadingMCPTools): no tool starts a run
+	mcp := httptest.NewRequest(http.MethodPost, "/clusters/alpha/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	mcp.Header.Set("Authorization", "Bearer viewer")
+	mcp.Header.Set("Content-Type", "application/json")
+	listed := httptest.NewRecorder()
+	h.ServeHTTP(listed, mcp)
+	if listed.Code != http.StatusOK || strings.Contains(listed.Body.String(), "start_backup") || strings.Contains(listed.Body.String(), "stop_run") {
+		t.Fatalf("the fleet's MCP server offers mutations: %d %s", listed.Code, listed.Body.String())
 	}
 	beforeActions := actions.Load()
 	for _, path := range []string{"/api/v1/jobs", "/clusters/unregistered/api/v1/jobs", "/clusters/alpha/api/v1/jobs"} {
