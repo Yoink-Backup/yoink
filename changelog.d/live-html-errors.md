@@ -1,0 +1,1 @@
+- Live console views keep the last data and retry when a refresh returns an HTML server error.

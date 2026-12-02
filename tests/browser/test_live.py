@@ -167,3 +167,27 @@ def test_a_page_that_is_gone_or_denied_says_so_once_instead_of_retrying(
     expect(page.locator("html")).to_have_attribute("data-live", "open")
     page.wait_for_timeout(3000)
     expect(pill).to_contain_text(words)
+
+
+def test_html_server_error_keeps_the_live_view_and_retries(page: Page, console: Console) -> None:
+    url = "/datasets?cluster=east"
+    page.goto(url)
+    following(page)
+    backup = page.locator('tbody[data-subject="relay-engine/relay"] td[data-label="Last backup"] .badge')
+    expect(backup).to_have_text("Running")
+    outage = True
+
+    def refresh(route: Route) -> None:
+        if outage:
+            route.fulfill(status=502, content_type="text/html", body="<main><h1>Cluster unavailable</h1></main>")
+        else:
+            route.continue_()
+
+    page.route("**" + url, refresh)
+    finish_relays_backup(console)
+    pill = page.locator("#live-pill")
+    expect(pill).to_be_visible(timeout=10000)
+    expect(backup).to_have_text("Running")
+    outage = False
+    expect(backup).to_have_text("Succeeded", timeout=20000)
+    expect(pill).to_be_hidden()
