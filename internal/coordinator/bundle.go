@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -184,21 +185,25 @@ func (b *Bundler) Pass(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	jobs := b.Kube.BatchV1().Jobs(b.jobNamespace())
-	if state.Job != "" && state.EndedAt == nil {
+	namespace := state.JobNamespace
+	if namespace == "" {
+		namespace = b.jobNamespace() // journals written before the namespace was recorded
+	}
+	jobs := b.Kube.BatchV1().Jobs(namespace)
+	if state.Job != "" && state.EndedAt == nil && !state.Starting {
 		job, err := jobs.Get(ctx, state.Job, metav1.GetOptions{})
 		switch {
 		case apierrors.IsNotFound(err):
-			b.ended(&state, false, "the bundle Job is gone before it ended", nil)
+			b.ended(&state.State, false, "the bundle Job is gone before it ended", nil)
 		case err != nil:
 			return err
 		case job.Status.Succeeded > 0 || job.Status.Failed > 0:
-			pods, err := b.Kube.CoreV1().Pods(b.jobNamespace()).List(ctx, metav1.ListOptions{LabelSelector: "batch.kubernetes.io/job-name=" + job.Name})
+			pods, err := b.Kube.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: "batch.kubernetes.io/job-name=" + job.Name})
 			if err != nil {
 				return err
 			}
 			summary, message := bundleSummary(pods.Items)
-			b.ended(&state, job.Status.Succeeded > 0, message, summary)
+			b.ended(&state.State, job.Status.Succeeded > 0, message, summary)
 		default:
 			return b.record(ctx, state, needed) // running
 		}
@@ -206,6 +211,19 @@ func (b *Bundler) Pass(ctx context.Context) error {
 	runtimes, input, err := b.input(ctx, required)
 	if err != nil {
 		return err
+	}
+	if state.Starting {
+		if state.Input == input {
+			return b.finishStart(ctx, state, runtimes, required, needed)
+		}
+		ready, err := b.priorBundleReady(ctx, state)
+		if err != nil {
+			return err
+		}
+		if ready {
+			state.Starting = false
+			return b.record(ctx, state, needed)
+		}
 	}
 	now := b.Now()
 	var due bool
@@ -220,11 +238,47 @@ func (b *Bundler) Pass(ctx context.Context) error {
 	if !due {
 		return b.record(ctx, state, needed)
 	}
-	name := fmt.Sprintf("yoink-bundle-%s-%d", input[7:17], now.Unix())
-	if err := b.start(ctx, name, runtimes, required); err != nil {
+	name := "yoink-bundle-" + strings.ToLower(rand.Text()[:20])
+	state.Input, state.Job, state.StartedAt, state.EndedAt = input, name, &metav1.Time{Time: now}, nil
+	state.Starting, state.JobNamespace = true, b.jobNamespace()
+	if err := b.saveJournal(ctx, state); err != nil {
 		return err
 	}
-	state.Input, state.Job, state.StartedAt, state.EndedAt = input, name, &metav1.Time{Time: now}, nil
+	return b.finishStart(ctx, state, runtimes, required, needed)
+}
+
+// priorBundleReady keeps a previously started Job on its original plan when the inputs change.
+func (b *Bundler) priorBundleReady(ctx context.Context, state *bundleJournal) (bool, error) {
+	jobs := b.Kube.BatchV1().Jobs(state.JobNamespace)
+	job, err := jobs.Get(ctx, state.Job, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err := checkBundleAttempt(job, state.Input); err != nil {
+		return false, err
+	}
+	plan, err := b.Kube.CoreV1().ConfigMaps(state.JobNamespace).Get(ctx, state.Job, metav1.GetOptions{})
+	if err == nil {
+		return true, checkBundlePlan(plan, job)
+	}
+	if !apierrors.IsNotFound(err) {
+		return false, err
+	}
+	// The old plan never reached the API. Its Job cannot mount it and must
+	// never receive the changed declarations. Delete only the observed UID.
+	background := metav1.DeletePropagationBackground
+	return false, ignoreGone(jobs.Delete(ctx, job.Name, metav1.DeleteOptions{PropagationPolicy: &background,
+		Preconditions: &metav1.Preconditions{UID: &job.UID}}))
+}
+
+func (b *Bundler) finishStart(ctx context.Context, state *bundleJournal, runtimes []json.RawMessage, required []string, needed map[string][]string) error {
+	if err := b.start(ctx, state.Job, state.Input, runtimes, required); err != nil {
+		return err
+	}
+	state.Starting = false
 	return b.record(ctx, state, needed)
 }
 
@@ -357,7 +411,7 @@ func (b *Bundler) input(ctx context.Context, required []string) ([]json.RawMessa
 // start creates the bundle Job: the program, installed into the tool image, publishes the bundle of the runtimes it is
 // given (a ConfigMap of the Job's own) and checks the required images, and writes its summary as its termination
 // message.
-func (b *Bundler) start(ctx context.Context, name string, runtimes []json.RawMessage, required []string) error {
+func (b *Bundler) start(ctx context.Context, name, input string, runtimes []json.RawMessage, required []string) error {
 	raw, err := json.Marshal(runtimes)
 	if err != nil {
 		return err
@@ -403,7 +457,7 @@ func (b *Bundler) start(ctx context.Context, name string, runtimes []json.RawMes
 			LocalObjectReference: core.LocalObjectReference{Name: b.Config.CredentialsSecret}, Key: key}}}
 	}
 	job := &batch.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: labels},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: labels, Annotations: map[string]string{api.Key("bundle-input"): input}},
 		Spec: batch.JobSpec{
 			BackoffLimit: &backoff, ActiveDeadlineSeconds: &deadline, TTLSecondsAfterFinished: &ttl,
 			Template: core.PodTemplateSpec{
@@ -438,23 +492,59 @@ func (b *Bundler) start(ctx context.Context, name string, runtimes []json.RawMes
 			},
 		},
 	}
-	created, err := b.Kube.BatchV1().Jobs(namespace).Create(ctx, job, metav1.CreateOptions{})
+	jobs := b.Kube.BatchV1().Jobs(namespace)
+	created, err := jobs.Create(ctx, job, metav1.CreateOptions{})
+	if apierrors.IsAlreadyExists(err) {
+		created, err = jobs.Get(ctx, name, metav1.GetOptions{})
+		if err == nil {
+			err = checkBundleAttempt(created, input)
+		}
+	}
 	if err != nil {
 		return err
 	}
 	// the Job's runtimes go with it (its TTL); its Pod waits for them to mount
 	owner := metav1.OwnerReference{APIVersion: "batch/v1", Kind: "Job", Name: created.Name, UID: created.UID}
-	if _, err := b.Kube.CoreV1().ConfigMaps(namespace).Create(ctx, &core.ConfigMap{
+	plans := b.Kube.CoreV1().ConfigMaps(namespace)
+	_, err = plans.Create(ctx, &core.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: labels, OwnerReferences: []metav1.OwnerReference{owner}},
 		Data:       map[string]string{"runtimes.json": string(raw)},
-	}, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+	}, metav1.CreateOptions{})
+	if !apierrors.IsAlreadyExists(err) {
 		return err
+	}
+	plan, err := plans.Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return err
+	}
+	return checkBundlePlan(plan, created)
+}
+
+func checkBundlePlan(plan *core.ConfigMap, job *batch.Job) error {
+	for _, owner := range plan.OwnerReferences {
+		if owner.APIVersion == "batch/v1" && owner.Kind == "Job" && owner.Name == job.Name && owner.UID == job.UID {
+			return nil
+		}
+	}
+	return fmt.Errorf("bundle plan %s/%s belongs to a different Job", plan.Namespace, plan.Name)
+}
+
+func checkBundleAttempt(job *batch.Job, input string) error {
+	if job.Annotations[api.Key("bundle-input")] != input || job.Labels[api.Key(bundleLabel)] != "true" {
+		return fmt.Errorf("existing Job %s/%s does not match the journaled bundle attempt", job.Namespace, job.Name)
 	}
 	return nil
 }
 
-func (b *Bundler) state(ctx context.Context) (bundlestore.State, error) {
-	var s bundlestore.State
+// bundleJournal keeps the resource version read for this pass so a stale writer
+// cannot overwrite another coordinator's reservation.
+type bundleJournal struct {
+	bundlestore.State
+	cm *core.ConfigMap
+}
+
+func (b *Bundler) state(ctx context.Context) (*bundleJournal, error) {
+	s := new(bundleJournal)
 	cm, err := b.Kube.CoreV1().ConfigMaps(b.Journal).Get(ctx, bundlestore.StateName, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return s, nil
@@ -462,15 +552,16 @@ func (b *Bundler) state(ctx context.Context) (bundlestore.State, error) {
 	if err != nil {
 		return s, err
 	}
+	s.cm = cm
 	if raw := cm.Data["state.json"]; raw != "" {
-		_ = json.Unmarshal([]byte(raw), &s) // an unreadable state starts afresh
+		_ = json.Unmarshal([]byte(raw), &s.State) // an unreadable state starts afresh
 	}
 	return s, nil
 }
 
 // record writes the state with the images each data set's points need that the last summary names as lacking, and
 // sets the metrics from it.
-func (b *Bundler) record(ctx context.Context, s bundlestore.State, needed map[string][]string) error {
+func (b *Bundler) record(ctx context.Context, s *bundleJournal, needed map[string][]string) error {
 	s.Needed = map[string][]string{}
 	var lacking []string
 	incomplete := false
@@ -509,24 +600,27 @@ func (b *Bundler) record(ctx context.Context, s bundlestore.State, needed map[st
 	if s.Summary != nil {
 		b.Metrics.Missing.Set(nil, float64(s.Summary.MissingCount))
 	}
-	raw, err := json.Marshal(s)
+	return b.saveJournal(ctx, s)
+}
+
+func (b *Bundler) saveJournal(ctx context.Context, s *bundleJournal) error {
+	raw, err := json.Marshal(s.State)
 	if err != nil {
 		return err
 	}
 	cms := b.Kube.CoreV1().ConfigMaps(b.Journal)
-	cm, err := cms.Get(ctx, bundlestore.StateName, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		_, err = cms.Create(ctx, &core.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: bundlestore.StateName, Namespace: b.Journal},
+	if s.cm == nil {
+		s.cm, err = cms.Create(ctx, &core.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: bundlestore.StateName, Namespace: b.Journal},
 			Data: map[string]string{"state.json": string(raw)}}, metav1.CreateOptions{})
 		return err
 	}
-	if err != nil {
-		return err
-	}
-	if cm.Data["state.json"] == string(raw) {
+	if s.cm.Data["state.json"] == string(raw) {
 		return nil
 	}
-	cm.Data = map[string]string{"state.json": string(raw)}
-	_, err = cms.Update(ctx, cm, metav1.UpdateOptions{})
+	if s.cm.Data == nil {
+		s.cm.Data = make(map[string]string)
+	}
+	s.cm.Data["state.json"] = string(raw)
+	s.cm, err = cms.Update(ctx, s.cm, metav1.UpdateOptions{})
 	return err
 }

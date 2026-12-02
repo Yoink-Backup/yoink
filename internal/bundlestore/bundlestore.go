@@ -369,8 +369,12 @@ func NewSummary(prefix, digest string, images int, missing, requiredMissing []st
 // State is what the coordinator records of the cluster's bundle in the ConfigMap StateName of its journal, under the
 // key state.json: the input of the last run it started, its Job, and the summary of the last run that ended.
 type State struct {
-	Input       string       `json:"input,omitempty"`
-	Job         string       `json:"job,omitempty"`
+	Input string `json:"input,omitempty"`
+	Job   string `json:"job,omitempty"`
+	// JobNamespace locates the active Job across configuration changes.
+	JobNamespace string `json:"jobNamespace,omitempty"`
+	// Starting reserves this attempt until its Job and runtime plan exist.
+	Starting    bool         `json:"starting,omitempty"`
 	StartedAt   *metav1.Time `json:"startedAt,omitempty"`
 	EndedAt     *metav1.Time `json:"endedAt,omitempty"`
 	Succeeded   bool         `json:"succeeded"`
