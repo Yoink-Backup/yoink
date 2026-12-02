@@ -261,6 +261,53 @@ func TestADataSetSaysWhetherTheBundleHoldsTheImagesItsPointsNeed(t *testing.T) {
 	}
 }
 
+func TestIncompleteBundleReportDoesNotClaimUnlistedImagesAreHeld(t *testing.T) {
+	e := newBundleEnv(t)
+	sets := e.platform.Resource(api.DataSets).Namespace("shop")
+	for _, name := range []string{"orders", "billing"} {
+		if _, err := sets.Create(t.Context(), object(g, "DataSet", "shop", name, map[string]any{}), metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	needed := map[string][]string{"shop/orders": {frozenImage}, "shop/billing": {toolDigest + "=linux/amd64"}}
+	summary := bundlestore.NewSummary("bundles/east/20261130T120000Z/", toolDigest, 2, nil, nil)
+	state := bundlestore.State{Summary: &summary}
+	check := func(name, want string) {
+		t.Helper()
+		ds, err := sets.Get(t.Context(), name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		conditions, _, _ := unstructured.NestedSlice(ds.Object, "status", "conditions")
+		if len(conditions) != 1 || conditions[0].(map[string]any)["status"] != want {
+			t.Errorf("%s conditions = %v, want %s", name, conditions, want)
+		}
+	}
+	if err := e.bundler.record(t.Context(), state, needed); err != nil {
+		t.Fatal(err)
+	}
+	summary.RequiredMissing, summary.RequiredMissingCount = []string{frozenImage}, 2
+	if err := e.bundler.record(t.Context(), state, needed); err != nil {
+		t.Fatal(err)
+	}
+	check("orders", "False")
+	if count, ok := e.bundler.Metrics.PointMissing.Value(map[string]string{"dataset": "shop/orders"}); !ok || count != 1 {
+		t.Errorf("confirmed missing count = %v, present %t", count, ok)
+	}
+	check("billing", "Unknown")
+	if _, ok := e.bundler.Metrics.PointMissing.Value(map[string]string{"dataset": "shop/billing"}); ok {
+		t.Error("reported a count for data set with unknown missing images")
+	}
+	summary.RequiredMissingCount = 1
+	if err := e.bundler.record(t.Context(), state, needed); err != nil {
+		t.Fatal(err)
+	}
+	check("billing", "True")
+	if count, ok := e.bundler.Metrics.PointMissing.Value(map[string]string{"dataset": "shop/billing"}); !ok || count != 0 {
+		t.Errorf("complete report missing count = %v, present %t", count, ok)
+	}
+}
+
 func TestTheBundleJobRunsInTheNamespaceOfItsSecret(t *testing.T) {
 	e := newBundleEnv(t)
 	e.bundler.Config.Namespace = "backup"
