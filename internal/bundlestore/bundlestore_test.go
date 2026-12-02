@@ -90,31 +90,6 @@ func TestAPublishedBundleIsFetchedAndVerifiedFromEitherRegion(t *testing.T) {
 	}
 }
 
-func TestPublishChecksSharedBlobsOncePerStore(t *testing.T) {
-	s := setup(t)
-	dir, b := assemble(t, s.now, "shared")
-	layout, digest := bundletest.ImageWithoutMediaType(t, "shared")
-	image, err := runtimebundle.AddImage(t.Context(), dir, layout, digest, "linux/amd64", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	b.Images = append(b.Images, image)
-	if _, err := runtimebundle.Write(dir, b); err != nil {
-		t.Fatal(err)
-	}
-	var log bytes.Buffer
-	if _, _, err := bundlestore.Publish(t.Context(), dir, b, b.Images, s.stores, s.now, time.Hour, &log); err != nil {
-		t.Fatal(err)
-	}
-	// The binary, two manifests, one shared layer and one shared config.
-	if got, want := s.srv.Count(http.MethodHead), 5*len(s.stores); got != want {
-		t.Errorf("HEAD requests = %d, want %d", got, want)
-	}
-	if strings.Count(log.String(), "5 blobs written, 0 already held") != len(s.stores) {
-		t.Errorf("unexpected publication counts: %s", &log)
-	}
-}
-
 func TestASecondRunWritesOnlyWhatChangedAndRelocksWhatIsAboutToBeUnlocked(t *testing.T) {
 	s := setup(t)
 	dir, b := assemble(t, s.now, "layer a")
@@ -147,6 +122,31 @@ func TestASecondRunWritesOnlyWhatChangedAndRelocksWhatIsAboutToBeUnlocked(t *tes
 	// the bundle's own files are relocked as a new bundle too
 	if !strings.Contains(log.String(), "written, 4 blobs written, 0 already held") {
 		t.Fatalf("log %s", &log)
+	}
+}
+
+func TestPublishChecksSharedBlobsOncePerStore(t *testing.T) {
+	s := setup(t)
+	dir, b := assemble(t, s.now, "shared")
+	layout, digest := bundletest.ImageWithoutMediaType(t, "shared")
+	image, err := runtimebundle.AddImage(t.Context(), dir, layout, digest, "linux/amd64", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Images = append(b.Images, image)
+	if _, err := runtimebundle.Write(dir, b); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	if _, _, err := bundlestore.Publish(t.Context(), dir, b, b.Images, s.stores, s.now, time.Hour, &log); err != nil {
+		t.Fatal(err)
+	}
+	// The binary, two manifests, one shared layer and one shared config.
+	if got, want := s.srv.Count(http.MethodHead), 5*len(s.stores); got != want {
+		t.Errorf("HEAD requests = %d, want %d", got, want)
+	}
+	if strings.Count(log.String(), "5 blobs written, 0 already held") != len(s.stores) {
+		t.Errorf("unexpected publication counts: %s", &log)
 	}
 }
 
