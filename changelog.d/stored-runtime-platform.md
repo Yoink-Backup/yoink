@@ -1,0 +1,1 @@
+- Check the platform recorded in a stored image before reusing it for a recovery bundle or counting it as available to a recovery point.

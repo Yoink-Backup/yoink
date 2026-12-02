@@ -42,11 +42,22 @@ type verifiedImage struct {
 	layers   int
 }
 
-type configuration struct {
+// ImagePlatform is the platform named by an OCI or Docker image configuration.
+type ImagePlatform struct {
 	OS           string `json:"os"`
 	Architecture string `json:"architecture"`
 	Variant      string `json:"variant"`
-	RootFS       struct {
+}
+
+// Matches reports whether the image can supply the requested Linux platform, including an optional variant.
+func (p ImagePlatform) Matches(platform string) bool {
+	base := p.OS + "/" + p.Architecture
+	return p.OS == "linux" && p.Architecture != "" && (platform == base || (p.Variant != "" && platform == base+"/"+p.Variant))
+}
+
+type configuration struct {
+	ImagePlatform
+	RootFS struct {
 		Type    string   `json:"type"`
 		DiffIDs []string `json:"diff_ids"`
 	} `json:"rootfs"`
@@ -194,9 +205,8 @@ func verify(ctx context.Context, layout, digest, platform string, destination bl
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return verifiedImage{}, fmt.Errorf("config: %w", err)
 	}
-	base := cfg.OS + "/" + cfg.Architecture
-	if cfg.OS != "linux" || cfg.Architecture == "" || (platform != base && (cfg.Variant == "" || platform != base+"/"+cfg.Variant)) {
-		return verifiedImage{}, fmt.Errorf("image platform %s (variant %q) does not match requested Linux platform %q", base, cfg.Variant, platform)
+	if !cfg.Matches(platform) {
+		return verifiedImage{}, fmt.Errorf("image platform %s (variant %q) does not match requested Linux platform %q", cfg.OS+"/"+cfg.Architecture, cfg.Variant, platform)
 	}
 	if cfg.RootFS.Type != "layers" || len(cfg.RootFS.DiffIDs) != len(m.Layers) {
 		return verifiedImage{}, errors.New("config and manifest layer counts or root filesystem type disagree")

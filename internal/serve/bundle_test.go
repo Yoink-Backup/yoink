@@ -198,8 +198,10 @@ func TestTheSummaryNamesTheImagesPointsNeedThatTheStoresLack(t *testing.T) {
 		"--stage-in", t.TempDir(), "--summary", summary,
 		"--require", toolDigest + "=linux/amd64", "--require", goneDigest + "=linux/amd64"}
 	var out, diagnostics bytes.Buffer
+	// An existing image for another architecture is missing for the requested platform.
+	args = append(args, "--require", toolDigest+"=linux/arm64")
 	err := runBundle(t.Context(), args, &out, &diagnostics, deps)
-	if err == nil || !strings.Contains(err.Error(), "1 image") {
+	if err == nil || !strings.Contains(err.Error(), "2 image") {
 		t.Fatalf("run = %v: want the missing required image reported", err)
 	}
 	raw, err := os.ReadFile(summary)
@@ -210,7 +212,7 @@ func TestTheSummaryNamesTheImagesPointsNeedThatTheStoresLack(t *testing.T) {
 	if err := json.Unmarshal(raw, &s); err != nil {
 		t.Fatal(err)
 	}
-	if s.Images != 1 || len(s.Missing) != 0 || len(s.RequiredMissing) != 1 || s.RequiredMissing[0] != goneDigest+"=linux/amd64" ||
+	if s.Images != 1 || len(s.Missing) != 0 || len(s.RequiredMissing) != 2 || s.RequiredMissing[0] != goneDigest+"=linux/amd64" || s.RequiredMissing[1] != toolDigest+"=linux/arm64" ||
 		!strings.HasPrefix(s.Prefix, "bundles/staging/") || !strings.HasPrefix(s.Digest, "sha256:") {
 		t.Fatalf("summary %s", raw)
 	}

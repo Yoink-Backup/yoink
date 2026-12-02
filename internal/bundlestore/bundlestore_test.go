@@ -170,6 +170,21 @@ func TestAStoredImageIsNamedFromItsManifestWithoutPullingIt(t *testing.T) {
 	if err != nil || got == nil || *got != b.Images[0] {
 		t.Fatalf("FreshImage = %+v, %v; want %+v", got, err, b.Images[0])
 	}
+	got, err = bundlestore.FreshImage(t.Context(), s.stores, b.Images[0].Digest, "linux/arm64", "registry.example/library/tool", s.now, time.Hour)
+	if err != nil || got != nil {
+		t.Fatalf("reused an amd64 image for arm64: %+v, %v", got, err)
+	}
+	blobs, err := runtimebundle.ImageBlobs(t.Context(), dir, b.Images[0].Digest, "linux/amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A replacement config must not be able to change the platform claimed by this manifest.
+	first := s.stores[0].(bundlestore.S3)
+	s.srv.Store(first.Bucket, bundlestore.BlobKey(blobs[0].Digest), []byte(`{"os":"linux","architecture":"arm64"}`), s.now, nil)
+	got, err = bundlestore.FreshImage(t.Context(), s.stores, b.Images[0].Digest, "linux/arm64", "", s.now, time.Hour)
+	if err == nil || got != nil {
+		t.Fatalf("changed config: entry=%+v, err=%v", got, err)
+	}
 }
 
 func TestAFetchRefusesAnotherRecordAndAPrefixOutsideTheBundles(t *testing.T) {

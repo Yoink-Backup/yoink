@@ -66,7 +66,7 @@ func Fresh(exists bool, lockedUntil, now time.Time, relock time.Duration) bool {
 }
 
 // FreshImage reads the stored manifest and returns its bundle entry if every store holds the
-// manifest, config and layers beyond the relock window. A missing or expiring blob returns nil.
+// manifest, config and layers beyond the relock window. A missing or expiring blob or a different platform returns nil.
 func FreshImage(ctx context.Context, stores []Store, digest, platform, ref string, now time.Time, relock time.Duration) (*runtimebundle.BundleImage, error) {
 	if len(stores) == 0 {
 		return nil, nil
@@ -99,13 +99,37 @@ func FreshImage(ctx context.Context, stores []Store, digest, platform, ref strin
 			return nil, err
 		}
 	}
+	// The manifest digest identifies one platform-specific image. A later
+	// declaration can request the same digest with a different platform.
+	configDigest := names[0]
+	config, err := stores[0].Get(ctx, BlobKey(configDigest), maxMetadata)
+	if err != nil {
+		return nil, err
+	}
+	if err := verifyDigest("config", configDigest, config); err != nil {
+		return nil, err
+	}
+	var actual runtimebundle.ImagePlatform
+	if err := json.Unmarshal(config, &actual); err != nil {
+		return nil, fmt.Errorf("config %s: %w", configDigest, err)
+	}
+	if !actual.Matches(platform) {
+		return nil, nil
+	}
 	return &runtimebundle.BundleImage{Digest: digest, MediaType: m, Size: int64(len(raw)), Platform: platform, Ref: ref}, nil
 }
 
-// manifestBlobs verifies the manifest and reads its media type and referenced blobs.
-func manifestBlobs(raw []byte, digest string) (string, []string, error) {
+func verifyDigest(kind, digest string, raw []byte) error {
 	if got := fmt.Sprintf("sha256:%x", sha256.Sum256(raw)); got != digest {
-		return "", nil, fmt.Errorf("manifest %s has digest %s", digest, got)
+		return fmt.Errorf("%s %s has digest %s", kind, digest, got)
+	}
+	return nil
+}
+
+// manifestBlobs verifies the manifest and reads its media type and referenced blobs, config first.
+func manifestBlobs(raw []byte, digest string) (string, []string, error) {
+	if err := verifyDigest("manifest", digest, raw); err != nil {
+		return "", nil, err
 	}
 	var m struct {
 		MediaType string
