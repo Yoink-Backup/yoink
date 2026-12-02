@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"reflect"
@@ -61,14 +63,21 @@ type Storage struct {
 	Every, MaxAge time.Duration
 	// Events reports a refusal's start and a quota's change of state; nil reports none.
 	Events record.EventRecorder
+	// Log says once when the pass waits for the age reader's first poll; nil says nothing.
+	Log *slog.Logger
 
-	limit, used, projected, refusing, evaluated *metrics.Family
+	limit, used, projected, refusing, evaluated, pending *metrics.Family
 
 	mu      sync.Mutex
 	last    time.Time         // the last evaluation's start
 	refused map[string]string // namespace/name => why its captures are refused, as of the last evaluation
 	until   time.Time         // when the last evaluation's refusals lapse
+	waiting bool              // the last pass waited for the age reader's first poll
 }
+
+// ErrNotPolled is what ReaderFindings returns while the age reader has not finished its first poll: no findings yet,
+// which the storage pass waits for instead of failing.
+var ErrNotPolled = errors.New("the age reader has not finished its first poll")
 
 // ReaderFindings reads the age reader's findings from its address (http://<host>:<port>).
 func ReaderFindings(base string, client *http.Client) func(context.Context) (api.Findings, error) {
@@ -83,6 +92,12 @@ func ReaderFindings(base string, client *http.Client) func(context.Context) (api
 			return f, fmt.Errorf("the age reader's findings: %w", err)
 		}
 		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusServiceUnavailable {
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
+			if strings.TrimSpace(string(body)) == api.NotPolled {
+				return f, fmt.Errorf("the age reader's findings: %w", ErrNotPolled)
+			}
+		}
 		if resp.StatusCode != http.StatusOK {
 			return f, fmt.Errorf("the age reader's findings: %s", resp.Status)
 		}
@@ -102,6 +117,7 @@ func (s *Storage) Register(reg *metrics.Registry) {
 	s.projected = reg.New("yoink_quota_projected_bytes", "gauge", "The stored bytes a quota's scope is expected to hold once as much expires as is written.")
 	s.refusing = reg.New("yoink_quota_refusing", "gauge", "1 while a quota refuses new captures in its scope: its enforcement is Refuse and it is exceeded.")
 	s.evaluated = reg.New("yoink_quota_evaluated_timestamp_seconds", "gauge", "When the coordinator last evaluated the storage quotas against the age reader's measurements.")
+	s.pending = reg.New("yoink_quota_pending", "gauge", "1 while the coordinator waits for the age reader's first poll before it evaluates the storage quotas, 0 once it evaluated them.")
 }
 
 // CaptureRefused says why the platform refuses a new capture of the data set now, "" when it does not: no quota that
@@ -185,7 +201,9 @@ func ExternalLocation(ds *unstructured.Unstructured) (location string, storedByt
 }
 
 // Pass evaluates the quotas once, unless the last evaluation is younger than Every. A failed read of the findings
-// leaves every status and series as it was: the evaluation's time then stands still, which its alert sees.
+// leaves every status and series as it was: the evaluation's time then stands still, which its alert sees. A reader
+// that has not finished its first poll is no failure: the pass waits for it (yoink_quota_pending 1) and evaluates
+// nothing until then.
 func (s *Storage) Pass(ctx context.Context) error {
 	now := s.Now()
 	s.mu.Lock()
@@ -195,6 +213,10 @@ func (s *Storage) Pass(ctx context.Context) error {
 		return nil
 	}
 	findings, err := s.Findings(ctx)
+	if errors.Is(err, ErrNotPolled) {
+		s.wait()
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -333,7 +355,27 @@ func (s *Storage) Pass(ctx context.Context) error {
 	if s.evaluated != nil {
 		s.evaluated.Set(nil, float64(now.Unix()))
 	}
+	s.mu.Lock()
+	s.waiting = false
+	s.mu.Unlock()
+	if s.pending != nil {
+		s.pending.Set(nil, 0)
+	}
 	return errors.Join(errs...)
+}
+
+// wait records that the pass waits for the age reader's first poll, and says so once.
+func (s *Storage) wait() {
+	s.mu.Lock()
+	first := !s.waiting
+	s.waiting = true
+	s.mu.Unlock()
+	if s.pending != nil {
+		s.pending.Set(nil, 1)
+	}
+	if first && s.Log != nil {
+		s.Log.Info("storage quotas wait for the age reader's first poll; they are evaluated once it has polled")
+	}
 }
 
 // stamp is a time as a status holds it, "" for none.

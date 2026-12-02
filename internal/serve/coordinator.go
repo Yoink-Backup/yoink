@@ -131,7 +131,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	// scheduled, so a quota that refuses is known when the first slot of a new leader comes
 	first := extraPass{"storage quotas", func(context.Context) error { return nil }}
 	if *readerURL != "" {
-		storage := &coordinator.Storage{Platform: platform, Now: time.Now, Events: recorder,
+		storage := &coordinator.Storage{Platform: platform, Now: time.Now, Events: recorder, Log: log,
 			Findings: coordinator.ReaderFindings(*readerURL, &http.Client{Timeout: time.Minute})}
 		storage.Register(reg)
 		runner.CaptureRefused, scheduler.CaptureRefused, first.pass = storage.CaptureRefused, storage.CaptureRefused, storage.Pass

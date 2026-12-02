@@ -1,0 +1,1 @@
+- The coordinator's storage pass waits for a new age reader's first poll instead of failing: until the reader serves findings it logs that it waits once at info, serves `yoink_quota_pending` 1 and evaluates nothing; any other unanswered read of the findings is a failure as before.

@@ -202,6 +202,10 @@ type RepositorySize struct {
 // FindingsPath is where the age reader serves its Findings.
 const FindingsPath = "/v1/findings"
 
+// NotPolled is the body of the age reader's 503 at FindingsPath before its first poll has ended: it has found nothing
+// yet, which is no finding.
+const NotPolled = "not polled yet"
+
 // Location is a DataSet's newest backup and its objects' locks in one location, as the age reader found them.
 type Location struct {
 	LatestPoint *VisiblePoint    `json:"latestPoint,omitempty"`
