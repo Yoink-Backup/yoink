@@ -6,13 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/bundlestore"
+	"github.com/Yoink-Backup/yoink/internal/runtimebundle"
 	"github.com/Yoink-Backup/yoink/internal/runtimebundle/bundletest"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
@@ -215,6 +218,22 @@ func TestAnImageArgumentIsKeptFromItsFirstSourceThatSuppliesIt(t *testing.T) {
 	b, _, err := bundlestore.Fetch(t.Context(), reader, "bundles/staging/20261130T120000Z/", t.TempDir(), strings.Fields(out.String())[1])
 	if err != nil || len(b.Images) != 1 || b.Images[0].Digest != digest || b.Images[0].Ref != "registry.example/platform/yoink" {
 		t.Fatalf("bundle %+v, %v", b, err)
+	}
+}
+
+func TestMissingRequiredChecksEachUnbundledPinOnceInArgumentOrder(t *testing.T) {
+	srv := s3test.New(map[string]string{"bundler": "b"})
+	t.Cleanup(srv.Close)
+	srv.AddBucket("bundles-a", "region-a", 730, map[string][]string{"bundler": {s3test.Get}})
+	stores := []bundlestore.Store{bundlestore.S3{Client: srv.Client("region-a", "bundler"), Region: "region-a", Bucket: "bundles-a"}}
+	held := runtimebundle.BundleImage{Digest: "sha256:" + strings.Repeat("a", 64), Platform: "linux/amd64"}
+	otherPlatform := requiredImage{held.Digest, "linux/arm64"}
+	otherDigest := requiredImage{"sha256:" + strings.Repeat("b", 64), held.Platform}
+	required := []requiredImage{otherDigest, {held.Digest, held.Platform}, otherPlatform, otherDigest, otherPlatform}
+	got, err := missingRequired(t.Context(), stores, []runtimebundle.BundleImage{held}, required)
+	want := []string{otherDigest.digest + "=" + otherDigest.platform, otherPlatform.digest + "=" + otherPlatform.platform}
+	if err != nil || !slices.Equal(got, want) || srv.Count(http.MethodHead) != 2 {
+		t.Fatalf("missing = %v, err=%v, HEAD requests=%d; want %v and two requests", got, err, srv.Count(http.MethodHead), want)
 	}
 }
 
