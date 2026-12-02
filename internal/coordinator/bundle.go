@@ -197,15 +197,17 @@ func (b *Bundler) Pass(ctx context.Context) error {
 			b.ended(&state.State, false, "the bundle Job is gone before it ended", nil)
 		case err != nil:
 			return err
-		case job.Status.Succeeded > 0 || job.Status.Failed > 0:
+		default:
+			condition := terminalJobCondition(job)
+			if condition == nil {
+				return b.record(ctx, state, needed) // running
+			}
 			pods, err := b.Kube.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: "batch.kubernetes.io/job-name=" + job.Name})
 			if err != nil {
 				return err
 			}
-			summary, message := bundleSummary(pods.Items)
-			b.ended(&state.State, job.Status.Succeeded > 0, message, summary)
-		default:
-			return b.record(ctx, state, needed) // running
+			summary, message := bundleSummary(pods.Items, condition)
+			b.ended(&state.State, condition.Type == batch.JobComplete, message, summary)
 		}
 	}
 	runtimes, input, err := b.input(ctx, required)
@@ -308,7 +310,7 @@ func (b *Bundler) ended(state *bundlestore.State, succeeded bool, message string
 }
 
 // bundleSummary reads the ended Job's summary from its Pod's termination message, and a message for a failed one.
-func bundleSummary(pods []core.Pod) (*bundlestore.Summary, string) {
+func bundleSummary(pods []core.Pod, condition *batch.JobCondition) (*bundlestore.Summary, string) {
 	for _, pod := range pods {
 		for _, cs := range pod.Status.ContainerStatuses {
 			if cs.Name != "bundle" || cs.State.Terminated == nil {
@@ -324,6 +326,9 @@ func bundleSummary(pods []core.Pod) (*bundlestore.Summary, string) {
 			}
 			return nil, "the bundle run ended without a summary: " + cs.State.Terminated.Reason + " " + strconv.Itoa(int(cs.State.Terminated.ExitCode))
 		}
+	}
+	if condition.Type == batch.JobFailed && condition.Reason != "" {
+		return nil, clip(strings.TrimSpace(condition.Reason + " " + condition.Message))
 	}
 	return nil, "the bundle run's Pod is gone"
 }

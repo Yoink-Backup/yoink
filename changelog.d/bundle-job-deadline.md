@@ -1,0 +1,1 @@
+- Recovery bundle runs now record the Job's terminal outcome and retry on schedule when a deadline expires before a Pod runs.

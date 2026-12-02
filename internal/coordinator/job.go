@@ -660,3 +660,20 @@ func requireNodes(nodes *core.NodeSelector) *core.Affinity {
 	}
 	return &core.Affinity{NodeAffinity: &core.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: nodes.DeepCopy()}}
 }
+
+// terminalJobCondition returns the controller's recorded outcome once the Job has ended.
+func terminalJobCondition(job *batch.Job) *batch.JobCondition {
+	for i := range job.Status.Conditions {
+		c := &job.Status.Conditions[i]
+		if c.Status == core.ConditionTrue && (c.Type == batch.JobComplete || c.Type == batch.JobFailed) {
+			return c
+		}
+	}
+	return nil
+}
+
+// jobEnded reports whether a Job ended, and whether it succeeded.
+func jobEnded(job *batch.Job) (done, ok bool) {
+	condition := terminalJobCondition(job)
+	return condition != nil, condition != nil && condition.Type == batch.JobComplete
+}

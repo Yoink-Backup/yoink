@@ -439,22 +439,6 @@ func (l *Lister) pass(ctx context.Context, policy *unstructured.Unstructured) er
 	return l.status(ctx, policy, map[string]any{"lastPoll": stamp(slot)})
 }
 
-// jobEnded reports whether a Job ended, and whether it succeeded.
-func jobEnded(job *batch.Job) (done, ok bool) {
-	for _, c := range job.Status.Conditions {
-		if c.Status != core.ConditionTrue {
-			continue
-		}
-		switch c.Type {
-		case batch.JobComplete:
-			return true, true
-		case batch.JobFailed:
-			return true, false
-		}
-	}
-	return false, false
-}
-
 // listJobName names a policy's list Job of one poll: a digest of the policy's name, since a Pod's name is a DNS
 // label, and the poll's time.
 func listJobName(policy string, slot time.Time) string {
