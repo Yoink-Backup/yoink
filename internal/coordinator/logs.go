@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -25,22 +24,22 @@ const cutRoom = 64
 // between them, as valid UTF-8 (an invalid byte becomes U+FFFD) of at most limit bytes. It returns how many bytes the
 // log had.
 func keptLog(r io.Reader, limit int) (string, int64, error) {
-	half := (limit - cutRoom) / 2
-	head := make([]byte, 0, half)
-	tail := make([]byte, 0, half)
+	headLimit := limit / 2
+	tailLimit := limit - headLimit
+	var head, tail []byte
 	var original int64
 	buf := make([]byte, 32<<10)
 	for {
 		n, err := r.Read(buf)
 		original += int64(n)
 		p := buf[:n]
-		if room := half - len(head); room > 0 {
+		if room := headLimit - len(head); room > 0 {
 			k := min(room, len(p))
 			head, p = append(head, p[:k]...), p[k:]
 		}
 		if len(p) > 0 {
 			tail = append(tail, p...)
-			if over := len(tail) - half; over > 0 {
+			if over := len(tail) - tailLimit; over > 0 {
 				tail = append(tail[:0], tail[over:]...)
 			}
 		}
@@ -56,6 +55,8 @@ func keptLog(r io.Reader, limit int) (string, int64, error) {
 			return whole, original, nil
 		}
 	}
+	// Only a cut log needs to reserve bytes for its truncation marker.
+	half := (limit - cutRoom) / 2
 	first, fromHead := validPrefix(head, half)
 	last, fromTail := validSuffix(tail, half)
 	return first + fmt.Sprintf("\n[… %d bytes cut …]\n", original-int64(fromHead+fromTail)) + last, original, nil
@@ -64,7 +65,11 @@ func keptLog(r io.Reader, limit int) (string, int64, error) {
 // validPrefix is the longest start of b as valid UTF-8 of at most n bytes, an invalid byte as U+FFFD and a rune that
 // b cuts off left out, and how many bytes of b it holds.
 func validPrefix(b []byte, n int) (string, int) {
+	if prefix := b[:min(n, len(b))]; utf8.Valid(prefix) {
+		return string(prefix), len(prefix)
+	}
 	var out strings.Builder
+	out.Grow(min(n, len(b)))
 	i := 0
 	for i < len(b) && utf8.FullRune(b[i:]) {
 		r, size := utf8.DecodeRune(b[i:])
@@ -80,18 +85,22 @@ func validPrefix(b []byte, n int) (string, int) {
 // validSuffix is the longest end of b as valid UTF-8 of at most n bytes, an invalid byte as U+FFFD, and how many bytes
 // of b it holds.
 func validSuffix(b []byte, n int) (string, int) {
-	var runes []rune
-	size, i := 0, len(b)
+	if suffix := b[max(0, len(b)-n):]; utf8.Valid(suffix) {
+		return string(suffix), len(suffix)
+	}
+	out := make([]byte, n)
+	i, start := len(b), len(out)
 	for i > 0 {
-		r, k := utf8.DecodeLastRune(b[:i])
-		if size+utf8.RuneLen(r) > n {
+		r, consumed := utf8.DecodeLastRune(b[:i])
+		width := utf8.RuneLen(r)
+		if width > start {
 			break
 		}
-		runes = append(runes, r)
-		size, i = size+utf8.RuneLen(r), i-k
+		start -= width
+		utf8.EncodeRune(out[start:], r)
+		i -= consumed
 	}
-	slices.Reverse(runes)
-	return string(runes), len(b) - i
+	return string(out[start:]), len(b) - i
 }
 
 // noLog reports an answer that leaves no log to keep: the Pod is gone, or the container never ran (the kubelet answers
