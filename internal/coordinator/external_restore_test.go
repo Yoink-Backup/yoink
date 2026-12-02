@@ -745,14 +745,18 @@ func TestARestoreStepMayNameTheCopysDeclaredOutputs(t *testing.T) {
 // arguments and environment read.
 func TestARestoreStepMayWriteFilesOfTheCopysOutputs(t *testing.T) {
 	e := newCopyRestoreEnv(t, api.ModeDrill, func(spec map[string]any) {
+		// an output of the state's own and one of a file of its own, such as the copy's certificate
+		state := spec["externalPoints"].(map[string]any)["copy"].(map[string]any)["state"].(map[string]any)
+		state["fileOutputs"] = map[string]any{"ca": map[string]any{"from": "cert.json"}}
 		restore := spec["actions"].(map[string]any)["restore"].([]any)
-		restore[1] = map[string]any{"exec": []any{"client", "grant"}, "files": map[string]any{"/tmp/host": "$(copy.outputs.host)"}}
+		restore[1] = map[string]any{"exec": []any{"client", "grant"}, "files": map[string]any{"/tmp/host": "$(copy.outputs.host)", "/tmp/ca.pem": "$(copy.outputs.ca)"}}
 	})
 	e.move()
 	e.listed()
 	e.move()
 	restore := e.job("restore")
-	if steps := plans(t, restore); steps[1].Files["/tmp/host"] != "$(copy.outputs.host)" || containers(restore) != "restore-1 inspect-2 restore-2 inspect-3 restore-3" {
+	if steps := plans(t, restore); steps[1].Files["/tmp/host"] != "$(copy.outputs.host)" || steps[1].Files["/tmp/ca.pem"] != "$(copy.outputs.ca)" ||
+		containers(restore) != "restore-1 inspect-2 restore-2 inspect-3 restore-3" {
 		t.Fatalf("the restore Job: %s, %+v", containers(restore), steps)
 	}
 	for name, content := range map[string]string{"a run secret": "$(run.password)", "an item's field": "$(each.db.name)"} {

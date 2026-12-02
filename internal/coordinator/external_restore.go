@@ -216,11 +216,11 @@ func copyMapping(run externalRun) *externalpoints.CopyMapping {
 }
 
 // restoreKeeps are the values of the copy a restore step's own program fills: $(copy.id) and the outputs of the
-// copy's state.
+// copy's state, of its file and of files of their own.
 func restoreKeeps(m *externalpoints.CopyMapping) []string {
 	keep := []string{"copy.id"}
 	if m.State != nil {
-		for name := range m.State.Outputs {
+		for _, name := range slices.Concat(slices.Collect(maps.Keys(m.State.Outputs)), slices.Collect(maps.Keys(m.State.FileOutputs))) {
 			keep = append(keep, "copy.outputs."+name)
 		}
 	}
