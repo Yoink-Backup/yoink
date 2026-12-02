@@ -58,10 +58,7 @@ func runBundle(ctx context.Context, args []string, out, diagnostics io.Writer, d
 		if !ok || !runtimebundle.ValidImagePin(digest, platform) {
 			return fmt.Errorf("%q must be <sha256 digest>=<Linux platform>", value)
 		}
-		image := requiredImage{digest, platform}
-		if !slices.Contains(required, image) {
-			required = append(required, image)
-		}
+		required = append(required, requiredImage{digest, platform})
 		return nil
 	})
 	runtimesFile := fs.String("runtimes", "", "a JSON array of the runtimes to bundle, as the coordinator gives them (default: every runtime of the cluster)")
@@ -217,11 +214,23 @@ type requiredImage struct {
 
 // missingRequired are the required images (<digest>=<platform>) that neither the bundle holds nor every store.
 func missingRequired(ctx context.Context, stores []bundlestore.Store, held []runtimebundle.BundleImage, required []requiredImage) ([]string, error) {
+	if len(required) == 0 {
+		return nil, nil
+	}
+	outstanding := make(map[requiredImage]bool, len(required))
+	for _, r := range required {
+		outstanding[r] = true
+	}
+	for _, image := range held {
+		delete(outstanding, requiredImage{image.Digest, image.Platform})
+	}
+
 	var missing []string
 	for _, r := range required {
-		if slices.ContainsFunc(held, func(i runtimebundle.BundleImage) bool { return i.Digest == r.digest && i.Platform == r.platform }) {
+		if !outstanding[r] {
 			continue
 		}
+		delete(outstanding, r)
 		stored, err := bundlestore.FreshImage(ctx, stores, r.digest, r.platform, "", time.Time{}, 0)
 		if err != nil {
 			return nil, err
