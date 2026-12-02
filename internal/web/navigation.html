@@ -39,12 +39,13 @@
 <label class="person-label" for="appearance">Appearance</label><select id="appearance"><option value="">Follow the system</option><option value="light">Light</option><option value="dark">Dark</option></select>
 </div></details>{{end}}
 
-{{define "breadcrumbs"}}<nav class="breadcrumbs" aria-label="Breadcrumb"><ol>{{range .}}<li>{{if .Href}}<a href="{{.Href}}">{{.Label}}</a>{{else}}<span aria-current="page">{{.Label}}</span>{{end}}</li>{{end}}</ol></nav>{{end}}
+{{/* Each step that names an object leads with its kind, so that a namespace and a data set of one name read apart. */}}
+{{define "breadcrumbs"}}<nav class="breadcrumbs" aria-label="Breadcrumb"><ol>{{range .}}<li>{{with .Kind}}<span class="crumb-kind">{{.}}</span> {{end}}{{if .Href}}<a href="{{.Href}}">{{.Label}}</a>{{else}}<span aria-current="page">{{.Label}}</span>{{end}}</li>{{end}}</ol></nav>{{end}}
 
 {{define "point-conflict"}}<!doctype html>
 <html lang="en"><head>{{template "head" "Restore request · Yoink!"}}</head><body>
 {{template "frame" .Frame}}
-<main id="main" class="page" tabindex="-1">{{template "breadcrumbs" (crumbs "runs" .Frame.Cluster .Frame.Namespace (crumb "Restore request" ""))}}<div class="heading"><h1>Restore request</h1></div>{{if .Restore}}<p>The request name is already in use. <a href="{{.Restore}}">View the existing restore request</a></p>{{else}}<p>The cluster could not confirm the source version from your restore form. Review the current data set.</p>{{end}}
+<main id="main" class="page" tabindex="-1">{{template "breadcrumbs" (crumbs "runs" .Frame.Cluster .Frame.Namespace (crumb "" "Restore request" ""))}}<div class="heading"><h1>Restore request</h1></div>{{if .Restore}}<p>The request name is already in use. <a href="{{.Restore}}">View the existing restore request</a></p>{{else}}<p>The cluster could not confirm the source version from your restore form. Review the current data set.</p>{{end}}
 <p><a href="{{.Source}}">Reopen {{.DataSet}}</a></p></main></body></html>{{end}}
 
 {{/* A page the console could not show: what failed and the cause in its own words, the status code, and where to go on.

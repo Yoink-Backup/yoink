@@ -383,8 +383,8 @@ type switchoverPage struct {
 	Heading, Missing string
 }
 
-// Title is the page's title: the run's ID, then the section's.
-func (p switchoverPage) Title() string { return p.Name + " · Switchovers · Yoink!" }
+// Title is the page's title: the switchover's kind and its name.
+func (p switchoverPage) Title() string { return "Switchover " + p.Name + " · Yoink!" }
 
 // List is the cluster's Switchovers list.
 func (p switchoverPage) List() string {

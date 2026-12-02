@@ -897,8 +897,8 @@ func (v runPage) NextSlot() *meta.Time {
 	return nextSlot(time.Now(), v.Cadence)
 }
 
-// Title is the page's title: the run's state, so that a background tab tells its outcome, and its name.
-func (v runPage) Title() string { return v.Run.State() + " · " + v.Run.Name + " · Yoink!" }
+// Title is the page's title: the run's state, so that a background tab tells its outcome, then its kind and name.
+func (v runPage) Title() string { return v.Run.State() + " · Run " + v.Run.Name + " · Yoink!" }
 
 // runDetailRedirect sends a run's page as earlier versions linked it (/runs/detail?namespace=…&backup=… or &job=…) to
 // the run's page.

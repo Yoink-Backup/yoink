@@ -89,8 +89,12 @@ def test_a_points_page_says_what_it_holds_where_it_lies_and_how_it_was_made(page
     point = spec(console, "payments.20261127t080130z")
     page.goto(NEWEST)
     expect(page.get_by_role("heading", level=1)).to_have_text(f"Point of {shown(point['finished'])} UTC")
-    expect(page).to_have_title(f"Point of {shown(point['finished'])} UTC · payments · Yoink!")
+    expect(page).to_have_title(f"Point of {shown(point['finished'])} UTC · data set payments · Yoink!")
     crumbs = page.get_by_role("navigation", name="Breadcrumb")
+    expect(crumbs.locator("li")).to_have_text(
+        ["Recovery points", "Cluster east", "Namespace shop", "Data set payments", f"Recovery point {shown(point['finished'])} UTC"]
+    )
+    expect(page.locator(".heading .sub")).to_contain_text("Recovery point of data set payments · namespace shop · cluster east")
     expect(crumbs.get_by_role("link", name="Recovery points")).to_have_attribute("href", "/points")
     expect(crumbs.get_by_role("link", name="payments")).to_have_attribute("href", PAYMENTS)
     holds = page.locator("#holds")

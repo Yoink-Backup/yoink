@@ -11,6 +11,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/Yoink-Backup/yoink/internal/archive"
 	"github.com/Yoink-Backup/yoink/internal/statusview"
 )
 
@@ -77,16 +78,48 @@ func TestBreadcrumbsLeadThroughTheSectionsListsToTheObject(t *testing.T) {
 		trail              []crumb
 		want               []crumb
 	}{
-		{"a run", fleetPlace, "runs", "east", "idp", []crumb{{"postgresql-backup-1", ""}}, []crumb{
-			{"Runs", "/runs"}, {"east", "/runs?cluster=east"}, {"idp", "/runs?cluster=east&namespace=idp"}, {"postgresql-backup-1", ""}}},
-		{"a data set's recovery points", fleetPlace, "datasets", "east", "shop", []crumb{{"orders", "/datasets?cluster=east&namespace=shop#dataset-shop/orders"}, {"Recovery points", ""}}, []crumb{
-			{"Data sets", "/datasets"}, {"east", "/datasets?cluster=east"}, {"shop", "/datasets?cluster=east&namespace=shop"},
-			{"orders", "/datasets?cluster=east&namespace=shop#dataset-shop/orders"}, {"Recovery points", ""}}},
-		{"a single cluster's run", place{Clusters: []string{"east"}, Cluster: "east"}, "runs", "east", "", []crumb{{"orders-1", ""}}, []crumb{
-			{"Runs", "/runs"}, {"east", "/runs?cluster=east"}, {"orders-1", ""}}},
+		{"a run", fleetPlace, "runs", "east", "idp", []crumb{{"Run", "postgresql-backup-1", ""}}, []crumb{
+			{"", "Runs", "/runs"}, {"Cluster", "east", "/runs?cluster=east"}, {"Namespace", "idp", "/runs?cluster=east&namespace=idp"}, {"Run", "postgresql-backup-1", ""}}},
+		{"a data set's recovery points", fleetPlace, "datasets", "east", "shop", []crumb{{"Data set", "orders", "/datasets?cluster=east&namespace=shop#dataset-shop/orders"}, {"", "Recovery points", ""}}, []crumb{
+			{"", "Data sets", "/datasets"}, {"Cluster", "east", "/datasets?cluster=east"}, {"Namespace", "shop", "/datasets?cluster=east&namespace=shop"},
+			{"Data set", "orders", "/datasets?cluster=east&namespace=shop#dataset-shop/orders"}, {"", "Recovery points", ""}}},
+		{"a single cluster's run", place{Clusters: []string{"east"}, Cluster: "east"}, "runs", "east", "", []crumb{{"Run", "orders-1", ""}}, []crumb{
+			{"", "Runs", "/runs"}, {"Cluster", "east", "/runs?cluster=east"}, {"Run", "orders-1", ""}}},
 	} {
 		if got := tc.here.breadcrumbs(tc.view, tc.cluster, tc.namespace, tc.trail...); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A breadcrumb that names an object says its kind: a namespace and the data set in it may share a name, and the trail
+// tells them apart.
+func TestEachBreadcrumbNamesItsObjectsKind(t *testing.T) {
+	point := archive.RecoveryPoint{Spec: archive.RecoveryPointSpec{Run: "20261202t210139z", DataSet: archive.PointDataSet{Name: "orders", Exists: true},
+		Finished: &metav1.Time{Time: time.Date(2026, 12, 2, 21, 1, 39, 0, time.UTC)}}}
+	point.Namespace = "orders"
+	var out strings.Builder
+	if err := pages(fleetPlace).ExecuteTemplate(&out, "point", pointPage{Point: pointView{RecoveryPoint: point, Place: fleetPlace, Cluster: "east"}}); err != nil {
+		t.Fatal(err)
+	}
+	page := out.String()
+	trail := page[strings.Index(page, `<nav class="breadcrumbs"`):]
+	trail = trail[:strings.Index(trail, "</nav>")]
+	for _, want := range []string{
+		`<li><a href="/points">Recovery points</a></li>`,
+		`<li><span class="crumb-kind">Cluster</span> <a href="/points?cluster=east">east</a></li>`,
+		`<li><span class="crumb-kind">Namespace</span> <a href="/points?cluster=east&amp;namespace=orders">orders</a></li>`,
+		`<li><span class="crumb-kind">Data set</span> <a href="/clusters/east/namespaces/orders/datasets/orders">orders</a></li>`,
+		`<li><span class="crumb-kind">Recovery point</span> <span aria-current="page">2 Dec 2026 21:01 UTC</span></li>`,
+	} {
+		if !strings.Contains(trail, want) {
+			t.Errorf("the trail lacks %s:\n%s", want, trail)
+		}
+	}
+	// the heading's line and the title say what each name is, too
+	for _, want := range []string{`<p class="sub">Recovery point of data set orders · namespace orders · cluster east</p>`, "<title>Point of 2 Dec 2026 21:01 UTC · data set orders · Yoink!</title>"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page lacks %s", want)
 		}
 	}
 }

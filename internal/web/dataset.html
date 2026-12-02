@@ -2,8 +2,8 @@
 {{define "dataset"}}{{$d := .Record}}<!doctype html><html lang="en"><head>{{template "head" .Title}}</head><body>
 {{template "frame" (frame "datasets" $d.Cluster $d.Namespace nil .Viewer)}}
 <main id="main" class="page dataset-page" tabindex="-1" data-stream="{{.Stream}}">
-{{template "breadcrumbs" (crumbs "datasets" $d.Cluster $d.Namespace (crumb $d.Name ""))}}
-<div class="heading"><div><h1>{{$d.Name}}</h1><p class="sub">{{$d.KindWords}} <code>{{$d.Binding.Subject.Name}}</code> · {{$d.Namespace}} · {{$d.Cluster}} · {{if $d.External}}external points{{else}}{{with $d.Tier}}tier {{upper .}}{{else}}<span class="gap-inline">no tier reported yet</span>{{end}}{{end}}</p></div>
+{{template "breadcrumbs" (crumbs "datasets" $d.Cluster $d.Namespace (crumb "Data set" $d.Name ""))}}
+<div class="heading"><div><h1>{{$d.Name}}</h1><p class="sub">{{$d.KindWords}} <code>{{$d.Binding.Subject.Name}}</code> · namespace {{$d.Namespace}} · cluster {{$d.Cluster}} · {{if $d.External}}external points{{else}}{{with $d.Tier}}tier {{upper .}}{{else}}<span class="gap-inline">no tier reported yet</span>{{end}}{{end}}</p></div>
 {{with .Actions}}<div class="actions">{{range .}}{{template "action-button" .}}{{end}}</div>{{end}}</div>
 {{with .UnknownDo}}<p class="banner warn">This link names the action “{{.}}”, which this page does not have yet; it shows no form.</p>{{end}}
 {{with .Action}}{{template "action-form" (dict "Form" . "Viewer" $.Viewer)}}{{end}}
@@ -120,14 +120,14 @@
 {{else}}<p class="gap">{{with .EventsNote}}{{.}}{{else}}No Events are on this data set: the cluster keeps Events for an hour. Each run's own Events are on its page.{{end}}</p>{{end}}</section>{{end}}
 
 {{/* A data set the cluster does not have: the page keeps its name. */}}
-{{define "dataset-missing"}}<!doctype html><html lang="en"><head>{{template "head" (printf "%s · Yoink!" .Name)}}</head><body>
-{{template "frame" (frame "datasets" .Cluster .Namespace nil .Viewer)}}<main id="main" class="page" tabindex="-1">{{template "breadcrumbs" (crumbs "datasets" .Cluster .Namespace (crumb .Name ""))}}
+{{define "dataset-missing"}}<!doctype html><html lang="en"><head>{{template "head" (printf "Data set %s · Yoink!" .Name)}}</head><body>
+{{template "frame" (frame "datasets" .Cluster .Namespace nil .Viewer)}}<main id="main" class="page" tabindex="-1">{{template "breadcrumbs" (crumbs "datasets" .Cluster .Namespace (crumb "Data set" .Name ""))}}
 <div class="heading"><h1>{{.Name}}</h1></div><div class="banner off"><h2>This data set is not here</h2><p>Cluster {{.Cluster}} has no data set {{.Name}} in namespace {{.Namespace}}. It may have been renamed or removed; its recovery points stay in the repository until their lock ends.</p>
 <p><a href="{{points .Cluster .Namespace .Name}}">Its recovery points</a> · <a href="{{.List}}">The data sets of {{.Namespace}}</a></p></div></main></body></html>{{end}}
 
 {{/* A data set the person may not read: the page keeps its name and says what the cluster answered. */}}
-{{define "dataset-denied"}}<!doctype html><html lang="en"><head>{{template "head" (printf "%s · Yoink!" .Name)}}</head><body>
-{{template "frame" (frame "datasets" .Cluster .Namespace nil .Viewer)}}<main id="main" class="page" tabindex="-1">{{template "breadcrumbs" (crumbs "datasets" .Cluster .Namespace (crumb .Name ""))}}
+{{define "dataset-denied"}}<!doctype html><html lang="en"><head>{{template "head" (printf "Data set %s · Yoink!" .Name)}}</head><body>
+{{template "frame" (frame "datasets" .Cluster .Namespace nil .Viewer)}}<main id="main" class="page" tabindex="-1">{{template "breadcrumbs" (crumbs "datasets" .Cluster .Namespace (crumb "Data set" .Name ""))}}
 <div class="heading"><h1>{{.Name}}</h1></div><div class="banner off"><h2>You may not read this data set</h2><p>Cluster <strong>{{.Cluster}}</strong> answered <code>forbidden</code> when the console asked, with your sign-in{{if .Viewer.Known}} <strong>{{.Viewer.User}}</strong>{{end}}, for the data sets in namespace <strong>{{.Namespace}}</strong>.</p></div></main></body></html>{{end}}
 
 {{/* An action of a page's header: a link that opens its form, locked when the person may not do it, which the form

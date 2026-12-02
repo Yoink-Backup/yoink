@@ -44,7 +44,7 @@ def test_a_switchovers_page_shows_every_phase_and_step_at_its_own_url(page: Page
     page.get_by_role("link", name="20261127t090000z-m4x2").click()
     page.wait_for_url(re.compile(re.escape(ROLLED_BACK) + "$"))
     expect(page.get_by_role("heading", level=1)).to_have_text("20261127t090000z-m4x2")
-    expect(page).to_have_title("20261127t090000z-m4x2 · Switchovers · Yoink!")
+    expect(page).to_have_title("Switchover 20261127t090000z-m4x2 · Yoink!")
     crumbs = page.get_by_role("navigation", name="Breadcrumb")
     expect(crumbs.get_by_role("link", name="east")).to_have_attribute("href", "/switchovers?cluster=east")
     outcome = page.locator("#outcome")

@@ -68,8 +68,8 @@ type dataSetPage struct {
 	Restore []restoreChoice
 }
 
-// Title is the page's title: its one name.
-func (v dataSetPage) Title() string { return v.Record.Name + " · Yoink!" }
+// Title is the page's title: its kind and its name.
+func (v dataSetPage) Title() string { return "Data set " + v.Record.Name + " · Yoink!" }
 
 // newest is the data set's newest run of a kind, or the newest that runs when running is set.
 func (v dataSetPage) newest(kind string, running bool) *runView {

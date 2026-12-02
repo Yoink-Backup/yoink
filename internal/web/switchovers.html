@@ -24,9 +24,9 @@
 {{define "switchover"}}<!doctype html><html lang="en"><head>{{template "head" .Title}}</head><body>
 {{template "frame" (frame "switchovers" .Cluster "" nil .Viewer)}}
 <main id="main" class="page run-page switchover-page" tabindex="-1">
-{{template "breadcrumbs" (crumbs "switchovers" .Cluster "" (crumb .Name ""))}}
+{{template "breadcrumbs" (crumbs "switchovers" .Cluster "" (crumb "Switchover" .Name ""))}}
 {{with .Switchover}}{{$s := .}}
-<div class="heading"><div><h1>{{.Name}}</h1><p class="sub">Switchover {{.Spec.Mode}} from {{.Spec.Source}} to {{.Spec.Target}} · record in {{.Cluster}}</p></div></div>
+<div class="heading"><div><h1>{{.Name}}</h1><p class="sub">Switchover {{.Spec.Mode}} from cluster {{.Spec.Source}} to cluster {{.Spec.Target}} · record in cluster {{.Cluster}}</p></div></div>
 {{$failures := .Failures}}<div class="banner {{.Tone}}" role="status" id="outcome"><h2>{{template "status" (pill .Tone .Word)}}{{with .Took}} after {{.}}{{end}}</h2>
 {{if eq .Spec.Outcome "Succeeded"}}<p>The run took its phases to their end; the target runs.</p>
 {{else if eq .Spec.Outcome "Retired"}}<p>The run succeeded and then retired its source.</p>

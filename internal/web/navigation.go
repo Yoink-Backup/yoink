@@ -273,11 +273,13 @@ func (v fleetView) Restricted() bool {
 	return false
 }
 
-type crumb struct{ Label, Href string }
+// crumb is one step of the breadcrumbs: the kind of the object it names ("Namespace"; none for a section's list or a
+// page that names no object), its name and its link.
+type crumb struct{ Kind, Label, Href string }
 
 // breadcrumbs lead to an object's page: its section's list, the list in the object's cluster and in its namespace, then
-// the objects it belongs to (each with its link) and the page itself, named as its heading. Lists have none: the scope
-// bar says where they are.
+// the objects it belongs to (each with its link) and the page itself. Each step that names an object says its kind, as
+// a namespace and a data set in it may share a name. Lists have none: the scope bar says where they are.
 func (p place) breadcrumbs(view, cluster, namespace string, trail ...crumb) []crumb {
 	link := func(cluster, namespace string) string {
 		if namesCluster(view) {
@@ -285,12 +287,12 @@ func (p place) breadcrumbs(view, cluster, namespace string, trail ...crumb) []cr
 		}
 		return p.listHref(view, cluster, namespace, nil, "")
 	}
-	entries := []crumb{{viewLabel(view), link("", "")}}
+	entries := []crumb{{"", viewLabel(view), link("", "")}}
 	if cluster != "" {
-		entries = append(entries, crumb{cluster, link(cluster, "")})
+		entries = append(entries, crumb{"Cluster", cluster, link(cluster, "")})
 	}
 	if namespace != "" {
-		entries = append(entries, crumb{namespace, link(cluster, namespace)})
+		entries = append(entries, crumb{"Namespace", namespace, link(cluster, namespace)})
 	}
 	entries = append(entries, trail...)
 	entries[len(entries)-1].Href = ""
