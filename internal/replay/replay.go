@@ -29,6 +29,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/coordinator"
 	"github.com/Yoink-Backup/yoink/internal/enrollment"
+	"github.com/Yoink-Backup/yoink/internal/kubeapi"
 	"github.com/Yoink-Backup/yoink/internal/procedure"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/worker"
@@ -515,12 +516,23 @@ type bound struct {
 	name string
 	keys map[string]string
 	env  map[string]string
+	// renew keeps keys current while a step runs, for a Kubernetes API binding given as a kubeconfig; nil otherwise
+	renew func(context.Context, func(map[string]string) error)
 }
 
-func (r *run) bind(name, configRef string, keys map[string]string) (*bound, error) {
+// bind is a step's binding of the keys the person gave: a Kubernetes API binding given as a kubeconfig reaches the
+// step as its static keys with a token valid now, renewed while the step runs (kubeapi.ForStep), as a switchover's
+// steps receive it, unless Refresh renews the binding already.
+func (r *run) bind(ctx context.Context, name, configRef string, keys map[string]string) (*bound, error) {
 	format, err := r.format(configRef)
 	if err != nil {
 		return nil, err
+	}
+	var renew func(context.Context, func(map[string]string) error)
+	if r.o.Refresh[name] == nil {
+		if keys, renew, err = kubeapi.ForStep(ctx, configRef, keys, r.o.Err); err != nil {
+			return nil, fmt.Errorf("the binding %s: %w", name, err)
+		}
 	}
 	env := map[string]string{}
 	for variable, key := range format {
@@ -530,7 +542,7 @@ func (r *run) bind(name, configRef string, keys map[string]string) (*bound, erro
 		}
 		env[variable] = v
 	}
-	return &bound{name: name, keys: keys, env: env}, nil
+	return &bound{name: name, keys: keys, env: env, renew: renew}, nil
 }
 
 // inheritEnv names the variables of a step's binding in its request, as a Restore's release does: only when its format
@@ -572,7 +584,7 @@ func (r *run) prepare(ctx context.Context) (map[string][]byte, error) {
 				if !ok || !given {
 					return nil, fmt.Errorf("prepare step %d binds %s: name its keys with --bind %s=<file>", i+1, a.Bind, a.Bind)
 				}
-				if b, err = r.bind(a.Bind, decl.ConfigRef, keys); err != nil {
+				if b, err = r.bind(ctx, a.Bind, decl.ConfigRef, keys); err != nil {
 					return nil, err
 				}
 				inheritEnv(request, b)
@@ -649,7 +661,7 @@ func (r *run) phase(ctx context.Context, phase string, t target) error {
 				if !ok || !found || decl.ConfigRef == "" {
 					return fmt.Errorf("%s step %d binds %s, which names no target connection", phase, i+1, a.Bind)
 				}
-				if b, err = r.bind(a.Bind, decl.ConfigRef, keys); err != nil {
+				if b, err = r.bind(ctx, a.Bind, decl.ConfigRef, keys); err != nil {
 					return err
 				}
 				inheritEnv(request, b)
@@ -776,7 +788,11 @@ func (r *run) runStep(ctx context.Context, label string, request map[string]any,
 		}
 		c.Mounts = append(c.Mounts, Mount{Source: dir, Target: "/bindings/" + b.name, ReadOnly: true})
 		c.Secrets = b.env
-		if refresh := r.o.Refresh[b.name]; refresh != nil {
+		refresh := r.o.Refresh[b.name]
+		if refresh == nil {
+			refresh = b.renew
+		}
+		if refresh != nil {
 			stop := keepBinding(ctx, refresh, dir, b.name)
 			defer stop()
 		}

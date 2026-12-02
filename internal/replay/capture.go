@@ -104,7 +104,7 @@ func Capture(ctx context.Context, o CaptureOptions) (Captured, error) {
 				if !ok || !given {
 					return Captured{}, fmt.Errorf("capture step %d binds %s, whose keys the capture lacks", i+1, a.Bind)
 				}
-				if b, err = r.bind(a.Bind, decl.ConfigRef, keys); err != nil {
+				if b, err = r.bind(ctx, a.Bind, decl.ConfigRef, keys); err != nil {
 					return Captured{}, err
 				}
 				inheritEnv(request, b)

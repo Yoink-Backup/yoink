@@ -103,6 +103,21 @@ func StepKeys(ctx context.Context, keys map[string]string) (map[string]string, e
 	return c.stepKeys(ctx)
 }
 
+// ForStep are the keys a step receives of a binding of the format format, and how they are renewed while it runs (nil
+// when they do not change): a Kubernetes API binding (Format) given as a kubeconfig becomes its StepKeys, which renew
+// hands write again each time the token changes (Keep, warning on warn); any other binding is its keys as they are,
+// a key named kubeconfig of another format included.
+func ForStep(ctx context.Context, format string, keys map[string]string, warn io.Writer) (map[string]string, func(context.Context, func(map[string]string) error), error) {
+	if format != Format || !Refreshing(keys) {
+		return keys, nil, nil
+	}
+	step, err := StepKeys(ctx, keys)
+	if err != nil {
+		return nil, nil, err
+	}
+	return step, func(ctx context.Context, write func(map[string]string) error) { Keep(ctx, keys, warn, write) }, nil
+}
+
 // Keep hands write a kubeconfig binding's StepKeys each time its token changes, until ctx ends: a step's files or
 // Secret, so that a step that outlives a token goes on with the next. A static binding's keys never change, and Keep
 // returns at once. What fails on the way is told to warn and tried again.
