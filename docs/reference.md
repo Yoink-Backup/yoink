@@ -1464,13 +1464,13 @@ them to find a copy whose restore steps ended without reporting it, such as a re
 time, and to watch every copy that is not dealt with independently of what its steps report.
 
 While a copy of one of the policy's DataSets is not dealt with, from the start of its restore steps until it is gone,
-the policy's listing runs every minute instead of at `pollEvery`, with the list credential. Where the procedure says
+the policy's listing runs every 30 seconds instead of at `pollEvery`, with the list credential. Where the procedure says
 where the listing holds each copy's access list (`copies.restricted: {from, items, address}`: a file that maps each
 copy's ID to its access list, `items` and `address` within that list as for `copy.state.restricted`), a listed copy
 that is public and whose list does not lie within `copyAccess.allowedAddresses` is exposed; without `restricted`,
 every public listed copy is. The ledger records since when the listing shows a copy exposed (`observedExposedSince`)
 and for how long it did in stretches that ended (`observedExposedSeconds`), and
-`yoink_external_copy_exposed_seconds` counts from the older of that and the steps' own observation. Once the listing
+`yoink_external_copy_exposed_seconds` counts from the older of that and the steps' own observation, and `yoink_external_copy_exposed_since_timestamp_seconds` is that start as a Unix time, which the chart's `YoinkExternalCopyExposed` ages itself (`time() - …> 60`), so it fires between the coordinator's passes. Once the listing
 has shown a copy exposed for longer than `copyAccess.releaseExposedAfter` (default `1m`), the coordinator ends the
 restore: it deletes its running restore, verify or close Job, fails the Restore (`TargetNotIsolated`), takes the
 copy's ID from the listing where no report named it yet, and starts the release at once, also for a `beside`.
