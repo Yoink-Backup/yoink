@@ -158,12 +158,18 @@ func manifestBlobs(raw []byte, digest string) (string, []string, error) {
 // keeps. It returns the bundle's directory and the SHA-256 of its bundle.json in the first store.
 func Publish(ctx context.Context, dir string, b runtimebundle.Bundle, pulled []runtimebundle.BundleImage, stores []Store, now time.Time, relock time.Duration, log io.Writer) (string, string, error) {
 	blobs := []runtimebundle.Blob{{Digest: b.Binary.Digest, Size: b.Binary.Size}}
+	seen := map[string]bool{b.Binary.Digest: true}
 	for _, image := range pulled {
-		image, err := runtimebundle.ImageBlobs(ctx, dir, image.Digest, image.Platform)
+		imageBlobs, err := runtimebundle.ImageBlobs(ctx, dir, image.Digest, image.Platform)
 		if err != nil {
 			return "", "", err
 		}
-		blobs = append(blobs, image...)
+		for _, blob := range imageBlobs {
+			if !seen[blob.Digest] {
+				seen[blob.Digest] = true
+				blobs = append(blobs, blob)
+			}
+		}
 	}
 	_, ownDigest, err := fileSum(filepath.Join(dir, runtimebundle.BundleName))
 	if err != nil {

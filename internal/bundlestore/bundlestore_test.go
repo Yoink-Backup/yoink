@@ -2,6 +2,7 @@ package bundlestore_test
 
 import (
 	"bytes"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -86,6 +87,31 @@ func TestAPublishedBundleIsFetchedAndVerifiedFromEitherRegion(t *testing.T) {
 	got, digest, err := bundlestore.Fetch(t.Context(), reader, newest, t.TempDir(), raw)
 	if err != nil || digest != raw || len(got.Images) != 2 {
 		t.Fatalf("Fetch = %+v, %s, %v", got, digest, err)
+	}
+}
+
+func TestPublishChecksSharedBlobsOncePerStore(t *testing.T) {
+	s := setup(t)
+	dir, b := assemble(t, s.now, "shared")
+	layout, digest := bundletest.ImageWithoutMediaType(t, "shared")
+	image, err := runtimebundle.AddImage(t.Context(), dir, layout, digest, "linux/amd64", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Images = append(b.Images, image)
+	if _, err := runtimebundle.Write(dir, b); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	if _, _, err := bundlestore.Publish(t.Context(), dir, b, b.Images, s.stores, s.now, time.Hour, &log); err != nil {
+		t.Fatal(err)
+	}
+	// The binary, two manifests, one shared layer and one shared config.
+	if got, want := s.srv.Count(http.MethodHead), 5*len(s.stores); got != want {
+		t.Errorf("HEAD requests = %d, want %d", got, want)
+	}
+	if strings.Count(log.String(), "5 blobs written, 0 already held") != len(s.stores) {
+		t.Errorf("unexpected publication counts: %s", &log)
 	}
 }
 
