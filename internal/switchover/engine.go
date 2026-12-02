@@ -42,6 +42,8 @@ type Options struct {
 	Procedures StepRunner
 	// Leases takes and gives back the run's lease in a cluster; nil takes none.
 	Leases LeaseKeeper
+	// Compat checks that a cluster's platform takes what this program writes there (Compatible); nil checks none.
+	Compat CompatChecker
 	// Records writes the run's Switchover into its target when it ends; nil writes none.
 	Records RecordWriter
 	// Clusters builds the client a step in a cluster (where: target or source) uses; nil: KubernetesClusters.
@@ -76,6 +78,13 @@ type RecordWriter interface {
 	Write(ctx context.Context, keys map[string]string, r *v1alpha2.Switchover) error
 }
 
+// CompatChecker tells whether the platform of the cluster a binding's keys sign in to takes what this program writes:
+// false and no error while the cluster has no platform and need is false, an error naming both releases when it is
+// incompatible (Compatible).
+type CompatChecker interface {
+	Check(ctx context.Context, keys map[string]string, need bool) (bool, error)
+}
+
 // LeaseKeeper holds a cluster's lease for the run: one run per cluster.
 type LeaseKeeper interface {
 	Take(ctx context.Context, binding, runID, holder string) error
@@ -90,6 +99,8 @@ type Engine struct {
 	bindings map[string]bindingSource
 	images   map[string]string
 	leases   map[string]bool
+	// compatible are the API bindings whose cluster's platform Compat found compatible
+	compatible map[string]bool
 }
 
 type bindingSource struct {
@@ -111,7 +122,7 @@ func Open(o Options) (*Engine, error) {
 	if info, err := os.Stat(o.Dir); err != nil || !info.IsDir() {
 		return nil, fmt.Errorf("--in %s is no directory", o.Dir)
 	}
-	e := &Engine{o: o, bindings: map[string]bindingSource{}, images: map[string]string{}, leases: map[string]bool{}}
+	e := &Engine{o: o, bindings: map[string]bindingSource{}, images: map[string]string{}, leases: map[string]bool{}, compatible: map[string]bool{}}
 	j, err := ReadJournal(o.Dir)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -317,9 +328,16 @@ func (e *Engine) runStep(ctx context.Context, ref StepRef, s v1alpha2.Switchover
 	case "action":
 		err = e.action(ctx, ref, s, rec, "run")
 	default:
-		if e.o.Procedures == nil {
+		spec := e.o.Bundle.Plan.Spec
+		switch {
+		case e.o.Procedures == nil:
 			err = fmt.Errorf("this program runs no %s step here", s.Type)
-		} else {
+		case s.Type == "data":
+			err = e.checkCompat(ctx, spec.Target.APIBinding, true)
+		case s.Type == "backup":
+			err = e.checkCompat(ctx, spec.Source.APIBinding, true)
+		}
+		if err == nil && e.o.Procedures != nil {
 			err = e.o.Procedures.RunStep(ctx, e, ref, s, rec)
 		}
 	}
@@ -580,17 +598,25 @@ func (e *Engine) Discard(ctx context.Context) error {
 	return e.save()
 }
 
+// takeLeases checks the platform of each cluster whose API binding the run has (once it is found compatible) and holds
+// its lease (once): the target's, and the source's while it is reachable. A cluster whose platform is incompatible
+// stops the run before anything acts on it.
 func (e *Engine) takeLeases(ctx context.Context) error {
-	if e.o.Leases == nil {
-		return nil
-	}
 	spec := e.o.Bundle.Plan.Spec
 	for _, name := range []string{spec.Target.APIBinding, spec.Source.APIBinding} {
 		src, ok := e.bindings[name]
-		if name == "" || !ok || src.dir == "" || e.leases[name] {
+		leased := e.leases[name] || e.o.Leases == nil || src.dir == ""
+		checked := e.compatible[name] || e.o.Compat == nil
+		if name == "" || !ok || leased && checked {
 			continue
 		}
 		if name == spec.Source.APIBinding && !reachable(ctx, src) {
+			continue
+		}
+		if err := e.checkCompat(ctx, name, false); err != nil {
+			return err
+		}
+		if e.o.Leases == nil || src.dir == "" || e.leases[name] {
 			continue
 		}
 		if err := e.o.Leases.Take(ctx, src.dir, e.Journal.ID, e.o.Person); err != nil {
@@ -599,6 +625,27 @@ func (e *Engine) takeLeases(ctx context.Context) error {
 		e.leases[name] = true
 		e.Journal.Leases = appendOnce(e.Journal.Leases, name)
 	}
+	return nil
+}
+
+// checkCompat checks the platform of the cluster of an API binding once it serves one: need says a step needs the
+// platform there now, so its absence is an error too.
+func (e *Engine) checkCompat(ctx context.Context, name string, need bool) error {
+	if e.o.Compat == nil || name == "" || e.compatible[name] {
+		return nil
+	}
+	keys, err := e.Keys(name)
+	if err != nil {
+		if need {
+			return err
+		}
+		return nil
+	}
+	ok, err := e.o.Compat.Check(ctx, keys, need)
+	if err != nil {
+		return fmt.Errorf("the cluster of %s: %w", name, err)
+	}
+	e.compatible[name] = ok
 	return nil
 }
 

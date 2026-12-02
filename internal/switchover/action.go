@@ -287,6 +287,15 @@ func readKeys(path string) (map[string][]byte, error) {
 	return out, nil
 }
 
+// ReadKeys are the keys of a binding given as a directory of key files or a file of KEY=value lines.
+func ReadKeys(path string) (map[string]string, error) {
+	keys, err := readKeys(path)
+	if err != nil {
+		return nil, err
+	}
+	return stringKeys(keys), nil
+}
+
 // Keys are a plan binding's keys, for a step this package does not run itself.
 func (e *Engine) Keys(name string) (map[string]string, error) {
 	keys, err := e.keys(name)
