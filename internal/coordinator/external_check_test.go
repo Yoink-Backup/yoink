@@ -37,6 +37,11 @@ func TestTheCoordinatorsChecksOfExternalPointsRunOnARender(t *testing.T) {
 			restore := spec["actions"].(map[string]any)["restore"].([]any)
 			restore[0].(map[string]any)["exec"] = []any{"cli", "snapshot", "restore", "$(point.outputs.nope)"}
 		},
+		"a restore step that names a run secret in an argument": func(spec map[string]any) {
+			spec["externalPoints"].(map[string]any)["runSecrets"] = []any{"password"}
+			restore := spec["actions"].(map[string]any)["restore"].([]any)
+			restore[0].(map[string]any)["exec"] = []any{"cli", "snapshot", "restore", "--password=$(run.password)"}
+		},
 		"a release step that names a run secret": func(spec map[string]any) {
 			spec["actions"].(map[string]any)["release"] = []any{map[string]any{"exec": []any{"cli", "delete", "$(copy.id)", "$(run.password)"}}}
 		},

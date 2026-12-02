@@ -1369,10 +1369,12 @@ it one way only:
 `externalPoints.runSecrets` names values that exist only for one Restore. Before its restore steps, the coordinator
 mints one fresh random value per name (32 characters of letters, digits and -_.~, with at least one of each) into a Secret of the namespace for external points,
 `yoink-run-<the Restore's UID, 12 hex digits>`, labelled `yoink-backup.org/component: external-run-secrets` and
-`yoink-backup.org/run: <uid>`. A restore, verify or close step that names `$(run.<name>)` in its arguments or
-environment gets the value as a variable of its container from that Secret, and the step's own program fills it in:
-the plan in the Job holds only the placeholder, and the tool does not inherit the variable. List, inspect and release
-steps never get one. The program replaces every value with `[redacted]` in the tool's output and standard error and
+`yoink-backup.org/run: <uid>`. A restore, verify or close step that names `$(run.<name>)` in its environment gets
+the value as a variable of its container from that Secret (`valueFrom.secretKeyRef`), and the step's own program
+fills it into the tool's environment: the plan in the Job holds only the placeholder, the Pod's spec only the
+Secret's key, and the tool does not inherit the variable. A step never names one in an argument, which the system's
+process list and a crash's dump show: the coordinator refuses such a procedure before any Job, naming the step and
+the secret, and the step's program never starts a tool with one. List, inspect and release steps never get one. The program replaces every value with `[redacted]` in the tool's output and standard error and
 in its own messages, so the values stand in no Restore status, record, journal entry, event, step message or kept
 log. The Secret is deleted when the Restore ends, after its release or close, and a leftover one of a Restore that
 ended or was deleted goes on the coordinator's next pass.
@@ -1382,8 +1384,9 @@ password on the copy's admin user, and the verify step connects to the copy with
 credential of the live store.
 
 !!! note
-    A tool that writes a value in another form, such as encoded or split, is not redacted. Prefer the tool's options
-    that read a password from an environment variable over one in its arguments.
+    A tool that writes a value in another form, such as encoded or split, is not redacted. A tool that takes a
+    password only as an argument cannot be given a run secret: call its API with a client that reads it from the
+    environment instead.
 
 A copy may also be **restricted**: reachable from outside, but only from named addresses. The policy names them
 (`copyAccess.allowedAddresses`, CIDRs of at most a /24 of IPv4 or a /56 of IPv6, never every address), and the

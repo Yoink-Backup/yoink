@@ -782,7 +782,7 @@ func runSecrets(spec map[string]any) {
 	spec["externalPoints"].(map[string]any)["runSecrets"] = []any{"password"}
 	actions := spec["actions"].(map[string]any)
 	restore := actions["restore"].([]any)
-	actions["restore"] = append(restore[:2:2], map[string]any{"exec": []any{"cli", "user", "update", "$(copy.id)", "admin", "--password=$(run.password)"}}, restore[2])
+	actions["restore"] = append(restore[:2:2], map[string]any{"exec": []any{"cli", "user", "update", "$(copy.id)", "admin"}, "env": map[string]any{"CLI_PASSWORD": "$(run.password)"}}, restore[2])
 	verify := actions["verify"].([]any)[0].(map[string]any)
 	verify["env"].(map[string]any)["PGPASSWORD"] = "$(run.password)"
 }
@@ -828,8 +828,19 @@ func TestARestoresRunSecretsReachOnlyTheStepsThatNameThemAndGoWhenItEnds(t *test
 			t.Fatalf("%s gets %q, want %q", c.Name, got, want)
 		}
 	}
-	if p := plans(t, restore)[2]; strings.Join(p.Exec, " ") != "cli user update $(copy.id) admin --password=$(run.password)" || strings.Join(p.RunSecrets, ",") != "password" {
+	if p := plans(t, restore)[2]; strings.Join(p.Exec, " ") != "cli user update $(copy.id) admin" || p.Env["CLI_PASSWORD"] != "$(run.password)" || strings.Join(p.RunSecrets, ",") != "password" {
 		t.Fatalf("the restore step's plan: %+v", p)
+	}
+	// the Pod's spec holds the value nowhere: no argument, no literal variable, only the Secret's key by reference
+	for _, c := range restore.Spec.Template.Spec.InitContainers {
+		for _, v := range c.Env {
+			if strings.HasPrefix(v.Name, "YOINK_RUN_") && (v.Value != "" || v.ValueFrom == nil || v.ValueFrom.SecretKeyRef == nil) {
+				t.Fatalf("%s gets %s otherwise than from the run's Secret: %+v", c.Name, v.Name, v)
+			}
+		}
+		if strings.Contains(strings.Join(append(slices.Clone(c.Command), c.Args...), " "), value) {
+			t.Fatalf("%s's command line holds the value", c.Name)
+		}
 	}
 	e.end("restore", true, runReport(t, externalpoints.RunReport{Copy: e.privateCopy()}))
 	e.move()
@@ -882,11 +893,41 @@ func gunzipped(t *testing.T, b []byte) []byte {
 	return out
 }
 
+// A restore, verify or close step that names a run secret in an argument fails the Restore before any Job: the system's
+// process list and a crash's dump show a process's arguments, so a run secret reaches a tool only through its
+// environment. The failure names the step and the secret.
+func TestARunSecretInAnArgumentFailsBeforeAnyJob(t *testing.T) {
+	for name, change := range map[string]func(spec map[string]any){
+		"restore": func(spec map[string]any) {
+			restore := spec["actions"].(map[string]any)["restore"].([]any)
+			restore[2] = map[string]any{"exec": []any{"cli", "user", "update", "$(copy.id)", "--password=$(run.password)"}}
+		},
+		"verify": func(spec map[string]any) {
+			verify := spec["actions"].(map[string]any)["verify"].([]any)[0].(map[string]any)
+			verify["exec"] = []any{"dump", "--password", "$(run.password)"}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newCopyRestoreEnv(t, api.ModeDrill, func(spec map[string]any) { runSecrets(spec); change(spec) })
+			e.move()
+			e.listed()
+			st := e.move()
+			if name == "verify" {
+				e.end("restore", true, runReport(t, externalpoints.RunReport{Copy: e.privateCopy()}))
+				st = e.move()
+			}
+			if !strings.Contains(st.cause(), "in an argument") || !strings.Contains(st.cause(), name+" step") || !strings.Contains(st.cause(), "$(run.password)") || slices.Contains(e.jobNames(), shortName(restoreUID, "x-"+name)) {
+				t.Fatalf("status: %s %q, Jobs %v", st.Phase, st.cause(), e.jobNames())
+			}
+		})
+	}
+}
+
 // A release step that names a run secret is never given it: the release fails without a Job.
 func TestAReleaseThatNamesARunSecretNeverRuns(t *testing.T) {
 	e := newCopyRestoreEnv(t, api.ModeDrill, func(spec map[string]any) {
 		runSecrets(spec)
-		spec["actions"].(map[string]any)["release"] = []any{map[string]any{"exec": []any{"cli", "instance", "delete", "$(copy.id)", "--password=$(run.password)"}}}
+		spec["actions"].(map[string]any)["release"] = []any{map[string]any{"exec": []any{"cli", "instance", "delete", "$(copy.id)"}, "env": map[string]any{"CLI_PASSWORD": "$(run.password)"}}}
 	})
 	e.move()
 	e.listed()

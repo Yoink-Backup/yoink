@@ -58,10 +58,11 @@ func NewRunSecret() string {
 
 var runPlaceholder = regexp.MustCompile(`\$\(run\.([a-z][a-z0-9]*)\)`)
 
-// NamesRunSecrets are the run secrets a step names as $(run.<name>), sorted.
-func NamesRunSecrets(exec []string, env map[string]string) []string {
+// NamesRunSecrets are the run secrets a step names as $(run.<name>) in its environment, the one place a step reads
+// them, sorted.
+func NamesRunSecrets(env map[string]string) []string {
 	var names []string
-	for _, v := range append(slices.Clone(exec), slices.Collect(maps.Values(env))...) {
+	for _, v := range slices.Collect(maps.Values(env)) {
 		for _, m := range runPlaceholder.FindAllStringSubmatch(v, -1) {
 			names = append(names, m[1])
 		}
@@ -92,8 +93,9 @@ func runSecrets(plan ActionPlan) (map[string]string, error) {
 	return values, nil
 }
 
-// expandRunSecrets fills a step's $(run.<name>) with the values it is given; a name it is not given stays, so the
-// step refuses to start.
+// expandRunSecrets fills a step's $(run.<name>) in its environment with the values it is given. An argument is never
+// filled, since the system's process list shows a process's arguments: one that names a run secret stays, as does a
+// name the step is not given, so the step refuses to start.
 func expandRunSecrets(step StepPlan, values map[string]string) StepPlan {
 	if len(values) == 0 {
 		return step
@@ -106,14 +108,22 @@ func expandRunSecrets(step StepPlan, values map[string]string) StepPlan {
 			return m
 		})
 	}
-	out := StepPlan{Stdout: step.Stdout, ForEach: step.ForEach, Exec: make([]string, len(step.Exec)), Env: map[string]string{}}
-	for i, arg := range step.Exec {
-		out.Exec[i] = expand(arg)
-	}
+	out := StepPlan{Stdout: step.Stdout, ForEach: step.ForEach, Exec: slices.Clone(step.Exec), Env: map[string]string{}}
 	for k, v := range step.Env {
 		out.Env[k] = expand(v)
 	}
 	return out
+}
+
+// ArgumentRunSecret is the first $(run.<name>) a step's arguments name, or "": a run secret reaches a tool only
+// through its environment.
+func ArgumentRunSecret(exec []string) string {
+	for _, arg := range exec {
+		if m := runPlaceholder.FindString(arg); m != "" {
+			return m
+		}
+	}
+	return ""
 }
 
 // toolEnv is the tool's environment: the container's without the run secrets' variables, which only the step's

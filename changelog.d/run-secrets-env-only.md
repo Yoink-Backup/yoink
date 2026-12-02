@@ -1,0 +1,1 @@
+- A run secret reaches a tool only through its environment: the coordinator refuses a procedure whose restore, verify or close step names `$(run.<name>)` in an argument, naming the step and the secret, and the step program never fills one into an argument, which the process list shows.

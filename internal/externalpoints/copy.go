@@ -355,6 +355,9 @@ func writeFiles(files map[string]string, work string) error {
 
 func runAction(ctx context.Context, plan ActionPlan, work string, stdout, stderr io.Writer, secrets []string) error {
 	step, files := plan.StepPlan, plan.Files
+	if m := ArgumentRunSecret(step.Exec); m != "" {
+		return fmt.Errorf("the step names %s in an argument: a run secret reaches a tool only through its environment", m)
+	}
 	replace := false
 	if plan.Action == ActionRestore && plan.Copy != nil {
 		if NamesCopy(step, files) {

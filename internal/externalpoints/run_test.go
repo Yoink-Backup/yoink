@@ -27,6 +27,12 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(f, strings.Join(os.Args[1:], " "))
 		f.Close()
 	}
+	if env := os.Getenv("TOOL_ENV"); env != "" {
+		// what the tool was given as PW, the variable a test hands a value through
+		if err := os.WriteFile(env, []byte(os.Getenv("PW")), 0o600); err != nil {
+			os.Exit(6)
+		}
+	}
 	switch tool := os.Getenv("LIST_TOOL"); {
 	case tool == "fail":
 		fmt.Fprintln(os.Stderr, "the provider refused the key")

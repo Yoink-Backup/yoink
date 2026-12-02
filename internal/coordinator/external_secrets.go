@@ -68,7 +68,7 @@ func (r *Runner) mintRunSecrets(ctx context.Context, run externalRun, restore *u
 func runSecretEnv(uid string, step externalStep) []core.EnvVar {
 	no := false
 	var env []core.EnvVar
-	for _, name := range externalpoints.NamesRunSecrets(step.Exec, step.Env) {
+	for _, name := range externalpoints.NamesRunSecrets(step.Env) {
 		env = append(env, core.EnvVar{Name: externalpoints.RunSecretEnv(name), ValueFrom: &core.EnvVarSource{SecretKeyRef: &core.SecretKeySelector{
 			LocalObjectReference: core.LocalObjectReference{Name: runSecretsName(uid)}, Key: name, Optional: &no}}})
 	}
@@ -78,7 +78,7 @@ func runSecretEnv(uid string, step externalStep) []core.EnvVar {
 // runSecretsKept checks, before a Job whose steps name run secrets, that the Restore's Secret of them still exists:
 // steps that read a value the restore steps set cannot start without it.
 func (r *Runner) runSecretsKept(ctx context.Context, uid string, steps []externalStep) error {
-	if !slices.ContainsFunc(steps, func(s externalStep) bool { return len(externalpoints.NamesRunSecrets(s.Exec, s.Env)) > 0 }) {
+	if !slices.ContainsFunc(steps, func(s externalStep) bool { return len(externalpoints.NamesRunSecrets(s.Env)) > 0 }) {
 		return nil
 	}
 	_, err := r.Kube.CoreV1().Secrets(r.External.Namespace).Get(ctx, runSecretsName(uid), metav1.GetOptions{})
