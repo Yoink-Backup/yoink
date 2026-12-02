@@ -188,7 +188,7 @@ def test_a_restore_test_and_the_running_backup_are_on_the_summary(page: Page, co
 def test_the_tabs_live_in_the_url(page: Page) -> None:
     page.goto(PAYMENTS)
     tabs = page.get_by_role("navigation", name="payments")
-    expect(tabs.get_by_role("link")).to_have_text(["Summary", "Recovery points", "Runs", "Conditions and events"])
+    expect(tabs.get_by_role("link")).to_have_text(["Summary", "Recovery points", "Runs", "Storage", "Conditions and events"])
     expect(tabs.get_by_role("link", name="Summary")).to_have_attribute("aria-current", "page")
     tabs.get_by_role("link", name="Runs").click()
     page.wait_for_url(re.compile(r"\?tab=runs$"))

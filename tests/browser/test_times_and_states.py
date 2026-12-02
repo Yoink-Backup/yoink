@@ -80,7 +80,7 @@ def test_a_running_duration_counts_on_in_its_element_without_reading_the_page(br
 
 
 def test_every_finished_restore_shows_its_outcome_in_the_pill_of_its_tone(page: Page) -> None:
-    page.goto("/clusters/east/namespaces/shop/datasets/orders")
+    page.goto("/clusters/east/namespaces/shop/datasets/orders?show=all")
     outcomes = page.locator("#finished-restores td[data-label=Outcome] .badge")
     expect(outcomes).to_have_count(4)
     tones = {(badge.text_content(), (badge.get_attribute("class") or "").split()[-1]) for badge in outcomes.all()}
@@ -99,7 +99,7 @@ def test_a_pill_on_a_banner_stands_out_from_it(page: Page) -> None:
 
 
 def test_a_time_a_week_away_shows_its_date_once(page: Page) -> None:
-    page.goto("/clusters/east/namespaces/shop/datasets/orders")
+    page.goto("/clusters/east/namespaces/shop/datasets/orders?show=all")
     row = page.locator("#finished-restores tbody tr", has_text="orders-test-20261120t1000z")
     expect(row.locator("time[data-dated]")).to_have_text(re.compile(r"^\d{1,2} [A-Z][a-z]{2} \d{4}$"))
     expect(row.locator(".at")).to_be_hidden()

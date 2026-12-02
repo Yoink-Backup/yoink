@@ -490,3 +490,14 @@ button:disabled { cursor: not-allowed; opacity: .55; filter: none; }
 .filter-row .grow { flex: 1 1 14rem; }
 .filter-row .grow input { width: 100%; }
 
+
+/* An object's page at a glance: its few facts in one row under its state, each a link to its details. */
+.glance { margin: 0 0 1rem; }
+/* a row that wraps lets its last facts grow to fill it, so no cell is left empty */
+.glance dl { display: flex; flex-wrap: wrap; gap: 1px; margin: 0; background: var(--line); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.glance dl > div { flex: 1 1 10.5rem; background: var(--surface); padding: .55rem .8rem; min-width: 0; }
+.glance dt { font-size: .6875rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.glance dd { margin: .15rem 0 0; overflow-wrap: anywhere; }
+.glance dd small { color: var(--muted); }
+@media (max-width: 859.98px) { .glance dl > div { flex-basis: 40%; } }
+.show-more { font-size: .875rem; color: var(--muted); margin: .5rem 0 0; }

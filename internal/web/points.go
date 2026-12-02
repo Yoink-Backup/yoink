@@ -120,6 +120,40 @@ type copyView struct {
 	Unplanned bool
 }
 
+// CopiesAtAGlance is the point's copies in one pill: how many of them are complete, red when one is missing or lacks
+// parts, grey while some were not checked.
+func (p pointView) CopiesAtAGlance() pill {
+	copies := p.Copies()
+	complete, tone := 0, "ok"
+	for _, c := range copies {
+		switch c.Tone {
+		case "ok":
+			complete++
+		case "fail":
+			tone = "fail"
+		default:
+			if tone == "ok" {
+				tone = "off"
+			}
+		}
+	}
+	if len(copies) == 0 {
+		return pill{Tone: "fail", Word: "None found"}
+	}
+	return pill{Tone: tone, Word: fmt.Sprintf("%d of %d complete", complete, len(copies))}
+}
+
+// SoonestLockEnd is when the first of the point's copies' locks ends, nil when no lock was read.
+func (p pointView) SoonestLockEnd() *metav1.Time {
+	var soonest *metav1.Time
+	for _, c := range p.Spec.Copies {
+		if c.LockedUntil != nil && (soonest == nil || c.LockedUntil.Before(soonest)) {
+			soonest = c.LockedUntil
+		}
+	}
+	return soonest
+}
+
 // Copies are the point's copies by site, in words: each copy found, and each site the plan names where none is, as
 // missing.
 func (p pointView) Copies() []copyView {
