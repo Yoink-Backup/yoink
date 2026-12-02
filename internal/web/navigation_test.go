@@ -165,6 +165,19 @@ func TestAFollowedLogCutsLongLinesAndKeepsGoing(t *testing.T) {
 	}
 }
 
+func TestFollowedLogKeepsAllNewLinesWithinOneSecond(t *testing.T) {
+	const cursor = "2026-11-28T10:00:02Z"
+	const first = "2026-11-28T10:00:02.1Z first"
+	const second = "2026-11-28T10:00:02.1Z second"
+	const third = "2026-11-28T10:00:02.100001Z third"
+	input := cursor + " already shown\n" + first + "\n" + second + "\n" + third + "\n"
+	var sent []string
+	last := relayLines(strings.NewReader(input), cursor, func(line string) { sent = append(sent, line) })
+	if strings.Join(sent, "\n") != strings.Join([]string{first, second, third}, "\n") || last != "2026-11-28T10:00:02.100001Z" {
+		t.Fatalf("sent %q, last %q", sent, last)
+	}
+}
+
 func TestALineTheStreamBreaksInIsLeftForTheNextFollow(t *testing.T) {
 	var sent []string
 	last := relayLines(strings.NewReader("2026-11-28T10:00:02Z whole\n2026-11-28T10:00:03Z cut sh"), "", func(line string) { sent = append(sent, line) })

@@ -1,0 +1,1 @@
+- Show every new Pod log line in a live run view when lines share a timestamp or their fractional seconds use different precision.
