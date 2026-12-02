@@ -1,0 +1,1 @@
+- The Data sets table now shows and announces the actual sort direction for Last backup, Newest point and Stored.
