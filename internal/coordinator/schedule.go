@@ -43,6 +43,9 @@ type Scheduler struct {
 	// Refused serves yoink_restore_test_refused: 1 for each DataSet whose scheduled restore test the cluster refused
 	// in the last pass (labels namespace and data_set), for its alert; nil serves none.
 	Refused *metrics.Family
+	// UnknownTier serves yoink_external_tier_unknown: 1 for each External DataSet whose store names a tier that does
+	// not exist (labels namespace and data_set); nil serves none.
+	UnknownTier *metrics.Family
 	// CaptureRefused says why the platform refuses a new capture of a data set now, "" when it does not
 	// (Storage.CaptureRefused): an exceeded quota whose enforcement is Refuse. nil refuses none.
 	CaptureRefused func(namespace, name string) string
@@ -110,6 +113,7 @@ func (s *Scheduler) Pass(ctx context.Context) error {
 	active := map[string]string{}
 	exists := map[string]bool{}
 	refused, refusedLabels := map[string]float64{}, map[string]map[string]string{}
+	unknown, unknownLabels := map[string]float64{}, map[string]map[string]string{}
 	for _, b := range runs.Items {
 		exists[b.GetNamespace()+"/"+b.GetName()] = true
 		var spec runSpec
@@ -138,9 +142,18 @@ func (s *Scheduler) Pass(ctx context.Context) error {
 			continue
 		}
 		if reg.Points == api.PointsExternal && ds.GetLabels()[LabelExternalPolicy] != "" && api.Decode(ds.Object, &reg, "spec") == nil {
-			// the points someone else makes are tested on the rules of the tier their store is registered with; a
-			// store without one, opted out on purpose, is observed only
-			name := storeTiers[storeKey(ds.GetNamespace(), reg.SubjectRef)]
+			// the points someone else makes are tested on the rules of the tier their store is registered with, else of
+			// the tier the store names (ExternalPointPolicy tierAnnotation); a store without either is observed only
+			name, registered := storeTiers[storeKey(ds.GetNamespace(), reg.SubjectRef)]
+			if !registered {
+				name = ds.GetAnnotations()[AnnotationExternalTier]
+				_, known := tiers[name]
+				if name != "" && !known {
+					key := ds.GetNamespace() + "/" + ds.GetName()
+					unknown[key], unknownLabels[key] = 1, map[string]string{"namespace": ds.GetNamespace(), "data_set": ds.GetName()}
+				}
+				errs = append(errs, s.tierKnown(ctx, &ds, name, name == "" || known))
+			}
 			rules := tiers[name].ExternalPoints.RestoreTests
 			next := api.ScheduleStatus{}
 			if len(rules) > 0 {
@@ -199,6 +212,9 @@ func (s *Scheduler) Pass(ctx context.Context) error {
 	}
 	if s.Refused != nil {
 		s.Refused.Replace(refused, refusedLabels)
+	}
+	if s.UnknownTier != nil {
+		s.UnknownTier.Replace(unknown, unknownLabels)
 	}
 	return errors.Join(errs...)
 }
@@ -297,6 +313,31 @@ func sameSlot(a, b *api.BlockedSlot) bool {
 }
 
 // storeKey names a store within its DataSets' namespace.
+// AnnotationExternalTier is, on an External DataSet, the tier its store names, as enrollment read it off the store
+// (ExternalPointPolicy tierAnnotation): the tier whose rules test the points when no Sealed DataSet registers the store.
+var AnnotationExternalTier = api.Key("external-tier")
+
+// ConditionTierKnown is the External DataSet's condition that is False while its store names a tier that does not
+// exist: its points are then observed only, never tested on a tier it does not have.
+const ConditionTierKnown = "TierKnown"
+
+// tierKnown records whether the tier an External DataSet's store names exists. A data set that never named an unknown
+// one carries no condition.
+func (s *Scheduler) tierKnown(ctx context.Context, ds *unstructured.Unstructured, tier string, known bool) error {
+	want := map[string]any{"type": ConditionTierKnown, "status": "True", "reason": "TierKnown", "observedGeneration": ds.GetGeneration(),
+		"message": "The tier the store names exists, or the store names none."}
+	if !known {
+		want["status"], want["reason"] = "False", "UnknownTier"
+		want["message"] = fmt.Sprintf("The store names the tier %q, which does not exist: its points are observed only and not tested.", tier)
+	} else if existing, _, _ := unstructured.NestedSlice(ds.Object, "status", "conditions"); !slices.ContainsFunc(existing, func(c any) bool {
+		m, ok := c.(map[string]any)
+		return ok && m["type"] == ConditionTierKnown
+	}) {
+		return nil
+	}
+	return setDataSetCondition(ctx, s.Platform, ds, want, s.Now())
+}
+
 func storeKey(namespace string, s api.StoreRef) string {
 	return namespace + "|" + s.APIVersion + "|" + s.Kind + "|" + s.Name
 }

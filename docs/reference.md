@@ -1217,6 +1217,7 @@ spec:
       resourceIDPattern: '^[a-z0-9-]+/(.+)$'   # optional: the one group is the resource, as the points name it
       notOwnerWhen: {path: spec.observeOnly, equals: "true"}   # a store that only reads another's database
   dataSetName: {suffix: -snapshots}
+  tierAnnotation: yoink-backup.org/tier   # optional: the store's annotation that names its tier; a subject may name its own
 ```
 
 | Part | What it does |
@@ -1460,8 +1461,15 @@ spec:
 
 The scheduler creates one drill per rule and slot for each External DataSet whose store a Sealed DataSet registers
 with that tier, of the DataSet's `status.external.newestPoint`, and records the next one in the DataSet's
-`status.nextRestoreTest`. A store without a tier, such as one opted out on purpose, gets no restore tests: its
-external points stay observed only. The tier's own `restoreTests` never apply to external points. For a copy that
+`status.nextRestoreTest`. A store that no Sealed DataSet registers, such as one whose own data the platform does not
+back up, may name its tier itself: the policy's `tierAnnotation` (or a subject's own, which stands before it) names
+the store's annotation, such as `yoink-backup.org/tier`. Enrollment copies its value onto the External DataSet as
+the annotation `yoink-backup.org/external-tier` and follows it when it changes, and the scheduler tests the points on
+that tier's rules. The tier of a Sealed registration always wins over the annotation. A store without a tier, such as
+one opted out on purpose, gets no restore tests: its external points stay observed only. A tier the annotation names
+that no BackupTier declares tests nothing either: the DataSet's condition `TierKnown` turns False with reason
+`UnknownTier`, `yoink_external_tier_unknown{namespace, data_set}` is 1 and the chart's `YoinkExternalTierUnknown`
+warns. The tier's own `restoreTests` never apply to external points. For a copy that
 stays, request a Restore with `mode: beside` and a reason.
 
 The record says `isolation: provider`, since the platform's isolation check cannot run inside a copy its maker
