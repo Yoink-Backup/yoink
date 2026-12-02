@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -35,6 +37,8 @@ const (
 	ActionRelease = "release"
 	// ActionClose closes the public access of a copy that is kept.
 	ActionClose = "close"
+	// ActionInspect reads, right before a step that acts on the copy, the object its ID names at the maker's.
+	ActionInspect = "inspect"
 )
 
 // CopyMapping is a procedure's spec.externalPoints.copy: where a restore step's output names the copy it made, and
@@ -47,6 +51,16 @@ type CopyMapping struct {
 	Name string `json:"name"`
 	// State is where a later restore step's output holds the finished copy.
 	State *CopyStateMapping `json:"state,omitempty"`
+	// Inspect is where the inspect step's output names the object it read by the copy's ID.
+	Inspect *InspectMapping `json:"inspect,omitempty"`
+}
+
+// InspectMapping says where the inspect step's file names the object the step read at the points' maker by the copy's
+// ID: that object's ID and the name it was made under.
+type InspectMapping struct {
+	From string `json:"from"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // CopyStateMapping says where a file of the restore action holds the finished copy: the values the verify and release
@@ -123,6 +137,11 @@ type ActionPlan struct {
 	// CopyName is the name the coordinator gave the copy, CopyID the ID a release names.
 	CopyName string `json:"copyName,omitempty"`
 	CopyID   string `json:"copyID,omitempty"`
+	// Inspect is an inspect step's mapping of its file; Guards and GuardsAction name the step it runs right before
+	// and that step's action.
+	Inspect      *InspectMapping `json:"inspect,omitempty"`
+	Guards       string          `json:"guards,omitempty"`
+	GuardsAction string          `json:"guardsAction,omitempty"`
 }
 
 // ReportPlan is what the last container of an action's Job reports from: a restore's from the copy's mapping, a
@@ -139,7 +158,16 @@ type ReportPlan struct {
 const (
 	failedFile = ".yoink/failed.json"
 	timesFile  = ".yoink/times.json"
+	// guardFile is what the inspect step showed for the one step right after it; that step uses it up.
+	guardFile = ".yoink/guard.json"
 )
+
+// guardVerdict is what an inspect step found at the points' maker: the step it ran for, and the copy it showed there.
+type guardVerdict struct {
+	Step string `json:"step"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
 
 type copyTimes struct {
 	Created      time.Time `json:"created,omitzero"`
@@ -148,16 +176,31 @@ type copyTimes struct {
 
 var placeholder = regexp.MustCompile(`\$\(([^)]*)\)`)
 
-// RunAction runs one step of a restore, verify or release action in the tool's own image.
+// copyValue is a value of the copy a restore step reads from the restore steps' files: $(copy.id) or
+// $(copy.outputs.<name>).
+var copyValue = regexp.MustCompile(`\$\(copy\.(id|outputs\.[A-Za-z0-9_-]+)\)`)
+
+// NamesCopy reports whether a restore step names a value of the copy, so that an inspect must show the copy right
+// before it.
+func NamesCopy(step StepPlan) bool {
+	return slices.ContainsFunc(step.Exec, copyValue.MatchString) || slices.ContainsFunc(slices.Collect(maps.Values(step.Env)), copyValue.MatchString)
+}
+
+// RunAction runs one step of a restore, verify, release, close or inspect action in the tool's own image.
 //
 // A release or close step starts only for a copy: without the copy's ID or its prefixed name it refuses, whatever its
-// command names. A restore step that fails ends its container without an error and keeps the steps after it from running, so
+// command names. It and a restore step that names a value of the copy start their tool only right after an inspect
+// step showed, at the points' maker, the object of the copy's ID under this run's name of the copy; each such step uses
+// up that inspect's result. A restore step that fails ends its container without an error and keeps the steps after it from running, so
 // the Job's last container still reports the copy made so far, which must be released; a verify or release step that
 // fails is its container's failure. A step that still names a value nobody gave it never starts its tool.
 func RunAction(ctx context.Context, plan ActionPlan, work string, stdout, stderr io.Writer, now func() time.Time) error {
-	soft := plan.Action == ActionRestore
+	soft := plan.Action == ActionRestore || (plan.Action == ActionInspect && plan.GuardsAction == ActionRestore)
 	if plan.Action == ActionRelease || plan.Action == ActionClose {
 		if err := CheckCopy(Copy{ID: plan.CopyID, Name: plan.CopyName}, plan.CopyName); err != nil {
+			return fmt.Errorf("the %s step refuses to start: %w", plan.Action, err)
+		}
+		if err := takeVerdict(work, plan.Step, plan.CopyID, plan.CopyName); err != nil {
 			return fmt.Errorf("the %s step refuses to start: %w", plan.Action, err)
 		}
 	}
@@ -168,7 +211,12 @@ func RunAction(ctx context.Context, plan ActionPlan, work string, stdout, stderr
 		}
 	}
 	started := now()
-	err := runAction(ctx, plan, work, stdout, stderr)
+	var err error
+	if plan.Action == ActionInspect {
+		err = inspect(ctx, plan, work, stderr)
+	} else {
+		err = runAction(ctx, plan, work, stdout, stderr)
+	}
 	if !soft {
 		return err
 	}
@@ -176,7 +224,7 @@ func RunAction(ctx context.Context, plan ActionPlan, work string, stdout, stderr
 		fmt.Fprintln(stderr, err)
 		return writeState(work, failedFile, StepFailure{Step: plan.Step, Message: err.Error()})
 	}
-	if plan.Copy == nil {
+	if plan.Copy == nil || plan.Action == ActionInspect {
 		return nil
 	}
 	// what the steps so far show of the copy decides its times; a copy that does not read yet is the report's to say
@@ -201,30 +249,29 @@ func RunAction(ctx context.Context, plan ActionPlan, work string, stdout, stderr
 
 func runAction(ctx context.Context, plan ActionPlan, work string, stdout, stderr io.Writer) error {
 	step := plan.StepPlan
+	replace := false
 	if plan.Action == ActionRestore && plan.Copy != nil {
-		// $(copy.id) is known once the step that makes the copy wrote its file
-		id := func() (string, error) {
+		if NamesCopy(step) {
+			// the copy's values are known once the step that makes the copy wrote its file, and read as the restore
+			// steps' files stand right before this step
 			c, err := readCopy(*plan.Copy, plan.CopyName, work)
 			if err != nil {
-				return "", err
+				return err
 			}
 			if c == nil {
-				return "", fmt.Errorf("$(copy.id) is read before a restore step wrote %s", plan.Copy.From)
+				return fmt.Errorf("the step names the copy before a restore step wrote %s", plan.Copy.From)
 			}
-			return c.ID, nil
-		}
-		var err error
-		step.Exec = make([]string, len(plan.Exec))
-		for i, arg := range plan.Exec {
-			if step.Exec[i], err = expandCopyID(arg, id); err != nil {
+			if step, err = expandCopy(step, *c); err != nil {
+				return err
+			}
+			if err := takeVerdict(work, plan.Step, c.ID, plan.CopyName); err != nil {
 				return err
 			}
 		}
-		step.Env = map[string]string{}
-		for k, v := range plan.Env {
-			if step.Env[k], err = expandCopyID(v, id); err != nil {
-				return err
-			}
+		// the file of the copy's state may be written again, so that a later step reads the copy as it is then; the
+		// file that names the copy is written once
+		if st := plan.Copy.State; st != nil && step.Stdout != "" && sameFile(step.Stdout, st.From) && !sameFile(st.From, plan.Copy.From) {
+			replace = true
 		}
 	}
 	for _, v := range step.Exec {
@@ -242,22 +289,127 @@ func runAction(ctx context.Context, plan ActionPlan, work string, stdout, stderr
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(plan.TimeoutSeconds)*time.Second)
 		defer cancel()
 	}
-	err := runTool(ctx, step, work, stdout, stderr)
+	err := runTool(ctx, step, work, stdout, stderr, replace)
 	if err != nil && ctx.Err() == context.DeadlineExceeded && plan.TimeoutSeconds > 0 {
 		return fmt.Errorf("%s was ended after its %d seconds", step.Exec[0], plan.TimeoutSeconds)
 	}
 	return err
 }
 
-func expandCopyID(value string, id func() (string, error)) (string, error) {
-	if !strings.Contains(value, "$(copy.id)") {
-		return value, nil
+// sameFile reports whether two names, under /work or not, are one file of the work directory.
+func sameFile(a, b string) bool {
+	x, errA := workFile(a)
+	y, errB := workFile(b)
+	return errA == nil && errB == nil && x == y
+}
+
+// expandCopy fills a step's $(copy.id) and $(copy.outputs.<name>) from the copy; an output the copy does not hold
+// (yet) refuses the step.
+func expandCopy(step StepPlan, c Copy) (StepPlan, error) {
+	var missing string
+	expand := func(v string) string {
+		return copyValue.ReplaceAllStringFunc(v, func(m string) string {
+			name := copyValue.FindStringSubmatch(m)[1]
+			if name == "id" {
+				return c.ID
+			}
+			out, ok := c.Outputs[strings.TrimPrefix(name, "outputs.")]
+			if !ok && missing == "" {
+				missing = m
+			}
+			return out
+		})
 	}
-	v, err := id()
+	out := StepPlan{Stdout: step.Stdout, Exec: make([]string, len(step.Exec)), Env: map[string]string{}}
+	for i, arg := range step.Exec {
+		out.Exec[i] = expand(arg)
+	}
+	for k, v := range step.Env {
+		out.Env[k] = expand(v)
+	}
+	if missing != "" {
+		return out, fmt.Errorf("the step names %s, which the copy's state file does not hold (yet)", missing)
+	}
+	return out, nil
+}
+
+// inspect runs the inspect step for the step right after it: it reads, with the copy's ID, the object that ID names
+// at the points' maker, and records that object for the next step only when it is this run's copy, by ID and by the
+// name the coordinator gave it. The ID is the one the release names, or the one the restore steps' file of the copy
+// holds.
+func inspect(ctx context.Context, plan ActionPlan, work string, stderr io.Writer) error {
+	m := plan.Inspect
+	if m == nil || plan.Guards == "" {
+		return errors.New("the inspect step names no file of the object it reads, or no step it runs for")
+	}
+	id := plan.CopyID
+	if id == "" && plan.Copy != nil {
+		c, err := readCopy(*plan.Copy, plan.CopyName, work)
+		if err != nil {
+			return err
+		}
+		if c == nil {
+			return fmt.Errorf("the inspect before %s runs before a restore step wrote %s", plan.Guards, plan.Copy.From)
+		}
+		id = c.ID
+	}
+	if err := CheckCopy(Copy{ID: id, Name: plan.CopyName}, plan.CopyName); err != nil {
+		return fmt.Errorf("the inspect before %s: %w", plan.Guards, err)
+	}
+	// what an earlier inspect left is never this one's
+	file, err := workFile(m.From)
 	if err != nil {
-		return "", err
+		return err
 	}
-	return strings.ReplaceAll(value, "$(copy.id)", v), nil
+	for _, name := range []string{guardFile, file} {
+		if err := os.Remove(filepath.Join(work, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	step := plan.StepPlan
+	step.Env = maps.Clone(step.Env)
+	step.Exec = slices.Clone(step.Exec)
+	for i, arg := range step.Exec {
+		step.Exec[i] = strings.ReplaceAll(arg, "$(copy.id)", id)
+	}
+	for k, v := range step.Env {
+		step.Env[k] = strings.ReplaceAll(v, "$(copy.id)", id)
+	}
+	if !sameFile(step.Stdout, m.From) {
+		return fmt.Errorf("the inspect step writes %q, not the file %s that externalPoints.copy.inspect reads", step.Stdout, m.From)
+	}
+	inspectPlan := plan
+	inspectPlan.Action, inspectPlan.StepPlan = ActionVerify, step // runs as a plain step: nothing of a restore's copy
+	if err := runAction(ctx, inspectPlan, work, io.Discard, stderr); err != nil {
+		return err
+	}
+	doc, err := document(work, m.From)
+	if err != nil {
+		return err
+	}
+	if doc == nil {
+		return fmt.Errorf("the inspect step wrote no %s", m.From)
+	}
+	gotID, _ := text(doc, m.ID, false)
+	gotName, _ := text(doc, m.Name, false)
+	if gotID != id || gotName != plan.CopyName {
+		return fmt.Errorf("the object the inspect read by the copy's ID %s is %q (%q), not this run's copy %s: %s does not run", id, gotName, gotID, plan.CopyName, plan.Guards)
+	}
+	return writeState(work, guardFile, guardVerdict{Step: plan.Guards, ID: id, Name: plan.CopyName})
+}
+
+// takeVerdict uses up what the inspect right before a step showed: the step runs only when that inspect ran for it
+// and showed the copy of this ID under this run's name.
+func takeVerdict(work, step, id, name string) error {
+	var v guardVerdict
+	found := readOwn(work, guardFile, &v)
+	if err := os.Remove(filepath.Join(work, guardFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if !found || v.Step != step || v.ID != id || v.Name != name {
+		return fmt.Errorf("no inspect right before %s showed this run's copy %s (%s) at the points' maker, so its tool does not start", step, name, id)
+	}
+	return nil
 }
 
 // readCopy reads the copy from the restore steps' files; nil before a step wrote the mapping's file. A copy without

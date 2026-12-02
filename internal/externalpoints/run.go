@@ -33,12 +33,13 @@ func RunStep(ctx context.Context, plan StepPlan, work string, stderr io.Writer) 
 	if plan.Stdout == "" {
 		return errors.New("the list step names no file for its output")
 	}
-	return runTool(ctx, plan, work, io.Discard, stderr)
+	return runTool(ctx, plan, work, io.Discard, stderr, false)
 }
 
 // runTool runs a step's tool. Its standard output becomes the plan's file under work, whole and only when the tool
-// succeeded, never replacing a file; without a file it goes to stdout. The tool's standard error goes to stderr.
-func runTool(ctx context.Context, plan StepPlan, work string, stdout, stderr io.Writer) error {
+// succeeded, replacing a file only when replace says so; without a file it goes to stdout. The tool's standard error
+// goes to stderr.
+func runTool(ctx context.Context, plan StepPlan, work string, stdout, stderr io.Writer, replace bool) error {
 	if len(plan.Exec) == 0 || plan.Exec[0] == "" {
 		return errors.New("the step names no command")
 	}
@@ -60,7 +61,7 @@ func runTool(ctx context.Context, plan StepPlan, work string, stdout, stderr io.
 		return err
 	}
 	target := filepath.Join(work, name)
-	if _, err := os.Lstat(target); err == nil {
+	if _, err := os.Lstat(target); err == nil && !replace {
 		return fmt.Errorf("%s exists already", plan.Stdout)
 	}
 	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {

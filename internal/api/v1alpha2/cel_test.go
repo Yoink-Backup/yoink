@@ -355,6 +355,7 @@ spec:
       id: id
       name: name
       state: {from: ready.json, outputs: {host: endpoints.0.ip}, public: {items: endpoints, path: load_balancer}}
+      inspect: {from: inspected.json, id: id, name: name}
     verifyBinding: {grantRef: database-reader, configRef: database-env}
 `
 	const actions = `  actions:
@@ -366,15 +367,26 @@ spec:
       - {bind: store, runtimeRef: {kind: ClusterBackupRuntime, name: database}, exec: [dump, --file, /dev/null], env: {HOST: "$(copy.outputs.host)"}}
     release:
       - {exec: [cli, instance, delete, "$(copy.id)"]}
+    inspect:
+      - {exec: [cli, instance, get, "$(copy.id)"], stdout: {file: /work/inspected.json}}
 `
 	const closing = `    close:
       - {exec: [cli, endpoint, delete, "$(copy.id)"]}
       - {exec: [cli, instance, get, "$(copy.id)"], stdout: {file: /work/ready.json}}
 `
 	for name, c := range map[string]struct{ spec, refused string }{
-		"restore, verify and release": {mapping + actions, ""},
-		"a restore without a release": {mapping + strings.Split(actions, "    release:")[0], "names the copy it makes"},
-		"a restore without a copy":    {strings.Split(mapping, "    copy:")[0] + actions, "names the copy it makes"},
+		"restore, verify and release":  {mapping + actions, ""},
+		"a restore without a release":  {mapping + strings.Split(actions, "    release:")[0], "names the copy it makes"},
+		"a restore without an inspect": {mapping + strings.Split(actions, "    inspect:")[0], "inspect action"},
+		"a copy without an inspect":    {strings.Replace(mapping, "      inspect: {from: inspected.json, id: id, name: name}\n", "", 1) + actions, "inspect action"},
+		"an inspect of another file":   {mapping + strings.Replace(actions, "/work/inspected.json", "/work/other.json", 1), "The inspect step writes the file"},
+		"a restore step that writes the inspect's file": {strings.Replace(mapping, "from: inspected.json", "from: ready.json", 1) +
+			strings.Replace(actions, "/work/inspected.json", "/work/ready.json", 1), "The inspect step writes the file"},
+		"an inspect without a restore": {strings.Split(mapping, "    copy:")[0] + `  actions:
+    list: [{exec: [cli, snapshot, list], stdout: {file: /work/snapshots.json}}]
+    inspect: [{exec: [cli, instance, get, "$(copy.id)"], stdout: {file: /work/inspected.json}}]
+`, "inspect action"},
+		"a restore without a copy": {strings.Split(mapping, "    copy:")[0] + actions, "names the copy it makes"},
 		"a release without a restore": {strings.Split(mapping, "    copy:")[0] + `  actions:
     list: [{exec: [cli, snapshot, list], stdout: {file: /work/snapshots.json}}]
     release: [{exec: [cli, instance, delete, "$(copy.id)"]}]
@@ -422,6 +434,9 @@ spec:
 	}
 	if got := validate(t, v, s, strings.Replace(sealed, "    release: [{exec: [release]}]", "    close: [{exec: [close]}]", 1)); !strings.Contains(got, "neither a list action") {
 		t.Fatalf("a Sealed procedure with a close action: %q", got)
+	}
+	if got := validate(t, v, s, strings.Replace(sealed, "    release: [{exec: [release]}]", "    inspect: [{exec: [inspect], stdout: {file: /work/i.json}}]", 1)); !strings.Contains(got, "neither a list action") {
+		t.Fatalf("a Sealed procedure with an inspect action: %q", got)
 	}
 }
 

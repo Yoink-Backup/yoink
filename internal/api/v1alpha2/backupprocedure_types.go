@@ -71,7 +71,7 @@ type ClusterBackupProcedureList struct {
 // +kubebuilder:validation:XValidation:rule=`!has(self.artifacts) || self.artifacts.all(k, self.artifacts[k].type != 'versionedObjectSet' || (has(self.inputTypes) && has(self.artifacts[k].source) && self.artifacts[k].source in self.inputTypes))`,message=`A versioned object set must name a declared input.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.beside) || (has(self.actions.into) && has(self.intoBindings))`,message=`A procedure that restores beside declares the into steps and into bindings that write into the new store.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.chain) || (has(self.actions.capture) && self.actions.capture.exists(s, has(s.outputs) && self.chain.from in s.outputs) && self.actions.capture.exists(s, has(s.outputs) && self.chain.to in s.outputs))`,message=`A chain names two outputs of the capture steps.`
-// +kubebuilder:validation:XValidation:rule=`(has(self.points) && self.points == 'External') || (has(self.actions.capture) && has(self.actions.restore) && has(self.actions.verify) && has(self.artifacts) && has(self.targetProfileRef) && !has(self.actions.list) && !has(self.actions.release) && !has(self.actions.close) && !has(self.externalPoints))`,message=`A procedure of Sealed points declares capture, restore and verify actions, artifacts and a target profile, and neither a list action, a release or close action nor externalPoints.`
+// +kubebuilder:validation:XValidation:rule=`(has(self.points) && self.points == 'External') || (has(self.actions.capture) && has(self.actions.restore) && has(self.actions.verify) && has(self.artifacts) && has(self.targetProfileRef) && !has(self.actions.list) && !has(self.actions.release) && !has(self.actions.close) && !has(self.actions.inspect) && !has(self.externalPoints))`,message=`A procedure of Sealed points declares capture, restore and verify actions, artifacts and a target profile, and neither a list action, a release, close or inspect action nor externalPoints.`
 // +kubebuilder:validation:XValidation:rule=`!(has(self.points) && self.points == 'External') || (has(self.actions.list) && has(self.externalPoints) && !has(self.actions.capture) && !has(self.actions.prepare) && !has(self.actions.into) && !has(self.actions.extra) && !has(self.artifacts) && !has(self.captureBindings) && !has(self.chain) && !has(self.compression) && !has(self.beside) && !has(self.into) && !has(self.replaces))`,message=`A procedure of External points declares a list action and externalPoints, and nothing of a capture: someone else makes its points.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.externalPoints) || (self.actions.list.exists(s, s.stdout.file == '/work/' + self.externalPoints.points.from) && (!has(self.externalPoints.schedule) || self.actions.list.exists(s, s.stdout.file == '/work/' + self.externalPoints.schedule.from)))`,message=`externalPoints reads files that a list step writes.`
 // +kubebuilder:validation:XValidation:rule=`!(has(self.points) && self.points == 'External') || ((has(self.actions.restore) == has(self.actions.release)) && (has(self.actions.restore) == has(self.externalPoints.copy)) && (!has(self.actions.verify) || has(self.actions.restore)) && (!has(self.actions.close) || has(self.actions.restore)))`,message=`A procedure of External points that restores names the copy it makes (externalPoints.copy) and declares the release action that removes it; verify, release and close come only with a restore.`
@@ -79,6 +79,8 @@ type ClusterBackupProcedureList struct {
 // +kubebuilder:validation:XValidation:rule=`!(has(self.points) && self.points == 'External') || ((!has(self.actions.restore) || self.actions.restore.all(s, !has(s.bind) && !has(s.failures) && !has(s.materialize) && !has(s.stdin) && !has(s.seedFromImage) && (!has(s.stdout) || has(s.stdout.file)))) && (!has(self.actions.verify) || self.actions.verify.all(s, !has(s.failures) && !has(s.stdin) && !has(s.seedFromImage) && (!has(s.stdout) || has(s.stdout.file)))))`,message=`The restore and verify steps of a procedure of External points are commands of the tool's own image: exec, env, resources, runtimeRef, a file of /work for the output and writablePaths.`
 // +kubebuilder:validation:XValidation:rule=`!(has(self.points) && self.points == 'External') || !has(self.actions.verify) || self.actions.verify.all(s, !has(s.bind) || (s.bind == 'store' && has(self.externalPoints.verifyBinding)))`,message=`A verify step of a procedure of External points binds the store alone, with the grant and format externalPoints.verifyBinding names.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.actions.close) || (has(self.externalPoints) && has(self.externalPoints.copy) && has(self.externalPoints.copy.state) && has(self.externalPoints.copy.state.public) && self.actions.close.exists(s, has(s.stdout) && s.stdout.file == '/work/' + self.externalPoints.copy.state.from))`,message=`A close action writes the file of externalPoints.copy.state again, whose public condition then shows whether the copy is still reachable publicly.`
+// +kubebuilder:validation:XValidation:rule=`!(has(self.points) && self.points == 'External') || (has(self.actions.restore) == has(self.actions.inspect) && (!has(self.actions.restore) || (has(self.externalPoints.copy) && has(self.externalPoints.copy.inspect))))`,message=`A procedure of External points that restores declares the inspect action, one step that reads the copy by $(copy.id), and externalPoints.copy.inspect, where its output names that object; an inspect action comes only with a restore.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.actions.inspect) || !has(self.externalPoints) || !has(self.externalPoints.copy) || !has(self.externalPoints.copy.inspect) || (self.actions.inspect.all(s, s.stdout.file == '/work/' + self.externalPoints.copy.inspect.from) && self.externalPoints.copy.inspect.from != self.externalPoints.copy.from && (!has(self.externalPoints.copy.state) || self.externalPoints.copy.inspect.from != self.externalPoints.copy.state.from) && (!has(self.actions.restore) || self.actions.restore.all(s, !has(s.stdout) || !has(s.stdout.file) || s.stdout.file != '/work/' + self.externalPoints.copy.inspect.from)) && (!has(self.actions.close) || self.actions.close.all(s, !has(s.stdout) || s.stdout.file != '/work/' + self.externalPoints.copy.inspect.from)))`,message=`The inspect step writes the file externalPoints.copy.inspect reads, and no other step writes it.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.externalPoints) || !has(self.externalPoints.copies) || self.actions.list.exists(s, s.stdout.file == '/work/' + self.externalPoints.copies.from)`,message=`externalPoints.copies reads a file that a list step writes.`
 // +kubebuilder:validation:XValidation:rule=`(has(self.points) ? self.points : 'Sealed') == (has(oldSelf.points) ? oldSelf.points : 'Sealed')`,message=`A procedure's points stay Sealed or External: declare another procedure instead.`
 type BackupProcedureSpec struct {
@@ -273,6 +275,24 @@ type ProcedureExternalPointsCopy struct {
 	// Where a later restore step's output holds the finished copy.
 	// +optional
 	State *ProcedureExternalPointsCopyState `json:"state,omitempty"`
+	// Where the inspect step's output names the object it read by the copy's ID: required for a procedure that
+	// restores. The platform compares that object's ID and name with this run's copy right before every step that acts
+	// on the copy.
+	// +optional
+	Inspect *ProcedureExternalPointsCopyInspect `json:"inspect,omitempty"`
+}
+
+// ProcedureExternalPointsCopyInspect is where the inspect step's output names the object it read.
+type ProcedureExternalPointsCopyInspect struct {
+	// The file the inspect step writes; no other step writes it.
+	// +required
+	From ExternalPointsFile `json:"from,omitempty"`
+	// The object's ID at its maker's, which must be the copy's ID.
+	// +required
+	ID ExternalPointsPath `json:"id,omitempty"`
+	// The name the object was made under, which must be this run's $(copy.name).
+	// +required
+	Name ExternalPointsPath `json:"name,omitempty"`
 }
 
 // ProcedureExternalPointsCopies is where a list step's file holds the copies that restores of external points made.
@@ -298,11 +318,14 @@ type ProcedureExternalPointsCopies struct {
 
 // ProcedureExternalPointsCopyState is where a restore step's output holds the finished copy.
 type ProcedureExternalPointsCopyState struct {
-	// The file that holds the finished copy, which a restore step after the one that makes the copy writes.
+	// The file that holds the finished copy, which a restore step after the one that makes the copy writes. Later
+	// restore steps may write it again, so the steps after them read the copy anew; when it is the file of the copy
+	// itself (from), it is written once.
 	// +required
 	From ExternalPointsFile `json:"from,omitempty"`
-	// Values of the copy by name, such as its host and port, which the verify and release steps read as
-	// $(copy.outputs.<name>).
+	// Values of the copy by name, such as its host and port, which the verify, release and close steps read as
+	// $(copy.outputs.<name>), and the restore steps after one that wrote the file, as the file stands right before
+	// each of them.
 	// +kubebuilder:validation:MaxProperties=16
 	// +kubebuilder:validation:XValidation:rule=`self.all(k, k.matches('^[A-Za-z][A-Za-z0-9_-]{0,62}$'))`,message=`An output's name starts with a letter and holds letters, digits, _ and -.`
 	// +optional
@@ -415,6 +438,18 @@ type ProcedureActions struct {
 	// +listType=atomic
 	// +optional
 	Close []ProcedureCloseStep `json:"close,omitempty"`
+	// Reads, for a procedure of External points that restores, the object the copy's ID names at the points' maker,
+	// right before every step that acts on the copy: each release and close step, and each restore step that names
+	// $(copy.id) or $(copy.outputs.<name>). Its one step reads the copy by $(copy.id) with the policy's restore
+	// credential and writes the file externalPoints.copy.inspect reads. The step after it starts its tool only when
+	// that file shows the copy's ID under this run's $(copy.name); otherwise it fails without calling the tool, so a
+	// step never acts on an object the run did not make. It reads $(copy.id), $(copy.name), $(point.location) and the
+	// policy's $(source.<name>).
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=1
+	// +listType=atomic
+	// +optional
+	Inspect []ProcedureInspectStep `json:"inspect,omitempty"`
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +listType=atomic
@@ -515,6 +550,37 @@ type ProcedureCloseStep struct {
 	// The file of /work the standard output becomes.
 	// +optional
 	Stdout *ProcedureListStepStdout `json:"stdout,omitempty"`
+	// Directories the tool writes besides /work and /tmp, each an empty directory of its own for the step's run.
+	// +kubebuilder:validation:MaxItems=8
+	// +listType=set
+	// +optional
+	WritablePaths []ProcedureStepWritablePath `json:"writablePaths,omitempty"`
+}
+
+// ProcedureInspectStep is the step of an inspect action: a command of the tool's own image that reads the object the
+// copy's ID names at the points' maker and prints it as JSON.
+type ProcedureInspectStep struct {
+	// The step's environment beside the policy's restore credential.
+	// +kubebuilder:validation:MaxProperties=64
+	// +optional
+	Env map[string]StringUpTo8192 `json:"env,omitempty"`
+	// Argument vector; one argument names $(copy.id).
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=256
+	// +kubebuilder:validation:XValidation:rule=`size(self[0]) > 0 && !self[0].contains('$(')`,message=`A command requires a literal executable name.`
+	// +kubebuilder:validation:XValidation:rule=`self.exists(a, a.contains('$(copy.id)'))`,message=`An inspect step reads the copy by $(copy.id).`
+	// +required
+	Exec []StringUpTo8192 `json:"exec,omitempty"`
+	// The container's size: limits of cpu and memory, both required, and optional requests within them. Without it,
+	// the coordinator's defaults apply.
+	// +optional
+	Resources *ProcedureStepResources `json:"resources,omitempty"`
+	// The runtime whose image the step runs in; the procedure's when unset.
+	// +optional
+	RuntimeRef *ProcedureStepRuntimeRef `json:"runtimeRef,omitempty"`
+	// The file of /work the standard output becomes: the file externalPoints.copy.inspect reads.
+	// +required
+	Stdout ProcedureListStepStdout `json:"stdout"`
 	// Directories the tool writes besides /work and /tmp, each an empty directory of its own for the step's run.
 	// +kubebuilder:validation:MaxItems=8
 	// +listType=set

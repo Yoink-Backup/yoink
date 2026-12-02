@@ -102,13 +102,17 @@ writes nothing to the provider. A point that leaves a listing before the time it
 (`yoink_external_points_removed_early_total`), since that is the sign of a deletion by hand.
 
 Restoring an external point makes a copy at the provider and, for a restore test, deletes it again, with a second
-credential that could delete a live store. Six things bound it:
+credential that could delete a live store. Seven things bound it:
 
 - **The credential is short-lived.** The hosting mints it; a Secret unchanged for longer than `restoreMaxAge` starts
   no restore. Only the restore and release steps get it, never the list or verify steps.
 - **A release names only this run's copy.** The platform names the copy (`yoink-copy-<restore>`), accepts its ID only
   from a restore output that reports that name back, refuses an ID that is the store's or the point's, and gives the
   release steps nothing else that names an object.
+- **Every call on the copy is checked at the provider first.** Right before each release and close step, and each
+  restore step that names the copy, the procedure's inspect step reads the object the copy's ID names, and the step's
+  own program starts its tool only when that object carries this run's copy ID and `yoink-copy-<restore>` name. A
+  procedure that restores must declare the inspect, so no step acts on an object the run did not make.
 - **A public copy is not read.** Verify does not start while the copy is not shown reachable only privately, and the
   record holds the seconds it was exposed.
 - **A public copy is not kept.** A copy that is not shown reachable only privately when its restore ends, however
