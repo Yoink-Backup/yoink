@@ -29,8 +29,8 @@
 {{define "point"}}{{$p := .Point}}<!doctype html><html lang="en"><head>{{template "head" .Title}}</head><body>
 {{template "frame" (frame "points" $p.Cluster $p.Namespace nil .Viewer)}}
 <main id="main" class="page point-page" tabindex="-1">
-{{template "breadcrumbs" (crumbs "points" $p.Cluster $p.Namespace (crumb $p.Spec.DataSet.Name (pointSetHref $p)) (crumb (printf "Point of %s" $p.Label) ""))}}
-<div class="heading"><div><h1>Point of {{$p.Label}}</h1><p class="sub">Recovery point of {{$p.Spec.DataSet.Name}} · {{$p.Namespace}} · {{$p.Cluster}}{{with $p.Spec.Tier}} · tier {{upper .}}{{end}}</p></div></div>
+{{template "breadcrumbs" (crumbs "points" $p.Cluster $p.Namespace (crumb "Data set" $p.Spec.DataSet.Name (pointSetHref $p)) (crumb "Recovery point" $p.Label ""))}}
+<div class="heading"><div><h1>Point of {{$p.Label}}</h1><p class="sub">Recovery point of data set {{$p.Spec.DataSet.Name}} · namespace {{$p.Namespace}} · cluster {{$p.Cluster}}{{with $p.Spec.Tier}} · tier {{upper .}}{{end}}</p></div></div>
 {{if not $p.Spec.DataSet.Exists}}<p class="banner off">No DataSet {{$p.Spec.DataSet.Name}} exists in {{$p.Namespace}} now. The point stays in the repositories until its retention ends.</p>{{end}}
 <section class="card" id="holds" aria-labelledby="holds-title"><h2 id="holds-title">What it holds</h2><dl class="kv">
 <dt>Store</dt><dd>{{with $p.Spec.Registration}}{{.Subject.Kind}} <code>{{.Subject.Name}}</code>{{else}}<span class="gap-inline">Not recorded: the point's catalog could not be read.</span>{{end}}</dd>
@@ -61,8 +61,8 @@
 </main></body></html>{{end}}
 
 {{/* A point page without its point: the repositories hold none of that name, or it could not be read. */}}
-{{define "point-missing"}}<!doctype html><html lang="en"><head>{{template "head" (printf "%s · %s · Yoink!" .Run .Name)}}</head><body>
-{{template "frame" (frame "points" .Cluster .Namespace nil .Viewer)}}<main id="main" class="page" tabindex="-1">{{template "breadcrumbs" (crumbs "points" .Cluster .Namespace (crumb .Name .List) (crumb .Run ""))}}
+{{define "point-missing"}}<!doctype html><html lang="en"><head>{{template "head" (printf "Recovery point %s · data set %s · Yoink!" .Run .Name)}}</head><body>
+{{template "frame" (frame "points" .Cluster .Namespace nil .Viewer)}}<main id="main" class="page" tabindex="-1">{{template "breadcrumbs" (crumbs "points" .Cluster .Namespace (crumb "Data set" .Name .List) (crumb "Recovery point" .Run ""))}}
 <div class="heading"><h1>{{.Run}}</h1></div><div class="banner off"><h2>{{.Heading}}</h2><p>{{.Message}}</p><p><a href="{{.List}}">The points of {{.Name}}</a></p></div></main></body></html>{{end}}
 
 {{/* A data set's points, newest first. */}}

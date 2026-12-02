@@ -124,6 +124,7 @@ button:hover { filter: brightness(1.08); }
 .breadcrumbs li + li::before { content: "/"; margin-inline: .35rem; }
 .breadcrumbs a { color: var(--muted); }
 .breadcrumbs [aria-current] { color: var(--text); }
+.crumb-kind { font-size: .6875rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
 .heading { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
 section, article, tbody[data-record] { scroll-margin-top: 5rem; }
 

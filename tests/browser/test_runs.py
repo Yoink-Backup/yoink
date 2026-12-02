@@ -120,9 +120,11 @@ def test_links_from_before_open_the_runs(page: Page, old: str, new: str) -> None
 
 def test_a_failed_procedure_backup_says_where_and_why(page: Page) -> None:
     page.goto(FAILED_BACKUP)
-    expect(page).to_have_title("Failed · payments-20261127t1100z · Yoink!")
+    expect(page).to_have_title("Failed · Run payments-20261127t1100z · Yoink!")
     expect(page.get_by_role("heading", level=1)).to_have_text("payments-20261127t1100z")
-    expect(page.locator(".breadcrumbs li")).to_have_text(["Runs", "east", "shop", "payments-20261127t1100z"])
+    expect(page.locator(".breadcrumbs li")).to_have_text(
+        ["Runs", "Cluster east", "Namespace shop", "Run payments-20261127t1100z"]
+    )
     expect(page.locator("#main-menu [aria-current=page]")).to_have_text("Runs")
     banner = page.locator(".banner.fail")
     expect(banner).to_contain_text("at step 1, “Capture step 1”")
@@ -155,7 +157,7 @@ def test_a_run_page_ends_with_the_terminal_and_its_object(page: Page) -> None:
 
 def test_a_passed_restore_test_groups_its_steps_by_phase(page: Page) -> None:
     page.goto(PASSED_TEST)
-    expect(page).to_have_title("Passed · orders-test-latest-20261127t1000z · Yoink!")
+    expect(page).to_have_title("Passed · Run orders-test-latest-20261127t1000z · Yoink!")
     expect(page.locator(".banner.ok")).to_contain_text("passed its checks")
     expect(page.locator("h3.phase")).to_have_text(["Fetch", "Target", "Restore", "Verify"])
     expect(page.locator("details.step summary .step-title")).to_have_text(
@@ -168,7 +170,7 @@ def test_a_passed_restore_test_groups_its_steps_by_phase(page: Page) -> None:
 
 def test_a_running_restore_opens_its_running_step(page: Page) -> None:
     page.goto(RUNNING_RESTORE)
-    expect(page).to_have_title(re.compile(r"^Running · step 2 of 3 · postgresql-beside-20261127"))
+    expect(page).to_have_title(re.compile(r"^Running · step 2 of 3 · Run postgresql-beside-20261127"))
     expect(page.locator(".banner.run")).to_contain_text("Running · step 2 of 3")
     expect(page.locator("#step-2")).to_have_attribute("open", "")
     expect(page.locator("#step-3 .badge")).to_have_text("Waiting")

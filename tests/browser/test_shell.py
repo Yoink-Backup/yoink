@@ -336,7 +336,7 @@ NAMED_PAGES = [
     ("/datasets", None),
     ("/runs?cluster=west", None),
     ("/runs", None),
-    (RUN, ["Runs", "east", "idp", "postgresql-backup-29929436"]),
+    (RUN, ["Runs", "Cluster east", "Namespace idp", "Run postgresql-backup-29929436"]),
 ]
 
 
@@ -349,8 +349,9 @@ def test_a_page_has_one_name_in_the_menu_heading_title_and_breadcrumbs(
     view.goto(path)
     name = (view.locator("h1").text_content() or "").strip()
     expect(view.locator("h1")).to_have_count(1)
-    # an object's page leads its title with its state, so that a background tab tells it
-    assert view.title() == name + " · Yoink!" if trail is None else view.title().endswith(" · " + name + " · Yoink!")
+    # an object's page leads its title with its state, so that a background tab tells it, and names the object with its
+    # kind as its breadcrumb does
+    assert view.title() == name + " · Yoink!" if trail is None else view.title().endswith(" · " + trail[-1] + " · Yoink!")
     current = (view.locator("#main-menu [aria-current]").text_content() or "").strip()
     if trail is None:
         expect(view.locator(".breadcrumbs")).to_have_count(0)
@@ -358,8 +359,9 @@ def test_a_page_has_one_name_in_the_menu_heading_title_and_breadcrumbs(
         return
     crumbs = [text.strip() for text in view.locator(".breadcrumbs li").all_text_contents()]
     assert crumbs == trail
-    assert name == crumbs[-1]
     assert current == crumbs[0], "the menu marks the object's section"
+    # every step after the section's list names its object's kind before the name, and the page's is its heading
+    expect(view.locator(".breadcrumbs li .crumb-kind")).to_have_text([step.split(" ")[0] for step in trail[1:]])
     expect(view.locator(".breadcrumbs [aria-current=page]")).to_have_text(name)
     # each part leads to the section's list in that scope
     links = view.locator(".breadcrumbs a")

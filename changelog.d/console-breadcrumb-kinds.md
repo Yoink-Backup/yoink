@@ -1,0 +1,1 @@
+- Each breadcrumb that names an object leads with its kind (Cluster, Namespace, Data set, Run, Recovery point, Switchover), so that a namespace and a data set of the same name read apart; the heading's line and the page's title name each object with its kind as well.

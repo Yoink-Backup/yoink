@@ -44,7 +44,7 @@ func pages(p place) *template.Template {
 		"prefix": p.Prefix,
 		"frame":  p.frameOf,
 		"crumbs": p.breadcrumbs,
-		"crumb":  func(label, href string) crumb { return crumb{label, href} },
+		"crumb":  func(kind, label, href string) crumb { return crumb{kind, label, href} },
 		// a list of points always names its cluster, as runs' does
 		"points": func(cluster, namespace, dataSet string) string {
 			filters := url.Values{}

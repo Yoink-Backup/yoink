@@ -277,9 +277,9 @@ type pointPage struct {
 	Restore   []restoreChoice
 }
 
-// Title is the page's title: the point's name, then its data set's.
+// Title is the page's title: the point's name, then its data set's, each with its kind.
 func (v pointPage) Title() string {
-	return "Point of " + v.Point.Label() + " · " + v.Point.Spec.DataSet.Name + " · Yoink!"
+	return "Point of " + v.Point.Label() + " · data set " + v.Point.Spec.DataSet.Name + " · Yoink!"
 }
 
 // pointMissing is a point page that shows no point: the cluster has none of that name, the person may not read it, or

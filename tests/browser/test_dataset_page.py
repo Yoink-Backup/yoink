@@ -36,7 +36,7 @@ def test_a_data_set_has_its_own_page_with_one_name(page: Page) -> None:
     page.locator('tbody[data-subject="shop/payments"]').get_by_role("link", name="payments", exact=True).click()
     page.wait_for_url(re.compile(re.escape(PAYMENTS) + "$"))
     expect(page.get_by_role("heading", level=1)).to_have_text("payments")
-    expect(page).to_have_title("payments · Yoink!")
+    expect(page).to_have_title("Data set payments · Yoink!")
     crumbs = page.get_by_role("navigation", name="Breadcrumb")
     expect(crumbs.get_by_role("link", name="Data sets")).to_have_attribute("href", "/datasets")
     expect(crumbs.get_by_role("link", name="east")).to_have_attribute("href", "/datasets?cluster=east")
@@ -45,7 +45,7 @@ def test_a_data_set_has_its_own_page_with_one_name(page: Page) -> None:
     expect(page.get_by_role("navigation", name="Main").get_by_role("link", name="Data sets")).to_have_attribute(
         "aria-current", "page"
     )
-    expect(page.locator(".heading .sub")).to_have_text("PostgreSQL database payments · shop · east · tier T2")
+    expect(page.locator(".heading .sub")).to_have_text("PostgreSQL database payments · namespace shop · cluster east · tier T2")
 
 
 def test_the_summary_says_the_state_and_what_comes_next(page: Page, console: Console) -> None:
