@@ -60,9 +60,9 @@
 {{if .OpenCopies}}<h3 id="external-copies">Copies that are not dealt with</h3>
 <p class="hint">Copies of this store's data that restores made at the points' maker and that are reachable publicly, not released, or left by a Restore that was deleted before it ended. They stay here after their Restores are deleted, until the platform releases or closes them or someone confirms that they are gone.</p>
 <div class="table-wrap"><table class="records"><thead><tr><th scope="col">Copy</th><th scope="col">Restore</th><th scope="col">Reachable</th><th scope="col">Why it is still there</th></tr></thead><tbody>
-{{range .OpenCopies}}<tr><td><code>{{.CopyName}}</code>{{with .ID}}<small class="reason">{{.}}</small>{{end}}</td><td><code>{{.Restore}}</code>{{if not .Finished}}<small class="reason">did not end, or still runs</small>{{end}}</td>
-<td>{{with .PublicSince}}{{template "status" (pill "warn" "Not shown private")}}<small class="reason">since {{template "when" .}}</small>{{else}}only privately{{end}}</td>
-<td>{{with .Unreleased}}{{.}}{{else}}its restore has not dealt with it yet{{end}}</td></tr>
+{{range .OpenCopies}}<tr class="record-row"><th scope="row"><code>{{.CopyName}}</code>{{with .ID}}<small class="reason">{{.}}</small>{{end}}</th><td data-label="Restore"><code>{{.Restore}}</code>{{if not .Finished}}<small class="reason">did not end, or still runs</small>{{end}}</td>
+<td data-label="Reachable">{{with .PublicSince}}{{template "status" (pill "warn" "Not shown private")}}<small class="reason">since {{template "when" .}}</small>{{else}}only privately{{end}}</td>
+<td data-label="Why it is still there">{{with .Unreleased}}{{.}}{{else}}its restore has not dealt with it yet{{end}}</td></tr>
 {{end}}</tbody></table></div>{{end}}
 {{end}}{{template "dataset-finished" (dict "Restores" (newestFirst .Finished) "External" true)}}</section>{{end}}
 
@@ -71,11 +71,11 @@
 {{define "dataset-finished"}}{{if .Restores}}{{if .External}}<h3 id="finished-restores">Restores of these points</h3>{{else}}<section class="card" id="finished-restores" aria-labelledby="finished-title"><h2 id="finished-title">Finished restores</h2>{{end}}
 <p class="hint">The newest finished restore tests and restores, kept here after their Restores are deleted; the platform's journal keeps every record.</p>
 <div class="table-wrap"><table class="records"><thead><tr><th scope="col">Finished</th><th scope="col">Restore</th><th scope="col">Asked by</th><th scope="col">Point</th><th scope="col">Outcome</th><th scope="col">Took</th>{{if .External}}<th scope="col">Copy</th>{{else}}<th scope="col">Data age</th>{{end}}</tr></thead><tbody>
-{{range .Restores}}<tr><td>{{with .Finished}}{{template "when" .}}{{end}}</td><td><code>{{.Restore}}</code><small class="reason">{{if eq .Mode "beside"}}separate copy{{with .Copy}}{{if not $.External}} <code>{{.}}</code>{{end}}{{end}}{{else if eq .Mode "into"}}restore into a store{{else}}restore test{{end}}</small></td>
-<td>{{with .RequestedBy}}{{.}}{{else}}a tier's rule{{end}}{{with .Reason}}<small class="reason">{{.}}</small>{{end}}</td><td><code>{{.Point}}</code></td>
-<td>{{template "status" (status .Phase)}}</td>
-<td class="nowrap">{{with .Seconds}}{{seconds .}}{{end}}</td>
-{{if $.External}}<td>{{if .Unreleased}}{{template "status" (pill "warn" "Not released")}}<small class="reason">{{.Unreleased}}</small>{{else if .Released}}removed{{else if .Copy}}<code>{{.Copy}}</code> stays at the points' maker{{else}}none made{{end}}{{with .ExposedSeconds}}<small class="reason">{{exposure .}}</small>{{end}}</td>{{else}}<td class="nowrap">{{with .DataAgeSeconds}}{{seconds .}}{{end}}</td>{{end}}</tr>
+{{range .Restores}}<tr class="record-row"><th scope="row">{{with .Finished}}{{template "when" .}}{{else}}<span class="muted">Not recorded</span>{{end}}</th><td data-label="Restore"><code>{{.Restore}}</code><small class="reason">{{if eq .Mode "beside"}}separate copy{{with .Copy}}{{if not $.External}} <code>{{.}}</code>{{end}}{{end}}{{else if eq .Mode "into"}}restore into a store{{else}}restore test{{end}}</small></td>
+<td data-label="Asked by">{{with .RequestedBy}}{{.}}{{else}}a tier's rule{{end}}{{with .Reason}}<small class="reason">{{.}}</small>{{end}}</td><td data-label="Point"><code>{{.Point}}</code></td>
+<td data-label="Outcome">{{template "status" (status (finishedWord .))}}</td>
+<td data-label="Took">{{with .Seconds}}{{seconds .}}{{else}}<span class="muted">Not recorded</span>{{end}}</td>
+{{if $.External}}<td data-label="Copy">{{if .Unreleased}}{{template "status" (pill "warn" "Not released")}}<small class="reason">{{.Unreleased}}</small>{{else if .Released}}removed{{else if .Copy}}<code>{{.Copy}}</code> stays at the points' maker{{else}}none made{{end}}{{with .ExposedSeconds}}<small class="reason">{{exposure .}}</small>{{end}}</td>{{else}}<td data-label="Data age" class="nowrap">{{with .DataAgeSeconds}}{{seconds .}}{{else}}<span class="muted">Not recorded</span>{{end}}</td>{{end}}</tr>
 {{end}}</tbody></table></div>{{if not .External}}</section>{{end}}{{end}}{{end}}
 
 {{/* What the repositories hold of the data set, per site and repository, and the storage quotas that apply to it with
@@ -104,7 +104,7 @@
 
 {{/* The data set's runs, newest first. */}}
 {{define "dataset-runs"}}<section aria-label="Runs of {{.Record.Name}}">{{with .RunsNotice}}<p class="note">{{.}}</p>{{end}}
-{{if .Runs}}{{template "run-table" (dict "Runs" .Runs "DataSet" false)}}<p class="note">Runs are listed while their objects or Jobs are in the cluster.</p>
+{{if .Runs}}{{template "run-table" (dict "Runs" .Runs "DataSet" false)}}<p class="note">Runs are listed while their objects or Jobs are in the cluster.{{if .Record.Finished}} The data set keeps its newest finished restores after that: <a href="{{.TabHref ""}}#finished-restores">Finished restores</a>.{{end}}</p>
 {{else}}<p class="empty-state">No runs of this data set are in the cluster: none is going, and the cluster keeps no finished one.</p>{{end}}</section>{{end}}
 
 {{/* The data set's conditions and Events, verbatim. */}}

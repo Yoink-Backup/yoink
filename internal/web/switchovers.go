@@ -54,8 +54,8 @@ func (s switchoverView) Took() string {
 	return duration(s.Spec.Ended.Sub(s.Spec.Started.Time))
 }
 
-// Tone is the outcome's badge: a run that succeeded or retired its source is ok, one rolled back a warning, as is a
-// step undone.
+// Tone is the outcome's pill: a run that succeeded or retired its source is ok, one rolled back or interrupted a warning;
+// a step the rollback undid says nothing of its own (statusTone).
 func (s switchoverView) Tone() string { return statusTone(s.Spec.Outcome) }
 
 // Word is the outcome in words.

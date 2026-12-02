@@ -69,7 +69,7 @@ func (r runView) KindLabel() string {
 	case r.Kind == statusview.RunTest:
 		return "Restore test"
 	case r.Mode == api.ModeBeside:
-		return "Restore beside the live data"
+		return "Separate copy"
 	case r.Mode == api.ModeSwitch:
 		return "Restore and switch"
 	case r.Mode == api.ModeSwitchBack:
@@ -253,7 +253,7 @@ func (s stepView) Tone() string {
 func (s stepView) Word() string {
 	switch s.Tone() {
 	case "ok":
-		return "Done"
+		return "Succeeded"
 	case "fail":
 		return "Failed"
 	case "run":

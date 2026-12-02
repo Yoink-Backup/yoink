@@ -10,7 +10,7 @@
 <th scope="row"><span class="record-name"><a href="{{.Href}}">{{with .Spec.RunID}}{{.}}{{else}}{{.Name}}{{end}}</a><small class="reason">plan {{.Spec.Plan}} · record in {{.Cluster}}</small></span></th>
 <td data-label="Outcome">{{template "status" (pill .Tone .Word)}}{{range .Failures}}<small class="reason cause">{{.Phase}} · {{.Name}}: {{.Error}}</small>{{end}}</td>
 <td data-label="Mode">{{.Spec.Mode}}</td>
-<td data-label="From → to">{{.Spec.Source}} → {{.Spec.Target}}</td>
+<td data-label="From → to" class="nowrap">{{.Spec.Source}} → {{.Spec.Target}}</td>
 <td data-label="Run by">{{with .Spec.RunBy}}{{.}}{{else}}<span class="muted">Not recorded</span>{{end}}</td>
 <td data-label="Started">{{with .Started}}{{template "when" .}}{{else}}<span class="muted">Not recorded</span>{{end}}</td>
 <td data-label="Took">{{with .Took}}{{.}}{{else}}<span class="muted">Not recorded</span>{{end}}</td></tr>{{end}}
@@ -27,7 +27,7 @@
 {{template "breadcrumbs" (crumbs "switchovers" .Cluster "" (crumb .Name ""))}}
 {{with .Switchover}}{{$s := .}}
 <div class="heading"><div><h1>{{.Name}}</h1><p class="sub">Switchover {{.Spec.Mode}} from {{.Spec.Source}} to {{.Spec.Target}} · record in {{.Cluster}}</p></div></div>
-{{$failures := .Failures}}<div class="banner {{.Tone}}" role="status" id="outcome"><h2>{{template "status" (pill .Tone .Word)}}{{with .Took}} in {{.}}{{end}}</h2>
+{{$failures := .Failures}}<div class="banner {{.Tone}}" role="status" id="outcome"><h2>{{template "status" (pill .Tone .Word)}}{{with .Took}} after {{.}}{{end}}</h2>
 {{if eq .Spec.Outcome "Succeeded"}}<p>The run took its phases to their end; the target runs.</p>
 {{else if eq .Spec.Outcome "Retired"}}<p>The run succeeded and then retired its source.</p>
 {{else if eq .Spec.Outcome "RolledBack"}}<p>The run was rolled back: what ran was taken back, newest first, through each action's undo, then the plan's rollback steps ran.</p>{{end}}

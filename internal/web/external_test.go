@@ -101,8 +101,8 @@ func TestTheCardListsTheFinishedRestoresOfExternalPoints(t *testing.T) {
 		}
 	}
 	// a restore's outcome takes the scale like every state; nothing else in the card looks like healthy protection
-	if n := strings.Count(out.String(), `class="badge ok"`); n != 1 || !strings.Contains(out.String(), `<span class="badge ok">Succeeded</span>`) {
-		t.Errorf("the card shows %d green pills, not the one of the restore that succeeded:\n%s", n, out.String())
+	if n := strings.Count(out.String(), `class="badge ok"`); n != 1 || !strings.Contains(out.String(), `<span class="badge ok">Passed</span>`) {
+		t.Errorf("the card shows %d green pills, not the one of the restore test that passed:\n%s", n, out.String())
 	}
 }
 
@@ -120,7 +120,7 @@ func TestTheSummaryListsTheFinishedRestoresOfASealedDataSet(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{`<h2 id="finished-title">Finished restores</h2>`, "orders-test-latest-1", "restore test", "a tier's rule", "1 min 35 s", "3 h", "separate copy <code>orders-copy-1</code>",
-		"alex@example.com", "compare the rows of last week", `<span class="badge fail">Failed</span>`, `<span class="badge ok">Succeeded</span>`} {
+		"alex@example.com", "compare the rows of last week", `<span class="badge fail">Failed</span>`, `<span class="badge ok">Passed</span>`} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the card lacks %s:\n%s", want, out.String())
 		}

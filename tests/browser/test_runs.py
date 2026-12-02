@@ -204,7 +204,7 @@ def test_a_change_patches_the_run_in_place_and_keeps_a_step_the_person_opened(pa
     console.clusters["east"].update(
         "Restore", "idp", "postgresql-beside-20261127", {"status": {**restore["status"], "steps": steps}}
     )
-    expect(page.locator("#step-2 .badge")).to_have_text("Done")
+    expect(page.locator("#step-2 .badge")).to_have_text("Succeeded")
     expect(page.locator("#step-3")).to_have_attribute("open", "")
     expect(first).to_have_attribute("open", "")
     expect(page).to_have_title(re.compile(r"^Running · step 3"))
