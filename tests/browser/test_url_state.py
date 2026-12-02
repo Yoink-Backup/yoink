@@ -131,7 +131,8 @@ def test_editing_one_filter_preserves_unknown_values_in_the_link(page: Page) -> 
     search = page.get_by_role("searchbox", name="Search")
     search.fill("shop")
     expected = {"cluster": ["east"], "tier": ["T9"], "status": ["bogus"], "sort": ["nonsense"], "q": ["shop"]}
-    assert query(page.url) == expected
+    # the search writes the link once its input settles
+    page.wait_for_url(lambda url: query(url) == expected)
     page.reload()
     notice = page.locator(".state-notice")
     for value in ("T9", "bogus", "nonsense"):
@@ -141,5 +142,5 @@ def test_editing_one_filter_preserves_unknown_values_in_the_link(page: Page) -> 
     expect(notice).not_to_contain_text("T9")
     expect(tier.locator('option[value="T9"]')).to_have_count(0)
     page.get_by_role("button", name="Clear filters").click()
-    assert query(page.url) == {"cluster": ["east"], "sort": ["nonsense"]}
+    page.wait_for_url(lambda url: query(url) == {"cluster": ["east"], "sort": ["nonsense"]})
     expect(notice).to_contain_text("nonsense")
