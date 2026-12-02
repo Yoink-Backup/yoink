@@ -141,6 +141,8 @@
     try {
       const reply = await fetch(location.href, {cache: "no-store", redirect: "manual", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])});
       if (reply.type === "opaqueredirect" || reply.status === 401) { ended("Your sign-in ended · ", "sign in again"); return; }
+      // A server or gateway error may have an HTML page of its own. Keep the last view and retry.
+      if (reply.status >= 500) throw Error("HTTP " + reply.status);
       if (!(reply.headers.get("Content-Type") || "").startsWith("text/html")) {
         // a page that is gone, or that the person may no longer read, does not come back by retrying
         if (reply.status === 403) { ended("You may no longer read this page · ", "reload it"); return; }
