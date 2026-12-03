@@ -1,15 +1,21 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 
 	"github.com/Yoink-Backup/yoink/internal/archive"
 	"github.com/Yoink-Backup/yoink/internal/statusview"
@@ -186,6 +192,49 @@ func TestStartedByScheduleListsOnlyWhatTheScheduleStarted(t *testing.T) {
 		if got := f.matches(statusview.Run{Trigger: statusview.Trigger{By: by}}); got != want {
 			t.Errorf("%q: got %v", by, got)
 		}
+	}
+}
+
+func TestLogFollowerHandlesAnUnsuccessfulConnection(t *testing.T) {
+	const cursor = "2026-11-28T10:00:01Z"
+	const line = "2026-11-28T10:00:02Z recovered"
+	for _, tc := range []struct {
+		status    int
+		wantLines []string
+	}{
+		{http.StatusServiceUnavailable, []string{line}},
+		{http.StatusTooManyRequests, []string{line}},
+		{http.StatusForbidden, nil},
+		{http.StatusNotFound, nil},
+	} {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			var calls atomic.Int32
+			cluster := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if calls.Add(1) == 1 {
+					http.Error(w, http.StatusText(tc.status), tc.status)
+					return
+				}
+				if got := r.URL.Query().Get("sinceTime"); got != cursor {
+					t.Errorf("retry sinceTime = %q, want %q", got, cursor)
+				}
+				_, _ = w.Write([]byte(cursor + " already shown\n" + line + "\n"))
+			}))
+			defer cluster.Close()
+			core, err := kubernetes.NewForConfig(&rest.Config{Host: cluster.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			var got []string
+			followLog(func(string) (kubernetes.Interface, error) { return core, nil })(ctx, "", "shop", "pod", "step", cursor, func(line string) {
+				got = append(got, line)
+				cancel()
+			})
+			if !reflect.DeepEqual(got, tc.wantLines) || ctx.Err() == context.DeadlineExceeded {
+				t.Fatalf("received %q after %d requests, want %q", got, calls.Load(), tc.wantLines)
+			}
+		})
 	}
 }
 
