@@ -1,0 +1,1 @@
+- Generating OpenTofu restore scripts now processes one state at a time, using the capture work volume for the load script so large projects need less memory.

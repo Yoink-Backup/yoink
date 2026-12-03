@@ -175,6 +175,26 @@ def test_the_scripts_load_and_check_every_indexed_state(gitlab: GitLab) -> None:
     assert "RAISE EXCEPTION" in verify
 
 
+@pytest.mark.parametrize("gitlab", [["network", "prod/cluster"]], indirect=True)
+def test_load_sql_keeps_index_order_and_exact_bytes_across_chunks(gitlab: GitLab, tmp_path: Path) -> None:
+    gitlab.states["network"] = json.dumps({"value": "x" * (512 << 10)})
+    members = files(capture(gitlab))
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w") as tar:
+        for name, data in reversed(members.items()):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    archive.seek(0)
+    out = io.BytesIO()
+    states.main(["load-sql", "--scratch", str(tmp_path)], archive, out, {})
+    sql = out.getvalue()
+    assert sql.index(b"'network'") < sql.index(b"'prod/cluster'")
+    for state in gitlab.states.values():
+        assert base64.b64encode(state.encode()) in sql
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_a_name_is_a_quoted_literal() -> None:
     assert states.literal("it's") == "'it''s'"
     with pytest.raises(ValueError, match="NUL"):
@@ -200,8 +220,10 @@ def test_the_scripts_refuse_a_state_that_is_not_as_indexed(gitlab: GitLab) -> No
             info.size = len(data)
             tar.addfile(info, io.BytesIO(data))
     for command in ("load-sql", "verify-sql"):
+        out = io.BytesIO()
         with pytest.raises(SystemExit, match="not as indexed"):
-            script(command, broken.getvalue())
+            states.main([command], io.BytesIO(broken.getvalue()), out, {})
+        assert out.getvalue() == b""
     with pytest.raises(SystemExit, match="no index"):
         script("verify-sql", b"")
 

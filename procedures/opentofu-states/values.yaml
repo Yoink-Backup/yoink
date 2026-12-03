@@ -52,6 +52,7 @@ procedureCatalog:
             import re
             import sys
             import tarfile
+            import tempfile
             import time
             import urllib.error
             import urllib.request
@@ -161,9 +162,30 @@ procedureCatalog:
                 return len(entries)
 
 
-            def read_archive(source: IO[bytes]) -> tuple[dict[str, Any], dict[str, bytes]]:
-                """The archive's index and its other files."""
-                files: dict[str, bytes] = {}
+            @dataclass
+            class StateFile:
+                size: int
+                sha256: str
+                valid_json: bool
+                offset: int
+
+
+            def inspect_state(data: bytes, payloads: IO[bytes] | None) -> StateFile:
+                offset = 0
+                if payloads is not None:
+                    offset = payloads.tell()
+                    payloads.write(data)
+                try:
+                    json.loads(data)
+                    valid_json = True
+                except ValueError:
+                    valid_json = False
+                return StateFile(len(data), hashlib.sha256(data).hexdigest(), valid_json, offset)
+
+
+            def read_archive(source: IO[bytes], payloads: IO[bytes] | None) -> tuple[dict[str, Any], dict[str, StateFile]]:
+                """Inspect one member at a time. Only load-sql needs its bytes again after the index arrives."""
+                files: dict[str, StateFile] = {}
                 index: dict[str, Any] | None = None
                 try:
                     with tarfile.open(fileobj=source, mode="r|") as tar:
@@ -176,8 +198,8 @@ procedureCatalog:
                             data = handle.read() if handle else b""
                             if member.name == STATE_INDEX:
                                 index = json.loads(data)
-                            else:
-                                files[member.name] = data
+                            elif member.name.startswith(STATE_DIR) and member.name.endswith(".tfstate"):
+                                files[member.name] = inspect_state(data, payloads)
                 except tarfile.ReadError:
                     if index is not None or files:
                         raise
@@ -186,22 +208,19 @@ procedureCatalog:
                 return index, files
 
 
-            def problem(entry: StateEntry, data: bytes | None) -> str | None:
-                """What is wrong with a state of the archive, None when it is as indexed."""
-                if data is None:
+            def problem(entry: StateEntry, member: StateFile | None) -> str | None:
+                if member is None:
                     return f"state {entry.name} is missing"
-                if len(data) != entry.size or hashlib.sha256(data).hexdigest() != entry.sha256:
+                if member.size != entry.size or member.sha256 != entry.sha256:
                     return f"state {entry.name} is not as indexed"
-                try:
-                    json.loads(data)
-                except ValueError:
+                if not member.valid_json:
                     return f"state {entry.name} is no JSON"
                 return None
 
 
-            def read_states(source: IO[bytes]) -> list[tuple[StateEntry, bytes]]:
-                """The archive's states in its index's order, each checked against the index first."""
-                index, files = read_archive(source)
+            def read_states(source: IO[bytes], payloads: IO[bytes] | None = None) -> list[tuple[StateEntry, StateFile]]:
+                """Return checked members in index order."""
+                index, files = read_archive(source, payloads)
                 entries = [StateEntry(**e) for e in index.get("states") or []]
                 problems = [p for e in entries if (p := problem(e, files.get(STATE_DIR + state_file(e.name))))]
                 if not entries:
@@ -211,17 +230,28 @@ procedureCatalog:
                 return [(e, files[STATE_DIR + state_file(e.name)]) for e in entries]
 
 
-            def load_sql(source: IO[bytes]) -> str:
-                lines = [
-                    "BEGIN;",
-                    f"CREATE SCHEMA {PG_SCHEMA};",
-                    f"CREATE TABLE {PG_SCHEMA}.states (id bigserial PRIMARY KEY, name text UNIQUE NOT NULL, data text NOT NULL);",
-                ]
-                for entry, data in read_states(source):
-                    encoded = base64.b64encode(data).decode()
-                    value = f"convert_from(decode('{encoded}', 'base64'), 'UTF8')"
-                    lines.append(f"INSERT INTO {PG_SCHEMA}.states (name, data) VALUES ({literal(entry.name)}, {value});")
-                return "\n".join([*lines, "COMMIT;", ""])
+            def load_sql(source: IO[bytes], out: IO[bytes], scratch: str | None) -> None:
+                with tempfile.TemporaryFile(dir=scratch) as payloads:
+                    checked = read_states(source, payloads)
+                    header = (
+                        f"BEGIN;\nCREATE SCHEMA {PG_SCHEMA};\n"
+                        f"CREATE TABLE {PG_SCHEMA}.states (id bigserial PRIMARY KEY, name text UNIQUE NOT NULL, data text NOT NULL);\n"
+                    )
+                    out.write(header.encode())
+                    for entry, member in checked:
+                        insert = f"INSERT INTO {PG_SCHEMA}.states (name, data) VALUES ({literal(entry.name)}, convert_from(decode('"
+                        out.write(insert.encode())
+                        payloads.seek(member.offset)
+                        remaining = member.size
+                        while remaining:
+                            # A multiple of three keeps base64 padding at the end of the state.
+                            chunk = payloads.read(min(remaining, 3 * 65536))
+                            if not chunk:
+                                raise EOFError("incomplete temporary state file")
+                            out.write(base64.b64encode(chunk))
+                            remaining -= len(chunk)
+                        out.write(b"', 'base64'), 'UTF8'));\n")
+                    out.write(b"COMMIT;\n")
 
 
             def verify_sql(source: IO[bytes]) -> str:
@@ -256,13 +286,13 @@ procedureCatalog:
                 capture_command.add_argument("--url", required=True)
                 capture_command.add_argument("--project", required=True)
                 capture_command.add_argument("--exclude")
-                commands.add_parser("load-sql")
+                commands.add_parser("load-sql").add_argument("--scratch", help="directory for the temporary state file")
                 commands.add_parser("verify-sql")
                 args = parser.parse_args(argv)
                 if args.command == "capture":
                     capture(args.url, args.project, args.exclude, environ.get("GITLAB_TOKEN", ""), stdout)
                 elif args.command == "load-sql":
-                    stdout.write(load_sql(stdin).encode())
+                    load_sql(stdin, stdout, args.scratch)
                 else:
                     stdout.write(verify_sql(stdin).encode())
 
@@ -304,7 +334,7 @@ procedureCatalog:
           - bind: stateReader
             exec: [python3, /procedure/tofu_states.py, capture, '$(parameters.source[*])']
             stdout: {artifact: states}
-          - exec: [python3, /procedure/tofu_states.py, load-sql]
+          - exec: [python3, /procedure/tofu_states.py, load-sql, --scratch, /work]
             stdin: {artifact: states}
             stdout: {artifact: loadScript}
           - exec: [python3, /procedure/tofu_states.py, verify-sql]

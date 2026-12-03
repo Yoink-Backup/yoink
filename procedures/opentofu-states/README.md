@@ -24,6 +24,9 @@ When replaying a point with an older frozen procedure, set `dbname` in both the 
 the intended database. Earlier generations used the connection default in both steps, even when the replay named
 another database with `--value database=...`.
 
+Generating the load script uses temporary space in `/work` equal to the combined state payloads. The step removes
+that file when it finishes. Verification reads the states one at a time and keeps their checksums in memory.
+
 ## Install
 
 1. Install the PostgreSQL procedure (`procedures/postgres/values.yaml`): this procedure restores with its runtime
