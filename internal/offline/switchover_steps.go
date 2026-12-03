@@ -219,32 +219,6 @@ func (r *SwitchoverSteps) point(ctx context.Context, e *switchover.Engine, dataS
 	return tar, nil
 }
 
-// fetch is the tar of a data set's point of the run (the newest when empty), fetched with the offline restore into
-// dir once: a dir that holds it already is taken as it is.
-func (r *SwitchoverSteps) fetch(ctx context.Context, e *switchover.Engine, dataSet, run, dir string) (string, error) {
-	if tars, _ := filepath.Glob(filepath.Join(dir, "*.tar")); len(tars) == 1 {
-		return tars[0], nil
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
-	}
-	args := append([]string{dataSet, "--to", dir, "--cluster", e.Bundle().Plan.Spec.Source.Cluster}, r.Stores...)
-	if run != "" {
-		args = append(args, "--run", run)
-	}
-	if r.Identity != "" {
-		args = append(args, "--identity", r.Identity)
-	}
-	if err := r.Env.restore(ctx, args); err != nil {
-		return "", fmt.Errorf("the offline restore of %s: %w", dataSet, err)
-	}
-	tars, _ := filepath.Glob(filepath.Join(dir, "*.tar"))
-	if len(tars) != 1 {
-		return "", fmt.Errorf("the offline restore of %s wrote %d points", dataSet, len(tars))
-	}
-	return tars[0], nil
-}
-
 // CheckObjects classifies, before a new run provisions anything, the newest point of the plan's cluster-state data
 // set under the plan's object settings, as `switchover plan --point` does: a point the object restore would refuse
 // (an object no class takes under unmatched fail, a failed transform) stops the run before it builds the target, not
