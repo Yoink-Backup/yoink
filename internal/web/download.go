@@ -297,13 +297,21 @@ func (m *mcpPoints) call(ctx context.Context, token, name string, raw map[string
 		return failed(err.Error()), nil
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, length))
-	size, sizeErr := strconv.ParseInt(resp.Header.Get("Yoink-Size"), 10, 64)
-	if err != nil || sizeErr != nil {
+	size, err := strconv.ParseInt(resp.Header.Get("Yoink-Size"), 10, 64)
+	if err != nil || size < 0 {
+		return failed("The archive API returned an invalid file size."), nil
+	}
+	remaining := max(size-args.Offset, 0)
+	limit := min(length, remaining)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil || (len(data) == 0 && remaining > 0) {
 		return failed("The archive API's answer ended early."), nil
 	}
+	if int64(len(data)) > limit {
+		return failed("The archive API returned bytes outside the file range."), nil
+	}
 	out := mcpObject{"path": args.Path, "offset": args.Offset, "bytes": len(data), "size": size, "sha256": resp.Header.Get("Yoink-Digest"),
-		"complete": args.Offset+int64(len(data)) >= size}
+		"complete": int64(len(data)) == remaining}
 	content := mcpObject{"type": "text", "text": string(data)}
 	if !utf8.Valid(data) {
 		content = mcpObject{"type": "resource", "resource": mcpObject{
