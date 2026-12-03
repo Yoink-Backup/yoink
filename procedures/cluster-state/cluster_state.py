@@ -2287,12 +2287,13 @@ def with_point(api: API, args: argparse.Namespace, policy: Policy, stdin: IO[byt
         problems = verify(api, selected, report, guards, expect_cold=args.expect_cold, stamp_check=args.stamp_check)
         if problems:
             raise SystemExit("; ".join(problems[:50]))
-        verified = len(report.get("created", []))
-        if verified:
-            print(f"verified {verified} restored objects", file=sys.stderr)
+        # what the restore restored: the objects it created and those it found existing, as its own count
+        restored = len(report.get("created", [])) + len(report.get("existing", []))
+        if restored:
+            print(f"verified {len(report.get('created', []))} restored objects", file=sys.stderr)
         else:
             print("verified nothing: the restore restored 0 objects", file=sys.stderr)
-        write_count(args.count, verified)
+        write_count(args.count, restored)
     else:
         print(f"unpause: {unpause(api, items, guards)}", file=sys.stderr)
 

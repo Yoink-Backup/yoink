@@ -1955,3 +1955,24 @@ def test_a_restore_that_takes_nothing_says_so_and_writes_its_count(
         report = restore(turl, archive, "--count", str(count))
         assert int(count.read_text()) == report["counts"]["created"] + report["counts"]["existing"] > 0
         assert "0 objects restored" not in capsys.readouterr().err
+
+
+def test_a_verify_of_a_restore_that_found_its_objects_existing_counts_them(
+    server: tuple[str, Store], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A restore into the cluster its point came from finds its objects existing: its verify counts them as restored,
+    never as a restore that restored nothing."""
+    url, store = server
+    seed(store)
+    archive = capture(url)
+    report = {"created": [], "existing": ["core/secrets app/db"], "failed": {}}
+    path, count = tmp_path / "report.json", tmp_path / "verified"
+    path.write_text(json.dumps(report))
+    cs.main(
+        ["verify", "--server", url, "--qps", "0", "--report", str(path), *PAUSE, "--count", str(count)],
+        io.BytesIO(archive),
+        io.BytesIO(),
+        {"KUBE_TOKEN": TOKEN},
+    )
+    assert count.read_text() == "1"
+    assert "verified nothing" not in capsys.readouterr().err
