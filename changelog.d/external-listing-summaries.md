@@ -1,0 +1,1 @@
+- The coordinator summarizes an external listing once for all enrolled resources and caps stored-byte totals when the sum exceeds the largest representable count.

@@ -2,6 +2,7 @@ package externalpoints_test
 
 import (
 	"bytes"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -68,14 +69,31 @@ func TestAListingsFieldsBecomePointsAndSchedules(t *testing.T) {
 
 // A resource's summary counts its ready points alone: one still being made is no point to restore yet.
 func TestAResourcesSummaryCountsItsReadyPoints(t *testing.T) {
-	got := listing(t).Summarize("db-1")
+	l := listing(t)
+	l.Schedules = append(l.Schedules, externalpoints.Schedule{Resource: "db-1", Disabled: true}, externalpoints.Schedule{Resource: "schedule-only", Disabled: true})
+	summaries := l.Summaries([]string{"db-1", "schedule-only", "db-3", "db-1"})
+	got := summaries["db-1"]
 	want := externalpoints.Summary{Points: 2, Newest: at("2026-12-01T11:00:00.5Z"), NewestID: "s2", Oldest: at("2026-12-01T10:00:00Z"), StoredBytes: 3000, Location: "region-a",
 		Schedule: &externalpoints.Schedule{Resource: "db-1", Every: time.Hour, Retention: 14 * 24 * time.Hour}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("%+v, want %+v", got, want)
 	}
-	if got := listing(t).Summarize("db-3"); !reflect.DeepEqual(got, externalpoints.Summary{}) {
+	if s := summaries["schedule-only"]; s.Points != 0 || s.Schedule == nil || !s.Schedule.Disabled {
+		t.Fatalf("schedule without ready points: %+v", s)
+	}
+	if _, unwanted := summaries["db-2"]; unwanted {
+		t.Fatal("summarized an unenrolled resource")
+	}
+	if got := summaries["db-3"]; !reflect.DeepEqual(got, externalpoints.Summary{}) {
 		t.Fatalf("a resource without points: %+v", got)
+	}
+}
+
+func TestAResourcesStoredSizeCannotOverflow(t *testing.T) {
+	l := listing(t)
+	l.Points[0].SizeBytes = math.MaxInt64
+	if got := l.Summaries([]string{"db-1"})["db-1"].StoredBytes; got != math.MaxInt64 {
+		t.Fatalf("stored bytes = %d, want %d", got, int64(math.MaxInt64))
 	}
 }
 

@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // Mapping is a procedure's spec.externalPoints: where the list action's files hold the points and, optionally, the
@@ -281,29 +283,37 @@ func copiesOf(m CopiesMapping, files map[string][]byte) ([]ListedCopy, error) {
 	return out, nil
 }
 
-// Summarize is what the listing holds of one resource.
-func (l Listing) Summarize(resource string) Summary {
-	var s Summary
+// Summaries counts ready points and finds the first declared schedule for each requested resource.
+func (l Listing) Summaries(resources []string) map[string]Summary {
+	summaries := make(map[string]Summary, len(resources))
+	for _, id := range resources {
+		summaries[id] = Summary{}
+	}
+	if len(summaries) == 0 {
+		return summaries
+	}
 	for _, p := range l.Points {
-		if p.Resource != resource || !p.Ready {
+		s, wanted := summaries[p.Resource]
+		if !wanted || !p.Ready {
 			continue
 		}
 		s.Points++
-		s.StoredBytes += p.SizeBytes
+		s.StoredBytes = store.AddBytes(s.StoredBytes, p.SizeBytes)
 		if s.Newest.IsZero() || p.Created.After(s.Newest) {
 			s.Newest, s.NewestID, s.Location = p.Created, p.ID, p.Location
 		}
 		if s.Oldest.IsZero() || p.Created.Before(s.Oldest) {
 			s.Oldest = p.Created
 		}
+		summaries[p.Resource] = s
 	}
 	for _, sch := range l.Schedules {
-		if sch.Resource == resource {
+		if s, wanted := summaries[sch.Resource]; wanted && s.Schedule == nil {
 			s.Schedule = &sch
-			break
+			summaries[sch.Resource] = s
 		}
 	}
-	return s
+	return summaries
 }
 
 // RemovedEarly are the points of an earlier listing that a later one, read at a time, no longer holds although their
