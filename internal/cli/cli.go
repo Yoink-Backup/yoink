@@ -25,6 +25,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/flagset"
 	"github.com/Yoink-Backup/yoink/internal/online"
+	"github.com/Yoink-Backup/yoink/internal/shell"
 	"github.com/Yoink-Backup/yoink/internal/statusview"
 )
 
@@ -60,15 +61,14 @@ const (
 )
 
 // Connection is a cluster reached with the person's own kubeconfig: the clients the commands use, the clock and the
-// start of a kubectl command that reaches the cluster the same way.
+// connection flags for commands the operator runs against the same cluster.
 type Connection struct {
 	Core kubernetes.Interface
 	Dyn  dynamic.Interface
 	Meta metadata.Interface // resources by their metadata only, for the enrollment preview
 	Now  func() time.Time
-	// Kubectl is the start of a kubectl command against the cluster, for the commands the program tells a person to
-	// run; "kubectl --context <cluster>" when empty.
-	Kubectl string
+	// connectionFlags selects this connection in the commands printed for the operator.
+	connectionFlags string
 }
 
 // Connect connects to a cluster; tests replace it.
@@ -307,14 +307,14 @@ func Cluster(ctx context.Context, cluster, kubeconfig, kubeContext string) (*Con
 		return nil, fmt.Errorf("kubeconfig of cluster %s: %w", cluster, err)
 	}
 	// the commands this program tells a person to run reach the cluster the way it did
-	kubectl := "kubectl"
+	flags := ""
 	if rules.ExplicitPath != "" {
-		kubectl += " --kubeconfig " + rules.ExplicitPath
+		flags += " --kubeconfig " + shell.Word(rules.ExplicitPath)
 	}
 	if name := overrides.CurrentContext; name != "" {
-		kubectl += " --context " + name
+		flags += " --context " + shell.Word(name)
 	} else if raw, err := loaded.RawConfig(); err == nil && raw.CurrentContext != "" {
-		kubectl += " --context " + raw.CurrentContext
+		flags += " --context " + shell.Word(raw.CurrentContext)
 	}
 	config.UserAgent = "yoink"
 	core, err := kubernetes.NewForConfig(config)
@@ -332,7 +332,7 @@ func Cluster(ctx context.Context, cluster, kubeconfig, kubeContext string) (*Con
 	if _, err := core.AuthenticationV1().SelfSubjectReviews().Create(ctx, &authenticationv1.SelfSubjectReview{}, metav1.CreateOptions{}); err != nil {
 		return nil, fmt.Errorf("sign in to cluster %s: %w", cluster, err)
 	}
-	return &Connection{Core: core, Dyn: dyn, Meta: meta, Now: time.Now, Kubectl: kubectl}, nil
+	return &Connection{Core: core, Dyn: dyn, Meta: meta, Now: time.Now, connectionFlags: flags}, nil
 }
 
 // stopTimeout is how long a recover's command waits for the workloads it stopped to run no Pod.
@@ -409,8 +409,8 @@ func recoverRestore(ctx context.Context, env *Connection, req online.PointReques
 		fmt.Fprint(errOut, startCommands(env, cluster, req.Namespace, end.Stopped))
 	}
 	if end.FinalPoint != "" {
-		fmt.Fprintf(errOut, "To roll back to the final point taken before the overwrite:\n  yoink restore %s --cluster %s --mode recover --point %s --request-name %s --reason %q --confirm %s\n",
-			plan.DataSet, cluster, end.FinalPoint, rollbackName(req.Name), "roll back the failed recover "+req.Name, plan.DataSet)
+		fmt.Fprintf(errOut, "To roll back to the final point taken before the overwrite:\n  yoink restore %s --cluster %s --mode recover --point %s --request-name %s --reason %q --confirm %s%s\n",
+			plan.DataSet, shell.Word(cluster), shell.Word(end.FinalPoint), rollbackName(req.Name), "roll back the failed recover "+req.Name, plan.DataSet, env.connectionFlags)
 		if len(end.Stopped) > 0 {
 			fmt.Fprintln(errOut, "  then start them as above once it passed.")
 		}
@@ -430,14 +430,14 @@ func rollbackName(name string) string {
 
 // startCommands are the kubectl commands that start stopped workloads with the replicas they ran with.
 func startCommands(env *Connection, cluster, namespace string, workloads []online.StoppedWorkload) string {
-	kubectl := env.Kubectl
-	if kubectl == "" {
-		kubectl = "kubectl --context " + cluster
+	flags := env.connectionFlags
+	if flags == "" {
+		flags = " --context " + shell.Word(cluster)
 	}
 	var b strings.Builder
 	b.WriteString("To start them anyway:\n")
 	for _, w := range workloads {
-		fmt.Fprintf(&b, "  %s -n %s scale %s/%s --replicas=%d\n", kubectl, namespace, strings.ToLower(w.Kind), w.Name, w.Replicas)
+		fmt.Fprintf(&b, "  kubectl%s -n %s scale %s/%s --replicas=%d\n", flags, namespace, strings.ToLower(w.Kind), w.Name, w.Replicas)
 	}
 	return b.String()
 }
