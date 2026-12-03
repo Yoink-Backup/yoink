@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -459,5 +460,30 @@ func TestConsoleResumeChecksFileIdentity(t *testing.T) {
 	h.ServeHTTP(w, req)
 	if w.Code != http.StatusBadGateway || w.Header().Get("Content-Range") != "" {
 		t.Fatalf("resume after the archive changed the file digest: %d %v", w.Code, w.Header())
+	}
+}
+
+func TestConsoleDownloadHEADReadsOnlyMetadataProbe(t *testing.T) {
+	for _, tt := range []struct {
+		query, token string
+		code, size   int
+	}{
+		{"?path=/point/dump", "dora", 200, 70},
+		{"", "dora", 200, len("a tar of both files")},
+		{"?path=/point/dump", "alice", 403, 0},
+	} {
+		a := newArchiveAPI()
+		h := testConsole(t, a.serve, false, "")
+		req := httptest.NewRequest(http.MethodHead, "/clusters/cell/namespaces/shop/datasets/orders/points/20261202t210139z/download"+tt.query, nil)
+		req.Header.Set("Authorization", "Bearer "+tt.token)
+		req.Header.Set("Range", "bytes=-4")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != tt.code || len(a.asked) != 1 || !slices.Contains(strings.Split(strings.TrimPrefix(a.asked[0], tt.token+" "), "&"), "length=1") {
+			t.Fatalf("HEAD %q for %s: HTTP %d after reads %v", tt.query, tt.token, w.Code, a.asked)
+		}
+		if w.Code == http.StatusOK && (w.Header().Get("Content-Length") != strconv.Itoa(tt.size) || w.Body.Len() != 0 || w.Header().Get("Content-Disposition") == "") {
+			t.Fatalf("HEAD %q: headers %v, %d body bytes", tt.query, w.Header(), w.Body.Len())
+		}
 	}
 }

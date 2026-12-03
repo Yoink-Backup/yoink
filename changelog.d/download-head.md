@@ -1,0 +1,1 @@
+- Checking a recovery point download's headers reads a one-byte probe from the archive, including for tar downloads.
