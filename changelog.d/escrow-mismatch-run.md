@@ -1,0 +1,1 @@
+- When an offline restore reaches a backup encrypted to another escrow key, the error identifies the run alongside the recipient fingerprints.

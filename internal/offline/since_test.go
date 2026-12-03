@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"filippo.io/age"
+
 	"github.com/Yoink-Backup/yoink/internal/offline"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
@@ -137,5 +139,33 @@ func TestRestoreRejectsReversedWindowBeforeReadingStores(t *testing.T) {
 	code := offline.Main(t.Context(), args, f.env)
 	if code != 2 || !strings.Contains(f.errOut.String(), "--since") || !strings.Contains(f.errOut.String(), "--at") || f.srv.Requests["restore"] != 0 {
 		t.Fatalf("reversed window: exit %d, %d store requests: %s", code, f.srv.Requests["restore"], f.errOut)
+	}
+}
+
+func TestRestoreSinceNamesTheRunThatNeedsAnotherEscrowKey(t *testing.T) {
+	f := setup(t)
+	const first, rotated = "20261125t040000z", "20261126t040000z"
+	addDelta(t, f, first, "", "100")
+	key, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.escrow = key
+	addDelta(t, f, rotated, "100", "200")
+	dir := t.TempDir()
+	// The fixture still supplies the original escrow key to the restore.
+	if code := since(t, f, dir, "2026-11-25T04:00:00Z"); code != 1 || !strings.Contains(f.errOut.String(), rotated) ||
+		!strings.Contains(f.errOut.String(), repository.Fingerprint(key.Recipient().String())) {
+		t.Fatalf("key rotation: exit %d: %s", code, f.errOut)
+	}
+	f.env.Secret = func(string) (string, error) { return key.String(), nil }
+	if code := since(t, f, dir, "2026-11-26T04:00:00Z"); code != 0 {
+		t.Fatalf("resume: exit %d: %s", code, f.errOut)
+	}
+	for _, run := range []string{first, rotated} {
+		got, err := os.ReadFile(filepath.Join(dir, "steel-web-app-web-app-postgresql-"+run+".tar"))
+		if err != nil || string(got) != "delta "+run {
+			t.Fatalf("restored run %s: %v", run, err)
+		}
 	}
 }
