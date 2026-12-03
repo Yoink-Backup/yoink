@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -839,31 +838,15 @@ func (e *Engine) targetGone(ctx context.Context, src bindingSource) (bool, error
 	check := v1alpha2.SwitchoverPlanStep{Name: step.Name + "-gone", Type: "action", ActionRef: g.ActionRef, With: g.With, Bind: g.Bind, Network: g.Network}
 	ref := StepRef{Phase: "discard", Step: check.Name}
 	rec := &StepRecord{Name: check.Name, Type: "action", Action: g.ActionRef, Attempts: []Attempt{{Kind: "run", Started: e.o.Now().UTC()}}}
-	err := e.runAction(ctx, ref, check, rec, "run")
-	evidence := e.stepLog(ref, "run")
-	if err != nil {
+	var tail evidenceTail
+	if err := e.runAction(ctx, ref, check, rec, "run", &tail); err != nil {
 		fmt.Fprintf(e.o.Err, "the target does not answer, and %s does not prove it gone: %v\n", check.Name, err)
 		return false, nil
 	}
+	evidence := tail.buf.String()
 	e.Journal.TargetGone = &TargetGone{
 		Cluster: e.o.Bundle.Plan.Spec.Target.Cluster, Step: step.Name, Action: g.ActionRef, Evidence: evidence, At: e.o.Now().UTC(),
 	}
 	fmt.Fprintf(e.o.Out, "the target %s does not answer and %s proves it gone: %s\n", e.Journal.TargetGone.Cluster, g.ActionRef, strings.TrimSpace(evidence))
 	return true, e.save()
-}
-
-// stepLog is the output a step's command wrote to its log (logFile), at most maxOutput of its end.
-func (e *Engine) stepLog(ref StepRef, kind string) string {
-	name := filepath.Base(e.StepDir(ref))
-	if kind != "run" {
-		name += "-" + kind
-	}
-	raw, err := os.ReadFile(filepath.Join(e.o.Dir, "logs", name+".log"))
-	if err != nil {
-		return ""
-	}
-	if len(raw) > maxOutput {
-		raw = raw[len(raw)-maxOutput:]
-	}
-	return string(raw)
 }
