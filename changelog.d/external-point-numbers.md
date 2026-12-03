@@ -1,0 +1,1 @@
+- External point listings preserve large byte counts and fractional schedule values, and report a field error when a provider value exceeds the supported size or duration.

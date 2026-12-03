@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"strconv"
 	"strings"
 	"time"
@@ -173,11 +174,10 @@ func Map(m Mapping, files map[string][]byte) (Listing, error) {
 		if p.Expires, err = instant(item, m.Points.ExpiresAt, false); err != nil {
 			return l, fail(m.Points.ExpiresAt, err)
 		}
-		size, err := number(item, m.Points.SizeBytes)
+		p.SizeBytes, err = scaledNumber(item, m.Points.SizeBytes, 1)
 		if err != nil {
 			return l, fail(m.Points.SizeBytes, err)
 		}
-		p.SizeBytes = int64(size)
 		if p.Location, err = text(item, m.Points.Location, false); err != nil {
 			return l, fail(m.Points.Location, err)
 		}
@@ -222,15 +222,15 @@ func Map(m Mapping, files map[string][]byte) (Listing, error) {
 		if s.Resource, err = text(item, m.Schedule.Resource, true); err != nil {
 			return l, fail(m.Schedule.Resource, err)
 		}
-		hours, err := number(item, m.Schedule.EveryHours)
+		every, err := scaledNumber(item, m.Schedule.EveryHours, int64(time.Hour))
 		if err != nil {
 			return l, fail(m.Schedule.EveryHours, err)
 		}
-		days, err := number(item, m.Schedule.RetentionDays)
+		retention, err := scaledNumber(item, m.Schedule.RetentionDays, int64(24*time.Hour))
 		if err != nil {
 			return l, fail(m.Schedule.RetentionDays, err)
 		}
-		s.Every, s.Retention = time.Duration(hours*float64(time.Hour)), time.Duration(days*24*float64(time.Hour))
+		s.Every, s.Retention = time.Duration(every), time.Duration(retention)
 		if m.Schedule.Disabled != "" {
 			switch v, _ := field(item, m.Schedule.Disabled); b := v.(type) {
 			case nil:
@@ -425,19 +425,40 @@ func instant(item map[string]any, path string, required bool) (time.Time, error)
 	return t.UTC(), nil
 }
 
-// number is a field's number, zero or more; 0 for an absent field.
-func number(item map[string]any, path string) (float64, error) {
+// scaledNumber converts a nonnegative JSON number to whole units (bytes or nanoseconds),
+// truncating any remainder. An absent optional field contributes zero.
+func scaledNumber(item map[string]any, path string, unit int64) (int64, error) {
 	if path == "" {
 		return 0, nil
 	}
-	switch v, _ := field(item, path); n := v.(type) {
-	case nil:
+	v, _ := field(item, path)
+	if v == nil {
 		return 0, nil
-	case json.Number:
-		f, err := n.Float64()
-		if err == nil && f >= 0 && !math.IsInf(f, 0) && f < 1<<62 {
-			return f, nil
-		}
 	}
-	return 0, errors.New("no number of zero or more")
+	n, ok := v.(json.Number)
+	if !ok {
+		return 0, errors.New("no number of zero or more")
+	}
+	if i, err := n.Int64(); err == nil && i >= 0 && i <= math.MaxInt64/unit {
+		return i * unit, nil
+	}
+	// Screen extreme exponents before constructing a fraction. Values near the upper
+	// boundary must still be checked exactly: float64 rounds MaxInt64 up to 2^63.
+	f, err := n.Float64()
+	if err != nil || f < 0 || f*float64(unit) > 1<<63 {
+		return 0, errors.New("number outside the supported range")
+	}
+	if f == 0 && !strings.HasPrefix(n.String(), "-") {
+		return 0, nil
+	}
+	r, ok := new(big.Rat).SetString(n.String())
+	if !ok || r.Sign() < 0 {
+		return 0, errors.New("no number of zero or more")
+	}
+	scaled := new(big.Int).Mul(r.Num(), big.NewInt(unit))
+	scaled.Quo(scaled, r.Denom())
+	if !scaled.IsInt64() {
+		return 0, errors.New("number outside the supported range")
+	}
+	return scaled.Int64(), nil
 }

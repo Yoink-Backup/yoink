@@ -97,6 +97,46 @@ func TestAResourcesStoredSizeCannotOverflow(t *testing.T) {
 	}
 }
 
+func TestProviderByteCountsKeepTheirIntegerPrecision(t *testing.T) {
+	for text, want := range map[string]int64{
+		"9007199254740993":     9007199254740993,
+		"9223372036854775807":  math.MaxInt64,
+		"9.007199254740993e15": 9007199254740993,
+		"49.99999999999999999": 49,
+		"1e-1000000000":        0,
+	} {
+		raw := strings.Replace(snapshots, `"size": 1000`, `"size": `+text, 1)
+		l, err := externalpoints.Map(mapping, map[string][]byte{"snapshots.json": []byte(raw), "instances.json": []byte(instances)})
+		if err != nil {
+			t.Errorf("%s bytes: %v", text, err)
+		} else if got := l.Points[0].SizeBytes; got != want {
+			t.Errorf("%s bytes: got %d, want %d", text, got, want)
+		}
+	}
+}
+
+func TestScheduleNumbersAreScaledBeforeCheckingTheirRange(t *testing.T) {
+	for _, tc := range []struct {
+		hours, days      string
+		every, retention time.Duration
+		badField         string
+	}{
+		{"1.5", "2.5e-1", 90 * time.Minute, 6 * time.Hour, ""},
+		{"1", "365000", 0, 0, "backup_schedule.retention"},
+		{"3000000", "1", 0, 0, "backup_schedule.frequency"},
+	} {
+		file := strings.NewReplacer(`"frequency": 1,`, `"frequency": `+tc.hours+",", `"retention": 14,`, `"retention": `+tc.days+",").Replace(instances)
+		l, err := externalpoints.Map(mapping, map[string][]byte{"snapshots.json": []byte(snapshots), "instances.json": []byte(file)})
+		if tc.badField != "" {
+			if err == nil || !strings.Contains(err.Error(), "schedule 1: "+tc.badField) {
+				t.Errorf("%s hours, %s days: got %v, want error for %s", tc.hours, tc.days, err, tc.badField)
+			}
+		} else if err != nil || l.Schedules[0].Every != tc.every || l.Schedules[0].Retention != tc.retention {
+			t.Errorf("%s hours, %s days: got %+v, %v", tc.hours, tc.days, l.Schedules, err)
+		}
+	}
+}
+
 // A listing the mapping cannot read is a failed listing, never an empty one: it names what is missing and no value.
 func TestAListingThatDoesNotFitItsMappingFails(t *testing.T) {
 	for name, c := range map[string]struct {
@@ -108,6 +148,7 @@ func TestAListingThatDoesNotFitItsMappingFails(t *testing.T) {
 		"no array":                 {map[string]string{"snapshots.json": `{"snapshots": []}`, "instances.json": instances}, "no list"},
 		"a point without an id":    {map[string]string{"snapshots.json": `[{"instance_id": "db-1", "created_at": "2026-12-01T10:00:00Z", "status": "ready"}]`, "instances.json": instances}, "point 1: id"},
 		"a time that is none":      {map[string]string{"snapshots.json": `[{"id": "s1", "instance_id": "db-1", "created_at": "yesterday", "status": "ready"}]`, "instances.json": instances}, "point 1: created_at"},
+		"a size beyond int64":      {map[string]string{"snapshots.json": strings.Replace(snapshots, `"size": 1000`, `"size": 9223372036854775808`, 1), "instances.json": instances}, "point 1: size"},
 		"a size that is no number": {map[string]string{"snapshots.json": `[{"id": "s1", "instance_id": "db-1", "created_at": "2026-12-01T10:00:00Z", "size": "big"}]`, "instances.json": instances}, "point 1: size"},
 		"the same point twice": {map[string]string{"snapshots.json": `[{"id": "s1", "instance_id": "db-1", "created_at": "2026-12-01T10:00:00Z"},
 			{"id": "s1", "instance_id": "db-1", "created_at": "2026-12-01T10:00:00Z"}]`, "instances.json": instances}, "point 2: id"},
