@@ -666,6 +666,26 @@ def verify(url: str, archive: bytes, report: dict[str, Any], tmp: Path) -> None:
     )
 
 
+def test_verify_names_reported_objects_absent_from_the_supplied_point(server: tuple[str, Store], tmp_path: Path) -> None:
+    url, source = server
+    seed(source)
+    first = capture(url)
+    del source.objects["apps", "deployments", "app", "web"]
+    del source.objects["", "configmaps", "other", "settings"]
+    second = capture(url)
+    for turl, target in serve(Store(RESOURCES)):
+        target.add("", "namespaces", {"metadata": meta("other")})
+        target.add("", "configmaps", {"metadata": meta("settings", "other")})
+        report = restore(turl, first)
+        assert "apps/deployments app/web" in report["created"]
+        assert "core/configmaps other/settings" in report["existing"]
+        verify(turl, first, report, tmp_path)
+        with pytest.raises(SystemExit) as failure:
+            verify(turl, second, report, tmp_path)
+        assert "apps/deployments app/web" in str(failure.value)
+        assert "core/configmaps other/settings" in str(failure.value)
+
+
 def unpause(url: str, archive: bytes) -> None:
     cs.main(["unpause", "--server", url, "--qps", "0", *PAUSE], io.BytesIO(archive), io.BytesIO(), {"KUBE_TOKEN": TOKEN})
 

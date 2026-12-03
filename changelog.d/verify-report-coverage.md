@@ -1,0 +1,1 @@
+- Fail cluster-state verification when the supplied recovery point and policy cannot account for objects listed as created or existing in the restore report.
