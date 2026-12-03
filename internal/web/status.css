@@ -424,6 +424,8 @@ button[value="test"], button[value="request-point-beside"] { background: var(--s
 .tabs a:hover { color: var(--text); }
 .tabs a[aria-current="page"] { color: var(--brand); border-bottom-color: var(--brand); }
 .dataset-page .banner .running { margin: 0; }
+.schedule-details { margin: .25rem 0 0; border: 0; padding: 0; }
+.schedule-details summary { width: fit-content; font-size: .875rem; font-weight: 500; }
 .dataset-page .why { margin: .4rem 0 0; font-size: .875rem; }
 .dataset-page .waiting, .dataset-page .skipped { margin: .4rem 0 0; font-size: .875rem; }
 
