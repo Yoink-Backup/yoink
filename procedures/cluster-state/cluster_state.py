@@ -221,17 +221,17 @@ class Token:
     def current(self) -> str:
         return self.path.read_text(encoding="utf-8").strip() if self.path else self.value
 
-    def renewed(self, refused: str) -> bool:
-        """After a 401: whether a renewed token replaced the refused one, waiting up to RENEWAL_WAIT seconds for it
-        when the token expires (the key expires beside it); a token that does not expire is not renewed."""
+    def renewed(self, refused: str, deadline: float) -> str | None:
+        """After a 401, wait until the request's renewal deadline for a different token of an expiring binding.
+        Return the token observed, not a boolean followed by another read of the file."""
         if self.path is None or not (self.path.parent / "expires").is_file():
-            return False
-        deadline = time.monotonic() + RENEWAL_WAIT
-        while self.current() == refused:
-            if time.monotonic() > deadline:
-                return False
-            time.sleep(RENEWAL_POLL)
-        return True
+            return None
+        while (remaining := deadline - time.monotonic()) > 0:
+            token = self.current()
+            if token and token != refused:
+                return token
+            time.sleep(min(RENEWAL_POLL, remaining))
+        return None
 
 
 class API:
@@ -252,7 +252,8 @@ class API:
         data = json.dumps(body).encode() if body is not None else None
         if method != "GET":
             path += ("&" if "?" in path else "?") + "fieldManager=" + FIELD_MANAGER
-        token, renewed = self.token.current(), False
+        token = self.token.current()
+        renewal_deadline: float | None = None
         while True:
             headers = {"Authorization": f"Bearer {token}", "Accept": accept}
             if data is not None:
@@ -263,16 +264,22 @@ class API:
                     raw = answer.read()
                     return json.loads(raw or b"{}") if accept == "application/json" else raw.decode()
             except urllib.error.HTTPError as e:
-                if e.code == UNAUTHORIZED and not renewed and self.token.renewed(token):
-                    # the token expired while the step ran: once more with the renewed one
-                    token, renewed = self.token.current(), True
-                    continue
-                # the answer's message only: it names the object and the reason, never the object's data
                 try:
-                    reason = json.loads(e.read()).get("message", e.reason)
-                except ValueError:
-                    reason = str(e.reason)
-                raise APIError(e.code, reason) from None
+                    if e.code == UNAUTHORIZED:
+                        if renewal_deadline is None:
+                            renewal_deadline = time.monotonic() + RENEWAL_WAIT
+                        if (fresh := self.token.renewed(token, renewal_deadline)) is not None:
+                            # A replacement may have expired too; keep the original renewal deadline.
+                            token = fresh
+                            continue
+                    # the answer's message only: it names the object and the reason, never the object's data
+                    try:
+                        reason = json.loads(e.read()).get("message", e.reason)
+                    except ValueError:
+                        reason = str(e.reason)
+                    raise APIError(e.code, reason) from None
+                finally:
+                    e.close()
 
     def get(self, path: str) -> Any:
         return self.request("GET", path)
