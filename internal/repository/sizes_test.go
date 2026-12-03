@@ -1,6 +1,7 @@
 package repository_test
 
 import (
+	"math"
 	"testing"
 
 	"github.com/Yoink-Backup/yoink/internal/repository"
@@ -92,5 +93,37 @@ func TestAPointsLogicalBytesAreItsPayloadAndTheDataItNames(t *testing.T) {
 	plain := &repository.Manifest{Payload: repository.Payload{Size: 123}, Checks: map[string]string{"chunkBytes": "-4"}}
 	if got := plain.LogicalBytes(); got != 123 {
 		t.Fatal(got)
+	}
+}
+
+func TestLogicalByteChecksUseTheFullCounterRange(t *testing.T) {
+	for _, tc := range []struct {
+		check   string
+		payload int64
+		want    int64
+	}{
+		{"9000000000000000000", 1, 9000000000000000001},
+		{"9223372036854775807", 1, math.MaxInt64},
+		{"10", math.MaxInt64 - 1, math.MaxInt64},
+		{"9223372036854775808", 1, 1},
+		{"+10", 1, 1},
+		{"00010", 1, 11},
+	} {
+		m := repository.Manifest{Payload: repository.Payload{Size: tc.payload}, Checks: map[string]string{"objectBytes": tc.check}}
+		if got := m.LogicalBytes(); got != tc.want {
+			t.Errorf("payload %d, check %q: got %d, want %d", tc.payload, tc.check, got, tc.want)
+		}
+	}
+}
+
+func TestCopyByteTotalsSaturateAcrossPartsAndReferences(t *testing.T) {
+	m, dir := point("20261127t040000z", "base", "delta")
+	objects := orders.Prefix() + "objects/"
+	x := repository.NewSizeIndex(listing(map[string]int64{dir + "a": math.MaxInt64, dir + "b": 1}),
+		listing(map[string]int64{objects + "base/a": math.MaxInt64, objects + "base/b": 1, objects + "delta/a": 1}))
+	x.Count(m)
+	got, ok := x.Copy(m, dir)
+	if !ok || got.Own != math.MaxInt64 || got.Referenced != math.MaxInt64 || got.Unique != math.MaxInt64 || got.Stored() != math.MaxInt64 {
+		t.Errorf("copy %+v (known %v), stored %d", got, ok, got.Stored())
 	}
 }

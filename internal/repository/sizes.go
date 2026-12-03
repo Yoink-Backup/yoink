@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/Yoink-Backup/yoink/internal/store"
@@ -24,28 +25,27 @@ type CopySize struct {
 
 // Stored is everything the copy needs at its site: Own and Referenced. Points of one data set share referenced
 // objects, so their stored sizes add up to more than the data set holds, and their unique sizes to less.
-func (c CopySize) Stored() int64 { return c.Own + c.Referenced }
+func (c CopySize) Stored() int64 { return store.AddBytes(c.Own, c.Referenced) }
 
 // LogicalBytes are the bytes the point captured, before compression and encryption: its payload's plaintext and the
 // data its payload only names, its files' chunks and its object sets' objects, the ones it reuses from earlier points
 // included. It is what a restore of the point writes.
 func (m *Manifest) LogicalBytes() int64 {
-	return m.Payload.Size + checkBytes(m.Checks["chunkBytes"]) + checkBytes(m.Checks["objectBytes"])
+	return store.AddBytes(m.Payload.Size, m.DataBytes())
+}
+
+// DataBytes is the plaintext size of the chunks and object sets named by the payload.
+func (m *Manifest) DataBytes() int64 {
+	return store.AddBytes(checkBytes(m.Checks["chunkBytes"]), checkBytes(m.Checks["objectBytes"]))
 }
 
 // checkBytes is a manifest check's byte count, 0 when it has none or none that reads as one.
 func checkBytes(check string) int64 {
-	var n int64
-	if check == "" {
+	n, err := strconv.ParseUint(check, 10, 63)
+	if err != nil {
 		return 0
 	}
-	for _, c := range check {
-		if c < '0' || c > '9' || n > (1<<62)/10 {
-			return 0
-		}
-		n = n*10 + int64(c-'0')
-	}
-	return n
+	return int64(n)
 }
 
 // SizeIndex measures the copies of one site's points from its two listings: the points repository's and the objects
@@ -65,12 +65,12 @@ func NewSizeIndex(objects, stored map[string]store.Object) *SizeIndex {
 	x := &SizeIndex{runs: map[string]int64{}, objects: map[string]int64{}, listed: stored != nil, refs: map[string]int{}, partial: map[string]bool{}}
 	for key, o := range objects {
 		if dir, ok := runDir(key); ok {
-			x.runs[dir] += o.Size
+			x.runs[dir] = store.AddBytes(x.runs[dir], o.Size)
 		}
 	}
 	for key, o := range stored {
 		if dir, ok := objectDir(key); ok {
-			x.objects[dir] += o.Size
+			x.objects[dir] = store.AddBytes(x.objects[dir], o.Size)
 		}
 	}
 	return x
@@ -137,9 +137,9 @@ func (x *SizeIndex) Copy(m *Manifest, dir string) (size CopySize, ok bool) {
 			continue
 		}
 		seen[o] = true
-		size.Referenced += x.objects[o]
+		size.Referenced = store.AddBytes(size.Referenced, x.objects[o])
 		if x.refs[o] <= 1 {
-			size.Unique += x.objects[o]
+			size.Unique = store.AddBytes(size.Unique, x.objects[o])
 		}
 	}
 	return size, true

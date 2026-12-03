@@ -128,6 +128,14 @@ type Info struct {
 	Lock         Lock
 }
 
+// AddBytes totals nonnegative storage counters, capping at the largest representable byte count.
+func AddBytes(total, n int64) int64 {
+	if n > 0 && total > math.MaxInt64-n {
+		return math.MaxInt64
+	}
+	return total + n
+}
+
 // Object is one entry of a listing.
 type Object struct {
 	ETag         string // opaque content validator, when the listing provides one

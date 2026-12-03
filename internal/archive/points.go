@@ -363,7 +363,7 @@ func (p *Points) read(ctx context.Context, listings []*listing, copies []reposit
 				if size.UniqueKnown {
 					c.Size.UniqueBytes = &size.Unique
 				}
-				point.Spec.StoredBytes += size.Stored()
+				point.Spec.StoredBytes = store.AddBytes(point.Spec.StoredBytes, c.Size.StoredBytes)
 			}
 		}
 		if info, err := l.client.Head(ctx, b.Dir+repository.ManifestName, ""); err == nil && !info.Lock.Until.IsZero() {
@@ -382,8 +382,8 @@ func (p *Points) read(ctx context.Context, listings []*listing, copies []reposit
 	s := &point.Spec
 	point.Labels[LabelKind] = m.Kind
 	s.ID, s.Kind, s.Tier, s.Program, s.Engine, s.Size = repository.PointID(raw), m.Kind, m.Tier, m.Program, m.Engine, m.Payload.Size
-	s.LogicalBytes = m.LogicalBytes()
-	s.DataBytes = s.LogicalBytes - m.Payload.Size
+	s.DataBytes = m.DataBytes()
+	s.LogicalBytes = store.AddBytes(s.Size, s.DataBytes)
 	s.Started, s.Finished = &metav1.Time{Time: m.Started.UTC()}, &metav1.Time{Time: m.Finished.UTC()}
 	point.CreationTimestamp = *s.Finished
 	if sum, err := base64.StdEncoding.DecodeString(m.Payload.SHA256); err == nil && len(sum) > 0 {

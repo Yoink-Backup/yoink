@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"strings"
 	"sync"
@@ -260,6 +261,19 @@ func TestAPointShowsItsDataBytesBesideItsIndex(t *testing.T) {
 	}
 	if old, _ := points.Get(context.Background(), "shop", "orders.20261128t040000z"); old.Spec.DataBytes != 0 {
 		t.Fatalf("a point that records no data bytes shows none: %d", old.Spec.DataBytes)
+	}
+}
+
+func TestAPointRetainsItsDataCountWhenTheLogicalTotalSaturates(t *testing.T) {
+	points, srv, _ := archivetest.Points(t)
+	archivetest.Seed(t, srv, archivetest.PointsA, archivetest.Point{Namespace: "shop", DataSet: "orders", Run: "20261127t040000z", Kind: "procedure",
+		Checks: map[string]string{"chunkBytes": "9223372036854775806"}})
+	p, err := points.Get(t.Context(), "shop", "orders.20261127t040000z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Spec.DataBytes != math.MaxInt64-1 || p.Spec.LogicalBytes != math.MaxInt64 {
+		t.Fatalf("data %d, logical %d", p.Spec.DataBytes, p.Spec.LogicalBytes)
 	}
 }
 
