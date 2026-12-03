@@ -3,6 +3,7 @@ package coordinator
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 const listNamespace = "yoink-external"
@@ -368,6 +370,44 @@ func TestAPointRemovedBeforeItsExpiryIsCounted(t *testing.T) {
 	}
 	if got := e.externalOf("orders-snapshots"); got.RemovedEarly != 1 || updates != 1 {
 		t.Fatalf("%+v, %d rewrites of the listing (version %s)", got, updates, version)
+	}
+}
+
+// A failed status write must leave the same removal count for both data sets once the Job is retried.
+func TestEarlyRemovalSurvivesAPartiallyRecordedListing(t *testing.T) {
+	second := snapshotSet("second", "db-1")
+	if err := unstructured.SetNestedField(second.Object, int64(4), "status", "external", "removedEarly"); err != nil {
+		t.Fatal(err)
+	}
+	e := newListEnv(t, snapshotSet("first", "db-1"), second)
+	e.pass()
+	e.finish(&externalpoints.Listing{Points: []externalpoints.Point{listedPoint("s1", "db-1", e.now, 1)}}, nil)
+	e.pass()
+	e.now = e.now.Add(15 * time.Minute)
+	e.pass()
+	e.finish(&externalpoints.Listing{}, nil)
+	refuse := true
+	e.platform.PrependReactor("patch", "datasets", func(a k8stesting.Action) (bool, kruntime.Object, error) {
+		if refuse && a.(k8stesting.PatchAction).GetName() == "second" && a.GetSubresource() == "status" {
+			refuse = false
+			return true, nil, errors.New("temporary status failure")
+		}
+		return false, nil, nil
+	})
+	if err := e.lister.Pass(t.Context()); err == nil || !strings.Contains(err.Error(), "temporary status failure") {
+		t.Fatalf("first pass: %v", err)
+	}
+	// A new process has no in-memory record of the first write.
+	e.reg = &metrics.Registry{}
+	e.lister.Register(e.reg)
+	e.pass()
+	for name, want := range map[string]int64{"first": 1, "second": 5} {
+		if got := e.externalOf(name); got.Points != 0 || got.RemovedEarly != want {
+			t.Errorf("%s after retry: %+v", name, got)
+		}
+		if count, ok := e.lister.removed.Value(map[string]string{"dataset": "shop/" + name}); !ok || count != float64(want) {
+			t.Errorf("%s: wrong removal metric", name)
+		}
 	}
 }
 

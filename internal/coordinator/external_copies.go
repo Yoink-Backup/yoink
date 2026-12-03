@@ -2,7 +2,6 @@ package coordinator
 
 import (
 	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -96,12 +95,8 @@ func ExternalCopies(ctx context.Context, kube kubernetes.Interface, journal, nam
 
 // unpackCopies reads a ledger; one that does not read back is empty, and the next write replaces it.
 func unpackCopies(raw []byte) []ExternalCopy {
-	zr, err := gzip.NewReader(bytes.NewReader(raw))
-	if err != nil {
-		return nil
-	}
 	var copies []ExternalCopy
-	if json.NewDecoder(zr).Decode(&copies) != nil {
+	if unpackJSON(raw, &copies) != nil {
 		return nil
 	}
 	return copies
@@ -138,23 +133,19 @@ func changeCopies(ctx context.Context, kube kubernetes.Interface, platform dynam
 		return nil
 	}
 	if !bytes.Equal(before, raw) {
-		var packed bytes.Buffer
-		zw := gzip.NewWriter(&packed)
-		if _, err := zw.Write(raw); err != nil {
-			return err
-		}
-		if err := zw.Close(); err != nil {
+		packed, err := packJSON(raw)
+		if err != nil {
 			return err
 		}
 		if missing {
 			_, err = maps.Create(ctx, &core.ConfigMap{
 				ObjectMeta: metav1.ObjectMeta{Namespace: journal, Name: name, Labels: map[string]string{api.Key("component"): "external-copies"},
 					Annotations: map[string]string{api.Key("data-set"): namespace + "/" + dataSet}},
-				BinaryData: map[string][]byte{externalCopiesKey: packed.Bytes()},
+				BinaryData: map[string][]byte{externalCopiesKey: packed},
 			}, metav1.CreateOptions{})
 		} else {
 			copy := cm.DeepCopy()
-			copy.BinaryData = map[string][]byte{externalCopiesKey: packed.Bytes()}
+			copy.BinaryData = map[string][]byte{externalCopiesKey: packed}
 			_, err = maps.Update(ctx, copy, metav1.UpdateOptions{})
 		}
 		if err != nil {
