@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"regexp"
 	"strconv"
 	"strings"
@@ -69,9 +70,11 @@ func classifyLogLine(line string) logLine {
 	}
 	var at, level, msg, digest, phase string
 	var step float64
-	decoder := func(raw json.RawMessage, into any) bool { return json.Unmarshal(raw, into) == nil }
-	if !decoder(values["time"], &at) || !decoder(values["level"], &level) || !decoder(values["msg"], &msg) ||
-		!decoder(values["stepDigest"], &digest) || !decoder(values["phase"], &phase) || !decoder(values["step"], &step) {
+	decode := func(raw json.RawMessage, into any) bool {
+		return string(raw) != "null" && json.Unmarshal(raw, into) == nil
+	}
+	if !decode(values["time"], &at) || !decode(values["level"], &level) || !decode(values["msg"], &msg) ||
+		!decode(values["stepDigest"], &digest) || !decode(values["phase"], &phase) || !decode(values["step"], &step) {
 		return tool
 	}
 	when, err := time.Parse(time.RFC3339Nano, at)
@@ -85,7 +88,7 @@ func classifyLogLine(line string) logLine {
 			continue
 		}
 		var s string
-		if json.Unmarshal(f.raw, &s) != nil {
+		if !decode(f.raw, &s) {
 			var compact bytes.Buffer
 			_ = json.Compact(&compact, f.raw)
 			s = compact.String()
@@ -122,7 +125,7 @@ func objectFields(line string) ([]rawField, bool) {
 	if t, err := d.Token(); err != nil || t != json.Delim('}') {
 		return nil, false
 	}
-	if _, err := d.Token(); err == nil {
+	if _, err := d.Token(); err != io.EOF {
 		return nil, false // more after the object
 	}
 	return fields, true
