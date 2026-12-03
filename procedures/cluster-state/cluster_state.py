@@ -514,6 +514,7 @@ def capture(
 class Item:
     res: Resource
     obj: dict[str, Any]
+    metadata_paths: frozenset[tuple[str, ...]] = frozenset()
 
     @property
     def namespace(self) -> str:
@@ -733,9 +734,8 @@ def pointed(doc: Any, tokens: list[str]) -> tuple[bool, Any]:
     return True, doc
 
 
-def patch_op(doc: Any, op: dict[str, Any]) -> None:
+def patch_op(doc: Any, op: dict[str, Any], tokens: list[str]) -> None:
     """Applies one add, remove or replace operation (RFC 6902) in place."""
-    tokens = pointer(str(op.get("path", "")))
     found, parent = pointed(doc, tokens[:-1])
     last, kind = tokens[-1], op.get("op")
     if not found or not isinstance(parent, (dict, list)):
@@ -759,7 +759,9 @@ def patch_op(doc: Any, op: dict[str, Any]) -> None:
         parent[index] = copy.deepcopy(op.get("value"))
 
 
-def apply_patch(obj: dict[str, Any], ops: list[dict[str, Any]], *, secret: bool) -> list[str]:
+def apply_patch(
+    obj: dict[str, Any], ops: list[dict[str, Any]], metadata_paths: set[tuple[str, ...]], *, secret: bool
+) -> list[str]:
     """Applies a guarded JSON patch to the object in place and says what it changed. Its test operations guard it:
     when one fails, nothing of the patch applies. In a Secret, data/<key> addresses the decoded value."""
     decoded = secret and isinstance(obj.get("data"), dict)
@@ -777,7 +779,10 @@ def apply_patch(obj: dict[str, Any], ops: list[dict[str, Any]], *, secret: bool)
         changes = []
         for op in ops:
             if op.get("op") != "test":
-                patch_op(obj, op)
+                tokens = pointer(op["path"])
+                patch_op(obj, op, tokens)
+                if tokens[0] == "metadata":
+                    metadata_paths.add(tuple(tokens))
                 changes.append(f"{op.get('op')} {op.get('path')}")
         return changes
     finally:
@@ -830,12 +835,13 @@ class Transform:
     def matches(self, item: Item, cls: str, categories: dict[tuple[str, str], list[str]]) -> bool:
         return (self.cls is None or self.cls == cls) and (self.selector is None or self.selector.matches(item, categories))
 
-    def apply(self, obj: dict[str, Any], *, secret: bool) -> list[str]:
+    def apply(self, obj: dict[str, Any], metadata_paths: set[tuple[str, ...]], *, secret: bool) -> list[str]:
         """Changes the object in place and says what changed."""
         meta, changes = obj["metadata"], []
         for kind, keys in (("annotation", self.drop_annotations), ("label", self.drop_labels)):
             pairs = meta.get(kind + "s") or {}
             for key in keys:
+                metadata_paths.add(("metadata", kind + "s", key))
                 if key in pairs:
                     del pairs[key]
                     changes.append(f"{kind} {key} dropped")
@@ -845,7 +851,7 @@ class Transform:
             changes.append(f"namespace {meta['namespace']} to {self.namespace}")
             meta["namespace"] = self.namespace
         if self.patch:
-            changes += apply_patch(obj, self.patch, secret=secret)
+            changes += apply_patch(obj, self.patch, metadata_paths, secret=secret)
         return changes
 
 
@@ -1248,14 +1254,15 @@ class Selection:
                 continue
             obj: dict[str, Any] = copy.deepcopy(item.obj)
             done: list[str] = []
+            metadata_paths: set[tuple[str, ...]] = set()
             try:
                 for t in policy.transforms(mode):
                     if t.matches(Item(item.res, obj), classes[item.ref], categories):
-                        done += t.apply(obj, secret=item.res.key == "core/secrets")
+                        done += t.apply(obj, metadata_paths, secret=item.res.key == "core/secrets")
             except TransformError as e:
                 failed[item.ref] = f"transform: {e}"
                 continue
-            new = Item(item.res, obj)
+            new = Item(item.res, obj, frozenset(metadata_paths))
             if new.namespace != item.namespace:
                 moved[item.namespace] = new.namespace
             out.append(new)
@@ -2010,6 +2017,7 @@ def reconcile(api: API, namespaces: list[str], guards: Guards, selection: Select
             continue
         try:
             body = prepared(item, live_owner_uids(api, item, live, planned, uids), guards)
+            preserve_target_metadata(item, guards, live["metadata"], body["metadata"])
             changed = update_restored(api, path, item.res.key, live, body)
         except APIError as e:
             report["failed"][item.ref] = f"{e.status} {e.reason}"
@@ -2036,6 +2044,23 @@ def reconcile(api: API, namespaces: list[str], guards: Guards, selection: Select
     return report
 
 
+def preserve_target_metadata(item: Item, guards: Guards, live: dict[str, Any], desired: dict[str, Any]) -> None:
+    """Carry target-added labels and annotations into the replacement unless the policy controls their paths."""
+    controlled = item.metadata_paths.union(tuple(h.path) for h in guards.hold(item))
+    for field_name in ("labels", "annotations"):
+        path = ("metadata", field_name)
+        if ("metadata",) in controlled or path in controlled:
+            continue
+        for key, value in (live.get(field_name) or {}).items():
+            if (*path, key) not in controlled:
+                desired.setdefault(field_name, {}).setdefault(key, value)
+    if item.res.key == "core/persistentvolumeclaims":
+        annotations = live.get("annotations") or {}
+        for key in PVC_BINDING:
+            if key in annotations:
+                desired.setdefault("annotations", {})[key] = annotations[key]
+
+
 def update_restored(api: API, path: str, resource: str, live: dict[str, Any], body: dict[str, Any]) -> bool:
     """Replace changed content, or patch just the ownership when other fields already match."""
     metadata = body["metadata"]
@@ -2046,14 +2071,9 @@ def update_restored(api: API, path: str, resource: str, live: dict[str, Any], bo
         patch = {"metadata": {"ownerReferences": metadata.get("ownerReferences"), "resourceVersion": version}}
         api.request("PATCH", path, patch, "application/merge-patch+json")
     else:
-        if resource == "core/persistentvolumeclaims":
-            # A new claim binds on its target. A replacement must retain the binding the target assigned.
-            if "volumeName" in live["spec"]:
-                body["spec"]["volumeName"] = live["spec"]["volumeName"]
-            annotations = live["metadata"].get("annotations") or {}
-            for key in PVC_BINDING:
-                if key in annotations:
-                    metadata.setdefault("annotations", {})[key] = annotations[key]
+        # A new claim binds on its target. A replacement must retain the binding the target assigned.
+        if resource == "core/persistentvolumeclaims" and "volumeName" in live["spec"]:
+            body["spec"]["volumeName"] = live["spec"]["volumeName"]
         # Finalizers on an existing object belong to the controllers handling its deletion on this cluster.
         metadata["finalizers"] = live["metadata"].get("finalizers", [])
         metadata["resourceVersion"] = version
@@ -2067,7 +2087,7 @@ def same_content(resource: str, live: dict[str, Any], body: dict[str, Any]) -> b
     if differing_fields(resource, live, body):
         return False
     meta, live_meta = body["metadata"], live["metadata"]
-    return all(contains(live_meta.get(p) or {}, meta.get(p) or {}) for p in ("labels", "annotations"))
+    return all((live_meta.get(p) or {}) == (meta.get(p) or {}) for p in ("labels", "annotations"))
 
 
 # ---- command line ----

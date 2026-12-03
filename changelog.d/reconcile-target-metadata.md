@@ -1,0 +1,1 @@
+- Preserve target-added labels and annotations when reconciling restored Kubernetes objects, while applying captured values and explicit policy changes.

@@ -1836,3 +1836,44 @@ def test_reconcile_preserves_controller_finalizers_when_replacing_content(
         assert json.loads(out.getvalue())["updated"] == ["core/configmaps other/settings"]
         assert target.objects[key]["data"] == source.objects[key]["data"]
         assert target.objects[key]["metadata"].get("finalizers", []) == target_finalizers
+
+
+def test_reconcile_preserves_target_metadata_and_applies_the_points_policy(server: tuple[str, Store]) -> None:
+    url, source = server
+    seed(source)
+    key = ("", "configmaps", "other", "settings")
+    meta = source.objects[key]["metadata"]
+    meta["labels"] = {"environment": "recovered", "source-only": "drop"}
+    meta["annotations"] = {"setting": "captured", "legacy": "drop"}
+    point = capture(url)
+    transform = {
+        "match": {"resource": "core/configmaps", "name": "settings"},
+        "dropLabels": ["source-only", "excluded"],
+        "patch": [{"op": "remove", "path": "/metadata/annotations/legacy"}],
+    }
+    guarded = {
+        "match": transform["match"],
+        "patch": [
+            {"op": "test", "path": "/metadata/name", "value": "different"},
+            {"op": "remove", "path": "/metadata/annotations/controller"},
+        ],
+    }
+    policy = fresh_document(transforms=[transform, guarded])
+    args = ["--policy-json", json.dumps(policy), "--mode", "fresh", "--run-id", "metadata"]
+    for turl, target in serve(Store(RESOURCES)):
+        assert not restore(turl, point, *args)["failed"]
+        obj = target.objects[key]
+        obj["data"]["k"] = "outdated"
+        obj["metadata"]["labels"].update({"watch": "active", "environment": "outdated", "source-only": "old", "excluded": "old"})
+        obj["metadata"]["annotations"].update({"controller": "enabled", "setting": "outdated", "legacy": "old"})
+        out = io.BytesIO()
+        cs.main(["reconcile", "--server", turl, "--qps", "0", *PAUSE, *args], io.BytesIO(point), out, {"KUBE_TOKEN": TOKEN})
+        assert json.loads(out.getvalue())["updated"] == ["core/configmaps other/settings"]
+        updated = target.objects[key]
+        assert updated["data"] == source.objects[key]["data"]
+        assert updated["metadata"]["labels"] == {
+            "yoink-backup.org/switchover": "metadata",
+            "environment": "recovered",
+            "watch": "active",
+        }
+        assert updated["metadata"]["annotations"] == {"setting": "captured", "controller": "enabled"}
