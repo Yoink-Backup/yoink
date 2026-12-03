@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
+from urllib.parse import parse_qs, urlsplit
 
 from conftest import BACKUP_OPERATOR, OPERATOR, RUN_CREATOR, STORE_UPDATER, open_context, submitting
 from playwright.sync_api import Browser, Page, expect
@@ -126,8 +127,10 @@ def test_the_restore_form_says_what_each_restore_does_and_asks_for_a_reason_when
 ) -> None:
     page = as_person(browser, console, BACKUP_OPERATOR)
     older = "sha256:" + "3c" * 32
-    page.goto(PAYMENTS + "?do=test&point=" + older)
+    page.goto(PAYMENTS + "?do=test&show=all&tab=runs")
     form = page.get_by_role("dialog", name="Test a restore of payments")
+    form.get_by_role("combobox", name="Recovery point").select_option(older)
+    assert parse_qs(urlsplit(page.url).query)["point"] == [older]
     choices = form.get_by_role("group", name="What to do").get_by_role("link")
     expect(choices).to_have_count(2)
     expect(choices.nth(0)).to_have_attribute("aria-current", "true")
@@ -145,9 +148,10 @@ def test_the_restore_form_says_what_each_restore_does_and_asks_for_a_reason_when
     expect(form.locator("#action-reason-hint")).to_have_text(
         "Why you ask, in your words. The run shows it to everyone who may read it."
     )
-    # the other restore keeps the point the link names, and requires the reason
+    # switching restore modes keeps the point the operator picked, the tab, and the expanded history
     choices.nth(1).click()
-    page.wait_for_url(re.compile(r"\?do=beside&point=sha256%3A3c"))
+    page.wait_for_url(re.compile(r"\?do=beside"))
+    assert parse_qs(urlsplit(page.url).query) == {"do": ["beside"], "point": [older], "show": ["all"], "tab": ["runs"]}
     form = page.get_by_role("dialog", name="Restore a separate copy of payments")
     expect(form.get_by_role("combobox", name="Recovery point")).to_have_value(older)
     expect(form.get_by_role("textbox", name="Reason")).to_have_attribute("required", "")
@@ -291,4 +295,20 @@ def test_without_the_right_to_stop_the_form_says_who_has_it(browser: Browser, co
     expect(form.locator(".rights")).to_contain_text("You may not do this. It needs: patch backups in namespace shop.")
     expect(form.locator(".rights")).to_contain_text("The group backup-operators has it")
     expect(form.get_by_role("button", name="Stop run")).to_be_disabled()
+    page.context.close()
+
+
+def test_restore_commands_follow_the_recovery_point_selection(browser: Browser, console: Console) -> None:
+    page = as_person(browser, console, BACKUP_OPERATOR)
+    older = "sha256:" + "3c" * 32
+    for mode in ("test", "beside"):
+        page.goto(PAYMENTS + "?do=" + mode)
+        form = page.get_by_role("dialog")
+        point = form.get_by_role("combobox", name="Recovery point")
+        commands = form.locator(".equivalent pre")
+        expect(commands).to_have_count(3)
+        for selected in (older, NEWEST_POINT):
+            point.select_option(selected)
+            for command in commands.all():
+                expect(command).to_contain_text(selected)
     page.context.close()

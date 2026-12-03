@@ -1,0 +1,1 @@
+- Changing recovery points updates the restore command examples and the shareable URL. Switching restore modes keeps the point, dataset tab, and expanded history.

@@ -170,6 +170,15 @@ type pointChoice struct {
 	Selected  bool
 }
 
+// Shell quotes the point for the command line.
+func (p pointChoice) Shell() string { return shellWord(p.ID) }
+
+// YAML formats the point for a restore manifest.
+func (p pointChoice) YAML() string { return yamlScalar(p.ID) }
+
+// JSON quotes the point for MCP arguments.
+func (p pointChoice) JSON() string { return jsonText(p.ID) }
+
 // restoreChoice is one of the two things a recovery point restores into, as a link that opens its form: what it does
 // and what it touches, in one line. Current marks the one the open form is of; a person who may not do it still opens
 // the form, which says which right is missing.
@@ -196,7 +205,11 @@ func restoreChoices(href func(do string) string, may func(do string) bool, curre
 }
 
 // equivalent is the same action from elsewhere: its tool and what to type, or Gap, why the tool cannot yet.
-type equivalent struct{ Tool, Text, Gap string }
+type equivalent struct {
+	Tool, Text, Gap string
+	// A restore command places the selected point between Text and Tail, quoted in Format.
+	Format, Argument, Tail string
+}
 
 // actionForm is an action's form on a page: what will happen, the right it needs, what the platform does not take yet,
 // the same from the command line, kubectl and MCP, and its one named button.
@@ -318,14 +331,7 @@ func mcpCall(tool string, args map[string]string) string {
 // first), with the person's rights; current is the one whose form is open.
 func (v *dataSetPage) restoreChoices(rights map[string]actionRight, point, current string) []restoreChoice {
 	return restoreChoices(func(do string) string {
-		query := url.Values{"do": {do}}
-		if v.Tab != "" {
-			query.Set("tab", v.Tab)
-		}
-		if point != "" {
-			query.Set("point", point)
-		}
-		return withQuery(v.Record.Page(), query)
+		return v.href(v.Tab, do, point)
 	}, func(do string) bool { return rights[do].May() }, current)
 }
 
@@ -349,38 +355,51 @@ func (v *dataSetPage) dataSetAction(kind, point string, rights map[string]action
 		}
 		args := map[string]string{"namespace": d.Namespace, "dataSet": d.Name, "reason": "<why>"}
 		f.Equivalents = append(f.Equivalents, equivalent{Tool: "MCP (" + mcpNote + ")", Text: mcpCall("start_backup", args)})
-	case doTest:
+	case doTest, doBeside:
+		mode, requestKind := api.ModeDrill, requestPointDrill
 		f.Title, f.Button = "Test a restore of "+d.Name, "Start restore test"
+		if kind == doBeside {
+			mode, requestKind = api.ModeBeside, requestPointBeside
+			f.Title, f.Button = "Restore a separate copy of "+d.Name, besideTitle
+			f.ReasonRequired = true
+		}
 		f.Reason = true
-		f.Choices = v.restoreChoices(rights, point, kind)
 		chosen := f.choosePoint(sealedPoints(backups, points, d.Name, tested(v.Runs)), point)
-		request := api.RequestedRunName(d.Name, "test-", time.Now())
-		f.Fields = [][2]string{{"namespace", d.Namespace}, {"dataSet", d.Name}, {"kind", requestPointDrill}, {"requestName", request},
+		f.Choices = v.restoreChoices(rights, chosen, kind)
+		request := api.RequestedRunName(d.Name, kind+"-", time.Now())
+		f.Fields = [][2]string{{"namespace", d.Namespace}, {"dataSet", d.Name}, {"kind", requestKind}, {"requestName", request},
 			{"sourceUID", d.UID}, {"sourceGeneration", strconv.FormatInt(d.Generation, 10)}}
-		object := map[string]any{"apiVersion": api.Group + "/v1alpha2", "kind": "Restore", "metadata": map[string]any{"name": request},
-			"spec": map[string]any{"mode": api.ModeDrill, "dataSetRef": map[string]any{"name": d.Name}, "recoveryPointRef": map[string]any{"id": chosen}, "reason": "<why>"}}
-		f.Equivalents = []equivalent{
-			{Tool: "Command line", Text: "yoink restore " + where + " --cluster " + d.Cluster + " --mode drill --point " + shellWord(chosen) + " --request-name " + request + " --reason '<why>'"},
-			{Tool: "kubectl", Text: kubectlCreate(d.Place, d.Namespace, object)},
-			{Tool: "MCP (" + mcpNote + ")", Text: mcpCall("request_point_drill", map[string]string{"namespace": d.Namespace, "dataSet": d.Name, "point": chosen, "requestName": request, "reason": "<why>"})},
-		}
-	case doBeside:
-		f.Title, f.Button = "Restore a separate copy of "+d.Name, besideTitle
-		f.Reason, f.ReasonRequired = true, true
-		f.Choices = v.restoreChoices(rights, point, kind)
-		chosen := f.choosePoint(sealedPoints(backups, points, d.Name, tested(v.Runs)), point)
-		request := api.RequestedRunName(d.Name, "beside-", time.Now())
-		f.Fields = [][2]string{{"namespace", d.Namespace}, {"dataSet", d.Name}, {"kind", requestPointBeside}, {"requestName", request},
-			{"sourceUID", d.UID}, {"sourceGeneration", strconv.FormatInt(d.Generation, 10)}}
-		object := map[string]any{"apiVersion": api.Group + "/v1alpha2", "kind": "Restore", "metadata": map[string]any{"name": request},
-			"spec": map[string]any{"mode": api.ModeBeside, "dataSetRef": map[string]any{"name": d.Name}, "recoveryPointRef": map[string]any{"id": chosen}, "reason": "<why>"}}
-		f.Equivalents = []equivalent{
-			{Tool: "Command line", Text: "yoink restore " + where + " --cluster " + d.Cluster + " --mode beside --point " + shellWord(chosen) + " --request-name " + request + " --reason '<why>'"},
-			{Tool: "kubectl", Text: kubectlCreate(d.Place, d.Namespace, object)},
-			{Tool: "MCP (" + mcpNote + ")", Text: mcpCall("request_point_beside", map[string]string{"namespace": d.Namespace, "dataSet": d.Name, "point": chosen, "requestName": request, "reason": "<why>"})},
-		}
+		f.Equivalents = restoreEquivalents(d, mode, request, chosen, mcpNote)
 	}
 	return f
+}
+
+// restoreEquivalents isolates the one changing argument in each command. A NUL marks its place while the
+// existing formatters build the command. The point follows all configurable context and namespace arguments.
+func restoreEquivalents(d dataSetRecord, mode, request, chosen, mcpNote string) []equivalent {
+	const marker = "\x00"
+	object := map[string]any{"apiVersion": api.Group + "/v1alpha2", "kind": "Restore", "metadata": map[string]any{"name": request},
+		"spec": map[string]any{"mode": mode, "dataSetRef": map[string]any{"name": d.Name}, "recoveryPointRef": map[string]any{"id": marker}, "reason": "<why>"}}
+	cmd := "yoink restore " + d.Namespace + "/" + d.Name + " --cluster " + d.Cluster + " --mode " + mode + " --point " + shellWord(marker) + " --request-name " + request + " --reason '<why>'"
+	call := mcpCall("request_point_"+mode, map[string]string{"namespace": d.Namespace, "dataSet": d.Name, "point": marker, "requestName": request, "reason": "<why>"})
+	argument := func(tool, command, format, placeholder, value string) equivalent {
+		i := strings.LastIndex(command, placeholder)
+		return equivalent{Tool: tool, Text: command[:i], Format: format, Argument: value, Tail: command[i+len(placeholder):]}
+	}
+	p := pointChoice{ID: chosen}
+	return []equivalent{
+		argument("Command line", cmd, "shell", shellWord(marker), p.Shell()),
+		argument("kubectl", kubectlCreate(d.Place, d.Namespace, object), "yaml", yamlScalar(marker), p.YAML()),
+		argument("MCP ("+mcpNote+")", call, "json", jsonText(marker), p.JSON()),
+	}
+}
+
+// yamlScalar renders one manifest value in the form used by the copyable kubectl command.
+func yamlScalar(value any) string {
+	if str, ok := value.(string); ok && plainYAML.MatchString(str) {
+		return str
+	}
+	return jsonText(value)
 }
 
 // toYAML writes a manifest's maps and strings as block YAML, keys in Kubernetes' order: apiVersion, kind, metadata,
@@ -409,11 +428,7 @@ func toYAML(object map[string]any, indent string) string {
 		case map[string]any:
 			out.WriteString(indent + k + ":\n" + toYAML(value, indent+"  "))
 		default:
-			s := jsonText(value)
-			if str, ok := value.(string); ok && plainYAML.MatchString(str) {
-				s = str
-			}
-			out.WriteString(indent + k + ": " + s + "\n")
+			out.WriteString(indent + k + ": " + yamlScalar(value) + "\n")
 		}
 	}
 	return out.String()

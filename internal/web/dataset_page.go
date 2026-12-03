@@ -244,16 +244,19 @@ func (v dataSetPage) TierWords() string { return strings.ToUpper(v.Record.Tier) 
 func (v dataSetPage) RunHref(name string) string { return v.Record.RunHref(name) }
 
 // TabHref is a tab of the page.
-func (v dataSetPage) TabHref(tab string) string { return v.href(tab, "") }
+func (v dataSetPage) TabHref(tab string) string { return v.href(tab, "", "") }
 
 // href is the page at a tab with an action's form open.
-func (v dataSetPage) href(tab, do string) string {
+func (v dataSetPage) href(tab, do, point string) string {
 	query := url.Values{}
 	if tab != "" {
 		query.Set("tab", tab)
 	}
 	if do != "" {
 		query.Set("do", do)
+	}
+	if point != "" {
+		query.Set("point", point)
 	}
 	if v.ShowAll {
 		query.Set("show", "all") // the person's choice is the page's state, which its tabs and forms keep
@@ -389,9 +392,9 @@ func (v *dataSetPage) actions(ctx context.Context, client kubernetes.Interface, 
 	}
 	rights := actionRights(ctx, client, jobs, v.Record.DataSet)
 	v.Actions = []actionButton{
-		{"Back up now", v.href(v.Tab, doBackup), rights[doBackup].May()},
-		{testTitle, v.href(v.Tab, doTest), rights[doTest].May()},
-		{besideTitle, v.href(v.Tab, doBeside), rights[doBeside].May()},
+		{"Back up now", v.href(v.Tab, doBackup, ""), rights[doBackup].May()},
+		{testTitle, v.href(v.Tab, doTest, ""), rights[doTest].May()},
+		{besideTitle, v.href(v.Tab, doBeside, ""), rights[doBeside].May()},
 	}
 	v.Restore = v.restoreChoices(rights, "", "")
 	switch do {
