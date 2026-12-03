@@ -515,12 +515,13 @@ func TestACopysExposureSumsEveryStretchBeyondTheAllowedAddresses(t *testing.T) {
 		t.Fatalf("an open stretch: %+v", c)
 	}
 	// restricted at the end of restore-3, 12:03:30: 90 seconds
-	if c = run(step("restore-3", "192.0.2.10/32")...); c.ExposedSeconds != 90 || !c.ShownPublic.IsZero() || !c.Restricted {
+	if c = run(step("restore-3", "192.0.2.10/32")...); c.ExposedSeconds != 90 || !c.ShownPublic.IsZero() || !c.Restricted ||
+		!c.ExposedUntil.Equal(time.Date(2026, 12, 1, 12, 3, 30, 0, time.UTC)) {
 		t.Fatalf("one closed stretch: %+v", c)
 	}
 	// open again from 12:05:00, restricted again at 12:06:30: another 90 seconds
 	run(step("restore-4", "198.51.100.0/24")...)
-	if c = run(step("restore-5", "192.0.2.10/32")...); c.ExposedSeconds != 180 || !c.ShownPublic.IsZero() {
+	if c = run(step("restore-5", "192.0.2.10/32")...); c.ExposedSeconds != 180 || !c.ShownPublic.IsZero() || !c.ExposedUntil.Equal(time.Date(2026, 12, 1, 12, 6, 30, 0, time.UTC)) {
 		t.Fatalf("two closed stretches: %+v", c)
 	}
 }

@@ -627,6 +627,137 @@ func TestTheListingSeesARestrictedCopyAsNotExposed(t *testing.T) {
 	}
 }
 
+// pollFailed ends the policy's own poll Job that runs as a failed one, without a listing.
+func (e *copyRestoreEnv) pollFailed() {
+	e.t.Helper()
+	for _, job := range e.jobs() {
+		if done, _ := jobEnded(&job); done || !strings.HasPrefix(job.Name, "yoink-list-") {
+			continue
+		}
+		at := metav1.NewTime(e.now)
+		job.Status.Conditions = []batch.JobCondition{{Type: batch.JobFailed, Status: core.ConditionTrue, LastTransitionTime: at, Reason: "BackoffLimitExceeded"}}
+		if _, err := e.kube.BatchV1().Jobs(listNamespace).UpdateStatus(e.t.Context(), &job, metav1.UpdateOptions{}); err != nil {
+			e.t.Fatal(err)
+		}
+		return
+	}
+	e.t.Fatalf("no poll Job runs: %v", e.jobNames())
+}
+
+// watchedOpen moves a Restore to its running restore Job while the policy's listing has recorded its copy admitting
+// every address, and starts the next poll half a minute later: the stretch opened at the time it returns.
+func (e *copyRestoreEnv) watchedOpen() time.Time {
+	e.t.Helper()
+	e.restricts()
+	e.move()
+	e.listed()
+	if st := e.move(); stepState(st, "restore") != api.Running {
+		e.t.Fatalf("the restore: %+v", st.Steps)
+	}
+	e.pass()
+	e.polled(externalpoints.ListedCopy{ID: "copy-1", Name: restoreCopy, Public: true})
+	e.pass()
+	opened := e.now
+	if open := e.openCopies(); len(open) != 1 || open[0].ObservedExposedSince != stamp(opened) {
+		e.t.Fatalf("the observation: %+v", open)
+	}
+	e.now = e.now.Add(30 * time.Second)
+	e.pass()
+	return opened
+}
+
+// A listing that ended before the coordinator judges a copy's exposure is what the judgement reads, also when the
+// coordinator has not recorded it yet: a copy that listing shows restricted is not ended, and its stretch lasted until
+// that listing ended.
+func TestAListingThatEndedIsRecordedBeforeTheExposureIsJudged(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeDrill, func(spec map[string]any) { restrictedProcedure(spec); listsCopyACLs(spec) })
+	opened := e.watchedOpen()
+	e.now = opened.Add(41 * time.Second)
+	e.polled(externalpoints.ListedCopy{ID: "copy-1", Name: restoreCopy, Public: true, Restricted: true})
+	// the Restore's pass comes first, before the lister's has recorded the listing
+	e.now = opened.Add(63 * time.Second)
+	if st := e.move(); stepState(st, "restore") != api.Running || st.External.ExposedRelease != "" {
+		t.Fatalf("a copy a finished listing shows restricted: %+v %+v", st.Steps, st.External)
+	}
+	if open := e.openCopies(); len(open) != 1 || open[0].ObservedExposedSince != "" || open[0].ObservedExposedSeconds != 41 {
+		t.Fatalf("the observation: %+v", open)
+	}
+}
+
+// A poll that runs past the next slot holds that slot's poll back only until it ends: the pass its end wakes starts
+// the poll that is due at once, not at the slot after.
+func TestAPollThatRanPastItsSlotIsFollowedAtOnce(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeDrill, func(spec map[string]any) { restrictedProcedure(spec); listsCopyACLs(spec) })
+	opened := e.watchedOpen()
+	before := e.polls()
+	e.now = opened.Add(41 * time.Second)
+	e.pass()
+	if e.polls() != before {
+		t.Fatalf("%d polls while one runs, was %d", e.polls(), before)
+	}
+	e.now = opened.Add(65 * time.Second)
+	e.pass()
+	if e.polls() != before {
+		t.Fatalf("%d polls while one runs past its slot, was %d", e.polls(), before)
+	}
+	e.polled(externalpoints.ListedCopy{ID: "copy-1", Name: restoreCopy, Public: true, Restricted: true})
+	e.pass()
+	if e.polls() != before+1 {
+		t.Fatalf("%d polls once the running one ended, was %d", e.polls(), before)
+	}
+}
+
+// A listing that ended showing the copy still admitting more than the allowed addresses, or one that ended without a
+// listing, leaves the stretch open: the coordinator ends the restore once it is longer than the policy allows.
+func TestAListingThatEndedOpenOrWithoutAListingEndsTheRestoreAfterAMinute(t *testing.T) {
+	for name, end := range map[string]func(e *copyRestoreEnv){
+		"open": func(e *copyRestoreEnv) {
+			e.polled(externalpoints.ListedCopy{ID: "copy-1", Name: restoreCopy, Public: true})
+		},
+		"no listing": func(e *copyRestoreEnv) { e.pollFailed() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newCopyRestoreEnv(t, api.ModeDrill, func(spec map[string]any) { restrictedProcedure(spec); listsCopyACLs(spec) })
+			opened := e.watchedOpen()
+			e.now = opened.Add(41 * time.Second)
+			end(e)
+			e.now = opened.Add(59 * time.Second)
+			if st := e.move(); stepState(st, "restore") != api.Running || st.External.ExposedRelease != "" {
+				t.Fatalf("within the minute: %+v %+v", st.Steps, st.External)
+			}
+			e.now = opened.Add(61 * time.Second)
+			if st := e.move(); st.External.ExposedRelease == "" || stepState(st, "restore") != api.Failed || st.Conditions[0].Reason != "TargetNotIsolated" {
+				t.Fatalf("past the minute: %+v %+v", st.Steps, st.External)
+			}
+		})
+	}
+}
+
+// A copy the steps and the listing both saw admitting more than the allowed addresses is recorded with the time
+// either saw it so, counted once: the listing's stretch adds only what lies after the steps' last stretch ended.
+func TestAnExposureTheStepsAndTheListingBothSawCountsOnce(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeDrill, func(spec map[string]any) { restrictedProcedure(spec); listsCopyACLs(spec) })
+	opened := e.watchedOpen()
+	// the steps saw the copy open from 10 seconds before the listing did until 27 seconds after, then restricted
+	e.now = opened.Add(27 * time.Second)
+	restricted := externalpoints.Copy{ID: "copy-1", Name: restoreCopy, Public: true, Restricted: true, Created: opened.Add(-time.Minute),
+		ExposedSeconds: 37, ExposedUntil: e.now, Outputs: map[string]string{"host": "203.0.113.7"}}
+	e.end("restore", true, runReport(t, externalpoints.RunReport{Copy: &restricted}))
+	e.move()
+	// the listing still shows it open past the minute
+	e.now = opened.Add(41 * time.Second)
+	e.polled(externalpoints.ListedCopy{ID: "copy-1", Name: restoreCopy, Public: true})
+	e.now = opened.Add(61 * time.Second)
+	if st := e.move(); st.External.ExposedRelease == "" || stepState(st, "release") != api.Running {
+		t.Fatalf("past the minute: %+v %+v", st.Steps, st.External)
+	}
+	e.now = opened.Add(90 * time.Second)
+	e.end("release-1", true, "")
+	if x := e.move().External; x.Released == "" || x.ExposedSeconds == nil || *x.ExposedSeconds != 37+63 {
+		t.Fatalf("the record: %+v", x)
+	}
+}
+
 // listsCopyACLs lets the fake provider's list action show the copies restores made and, with a step for each listed
 // copy, each one's access list.
 func listsCopyACLs(spec map[string]any) {

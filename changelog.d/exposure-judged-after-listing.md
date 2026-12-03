@@ -1,0 +1,1 @@
+- The coordinator records every list Job that ended before it judges a copy's exposure, and a list Job that ends wakes it, so a listing that shows the copy restricted ends its stretch before the copy is released for it; a Restore's `exposedSeconds` counts the time its steps and the listing both saw the copy exposed once (`copy.exposedUntil`).
