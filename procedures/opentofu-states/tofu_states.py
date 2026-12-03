@@ -8,6 +8,19 @@ into the schema of OpenTofu's pg backend in an isolated PostgreSQL target.
   load-sql | verify-sql
       read that archive from standard input, check every state against its index and write the psql script that loads
       the states into terraform_remote_state.states, or fails unless that table holds exactly the archive's states.
+  push --url <GitLab> --project <path> [--exclude <expression>] [--outputs <directory>] [--scratch <directory>]
+      reads that archive from standard input and writes its states back into the project through GitLab's state API, with
+      a GITLAB_TOKEN that may change the project's states: it pushes a state the project lacks or holds at a lower serial
+      of the same lineage, skips one the project holds at a higher serial or at the same serial with the same bytes, and
+      fails before it writes anything when the project holds one at the same serial with other bytes or of another
+      lineage. It locks every state it writes before the first write, printing each lock's ID to standard error, fails
+      without writing when another holds a lock, and unlocks them all at the end. It writes pushed and skipped, the
+      counts, and pushed-states and skipped-states, their names as JSON lists, into the outputs directory, or all four
+      as one JSON object to standard output.
+  verify-live --url <GitLab> --project <path> [--exclude <expression>] [--pushed <file>]
+      reads that archive from standard input and fails unless the project holds every state of it with the point's
+      SHA-256 or at a higher serial of the same lineage; a state the file (push's pushed-states) names must hold the
+      point's SHA-256.
 
 Both scripts are made at capture from the archive, so a restore runs nothing but psql. Standard library only: the step
 runs in the upstream Python image."""
@@ -30,9 +43,14 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import uuid
 from dataclasses import asdict, dataclass
-from typing import IO, Any
+from pathlib import Path
+from typing import IO, TYPE_CHECKING, Any
 from urllib.parse import quote
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # the schema and table OpenTofu's pg backend keeps its states in
 PG_SCHEMA = "terraform_remote_state"
@@ -61,6 +79,35 @@ def state_file(name: str) -> str:
     return quote(name, safe="$&+,:;=@") + ".tfstate"
 
 
+@dataclass(frozen=True)
+class Version:
+    """A state's version as OpenTofu tells versions apart: its serial and lineage, and its bytes' SHA-256."""
+
+    serial: int
+    lineage: str
+    sha256: str
+
+
+def version_of(data: bytes) -> Version | None:
+    """The version of a state's bytes; None for bytes that are no state."""
+    try:
+        parsed = json.loads(data)
+    except ValueError:
+        return None
+    if not isinstance(parsed, dict) or type(parsed.get("serial")) is not int:
+        return None
+    lineage = parsed.get("lineage")
+    return Version(parsed["serial"], lineage if isinstance(lineage, str) else "", hashlib.sha256(data).hexdigest())
+
+
+def excluded(exclude: str | None) -> Callable[[str], bool]:
+    """Whether a state's whole name matches the expression of the states another data set keeps."""
+    if not exclude:
+        return lambda _: False
+    expression = re.compile(f"(?:{exclude})")
+    return lambda name: expression.fullmatch(name) is not None
+
+
 def literal(value: str) -> str:
     """A PostgreSQL string literal; a state's name holds no NUL (GitLab's names are paths)."""
     if "\0" in value:
@@ -72,20 +119,42 @@ class GitLab:
     def __init__(self, base: str, token: str) -> None:
         self.base, self.token = base.rstrip("/"), token
 
-    def request(self, path: str, body: bytes | None = None, limit: int = 16 << 20) -> bytes:
+    def call(  # noqa: PLR0913 - a request's parts
+        self,
+        method: str,
+        path: str,
+        what: str,
+        *,
+        body: bytes | None = None,
+        accept: tuple[int, ...] = (200,),
+        limit: int = 16 << 20,
+    ) -> tuple[int, bytes]:
+        """The status and body of an answer whose status it accepts; any other fails naming what it asked for."""
         headers = {"Authorization": f"Bearer {self.token}"}
         if body is not None:
             headers["Content-Type"] = "application/json"
-        req = urllib.request.Request(self.base + path, data=body, headers=headers, method="POST" if body is not None else "GET")
+        req = urllib.request.Request(self.base + path, data=body, headers=headers, method=method)
         try:
             with urllib.request.urlopen(req, timeout=TIMEOUT) as answer:
+                status: int = answer.status
                 data: bytes = answer.read(limit + 1)
         except urllib.error.HTTPError as e:
             # the answer is not shown: it may quote what it refused
-            raise SystemExit(f"GitLab answered {e.code}") from None
+            if e.code in accept:
+                return e.code, b""
+            raise SystemExit(f"GitLab answered {e.code} to {what}") from None
+        except (urllib.error.URLError, TimeoutError) as e:
+            raise SystemExit(f"GitLab did not answer {what}: {getattr(e, 'reason', e)}") from None
+        if status not in accept:
+            raise SystemExit(f"GitLab answered {status} to {what}")
         if len(data) > limit:
-            raise SystemExit(f"GitLab's answer is larger than {limit} bytes")
-        return data
+            raise SystemExit(f"GitLab's answer to {what} is larger than {limit} bytes")
+        return status, data
+
+    def request(self, path: str, body: bytes | None = None, limit: int = 16 << 20) -> bytes:
+        return self.call(
+            "POST" if body is not None else "GET", path, "the state list or a state version", body=body, limit=limit
+        )[1]
 
     def states(self, project: str) -> list[StateEntry]:
         out: list[StateEntry] = []
@@ -105,19 +174,58 @@ class GitLab:
 
     def state(self, project: str, entry: StateEntry) -> bytes:
         """The exact serial whose bytes are indexed."""
-        path = f"/api/v4/projects/{quote(project, safe='')}/terraform/state/{quote(entry.name, safe='')}/versions/{entry.serial}"
-        return self.request(path, limit=MAX_STATE)
+        return self.request(f"{state_path(project, entry.name)}/versions/{entry.serial}", limit=MAX_STATE)
+
+    def live(self, project: str, name: str) -> Version | None:
+        """The version of the state the project holds now; None when it holds none (404) or one without a version (204)."""
+        status, data = self.call(
+            "GET", state_path(project, name), f"the read of state {name}", accept=(200, 204, 404), limit=MAX_STATE
+        )
+        if status != 200:  # noqa: PLR2004 - HTTP's OK
+            return None
+        version = version_of(data)
+        if version is None:
+            raise SystemExit(f"the project's state {name} is no OpenTofu state")
+        return version
+
+    def lock(self, project: str, name: str, lock_id: str) -> bool:
+        """Lock a state as OpenTofu's http backend does; False when another holds its lock (409)."""
+        info = {
+            "ID": lock_id,
+            "Operation": "OperationTypePush",
+            "Info": "tofu_states.py push of a recovery point",
+            "Who": "tofu_states.py",
+            "Version": "",
+            "Created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "Path": name,
+        }
+        status, _ = self.call(
+            "POST",
+            f"{state_path(project, name)}/lock",
+            f"the lock of state {name}",
+            body=json.dumps(info).encode(),
+            accept=(200, 409),
+        )
+        return status == 200  # noqa: PLR2004 - HTTP's OK
+
+    def unlock(self, project: str, name: str, lock_id: str) -> None:
+        """Remove the lock it took; GitLab refuses one of another ID (409)."""
+        self.call("DELETE", f"{state_path(project, name)}/lock?ID={quote(lock_id, safe='')}", f"the unlock of state {name}")
+
+    def push(self, project: str, name: str, data: bytes, lock_id: str) -> None:
+        """Write a state's bytes as they are, under the lock of that ID."""
+        self.call("POST", f"{state_path(project, name)}?ID={quote(lock_id, safe='')}", f"the push of state {name}", body=data)
+
+
+def state_path(project: str, name: str) -> str:
+    return f"/api/v4/projects/{quote(project, safe='')}/terraform/state/{quote(name, safe='')}"
 
 
 def capture(url: str, project: str, exclude: str | None, token: str, out: IO[bytes]) -> int:
-    if not token:
-        raise SystemExit("no GitLab token (GITLAB_TOKEN)")
-    gitlab = GitLab(url, token)
-    entries = gitlab.states(project)
-    if exclude:
-        # the states another data set keeps are neither read nor indexed
-        expression = re.compile(f"(?:{exclude})")
-        entries = [e for e in entries if not expression.fullmatch(e.name)]
+    gitlab = live_gitlab(url, token)
+    # the states another data set keeps are neither read nor indexed
+    skip = excluded(exclude)
+    entries = [e for e in gitlab.states(project) if not skip(e.name)]
     if not entries:
         raise SystemExit(f"project {project} has no state")
     started = int(time.time())
@@ -142,6 +250,7 @@ class StateFile:
     sha256: str
     valid_json: bool
     offset: int
+    version: Version | None = None
 
 
 def inspect_state(data: bytes, payloads: IO[bytes] | None) -> StateFile:
@@ -154,7 +263,7 @@ def inspect_state(data: bytes, payloads: IO[bytes] | None) -> StateFile:
         valid_json = True
     except ValueError:
         valid_json = False
-    return StateFile(len(data), hashlib.sha256(data).hexdigest(), valid_json, offset)
+    return StateFile(len(data), hashlib.sha256(data).hexdigest(), valid_json, offset, version_of(data))
 
 
 def read_archive(source: IO[bytes], payloads: IO[bytes] | None) -> tuple[dict[str, Any], dict[str, StateFile]]:
@@ -253,18 +362,175 @@ $verify$;
 """
 
 
+@dataclass(frozen=True)
+class Project:
+    """A live project's states: GitLab's address, the project, the expression of the states another data set keeps."""
+
+    url: str
+    path: str
+    exclude: str | None
+    token: str
+
+
+def live_gitlab(url: str, token: str) -> GitLab:
+    if not token:
+        raise SystemExit("no GitLab token (GITLAB_TOKEN)")
+    return GitLab(url, token)
+
+
+def point_states(
+    source: IO[bytes], exclude: str | None, payloads: IO[bytes] | None
+) -> list[tuple[StateEntry, StateFile, Version]]:
+    """The point's checked states with their versions, but the excluded ones."""
+    skip = excluded(exclude)
+    out: list[tuple[StateEntry, StateFile, Version]] = []
+    for entry, member in read_states(source, payloads):
+        if skip(entry.name):
+            continue
+        if member.version is None:
+            raise SystemExit(f"the point's state {entry.name} holds no serial")
+        out.append((entry, member, member.version))
+    if not out:
+        raise SystemExit("the point holds no state but excluded ones")
+    return out
+
+
+def decide(name: str, point: Version, live: Version | None) -> tuple[bool, str | None]:
+    """Whether to push the point's state over the project's, or the problem that forbids both pushing and skipping it."""
+    if live is None:
+        return True, None
+    if live.lineage != point.lineage:
+        return False, f"state {name} is of another lineage in the project"
+    if live.serial == point.serial and live.sha256 != point.sha256:
+        return False, f"state {name} has the point's serial {point.serial} with other bytes in the project"
+    # the higher serial wins
+    return live.serial < point.serial, None
+
+
+def plan(
+    gitlab: GitLab, project: str, checked: list[tuple[StateEntry, StateFile, Version]]
+) -> tuple[list[tuple[StateEntry, StateFile, Version]], list[str]]:
+    """The states to push and the names of those to skip, or a failure naming every state that forbids the push."""
+    pushes: list[tuple[StateEntry, StateFile, Version]] = []
+    skips: list[str] = []
+    problems: list[str] = []
+    for entry, member, version in checked:
+        write, problem_ = decide(entry.name, version, gitlab.live(project, entry.name))
+        if problem_:
+            problems.append(problem_)
+        elif write:
+            pushes.append((entry, member, version))
+        else:
+            skips.append(entry.name)
+    if problems:
+        raise SystemExit("nothing pushed: " + "; ".join(problems))
+    return pushes, skips
+
+
+def push(target: Project, source: IO[bytes], scratch: str | None) -> tuple[list[str], list[str]]:
+    """Write the point's states back into the project; the names of those pushed and those skipped."""
+    gitlab, project = live_gitlab(target.url, target.token), target.path
+    with tempfile.TemporaryFile(dir=scratch) as payloads:
+        pushes, skips = plan(gitlab, project, point_states(source, target.exclude, payloads))
+        locks: dict[str, str] = {}
+        written: list[str] = []
+        failed = True
+        try:
+            for entry, _, _ in pushes:
+                lock_id = str(uuid.uuid4())
+                print(f"lock of state {entry.name}: ID {lock_id}", file=sys.stderr, flush=True)
+                if not gitlab.lock(project, entry.name, lock_id):
+                    raise SystemExit(f"nothing pushed: state {entry.name} is locked by another")
+                locks[entry.name] = lock_id
+            # what changed before its lock decides again
+            locked, newer = plan(gitlab, project, pushes)
+            skips += newer
+            for entry, member, _ in locked:
+                payloads.seek(member.offset)
+                data = payloads.read(member.size)
+                try:
+                    gitlab.push(project, entry.name, data, locks[entry.name])
+                except SystemExit as e:
+                    raise SystemExit(f"{e}; pushed before it: {', '.join(written) or 'none'}") from None
+                written.append(entry.name)
+            failed = False
+        finally:
+            stuck: list[str] = []
+            for name, lock_id in locks.items():
+                try:
+                    gitlab.unlock(project, name, lock_id)
+                except SystemExit as e:
+                    stuck.append(f"{name} (ID {lock_id}: {e})")
+            if stuck:
+                print(f"still locked, unlock by its ID: {'; '.join(stuck)}", file=sys.stderr)
+                if not failed:
+                    raise SystemExit("the states are pushed, but some are still locked")
+    print(f"pushed {len(written)} states, skipped {len(skips)}", file=sys.stderr)
+    return written, skips
+
+
+def write_outputs(pushed: list[str], skipped: list[str], outputs: Path | None, stdout: IO[bytes]) -> None:
+    """The push's outputs, which the Restore records (status.checked), as files or one JSON object."""
+    values = {"pushed": len(pushed), "skipped": len(skipped), "pushedStates": pushed, "skippedStates": skipped}
+    if outputs is None:
+        stdout.write(json.dumps(values).encode() + b"\n")
+        return
+    files = {"pushed": str(len(pushed)), "skipped": str(len(skipped))}
+    files |= {"pushed-states": json.dumps(pushed), "skipped-states": json.dumps(skipped)}
+    for output, text in files.items():
+        (outputs / output).write_text(text, encoding="utf-8")
+
+
+def verify_live(target: Project, source: IO[bytes], pushed: Path | None) -> int:
+    """Fail unless the project holds every state of the point at its bytes or newer; the number of states checked."""
+    gitlab, project = live_gitlab(target.url, target.token), target.path
+    exact: set[str] = set(json.loads(pushed.read_text(encoding="utf-8"))) if pushed else set()
+    checked = point_states(source, target.exclude, None)
+    problems: list[str] = []
+    for entry, _, point in checked:
+        live = gitlab.live(project, entry.name)
+        if live is not None and live.sha256 == point.sha256:
+            continue
+        if entry.name in exact:
+            problems.append(f"state {entry.name} does not hold the pushed bytes in the project")
+            continue
+        # what push would still write or refuse does not hold; what it skips does
+        write, problem_ = decide(entry.name, point, live)
+        if problem_:
+            problems.append(problem_)
+        elif live is None:
+            problems.append(f"state {entry.name} is missing in the project")
+        elif write:
+            problems.append(f"state {entry.name} has serial {live.serial} in the project, older than the point's {point.serial}")
+    if problems:
+        raise SystemExit("; ".join(problems))
+    print(f"{len(checked)} states hold in the project", file=sys.stderr)
+    return len(checked)
+
+
 def main(argv: list[str], stdin: IO[bytes], stdout: IO[bytes], environ: dict[str, str]) -> None:
     parser = argparse.ArgumentParser(prog="tofu_states.py", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     capture_command = commands.add_parser("capture")
-    capture_command.add_argument("--url", required=True)
-    capture_command.add_argument("--project", required=True)
-    capture_command.add_argument("--exclude")
+    push_command = commands.add_parser("push")
+    verify_live_command = commands.add_parser("verify-live")
+    for command in (capture_command, push_command, verify_live_command):
+        command.add_argument("--url", required=True)
+        command.add_argument("--project", required=True)
+        command.add_argument("--exclude")
+    push_command.add_argument("--outputs", type=Path, help="directory for the outputs instead of standard output")
+    push_command.add_argument("--scratch", help="directory for the temporary state file")
+    verify_live_command.add_argument("--pushed", type=Path, help="push's pushed-states")
     commands.add_parser("load-sql").add_argument("--scratch", help="directory for the temporary state file")
     commands.add_parser("verify-sql")
     args = parser.parse_args(argv)
+    token = environ.get("GITLAB_TOKEN", "")
     if args.command == "capture":
-        capture(args.url, args.project, args.exclude, environ.get("GITLAB_TOKEN", ""), stdout)
+        capture(args.url, args.project, args.exclude, token, stdout)
+    elif args.command == "push":
+        write_outputs(*push(Project(args.url, args.project, args.exclude, token), stdin, args.scratch), args.outputs, stdout)
+    elif args.command == "verify-live":
+        verify_live(Project(args.url, args.project, args.exclude, token), stdin, args.pushed)
     elif args.command == "load-sql":
         load_sql(stdin, stdout, args.scratch)
     else:
