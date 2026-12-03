@@ -2054,6 +2054,8 @@ def update_restored(api: API, path: str, resource: str, live: dict[str, Any], bo
             for key in PVC_BINDING:
                 if key in annotations:
                     metadata.setdefault("annotations", {})[key] = annotations[key]
+        # Finalizers on an existing object belong to the controllers handling its deletion on this cluster.
+        metadata["finalizers"] = live["metadata"].get("finalizers", [])
         metadata["resourceVersion"] = version
         api.request("PUT", path, body)
     return True

@@ -1,0 +1,1 @@
+- Preserve the live Kubernetes finalizers when cluster-state reconciliation updates a restored object.
