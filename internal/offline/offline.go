@@ -401,6 +401,9 @@ func (e *Env) restore(ctx context.Context, args []string) error {
 			return usageError{errors.New("--since restores a range of points: choose it or one point")}
 		}
 		from = t.UTC()
+		if *at != "latest" && from.After(when) {
+			return usageError{errors.New("--since must be at or before --at")}
+		}
 	}
 	if !*verifyOnly {
 		if info, err := os.Stat(*to); err != nil || !info.IsDir() {

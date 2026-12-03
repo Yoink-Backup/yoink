@@ -129,3 +129,13 @@ func TestRestoreSinceReadsOnlyTheHistoryItsFirstPointNeeds(t *testing.T) {
 		})
 	}
 }
+
+func TestRestoreRejectsReversedWindowBeforeReadingStores(t *testing.T) {
+	f := setup(t)
+	args := withStores([]string{"restore", ds.String(), "--bucket", "region-a/repo-region-a", "--verify-only",
+		"--since", "2026-11-24T05:00:01+01:00", "--at", "2026-11-24T04:00:00Z"})
+	code := offline.Main(t.Context(), args, f.env)
+	if code != 2 || !strings.Contains(f.errOut.String(), "--since") || !strings.Contains(f.errOut.String(), "--at") || f.srv.Requests["restore"] != 0 {
+		t.Fatalf("reversed window: exit %d, %d store requests: %s", code, f.srv.Requests["restore"], f.errOut)
+	}
+}
