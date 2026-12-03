@@ -137,6 +137,9 @@ yoink --offline switchover run --plan <plan>.yaml --plan <actions>.yaml --in <pr
   step of `freeze`, before every procedure step of the action `release`, and before `retire` or `discard`) print
   their message and the outputs they name, and wait for the phrase (the run's ID unless the step sets one). A tool that
   drives the run gives it ahead with `--confirm <phase>.<step>=<phrase>`. The journal records who confirmed and when.
+- **Builds**: the journal's `builds` record the Yoink! build (this program's version) of the run's commands, each from
+  when it first ran, and a command of another build than the last says so. One entry means one build ran the whole
+  run; a hosting that deploys the target's platform from a pin can hold the target on that build while the run lasts.
 
 `switchover status --in <dir>` prints the run's journal. `switchover rollback --plan ... --in <dir>` takes back what
 ran, newest first, through each action's `undo` (a step without one is left as it is and reported), then runs the
