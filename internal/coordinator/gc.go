@@ -7,6 +7,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 
+	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -20,9 +21,11 @@ import (
 const History = 3
 
 // CollectJournal deletes the journal's catalogs, approvals and tickets whose Backup or Restore no longer exists, and the
-// run secrets of the Restores of external points that do not run. Kubernetes cannot garbage-collect them by owner,
+// run secrets and recovery holds that are no longer in use. Kubernetes cannot garbage-collect them by owner,
 // since a Backup or Restore lives in another namespace.
 func (r *Runner) CollectJournal(ctx context.Context) error {
+	// List the holds before their owners so a newly started recovery cannot look abandoned.
+	holds, holdErr := r.Kube.CoreV1().ConfigMaps(r.Journal).List(ctx, metav1.ListOptions{LabelSelector: LabelRecoverHold + "=true," + api.Key("run")})
 	live := map[string]bool{}
 	var running []string // the Restores that have not ended
 	for _, kind := range []schema.GroupVersionResource{Backups, Restores} {
@@ -32,7 +35,7 @@ func (r *Runner) CollectJournal(ctx context.Context) error {
 		}
 		for _, b := range runs.Items {
 			live[string(b.GetUID())] = true
-			if phase, _, _ := unstructured.NestedString(b.Object, "status", "phase"); kind == Restores && !terminal(phase) {
+			if phase, _, _ := unstructured.NestedString(b.Object, "status", "phase"); kind == Restores && !api.RestoreFinished(phase) {
 				running = append(running, string(b.GetUID()))
 			}
 		}
@@ -57,8 +60,47 @@ func (r *Runner) CollectJournal(ctx context.Context) error {
 			errs = append(errs, ignoreGone(r.Kube.CoordinationV1().Leases(r.Journal).Delete(ctx, l.Name, metav1.DeleteOptions{})))
 		}
 	}
+	if holdErr != nil {
+		errs = append(errs, holdErr)
+	} else {
+		for _, hold := range holds.Items {
+			uid := hold.Labels[api.Key("run")]
+			if uid != "" && hold.Name == recoverHoldName(uid) && !slices.Contains(running, uid) {
+				errs = append(errs, r.collectRecoverHold(ctx, &hold, uid))
+			}
+		}
+	}
 	errs = append(errs, r.collectRunSecrets(ctx, running))
 	return errors.Join(errs...)
+}
+
+// collectRecoverHold releases an abandoned hold only after the run's Jobs can no longer start a writer
+// and its Pods have finished. Garbage collection of a deleted Restore's dependents is asynchronous.
+func (r *Runner) collectRecoverHold(ctx context.Context, hold *core.ConfigMap, uid string) error {
+	ns := hold.Data["namespace"]
+	if ns == "" {
+		return nil
+	}
+	selector := metav1.ListOptions{LabelSelector: api.Key("run") + "=" + uid}
+	jobs, err := r.Kube.BatchV1().Jobs(ns).List(ctx, selector)
+	if err != nil {
+		return err
+	}
+	for i := range jobs.Items {
+		if terminalJobCondition(&jobs.Items[i]) == nil {
+			return nil
+		}
+	}
+	pods, err := r.Kube.CoreV1().Pods(ns).List(ctx, selector)
+	if err != nil {
+		return err
+	}
+	for _, pod := range pods.Items {
+		if pod.Status.Phase != core.PodSucceeded && pod.Status.Phase != core.PodFailed {
+			return nil
+		}
+	}
+	return ignoreGone(r.Kube.CoreV1().ConfigMaps(r.Journal).Delete(ctx, hold.Name, metav1.DeleteOptions{Preconditions: metav1.NewUIDPreconditions(string(hold.UID))}))
 }
 
 func ignoreGone(err error) error {

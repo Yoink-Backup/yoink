@@ -1,0 +1,1 @@
+- Release a deleted recovery's workload hold after its Jobs and Pods finish, so operators can scale its workloads again.
