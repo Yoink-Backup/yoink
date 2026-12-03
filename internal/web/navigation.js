@@ -307,6 +307,8 @@
   const action = document.querySelector("dialog[data-modal]");
   const point = action?.querySelector("#action-point");
   point?.addEventListener("change", () => {
+    const warning = action.querySelector("[data-unlisted-point]");
+    if (warning) warning.hidden = point.value !== warning.dataset.unlistedPoint;
     for (const arg of action.querySelectorAll("[data-point-format]")) {
       arg.textContent = point.selectedOptions[0].dataset[arg.dataset.pointFormat];
     }

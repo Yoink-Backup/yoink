@@ -224,10 +224,10 @@ type actionForm struct {
 	Post, Cancel string
 	Fields       [][2]string
 	// Choices are a restore's two kinds, the form's own marked, each a link to its form; Points the recovery points it
-	// can take; PointNote says that the link names a point the data set does not have.
-	Choices   []restoreChoice
-	Points    []pointChoice
-	PointNote string
+	// can take; UnlistedPoint is the linked ID when it is absent from the sealed points.
+	Choices       []restoreChoice
+	Points        []pointChoice
+	UnlistedPoint string
 	// Gap says why the platform cannot do the action at all yet; the button stays disabled.
 	Gap string
 }
@@ -300,7 +300,7 @@ func (f *actionForm) choosePoint(sealed []sealedPoint, point string) string {
 	}
 	if chosen != "" && !slices.ContainsFunc(f.Points, func(p pointChoice) bool { return p.Selected }) {
 		f.Points = append(f.Points, pointChoice{chosen, chosen + " (not a sealed point of this data set)", true})
-		f.PointNote = "This link names the point " + chosen + ", which is not among this data set's sealed points."
+		f.UnlistedPoint = chosen
 	}
 	if len(f.Points) == 0 {
 		f.Gap = "The data set has no sealed point yet, so there is no point to choose."

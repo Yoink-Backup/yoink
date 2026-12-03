@@ -1,0 +1,1 @@
+- The restore form clears its missing recovery point warning when you select a sealed point and shows it again if you return to the missing point.

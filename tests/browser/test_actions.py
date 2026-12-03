@@ -113,8 +113,14 @@ def test_a_restore_test_of_the_newest_or_a_chosen_point(browser: Browser, consol
     other = "sha256:" + "0" * 64
     page.goto(PAYMENTS + "?do=test&point=" + other)
     form = page.get_by_role("dialog", name="Test a restore of payments")
-    expect(form.get_by_role("combobox", name="Recovery point")).to_have_value(other)
-    expect(form).to_contain_text(f"This link names the point {other}, which is not among this data set's sealed points.")
+    point = form.get_by_role("combobox", name="Recovery point")
+    expect(point).to_have_value(other)
+    warning = form.get_by_text(f"This link names the point {other}, which is not among this data set's sealed points.")
+    expect(warning).to_be_visible()
+    point.select_option(NEWEST_POINT)
+    expect(warning).to_be_hidden()
+    point.select_option(other)
+    expect(warning).to_be_visible()
     # a point that is no point's ID never reaches the page, nor the commands it offers to copy
     response = page.goto(PAYMENTS + "?do=test&point=x%0AEOF%0Arm%20-rf%20%2F%0A")
     assert response is not None
