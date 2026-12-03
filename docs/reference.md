@@ -563,6 +563,38 @@ with the namespace's annotation of the same key as the message. Set it wherever 
 writers, such as a restore whose data step has not restored their stores yet, so that no run's Pods meet that hold and
 fail. Scheduled runs start again with the next slot once the label is gone; a person's Backup or Restore is not held.
 
+### The subject's readiness
+
+Only the first slot of a data set waits, and only for its own subject:
+
+1. A scheduled Backup of a data set whose subject has never been Ready does not start. Its `status.reason` is
+   `SubjectNotReady` while its phase is still unset, its `status.message` names the subject and why it is not Ready,
+   and an Event `BackupWaitsForSubject` on the Backup and the DataSet says the same. Each pass reads the subject again,
+   and the Backup starts at the pass after the subject turns Ready.
+2. When the slot passes first (its start plus the tier's `captureEvery`), the Backup ends with phase `SubjectNotReady`,
+   reason `SubjectNotReady` and a Warning Event `BackupSubjectNotReady`. Nothing ran and nothing failed. The next
+   slot's Backup waits again under the same rule.
+3. The first pass that sees the subject Ready records it on the DataSet as `status.subjectReadySince` (the Ready
+   condition's `lastTransitionTime`), which stays. From then on no scheduled Backup waits: one of a subject that is not
+   Ready runs and fails as any backup does, since that is when a backup matters. A data set that already has a point
+   counts as one whose subject has been Ready.
+
+A person's Backup never waits, and a waiting first slot holds up no other run of its data set.
+
+The subject is Ready as generic Kubernetes tools read it: its `Ready` condition is `True`, its controller has observed
+its current generation (`status.observedGeneration` and the condition's own), and it is not being deleted. A subject
+that does not exist is not Ready. A kind that reports no `Ready` condition counts as Ready, so its first slot never
+waits. Yoink reads no other signal, such as a seed Job: a deployment that seeds its store before it is usable includes
+the seed in the store's own Ready condition.
+
+!!! note
+    A data set whose first slots pass without its subject turning Ready has no point, so an alert on the age of its
+    newest point (`yoink_newest_timestamp_seconds`) has no series to fire on, as for any data set without a backup.
+    The coordinator serves `yoink_backup_subject_not_ready{namespace, data_set, state}`: 1 with `state="Waiting"` while
+    a first slot waits, and 1 with `state="Ended"` while the newest finished scheduled Backup ended `SubjectNotReady`,
+    until the subject has been Ready. The chart's rules (`metrics.prometheusRules`) alert on the latter
+    (`YoinkBackupSubjectNotReady`). A waiting or ended Backup seals no point, so it never changes the age series.
+
 ## Storage quotas
 
 A storage quota limits stored bytes: what the platform's own repositories hold of a scope, all copies at all sites,
@@ -1659,6 +1691,9 @@ a rollout's health check can require a recent pass.
   (slots are counted in UTC from midnight: a day's slot starts at midnight and a week's on a Monday), named `<dataset>-<yyyymmddthhmmz>`. While a DataSet's previous run is
   unfinished, its next slot gets no Backup: the gap stays visible instead of runs piling up. An operator who may create
   Backups in a namespace can request a capture the same way.
+- **The first slot.** A new store may still be provisioning when its data set's first slot comes, and a capture then
+  fails although nothing is wrong. So a scheduled Backup of a data set whose subject has never been Ready waits for it,
+  see [the subject's readiness](#the-subjects-readiness).
 - **Freezing.** The first move of a run freezes the registered declarations (`freeze-capture`) into an immutable Secret
   in the journal and records its digest in `status.catalog`. Every later move reads those bytes back by that digest.
 - **Bindings.** A step's `bind` names a procedure capture binding. Its `grantRef` names a `ClusterBackupGrant`, which says

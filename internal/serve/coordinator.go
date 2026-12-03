@@ -137,7 +137,10 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	passed := reg.New("yoink_coordinator_pass_timestamp_seconds", "gauge", "When the coordinator last completed a pass over every run.")
 	refused := reg.New("yoink_restore_test_refused", "gauge", "1 for a DataSet whose scheduled restore test the cluster refused to create in the last pass.")
 	unknownTier := reg.New("yoink_external_tier_unknown", "gauge", "1 for an External DataSet whose store names a tier that does not exist.")
-	scheduler := &coordinator.Scheduler{Platform: platform, Now: time.Now, Log: log, Events: recorder, Refused: refused, UnknownTier: unknownTier}
+	subjectNotReady := reg.New("yoink_backup_subject_not_ready", "gauge",
+		"1 for a DataSet whose subject has never been Ready and whose first slot waits for it (state Waiting) or whose newest finished scheduled Backup ended SubjectNotReady (state Ended).")
+	scheduler := &coordinator.Scheduler{Platform: platform, Now: time.Now, Log: log, Events: recorder, Refused: refused, UnknownTier: unknownTier,
+		Subjects: registrations.StoreResource, SubjectNotReady: subjectNotReady}
 	// the data sets' sizes and the storage quotas, from the age reader's measurements: evaluated before the runs are
 	// scheduled, so a quota that refuses is known when the first slot of a new leader comes
 	first := extraPass{"storage quotas", func(context.Context) error { return nil }}

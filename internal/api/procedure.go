@@ -34,6 +34,9 @@ const (
 	RunFailed    = "Failed"
 	// RunStopped: a person's stop (RunStop) ended the run; also a stopped procedure Restore's phase and step state.
 	RunStopped = "Stopped"
+	// RunSubjectNotReady: the first slot of a data set whose subject has never been Ready passed while the Backup
+	// waited for it; nothing ran and nothing failed, and the next slot tries again.
+	RunSubjectNotReady = "SubjectNotReady"
 )
 
 // RestoreFinished reports whether a procedure Restore's phase is final: it succeeded, failed or a person stopped it;

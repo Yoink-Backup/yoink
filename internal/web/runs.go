@@ -50,7 +50,7 @@ type runFilter struct {
 // runChoices are the values each filter knows, in the order its select offers them.
 var runChoices = map[string][][2]string{
 	"kind":    {{"", "Every kind"}, {statusview.RunBackup, "Backup"}, {statusview.RunTest, "Restore test"}, {statusview.RunRestore, "Restore"}},
-	"outcome": {{"", "Any outcome"}, {statusview.OutcomeRunning, "Running"}, {statusview.OutcomeFailed, "Failed"}, {statusview.OutcomeSucceeded, "Succeeded"}, {statusview.OutcomeWaiting, "Waiting"}},
+	"outcome": {{"", "Any outcome"}, {statusview.OutcomeRunning, "Running"}, {statusview.OutcomeFailed, "Failed"}, {statusview.OutcomeSucceeded, "Succeeded"}, {statusview.OutcomeWaiting, "Waiting"}, {statusview.OutcomeSubjectNotReady, "Subject not ready"}},
 	"by":      {{"", "Anything"}, {"schedule", "The schedule, a tier rule or a change test"}, {"person", "A person"}},
 	"sort":    {{"", "Newest first"}, {"oldest", "Oldest first"}, {"problems", "Problems first"}},
 }

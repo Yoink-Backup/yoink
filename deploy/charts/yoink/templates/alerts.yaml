@@ -40,6 +40,24 @@ spec:
           annotations:
             summary: "The coordinator has not read the enrollment's coverage for an hour"
             description: "YoinkSubjectUnprotected sees no newly unprotected subject meanwhile; the leading coordinator's log names the failed enrollment coverage pass."
+---
+# The first slot of a data set whose subject has never been Ready waits for it and, when the slot passes first, ends as
+# SubjectNotReady (internal/coordinator subject_ready.go). Such a data set has no point, so no alert on the age of its
+# newest point sees it: this one does.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: yoink-backups
+spec:
+  groups:
+    - name: yoink-backups
+      rules:
+        - alert: YoinkBackupSubjectNotReady
+          expr: max by (namespace, data_set) (yoink_backup_subject_not_ready{state="Ended"}) == 1
+          labels: {severity: warning}
+          annotations:
+            summary: "The first backup of {{`{{ $labels.namespace }}/{{ $labels.data_set }}`}} did not run: its store has never been Ready"
+            description: "The slot passed while the Backup waited for its subject to report Ready, so the data set has no backup yet. The Backup's status.message names the condition that is not Ready and why; each next slot waits for it again. The alert ends once the subject has been Ready (the DataSet's status.subjectReadySince) or a backup of it finished."
 {{- end }}
 {{- if and .Values.metrics.prometheusRules .Values.reader.enabled }}
 {{- $days := int (required "metrics.quotaBreachDays" .Values.metrics.quotaBreachDays) }}

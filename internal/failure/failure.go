@@ -47,6 +47,9 @@ const (
 	TargetNotIsolated Class = "TargetNotIsolated"
 	// Stopped: a person stopped the run (its spec.stop); no failure of the data or the platform.
 	Stopped Class = "Stopped"
+	// SubjectNotReady: the first scheduled backup of a data set whose subject had never been Ready waited for it, and its
+	// slot passed before the subject reported Ready, so nothing ran.
+	SubjectNotReady Class = "SubjectNotReady"
 	// AdmissionRefused: the cluster's admission (the restore reviewer, a policy) refused to create a scheduled run.
 	AdmissionRefused Class = "AdmissionRefused"
 )
@@ -136,6 +139,10 @@ var catalog = map[Class]entry{
 	Stopped: {Explanation: Explanation{
 		Summary: "A person stopped the run before it finished.",
 		Action:  "Start it again when it should run; a schedule's next slot runs as usual.",
+	}},
+	SubjectNotReady: {Explanation: Explanation{
+		Summary: "The data set's first backup waited for its store to report Ready, and its slot passed before it did, so nothing ran. Nothing failed and nothing was deleted.",
+		Action:  "Read in the message which condition of the store is not Ready and why; the next slot waits for it again. Once the store has been Ready, a backup no longer waits for it.",
 	}},
 	AdmissionRefused: {Explanation: Explanation{
 		Summary: "The cluster refused to create the scheduled restore test, so it did not run; the data set's backups go on.",

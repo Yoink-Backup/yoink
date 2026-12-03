@@ -52,6 +52,8 @@ const (
 	PhaseSucceeded = api.RunSucceeded
 	PhaseFailed    = api.RunFailed
 	PhaseStopped   = api.RunStopped
+	// PhaseSubjectNotReady: the first slot passed while the Backup waited for its subject (subject_ready.go).
+	PhaseSubjectNotReady = api.RunSubjectNotReady
 )
 
 // StepServiceAccount is the identity of every step Pod in an application namespace. It holds no permission there; the
@@ -124,7 +126,9 @@ type runSpec struct {
 	DataSetRef struct {
 		Name string `json:"name"`
 	} `json:"dataSetRef"`
-	Stop *api.RunStop `json:"stop"`
+	Stop     *api.RunStop     `json:"stop"`
+	Trigger  string           `json:"trigger"`
+	Schedule *api.RunSchedule `json:"schedule"`
 }
 
 // RunStatus is the status of a Backup. Reason is a failed run's class in the failure catalog (internal/failure).
@@ -289,7 +293,7 @@ const (
 )
 
 func terminal(phase string) bool {
-	return phase == PhaseSucceeded || phase == PhaseFailed || phase == PhaseStopped
+	return phase == PhaseSucceeded || phase == PhaseFailed || phase == PhaseStopped || phase == PhaseSubjectNotReady
 }
 
 func runName(uid types.UID, index, attempt int) string {
@@ -344,8 +348,11 @@ func (r *Runner) Reconcile(ctx context.Context, backup *unstructured.Unstructure
 				return r.fail(ctx, backup, status, failure.Classed(failure.StorageQuotaExceeded, errors.New(why)))
 			}
 		}
+		if waits, err := r.awaitSubject(ctx, backup, spec, &status); waits || err != nil {
+			return err
+		}
 		now := metav1.NewTime(r.Now())
-		status.Phase, status.StartedAt, status.Message = PhaseRunning, &now, ""
+		status.Phase, status.StartedAt, status.Message, status.Reason = PhaseRunning, &now, "", ""
 	}
 	catalog, err := r.catalog(ctx, backup, spec.DataSetRef.Name, &status)
 	if err != nil {
@@ -1604,6 +1611,9 @@ func (r *Runner) runningBackup(ctx context.Context, backup *unstructured.Unstruc
 		}
 		if _, stopping, _ := unstructured.NestedMap(other.Object, "spec", "stop"); stopping && phase == "" {
 			continue // a stop ends a run that never started at its next pass, without a turn
+		}
+		if reason, _, _ := unstructured.NestedString(other.Object, "status", "reason"); waitsForSubject(RunStatus{Phase: phase, Reason: reason}) {
+			continue // a first slot that waits for its subject holds up no other run of the data set
 		}
 		otherCreated := other.GetCreationTimestamp()
 		older := otherCreated.Before(&created) || (otherCreated.Equal(&created) && other.GetName() < backup.GetName())

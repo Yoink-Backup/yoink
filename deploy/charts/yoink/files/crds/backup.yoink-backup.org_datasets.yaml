@@ -1042,6 +1042,14 @@ spec:
                       condition is not True)
                     type: string
                 type: object
+              subjectReadySince:
+                description: |-
+                  When the coordinator first saw the subject report Ready (its Ready condition's lastTransitionTime, else when it
+                  saw it). Once set it stays: from then on a scheduled backup never waits for the subject, so one of a subject that
+                  is not Ready fails as any backup does. Without it only the first slot waits, ending as SubjectNotReady when it
+                  passes first.
+                format: date-time
+                type: string
               tier:
                 type: string
               waitingSlot:

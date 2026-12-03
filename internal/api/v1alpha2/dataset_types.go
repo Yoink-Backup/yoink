@@ -266,6 +266,13 @@ type DataSetStatus struct {
 	// age reader's measurements.
 	// +optional
 	Storage *DataSetStorage `json:"storage,omitempty"`
+	// When the coordinator first saw the subject report Ready (its Ready condition's lastTransitionTime, else when it
+	// saw it). Once set it stays: from then on a scheduled backup never waits for the subject, so one of a subject that
+	// is not Ready fails as any backup does. Without it only the first slot waits, ending as SubjectNotReady when it
+	// passes first.
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	SubjectReadySince string `json:"subjectReadySince,omitempty"`
 	// What the data set's store serves and keeps beside it, for a kind whose store keeps restore copies, as the
 	// platform reads it from what the store declares and requests, never from a status the store's provisioner
 	// writes. Database names only.
