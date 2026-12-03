@@ -1,0 +1,1 @@
+- The Data sets page refreshes its tier and kind choices as enrollments change, including filters named in a shared link, while keeping an open picker stable.

@@ -8,7 +8,7 @@ import re
 from typing import TYPE_CHECKING
 
 import pytest
-from conftest import pick
+from conftest import following, pick
 from playwright.sync_api import Locator, Page, expect
 
 if TYPE_CHECKING:
@@ -84,6 +84,35 @@ def test_the_tier_and_kind_filters_apply_at_once(page: Page) -> None:
     expect(notice).to_contain_text("T9")
     expect(notice).to_contain_text("bogus")
     expect(page.get_by_role("combobox", name="Tier")).to_have_value("T9")
+
+
+def test_live_tier_choices_follow_enrollment_changes(page: Page, console: Console) -> None:
+    page.goto("/datasets?cluster=east&tier=T9")
+    following(page)
+    tier = page.get_by_role("combobox", name="Tier")
+    notice = page.locator(".state-notice")
+    expect(notice).to_contain_text("T9")
+    east = console.clusters["east"]
+    status = east.find("DataSet", "shop", "carts")["status"]
+
+    def set_tier(name: str) -> None:
+        east.update("DataSet", "shop", "carts", {"status": {**status, "enrollment": {**status["enrollment"], "tier": name}}})
+
+    set_tier("t9")
+    expect(cell(page, "shop/carts", "Tier")).to_have_text("T9")
+    expect(notice).to_be_hidden()
+    expect(tier.locator("option:checked")).to_have_text("T9")
+    assert rows(page) == ["shop/carts"]
+
+    tier.focus()
+    set_tier("t2")
+    expect(cell(page, "shop/carts", "Tier")).to_have_text("T2")
+    expect(tier).to_be_focused()
+    expect(tier.locator("option:checked")).to_have_text("T9")
+    tier.press("Tab")
+    expect(notice).to_contain_text("T9")
+    expect(tier.locator("option:checked")).to_have_text("T9 (unknown)")
+    expect(page).to_have_url(re.compile("tier=T9"))
 
 
 def test_problems_come_first_and_columns_sort(page: Page) -> None:

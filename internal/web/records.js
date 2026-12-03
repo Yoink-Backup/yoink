@@ -28,7 +28,6 @@
   // the filters, the sort and the search live in the URL (navigation.js yoinkState)
   const state = window.yoinkState;
   if (tiles.length) state.declare(filterKey, "", tiles.map(tile => tile.dataset.filter));
-  for (const select of selects) state.declare(select.dataset.filterField, "", Array.from(select.options, option => option.value).filter(Boolean));
   if (sortable) {
     state.declare("sort", "health", Array.from(document.querySelectorAll("th[data-sort]"), th => th.dataset.sort));
     state.declare("order", "ascending", ["ascending", "descending"]);
@@ -36,23 +35,24 @@
   if (query) state.declare("q");
   let filter = "", sort = {key: "health", direction: "ascending"}, sorting = false;
   const fields = {};
+  const choices = select => Array.from(select.querySelectorAll("option:not([data-unknown])"), option => option.value).filter(Boolean);
+  function loadSelect(select) {
+    const key = select.dataset.filterField;
+    state.declare(key, "", choices(select));
+    fields[key] = state.get(key);
+    // A value the link names that the list does not know stays chosen, as such, and filters nothing.
+    const named = new URLSearchParams(location.search).get(key) ?? "";
+    select.querySelector("option[data-unknown]")?.remove();
+    if (named && !fields[key]) {
+      const option = new Option(named + " (unknown)", named);
+      option.dataset.unknown = "";
+      select.append(option);
+    }
+    select.value = fields[key] || named;
+  }
   function load() {
     if (tiles.length) filter = state.get(filterKey);
-    for (const select of selects) {
-      const key = select.dataset.filterField;
-      fields[key] = state.get(key);
-      // a value the link names that the list does not know stays chosen, as such, and filters nothing
-      const named = new URLSearchParams(location.search).get(key) ?? "";
-      select.querySelector("option[data-unknown]")?.remove();
-      if (named && !fields[key]) {
-        const option = document.createElement("option");
-        option.value = named;
-        option.textContent = named + " (unknown)";
-        option.dataset.unknown = "";
-        select.append(option);
-      }
-      select.value = fields[key] || named;
-    }
+    for (const select of selects) loadSelect(select);
     if (sortable) sort = {key: state.get("sort"), direction: state.get("order")};
     if (query) query.value = state.get("q");
   }
@@ -202,6 +202,30 @@
   query?.addEventListener("input", () => { state.set({q: query.value.trim()}); refilter(); });
   // a select applies at once
   for (const select of selects) {
+    // Keep an open picker stable. On blur, apply the most recent choices the stream supplied.
+    let pending;
+    const refresh = () => {
+      if (!pending) return;
+      const current = choices(select);
+      if (current.length !== pending.length || current.some((value, i) => value !== pending[i])) {
+        const previous = fields[select.dataset.filterField];
+        select.replaceChildren(select.options[0], ...pending.map(value => new Option(value, value)));
+        loadSelect(select);
+        if (fields[select.dataset.filterField] !== previous) stay.clear();
+      }
+      pending = undefined;
+    };
+    document.addEventListener("yoink:incoming", event => {
+      const next = event.detail.querySelector("#" + select.id);
+      if (!next) return;
+      pending = choices(next);
+      if (document.activeElement !== select) refresh();
+    });
+    select.addEventListener("blur", () => {
+      if (!pending) return;
+      refresh();
+      apply();
+    });
     select.addEventListener("change", () => {
       const key = select.dataset.filterField;
       fields[key] = select.value;
