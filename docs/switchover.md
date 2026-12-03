@@ -287,8 +287,10 @@ target's store, through the target's own platform:
   person who may update the target store and use the import, and waits until each ended. The Restores stay as the
   run's records.
 - When the step ends, whatever its outcome, it removes the import and its Secrets. A resumed step makes them again
-  and finds its Restores by the names the run gave them. A failed Restore fails the step after every pair ran; its
-  store is no longer empty, so its owner recreates it before the step runs again.
+  and finds its Restores by the names the run gave them: it keeps one that succeeded or still runs, and removes and
+  makes anew one of the run's that failed or stopped, since a Restore never runs twice. A Restore of that name that
+  another run or a person made fails the step and is never touched. A failed Restore fails the step after every pair
+  ran; when its store is no longer empty, its owner empties it before the step runs again.
 
 The reader credential should read the source's repositories only, and only for the switchover's duration: the target
 holds it while the step runs. The `reader` binding serves the import in the target cluster, so its store policy may
