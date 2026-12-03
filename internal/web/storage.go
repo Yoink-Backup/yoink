@@ -3,6 +3,7 @@ package web
 import (
 	"cmp"
 	"fmt"
+	"math/big"
 	"slices"
 	"strings"
 	"time"
@@ -19,7 +20,7 @@ const staleSizes = 3 * time.Hour
 
 // quotaBar is one storage quota as a page shows it: whose it is, its scope's use against its limit as a bar, and what
 // its state means. Its tone follows the severity scale: none (off) while the scope is within its limit, warn when a
-// person should act (over 80 %, or projected over the limit), fail once it is exceeded.
+// person should act (at least 80 %, or projected over the limit), fail once it is exceeded.
 type quotaBar struct {
 	Level, Name, Namespace string
 	// Title names the quota; Scope says what it counts.
@@ -60,13 +61,19 @@ func newQuotaBar(q statusview.StorageQuota, ns string) quotaBar {
 		b.Namespace = ns
 		b.Title, b.Scope = "Its own quota", "this data set alone"
 	}
-	share := 0
+	var share big.Int
 	if q.LimitBytes > 0 {
-		share = int(float64(q.UsedBytes) / float64(q.LimitBytes) * 100)
+		share.Mul(big.NewInt(max(q.UsedBytes, 0)), big.NewInt(100))
+		share.Quo(&share, big.NewInt(q.LimitBytes))
 	} else if q.UsedBytes > 0 {
-		share = 100
+		share.SetInt64(100)
 	}
-	b.Percent, b.Share = min(share, 100), fmt.Sprintf("%d %%", share)
+	b.Share = share.String() + " %"
+	if share.Cmp(big.NewInt(100)) >= 0 {
+		b.Percent = 100
+	} else {
+		b.Percent = int(share.Int64())
+	}
 	switch q.State {
 	case "Exceeded":
 		b.Tone, b.State = "fail", "Exceeded"
@@ -92,7 +99,7 @@ func (b quotaBar) Means() string {
 	case b.State == "Nearly full" && b.Refuses:
 		return "At its limit it refuses new backups of " + b.Scope + "."
 	case b.State == "Nearly full":
-		return "Over 80 % of the limit is used. Backups go on."
+		return "At least 80 % of the limit is used. Backups go on."
 	case b.Forecast:
 		return "Once as much expires as is written, " + b.Scope + " is expected to hold " + b.Projected + ", more than the limit."
 	}

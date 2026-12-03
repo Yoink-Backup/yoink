@@ -39,8 +39,11 @@ const (
 	Exceeded = "Exceeded"
 )
 
+// Warn when at most one fifth of the limit remains.
+const warningRoomDivisor = 5
+
 // WarnAt is the part of its limit from which a scope is in state Warning.
-const WarnAt = 0.8
+const WarnAt = 1 - 1.0/warningRoomDivisor
 
 // Quota is one declared limit. A Cluster quota counts every data set; a Namespace quota applies to each namespace of
 // Namespaces on its own, to every namespace when it names none; a DataSet quota is the data set's own (Usage.Own).
@@ -106,7 +109,7 @@ func state(used, limit int64) string {
 	switch {
 	case used >= limit:
 		return Exceeded
-	case float64(used) >= WarnAt*float64(limit):
+	case used >= limit-limit/warningRoomDivisor:
 		return Warning
 	}
 	return Ok

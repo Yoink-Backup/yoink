@@ -1,0 +1,1 @@
+- Storage quota meters show exact whole percentages, and the 80 % warning starts at the correct byte even for large limits.
