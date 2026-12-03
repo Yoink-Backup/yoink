@@ -1,0 +1,1 @@
+- The console opens the restore form faster for datasets with long recovery point histories.

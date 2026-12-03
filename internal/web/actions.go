@@ -266,14 +266,16 @@ func tested(runs []runView) map[string]string {
 // those the archive API reads from the repositories, which keep a point after its Backup is gone.
 func sealedPoints(backups []statusview.Run, points []archive.RecoveryPoint, name string, tested map[string]string) []sealedPoint {
 	var found []sealedPoint
+	seen := make(map[string]bool)
 	for _, b := range backups {
 		if b.DataSet == name && b.Point != nil && b.Point.ID != "" && b.Finished != nil {
+			seen[b.Point.ID] = true
 			found = append(found, sealedPoint{b.Point.ID, b.Finished.Time, b.Point.Bytes, tested[b.Point.ID]})
 		}
 	}
 	for _, p := range points {
-		if p.Spec.DataSet.Name == name && p.Spec.ID != "" && p.Spec.Finished != nil &&
-			!slices.ContainsFunc(found, func(f sealedPoint) bool { return f.ID == p.Spec.ID }) {
+		if p.Spec.DataSet.Name == name && p.Spec.ID != "" && p.Spec.Finished != nil && !seen[p.Spec.ID] {
+			seen[p.Spec.ID] = true
 			found = append(found, sealedPoint{p.Spec.ID, p.Spec.Finished.Time, p.Spec.Size, tested[p.Spec.ID]})
 		}
 	}
