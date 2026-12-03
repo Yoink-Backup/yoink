@@ -111,6 +111,11 @@ type Engine struct {
 	compatible map[string]bool
 	// discarding is a discard's run, whose removesTarget step may prove the target gone (goneWhen)
 	discarding bool
+	// command is the command that runs (begin) and left the steps it has left, which decide which clusters it checks
+	// and leases; noted are the clusters it recorded in the journal's checks.
+	command string
+	left    []v1alpha2.SwitchoverPlanStep
+	noted   map[string]bool
 }
 
 type bindingSource struct {
@@ -296,6 +301,7 @@ func (e *Engine) Run(ctx context.Context) error {
 	if !slices.Contains(Phases, until) {
 		return fmt.Errorf("--until %s is none of %s", until, strings.Join(Phases, ", "))
 	}
+	e.begin("run", e.stepsLeft(Phases[:slices.Index(Phases, until)+1]...))
 	if err := e.takeLeases(ctx); err != nil {
 		return err
 	}
@@ -429,10 +435,8 @@ func (e *Engine) runStep(ctx context.Context, ref StepRef, s v1alpha2.Switchover
 		switch {
 		case e.o.Procedures == nil:
 			err = fmt.Errorf("this program runs no %s step here", s.Type)
-		case s.Type == "data":
-			err = e.checkCompat(ctx, spec.Target.APIBinding, true)
-		case s.Type == "backup":
-			err = e.checkCompat(ctx, spec.Source.APIBinding, true)
+		case writesIn(spec, s) != "":
+			err = e.checkCompat(ctx, writesIn(spec, s), true)
 		}
 		if err == nil && e.o.Procedures != nil {
 			err = e.o.Procedures.RunStep(ctx, e, ref, s, rec)
@@ -584,39 +588,32 @@ func (e *Engine) Rollback(ctx context.Context) error {
 	if j.Retired {
 		return fmt.Errorf("the run %s retired its source: there is nothing to go back to", j.ID)
 	}
-	for pi := len(j.Phases) - 1; pi >= 0; pi-- {
-		p := &j.Phases[pi]
-		if p.Name == "rollback" || p.Name == "retire" || p.Name == "discard" {
+	actions := e.rollbackActions()
+	left := e.stepsLeft("rollback")
+	for _, a := range actions {
+		if a.hasUndo {
+			left = append(left, a.step)
+		}
+	}
+	e.begin("rollback", left)
+	for _, a := range actions {
+		ref, rec := a.ref, a.record
+		if !a.hasUndo {
+			fmt.Fprintf(e.o.Out, "%s: no undo, left as it is\n", ref)
 			continue
 		}
-		for si := len(p.Steps) - 1; si >= 0; si-- {
-			rec := &p.Steps[si]
-			if rec.State != Succeeded && rec.State != Running && rec.State != Interrupted && rec.State != Failed {
-				continue
-			}
-			ref := StepRef{p.Name, rec.Name}
-			s, ok := findStep(e.o.Bundle.Plan, ref)
-			if !ok || s.Type != "action" {
-				continue
-			}
-			action := e.o.Bundle.Actions[s.ActionRef]
-			if action == nil || action.Spec.Undo == nil {
-				fmt.Fprintf(e.o.Out, "%s: no undo, left as it is\n", ref)
-				continue
-			}
-			fmt.Fprintf(e.o.Out, "%s: undo\n", ref)
-			rec.Attempts = append(rec.Attempts, Attempt{Kind: "undo", Started: e.o.Now().UTC()})
-			if err := e.save(); err != nil {
-				return err
-			}
-			if err := e.action(ctx, ref, s, rec, "undo"); err != nil {
-				return fmt.Errorf("%s: its undo: %w", ref, err)
-			}
-			rec.State = Undone
-			j.Rolled = append(j.Rolled, ref.String())
-			if err := e.save(); err != nil {
-				return err
-			}
+		fmt.Fprintf(e.o.Out, "%s: undo\n", ref)
+		rec.Attempts = append(rec.Attempts, Attempt{Kind: "undo", Started: e.o.Now().UTC()})
+		if err := e.save(); err != nil {
+			return err
+		}
+		if err := e.action(ctx, ref, a.step, rec, "undo"); err != nil {
+			return fmt.Errorf("%s: its undo: %w", ref, err)
+		}
+		rec.State = Undone
+		j.Rolled = append(j.Rolled, ref.String())
+		if err := e.save(); err != nil {
+			return err
 		}
 	}
 	if steps := PhaseSteps(e.o.Bundle.Plan, "rollback"); len(steps) > 0 {
@@ -659,6 +656,7 @@ func (e *Engine) Retire(ctx context.Context) error {
 	if len(steps) == 0 {
 		return fmt.Errorf("the plan has no retire steps")
 	}
+	e.begin("retire", e.stepsLeft("retire"))
 	if err := e.takeLeases(ctx); err != nil {
 		return err
 	}
@@ -686,6 +684,7 @@ func (e *Engine) Discard(ctx context.Context) error {
 		return fmt.Errorf("the plan has no discard steps")
 	}
 	e.discarding = true
+	e.begin("discard", e.stepsLeft("discard"))
 	if err := e.takeLeases(ctx); err != nil {
 		return err
 	}
@@ -711,6 +710,10 @@ func (e *Engine) takeLeases(ctx context.Context) error {
 		if name == "" || !ok || leased && checked || name == spec.Target.APIBinding && e.targetRemoved() {
 			continue
 		}
+		if name == spec.Source.APIBinding && !e.reaches(name) {
+			e.note(name, "skipped", "no remaining step reaches it")
+			continue
+		}
 		if name == spec.Source.APIBinding && !e.reachable(ctx, name, src) {
 			continue
 		}
@@ -727,6 +730,7 @@ func (e *Engine) takeLeases(ctx context.Context) error {
 			return err
 		}
 		if e.o.Leases == nil || src.dir == "" || e.leases[name] {
+			e.note(name, "checked", "")
 			continue
 		}
 		if err := e.o.Leases.Take(ctx, src.dir, e.Journal.ID, e.o.Person); err != nil {
@@ -734,8 +738,111 @@ func (e *Engine) takeLeases(ctx context.Context) error {
 		}
 		e.leases[name] = true
 		e.Journal.Leases = appendOnce(e.Journal.Leases, name)
+		e.note(name, "checked", "")
 	}
 	return nil
+}
+
+// begin starts a command over the steps it has left, whose reach (reaches) decides which clusters it checks and leases.
+func (e *Engine) begin(command string, left []v1alpha2.SwitchoverPlanStep) {
+	e.command, e.left, e.noted = command, left, map[string]bool{}
+}
+
+// stepsLeft are the steps of these phases that have not succeeded or been skipped.
+func (e *Engine) stepsLeft(phases ...string) []v1alpha2.SwitchoverPlanStep {
+	left := []v1alpha2.SwitchoverPlanStep{}
+	for _, phase := range phases {
+		p := e.Journal.findPhase(phase)
+		for _, s := range PhaseSteps(e.o.Bundle.Plan, phase) {
+			if p != nil {
+				if rec := p.findStep(s.Name); rec != nil && (rec.State == Succeeded || rec.State == Skipped) {
+					continue
+				}
+			}
+			left = append(left, s)
+		}
+	}
+	return left
+}
+
+type rollbackAction struct {
+	ref     StepRef
+	step    v1alpha2.SwitchoverPlanStep
+	record  *StepRecord
+	hasUndo bool
+}
+
+// rollbackActions lists actions in undo order, including those reported as having no undo.
+func (e *Engine) rollbackActions() []rollbackAction {
+	var actions []rollbackAction
+	for pi := len(e.Journal.Phases) - 1; pi >= 0; pi-- {
+		p := &e.Journal.Phases[pi]
+		if p.Name == "rollback" || p.Name == "retire" || p.Name == "discard" {
+			continue
+		}
+		for si := len(p.Steps) - 1; si >= 0; si-- {
+			rec := &p.Steps[si]
+			if rec.State != Succeeded && rec.State != Running && rec.State != Interrupted && rec.State != Failed {
+				continue
+			}
+			ref := StepRef{p.Name, rec.Name}
+			s, ok := findStep(e.o.Bundle.Plan, ref)
+			if !ok || s.Type != "action" {
+				continue
+			}
+			action := e.o.Bundle.Actions[s.ActionRef]
+			actions = append(actions, rollbackAction{ref, s, rec, action != nil && action.Spec.Undo != nil})
+		}
+	}
+	return actions
+}
+
+// writesIn is the API binding of the cluster a step's type writes Yoink!'s own objects in: a backup step's Backups in
+// the source, a data step's Restores and imports in the target; none for the other types.
+func writesIn(spec v1alpha2.SwitchoverPlanSpec, s v1alpha2.SwitchoverPlanStep) string {
+	switch s.Type {
+	case "backup":
+		return spec.Source.APIBinding
+	case "data":
+		return spec.Target.APIBinding
+	}
+	return ""
+}
+
+// reaches tells whether a step the command has left reaches the cluster of an API binding: one whose type writes
+// there (writesIn), an action that runs as a Pod there, or a step that binds it, as an action or a procedure can write
+// anything through what it binds. A confirm step reaches nothing, and neither does its goneWhen, which only reads. A
+// command that set no steps (begin) reaches every cluster.
+func (e *Engine) reaches(binding string) bool {
+	if e.left == nil {
+		return true
+	}
+	spec := e.o.Bundle.Plan.Spec
+	where := map[string]string{"source": spec.Source.APIBinding, "target": spec.Target.APIBinding}
+	for _, s := range e.left {
+		if writesIn(spec, s) == binding || (s.Where != "" && where[s.Where] == binding) {
+			return true
+		}
+		for _, bound := range s.Bind {
+			if bound == binding {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// note records once per command what it did with the cluster of an API binding (Journal.Checks), and says why it
+// skipped one.
+func (e *Engine) note(binding, outcome, reason string) {
+	if e.command == "" || e.noted[binding] {
+		return
+	}
+	e.noted[binding] = true
+	e.Journal.Checks = append(e.Journal.Checks, ClusterCheck{Command: e.command, Binding: binding, Outcome: outcome, Reason: reason, At: e.o.Now().UTC()})
+	if reason != "" {
+		fmt.Fprintf(e.o.Out, "%s: the cluster of %s is not checked or leased: %s\n", e.command, binding, reason)
+	}
 }
 
 // checkCompat checks the platform of the cluster of an API binding once it serves one: need says a step needs the

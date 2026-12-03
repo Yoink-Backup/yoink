@@ -1,0 +1,1 @@
+- Each switchover command checks and leases the source only when a step it has left reaches it (a backup step, an action running there, or a step that binds its API binding): a discard whose steps reach only the target goes on against a source whose Yoink! this program does not fit. The journal records each cluster checked or skipped, with the reason.
