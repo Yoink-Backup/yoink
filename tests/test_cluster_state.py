@@ -1975,4 +1975,4 @@ def test_a_verify_of_a_restore_that_found_its_objects_existing_counts_them(
         {"KUBE_TOKEN": TOKEN},
     )
     assert count.read_text() == "1"
-    assert "verified nothing" not in capsys.readouterr().err
+    assert "verified objects: 1 (0 created, 1 existing)" in capsys.readouterr().err
