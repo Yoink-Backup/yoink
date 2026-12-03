@@ -211,7 +211,8 @@ type TargetGone struct {
 }
 
 // ClusterCheck is a command's handling of the cluster of an API binding: checked (its platform fits and, with a lease
-// keeper, its lease is held) or skipped, with the reason.
+// keeper, its lease is held), leased (a run's source that no step left reaches: its lease held, its platform not
+// checked) or skipped (neither), with the reason.
 type ClusterCheck struct {
 	Command string    `json:"command"`
 	Binding string    `json:"binding"`

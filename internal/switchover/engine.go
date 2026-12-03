@@ -710,11 +710,25 @@ func (e *Engine) takeLeases(ctx context.Context) error {
 		if name == "" || !ok || leased && checked || name == spec.Target.APIBinding && e.targetRemoved() {
 			continue
 		}
-		if name == spec.Source.APIBinding && !e.reaches(name) {
+		// a source no step left reaches needs no platform check; a run still holds its Lease, the mutex of one
+		// switchover per source (activate reaches nothing), while discard, retire and rollback leave it alone
+		unreached := name == spec.Source.APIBinding && !e.reaches(name)
+		if unreached && e.command != "run" {
 			e.note(name, "skipped", "no remaining step reaches it")
 			continue
 		}
+		if unreached && leased {
+			// This command has no platform check to perform and needs no further lease acquisition.
+			continue
+		}
 		if name == spec.Source.APIBinding && !e.reachable(ctx, name, src) {
+			continue
+		}
+		if unreached {
+			if err := e.takeLease(ctx, name, src); err != nil {
+				return err
+			}
+			e.note(name, "leased", "platform not checked: no remaining step reaches it")
 			continue
 		}
 		if name == spec.Target.APIBinding {
@@ -729,17 +743,24 @@ func (e *Engine) takeLeases(ctx context.Context) error {
 		if err := e.checkCompat(ctx, name, false); err != nil {
 			return err
 		}
-		if e.o.Leases == nil || src.dir == "" || e.leases[name] {
-			e.note(name, "checked", "")
-			continue
+		if err := e.takeLease(ctx, name, src); err != nil {
+			return err
 		}
-		if err := e.o.Leases.Take(ctx, src.dir, e.Journal.ID, e.o.Person); err != nil {
-			return fmt.Errorf("the lease in the cluster of %s: %w", name, err)
-		}
-		e.leases[name] = true
-		e.Journal.Leases = appendOnce(e.Journal.Leases, name)
 		e.note(name, "checked", "")
 	}
+	return nil
+}
+
+// takeLease holds the run's Lease in the cluster of an API binding, once.
+func (e *Engine) takeLease(ctx context.Context, name string, src bindingSource) error {
+	if e.o.Leases == nil || src.dir == "" || e.leases[name] {
+		return nil
+	}
+	if err := e.o.Leases.Take(ctx, src.dir, e.Journal.ID, e.o.Person); err != nil {
+		return fmt.Errorf("the lease in the cluster of %s: %w", name, err)
+	}
+	e.leases[name] = true
+	e.Journal.Leases = appendOnce(e.Journal.Leases, name)
 	return nil
 }
 
@@ -840,8 +861,11 @@ func (e *Engine) note(binding, outcome, reason string) {
 	}
 	e.noted[binding] = true
 	e.Journal.Checks = append(e.Journal.Checks, ClusterCheck{Command: e.command, Binding: binding, Outcome: outcome, Reason: reason, At: e.o.Now().UTC()})
-	if reason != "" {
+	switch outcome {
+	case "skipped":
 		fmt.Fprintf(e.o.Out, "%s: the cluster of %s is not checked or leased: %s\n", e.command, binding, reason)
+	case "leased":
+		fmt.Fprintf(e.o.Out, "%s: the cluster of %s is leased, its %s\n", e.command, binding, reason)
 	}
 }
 

@@ -166,3 +166,70 @@ func TestRollbackLeavesTheSourceAloneWhenItsActionHasNoUndo(t *testing.T) {
 		t.Fatalf("checked %v, calls %v", c.checked, f.calls)
 	}
 }
+
+// heldLeases holds one Lease per cluster (its binding's directory) for one run at a time, as a cluster's Lease does.
+type heldLeases struct{ holder map[string]string }
+
+func (l *heldLeases) Take(_ context.Context, binding, run, _ string) error {
+	if held := l.holder[binding]; held != "" && held != run {
+		return errors.New("the run " + held + " holds the switchover Lease")
+	}
+	l.holder[binding] = run
+	return nil
+}
+
+func (l *heldLeases) Release(_ context.Context, binding, run string) error {
+	if l.holder[binding] == run {
+		delete(l.holder, binding)
+	}
+	return nil
+}
+
+// A run holds the source's Lease even when no step it has left reaches the source: it is the mutex of one switchover
+// per source, since activate reaches nothing. A second fresh run from that source is refused by the Lease, and the
+// journal says that the source's platform was not checked but its Lease is held.
+func TestARunHoldsTheSourcesLeaseThoughNoStepReachesIt(t *testing.T) {
+	b, f, p := engineBundle(t, reachPlan("")), &fakeEngine{}, &person{}
+	source, leases := sourceKeys(t), &heldLeases{holder: map[string]string{}}
+	c := &serverCompat{incompatible: map[string]bool{sourceServer: true}}
+	sourceProbes := 0
+	given := func(o *Options) {
+		o.Bind = map[string]string{"targetApi": apiKeys(t), "sourceApi": source}
+		o.Compat, o.Leases, o.Until = c, leases, "precheck"
+		o.Reachable = func(_ context.Context, binding string) bool {
+			if binding == "sourceApi" {
+				sourceProbes++
+			}
+			return true
+		}
+	}
+	first := t.TempDir()
+	if err := open(t, b, first, f, p, given).Run(context.Background()); err != nil {
+		t.Fatalf("the first run: %v", err)
+	}
+	if sourceProbes != 1 {
+		t.Fatalf("probed the source %d times for one lease", sourceProbes)
+	}
+	if slices.Contains(c.checked, sourceServer) {
+		t.Fatalf("the source's platform was checked: %v", c.checked)
+	}
+	j, err := ReadJournal(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if leases.holder[source] != j.ID {
+		t.Fatalf("the source's Lease: %v", leases.holder)
+	}
+	var check *ClusterCheck
+	for i := range j.Checks {
+		if j.Checks[i].Command == "run" && j.Checks[i].Binding == "sourceApi" {
+			check = &j.Checks[i]
+		}
+	}
+	if check == nil || check.Outcome != "leased" || check.Reason != "platform not checked: no remaining step reaches it" {
+		t.Fatalf("the journal's checks: %+v", j.Checks)
+	}
+	if err := open(t, b, t.TempDir(), f, p, given).Run(context.Background()); err == nil || !strings.Contains(err.Error(), "holds the switchover Lease") {
+		t.Fatalf("the second run from the same source: %v", err)
+	}
+}

@@ -1,0 +1,1 @@
+- A switchover run holds the source's Lease even when no step it has left reaches the source, so that one switchover runs from a source at a time; it skips only the source's platform check, which the journal records as leased without a check.
