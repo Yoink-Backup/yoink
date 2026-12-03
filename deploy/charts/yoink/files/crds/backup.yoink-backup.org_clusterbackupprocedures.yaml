@@ -662,6 +662,26 @@ spec:
                             x-kubernetes-validations:
                             - message: A step's file lies under /tmp or /work.
                               rule: self.all(k, k.matches('^/(tmp|work)/[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$'))
+                          outputs:
+                            additionalProperties:
+                              properties:
+                                file:
+                                  maxLength: 512
+                                  pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                                  type: string
+                                type:
+                                  enum:
+                                  - string
+                                  type: string
+                              required:
+                              - file
+                              - type
+                              type: object
+                            description: |-
+                              The step's string outputs, files of /work it writes, by name: what it reports, such as the number of objects it
+                              verified, which the procedure's restoredCount may name. They are recorded with the step.
+                            maxProperties: 16
+                            type: object
                           resources:
                             description: |-
                               The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
@@ -2330,6 +2350,26 @@ spec:
                           - message: A step writes a sample or the keys an earlier
                               step chose, not both.
                             rule: '!has(self.sample) || !has(self.keysFrom)'
+                        outputs:
+                          additionalProperties:
+                            properties:
+                              file:
+                                maxLength: 512
+                                pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                                type: string
+                              type:
+                                enum:
+                                - string
+                                type: string
+                            required:
+                            - file
+                            - type
+                            type: object
+                          description: |-
+                            The step's string outputs, files of /work it writes, by name: what it reports, such as the number of objects it
+                            restored, which the procedure's restoredCount may name. They are recorded with the step.
+                          maxProperties: 16
+                          type: object
                         resources:
                           description: |-
                             The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
@@ -2473,7 +2513,8 @@ spec:
                         rule: has(self.exec) != has(self.materialize)
                       - message: A materialization step takes only its own settings.
                         rule: '!has(self.materialize) || !(has(self.runtimeRef) ||
-                          has(self.env) || has(self.bind) || has(self.stdin) || has(self.stdout))'
+                          has(self.env) || has(self.bind) || has(self.stdin) || has(self.stdout)
+                          || has(self.outputs))'
                       - message: A seeded directory is one of the step's writable
                           paths.
                         rule: '!has(self.seedFromImage) || (has(self.writablePaths)
@@ -2549,6 +2590,26 @@ spec:
                           x-kubernetes-validations:
                           - message: A step's file lies under /tmp or /work.
                             rule: self.all(k, k.matches('^/(tmp|work)/[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$'))
+                        outputs:
+                          additionalProperties:
+                            properties:
+                              file:
+                                maxLength: 512
+                                pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                                type: string
+                              type:
+                                enum:
+                                - string
+                                type: string
+                            required:
+                            - file
+                            - type
+                            type: object
+                          description: |-
+                            The step's string outputs, files of /work it writes, by name: what it reports, such as the number of objects it
+                            verified, which the procedure's restoredCount may name. They are recorded with the step.
+                          maxProperties: 16
+                          type: object
                         resources:
                           description: |-
                             The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
@@ -3634,6 +3695,20 @@ spec:
                 maxItems: 64
                 type: array
                 x-kubernetes-list-type: atomic
+              restoredCount:
+                description: |-
+                  The output of a restore or verify step that says how many objects the restore wrote. When a restore of this
+                  procedure ends with it at "0", the platform says so instead of a plain success: an in-cluster Restore's outcome
+                  reason is RestoredNothing, a replay's outcome is RestoredNothing, and a switchover step that ran it records it, so
+                  a restore that took nothing of its point is never mistaken for a full one.
+                properties:
+                  output:
+                    maxLength: 63
+                    pattern: ^[A-Za-z][A-Za-z0-9_-]*$
+                    type: string
+                required:
+                - output
+                type: object
               runtimeRef:
                 properties:
                   kind:
@@ -3718,6 +3793,11 @@ spec:
             - message: A procedure that restores beside declares the into steps and
                 into bindings that write into the new store.
               rule: '!has(self.beside) || (has(self.actions.into) && has(self.intoBindings))'
+            - message: restoredCount names an output of a restore or verify step.
+              rule: '!has(self.restoredCount) || ((has(self.actions.restore) && self.actions.restore.exists(s,
+                has(s.outputs) && self.restoredCount.output in s.outputs)) || (has(self.actions.verify)
+                && self.actions.verify.exists(s, has(s.outputs) && self.restoredCount.output
+                in s.outputs)))'
             - message: A procedure that recovers its subject declares recover and
                 its recover steps, and only it has recover steps.
               rule: has(self.recover) == has(self.actions.recover)

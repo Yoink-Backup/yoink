@@ -1897,3 +1897,61 @@ def test_reconcile_preserves_target_metadata_and_applies_the_points_policy(serve
             "watch": "active",
         }
         assert updated["metadata"]["annotations"] == {"setting": "captured", "controller": "enabled"}
+
+
+def test_a_restore_that_takes_nothing_says_so_and_writes_its_count(
+    server: tuple[str, Store], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A restore whose mode takes none of the point's objects says so loudly, naming each class with its count and what
+    the mode restores, and writes the count it restored (--count) for the procedure's restoredCount; its verify says
+    it verified nothing instead of a plain count."""
+    url, store = server
+    seed(store)
+    archive = capture(url)
+    # a fresh restore takes carried objects only, of which this policy declares none
+    empty = tmp_path / "none.json"
+    empty.write_text(
+        json.dumps(doc(classes=[{"name": "carried", "match": [{"resource": "core/secrets", "name": "nothing-matches"}]}]))
+    )
+    count = tmp_path / "restored"
+    for turl, _ in serve(Store(RESOURCES)):
+        report = restore(turl, archive, "--policy", str(empty), "--mode", "fresh", "--unmatched", "skip", "--count", str(count))
+        assert report["counts"] == {"created": 0, "existing": 0, "failed": 0}
+        assert count.read_text() == "0"
+        err = capsys.readouterr().err
+        assert "0 objects restored: every object of the point was " in err
+        assert "under mode fresh; mode fresh restores only carried objects" in err
+        assert "declared " in err
+        verify_count = tmp_path / "verified"
+        path = tmp_path / "report.json"
+        path.write_text(json.dumps(report))
+        cs.main(
+            [
+                "verify",
+                "--server",
+                turl,
+                "--qps",
+                "0",
+                "--report",
+                str(path),
+                *PAUSE,
+                "--policy",
+                str(empty),
+                "--mode",
+                "fresh",
+                "--unmatched",
+                "skip",
+                "--count",
+                str(verify_count),
+            ],
+            io.BytesIO(archive),
+            io.BytesIO(),
+            {"KUBE_TOKEN": TOKEN},
+        )
+        assert verify_count.read_text() == "0"
+        assert "verified nothing: the restore restored 0 objects" in capsys.readouterr().err
+    # a restore that takes objects writes how many it created or found
+    for turl, _ in serve(Store(RESOURCES)):
+        report = restore(turl, archive, "--count", str(count))
+        assert int(count.read_text()) == report["counts"]["created"] + report["counts"]["existing"] > 0
+        assert "0 objects restored" not in capsys.readouterr().err

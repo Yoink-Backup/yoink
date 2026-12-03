@@ -70,6 +70,7 @@ type ClusterBackupProcedureList struct {
 // +kubebuilder:validation:XValidation:rule=`!has(self.actions.into) || self.actions.into.all(s, !has(s.materialize) || (s.materialize.artifact in self.artifacts && self.artifacts[s.materialize.artifact].type == 'versionedObjectSet' && (s.materialize.destination.startsWith('work/') || (s.materialize.destination.startsWith('into.') && has(self.intoBindings) && s.materialize.destination.substring(5) in self.intoBindings))))`,message=`An into's materialize names a declared versioned object set and writes into one of its into bindings or the run volume.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.artifacts) || self.artifacts.all(k, self.artifacts[k].type != 'versionedObjectSet' || (has(self.inputTypes) && has(self.artifacts[k].source) && self.artifacts[k].source in self.inputTypes))`,message=`A versioned object set must name a declared input.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.beside) || (has(self.actions.into) && has(self.intoBindings))`,message=`A procedure that restores beside declares the into steps and into bindings that write into the new store.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.restoredCount) || ((has(self.actions.restore) && self.actions.restore.exists(s, has(s.outputs) && self.restoredCount.output in s.outputs)) || (has(self.actions.verify) && self.actions.verify.exists(s, has(s.outputs) && self.restoredCount.output in s.outputs)))`,message=`restoredCount names an output of a restore or verify step.`
 // +kubebuilder:validation:XValidation:rule=`has(self.recover) == has(self.actions.recover)`,message=`A procedure that recovers its subject declares recover and its recover steps, and only it has recover steps.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.actions.recover) || self.actions.recover.all(s, !has(s.materialize) && (!has(s.bind) || (has(self.recoverBindings) && s.bind in self.recoverBindings)))`,message=`A recover step is a command that binds only a declared recover binding.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.recoverBindings) || self.recoverBindings.all(k, self.recoverBindings[k].from == 'subjectRef')`,message=`A recover binding binds the live subject (subjectRef).`
@@ -139,6 +140,12 @@ type BackupProcedureSpec struct {
 	// +kubebuilder:validation:MaxProperties=64
 	// +optional
 	IntoBindings map[string]BackupProcedureIntoBindingsValue `json:"intoBindings,omitempty"`
+	// The output of a restore or verify step that says how many objects the restore wrote. When a restore of this
+	// procedure ends with it at "0", the platform says so instead of a plain success: an in-cluster Restore's outcome
+	// reason is RestoredNothing, a replay's outcome is RestoredNothing, and a switchover step that ran it records it, so
+	// a restore that took nothing of its point is never mistaken for a full one.
+	// +optional
+	RestoredCount *BackupProcedureRestoredCount `json:"restoredCount,omitempty"`
 	// How a Restore in mode recover restores a chosen point into the data set's own subject, overwriting what it holds:
 	// the recovery of a store whose data was lost or damaged. A recover first takes a final point of the subject, so the
 	// overwrite can be undone, then restores the chosen point into a throwaway target as a drill does, and only when
@@ -1087,7 +1094,7 @@ type PrepareStepOutputsValue struct {
 // ---
 // ProcedureRestoreStep is a part of the BackupProcedure schema.
 // +kubebuilder:validation:XValidation:rule=`has(self.exec) != has(self.materialize)`,message=`Choose one command or materialization step.`
-// +kubebuilder:validation:XValidation:rule=`!has(self.materialize) || !(has(self.runtimeRef) || has(self.env) || has(self.bind) || has(self.stdin) || has(self.stdout))`,message=`A materialization step takes only its own settings.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.materialize) || !(has(self.runtimeRef) || has(self.env) || has(self.bind) || has(self.stdin) || has(self.stdout) || has(self.outputs))`,message=`A materialization step takes only its own settings.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.seedFromImage) || (has(self.writablePaths) && self.seedFromImage.all(p, p in self.writablePaths))`,message=`A seeded directory is one of the step's writable paths.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.forEach) || !has(self.stdout)`,message=`A step for each item of a list writes no file.`
 type ProcedureRestoreStep struct {
@@ -1158,6 +1165,11 @@ type ProcedureRestoreStep struct {
 	// +listType=set
 	// +optional
 	SeedFromImage []ProcedureStepWritablePath `json:"seedFromImage,omitempty"`
+	// The step's string outputs, files of /work it writes, by name: what it reports, such as the number of objects it
+	// restored, which the procedure's restoredCount may name. They are recorded with the step.
+	// +kubebuilder:validation:MaxProperties=16
+	// +optional
+	Outputs map[string]ProcedureStepOutputsValue `json:"outputs,omitempty"`
 }
 
 // ProcedureIntoStep is a step of an into: a command, or a materialize step that writes a versioned object set of the
@@ -1348,6 +1360,11 @@ type VerifyStep struct {
 	// +listType=set
 	// +optional
 	SeedFromImage []ProcedureStepWritablePath `json:"seedFromImage,omitempty"`
+	// The step's string outputs, files of /work it writes, by name: what it reports, such as the number of objects it
+	// verified, which the procedure's restoredCount may name. They are recorded with the step.
+	// +kubebuilder:validation:MaxProperties=16
+	// +optional
+	Outputs map[string]ProcedureStepOutputsValue `json:"outputs,omitempty"`
 }
 
 // ---
@@ -1456,6 +1473,14 @@ type BackupProcedureInto struct {
 	// +listMapKey=kind
 	// +required
 	TargetTypes []BackupProcedureInputTypesValue `json:"targetTypes,omitempty"`
+}
+
+// BackupProcedureRestoredCount names the step output that counts the objects a restore wrote.
+type BackupProcedureRestoredCount struct {
+	// +kubebuilder:validation:Pattern=`^[A-Za-z][A-Za-z0-9_-]*$`
+	// +kubebuilder:validation:MaxLength=63
+	// +required
+	Output string `json:"output"`
 }
 
 // BackupProcedureRecover is how a Restore in mode recover overwrites the data set's own subject with a chosen point.

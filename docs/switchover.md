@@ -197,6 +197,13 @@ point of the data set (or takes the one `--point` gives) and stops with the prob
 in the policy costs no target that is built and torn down. The object restore still takes the newest point when it
 runs; a plan whose object restore takes another point (`final`, a run's) is not checked ahead.
 
+A restore that wrote nothing of its point, as its procedure's `restoredCount` output reports it (the cluster-state
+procedure's `restored`), is never a plain success: the step stays Succeeded with the reason `RestoredNothing`, which
+its progress line, `switchover status` and the run's last lines name ("restore.objects: succeeded, restored nothing:
+restore-1 reported 0 objects"). A fresh switchover's object restore often takes nothing, since its target is built
+from its own definitions; where a restore must take objects, set `requireRestored: true` on the step, which fails it
+instead.
+
 ## End a switchover
 
 - `switchover retire --plan ... --in <dir>` runs the plan's `retire` steps, which remove the source, behind their own

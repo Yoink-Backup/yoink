@@ -407,7 +407,7 @@ func (e *Engine) runStep(ctx context.Context, ref StepRef, s v1alpha2.Switchover
 			return err
 		}
 	}
-	rec.State, rec.Error = Running, ""
+	rec.State, rec.Error, rec.Reason, rec.Message = Running, "", "", ""
 	rec.Attempts = append(rec.Attempts, Attempt{Kind: "run", Started: e.o.Now().UTC()})
 	if err := e.save(); err != nil {
 		return err
@@ -465,6 +465,9 @@ func (e *Engine) finish(ctx context.Context, ref StepRef, s v1alpha2.SwitchoverP
 	rec.Undo = undo(e.o.Bundle, s)
 	if err := e.save(); err != nil {
 		return err
+	}
+	if rec.Reason != "" {
+		fmt.Fprintf(e.o.Out, "%s: succeeded, %s\n", ref, rec.Message)
 	}
 	if s.Confirm == "after" {
 		message := fmt.Sprintf("%s ran. Go on?", ref)

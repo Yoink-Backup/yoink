@@ -168,8 +168,8 @@ func (s Step) validate() (time.Duration, error) {
 		return 0, errors.New("stdout goes to one point file or one file of /work")
 	}
 	for name, path := range s.Outputs {
-		if (s.Phase != "capture" && s.Phase != "into" && s.Phase != "recover") || name == "" || !workPath.MatchString(path) {
-			return 0, errors.New("invalid capture, into or recover output")
+		if !slices.Contains([]string{"capture", "into", "recover", "restore", "verify"}, s.Phase) || name == "" || !workPath.MatchString(path) {
+			return 0, errors.New("invalid step output")
 		}
 	}
 	return timeout, nil

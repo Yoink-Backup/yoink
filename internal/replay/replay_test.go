@@ -44,6 +44,8 @@ type fakeEngine struct {
 	removed    []string
 	netRemoved []string
 	fail       string
+	// outputs are the string outputs a step's container reports, by a part of its name, as fail names it
+	outputs map[string]map[string]string
 }
 
 func (f *fakeEngine) Pull(_ context.Context, ref string) error {
@@ -98,7 +100,13 @@ func (f *fakeEngine) Run(_ context.Context, c replay.Container, _ io.Reader, _, 
 	if len(c.Args) == 3 && c.Args[0] == "procedure-step" {
 		for _, m := range c.Mounts {
 			if m.Target == api.AttemptDir {
-				raw, _ := json.Marshal(map[string]any{"stepDigest": c.Args[2]})
+				result := map[string]any{"stepDigest": c.Args[2]}
+				for part, outputs := range f.outputs {
+					if strings.Contains(c.Name, "-"+part+"-") {
+						result["outputs"] = outputs
+					}
+				}
+				raw, _ := json.Marshal(result)
 				return 0, os.WriteFile(filepath.Join(m.Source, "result.json"), raw, 0o600)
 			}
 		}
@@ -708,4 +716,37 @@ func mountsOf(c replay.Container) map[string]replay.Mount {
 		out[m.Target] = m
 	}
 	return out
+}
+
+// withRestoredCount has the procedure's first restore step report how many objects it restored (spec.restoredCount).
+func withRestoredCount(objs []*unstructured.Unstructured) {
+	for _, o := range objs {
+		if o.GetName() != "postgres-logical-v2" {
+			continue
+		}
+		steps, _, _ := unstructured.NestedSlice(o.Object, "spec", "actions", "restore")
+		steps[0].(map[string]any)["outputs"] = map[string]any{"restored": map[string]any{"type": "string", "file": "/work/restored"}}
+		_ = unstructured.SetNestedSlice(o.Object, steps, "spec", "actions", "restore")
+		_ = unstructured.SetNestedField(o.Object, map[string]any{"output": "restored"}, "spec", "restoredCount")
+	}
+}
+
+// A replay whose procedure counts what its restore wrote ends RestoredNothing when the count is 0, with exit code 0 and
+// its end line saying so; one that restored objects ends Succeeded.
+func TestAReplayThatRestoredNothingSaysSo(t *testing.T) {
+	f := newFixture(t, withRestoredCount)
+	engine := &fakeEngine{outputs: map[string]map[string]string{"restore-1": {"restored": "0"}}}
+	code, out, _ := f.replay(t, engine)
+	report := readReport(t, out)
+	if code != 0 || report.Outcome != replay.RestoredNothing || !strings.Contains(report.Message, "restored nothing: restore-1 reported 0 objects") {
+		t.Fatalf("exit %d, %+v\n%s", code, report, out)
+	}
+	if !strings.Contains(out, "Succeeded, restored nothing: 0 objects") {
+		t.Fatalf("the end line: %s", out)
+	}
+	engine = &fakeEngine{outputs: map[string]map[string]string{"restore-1": {"restored": "7"}}}
+	code, out, _ = f.replay(t, engine)
+	if report := readReport(t, out); code != 0 || report.Outcome != replay.Succeeded {
+		t.Fatalf("exit %d, %+v", code, report)
+	}
 }

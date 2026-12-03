@@ -2186,6 +2186,9 @@ def command_line() -> argparse.ArgumentParser:
             command.add_argument("--drop-annotation", action="append", default=[])
         if name in {"restore", "reconcile"}:
             command.add_argument("--namespace", action="append", default=[])
+        if name in {"restore", "verify"}:
+            # the file the number of restored (verified) objects goes to: the procedure's restoredCount output
+            command.add_argument("--count")
         if name == "compare":
             command.add_argument("--expect", choices=("disjoint", "subset"), required=True)
         if name == "verify":
@@ -2225,6 +2228,26 @@ def select_for_write(items: list[Item], policy: Policy, args: argparse.Namespace
     return selection
 
 
+def nothing_restored(selection: Selection, restored_classes: list[str], mode: str) -> str:
+    """The line a restore that takes none of the point's objects says: each class with its count, and what the mode
+    restores, so that an empty restore is never mistaken for a full one."""
+    counts: dict[str, int] = {}
+    for c in selection.classes.values():
+        counts[c] = counts.get(c, 0) + 1
+    classes = ", ".join(f"{c} {n}" for c, n in sorted(counts.items())) or "no object at all"
+    restores = ", ".join(restored_classes) or "no"
+    return (
+        f"0 objects restored: every object of the point was {classes} under mode {mode}; "
+        f"mode {mode} restores only {restores} objects"
+    )
+
+
+def write_count(path: str | None, count: int) -> None:
+    """The number of objects a restore restored or a verify verified, as the procedure's restoredCount output reads it."""
+    if path:
+        Path(path).write_text(str(count), encoding="utf-8")
+
+
 def with_point(api: API, args: argparse.Namespace, policy: Policy, stdin: IO[bytes], stdout: IO[bytes]) -> None:
     """restore, verify, unpause, compare and reconcile: the point's archive on standard input against a cluster."""
     index, items = read_archive(stdin)
@@ -2237,6 +2260,10 @@ def with_point(api: API, args: argparse.Namespace, policy: Policy, stdin: IO[byt
         report["excluded"] = index.get("excluded") or {}
         emit(stdout, report)
         print(f"restore: {report['counts']}", file=sys.stderr)
+        restored = report["counts"]["created"] + report["counts"]["existing"]
+        if not selection.refs:
+            print(nothing_restored(selection, sorted(policy.restore(args.mode)), args.mode), file=sys.stderr)
+        write_count(args.count, restored)
         if report["failed"]:
             for ref, reason in sorted(report["failed"].items())[:50]:
                 print(f"failed: {ref}: {reason}", file=sys.stderr)
@@ -2260,7 +2287,12 @@ def with_point(api: API, args: argparse.Namespace, policy: Policy, stdin: IO[byt
         problems = verify(api, selected, report, guards, expect_cold=args.expect_cold, stamp_check=args.stamp_check)
         if problems:
             raise SystemExit("; ".join(problems[:50]))
-        print(f"verified {len(report.get('created', []))} restored objects", file=sys.stderr)
+        verified = len(report.get("created", []))
+        if verified:
+            print(f"verified {verified} restored objects", file=sys.stderr)
+        else:
+            print("verified nothing: the restore restored 0 objects", file=sys.stderr)
+        write_count(args.count, verified)
     else:
         print(f"unpause: {unpause(api, items, guards)}", file=sys.stderr)
 
