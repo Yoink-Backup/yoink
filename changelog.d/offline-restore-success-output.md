@@ -1,0 +1,1 @@
+- Offline restore reports completed files and extraction instructions only after it has recovered the selected copy and its referenced objects.

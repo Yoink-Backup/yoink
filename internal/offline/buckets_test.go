@@ -210,6 +210,9 @@ func TestBucketRestoreChecksEncryptedDirectoryMarkers(t *testing.T) {
 	if files, err := os.ReadDir(dir); err != nil || len(files) > 0 {
 		t.Fatalf("failed restore left files: %v, %v", files, err)
 	}
+	if strings.Contains(f.out.String(), "wrote ") {
+		t.Fatalf("restore reported writing files that were removed: %s", f.out)
+	}
 }
 
 func TestDeclaredObjectIndexRestoresAndVerifiesEveryReferencedObject(t *testing.T) {

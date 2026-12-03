@@ -620,13 +620,16 @@ func (e *Env) restoreCopy(ctx context.Context, c pointCopy, point selectedPoint,
 			return err
 		}
 	}
-	fmt.Fprintf(e.Out, "wrote %s (%s, checked against its manifest)\n", path, bytesText(m.Payload.Size))
+	// The index or archive is removed if a referenced object fails. Report the
+	// completed files and extraction instructions only after the whole copy succeeds.
+	var result strings.Builder
+	fmt.Fprintf(&result, "wrote %s (%s, checked against its manifest)\n", path, bytesText(m.Payload.Size))
 	switch m.Payload.Format {
 	case archivebucket.Format:
-		fmt.Fprintf(e.Out, "next: extract %s; each entry is one version of the archive bucket's object at its key, its version ID in the"+
+		fmt.Fprintf(&result, "next: extract %s; each entry is one version of the archive bucket's object at its key, its version ID in the"+
 			" PAX record %s, and a key may appear once per version\n", path, archivebucket.VersionRecord)
 	case repository.PointArchive:
-		fmt.Fprintf(e.Out, "next: extract %s; point/ holds the captured files, catalog.json the frozen procedure whose restore and verify"+
+		fmt.Fprintf(&result, "next: extract %s; point/ holds the captured files, catalog.json the frozen procedure whose restore and verify"+
 			" steps read them, evidence.json what each capture step reported\n", path)
 		if len(sets) > 0 {
 			n, err := fetchPointObjectSets(ctx, sites, m, sets, base+".objectsets", id)
@@ -635,7 +638,7 @@ func (e *Env) restoreCopy(ctx context.Context, c pointCopy, point selectedPoint,
 				_ = os.Remove(base + ".manifest.json")
 				return err
 			}
-			fmt.Fprintf(e.Out, "wrote %d objects of the point's object sets into %s.objectsets/<artifact>, each under its key (numbered in index order for collisions or overlong filenames) and checked against its size and SHA-256\n", n, base)
+			fmt.Fprintf(&result, "wrote %d objects of the point's object sets into %s.objectsets/<artifact>, each under its key (numbered in index order for collisions or overlong filenames) and checked against its size and SHA-256\n", n, base)
 		}
 	case repository.BucketIndexFormat:
 		n, numbered, err := fetchObjects(ctx, sites, m, path, base+".objects", id)
@@ -644,13 +647,14 @@ func (e *Env) restoreCopy(ctx context.Context, c pointCopy, point selectedPoint,
 			_ = os.Remove(base + ".manifest.json")
 			return err
 		}
-		fmt.Fprintf(e.Out, "wrote %d objects into %s.objects, each checked against its size and SHA-256\n", n, base)
+		fmt.Fprintf(&result, "wrote %d objects into %s.objects, each checked against its size and SHA-256\n", n, base)
 		if numbered {
-			fmt.Fprintln(e.Out, "file names are numbered starting at 00000001 in index order; the index gives each original key")
+			fmt.Fprintln(&result, "file names are numbered starting at 00000001 in index order; the index gives each original key")
 		} else {
-			fmt.Fprintln(e.Out, "each file's path is its key")
+			fmt.Fprintln(&result, "each file's path is its key")
 		}
 	}
+	fmt.Fprint(e.Out, result.String())
 	return nil
 }
 
