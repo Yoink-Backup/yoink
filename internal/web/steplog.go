@@ -153,14 +153,30 @@ func (e logEntry) LevelPill() pill {
 	return pill{Tone: tone, Word: word[:1] + strings.ToLower(word[1:])}
 }
 
-// stepLogEntries are a step log's entries. A live log's lines start with the time the cluster read them (stamped),
-// which the view reads past; a kept log's do not. Bytes that are no UTF-8 are replaced, never dropped.
-func stepLogEntries(log string, stamped bool) []logEntry {
-	log = strings.ToValidUTF8(log, "�")
-	var entries []logEntry
-	program := ""
-	for _, line := range strings.Split(strings.TrimSuffix(log, "\n"), "\n") {
-		if stamped {
+type stepLogView struct {
+	Entries []logEntry
+	Program string // the last named program, used by the live stream
+}
+
+// LogView groups the step log for display. Live lines start with the cluster timestamp.
+// Invalid UTF-8 is replaced in the display.
+func (s stepView) LogView() stepLogView {
+	var view stepLogView
+	if s.Log == "" {
+		return view
+	}
+	log := strings.ToValidUTF8(s.Log, "�")
+	var toolLines []string
+	flushTool := func() {
+		if len(toolLines) > 0 {
+			view.Entries = append(view.Entries, logEntry{
+				logLine: logLine{Kind: "tool", Text: strings.Join(toolLines, "\n")}, Program: view.Program,
+			})
+			toolLines = toolLines[:0]
+		}
+	}
+	for line := range strings.SplitSeq(strings.TrimSuffix(log, "\n"), "\n") {
+		if !s.Kept {
 			if stamp, rest, found := strings.Cut(line, " "); found {
 				if _, err := time.Parse(time.RFC3339Nano, stamp); err == nil {
 					line = rest
@@ -168,47 +184,23 @@ func stepLogEntries(log string, stamped bool) []logEntry {
 			}
 		}
 		l := classifyLogLine(line)
-		switch l.Kind {
-		case "record":
+		if l.Kind == "tool" {
+			toolLines = append(toolLines, l.Text)
+			continue
+		}
+		flushTool()
+		entry := logEntry{logLine: l}
+		if l.Kind == "cut" {
+			entry.Cut = api.ByteSize(l.CutBytes)
+		} else {
 			for _, f := range l.Fields {
 				if f.Key == "program" {
-					program = f.Value
-				}
-			}
-			entries = append(entries, logEntry{logLine: l})
-		case "cut":
-			entries = append(entries, logEntry{logLine: l, Cut: api.ByteSize(l.CutBytes)})
-		default:
-			if n := len(entries); n > 0 && entries[n-1].Kind == "tool" {
-				entries[n-1].Text += "\n" + l.Text
-				continue
-			}
-			entries = append(entries, logEntry{logLine: l, Program: program})
-		}
-	}
-	return entries
-}
-
-// LogProgram is the program the step program last said it started in the step's log, which names the tool's lines a
-// live log's stream appends; "" for none.
-func (s stepView) LogProgram() string {
-	program := ""
-	for _, e := range s.LogEntries() {
-		if e.Kind == "record" {
-			for _, f := range e.Fields {
-				if f.Key == "program" {
-					program = f.Value
+					view.Program = f.Value
 				}
 			}
 		}
+		view.Entries = append(view.Entries, entry)
 	}
-	return program
-}
-
-// LogEntries are the step's log as its view shows it.
-func (s stepView) LogEntries() []logEntry {
-	if s.Log == "" {
-		return nil
-	}
-	return stepLogEntries(s.Log, !s.Kept)
+	flushTool()
+	return view
 }

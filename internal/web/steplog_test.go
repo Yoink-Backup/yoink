@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"reflect"
 	"strings"
@@ -73,14 +74,16 @@ func TestAStepLogGroupsTheToolsLinesUnderItsProgram(t *testing.T) {
 	log := strings.Join([]string{
 		"before any record",
 		record("native command started", `,"program":"psql","argc":3`),
+		"",
 		"  table orders",
+		"",
 		`{"level":"info","msg":"the tool's own JSON"}`,
 		"bad \xff byte",
 		"[… 42 bytes cut …]",
 		"after the cut",
 		record("native command finished", `,"program":"psql","exitCode":0`),
 	}, "\n") + "\n"
-	entries := stepLogEntries(log, false)
+	entries := (stepView{Log: log, Kept: true}).LogView().Entries
 	var kinds []string
 	for _, e := range entries {
 		kinds = append(kinds, e.Kind)
@@ -91,7 +94,7 @@ func TestAStepLogGroupsTheToolsLinesUnderItsProgram(t *testing.T) {
 	if entries[0].Program != "" || entries[2].Program != "psql" || entries[4].Program != "psql" {
 		t.Errorf("programs %q %q %q", entries[0].Program, entries[2].Program, entries[4].Program)
 	}
-	if want := "  table orders\n{\"level\":\"info\",\"msg\":\"the tool's own JSON\"}\nbad \uFFFD byte"; entries[2].Text != want {
+	if want := "\n  table orders\n\n{\"level\":\"info\",\"msg\":\"the tool's own JSON\"}\nbad \uFFFD byte"; entries[2].Text != want {
 		t.Errorf("block %q, want %q", entries[2].Text, want)
 	}
 	if entries[3].Cut != "42 bytes" {
@@ -104,12 +107,12 @@ func TestAStepLogGroupsTheToolsLinesUnderItsProgram(t *testing.T) {
 func TestALiveLogsLinesAreClassifiedAfterTheirTimestamp(t *testing.T) {
 	log := "2026-11-30T00:01:02.123456789Z {\"time\":\"2026-11-30T00:01:02Z\",\"level\":\"WARN\",\"msg\":\"slow\",\"stepDigest\":\"d\",\"phase\":\"capture\",\"step\":1}\n" +
 		"2026-11-30T00:01:03.000000001Z 2026-11-30 tool line with its own date\n"
-	entries := stepLogEntries(log, true)
+	entries := (stepView{Log: log}).LogView().Entries
 	if len(entries) != 2 || entries[0].Kind != "record" || entries[0].Level != "WARN" || entries[1].Text != "2026-11-30 tool line with its own date" {
 		t.Fatalf("%+v", entries)
 	}
 	// without the cluster's times, a line is the tool's as it stands
-	if kept := stepLogEntries(log, false); len(kept) != 1 || kept[0].Kind != "tool" {
+	if kept := (stepView{Log: log, Kept: true}).LogView().Entries; len(kept) != 1 || kept[0].Kind != "tool" {
 		t.Fatalf("%+v", kept)
 	}
 }
@@ -127,7 +130,7 @@ func TestTheStepLogViewRendersRecordsToolBlocksAndTheCut(t *testing.T) {
 	page := out.String()
 	for _, want := range []string{
 		`<span class="badge fail">Error</span>`, `native command started`, `<span class="log-field"><span class="log-key">program</span> psql</span>`,
-		`Step 2 · <code>psql</code>`, `&lt;script&gt;alert(1)&lt;/script&gt;   x`, `class="log-cut"`, `9 bytes cut`,
+		`data-program="psql"`, `Step 2 · <code>psql</code>`, `&lt;script&gt;alert(1)&lt;/script&gt;   x`, `class="log-cut"`, `9 bytes cut`,
 		`<pre class="log" tabindex="0" aria-label="Log of step 2" data-key="log-pod-1/step" hidden>`, `href="?logs=raw#step-2"`,
 	} {
 		if !strings.Contains(page, want) {
@@ -136,5 +139,17 @@ func TestTheStepLogViewRendersRecordsToolBlocksAndTheCut(t *testing.T) {
 	}
 	if strings.Contains(page, "<script>") {
 		t.Error("the tool's text reached the page unescaped")
+	}
+}
+
+func BenchmarkRenderKeptStepLog(b *testing.B) {
+	s := stepView{Kept: true, Log: strings.Repeat("copying the next batch\n", 4096)}
+	data := map[string]any{"Step": s, "Raw": false, "Toggle": "?logs=raw"}
+	page := pages(fleetPlace)
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := page.ExecuteTemplate(io.Discard, "step-log", data); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

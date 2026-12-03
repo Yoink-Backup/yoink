@@ -1,0 +1,1 @@
+- The console renders long step logs with less memory by grouping tool output and identifying the last program in one pass.
