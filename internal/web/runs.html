@@ -13,7 +13,7 @@
 <div class="filter-field"><label for="runs-to">To (UTC)</label><input id="runs-to" type="date" name="to" value="{{.Query.Get "to"}}"></div>
 {{template "run-choice" (dict "Label" "Order" "Name" "sort" "Options" (.RunFilter.Choices "sort" .Query))}}
 <button type="submit" class="apply">Apply</button>
-{{with .DataSet}}<a class="chip" href="{{runs $.Selected $.Namespace ""}}">Data set: {{.}} <span aria-hidden="true">×</span><span class="sr-only">, show every data set</span></a>{{end}}
+{{with .DataSet}}<a class="chip" href="{{$.RunsWithoutDataSet}}">Data set: {{.}} <span aria-hidden="true">×</span><span class="sr-only">, show every data set</span></a>{{end}}
 </form>
 {{with .RunFilter.Unknown}}<p class="banner warn">This link names {{range $i, $v := .}}{{if $i}} and {{end}}{{$v}}{{end}}, which this page does not know; it shows no such filter.</p>{{end}}
 {{range .Results}}{{if ne .State "Available"}}<p class="banner warn">Cluster <strong>{{.Cluster}}</strong>: {{.State}}. Its runs are not listed.</p>{{else if .Runs.Notice}}<p class="note">{{.Cluster}}: {{.Runs.Notice}}</p>{{end}}{{end}}

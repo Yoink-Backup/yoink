@@ -1,0 +1,1 @@
+- Removing the data set filter on the Runs page keeps the selected kind, outcome, starter, date range and sort order.
