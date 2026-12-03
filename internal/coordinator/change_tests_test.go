@@ -671,3 +671,133 @@ func TestAChangeTestCaptureWaitsForASubjectThatWasNeverReady(t *testing.T) {
 		t.Fatalf("a wait that ended is still served: %d", n)
 	}
 }
+
+// subjectFixture is sealedFixture whose labelled DataSet orders-db binds the subject Database orders, which has been
+// Ready (status.subjectReadySince) and is Ready now, in tier t1 (captureEvery 6h), at a clock the test moves; its first
+// change-test capture is made. It returns the capture's name and a function that sets the subject's Ready condition.
+func subjectFixture(t *testing.T) (*fake.FakeDynamicClient, *ChangeTester, *metrics.Registry, *bytes.Buffer, *time.Time, string, func(string)) {
+	t.Helper()
+	platform, c, reg, logs := sealedFixture(t)
+	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	c.Now = func() time.Time { return now }
+	c.Subjects = func(apiVersion, kind string) (schema.GroupVersionResource, error) { return databases, nil }
+	if _, err := platform.Resource(api.BackupTiers).Create(t.Context(), object(g, "BackupTier", "", "t1", map[string]any{"captureEvery": "6h"}), metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	ds, err := platform.Resource(BoundSets).Namespace("shop").Get(t.Context(), "orders-db", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds.Object["spec"].(map[string]any)["subjectRef"] = map[string]any{"apiVersion": "platform.example/v1", "kind": "Database", "name": "orders"}
+	ds.Object["status"] = map[string]any{"enrollment": map[string]any{"state": "Registered", "tier": "t1"}, "subjectReadySince": "2026-12-01T10:00:00Z"}
+	if _, err := platform.Resource(BoundSets).Namespace("shop").Update(t.Context(), ds, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	subject := object("platform.example/v1", "Database", "shop", "orders", map[string]any{})
+	if _, err := platform.Resource(databases).Namespace("shop").Create(t.Context(), subject, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	ready := func(status string) {
+		t.Helper()
+		s, err := platform.Resource(databases).Namespace("shop").Get(t.Context(), "orders", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Object["status"] = map[string]any{"conditions": []any{map[string]any{"type": "Ready", "status": status, "reason": "Restarting",
+			"lastTransitionTime": now.Format(time.RFC3339)}}}
+		if _, err := platform.Resource(databases).Namespace("shop").UpdateStatus(t.Context(), s, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ready("True")
+	pass(t, c)
+	name := "orders-db-change-" + strings.TrimPrefix(dumpDigest(t, platform, changeImage), "sha256:")[:10]
+	if captures(t, platform)[name] == nil {
+		t.Fatalf("no first capture %s: %v", name, keys(captures(t, platform)))
+	}
+	return platform, c, reg, logs, &now, name, ready
+}
+
+// A capture that failed while its subject was not Ready failed for the subject, not for the procedure: it counts as
+// transient, waits while the subject is still not Ready and is captured once more as <name>-retry at the pass after the
+// subject reports Ready; the retry's point is drilled as any retry's is.
+func TestACaptureThatFailedWhileItsSubjectWasNotReadyRetriesOnceItIsReady(t *testing.T) {
+	platform, c, reg, logs, now, name, ready := subjectFixture(t)
+	ready("False")
+	setStatus(t, platform, Backups, name, map[string]any{"phase": PhaseFailed, "reason": "ToolFailed", "finishedAt": "2026-12-03T10:05:00Z",
+		"notReadyAtFailure": "Database orders is not Ready: condition Ready is False (Restarting)"})
+	*now = now.Add(10 * time.Minute)
+	pass(t, c)
+	if backups := captures(t, platform); len(backups) != 1 {
+		t.Fatalf("the retry must wait while the subject is not Ready: %v", keys(backups))
+	}
+	if !strings.Contains(logs.String(), name+"-retry waits") || !strings.Contains(logs.String(), "Database orders is not Ready") {
+		t.Fatalf("the wait is not logged: %s", logs)
+	}
+	if n := series(reg, "yoink_procedure_tested", `restore="`+name+`-retry"`); n != 1 || series(reg, "yoink_procedure_tested", `result="subjectNotReady"`) != 1 {
+		t.Fatalf("the waiting retry must be served as subjectNotReady: %d", n)
+	}
+	*now = now.Add(10 * time.Minute)
+	ready("True")
+	pass(t, c)
+	retry := captures(t, platform)[name+"-retry"]
+	if retry == nil || retry.GetLabels()[LabelChangeTestAttempt] != "2" {
+		t.Fatalf("want the retry once the subject is Ready, got %v", keys(captures(t, platform)))
+	}
+	setStatus(t, platform, Backups, name+"-retry", map[string]any{"phase": PhaseSucceeded, "point": map[string]any{"id": "point-9"}})
+	pass(t, c)
+	if drill := changeTests(t, platform)[name+"-retry"]; drill == nil {
+		t.Fatalf("the retry's point must be drilled: %v", keys(changeTests(t, platform)))
+	}
+	if n := series(reg, "yoink_procedure_tested", `result="subjectNotReady"`); n != 0 {
+		t.Fatalf("a wait that ended is still served: %d", n)
+	}
+}
+
+// A capture that failed while its subject was Ready failed for the procedure or the data: it is final as before,
+// also once the subject is Ready again later.
+func TestACaptureThatFailedWhileItsSubjectWasReadyIsFinal(t *testing.T) {
+	platform, c, _, _, now, name, _ := subjectFixture(t)
+	setStatus(t, platform, Backups, name, map[string]any{"phase": PhaseFailed, "reason": "ToolFailed", "finishedAt": "2026-12-03T10:05:00Z"})
+	*now = now.Add(10 * time.Minute)
+	pass(t, c)
+	pass(t, c)
+	if backups := captures(t, platform); len(backups) != 1 {
+		t.Fatalf("a failure while the subject was Ready must not retry: %v", keys(backups))
+	}
+}
+
+// A retry waits for its subject only as long as a first slot would: until the tier's captureEvery after the failure.
+// When the subject is still not Ready then, the change test ends failed without a retry, says so, and serves no wait;
+// it never waits for good.
+func TestARetryWaitsForItsSubjectNoLongerThanTheTiersInterval(t *testing.T) {
+	platform, c, reg, logs, now, name, ready := subjectFixture(t)
+	ready("False")
+	setStatus(t, platform, Backups, name, map[string]any{"phase": PhaseFailed, "reason": "ToolFailed", "finishedAt": "2026-12-03T10:05:00Z",
+		"notReadyAtFailure": "Database orders is not Ready: condition Ready is False (Restarting)"})
+	*now = time.Date(2026, 12, 3, 16, 4, 0, 0, time.UTC)
+	pass(t, c)
+	if n := series(reg, "yoink_procedure_tested", `result="subjectNotReady"`); n != 1 || len(captures(t, platform)) != 1 {
+		t.Fatalf("within the interval the retry waits: %d %v", n, keys(captures(t, platform)))
+	}
+	*now = time.Date(2026, 12, 3, 16, 6, 0, 0, time.UTC)
+	pass(t, c)
+	pass(t, c)
+	if backups := captures(t, platform); len(backups) != 1 {
+		t.Fatalf("past the interval no retry is made: %v", keys(backups))
+	}
+	if n := series(reg, "yoink_procedure_tested", `result="subjectNotReady"`); n != 0 {
+		t.Fatalf("a wait that ended must not be served: %d", n)
+	}
+	if n := series(reg, "yoink_procedure_tested", `result="failed"`); n != 1 {
+		t.Fatalf("the change test failed: %d", n)
+	}
+	if !strings.Contains(logs.String(), "is not retried") {
+		t.Fatalf("giving up is not logged: %s", logs)
+	}
+	ready("True")
+	pass(t, c)
+	if backups := captures(t, platform); len(backups) != 1 {
+		t.Fatalf("a change test that gave up stays failed: %v", keys(backups))
+	}
+}

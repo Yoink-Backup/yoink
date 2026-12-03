@@ -1,0 +1,1 @@
+- A change-test capture that failed while its subject or a readiness ref was not Ready is retried once they are all Ready again, within the tier's `captureEvery` after the failure: a failed Backup records why one was not Ready in `status.notReadyAtFailure`.

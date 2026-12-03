@@ -53,7 +53,8 @@ const (
 // drilled, under the capture's name. Two passes over the same content start nothing again (the names carry the digest);
 // a newer digest stops the captures and drills of an older one that still run, through the normal stop, which ends their
 // steps and releases their copies; a capture or drill that failed with a transient class (failure.Transient) is tried
-// once more as <name>-retry, once per change test.
+// once more as <name>-retry, once per change test, and so is a capture that failed while its subject was not Ready,
+// once the subject is Ready again (retryWait).
 type ChangeTester struct {
 	Platform dynamic.Interface
 	// Image is the platform image whose program the change tests' steps run with, repository@sha256: the
@@ -75,6 +76,8 @@ type ChangeTester struct {
 	// subject that has never been Ready ("subjectNotReady");
 	// served as their change tests' results until a pass starts them
 	waiting map[string]map[string]string
+	// gaveUp are the captures, failed while their subject was not Ready, whose retry was given up, so it is logged once
+	gaveUp map[string]bool
 }
 
 // Register serves the change tests' metrics: yoink_procedure_tested is 1 for each stage of a change test with its
@@ -100,6 +103,8 @@ type changeTest struct {
 	stopped string // the stop's reason, "" without a stop
 	stop    bool
 	ended   time.Time
+	// notReady is why a failed capture's subject or a readiness ref of its DataSet was not Ready when it failed
+	notReady string
 }
 
 // readChangeTest reads the fields drills and captures share.
@@ -135,7 +140,7 @@ func readCapture(b *unstructured.Unstructured) changeTest {
 	t := readChangeTest(b, stageCapture)
 	var status RunStatus
 	if api.Decode(b.Object, &status, "status") == nil {
-		t.class = status.Reason
+		t.class, t.notReady = status.Reason, status.NotReadyAtFailure
 		if status.Point != nil {
 			t.point = status.Point.ID
 		}
@@ -171,9 +176,10 @@ func (t changeTest) result() string {
 }
 
 // retryable says whether the stage failed transiently on its first attempt and no <name>-retry exists among the
-// change test's others.
+// change test's others. A capture that failed while its subject was not Ready failed transiently, whatever its class.
 func (t changeTest) retryable(others ...[]changeTest) bool {
-	if t.phase != api.Failed || !failure.Transient(failure.Class(t.class)) || t.obj.GetLabels()[LabelChangeTestAttempt] != "1" {
+	transient := failure.Transient(failure.Class(t.class)) || t.notReady != ""
+	if t.phase != api.Failed || !transient || t.obj.GetLabels()[LabelChangeTestAttempt] != "1" {
 		return false
 	}
 	for _, list := range others {
@@ -197,6 +203,9 @@ func named(tests []changeTest, name string) bool {
 // failure once and serves the metrics.
 func (c *ChangeTester) Pass(ctx context.Context) error {
 	c.waiting = map[string]map[string]string{}
+	if c.gaveUp == nil {
+		c.gaveUp = map[string]bool{}
+	}
 	sets, err := c.Platform.Resource(BoundSets).List(ctx, metav1.ListOptions{LabelSelector: LabelChangeTest + "=true"})
 	if err != nil {
 		return fmt.Errorf("list change-tested DataSets: %w", err)
@@ -314,7 +323,8 @@ func (c *ChangeTester) dataSet(ctx context.Context, ds *unstructured.Unstructure
 // A capture waits while active, another Backup of the DataSet, runs.
 func (c *ChangeTester) sealed(ctx context.Context, ds *unstructured.Unstructured, drills, captures []changeTest, active, procedure, digest string) error {
 	var errs []error
-	capture := func(name string, attempt int) {
+	// capture makes the change test's capture name; failed is the capture it retries, nil for a first one
+	capture := func(name string, attempt int, failed *changeTest) {
 		// a held namespace or a refusing quota gets no capture, as it gets no scheduled Backup: its Pods would meet the
 		// hold, its point the quota
 		why, err := (&Scheduler{Platform: c.Platform}).holds()(ctx, ds.GetNamespace())
@@ -328,11 +338,19 @@ func (c *ChangeTester) sealed(ctx context.Context, ds *unstructured.Unstructured
 		}
 		if why == "" {
 			// the first backup of a new data set, which a change test's capture may be, waits for its subject as the
-			// first slot does
-			why, err = c.subjectWait(ctx, ds)
+			// first slot does, and the retry of one that failed while its subject was not Ready waits for it again
+			giveUp := false
+			if failed != nil && failed.notReady != "" {
+				why, giveUp, err = c.retryWait(ctx, ds, *failed)
+			} else {
+				why, err = c.subjectWait(ctx, ds)
+			}
 			result = "subjectNotReady"
 			if err != nil {
 				errs = append(errs, err)
+				return
+			}
+			if giveUp {
 				return
 			}
 		}
@@ -354,7 +372,7 @@ func (c *ChangeTester) sealed(ctx context.Context, ds *unstructured.Unstructured
 		errs = append(errs, c.capture(ctx, ds, name, procedure, digest, attempt))
 	}
 	if len(captures) == 0 && len(drills) == 0 {
-		capture(changeTestName(ds.GetName(), digest), 1)
+		capture(changeTestName(ds.GetName(), digest), 1, nil)
 	}
 	for _, t := range captures {
 		attempt := 1
@@ -365,7 +383,7 @@ func (c *ChangeTester) sealed(ctx context.Context, ds *unstructured.Unstructured
 		case t.phase == api.Succeeded && t.point != "" && !named(drills, t.obj.GetName()):
 			errs = append(errs, c.drill(ctx, ds, t.obj.GetName(), procedure, digest, t.point, attempt))
 		case t.retryable(captures, drills):
-			capture(t.obj.GetName()+"-retry", 2)
+			capture(t.obj.GetName()+"-retry", 2, &t)
 		}
 	}
 	return errors.Join(errs...)
@@ -389,6 +407,62 @@ func (c *ChangeTester) subjectWait(ctx context.Context, ds *unstructured.Unstruc
 		return "", err
 	}
 	return "the subject has never been Ready: " + ready.Why, nil
+}
+
+// retryWait says why the retry of a capture that failed while its DataSet's subject or a readiness ref was not Ready
+// waits: while one of them is still not Ready, for as long as a first slot would, the tier's captureEvery after the
+// failure. "" once all of them are Ready. giveUp once that time passed without the retry: the change test ends failed,
+// as it would never end if it waited for good. Without Subjects to read the retry does not wait; without a tier it
+// is not made.
+func (c *ChangeTester) retryWait(ctx context.Context, ds *unstructured.Unstructured, failed changeTest) (why string, giveUp bool, err error) {
+	if c.Subjects == nil {
+		return "", false, nil
+	}
+	ended := failed.ended
+	if ended.IsZero() {
+		ended = failed.obj.GetCreationTimestamp().Time
+	}
+	every, err := c.captureEvery(ctx, ds)
+	if err != nil {
+		return "", false, err
+	}
+	now, end := c.Now(), ended.Add(every)
+	if !now.Before(end) {
+		key := failed.obj.GetNamespace() + "/" + failed.obj.GetName()
+		if !c.gaveUp[key] {
+			c.gaveUp[key] = true
+			c.warn(ds, fmt.Sprintf("the capture %s, which failed while %s, is not retried: its subject was not Ready again within %s of the failure",
+				failed.obj.GetName(), failed.notReady, every))
+		}
+		return "", true, nil
+	}
+	ready, err := dataSetReadiness(ctx, c.Platform, c.Subjects, ds, now)
+	if err != nil || ready.Ready {
+		return "", false, err
+	}
+	return fmt.Sprintf("the capture %s failed while %s; it is retried once all are Ready, or not at all after %s, and now %s",
+		failed.obj.GetName(), failed.notReady, end.UTC().Format(time.RFC3339), ready.Why), false, nil
+}
+
+// captureEvery is the cadence of the tier the DataSet's enrollment assigns; 0 for a DataSet without one.
+func (c *ChangeTester) captureEvery(ctx context.Context, ds *unstructured.Unstructured) (time.Duration, error) {
+	name, _, _ := unstructured.NestedString(ds.Object, "status", "enrollment", "tier")
+	if name == "" {
+		return 0, nil
+	}
+	tier, err := c.Platform.Resource(api.BackupTiers).Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("tier %s: %w", name, err)
+	}
+	every, _, _ := unstructured.NestedString(tier.Object, "spec", "captureEvery")
+	d, err := api.ParseCadence(every)
+	if err != nil {
+		return 0, fmt.Errorf("tier %s: %w", name, err)
+	}
+	return d, nil
 }
 
 // changeTestName is a DataSet's change test of one digest: the DataSet's name and the digest's first 40 bits.

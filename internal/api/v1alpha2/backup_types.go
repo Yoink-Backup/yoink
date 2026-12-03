@@ -124,6 +124,11 @@ type BackupStatus struct {
 	// +kubebuilder:validation:MaxLength=32768
 	// +optional
 	Message string `json:"message,omitempty"`
+	// Of a failed run: which of its DataSet's subject and readiness refs was not Ready when it failed, and why. A
+	// change test retries a capture that failed while one was not, once all are Ready again.
+	// +kubebuilder:validation:MaxLength=1024
+	// +optional
+	NotReadyAtFailure string `json:"notReadyAtFailure,omitempty"`
 	// Captured once every capture step succeeded; Succeeded once the point is sealed; Stopped once a person's stop
 	// ended it; SubjectNotReady once the first slot of a data set whose subject has never been Ready passed while it
 	// waited for the subject (reason SubjectNotReady with no phase while it waits).
