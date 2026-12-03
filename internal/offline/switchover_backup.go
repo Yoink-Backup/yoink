@@ -60,6 +60,9 @@ func (r *SwitchoverSteps) backupStep(ctx context.Context, e *switchover.Engine, 
 			if err != nil {
 				return err
 			}
+			if err := matchesStepRequest(obj, live); err != nil {
+				return err
+			}
 			phase, _, _ := unstructured.NestedString(live.Object, "status", "phase")
 			run, _, _ := unstructured.NestedString(live.Object, "status", "point", "run")
 			if phase == "Succeeded" && run != "" {

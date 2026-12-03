@@ -1,0 +1,1 @@
+- A resumed switchover backup step checks that each source Backup matches its request before recording that Backup's recovery point.

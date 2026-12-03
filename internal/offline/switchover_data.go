@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -180,7 +179,7 @@ func (r *SwitchoverSteps) dataPairs(ctx context.Context, e *switchover.Engine, r
 		var point string
 		switch {
 		case err == nil:
-			if err := matchesDataRestore(request, live); err != nil {
+			if err := matchesStepRequest(request, live); err != nil {
 				return nil, err
 			}
 			point, _, _ = unstructured.NestedString(live.Object, "spec", "import", "point")
@@ -238,15 +237,6 @@ func dataRestore(e *switchover.Engine, ref switchover.StepRef, importName string
 			"reason": fmt.Sprintf("switchover %s from %s, step %s", runID, e.Bundle().Plan.Spec.Source.Cluster, ref),
 		},
 	}}
-}
-
-// Compare only fields in the request. Admission and the controller add other
-// fields to the live Restore. Once selected, the point is part of the match.
-func matchesDataRestore(request, live *unstructured.Unstructured) error {
-	if !equality.Semantic.DeepDerivative(request.Object, live.Object) {
-		return fmt.Errorf("the Restore %s/%s differs from the request for this switchover step", request.GetNamespace(), request.GetName())
-	}
-	return nil
 }
 
 // pointID is the ID of a source data set's point in the plan's repositories, the newest complete one or the one of
@@ -312,7 +302,7 @@ func (r *SwitchoverSteps) awaitRestore(ctx context.Context, client dynamic.Inter
 		if err != nil {
 			return "", err
 		}
-		if err := matchesDataRestore(request, live); err != nil {
+		if err := matchesStepRequest(request, live); err != nil {
 			return "", err
 		}
 		phase, _, _ := unstructured.NestedString(live.Object, "status", "phase")

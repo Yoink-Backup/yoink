@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"k8s.io/apimachinery/pkg/api/equality"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/dynamic"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
@@ -58,6 +60,15 @@ const (
 	UnmatchedParameter = "unmatched"
 	RunParameter       = "run"
 )
+
+// Compare only fields in the request. Admission and the controller add other
+// fields to the live Backup or Restore.
+func matchesStepRequest(request, live *unstructured.Unstructured) error {
+	if !equality.Semantic.DeepDerivative(request.Object, live.Object) {
+		return fmt.Errorf("the %s %s/%s differs from the request for this switchover step", request.GetKind(), request.GetNamespace(), request.GetName())
+	}
+	return nil
+}
 
 // RunStep runs one procedure, data or backup step.
 func (r *SwitchoverSteps) RunStep(ctx context.Context, e *switchover.Engine, ref switchover.StepRef, s v1alpha2.SwitchoverPlanStep, rec *switchover.StepRecord) error {
