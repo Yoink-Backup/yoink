@@ -1,0 +1,1 @@
+- Run lists link both the run kind and its name to the run, so keyboard and screen-reader users can distinguish backups and restore tests when navigating by link.

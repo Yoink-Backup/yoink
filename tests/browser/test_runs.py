@@ -56,6 +56,17 @@ def test_the_runs_list_every_kind_with_its_outcome_and_why(page: Page) -> None:
     expect(running.locator("td[data-label=Why]")).to_have_text("oidc:anna: check the migration of 26 Nov")
 
 
+@pytest.mark.parametrize("path", ["/runs?cluster=east", "/clusters/east/namespaces/shop/datasets/payments?tab=runs"])
+def test_a_run_link_names_and_opens_the_individual_run(page: Page, path: str) -> None:
+    page.goto(path)
+    name = "payments-20261127t1100z"
+    link = page.get_by_role("link", name=f"Backup {name}", exact=True)
+    expect(link.get_by_text(name, exact=True)).to_be_visible()
+    link.focus()
+    page.keyboard.press("Enter")
+    page.wait_for_url(re.compile(re.escape(FAILED_BACKUP) + "$"))
+
+
 def test_the_runs_filters_live_in_the_url_and_apply_at_once(page: Page, browser: Browser, console: Console) -> None:
     page.goto("/runs?cluster=east")
     pick(page.get_by_role("combobox", name="Kind"), "backup")
