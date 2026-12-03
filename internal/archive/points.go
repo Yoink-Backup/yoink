@@ -65,13 +65,22 @@ type Points struct {
 	DataSets DataSetLookup
 	Now      func() time.Time
 
-	mu    sync.Mutex
-	cache map[string]keptPoints
+	mu       sync.Mutex
+	cache    map[string]keptPoints
+	scanning map[string]*pointScan
 }
 
 type keptPoints struct {
 	at     time.Time
 	points []RecoveryPoint
+}
+
+// A pointScan shares one repository read among callers waiting for the same namespace.
+type pointScan struct {
+	done     chan struct{}
+	points   []RecoveryPoint
+	err      error
+	canceled bool
 }
 
 func (p *Points) now() time.Time {
@@ -84,32 +93,66 @@ func (p *Points) now() time.Time {
 // List reads the points of a namespace, or of every namespace for "", without their files, sorted by namespace and
 // name.
 func (p *Points) List(ctx context.Context, namespace string) ([]RecoveryPoint, error) {
-	p.mu.Lock()
-	kept, ok := p.cache[namespace]
-	p.mu.Unlock()
-	if !ok || p.now().Sub(kept.at) >= PointsTTL {
+	points, err := p.listed(ctx, namespace)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]RecoveryPoint, len(points))
+	for i := range points {
+		out[i] = *points[i].DeepCopy()
+	}
+	return out, p.addDataSets(ctx, out)
+}
+
+// listed shares only repository facts. Each caller resolves its DataSets separately in List.
+func (p *Points) listed(ctx context.Context, namespace string) ([]RecoveryPoint, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		p.mu.Lock()
 		at := p.now()
+		if kept, ok := p.cache[namespace]; ok && at.Sub(kept.at) < PointsTTL {
+			p.mu.Unlock()
+			return kept.points, nil
+		}
+		if scan := p.scanning[namespace]; scan != nil {
+			p.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-scan.done:
+				if scan.canceled {
+					continue // the caller doing the scan left; a remaining caller can take over
+				}
+				return scan.points, scan.err
+			}
+		}
+		scan := &pointScan{done: make(chan struct{})}
+		if p.scanning == nil {
+			p.scanning = map[string]*pointScan{}
+		}
+		p.scanning[namespace] = scan
+		p.mu.Unlock()
+
 		prefix := p.Cluster + "/"
 		if namespace != "" {
 			prefix += namespace + "/"
 		}
-		points, err := p.scan(ctx, prefix, nil, false)
-		if err != nil {
-			return nil, err
-		}
-		kept = keptPoints{at: at, points: points}
+		scan.points, scan.err = p.scan(ctx, prefix, nil, false)
+		scan.canceled = scan.err != nil && ctx.Err() != nil
 		p.mu.Lock()
-		if p.cache == nil {
-			p.cache = map[string]keptPoints{}
+		if scan.err == nil {
+			if p.cache == nil {
+				p.cache = map[string]keptPoints{}
+			}
+			p.cache[namespace] = keptPoints{at: at, points: scan.points}
 		}
-		p.cache[namespace] = kept
+		delete(p.scanning, namespace)
+		close(scan.done)
 		p.mu.Unlock()
+		return scan.points, scan.err
 	}
-	out := make([]RecoveryPoint, len(kept.points))
-	for i := range kept.points {
-		out[i] = *kept.points[i].DeepCopy()
-	}
-	return out, p.addDataSets(ctx, out)
 }
 
 // Get reads one point of a namespace with its files, fresh from the repositories.
