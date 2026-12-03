@@ -1,0 +1,1 @@
+- The broker records a failed download Event and counts the failure when an authorized request cannot open its recovery point or file.
