@@ -1,0 +1,1 @@
+- The MCP point file tools reject unsupported arguments and invalid ranges. Omitting the read length still requests the default range.
