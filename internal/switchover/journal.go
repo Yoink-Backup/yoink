@@ -57,8 +57,11 @@ type Journal struct {
 	Leases  []string      `json:"leases,omitempty"`
 	// TargetGone is the proof that the target no longer exists, which a discard's goneWhen check gave while the
 	// target's API did not answer: the discard went on without the target's platform check and lease.
-	TargetGone *TargetGone     `json:"targetGone,omitempty"`
-	Extra      json.RawMessage `json:"extra,omitempty"`
+	TargetGone *TargetGone `json:"targetGone,omitempty"`
+	// Checks are what each command did with the clusters of the plan's API bindings before it acted: checked their
+	// platform and took their lease, or skipped one, with the reason.
+	Checks []ClusterCheck  `json:"checks,omitempty"`
+	Extra  json.RawMessage `json:"extra,omitempty"`
 }
 
 // ClusterRecord is a cluster of the run.
@@ -205,4 +208,14 @@ type TargetGone struct {
 	Action   string    `json:"action"`
 	Evidence string    `json:"evidence"`
 	At       time.Time `json:"at"`
+}
+
+// ClusterCheck is a command's handling of the cluster of an API binding: checked (its platform fits and, with a lease
+// keeper, its lease is held) or skipped, with the reason.
+type ClusterCheck struct {
+	Command string    `json:"command"`
+	Binding string    `json:"binding"`
+	Outcome string    `json:"outcome"`
+	Reason  string    `json:"reason,omitempty"`
+	At      time.Time `json:"at"`
 }
