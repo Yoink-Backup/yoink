@@ -129,11 +129,9 @@ func writeIndexedObjects(ctx context.Context, sites pointSites, ds repository.Da
 		return 0, false, err
 	}
 	for i, o := range objects {
-		path := filepath.Join(dir, filepath.FromSlash(o.Key))
-		if numbered {
-			path = filepath.Join(dir, fmt.Sprintf("%08d", i+1))
-		}
-		if !numbered && strings.HasSuffix(o.Key, "/") && o.Size == 0 {
+		name, directory := indexedObjectPath(o, i, numbered)
+		path := filepath.Join(dir, name)
+		if directory {
 			if err = writeObject(ctx, sites, ds, o, io.Discard, id); err == nil {
 				err = os.MkdirAll(path, 0o700)
 			}
@@ -146,6 +144,14 @@ func writeIndexedObjects(ctx context.Context, sites pointSites, ds repository.Da
 		}
 	}
 	return len(objects), numbered, nil
+}
+
+// indexedObjectPath is the relative filename or directory marker used for an object on disk.
+func indexedObjectPath(o repository.BucketObject, i int, numbered bool) (name string, directory bool) {
+	if numbered {
+		return fmt.Sprintf("%08d", i+1), false
+	}
+	return filepath.FromSlash(o.Key), strings.HasSuffix(o.Key, "/") && o.Size == 0
 }
 
 // needsNumberedPaths detects keys that cannot be represented together as ordinary filesystem paths.

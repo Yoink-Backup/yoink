@@ -19,6 +19,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
 	"github.com/Yoink-Backup/yoink/internal/store"
+	"github.com/Yoink-Backup/yoink/internal/switchover"
 )
 
 var blobs = repository.DataSet{Cluster: "inner", Namespace: "registry", Name: "blobs"}
@@ -238,5 +239,55 @@ func TestARefusedReadNamesItsOperationAndBucket(t *testing.T) {
 		if !strings.Contains(f.errOut.String(), want) {
 			t.Errorf("the error does not name %q: %s", want, f.errOut)
 		}
+	}
+}
+
+func TestSwitchoverResumesAnInterruptedObjectSetDownload(t *testing.T) {
+	f := setup(t)
+	pointRun(t, f, "region-b", map[string]string{"a": "original"})
+	b, err := switchover.Load([]string{"../switchover/testdata/fresh/plan.yaml", "../switchover/testdata/actions.yaml"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Plan.Spec.Source.Cluster = blobs.Cluster
+	e, err := switchover.Open(switchover.Options{Bundle: b, Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stores := withStores([]string{"--bucket", "region-b/repo-region-b", "--object-bucket", "region-b/objects-region-b"})
+	r := offline.SwitchoverSteps{Env: f.env}
+	dir := filepath.Join(t.TempDir(), "[points]")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if code := offline.Main(t.Context(), append([]string{"restore", blobs.String(), "--to", dir}, stores...), f.env); code != 0 {
+		t.Fatal(f.errOut.String())
+	}
+	fetch := func() string {
+		t.Helper()
+		point, err := offline.FetchSwitchoverPoint(&r, t.Context(), e, blobs.String(), "", dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return point
+	}
+	legacy := fetch() // a completed older restore works without the store
+	if filepath.Dir(legacy) != dir {
+		t.Fatal(legacy)
+	}
+	obj := func(point string) string {
+		return filepath.Join(strings.TrimSuffix(point, ".tar")+".objectsets", "blobs", "a")
+	}
+	if err := os.Truncate(obj(legacy), 2); err != nil {
+		t.Fatal(err)
+	}
+	r.Stores = stores
+	recovered := fetch()
+	if got, err := os.ReadFile(obj(recovered)); err != nil || string(got) != "original" {
+		t.Fatalf("recovered object %q: %v", got, err)
+	}
+	r.Stores = nil
+	if next := fetch(); next != recovered {
+		t.Fatalf("resume chose %s after restoring %s", next, recovered)
 	}
 }

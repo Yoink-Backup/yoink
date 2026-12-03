@@ -1,0 +1,1 @@
+- Switchover resumes use a downloaded point only after its archive and referenced objects have finished restoring.
