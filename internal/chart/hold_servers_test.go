@@ -106,6 +106,13 @@ func TestAHeldNamespaceAdmitsOnlyItsDeclaredStoreServers(t *testing.T) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
+	// Kubernetes identifies the managing workload by controller=true, independent of reference order.
+	multiOwnerPod := build("Pod", "db-0", "store", ownedBy("StatefulSet", "db"))
+	controller := multiOwnerPod.GetOwnerReferences()[0]
+	multiOwnerPod.SetOwnerReferences([]metav1.OwnerReference{
+		{APIVersion: "v1", Kind: "ConfigMap", Name: "inventory", UID: "00000000-0000-0000-0000-000000000002"},
+		controller,
+	})
 	for _, c := range []struct {
 		name string
 		user string
@@ -120,6 +127,7 @@ func TestAHeldNamespaceAdmitsOnlyItsDeclaredStoreServers(t *testing.T) {
 		{"a declared, labelled StatefulSet", app, build("StatefulSet", "db", "store", nil), ""},
 		{"the ReplicaSet of a declared Deployment", deployments, build("ReplicaSet", "api-7d9f", "store", ownedBy("Deployment", "api")), ""},
 		{"a Pod of a declared Deployment", replicas, build("Pod", "api-7d9f-x2", "store", ownedBy("ReplicaSet", "api-7d9f")), ""},
+		{"a store Pod with another owner before its controller", sets, multiOwnerPod, ""},
 		{"a Pod of a declared StatefulSet", sets, build("Pod", "db-0", "store", ownedBy("StatefulSet", "db")), ""},
 		{"a labelled Pod of another workload", replicas, build("Pod", "cache-5c-x1", "store", ownedBy("ReplicaSet", "cache-5c")), "is held"},
 	} {

@@ -50,10 +50,14 @@ spec:
           ? object.metadata.labels['yoink-backup.org/store-server'] : ''
     # the workload whose store server this object is: itself, the Deployment of a ReplicaSet, the StatefulSet or the
     # Deployment (its ReplicaSet's name without the hash) of a Pod; empty for any other owner
+    - name: controllers
+      expression: >-
+        has(object.metadata.ownerReferences)
+          ? object.metadata.ownerReferences.filter(o, has(o.controller) && o.controller && o.apiVersion == 'apps/v1') : []
     - name: owner
       expression: >-
-        has(object.metadata.ownerReferences) && size(object.metadata.ownerReferences) > 0
-          ? object.metadata.ownerReferences[0] : {'kind': '', 'name': ''}
+        size(variables.controllers) == 1
+          ? variables.controllers[0] : {'kind': '', 'name': ''}
     - name: served
       expression: >-
         request.kind.kind in ['Deployment', 'StatefulSet'] ? request.kind.kind + '/' + object.metadata.name :
