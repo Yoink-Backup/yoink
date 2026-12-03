@@ -1,0 +1,1 @@
+- Switchover records show routine successful steps in one line. Steps with failures, retries or other states open with their details visible, and each step heading indicates whether it is expanded.

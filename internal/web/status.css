@@ -306,6 +306,8 @@ details.step { background: var(--surface); border: 1px solid var(--line); border
 
 details.step > summary { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; padding: .55rem .75rem; min-height: 44px; color: var(--text); font-weight: 400; list-style: none; }
 details.step > summary::-webkit-details-marker { display: none; }
+details.step > summary::before { content: ""; width: .45rem; height: .45rem; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
+details.step[open] > summary::before { transform: rotate(45deg); }
 .step-number { color: var(--muted); }
 .step-title { flex: 1; min-width: 10rem; font-weight: 600; }
 .step-body { border-top: 1px solid var(--line); padding: .6rem .75rem .75rem; display: grid; gap: .5rem; min-width: 0; }
