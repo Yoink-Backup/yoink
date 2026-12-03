@@ -1,0 +1,1 @@
+- A switchover run's early check of the newest point works in a fresh directory per attempt and removes it, so a resume after a refused check is no longer stopped by the refused attempt's work file, and it checks the newest point as it is then.
