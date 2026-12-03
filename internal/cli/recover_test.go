@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
 
 	apps "k8s.io/api/apps/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -202,6 +205,49 @@ func TestRecoverRetryChecksWhichRestoreFinishedBeforeStartingWriters(t *testing.
 				if action.Matches("patch", "deployments") {
 					t.Fatal("started a writer from the conflicting restore")
 				}
+			}
+		})
+	}
+}
+
+func TestRecoverDoesNotRestartWritersWhenTheCreateResponseIsLost(t *testing.T) {
+	c := newRecoverCluster(t, api.Failed, "the recover stopped partway through")
+	c.dyn.PrependReactor("create", "restores", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		// The API server stored the request, but the client lost the response.
+		c.created = a.(k8stesting.CreateAction).GetObject().(*unstructured.Unstructured).DeepCopy()
+		return true, nil, io.ErrUnexpectedEOF
+	})
+	var out, errs bytes.Buffer
+	code := Main(t.Context(), append(recoverArgs, "--confirm", "shop/orders"), &out, &errs, c.connect)
+	if code != ExitFailed || c.created == nil || c.writerReplicas(t) != 0 {
+		t.Fatalf("after losing the response: exit %d, writer replicas %d, %q", code, c.writerReplicas(t), errs.String())
+	}
+	if !strings.Contains(errs.String(), "orders-recover") {
+		t.Fatalf("missing the request name for recovery: %s", &errs)
+	}
+}
+
+func TestRecoverRestartsWritersOnlyOnAnExplicitCreateRejection(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		createErr    error
+		wantReplicas int32
+	}{
+		{"rejected", apierrors.NewForbidden(api.Restores.GroupResource(), "orders-recover", errors.New("denied")), 2},
+		{"unknown", io.ErrUnexpectedEOF, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newRecoverCluster(t, api.Running, "")
+			c.dyn.PrependReactor("create", "restores", func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, tc.createErr
+			})
+			var out, errs bytes.Buffer
+			code := Main(t.Context(), append(recoverArgs, "--confirm", "shop/orders"), &out, &errs, c.connect)
+			if code != ExitFailed || c.writerReplicas(t) != tc.wantReplicas {
+				t.Fatalf("exit %d, writer replicas %d, %q", code, c.writerReplicas(t), errs.String())
+			}
+			if tc.wantReplicas == 0 && (!strings.Contains(errs.String(), "--request-name") || !strings.Contains(errs.String(), "--replicas=2")) {
+				t.Fatalf("missing instructions for an unknown outcome: %s", &errs)
 			}
 		})
 	}
