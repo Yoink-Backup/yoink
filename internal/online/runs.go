@@ -53,7 +53,7 @@ func RequestBackup(ctx context.Context, dyn dynamic.Interface, namespace, dataSe
 	}
 	b := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": api.Backups.GroupVersion().String(), "kind": "Backup",
-		"metadata": map[string]any{"namespace": namespace, "name": requestName(dataSet, "-r", now)},
+		"metadata": map[string]any{"namespace": namespace, "name": api.RequestedRunName(dataSet, "r", now)},
 		"spec":     spec,
 	}}
 	created, err := dyn.Resource(api.Backups).Namespace(namespace).Create(ctx, b, metav1.CreateOptions{FieldManager: FieldManager})
@@ -61,16 +61,6 @@ func RequestBackup(ctx context.Context, dyn dynamic.Interface, namespace, dataSe
 		return "", err
 	}
 	return created.GetName(), nil
-}
-
-// requestName is a run a person asks for: the data set's name, cut where name and suffix exceed a DNS subdomain's 253
-// characters, the marker and the time in UTC to the second.
-func requestName(dataSet, marker string, now time.Time) string {
-	suffix := marker + strings.ToLower(now.UTC().Format("20060102t150405z"))
-	if len(dataSet)+len(suffix) > 253 {
-		dataSet = dataSet[:253-len(suffix)]
-	}
-	return dataSet + suffix
 }
 
 // ProcedureBound is nil for a data set the procedure API declares (its DataSet names a procedure), ErrNotProcedure for
@@ -151,7 +141,7 @@ func (e *Env) StartRun(ctx context.Context, target, kind, reason string) (Starte
 		if err := ProcedureBound(ctx, e.Dyn, namespace, dataSet); err != nil {
 			return Started{}, err
 		}
-		req := PointRequest{Namespace: namespace, DataSet: dataSet, Name: requestName(dataSet, "-t", e.Now()), Mode: api.ModeDrill, Reason: reason}
+		req := PointRequest{Namespace: namespace, DataSet: dataSet, Name: api.RequestedRunName(dataSet, "t", e.Now()), Mode: api.ModeDrill, Reason: reason}
 		name, err := req.Create(ctx, e.Dyn)
 		return Started{Kind: "Restore", Name: name}, err
 	default:

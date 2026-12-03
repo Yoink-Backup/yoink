@@ -9,6 +9,7 @@ import (
 
 	authorizationv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
@@ -98,5 +99,22 @@ func TestARestoresFormAsksForTheStoreRightsAdmissionRequires(t *testing.T) {
 	set.Binding.Subject.APIVersion = "gone.example.com/v1"
 	if rights := actionRights(t.Context(), core, jobs, set); rights[doTest].May() || rights[doTest].Lacks != "update the store Database orders" {
 		t.Errorf("a store of a kind the cluster does not serve: %+v", rights[doTest])
+	}
+}
+
+func TestRestoreFormsSupplyValidNamesForLongDataSets(t *testing.T) {
+	ds := strings.Repeat(strings.Repeat("a", 59)+".", 4) + "east"
+	v := &dataSetPage{Record: dataSetRecord{DataSet: statusview.DataSet{Namespace: "shop", Name: ds}}}
+	for _, kind := range []string{doTest, doBeside} {
+		f := v.dataSetAction(kind, "", nil, "", nil, nil)
+		var name string
+		for _, field := range f.Fields {
+			if field[0] == "requestName" {
+				name = field[1]
+			}
+		}
+		if problems := validation.IsDNS1123Subdomain(name); len(problems) != 0 {
+			t.Errorf("%s form has invalid Restore name %q: %v", kind, name, problems)
+		}
 	}
 }

@@ -1,0 +1,1 @@
+- Manual backup requests and restore tests distinguish long data set names with a shared prefix. The console also supplies valid Kubernetes names for restore tests and separate-copy restores of those data sets.
