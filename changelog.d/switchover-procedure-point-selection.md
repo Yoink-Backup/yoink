@@ -1,0 +1,1 @@
+- Switchover procedure steps honor each step's point selection, including the final backup taken after the initial restore during adoption.

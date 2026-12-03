@@ -208,15 +208,7 @@ func (r *SwitchoverSteps) point(ctx context.Context, e *switchover.Engine, dataS
 	default:
 		run = which
 	}
-	tar, err := r.fetch(ctx, e, dataSet, run, filepath.Join(e.Dir(), "points", strings.ReplaceAll(dataSet, "/", "_")+"-"+which))
-	if err != nil {
-		return "", err
-	}
-	if r.Points == nil {
-		r.Points = map[string]string{}
-	}
-	r.Points[dataSet] = tar
-	return tar, nil
+	return r.fetch(ctx, e, dataSet, run, filepath.Join(e.Dir(), "points", strings.ReplaceAll(dataSet, "/", "_")+"-"+which))
 }
 
 // CheckObjects classifies, before a new run provisions anything, the newest point of the plan's cluster-state data
