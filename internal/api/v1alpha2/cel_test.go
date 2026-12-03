@@ -719,6 +719,7 @@ spec:
       from: copy.json
       id: id
       name: name
+      state: {from: ready.json, public: {items: endpoints, path: private_network, absent: true}, restricted: {from: copy-acl.json, address: ip}}
       inspect: {from: inspected.json, id: id, name: name}
     copies:
       from: instances.json
@@ -731,7 +732,9 @@ spec:
       - {exec: [cli, instance, list], stdout: {file: /work/instances.json}}
     restore:
       - {exec: [cli, snapshot, restore, "$(point.id)", "name=$(copy.name)"], stdout: {file: /work/copy.json}}
-      - {exec: [cli, acl, set, "$(copy.id)"], restricts: true}
+      - {exec: [cli, instance, wait, "$(copy.id)"], stdout: {file: /work/ready.json}}
+      - {exec: [cli, acl, set, "$(copy.id)"]}
+      - {exec: [cli, acl, list, "$(copy.id)"], stdout: {file: /work/copy-acl.json}, restricts: true}
     release: [{exec: [cli, instance, delete, "$(copy.id)"]}]
     inspect: [{exec: [cli, instance, get, "$(copy.id)"], stdout: {file: /work/inspected.json}}]
     access:
@@ -754,6 +757,73 @@ spec:
 		"an access that reads a run secret":    {strings.Replace(spec, `"region=$(source.region)"`, `"$(run.password)"`, 1), "comes with externalPoints.copies.access"},
 		"an access that reads the point":       {strings.Replace(spec, `"region=$(source.region)"`, `"$(point.id)"`, 1), "comes with externalPoints.copies.access"},
 		"a restricting step without access":    {strings.Replace(strings.Replace(spec, access, "", 1), mapping, "", 1), "needs the access action"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := validate(t, v, s, c.doc)
+			if c.refused == "" && got != "" {
+				t.Fatalf("refused: %s", got)
+			}
+			if c.refused != "" && !strings.Contains(got, c.refused) {
+				t.Fatalf("got %q, want %q", got, c.refused)
+			}
+		})
+	}
+}
+
+// The restore holds after the step with restricts while the coordinator reads the copy, and the steps count the copy
+// exposed until a step's own file shows its access list within the allowed addresses: so restricts sits on exactly the
+// step that writes the file copy.state.restricted reads (its from, else the state's own). On the step that changes the
+// list, before the one that reads it back, the hold came before the evidence and the steps counted it as exposure.
+func TestARestrictingStepIsTheOneWhoseOutputShowsTheRestriction(t *testing.T) {
+	v, s := validator(t, "backup.yoink-backup.org_clusterbackupprocedures.yaml")
+	const spec = `
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ClusterBackupProcedure
+metadata: {name: snapshots}
+spec:
+  subjectTypes: [{apiVersion: example.com/v1, kind: Database}]
+  runtimeRef: {kind: ClusterBackupRuntime, name: provider-cli}
+  points: External
+  externalPoints:
+    points: {from: snapshots.json, id: id, resource: instance_id, createdAt: created_at}
+    copy:
+      from: copy.json
+      id: id
+      name: name
+      state: {from: ready.json, public: {items: endpoints, path: private_network, absent: true}, restricted: {from: acl.json, address: ip}}
+      inspect: {from: inspected.json, id: id, name: name}
+    copies:
+      from: instances.json
+      id: id
+      name: name
+      access: {from: instance.json, id: id, name: name, restricted: {from: access-acl.json, address: ip}}
+  actions:
+    list:
+      - {exec: [cli, snapshot, list], stdout: {file: /work/snapshots.json}}
+      - {exec: [cli, instance, list], stdout: {file: /work/instances.json}}
+    restore:
+      - {exec: [cli, snapshot, restore, "$(point.id)", "name=$(copy.name)"], stdout: {file: /work/copy.json}}
+      - {exec: [cli, instance, wait, "$(copy.id)"], stdout: {file: /work/ready.json}}
+      - {exec: [cli, acl, set, "$(copy.allowedAddresses)", "$(copy.id)", --wait]}
+      - {exec: [cli, acl, list, "$(copy.id)"], stdout: {file: /work/acl.json}, restricts: true}
+      - {exec: [cli, user, create, "$(copy.id)"]}
+    release: [{exec: [cli, instance, delete, "$(copy.id)"]}]
+    inspect: [{exec: [cli, instance, wait, "$(copy.id)"], stdout: {file: /work/inspected.json}}]
+    access:
+      - {exec: [cli, instance, get, "$(copy.id)"], stdout: {file: /work/instance.json}}
+      - {exec: [cli, acl, list, "$(copy.id)"], stdout: {file: /work/access-acl.json}}
+`
+	const set = `      - {exec: [cli, acl, set, "$(copy.allowedAddresses)", "$(copy.id)", --wait]}`
+	const read = `      - {exec: [cli, acl, list, "$(copy.id)"], stdout: {file: /work/acl.json}, restricts: true}`
+	for name, c := range map[string]struct{ doc, refused string }{
+		"restricts on the step that reads the access list back": {spec, ""},
+		// the shape of a procedure that restricted on the step changing the list, before the one that reads it back
+		"restricts on the step that changes the list": {strings.Replace(strings.Replace(spec, set, set[:len(set)-1]+", restricts: true}", 1), ", restricts: true}\n      - {exec: [cli, user", "}\n      - {exec: [cli, user", 1), "whose output first shows the copy restricted"},
+		"restricts on a later step": {strings.Replace(strings.Replace(spec, read, strings.Replace(read, ", restricts: true", "", 1), 1),
+			`[cli, user, create, "$(copy.id)"]}`, `[cli, user, create, "$(copy.id)"], restricts: true}`, 1), "whose output first shows the copy restricted"},
+		"the state's own file when the list has no file of its own": {strings.Replace(strings.Replace(spec, "restricted: {from: acl.json, address: ip}}\n      inspect", "restricted: {items: acl, address: ip}}\n      inspect", 1),
+			"stdout: {file: /work/acl.json}, restricts: true}", "stdout: {file: /work/ready.json}, restricts: true}", 1), ""},
+		"restricts without a restriction the steps can show": {strings.Replace(spec, ", restricted: {from: acl.json, address: ip}}\n      inspect", "}\n      inspect", 1), "whose output first shows the copy restricted"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := validate(t, v, s, c.doc)

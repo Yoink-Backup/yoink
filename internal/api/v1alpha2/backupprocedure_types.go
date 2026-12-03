@@ -86,6 +86,7 @@ type ClusterBackupProcedureList struct {
 // +kubebuilder:validation:XValidation:rule=`(has(self.points) && self.points == 'External') || !has(self.actions.restore) || self.actions.restore.all(s, !has(s.forEach))`,message=`Only a restore step of External points runs for each item of a list.`
 // +kubebuilder:validation:XValidation:rule=`(has(self.points) && self.points == 'External') || ((!has(self.actions.restore) || self.actions.restore.all(s, !has(s.files))) && (!has(self.actions.verify) || self.actions.verify.all(s, !has(s.files))))`,message=`Only a restore or verify step of External points writes files of the copy's outputs.`
 // +kubebuilder:validation:XValidation:rule=`has(self.actions.access) == (has(self.externalPoints) && has(self.externalPoints.copies) && has(self.externalPoints.copies.access)) && (!has(self.actions.access) || (self.actions.access[0].exec.exists(a, a.contains('$(copy.id)')) && self.actions.access.exists(s, s.stdout.file == '/work/' + self.externalPoints.copies.access.from) && (!has(self.externalPoints.copies.access.restricted) || !has(self.externalPoints.copies.access.restricted.from) || self.actions.access.exists(s, s.stdout.file == '/work/' + self.externalPoints.copies.access.restricted.from)) && self.actions.access.map(s, has(s.env) ? s.exec + s.env.map(k, s.env[k]) : s.exec).all(values, values.all(v, !v.contains('$(run.') && !v.contains('$(point.')))))`,message=`An access action comes with externalPoints.copies.access and only with it: its first step reads the copy by $(copy.id), its steps write the files copies.access reads, and none names a run secret or the point.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.actions.restore) || self.actions.restore.all(s, !has(s.restricts) || !s.restricts || (has(self.externalPoints) && has(self.externalPoints.copy) && has(self.externalPoints.copy.state) && has(self.externalPoints.copy.state.restricted) && has(s.stdout) && has(s.stdout.file) && s.stdout.file == '/work/' + (has(self.externalPoints.copy.state.restricted.from) ? self.externalPoints.copy.state.restricted.from : self.externalPoints.copy.state.from)))`,message=`A restore step with restricts is the step whose output first shows the copy restricted: it writes the file externalPoints.copy.state.restricted reads, so the restore holds right after the evidence.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.actions.restore) || !self.actions.restore.exists(s, has(s.restricts) && s.restricts) || has(self.actions.access)`,message=`A restore step that restricts the copy (restricts) needs the access action, with which the coordinator reads the copy right after it.`
 // +kubebuilder:validation:XValidation:rule=`(has(self.points) ? self.points : 'Sealed') == (has(oldSelf.points) ? oldSelf.points : 'Sealed')`,message=`A procedure's points stay Sealed or External: declare another procedure instead.`
 type BackupProcedureSpec struct {
@@ -522,7 +523,8 @@ type ProcedureActions struct {
 	// namespace for external points with the policy's list credential, read the copy by $(copy.id), and may name
 	// $(copy.name) and the policy's $(source.<name>); they see no point, store or run secret. The coordinator runs it
 	// every 10 seconds while the listing or an earlier reading has shown the copy exposed or could not tell, and
-	// right after a restore step that restricts the copy (restricts). externalPoints.copies.access reads its files.
+	// right after the restore step whose output first shows the copy restricted (restricts).
+	// externalPoints.copies.access reads its files.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=4
 	// +listType=atomic
@@ -1066,10 +1068,12 @@ type PrepareStepOutputsValue struct {
 // +kubebuilder:validation:XValidation:rule=`!has(self.seedFromImage) || (has(self.writablePaths) && self.seedFromImage.all(p, p in self.writablePaths))`,message=`A seeded directory is one of the step's writable paths.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.forEach) || !has(self.stdout)`,message=`A step for each item of a list writes no file.`
 type ProcedureRestoreStep struct {
-	// For a procedure of External points with an access action: the step restricts the copy's access list to the
-	// policy's allowed addresses. Once it succeeded, the restore holds for 30 seconds before its next step, and the
-	// coordinator reads the copy with the access action meanwhile, while the copy is still stable at its maker's; the
-	// restore goes on after the hold whatever that reading shows.
+	// For a procedure of External points with an access action: the step whose output first shows the copy restricted,
+	// its access list within the policy's allowed addresses: it writes the file externalPoints.copy.state.restricted
+	// reads, such as the read of the access list right after the step that sets it. Once it succeeded, the restore holds
+	// for 30 seconds before its next step, and the coordinator reads the copy with the access action meanwhile, while
+	// the copy is still stable at its maker's; the restore goes on after the hold whatever that reading shows. The
+	// steps count the copy exposed until a step's file shows it restricted, so a hold before that step would count too.
 	// +optional
 	Restricts bool `json:"restricts,omitempty"`
 	// For a procedure of External points, runs the step once per item of a list an earlier restore step wrote, with

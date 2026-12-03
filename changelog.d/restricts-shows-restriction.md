@@ -1,0 +1,1 @@
+- Admission requires a restore step with `restricts: true` to be the step whose output first shows the copy restricted: it writes the file `externalPoints.copy.state.restricted` reads. A procedure that restricted on the step changing the access list, before the step reading it back, held the restore before the evidence and counted the hold as exposure.

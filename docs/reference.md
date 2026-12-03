@@ -1497,11 +1497,13 @@ copy's ID and name; a reading that fails, or shows another object, is unknown an
 that shows the copy restricted or private ends the stretch at the end of its Job, an exposed or unknown one opens a
 stretch if none is open, and the limit stays `releaseExposedAfter`. The coordinator reads the copy every 10 seconds,
 one reading at a time, while its stretch is open or its newest reading was unknown, and records every ended reading
-before it judges, as it does the listings. A restore step with `restricts: true`, the one that limits the copy's
-access list to the allowed addresses, is followed by a `hold-<n>` container that names the copy and holds the restore
+before it judges, as it does the listings. A restore step with `restricts: true`, the step whose output first shows
+the copy restricted (it writes the file `copy.state.restricted` reads, such as the read of the access list right after
+the step that sets it), is followed by a `hold-<n>` container that names the copy and holds the restore
 for 30 seconds; the coordinator reads the copy at once while its maker shows it stable, and the restore goes on after
-the hold whatever that reading shows. Admission refuses `restricts` without an `access` action, and an `access`
-action without `copies.access`.
+the hold whatever that reading shows. The steps count the copy exposed until a step's file shows it restricted, so a
+hold before that step would count as exposure. Admission refuses `restricts` without an `access` action, `restricts`
+on a step that does not write the file `copy.state.restricted` reads, and an `access` action without `copies.access`.
 
 A list step may run once per item of a list an earlier list step wrote, such as once per listed copy for a tool that
 shows one access list per call: `forEach: {from, items, as, where, key}` as for a restore step, with `where.prefix`
