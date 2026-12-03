@@ -1,0 +1,1 @@
+- A procedure of External points may declare an `access` action and `externalPoints.copies.access`: the coordinator reads one copy with the list credential every 10 seconds while the listing or a reading has shown it exposed or could not tell, and right after a restore step with `restricts: true`, which holds the restore for 30 seconds; an unknown reading counts as exposed.

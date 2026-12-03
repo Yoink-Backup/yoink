@@ -1489,6 +1489,20 @@ restricted, private or gone ends the stretch first; a list Job that ended withou
 Restore's `exposedSeconds` then adds the listing's stretch from its start, or from `copy.exposedUntil` (when the
 steps' newest stretch ended) where that is later, so the time both saw counts once.
 
+Between listings the coordinator can read one copy itself, where the procedure declares an `access` action and
+`externalPoints.copies.access: {from, id, name, public, restricted}`. Its steps read the copy by `$(copy.id)` with
+the policy's list credential in the platform's namespace for external points, and may name `$(copy.name)` and the
+policy's `$(source.<name>)`, never a run secret or the point. A reading counts only when the object in `from` has the
+copy's ID and name; a reading that fails, or shows another object, is unknown and counts as exposed. A known reading
+that shows the copy restricted or private ends the stretch at the end of its Job, an exposed or unknown one opens a
+stretch if none is open, and the limit stays `releaseExposedAfter`. The coordinator reads the copy every 10 seconds,
+one reading at a time, while its stretch is open or its newest reading was unknown, and records every ended reading
+before it judges, as it does the listings. A restore step with `restricts: true`, the one that limits the copy's
+access list to the allowed addresses, is followed by a `hold-<n>` container that names the copy and holds the restore
+for 30 seconds; the coordinator reads the copy at once while its maker shows it stable, and the restore goes on after
+the hold whatever that reading shows. Admission refuses `restricts` without an `access` action, and an `access`
+action without `copies.access`.
+
 A list step may run once per item of a list an earlier list step wrote, such as once per listed copy for a tool that
 shows one access list per call: `forEach: {from, items, as, where, key}` as for a restore step, with `where.prefix`
 to pick the items whose field starts with a value. Its file maps each item's value at `key` to what the tool printed
