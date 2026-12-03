@@ -61,6 +61,11 @@ def test_the_summary_says_the_state_and_what_comes_next(page: Page, console: Con
     expect(backups.locator("dd").nth(0)).to_contain_text("The schedule started it, for the slot of")
     # as the coordinator's scheduler recorded it on the data set
     expect(backups.locator("dd").nth(1)).to_contain_text(utc(status["nextBackup"]["at"]))
+    expect(backups.locator(".why")).to_be_hidden()
+    expect(backups.locator(".skipped")).to_be_visible()
+    backups.get_by_text("Schedule details", exact=True).focus()
+    page.keyboard.press("Enter")
+    expect(backups.locator(".why")).to_be_visible()
     expect(backups.locator("dd").nth(1).locator(".why")).to_have_text(
         "Why then: tier T2 backs up every hour, at fixed slots counted from midnight UTC."
     )
@@ -85,6 +90,9 @@ def test_the_summary_says_the_state_and_what_comes_next(page: Page, console: Con
     expect(tests.locator("dd").nth(0)).to_have_text("No restore test has run yet.")
     # the scheduler recorded no next restore test here: the console counts it from the tier's rule
     expect(tests.locator("dd").nth(1)).to_contain_text(next_slot(timedelta(days=1)) + " UTC")
+    expect(tests.locator(".why")).to_be_hidden()
+    tests.get_by_text("Schedule details", exact=True).click()
+    expect(tests.locator(".why")).to_be_visible()
     expect(tests.locator("dd").nth(1).locator(".why")).to_have_text(
         "Why then: tier T2 tests a restore of the newest point every day, at fixed slots counted from midnight UTC."
     )
