@@ -1,0 +1,1 @@
+- Stored step logs keep malformed or incomplete JSON records as tool output and display optional null fields the same way as live logs.
