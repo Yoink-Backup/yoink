@@ -349,7 +349,8 @@ func recoverRestore(ctx context.Context, env *Connection, req online.PointReques
 		fmt.Fprintf(out, "Nothing was requested. To recover, run the command again with --confirm %s\n", plan.DataSet)
 		return ExitUsage
 	}
-	if _, err := env.Dyn.Resource(api.DataSets.GroupVersion().WithResource("restores")).Namespace(req.Namespace).Get(ctx, req.Name, metav1.GetOptions{}); err == nil {
+	restores := env.Dyn.Resource(api.Restores).Namespace(req.Namespace)
+	if _, err := restores.Get(ctx, req.Name, metav1.GetOptions{}); err == nil {
 		fmt.Fprintf(out, "Restore %s/%s exists already; waiting for its end\n", req.Namespace, req.Name)
 	} else if !apierrors.IsNotFound(err) {
 		fmt.Fprintln(errOut, err)
@@ -364,13 +365,24 @@ func recoverRestore(ctx context.Context, env *Connection, req online.PointReques
 			fmt.Fprintf(out, "stopped %s\n", workloadNames(plan.Running))
 		}
 		req.Stopped = plan.Running
-		if _, err := req.Create(ctx, env.Dyn); err != nil {
-			fmt.Fprintln(errOut, err)
-			// nothing was requested, so nothing was written: what this command stopped runs again
-			if err := online.StartWorkloads(ctx, env.Core, req.Namespace, plan.Running); err != nil {
-				fmt.Fprintln(errOut, err)
+		if _, createErr := req.Create(ctx, env.Dyn); createErr != nil {
+			fmt.Fprintln(errOut, createErr)
+			if apierrors.IsInvalid(createErr) || apierrors.IsForbidden(createErr) || apierrors.IsUnauthorized(createErr) || apierrors.IsBadRequest(createErr) {
+				// The API rejected the request before it was stored.
+				if err := online.StartWorkloads(ctx, env.Core, req.Namespace, plan.Running); err != nil {
+					fmt.Fprintln(errOut, err)
+					fmt.Fprint(errOut, startCommands(env, cluster, req.Namespace, plan.Running))
+				}
+				return ExitFailed
 			}
-			return ExitFailed
+			// A lost response can leave the coordinator writing into the subject.
+			if _, err := restores.Get(ctx, req.Name, metav1.GetOptions{}); err != nil {
+				fmt.Fprintf(errOut, "Could not confirm whether Restore %s/%s was created: %v. Check the Restore and retry with the same --request-name. Keep writers stopped while its outcome is unknown.\n", req.Namespace, req.Name, err)
+				if len(plan.Running) > 0 {
+					fmt.Fprint(errOut, startCommands(env, cluster, req.Namespace, plan.Running))
+				}
+				return ExitFailed
+			}
 		}
 		fmt.Fprintf(out, "Restore %s/%s requested at recovery point %s\n", req.Namespace, req.Name, req.Point)
 	}

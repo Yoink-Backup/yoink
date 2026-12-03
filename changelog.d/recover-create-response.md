@@ -1,0 +1,1 @@
+- Keep writers stopped when a recovery request may have been accepted despite a lost API response, and resume waiting when the saved Restore is visible.
