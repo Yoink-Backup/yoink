@@ -100,7 +100,7 @@ def test_a_points_page_says_what_it_holds_where_it_lies_and_how_it_was_made(page
             f"Recovery point {shown(point['finished'])} UTC",
         ]
     )
-    expect(page.locator(".heading .sub")).to_contain_text("Recovery point of data set payments · namespace shop · cluster east")
+    expect(page.locator(".heading .sub")).to_have_text("Recovery point of data set payments · tier T2")
     expect(crumbs.get_by_role("link", name="Recovery points")).to_have_attribute("href", "/points")
     expect(crumbs.get_by_role("link", name="payments")).to_have_attribute("href", PAYMENTS)
     holds = page.locator("#holds")

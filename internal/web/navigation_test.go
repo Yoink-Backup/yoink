@@ -123,7 +123,7 @@ func TestEachBreadcrumbNamesItsObjectsKind(t *testing.T) {
 		}
 	}
 	// the heading's line and the title say what each name is, too
-	for _, want := range []string{`<p class="sub">Recovery point of data set orders · namespace orders · cluster east</p>`, "<title>Point of 2 Dec 2026 21:01 UTC · data set orders · Yoink!</title>"} {
+	for _, want := range []string{`<p class="sub">Recovery point of data set orders</p>`, "<title>Point of 2 Dec 2026 21:01 UTC · data set orders · Yoink!</title>"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %s", want)
 		}

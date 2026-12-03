@@ -46,7 +46,7 @@
 {{template "frame" (frame "runs" .Run.Cluster .Run.Namespace nil .Viewer)}}
 <main id="main" class="page run-page" tabindex="-1" data-stream="{{.Stream}}" data-title="{{.Title}}">
 {{template "breadcrumbs" (crumbs "runs" .Run.Cluster .Run.Namespace (crumb "Run" .Run.Name ""))}}
-{{with .Run}}<div class="heading"><div><h1>{{.Name}}</h1><p class="sub">{{.KindLabel}} of {{if .DataSet}}<a href="{{.DataSetHref}}">{{.DataSet}}</a>{{else}}a data set the run does not name{{end}} (namespace {{.Namespace}} · cluster {{.Cluster}})</p></div>{{with $.Stop}}<div class="actions">{{template "action-button" .}}</div>{{end}}</div>{{end}}
+{{with .Run}}<div class="heading"><div><h1>{{.Name}}</h1><p class="sub">{{.KindLabel}} of {{if .DataSet}}<a href="{{.DataSetHref}}">{{.DataSet}}</a>{{else}}a data set the run does not name{{end}}</p></div>{{with $.Stop}}<div class="actions">{{template "action-button" .}}</div>{{end}}</div>{{end}}
 {{with .UnknownDo}}<p class="banner warn">This link names the action “{{.}}”, which this run's page does not have now; it shows no form.</p>{{end}}
 {{with .StopForm}}{{template "action-form" (dict "Form" . "Viewer" $.Viewer)}}{{end}}
 {{template "run-outcome" .}}
