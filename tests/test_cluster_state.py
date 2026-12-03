@@ -1572,3 +1572,27 @@ def test_policy_files_and_inline_documents_merge_in_the_order_given(tmp_path: Pa
     ):
         args = cs.command_line().parse_args(["classify", *argv])
         assert [rule.name for rule in cs.Policy.read(args.policies).rules] == want
+
+
+def test_namespace_reconcile_prunes_only_inside_selected_namespaces(server: tuple[str, Store]) -> None:
+    url, store = server
+    seed(store)
+    stamp = ["--policy-json", json.dumps(doc(stamp={"label": "yoink-backup.org/switchover"})), "--run-id", "scoped"]
+    store.add("", "configmaps", {"metadata": meta("obsolete", "app")})
+    first = capture(url)
+    del store.objects["", "configmaps", "app", "obsolete"]
+    second = capture(url)
+    for turl, target in serve(Store(RESOURCES)):
+        assert restore(turl, first, *stamp)["failed"] == {}
+        before = set(target.objects)
+        out = io.BytesIO()
+        cs.main(
+            ["reconcile", "--server", turl, "--qps", "0", "--namespace", "app", *PAUSE, *stamp],
+            io.BytesIO(second),
+            out,
+            {"KUBE_TOKEN": TOKEN},
+        )
+        report = json.loads(out.getvalue())
+        assert report["failed"] == {}
+        assert report["deleted"] == ["core/configmaps app/obsolete"]
+        assert set(target.objects) == before - {("", "configmaps", "app", "obsolete")}

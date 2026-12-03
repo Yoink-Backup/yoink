@@ -1881,18 +1881,23 @@ def compare(api: API, items: list[Item], policy: Policy, expect: str) -> dict[st
     }
 
 
-def stamped(api: API, resources: list[Resource], label: str, run_id: str) -> list[Item]:
-    """The live objects that carry the run's stamp."""
+def stamped(api: API, order: list[tuple[int, Item]], label: str, run_id: str, namespaces: list[str]) -> list[Item]:
+    """The live objects eligible for pruning within this run's namespace scope."""
     out = []
+    query = f"?labelSelector={quote(f'{label}={run_id}', safe='')}"
+    scopes = sorted(set(namespaces) - {""}) if namespaces else [""]
+    resources = sorted({i.res.key: i.res for _, i in order}.values(), key=lambda r: r.key)
     for res in resources:
-        query = f"?labelSelector={quote(f'{label}={run_id}', safe='')}"
-        try:
-            page = api.get(res.path() + query)
-        except APIError as e:
-            if e.status == NOT_FOUND:
-                continue
-            raise
-        out += [Item(res, obj) for obj in page.get("items") or []]
+        if namespaces and not res.namespaced:
+            continue
+        for namespace in scopes:
+            try:
+                page = api.get(res.path(namespace) + query)
+            except APIError as e:
+                if e.status == NOT_FOUND:
+                    continue
+                raise
+            out += [Item(res, obj) for obj in page.get("items") or []]
     return out
 
 
@@ -1948,11 +1953,7 @@ def reconcile(api: API, namespaces: list[str], guards: Guards, selection: Select
             continue
         report["updated"].append(item.ref)
     kept = {i.ref for _, i in order}
-    gone = [
-        i
-        for i in stamped(api, sorted({i.res.key: i.res for _, i in order}.values(), key=lambda r: r.key), label, run_id)
-        if i.ref not in kept
-    ]
+    gone = [i for i in stamped(api, order, label, run_id, namespaces) if i.ref not in kept]
     for item in sorted(gone, key=base_phase, reverse=True):
         try:
             api.request("DELETE", item.res.path(item.namespace, item.name))
