@@ -78,6 +78,8 @@ type ChunkedFile struct {
 	Chunks []int  `json:"chunks"`
 }
 
+var emptyFileDigest = Digest(nil)
+
 // Validate refuses an index whose files name no chunk of it, whose chunks do not add up to their file, or whose paths
 // leave the point.
 func (x *ChunkIndex) Validate() error {
@@ -90,6 +92,9 @@ func (x *ChunkIndex) Validate() error {
 	for i, f := range x.Files {
 		if f.Path == "" || path.Clean(f.Path) != f.Path || strings.HasPrefix(f.Path, "/") || strings.HasPrefix(f.Path, "../") || f.Path == ".." {
 			return fmt.Errorf("file %d of the index has no relative path", i)
+		}
+		if f.Size == 0 && f.Digest != emptyFileDigest {
+			return fmt.Errorf("empty file %d of the index does not match its SHA-256", i)
 		}
 		var size int64
 		for _, n := range f.Chunks {
