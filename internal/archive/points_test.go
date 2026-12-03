@@ -161,6 +161,35 @@ func TestARepositoryThatCannotBeListedFailsTheList(t *testing.T) {
 	}
 }
 
+func TestCanceledScanCannotPopulateTheListingCache(t *testing.T) {
+	for _, interruptedMethod := range []string{http.MethodGet, http.MethodHead} {
+		t.Run(interruptedMethod, func(t *testing.T) {
+			points, srv, _ := archivetest.Points(t)
+			id := archivetest.Seed(t, srv, archivetest.PointsA, archivetest.Point{Namespace: "shop", DataSet: "orders", Run: "20261127t040000z", Kind: "postgres"})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var once sync.Once
+			srv.Refuse = func(method, bucket, key string) bool {
+				interrupted := false
+				if method == interruptedMethod && bucket == archivetest.PointsA && strings.HasSuffix(key, repository.ManifestName) {
+					once.Do(func() {
+						cancel()
+						interrupted = true
+					})
+				}
+				return interrupted
+			}
+			if _, err := points.List(ctx, "shop"); !errors.Is(err, context.Canceled) {
+				t.Errorf("interrupted listing returned %v", err)
+			}
+			list, err := points.List(t.Context(), "shop")
+			if err != nil || len(list) != 1 || list[0].Spec.ID != id || list[0].Spec.Copies[0].State != repository.CopyVisible || list[0].Spec.Copies[0].LockedUntil == nil {
+				t.Fatalf("next listing: %+v, %v", list, err)
+			}
+		})
+	}
+}
+
 // A namespace's listing is kept 60 s, so the console's polls do not read the repositories each time; whether a DataSet
 // exists is asked at every request.
 func TestANamespacesListingIsKeptAMinute(t *testing.T) {

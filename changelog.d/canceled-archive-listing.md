@@ -1,0 +1,1 @@
+- Canceling a recovery-point scan stops outstanding work and leaves the archive cache available for a fresh listing, so other callers see the verified copies.

@@ -234,6 +234,9 @@ func (l *listing) count(ctx context.Context, d repository.DataSet) {
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, readers)
 	for i, b := range runs {
+		if ctx.Err() != nil {
+			break
+		}
 		slots <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-slots }()
@@ -243,6 +246,9 @@ func (l *listing) count(ctx context.Context, d repository.DataSet) {
 		})
 	}
 	wg.Wait()
+	if ctx.Err() != nil {
+		return
+	}
 	for _, m := range manifests {
 		if m == nil {
 			l.sizes.Uncounted(d)
@@ -308,6 +314,9 @@ func (p *Points) scan(ctx context.Context, prefix string, want func(repository.B
 		for i, b := range copies {
 			if b.Dir != "" {
 				listings[i].count(ctx, k.d)
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
@@ -317,6 +326,9 @@ func (p *Points) scan(ctx context.Context, prefix string, want func(repository.B
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, readers)
 	for _, copies := range found {
+		if ctx.Err() != nil {
+			break
+		}
 		wg.Add(1)
 		slots <- struct{}{}
 		go func() {
@@ -328,6 +340,10 @@ func (p *Points) scan(ctx context.Context, prefix string, want func(repository.B
 		}()
 	}
 	wg.Wait()
+	// Individual unreadable objects leave a copy unverified. Cancellation invalidates the entire scan.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
 	}
