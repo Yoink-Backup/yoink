@@ -154,6 +154,7 @@ type listProcedure struct {
 		Release []externalStep `json:"release"`
 		Close   []externalStep `json:"close"`
 		Inspect []externalStep `json:"inspect"`
+		Access  []externalStep `json:"access"`
 	} `json:"actions"`
 	ExternalPoints *struct {
 		externalpoints.Mapping
@@ -401,14 +402,16 @@ func (l *Lister) pass(ctx context.Context, policy *unstructured.Unstructured) er
 	if err != nil {
 		return err
 	}
-	// while a copy is not dealt with, the listing watches it: a poll every minute, where the listing shows copies
-	if every > copyWatchEvery {
-		watching, err := l.watching(ctx, policy, spec)
-		if err != nil {
+	// while a copy is not dealt with, the listing watches it: a poll every half minute, where the listing shows
+	// copies, and the procedure's access action reads each copy whose stretch is open in between
+	watching, err := l.watching(ctx, policy, spec)
+	if err != nil {
+		return err
+	}
+	if watching {
+		every = min(every, copyWatchEvery)
+		if err := l.readCopies(ctx, policy, spec); err != nil {
 			return err
-		}
-		if watching {
-			every = copyWatchEvery
 		}
 	}
 	// a poll is due once: the policy's status names the newest poll a Job was started for, which outlives the Job
@@ -427,15 +430,18 @@ func (l *Lister) pass(ctx context.Context, policy *unstructured.Unstructured) er
 	return l.status(ctx, policy, map[string]any{"lastPoll": stamp(slot)})
 }
 
-// recordEnded records each of the policy's list Jobs that ended and is not recorded yet, oldest first, and reports
-// whether one still runs. The judgement of a copy's exposure calls it first, so it reads every listing that ended
-// before it, also one that ended after the lister's last pass.
+// recordEnded records each of the policy's list Jobs and access Jobs that ended and is not recorded yet, in the order
+// they ended, and reports whether a list Job still runs. The judgement of a copy's exposure calls it first, so it reads
+// every listing and reading that ended before it, also one that ended after the lister's last pass.
 func (l *Lister) recordEnded(ctx context.Context, policy *unstructured.Unstructured) (running bool, err error) {
 	jobs, err := l.Kube.BatchV1().Jobs(l.Namespace).List(ctx, metav1.ListOptions{LabelSelector: LabelExternalPolicy + "=" + policy.GetName()})
 	if err != nil {
 		return false, err
 	}
-	slices.SortFunc(jobs.Items, func(a, b batch.Job) int { return a.CreationTimestamp.Compare(b.CreationTimestamp.Time) })
+	todo, err := l.endedAccess(ctx, policy.GetName())
+	if err != nil {
+		return false, err
+	}
 	for i := range jobs.Items {
 		job := &jobs.Items[i]
 		done, ok := jobEnded(job)
@@ -443,10 +449,19 @@ func (l *Lister) recordEnded(ctx context.Context, policy *unstructured.Unstructu
 			running = true
 			continue
 		}
-		if job.Annotations[annotationListRecorded] != "" {
-			continue
+		if job.Annotations[annotationListRecorded] == "" {
+			todo = append(todo, endedJob{job: job, ok: ok})
 		}
-		if err := l.record(ctx, policy, job, ok); err != nil {
+	}
+	slices.SortStableFunc(todo, byEnd)
+	for _, e := range todo {
+		record := l.record
+		if e.access {
+			record = func(ctx context.Context, _ *unstructured.Unstructured, job *batch.Job, ok bool) error {
+				return l.recordAccess(ctx, job, ok)
+			}
+		}
+		if err := record(ctx, policy, e.job, e.ok); err != nil {
 			return running, err
 		}
 	}

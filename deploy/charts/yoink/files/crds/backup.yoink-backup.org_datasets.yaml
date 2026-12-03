@@ -437,6 +437,16 @@ spec:
                       description: DataSetExternalCopy is a copy a restore of an external
                         point made that is not dealt with.
                       properties:
+                        accessUnknown:
+                          description: Why that reading told nothing of the copy,
+                            which counts as exposed; unset for a reading of the copy.
+                          maxLength: 1024
+                          type: string
+                        accessed:
+                          description: When the newest reading of the copy by the
+                            procedure's access action ended.
+                          format: date-time
+                          type: string
                         copyName:
                           description: The name the platform gave the copy.
                           maxLength: 63

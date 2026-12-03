@@ -65,3 +65,13 @@ func externalReport(args []string, stdout io.Writer) error {
 	}
 	return externalpoints.ReportRun(plan, "/work", stdout)
 }
+
+// externalAccessReport ends an access Job: it prints what the access action's files show of the one copy it read,
+// which the coordinator reads from the container's log.
+func externalAccessReport(args []string, stdout io.Writer) error {
+	var plan externalpoints.AccessPlan
+	if err := listPlan(args, "external-access-report", &plan); err != nil {
+		return err
+	}
+	return externalpoints.ReportAccess(plan, "/work", stdout)
+}
