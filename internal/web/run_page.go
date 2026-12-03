@@ -211,6 +211,17 @@ type runPage struct {
 	Stop      *actionButton
 	StopForm  *actionForm
 	UnknownDo string
+	// RawLogs shows the steps' logs as the exact text they store (?logs=raw), not as records and tool output.
+	RawLogs bool
+}
+
+// LogToggle is the page with its steps' logs the other way, at a step.
+func (v runPage) LogToggle(step int) string {
+	query := url.Values{}
+	if !v.RawLogs {
+		query.Set("logs", "raw")
+	}
+	return withQuery(v.Run.Href(), query) + "#step-" + strconv.Itoa(step)
 }
 
 // phaseView is one phase of a run's steps.
@@ -665,7 +676,8 @@ func showRun(page *template.Template, client func(string) (kubernetes.Interface,
 		}
 		namespace, name := r.PathValue("namespace"), r.PathValue("name")
 		query, err := url.ParseQuery(r.URL.RawQuery)
-		if err != nil || !statusview.ValidNamespace(namespace) || len(validation.IsDNS1123Subdomain(name)) != 0 || !onlyOnce(query, "do") {
+		if err != nil || !statusview.ValidNamespace(namespace) || len(validation.IsDNS1123Subdomain(name)) != 0 || !onlyOnce(query, "do", "logs") ||
+			(query.Has("logs") && query.Get("logs") != "raw") {
 			writeError(w, http.StatusBadRequest)
 			return
 		}
@@ -683,7 +695,7 @@ func showRun(page *template.Template, client func(string) (kubernetes.Interface,
 			runError(w, r, page, here.Cluster, err)
 			return
 		}
-		v := runPage{Run: runView{run, here}, Stream: here.streamHref(here.Cluster, namespace)}
+		v := runPage{Run: runView{run, here}, Stream: here.streamHref(here.Cluster, namespace), RawLogs: query.Has("logs")}
 		v.Run.Cluster, v.Run.Namespace, v.Run.Name = here.Cluster, namespace, name
 		code := http.StatusOK
 		switch {

@@ -1,0 +1,56 @@
+[
+  {
+    "name": "a record of the step program",
+    "line": "{\"time\":\"2026-11-30T00:01:02.5Z\",\"level\":\"INFO\",\"msg\":\"native command started\",\"stepDigest\":\"sha256:ab12\",\"phase\":\"verify\",\"step\":2,\"program\":\"psql\",\"argc\":4}",
+    "kind": "record",
+    "time": "2026-11-30T00:01:02.5Z",
+    "level": "INFO",
+    "message": "native command started",
+    "fields": [["stepDigest", "sha256:ab12"], ["phase", "verify"], ["step", "2"], ["program", "psql"], ["argc", "4"]]
+  },
+  {
+    "name": "a record whose field is an object",
+    "line": "{\"time\":\"2026-11-30T00:01:09Z\",\"level\":\"ERROR\",\"msg\":\"native command finished\",\"stepDigest\":\"sha256:ab12\",\"phase\":\"verify\",\"step\":2,\"exit\":{\"code\":1}}",
+    "kind": "record",
+    "time": "2026-11-30T00:01:09Z",
+    "level": "ERROR",
+    "message": "native command finished",
+    "fields": [["stepDigest", "sha256:ab12"], ["phase", "verify"], ["step", "2"], ["exit", "{\"code\":1}"]]
+  },
+  {
+    "name": "a tool's own JSON line, without the step's keys",
+    "line": "{\"time\":\"2026-11-30T00:01:03Z\",\"level\":\"info\",\"msg\":\"connected\"}",
+    "kind": "tool"
+  },
+  {
+    "name": "a tool's JSON line that names a step but no digest",
+    "line": "{\"time\":\"2026-11-30T00:01:03Z\",\"level\":\"INFO\",\"msg\":\"x\",\"phase\":\"verify\",\"step\":2}",
+    "kind": "tool"
+  },
+  {
+    "name": "a record with a time that is no time",
+    "line": "{\"time\":\"soon\",\"level\":\"INFO\",\"msg\":\"x\",\"stepDigest\":\"d\",\"phase\":\"verify\",\"step\":2}",
+    "kind": "tool"
+  },
+  {
+    "name": "plain text keeps its whitespace and markup",
+    "line": "   <b>pg_dump</b>: \t dumped 12 tables & 3 views",
+    "kind": "tool"
+  },
+  {
+    "name": "an empty line is the tool's",
+    "line": "",
+    "kind": "tool"
+  },
+  {
+    "name": "the cut marker",
+    "line": "[… 1048576 bytes cut …]",
+    "kind": "cut",
+    "cut": 1048576
+  },
+  {
+    "name": "a line that only mentions the marker",
+    "line": "see [… 12 bytes cut …] above",
+    "kind": "tool"
+  }
+]

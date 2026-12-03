@@ -501,3 +501,20 @@ button:disabled { cursor: not-allowed; opacity: .55; filter: none; }
 .glance dd small { color: var(--muted); }
 @media (max-width: 859.98px) { .glance dl > div { flex-basis: 40%; } }
 .show-more { font-size: .875rem; color: var(--muted); margin: .5rem 0 0; }
+
+/* A step's log: the step program's records as rows, the tool's output as blocks of its own, a kept log's cut as a
+   divider; the raw text beside it for copy, download and ?logs=raw. */
+.log-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .25rem 0 .5rem; font-size: .875rem; }
+.log-tools button { min-height: 30px; padding: .2rem .6rem; background: var(--surface); color: var(--text); border: 1px solid var(--line); font-weight: 400; }
+.log-view { max-height: 32rem; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.log-record { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .5rem; padding: .35rem .6rem; border-bottom: 1px solid var(--line); font-size: .875rem; }
+.log-time { color: var(--muted); font-size: .8125rem; min-width: 8.5rem; }
+.log-msg { font-weight: 600; }
+.log-field { font-family: var(--mono); font-size: .75rem; background: var(--surface2); border: 1px solid var(--line); border-radius: 4px; padding: 0 .35rem; overflow-wrap: anywhere; }
+.log-key { color: var(--muted); }
+.log-tool { margin: 0; border-bottom: 1px solid var(--line); }
+.log-tool figcaption { font-size: .75rem; font-weight: 600; letter-spacing: .02em; color: var(--muted); padding: .3rem .6rem 0; }
+.log-tool .log-text { margin: 0; border: 0; border-radius: 0; background: var(--surface2); padding: .35rem .6rem .5rem; white-space: pre-wrap; overflow-wrap: anywhere; max-height: none; }
+.log-cut { display: flex; align-items: center; gap: .6rem; padding: .4rem .6rem; color: var(--muted); font-size: .8125rem; border-bottom: 1px solid var(--line); }
+.log-cut::before, .log-cut::after { content: ""; flex: 1; border-top: 2px dashed var(--line); }
+@media (max-width: 859.98px) { .log-time { min-width: 0; } }
