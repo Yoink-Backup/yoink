@@ -1,0 +1,1 @@
+- Data set searches with no matches hide the empty table and its sort buttons. The table returns when filters or live updates reveal a matching row.

@@ -216,7 +216,7 @@ details dl { display: grid; grid-template-columns: minmax(6rem, auto) 1fr; gap: 
 #record-location:not([hidden]) { border-left: 3px solid var(--line); padding: .3rem .7rem; }
 #untiered { border-top: 1px solid var(--line); margin-top: 1.5rem; padding-top: 1rem; }
 .empty { color: var(--muted); margin: 0; }
-#datasets:has(tbody[data-record]) > .empty, #datasets:not(:has(tbody[data-record])) > .table-wrap { display: none; }
+#datasets:has(tbody[data-record]) > .empty, #datasets > .table-wrap:not(:has(tbody[data-record]:not([hidden]))) { display: none; }
 
 .health { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: .75rem; margin-bottom: 1rem; }
 .tile { display: flex; flex-direction: column-reverse; align-items: flex-start; justify-content: flex-end; gap: 0; text-align: left; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-top: 3px solid var(--c, var(--line)); border-radius: 10px; padding: .75rem 1rem; min-height: 0; font-weight: 400; }
