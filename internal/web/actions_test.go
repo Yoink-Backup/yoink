@@ -1,7 +1,9 @@
 package web
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,6 +16,7 @@ import (
 	"k8s.io/client-go/rest"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/archive"
 	"github.com/Yoink-Backup/yoink/internal/statusview"
 )
 
@@ -116,5 +119,26 @@ func TestRestoreFormsSupplyValidNamesForLongDataSets(t *testing.T) {
 		if problems := validation.IsDNS1123Subdomain(name); len(problems) != 0 {
 			t.Errorf("%s form has invalid Restore name %q: %v", kind, name, problems)
 		}
+	}
+}
+
+func BenchmarkSealedPoints(b *testing.B) {
+	for _, size := range []int{1000, 10000} {
+		b.Run(fmt.Sprint(size), func(b *testing.B) {
+			points := make([]archive.RecoveryPoint, size)
+			finished := metav1.Now()
+			for i := range points {
+				points[i].Spec = archive.RecoveryPointSpec{
+					DataSet:  archive.PointDataSet{Name: "db"},
+					ID:       fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(fmt.Sprint(i)))),
+					Finished: &finished,
+				}
+			}
+			for b.Loop() {
+				if got := len(sealedPoints(nil, points, "db", nil)); got != size {
+					b.Fatalf("got %d points, want %d", got, size)
+				}
+			}
+		})
 	}
 }
