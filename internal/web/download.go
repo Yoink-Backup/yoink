@@ -217,16 +217,6 @@ type mcpPoints struct {
 	cluster string
 }
 
-// pointArgs are the arguments every tool of a point's files takes.
-type pointArgs struct {
-	Namespace string `json:"namespace"`
-	DataSet   string `json:"dataSet"`
-	Run       string `json:"run"`
-	Path      string `json:"path"`
-	Offset    int64  `json:"offset"`
-	Length    int64  `json:"length"`
-}
-
 // mcpPointTools are the tools' definitions.
 func mcpPointTools() []mcpObject {
 	point := mcpObject{
@@ -251,12 +241,23 @@ func mcpPointTools() []mcpObject {
 
 // call runs a tool of points' files: its result, or the JSON-RPC error of invalid arguments.
 func (m *mcpPoints) call(ctx context.Context, token, name string, raw map[string]json.RawMessage) (result, rpcError mcpObject) {
-	var args pointArgs
-	encoded, _ := json.Marshal(raw)
-	decoder := json.NewDecoder(strings.NewReader(string(encoded)))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&args); err != nil {
-		return nil, mcpObject{"code": -32602, "message": "Expected namespace, dataSet, run and, to read, path, offset and length"}
+	var args struct {
+		Namespace, DataSet, Run, Path string
+		Offset, Length                int64
+	}
+	args.Length = mcpReadLimit
+	fields := map[string]any{"namespace": &args.Namespace, "dataSet": &args.DataSet, "run": &args.Run}
+	if name == "read_point_file" {
+		fields["path"], fields["offset"], fields["length"] = &args.Path, &args.Offset, &args.Length
+	}
+	for key, value := range raw {
+		field, ok := fields[key]
+		if !ok {
+			return nil, mcpObject{"code": -32602, "message": fmt.Sprintf("%s has no argument %q", name, key)}
+		}
+		if string(value) == "null" || json.Unmarshal(value, field) != nil {
+			return nil, mcpObject{"code": -32602, "message": fmt.Sprintf("Invalid value for %s", key)}
+		}
 	}
 	_, runErr := repository.RunTime(args.Run)
 	if !statusview.ValidNamespace(args.Namespace) || len(validation.IsDNS1123Subdomain(args.DataSet)) != 0 || runErr != nil {
@@ -266,9 +267,6 @@ func (m *mcpPoints) call(ctx context.Context, token, name string, raw map[string
 		return mcpObject{"isError": true, "content": []mcpObject{{"type": "text", "text": message}}}
 	}
 	if name == "list_point_files" {
-		if args.Path != "" || args.Offset != 0 || args.Length != 0 {
-			return nil, mcpObject{"code": -32602, "message": "list_point_files takes namespace, dataSet and run"}
-		}
 		core, dyn, err := m.clients(token)
 		if err != nil {
 			return failed("The point could not be read with the caller's Kubernetes identity."), nil
@@ -287,11 +285,8 @@ func (m *mcpPoints) call(ctx context.Context, token, name string, raw map[string
 		return mcpObject{"structuredContent": out, "content": []mcpObject{{"type": "text", "text": string(text)}}}, nil
 	}
 	length := args.Length
-	if length == 0 {
-		length = mcpReadLimit
-	}
-	if !strings.HasPrefix(args.Path, archive.FileRoot) || args.Offset < 0 || length < 0 || length > mcpReadLimit {
-		return nil, mcpObject{"code": -32602, "message": fmt.Sprintf("Expected a path /point/<path>, an offset of at least 0 and a length of at most %d bytes", mcpReadLimit)}
+	if !strings.HasPrefix(args.Path, archive.FileRoot) || args.Offset < 0 || length < 1 || length > mcpReadLimit {
+		return nil, mcpObject{"code": -32602, "message": fmt.Sprintf("Expected a path /point/<path>, an offset of at least 0 and a length of at least 1 and at most %d bytes", mcpReadLimit)}
 	}
 	resp, err := m.files.read(ctx, token, args.Namespace, args.DataSet, args.Run, archive.PointDownloadOptions{Path: args.Path, Offset: args.Offset, Length: length})
 	if err != nil {

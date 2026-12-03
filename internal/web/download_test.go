@@ -261,6 +261,27 @@ func TestTheMCPServerReadsAPointsFilesWithTheCallersRight(t *testing.T) {
 	}
 }
 
+// Point tools reject arguments outside their published schemas before contacting the archive API.
+func TestMCPPointFileArguments(t *testing.T) {
+	a := newArchiveAPI()
+	h := testConsole(t, a.serve, false, "")
+	for _, tt := range []struct{ tool, extra string }{
+		{"list_point_files", `"offset":0`},
+		{"list_point_files", `"path":""`},
+		{"list_point_files", `"length":0`},
+		{"read_point_file", `"path":"/point/dump","length":0`},
+		{"read_point_file", `"path":"/point/dump","length":null`},
+		{"read_point_file", `"path":"/point/dump","offset":null`},
+		{"read_point_file", `"Path":"/point/dump"`},
+	} {
+		body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":%q,"arguments":{"namespace":"shop","dataSet":"orders","run":"20261202t210139z",%s}}}`, tt.tool, tt.extra)
+		out := mcpCall(t, h, "dora", body)
+		if rpcError, ok := out["error"].(map[string]any); !ok || rpcError["code"] != float64(-32602) {
+			t.Errorf("%s with %s: expected invalid arguments, got %v", tt.tool, tt.extra, out)
+		}
+	}
+}
+
 // A fleet serves each cluster's MCP server below the cluster's path, with the tools that read (the status and a point's
 // files) and none that starts or stops a run, which stay with a cluster's own console; a file reads with the caller's
 // token from that cluster alone.
