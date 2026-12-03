@@ -1,0 +1,1 @@
+- Replay removes a copied object from its work directory when the copy fails verification, including when the operator keeps the directory for inspection.
