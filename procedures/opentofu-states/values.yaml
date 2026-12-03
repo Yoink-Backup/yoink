@@ -314,9 +314,9 @@ procedureCatalog:
           - bind: targetWriter
             runtimeRef: {kind: ClusterBackupRuntime, name: postgres-17}
             stdin: {artifact: loadScript}
-            exec: [psql, --no-password, --quiet, --set=ON_ERROR_STOP=1, --file=-]
+            exec: [psql, --no-password, --quiet, --set=ON_ERROR_STOP=1, '--dbname=$(target.database)', --file=-]
         verify:
           - bind: targetReader
             runtimeRef: {kind: ClusterBackupRuntime, name: postgres-17}
             stdin: {artifact: verifyScript}
-            exec: [psql, --no-password, --quiet, --set=ON_ERROR_STOP=1, --file=-]
+            exec: [psql, --no-password, --quiet, --set=ON_ERROR_STOP=1, '--dbname=$(target.database)', --file=-]

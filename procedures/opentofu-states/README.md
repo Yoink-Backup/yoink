@@ -20,6 +20,10 @@ point.
 | restore | `psql` runs the load script in the empty target |
 | verify | `psql` runs the verify script, which fails unless the target holds exactly the point's states, each with its SHA-256 |
 
+When replaying a point with an older frozen procedure, set `dbname` in both the writer and reader binding files to
+the intended database. Earlier generations used the connection default in both steps, even when the replay named
+another database with `--value database=...`.
+
 ## Install
 
 1. Install the PostgreSQL procedure (`procedures/postgres/values.yaml`): this procedure restores with its runtime

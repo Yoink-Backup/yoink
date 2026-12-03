@@ -1,0 +1,1 @@
+- OpenTofu state restores now load and verify states in the selected PostgreSQL database when the connection defaults to another database.
