@@ -1,0 +1,1 @@
+- Preserve the target volume name and binding annotations when cluster-state reconciliation updates a PersistentVolumeClaim.
