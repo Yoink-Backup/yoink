@@ -313,11 +313,50 @@ func TestAConnectionSignsInAndReachesTheClusterTheWayKubectlWould(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Core == nil || c.Dyn == nil || c.Meta == nil || c.Now == nil || c.Kubectl != "kubectl --kubeconfig "+path+" --context east-admin" {
+	if c.Core == nil || c.Dyn == nil || c.Meta == nil || c.Now == nil || c.connectionFlags != " --kubeconfig "+path+" --context east-admin" {
 		t.Fatalf("%+v", c)
 	}
 	signedIn.Store(false)
 	if _, err := Cluster(t.Context(), "east", path, ""); err == nil || !strings.Contains(err.Error(), "sign in to cluster east") {
 		t.Fatalf("a refused sign-in: %v", err)
+	}
+}
+
+func TestAFailedRecoverPrintsCommandsForTheSelectedConnection(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"kind":"SelfSubjectReview","apiVersion":"authentication.k8s.io/v1","status":{"userInfo":{"username":"operator"}}}`))
+	}))
+	defer server.Close()
+	// The printed rollback must reach the same cluster even when the kubeconfig's path and context contain spaces.
+	const recoveryContext = "east recovery"
+	recoveryPath := filepath.Join(t.TempDir(), "operator's config.yaml")
+	if err := os.Rename(kubeconfigFor(t, server.URL, recoveryContext), recoveryPath); err != nil {
+		t.Fatal(err)
+	}
+	failed := newRecoverCluster(t, api.Failed, "restore failed")
+	connect := func(ctx context.Context, cluster, path, selected string) (*Connection, error) {
+		env, err := Cluster(ctx, cluster, path, selected)
+		if err == nil {
+			env.Core, env.Dyn = failed.core, failed.dyn
+		}
+		return env, err
+	}
+	var out, errs bytes.Buffer
+	args := append(recoverArgs, "--confirm", "shop/orders", "--kubeconfig", recoveryPath, "--context", recoveryContext)
+	if code := Main(t.Context(), args, &out, &errs, connect); code != ExitFailed {
+		t.Fatalf("exit %d: %s", code, &errs)
+	}
+	flags := " --kubeconfig '" + strings.ReplaceAll(recoveryPath, "'", `'\''`) + "' --context 'east recovery'"
+	for _, prefix := range []string{"kubectl ", "yoink restore "} {
+		var found bool
+		for line := range strings.SplitSeq(errs.String(), "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), prefix) && strings.Contains(line, flags) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%scommand lost the selected connection: %s", prefix, &errs)
+		}
 	}
 }

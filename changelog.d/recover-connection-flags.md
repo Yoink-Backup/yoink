@@ -1,0 +1,1 @@
+- Preserve the selected kubeconfig and context in the rollback and workload restart commands printed after a failed recovery, including names with spaces or quotes.

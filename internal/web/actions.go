@@ -20,6 +20,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/archive"
+	"github.com/Yoink-Backup/yoink/internal/shell"
 	"github.com/Yoink-Backup/yoink/internal/statusview"
 )
 
@@ -171,7 +172,7 @@ type pointChoice struct {
 }
 
 // Shell quotes the point for the command line.
-func (p pointChoice) Shell() string { return shellWord(p.ID) }
+func (p pointChoice) Shell() string { return shell.Word(p.ID) }
 
 // JSON quotes the point for MCP arguments and YAML manifests.
 func (p pointChoice) JSON() string { return jsonText(p.ID) }
@@ -379,7 +380,7 @@ func restoreEquivalents(d dataSetRecord, mode, request, chosen, mcpNote string) 
 	const marker = "\x00"
 	object := map[string]any{"apiVersion": api.Group + "/v1alpha2", "kind": "Restore", "metadata": map[string]any{"name": request},
 		"spec": map[string]any{"mode": mode, "dataSetRef": map[string]any{"name": d.Name}, "recoveryPointRef": map[string]any{"id": marker}, "reason": "<why>"}}
-	cmd := "yoink restore " + d.Namespace + "/" + d.Name + " --cluster " + d.Cluster + " --mode " + mode + " --point " + shellWord(marker) + " --request-name " + request + " --reason '<why>'"
+	cmd := "yoink restore " + d.Namespace + "/" + d.Name + " --cluster " + d.Cluster + " --mode " + mode + " --point " + shell.Word(marker) + " --request-name " + request + " --reason '<why>'"
 	call := mcpCall("request_point_"+mode, map[string]string{"namespace": d.Namespace, "dataSet": d.Name, "point": marker, "requestName": request, "reason": "<why>"})
 	argument := func(tool, command, format, placeholder, value string) equivalent {
 		i := strings.LastIndex(command, placeholder)
@@ -387,7 +388,7 @@ func restoreEquivalents(d dataSetRecord, mode, request, chosen, mcpNote string) 
 	}
 	p := pointChoice{ID: chosen}
 	return []equivalent{
-		argument("Command line", cmd, "shell", shellWord(marker), p.Shell()),
+		argument("Command line", cmd, "shell", shell.Word(marker), p.Shell()),
 		argument("kubectl", kubectlCreate(d.Place, d.Namespace, object), "json", jsonText(marker), p.JSON()),
 		argument("MCP ("+mcpNote+")", call, "json", jsonText(marker), p.JSON()),
 	}
@@ -449,17 +450,6 @@ func runStop(v runPage, right actionRight, prefix, cancel string) *actionForm {
 
 // pointID is a recovery point's ID: the SHA-256 of its manifest.
 var pointID = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-
-// plainShellWord matches words that need no shell quoting.
-var plainShellWord = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
-
-// shellWord is a value as one word of a shell command: as it is when it is plain, in single quotes otherwise.
-func shellWord(value string) string {
-	if plainShellWord.MatchString(value) || pointID.MatchString(value) {
-		return value
-	}
-	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
-}
 
 // jsonText is a value as JSON, which YAML reads too, with a placeholder such as <why> left readable.
 func jsonText(value any) string {
