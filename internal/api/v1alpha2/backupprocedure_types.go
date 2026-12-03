@@ -85,6 +85,8 @@ type ClusterBackupProcedureList struct {
 // +kubebuilder:validation:XValidation:rule=`!has(self.externalPoints) || !has(self.externalPoints.copies) || self.actions.list.exists(s, s.stdout.file == '/work/' + self.externalPoints.copies.from)`,message=`externalPoints.copies reads a file that a list step writes.`
 // +kubebuilder:validation:XValidation:rule=`(has(self.points) && self.points == 'External') || !has(self.actions.restore) || self.actions.restore.all(s, !has(s.forEach))`,message=`Only a restore step of External points runs for each item of a list.`
 // +kubebuilder:validation:XValidation:rule=`(has(self.points) && self.points == 'External') || ((!has(self.actions.restore) || self.actions.restore.all(s, !has(s.files))) && (!has(self.actions.verify) || self.actions.verify.all(s, !has(s.files))))`,message=`Only a restore or verify step of External points writes files of the copy's outputs.`
+// +kubebuilder:validation:XValidation:rule=`has(self.actions.access) == (has(self.externalPoints) && has(self.externalPoints.copies) && has(self.externalPoints.copies.access)) && (!has(self.actions.access) || (self.actions.access[0].exec.exists(a, a.contains('$(copy.id)')) && self.actions.access.exists(s, s.stdout.file == '/work/' + self.externalPoints.copies.access.from) && (!has(self.externalPoints.copies.access.restricted) || !has(self.externalPoints.copies.access.restricted.from) || self.actions.access.exists(s, s.stdout.file == '/work/' + self.externalPoints.copies.access.restricted.from)) && self.actions.access.map(s, has(s.env) ? s.exec + s.env.map(k, s.env[k]) : s.exec).all(values, values.all(v, !v.contains('$(run.') && !v.contains('$(point.')))))`,message=`An access action comes with externalPoints.copies.access and only with it: its first step reads the copy by $(copy.id), its steps write the files copies.access reads, and none names a run secret or the point.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.actions.restore) || !self.actions.restore.exists(s, has(s.restricts) && s.restricts) || has(self.actions.access)`,message=`A restore step that restricts the copy (restricts) needs the access action, with which the coordinator reads the copy right after it.`
 // +kubebuilder:validation:XValidation:rule=`(has(self.points) ? self.points : 'Sealed') == (has(oldSelf.points) ? oldSelf.points : 'Sealed')`,message=`A procedure's points stay Sealed or External: declare another procedure instead.`
 type BackupProcedureSpec struct {
 	// +required
@@ -337,6 +339,32 @@ type ProcedureExternalPointsCopies struct {
 	// one without a list there is not. The coordinator lists the copies every minute while one is not dealt with.
 	// +optional
 	Restricted *ProcedureExternalPointsListedRestriction `json:"restricted,omitempty"`
+	// Where the access action's files show one copy: the object it read by the copy's ID, whether that object is
+	// public and its access list. Required with the access action and only with it.
+	// +optional
+	Access *ProcedureExternalPointsCopyAccess `json:"access,omitempty"`
+}
+
+// ProcedureExternalPointsCopyAccess is where the access action's files show the one copy it read. A reading counts
+// only when the object it shows has the copy's ID and was made under the copy's name; any other, and a reading that
+// fails, leaves the copy's exposure unknown, which counts as exposed.
+type ProcedureExternalPointsCopyAccess struct {
+	// The file an access step writes, which holds the object read by the copy's ID.
+	// +required
+	From ExternalPointsFile `json:"from,omitempty"`
+	// The object's ID at its maker's, which must be the copy's ID.
+	// +required
+	ID ExternalPointsPath `json:"id,omitempty"`
+	// The name the object was made under, which must be the copy's name.
+	// +required
+	Name ExternalPointsPath `json:"name,omitempty"`
+	// Holds while the copy is reachable from outside its private network. Without it the copy counts as public.
+	// +optional
+	Public *ProcedureExternalPointsCondition `json:"public,omitempty"`
+	// Where an access step's file holds the copy's access list: a public copy whose every rule admits only the
+	// policy's copyAccess.allowedAddresses is restricted; one with a missing, empty or unreadable list is not.
+	// +optional
+	Restricted *ProcedureExternalPointsRestriction `json:"restricted,omitempty"`
 }
 
 // ProcedureExternalPointsListedRestriction is where a list step's file holds the access list of each listed copy.
@@ -489,6 +517,17 @@ type BackupProcedureReplace struct {
 // ---
 // ProcedureActions is a part of the BackupProcedure schema.
 type ProcedureActions struct {
+	// Reads one copy a restore of an external point made, for a procedure of External points whose listing shows
+	// copies: the coordinator's own check of the copy's access between listings. Its steps run in the platform's
+	// namespace for external points with the policy's list credential, read the copy by $(copy.id), and may name
+	// $(copy.name) and the policy's $(source.<name>); they see no point, store or run secret. The coordinator runs it
+	// every 10 seconds while the listing or an earlier reading has shown the copy exposed or could not tell, and
+	// right after a restore step that restricts the copy (restricts). externalPoints.copies.access reads its files.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=4
+	// +listType=atomic
+	// +optional
+	Access []ProcedureAccessStep `json:"access,omitempty"`
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +listType=atomic
@@ -657,6 +696,35 @@ type ProcedureInspectStep struct {
 	// +optional
 	RuntimeRef *ProcedureStepRuntimeRef `json:"runtimeRef,omitempty"`
 	// The file of /work the standard output becomes: the file externalPoints.copy.inspect reads.
+	// +required
+	Stdout ProcedureListStepStdout `json:"stdout"`
+	// Directories the tool writes besides /work and /tmp, each an empty directory of its own for the step's run.
+	// +kubebuilder:validation:MaxItems=8
+	// +listType=set
+	// +optional
+	WritablePaths []ProcedureStepWritablePath `json:"writablePaths,omitempty"`
+}
+
+// ProcedureAccessStep is one step of the access action: a command of the tool's own image that reads the copy.
+type ProcedureAccessStep struct {
+	// The step's environment beside the policy's list credential. A value may name $(source.<name>).
+	// +kubebuilder:validation:MaxProperties=64
+	// +optional
+	Env map[string]StringUpTo8192 `json:"env,omitempty"`
+	// Argument vector; one argument of the action's first step names $(copy.id).
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=256
+	// +kubebuilder:validation:XValidation:rule=`size(self[0]) > 0 && !self[0].contains('$(')`,message=`A command requires a literal executable name.`
+	// +required
+	Exec []StringUpTo8192 `json:"exec,omitempty"`
+	// The container's size: limits of cpu and memory, both required, and optional requests within them. Without it,
+	// the coordinator's defaults apply.
+	// +optional
+	Resources *ProcedureStepResources `json:"resources,omitempty"`
+	// The runtime whose image the step runs in; the procedure's when unset.
+	// +optional
+	RuntimeRef *ProcedureStepRuntimeRef `json:"runtimeRef,omitempty"`
+	// The file of /work the standard output becomes.
 	// +required
 	Stdout ProcedureListStepStdout `json:"stdout"`
 	// Directories the tool writes besides /work and /tmp, each an empty directory of its own for the step's run.
@@ -998,6 +1066,12 @@ type PrepareStepOutputsValue struct {
 // +kubebuilder:validation:XValidation:rule=`!has(self.seedFromImage) || (has(self.writablePaths) && self.seedFromImage.all(p, p in self.writablePaths))`,message=`A seeded directory is one of the step's writable paths.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.forEach) || !has(self.stdout)`,message=`A step for each item of a list writes no file.`
 type ProcedureRestoreStep struct {
+	// For a procedure of External points with an access action: the step restricts the copy's access list to the
+	// policy's allowed addresses. Once it succeeded, the restore holds for 30 seconds before its next step, and the
+	// coordinator reads the copy with the access action meanwhile, while the copy is still stable at its maker's; the
+	// restore goes on after the hold whatever that reading shows.
+	// +optional
+	Restricts bool `json:"restricts,omitempty"`
 	// For a procedure of External points, runs the step once per item of a list an earlier restore step wrote, with
 	// the item's fields as $(each.<as>.<path>): none for an empty list, and the first failure ends the step, within the
 	// step's own time.

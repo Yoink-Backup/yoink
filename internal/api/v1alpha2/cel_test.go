@@ -700,3 +700,69 @@ spec:
 		})
 	}
 }
+
+// The access action comes with externalPoints.copies.access and only with it: it reads the copy by $(copy.id), writes
+// the files the mapping reads and names no run secret or point; a restore step that restricts the copy needs it.
+func TestAProceduresAccessActionReadsOneCopy(t *testing.T) {
+	v, s := validator(t, "backup.yoink-backup.org_clusterbackupprocedures.yaml")
+	const spec = `
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ClusterBackupProcedure
+metadata: {name: snapshots}
+spec:
+  subjectTypes: [{apiVersion: example.com/v1, kind: Database}]
+  runtimeRef: {kind: ClusterBackupRuntime, name: provider-cli}
+  points: External
+  externalPoints:
+    points: {from: snapshots.json, id: id, resource: instance_id, createdAt: created_at}
+    copy:
+      from: copy.json
+      id: id
+      name: name
+      inspect: {from: inspected.json, id: id, name: name}
+    copies:
+      from: instances.json
+      id: id
+      name: name
+      access: {from: instance.json, id: id, name: name, public: {items: endpoints, path: private_network, absent: true}, restricted: {from: acl.json, address: ip}}
+  actions:
+    list:
+      - {exec: [cli, snapshot, list], stdout: {file: /work/snapshots.json}}
+      - {exec: [cli, instance, list], stdout: {file: /work/instances.json}}
+    restore:
+      - {exec: [cli, snapshot, restore, "$(point.id)", "name=$(copy.name)"], stdout: {file: /work/copy.json}}
+      - {exec: [cli, acl, set, "$(copy.id)"], restricts: true}
+    release: [{exec: [cli, instance, delete, "$(copy.id)"]}]
+    inspect: [{exec: [cli, instance, get, "$(copy.id)"], stdout: {file: /work/inspected.json}}]
+    access:
+      - {exec: [cli, instance, get, "$(copy.id)", "region=$(source.region)"], stdout: {file: /work/instance.json}}
+      - {exec: [cli, acl, list, "$(copy.id)"], stdout: {file: /work/acl.json}}
+`
+	const access = `    access:
+      - {exec: [cli, instance, get, "$(copy.id)", "region=$(source.region)"], stdout: {file: /work/instance.json}}
+      - {exec: [cli, acl, list, "$(copy.id)"], stdout: {file: /work/acl.json}}
+`
+	const mapping = `      access: {from: instance.json, id: id, name: name, public: {items: endpoints, path: private_network, absent: true}, restricted: {from: acl.json, address: ip}}
+`
+	for name, c := range map[string]struct{ doc, refused string }{
+		"an access action that reads the copy": {spec, ""},
+		"an access action without its mapping": {strings.Replace(spec, mapping, "", 1), "comes with externalPoints.copies.access"},
+		"a mapping without the access action":  {strings.Replace(strings.Replace(spec, access, "", 1), ", restricts: true", "", 1), "comes with externalPoints.copies.access"},
+		"an access that names no copy":         {strings.Replace(spec, `get, "$(copy.id)", "region`, `get, "region`, 1), "comes with externalPoints.copies.access"},
+		"an access of another file":            {strings.Replace(spec, "/work/instance.json", "/work/other.json", 1), "comes with externalPoints.copies.access"},
+		"an access list no step writes":        {strings.Replace(spec, "/work/acl.json", "/work/other.json", 1), "comes with externalPoints.copies.access"},
+		"an access that reads a run secret":    {strings.Replace(spec, `"region=$(source.region)"`, `"$(run.password)"`, 1), "comes with externalPoints.copies.access"},
+		"an access that reads the point":       {strings.Replace(spec, `"region=$(source.region)"`, `"$(point.id)"`, 1), "comes with externalPoints.copies.access"},
+		"a restricting step without access":    {strings.Replace(strings.Replace(spec, access, "", 1), mapping, "", 1), "needs the access action"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := validate(t, v, s, c.doc)
+			if c.refused == "" && got != "" {
+				t.Fatalf("refused: %s", got)
+			}
+			if c.refused != "" && !strings.Contains(got, c.refused) {
+				t.Fatalf("got %q, want %q", got, c.refused)
+			}
+		})
+	}
+}

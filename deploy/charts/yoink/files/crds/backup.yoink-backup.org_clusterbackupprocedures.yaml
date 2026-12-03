@@ -40,6 +40,136 @@ spec:
             properties:
               actions:
                 properties:
+                  access:
+                    description: |-
+                      Reads one copy a restore of an external point made, for a procedure of External points whose listing shows
+                      copies: the coordinator's own check of the copy's access between listings. Its steps run in the platform's
+                      namespace for external points with the policy's list credential, read the copy by $(copy.id), and may name
+                      $(copy.name) and the policy's $(source.<name>); they see no point, store or run secret. The coordinator runs it
+                      every 10 seconds while the listing or an earlier reading has shown the copy exposed or could not tell, and
+                      right after a restore step that restricts the copy (restricts). externalPoints.copies.access reads its files.
+                    items:
+                      description: 'ProcedureAccessStep is one step of the access
+                        action: a command of the tool''s own image that reads the
+                        copy.'
+                      properties:
+                        env:
+                          additionalProperties:
+                            maxLength: 8192
+                            type: string
+                          description: The step's environment beside the policy's
+                            list credential. A value may name $(source.<name>).
+                          maxProperties: 64
+                          type: object
+                        exec:
+                          description: Argument vector; one argument of the action's
+                            first step names $(copy.id).
+                          items:
+                            maxLength: 8192
+                            type: string
+                          maxItems: 256
+                          minItems: 1
+                          type: array
+                          x-kubernetes-validations:
+                          - message: A command requires a literal executable name.
+                            rule: size(self[0]) > 0 && !self[0].contains('$(')
+                        resources:
+                          description: |-
+                            The container's size: limits of cpu and memory, both required, and optional requests within them. Without it,
+                            the coordinator's defaults apply.
+                          properties:
+                            limits:
+                              properties:
+                                cpu:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                                memory:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                              required:
+                              - cpu
+                              - memory
+                              type: object
+                            requests:
+                              properties:
+                                cpu:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                                memory:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                              type: object
+                          required:
+                          - limits
+                          type: object
+                          x-kubernetes-validations:
+                          - message: The limits of cpu and memory are positive quantities.
+                            rule: isQuantity(self.limits.cpu) && isQuantity(self.limits.memory)
+                              && quantity(self.limits.cpu).isGreaterThan(quantity('0'))
+                              && quantity(self.limits.memory).isGreaterThan(quantity('0'))
+                          - message: A request is a quantity no larger than its limit.
+                            rule: '!has(self.requests) || ((!has(self.requests.cpu)
+                              || (isQuantity(self.requests.cpu) && isQuantity(self.limits.cpu)
+                              && quantity(self.requests.cpu).compareTo(quantity(self.limits.cpu))
+                              <= 0)) && (!has(self.requests.memory) || (isQuantity(self.requests.memory)
+                              && isQuantity(self.limits.memory) && quantity(self.requests.memory).compareTo(quantity(self.limits.memory))
+                              <= 0)))'
+                        runtimeRef:
+                          description: The runtime whose image the step runs in; the
+                            procedure's when unset.
+                          properties:
+                            kind:
+                              enum:
+                              - BackupRuntime
+                              - ClusterBackupRuntime
+                              type: string
+                            name:
+                              maxLength: 253
+                              minLength: 1
+                              type: string
+                          required:
+                          - kind
+                          - name
+                          type: object
+                        stdout:
+                          description: The file of /work the standard output becomes.
+                          properties:
+                            file:
+                              maxLength: 512
+                              pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                              type: string
+                          required:
+                          - file
+                          type: object
+                        writablePaths:
+                          description: Directories the tool writes besides /work and
+                            /tmp, each an empty directory of its own for the step's
+                            run.
+                          items:
+                            maxLength: 512
+                            pattern: ^(/(\.[-_A-Za-z0-9][-._A-Za-z0-9]*|\.\.[-._A-Za-z0-9]+|[-_A-Za-z0-9][-._A-Za-z0-9]*))+$
+                            type: string
+                            x-kubernetes-validations:
+                            - message: A writable path is a directory of its own,
+                                outside the step runner's directories.
+                              rule: '![''/point'', ''/work'', ''/tmp'', ''/tools'',
+                                ''/yoink'', ''/run/yoink'', ''/bindings''].exists(r,
+                                self == r || self.startsWith(r + ''/''))'
+                          maxItems: 8
+                          type: array
+                          x-kubernetes-list-type: set
+                      required:
+                      - exec
+                      - stdout
+                      type: object
+                    maxItems: 4
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: atomic
                   capture:
                     items:
                       properties:
@@ -1944,6 +2074,13 @@ spec:
                               <= 0)) && (!has(self.requests.memory) || (isQuantity(self.requests.memory)
                               && isQuantity(self.limits.memory) && quantity(self.requests.memory).compareTo(quantity(self.limits.memory))
                               <= 0)))'
+                        restricts:
+                          description: |-
+                            For a procedure of External points with an access action: the step restricts the copy's access list to the
+                            policy's allowed addresses. Once it succeeded, the restore holds for 30 seconds before its next step, and the
+                            coordinator reads the copy with the access action meanwhile, while the copy is still stable at its maker's; the
+                            restore goes on after the hold whatever that reading shows.
+                          type: boolean
                         runtimeRef:
                           properties:
                             kind:
@@ -2434,6 +2571,91 @@ spec:
                       ended without reporting it: it looks for the name it gave the copy. Without it such a copy cannot be found, and
                       the data set warns until a person confirms that it is gone.
                     properties:
+                      access:
+                        description: |-
+                          Where the access action's files show one copy: the object it read by the copy's ID, whether that object is
+                          public and its access list. Required with the access action and only with it.
+                        properties:
+                          from:
+                            description: The file an access step writes, which holds
+                              the object read by the copy's ID.
+                            maxLength: 506
+                            pattern: ^([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                            type: string
+                          id:
+                            description: The object's ID at its maker's, which must
+                              be the copy's ID.
+                            maxLength: 253
+                            pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                            type: string
+                          name:
+                            description: The name the object was made under, which
+                              must be the copy's name.
+                            maxLength: 253
+                            pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                            type: string
+                          public:
+                            description: Holds while the copy is reachable from outside
+                              its private network. Without it the copy counts as public.
+                            properties:
+                              absent:
+                                description: |-
+                                  Holds for an item that has no value at path instead, such as an endpoint without a private network: an item a
+                                  tool shows otherwise than expected then counts, for a public condition, as public.
+                                type: boolean
+                              equals:
+                                maxLength: 253
+                                type: string
+                              items:
+                                description: The list whose items are looked at; the
+                                  document itself when unset.
+                                maxLength: 253
+                                pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                                type: string
+                              path:
+                                description: |-
+                                  ExternalPointsPath is where a field stands within one item of the tool's JSON: keys joined by dots. A key that is a
+                                  number names the item at that position of a list, counted from 0.
+                                maxLength: 253
+                                pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                                type: string
+                            required:
+                            - path
+                            type: object
+                            x-kubernetes-validations:
+                            - message: A condition that holds for an absent field
+                                names no value.
+                              rule: '!(has(self.absent) && self.absent) || !has(self.equals)'
+                          restricted:
+                            description: |-
+                              Where an access step's file holds the copy's access list: a public copy whose every rule admits only the
+                              policy's copyAccess.allowedAddresses is restricted; one with a missing, empty or unreadable list is not.
+                            properties:
+                              address:
+                                description: Where a rule holds the address or CIDR
+                                  it admits.
+                                maxLength: 253
+                                pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                                type: string
+                              from:
+                                description: The file; the state's when unset.
+                                maxLength: 506
+                                pattern: ^([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                                type: string
+                              items:
+                                description: The list of rules within the file's document;
+                                  the document itself, a list, when unset.
+                                maxLength: 253
+                                pattern: ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$
+                                type: string
+                            required:
+                            - address
+                            type: object
+                        required:
+                        - from
+                        - id
+                        - name
+                        type: object
                       from:
                         description: The file a list step writes.
                         maxLength: 506
@@ -3224,6 +3446,23 @@ spec:
               rule: (has(self.points) && self.points == 'External') || ((!has(self.actions.restore)
                 || self.actions.restore.all(s, !has(s.files))) && (!has(self.actions.verify)
                 || self.actions.verify.all(s, !has(s.files))))
+            - message: 'An access action comes with externalPoints.copies.access and
+                only with it: its first step reads the copy by $(copy.id), its steps
+                write the files copies.access reads, and none names a run secret or
+                the point.'
+              rule: 'has(self.actions.access) == (has(self.externalPoints) && has(self.externalPoints.copies)
+                && has(self.externalPoints.copies.access)) && (!has(self.actions.access)
+                || (self.actions.access[0].exec.exists(a, a.contains(''$(copy.id)''))
+                && self.actions.access.exists(s, s.stdout.file == ''/work/'' + self.externalPoints.copies.access.from)
+                && (!has(self.externalPoints.copies.access.restricted) || !has(self.externalPoints.copies.access.restricted.from)
+                || self.actions.access.exists(s, s.stdout.file == ''/work/'' + self.externalPoints.copies.access.restricted.from))
+                && self.actions.access.map(s, has(s.env) ? s.exec + s.env.map(k, s.env[k])
+                : s.exec).all(values, values.all(v, !v.contains(''$(run.'') && !v.contains(''$(point.'')))))'
+            - message: A restore step that restricts the copy (restricts) needs the
+                access action, with which the coordinator reads the copy right after
+                it.
+              rule: '!has(self.actions.restore) || !self.actions.restore.exists(s,
+                has(s.restricts) && s.restricts) || has(self.actions.access)'
             - message: 'A procedure''s points stay Sealed or External: declare another
                 procedure instead.'
               rule: '(has(self.points) ? self.points : ''Sealed'') == (has(oldSelf.points)
