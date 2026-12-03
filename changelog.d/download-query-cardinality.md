@@ -1,0 +1,1 @@
+- Download links with repeated file paths or range parameters now return a bad request before any archive data is read.

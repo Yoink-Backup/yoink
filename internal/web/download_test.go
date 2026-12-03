@@ -235,6 +235,21 @@ func TestTheConsoleRefusesADownloadTheClusterRefuses(t *testing.T) {
 	}
 }
 
+func TestConsoleDownloadRejectsRepeatedPaths(t *testing.T) {
+	a := newArchiveAPI()
+	srv := httptest.NewServer(testConsole(t, a.serve, false, ""))
+	t.Cleanup(srv.Close)
+	base := "/clusters/cell/namespaces/shop/datasets/orders/points/20261202t210139z/download"
+	for _, query := range []string{"path=&path=/point/dump", "path=/point/dump&path="} {
+		if resp, _, _ := get(t, srv, base+"?"+query, "dora"); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s returned HTTP %d", query, resp.StatusCode)
+		}
+	}
+	if len(a.asked) != 0 {
+		t.Errorf("archive received %d ambiguous requests", len(a.asked))
+	}
+}
+
 func mcpCall(t *testing.T, h http.Handler, token, body string) map[string]any {
 	t.Helper()
 	r := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
