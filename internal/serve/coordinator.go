@@ -140,7 +140,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	subjectNotReady := reg.New("yoink_backup_subject_not_ready", "gauge",
 		"1 for a DataSet whose subject has never been Ready and whose first slot waits for it (state Waiting) or whose newest finished scheduled Backup ended SubjectNotReady (state Ended).")
 	scheduler := &coordinator.Scheduler{Platform: platform, Now: time.Now, Log: log, Events: recorder, Refused: refused, UnknownTier: unknownTier,
-		Subjects: registrations.StoreResource, SubjectNotReady: subjectNotReady}
+		Subjects: registrations.StoreResource, SubjectNotReady: subjectNotReady, HoldNamespace: *journal}
 	// the data sets' sizes and the storage quotas, from the age reader's measurements: evaluated before the runs are
 	// scheduled, so a quota that refuses is known when the first slot of a new leader comes
 	first := extraPass{"storage quotas", func(context.Context) error { return nil }}

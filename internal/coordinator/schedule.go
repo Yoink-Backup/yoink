@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -26,12 +27,19 @@ import (
 )
 
 // Tiers are the admin's BackupTiers; DataSets v1alpha2 are the registrations the scheduler serves; Namespaces are read
-// for their hold.
+// for their hold, and ConfigMaps for the restore hold's parameter object.
 var (
 	Tiers      = api.BackupTiers
 	BoundSets  = api.DataSets
 	Namespaces = schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}
+	ConfigMaps = schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}
 )
+
+// RestoreHold is the parameter object of the chart's restore hold (switchover.holdNamespaces,
+// files/policies/restore-hold.yaml), a ConfigMap of the platform's namespace: its key namespaces lists the namespaces
+// whose writers wait for a switchover's data step. The scheduler holds those namespaces as it holds one labelled
+// LabelHold, so no scheduled run's Pods meet the hold.
+const RestoreHold = "yoink-restore-hold"
 
 // LabelHold on a Namespace holds it: the scheduler starts no Backup and no restore test of its DataSets, and records
 // why on each (class NamespaceHeld). Whatever holds the namespace's writers sets it, such as a restore whose data step
@@ -48,6 +56,8 @@ type Scheduler struct {
 	Log      *slog.Logger
 	// Events reports a waiting and a skipped slot on the DataSet; nil reports none.
 	Events record.EventRecorder
+	// HoldNamespace is the namespace of the restore hold's ConfigMap RestoreHold, the platform's own; "" reads none.
+	HoldNamespace string
 	// Refused serves yoink_restore_test_refused: 1 for each DataSet whose scheduled restore test the cluster refused
 	// in the last pass (labels namespace and data_set), for its alert; nil serves none.
 	Refused *metrics.Family
@@ -337,13 +347,22 @@ type endedRun struct {
 	phase string
 }
 
-// holds returns, for one pass, why a namespace is held ("" when it is not), reading each namespace once: the annotation
-// LabelHold of a namespace labelled LabelHold, or a default. A namespace that does not exist holds nothing.
+// holds returns, for one pass, why a namespace is held ("" when it is not), reading each namespace once and the restore
+// hold once: the annotation LabelHold of a namespace labelled LabelHold, or a default; or the restore hold that lists
+// it. A namespace that does not exist holds nothing, and neither does a restore hold that does not exist.
 func (s *Scheduler) holds() func(context.Context, string) (string, error) {
 	seen := map[string]string{}
+	var restoreHold map[string]bool
 	return func(ctx context.Context, namespace string) (string, error) {
 		if why, ok := seen[namespace]; ok {
 			return why, nil
+		}
+		if restoreHold == nil {
+			held, err := s.restoreHeld(ctx)
+			if err != nil {
+				return "", err
+			}
+			restoreHold = held
 		}
 		ns, err := s.Platform.Resource(Namespaces).Get(ctx, namespace, metav1.GetOptions{})
 		why := ""
@@ -358,9 +377,35 @@ func (s *Scheduler) holds() func(context.Context, string) (string, error) {
 			}
 			why = "namespace " + namespace + " is held: " + why
 		}
+		if why == "" && restoreHold[namespace] {
+			why = "namespace " + namespace + " is held: the restore hold (ConfigMap " + s.HoldNamespace + "/" + RestoreHold +
+				") holds its writers until a switchover's data step restored its stores"
+		}
 		seen[namespace] = why
 		return why, nil
 	}
+}
+
+// restoreHeld is the set of namespaces the restore hold lists, empty (not nil) when it holds none.
+func (s *Scheduler) restoreHeld(ctx context.Context) (map[string]bool, error) {
+	held := map[string]bool{}
+	if s.HoldNamespace == "" {
+		return held, nil
+	}
+	cm, err := s.Platform.Resource(ConfigMaps).Namespace(s.HoldNamespace).Get(ctx, RestoreHold, metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+		return held, nil
+	case err != nil:
+		return nil, fmt.Errorf("the restore hold %s/%s: %w", s.HoldNamespace, RestoreHold, err)
+	}
+	listed, _, _ := unstructured.NestedString(cm.Object, "data", "namespaces")
+	for _, n := range strings.Split(listed, ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			held[n] = true
+		}
+	}
+	return held, nil
 }
 
 // nextTest is the restore test due next among a tier's rules that the scheduler runs: a "latest" rule, once the
