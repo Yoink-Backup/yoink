@@ -1087,7 +1087,11 @@ def test_a_fresh_restore_transforms_what_it_carries_stamps_it_and_reports_each_c
     store.objects["", "secrets", "app", "db"]["metadata"]["annotations"] = {
         "kubectl.kubernetes.io/last-applied-configuration": "{}"
     }
-    store.objects["", "secrets", "app", "db"]["data"] = {"endpoint": "aHR0cHM6Ly9vbGQuZXhhbXBsZS5jb20=", "password": "c2VjcmV0"}
+    store.objects["", "secrets", "app", "db"]["data"] = {
+        "endpoint": "aHR0cHM6Ly9vbGQuZXhhbXBsZS5jb20=",
+        "password": "c2VjcmV0",
+        "keystore": "//8=",
+    }
     archive = capture(url)
     document = fresh_document(
         transforms=[
@@ -1096,6 +1100,7 @@ def test_a_fresh_restore_transforms_what_it_carries_stamps_it_and_reports_each_c
                 "dropAnnotations": ["kubectl.kubernetes.io/last-applied-configuration"],
                 "dropLabels": ["absent"],
             },
+            {"match": {"name": "db"}, "patch": [{"op": "add", "path": "/metadata/annotations", "value": {"restored": "yes"}}]},
             {"match": {"namespace": "app"}, "namespace": "moved"},
             {
                 "match": {"resource": "core/secrets", "name": "db"},
@@ -1115,6 +1120,7 @@ def test_a_fresh_restore_transforms_what_it_carries_stamps_it_and_reports_each_c
     dry = classify(archive, *args)
     want = [
         "annotation kubectl.kubernetes.io/last-applied-configuration dropped",
+        "add /metadata/annotations",
         "namespace app to moved",
         "replace /data/endpoint",
         "patch skipped: test /data/password failed",
@@ -1127,8 +1133,8 @@ def test_a_fresh_restore_transforms_what_it_carries_stamps_it_and_reports_each_c
         # the namespace the objects moved to is the one they came from under its new name
         assert report["created"] == ["core/namespaces moved", "core/secrets moved/db"]
         secret = tstore.objects["", "secrets", "moved", "db"]
-        assert secret["data"] == {"endpoint": "aHR0cHM6Ly9uZXcuZXhhbXBsZS5jb20=", "password": "c2VjcmV0"}
-        assert "annotations" not in secret["metadata"]
+        assert secret["data"] == {"endpoint": "aHR0cHM6Ly9uZXcuZXhhbXBsZS5jb20=", "password": "c2VjcmV0", "keystore": "//8="}
+        assert secret["metadata"]["annotations"] == {"restored": "yes"}
         assert secret["metadata"]["labels"] == {"yoink-backup.org/switchover": "sw-1"}
         assert ("", "secrets", "app", "db") not in tstore.objects
         assert tstore.objects["", "namespaces", "", "moved"]["metadata"]["labels"] == {
@@ -1144,6 +1150,20 @@ def test_a_fresh_restore_transforms_what_it_carries_stamps_it_and_reports_each_c
             io.BytesIO(),
             {"KUBE_TOKEN": TOKEN},
         )
+
+
+def test_whole_secret_data_patches_create_compare_replace_and_remove_the_map() -> None:
+    obj: dict[str, Any] = {}
+    add = {"op": "add", "path": "/data", "value": {"message": "héllo"}}
+    check = {"op": "test", "path": "/data", "value": {"message": "héllo"}}
+    replace = {"op": "replace", "path": "/data", "value": {"next": "world"}}
+    remove = {"op": "remove", "path": "/data"}
+    cs.apply_patch(obj, [add], set(), secret=True)
+    assert obj["data"] == {"message": "aMOpbGxv"}
+    cs.apply_patch(obj, [check, replace], set(), secret=True)
+    assert obj["data"] == {"next": "d29ybGQ="}
+    cs.apply_patch(obj, [remove], set(), secret=True)
+    assert "data" not in obj
 
 
 def test_a_transform_that_cannot_apply_fails_its_object_and_on_existing_fail_refuses_what_exists(
