@@ -8,16 +8,19 @@ Usage: pytest tests/test_opentofu_states.py"""
 from __future__ import annotations
 
 import base64
+import contextlib
+import hashlib
 import importlib.util
 import io
 import json
+import re
 import sys
 import tarfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import pytest
 
@@ -232,3 +235,275 @@ def test_the_commands_check_their_arguments() -> None:
     for args in ([], ["push"], ["capture"], ["capture", "--url", "http://gitlab"], ["load-sql", "states.tar"]):
         with pytest.raises(SystemExit):
             states.main(args, stdin=io.BytesIO(), stdout=io.BytesIO(), environ={"GITLAB_TOKEN": TOKEN})
+
+
+def tfstate(lineage: str, serial: int, value: str = "") -> bytes:
+    return json.dumps({"version": 4, "lineage": lineage, "serial": serial, "outputs": {"value": value}}).encode()
+
+
+def point(point_states: dict[str, bytes]) -> bytes:
+    """A point's archive as capture writes it."""
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w", format=tarfile.PAX_FORMAT) as tar:
+        index = []
+        for name, data in point_states.items():
+            index.append(
+                {
+                    "name": name,
+                    "serial": json.loads(data)["serial"],
+                    "size": len(data),
+                    "sha256": hashlib.sha256(data).hexdigest(),
+                }
+            )
+            info = tarfile.TarInfo(f"states/{states.state_file(name)}")
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+        body = json.dumps({"project": "group/project", "states": index}).encode()
+        info = tarfile.TarInfo("index.json")
+        info.size = len(body)
+        tar.addfile(info, io.BytesIO(body))
+    return out.getvalue()
+
+
+class LiveGitLab:
+    """GitLab's Terraform state API of one project: its states (None: a state that holds no version yet), their locks,
+    and every write it took."""
+
+    def __init__(self) -> None:
+        self.states: dict[str, bytes | None] = {}
+        self.locks: dict[str, str] = {}
+        self.writes: list[tuple[str, str]] = []
+        self.calls: list[str] = []
+        self.failing: set[str] = set()
+        self.url = ""
+
+
+STATE_PATH = re.compile(r"/api/v4/projects/group%2Fproject/terraform/state/([^/?]+)(/lock)?(?:\?ID=([^&]*))?")
+
+
+@pytest.fixture
+def live() -> Iterator[LiveGitLab]:  # noqa: C901 - the fake GitLab's handlers
+    g = LiveGitLab()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_: object) -> None:
+            pass
+
+        def answer(self, status: int, body: bytes = b"") -> None:
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def route(self) -> tuple[str, bool, str | None] | None:
+            g.calls.append(f"{self.command} {self.path}")
+            match = STATE_PATH.fullmatch(self.path)
+            if self.headers.get("Authorization") != f"Bearer {TOKEN}" or match is None:
+                self.answer(401 if match else 404)
+                return None
+            return unquote(match[1]), match[2] is not None, unquote(match[3]) if match[3] is not None else None
+
+        def body(self) -> bytes:
+            return self.rfile.read(int(self.headers.get("Content-Length") or 0))
+
+        def do_GET(self) -> None:
+            if (route := self.route()) is None:
+                return
+            name = route[0]
+            if name not in g.states:
+                self.answer(404)
+                return
+            data = g.states[name]
+            self.answer(204) if data is None else self.answer(200, data)
+
+        def do_POST(self) -> None:
+            if (route := self.route()) is None:
+                return
+            name, lock, lock_id = route
+            data = self.body()
+            if lock:
+                info = json.loads(data)
+                assert {"ID", "Operation", "Info", "Who", "Version", "Created", "Path"} <= info.keys()
+                if name in g.locks:
+                    self.answer(409, json.dumps({"ID": g.locks[name], "Who": "someone"}).encode())
+                    return
+                g.states.setdefault(name, None)
+                g.locks[name] = info["ID"]
+                self.answer(200, data)
+                return
+            if g.locks.get(name) != lock_id:
+                self.answer(409)
+                return
+            if name in g.failing:
+                self.answer(500)
+                return
+            g.states[name] = data
+            g.writes.append((name, hashlib.sha256(data).hexdigest()))
+            self.answer(200)
+
+        def do_DELETE(self) -> None:
+            if (route := self.route()) is None:
+                return
+            name, lock, lock_id = route
+            if not lock or name not in g.states:
+                self.answer(404)
+                return
+            if name in g.locks and g.locks[name] != lock_id:
+                self.answer(409)
+                return
+            g.locks.pop(name, None)
+            self.answer(200)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    g.url = f"http://127.0.0.1:{server.server_port}"
+    yield g
+    server.shutdown()
+
+
+def run(g: LiveGitLab, command: str, archive: bytes, *extra: str) -> tuple[bytes, str]:
+    out, err = io.BytesIO(), io.StringIO()
+    with contextlib.redirect_stderr(err):
+        states.main(
+            [command, "--url", g.url, "--project", "group/project", *extra],
+            stdin=io.BytesIO(archive),
+            stdout=out,
+            environ={"GITLAB_TOKEN": TOKEN},
+        )
+    return out.getvalue(), err.getvalue()
+
+
+def test_push_writes_missing_and_older_states_and_skips_newer_and_equal_ones(live: LiveGitLab) -> None:
+    pushed_older, kept_newer, kept_equal = tfstate("a", 3), tfstate("b", 5), tfstate("c", 4)
+    live.states = {"older": tfstate("a", 2), "newer": tfstate("b", 6), "equal": kept_equal}
+    archive = point({"missing": tfstate("m", 1), "older": pushed_older, "newer": kept_newer, "equal": kept_equal})
+    out, err = run(live, "push", archive)
+    assert json.loads(out) == {
+        "pushed": 2,
+        "skipped": 2,
+        "pushedStates": ["missing", "older"],
+        "skippedStates": ["newer", "equal"],
+    }
+    assert live.states["missing"] == tfstate("m", 1)
+    assert live.states["older"] == pushed_older
+    assert live.states["newer"] == tfstate("b", 6)
+    assert [name for name, _ in live.writes] == ["missing", "older"]
+    assert live.locks == {}
+    # the lock IDs it took, before it wrote, for a force-unlock after a killed step
+    for name in ("missing", "older"):
+        assert re.search(rf"lock of state {name}: ID [0-9a-f-]{{36}}", err)
+    assert TOKEN not in err
+    assert '"lineage"' not in err
+    # it locks only what it writes, and every lock before the first write
+    first_write = next(i for i, c in enumerate(live.calls) if c.startswith("POST") and "?ID=" in c)
+    locks = [i for i, c in enumerate(live.calls) if c.startswith("POST") and c.endswith("/lock")]
+    assert len(locks) == 2
+    assert max(locks) < first_write
+    assert not any("/state/newer/lock" in c or "/state/equal/lock" in c for c in live.calls)
+
+
+def test_push_writes_its_outputs_into_a_directory(live: LiveGitLab, tmp_path: Path) -> None:
+    live.states = {"newer": tfstate("b", 9)}
+    out, _ = run(live, "push", point({"missing": tfstate("m", 1), "newer": tfstate("b", 5)}), "--outputs", str(tmp_path))
+    assert out == b""
+    assert (tmp_path / "pushed").read_text() == "1"
+    assert (tmp_path / "skipped").read_text() == "1"
+    assert json.loads((tmp_path / "pushed-states").read_text()) == ["missing"]
+    assert json.loads((tmp_path / "skipped-states").read_text()) == ["newer"]
+
+
+def test_push_fails_before_any_write_on_an_equal_serial_with_other_bytes_or_another_lineage(live: LiveGitLab) -> None:
+    live.states = {"same-serial": tfstate("a", 4, "live"), "other-lineage": tfstate("x", 1), "older": tfstate("o", 1)}
+    archive = point({"same-serial": tfstate("a", 4, "point"), "other-lineage": tfstate("y", 7), "older": tfstate("o", 2)})
+    with pytest.raises(SystemExit, match=r"same-serial.*other-lineage") as failed:
+        run(live, "push", archive)
+    assert "older" not in str(failed.value)
+    assert live.writes == []
+    assert live.locks == {}
+    assert not any(c.startswith("POST") for c in live.calls)
+
+
+def test_push_fails_without_writing_when_a_state_is_locked_and_releases_its_own_locks(live: LiveGitLab) -> None:
+    live.states = {"first": tfstate("f", 1), "taken": tfstate("t", 1), "last": tfstate("l", 1)}
+    live.locks = {"taken": "someone-elses"}
+    archive = point({"first": tfstate("f", 2), "taken": tfstate("t", 2), "last": tfstate("l", 2)})
+    with pytest.raises(SystemExit, match=r"taken is locked by another"):
+        run(live, "push", archive)
+    assert live.writes == []
+    assert live.locks == {"taken": "someone-elses"}
+    assert any(c.startswith("DELETE") and "/state/first/lock?ID=" in c for c in live.calls)
+
+
+def test_push_unlocks_every_state_when_a_write_fails(live: LiveGitLab) -> None:
+    live.failing = {"second"}
+    archive = point({"first": tfstate("f", 1), "second": tfstate("s", 1), "third": tfstate("t", 1)})
+    with pytest.raises(SystemExit, match="GitLab answered 500 to the push of state second") as failed:
+        run(live, "push", archive)
+    # it names what it already wrote: a write cannot be taken back
+    assert "first" in str(failed.value)
+    assert [name for name, _ in live.writes] == ["first"]
+    assert live.locks == {}
+
+
+def test_push_and_verify_live_ignore_excluded_states(live: LiveGitLab) -> None:
+    archive = point({"network": tfstate("n", 1), "live--sec--vpn": tfstate("v", 1)})
+    out, _ = run(live, "push", archive, "--exclude", "live--sec--.*")
+    assert json.loads(out)["pushedStates"] == ["network"]
+    assert "live--sec--vpn" not in live.states
+    assert not any("live--sec--vpn" in c for c in live.calls)
+    run(live, "verify-live", archive, "--exclude", "live--sec--.*")
+
+
+def test_push_needs_its_token(live: LiveGitLab) -> None:
+    with pytest.raises(SystemExit, match="GITLAB_TOKEN"):
+        states.main(
+            ["push", "--url", live.url, "--project", "group/project"],
+            stdin=io.BytesIO(point({"a": tfstate("a", 1)})),
+            stdout=io.BytesIO(),
+            environ={},
+        )
+
+
+def test_verify_live_passes_pushed_and_newer_states(live: LiveGitLab, tmp_path: Path) -> None:
+    archive = point({"pushed": tfstate("p", 2), "newer": tfstate("n", 2), "equal": tfstate("e", 3)})
+    live.states = {"pushed": tfstate("p", 1), "newer": tfstate("n", 8), "equal": tfstate("e", 3)}
+    run(live, "push", archive, "--outputs", str(tmp_path))
+    _, err = run(live, "verify-live", archive, "--pushed", str(tmp_path / "pushed-states"))
+    assert "3 states" in err
+    run(live, "verify-live", archive)
+
+
+def test_verify_live_names_every_state_that_does_not_hold(live: LiveGitLab, tmp_path: Path) -> None:
+    archive = point(
+        {
+            "ok": tfstate("o", 2),
+            "gone": tfstate("g", 2),
+            "older": tfstate("d", 5),
+            "lineage": tfstate("l", 1),
+            "same": tfstate("s", 3),
+            "overwritten": tfstate("w", 1),
+        }
+    )
+    live.states = {
+        "ok": tfstate("o", 2),
+        "older": tfstate("d", 4),
+        "lineage": tfstate("other", 9),
+        "same": tfstate("s", 3, "other bytes"),
+        # pushed, then a newer one: a pushed state must hold the point's bytes
+        "overwritten": tfstate("w", 2),
+    }
+    (tmp_path / "pushed").write_text(json.dumps(["overwritten"]))
+    with pytest.raises(SystemExit) as failed:
+        run(live, "verify-live", archive, "--pushed", str(tmp_path / "pushed"))
+    message = str(failed.value)
+    for name in ("gone", "older", "lineage", "same", "overwritten"):
+        assert f"state {name} " in message
+    assert "state ok " not in message
+    assert live.writes == []
+    assert not any(c.startswith(("POST", "DELETE")) for c in live.calls)
+
+
+def test_a_gitlab_error_names_the_state_and_status(live: LiveGitLab) -> None:
+    live.failing = {"broken"}
+    with pytest.raises(SystemExit, match="GitLab answered 500 to the push of state broken"):
+        run(live, "push", point({"broken": tfstate("b", 1)}))

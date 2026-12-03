@@ -9,8 +9,8 @@ Restore, and checks every state's SHA-256 there. `values.yaml` holds the procedu
 the upstream Python image with `tofu_states.py`, its restore in the PostgreSQL procedure's runtime `postgres-17`.
 
 Use it when your OpenTofu or Terraform states live in GitLab and you want them in your backups' points beside the
-infrastructure they describe. Restoring a state for real stays a person's `tofu state push` of a state fetched from a
-point.
+infrastructure they describe. For a restore into the live project, `tofu_states.py` has `push` and `verify-live`; the
+Restore mode that runs them comes separately.
 
 ## What it does
 
@@ -26,6 +26,16 @@ another database with `--value database=...`.
 
 Generating the load script uses temporary space in `/work` equal to the combined state payloads. The step removes
 that file when it finishes. Verification reads the states one at a time and keeps their checksums in memory.
+
+## Restore into the live project
+
+Both subcommands read a point's `states` archive from standard input, take `capture`'s `--url`, `--project` and
+`--exclude`, and a `GITLAB_TOKEN` that may change the project's states (capture's stays `read_api`):
+
+| Subcommand | What it does |
+| --- | --- |
+| `push [--outputs <directory>] [--scratch <directory>]` | reads each state's live version, locks every state it writes through GitLab's state lock, printing the lock IDs to standard error for a force-unlock after a killed step, and pushes the point's bytes as captured: a state the project lacks or holds at a lower serial of the same lineage. It skips one the project holds at a higher serial (the higher serial wins) or at the same serial with the same bytes, and fails before it writes anything on the same serial with other bytes, another lineage or another's lock, naming every such state. It unlocks every lock at the end and writes `pushed` and `skipped`, the counts, and `pushed-states` and `skipped-states`, JSON lists of names, into the outputs directory, or one JSON object to standard output |
+| `verify-live [--pushed <file>]` | fails, naming every such state, unless the project holds each of the point's states with its SHA-256, or at a higher serial of the same lineage; a state that `--pushed` (push's `pushed-states`) names must hold the point's SHA-256 |
 
 ## Install
 
