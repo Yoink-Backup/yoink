@@ -10,6 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	kruntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation"
 	dynfake "k8s.io/client-go/dynamic/fake"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
@@ -152,5 +153,23 @@ func TestAReasonIsCountedInCharacters(t *testing.T) {
 func TestStoppingARunThatDoesNotExistSaysSo(t *testing.T) {
 	if _, err := StopRun(t.Context(), runsPlatform(), "shop", "nothing", ""); !errors.Is(err, ErrNoRun) {
 		t.Fatalf("want ErrNoRun: %v", err)
+	}
+}
+
+func TestSimultaneousBackupRequestsForLongDataSetNames(t *testing.T) {
+	prefix := strings.Repeat(strings.Repeat("a", 59)+".", 4)
+	east, west := boundOrders.DeepCopy(), boundOrders.DeepCopy()
+	east.SetName(prefix + "east")
+	west.SetName(prefix + "west")
+	platform := runsPlatform(east, west)
+	now := time.Date(2026, 11, 28, 16, 30, 5, 0, time.UTC)
+	for _, ds := range []string{east.GetName(), west.GetName()} {
+		name, err := RequestBackup(t.Context(), platform, "shop", ds, "", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if problems := validation.IsDNS1123Subdomain(name); len(problems) != 0 {
+			t.Fatalf("invalid Backup name %q: %v", name, problems)
+		}
 	}
 }

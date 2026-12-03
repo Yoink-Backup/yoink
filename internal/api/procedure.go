@@ -1,8 +1,10 @@
 package api
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/failure"
@@ -10,6 +12,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 // Procedure-bound resources: registrations, capture runs, and the admin's tiers and placement (package placement).
@@ -124,6 +127,21 @@ type RunSchedule struct {
 	Every  string      `json:"every"`
 	Rule   int         `json:"rule,omitempty"`
 	Select string      `json:"select,omitempty"`
+}
+
+// RunName combines a dataset stem with a short DNS label identifying the run. At the Kubernetes name limit
+// it keeps a readable prefix and a digest of the complete stem. A separate suffix label distinguishes compact names.
+func RunName(stem, suffix string) string {
+	if len(stem)+1+len(suffix) < validation.DNS1123SubdomainMaxLength {
+		return stem + "-" + suffix
+	}
+	sum := sha256.Sum256([]byte(stem))
+	return fmt.Sprintf("%s.%x.%s", strings.TrimRight(stem[:min(40, len(stem))], ".-"), sum[:16], suffix)
+}
+
+// RequestedRunName names a manual run by dataset, request marker and UTC time to the second.
+func RequestedRunName(dataSet, marker string, now time.Time) string {
+	return RunName(dataSet, marker+now.UTC().Format("20060102t150405z"))
 }
 
 // SealedPoint tracks the newest successful Backup that names a point for one DataSet.

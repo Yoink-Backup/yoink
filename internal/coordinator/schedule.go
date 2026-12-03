@@ -2,13 +2,11 @@ package coordinator
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -78,13 +76,13 @@ func BackupName(dataSet string, slot time.Time) string {
 // scheduledNames returns the new run name and, at the length limit, the name an earlier scheduler may have used.
 // A compact name has a separate label for the slot, so an ordinary name ending in -<slot> cannot match it.
 func scheduledNames(stem string, slot time.Time) (name, legacy string) {
-	stamp := strings.ToLower(slot.UTC().Format("20060102t1504z"))
+	stamp := slot.UTC().Format("20060102t1504z")
+	name = api.RunName(stem, stamp)
 	limit := validation.DNS1123SubdomainMaxLength - 1 - len(stamp)
 	if len(stem) < limit {
-		return stem + "-" + stamp, ""
+		return name, ""
 	}
-	sum := sha256.Sum256([]byte(stem))
-	return fmt.Sprintf("%s.%x.%s", strings.TrimRight(stem[:40], ".-"), sum[:16], stamp), stem[:limit] + "-" + stamp
+	return name, stem[:limit] + "-" + stamp
 }
 
 // slotName preserves a previously scheduled run only for its own data set.

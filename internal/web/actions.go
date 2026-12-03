@@ -342,7 +342,7 @@ func (v *dataSetPage) dataSetAction(kind, point string, rights map[string]action
 		f.Fields = [][2]string{{"namespace", d.Namespace}, {"dataSet", d.Name}, {"kind", api.KindBackup}}
 		f.Reason = true
 		object := map[string]any{"apiVersion": api.Backups.GroupVersion().String(), "kind": "Backup",
-			"metadata": map[string]any{"generateName": d.Name + "-r"}, "spec": map[string]any{"dataSetRef": map[string]any{"name": d.Name}, "trigger": "request", "reason": "<why>"}}
+			"metadata": map[string]any{"generateName": api.RunName(d.Name, "r")}, "spec": map[string]any{"dataSetRef": map[string]any{"name": d.Name}, "trigger": "request", "reason": "<why>"}}
 		f.Equivalents = []equivalent{
 			{Tool: "Command line", Text: "yoink backup " + where + " --cluster " + d.Cluster + " --reason '<why>'"},
 			{Tool: "kubectl", Text: kubectlCreate(d.Place, d.Namespace, object)},
@@ -354,7 +354,7 @@ func (v *dataSetPage) dataSetAction(kind, point string, rights map[string]action
 		f.Reason = true
 		f.Choices = v.restoreChoices(rights, point, kind)
 		chosen := f.choosePoint(sealedPoints(backups, points, d.Name, tested(v.Runs)), point)
-		request := d.Name + "-test-" + strings.ToLower(time.Now().UTC().Format("20060102t150405z"))
+		request := api.RequestedRunName(d.Name, "test-", time.Now())
 		f.Fields = [][2]string{{"namespace", d.Namespace}, {"dataSet", d.Name}, {"kind", requestPointDrill}, {"requestName", request},
 			{"sourceUID", d.UID}, {"sourceGeneration", strconv.FormatInt(d.Generation, 10)}}
 		object := map[string]any{"apiVersion": api.Group + "/v1alpha2", "kind": "Restore", "metadata": map[string]any{"name": request},
@@ -369,7 +369,7 @@ func (v *dataSetPage) dataSetAction(kind, point string, rights map[string]action
 		f.Reason, f.ReasonRequired = true, true
 		f.Choices = v.restoreChoices(rights, point, kind)
 		chosen := f.choosePoint(sealedPoints(backups, points, d.Name, tested(v.Runs)), point)
-		request := d.Name + "-beside-" + strings.ToLower(time.Now().UTC().Format("20060102t150405z"))
+		request := api.RequestedRunName(d.Name, "beside-", time.Now())
 		f.Fields = [][2]string{{"namespace", d.Namespace}, {"dataSet", d.Name}, {"kind", requestPointBeside}, {"requestName", request},
 			{"sourceUID", d.UID}, {"sourceGeneration", strconv.FormatInt(d.Generation, 10)}}
 		object := map[string]any{"apiVersion": api.Group + "/v1alpha2", "kind": "Restore", "metadata": map[string]any{"name": request},
