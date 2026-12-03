@@ -289,6 +289,10 @@ class Handler(BaseHTTPRequestHandler):
         assert key is not None
         if key not in s.objects:
             return self.status(404, "not found")
+        options = self.body() if int(self.headers.get("Content-Length", 0)) else {}
+        for field, value in options.get("preconditions", {}).items():
+            if s.objects[key]["metadata"].get(field) != value:
+                return self.status(409, f"{field} precondition failed")
         s.calls.append(f"DELETE {key[0]}/{key[1]} {key[2]}/{key[3]}")
         del s.objects[key]
         self.answer(200, {"kind": "Status", "status": "Success"})
@@ -1596,3 +1600,33 @@ def test_namespace_reconcile_prunes_only_inside_selected_namespaces(server: tupl
         assert report["failed"] == {}
         assert report["deleted"] == ["core/configmaps app/obsolete"]
         assert set(target.objects) == before - {("", "configmaps", "app", "obsolete")}
+
+
+@pytest.mark.parametrize("changed", ["uid", "resourceVersion"])
+def test_reconcile_preserves_an_object_changed_after_the_cleanup_scan(
+    server: tuple[str, Store], monkeypatch: pytest.MonkeyPatch, changed: str
+) -> None:
+    url, store = server
+    seed(store)
+    point = capture(url)
+    label = "yoink-backup.org/switchover"
+    stamp = ["--policy-json", json.dumps(doc(stamp={"label": label})), "--run-id", "scan"]
+    key = ("", "configmaps", "app", "obsolete")
+    store.add("", "configmaps", {"metadata": meta("obsolete", "app", labels={label: "scan"})})
+    delete = Handler.do_DELETE
+
+    def change_then_delete(handler: Handler) -> None:
+        assert handler.route() == key
+        metadata = store.objects[key]["metadata"]
+        metadata["labels"].pop(label)
+        metadata[changed] = "2" if changed == "resourceVersion" else str(uuid.uuid4())
+        delete(handler)
+
+    monkeypatch.setattr(Handler, "do_DELETE", change_then_delete)
+    out = io.BytesIO()
+    with pytest.raises(SystemExit, match="1 objects were not reconciled"):
+        cs.main(["reconcile", "--server", url, "--qps", "0", *PAUSE, *stamp], io.BytesIO(point), out, {"KUBE_TOKEN": TOKEN})
+    report = json.loads(out.getvalue())
+    assert report["deleted"] == []
+    assert report["failed"] == {"core/configmaps app/obsolete": f"409 {changed} precondition failed"}
+    assert key in store.objects

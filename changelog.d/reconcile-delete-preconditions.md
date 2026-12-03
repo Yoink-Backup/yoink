@@ -1,0 +1,1 @@
+- Preserve objects replaced or changed between the cluster-state reconciliation scan and deletion, and report the conflict.
