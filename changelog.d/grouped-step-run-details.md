@@ -1,0 +1,1 @@
+- The run page shows each grouped procedure step’s own command, image and live container outcome, including before its attempt is recorded.

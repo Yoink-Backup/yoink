@@ -314,31 +314,19 @@ func (s stepView) Suffix() string { return "" }
 
 type jobFacts struct {
 	Name, UID, ServiceAccount string
-	Containers                []containerFacts
+	Own, Preparation          []containerFacts
 }
 
 type containerFacts struct {
 	Name, Image, Limits string
 	Argv                []string
 	Entrypoint          bool
-	// Preparation is an init container, which runs before the step's own.
-	Preparation bool
-}
-
-// Preparation are the Job's init containers, which run before the step's own.
-func (j jobFacts) Preparation() []containerFacts {
-	return slices.DeleteFunc(slices.Clone(j.Containers), func(c containerFacts) bool { return !c.Preparation })
-}
-
-// Own are the containers that run the step itself.
-func (j jobFacts) Own() []containerFacts {
-	return slices.DeleteFunc(slices.Clone(j.Containers), func(c containerFacts) bool { return c.Preparation })
 }
 
 // PreparationNames are the init containers' names, for the folded preparation's summary.
 func (j jobFacts) PreparationNames() string {
 	var names []string
-	for _, c := range j.Preparation() {
+	for _, c := range j.Preparation {
 		names = append(names, c.Name)
 	}
 	return strings.Join(names, ", ")
@@ -460,7 +448,12 @@ func stepJobs(ctx context.Context, client kubernetes.Interface, namespace, uid s
 		if owner := meta.GetControllerOf(&j); owner == nil || string(owner.UID) != uid {
 			continue
 		}
-		steps := stepContainers(j.Spec.Template.Spec)
+		var steps []string
+		for _, c := range j.Spec.Template.Spec.InitContainers {
+			if procedureStep(c) {
+				steps = append(steps, c.Name)
+			}
+		}
 		if len(steps) == 0 {
 			steps = []string{j.Labels[api.Key("step")]}
 		}
@@ -474,33 +467,42 @@ func stepJobs(ctx context.Context, client kubernetes.Interface, namespace, uid s
 	return byStep, nil
 }
 
-// stepContainers are the names of a Pod's init containers that run a procedure step, each named after its step.
-func stepContainers(p core.PodSpec) []string {
-	var names []string
-	for _, c := range p.InitContainers {
-		if len(c.Args) > 0 && c.Args[0] == "procedure-step" {
-			names = append(names, c.Name)
+func procedureStep(c core.Container) bool {
+	return len(c.Args) > 0 && c.Args[0] == "procedure-step"
+}
+
+// stepContainers splits preparation from the containers running this step. In a grouped Job
+// each step is an init container, and later containers have no part in this step.
+func stepContainers(p core.PodSpec, key string) (preparation, own []core.Container) {
+	for i, c := range p.InitContainers {
+		if c.Name == key && procedureStep(c) {
+			return p.InitContainers[:i], p.InitContainers[i : i+1]
 		}
 	}
-	return names
+	return p.InitContainers, p.Containers
 }
 
 // labelRun is the label the coordinator puts on every Job of a run: the run's UID.
 var labelRun = api.Key("run")
 
 // describeJob is what a step's Job ran: each container's image, command and limits, never its environment.
-func describeJob(j *batch.Job) *jobFacts {
-	facts := &jobFacts{Name: j.Name, UID: string(j.UID), ServiceAccount: j.Spec.Template.Spec.ServiceAccountName}
-	init := len(j.Spec.Template.Spec.InitContainers)
-	for i, c := range append(slices.Clone(j.Spec.Template.Spec.InitContainers), j.Spec.Template.Spec.Containers...) {
+func describeJob(j *batch.Job, key string) *jobFacts {
+	prep, own := stepContainers(j.Spec.Template.Spec, key)
+	return &jobFacts{Name: j.Name, UID: string(j.UID), ServiceAccount: j.Spec.Template.Spec.ServiceAccountName,
+		Preparation: describeContainers(prep), Own: describeContainers(own)}
+}
+
+func describeContainers(containers []core.Container) []containerFacts {
+	var facts []containerFacts
+	for _, c := range containers {
 		var limits []string
 		for _, name := range []core.ResourceName{core.ResourceCPU, core.ResourceMemory} {
 			if q, ok := c.Resources.Limits[name]; ok {
 				limits = append(limits, string(name)+" "+q.String())
 			}
 		}
-		facts.Containers = append(facts.Containers, containerFacts{Name: c.Name, Image: c.Image, Limits: strings.Join(limits, ", "),
-			Argv: append(slices.Clone(c.Command), c.Args...), Entrypoint: len(c.Command) == 0, Preparation: i < init})
+		facts = append(facts, containerFacts{Name: c.Name, Image: c.Image, Limits: strings.Join(limits, ", "),
+			Argv: append(slices.Clone(c.Command), c.Args...), Entrypoint: len(c.Command) == 0})
 	}
 	return facts
 }
@@ -533,6 +535,7 @@ func (s *stepView) attempts(ctx context.Context, reader jobPods, jobs []batch.Jo
 	// the platform records each attempt on the step; the Pods still in the cluster stand in where it recorded none
 	recorded := len(s.Attempts) > 0
 	var newest *core.Pod
+	var container string
 	for _, j := range jobs {
 		pods, err := reader.owned(ctx, j.UID)
 		if err != nil {
@@ -541,8 +544,10 @@ func (s *stepView) attempts(ctx context.Context, reader jobPods, jobs []batch.Jo
 		}
 		for i := range pods {
 			p := &pods[i]
+			_, own := stepContainers(p.Spec, s.Key)
+			container = own[0].Name
 			if !recorded {
-				s.Attempts = append(s.Attempts, attemptOf(p))
+				s.Attempts = append(s.Attempts, attemptOf(p, container))
 			}
 			newest = p
 		}
@@ -551,10 +556,6 @@ func (s *stepView) attempts(ctx context.Context, reader jobPods, jobs []batch.Jo
 		s.LogNote = "The Pods of this step are gone, so its log is no longer in the cluster."
 		s.PodsGone = true
 		return
-	}
-	container := newest.Spec.Containers[0].Name
-	if slices.Contains(stepContainers(newest.Spec), s.Key) {
-		container = s.Key
 	}
 	lines := int64(300)
 	stream, err := reader.client.GetLogs(newest.Name, &core.PodLogOptions{Container: container, Timestamps: true, TailLines: &lines}).Stream(ctx)
@@ -652,35 +653,37 @@ func recordedAttempt(a api.Attempt) attemptView {
 	return v
 }
 
-// attemptOf is one attempt of a step: its Pod and how its main container ended.
-func attemptOf(p *core.Pod) attemptView {
-	a := attemptView{Pod: p.Name, Started: p.Status.StartTime, Tone: "off", Word: "Waiting"}
-	// the step's own container is the Pod's first; its status may come in any order
-	i := slices.IndexFunc(p.Status.ContainerStatuses, func(c core.ContainerStatus) bool {
-		return len(p.Spec.Containers) > 0 && c.Name == p.Spec.Containers[0].Name
-	})
-	if i >= 0 {
-		state := p.Status.ContainerStatuses[i].State
+// attemptOf shows the live Pod's outcome for the named step container.
+func attemptOf(p *core.Pod, container string) attemptView {
+	attempt := api.Attempt{Pod: p.Name, Node: p.Spec.NodeName, StartedAt: p.Status.StartTime}
+	a := recordedAttempt(attempt)
+	a.Tone, a.Word = "off", "Waiting"
+	for _, statuses := range [][]core.ContainerStatus{p.Status.InitContainerStatuses, p.Status.ContainerStatuses} {
+		i := slices.IndexFunc(statuses, func(c core.ContainerStatus) bool { return c.Name == container })
+		if i < 0 {
+			continue
+		}
+		state := statuses[i].State
 		switch {
 		case state.Terminated != nil:
 			t := state.Terminated
-			a.Exit, a.Reason = strconv.Itoa(int(t.ExitCode)), t.Reason
-			if t.Signal != 0 {
-				a.Exit += " (signal " + strconv.Itoa(int(t.Signal)) + ")"
-			}
-			a.Finished = &t.FinishedAt
+			attempt.Container, attempt.ExitCode, attempt.Signal, attempt.Reason = container, &t.ExitCode, t.Signal, t.Reason
 			if !t.StartedAt.IsZero() {
-				a.Started = &t.StartedAt
+				attempt.StartedAt = &t.StartedAt
 			}
-			a.Tone, a.Word = "ok", "Succeeded"
-			if t.ExitCode != 0 {
-				a.Tone, a.Word = "fail", "Failed"
+			if !t.FinishedAt.IsZero() {
+				attempt.FinishedAt = &t.FinishedAt
 			}
+			return recordedAttempt(attempt)
 		case state.Running != nil:
 			a.Tone, a.Word = "run", "Running"
+			if !state.Running.StartedAt.IsZero() {
+				a.Started = &state.Running.StartedAt
+			}
 		case state.Waiting != nil:
-			a.Reason = state.Waiting.Reason
+			a.Reason, a.Message = state.Waiting.Reason, state.Waiting.Message
 		}
+		break
 	}
 	if a.Exit == "" && p.Status.Phase == core.PodFailed {
 		a.Tone, a.Word = "fail", "Failed"
@@ -772,7 +775,7 @@ func (v *runPage) complete(ctx context.Context, client kubernetes.Interface, dyn
 		step.NotRun = failed && (s.State == "" || s.State == api.RestorePending)
 		failed = failed || s.State == api.Failed
 		if found := jobs[s.Key]; len(found) > 0 {
-			step.JobSpec = describeJob(&found[len(found)-1])
+			step.JobSpec = describeJob(&found[len(found)-1], s.Key)
 			step.attempts(ctx, reader, found)
 			// a procedure's step records no times of its own: its attempts' are
 			if n := len(step.Attempts); n > 0 && step.Started == nil {
