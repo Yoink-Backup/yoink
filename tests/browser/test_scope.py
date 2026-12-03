@@ -6,7 +6,7 @@ from __future__ import annotations
 import re
 from urllib.parse import parse_qs, urlsplit
 
-from conftest import KEYCLOAK_ONLY, Console, open_context, pick
+from conftest import KEYCLOAK_ONLY, Console, following, open_context, pick
 from playwright.sync_api import Browser, Page, expect
 
 
@@ -59,6 +59,26 @@ def test_opening_the_namespace_select_leaves_its_options_alone(page: Page) -> No
     picker.click()
     page.wait_for_timeout(1000)
     assert page.evaluate("window.mutations") == 0
+
+
+def test_all_namespaces_picker_tracks_live_records(page: Page, console: Console) -> None:
+    page.goto("/datasets?cluster=east")
+    following(page)
+    picker = page.get_by_role("combobox", name="Namespace")
+    option = picker.locator('option[value="billing"]')
+    east = console.clusters["east"]
+    row = page.locator('tbody[data-subject="billing/carts"]')
+    picker.focus()
+    east.add({**east.find("DataSet", "shop", "carts"), "metadata": {"namespace": "billing", "name": "carts"}})
+    expect(row).to_be_visible()
+    expect(option).to_have_count(0)
+    picker.press("Tab")
+    expect(option).to_have_count(1)
+    expect(picker).to_have_value("")
+    east.remove("DataSet", "billing", "carts")
+    expect(row).to_have_count(0)
+    expect(option).to_have_count(0)
+    assert query(page) == {"cluster": ["east"]}
 
 
 def test_the_scope_of_a_cluster_page_widens_to_all_namespaces(page: Page) -> None:
