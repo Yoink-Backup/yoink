@@ -305,6 +305,15 @@
   // An action's form, open because its URL names it (?do=), is a modal dialog; leaving it (Escape, or Cancel) leaves its
   // URL too. Without scripts it shows in the page.
   const action = document.querySelector("dialog[data-modal]");
+  const point = action?.querySelector("#action-point");
+  point?.addEventListener("change", () => {
+    window.yoinkState.set({point: point.value});
+    for (const link of action.querySelectorAll(".choices a")) {
+      const url = new URL(link.href);
+      url.searchParams.set("point", point.value);
+      link.href = url.href;
+    }
+  });
   if (action instanceof HTMLDialogElement && action.open && typeof action.showModal === "function") {
     action.close();
     action.showModal();

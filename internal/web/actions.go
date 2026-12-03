@@ -318,14 +318,7 @@ func mcpCall(tool string, args map[string]string) string {
 // first), with the person's rights; current is the one whose form is open.
 func (v *dataSetPage) restoreChoices(rights map[string]actionRight, point, current string) []restoreChoice {
 	return restoreChoices(func(do string) string {
-		query := url.Values{"do": {do}}
-		if v.Tab != "" {
-			query.Set("tab", v.Tab)
-		}
-		if point != "" {
-			query.Set("point", point)
-		}
-		return withQuery(v.Record.Page(), query)
+		return v.href(v.Tab, do, point)
 	}, func(do string) bool { return rights[do].May() }, current)
 }
 
@@ -352,8 +345,8 @@ func (v *dataSetPage) dataSetAction(kind, point string, rights map[string]action
 	case doTest:
 		f.Title, f.Button = "Test a restore of "+d.Name, "Start restore test"
 		f.Reason = true
-		f.Choices = v.restoreChoices(rights, point, kind)
 		chosen := f.choosePoint(sealedPoints(backups, points, d.Name, tested(v.Runs)), point)
+		f.Choices = v.restoreChoices(rights, chosen, kind)
 		request := api.RequestedRunName(d.Name, "test-", time.Now())
 		f.Fields = [][2]string{{"namespace", d.Namespace}, {"dataSet", d.Name}, {"kind", requestPointDrill}, {"requestName", request},
 			{"sourceUID", d.UID}, {"sourceGeneration", strconv.FormatInt(d.Generation, 10)}}
@@ -367,8 +360,8 @@ func (v *dataSetPage) dataSetAction(kind, point string, rights map[string]action
 	case doBeside:
 		f.Title, f.Button = "Restore a separate copy of "+d.Name, besideTitle
 		f.Reason, f.ReasonRequired = true, true
-		f.Choices = v.restoreChoices(rights, point, kind)
 		chosen := f.choosePoint(sealedPoints(backups, points, d.Name, tested(v.Runs)), point)
+		f.Choices = v.restoreChoices(rights, chosen, kind)
 		request := api.RequestedRunName(d.Name, "beside-", time.Now())
 		f.Fields = [][2]string{{"namespace", d.Namespace}, {"dataSet", d.Name}, {"kind", requestPointBeside}, {"requestName", request},
 			{"sourceUID", d.UID}, {"sourceGeneration", strconv.FormatInt(d.Generation, 10)}}

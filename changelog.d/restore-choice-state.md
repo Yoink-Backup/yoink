@@ -1,0 +1,1 @@
+- Switching restore modes keeps the selected recovery point, dataset tab, and expanded history. A link copied after selecting a point opens that selection.
