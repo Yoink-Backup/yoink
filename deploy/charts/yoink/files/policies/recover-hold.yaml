@@ -7,8 +7,9 @@
 #   namespace  the recover's namespace
 #   workloads  the stopped workloads, comma-separated <Kind>/<name>
 #   restore    the Restore, <namespace>/<name>, which the refusal names
-# A held workload may be scaled to 0 and deleted; scaling it above 0, through its scale subresource too, and changing
-# its Pod template are refused. Without a parameter object the policy holds nothing.
+# A held workload may be scaled to 0 and deleted; scaling it above 0, through its scale subresource too, changing its
+# Pod template, and creating it again with replicas above 0 (a deleted one that Argo CD's self-heal or a sync with
+# replace recreates) are refused. Without a parameter object the policy holds nothing.
 # This file has no templating, so a hosting that runs its own chart applies it unchanged.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -19,7 +20,7 @@ spec:
   paramKind: {apiVersion: v1, kind: ConfigMap}
   matchConstraints:
     resourceRules:
-      - {apiGroups: [apps], apiVersions: [v1], operations: [UPDATE], resources: [deployments, statefulsets, deployments/scale, statefulsets/scale]}
+      - {apiGroups: [apps], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [deployments, statefulsets, deployments/scale, statefulsets/scale]}
   variables:
     - name: kind
       expression: "request.resource.resource == 'deployments' ? 'Deployment' : 'StatefulSet'"
@@ -41,7 +42,8 @@ spec:
         stopped until the recover ends, and scaling it to ' + string(variables.replicas) + ' is refused'
       reason: Forbidden
     - expression: >-
-        !variables.held || variables.scale || object.spec.template == oldObject.spec.template
+        !variables.held || request.operation == 'CREATE' || variables.scale ||
+          object.spec.template == oldObject.spec.template
       messageExpression: >-
         'Restore ' + variables.restore + ' recovers the store of ' + variables.kind + ' ' + request.name + ': its Pod
         template does not change until the recover ends'

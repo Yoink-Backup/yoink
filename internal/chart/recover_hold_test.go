@@ -73,7 +73,7 @@ func TestARecoverHoldKeepsItsStoppedWorkloadsStopped(t *testing.T) {
 	workload("other", "writer", 0)
 	hold := &unstructured.Unstructured{Object: object{"apiVersion": "v1", "kind": "ConfigMap",
 		"metadata": object{"name": "yk-recover-hold", "namespace": "yoink-journal", "labels": object{"yoink-backup.org/recover-hold": "true"}},
-		"data":     object{"namespace": "shop", "workloads": "Deployment/writer", "restore": "shop/orders-recover"}}}
+		"data":     object{"namespace": "shop", "workloads": "Deployment/writer,Deployment/gone", "restore": "shop/orders-recover"}}}
 	if _, err := admin.Resource(configMaps).Namespace("yoink-journal").Create(ctx, hold, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -104,6 +104,14 @@ func TestARecoverHoldKeepsItsStoppedWorkloadsStopped(t *testing.T) {
 		_, err = admin.Resource(deployments).Namespace(namespace).Update(ctx, d, metav1.UpdateOptions{DryRun: []string{metav1.DryRunAll}})
 		return err
 	}
+	// a held workload that was deleted, created again, as Argo CD's self-heal or a sync with replace does (dry run)
+	recreate := func(namespace, name string, replicas int64) error {
+		d := &unstructured.Unstructured{Object: object{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": object{"name": name, "namespace": namespace},
+			"spec": object{"replicas": replicas, "selector": object{"matchLabels": object{"app": name}}, "template": object{"metadata": object{"labels": object{"app": name}},
+				"spec": object{"containers": []any{object{"name": "c", "image": "registry.example.com/app@sha256:" + strings.Repeat("1", 64)}}}}}}}
+		_, err := admin.Resource(deployments).Namespace(namespace).Create(ctx, d, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}})
+		return err
+	}
 	// the API server takes a new policy into effect within seconds
 	deadline := time.Now().Add(30 * time.Second)
 	for scale("shop", "writer", 2) == nil {
@@ -128,6 +136,9 @@ func TestARecoverHoldKeepsItsStoppedWorkloadsStopped(t *testing.T) {
 		{"scaling it to 0 through the subresource", scaleSub("shop", "writer", 0), true},
 		{"another workload of the namespace", scale("shop", "reader", 2), true},
 		{"a writer of the same name elsewhere", scale("other", "writer", 2), true},
+		// a stopped writer that was deleted, created again
+		{"a deleted stopped writer created again above 0", recreate("shop", "gone", 2), false},
+		{"a deleted stopped writer created again at 0", recreate("shop", "gone", 0), true},
 	} {
 		if c.ok && c.err != nil {
 			t.Errorf("%s: refused: %v", c.name, c.err)
