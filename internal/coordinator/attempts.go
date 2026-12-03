@@ -3,10 +3,13 @@ package coordinator
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/dispatch"
 
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
@@ -59,6 +62,11 @@ func podAttempt(pod core.Pod) api.Attempt {
 		t := statuses[i].State.Terminated
 		finished, exit := t.FinishedAt, t.ExitCode
 		a.Container, a.ExitCode, a.Signal, a.Reason = statuses[i].Name, &exit, t.Signal, t.Reason
+		// a failed platform container's termination message is its log's tail (FallbackToLogsOnError): its last line
+		// says why it failed. A step's own message is its report, never its attempt's.
+		if exit != 0 && dispatch.PlatformContainer(a.Container) {
+			a.Message = failureLine(t.Message)
+		}
 		if !finished.IsZero() {
 			a.FinishedAt = &finished
 		}
@@ -183,4 +191,38 @@ func (r *Runner) jobPods(ctx context.Context, job *batch.Job) ([]core.Pod, error
 		return nil, err
 	}
 	return pods.Items, nil
+}
+
+// failureLine is a platform container's log tail's last line that is not blank: the program logs its failure as JSON
+// (serve.Main: {"msg":"<command> failed","error":"..."}), which reads as "<msg>: <error>"; another line as it is.
+func failureLine(text string) string {
+	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line == "" {
+			continue
+		}
+		var logged struct {
+			Msg   string `json:"msg"`
+			Error string `json:"error"`
+		}
+		if json.Unmarshal([]byte(line), &logged) == nil && logged.Error != "" {
+			return cmp.Or(logged.Msg, "failed") + ": " + logged.Error
+		}
+		return line
+	}
+	return ""
+}
+
+// platformFailure is what the newest attempt's failed platform container (the claim, the install) said, as
+// "<container>: <its last line>", or nothing.
+func platformFailure(attempts []api.Attempt) string {
+	if len(attempts) == 0 {
+		return ""
+	}
+	a := attempts[len(attempts)-1]
+	if a.Message == "" || a.ExitCode == nil || *a.ExitCode == 0 || !dispatch.PlatformContainer(a.Container) {
+		return ""
+	}
+	return a.Container + ": " + a.Message
 }

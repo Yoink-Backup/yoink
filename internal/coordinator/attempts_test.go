@@ -60,6 +60,15 @@ func TestAnAttemptSaysWhereWhenAndHowItsPodEnded(t *testing.T) {
 			p.Status.InitContainerStatuses[1].State = core.ContainerState{Waiting: &core.ContainerStateWaiting{Reason: "PodInitializing"}}
 			p.Status.ContainerStatuses[0].State = core.ContainerState{Waiting: &core.ContainerStateWaiting{Reason: "PodInitializing"}}
 		}), api.Attempt{Pod: "p", Node: "node-a", StartedAt: ptr(at(0)), FinishedAt: ptr(at(1)), Container: "claim", ExitCode: code(1), Reason: "Error"}},
+		// the claim's own words (its log's last line, which its termination message falls back to, as serve.Main logs a
+		// failure): why it refused
+		{"a failed claim says why", stepPod("p", func(p *core.Pod) {
+			p.Status.InitContainerStatuses[0].State = core.ContainerState{Terminated: &core.ContainerStateTerminated{ExitCode: 1, Reason: "Error", FinishedAt: at(1),
+				Message: "starting\n{\"time\":\"2026-12-03T21:25:36Z\",\"level\":\"ERROR\",\"msg\":\"procedure-claim failed\",\"error\":\"step ticket expired at 2026-12-03T20:59:19Z\"}\n"}}
+			p.Status.InitContainerStatuses[1].State = core.ContainerState{Waiting: &core.ContainerStateWaiting{Reason: "PodInitializing"}}
+			p.Status.ContainerStatuses[0].State = core.ContainerState{Waiting: &core.ContainerStateWaiting{Reason: "PodInitializing"}}
+		}), api.Attempt{Pod: "p", Node: "node-a", StartedAt: ptr(at(0)), FinishedAt: ptr(at(1)), Container: "claim", ExitCode: code(1), Reason: "Error",
+			Message: "procedure-claim failed: step ticket expired at 2026-12-03T20:59:19Z"}},
 		{"an image that cannot be pulled", stepPod("p", func(p *core.Pod) {
 			p.Status.ContainerStatuses[0].State = core.ContainerState{Waiting: &core.ContainerStateWaiting{Reason: "ImagePullBackOff", Message: "Back-off pulling image"}}
 		}), api.Attempt{Pod: "p", Node: "node-a", StartedAt: ptr(at(0)), Container: "step", Reason: "ImagePullBackOff", Message: "Back-off pulling image"}},
@@ -285,5 +294,44 @@ func TestAGoneNewestAttemptStaysLast(t *testing.T) {
 	second := mergeAttempts(first, pods) // p99 is gone
 	if names := podNames(second); names[len(names)-1] != "p99" || len(names) != api.MaxAttempts || fmt.Sprint(names) != fmt.Sprint(podNames(first)) {
 		t.Fatalf("first %v, then %v", podNames(first), names)
+	}
+}
+
+// A step whose claim refused fails with the claim's own reason, its log's last line, in its message and its attempt's,
+// instead of the Job's "backoff limit" alone (an expired ticket after a long Pending had to be inferred from the code).
+func TestARefusedClaimLeavesItsReasonInTheStep(t *testing.T) {
+	e := newEnv(t)
+	for range 3 {
+		if err := e.reconcile(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := e.status()
+	job, err := e.kube.BatchV1().Jobs("shop").Get(t.Context(), s.Steps[0].Job, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod := stepPod(job.Name+"-x1", func(p *core.Pod) {
+		p.Namespace, p.Labels = "shop", podLabels(job)
+		p.Status.InitContainerStatuses[0].State = core.ContainerState{Terminated: &core.ContainerStateTerminated{ExitCode: 1, Reason: "Error", FinishedAt: at(1),
+			Message: "{\"time\":\"2026-12-03T21:25:36Z\",\"level\":\"ERROR\",\"msg\":\"procedure-claim failed\",\"error\":\"step ticket expired at 2026-12-03T20:59:19Z\"}\n"}}
+		p.Status.ContainerStatuses[0].State = core.ContainerState{Waiting: &core.ContainerStateWaiting{Reason: "PodInitializing"}}
+	})
+	if _, err := e.kube.CoreV1().Pods("shop").Create(t.Context(), &pod, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	job.Status.Conditions = []batch.JobCondition{{Type: batch.JobFailed, Status: core.ConditionTrue, Reason: "BackoffLimitExceeded", Message: "Job has reached the specified backoff limit"}}
+	if _, err := e.kube.BatchV1().Jobs("shop").UpdateStatus(t.Context(), job, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.reconcile(); err != nil {
+		t.Fatal(err)
+	}
+	step := e.status().Steps[0]
+	if step.State != StepFailed || !strings.Contains(step.Message, "claim: procedure-claim failed: step ticket expired at 2026-12-03T20:59:19Z") {
+		t.Fatalf("the step's message: %q", step.Message)
+	}
+	if a := step.Attempts; len(a) != 1 || a[0].Container != "claim" || a[0].Message != "procedure-claim failed: step ticket expired at 2026-12-03T20:59:19Z" {
+		t.Fatalf("the attempt: %+v", a)
 	}
 }
