@@ -717,6 +717,10 @@ func (e *Engine) takeLeases(ctx context.Context) error {
 			e.note(name, "skipped", "no remaining step reaches it")
 			continue
 		}
+		if unreached && leased {
+			// This command has no platform check to perform and needs no further lease acquisition.
+			continue
+		}
 		if name == spec.Source.APIBinding && !e.reachable(ctx, name, src) {
 			continue
 		}

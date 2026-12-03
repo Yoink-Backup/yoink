@@ -192,14 +192,23 @@ func TestARunHoldsTheSourcesLeaseThoughNoStepReachesIt(t *testing.T) {
 	b, f, p := engineBundle(t, reachPlan("")), &fakeEngine{}, &person{}
 	source, leases := sourceKeys(t), &heldLeases{holder: map[string]string{}}
 	c := &serverCompat{incompatible: map[string]bool{sourceServer: true}}
+	sourceProbes := 0
 	given := func(o *Options) {
 		o.Bind = map[string]string{"targetApi": apiKeys(t), "sourceApi": source}
 		o.Compat, o.Leases, o.Until = c, leases, "precheck"
-		reachableAll(o)
+		o.Reachable = func(_ context.Context, binding string) bool {
+			if binding == "sourceApi" {
+				sourceProbes++
+			}
+			return true
+		}
 	}
 	first := t.TempDir()
 	if err := open(t, b, first, f, p, given).Run(context.Background()); err != nil {
 		t.Fatalf("the first run: %v", err)
+	}
+	if sourceProbes != 1 {
+		t.Fatalf("probed the source %d times for one lease", sourceProbes)
 	}
 	if slices.Contains(c.checked, sourceServer) {
 		t.Fatalf("the source's platform was checked: %v", c.checked)
