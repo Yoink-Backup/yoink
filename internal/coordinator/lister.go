@@ -909,6 +909,13 @@ func (l *Lister) apply(ctx context.Context, policy *unstructured.Unstructured, l
 	if err != nil {
 		return err
 	}
+	resources := make([]string, 0, len(sets))
+	for i := range sets {
+		if id := sets[i].GetAnnotations()[AnnotationExternalResource]; id != "" {
+			resources = append(resources, id)
+		}
+	}
+	summaries := listing.Summaries(resources)
 	var errs []error
 	for i := range sets {
 		ds := &sets[i]
@@ -919,7 +926,7 @@ func (l *Lister) apply(ctx context.Context, policy *unstructured.Unstructured, l
 			errs = append(errs, recordExternal(ctx, l.Platform, ds, before))
 			continue
 		}
-		s := listing.Summarize(id)
+		s := summaries[id]
 		now := externalStatus{LastListed: stamp(at), Newest: stamp(s.Newest), NewestPoint: s.NewestID, Oldest: stamp(s.Oldest), Points: int64(s.Points), StoredBytes: s.StoredBytes,
 			RemovedEarly: max(before.RemovedEarly, totals[removalKey(ds)]), Resource: &externalResource{ID: id, Location: s.Location}}
 		if sch := s.Schedule; sch != nil {
