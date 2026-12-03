@@ -635,7 +635,7 @@ func (e *Env) restoreCopy(ctx context.Context, c pointCopy, point selectedPoint,
 				_ = os.Remove(base + ".manifest.json")
 				return err
 			}
-			fmt.Fprintf(e.Out, "wrote %d objects of the point's object sets into %s.objectsets/<artifact>, each under its key (numbered in index order where keys collide on disk) and checked against its size and SHA-256\n", n, base)
+			fmt.Fprintf(e.Out, "wrote %d objects of the point's object sets into %s.objectsets/<artifact>, each under its key (numbered in index order for collisions or overlong filenames) and checked against its size and SHA-256\n", n, base)
 		}
 	case repository.BucketIndexFormat:
 		n, numbered, err := fetchObjects(ctx, sites, m, path, base+".objects", id)

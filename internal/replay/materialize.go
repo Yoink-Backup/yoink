@@ -135,7 +135,7 @@ func (r *run) materializeInto(raw json.RawMessage) error {
 func copyObject(source, dest *os.Root, o repository.BucketObject, write bool) (err error) {
 	in, err := source.Open(o.Key)
 	if err != nil {
-		return errors.New("the offline restore wrote no file of it (keys that collide on disk are numbered there, which a replay does not read)")
+		return errors.New("the offline restore wrote no file of it (replay requires files under their original keys and cannot read numbered files)")
 	}
 	defer in.Close()
 	h := sha256.New()
