@@ -1,0 +1,1 @@
+- Switchover reads only the first 64 KiB of a plain action output when recording its journal summary, keeping memory use bounded for large output files.
