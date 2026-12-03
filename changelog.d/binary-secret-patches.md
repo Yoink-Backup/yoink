@@ -1,0 +1,1 @@
+- Restore Secrets containing binary data when a policy patches their metadata or individual text entries.

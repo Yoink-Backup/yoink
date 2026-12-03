@@ -127,7 +127,7 @@ An object takes the class of the first rule that matches, in document order. One
   and optionally the `class`) and any of `dropAnnotations`, `dropLabels`, `namespace` (the namespace the object moves
   to; the Namespace object of the one it came from moves along, unless the point holds one of the new name) and
   `patch`, a JSON patch (RFC 6902) whose `test` operations guard it: when one fails, nothing of that patch applies. In
-  a Secret, `/data/<key>` addresses the decoded value. A transform that cannot apply fails its object. `classify` and
+  a Secret, `/data/<key>` addresses the decoded value and other entries may contain arbitrary binary data. A transform that cannot apply fails its object. `classify` and
   the restore's report list each object's changes, never a value.
 - `fresh.seed` selects the objects a restore with `--seed` takes, the few that must exist before a new cluster's
   configuration management starts; the restore afterwards skips them as existing.

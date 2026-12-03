@@ -759,35 +759,49 @@ def patch_op(doc: Any, op: dict[str, Any], tokens: list[str]) -> None:
         parent[index] = copy.deepcopy(op.get("value"))
 
 
+def secret_patch_op(op: dict[str, Any], tokens: list[str]) -> dict[str, Any]:
+    """Express a policy's text operand in Kubernetes' base64 representation without touching other Secret entries."""
+    if op["op"] == "remove":
+        return op
+
+    def encoded(value: Any) -> Any:
+        if op["op"] == "test" and not isinstance(value, str):
+            return value
+        return base64.b64encode(str(value).encode()).decode("ascii")
+
+    value = op.get("value")
+    match tokens:
+        case ["data", _]:
+            return {**op, "value": encoded(value)}
+        case ["data"]:
+            if isinstance(value, dict):
+                return {**op, "value": {key: encoded(entry) for key, entry in value.items()}}
+            if op["op"] != "test":
+                raise TransformError("a Secret's data must be a map")
+    return op
+
+
 def apply_patch(
     obj: dict[str, Any], ops: list[dict[str, Any]], metadata_paths: set[tuple[str, ...]], *, secret: bool
 ) -> list[str]:
     """Applies a guarded JSON patch to the object in place and says what it changed. Its test operations guard it:
     when one fails, nothing of the patch applies. In a Secret, data/<key> addresses the decoded value."""
-    decoded = secret and isinstance(obj.get("data"), dict)
-    if decoded:
-        try:
-            obj["data"] = {k: base64.b64decode(v).decode() for k, v in obj["data"].items()}
-        except (ValueError, UnicodeDecodeError) as e:
-            raise TransformError(f"the Secret's data is not text: {e}") from None
-    try:
-        for op in ops:
-            if op.get("op") == "test":
-                found, value = pointed(obj, pointer(str(op.get("path", ""))))
-                if not found or value != op.get("value"):
-                    return [f"patch skipped: test {op.get('path')} failed"]
-        changes = []
-        for op in ops:
-            if op.get("op") != "test":
-                tokens = pointer(op["path"])
-                patch_op(obj, op, tokens)
-                if tokens[0] == "metadata":
-                    metadata_paths.add(tuple(tokens))
-                changes.append(f"{op.get('op')} {op.get('path')}")
-        return changes
-    finally:
-        if decoded:
-            obj["data"] = {k: base64.b64encode(str(v).encode()).decode() for k, v in obj["data"].items()}
+    for op in ops:
+        if op["op"] == "test":
+            tokens = pointer(op["path"])
+            found, value = pointed(obj, tokens)
+            operand = secret_patch_op(op, tokens) if secret else op
+            if not found or value != operand.get("value"):
+                return [f"patch skipped: test {op['path']} failed"]
+    changes = []
+    for op in ops:
+        if op["op"] != "test":
+            tokens = pointer(op["path"])
+            patch_op(obj, secret_patch_op(op, tokens) if secret else op, tokens)
+            if tokens[0] == "metadata":
+                metadata_paths.add(tuple(tokens))
+            changes.append(f"{op['op']} {op['path']}")
+    return changes
 
 
 TRANSFORM_KEYS = frozenset({"match", "dropAnnotations", "dropLabels", "namespace", "patch"})
