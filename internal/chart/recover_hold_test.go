@@ -115,13 +115,15 @@ func TestARecoverHoldKeepsItsStoppedWorkloadsStopped(t *testing.T) {
 	if err := scale("shop", "writer", 2); !strings.Contains(err.Error(), "Restore shop/orders-recover") || !strings.Contains(err.Error(), "Deployment writer") {
 		t.Errorf("the refusal names neither the Restore nor the workload: %v", err)
 	}
+	if err := rollout("shop", "writer"); err == nil || !strings.Contains(err.Error(), "Restore shop/orders-recover") || !strings.Contains(err.Error(), "its Pod template does not change until the recover ends") {
+		t.Errorf("a rollout refusal must identify the hold: %v", err)
+	}
 	for _, c := range []struct {
 		name string
 		err  error
 		ok   bool
 	}{
 		{"a scale-up through the scale subresource", scaleSub("shop", "writer", 1), false},
-		{"a rollout of the stopped writer", rollout("shop", "writer"), false},
 		{"keeping it at 0", scale("shop", "writer", 0), true},
 		{"scaling it to 0 through the subresource", scaleSub("shop", "writer", 0), true},
 		{"another workload of the namespace", scale("shop", "reader", 2), true},
