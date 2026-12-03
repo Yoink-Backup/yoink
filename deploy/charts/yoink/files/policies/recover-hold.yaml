@@ -1,0 +1,46 @@
+# yoink-recover-hold keeps the writers a recover stopped stopped while it overwrites their store: in the namespace of a
+# running Restore in mode recover, nobody scales up or rolls out a workload its procedure names as stopped
+# (spec.recover.stopped), so a person, a rollout or a controller cannot revive a writer mid-overwrite. Its parameter
+# objects are ConfigMaps of the coordinator's journal namespace labelled yoink-backup.org/recover-hold, one per
+# running recover, which the coordinator writes when the recover starts and removes when it ends; its binding selects
+# them (paramRef.selector, parameterNotFoundAction Allow), and every one of them must admit a request. Each holds:
+#   namespace  the recover's namespace
+#   workloads  the stopped workloads, comma-separated <Kind>/<name>
+#   restore    the Restore, <namespace>/<name>, which the refusal names
+# A held workload may be scaled to 0 and deleted; scaling it above 0, through its scale subresource too, and changing
+# its Pod template are refused. Without a parameter object the policy holds nothing.
+# This file has no templating, so a hosting that runs its own chart applies it unchanged.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: yoink-recover-hold
+spec:
+  failurePolicy: Fail
+  paramKind: {apiVersion: v1, kind: ConfigMap}
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [apps], apiVersions: [v1], operations: [UPDATE], resources: [deployments, statefulsets, deployments/scale, statefulsets/scale]}
+  variables:
+    - name: kind
+      expression: "request.resource.resource == 'deployments' ? 'Deployment' : 'StatefulSet'"
+    - name: held
+      expression: >-
+        has(params.data) && 'namespace' in params.data && 'workloads' in params.data &&
+          request.namespace == params.data.namespace &&
+          (variables.kind + '/' + request.name) in params.data.workloads.split(',').map(w, w.trim())
+    - name: replicas
+      expression: "has(object.spec) && has(object.spec.replicas) ? object.spec.replicas : (request.subResource == 'scale' ? 0 : 1)"
+    - name: restore
+      expression: "has(params.data) && 'restore' in params.data ? params.data.restore : 'a recover'"
+  validations:
+    - expression: "!variables.held || variables.replicas == 0"
+      messageExpression: >-
+        'Restore ' + variables.restore + ' recovers the store of ' + variables.kind + ' ' + request.name + ': it stays
+        stopped until the recover ends, and scaling it to ' + string(variables.replicas) + ' is refused'
+      reason: Forbidden
+    - expression: >-
+        !variables.held || request.subResource == 'scale' || object.spec.template == oldObject.spec.template
+      messageExpression: >-
+        'Restore ' + variables.restore + ' recovers the store of ' + variables.kind + ' ' + request.name + ': its Pod
+        template does not change until the recover ends'
+      reason: Forbidden

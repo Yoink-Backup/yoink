@@ -104,7 +104,8 @@ func actionTraits(phase string, actions []json.RawMessage, account string) ([]st
 		if err := json.Unmarshal(raw, &a); err != nil {
 			return nil, fmt.Errorf("%s action %d: %w", phase, i+1, err)
 		}
-		t := stepTraits{Bind: a.Bind, Account: account, Network: networkClass(phase), Alone: len(a.Materialize) > 0 && string(a.Materialize) != "null"}
+		// a recover step runs alone, so the coordinator checks the stopped workloads again before each one writes
+		t := stepTraits{Bind: a.Bind, Account: account, Network: networkClass(phase), Alone: (len(a.Materialize) > 0 && string(a.Materialize) != "null") || phase == "recover"}
 		if phase == "capture" {
 			if a.Stdout != nil && a.Stdout.Artifact != "" {
 				t.Produces = append(t.Produces, "artifact:"+a.Stdout.Artifact)

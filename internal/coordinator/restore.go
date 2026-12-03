@@ -1278,6 +1278,10 @@ func (r *Runner) finishRestore(ctx context.Context, restore *unstructured.Unstru
 	// the run's prepare identity, and the granted copies of prepare, into and recover steps' credentials, go too
 	errs := []error{r.removeTarget(ctx, restore)}
 	errs = append(errs, ignoreGone(r.Kube.CoreV1().Secrets(r.Journal).Delete(ctx, prepareIdentityName(uid), metav1.DeleteOptions{})))
+	if requestOf(restore).Mode == api.ModeRecover {
+		// the recover hold ends with the recover, before the Restore says it ended
+		errs = append(errs, ignoreGone(r.Kube.CoreV1().ConfigMaps(r.Journal).Delete(ctx, recoverHoldName(uid), metav1.DeleteOptions{})))
+	}
 	for _, s := range status.Steps {
 		for kind, short := range map[string]string{"prepare-": "p", "into-": "i", "recover-": jobLetter["recover"]} {
 			if n, ok := strings.CutPrefix(s.Name, kind); ok {

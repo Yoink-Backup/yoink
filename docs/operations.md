@@ -223,7 +223,8 @@ yoink restore <namespace>/<data set> --cluster <cluster> --mode recover --reques
 ```
 
 Once you confirm, the command stops the workloads the procedure names as stopped (`spec.recover.stopped`), as you, and
-waits until they run no Pod. The coordinator takes a final point of what the store holds, so the recover can be undone;
+waits until they run no Pod. While the recover runs, admission refuses scaling them up or rolling them out, naming the
+Restore, and the coordinator checks again before each recover step that they run no Pod. The coordinator takes a final point of what the store holds, so the recover can be undone;
 `--skip-final-point` takes none, for a store that holds nothing to keep, such as an empty volume after a rebuild. It
 restores the chosen point into a private target and verifies it there, as a drill does, removes that target, and only
 then runs the procedure's recover steps against the store. The command waits for the end and starts the workloads

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -91,6 +92,10 @@ func (r *Runner) reconcileRecover(ctx context.Context, restore *unstructured.Uns
 			return err
 		}
 	}
+	// the stopped workloads stay stopped while the recover runs (files/policies/recover-hold.yaml)
+	if err := r.ensureRecoverHold(ctx, restore, recovers.Stopped); err != nil {
+		return err
+	}
 	if spec.FinalPoint != api.FinalPointSkip {
 		if _, done, err := r.finalPoint(ctx, restore, spec, &status); err != nil || !done {
 			return r.restoreError(ctx, restore, status, err)
@@ -117,16 +122,41 @@ func (r *Runner) reconcileRecover(ctx context.Context, restore *unstructured.Uns
 	if err := r.removeTarget(ctx, restore); err != nil {
 		return err
 	}
-	if stepState(status, "recover-1") == "" {
-		if err := r.stoppedWorkloads(ctx, ns, recovers.Stopped); err != nil {
-			return r.finishRestore(ctx, restore, status, err)
-		}
-	}
-	done, err := r.runRecover(ctx, restore, c, declared, spec, &status)
+	done, err := r.runRecover(ctx, restore, c, declared, spec, recovers.Stopped, &status)
 	if err != nil || !done {
 		return r.restoreError(ctx, restore, status, err)
 	}
 	return r.finishRestore(ctx, restore, status, nil)
+}
+
+// LabelRecoverHold, "true" on a ConfigMap of the journal namespace, makes it a parameter object of the chart's policy
+// yoink-recover-hold: the recover hold of one running Restore in mode recover.
+var LabelRecoverHold = api.Key("recover-hold")
+
+// recoverHoldName is the parameter object of a recover's hold in the journal namespace.
+func recoverHoldName(uid string) string { return shortName(uid, "hold") }
+
+// ensureRecoverHold writes the parameter object of the chart's policy yoink-recover-hold for a running recover: while
+// it exists, nobody scales up or rolls out the workloads the recover's procedure names as stopped. A recover without
+// stopped workloads holds nothing; finishRestore removes the object once the recover ends.
+func (r *Runner) ensureRecoverHold(ctx context.Context, restore *unstructured.Unstructured, stopped []enrollment.Workload) error {
+	if len(stopped) == 0 {
+		return nil
+	}
+	workloads := make([]string, len(stopped))
+	for i, w := range stopped {
+		workloads[i] = w.Kind + "/" + w.Name
+	}
+	uid := string(restore.GetUID())
+	hold := &core.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Namespace: r.Journal, Name: recoverHoldName(uid), Labels: map[string]string{LabelRecoverHold: "true", api.Key("run"): uid}},
+		Data:       map[string]string{"namespace": restore.GetNamespace(), "workloads": strings.Join(workloads, ","), "restore": restore.GetNamespace() + "/" + restore.GetName()},
+	}
+	_, err := r.Kube.CoreV1().ConfigMaps(r.Journal).Create(ctx, hold, metav1.CreateOptions{})
+	if apierrors.IsAlreadyExists(err) {
+		return nil
+	}
+	return err
 }
 
 // stoppedWorkloads fails a recover while a workload its procedure names as stopped runs a Pod or asks for one: what the
@@ -175,10 +205,11 @@ func ptrValue(p *int32, fallback int32) int32 {
 	return *p
 }
 
-// runRecover runs a fetched point's recover steps group by group, which write into the data set's own subject. It
-// reports whether every group finished.
+// runRecover runs a fetched point's recover steps group by group, which write into the data set's own subject, each
+// group only while the stopped workloads run no Pod: one scaled up while the recover writes fails it before its next
+// group. It reports whether every group finished.
 func (r *Runner) runRecover(ctx context.Context, restore *unstructured.Unstructured, c enrollment.CaptureCatalog, declared PointDeclarations, spec restoreSpec,
-	status *restoreStatus) (bool, error) {
+	stopped []enrollment.Workload, status *restoreStatus) (bool, error) {
 	var proc recoverActions
 	if err := api.Decode(c.Procedure.Object, &proc, "spec"); err != nil {
 		return false, err
@@ -188,6 +219,11 @@ func (r *Runner) runRecover(ctx context.Context, restore *unstructured.Unstructu
 		return false, err
 	}
 	for _, g := range groups {
+		if !groupSettled(*status, "recover", g) && stepState(*status, fmt.Sprintf("recover-%d", g.Start+1)) == "" {
+			if err := r.stoppedWorkloads(ctx, restore.GetNamespace(), stopped); err != nil {
+				return false, err
+			}
+		}
 		done, err := r.recoverGroup(ctx, restore, c, declared, proc, spec, g, status)
 		if err != nil || !done {
 			return false, err

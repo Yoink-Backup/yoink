@@ -109,6 +109,10 @@ func TestARecoverTakesTheFinalPointDrillsThePointThenOverwritesTheSubject(t *tes
 	if s := run.status(); s.Overwrites != "rolls the store back to 2026-11-27T12:00:00Z; writes since then are lost" || s.FinalBackup != finalBackupName(uid) {
 		t.Fatalf("a recover says what it overwrites and starts with its final Backup: %+v", s)
 	}
+	hold, err := e.kube.CoreV1().ConfigMaps(testJournal).Get(t.Context(), recoverHoldName(uid), metav1.GetOptions{})
+	if err != nil || hold.Labels[LabelRecoverHold] != "true" || hold.Data["namespace"] != "shop" || hold.Data["workloads"] != "Deployment/writer" || hold.Data["restore"] != "shop/orders-recover" {
+		t.Fatalf("a recover holds its stopped workloads from its start: %v %+v", err, hold)
+	}
 	backup, err := e.platform.Resource(Backups).Namespace("shop").Get(t.Context(), finalBackupName(uid), metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -150,6 +154,52 @@ func TestARecoverTakesTheFinalPointDrillsThePointThenOverwritesTheSubject(t *tes
 	}
 	if _, err := e.kube.CoreV1().Secrets("shop").Get(t.Context(), step+"-grant", metav1.GetOptions{}); err == nil {
 		t.Fatal("the granted copy of the subject's credential must go with the step")
+	}
+	if _, err := e.kube.CoreV1().ConfigMaps(testJournal).Get(t.Context(), recoverHoldName(uid), metav1.GetOptions{}); err == nil {
+		t.Fatal("the recover hold ends with the recover")
+	}
+}
+
+// A writer that runs anyway between two recover steps fails the next one before it writes.
+func TestAWriterThatRunsBetweenTwoRecoverStepsFailsTheNextOne(t *testing.T) {
+	e, restore, _ := recoverEnv(t, 0, map[string]any{"finalPoint": "Skip"})
+	c := e.reg.catalog
+	var cat catalogs
+	{
+		_, _, drilled := restoreEnv(t)
+		_ = json.Unmarshal(drilled.raw, &c)
+	}
+	proc := c.Procedure.DeepCopy()
+	_ = unstructured.SetNestedField(proc.Object, map[string]any{"description": "d", "stopped": []any{map[string]any{"kind": "Deployment", "name": "writer"}}}, "spec", "recover")
+	_ = unstructured.SetNestedField(proc.Object, map[string]any{"owner": map[string]any{"from": "subjectRef", "grantRef": "database-owner-writer", "configRef": "libpq-environment"}}, "spec", "recoverBindings")
+	// two groups: a step through the owner binding, then one without it
+	_ = unstructured.SetNestedSlice(proc.Object, []any{
+		map[string]any{"bind": "owner", "stdin": map[string]any{"artifact": "dump"}, "exec": []any{"pg_restore"}},
+		map[string]any{"exec": []any{"true"}},
+	}, "spec", "actions", "recover")
+	c.Procedure = proc
+	raw, _ := json.Marshal(c)
+	cat = catalogs{raw: raw, point: point}
+	run := intoRun{t: t, e: e, restore: restore, cat: cat}
+	uid := string(restore.GetUID())
+	run.reconcile()
+	run.drill()
+	d := drillRun{t, e, restore, cat}
+	d.finish(shortName(uid, "c1"), "step", map[string]any{"stepDigest": d.planDigest(shortName(uid, "c1"))})
+	two := int32(2)
+	writer, _ := e.kube.AppsV1().Deployments("shop").Get(t.Context(), "writer", metav1.GetOptions{})
+	writer.Spec.Replicas, writer.Status.Replicas = &two, 2
+	if _, err := e.kube.AppsV1().Deployments("shop").Update(t.Context(), writer, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	run.reconcile()
+	s := run.status()
+	cond := meta.FindStatusCondition(s.Conditions, Succeeded)
+	if s.Phase != api.Failed || cond == nil || cond.Reason != string(failure.SubjectNotReady) {
+		t.Fatalf("a writer between two recover steps fails the recover: %+v", s)
+	}
+	if _, err := e.kube.BatchV1().Jobs("shop").Get(t.Context(), shortName(uid, "c2"), metav1.GetOptions{}); err == nil {
+		t.Fatal("the second recover step ran while the writer ran")
 	}
 }
 
