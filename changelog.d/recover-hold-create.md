@@ -1,0 +1,1 @@
+- The recover hold (`yoink-recover-hold`) also refuses creating a deleted stopped workload again with replicas above 0, as a self-healing deployment tool or a sync with replace would, so a writer cannot come back mid-recover by a delete and a create.
