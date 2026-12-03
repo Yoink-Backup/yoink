@@ -161,6 +161,7 @@ A **Restore** asks for one recovery point of one DataSet, in one mode:
 | `drill` | Restores into a throwaway target that can reach nothing, verifies it, removes it, and writes a record |
 | `beside` | Restores into a new copy next to the live data; only for kinds whose procedure declares `beside`, the new store it creates |
 | `into` | Takes a final point and restores it into another existing, empty store of the namespace; only on a person's request with a reason |
+| `recover` | Overwrites the data set's own store with a chosen point, after a final point of what it holds and a drill of the chosen one; only for kinds whose procedure declares `recover`, on a person's request with a reason |
 | `switch`, `switch-back` | Moves an app to restored data and back; always a person's act |
 
 A **restore test** is a drill the coordinator schedules from the tier's `restoreTests` rules. It runs the same steps as

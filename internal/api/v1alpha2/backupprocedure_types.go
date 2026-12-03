@@ -70,6 +70,10 @@ type ClusterBackupProcedureList struct {
 // +kubebuilder:validation:XValidation:rule=`!has(self.actions.into) || self.actions.into.all(s, !has(s.materialize) || (s.materialize.artifact in self.artifacts && self.artifacts[s.materialize.artifact].type == 'versionedObjectSet' && (s.materialize.destination.startsWith('work/') || (s.materialize.destination.startsWith('into.') && has(self.intoBindings) && s.materialize.destination.substring(5) in self.intoBindings))))`,message=`An into's materialize names a declared versioned object set and writes into one of its into bindings or the run volume.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.artifacts) || self.artifacts.all(k, self.artifacts[k].type != 'versionedObjectSet' || (has(self.inputTypes) && has(self.artifacts[k].source) && self.artifacts[k].source in self.inputTypes))`,message=`A versioned object set must name a declared input.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.beside) || (has(self.actions.into) && has(self.intoBindings))`,message=`A procedure that restores beside declares the into steps and into bindings that write into the new store.`
+// +kubebuilder:validation:XValidation:rule=`has(self.recover) == has(self.actions.recover)`,message=`A procedure that recovers its subject declares recover and its recover steps, and only it has recover steps.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.actions.recover) || self.actions.recover.all(s, !has(s.materialize) && (!has(s.bind) || (has(self.recoverBindings) && s.bind in self.recoverBindings)))`,message=`A recover step is a command that binds only a declared recover binding.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.recoverBindings) || self.recoverBindings.all(k, self.recoverBindings[k].from == 'subjectRef')`,message=`A recover binding binds the live subject (subjectRef).`
+// +kubebuilder:validation:XValidation:rule=`!(has(self.points) && self.points == 'External') || (!has(self.recover) && !has(self.recoverBindings))`,message=`A procedure of External points recovers nothing: someone else makes its points.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.chain) || (has(self.actions.capture) && self.actions.capture.exists(s, has(s.outputs) && self.chain.from in s.outputs) && self.actions.capture.exists(s, has(s.outputs) && self.chain.to in s.outputs))`,message=`A chain names two outputs of the capture steps.`
 // +kubebuilder:validation:XValidation:rule=`(has(self.points) && self.points == 'External') || (has(self.actions.capture) && has(self.actions.restore) && has(self.actions.verify) && has(self.artifacts) && has(self.targetProfileRef) && !has(self.actions.list) && !has(self.actions.release) && !has(self.actions.close) && !has(self.actions.inspect) && !has(self.externalPoints))`,message=`A procedure of Sealed points declares capture, restore and verify actions, artifacts and a target profile, and neither a list action, a release, close or inspect action nor externalPoints.`
 // +kubebuilder:validation:XValidation:rule=`!(has(self.points) && self.points == 'External') || (has(self.actions.list) && has(self.externalPoints) && !has(self.actions.capture) && !has(self.actions.prepare) && !has(self.actions.into) && !has(self.actions.extra) && !has(self.artifacts) && !has(self.captureBindings) && !has(self.chain) && !has(self.compression) && !has(self.beside) && !has(self.into) && !has(self.replaces))`,message=`A procedure of External points declares a list action and externalPoints, and nothing of a capture: someone else makes its points.`
@@ -135,6 +139,18 @@ type BackupProcedureSpec struct {
 	// +kubebuilder:validation:MaxProperties=64
 	// +optional
 	IntoBindings map[string]BackupProcedureIntoBindingsValue `json:"intoBindings,omitempty"`
+	// How a Restore in mode recover restores a chosen point into the data set's own subject, overwriting what it holds:
+	// the recovery of a store whose data was lost or damaged. A recover first takes a final point of the subject, so the
+	// overwrite can be undone, then restores the chosen point into a throwaway target as a drill does, and only when
+	// that passed runs the recover steps (actions.recover) against the live subject through recoverBindings. Absent
+	// means refused.
+	// +optional
+	Recover *BackupProcedureRecover `json:"recover,omitempty"`
+	// What a recover step binds: the live subject (subjectRef), as the Restore's admission found it, through a grant
+	// and a binding format.
+	// +kubebuilder:validation:MaxProperties=64
+	// +optional
+	RecoverBindings map[string]BackupProcedureCaptureBindingsValue `json:"recoverBindings,omitempty"`
 	// +kubebuilder:validation:MaxProperties=64
 	// +optional
 	Parameters map[string]BackupProcedureParametersValue `json:"parameters,omitempty"`
@@ -570,6 +586,13 @@ type ProcedureActions struct {
 	// +listType=atomic
 	// +optional
 	Into []ProcedureIntoStep `json:"into,omitempty"`
+	// A recover's steps (spec.recover): they write a fetched point into the data set's own live subject through
+	// recoverBindings, and check it there, after the point passed its drill. Each is a command.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=atomic
+	// +optional
+	Recover []ProcedureIntoStep `json:"recover,omitempty"`
 	// Lists the points someone else makes, for a procedure of External points: each step's standard output becomes a
 	// file of /work, which externalPoints reads. The platform runs the steps for every ExternalPointPolicy that names
 	// the procedure, once per poll for all of the policy's stores together, in the platform's own namespace with the
@@ -1433,6 +1456,35 @@ type BackupProcedureInto struct {
 	// +listMapKey=kind
 	// +required
 	TargetTypes []BackupProcedureInputTypesValue `json:"targetTypes,omitempty"`
+}
+
+// BackupProcedureRecover is how a Restore in mode recover overwrites the data set's own subject with a chosen point.
+type BackupProcedureRecover struct {
+	// What a recover overwrites and loses, in plain words: the person reads it before they confirm the recover, and the
+	// Restore's status says it while the recover runs. $(point.time) becomes the time of the chosen point's run.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=2048
+	// +required
+	Description string `json:"description"`
+	// The workloads of the subject's namespace that must run no Pod while the recover writes, such as the app's
+	// writers: the command line refuses a recover while one runs, and the coordinator fails the Restore before its first
+	// recover step. Stopping them before and starting them after is the person's change; the platform never stops an
+	// app.
+	// +kubebuilder:validation:MaxItems=16
+	// +listType=atomic
+	// +optional
+	Stopped []BackupProcedureRecoverWorkload `json:"stopped,omitempty"`
+}
+
+// BackupProcedureRecoverWorkload is a workload of the subject's namespace by its kind and name.
+type BackupProcedureRecoverWorkload struct {
+	// +kubebuilder:validation:Enum="Deployment";"StatefulSet"
+	// +required
+	Kind string `json:"kind"`
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	Name string `json:"name"`
 }
 
 // BackupProcedureBeside is how a Restore in mode beside restores the procedure's kind next to the live data.

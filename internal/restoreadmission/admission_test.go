@@ -787,3 +787,81 @@ func TestARestoreOfAnExternalPointIsADrillOrABeside(t *testing.T) {
 		t.Fatalf("observed only: %+v", reply.Result)
 	}
 }
+
+// A Restore in mode recover overwrites the data set's own subject with a chosen point: a real restore over live data, so
+// only a person requests it, with a reason and the right to update the subject, of a kind whose procedure declares
+// recover; it names its point and neither a target nor an import, and only it chooses whether a final point is taken.
+func TestARecoverIsAPersonsRequestWithAReasonOfAProcedureThatDeclaresIt(t *testing.T) {
+	const scheduler = "system:serviceaccount:backup:yoink-coordinator"
+	declared := enrollment.RestoreSource{ResourceAttributes: authorizationv1.ResourceAttributes{Verb: "update", Group: "platform.example", Resource: "databases", Namespace: "shop", Name: "orders"},
+		Cluster: "lab", DataSetUID: "set-uid", DataSetGeneration: 3, SubjectUID: "source-uid", Identity: shopOrders,
+		Procedure: enrollment.Procedure{Kind: "BackupProcedure", Name: "store-v1"}, RecoverAllowed: true}
+	spec := func(change map[string]any) map[string]any {
+		s := map[string]any{"mode": "recover", "dataSetRef": map[string]string{"name": "orders"}, "recoveryPointRef": map[string]string{"id": "sealed"}, "reason": "the volume was lost"}
+		for k, v := range change {
+			if v == nil {
+				delete(s, k)
+			} else {
+				s[k] = v
+			}
+		}
+		return s
+	}
+	undeclared := declared
+	undeclared.RecoverAllowed = false
+	external := declared
+	external.External = true
+	for _, tc := range []struct {
+		name      string
+		user      string
+		source    enrollment.RestoreSource
+		change    map[string]any
+		mayUpdate bool
+		allowed   bool
+		message   string
+	}{
+		{"a person with a reason and the right to update the subject", "requester", declared, nil, true, true, ""},
+		{"skipping the final point", "requester", declared, map[string]any{"finalPoint": "Skip"}, true, true, ""},
+		{"taking the final point", "requester", declared, map[string]any{"finalPoint": "Take"}, true, true, ""},
+		{"another final point choice", "requester", declared, map[string]any{"finalPoint": "Later"}, true, false, ""},
+		{"without a reason", "requester", declared, map[string]any{"reason": nil}, true, false, ""},
+		{"by the scheduler", scheduler, declared, nil, true, false, ""},
+		{"without a point", "requester", declared, map[string]any{"recoveryPointRef": nil}, true, false, ""},
+		{"naming a target", "requester", declared, map[string]any{"target": shopOrdersRef}, true, false, ""},
+		{"without the right to update the subject", "requester", declared, nil, false, false, ""},
+		{"of a procedure without recover", "requester", undeclared, nil, true, false, enrollment.RecoverRefusedError{Procedure: declared.Procedure}.Error()},
+		{"of External points", "requester", external, nil, true, false, errExternalMode.Error()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := fake.NewClientset()
+			client.PrependReactor("create", "subjectaccessreviews", func(a ktesting.Action) (bool, runtime.Object, error) {
+				attrs := a.(ktesting.CreateAction).GetObject().(*authorizationv1.SubjectAccessReview).Spec.ResourceAttributes
+				allowed := *attrs == declared.ResourceAttributes && tc.mayUpdate
+				return true, &authorizationv1.SubjectAccessReview{Status: authorizationv1.SubjectAccessReviewStatus{Allowed: allowed}}, nil
+			})
+			source := tc.source
+			handler := Handler(func(context.Context, string, string) (enrollment.RestoreSource, error) { return source, nil }, nil, nil, reviewerAPI.Kube(client).AuthorizationV1().SubjectAccessReviews(), true, scheduler)
+			reply := review(t, handler, "/bind-restore", tc.user, spec(tc.change))
+			if reply.Allowed != tc.allowed {
+				t.Fatalf("want allowed=%v, got %+v", tc.allowed, reply)
+			}
+			if tc.message != "" && (reply.Result == nil || reply.Result.Message != tc.message) {
+				t.Fatalf("want %q, got %+v", tc.message, reply.Result)
+			}
+			if !tc.allowed {
+				return
+			}
+			var patch []struct {
+				Path  string
+				Value json.RawMessage
+			}
+			var auth api.RestoreAuthorization
+			if err := json.Unmarshal(reply.Patch, &patch); err != nil || patch[0].Path != "/spec/authorization" || json.Unmarshal(patch[0].Value, &auth) != nil {
+				t.Fatalf("patch %s", reply.Patch)
+			}
+			if auth.Target != (api.StoreRef{}) || auth.TargetUID != "" || auth.SubjectUID != "source-uid" || auth.RequestedBy != "requester" {
+				t.Fatalf("a recover's binding names the subject and no target: %+v", auth)
+			}
+		})
+	}
+}

@@ -28,6 +28,8 @@ type RestoreSource struct {
 	BesideAllowed bool
 	// IntoTargets are the kinds of existing store the procedure restores into (IntoTargets).
 	IntoTargets []StoreType
+	// RecoverAllowed is whether the procedure declares recover (Recover): a chosen point overwrites the subject.
+	RecoverAllowed bool
 	// External marks a DataSet of External points: its restore makes a copy at the points' maker, as a drill or
 	// beside the store, never into a store.
 	External bool
@@ -180,7 +182,7 @@ func (c Controller) registeredSubject(ctx context.Context, namespace, name strin
 	}
 	identity := Identity{Cluster: c.Cluster, Namespace: namespace, APIVersion: spec.SubjectRef.APIVersion, Kind: spec.SubjectRef.Kind, Name: spec.SubjectRef.Name}
 	return RestoreSource{Cluster: c.Cluster, DataSetUID: obj.GetUID(), DataSetGeneration: obj.GetGeneration(), SubjectUID: m.UID, Identity: identity,
-		Procedure: Procedure{Kind: spec.ProcedureRef.Kind, Name: spec.ProcedureRef.Name}, BesideAllowed: modes.Beside, IntoTargets: modes.Into, ResourceAttributes: authorizationv1.ResourceAttributes{Namespace: m.SubjectNamespace, Verb: "update", Group: m.Resource.Group, Version: m.Resource.Version, Resource: m.Resource.Resource, Name: m.Name}}, nil
+		Procedure: Procedure{Kind: spec.ProcedureRef.Kind, Name: spec.ProcedureRef.Name}, BesideAllowed: modes.Beside, IntoTargets: modes.Into, RecoverAllowed: modes.Recover, ResourceAttributes: authorizationv1.ResourceAttributes{Namespace: m.SubjectNamespace, Verb: "update", Group: m.Resource.Group, Version: m.Resource.Version, Resource: m.Resource.Resource, Name: m.Name}}, nil
 }
 
 // storeExists reports a MissingStoreError when the store a DataSet names is not served, absent or being deleted.

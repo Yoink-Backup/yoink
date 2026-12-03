@@ -185,6 +185,14 @@ spec:
                 required:
                 - name
                 type: object
+              finalPoint:
+                description: |-
+                  A recover's: Take (the default) takes a final point of the subject before it is overwritten, so the recover can
+                  be undone; Skip takes none, for a subject that holds nothing to keep, such as an empty volume after a rebuild.
+                enum:
+                - Take
+                - Skip
+                type: string
               from:
                 description: 'The earlier engine''s switch-back or release: the copy
                   it left, kept on its retained Restores only.'
@@ -229,15 +237,17 @@ spec:
               mode:
                 description: |-
                   drill restores into an isolated target and deletes it; beside restores into a new copy beside the live data;
-                  into, where offered, restores into another existing store on a person's request.
+                  into, where offered, restores into another existing store on a person's request; recover, where offered,
+                  overwrites the data set's own subject with the chosen point on a person's request.
                 enum:
                 - drill
                 - beside
                 - into
+                - recover
                 type: string
               reason:
                 description: Why the person asked for this restore, in their words;
-                  a new restore beside or into needs one.
+                  a new restore beside, into or recover needs one.
                 maxLength: 1024
                 type: string
               recoveryPointRef:
@@ -391,8 +401,10 @@ spec:
                 self.replacementCheck == oldSelf.replacementCheck : !has(oldSelf.replacementCheck))
                 && (has(self.changeTest) ? has(oldSelf.changeTest) && self.changeTest
                 == oldSelf.changeTest : !has(oldSelf.changeTest)) && (has(self.import)
-                ? has(oldSelf.import) : !has(oldSelf.import)) && (!has(oldSelf.stop)
-                || (has(self.stop) && self.stop == oldSelf.stop))'
+                ? has(oldSelf.import) : !has(oldSelf.import)) && (has(self.finalPoint)
+                ? has(oldSelf.finalPoint) && self.finalPoint == oldSelf.finalPoint
+                : !has(oldSelf.finalPoint)) && (!has(oldSelf.stop) || (has(self.stop)
+                && self.stop == oldSelf.stop))'
             - message: only a procedure Restore, which the coordinator runs, can be
                 stopped
               rule: '!has(self.stop) || has(self.dataSetRef)'
@@ -415,11 +427,13 @@ spec:
                 && !has(self.requestedBy) && has(self.recoveryPointRef) != (self.mode
                 == ''into'') && has(self.target) == (self.mode == ''into'' && !has(self.import))
                 && (!has(self.import) || self.mode == ''into'')'
-            - message: A new restore beside the live data or into another store needs
-                the person's reason.
+            - message: A new restore beside the live data, into another store or over
+                its own needs the person's reason.
               optionalOldSelf: true
               rule: oldSelf.hasValue() || self.mode == 'drill' || (has(self.reason)
                 && self.reason.trim().size() > 0)
+            - message: Only a recover chooses whether it takes a final point.
+              rule: '!has(self.finalPoint) || (has(self.mode) && self.mode == ''recover'')'
             - message: New procedure restores require the source identities and requester
                 recorded during admission.
               optionalOldSelf: true
@@ -624,8 +638,9 @@ spec:
                 maxLength: 253
                 type: string
               finalPoint:
-                description: 'an into''s: the point its final Backup sealed, which
-                  it restores'
+                description: |-
+                  an into's: the point its final Backup sealed, which it restores; a recover's: the point that holds what the
+                  subject held before the recover overwrote it
                 maxLength: 256
                 type: string
               isolation:
@@ -748,6 +763,12 @@ spec:
               observedGeneration:
                 format: int64
                 type: integer
+              overwrites:
+                description: |-
+                  a recover's: what it overwrites and loses, as its procedure says it (spec.recover.description), with the chosen
+                  point's time, recorded before it writes anything
+                maxLength: 2304
+                type: string
               phase:
                 type: string
               pointDataSetUID:

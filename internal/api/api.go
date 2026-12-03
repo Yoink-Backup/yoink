@@ -239,6 +239,14 @@ const (
 	// store of the namespace (spec.target), the move of an app's data into a new store of its own; the app is not
 	// touched, and switching it to the new store stays a person's change. Only a person requests it, with a reason.
 	ModeInto = "into"
+	// ModeRecover restores a chosen point into the data set's own subject, overwriting what it holds, as its procedure
+	// declares it (spec.recover): the recovery of a store whose data was lost or damaged. The coordinator takes a final
+	// point of the subject first unless the person skips it (spec.finalPoint Skip), restores the chosen point into a
+	// throwaway target as a drill does, and only when that passed runs the recover steps against the subject. Only a
+	// person requests it, with a reason; stopping the app's writers and starting them again stays their change.
+	ModeRecover = "recover"
+	// FinalPointSkip is a recover's spec.finalPoint that takes no final point of the subject.
+	FinalPointSkip = "Skip"
 	// ModeSwitchBack switches an app that serves a copy (From) back to its declared database with a switch's steps,
 	// losing what the app wrote since the switch; it restores nothing, and its record names the copy it left.
 	ModeSwitchBack = "switch-back"
@@ -258,7 +266,7 @@ func FrozenAPIVersion(apiVersion string) bool {
 }
 
 // StoppedWorkloads is the annotation (Key under the Restore's own group) where the person's program keeps, on a switch's
-// Restore, the workloads it stopped and their replicas, so that a resume or an abort starts them again.
+// or a recover's Restore, the workloads it stopped and their replicas, so that a resume or an abort starts them again.
 const StoppedWorkloads = "stopped-workloads"
 
 // RestoreSpec is one restore request; nobody changes it once it is made.

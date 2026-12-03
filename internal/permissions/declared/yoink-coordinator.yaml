@@ -31,6 +31,8 @@ cluster:
     verbs: [update]
   - {apiGroups: [backup.yoink-backup.org], resources: [clusterbackupgrants, clusterbindingformats, clusterrecoveryservices, recoveryservices], verbs: [get]}
   - {apiGroups: [""], resources: [namespaces], verbs: [get]}
+  # a recover checks that the workloads its procedure names as stopped run no Pod before it writes (restore_recover.go)
+  - {apiGroups: [apps], resources: [deployments, statefulsets], verbs: [get]}
   - {apiGroups: [""], resources: [serviceaccounts], verbs: [create]}
   - {apiGroups: [""], resources: [serviceaccounts], verbs: [get], resourceNames: [yoink-step, yoink-prepare, yoink-seal, yoink-fetch, yoink-target]}
   - {apiGroups: [""], resources: [persistentvolumeclaims], verbs: [get, create, delete]}

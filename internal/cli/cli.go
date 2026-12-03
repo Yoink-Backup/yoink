@@ -15,12 +15,14 @@ import (
 	"time"
 
 	authenticationv1 "k8s.io/api/authentication/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/tools/clientcmd"
 
+	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/flagset"
 	"github.com/Yoink-Backup/yoink/internal/online"
 	"github.com/Yoink-Backup/yoink/internal/statusview"
@@ -33,14 +35,18 @@ const Usage = `  preview-enrollment --cluster <cluster> [--policy <file>]   eval
                                                    start the data set's backup now: a Backup of the procedure-bound data set
   test   <namespace>/<data set> --cluster <cluster> [--reason <why>]
                                                    start the data set's restore test now: a drill of its newest sealed point
-  restore <namespace>/<data set> --cluster <cluster> --mode drill|beside [--point <sealed-id>] --request-name <name> [--reason <why>]
+  restore <namespace>/<data set> --cluster <cluster> --mode drill|beside|recover [--point <sealed-id>] --request-name <name> [--reason <why>]
                                                    submit a named procedure restore at the exact recovery point; a drill
-                                                   without --point tests the newest sealed point, beside needs --reason
+                                                   without --point tests the newest sealed point, beside needs --reason;
+                                                   recover overwrites the live store with the point: it prints what it
+                                                   overwrites and loses, and runs only with --confirm <namespace>/<data set>
+                                                   (--skip-final-point takes no final point of the store first)
   stop   <namespace>/<run> --cluster <cluster> [--reason <why>]
                                                    stop a running Backup or procedure Restore: the platform ends its
                                                    running step, removes what it made and records you as its stopper
 
-  <why> is your reason in your words, which the run shows to everyone who may read it; a restore beside needs one. Run a
+  <why> is your reason in your words, which the run shows to everyone who may read it; a restore beside or a recover
+  needs one. Run a
   command with -h for its options.`
 
 // Commands are the names of the commands against a cluster.
@@ -80,12 +86,15 @@ func Main(ctx context.Context, args []string, out, errOut io.Writer, connect Con
 	kubeconfig := fs.String("kubeconfig", "", "kubeconfig (default: $YOINK_KUBE_DIR/<cluster>.yaml, else $KUBECONFIG or ~/.kube/config with the context $YOINK_KUBE_CONTEXT names with {cluster} replaced, else the context <cluster>)")
 	kubeContext := fs.String("context", "", "kubeconfig context")
 	var namespace string
-	var mode, point, requestName, reason string
+	var mode, point, requestName, reason, confirm string
+	var skipFinalPoint bool
 	if command != "status" {
 		fs.StringVar(&reason, "reason", "", "why you ask, in your words (up to 1024 characters); a restore beside needs one")
 	}
 	if command == "restore" {
-		fs.StringVar(&mode, "mode", "", "drill or beside")
+		fs.StringVar(&mode, "mode", "", "drill, beside or recover")
+		fs.StringVar(&confirm, "confirm", "", "a recover's: the <namespace>/<data set> it overwrites, once you read what it loses")
+		fs.BoolVar(&skipFinalPoint, "skip-final-point", false, "a recover's: take no final point of the store before it is overwritten")
 		fs.StringVar(&point, "point", "", "immutable recovery point ID for a procedure restore")
 		fs.StringVar(&requestName, "request-name", "", "Kubernetes name for this restore attempt; reuse it when retrying")
 	}
@@ -102,7 +111,7 @@ func Main(ctx context.Context, args []string, out, errOut io.Writer, connect Con
 		fmt.Fprintf(errOut, "usage: yoink %s --cluster <cluster> [options]\n\n%s\n\noptions:\n", command, Usage)
 		fs.PrintDefaults()
 	}
-	target, rest := positional(args[1:])
+	target, rest := positional(args[1:], "skip-final-point")
 	if err := fs.Parse(rest); err != nil {
 		return ExitUsage
 	}
@@ -111,8 +120,8 @@ func Main(ctx context.Context, args []string, out, errOut io.Writer, connect Con
 		return stopCommand(ctx, fs, target, reason, *cluster, *kubeconfig, *kubeContext, connect, out, errOut)
 	case "restore":
 		namespace, dataSet, _ := strings.Cut(target, "/")
-		req := online.PointRequest{Namespace: namespace, DataSet: dataSet, Name: requestName, Point: point, Mode: mode, Reason: reason}
-		return pointRestore(ctx, fs, req, *cluster, *kubeconfig, *kubeContext, connect, out, errOut)
+		req := online.PointRequest{Namespace: namespace, DataSet: dataSet, Name: requestName, Point: point, Mode: mode, Reason: reason, SkipFinalPoint: skipFinalPoint}
+		return pointRestore(ctx, fs, req, confirm, *cluster, *kubeconfig, *kubeContext, connect, out, errOut)
 	case "status":
 		if target != "" {
 			fmt.Fprintln(errOut, "yoink status applies to the cluster and takes no data set")
@@ -188,17 +197,21 @@ func stopCommand(ctx context.Context, fs *flag.FlagSet, target, reason, cluster,
 	return ExitOK
 }
 
-func pointRestore(ctx context.Context, fs *flag.FlagSet, req online.PointRequest, cluster, kubeconfig, kubeContext string, connect Connect, out, errOut io.Writer) int {
+func pointRestore(ctx context.Context, fs *flag.FlagSet, req online.PointRequest, confirm, cluster, kubeconfig, kubeContext string, connect Connect, out, errOut io.Writer) int {
 	var invalid string
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "cluster", "context", "kubeconfig", "point", "request-name", "mode", "reason":
+		case "confirm", "skip-final-point":
+			if req.Mode != api.ModeRecover {
+				invalid = f.Name
+			}
 		default:
 			invalid = f.Name
 		}
 	})
 	if invalid != "" || fs.NArg() != 0 || cluster == "" {
-		fmt.Fprintln(errOut, "a point restore takes a DataSet, --cluster, --request-name, --mode drill|beside and --point (a drill may leave it out for the newest sealed point), with optional --reason, --kubeconfig and --context")
+		fmt.Fprintln(errOut, "a point restore takes a DataSet, --cluster, --request-name, --mode drill|beside|recover and --point (a drill may leave it out for the newest sealed point), with optional --reason, --kubeconfig and --context; a recover also takes --confirm and --skip-final-point")
 		return ExitUsage
 	}
 	if err := req.Validate(); err != nil {
@@ -209,6 +222,14 @@ func pointRestore(ctx context.Context, fs *flag.FlagSet, req online.PointRequest
 	if err != nil {
 		fmt.Fprintln(errOut, err)
 		return ExitFailed
+	}
+	if req.Mode == api.ModeRecover {
+		plan, err := online.PlanRecover(ctx, env.Core, env.Dyn, req.Namespace, req.DataSet, req.Point, !req.SkipFinalPoint)
+		if err != nil {
+			fmt.Fprintln(errOut, err)
+			return ExitFailed
+		}
+		return recoverRestore(ctx, env, req, plan, confirm, cluster, out, errOut)
 	}
 	name, err := req.Create(ctx, env.Dyn)
 	if err != nil {
@@ -312,4 +333,107 @@ func Cluster(ctx context.Context, cluster, kubeconfig, kubeContext string) (*Con
 		return nil, fmt.Errorf("sign in to cluster %s: %w", cluster, err)
 	}
 	return &Connection{Core: core, Dyn: dyn, Meta: meta, Now: time.Now, Kubectl: kubectl}, nil
+}
+
+// stopTimeout is how long a recover's command waits for the workloads it stopped to run no Pod.
+const stopTimeout = 10 * time.Minute
+
+// recoverRestore runs a recover as one command: once the person confirmed the plan by naming the data set, it stops the
+// workloads the procedure names as stopped, as the person, requests the Restore, which keeps them, and waits for its
+// end. A recover that passed starts them again; one that failed leaves them stopped, since the store may hold a
+// partial restore, and says how to start them anyway or roll back to the final point. Run again with the same request
+// name, it waits for that Restore instead of making another.
+func recoverRestore(ctx context.Context, env *Connection, req online.PointRequest, plan online.RecoverPlan, confirm, cluster string, out, errOut io.Writer) int {
+	fmt.Fprint(out, plan.Text())
+	if confirm != plan.DataSet {
+		fmt.Fprintf(out, "Nothing was requested. To recover, run the command again with --confirm %s\n", plan.DataSet)
+		return ExitUsage
+	}
+	if _, err := env.Dyn.Resource(api.DataSets.GroupVersion().WithResource("restores")).Namespace(req.Namespace).Get(ctx, req.Name, metav1.GetOptions{}); err == nil {
+		fmt.Fprintf(out, "Restore %s/%s exists already; waiting for its end\n", req.Namespace, req.Name)
+	} else if !apierrors.IsNotFound(err) {
+		fmt.Fprintln(errOut, err)
+		return ExitFailed
+	} else {
+		if len(plan.Running) > 0 {
+			if err := online.StopWorkloads(ctx, env.Core, req.Namespace, plan.Running, stopTimeout); err != nil {
+				fmt.Fprintln(errOut, err)
+				fmt.Fprint(errOut, startCommands(env, cluster, req.Namespace, plan.Running))
+				return ExitFailed
+			}
+			fmt.Fprintf(out, "stopped %s\n", workloadNames(plan.Running))
+		}
+		req.Stopped = plan.Running
+		if _, err := req.Create(ctx, env.Dyn); err != nil {
+			fmt.Fprintln(errOut, err)
+			// nothing was requested, so nothing was written: what this command stopped runs again
+			if err := online.StartWorkloads(ctx, env.Core, req.Namespace, plan.Running); err != nil {
+				fmt.Fprintln(errOut, err)
+			}
+			return ExitFailed
+		}
+		fmt.Fprintf(out, "Restore %s/%s requested at recovery point %s\n", req.Namespace, req.Name, req.Point)
+	}
+	end, err := online.WaitRestore(ctx, env.Dyn, req.Namespace, req.Name, func(message string) { fmt.Fprintln(out, "  "+message) })
+	if err != nil {
+		fmt.Fprintln(errOut, err)
+		return ExitFailed
+	}
+	if end.Phase == api.Succeeded {
+		if err := online.StartWorkloads(ctx, env.Core, req.Namespace, end.Stopped); err != nil {
+			fmt.Fprintln(errOut, err)
+			fmt.Fprint(errOut, startCommands(env, cluster, req.Namespace, end.Stopped))
+			return ExitFailed
+		}
+		if len(end.Stopped) > 0 {
+			fmt.Fprintf(out, "started %s again\n", workloadNames(end.Stopped))
+		}
+		fmt.Fprintf(out, "Recovered: %s\n", end.Message)
+		return ExitOK
+	}
+	fmt.Fprintf(errOut, "The recover %s: %s\n", strings.ToLower(end.Phase), end.Message)
+	if len(end.Stopped) > 0 {
+		fmt.Fprintf(errOut, "%s stay stopped: the store may hold a partial restore, and nothing starts writing onto it by itself.\n", workloadNames(end.Stopped))
+		fmt.Fprint(errOut, startCommands(env, cluster, req.Namespace, end.Stopped))
+	}
+	if end.FinalPoint != "" {
+		fmt.Fprintf(errOut, "To roll back to the final point taken before the overwrite:\n  yoink restore %s --cluster %s --mode recover --point %s --request-name %s --reason %q --confirm %s\n",
+			plan.DataSet, cluster, end.FinalPoint, rollbackName(req.Name), "roll back the failed recover "+req.Name, plan.DataSet)
+		if len(end.Stopped) > 0 {
+			fmt.Fprintln(errOut, "  then start them as above once it passed.")
+		}
+	} else {
+		fmt.Fprintln(errOut, "No final point was taken, so there is nothing to roll back to.")
+	}
+	return ExitFailed
+}
+
+// rollbackName is the request name of the recover that rolls back a failed one.
+func rollbackName(name string) string {
+	if len(name) > 244 {
+		name = name[:244]
+	}
+	return name + "-rollback"
+}
+
+// startCommands are the kubectl commands that start stopped workloads with the replicas they ran with.
+func startCommands(env *Connection, cluster, namespace string, workloads []online.StoppedWorkload) string {
+	kubectl := env.Kubectl
+	if kubectl == "" {
+		kubectl = "kubectl --context " + cluster
+	}
+	var b strings.Builder
+	b.WriteString("To start them anyway:\n")
+	for _, w := range workloads {
+		fmt.Fprintf(&b, "  %s -n %s scale %s/%s --replicas=%d\n", kubectl, namespace, strings.ToLower(w.Kind), w.Name, w.Replicas)
+	}
+	return b.String()
+}
+
+func workloadNames(workloads []online.StoppedWorkload) string {
+	names := make([]string, len(workloads))
+	for i, w := range workloads {
+		names[i] = w.Kind + " " + w.Name
+	}
+	return strings.Join(names, ", ")
 }

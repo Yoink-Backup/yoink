@@ -1664,6 +1664,306 @@ spec:
                     minItems: 1
                     type: array
                     x-kubernetes-list-type: atomic
+                  recover:
+                    description: |-
+                      A recover's steps (spec.recover): they write a fetched point into the data set's own live subject through
+                      recoverBindings, and check it there, after the point passed its drill. Each is a command.
+                    items:
+                      description: |-
+                        ProcedureIntoStep is a step of an into: a command, or a materialize step that writes a versioned object set of the
+                        final point whole into the bucket of an into binding (into.<binding>), which must exist and be empty.
+                      properties:
+                        bind:
+                          maxLength: 128
+                          minLength: 1
+                          type: string
+                        env:
+                          additionalProperties:
+                            maxLength: 8192
+                            type: string
+                          maxProperties: 128
+                          type: object
+                        exec:
+                          description: |-
+                            Argument vector. An entire $(parameters.name[*]) argument expands a declared string list; $(env.NAME) becomes that
+                            variable of the step's own environment (its env or its binding's) when the program starts.
+                          items:
+                            maxLength: 8192
+                            type: string
+                          maxItems: 256
+                          minItems: 1
+                          type: array
+                          x-kubernetes-validations:
+                          - message: A command requires an executable name.
+                            rule: size(self[0]) > 0
+                        failures:
+                          description: |-
+                            The lines of the tool's standard error that mean a class of yoink's failure catalog, matched in order. The
+                            class must be one the catalog lets a procedure declare, or the procedure registers nothing (InvalidProcedure).
+                          items:
+                            properties:
+                              class:
+                                maxLength: 64
+                                pattern: ^[A-Z][A-Za-z]*$
+                                type: string
+                              pattern:
+                                maxLength: 512
+                                minLength: 1
+                                type: string
+                            required:
+                            - class
+                            - pattern
+                            type: object
+                          maxItems: 32
+                          type: array
+                          x-kubernetes-list-type: atomic
+                        materialize:
+                          properties:
+                            artifact:
+                              maxLength: 128
+                              minLength: 1
+                              type: string
+                            destination:
+                              maxLength: 256
+                              pattern: ^((target|into)\.[a-zA-Z][a-zA-Z0-9_-]*|work/[a-z0-9][a-z0-9-]*)$
+                              type: string
+                            keysFrom:
+                              description: |-
+                                A file of /work an earlier restore step wrote, {"keys": [...]}: the step writes exactly these keys of the set into
+                                its destination, in every mode, instead of the whole set or a sample, and still checks every object. A key the
+                                set lacks or a key listed twice fails the step.
+                              maxLength: 512
+                              pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                              type: string
+                            preserveObjectKeys:
+                              enum:
+                              - true
+                              type: boolean
+                            sample:
+                              description: |-
+                                The bounds of a restore test's sample in a target bucket: one object of each form the set holds (keys that start
+                                with @ or hold percent-encoded bytes, an object of several parts, objects with metadata, versions written with
+                                and without the source's versioning, an empty object and more), the smallest of each, and then objects in a
+                                fixed order as many as these bounds take. The same point always gives the same sample. Absent, at most 64 more
+                                objects of at most 512Mi.
+                              properties:
+                                maxBytes:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                                maxObjects:
+                                  format: int32
+                                  maximum: 100000
+                                  minimum: 0
+                                  type: integer
+                              type: object
+                              x-kubernetes-validations:
+                              - message: maxBytes is a quantity of bytes.
+                                rule: '!has(self.maxBytes) || (isQuantity(self.maxBytes)
+                                  && quantity(self.maxBytes).compareTo(quantity(''0''))
+                                  >= 0)'
+                            verifyWithin:
+                              description: |-
+                                How often a restore test reads back each stored copy of the set at least, for a set too large to read whole on
+                                every test (a Go duration, such as 720h). A restore test then reads back the copies stored since the previous
+                                test (by the tier's shortest restore-test interval and a day's margin) and a share of the older ones, so that
+                                successive tests read every copy within this time; the objects it writes are always read and checked. Absent,
+                                without a restore-test rule in the tier, or in a restore, every object is read.
+                              maxLength: 16
+                              minLength: 2
+                              pattern: ^([0-9]+h)?([0-9]+m)?$
+                              type: string
+                            workers:
+                              description: |-
+                                How many objects the step's Job moves or checks at once, 16 when unset, which reached the link's limit to the
+                                repository where it was measured. Its memory and CPU grow with the workers (64 MiB and a tenth of a CPU each
+                                requested, twice the CPU and 128 MiB each at most).
+                              format: int32
+                              maximum: 64
+                              minimum: 1
+                              type: integer
+                            writtenInventory:
+                              description: |-
+                                A file of /work the step writes the inventory of what it wrote into, in the format of a capture's inventory
+                                ({"objects": [{"key", "versionId", "size", "sha256"}]}): every object of the set, or a restore test's sample.
+                                The verify steps that read the destination back compare it against this file.
+                              maxLength: 512
+                              pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                              type: string
+                          required:
+                          - artifact
+                          - destination
+                          - preserveObjectKeys
+                          type: object
+                          x-kubernetes-validations:
+                          - message: Only a target bucket takes a sample; a directory
+                              of the run volume is the input of later steps and holds
+                              the whole set.
+                            rule: '!has(self.sample) || self.destination.startsWith(''target.'')'
+                          - message: A step writes a sample or the keys an earlier
+                              step chose, not both.
+                            rule: '!has(self.sample) || !has(self.keysFrom)'
+                        outputs:
+                          additionalProperties:
+                            properties:
+                              file:
+                                maxLength: 512
+                                pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                                type: string
+                              type:
+                                enum:
+                                - string
+                                type: string
+                            required:
+                            - file
+                            - type
+                            type: object
+                          maxProperties: 64
+                          type: object
+                        resources:
+                          description: |-
+                            The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
+                            required, and optional requests within them. Without it, the coordinator's defaults apply.
+                          properties:
+                            limits:
+                              properties:
+                                cpu:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                                memory:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                              required:
+                              - cpu
+                              - memory
+                              type: object
+                            requests:
+                              properties:
+                                cpu:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                                memory:
+                                  maxLength: 32
+                                  minLength: 1
+                                  type: string
+                              type: object
+                          required:
+                          - limits
+                          type: object
+                          x-kubernetes-validations:
+                          - message: The limits of cpu and memory are positive quantities.
+                            rule: isQuantity(self.limits.cpu) && isQuantity(self.limits.memory)
+                              && quantity(self.limits.cpu).isGreaterThan(quantity('0'))
+                              && quantity(self.limits.memory).isGreaterThan(quantity('0'))
+                          - message: A request is a quantity no larger than its limit.
+                            rule: '!has(self.requests) || ((!has(self.requests.cpu)
+                              || (isQuantity(self.requests.cpu) && isQuantity(self.limits.cpu)
+                              && quantity(self.requests.cpu).compareTo(quantity(self.limits.cpu))
+                              <= 0)) && (!has(self.requests.memory) || (isQuantity(self.requests.memory)
+                              && isQuantity(self.limits.memory) && quantity(self.requests.memory).compareTo(quantity(self.limits.memory))
+                              <= 0)))'
+                        runtimeRef:
+                          properties:
+                            kind:
+                              enum:
+                              - BackupRuntime
+                              - ClusterBackupRuntime
+                              type: string
+                            name:
+                              maxLength: 253
+                              minLength: 1
+                              type: string
+                          required:
+                          - kind
+                          - name
+                          type: object
+                        seedFromImage:
+                          description: |-
+                            Writable directories that start as a copy of what the step's own image holds there instead of empty (the
+                            configuration directory a tool renders into beside the files it ships, say), each one of writablePaths: before the
+                            step starts, the platform's program copies that directory of the step's image, files with their modes, directories
+                            and symbolic links, into the empty directory the step then mounts in its place.
+                          items:
+                            maxLength: 512
+                            pattern: ^(/(\.[-_A-Za-z0-9][-._A-Za-z0-9]*|\.\.[-._A-Za-z0-9]+|[-_A-Za-z0-9][-._A-Za-z0-9]*))+$
+                            type: string
+                            x-kubernetes-validations:
+                            - message: A writable path is a directory of its own,
+                                outside the step runner's directories.
+                              rule: '![''/point'', ''/work'', ''/tmp'', ''/tools'',
+                                ''/yoink'', ''/run/yoink'', ''/bindings''].exists(r,
+                                self == r || self.startsWith(r + ''/''))'
+                          maxItems: 8
+                          type: array
+                          x-kubernetes-list-type: set
+                        stdin:
+                          properties:
+                            artifact:
+                              maxLength: 128
+                              minLength: 1
+                              type: string
+                          required:
+                          - artifact
+                          type: object
+                        stdout:
+                          properties:
+                            artifact:
+                              maxLength: 128
+                              minLength: 1
+                              type: string
+                            discard:
+                              enum:
+                              - true
+                              type: boolean
+                            file:
+                              description: |-
+                                A file of /work the standard output becomes, which the later steps of the run read, such as a listing another
+                                image compares: it appears whole only after the program succeeded, and never replaces an existing file.
+                              maxLength: 512
+                              pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
+                              type: string
+                          type: object
+                          x-kubernetes-validations:
+                          - message: Choose one output artifact, one file of /work
+                              or discard.
+                            rule: '[has(self.artifact), has(self.discard), has(self.file)].filter(x,
+                              x).size() == 1'
+                        writablePaths:
+                          description: |-
+                            Directories the tool writes besides /work and /tmp (its configuration it renders, its own temporary files):
+                            each is an empty directory of its own for the step's run, and the rest of its file system stays read-only.
+                          items:
+                            maxLength: 512
+                            pattern: ^(/(\.[-_A-Za-z0-9][-._A-Za-z0-9]*|\.\.[-._A-Za-z0-9]+|[-_A-Za-z0-9][-._A-Za-z0-9]*))+$
+                            type: string
+                            x-kubernetes-validations:
+                            - message: A writable path is a directory of its own,
+                                outside the step runner's directories.
+                              rule: '![''/point'', ''/work'', ''/tmp'', ''/tools'',
+                                ''/yoink'', ''/run/yoink'', ''/bindings''].exists(r,
+                                self == r || self.startsWith(r + ''/''))'
+                          maxItems: 8
+                          type: array
+                          x-kubernetes-list-type: set
+                      type: object
+                      x-kubernetes-validations:
+                      - message: Choose one command or materialization step.
+                        rule: has(self.exec) != has(self.materialize)
+                      - message: A materialization step takes only its own settings.
+                        rule: '!has(self.materialize) || !(has(self.runtimeRef) ||
+                          has(self.env) || has(self.bind) || has(self.stdin) || has(self.stdout)
+                          || has(self.outputs) || has(self.seedFromImage))'
+                      - message: A seeded directory is one of the step's writable
+                          paths.
+                        rule: '!has(self.seedFromImage) || (has(self.writablePaths)
+                          && self.seedFromImage.all(p, p in self.writablePaths))'
+                    maxItems: 64
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: atomic
                   release:
                     description: |-
                       Removes the copy a restore of an external point made, for a procedure of External points. The steps run after
@@ -3212,6 +3512,75 @@ spec:
                   type: object
                 maxProperties: 64
                 type: object
+              recover:
+                description: |-
+                  How a Restore in mode recover restores a chosen point into the data set's own subject, overwriting what it holds:
+                  the recovery of a store whose data was lost or damaged. A recover first takes a final point of the subject, so the
+                  overwrite can be undone, then restores the chosen point into a throwaway target as a drill does, and only when
+                  that passed runs the recover steps (actions.recover) against the live subject through recoverBindings. Absent
+                  means refused.
+                properties:
+                  description:
+                    description: |-
+                      What a recover overwrites and loses, in plain words: the person reads it before they confirm the recover, and the
+                      Restore's status says it while the recover runs. $(point.time) becomes the time of the chosen point's run.
+                    maxLength: 2048
+                    minLength: 1
+                    type: string
+                  stopped:
+                    description: |-
+                      The workloads of the subject's namespace that must run no Pod while the recover writes, such as the app's
+                      writers: the command line refuses a recover while one runs, and the coordinator fails the Restore before its first
+                      recover step. Stopping them before and starting them after is the person's change; the platform never stops an
+                      app.
+                    items:
+                      description: BackupProcedureRecoverWorkload is a workload of
+                        the subject's namespace by its kind and name.
+                      properties:
+                        kind:
+                          enum:
+                          - Deployment
+                          - StatefulSet
+                          type: string
+                        name:
+                          maxLength: 253
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                          type: string
+                      required:
+                      - kind
+                      - name
+                      type: object
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-type: atomic
+                required:
+                - description
+                type: object
+              recoverBindings:
+                additionalProperties:
+                  properties:
+                    configRef:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    from:
+                      maxLength: 256
+                      pattern: ^(subjectRef|inputs\.[a-zA-Z][a-zA-Z0-9_-]*)$
+                      type: string
+                    grantRef:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                  required:
+                  - configRef
+                  - from
+                  - grantRef
+                  type: object
+                description: |-
+                  What a recover step binds: the live subject (subjectRef), as the Restore's admission found it, through a grant
+                  and a binding format.
+                maxProperties: 64
+                type: object
               replaces:
                 description: |-
                   Earlier generations of this procedure, as points froze them, that this one replaces: a point frozen with one
@@ -3349,6 +3718,20 @@ spec:
             - message: A procedure that restores beside declares the into steps and
                 into bindings that write into the new store.
               rule: '!has(self.beside) || (has(self.actions.into) && has(self.intoBindings))'
+            - message: A procedure that recovers its subject declares recover and
+                its recover steps, and only it has recover steps.
+              rule: has(self.recover) == has(self.actions.recover)
+            - message: A recover step is a command that binds only a declared recover
+                binding.
+              rule: '!has(self.actions.recover) || self.actions.recover.all(s, !has(s.materialize)
+                && (!has(s.bind) || (has(self.recoverBindings) && s.bind in self.recoverBindings)))'
+            - message: A recover binding binds the live subject (subjectRef).
+              rule: '!has(self.recoverBindings) || self.recoverBindings.all(k, self.recoverBindings[k].from
+                == ''subjectRef'')'
+            - message: 'A procedure of External points recovers nothing: someone else
+                makes its points.'
+              rule: '!(has(self.points) && self.points == ''External'') || (!has(self.recover)
+                && !has(self.recoverBindings))'
             - message: A chain names two outputs of the capture steps.
               rule: '!has(self.chain) || (has(self.actions.capture) && self.actions.capture.exists(s,
                 has(s.outputs) && self.chain.from in s.outputs) && self.actions.capture.exists(s,

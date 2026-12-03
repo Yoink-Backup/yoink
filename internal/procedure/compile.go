@@ -53,6 +53,7 @@ type recipe struct {
 	CaptureBindings map[string]json.RawMessage `json:"captureBindings"`
 	PrepareBindings map[string]json.RawMessage `json:"prepareBindings"`
 	IntoBindings    map[string]json.RawMessage `json:"intoBindings"`
+	RecoverBindings map[string]json.RawMessage `json:"recoverBindings"`
 	Parameters      map[string][]string        `json:"parameters"`
 	Artifacts       map[string]struct {
 		Type       string `json:"type"`
@@ -131,6 +132,8 @@ func (r recipe) bindings(phase string) map[string]json.RawMessage {
 		return r.PrepareBindings
 	case "into":
 		return r.IntoBindings
+	case "recover":
+		return r.RecoverBindings
 	}
 	return nil
 }
@@ -188,7 +191,7 @@ func (l launch) compile() (Step, error) {
 	if rt.Kind != l.Runtime.Kind || rt.Name == "" || rt.Name != l.Runtime.Name || rt.Kind != "BackupRuntime" && rt.Kind != "ClusterBackupRuntime" {
 		return Step{}, errors.New("selected runtime differs from the procedure")
 	}
-	granted := l.Phase == "capture" || l.Phase == "prepare" || l.Phase == "into"
+	granted := l.Phase == "capture" || l.Phase == "prepare" || l.Phase == "into" || l.Phase == "recover"
 	if a.Bind != l.Binding || (a.Bind == "" && len(l.InheritEnv) > 0) || (granted && a.Bind != "" && proc.Spec.bindings(l.Phase)[a.Bind] == nil) {
 		return Step{}, errors.New("selected binding differs from the procedure")
 	}
@@ -436,7 +439,7 @@ func (l launch) compileStreams(s *Step, a action, spec recipe) error {
 			continue
 		}
 		switch {
-		case v.Type == "string" && (l.Phase == "capture" || l.Phase == "into"):
+		case v.Type == "string" && (l.Phase == "capture" || l.Phase == "into" || l.Phase == "recover"):
 			if s.Outputs == nil {
 				s.Outputs = map[string]string{}
 			}

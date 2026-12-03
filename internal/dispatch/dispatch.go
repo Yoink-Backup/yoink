@@ -128,13 +128,13 @@ func runsStep(c core.Container) bool {
 // ofRestore reports whether a step belongs to a Restore (it prepares the target, restores a point or verifies the
 // restored one, or restores a point into another store) rather than taking a point.
 func ofRestore(step procedure.Step) bool {
-	return step.Phase == "prepare" || step.Phase == "restore" || step.Phase == "verify" || step.Phase == "into"
+	return step.Phase == "prepare" || step.Phase == "restore" || step.Phase == "verify" || step.Phase == "into" || step.Phase == "recover"
 }
 
 // granted reports whether a step's phase reads a live credential through a grant: a capture its source, a prepare the
 // store a Restore restores into, an into the existing store it writes into.
 func granted(step procedure.Step) bool {
-	return step.Phase == "capture" || step.Phase == "prepare" || step.Phase == "into"
+	return step.Phase == "capture" || step.Phase == "prepare" || step.Phase == "into" || step.Phase == "recover"
 }
 
 // sameContext reports whether every step shares the first one's phase, data set, point and run, and every step that

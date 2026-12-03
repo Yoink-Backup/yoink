@@ -1,0 +1,19 @@
+{{- /* The recover hold: the static policy files/policies/recover-hold.yaml, unchanged, and its binding, which selects the
+parameter objects the coordinator writes into its journal namespace for each running recover (labelled
+yoink-backup.org/recover-hold). Without a running recover it holds nothing. */ -}}
+{{- with .Values.coordinator }}
+{{ $.Files.Get "files/policies/recover-hold.yaml" }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: yoink-recover-hold
+  labels: {{- include "yoink.labels" $ | nindent 4 }}
+spec:
+  policyName: yoink-recover-hold
+  paramRef:
+    namespace: {{ required "coordinator.journalNamespace" .journalNamespace }}
+    selector: {matchLabels: {yoink-backup.org/recover-hold: "true"}}
+    parameterNotFoundAction: Allow
+  validationActions: [Deny]
+{{- end }}

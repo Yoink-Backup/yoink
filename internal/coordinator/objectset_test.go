@@ -63,7 +63,7 @@ func objectSetFixture(t *testing.T, bindings map[string]any) (*Runner, *fake.Cli
 	})
 	assignUIDs(kube)
 	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
-		Backups: "BackupList", Grants: "ClusterBackupGrantList", Formats: "ClusterBindingFormatList", api.BackupTiers: "BackupTierList", api.DataSets: "DataSetList",
+		Backups: "BackupList", Restores: "RestoreList", Grants: "ClusterBackupGrantList", Formats: "ClusterBindingFormatList", api.BackupTiers: "BackupTierList", api.DataSets: "DataSetList",
 	}, append(platformObjects, grant, format)...)
 	r := &Runner{
 		Cluster: "east", Kube: kube, Platform: platform, Registrations: &bucketRegistrations{reg, bucket}, Journal: "yoink-journal",

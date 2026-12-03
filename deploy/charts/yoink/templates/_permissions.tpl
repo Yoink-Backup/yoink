@@ -254,6 +254,13 @@ rewrites this file. */ -}}
   verbs:
   - get
 - apiGroups:
+  - apps
+  resources:
+  - deployments
+  - statefulsets
+  verbs:
+  - get
+- apiGroups:
   - ""
   resources:
   - serviceaccounts

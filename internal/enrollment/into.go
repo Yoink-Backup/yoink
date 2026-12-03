@@ -68,8 +68,9 @@ func IntoTargets(proc *unstructured.Unstructured) ([]StoreType, error) {
 
 // restoreModes are what a procedure allows a Restore of its points besides a drill.
 type restoreModes struct {
-	Beside bool
-	Into   []StoreType
+	Beside  bool
+	Into    []StoreType
+	Recover bool
 }
 
 // modesOf reads a procedure's restore modes.
@@ -79,7 +80,11 @@ func modesOf(proc *unstructured.Unstructured) (restoreModes, error) {
 		return restoreModes{}, err
 	}
 	into, err := IntoTargets(proc)
-	return restoreModes{Beside: beside != nil, Into: into}, err
+	if err != nil {
+		return restoreModes{}, err
+	}
+	recover, err := Recover(proc)
+	return restoreModes{Beside: beside != nil, Into: into, Recover: recover != nil}, err
 }
 
 // IntoRefusedError refuses a Restore in mode into whose target is of a kind its procedure does not restore into.

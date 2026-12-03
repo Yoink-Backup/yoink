@@ -208,11 +208,33 @@ The run's page then says who stopped it and why. A stopped Backup leaves no poin
 | `drill` | Prove a point restores, without touching anything |
 | `beside` | Get a copy of the data next to the live data, for kinds whose procedure allows it |
 | `into` | Move an app's data into another, empty store of its namespace: a `Restore` with `mode: into`, its `spec.target` and your reason, made with `kubectl` |
+| `recover` | Bring a lost or damaged store back to a point, overwriting what it holds, for kinds whose procedure declares it |
 
 ```shell
 yoink restore <namespace>/<data set> --cluster <cluster> --mode drill --request-name <name> [--point <id>]
 yoink restore <namespace>/<data set> --cluster <cluster> --mode beside --request-name <name> --point <id> --reason <why>
 ```
+
+A recover overwrites the live store, so the command first prints what it overwrites and loses, in the procedure's words
+with the point's time, and requests nothing until you run it again with `--confirm <namespace>/<data set>`:
+
+```shell
+yoink restore <namespace>/<data set> --cluster <cluster> --mode recover --request-name <name> --point <id> --reason <why> [--confirm <namespace>/<data set>] [--skip-final-point]
+```
+
+Once you confirm, the command stops the workloads the procedure names as stopped (`spec.recover.stopped`), as you, and
+waits until they run no Pod. While the recover runs, admission refuses scaling them up or rolling them out, naming the
+Restore, and the coordinator checks again before each recover step that they run no Pod. The coordinator takes a final point of what the store holds, so the recover can be undone;
+`--skip-final-point` takes none, for a store that holds nothing to keep, such as an empty volume after a rebuild. It
+restores the chosen point into a private target and verifies it there, as a drill does, removes that target, and only
+then runs the procedure's recover steps against the store. The command waits for the end and starts the workloads
+again once the recover passed. Run it again with the same `--request-name` to wait for that Restore after an
+interruption.
+
+!!! warning
+    A failed recover leaves the stopped workloads stopped: the store may hold a partial restore, and nothing writes onto
+    it by itself. The command prints the commands that start them anyway and the recover that rolls back to the final
+    point.
 
 Choose a point from the console's **Recovery points** or `kubectl get recoverypoints -n <namespace>`. Reuse
 `--request-name` when you retry. Switching the app to the restored data is your change, never the platform's.

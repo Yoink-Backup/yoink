@@ -119,10 +119,10 @@ func StopRun(ctx context.Context, dyn dynamic.Interface, namespace, name, reason
 	return "", fmt.Errorf("%s/%s: %w", namespace, name, ErrNoRun)
 }
 
-// ReasonRequired reports whether a restore of mode needs the person's reason: one beside the live data set; a restore
-// test may give one.
+// ReasonRequired reports whether a restore of mode needs the person's reason: one beside the live data set or a recover
+// over it; a restore test may give one.
 func ReasonRequired(mode string) bool {
-	return mode == api.ModeBeside
+	return mode == api.ModeBeside || mode == api.ModeRecover
 }
 
 // StartRun starts a backup ("backup") or a restore test ("restore-test") of a procedure-bound data set

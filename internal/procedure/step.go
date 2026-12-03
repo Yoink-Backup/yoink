@@ -121,10 +121,10 @@ func (s Step) validate() (time.Duration, error) {
 		return 0, errors.New("a recovery point ID must pin a restore or verification launch")
 	}
 	// an into restores the final point its coordinator took, which it names
-	if s.Phase == "into" && s.RecoveryPointID == "" {
-		return 0, errors.New("an into step pins the point it restores")
+	if (s.Phase == "into" || s.Phase == "recover") && s.RecoveryPointID == "" {
+		return 0, errors.New("an into or recover step pins the point it restores")
 	}
-	if _, extra := api.ExtraAction(s.Phase); !extra && !slices.Contains([]string{"prepare", "capture", "restore", "verify", "into"}, s.Phase) {
+	if _, extra := api.ExtraAction(s.Phase); !extra && !slices.Contains([]string{"prepare", "capture", "restore", "verify", "into", "recover"}, s.Phase) {
 		return 0, errors.New("unknown procedure phase")
 	}
 	if s.Phase == "prepare" {
@@ -168,8 +168,8 @@ func (s Step) validate() (time.Duration, error) {
 		return 0, errors.New("stdout goes to one point file or one file of /work")
 	}
 	for name, path := range s.Outputs {
-		if (s.Phase != "capture" && s.Phase != "into") || name == "" || !workPath.MatchString(path) {
-			return 0, errors.New("invalid capture or into output")
+		if (s.Phase != "capture" && s.Phase != "into" && s.Phase != "recover") || name == "" || !workPath.MatchString(path) {
+			return 0, errors.New("invalid capture, into or recover output")
 		}
 	}
 	return timeout, nil

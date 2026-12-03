@@ -77,7 +77,7 @@ func pages(p place) *template.Template {
 		"conditionPill": conditionPill,
 		// a finished restore's outcome in the words of its run's page: a restore test that succeeded passed
 		"finishedWord": func(r statusview.FinishedRestore) string {
-			if r.Phase == api.Succeeded && r.Mode != api.ModeBeside && r.Mode != api.ModeInto {
+			if r.Phase == api.Succeeded && r.Mode != api.ModeBeside && r.Mode != api.ModeInto && r.Mode != api.ModeRecover {
 				return "Passed"
 			}
 			return r.Phase
