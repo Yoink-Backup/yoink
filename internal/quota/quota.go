@@ -17,6 +17,8 @@ import (
 	"cmp"
 	"maps"
 	"slices"
+
+	"github.com/Yoink-Backup/yoink/internal/api"
 )
 
 // The levels of a quota, from the widest scope to the narrowest.
@@ -131,6 +133,12 @@ func boolRank(b bool) int {
 	return 0
 }
 
+func (s *Scope) addUsage(u Usage) {
+	s.UsedBytes = api.AddBytes(s.UsedBytes, u.StoredBytes)
+	s.ProjectedBytes = api.AddBytes(s.ProjectedBytes, u.ProjectedBytes)
+	s.DataSets++
+}
+
 // Resolve applies the quotas to the data sets' usage.
 func Resolve(quotas []Quota, usage []Usage) Result {
 	var cluster Scope // the cluster's totals
@@ -139,13 +147,13 @@ func Resolve(quotas []Quota, usage []Usage) Result {
 		if u.External {
 			continue
 		}
-		cluster.UsedBytes, cluster.ProjectedBytes, cluster.DataSets = cluster.UsedBytes+u.StoredBytes, cluster.ProjectedBytes+u.ProjectedBytes, cluster.DataSets+1
+		cluster.addUsage(u)
 		n := namespaces[u.Namespace]
 		if n == nil {
 			n = &Scope{}
 			namespaces[u.Namespace] = n
 		}
-		n.UsedBytes, n.ProjectedBytes, n.DataSets = n.UsedBytes+u.StoredBytes, n.ProjectedBytes+u.ProjectedBytes, n.DataSets+1
+		n.addUsage(u)
 	}
 	scope := func(q Quota, totals Scope) Scope {
 		totals.Level, totals.Quota, totals.LimitBytes = q.Level, q.Name, q.LimitBytes

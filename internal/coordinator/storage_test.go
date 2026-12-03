@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -138,6 +139,38 @@ func TestStorageRecordsWhatTheRepositoriesHoldOfADataSet(t *testing.T) {
 	}
 	if out := e.series(); strings.Contains(out, "yoink_quota_limit_bytes{") || !strings.Contains(out, "yoink_quota_evaluated_timestamp_seconds ") {
 		t.Fatalf("no quota, no quota series, but the evaluation's time:\n%s", out)
+	}
+}
+
+func TestStorageStatusKeepsIntegerPrecisionAcrossPatches(t *testing.T) {
+	const stored = 1<<53 + 1
+	e := newStorageEnv(t, registered("orders", "t1", "Registered"), backupQuota("cluster", "Cluster", "1Ti", "Warn"))
+	e.holds("shop/orders", stored)
+	e.pass()
+	st := e.storageOf("orders")
+	q, err := e.platform.Resource(Quotas).Get(t.Context(), "cluster", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var qs quotaStatus
+	if err := api.Decode(q.Object, &qs, "status"); err != nil {
+		t.Fatal(err)
+	}
+	if len(qs.Scopes) != 1 || qs.Scopes[0].UsedBytes != stored || st.StoredBytes != stored {
+		t.Fatalf("stored bytes for dataset and quota: %d, %+v", st.StoredBytes, qs.Scopes)
+	}
+}
+
+func TestQuotaUsesTheCombinedSizeOfLargeRepositoryListings(t *testing.T) {
+	e := newStorageEnv(t, registered("orders", "t1", "Registered"), backupQuota("cluster", "Cluster", "1Ti", "Refuse"))
+	e.findings.DataSets["shop/orders"] = map[string]api.Finding{
+		"site-a": {Sizes: []api.RepositorySize{{StoredBytes: math.MaxInt64 - 1, ProjectedBytes: math.MaxInt64, Measured: e.now}}},
+		"site-b": {Sizes: []api.RepositorySize{{StoredBytes: 2, ProjectedBytes: 1, Measured: e.now}}},
+	}
+	e.pass()
+	st := e.storageOf("orders")
+	if st.StoredBytes != math.MaxInt64 || st.ProjectedBytes != math.MaxInt64 || e.storage.CaptureRefused("shop", "orders") == "" {
+		t.Fatalf("overflowing size across locations: %+v", st)
 	}
 }
 

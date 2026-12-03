@@ -1,6 +1,17 @@
 package api
 
-import "strconv"
+import (
+	"math"
+	"strconv"
+)
+
+// AddBytes totals nonnegative storage counters, capping at the largest representable byte count.
+func AddBytes(total, n int64) int64 {
+	if n > 0 && total > math.MaxInt64-n {
+		return math.MaxInt64
+	}
+	return total + n
+}
 
 // ByteSize is a size in the console's words: "993 kB", "1.2 GB", one decimal below 10 of a unit, none above. The unit is
 // chosen after rounding, so 999 950 bytes are "1.0 MB", not "1000 kB".

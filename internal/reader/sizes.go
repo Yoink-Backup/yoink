@@ -2,6 +2,7 @@ package reader
 
 import (
 	"cmp"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -36,7 +37,7 @@ func measure(objects []store.Object, window time.Duration, now time.Time) map[st
 			continue
 		}
 		s := out[ds]
-		s.stored += o.Size
+		s.stored = api.AddBytes(s.stored, o.Size)
 		if s.oldest.IsZero() || o.LastModified.Before(s.oldest) {
 			s.oldest = o.LastModified
 		}
@@ -49,9 +50,9 @@ func measure(objects []store.Object, window time.Duration, now time.Time) map[st
 		}
 		s := out[ds]
 		if at := o.LastModified; !at.Before(s.oldest.Add(settle)) {
-			s.later += o.Size
+			s.later = api.AddBytes(s.later, o.Size)
 			if at.After(now.Add(-window)) {
-				s.recent += o.Size
+				s.recent = api.AddBytes(s.recent, o.Size)
 			}
 			out[ds] = s
 		}
@@ -97,7 +98,10 @@ func project(s repositorySize, days int, window, reuse time.Duration, live int64
 	if span > 0 {
 		projected += written / span.Hours() * left.Hours()
 	}
-	return int64(projected)
+	if projected >= math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return max(s.stored, int64(projected))
 }
 
 // serveSizes replaces the size series with what the polls found, keyed location|data set|repository, and returns the

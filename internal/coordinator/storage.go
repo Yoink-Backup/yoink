@@ -244,7 +244,8 @@ func (s *Storage) Pass(ctx context.Context) error {
 			for _, size := range locations[location].Sizes {
 				st.Locations = append(st.Locations, storageLocation{Name: location, Repository: size.Repository, Class: ClassSealed,
 					StoredBytes: size.StoredBytes, LogicalBytes: size.LogicalBytes, ProjectedBytes: size.ProjectedBytes, Measured: stamp(size.Measured)})
-				st.StoredBytes, st.ProjectedBytes = st.StoredBytes+size.StoredBytes, st.ProjectedBytes+size.ProjectedBytes
+				st.StoredBytes = api.AddBytes(st.StoredBytes, size.StoredBytes)
+				st.ProjectedBytes = api.AddBytes(st.ProjectedBytes, size.ProjectedBytes)
 				st.LogicalBytes = max(st.LogicalBytes, size.LogicalBytes)
 				if measured.IsZero() || size.Measured.Before(measured) {
 					measured = size.Measured
@@ -416,6 +417,20 @@ func sameMeasured(before, now string) bool {
 	return errA == nil && errB == nil && b.Sub(a) < measuredLag && a.Sub(b) < measuredLag
 }
 
+// storageFields includes nulls for optional fields that a status merge patch must remove.
+func storageFields(status any, optional ...string) (map[string]any, error) {
+	fields, err := api.Encode(status)
+	if err != nil {
+		return nil, err
+	}
+	for _, key := range optional {
+		if _, ok := fields[key]; !ok {
+			fields[key] = nil
+		}
+	}
+	return fields, nil
+}
+
 // recordStorage stores a DataSet's status.storage when it changed, and reports a refusal that starts or ends.
 func (s *Storage) recordStorage(ctx context.Context, ds *unstructured.Unstructured, now storageStatus) error {
 	var before storageStatus
@@ -433,12 +448,8 @@ func (s *Storage) recordStorage(ctx context.Context, ds *unstructured.Unstructur
 		return nil
 	}
 	// a merge patch keeps what it does not name: every field that left is named as null
-	raw, err := json.Marshal(now)
+	fields, err := storageFields(&now, "measured", "logicalBytes", "locations", "quotas", "captureRefused")
 	if err != nil {
-		return err
-	}
-	fields := map[string]any{"measured": nil, "logicalBytes": nil, "locations": nil, "quotas": nil, "captureRefused": nil}
-	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
 	}
 	patch, err := json.Marshal(map[string]any{"status": map[string]any{"storage": fields}})
@@ -481,12 +492,8 @@ func (s *Storage) recordQuota(ctx context.Context, q *unstructured.Unstructured,
 	if sameMeasured(before.Measured, now.Measured) && reflect.DeepEqual(lagging, now) {
 		return nil
 	}
-	raw, err := json.Marshal(now)
+	fields, err := storageFields(&now, "measured", "scopes")
 	if err != nil {
-		return err
-	}
-	fields := map[string]any{"measured": nil, "scopes": nil}
-	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
 	}
 	patch, err := json.Marshal(map[string]any{"status": fields})

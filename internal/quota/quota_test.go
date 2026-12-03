@@ -1,6 +1,7 @@
 package quota_test
 
 import (
+	"math"
 	"testing"
 
 	"github.com/Yoink-Backup/yoink/internal/quota"
@@ -41,6 +42,25 @@ func TestEachLevelCountsItsOwnScope(t *testing.T) {
 	billing := got.DataSets["billing/ledger"]
 	if len(billing.Scopes) != 1 || billing.Scopes[0].Level != quota.Cluster || billing.Binding != 0 {
 		t.Fatalf("billing inherits only the cluster's quota: %+v", billing)
+	}
+}
+
+func TestScopeTotalsAboveInt64StillRefuseCaptures(t *testing.T) {
+	limits := []quota.Quota{
+		{Name: "cluster", Level: quota.Cluster, LimitBytes: math.MaxInt64, Enforcement: quota.Refuse},
+		{Name: "namespace", Level: quota.Namespace, LimitBytes: math.MaxInt64, Enforcement: quota.Refuse},
+	}
+	r := quota.Resolve(limits, []quota.Usage{
+		{Namespace: "shop", Name: "orders", StoredBytes: math.MaxInt64 - 1, ProjectedBytes: math.MaxInt64 - 2},
+		{Namespace: "shop", Name: "carts", StoredBytes: 2, ProjectedBytes: 5},
+	})
+	for _, scope := range r.Scopes {
+		if scope.UsedBytes != math.MaxInt64 || scope.ProjectedBytes != math.MaxInt64 || !scope.Refusing() || scope.DataSets != 2 {
+			t.Errorf("scope with overflowing totals: %+v", scope)
+		}
+	}
+	if len(r.DataSets["shop/carts"].Refusing) != 2 || len(r.RefusedNamespaces()) != 2 {
+		t.Errorf("refusal lost for an overflowing scope: %+v", r)
 	}
 }
 
