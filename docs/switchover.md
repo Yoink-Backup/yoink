@@ -125,12 +125,14 @@ yoink --offline switchover run --plan <plan>.yaml --plan <actions>.yaml --in <pr
 - **One run per cluster**: the run holds a Lease `yoink-switchover` in the namespace `--lease-namespace` (default
   `kube-system`) of each cluster whose API binding it has, with the person's identity; a second run is refused and told
   who holds it. The run gives the Leases back when it ends.
-- **Only the clusters it reaches**: each command (`run`, `rollback`, `retire`, `discard`) checks and leases the source
+- **Only the clusters it reaches**: each command (`run`, `rollback`, `retire`, `discard`) checks the source's platform
   only when a step it has left reaches it: a backup step, an action that runs as a Pod there (`where: source`), or a
   step that binds the source's API binding (a rollback counts the steps whose undo it runs). A `confirm` step and its
-  `goneWhen` reach nothing. A discard whose steps reach only the target therefore goes on against a source whose
-  Yoink! this program does not fit. The journal's `checks` record, per command, each cluster it checked and each it
-  skipped, with the reason, and the command prints the skip.
+  `goneWhen` reach nothing. A `run` holds the source's Lease all the same, so that only one switchover runs from a
+  source at a time; `rollback`, `retire` and `discard` take it only when a step reaches the source. A discard whose
+  steps reach only the target therefore goes on against a source whose Yoink! this program does not fit. The
+  journal's `checks` record, per command, each cluster it checked, leased without a platform check, or skipped, with
+  the reason, and the command prints the last two.
 - **Confirmations**: a `confirm` step, a step's `confirm: before|after`, and three built-in points (before the first
   step of `freeze`, before every procedure step of the action `release`, and before `retire` or `discard`) print
   their message and the outputs they name, and wait for the phrase (the run's ID unless the step sets one). A tool that
