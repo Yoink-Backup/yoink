@@ -27,6 +27,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/metrics"
 	"github.com/Yoink-Backup/yoink/internal/validate"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -388,7 +389,7 @@ func coordinatorPass(ctx context.Context, scheduler *coordinator.Scheduler, runn
 			for range 8 {
 				version := r.GetResourceVersion()
 				if err := runner.ReconcileRestore(ctx, r); err != nil {
-					log.Error("restore move failed", "namespace", r.GetNamespace(), "restore", r.GetName(), "error", err)
+					moveFailed(log, "restore", err, "namespace", r.GetNamespace(), "restore", r.GetName())
 					break
 				}
 				if r.GetResourceVersion() == version {
@@ -408,7 +409,7 @@ func coordinatorPass(ctx context.Context, scheduler *coordinator.Scheduler, runn
 			for range 8 {
 				version := b.GetResourceVersion()
 				if err := runner.Reconcile(ctx, b); err != nil {
-					log.Error("run move failed", "namespace", b.GetNamespace(), "backup", b.GetName(), "error", err)
+					moveFailed(log, "run", err, "namespace", b.GetNamespace(), "backup", b.GetName())
 					break
 				}
 				if b.GetResourceVersion() == version {
@@ -418,6 +419,17 @@ func coordinatorPass(ctx context.Context, scheduler *coordinator.Scheduler, runn
 		}
 	}
 	return complete
+}
+
+// moveFailed logs a failed move of a run (what: "restore" or "run"). A conflict is an optimistic-lock race: the run
+// changed by another write, such as its admission or a person's edit, since the pass read it, and the next pass reads
+// it again and carries on, so it is logged at debug. Every other failure is an error.
+func moveFailed(log *slog.Logger, what string, err error, attrs ...any) {
+	if apierrors.IsConflict(err) {
+		log.Debug(what+" move retried at the next pass: the "+what+" changed since it was read", append(attrs, "error", err)...)
+		return
+	}
+	log.Error(what+" move failed", append(attrs, "error", err)...)
 }
 
 // serviceAccountTokenFile is the token the coordinator signs in to the API server with.
