@@ -135,8 +135,16 @@ func TestABucketBackupWithAKeyOutsideItsDirectoryWritesNothing(t *testing.T) {
 }
 
 func TestBucketBackupPreservesKeysThatCollideOnDisk(t *testing.T) {
+	checkNumberedRestore(t, map[string]string{"a": "file", "a/b": "nested", "c/": "marker with data", "c/d": "another nested file"})
+}
+
+func TestBucketBackupPreservesKeysWithLongComponents(t *testing.T) {
+	checkNumberedRestore(t, map[string]string{"prefix/" + strings.Repeat("é", 128) + "/leaf": "nested", "short": "ordinary"})
+}
+
+func checkNumberedRestore(t *testing.T, objects map[string]string) {
+	t.Helper()
 	f := setup(t)
-	objects := map[string]string{"a": "file", "a/b": "nested", "c/": "marker with data", "c/d": "another nested file"}
 	bucketRun(t, f, "region-a", objects)
 	dir := t.TempDir()
 	if code := offline.Main(context.Background(), withStores([]string{"restore", "gitlab/lfs", "--bucket", "region-a/repo-region-a", "--object-bucket", "region-a/objects-region-a", "--to", dir}), f.env); code != 0 {

@@ -1085,7 +1085,7 @@ it. A bucket point (an object set's, or a snapshot repository's of earlier versi
 (`.index.json`) and its objects into `<run>.objects/`, each file checked against its size and SHA-256; its objects come from
 the objects repository of the copy's region, named with `--object-bucket <region>/<bucket>` beside that region's
 `--bucket`, or as `objectBucket` of a store profile (also a signed inventory site's), on its endpoint and with its
-credentials. Files use their keys as paths. If keys collide as paths, all files are
+credentials. Files use their keys as paths. If keys collide as paths or a path component exceeds 255 bytes, all files are
 numbered starting at `00000001` in index order and the index gives the original keys. A part
 is found by its key, since the second region's copy has version IDs of its own, as the one version of that key that is
 no delete marker. A key that would lead out of that directory writes nothing at all.

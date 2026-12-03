@@ -105,7 +105,7 @@ func fetchPointObjectSets(ctx context.Context, sites pointSites, m *repository.M
 	}
 	total := 0
 	for _, artifact := range slices.Sorted(maps.Keys(sets)) {
-		// keys that collide on disk number the set's files in index order, as a bucket run's do
+		// Use the same on-disk layout as a bucket restore.
 		n, _, err := writeIndexedObjects(ctx, sites, m.DataSet, sets[artifact].Objects, filepath.Join(dir, artifact), id)
 		if err != nil {
 			_ = os.RemoveAll(dir)
