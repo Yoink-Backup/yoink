@@ -562,6 +562,9 @@ test of its DataSets and records why in `status.refusedBackup` or `status.refuse
 with the namespace's annotation of the same key as the message. Set it wherever something else holds the namespace's
 writers, such as a restore whose data step has not restored their stores yet, so that no run's Pods meet that hold and
 fail. Scheduled runs start again with the next slot once the label is gone; a person's Backup or Restore is not held.
+The namespaces of a switchover's restore hold (the chart's `switchover.holdNamespaces`, listed in the ConfigMap
+`yoink-restore-hold` of the platform's namespace) are held the same way without a label, until the release takes them
+off the list.
 
 ### The subject's readiness
 

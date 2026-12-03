@@ -1,0 +1,1 @@
+- The scheduler also holds the namespaces of a switchover's restore hold (`switchover.holdNamespaces`): until the release takes a namespace off the list, it starts no Backup and no restore test there (class `NamespaceHeld`), so no scheduled run fails against the hold.
