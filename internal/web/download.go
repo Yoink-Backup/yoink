@@ -129,7 +129,7 @@ func servePointDownload(files pointFiles) http.HandlerFunc {
 		header := r.Header.Get("Range")
 		probe := file != "" && header != "" && r.Method == http.MethodGet
 		length := int64(downloadRange)
-		if probe {
+		if probe || r.Method == http.MethodHead {
 			length = 1 // Learn the file size and digest through the authorized download.
 		}
 		first, err := read(0, length)
@@ -193,6 +193,10 @@ func servePointDownload(files pointFiles) http.HandlerFunc {
 		w.Header().Set("Content-Type", kind)
 		w.Header().Set("Content-Length", strconv.FormatInt(end-start, 10))
 		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
+		if r.Method == http.MethodHead {
+			first.Body.Close()
+			return
+		}
 		if status == http.StatusPartialContent {
 			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end-1, size))
 			w.WriteHeader(status)
