@@ -48,6 +48,28 @@ def test_a_data_set_has_its_own_page_with_one_name(page: Page) -> None:
     expect(page.locator(".heading .sub")).to_have_text("PostgreSQL database payments · tier T2")
 
 
+def test_a_long_running_backup_name_fits_the_state_banner_on_a_phone(page: Page, console: Console) -> None:
+    name = "w" * 63
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    console.clusters["east"].add(
+        {
+            "apiVersion": "backup.yoink-backup.org/v1alpha2",
+            "kind": "Backup",
+            "metadata": {"name": name, "namespace": "shop", "creationTimestamp": now},
+            "spec": {"dataSetRef": {"name": "payments"}},
+            "status": {"phase": "Running", "startedAt": now},
+        }
+    )
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(PAYMENTS)
+    banner = page.locator("#state")
+    link = banner.get_by_role("link", name=name, exact=True)
+    expect(link).to_be_visible()
+    assert banner.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+    link.click()
+    page.wait_for_url(f"**/runs/{name}")
+
+
 def test_the_summary_says_the_state_and_what_comes_next(page: Page, console: Console) -> None:
     status = console.clusters["east"].find("DataSet", "shop", "payments")["status"]
     page.goto(PAYMENTS)

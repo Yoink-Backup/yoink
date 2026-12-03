@@ -160,7 +160,7 @@ time[data-dated] + .at { display: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* Panels. */
-.banner { border: 1px solid var(--c); border-radius: 10px; padding: .75rem 1rem; margin-bottom: 1rem; background: var(--soft); display: grid; gap: .5rem; }
+.banner { border: 1px solid var(--c); border-radius: 10px; padding: .75rem 1rem; margin-bottom: 1rem; background: var(--soft); display: grid; gap: .5rem; overflow-wrap: anywhere; }
 
 .banner h2 { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 article { min-width: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); margin: 0 0 .75rem; padding: 1rem; }

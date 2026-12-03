@@ -1,0 +1,1 @@
+- Console status banners wrap long resource names and links so the full identifier stays readable on narrow screens.
