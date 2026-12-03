@@ -215,7 +215,7 @@ func (r *Runner) finalPoint(ctx context.Context, restore *unstructured.Unstructu
 			"apiVersion": Backups.GroupVersion().String(), "kind": "Backup",
 			"metadata": map[string]any{"namespace": ns, "name": name, "ownerReferences": dataSetOwner(ds),
 				"labels": map[string]any{api.Key("restore"): string(restore.GetUID())}},
-			"spec": map[string]any{"dataSetRef": map[string]any{"name": spec.DataSetRef.Name}, "trigger": "request", "reason": truncate(reason, maxRunReason)},
+			"spec": map[string]any{"dataSetRef": map[string]any{"name": spec.DataSetRef.Name}, "trigger": "request", "reason": firstCharacters(reason, maxRunReason)},
 		}}
 		if backup, err = backups.Create(ctx, want, metav1.CreateOptions{}); apierrors.IsAlreadyExists(err) {
 			backup, err = backups.Get(ctx, name, metav1.GetOptions{})
@@ -259,11 +259,17 @@ func (r *Runner) finalPoint(ctx context.Context, restore *unstructured.Unstructu
 // maxRunReason is the longest reason a run's spec takes.
 const maxRunReason = 1024
 
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
+// firstCharacters returns the prefix that fits a CRD maxLength, which counts Unicode code points.
+func firstCharacters(s string, limit int) string {
+	if len(s) > limit {
+		for i := range s {
+			if limit == 0 {
+				return s[:i]
+			}
+			limit--
+		}
 	}
-	return s[:n]
+	return s
 }
 
 // intoGroup releases and observes one group of into steps in one Job: in the run volume with the fetched point, as
