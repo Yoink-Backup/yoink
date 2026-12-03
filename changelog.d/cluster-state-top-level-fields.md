@@ -1,0 +1,1 @@
+- Cluster-state restore verification and reconciliation now detect changes to captured top-level fields such as a ConfigMap’s immutable setting.

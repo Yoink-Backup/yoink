@@ -1562,6 +1562,15 @@ def contains(live: Any, expected: Any) -> bool:
     return bool(live == expected)
 
 
+def differing_fields(live: dict[str, Any], expected: dict[str, Any]) -> list[str]:
+    """Captured resource fields missing or changed on the target. Kubernetes manages status and defaults."""
+    return [
+        key
+        for key, value in expected.items()
+        if key not in {"apiVersion", "kind", "metadata", "status"} and (key not in live or not contains(live[key], value))
+    ]
+
+
 def verify(
     api: API, items: list[Item], report: dict[str, Any], guards: Guards, *, expect_cold: bool = False, stamp_check: bool = False
 ) -> list[str]:
@@ -1590,8 +1599,7 @@ def verify(
         if stamp_check:
             problems.extend(stamp_problems(item, live, guards))
         expected = prepared(item, uids, guards)
-        parts = ("data", "stringData", "binaryData", "spec", "rules", "roleRef", "subjects", "type")
-        problems.extend(f"{item.ref}: {p} differs" for p in parts if p in expected and not contains(live.get(p), expected[p]))
+        problems.extend(f"{item.ref}: {key} differs" for key in differing_fields(live, expected))
         meta, live_meta = expected["metadata"], live["metadata"]
         problems.extend(
             f"{item.ref}: {p} differ"
@@ -1957,15 +1965,12 @@ def reconcile(api: API, namespaces: list[str], guards: Guards, selection: Select
     return report
 
 
-CONTENT = ("data", "stringData", "binaryData", "spec", "rules", "roleRef", "subjects", "type")
-
-
 def same_content(live: dict[str, Any], body: dict[str, Any]) -> bool:
     """Whether the live object holds the body's content, labels and annotations: a Secret's or ConfigMap's data
     exactly, everything else with what the API server or a controller adds allowed."""
     if any(live.get(p) != body.get(p) for p in ("data", "binaryData")):
         return False
-    if any(p in body and not contains(live.get(p), body[p]) for p in CONTENT):
+    if differing_fields(live, body):
         return False
     meta, live_meta = body["metadata"], live["metadata"]
     return all(contains(live_meta.get(p) or {}, meta.get(p) or {}) for p in ("labels", "annotations"))

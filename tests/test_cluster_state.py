@@ -581,6 +581,8 @@ def test_capture_needs_a_token(server: tuple[str, Store]) -> None:
 def test_restore_creates_in_dependency_order_owners_first_paused_and_held(server: tuple[str, Store], tmp_path: Path) -> None:
     url, store = server
     seed(store)
+    settings = ("", "configmaps", "other", "settings")
+    store.objects[settings]["immutable"] = True
     archive = capture(url)
     for target in serve(Store(RESOURCES)):
         turl, tstore = target
@@ -634,6 +636,10 @@ def test_restore_creates_in_dependency_order_owners_first_paused_and_held(server
         assert tstore.objects["", "namespaces", "", "app"]["metadata"]["labels"] == {"existing": "yes"}
 
         verify(turl, archive, report, tmp_path)
+        del tstore.objects[settings]["immutable"]
+        with pytest.raises(SystemExit, match="configmaps other/settings: immutable differs"):
+            verify(turl, archive, report, tmp_path)
+        tstore.objects[settings]["immutable"] = True
         tampered = tstore.objects["", "secrets", "app", "db"]
         tampered["data"] = {"password": "b3RoZXI="}
         with pytest.raises(SystemExit, match="secrets app/db: data differs"):
@@ -1494,6 +1500,7 @@ def test_reconcile_brings_the_target_up_to_a_newer_point_and_touches_only_what_t
     url, store = server
     seed(store)
     stamp = ["--policy-json", json.dumps(doc(stamp={"label": "yoink-backup.org/switchover"})), "--run-id", "sw-3"]
+    store.add("", "configmaps", {"metadata": meta("freeze", "app"), "data": {"k": "v"}})
     first = capture(url)
     for turl, tstore in serve(Store(RESOURCES)):
         # an object the target had before the run, which the run never touches
@@ -1506,13 +1513,15 @@ def test_reconcile_brings_the_target_up_to_a_newer_point_and_touches_only_what_t
         store.add("", "configmaps", {"metadata": meta("added", "app"), "data": {"k": "v"}})
         del store.objects["", "configmaps", "app", "ns-owned"]
         store.objects["", "configmaps", "other", "settings"]["data"] = {"k": "theirs"}
+        store.objects["", "configmaps", "app", "freeze"]["immutable"] = True
         second = capture(url)
         out = io.BytesIO()
         cs.main(["reconcile", "--server", turl, "--qps", "0", *PAUSE, *stamp], io.BytesIO(second), out, {"KUBE_TOKEN": TOKEN})
         result = json.loads(out.getvalue())
         assert result["failed"] == {}
         assert result["created"] == ["core/configmaps app/added"]
-        assert result["updated"] == ["core/secrets app/db"]
+        assert set(result["updated"]) == {"core/configmaps app/freeze", "core/secrets app/db"}
+        assert tstore.objects["", "configmaps", "app", "freeze"]["immutable"] is True
         assert result["deleted"] == ["core/configmaps app/ns-owned"]
         assert "core/configmaps other/settings" in result["foreign"]
         assert tstore.objects["", "secrets", "app", "db"]["data"] == {"password": "bmV3"}
