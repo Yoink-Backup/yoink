@@ -588,3 +588,44 @@ func TestANewerDigestStopsASupersededCapture(t *testing.T) {
 		t.Fatal("the superseded drill was not stopped")
 	}
 }
+
+// A held namespace gets no change-test capture, as it gets no scheduled Backup: its Pods would meet the hold.
+func TestAHeldNamespaceGetsNoChangeTestCapture(t *testing.T) {
+	platform, c, reg, logs := sealedFixture(t)
+	ns := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "Namespace",
+		"metadata": map[string]any{"name": "shop", "labels": map[string]any{LabelHold: "true"}, "annotations": map[string]any{LabelHold: "restoring"}}}}
+	if _, err := platform.Resource(Namespaces).Create(t.Context(), ns, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	pass(t, c)
+	if backups := captures(t, platform); len(backups) != 0 {
+		t.Fatalf("a held namespace got a capture: %v", keys(backups))
+	}
+	if !strings.Contains(logs.String(), "namespace shop is held") {
+		t.Fatalf("the hold is not logged: %s", logs)
+	}
+	if n := series(reg, "yoink_procedure_tested", `result="held"`); n != 1 {
+		t.Fatalf("held series: %d, want 1", n)
+	}
+}
+
+// A storage quota that refuses captures refuses a change-test capture too, and the refusal is a visible result.
+func TestARefusingQuotaGetsNoChangeTestCapture(t *testing.T) {
+	platform, c, reg, _ := sealedFixture(t)
+	c.CaptureRefused = func(namespace, name string) string { return "quota shop-storage is exceeded" }
+	pass(t, c)
+	if backups := captures(t, platform); len(backups) != 0 {
+		t.Fatalf("a refusing quota got a capture: %v", keys(backups))
+	}
+	if n := series(reg, "yoink_procedure_tested", `result="refused"`); n != 1 {
+		t.Fatalf("refused series: %d, want 1", n)
+	}
+	c.CaptureRefused = func(string, string) string { return "" }
+	pass(t, c)
+	if backups := captures(t, platform); len(backups) != 1 {
+		t.Fatalf("the capture starts once the quota allows it: %v", keys(backups))
+	}
+	if n := series(reg, "yoink_procedure_tested", `result="refused"`); n != 0 {
+		t.Fatalf("a refusal that ended is still served: %d", n)
+	}
+}

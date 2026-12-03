@@ -63,12 +63,18 @@ type ChangeTester struct {
 	Identity string
 	Now      func() time.Time
 	Log      *slog.Logger
+	// CaptureRefused says why the platform refuses a new capture of a data set now, "" when it does not, as for the
+	// scheduler's Backups (Storage.CaptureRefused); nil refuses none.
+	CaptureRefused func(namespace, name string) string
 
 	tested, started, finished *metrics.Family
+	// waiting are the captures a pass did not start, by why: a held namespace ("held") or a refusing quota ("refused");
+	// served as their change tests' results until a pass starts them
+	waiting map[string]map[string]string
 }
 
 // Register serves the change tests' metrics: yoink_procedure_tested is 1 for each stage of a change test with its
-// result (running, succeeded, failed, superseded or stopped); yoink_procedure_test_started_timestamp_seconds and
+// result (running, succeeded, failed, superseded or stopped; a capture that waits for a held namespace or a refusing quota is held or refused); yoink_procedure_test_started_timestamp_seconds and
 // yoink_procedure_test_finished_timestamp_seconds are when it was made and ended. Labels: namespace, data_set,
 // procedure, digest, restore (the drill's or the capture's name) and stage (capture or drill). A change test passed when
 // its drill succeeded; a failed capture or drill fails it.
@@ -186,6 +192,7 @@ func named(tests []changeTest, name string) bool {
 // Pass starts the change tests the labelled DataSets' current digests need, stops superseded ones, retries a transient
 // failure once and serves the metrics.
 func (c *ChangeTester) Pass(ctx context.Context) error {
+	c.waiting = map[string]map[string]string{}
 	sets, err := c.Platform.Resource(BoundSets).List(ctx, metav1.ListOptions{LabelSelector: LabelChangeTest + "=true"})
 	if err != nil {
 		return fmt.Errorf("list change-tested DataSets: %w", err)
@@ -304,6 +311,26 @@ func (c *ChangeTester) dataSet(ctx context.Context, ds *unstructured.Unstructure
 func (c *ChangeTester) sealed(ctx context.Context, ds *unstructured.Unstructured, drills, captures []changeTest, active, procedure, digest string) error {
 	var errs []error
 	capture := func(name string, attempt int) {
+		// a held namespace or a refusing quota gets no capture, as it gets no scheduled Backup: its Pods would meet the
+		// hold, its point the quota
+		why, err := (&Scheduler{Platform: c.Platform}).holds()(ctx, ds.GetNamespace())
+		result := "held"
+		if err != nil {
+			errs = append(errs, err)
+			return
+		}
+		if why == "" && c.CaptureRefused != nil {
+			why, result = c.CaptureRefused(ds.GetNamespace(), ds.GetName()), "refused"
+		}
+		if why != "" {
+			if c.Log != nil {
+				c.Log.Info("change test: the capture "+name+" waits: "+why, "namespace", ds.GetNamespace(), "data_set", ds.GetName())
+			}
+			_, proc, _ := strings.Cut(procedure, "/")
+			c.waiting[ds.GetNamespace()+"/"+name+"/capture"] = map[string]string{"namespace": ds.GetNamespace(), "data_set": ds.GetName(), "procedure": proc,
+				"digest": digest, "restore": name, "stage": "capture", "result": result}
+			return
+		}
 		if active != "" {
 			if c.Log != nil {
 				c.Log.Info("change test: the capture "+name+" waits for Backup "+active+" of the DataSet", "namespace", ds.GetNamespace(), "data_set", ds.GetName())
@@ -420,6 +447,11 @@ func (c *ChangeTester) serve(tests []changeTest) {
 			withResult[k] = v
 		}
 		tested[key], testedLabels[key] = 1, withResult
+	}
+	for key, labels := range c.waiting {
+		if _, made := tested[key]; !made {
+			tested[key], testedLabels[key] = 1, labels
+		}
 	}
 	c.tested.Replace(tested, testedLabels)
 	c.started.Replace(started, startedLabels)

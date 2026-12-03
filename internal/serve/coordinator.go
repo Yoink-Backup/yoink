@@ -140,11 +140,13 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	// the data sets' sizes and the storage quotas, from the age reader's measurements: evaluated before the runs are
 	// scheduled, so a quota that refuses is known when the first slot of a new leader comes
 	first := extraPass{"storage quotas", func(context.Context) error { return nil }}
+	var captureRefused func(namespace, name string) string
 	if *readerURL != "" {
 		storage := &coordinator.Storage{Platform: platform, Now: time.Now, Events: recorder, Log: log,
 			Findings: coordinator.ReaderFindings(*readerURL, &http.Client{Timeout: time.Minute})}
 		storage.Register(reg)
 		runner.CaptureRefused, scheduler.CaptureRefused, first.pass = storage.CaptureRefused, storage.CaptureRefused, storage.Pass
+		captureRefused = storage.CaptureRefused
 	} else {
 		log.Warn("no age reader's address (--reader): the data sets' sizes are not recorded and no storage quota is evaluated")
 	}
@@ -162,7 +164,8 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 		return fmt.Errorf("the coordinator's username, from its own token: %w", err)
 	}
 	// the change tests: a drill of each labelled DataSet whose procedure's content digest changed
-	changes := &coordinator.ChangeTester{Platform: platform, Image: *changeImage, Identity: username, Now: time.Now, Log: log}
+	changes := &coordinator.ChangeTester{Platform: platform, Image: *changeImage, Identity: username, Now: time.Now, Log: log,
+		CaptureRefused: captureRefused}
 	changes.Register(reg)
 	extras := []extraPass{{"replacement checks", replacements.Pass}, {"enrollment coverage", coverage.Pass}, {"change tests", changes.Pass}}
 	if *listNamespace != "" {

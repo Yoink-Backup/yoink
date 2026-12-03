@@ -1785,7 +1785,8 @@ a rollout's health check can require a recent pass.
   record). A Sealed point restores with the procedure it was captured with, which a change does not reach, so a
   registered DataSet of Sealed points with the label is first captured with the current procedure: a `Backup` (trigger
   `change-test`, the same `spec.changeTest`, labelled `yoink-backup.org/scheduled: change-test`), which waits while
-  another Backup of the DataSet runs, and once it succeeded, a drill of exactly the point it sealed, under the
+  another Backup of the DataSet runs, and while its namespace is held or a storage quota refuses captures, as the
+  scheduler's Backups do (served as the result `held` or `refused` of stage `capture` until it starts), and once it succeeded, a drill of exactly the point it sealed, under the
   Backup's name. The capture counts for the history like any other Backup, but is kept while its drill has not
   finished. The platform image is `--change-test-platform-image`, else `--image`, so a cluster can test the build
   another cluster will run. The drill's and capture's name carries the digest, so content that did not change starts
