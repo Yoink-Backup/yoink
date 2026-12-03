@@ -1,1 +1,1 @@
-- Switching restore modes keeps the selected recovery point, dataset tab, and expanded history. A link copied after selecting a point opens that selection.
+- Changing recovery points updates the restore command examples and the shareable URL. Switching restore modes keeps the point, dataset tab, and expanded history.

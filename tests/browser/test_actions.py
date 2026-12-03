@@ -296,3 +296,19 @@ def test_without_the_right_to_stop_the_form_says_who_has_it(browser: Browser, co
     expect(form.locator(".rights")).to_contain_text("The group backup-operators has it")
     expect(form.get_by_role("button", name="Stop run")).to_be_disabled()
     page.context.close()
+
+
+def test_restore_commands_follow_the_recovery_point_selection(browser: Browser, console: Console) -> None:
+    page = as_person(browser, console, BACKUP_OPERATOR)
+    older = "sha256:" + "3c" * 32
+    for mode in ("test", "beside"):
+        page.goto(PAYMENTS + "?do=" + mode)
+        form = page.get_by_role("dialog")
+        point = form.get_by_role("combobox", name="Recovery point")
+        commands = form.locator(".equivalent pre")
+        expect(commands).to_have_count(3)
+        for selected in (older, NEWEST_POINT):
+            point.select_option(selected)
+            for command in commands.all():
+                expect(command).to_contain_text(selected)
+    page.context.close()
