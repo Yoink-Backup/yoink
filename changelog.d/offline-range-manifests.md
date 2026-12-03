@@ -1,0 +1,1 @@
+- Restore an offline date range even when an unrelated older manifest is unreadable, while still checking the preceding point when the range starts with a delta.

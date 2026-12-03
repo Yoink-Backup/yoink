@@ -93,3 +93,39 @@ func TestARestoreSinceADateTakesAChainWhoseFirstPointStartsLater(t *testing.T) {
 		}
 	}
 }
+
+func TestRestoreSinceReadsOnlyTheHistoryItsFirstPointNeeds(t *testing.T) {
+	for _, tc := range []struct {
+		name, from, damaged, wantRun string
+	}{
+		{"standalone point", "2026-11-24T00:00:00Z", "20261123t040000z", "20261124t040000z"},
+		{"delta with intact predecessor", "2026-11-26T00:00:00Z", "20261124t040000z", "20261126t040000z"},
+		{"delta with damaged predecessor", "2026-11-26T00:00:00Z", "20261125t040000z", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setup(t)
+			addDelta(t, f, "20261125t040000z", "", "100")
+			addDelta(t, f, "20261126t040000z", "100", "200")
+			key, err := ds.ObjectKey(tc.damaged, repository.ManifestName)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.srv.Object("repo-region-a", key).Body = []byte("damaged manifest")
+			dir := t.TempDir()
+			code := since(t, f, dir, tc.from)
+			if tc.wantRun == "" {
+				files, err := os.ReadDir(dir)
+				if code != 1 || !strings.Contains(f.errOut.String(), tc.damaged) || err != nil || len(files) != 0 {
+					t.Fatalf("damaged predecessor: exit %d, %v, %v: %s", code, files, err, f.errOut)
+				}
+				return
+			}
+			if code != 0 {
+				t.Fatalf("restore: exit %d: %s", code, f.errOut)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "steel-web-app-web-app-postgresql-"+tc.wantRun+".tar")); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
