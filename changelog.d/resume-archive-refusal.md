@@ -1,0 +1,1 @@
+- A resumed console download now reports the archive’s refusal when access changes after the file size check.

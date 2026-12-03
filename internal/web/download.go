@@ -133,15 +133,8 @@ func servePointDownload(files pointFiles) http.HandlerFunc {
 			length = 1 // Learn the file size and digest through the authorized download.
 		}
 		first, err := read(0, length)
-		var refused *downloadRefused
-		if errors.As(err, &refused) {
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			w.WriteHeader(refused.code)
-			_, _ = io.WriteString(w, refused.message+"\n")
-			return
-		}
 		if err != nil {
-			writeError(w, http.StatusBadGateway)
+			writeDownloadError(w, err)
 			return
 		}
 		size, err := strconv.ParseInt(first.Header.Get("Yoink-Size"), 10, 64)
@@ -186,7 +179,7 @@ func servePointDownload(files pointFiles) http.HandlerFunc {
 			first.Body.Close()
 			first, err = next(start)
 			if err != nil {
-				writeError(w, http.StatusBadGateway)
+				writeDownloadError(w, err)
 				return
 			}
 		}
@@ -210,6 +203,18 @@ func servePointDownload(files pointFiles) http.HandlerFunc {
 			panic(http.ErrAbortHandler)
 		}
 	}
+}
+
+// writeDownloadError reports an archive read failure before the attachment starts.
+func writeDownloadError(w http.ResponseWriter, err error) {
+	w.Header().Del("ETag")
+	w.Header().Del("Accept-Ranges")
+	var refused *downloadRefused
+	if errors.As(err, &refused) {
+		http.Error(w, refused.message, refused.code)
+		return
+	}
+	writeError(w, http.StatusBadGateway)
 }
 
 // digestWriter forwards a file as it is hashed. It verifies the digest before sending the write that would
