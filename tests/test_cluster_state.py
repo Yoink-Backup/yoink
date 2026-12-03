@@ -1705,3 +1705,36 @@ def test_reconcile_refuses_unmatched_objects_before_creating_or_deleting_anythin
         with pytest.raises(SystemExit, match=r"unmatched objects.*core/configmaps other/settings"):
             cs.main(["reconcile", "--server", turl, "--qps", "0", *args], io.BytesIO(point), io.BytesIO(), {"KUBE_TOKEN": TOKEN})
         assert target.objects == before
+
+
+def test_verify_and_reconcile_compare_all_configmap_and_secret_data(server: tuple[str, Store], tmp_path: Path) -> None:
+    url, source = server
+    seed(source)
+    bucket = ("example.org", "buckets", "app", "data")
+    source.objects[bucket]["data"] = {"user": "captured"}
+    point = capture(url)
+    stamp = ["--policy-json", json.dumps(doc(stamp={"label": "yoink-backup.org/switchover"})), "--run-id", "payload"]
+    for turl, target in serve(Store(RESOURCES)):
+        report = restore(turl, point, *stamp)
+        config = target.objects["", "configmaps", "other", "settings"]
+        secret = target.objects["", "secrets", "app", "db"]
+        target.objects[bucket]["data"]["default"] = "server"
+        config["data"]["maintenance-mode"] = "enabled"
+        config["binaryData"] = {"extra": "YQ=="}
+        secret["data"]["extra"] = "Yg=="
+        with pytest.raises(SystemExit) as failure:
+            verify(turl, point, report, tmp_path)
+        assert "core/configmaps other/settings: data differs" in str(failure.value)
+        assert "core/configmaps other/settings: binaryData differs" in str(failure.value)
+        assert "core/secrets app/db: data differs" in str(failure.value)
+        assert "Yg==" not in str(failure.value)
+        out = io.BytesIO()
+        cs.main(["reconcile", "--server", turl, "--qps", "0", *PAUSE, *stamp], io.BytesIO(point), out, {"KUBE_TOKEN": TOKEN})
+        assert set(json.loads(out.getvalue())["updated"]) == {"core/configmaps other/settings", "core/secrets app/db"}
+        assert target.objects[bucket]["data"] == {"user": "captured", "default": "server"}
+        config = target.objects["", "configmaps", "other", "settings"]
+        assert "maintenance-mode" not in config["data"]
+        assert not config.get("binaryData")
+        assert "extra" not in target.objects["", "secrets", "app", "db"]["data"]
+        config["binaryData"] = {}  # an empty payload may also be omitted by the API server
+        verify(turl, point, report, tmp_path)
