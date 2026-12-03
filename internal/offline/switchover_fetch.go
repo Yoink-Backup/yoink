@@ -21,27 +21,21 @@ func (r *SwitchoverSteps) fetch(ctx context.Context, e *switchover.Engine, dataS
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	ready := filepath.Join(dir, "ready")
-	if point, err := singleTar(ready); !errors.Is(err, os.ErrNotExist) {
-		return point, err
+	old, published, err := cachedTar(dir)
+	if err != nil || published {
+		return old, err
 	}
 	cluster := e.Bundle().Plan.Spec.Source.Cluster
 	// Earlier versions downloaded directly into dir. Preserve their selected
 	// run even when an interruption left only the beginning of its tar.
-	old, err := tarName(dir)
-	if err != nil {
-		return "", err
-	}
 	if old != "" {
-		prefix := cluster + "-" + strings.ReplaceAll(dataSet, "/", "-") + "-"
-		id, found := strings.CutPrefix(strings.TrimSuffix(old, ".tar"), prefix)
+		id, found := strings.CutPrefix(strings.TrimSuffix(filepath.Base(old), ".tar"), restoreFilePrefix(cluster, dataSet))
 		if _, err := repository.RunTime(id); !found || err != nil || (run != "" && run != id) {
 			return "", fmt.Errorf("cached point %s does not match %s run %q", old, dataSet, run)
 		}
 		run = id
-		path := filepath.Join(dir, old)
-		if legacyPointComplete(ctx, path, cluster, dataSet, run) {
-			return path, nil
+		if legacyPointComplete(ctx, old, cluster, dataSet, run) {
+			return old, nil
 		}
 	}
 	dest, err := os.MkdirTemp(dir, "download-")
@@ -67,6 +61,7 @@ func (r *SwitchoverSteps) fetch(ctx context.Context, e *switchover.Engine, dataS
 	if err != nil {
 		return "", err
 	}
+	ready := filepath.Join(dir, "ready")
 	if err := os.Rename(dest, ready); err != nil {
 		if winner, readErr := singleTar(ready); readErr == nil {
 			return winner, nil
@@ -76,6 +71,23 @@ func (r *SwitchoverSteps) fetch(ctx context.Context, e *switchover.Engine, dataS
 	point = filepath.Join(ready, filepath.Base(point))
 	fmt.Fprintf(r.Env.Out, "restored %s to %s\n", dataSet, point)
 	return point, nil
+}
+
+// cachedTar finds a published archive or, for older runs, a flat cache entry
+// whose completeness the caller must check before reuse.
+func cachedTar(dir string) (path string, published bool, err error) {
+	point, err := singleTar(filepath.Join(dir, "ready"))
+	if !errors.Is(err, os.ErrNotExist) {
+		return point, err == nil, err
+	}
+	name, err := tarName(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil || name == "" {
+		return "", false, err
+	}
+	return filepath.Join(dir, name), false, nil
 }
 
 func singleTar(dir string) (string, error) {

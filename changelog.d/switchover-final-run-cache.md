@@ -1,0 +1,1 @@
+- Switchover procedure steps use the archive and work directory for the final backup currently recorded in the journal when a later backup supersedes an earlier one.
