@@ -1,0 +1,1 @@
+- Recovery point file paths link directly to their downloads for authorized viewers, so each download link identifies its file and the table needs one fewer column.

@@ -313,7 +313,10 @@ def test_a_points_files_download_only_for_who_may_download_them(browser: Browser
     files = page.locator("#files")
     whole = files.get_by_role("link", name="Download all files (.tar)")
     expect(whole).to_be_visible()
-    one = files.get_by_role("link", name="Download", exact=True).first
+    path = "/point/database.dump"
+    one = files.get_by_role("link", name=f"Download {path}", exact=True)
+    expect(one.get_by_text(path, exact=True)).to_be_visible()
+    expect(files.get_by_role("link", name="Download /point/globals.sql", exact=True)).to_be_visible()
     href = one.get_attribute("href")
     assert href is not None
     assert "/download?path=%2Fpoint%2F" in href
@@ -322,9 +325,10 @@ def test_a_points_files_download_only_for_who_may_download_them(browser: Browser
     answer = page.request.get(href)
     assert answer.status == 200
     assert answer.headers["content-disposition"] == "attachment; filename=" + href.rsplit("%2F", 1)[-1]
-    assert answer.body() == b"/point/" + href.rsplit("%2F", 1)[-1].encode()
+    assert answer.body() == path.encode()
     console.clusters["east"].denied[OPERATOR] = frozenset({"recoverypoints/download"})
     page.goto(NEWEST)
-    expect(files.get_by_role("link", name="Download all files (.tar)")).to_have_count(0)
+    expect(files.get_by_role("link")).to_have_count(0)
+    expect(files.get_by_text(path, exact=True)).to_be_visible()
     expect(files).to_contain_text("Downloading this point's files needs the right get recoverypoints/download in namespace shop")
     del console.clusters["east"].denied[OPERATOR]
