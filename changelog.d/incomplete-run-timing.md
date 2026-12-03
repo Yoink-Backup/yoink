@@ -1,0 +1,1 @@
+- The console labels missing timing and exit data on completed runs and attempts as not recorded, including when a container exited without a finish timestamp.

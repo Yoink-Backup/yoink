@@ -175,7 +175,10 @@ func (r runView) Took() string {
 	if r.Outcome == statusview.OutcomeRunning {
 		return duration(time.Since(started.Time)) + " so far"
 	}
-	return "Not started"
+	if r.Outcome == statusview.OutcomeWaiting && r.Started == nil {
+		return "Not started"
+	}
+	return "Not recorded"
 }
 
 // Cause is why the run failed, in words, with the reason code they stand for.
@@ -345,13 +348,18 @@ type attemptView struct {
 	Tone, Word         string
 }
 
+// Ended reports whether the attempt has a terminal outcome, even if its timestamps are incomplete.
+func (a attemptView) Ended() bool { return a.Tone == "ok" || a.Tone == "fail" }
+
 // Took is how long the attempt took or has been running.
 func (a attemptView) Took() string {
 	switch {
+	case a.Started != nil && a.Finished != nil:
+		return duration(a.Finished.Sub(a.Started.Time))
+	case a.Ended():
+		return "Not recorded"
 	case a.Started == nil:
 		return "Not started"
-	case a.Finished != nil:
-		return duration(a.Finished.Sub(a.Started.Time))
 	}
 	return duration(time.Since(a.Started.Time)) + " so far"
 }

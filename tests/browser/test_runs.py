@@ -472,3 +472,38 @@ def test_grouped_step_shows_its_own_command_and_live_attempt(page: Page, console
         prep = "1 container runs before it: install" if n == 1 else "2 containers run before it: install, capture-1"
         expect(step.locator(".preparation summary")).to_have_text(prep)
         expect(step.locator("td[data-label=Node]")).to_have_text("node-a")
+
+
+def test_completed_runs_and_attempts_report_missing_timing(page: Page, console: Console) -> None:
+    name = "payments-20261127t1100z"
+    start = "2026-11-27T11:00:07Z"
+    console.clusters["east"].update(
+        "Backup",
+        "shop",
+        name,
+        {
+            "status": {
+                "phase": "Failed",
+                "startedAt": start,
+                "steps": [
+                    {
+                        "index": 1,
+                        "phase": "capture",
+                        "state": "Failed",
+                        "attempts": [
+                            {"pod": "first-attempt", "finishedAt": start},
+                            {"pod": "yk-backup-p11-c1-a1-7xq2z", "startedAt": start, "exitCode": 1},
+                        ],
+                    }
+                ],
+            }
+        },
+    )
+    page.goto("/runs?cluster=east")
+    run = page.locator("#runs tbody tr").filter(has_text=name)
+    expect(run.locator("td[data-label=Took]")).to_have_text("Not recorded")
+    page.goto(FAILED_BACKUP)
+    attempts = page.locator("#step-1 table.attempts tbody tr")
+    expect(attempts.locator("td[data-label=Took]")).to_have_text(["Not recorded", "Not recorded"])
+    expect(attempts.first.locator("td[data-label=Started]")).to_have_text("Not recorded")
+    expect(attempts.first.locator("td[data-label=Exit]")).to_have_text("Not recorded")
