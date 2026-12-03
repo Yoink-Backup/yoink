@@ -1811,3 +1811,28 @@ def test_reconcile_resizes_a_claim_without_changing_its_target_volume_binding(se
         assert updated["spec"]["resources"]["requests"]["storage"] == "2Gi"
         assert updated["spec"].get("volumeName") == "target-volume"
         assert updated["metadata"]["annotations"] == live["metadata"]["annotations"]
+
+
+@pytest.mark.parametrize("target_finalizers", [["example.org/target-cleanup"], []])
+def test_reconcile_preserves_controller_finalizers_when_replacing_content(
+    server: tuple[str, Store], target_finalizers: list[str]
+) -> None:
+    url, source = server
+    seed(source)
+    key = ("", "configmaps", "other", "settings")
+    source.objects[key]["metadata"]["finalizers"] = ["example.org/source-cleanup"]
+    point = capture(url)
+    stamp = ["--policy-json", json.dumps(doc(stamp={"label": "yoink-backup.org/switchover"})), "--run-id", "finalizers"]
+    for turl, target in serve(Store(RESOURCES)):
+        assert not restore(turl, point, *stamp)["failed"]
+        obj = target.objects[key]
+        if target_finalizers:
+            obj["metadata"]["finalizers"] = target_finalizers.copy()
+        else:
+            del obj["metadata"]["finalizers"]
+        obj["data"]["k"] = "outdated"
+        out = io.BytesIO()
+        cs.main(["reconcile", "--server", turl, "--qps", "0", *PAUSE, *stamp], io.BytesIO(point), out, {"KUBE_TOKEN": TOKEN})
+        assert json.loads(out.getvalue())["updated"] == ["core/configmaps other/settings"]
+        assert target.objects[key]["data"] == source.objects[key]["data"]
+        assert target.objects[key]["metadata"].get("finalizers", []) == target_finalizers
