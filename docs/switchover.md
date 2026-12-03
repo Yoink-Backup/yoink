@@ -198,12 +198,14 @@ nothing reaches no network.
 
 The procedure of the plan's `source.clusterState` data set receives the plan's object settings as its parameters
 `policy` (the policy documents), `mode`, `unmatched` (`fail` by default) and `run` (the run's ID, for the stamp), and
-the step's `set` over them. With `--point <cluster-state point>.tar`, `switchover plan` runs that procedure's
-`classify` and adds the object classes, every unmatched object and every transform's changes to the review. Under
-`unmatched: fail` every unmatched object is a problem, and so is a transform that failed in any case: the plan cannot
-run until the policy classes them. A new run checks the same before it provisions anything: it fetches the newest
-point of the data set (or takes the one `--point` gives) and stops with the problems before its first step, so a gap
-in the policy costs no target that is built and torn down. The object restore still takes the newest point when it
+the step's `set` over them. `switchover plan` runs that procedure's `classify` on the data set's newest point, which
+it fetches as a new run does (the plan's repositories, the object storage key from the environment or asked for, and
+the escrowed key of `--identity` or asked for), or on the point `--point <cluster-state point>.tar` gives, and adds
+the object classes, every unmatched object and every transform's changes to the review. A point it cannot fetch is a
+problem; `--point none` classifies no point. Under `unmatched: fail` every unmatched object is a problem, and so is a
+transform that failed in any case: the plan cannot run until the policy classes them. A new run checks the same before
+it provisions anything: it fetches the newest point of the data set (or takes the one `--point` gives) and stops with
+the problems before its first step, so a gap in the policy costs no target that is built and torn down. The object restore still takes the newest point when it
 runs; a plan whose object restore takes another point (`final`, a run's) is not checked ahead.
 
 A restore that wrote nothing of its point, as its procedure's `restoredCount` output reports it (the cluster-state
