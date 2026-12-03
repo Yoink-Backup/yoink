@@ -429,3 +429,46 @@ def test_open_run_page_starts_following_a_step_as_it_runs(page: Page, console: C
     stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     cluster.append_log("shop", pod, "capture", f"{stamp} copying table orders")
     expect(page.locator("#step-1 pre.log")).to_contain_text("copying table orders")
+
+
+def test_grouped_step_shows_its_own_command_and_live_attempt(page: Page, console: Console) -> None:
+    cluster = console.clusters["east"]
+    name = "payments-20261127t1100z"
+    job = "yk-backup-p11-c1-a1"
+    pod = job + "-7xq2z"
+    steps = [{"index": n, "phase": "capture", "state": state} for n, state in [(1, "Succeeded"), (2, "Failed")]]
+    cluster.update("Backup", "shop", name, {"status": {"phase": "Failed", "steps": steps}})
+    spec = {
+        "initContainers": [
+            {"name": "install", "image": "installer"},
+            {"name": "capture-1", "image": "extractor", "args": ["procedure-step", "--digest", "first"]},
+            {"name": "capture-2", "image": "verifier", "args": ["procedure-step", "--digest", "second"]},
+        ],
+        "containers": [{"name": "complete", "image": "finisher"}],
+        "nodeName": "node-a",
+    }
+    cluster.update("Job", "shop", job, {"spec": {"template": {"spec": spec}}})
+    cluster.update(
+        "Pod",
+        "shop",
+        pod,
+        {
+            "spec": spec,
+            "status": {
+                "phase": "Failed",
+                "initContainerStatuses": [
+                    {"name": "capture-2", "state": {"terminated": {"exitCode": 7, "reason": "Error"}}},
+                    {"name": "capture-1", "state": {"terminated": {"exitCode": 0, "reason": "Completed"}}},
+                ],
+            },
+        },
+    )
+    page.goto(FAILED_BACKUP)
+    for n, image, outcome, code in [(1, "extractor", "Succeeded", "0"), (2, "verifier", "Failed", "7")]:
+        step = page.locator(f"#step-{n}")
+        expect(step.locator("dt", has_text="Image").first.locator("+ dd")).to_have_text(image)
+        expect(step.locator("td[data-label=Outcome]")).to_have_text(outcome)
+        expect(step.locator("td[data-label=Exit]")).to_contain_text(f"{code} from capture-{n}")
+        prep = "1 container runs before it: install" if n == 1 else "2 containers run before it: install, capture-1"
+        expect(step.locator(".preparation summary")).to_have_text(prep)
+        expect(step.locator("td[data-label=Node]")).to_have_text("node-a")
