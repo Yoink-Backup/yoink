@@ -1,0 +1,1 @@
+- Remove obsolete run-owned objects during cluster-state reconciliation even when the newer point holds no objects of their resource type.

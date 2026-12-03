@@ -403,9 +403,14 @@ spec:
             return False
 
 
-        def object_path(res: Resource, obj: dict[str, Any]) -> str:
+        def object_key(res: Resource, obj: dict[str, Any]) -> str:
+            """The object identifier shared by archive paths and the exclusion index."""
             meta = obj["metadata"]
-            return f"{OBJECTS}{res.key}/{meta.get('namespace') or CLUSTER}/{meta['name']}.json"
+            return f"{res.key}/{meta.get('namespace') or CLUSTER}/{meta['name']}"
+
+
+        def object_path(res: Resource, obj: dict[str, Any]) -> str:
+            return f"{OBJECTS}{object_key(res, obj)}.json"
 
 
         def list_objects(api: API, res: Resource, page_size: int) -> list[dict[str, Any]]:
@@ -542,7 +547,7 @@ spec:
                             left[why][res.key] = left[why].get(res.key, 0) + 1
                             continue
                         if why:
-                            left[why].append(object_path(res, obj).removeprefix(OBJECTS).removesuffix(".json"))
+                            left[why].append(object_key(res, obj))
                             continue
                         # what changes with every write, not with the object's content: a restore sets no status, so the
                         # point keeps one only for a resource --keep-status names
@@ -1964,14 +1969,28 @@ spec:
             }
 
 
-        def stamped(api: API, order: list[tuple[int, Item]], label: str, run_id: str, namespaces: list[str]) -> list[Item]:
-            """The live objects eligible for pruning within this run's namespace scope."""
+        def obsolete(
+            api: API,
+            index: dict[str, Any],
+            namespaces: list[str],
+            stamp: tuple[str, str],
+            order: list[tuple[int, Item]],
+            selection: Selection,
+        ) -> list[Item]:
+            """Run-owned objects absent from the newer point, within its captured types and the requested namespaces."""
+            # A failed transform leaves its intended target name unknown. A mode can also skip objects the point still holds.
+            if selection.failed:
+                return []
+            kept = {i.ref for _, i in order} | (selection.classes.keys() - selection.renamed.keys())
             out = []
+            label, run_id = stamp
             query = f"?labelSelector={quote(f'{label}={run_id}', safe='')}"
             scopes = sorted(set(namespaces) - {""}) if namespaces else [""]
-            resources = sorted({i.res.key: i.res for _, i in order}.values(), key=lambda r: r.key)
-            for res in resources:
-                if namespaces and not res.namespaced:
+            exclusions = index.get("excluded") or {}
+            omitted = set(exclusions.get("byLabel", [])) | set(exclusions.get("byNamespace", []))
+            for raw in index["resources"]:
+                res = Resource(**raw)
+                if res.key in RESTORE_SKIP or (namespaces and not res.namespaced):
                     continue
                 for namespace in scopes:
                     try:
@@ -1980,11 +1999,14 @@ spec:
                         if e.status == NOT_FOUND:
                             continue
                         raise
-                    out += [Item(res, obj) for obj in page.get("items") or []]
+                    for obj in page.get("items") or []:
+                        item = Item(res, obj)
+                        if item.ref not in kept and object_key(res, obj) not in omitted and not regenerated(res, obj):
+                            out.append(item)
             return out
 
 
-        def reconcile(api: API, namespaces: list[str], guards: Guards, selection: Selection) -> dict[str, Any]:
+        def reconcile(api: API, namespaces: list[str], guards: Guards, selection: Selection, index: dict[str, Any]) -> dict[str, Any]:
             """Brings a target up to a newer point of the same data set, touching only what this run stamped: an object the
             point holds that is missing is created, one this run created that changed is replaced by the point's content,
             and one this run created that the point no longer holds is deleted. Everything else is left as it is."""
@@ -2035,8 +2057,7 @@ spec:
                     report["failed"][item.ref] = f"{e.status} {e.reason}"
                     continue
                 report["updated"].append(item.ref)
-            kept = {i.ref for _, i in order}
-            gone = [i for i in stamped(api, order, label, run_id, namespaces) if i.ref not in kept]
+            gone = obsolete(api, index, namespaces, guards.stamp, order, selection)
             for item in sorted(gone, key=base_phase, reverse=True):
                 try:
                     api.request(
@@ -2209,7 +2230,7 @@ spec:
                     raise SystemExit(f"compare ({args.expect}): " + "; ".join(result["problems"][:50]))
                 print(f"compare ({args.expect}): {result['source']} names in the point, {result['target']} live", file=sys.stderr)
             elif args.command == "reconcile":
-                result = reconcile(api, args.namespace, guards, Selection.of(items, policy, args.mode, args.unmatched))
+                result = reconcile(api, args.namespace, guards, Selection.of(items, policy, args.mode, args.unmatched), index)
                 emit(stdout, result)
                 print(f"reconcile: {result['counts']}", file=sys.stderr)
                 if result["failed"]:
