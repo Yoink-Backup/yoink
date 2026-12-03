@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -532,25 +533,40 @@ func (r jobPods) owned(ctx context.Context, uid types.UID) ([]core.Pod, error) {
 
 // attempts reads a step's Pods, the attempts of its Jobs, with each one's exit, and the newest attempt's log.
 func (s *stepView) attempts(ctx context.Context, reader jobPods, jobs []batch.Job) {
-	// the platform records each attempt on the step; the Pods still in the cluster stand in where it recorded none
-	recorded := len(s.Attempts) > 0
+	// A recorded attempt carries the coordinator's details, even after its Pod is gone.
+	recorded := make(map[string]bool, len(s.Attempts))
+	for _, a := range s.Attempts {
+		recorded[a.Pod] = true
+	}
+	var listErr error
 	var newest *core.Pod
 	var container string
 	for _, j := range jobs {
 		pods, err := reader.owned(ctx, j.UID)
 		if err != nil {
-			s.LogNote = "You may not list this step's Pods, so its log is not shown."
-			return
+			listErr = err
+			break
 		}
 		for i := range pods {
 			p := &pods[i]
 			_, own := stepContainers(p.Spec, s.Key)
 			container = own[0].Name
-			if !recorded {
+			if !recorded[p.Name] {
 				s.Attempts = append(s.Attempts, attemptOf(p, container))
 			}
 			newest = p
 		}
+	}
+	if len(recorded) > 0 && len(s.Attempts) > len(recorded) {
+		// Interleave both histories by start time, with pending attempts last.
+		sort.SliceStable(s.Attempts, func(i, j int) bool {
+			a, b := s.Attempts[i].Started, s.Attempts[j].Started
+			return a != nil && (b == nil || a.Before(b))
+		})
+	}
+	if listErr != nil {
+		s.LogNote = "You may not list this step's Pods, so its log is not shown."
+		return
 	}
 	if newest == nil {
 		s.LogNote = "The Pods of this step are gone, so its log is no longer in the cluster."

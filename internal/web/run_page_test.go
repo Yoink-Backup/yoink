@@ -1,12 +1,15 @@
 package web
 
 import (
+	"slices"
 	"testing"
+	"time"
 
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	dynfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 
@@ -54,5 +57,36 @@ func TestRunPageListsPodsOncePerGroupedJobPerRequest(t *testing.T) {
 		if lists != request {
 			t.Fatalf("after %d requests: listed Pods %d times", request, lists)
 		}
+	}
+}
+
+func TestRunPageCombinesRecordedAttemptsWithLivePods(t *testing.T) {
+	when := func(second int64) *meta.Time {
+		t := meta.NewTime(time.Unix(second, 0))
+		return &t
+	}
+	job := batch.Job{ObjectMeta: meta.ObjectMeta{UID: "job"}}
+	client := fake.NewClientset()
+	var pods []core.Pod
+	for i, name := range []string{"older-live", "recorded", "retry"} {
+		pods = append(pods, core.Pod{ObjectMeta: meta.ObjectMeta{Name: name, Namespace: "shop"},
+			Spec: core.PodSpec{Containers: []core.Container{{Name: "capture"}}},
+			Status: core.PodStatus{StartTime: when(int64(i + 2)), ContainerStatuses: []core.ContainerStatus{
+				{Name: "capture", State: core.ContainerState{Running: &core.ContainerStateRunning{}}},
+			}}})
+	}
+	step := stepView{Attempts: []attemptView{
+		{Pod: "deleted", Started: when(1)}, {Pod: "recorded", Started: when(3), Message: "recorded detail"},
+	}}
+	step.attempts(t.Context(), jobPods{client: client.CoreV1().Pods("shop"), listed: map[types.UID][]core.Pod{"job": pods}}, []batch.Job{job})
+	var names []string
+	for _, a := range step.Attempts {
+		names = append(names, a.Pod)
+	}
+	if !slices.Equal(names, []string{"deleted", "older-live", "recorded", "retry"}) {
+		t.Fatalf("attempt rows: %v", names)
+	}
+	if step.Attempts[2].Message != "recorded detail" || step.Attempts[3].Word != "Running" || step.LogPod != "retry" {
+		t.Fatalf("attempts %+v, log Pod %q", step.Attempts, step.LogPod)
 	}
 }
