@@ -355,19 +355,27 @@ func (e *Engine) collectOutputs(ref StepRef, s v1alpha2.SwitchoverPlanStep, rec 
 			_ = os.RemoveAll(path)
 			continue
 		}
-		data, err := os.ReadFile(path)
+		file, err := os.Open(path)
 		if err != nil {
 			return err
 		}
-		if len(data) > maxOutput {
-			data = data[:maxOutput]
+		summary, err := journalSummary(file)
+		file.Close()
+		if err != nil {
+			return err
 		}
 		if rec.Outputs == nil {
 			rec.Outputs = map[string]string{}
 		}
-		rec.Outputs[out.Name] = string(bytes.TrimSpace(data))
+		rec.Outputs[out.Name] = summary
 	}
 	return nil
+}
+
+// journalSummary retains the trimmed prefix of a plain action output.
+func journalSummary(r io.Reader) (string, error) {
+	data, err := io.ReadAll(io.LimitReader(r, maxOutput))
+	return string(bytes.TrimSpace(data)), err
 }
 
 // restoreOutputs makes the bindings a step that finished before a resume provided available again: those on disk;
