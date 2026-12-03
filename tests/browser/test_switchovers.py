@@ -62,15 +62,49 @@ def test_a_switchovers_page_shows_every_phase_and_step_at_its_own_url(page: Page
     expect(page.locator("#phases")).not_to_contain_text("Succeeded: done.")
     expect(created).to_contain_text("https://east.example.com:6443")
     expect(created).to_contain_text("before the step ran by oidc:operator")
-    # every step is open: nothing is hidden
-    expect(page.locator("details.step:not([open])")).to_have_count(0)
+    expect(created.locator(".step-body")).to_be_visible()
+    succeeded = page.locator("[id='step-restore.cluster-state']")
+    expect(succeeded.locator("summary")).to_contain_text("Succeeded")
+    expect(succeeded.locator(".step-body")).to_be_hidden()
+    succeeded.locator("summary").focus()
+    page.keyboard.press("Enter")
+    expect(succeeded.locator(".step-body")).to_be_visible()
+    expect(succeeded.locator("dt", has_text="Attempts").locator("+ dd")).to_have_text("1")
     expect(page.locator("details.step")).to_have_count(3)
     # the outcome's failed step leads to it
     outcome.get_by_role("link", name="payments").click()
     expect(page).to_have_url(re.compile(r"#step-restore\.payments$"))
+    expect(page.locator("[id='step-restore.payments'] pre")).to_be_visible()
     expect(page.locator("[id='step-restore.payments'] pre")).to_have_text(
         "restore of shop/payments: connection refused\nthe target's store did not become ready within 10m"
     )
+
+
+def test_a_successful_step_keeps_its_retries_or_recorded_error_in_view(page: Page, console: Console) -> None:
+    step = {"type": "action", "state": "Succeeded", "attempts": 1}
+    console.clusters["east"].add(
+        {
+            "apiVersion": "backup.yoink-backup.org/v1alpha2",
+            "kind": "Switchover",
+            "metadata": {"name": "retried"},
+            "spec": {
+                "outcome": "Succeeded",
+                "phases": [
+                    {
+                        "name": "verify",
+                        "state": "Succeeded",
+                        "steps": [
+                            {**step, "name": "retried", "attempts": 2},
+                            {**step, "name": "check", "error": "diagnostic from the run"},
+                        ],
+                    }
+                ],
+            },
+        }
+    )
+    page.goto("/clusters/east/switchovers/retried")
+    expect(page.locator("[id='step-verify.retried'] .step-body")).to_be_visible()
+    expect(page.get_by_text("diagnostic from the run", exact=True)).to_be_visible()
 
 
 def test_a_viewer_who_may_not_list_switchovers_is_told_so(browser: Browser, console: Console) -> None:

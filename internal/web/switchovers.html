@@ -20,7 +20,7 @@
 </main></body></html>{{end}}
 
 {{/* A switchover's page: its outcome, what ran where and by whom, the points it took, and every phase and step with its
-     state, its error in full, its plain outputs and who confirmed it when. Every step stays open: nothing is hidden. */}}
+     state, its error in full, its plain outputs and who confirmed it when. Routine successes start folded. */}}
 {{define "switchover"}}<!doctype html><html lang="en"><head>{{template "head" .Title}}</head><body>
 {{template "frame" (frame "switchovers" .Cluster "" nil .Viewer)}}
 <main id="main" class="page run-page switchover-page" tabindex="-1">
@@ -50,7 +50,7 @@
 </div>
 <section id="phases" aria-labelledby="phases-title"><h2 id="phases-title">Phases and steps</h2>
 {{range .Phases}}<h3 class="phase" id="phase-{{.Name}}">{{.Name}} {{template "status" (pill .Tone .Word)}}</h3>
-{{if .Steps}}<ol class="step-list">{{range .Steps}}<li><details class="step {{.Tone}}" id="{{.ID}}" open>
+{{if .Steps}}<ol class="step-list">{{range .Steps}}<li><details class="step {{.Tone}}" id="{{.ID}}"{{if or (ne .State "Succeeded") .Error (gt .Attempts 1)}} open{{end}}>
 <summary><span class="step-title">{{.Name}}</span><span class="muted">{{.Type}}{{with .Action}} · {{.}}{{end}}</span>{{template "status" (pill .Tone .Word)}}</summary>
 <div class="step-body">
 {{with .Error}}<p><b>What the run said:</b></p><pre class="cause fail">{{.}}</pre>{{end}}
