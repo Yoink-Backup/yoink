@@ -168,12 +168,17 @@ func TestTheWatchWakesTheCoordinatorWhenAListJobEnds(t *testing.T) {
 // API server's do; the fake's own deliver every object.
 func selectingWatches(kube *fake.Clientset) *fake.Clientset {
 	kube.PrependWatchReactor("*", func(action k8stesting.Action) (bool, watch.Interface, error) {
-		w, err := kube.Tracker().Watch(action.GetResource(), action.GetNamespace())
+		a, ok := action.(k8stesting.WatchActionImpl)
+		if !ok {
+			return false, nil, nil
+		}
+		// Replay changes since the informer listed, as the generated fake client does.
+		w, err := kube.Tracker().Watch(action.GetResource(), action.GetNamespace(), a.ListOptions)
 		if err != nil {
 			return true, nil, err
 		}
 		selector := labels.Everything()
-		if a, ok := action.(k8stesting.WatchActionImpl); ok && a.WatchRestrictions.Labels != nil {
+		if a.WatchRestrictions.Labels != nil {
 			selector = a.WatchRestrictions.Labels
 		}
 		return true, watch.Filter(w, func(e watch.Event) (watch.Event, bool) {
