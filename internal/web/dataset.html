@@ -4,7 +4,7 @@
 {{template "frame" (frame "datasets" $d.Cluster $d.Namespace nil .Viewer)}}
 <main id="main" class="page dataset-page" tabindex="-1" data-stream="{{.Stream}}">
 {{template "breadcrumbs" (crumbs "datasets" $d.Cluster $d.Namespace (crumb "Data set" $d.Name ""))}}
-<div class="heading"><div><h1>{{$d.Name}}</h1><p class="sub">{{$d.KindWords}} <code>{{$d.Binding.Subject.Name}}</code> · namespace {{$d.Namespace}} · cluster {{$d.Cluster}} · {{if $d.External}}external points{{else}}{{with $d.Tier}}tier {{upper .}}{{else}}<span class="gap-inline">no tier reported yet</span>{{end}}{{end}}</p></div>
+<div class="heading"><div><h1>{{$d.Name}}</h1><p class="sub">{{$d.KindWords}} <code>{{$d.Binding.Subject.Name}}</code> · {{if $d.External}}external points{{else}}{{with $d.Tier}}tier {{upper .}}{{else}}<span class="gap-inline">no tier reported yet</span>{{end}}{{end}}</p></div>
 {{with .Actions}}<div class="actions">{{range .}}{{template "action-button" .}}{{end}}</div>{{end}}</div>
 {{with .UnknownDo}}<p class="banner warn">This link names the action “{{.}}”, which this page does not have yet; it shows no form.</p>{{end}}
 {{with .Action}}{{template "action-form" (dict "Form" . "Viewer" $.Viewer)}}{{end}}

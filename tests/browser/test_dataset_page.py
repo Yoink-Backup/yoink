@@ -45,7 +45,7 @@ def test_a_data_set_has_its_own_page_with_one_name(page: Page) -> None:
     expect(page.get_by_role("navigation", name="Main").get_by_role("link", name="Data sets")).to_have_attribute(
         "aria-current", "page"
     )
-    expect(page.locator(".heading .sub")).to_have_text("PostgreSQL database payments · namespace shop · cluster east · tier T2")
+    expect(page.locator(".heading .sub")).to_have_text("PostgreSQL database payments · tier T2")
 
 
 def test_the_summary_says_the_state_and_what_comes_next(page: Page, console: Console) -> None:

@@ -1,0 +1,1 @@
+- Data set, run and recovery point pages show the cluster and namespace once in the linked breadcrumb, shortening their headings.

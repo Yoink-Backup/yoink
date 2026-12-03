@@ -126,6 +126,7 @@ def test_a_failed_procedure_backup_says_where_and_why(page: Page) -> None:
         ["Runs", "Cluster east", "Namespace shop", "Run payments-20261127t1100z"]
     )
     expect(page.locator("#main-menu [aria-current=page]")).to_have_text("Runs")
+    expect(page.locator(".heading .sub")).to_have_text("Backup of payments")
     banner = page.locator(".banner.fail")
     expect(banner).to_contain_text("at step 1, “Capture step 1”")
     expect(banner.locator("pre")).to_contain_text("capture step 1 failed: pg_dump: error: connection to server failed")
