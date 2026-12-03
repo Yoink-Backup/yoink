@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -67,6 +68,33 @@ func TestABackupStepAsksTheSourceAndRecordsTheFinalPoints(t *testing.T) {
 		if e.Journal.Source.Points["search/index-volume"] != "20270114t0920sz" || rec.Outputs["cluster-state/cluster-state"] != "20270114t0920cz" {
 			t.Fatalf("points %v, outputs %v", e.Journal.Source.Points, rec.Outputs)
 		}
+		ref := switchover.StepRef{Phase: "freeze", Step: s.Name}
+		if err := r.RunStep(t.Context(), e, ref, s, &switchover.StepRecord{}); err != nil {
+			t.Fatalf("resume with the original Backups: %v", err)
+		}
+		// A replacement Backup can occupy the same name when the operator resumes.
+		ns, name, _ := strings.Cut(asked[0], "/")
+		resource := client.Resource(backups).Namespace(ns)
+		replacement, err := resource.Get(t.Context(), name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := resource.Delete(t.Context(), name, metav1.DeleteOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := unstructured.SetNestedField(replacement.Object, "another-dataset", "spec", "dataSetRef", "name"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := resource.Create(t.Context(), replacement, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		e.Journal.Source.Points = nil
+		rec = &switchover.StepRecord{}
+		err = r.RunStep(t.Context(), e, ref, s, rec)
+		if err == nil || !strings.Contains(err.Error(), name) || len(rec.Outputs) != 0 || len(e.Journal.Source.Points) != 0 {
+			t.Fatalf("resume with another data set's Backup: err %v, outputs %v, final points %v", err, rec.Outputs, e.Journal.Source.Points)
+		}
+
 	}
 }
 
