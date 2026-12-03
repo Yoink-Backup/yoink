@@ -1,0 +1,1 @@
+- The console retries a live step log after a temporary Kubernetes connection failure and resumes from its last timestamp.

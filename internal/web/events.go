@@ -207,6 +207,7 @@ func followLog(client func(token string) (kubernetes.Interface, error)) logFollo
 		if err != nil {
 			return
 		}
+		delay := time.Second
 		for ctx.Err() == nil {
 			options := &corev1.PodLogOptions{Container: container, Follow: true, Timestamps: true}
 			if at, err := time.Parse(time.RFC3339Nano, after); err == nil {
@@ -214,14 +215,26 @@ func followLog(client func(token string) (kubernetes.Interface, error)) logFollo
 				options.SinceTime = &since
 			}
 			stream, err := core.CoreV1().Pods(namespace).GetLogs(pod, options).Stream(ctx)
-			if err != nil {
-				return // the Pod is gone or unreadable: the page reads itself on the Job's change
+			if err == nil {
+				after = relayLines(stream, after, send)
+				stream.Close()
+				delay = time.Second
+			} else {
+				var status apierrors.APIStatus
+				if errors.As(err, &status) {
+					code := status.Status().Code
+					if code >= 400 && code < 500 && code != http.StatusRequestTimeout && code != http.StatusTooManyRequests {
+						return // the Pod is gone or unreadable: the page reads itself on the Job's change
+					}
+				}
 			}
-			after = relayLines(stream, after, send)
-			stream.Close()
 			select {
 			case <-ctx.Done():
-			case <-time.After(time.Second):
+				return
+			case <-time.After(delay):
+			}
+			if err != nil {
+				delay = min(2*delay, 30*time.Second)
 			}
 		}
 	}
