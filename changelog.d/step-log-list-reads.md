@@ -1,0 +1,1 @@
+- Archive step-log listings read up to four metadata objects concurrently to reduce waiting on the log bucket.

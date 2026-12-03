@@ -17,6 +17,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/uuid"
 
+	"github.com/Yoink-Backup/yoink/internal/parallel"
 	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
@@ -203,19 +204,30 @@ func (s Store) List(ctx context.Context, namespace string) ([]StepLog, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []StepLog
+	var keys []string
 	for _, o := range objects {
-		if !strings.HasSuffix(o.Key, ".json") {
-			continue
+		if strings.HasSuffix(o.Key, ".json") {
+			keys = append(keys, o.Key)
 		}
-		log, err := s.object(ctx, c, o.Key)
+	}
+	const metadataReaders = 4
+	read := make([]*StepLog, len(keys))
+	err = parallel.Each(ctx, len(keys), metadataReaders, func(ctx context.Context, i int) error {
+		log, err := s.object(ctx, c, keys[i])
 		if errors.Is(err, ErrNotFound) {
-			continue // deleted since the listing
+			return nil // deleted since the listing
 		}
-		if err != nil {
-			return nil, err
+		read[i] = log
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out []StepLog
+	for _, log := range read {
+		if log != nil {
+			out = append(out, *log)
 		}
-		out = append(out, *log)
 	}
 	slices.SortFunc(out, func(a, b StepLog) int {
 		return strings.Compare(a.Namespace+"/"+a.Name, b.Namespace+"/"+b.Name)

@@ -21,6 +21,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/broker"
 	"github.com/Yoink-Backup/yoink/internal/failure"
+	"github.com/Yoink-Backup/yoink/internal/parallel"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/store"
@@ -185,7 +186,7 @@ func (j *Job) Materialize(ctx context.Context, in MaterializeInput) (Materialize
 	done := Materialized{Sampled: in.Sample != nil}
 	// the objects move on the Job's workers, each one object at a time, which bounds the parts held in memory
 	var mu sync.Mutex
-	err = eachObject(ctx, len(index.Objects), j.objectWorkers(), func(ctx context.Context, i int) error {
+	err = parallel.Each(ctx, len(index.Objects), j.objectWorkers(), func(ctx context.Context, i int) error {
 		o := index.Objects[i]
 		var err error
 		if write[i] {
