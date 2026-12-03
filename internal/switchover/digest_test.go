@@ -50,15 +50,15 @@ func TestAChangedActionIsAChangeInThePhasesThatRunIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	once := engineBundle(t, strings.Replace(enginePlan, "run: {exec: [/act, once]}", "run: {exec: [/act, twice]}", 1))
-	if _, err := Open(Options{Bundle: once, Dir: dir, Engine: f}); err == nil || !strings.Contains(err.Error(), "changed in the phases restore, which the run") {
+	if _, err := Open(Options{Bundle: once, Dir: dir, Engine: f}); err == nil || !strings.Contains(err.Error(), "changed in restore, which the run") {
 		t.Fatalf("an action of an unstarted phase changed: %v", err)
 	}
 	touch := engineBundle(t, strings.Replace(enginePlan, "undo: {exec: [/undo, '$(parameters.what)']}", "undo: {exec: [/undo, all]}", 1))
-	if _, err := Open(Options{Bundle: touch, Dir: dir, Engine: f}); err == nil || !strings.Contains(err.Error(), "changed in the phase provision, which the run") {
+	if _, err := Open(Options{Bundle: touch, Dir: dir, Engine: f}); err == nil || !strings.Contains(err.Error(), "the step provision.first, which succeeded in the run") {
 		t.Fatalf("an action of a started phase changed: %v", err)
 	}
 	script := engineBundle(t, strings.Replace(enginePlan, `helper.sh: "true"`, `helper.sh: "false"`, 1))
-	if _, err := Open(Options{Bundle: script, Dir: dir, Engine: f}); err == nil || !strings.Contains(err.Error(), "changed in the phase provision, which the run") {
+	if _, err := Open(Options{Bundle: script, Dir: dir, Engine: f}); err == nil || !strings.Contains(err.Error(), ", which succeeded in the run") {
 		t.Fatalf("the runtime of a started phase changed: %v", err)
 	}
 }

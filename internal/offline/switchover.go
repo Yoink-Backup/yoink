@@ -266,21 +266,6 @@ func (e *Env) classify(b *switchover.Bundle, point, catalog, worker, engine stri
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
-	set := map[string][]string{ModeParameter: {"--mode", b.Plan.Spec.Mode}, UnmatchedParameter: {"--unmatched", "fail"}}
-	if b.Plan.Spec.Objects != nil && b.Plan.Spec.Objects.Unmatched != "" {
-		set[UnmatchedParameter] = []string{"--unmatched", b.Plan.Spec.Objects.Unmatched}
-	}
-	work := filepath.Join(dir, "work")
-	if err := os.Mkdir(work, 0o700); err != nil {
-		return nil, err
-	}
-	policy, err := b.PolicyArgs(work)
-	if err != nil {
-		return nil, err
-	}
-	if len(policy) > 0 {
-		set[PolicyParameter] = policy
-	}
 	cli, err := NewEngine(engine)
 	if err != nil {
 		return nil, err
@@ -290,17 +275,39 @@ func (e *Env) classify(b *switchover.Bundle, point, catalog, worker, engine stri
 		return nil, err
 	}
 	defer program.close()
-	o := replay.Options{Point: point, Parent: dir, Work: work, Worker: program.path, Action: "classify", Set: set, Keep: true, Engine: cli, Out: e.Err, Err: e.Err, StepTimeout: time.Hour}
+	var current *replay.Declarations
 	if catalog != "" {
 		raw, err := os.ReadFile(catalog)
 		if err != nil {
 			return nil, err
 		}
-		if o.Current, err = replay.ParseDeclarations(raw, time.Now()); err != nil {
+		if current, err = replay.ParseDeclarations(raw, time.Now()); err != nil {
 			return nil, err
 		}
 	}
-	report, err := replay.Replay(context.Background(), o)
+	return classifyPoint(context.Background(), b, point, dir, program.path, current, cli, e.Err)
+}
+
+// classifyPoint runs the point's procedure's extra action classify in dir with the plan's object settings and returns
+// its report (classify.json).
+func classifyPoint(ctx context.Context, b *switchover.Bundle, point, dir, program string, current *replay.Declarations, cli replay.Engine, out io.Writer) (map[string]any, error) {
+	set := map[string][]string{ModeParameter: {"--mode", b.Plan.Spec.Mode}, UnmatchedParameter: {"--unmatched", "fail"}}
+	if b.Plan.Spec.Objects != nil && b.Plan.Spec.Objects.Unmatched != "" {
+		set[UnmatchedParameter] = []string{"--unmatched", b.Plan.Spec.Objects.Unmatched}
+	}
+	work := filepath.Join(dir, "work")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		return nil, err
+	}
+	policy, err := b.PolicyArgs(work)
+	if err != nil {
+		return nil, err
+	}
+	if len(policy) > 0 {
+		set[PolicyParameter] = policy
+	}
+	o := replay.Options{Point: point, Parent: dir, Work: work, Worker: program, Action: "classify", Set: set, Keep: true, Engine: cli, Current: current, Out: out, Err: out, StepTimeout: time.Hour}
+	report, err := replay.Replay(ctx, o)
 	if err != nil {
 		return nil, err
 	}
@@ -311,8 +318,8 @@ func (e *Env) classify(b *switchover.Bundle, point, catalog, worker, engine stri
 	if err != nil {
 		return nil, err
 	}
-	var out map[string]any
-	return out, json.Unmarshal(raw, &out)
+	var c map[string]any
+	return c, json.Unmarshal(raw, &c)
 }
 
 func cmpReader(r io.Reader) io.Reader {

@@ -188,7 +188,20 @@ func (r *SwitchoverSteps) point(ctx context.Context, e *switchover.Engine, dataS
 	default:
 		run = which
 	}
-	dir := filepath.Join(e.Dir(), "points", strings.ReplaceAll(dataSet, "/", "_")+"-"+which)
+	tar, err := r.fetch(ctx, e, dataSet, run, filepath.Join(e.Dir(), "points", strings.ReplaceAll(dataSet, "/", "_")+"-"+which))
+	if err != nil {
+		return "", err
+	}
+	if r.Points == nil {
+		r.Points = map[string]string{}
+	}
+	r.Points[dataSet] = tar
+	return tar, nil
+}
+
+// fetch is the tar of a data set's point of the run (the newest when empty), fetched with the offline restore into
+// dir once: a dir that holds it already is taken as it is.
+func (r *SwitchoverSteps) fetch(ctx context.Context, e *switchover.Engine, dataSet, run, dir string) (string, error) {
 	if tars, _ := filepath.Glob(filepath.Join(dir, "*.tar")); len(tars) == 1 {
 		return tars[0], nil
 	}
@@ -209,11 +222,65 @@ func (r *SwitchoverSteps) point(ctx context.Context, e *switchover.Engine, dataS
 	if len(tars) != 1 {
 		return "", fmt.Errorf("the offline restore of %s wrote %d points", dataSet, len(tars))
 	}
-	if r.Points == nil {
-		r.Points = map[string]string{}
-	}
-	r.Points[dataSet] = tars[0]
 	return tars[0], nil
+}
+
+// CheckObjects classifies, before a new run provisions anything, the newest point of the plan's cluster-state data
+// set under the plan's object settings, as `switchover plan --point` does: a point the object restore would refuse
+// (an object no class takes under unmatched fail, a failed transform) stops the run before it builds the target, not
+// mid-restore. It checks a copy of its own (the restore takes the newest point when it runs) or the point --point
+// gives, and nothing for a plan whose object restore takes another point (final, a run's).
+func (r *SwitchoverSteps) CheckObjects(ctx context.Context, e *switchover.Engine) error {
+	plan := e.Bundle().Plan
+	if plan.Spec.Source.ClusterState == nil {
+		return nil
+	}
+	dataSet := plan.Spec.Source.ClusterState.DataSet
+	step, ok := objectRestore(plan, dataSet)
+	if !ok || (step.Point != "" && step.Point != "latest") {
+		return nil
+	}
+	point, ok := r.Points[dataSet]
+	if !ok {
+		var err error
+		if point, err = r.fetch(ctx, e, dataSet, "", filepath.Join(e.Dir(), "points", strings.ReplaceAll(dataSet, "/", "_")+"-check")); err != nil {
+			return err
+		}
+	}
+	dir := filepath.Join(e.Dir(), "check")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	worker, err := r.Env.stepProgram(runtime.GOOS, r.Worker, r.Bundles, dir)
+	if err != nil {
+		return err
+	}
+	defer worker.close()
+	c, err := classifyPoint(ctx, e.Bundle(), point, dir, worker.path, r.Current, r.Engine, r.Env.Err)
+	if err != nil {
+		return fmt.Errorf("the classify of %s's newest point: %w", dataSet, err)
+	}
+	unmatched := ""
+	if plan.Spec.Objects != nil {
+		unmatched = plan.Spec.Objects.Unmatched
+	}
+	if problems := switchover.ClassificationProblems(unmatched, c); len(problems) > 0 {
+		return fmt.Errorf("the newest point of %s does not restore under the plan's policy (%d problems; switchover plan --point shows them): %s",
+			dataSet, len(problems), strings.Join(problems, "; "))
+	}
+	return nil
+}
+
+// objectRestore is the first procedure step of the run's phases on the cluster-state data set.
+func objectRestore(plan *v1alpha2.SwitchoverPlan, dataSet string) (v1alpha2.SwitchoverPlanStep, bool) {
+	for _, phase := range switchover.Phases {
+		for _, s := range switchover.PhaseSteps(plan, phase) {
+			if s.Type == "procedure" && s.DataSet == dataSet {
+				return s, true
+			}
+		}
+	}
+	return v1alpha2.SwitchoverPlanStep{}, false
 }
 
 // StoreArgs are the offline restore's store options for a plan's repositories.
