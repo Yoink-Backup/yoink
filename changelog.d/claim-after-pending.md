@@ -1,0 +1,1 @@
+- A step whose Pod waited for a node past its approval's ten minutes can still claim its ticket: the approval lasts ten minutes from the Pod's start, within the Job's own deadline.

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/dispatch"
 
 	auth "k8s.io/api/authentication/v1"
 	coord "k8s.io/api/coordination/v1"
@@ -21,7 +22,8 @@ import (
 func TestClaimOnlyAuthorizedPodOnce(t *testing.T) {
 	pin := "sha256:" + strings.Repeat("a", 64)
 	now := time.Now().UTC()
-	for _, tc := range []string{"ok", "account", "owner", "uid", "unbound", "expired", "digest", "deleting", "held", "race", "exposed", "ephemeral"} {
+	for _, tc := range []string{"ok", "account", "owner", "uid", "unbound", "expired", "digest", "deleting", "held", "race", "exposed", "ephemeral",
+		"pending-past-expiry", "started-long-ago", "unstarted-past-expiry"} {
 		t.Run(tc, func(t *testing.T) {
 			self := auth.UserInfo{Username: "system:serviceaccount:execution:attempt", Extra: map[string]auth.ExtraValue{
 				"authentication.kubernetes.io/pod-name": {"worker"}, "authentication.kubernetes.io/pod-uid": {"pod-id"},
@@ -52,6 +54,16 @@ func TestClaimOnlyAuthorizedPodOnce(t *testing.T) {
 				delete(self.Extra, "authentication.kubernetes.io/pod-uid")
 			case "expired":
 				lease.Annotations[api.Key("expires-at")] = now.Format(time.RFC3339Nano)
+			case "pending-past-expiry":
+				// approved 36 minutes ago, Pending until its Pod started a minute ago: the claim measures from the start
+				lease.Annotations[api.Key("expires-at")] = now.Add(-26 * time.Minute).Format(time.RFC3339Nano)
+				pod.Status.StartTime = &metav1.Time{Time: now.Add(-time.Minute)}
+			case "started-long-ago":
+				// started more than an approval's lifetime ago and past its expiry: refused
+				lease.Annotations[api.Key("expires-at")] = now.Add(-26 * time.Minute).Format(time.RFC3339Nano)
+				pod.Status.StartTime = &metav1.Time{Time: now.Add(-dispatch.ApprovalLifetime)}
+			case "unstarted-past-expiry":
+				lease.Annotations[api.Key("expires-at")] = now.Add(-time.Second).Format(time.RFC3339Nano)
 			case "digest":
 				lease.Annotations[api.Key("step-digest")] = "other"
 			case "deleting":
@@ -72,7 +84,7 @@ func TestClaimOnlyAuthorizedPodOnce(t *testing.T) {
 			acquire := func() error {
 				return claimStep(context.Background(), claimAPI.Kube(k), "journal", "ticket", pin, func() time.Time { return now })
 			}
-			if err := acquire(); (err == nil) != (tc == "ok") {
+			if err := acquire(); (err == nil) != (tc == "ok" || tc == "pending-past-expiry") {
 				t.Fatalf("claim: %v", err)
 			}
 			if tc == "ok" {

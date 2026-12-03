@@ -82,8 +82,15 @@ func claimStep(ctx context.Context, client kubernetes.Interface, ns, name, pin s
 	}
 	at := now().UTC()
 	deadline, err := time.Parse(time.RFC3339Nano, grant[api.Key("expires-at")])
-	if err != nil || !at.Before(deadline) {
-		return errors.New("step ticket expired or has no valid deadline")
+	if err != nil {
+		return errors.New("step ticket has no valid deadline")
+	}
+	// a Pod that waited for a node past its approval's expiry has the approval's lifetime from its start
+	if started := pod.Status.StartTime; started != nil && started.Add(dispatch.ApprovalLifetime).After(deadline) {
+		deadline = started.Add(dispatch.ApprovalLifetime)
+	}
+	if !at.Before(deadline) {
+		return fmt.Errorf("step ticket expired at %s", deadline.UTC().Format(time.RFC3339))
 	}
 	ticket.Spec.HolderIdentity = &uids[0]
 	ticket.Spec.AcquireTime = &metav1.MicroTime{Time: at}

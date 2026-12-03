@@ -834,7 +834,7 @@ func (r *Runner) release(ctx context.Context, c enrollment.CaptureCatalog, catal
 	}
 	approval := dispatch.Approval{
 		Version: 1, Cluster: r.Cluster, SubjectUID: cmp.Or(s.SubjectUID, string(c.SubjectUID)), Job: *job, Journal: r.Journal, Ticket: s.Name,
-		Steps: approved, StepDigest: spec.Digest(), ExpiresAt: r.Now().Add(10 * time.Minute).UTC(),
+		Steps: approved, StepDigest: spec.Digest(), ExpiresAt: r.Now().Add(dispatch.ApprovalLifetime).UTC(),
 	}
 	switch frozenSteps[0].Phase {
 	case "capture":
