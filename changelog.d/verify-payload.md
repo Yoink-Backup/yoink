@@ -1,0 +1,1 @@
+- Detect extra keys in restored Secret and ConfigMap data during cluster-state verification, using the same comparison as reconciliation.

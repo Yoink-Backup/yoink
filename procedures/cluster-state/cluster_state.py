@@ -1567,13 +1567,18 @@ def contains(live: Any, expected: Any) -> bool:
     return bool(live == expected)
 
 
-def differing_fields(live: dict[str, Any], expected: dict[str, Any]) -> list[str]:
-    """Captured resource fields missing or changed on the target. Kubernetes manages status and defaults."""
-    return [
-        key
-        for key, value in expected.items()
-        if key not in {"apiVersion", "kind", "metadata", "status"} and (key not in live or not contains(live[key], value))
-    ]
+EXACT_DATA_FIELDS = {"core/secrets": ("data",), "core/configmaps": ("data", "binaryData")}
+
+
+def differing_fields(resource: str, live: dict[str, Any], expected: dict[str, Any]) -> list[str]:
+    """Compare Secret and ConfigMap payloads exactly and allow API defaults in other resource fields."""
+    exact = EXACT_DATA_FIELDS.get(resource, ())
+    differences = [key for key in exact if (live.get(key) or {}) != (expected.get(key) or {})]
+    ignored = {"apiVersion", "kind", "metadata", "status", *exact}
+    differences.extend(
+        key for key, value in expected.items() if key not in ignored and (key not in live or not contains(live[key], value))
+    )
+    return differences
 
 
 def verify(
@@ -1606,7 +1611,7 @@ def verify(
         if stamp_check:
             problems.extend(stamp_problems(item, live, guards))
         expected = prepared(item, uids, guards)
-        problems.extend(f"{item.ref}: {key} differs" for key in differing_fields(live, expected))
+        problems.extend(f"{item.ref}: {key} differs" for key in differing_fields(item.res.key, live, expected))
         meta, live_meta = expected["metadata"], live["metadata"]
         problems.extend(
             f"{item.ref}: {p} differ"
@@ -1967,7 +1972,7 @@ def reconcile(api: API, namespaces: list[str], guards: Guards, selection: Select
         if (live["metadata"].get("labels") or {}).get(label) != run_id:
             report["foreign"].append(item.ref)
             continue
-        if same_content(live, body):
+        if same_content(item.res.key, live, body):
             report["unchanged"].append(item.ref)
             continue
         body["metadata"]["resourceVersion"] = live["metadata"].get("resourceVersion")
@@ -1998,12 +2003,10 @@ def reconcile(api: API, namespaces: list[str], guards: Guards, selection: Select
     return report
 
 
-def same_content(live: dict[str, Any], body: dict[str, Any]) -> bool:
+def same_content(resource: str, live: dict[str, Any], body: dict[str, Any]) -> bool:
     """Whether the live object holds the body's content, labels and annotations: a Secret's or ConfigMap's data
     exactly, everything else with what the API server or a controller adds allowed."""
-    if any(live.get(p) != body.get(p) for p in ("data", "binaryData")):
-        return False
-    if differing_fields(live, body):
+    if differing_fields(resource, live, body):
         return False
     meta, live_meta = body["metadata"], live["metadata"]
     return all(contains(live_meta.get(p) or {}, meta.get(p) or {}) for p in ("labels", "annotations"))
