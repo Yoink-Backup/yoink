@@ -304,6 +304,46 @@ func TestTheMCPServerReadsAPointsFilesWithTheCallersRight(t *testing.T) {
 	}
 }
 
+func TestMCPFileRangeProgressAndEndOfFile(t *testing.T) {
+	for _, tt := range []struct {
+		name, size, data    string
+		offset              int64
+		wantError, complete bool
+	}{
+		{"empty file", "0", "", 0, false, true},
+		{"past EOF", "5", "", 8, false, true},
+		{"short range", "8", "xy", 1, false, false},
+		{"last range", "3", "xy", 1, false, true},
+		{"no progress", "9", "", 2, true, false},
+		{"negative size", "-1", "", 0, true, false},
+		{"past file boundary", "4", "xyz", 2, true, false},
+		{"past requested length", "9", "abcd", 0, true, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := testConsole(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != pointBase+"/"+archive.DownloadSubresource {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Yoink-Size", tt.size)
+				_, _ = io.WriteString(w, tt.data)
+			}, false, "")
+			call := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_point_file","arguments":{"namespace":"shop","dataSet":"orders","run":"20261202t210139z","path":"/point/dump","offset":%d,"length":3}}}`, tt.offset)
+			result := mcpCall(t, h, "dora", call)["result"].(map[string]any)
+			if tt.wantError {
+				if result["isError"] != true || result["structuredContent"] != nil {
+					t.Fatalf("invalid range returned %v", result)
+				}
+				return
+			}
+			out, ok := result["structuredContent"].(map[string]any)
+			if !ok || out["complete"] != tt.complete || out["bytes"] != float64(len(tt.data)) {
+				t.Fatalf("file range returned %v", result)
+			}
+		})
+	}
+}
+
 // Point tools reject arguments outside their published schemas before contacting the archive API.
 func TestMCPPointFileArguments(t *testing.T) {
 	a := newArchiveAPI()

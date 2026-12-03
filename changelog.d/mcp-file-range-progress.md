@@ -1,0 +1,1 @@
+- MCP file reads report an archive error when a range stalls before EOF or returns bytes outside the requested file range.
