@@ -1585,11 +1585,13 @@ def verify(
     created = set(report.get("created") or [])
     # an owner that existed already maps to its live UID as in the restore, so its dependents keep their reference
     existing = set(report.get("existing") or [])
+    pending = created | existing
     problems = list(report.get("failed") or {})
     uids: dict[str, str] = {}
     for _, item in plan(items, []):
-        if item.ref not in created and item.ref not in existing:
+        if item.ref not in pending:
             continue
+        pending.remove(item.ref)
         try:
             live = api.get(item.res.path(item.namespace, item.name))
         except APIError as e:
@@ -1613,6 +1615,7 @@ def verify(
         )
         if not contains(live_meta.get("ownerReferences") or [], meta.get("ownerReferences") or []):
             problems.append(f"{item.ref}: ownerReferences differ")
+    problems.extend(f"{ref}: reported by restore but absent from the verification plan" for ref in sorted(pending))
     return problems
 
 
