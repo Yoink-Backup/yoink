@@ -1,0 +1,1 @@
+- A step whose claim or install container fails records that container's own reason, its last log line, in the step's message and attempt instead of the Job's backoff limit alone.

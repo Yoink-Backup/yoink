@@ -86,7 +86,7 @@ func (a *Approval) Inspect() ([]procedure.Step, error) {
 	digests := make([]string, 0, len(a.Steps))
 	seen := map[string]bool{}
 	for _, s := range a.Steps {
-		if len(validation.IsDNS1123Label(s.Container)) != 0 || seen[s.Container] || reservedContainer(s.Container) {
+		if len(validation.IsDNS1123Label(s.Container)) != 0 || seen[s.Container] || PlatformContainer(s.Container) {
 			return nil, fmt.Errorf("invalid step container %q", s.Container)
 		}
 		seen[s.Container] = true
@@ -114,7 +114,9 @@ const (
 // SeedContainer names the container that seeds writable directory k of a step's container from the step's image.
 func SeedContainer(step string, k int) string { return fmt.Sprintf("%s-seed-%d", step, k) }
 
-func reservedContainer(name string) bool {
+// PlatformContainer reports whether a step Job's container is the platform's own (the claim, the install, the end), not
+// a step's.
+func PlatformContainer(name string) bool {
 	return name == ClaimContainer || name == InstallContainer || name == DoneContainer
 }
 

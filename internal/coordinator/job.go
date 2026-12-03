@@ -267,11 +267,13 @@ func (s StepJob) Build() (*batch.Job, error) {
 			Name: dispatch.ClaimContainer, Image: s.PlatformImage, Command: []string{"/yoink"},
 			Args:            []string{"procedure-claim", "--journal", s.Journal, "--ticket", s.Ticket, "--digest", s.Digest()},
 			SecurityContext: restricted, Resources: CheckResources,
-			VolumeMounts: []core.VolumeMount{{Name: "token", MountPath: tokenPath, ReadOnly: true}},
+			// a refused claim's reason, its error's line, reaches the step's attempt through the termination message
+			TerminationMessagePolicy: core.TerminationMessageFallbackToLogsOnError,
+			VolumeMounts:             []core.VolumeMount{{Name: "token", MountPath: tokenPath, ReadOnly: true}},
 		},
 		{
 			Name: dispatch.InstallContainer, Image: s.PlatformImage, Command: []string{"/yoink"}, Args: []string{"install", toolsPath + "/yoink"},
-			SecurityContext: restricted, Resources: installResources,
+			SecurityContext: restricted, Resources: installResources, TerminationMessagePolicy: core.TerminationMessageFallbackToLogsOnError,
 			VolumeMounts: []core.VolumeMount{{Name: "tools", MountPath: toolsPath}},
 		},
 	}

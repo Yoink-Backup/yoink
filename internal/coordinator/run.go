@@ -1163,8 +1163,9 @@ func (r *Runner) observe(ctx context.Context, run *unstructured.Unstructured, na
 			step.failed(stepClass(job, step.Attempts, report.Class, failure.PlatformError), failureOf(report, reportErr, cmp.Or(jobMessage, "the step's container failed")), r.Now())
 			stoppedBy = label
 		case finished && failed:
-			// the Pod ended before this step's container did: an earlier container of the Pod, or the Job's deadline
-			step.failed(stepClass(job, step.Attempts, "", failure.PlatformError), failureOf(report, reportErr, jobMessage), r.Now())
+			// the Pod ended before this step's container did: an earlier container of the Pod, which says why, or the
+			// Job's deadline
+			step.failed(stepClass(job, step.Attempts, "", failure.PlatformError), failureOf(report, reportErr, cmp.Or(platformFailure(step.Attempts), jobMessage)), r.Now())
 			stoppedBy = label
 		case finished:
 			step.failed(failure.PlatformError, "the step's container left no report", r.Now())
