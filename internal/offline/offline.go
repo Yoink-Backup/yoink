@@ -451,7 +451,7 @@ func (e *Env) restore(ctx context.Context, args []string) error {
 func (e *Env) restorePoint(ctx context.Context, point selectedPoint, to string, id *age.X25519Identity) error {
 	m := point.manifest
 	if !contains(m.Recipients, id.Recipient().String()) {
-		return fmt.Errorf("the backup is not encrypted to this key (%s); its recipients: %s",
+		return fmt.Errorf("run %s is not encrypted to this key (%s); its recipients: %s", m.Run,
 			repository.Fingerprint(id.Recipient().String()), fingerprints(m.Recipients))
 	}
 	if point.attested {
