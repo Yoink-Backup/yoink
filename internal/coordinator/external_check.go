@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/externalpoints"
@@ -17,10 +18,20 @@ import (
 // it. A policy whose procedure the render does not hold is left to the cluster.
 func CheckExternalPoints(objects []map[string]any) error {
 	procedures := map[string]map[string]any{}
+	runtimes := map[string]runtimeFiles{}
 	for _, o := range objects {
-		if kind, _ := o["kind"].(string); kind == "ClusterBackupProcedure" {
-			name, _ := o["metadata"].(map[string]any)["name"].(string)
+		kind, _ := o["kind"].(string)
+		name, _ := o["metadata"].(map[string]any)["name"].(string)
+		switch kind {
+		case "ClusterBackupProcedure":
 			procedures[name] = o
+		case "ClusterBackupRuntime":
+			var spec struct {
+				Files runtimeFiles `json:"files"`
+			}
+			if err := api.Decode(o, &spec, "spec"); err == nil {
+				runtimes[name] = spec.Files
+			}
 		}
 	}
 	var errs []error
@@ -29,14 +40,43 @@ func CheckExternalPoints(objects []map[string]any) error {
 			continue
 		}
 		name, _ := o["metadata"].(map[string]any)["name"].(string)
-		if err := checkPolicy(o, procedures); err != nil {
+		if err := checkPolicy(o, procedures, runtimes); err != nil {
 			errs = append(errs, fmt.Errorf("ExternalPointPolicy %s: %w", name, err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func checkPolicy(policy map[string]any, procedures map[string]map[string]any) error {
+// runtimeFiles is what a runtime of the render adds to its steps: files by name at a path.
+type runtimeFiles struct {
+	MountPath string            `json:"mountPath"`
+	Items     map[string]string `json:"items"`
+}
+
+// runsHeldFiles refuses a step that runs a file under its runtime's files path that the runtime does not declare
+// there: its tool would find no file. A runtime the render does not hold is the cluster's to check.
+func runsHeldFiles(step externalStep, procRuntime externalRef, runtimes map[string]runtimeFiles) error {
+	ref := procRuntime
+	if step.RuntimeRef != nil {
+		ref = *step.RuntimeRef
+	}
+	f, ok := runtimes[ref.Name]
+	if !ok || f.MountPath == "" {
+		return nil
+	}
+	prefix := strings.TrimSuffix(f.MountPath, "/") + "/"
+	for _, arg := range step.Exec {
+		if !strings.HasPrefix(arg, prefix) {
+			continue
+		}
+		if _, held := f.Items[strings.TrimPrefix(arg, prefix)]; !held {
+			return fmt.Errorf("it runs %s, which the runtime %s does not hold at %s", arg, ref.Name, f.MountPath)
+		}
+	}
+	return nil
+}
+
+func checkPolicy(policy map[string]any, procedures map[string]map[string]any, runtimes map[string]runtimeFiles) error {
 	var spec listPolicy
 	if err := api.Decode(policy, &spec, "spec"); err != nil {
 		return err
@@ -59,6 +99,9 @@ func checkPolicy(policy map[string]any, procedures map[string]map[string]any) er
 	check := func(action string, steps []externalStep, plan func(i int, step externalStep) (any, error)) {
 		for i, step := range steps {
 			if _, err := plan(i, step); err != nil {
+				errs = append(errs, fmt.Errorf("%s step %d: %w", action, i+1, err))
+			}
+			if err := runsHeldFiles(step, proc.RuntimeRef, runtimes); err != nil {
 				errs = append(errs, fmt.Errorf("%s step %d: %w", action, i+1, err))
 			}
 		}

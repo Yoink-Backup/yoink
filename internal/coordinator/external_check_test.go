@@ -70,3 +70,28 @@ func TestTheCoordinatorsChecksOfExternalPointsRunOnARender(t *testing.T) {
 		t.Fatalf("a render without policies: %v", err)
 	}
 }
+
+// A step that runs a file under its runtime's files path runs one the runtime declares there: a name the runtime does
+// not hold fails the render, naming the step, the file and the runtime, instead of a step whose tool finds no file.
+func TestARenderedStepRunsOnlyFilesItsRuntimeHolds(t *testing.T) {
+	withClient := func(file string) []map[string]any {
+		objects := declared(func(spec map[string]any) {
+			restore := spec["actions"].(map[string]any)["restore"].([]any)
+			restore[1] = map[string]any{"runtimeRef": map[string]any{"kind": "ClusterBackupRuntime", "name": "client"}, "exec": []any{"python3", "-I", file, "$(copy.id)"}}
+		})
+		return append(objects, clientRuntime().Object)
+	}
+	if err := CheckExternalPoints(withClient("/client/client.py")); err != nil {
+		t.Fatalf("a file the runtime holds: %v", err)
+	}
+	for _, file := range []string{"/client/other.py", "/client/sub/client.py"} {
+		err := CheckExternalPoints(withClient(file))
+		if err == nil || !strings.Contains(err.Error(), "restore step 2") || !strings.Contains(err.Error(), file) || !strings.Contains(err.Error(), "client") {
+			t.Fatalf("%s: %v", file, err)
+		}
+	}
+	// a runtime the render does not hold is the cluster's to check
+	if err := CheckExternalPoints(withClient("/client/other.py")[:3]); err != nil {
+		t.Fatalf("without the runtime: %v", err)
+	}
+}

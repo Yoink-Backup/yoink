@@ -291,7 +291,7 @@ func (r *Runner) reconcileExternal(ctx context.Context, restore, ds *unstructure
 	// 1. the points, listed again: a Restore never restores from a listing that may be stale
 	if cause == nil && x.Point == nil {
 		name := job("list")
-		_, state, err := r.externalJob(ctx, &status, "list", name, func() (*batch.Job, error) { return l.build(ctx, run.policy, run.spec, name) })
+		_, state, err := r.externalJob(ctx, &status, "list", name, func() (*batch.Job, map[string]string, error) { return l.build(ctx, run.policy, run.spec, name) })
 		switch {
 		case err != nil && classOf(err, "") == failure.InvalidDeclaration:
 			cause = err
@@ -389,7 +389,9 @@ func (r *Runner) reconcileExternal(ctx context.Context, restore, ds *unstructure
 			setStep(&status, "verify", api.Succeeded, "the procedure declares no verify steps: the copy was made, nothing read it", r.Now())
 		} else {
 			name := job("verify")
-			built, state, err := r.externalJob(ctx, &status, "verify", name, func() (*batch.Job, error) { return r.verifyJob(ctx, run, x, uid, name, labels("verify")) })
+			built, state, err := r.externalJob(ctx, &status, "verify", name, func() (*batch.Job, map[string]string, error) {
+				return r.verifyJob(ctx, run, x, uid, name, labels("verify"))
+			})
 			switch {
 			case err != nil && classOf(err, "") == failure.InvalidDeclaration:
 				cause = failStep(&status, "verify", failure.InvalidDeclaration, err, r.Now())
@@ -506,7 +508,7 @@ func (r *Runner) findExternal(ctx context.Context, status *restoreStatus, run ex
 		last = r.Now().Sub(ended) >= lostCopySearch
 	}
 	name := shortName(uid, fmt.Sprintf("x-find-%d", x.FindAttempts))
-	_, state, err := r.externalJob(ctx, status, "find", name, func() (*batch.Job, error) { return l.build(ctx, run.policy, run.spec, name) })
+	_, state, err := r.externalJob(ctx, status, "find", name, func() (*batch.Job, map[string]string, error) { return l.build(ctx, run.policy, run.spec, name) })
 	switch {
 	case err != nil && classOf(err, "") == failure.InvalidDeclaration:
 		_ = failStep(status, "find", failure.InvalidDeclaration, err, r.Now())
@@ -580,9 +582,9 @@ func (r *Runner) closeExternal(ctx context.Context, status *restoreStatus, run e
 	}
 	name := shortName(uid, "x-close")
 	scalars := closeScalars(run.spec, *x.Copy, x.Point.Location)
-	_, job, err := r.externalJob(ctx, status, "close", name, func() (*batch.Job, error) {
+	_, job, err := r.externalJob(ctx, status, "close", name, func() (*batch.Job, map[string]string, error) {
 		if err := r.runSecretsKept(ctx, uid, run.proc.Actions.Close); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		base := externalpoints.ActionPlan{CopyName: x.Copy.Name, CopyID: x.Copy.ID}
 		j := externalJob{
@@ -670,7 +672,7 @@ const (
 // externalJob moves one action's Job. It creates the Job when it does not exist and its step is not recorded as
 // running yet (build nil never creates), records the step as running, and reports how the Job stands. A Job that is
 // gone while its step runs is never made again: an action against the points' maker runs once per Job name.
-func (r *Runner) externalJob(ctx context.Context, status *restoreStatus, step, name string, build func() (*batch.Job, error)) (*batch.Job, int, error) {
+func (r *Runner) externalJob(ctx context.Context, status *restoreStatus, step, name string, build func() (*batch.Job, map[string]string, error)) (*batch.Job, int, error) {
 	jobs := r.Kube.BatchV1().Jobs(r.External.Namespace)
 	job, err := jobs.Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
@@ -680,18 +682,27 @@ func (r *Runner) externalJob(ctx context.Context, status *restoreStatus, step, n
 		if build == nil {
 			return nil, jobGone, nil
 		}
-		want, err := build()
+		want, files, err := build()
 		if err != nil {
 			if transient(err) {
 				return nil, jobPending, err
 			}
 			return nil, jobPending, declaration(err)
 		}
-		if job, err = jobs.Create(ctx, want, metav1.CreateOptions{}); err != nil {
+		if job, err = r.External.start(ctx, want, files); err != nil {
 			return nil, jobPending, err
 		}
 	} else if err != nil {
 		return nil, jobPending, err
+	} else if job.Spec.Suspend != nil && *job.Spec.Suspend && build != nil {
+		// an earlier pass created the Job and stopped before its files: it waits for them still
+		_, files, err := build()
+		if err != nil {
+			return nil, jobPending, err
+		}
+		if job, err = r.External.resume(ctx, job, files); err != nil {
+			return nil, jobPending, err
+		}
 	}
 	if stepState(*status, step) != api.Running {
 		setStep(status, step, api.Running, "", r.Now())
@@ -918,7 +929,7 @@ func (r *Runner) startExternalRestore(ctx context.Context, status *restoreStatus
 	timeout := int(l.Deadline / time.Second)
 	mapping := copyMapping(run)
 	base := externalpoints.ActionPlan{Copy: mapping, CopyName: x.CopyName, TimeoutSeconds: timeout}
-	_, _, err = r.externalJob(ctx, status, "restore", name, func() (*batch.Job, error) {
+	_, _, err = r.externalJob(ctx, status, "restore", name, func() (*batch.Job, map[string]string, error) {
 		j := externalJob{
 			Name: name, Labels: labels, Action: externalpoints.ActionRestore, Steps: run.proc.Actions.Restore, Runtime: run.proc.RuntimeRef,
 			Credential: run.spec.Credentials.RestoreSecretRef.Name, Command: "external-step",
@@ -982,18 +993,18 @@ func secretChanged(secret *core.Secret) time.Time {
 
 // verifyJob is the Job of the verify steps: without any credential of the points' maker, and for a step that binds
 // the store with the store's own credential as the binding's format places it.
-func (r *Runner) verifyJob(ctx context.Context, run externalRun, x *restoreExternal, uid, name string, labels map[string]string) (*batch.Job, error) {
+func (r *Runner) verifyJob(ctx context.Context, run externalRun, x *restoreExternal, uid, name string, labels map[string]string) (*batch.Job, map[string]string, error) {
 	l := r.External
 	scalars := copyScalars(run.spec.Source, *x.Copy)
 	var format Format
 	if slices.ContainsFunc(run.proc.Actions.Verify, func(s externalStep) bool { return s.Bind != "" }) {
 		var err error
 		if _, format, _, err = r.verifyBinding(ctx, run, ""); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	if err := r.runSecretsKept(ctx, uid, run.proc.Actions.Verify); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	no := false
 	return l.job(ctx, externalJob{
@@ -1096,7 +1107,7 @@ func (r *Runner) releaseExternal(ctx context.Context, status *restoreStatus, run
 	attempt := max(x.ReleaseAttempts, 1)
 	name := shortName(uid, fmt.Sprintf("x-release-%d", attempt))
 	scalars := releaseScalars(run.spec, *x.Copy, x.Point.Location)
-	build := func() (*batch.Job, error) {
+	build := func() (*batch.Job, map[string]string, error) {
 		base := externalpoints.ActionPlan{CopyName: x.Copy.Name, CopyID: x.Copy.ID}
 		j := externalJob{
 			Name: name, Action: externalpoints.ActionRelease, Steps: run.proc.Actions.Release, Runtime: run.proc.RuntimeRef,
@@ -1172,7 +1183,7 @@ func (r *Runner) goneExternal(ctx context.Context, run externalRun, uid string, 
 	jobs := r.Kube.BatchV1().Jobs(l.Namespace)
 	job, err := jobs.Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		want, err := l.build(ctx, run.policy, run.spec, name)
+		want, files, err := l.build(ctx, run.policy, run.spec, name)
 		if err != nil {
 			if transient(err) {
 				return false, false, err
@@ -1183,7 +1194,7 @@ func (r *Runner) goneExternal(ctx context.Context, run externalRun, uid string, 
 			want.Labels = map[string]string{}
 		}
 		want.Labels[api.Key("run")] = uid
-		_, err = jobs.Create(ctx, want, metav1.CreateOptions{})
+		_, err = l.start(ctx, want, files)
 		return false, false, err
 	}
 	if err != nil {

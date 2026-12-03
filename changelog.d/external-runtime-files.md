@@ -1,0 +1,1 @@
+- The steps of an External procedure get their runtime's `files` at its `mountPath`, as Sealed steps do: their containers mounted none, so a step that ran a runtime's script found no file; and the deployment check refuses a step that runs a file under a runtime's path that the runtime does not hold.

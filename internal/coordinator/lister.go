@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/externalpoints"
 	"github.com/Yoink-Backup/yoink/internal/failure"
 	"github.com/Yoink-Backup/yoink/internal/metrics"
+	"github.com/Yoink-Backup/yoink/internal/procedure"
 
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
@@ -429,11 +431,11 @@ func (l *Lister) pass(ctx context.Context, policy *unstructured.Unstructured) er
 	if running || last == stamp(slot) {
 		return nil
 	}
-	job, err := l.build(ctx, policy, spec, listJobName(policy.GetName(), slot))
+	job, files, err := l.build(ctx, policy, spec, listJobName(policy.GetName(), slot))
 	if err != nil {
 		return l.failed(ctx, policy, err.Error())
 	}
-	if _, err := l.Kube.BatchV1().Jobs(l.Namespace).Create(ctx, job, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+	if _, err := l.start(ctx, job, files); err != nil {
 		return err
 	}
 	return l.status(ctx, policy, map[string]any{"lastPoll": stamp(slot)})
@@ -495,10 +497,10 @@ func (l *Lister) procedure(ctx context.Context, spec listPolicy) (listProcedure,
 }
 
 // build is the list Job of one poll of a policy, or of one Restore that lists the points again.
-func (l *Lister) build(ctx context.Context, policy *unstructured.Unstructured, spec listPolicy, name string) (*batch.Job, error) {
+func (l *Lister) build(ctx context.Context, policy *unstructured.Unstructured, spec listPolicy, name string) (*batch.Job, map[string]string, error) {
 	proc, err := l.procedure(ctx, spec)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	credential := ""
 	if c := spec.Credentials; c != nil {
@@ -575,7 +577,7 @@ type externalJob struct {
 
 // job builds an action's Job: a container that installs the platform's program, one container per step in the image
 // its runtime declares by digest, and a last container that reports.
-func (l *Lister) job(ctx context.Context, j externalJob) (*batch.Job, error) {
+func (l *Lister) job(ctx context.Context, j externalJob) (*batch.Job, map[string]string, error) {
 	yes, no := true, false
 	user := StepUser
 	backoff, ttl := int32(0), listJobTTL
@@ -591,6 +593,7 @@ func (l *Lister) job(ctx context.Context, j externalJob) (*batch.Job, error) {
 		SecurityContext: restrictedContainer(), Resources: installResources,
 		VolumeMounts: []core.VolumeMount{{Name: "tools", MountPath: toolsPath}},
 	}}
+	files := map[string]string{}
 	var credential []core.EnvFromSource
 	if j.Credential != "" {
 		credential = []core.EnvFromSource{{SecretRef: &core.SecretEnvSource{LocalObjectReference: core.LocalObjectReference{Name: j.Credential}, Optional: &no}}}
@@ -600,7 +603,7 @@ func (l *Lister) job(ctx context.Context, j externalJob) (*batch.Job, error) {
 		if step.RuntimeRef != nil {
 			ref = *step.RuntimeRef
 		}
-		image, runAs, err := l.runtime(ctx, ref.Kind, ref.Name)
+		image, runAs, rtFiles, err := l.runtime(ctx, ref.Kind, ref.Name)
 		if err != nil {
 			return err
 		}
@@ -620,6 +623,20 @@ func (l *Lister) job(ctx context.Context, j externalJob) (*batch.Job, error) {
 			volumes = append(volumes, core.Volume{Name: volume, VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{}}})
 			mounts = append(mounts, core.VolumeMount{Name: volume, MountPath: p})
 		}
+		if rtFiles != nil && len(rtFiles.Items) > 0 {
+			// the runtime's files, read-only at its path, from the Job's own ConfigMap (start)
+			mode := int32(0o555)
+			items := make([]core.KeyToPath, 0, len(rtFiles.Items))
+			for _, file := range slices.Sorted(maps.Keys(rtFiles.Items)) {
+				files[FileKey(name, file)] = rtFiles.Items[file]
+				items = append(items, core.KeyToPath{Key: FileKey(name, file), Path: file})
+			}
+			volume := fmt.Sprintf("files-%d", len(inits))
+			volumes = append(volumes, core.Volume{Name: volume, VolumeSource: core.VolumeSource{ConfigMap: &core.ConfigMapVolumeSource{
+				LocalObjectReference: core.LocalObjectReference{Name: j.Name}, Items: items, DefaultMode: &mode,
+			}}})
+			mounts = append(mounts, core.VolumeMount{Name: volume, MountPath: rtFiles.MountPath, ReadOnly: true})
+		}
 		env := append([]core.EnvVar{{Name: ListPlanEnv, Value: string(raw)}}, extra...)
 		inits = append(inits, core.Container{
 			Name: name, Image: image, Command: []string{toolsPath + "/yoink"}, Args: []string{j.Command},
@@ -631,16 +648,16 @@ func (l *Lister) job(ctx context.Context, j externalJob) (*batch.Job, error) {
 	for i, step := range j.Steps {
 		plan, err := j.Plan(i, step)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if j.Inspect != nil && j.Guarded(step) {
 			// right before the step, the object its copy's ID names at the points' maker is read again
 			guard, err := j.InspectPlan(i)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			if err := container(fmt.Sprintf("inspect-%d", i+1), *j.Inspect, guard, nil); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 		var extra []core.EnvVar
@@ -648,18 +665,20 @@ func (l *Lister) job(ctx context.Context, j externalJob) (*batch.Job, error) {
 			extra = j.StepEnv(step)
 		}
 		if err := container(fmt.Sprintf("%s-%d", j.Action, i+1), step, plan, extra); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	report, err := json.Marshal(j.Report)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	// a Job whose steps read files starts suspended, until start made their ConfigMap
+	suspend := len(files) > 0
 	return &batch.Job{
 		TypeMeta:   metav1.TypeMeta{APIVersion: "batch/v1", Kind: "Job"},
 		ObjectMeta: metav1.ObjectMeta{Namespace: l.Namespace, Name: j.Name, Labels: j.Labels},
 		Spec: batch.JobSpec{
-			BackoffLimit: &backoff, ActiveDeadlineSeconds: &deadline, TTLSecondsAfterFinished: &ttl,
+			BackoffLimit: &backoff, ActiveDeadlineSeconds: &deadline, TTLSecondsAfterFinished: &ttl, Suspend: &suspend,
 			Template: core.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: j.Labels},
 				Spec: core.PodSpec{
@@ -681,38 +700,47 @@ func (l *Lister) job(ctx context.Context, j externalJob) (*batch.Job, error) {
 				},
 			},
 		},
-	}, nil
+	}, files, nil
 }
 
-// runtime is the image a cluster runtime declares, by digest, and the user it names (0 for the step user).
-func (l *Lister) runtime(ctx context.Context, kind, name string) (string, int64, error) {
+// runtime is the image a cluster runtime declares, by digest, the user it names (0 for the step user) and the files it
+// adds to its steps.
+func (l *Lister) runtime(ctx context.Context, kind, name string) (string, int64, *procedure.Files, error) {
 	if kind != "ClusterBackupRuntime" {
-		return "", 0, fmt.Errorf("a list step runs in a ClusterBackupRuntime, not in %s %s", kind, name)
+		return "", 0, nil, fmt.Errorf("a list step runs in a ClusterBackupRuntime, not in %s %s", kind, name)
 	}
 	rt, err := l.Platform.Resource(Runtimes).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
-		return "", 0, fmt.Errorf("the runtime %s: %w", name, err)
+		return "", 0, nil, fmt.Errorf("the runtime %s: %w", name, err)
 	}
 	var spec struct {
 		Image struct {
 			Digest string `json:"digest"`
 		} `json:"image"`
-		User *int64 `json:"user"`
+		User  *int64 `json:"user"`
+		Files *struct {
+			MountPath string            `json:"mountPath"`
+			Items     map[string]string `json:"items"`
+		} `json:"files"`
 	}
 	if err := api.Decode(rt.Object, &spec, "spec"); err != nil {
-		return "", 0, err
+		return "", 0, nil, err
 	}
 	image, err := runtimeImage([]*unstructured.Unstructured{rt}, spec.Image.Digest)
 	if err != nil {
-		return "", 0, fmt.Errorf("the runtime %s: %w", name, err)
+		return "", 0, nil, fmt.Errorf("the runtime %s: %w", name, err)
+	}
+	var files *procedure.Files
+	if f := spec.Files; f != nil && len(f.Items) > 0 {
+		files = &procedure.Files{MountPath: f.MountPath, Items: f.Items}
 	}
 	if spec.User != nil {
 		if *spec.User < 1 {
-			return "", 0, fmt.Errorf("the runtime %s names no non-root user", name)
+			return "", 0, nil, fmt.Errorf("the runtime %s names no non-root user", name)
 		}
-		return image, *spec.User, nil
+		return image, *spec.User, files, nil
 	}
-	return image, 0, nil
+	return image, 0, files, nil
 }
 
 // record records a finished list Job's outcome, the listing or why there is none, and marks the Job as recorded.
@@ -1056,4 +1084,38 @@ func (l *Lister) observe(ctx context.Context, policy *unstructured.Unstructured,
 		errs = append(errs, observeCopies(ctx, l.Kube, l.Platform, l.Journal, ds.GetNamespace(), ds.GetName(), listing.Copies, at))
 	}
 	return errors.Join(errs...)
+}
+
+// start creates an action's Job and, when its steps read their runtimes' files, the ConfigMap of the Job's name that
+// holds them, owned by the Job so that it goes with it, and only then lets the suspended Job run. A Job that exists
+// already is started the same way, should an earlier pass have stopped between the two; one that runs is left as it is.
+func (l *Lister) start(ctx context.Context, job *batch.Job, files map[string]string) (*batch.Job, error) {
+	jobs := l.Kube.BatchV1().Jobs(l.Namespace)
+	created, err := jobs.Create(ctx, job, metav1.CreateOptions{})
+	if apierrors.IsAlreadyExists(err) {
+		created, err = jobs.Get(ctx, job.Name, metav1.GetOptions{})
+	}
+	if err != nil {
+		return nil, err
+	}
+	return l.resume(ctx, created, files)
+}
+
+// resume makes a suspended Job's ConfigMap of files and lets the Job run.
+func (l *Lister) resume(ctx context.Context, job *batch.Job, files map[string]string) (*batch.Job, error) {
+	if job.Spec.Suspend == nil || !*job.Spec.Suspend || len(files) == 0 {
+		return job, nil
+	}
+	yes := true
+	cm := &core.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Namespace: job.Namespace, Name: job.Name, Labels: map[string]string{api.Key("component"): "external-step-files"},
+			OwnerReferences: []metav1.OwnerReference{{APIVersion: "batch/v1", Kind: "Job", Name: job.Name, UID: job.UID, Controller: &yes}}},
+		Data: files, Immutable: &yes,
+	}
+	if _, err := l.Kube.CoreV1().ConfigMaps(job.Namespace).Create(ctx, cm, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+		return nil, err
+	}
+	no := false
+	job.Spec.Suspend = &no
+	return l.Kube.BatchV1().Jobs(job.Namespace).Update(ctx, job, metav1.UpdateOptions{})
 }

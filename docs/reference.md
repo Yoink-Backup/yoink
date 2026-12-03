@@ -1338,7 +1338,10 @@ spec:
 | `inspect` | The policy's restore credential | `$(copy.id)`, `$(copy.name)`, `$(point.location)`, `$(source.<name>)` |
 
 The steps are commands of the tool's own image like list steps: `exec`, `env`, `resources`, `runtimeRef`,
-`writablePaths` and, for restore, verify, close and inspect, `stdout.file`. A path in `externalPoints` may name an item of a list by
+`writablePaths` and, for restore, verify, close and inspect, `stdout.file`. A step whose runtime declares `files` has
+them read-only at the runtime's `files.mountPath`, from a ConfigMap of the Job's name that the Job owns, as a step
+of Sealed points does; the deployment check refuses a step that runs a file under that path the runtime does not
+hold. A path in `externalPoints` may name an item of a list by
 its position (`endpoints.0.ip`). A step's file is never replaced, except the file of `copy.state` by a later restore
 step, so that the steps after it read the copy as it is then. `copy.from` and `copy.state.from` may name the same
 file; it is then written once, and a copy read again needs a state file of its own.
