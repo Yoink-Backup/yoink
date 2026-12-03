@@ -206,6 +206,11 @@ func streamRanges(w io.Writer, first *http.Response, size int64, digest string, 
 		if resp, err = next(offset); err != nil {
 			return err
 		}
+		rangeSize, err := strconv.ParseInt(resp.Header.Get("Yoink-Size"), 10, 64)
+		if err != nil || rangeSize != size || resp.Header.Get("Yoink-Digest") != digest {
+			resp.Body.Close()
+			return errors.New("the archive API changed the download size or digest between ranges")
+		}
 	}
 	return nil
 }

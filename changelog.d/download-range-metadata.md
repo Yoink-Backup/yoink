@@ -1,0 +1,1 @@
+- The console stops a recovery point download if the archive reports a different total size or SHA-256 digest on a later range.
