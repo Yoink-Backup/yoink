@@ -197,6 +197,7 @@ func TestTheSchedulerRequestsDrillsWithoutASubjectAccessReview(t *testing.T) {
 	source := enrollment.RestoreSource{ResourceAttributes: authorizationv1.ResourceAttributes{Verb: "update", Resource: "configmaps", Namespace: "shop", Name: "source"}, Cluster: "lab", DataSetUID: "set-uid", DataSetGeneration: 3, SubjectUID: "source-uid", Identity: shopOrders, BesideAllowed: true}
 	rule := map[string]any{"slot": "2026-11-27T00:00:00Z", "tier": "t1", "rule": 2, "every": "24h", "select": "latest"}
 	check := map[string]any{"kind": "ClusterBackupProcedure", "name": "postgres", "generation": 4, "replaced": "generation 3", "which": "oldest"}
+	change := map[string]any{"digest": "sha256:" + strings.Repeat("a", 64), "stepImage": "registry.example/yoink@sha256:" + strings.Repeat("b", 64)}
 	for _, tc := range []struct {
 		name, user, mode string
 		extra            map[string]any
@@ -217,6 +218,12 @@ func TestTheSchedulerRequestsDrillsWithoutASubjectAccessReview(t *testing.T) {
 		{"the scheduler's replacement check beside", scheduler, "beside", map[string]any{"replacementCheck": check, "reason": "r"}, false, false},
 		{"the scheduler's drill with both records", scheduler, "drill", map[string]any{"replacementCheck": check, "schedule": rule}, false, false},
 		{"a person's drill posing as a replacement check", "requester", "drill", map[string]any{"replacementCheck": check}, true, false},
+		// a change test: the coordinator's drill of a procedure whose content digest changed, with the image its steps run
+		{"the scheduler's change test", scheduler, "drill", map[string]any{"changeTest": change}, false, true},
+		{"the scheduler's change test beside", scheduler, "beside", map[string]any{"changeTest": change, "reason": "r"}, false, false},
+		{"the scheduler's change test with a tier rule", scheduler, "drill", map[string]any{"changeTest": change, "schedule": rule}, false, false},
+		{"the scheduler's change test with a replacement check", scheduler, "drill", map[string]any{"changeTest": change, "replacementCheck": check}, false, false},
+		{"a person's drill posing as a change test", "requester", "drill", map[string]any{"changeTest": change}, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client := fake.NewClientset()

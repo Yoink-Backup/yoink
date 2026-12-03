@@ -9,7 +9,8 @@ cluster:
   - {apiGroups: [backup.yoink-backup.org], resources: [backupquotas/status], verbs: [patch]}
   - {apiGroups: [backup.yoink-backup.org], resources: [backups], verbs: [get, list, watch, create, delete, patch]}
   - {apiGroups: [backup.yoink-backup.org], resources: [backups/status], verbs: [update]}
-  - {apiGroups: [backup.yoink-backup.org], resources: [restores], verbs: [get, list, watch, create, delete]}
+  # patch: the stop a change test's newer digest adds to the drills it supersedes (change_tests.go)
+  - {apiGroups: [backup.yoink-backup.org], resources: [restores], verbs: [get, list, watch, create, delete, patch]}
   - {apiGroups: [backup.yoink-backup.org], resources: [restores/status], verbs: [update]}
   - {apiGroups: [backup.yoink-backup.org], resources: [backupenrollmentpolicies], verbs: [list]}
   # the listing of external points (lister.go): the policies, and what their newest listing showed

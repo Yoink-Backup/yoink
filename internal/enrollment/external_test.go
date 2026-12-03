@@ -503,3 +503,45 @@ func TestAResourcesExternalDataSetRestoresOnTheRightToUpdateIt(t *testing.T) {
 		t.Fatal("a DataSet of no store restored")
 	}
 }
+
+// A store labelled for change tests (api.LabelChangeTest) gives its External DataSet the label, on creation and later;
+// a store that drops it takes it off again.
+func TestAnExternalDataSetCarriesItsStoresChangeTestLabel(t *testing.T) {
+	labelled := widget("shop", "orders", "db-1", nil)
+	labelled.SetLabels(map[string]string{api.LabelChangeTest: "true"})
+	c, platform := externalEnv(t, labelled, widget("pay", "ledger", "db-2", nil))
+	if _, err := as(c, runnerAPI).ReconcileExternal(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	get := func(ns, name string) *unstructured.Unstructured {
+		ds, err := platform.Resource(sets).Namespace(ns).Get(t.Context(), name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ds
+	}
+	if got := get("shop", "orders-snapshots").GetLabels()[api.LabelChangeTest]; got != "true" {
+		t.Fatalf("the labelled store's DataSet: %q", got)
+	}
+	if _, found := get("pay", "ledger-snapshots").GetLabels()[api.LabelChangeTest]; found {
+		t.Fatal("an unlabelled store's DataSet carries the label")
+	}
+	ledger := widget("pay", "ledger", "db-2", nil)
+	ledger.SetLabels(map[string]string{api.LabelChangeTest: "true"})
+	orders := widget("shop", "orders", "db-1", nil)
+	for _, w := range []*unstructured.Unstructured{ledger, orders} {
+		if _, err := platform.Resource(widgets).Namespace(w.GetNamespace()).Update(t.Context(), w, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := as(c, runnerAPI).ReconcileExternal(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := get("pay", "ledger-snapshots").GetLabels()[api.LabelChangeTest]; got != "true" {
+		t.Fatalf("a store labelled later: %q", got)
+	}
+	ds := get("shop", "orders-snapshots")
+	if _, found := ds.GetLabels()[api.LabelChangeTest]; found || ds.GetLabels()[LabelExternalPolicy] != "snapshots" {
+		t.Fatalf("a store that dropped the label: %v", ds.GetLabels())
+	}
+}

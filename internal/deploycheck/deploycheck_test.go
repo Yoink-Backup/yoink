@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/Yoink-Backup/yoink/internal/contentdigest"
 	"os"
 	"slices"
 	"strings"
@@ -223,5 +224,61 @@ spec: {procedureRef: {kind: ClusterBackupProcedure, name: snapshots}}`
 	_, err := Check(strings.NewReader(render(`copier, --config=/etc/yoink/platform.json`, `{"cluster":"a"}`, declared, "", "null")), image, p)
 	if err == nil || !strings.Contains(err.Error(), "the render's declarations: ExternalPointPolicy snapshots: list step 2") || !slices.Contains(seen, "ExternalPointPolicy") {
 		t.Fatalf("the declarations' check: %v (%v)", err, seen)
+	}
+}
+
+// A procedure's content-digest annotation must be the digest this build computes from the render, with the platform
+// image its change tests' steps run with: a container's --change-test-platform-image, else the checked image itself.
+func TestAProceduresContentDigestAnnotationIsChecked(t *testing.T) {
+	pinned := "registry.example.com/yoink:v1@sha256:" + strings.Repeat("1", 64)
+	other := "registry.example.com/yoink:v0@sha256:" + strings.Repeat("2", 64)
+	runtime := `apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ClusterBackupRuntime
+metadata: {name: tools}
+spec:
+  image: {digest: "sha256:` + strings.Repeat("a", 64) + `", platform: linux/amd64, sources: [{recoveryBundle: true}]}`
+	spec := map[string]any{"points": "External", "actions": map[string]any{"restore": []any{map[string]any{"name": "copy", "exec": []any{"copy"},
+		"runtimeRef": map[string]any{"kind": "ClusterBackupRuntime", "name": "tools"}}}}}
+	digest := func(image string) string {
+		d, err := contentdigest.Of(contentdigest.Object{Kind: "ClusterBackupProcedure", Name: "snapshots", Spec: spec},
+			[]contentdigest.Object{{Kind: "ClusterBackupRuntime", Name: "tools", Spec: map[string]any{"image": map[string]any{"digest": "sha256:" + strings.Repeat("a", 64), "platform": "linux/amd64"}}}}, image)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	procedure := func(annotation string) string {
+		raw, _ := json.Marshal(spec)
+		return `apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ClusterBackupProcedure
+metadata: {name: snapshots, annotations: {yoink-backup.org/content-digest: "` + annotation + `"}}
+spec: ` + string(raw)
+	}
+	manifests := func(args, annotation string) string {
+		return strings.ReplaceAll(render(args, `{"cluster":"a"}`, runtime, procedure(annotation)), image, pinned)
+	}
+	run := func(m string) error {
+		_, err := Check(strings.NewReader(m), pinned, program())
+		return err
+	}
+	if err := run(manifests("copier", digest(pinned))); err != nil {
+		t.Fatalf("the build's own digest: %v", err)
+	}
+	if err := run(manifests("copier", digest(other))); err == nil || !strings.Contains(err.Error(), "ClusterBackupProcedure snapshots") {
+		t.Fatalf("a digest of another image: %v", err)
+	}
+	withFlag := `copier, "--change-test-platform-image=` + other + `"`
+	program := program()
+	program.Flags = func(line []string) (*flag.FlagSet, error) {
+		fs := flag.NewFlagSet(line[0], flag.ContinueOnError)
+		fs.String("config", "/etc/yoink/platform.json", "")
+		fs.String("change-test-platform-image", "", "")
+		return fs, nil
+	}
+	if _, err := Check(strings.NewReader(manifests(withFlag, digest(other))), pinned, program); err != nil {
+		t.Fatalf("the change-test image's digest: %v", err)
+	}
+	if _, err := Check(strings.NewReader(manifests(withFlag, digest(pinned))), pinned, program); err == nil {
+		t.Fatal("the build's own image when the deployment names a change-test image")
 	}
 }

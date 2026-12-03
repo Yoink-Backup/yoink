@@ -88,6 +88,11 @@ type restoreSpec struct {
 	Stop          *api.RunStop             `json:"stop"`
 	// Import is an into's from another cluster's backups: the import, its data set and the point.
 	Import api.RestoreImport `json:"import"`
+	// ChangeTest is a change test's (ChangeTester): the digest it proves and the platform image its steps run with.
+	ChangeTest *struct {
+		Digest    string `json:"digest"`
+		StepImage string `json:"stepImage"`
+	} `json:"changeTest"`
 }
 
 // identity is the data set identity the restore reviewer stamped: the Restore's namespace and the cluster and store
@@ -123,6 +128,10 @@ type restoreStatus struct {
 	ObjectSets []RestoreObjectSet `json:"objectSets,omitempty"`
 	// External is what a restore of an external point did at the points' maker.
 	External *restoreExternal `json:"external,omitempty"`
+	// ProcedureDigest and StepImage are what the steps ran with: the procedure's content digest (contentdigest) and
+	// the platform image, recorded before the first step starts.
+	ProcedureDigest string `json:"procedureDigest,omitempty"`
+	StepImage       string `json:"stepImage,omitempty"`
 }
 
 // Succeeded is a procedure Restore's outcome condition: Unknown while it runs, False with the cause as soon as it is

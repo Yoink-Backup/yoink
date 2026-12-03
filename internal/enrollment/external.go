@@ -343,7 +343,7 @@ func (c Controller) observeResource(ctx context.Context, policy string, procedur
 	if spec.Points != api.PointsExternal || held.GetLabels()[LabelExternalPolicy] != policy || held.GetAnnotations()[AnnotationExternalPointResource] != "true" || spec.SubjectRef.Name != "" {
 		return "NameConflict", nil
 	}
-	return ExternalObserved, c.follow(ctx, held, id, tier)
+	return ExternalObserved, c.follow(ctx, held, id, tier, nil)
 }
 
 // resourceConflict records on the policy which of its resources name a DataSet a subject's store has. A policy that
@@ -387,16 +387,22 @@ func (c Controller) resourceConflict(ctx context.Context, policy *unstructured.U
 // none when tier is "".
 func (c Controller) observe(ctx context.Context, policy string, procedure Procedure, key subject, store *unstructured.Unstructured, suffix, id, tier string) (string, error) {
 	name := key.Name + suffix
+	// a store labelled for change tests has its External DataSet's restores prove its procedure's changes
+	changeTest := store.GetLabels()[api.LabelChangeTest] == "true"
 	held, err := c.Platform.Resource(sets).Namespace(key.Namespace).Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		annotations := map[string]any{AnnotationExternalResource: id, api.Key("enrolled-source-uid"): string(store.GetUID())}
 		if tier != "" {
 			annotations[AnnotationExternalTier] = tier
 		}
+		labels := map[string]any{LabelExternalPolicy: policy}
+		if changeTest {
+			labels[api.LabelChangeTest] = "true"
+		}
 		obj := &unstructured.Unstructured{Object: map[string]any{
 			"apiVersion": sets.GroupVersion().String(), "kind": "DataSet",
 			"metadata": map[string]any{"name": name, "namespace": key.Namespace,
-				"labels":      map[string]any{LabelExternalPolicy: policy},
+				"labels":      labels,
 				"annotations": annotations},
 			"spec": map[string]any{"points": api.PointsExternal,
 				"subjectRef":   map[string]any{"apiVersion": key.APIVersion, "kind": key.Kind, "name": key.Name},
@@ -417,16 +423,30 @@ func (c Controller) observe(ctx context.Context, policy string, procedure Proced
 		// a DataSet of that name that is not this store's under this policy: enrollment never takes one over
 		return "NameConflict", nil
 	}
-	return ExternalObserved, c.follow(ctx, held, id, tier)
+	return ExternalObserved, c.follow(ctx, held, id, tier, &changeTest)
 }
 
-// follow has an External DataSet name the resource and the tier its store or entry names now.
-func (c Controller) follow(ctx context.Context, held *unstructured.Unstructured, id, tier string) error {
+// follow has an External DataSet name the resource and the tier its store or entry names now, and carry the store's
+// change-test label when changeTest says whether it has one (nil, a resource entry's, leaves the label as it is).
+func (c Controller) follow(ctx context.Context, held *unstructured.Unstructured, id, tier string, changeTest *bool) error {
 	heldTier, hasTier := held.GetAnnotations()[AnnotationExternalTier]
-	if held.GetAnnotations()[AnnotationExternalResource] == id && heldTier == tier && hasTier == (tier != "") {
+	labelled := held.GetLabels()[api.LabelChangeTest] == "true"
+	if held.GetAnnotations()[AnnotationExternalResource] == id && heldTier == tier && hasTier == (tier != "") && (changeTest == nil || *changeTest == labelled) {
 		return nil
 	}
 	copy := held.DeepCopy()
+	if changeTest != nil {
+		labels := copy.GetLabels()
+		if labels == nil {
+			labels = map[string]string{}
+		}
+		if *changeTest {
+			labels[api.LabelChangeTest] = "true"
+		} else {
+			delete(labels, api.LabelChangeTest)
+		}
+		copy.SetLabels(labels)
+	}
 	annotations := copy.GetAnnotations()
 	if annotations == nil {
 		annotations = map[string]string{}

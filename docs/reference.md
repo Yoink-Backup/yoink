@@ -1771,6 +1771,29 @@ a rollout's health check can require a recent pass.
   `yoink_replacement_checks_failed{kind, namespace, name}`, and the chart's alert `YoinkReplacementCheckFailed`
   (`metrics.prometheusRules`) fires while one is above zero. A point the check restored stays as it was: the drill
   restores into the isolated target as every restore test does.
+
+- **Change tests.** A procedure's content digest (`internal/contentdigest`, definition `yoink-content-digest-v1`) is
+  one SHA-256 over what decides how its steps run: its spec (with `points` defaulted), the spec of every runtime a
+  `runtimeRef` anywhere in it names (their files and image digest and platform, not the image's `sources`, which only
+  say where a cluster pulls from) and the digest of the platform image the steps' program comes from. A deployment may
+  carry the value as the annotation `yoink-backup.org/content-digest` on its procedures; `yoink check-deployment`
+  refuses one that differs from what the build computes from the render. On every DataSet of External points labelled
+  `yoink-backup.org/change-test: "true"` (the enrollment copies the label from the store onto the External DataSets it
+  derives), the coordinator starts a drill `Restore` of the newest point whenever the digest of the DataSet's procedure
+  changes, under its own identity like the tiers' restore tests (`spec.changeTest`: the digest and the platform image
+  the steps run with, which the restore reviewer admits from the coordinator only, in mode drill and beside no other
+  record). The platform image is `--change-test-platform-image`, else `--image`, so a cluster can test the build
+  another cluster will run. The drill's name carries the digest, so content that did not change starts nothing; only
+  the DataSets whose procedure's digest changed are drilled, and a runtime or platform image that several procedures
+  share changes all of theirs. A newer digest stops the drills of an older one that still run, through the normal stop
+  (reason `superseded by digest <digest>`), which releases their copies. A drill that failed with a transient class
+  (`Evicted`, `ImageUnavailable`, `SourceUnreachable`) runs once more as `<name>-retry`; each step is bounded by the
+  list deadline. Every Restore of External points records `status.procedureDigest` and `status.stepImage` before its
+  first step. The leader serves `yoink_procedure_tested{namespace, data_set, procedure, digest, restore, result}` (1;
+  result `running`, `succeeded`, `failed`, `superseded` or `stopped`) and
+  `yoink_procedure_test_started_timestamp_seconds` and `yoink_procedure_test_finished_timestamp_seconds` with the same
+  labels but the result. A Sealed point restores with the procedure it was captured with, which a change does not
+  reach, so only DataSets of External points are change-tested.
 - **Restores and restore tests.** For every tier rule `restoreTests: [{every, select: [latest]}]` the scheduler creates
   one drill `Restore` per slot for the DataSet's newest sealed point, labelled `yoink-backup.org/scheduled:
   restore-test`; restore admission accepts drills from the coordinator's identity (`restore-admission --scheduler`).

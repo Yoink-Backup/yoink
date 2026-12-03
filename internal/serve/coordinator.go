@@ -19,6 +19,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/deploy"
 	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/contentdigest"
 	"github.com/Yoink-Backup/yoink/internal/coordinator"
 	"github.com/Yoink-Backup/yoink/internal/enrollment"
 	"github.com/Yoink-Backup/yoink/internal/flagset"
@@ -53,6 +54,8 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	deadline := fs.Duration("step-deadline", 3*time.Hour, "deadline of one native step")
 	listNamespace := fs.String("external-points-namespace", "", "the platform's namespace for external points, where the ExternalPointPolicies' list Jobs run with their credentials; without it no policy's points are listed")
 	listDeadline := fs.Duration("list-deadline", 10*time.Minute, "deadline of one list step")
+	changeImage := fs.String("change-test-platform-image", "", "the platform image, repository@sha256, whose program the change tests' steps run "+
+		"with (a DataSet labelled "+api.LabelChangeTest+"); empty, --image. Its digest is part of each procedure's content digest")
 	every := fs.Duration("every", 15*time.Second, "how often to look at the runs")
 	listen := fs.String("listen", ":9090", "the metrics' address")
 	bundleConfig := fs.String("bundle-config", "", "the recovery bundle's configuration (coordinator.BundleConfig, JSON): the coordinator keeps the bundle when given")
@@ -65,6 +68,12 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	size, err := resource.ParseQuantity(*volume)
 	if *cluster == "" || *journal == "" || *image == "" || err != nil || *every <= 0 || *deadline <= 0 || fs.NArg() != 0 {
 		return errors.New("coordinator requires --cluster, --journal, --image, a valid --run-volume and positive durations")
+	}
+	if *changeImage == "" {
+		*changeImage = *image
+	}
+	if _, err := contentdigest.PlatformImageDigest(*changeImage); err != nil {
+		return fmt.Errorf("--change-test-platform-image: %w", err)
 	}
 	probes, err := isolationProbes(probeFlags)
 	if err != nil {
@@ -148,7 +157,14 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 		return report.Results, err
 	}}
 	coverage.Register(reg)
-	extras := []extraPass{{"replacement checks", replacements.Pass}, {"enrollment coverage", coverage.Pass}}
+	username, err := tokenSubject(serviceAccountTokenFile)
+	if err != nil {
+		return fmt.Errorf("the coordinator's username, from its own token: %w", err)
+	}
+	// the change tests: a drill of each labelled DataSet whose procedure's content digest changed
+	changes := &coordinator.ChangeTester{Platform: platform, Image: *changeImage, Identity: username, Now: time.Now, Log: log}
+	changes.Register(reg)
+	extras := []extraPass{{"replacement checks", replacements.Pass}, {"enrollment coverage", coverage.Pass}, {"change tests", changes.Pass}}
 	if *listNamespace != "" {
 		// the points someone else makes: each ExternalPointPolicy's list action, once per poll
 		lister := &coordinator.Lister{Kube: kube, Platform: platform, Namespace: *listNamespace, Journal: *journal, PlatformImage: *image,
@@ -396,22 +412,8 @@ const serviceAccountTokenFile = "/var/run/secrets/kubernetes.io/serviceaccount/t
 // tokenAudiences are the audiences of the coordinator's own token, which the API server accepts: no grant gives a step
 // a token for them. The token's signature is the API server's to check; only its claim aud is read.
 func tokenAudiences(file string) ([]string, error) {
-	raw, err := os.ReadFile(file)
+	claims, err := tokenClaims(file)
 	if err != nil {
-		return nil, err
-	}
-	parts := strings.Split(strings.TrimSpace(string(raw)), ".")
-	if len(parts) != 3 {
-		return nil, errors.New("the token is no JWT")
-	}
-	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return nil, err
-	}
-	var claims struct {
-		Aud json.RawMessage `json:"aud"`
-	}
-	if err := json.Unmarshal(payload, &claims); err != nil {
 		return nil, err
 	}
 	var one string
@@ -423,4 +425,40 @@ func tokenAudiences(file string) ([]string, error) {
 		return nil, errors.New("the token names no audience")
 	}
 	return many, nil
+}
+
+// tokenSubject is the username the API server knows the token's ServiceAccount by, its subject claim
+// (system:serviceaccount:<namespace>:<name>).
+func tokenSubject(file string) (string, error) {
+	claims, err := tokenClaims(file)
+	if err != nil {
+		return "", err
+	}
+	if !strings.HasPrefix(claims.Sub, "system:serviceaccount:") {
+		return "", errors.New("the token names no ServiceAccount")
+	}
+	return claims.Sub, nil
+}
+
+type jwtClaims struct {
+	Aud json.RawMessage `json:"aud"`
+	Sub string          `json:"sub"`
+}
+
+// tokenClaims reads the claims of the JWT in file, unverified: the coordinator's own token, which the kubelet wrote.
+func tokenClaims(file string) (jwtClaims, error) {
+	var claims jwtClaims
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return claims, err
+	}
+	parts := strings.Split(strings.TrimSpace(string(raw)), ".")
+	if len(parts) != 3 {
+		return claims, errors.New("the token is no JWT")
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return claims, err
+	}
+	return claims, json.Unmarshal(payload, &claims)
 }

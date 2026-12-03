@@ -47,6 +47,10 @@ var (
 	Switchovers    = schema.GroupVersionResource{Group: Group, Version: Version, Resource: "switchovers"}
 )
 
+// LabelChangeTest, "true" on a DataSet, has the coordinator prove each change of the DataSet's procedure with a restore
+// test (the coordinator's ChangeTester); the enrollment copies it from a store onto the External DataSets it derives.
+var LabelChangeTest = Key("change-test")
+
 // Key is the platform's label or annotation name under its domain: <Domain>/<name>.
 func Key(name string) string { return Domain + "/" + name }
 

@@ -1179,3 +1179,48 @@ func assertRuntimeFiles(t *testing.T, kube kubernetes.Interface, job *batch.Job,
 		t.Fatalf("the files' ConfigMap: %+v", cm)
 	}
 }
+
+// A change test's Jobs run the platform program of its step image, each within the step deadline, and the Restore
+// records the procedure's content digest and that image before its first step; any other restore records its own image.
+func TestAChangeTestRunsItsStepImageAndRecordsItsDigest(t *testing.T) {
+	const step = "registry.example/yoink@sha256:" + "5555555555555555555555555555555555555555555555555555555555555555"
+	e := newCopyRestoreEnv(t, api.ModeDrill, nil)
+	e.lister.PlatformImage = "registry.example/yoink@sha256:" + strings.Repeat("6", 64)
+	r := e.restore()
+	if err := unstructured.SetNestedMap(r.Object, map[string]any{"digest": "sha256:" + strings.Repeat("7", 64), "stepImage": step}, "spec", "changeTest"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.platform.Resource(Restores).Namespace("shop").Update(t.Context(), r, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	st := e.move()
+	want, err := LiveContentDigest(t.Context(), e.platform, "ClusterBackupProcedure", "shop", "snapshots", step)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.ProcedureDigest != want || st.StepImage != step {
+		t.Fatalf("recorded digest %q image %q, want %q %q", st.ProcedureDigest, st.StepImage, want, step)
+	}
+	images := func(job *batch.Job) []string {
+		var out []string
+		for _, c := range append(job.Spec.Template.Spec.InitContainers, job.Spec.Template.Spec.Containers...) {
+			if len(c.Command) == 1 && c.Command[0] == "/yoink" {
+				out = append(out, c.Image)
+			}
+		}
+		return out
+	}
+	list := e.job("list")
+	if got := images(list); len(got) == 0 || slices.ContainsFunc(got, func(i string) bool { return i != step }) {
+		t.Fatalf("the list Job's platform containers run %v, want %s", got, step)
+	}
+	e.listed()
+	e.move()
+	restore := e.job("restore")
+	if got := images(restore); len(got) == 0 || slices.ContainsFunc(got, func(i string) bool { return i != step }) {
+		t.Fatalf("the restore Job's platform containers run %v, want %s", got, step)
+	}
+	if d := restore.Spec.ActiveDeadlineSeconds; d == nil || *d <= 0 || *d > int64(e.lister.Deadline/time.Second)*int64(len(restore.Spec.Template.Spec.InitContainers)+1) {
+		t.Fatalf("the restore Job's deadline %v does not bound its steps", d)
+	}
+}

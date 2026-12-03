@@ -22,6 +22,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Yoink-Backup/yoink/internal/contentdigest"
+
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
@@ -95,6 +97,11 @@ func Check(manifests io.Reader, image string, p Program) ([]string, error) {
 	if len(lines) == 0 && len(errs) == 0 {
 		return nil, fmt.Errorf("no container runs %s", image)
 	}
+	if checked, err := contentDigests(objects, image); err != nil {
+		errs = append(errs, err)
+	} else if checked > 0 {
+		lines = append(lines, fmt.Sprintf("ok the content digests of %d procedures", checked))
+	}
 	if p.Declarations != nil {
 		all := make([]map[string]any, 0, len(objects))
 		for _, o := range objects {
@@ -107,6 +114,71 @@ func Check(manifests io.Reader, image string, p Program) ([]string, error) {
 		}
 	}
 	return lines, errors.Join(errs...)
+}
+
+// ChangeTestImageFlag is the coordinator's flag that names the platform image its change tests' steps run with.
+const ChangeTestImageFlag = "change-test-platform-image"
+
+// contentDigests checks every procedure of the render that carries the annotation contentdigest.Annotation against
+// the digest this build computes from the render's runtimes and the platform image the change tests run with: the
+// value of a container's --change-test-platform-image among those that run image, else image. It returns how many it
+// checked.
+func contentDigests(objects []object, image string) (int, error) {
+	step := image
+	for _, o := range objects {
+		spec, _ := podSpec(o)
+		if spec == nil {
+			continue
+		}
+		for _, c := range slices.Concat(spec.InitContainers, spec.Containers) {
+			for i, a := range c.Args {
+				if c.Image != image {
+					break
+				}
+				switch {
+				case strings.HasPrefix(a, "--"+ChangeTestImageFlag+"="):
+					step = strings.TrimPrefix(a, "--"+ChangeTestImageFlag+"=")
+				case a == "--"+ChangeTestImageFlag && i+1 < len(c.Args):
+					step = c.Args[i+1]
+				}
+			}
+		}
+	}
+	var runtimes []contentdigest.Object
+	for _, o := range objects {
+		if k := o.kind(); k == "ClusterBackupRuntime" || k == "BackupRuntime" {
+			spec, _ := o["spec"].(map[string]any)
+			runtimes = append(runtimes, contentdigest.Object{Kind: k, Namespace: o.metadata("namespace"), Name: o.metadata("name"), Spec: spec})
+		}
+	}
+	checked := 0
+	var errs []error
+	for _, o := range objects {
+		k := o.kind()
+		if k != "ClusterBackupProcedure" && k != "BackupProcedure" {
+			continue
+		}
+		meta, _ := o["metadata"].(map[string]any)
+		annotations, _ := meta["annotations"].(map[string]any)
+		declared, ok := annotations[contentdigest.Annotation].(string)
+		if !ok {
+			continue
+		}
+		spec, _ := o["spec"].(map[string]any)
+		namespace := o.metadata("namespace")
+		// a namespaced procedure's runtimes are its namespace's; a cluster one's BackupRuntimes are its data sets'
+		own := slices.DeleteFunc(slices.Clone(runtimes), func(r contentdigest.Object) bool { return r.Namespace != "" && r.Namespace != namespace })
+		want, err := contentdigest.Of(contentdigest.Object{Kind: k, Namespace: namespace, Name: o.metadata("name"), Spec: spec}, own, step)
+		switch {
+		case err != nil:
+			errs = append(errs, fmt.Errorf("%s %s: content digest: %w", k, o.metadata("name"), err))
+		case declared != want:
+			errs = append(errs, fmt.Errorf("%s %s: annotation %s is %s, the build computes %s with platform image %s", k, o.metadata("name"), contentdigest.Annotation, declared, want, step))
+		default:
+			checked++
+		}
+	}
+	return checked, errors.Join(errs...)
 }
 
 // container checks one container of the build and returns its command line.
