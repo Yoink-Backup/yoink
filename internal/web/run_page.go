@@ -32,6 +32,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/archive"
 	"github.com/Yoink-Backup/yoink/internal/statusview"
 )
 
@@ -781,7 +782,6 @@ func (v *runPage) complete(ctx context.Context, client kubernetes.Interface, dyn
 		}
 	}
 	failed := false
-	var pods []string
 	reader := jobPods{client: client.CoreV1().Pods(run.Namespace), listed: make(map[types.UID][]core.Pod)}
 	for _, s := range run.Steps {
 		step := stepView{RunStep: s, Name: stepName(s)}
@@ -800,16 +800,13 @@ func (v *runPage) complete(ctx context.Context, client kubernetes.Interface, dyn
 					step.Finished = step.Attempts[n-1].Finished
 				}
 			}
-			for _, a := range step.Attempts {
-				pods = append(pods, a.Pod)
-			}
 		}
 		if len(v.Phases) == 0 || v.Phases[len(v.Phases)-1].Name != s.Phase {
 			v.Phases = append(v.Phases, phaseView{Name: s.Phase})
 		}
 		v.Phases[len(v.Phases)-1].Steps = append(v.Phases[len(v.Phases)-1].Steps, step)
 	}
-	v.keptLogs(ctx, dyn)
+	logs := v.keptLogs(ctx, dyn)
 	if v.readEvents(ctx, client, dyn) {
 		v.Stream += "&" + url.Values{"events": {run.Resource + "/" + run.Name}}.Encode()
 	}
@@ -827,9 +824,7 @@ func (v *runPage) complete(ctx context.Context, client kubernetes.Interface, dyn
 			}
 		}
 	}
-	if run.Started != nil {
-		v.ArchivedLogs = logExplore.link(run.Cluster, run.Namespace, run.Name, run.Started, run.Finished, pods)
-	}
+	v.ArchivedLogs = logExplore.link(v, logs)
 	v.Raw = rawObject(run.Object)
 	resource := strings.ToLower(run.Resource)
 	v.Terminal = []string{
@@ -888,11 +883,11 @@ func (v *runPage) stop(ctx context.Context, client kubernetes.Interface, jobs Jo
 }
 
 // keptLogs shows the log the platform kept of each step whose Pods are gone: the newest attempt's StepLog, read through
-// the archive API with the person's token, which shows it only to who may read the namespace's Pod logs.
-func (v *runPage) keptLogs(ctx context.Context, dyn dynamic.Interface) {
+// the archive API with the person's token. It returns the listed log metadata for the run's Grafana link.
+func (v *runPage) keptLogs(ctx context.Context, dyn dynamic.Interface) []archive.StepLog {
 	run := v.Run.Run
 	if run.Engine != statusview.EngineProcedure || run.UID == "" || (run.Resource != "Backup" && run.Resource != "Restore") {
-		return
+		return nil
 	}
 	logs, err := statusview.ReadStepLogs(ctx, dyn, run.Namespace, run.UID)
 	note := ""
@@ -938,6 +933,7 @@ func (v *runPage) keptLogs(ctx context.Context, dyn dynamic.Interface) {
 			}
 		}
 	}
+	return logs
 }
 
 // NextSlot is when the run's data set is due next, after now: as the scheduler records it on the data set, or the next

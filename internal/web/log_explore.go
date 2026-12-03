@@ -3,13 +3,15 @@ package web
 import (
 	"encoding/json"
 	"errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"maps"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/Yoink-Backup/yoink/internal/archive"
 	"github.com/Yoink-Backup/yoink/internal/statusview"
 )
 
@@ -32,19 +34,33 @@ func (l *LogExplore) validate() error {
 
 // link opens a run's logs in Grafana: its Pods' (or those its Job's name would give them) in its cluster and namespace,
 // over its time.
-func (l *LogExplore) link(cluster, namespace, name string, started, finished *metav1.Time, pods []string) string {
-	if l == nil || started.IsZero() {
+func (l *LogExplore) link(page *runPage, logs []archive.StepLog) string {
+	run := page.Run
+	if l == nil || run.Started.IsZero() {
 		return ""
 	}
+	known := make(map[string]bool)
+	for _, phase := range page.Phases {
+		for _, step := range phase.Steps {
+			for _, a := range step.Attempts {
+				known[a.Pod] = true
+			}
+		}
+	}
+	for _, log := range logs {
+		known[log.Spec.Pod] = true
+	}
+	delete(known, "")
+	pods := slices.Sorted(maps.Keys(known))
 	var selector string
 	switch len(pods) {
 	case 0:
 		// Kubernetes can truncate the Job name when generating Pod names. An
 		// ambiguous prefix could return a different Job's logs.
-		if len(name) > 57 {
+		if len(run.Name) > 57 {
 			return ""
 		}
-		selector = "pod=~" + strconv.Quote(regexp.QuoteMeta(name)+"-[a-z0-9]{5}")
+		selector = "pod=~" + strconv.Quote(regexp.QuoteMeta(run.Name)+"-[a-z0-9]{5}")
 	case 1:
 		selector = "pod=" + strconv.Quote(pods[0])
 	default:
@@ -54,12 +70,12 @@ func (l *LogExplore) link(cluster, namespace, name string, started, finished *me
 		}
 		selector = "pod=~" + strconv.Quote(strings.Join(alternatives, "|"))
 	}
-	expr := "{cluster_name=" + strconv.Quote(cluster) + ",namespace=" + strconv.Quote(namespace) + "," + selector
+	expr := "{cluster_name=" + strconv.Quote(run.Cluster) + ",namespace=" + strconv.Quote(run.Namespace) + "," + selector
 	end := "now"
-	if !finished.IsZero() {
-		end = strconv.FormatInt(finished.Add(time.Minute).UnixMilli(), 10)
+	if !run.Finished.IsZero() {
+		end = strconv.FormatInt(run.Finished.Add(time.Minute).UnixMilli(), 10)
 	}
-	return l.explore(expr+"}", strconv.FormatInt(started.Add(-time.Minute).UnixMilli(), 10), end)
+	return l.explore(expr+"}", strconv.FormatInt(run.Started.Add(-time.Minute).UnixMilli(), 10), end)
 }
 
 func (l LogExplore) history(cluster string, ds statusview.DataSet, now time.Time) string {

@@ -1,0 +1,1 @@
+- Run links to Grafana use Pod names from recorded attempts and kept step logs even after the cluster removes the Jobs.

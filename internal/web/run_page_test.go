@@ -13,6 +13,8 @@ import (
 	dynfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 
+	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/archive"
 	"github.com/Yoink-Backup/yoink/internal/statusview"
 )
 
@@ -88,5 +90,27 @@ func TestRunPageCombinesRecordedAttemptsWithLivePods(t *testing.T) {
 	}
 	if step.Attempts[2].Message != "recorded detail" || step.Attempts[3].Word != "Running" || step.LogPod != "retry" {
 		t.Fatalf("attempts %+v, log Pod %q", step.Attempts, step.LogPod)
+	}
+}
+
+func TestRunLogLinkUsesKnownPodsAfterTheJobsAreGone(t *testing.T) {
+	started := meta.NewTime(time.Unix(100, 0))
+	run := statusview.Run{Name: "orders-backup", Resource: "Backup", Cluster: "east", Namespace: "shop", UID: "run",
+		Engine: statusview.EngineProcedure, DataSet: "orders", Started: &started,
+		Steps: []statusview.RunStep{
+			{Key: "capture-1", Attempts: []api.Attempt{{Pod: "group-pod"}}},
+			{Key: "capture-2", Attempts: []api.Attempt{{Pod: "group-pod"}, {Pod: "retry-pod"}}},
+		}}
+	scheme := runtime.NewScheme()
+	scheme.AddKnownTypes(archive.GroupVersion, &archive.StepLog{}, &archive.StepLogList{})
+	kept := &archive.StepLog{ObjectMeta: meta.ObjectMeta{Name: "first-log", Namespace: "shop", Labels: map[string]string{archive.LabelRun: "run"}},
+		Spec: archive.StepLogSpec{Step: "capture-1", Pod: "archived-pod"}}
+	dyn := dynfake.NewSimpleDynamicClient(scheme, kept)
+	explore := &LogExplore{Origin: "https://grafana.example", DataSource: "logs"}
+	page := runPage{Run: runView{Run: run}}
+	page.complete(t.Context(), fake.NewClientset(), dyn, explore)
+	want := explore.explore(`{cluster_name="east",namespace="shop",pod=~"archived-pod|group-pod|retry-pod"}`, "40000", "now")
+	if page.ArchivedLogs != want {
+		t.Fatalf("Grafana link after cleanup: %s, want %s", page.ArchivedLogs, want)
 	}
 }
