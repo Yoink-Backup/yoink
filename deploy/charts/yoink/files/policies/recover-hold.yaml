@@ -28,8 +28,10 @@ spec:
         has(params.data) && 'namespace' in params.data && 'workloads' in params.data &&
           request.namespace == params.data.namespace &&
           (variables.kind + '/' + request.name) in params.data.workloads.split(',').map(w, w.trim())
+    - name: scale
+      expression: "has(request.subResource) && request.subResource == 'scale'"
     - name: replicas
-      expression: "has(object.spec) && has(object.spec.replicas) ? object.spec.replicas : (request.subResource == 'scale' ? 0 : 1)"
+      expression: "has(object.spec) && has(object.spec.replicas) ? object.spec.replicas : (variables.scale ? 0 : 1)"
     - name: restore
       expression: "has(params.data) && 'restore' in params.data ? params.data.restore : 'a recover'"
   validations:
@@ -39,7 +41,7 @@ spec:
         stopped until the recover ends, and scaling it to ' + string(variables.replicas) + ' is refused'
       reason: Forbidden
     - expression: >-
-        !variables.held || request.subResource == 'scale' || object.spec.template == oldObject.spec.template
+        !variables.held || variables.scale || object.spec.template == oldObject.spec.template
       messageExpression: >-
         'Restore ' + variables.restore + ' recovers the store of ' + variables.kind + ' ' + request.name + ': its Pod
         template does not change until the recover ends'

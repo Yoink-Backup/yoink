@@ -1,0 +1,1 @@
+- Name the Restore holding a workload when a rollout is refused during recovery, including updates made directly to the Deployment or StatefulSet.
