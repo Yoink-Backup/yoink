@@ -1857,7 +1857,7 @@ a rollout's health check can require a recent pass.
   `change-test`, the same `spec.changeTest`, labelled `yoink-backup.org/scheduled: change-test`), which waits while
   another Backup of the DataSet runs, and while its namespace is held or a storage quota refuses captures, as the
   scheduler's Backups do (served as the result `held` or `refused` of stage `capture` until it starts), and once it succeeded, a drill of exactly the point it sealed, under the
-  Backup's name. The capture counts for the history like any other Backup, but is kept while its drill has not
+  Backup's name. A registered DataSet also labelled `yoink-backup.org/change-test-recover: "true"`, whose procedure declares `recover`, says its store is a disposable fixture: its change test recovers the captured point over that store instead of drilling it (a `Restore` in mode `recover` with `finalPoint: Skip`, the same `spec.changeTest` and the reason that names the change test, which the reviewer admits from the coordinator only for a DataSet with the label), so the drill runs first and then the recover steps, and a change of the recover steps is proven too. Such a recover holds and checks no stopped workload, since the fixture's app may run. The capture counts for the history like any other Backup, but is kept while its drill has not
   finished. The platform image is `--change-test-platform-image`, else `--image`, so a cluster can test the build
   another cluster will run. The drill's and capture's name carries the digest, so content that did not change starts
   nothing; only the DataSets whose procedure's digest changed are drilled, and a runtime or platform image that several

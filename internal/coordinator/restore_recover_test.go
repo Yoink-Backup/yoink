@@ -339,3 +339,19 @@ func TestABackupWaitsWhileARecoverOfItsDataSetRuns(t *testing.T) {
 		t.Fatalf("the recover's own final Backup does not wait for it: %q", message)
 	}
 }
+
+// A change test recovers a disposable fixture that opted in, whose app runs: it holds and checks no stopped workload.
+func TestAChangeTestRecoverOfAFixtureIgnoresItsRunningApp(t *testing.T) {
+	e, restore, cat := recoverEnv(t, 2, map[string]any{"finalPoint": "Skip",
+		"changeTest": map[string]any{"digest": "sha256:" + strings.Repeat("a", 64), "stepImage": "registry.example/yoink@sha256:" + strings.Repeat("c", 64)}})
+	run := intoRun{t: t, e: e, restore: restore, cat: cat}
+	uid := string(restore.GetUID())
+	run.reconcile()
+	if _, err := e.kube.CoreV1().ConfigMaps(testJournal).Get(t.Context(), recoverHoldName(uid), metav1.GetOptions{}); err == nil {
+		t.Fatal("a change test's recover holds its fixture's app")
+	}
+	run.drill()
+	if _, err := e.kube.BatchV1().Jobs("shop").Get(t.Context(), shortName(uid, "c1"), metav1.GetOptions{}); err != nil {
+		t.Fatalf("a change test's recover writes while its fixture's app runs: %v %+v", err, run.status())
+	}
+}

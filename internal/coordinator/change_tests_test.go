@@ -801,3 +801,56 @@ func TestARetryWaitsForItsSubjectNoLongerThanTheTiersInterval(t *testing.T) {
 		t.Fatalf("a change test that gave up stays failed: %v", keys(backups))
 	}
 }
+
+// A fixture that opts into recovers (yoink-backup.org/change-test-recover) and whose procedure declares recover is
+// change-tested by capture, then a recover of the captured point over the fixture's own store, whose drill comes
+// first: so a change of the recover steps is proven too. It takes no final point of the disposable fixture.
+func TestAFixtureThatOptsIntoRecoversIsChangeTestedByARecover(t *testing.T) {
+	platform, c, _, _ := sealedFixture(t)
+	proc, err := platform.Resource(ClusterProcedures).Get(t.Context(), "dump", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = unstructured.SetNestedField(proc.Object, map[string]any{"description": "rolls back to $(point.time)"}, "spec", "recover")
+	_ = unstructured.SetNestedSlice(proc.Object, []any{map[string]any{"exec": []any{"restore"}}}, "spec", "actions", "recover")
+	if _, err := platform.Resource(ClusterProcedures).Update(t.Context(), proc, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	ds, err := platform.Resource(BoundSets).Namespace("shop").Get(t.Context(), "orders-db", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds.SetLabels(map[string]string{LabelChangeTest: "true", LabelChangeTestRecover: "true"})
+	if _, err := platform.Resource(BoundSets).Namespace("shop").Update(t.Context(), ds, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	pass(t, c)
+	digest := dumpDigest(t, platform, changeImage)
+	name := "orders-db-change-" + strings.TrimPrefix(digest, "sha256:")[:10]
+	setStatus(t, platform, Backups, name, map[string]any{"phase": PhaseSucceeded, "point": map[string]any{"id": "point-7"}})
+	pass(t, c)
+	r := changeTests(t, platform)[name]
+	if r == nil {
+		t.Fatalf("no change test %s", name)
+	}
+	mode, _, _ := unstructured.NestedString(r.Object, "spec", "mode")
+	point, _, _ := unstructured.NestedString(r.Object, "spec", "recoveryPointRef", "id")
+	final, _, _ := unstructured.NestedString(r.Object, "spec", "finalPoint")
+	reason, _, _ := unstructured.NestedString(r.Object, "spec", "reason")
+	if mode != api.ModeRecover || point != "point-7" || final != api.FinalPointSkip || !strings.Contains(reason, "change test") {
+		t.Fatalf("the change test recovers the captured point over the fixture: %v", r.Object["spec"])
+	}
+	// without the label, the same procedure is drilled
+	ds, _ = platform.Resource(BoundSets).Namespace("shop").Get(t.Context(), "orders-db", metav1.GetOptions{})
+	ds.SetLabels(map[string]string{LabelChangeTest: "true"})
+	if _, err := platform.Resource(BoundSets).Namespace("shop").Update(t.Context(), ds, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := platform.Resource(Restores).Namespace("shop").Delete(t.Context(), name, metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	pass(t, c)
+	if mode, _, _ := unstructured.NestedString(changeTests(t, platform)[name].Object, "spec", "mode"); mode != api.ModeDrill {
+		t.Fatalf("a fixture that does not opt in is drilled: %s", mode)
+	}
+}

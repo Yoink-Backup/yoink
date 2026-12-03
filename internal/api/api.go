@@ -51,6 +51,11 @@ var (
 // test (the coordinator's ChangeTester); the enrollment copies it from a store onto the External DataSets it derives.
 var LabelChangeTest = Key("change-test")
 
+// LabelChangeTestRecover, "true" on a change-tested DataSet whose procedure declares recover, says its store is a
+// disposable fixture that a change test may overwrite while its app runs: the change test recovers the captured point
+// over it instead of drilling it, which runs the drill first and then the recover steps.
+var LabelChangeTestRecover = Key("change-test-recover")
+
 // Key is the platform's label or annotation name under its domain: <Domain>/<name>.
 func Key(name string) string { return Domain + "/" + name }
 
