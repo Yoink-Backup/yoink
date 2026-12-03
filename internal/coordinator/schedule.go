@@ -119,11 +119,15 @@ func (s *Scheduler) Pass(ctx context.Context) error {
 	// a prune that fails (one namespace's webhook, a denial) is reported, but never holds up the next slots
 	errs := []error{s.prune(ctx, runs.Items), s.pruneTests(ctx)}
 	active := map[string]string{}
+	points := map[types.NamespacedName]api.SealedPoint{}
 	exists := map[string]bool{}
 	refused, refusedLabels := map[string]float64{}, map[string]map[string]string{}
 	unknown, unknownLabels := map[string]float64{}, map[string]map[string]string{}
 	for _, b := range runs.Items {
 		exists[b.GetNamespace()+"/"+b.GetName()] = true
+		dataSet, _, _ := unstructured.NestedString(b.Object, "spec", "dataSetRef", "name")
+		key := types.NamespacedName{Namespace: b.GetNamespace(), Name: dataSet}
+		points[key] = points[key].WithBackup(&b)
 		var spec runSpec
 		var status RunStatus
 		if api.Decode(b.Object, &spec, "spec") == nil && api.Decode(b.Object, &status, "status") == nil && !terminal(status.Phase) {
@@ -192,7 +196,7 @@ func (s *Scheduler) Pass(ctx context.Context) error {
 			continue
 		}
 		now := s.Now()
-		latest := api.NewestPoint(runs.Items, ds.GetNamespace(), ds.GetName())
+		latest := points[types.NamespacedName{Namespace: ds.GetNamespace(), Name: ds.GetName()}].ID
 		slot := Slot(now, t.every)
 		hold, err := held(ctx, ds.GetNamespace())
 		if err != nil || hold != "" {

@@ -1,0 +1,1 @@
+- The scheduler finds the newest sealed point for every data set in one pass over the cluster's backups, reducing work on clusters with many data sets.

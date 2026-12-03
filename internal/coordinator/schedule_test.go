@@ -168,9 +168,12 @@ func TestTheSchedulerDrillsTheNewestPointOnTheTiersCadence(t *testing.T) {
 	older.Object["status"] = map[string]any{"phase": PhaseSucceeded, "point": map[string]any{"id": "sha256:" + strings.Repeat("1", 64), "run": "a"}}
 	newer := run("orders-new", PhaseSucceeded, time.Now().Add(-1*time.Hour))
 	newer.Object["status"] = map[string]any{"phase": PhaseSucceeded, "point": map[string]any{"id": "sha256:" + strings.Repeat("2", 64), "run": "b"}}
+	other := older.DeepCopy()
+	other.SetNamespace("other")
+	other.SetCreationTimestamp(metav1.Now())
 	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
 		Backups: "BackupList", Tiers: "BackupTierList", BoundSets: "DataSetList", Restores: "RestoreList",
-	}, tier, registered("orders", "t1", "Registered"), older, newer)
+	}, tier, registered("orders", "t1", "Registered"), older, newer, other)
 	now := time.Date(2026, 11, 27, 13, 0, 0, 0, time.UTC)
 	s := &Scheduler{Platform: coordinatorAPI.Dynamic(platform), Now: func() time.Time { return now }}
 	for range 2 {
