@@ -243,17 +243,21 @@ func TestACopyThatReferencesObjectsCountsTheObjectsRepository(t *testing.T) {
 	archivetest.Seed(t, srv, archivetest.PointsA, p)
 	archivetest.Seed(t, srv, archivetest.PointsB, p)
 	d := repository.DataSet{Cluster: archivetest.Cluster, Namespace: "gitlab", Name: "lfs"}
-	dir, _ := d.BackupDir(p.Run)
 	id := repository.NewObjectID()
-	for _, bucket := range []string{archivetest.PointsA, archivetest.PointsB} {
+	setReference := func(bucket, run string, counts []int) {
+		t.Helper()
+		dir, _ := d.BackupDir(run)
 		o := srv.Object(bucket, dir+repository.ManifestName)
 		m, err := repository.ReadManifest(o.Body)
 		if err != nil {
 			t.Fatal(err)
 		}
-		m.References, m.ReferencePartCounts = []string{id}, []int{1}
+		m.References, m.ReferencePartCounts = []string{id}, counts
 		body, _ := json.Marshal(m)
 		srv.Store(bucket, dir+repository.ManifestName, body, o.LastModified, nil)
+	}
+	for _, bucket := range []string{archivetest.PointsA, archivetest.PointsB} {
+		setReference(bucket, p.Run, []int{1})
 	}
 	states := func() []string {
 		t.Helper()
@@ -272,6 +276,23 @@ func TestACopyThatReferencesObjectsCountsTheObjectsRepository(t *testing.T) {
 	if got := states(); got[0] != repository.CopyVisible || got[1] != repository.CopyUnverified {
 		t.Fatalf("with the object: %v", got)
 	}
+	// Two older points share the part count recorded by the newer point in this site's listing.
+	for _, run := range []string{"20261125t040000z", "20261126t040000z"} {
+		p.Run = run
+		archivetest.Seed(t, srv, archivetest.PointsA, p)
+		setReference(archivetest.PointsA, run, nil)
+	}
+	now = now.Add(archive.PointsTTL)
+	list, err := points.List(t.Context(), "gitlab")
+	if err != nil || len(list) != 3 {
+		t.Fatalf("listing with older manifests: %d points, %v", len(list), err)
+	}
+	for _, point := range list {
+		if got := point.Spec.Copies[0].State; got != repository.CopyVisible {
+			t.Errorf("%s: got %s, want visible", point.Spec.Run, got)
+		}
+	}
+
 }
 
 // A point's index archive is small: its data lies in the chunks and object set objects it references, whose bytes
