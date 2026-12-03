@@ -1,0 +1,1 @@
+- `switchover plan` classifies the newest point of the plan's cluster-state data set when `--point` names none, as a new run's early check does; `--point none` classifies no point.

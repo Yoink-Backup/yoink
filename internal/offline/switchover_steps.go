@@ -228,12 +228,8 @@ func (r *SwitchoverSteps) point(ctx context.Context, e *switchover.Engine, dataS
 // fresh directory of the run's, removed when it ends.
 func (r *SwitchoverSteps) CheckObjects(ctx context.Context, e *switchover.Engine) error {
 	plan := e.Bundle().Plan
-	if plan.Spec.Source.ClusterState == nil {
-		return nil
-	}
-	dataSet := plan.Spec.Source.ClusterState.DataSet
-	step, ok := objectRestore(plan, dataSet)
-	if !ok || (step.Point != "" && step.Point != "latest") {
+	dataSet, ok := newestObjectsChecked(plan)
+	if !ok {
 		return nil
 	}
 	// each attempt checks in a directory of its own, which it removes: a resume after a refused check checks the
@@ -245,7 +241,7 @@ func (r *SwitchoverSteps) CheckObjects(ctx context.Context, e *switchover.Engine
 	defer os.RemoveAll(dir)
 	point, ok := r.Points[dataSet]
 	if !ok {
-		if point, err = r.fetch(ctx, e, dataSet, "", filepath.Join(dir, "point")); err != nil {
+		if point, err = r.fetchOf(ctx, plan.Spec.Source.Cluster, dataSet, "", filepath.Join(dir, "point")); err != nil {
 			return err
 		}
 	}
@@ -278,6 +274,21 @@ func (r *SwitchoverSteps) classify(ctx context.Context, b *switchover.Bundle, po
 }
 
 // objectRestore is the first procedure step of the run's phases on the cluster-state data set.
+// newestObjectsChecked is the plan's cluster-state data set when its object restore takes the newest point, the one a
+// run's early check (CheckObjects) and switchover plan classify ahead; false for a plan without one or whose object
+// restore takes another point (final, a run's).
+func newestObjectsChecked(plan *v1alpha2.SwitchoverPlan) (string, bool) {
+	if plan.Spec.Source.ClusterState == nil {
+		return "", false
+	}
+	dataSet := plan.Spec.Source.ClusterState.DataSet
+	step, ok := objectRestore(plan, dataSet)
+	if !ok || (step.Point != "" && step.Point != "latest") {
+		return "", false
+	}
+	return dataSet, true
+}
+
 func objectRestore(plan *v1alpha2.SwitchoverPlan, dataSet string) (v1alpha2.SwitchoverPlanStep, bool) {
 	for _, phase := range switchover.Phases {
 		for _, s := range switchover.PhaseSteps(plan, phase) {

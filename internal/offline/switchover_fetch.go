@@ -18,6 +18,11 @@ import (
 // fetch publishes a download only after restore has checked the archive and all
 // its referenced objects. Concurrent downloads reuse the first completed copy.
 func (r *SwitchoverSteps) fetch(ctx context.Context, e *switchover.Engine, dataSet, run, dir string) (string, error) {
+	return r.fetchOf(ctx, e.Bundle().Plan.Spec.Source.Cluster, dataSet, run, dir)
+}
+
+// fetchOf is fetch of a point of cluster's data set, for a caller without a run (switchover plan).
+func (r *SwitchoverSteps) fetchOf(ctx context.Context, cluster, dataSet, run, dir string) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
@@ -25,7 +30,6 @@ func (r *SwitchoverSteps) fetch(ctx context.Context, e *switchover.Engine, dataS
 	if err != nil || published {
 		return old, err
 	}
-	cluster := e.Bundle().Plan.Spec.Source.Cluster
 	// Earlier versions downloaded directly into dir. Preserve their selected
 	// run even when an interruption left only the beginning of its tar.
 	if old != "" {

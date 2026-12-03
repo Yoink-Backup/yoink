@@ -84,7 +84,7 @@ func TestThePlanChecksTheTargetsReleaseWhenItsBindingIsGiven(t *testing.T) {
 			delete(spec["properties"].(map[string]any), "import")
 		}
 	})
-	plan := []string{"switchover", "plan", "--plan", "../switchover/testdata/fresh/plan.yaml", "--plan", "../switchover/testdata/actions.yaml"}
+	plan := []string{"switchover", "plan", "--point", "none", "--plan", "../switchover/testdata/fresh/plan.yaml", "--plan", "../switchover/testdata/actions.yaml"}
 	var out, errs bytes.Buffer
 	env := &Env{Out: &out, Err: &errs, Version: "0.26.0"}
 	if code := Main(context.Background(), append(plan, "--bind", "targetApi="+older), env); code != 1 ||
@@ -94,5 +94,28 @@ func TestThePlanChecksTheTargetsReleaseWhenItsBindingIsGiven(t *testing.T) {
 	out.Reset()
 	if code := Main(context.Background(), append(plan, "--bind", "targetApi="+serve(nil)), env); code != 0 {
 		t.Fatalf("a target without Yoink!: exit %d\n%s%s", code, out.String(), errs.String())
+	}
+}
+
+// switchover plan classifies the newest point of the plan's cluster-state data set when --point gives none, as a
+// new run's early check does (drill 3: a plan without --point said "problems none" of a newest point the run then
+// refused). A point it cannot fetch is a problem that says how to give one; --point none classifies none.
+func TestThePlanClassifiesTheNewestPointByDefault(t *testing.T) {
+	plan := []string{"switchover", "plan", "--plan", "../switchover/testdata/fresh/plan.yaml", "--plan", "../switchover/testdata/actions.yaml"}
+	var out, errs bytes.Buffer
+	asked := 0
+	env := &Env{In: strings.NewReader(""), Out: &out, Err: &errs, Getenv: func(string) string { return "" },
+		Secret: func(string) (string, error) { asked++; return "", errors.New("no terminal") }}
+	if code := Main(context.Background(), plan, env); code != 1 ||
+		!strings.Contains(out.String(), "classify: the newest point of cluster-state/cluster-state (give --point <point>.tar, or --point none to classify none)") {
+		t.Fatalf("no --point: exit %d\n%s%s", code, out.String(), errs.String())
+	}
+	if asked == 0 {
+		t.Fatal("the plan fetched no point: it asked for no store key")
+	}
+	out.Reset()
+	asked = 0
+	if code := Main(context.Background(), append(plan, "--point", "none"), env); code != 0 || asked != 0 || strings.Contains(out.String(), "classify") {
+		t.Fatalf("--point none: exit %d\n%s%s", code, out.String(), errs.String())
 	}
 }

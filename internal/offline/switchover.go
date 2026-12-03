@@ -42,7 +42,8 @@ func (e *Env) switchoverPlan(ctx context.Context, args []string) error {
 	var plans stringList
 	fs.Var(&plans, "plan", "a file of the plan, its actions, runtimes and binding formats (YAML or JSON; repeatable)")
 	asJSON := fs.Bool("json", false, "print the report as JSON")
-	point := fs.String("point", "", "the source's cluster-state point (an offline restore's .tar): classify its objects under the plan's policy")
+	point := fs.String("point", "", "the source's cluster-state point (an offline restore's .tar) whose objects to classify under the plan's policy; by default the newest point, fetched as a new run's early check does; none: classify no point")
+	identity := fs.String("identity", "", "a file with the escrowed key the newest point is fetched with; without it the key is asked for")
 	catalog := fs.String("catalog", "", "the current declarations (JSON or YAML): procedures' extra actions and replacements")
 	worker := fs.String("worker", "", "the Linux yoink program the classify step runs; by default this one, on Linux")
 	engine := fs.String("engine", "", "podman or docker; by default podman, else docker, on PATH")
@@ -57,8 +58,17 @@ func (e *Env) switchoverPlan(ctx context.Context, args []string) error {
 	}
 	r := switchover.Report(b)
 	r.Problems = append(r.Problems, e.compatProblems(ctx, b, binds)...)
-	if *point != "" {
-		if r.Classification, err = e.classify(b, *point, *catalog, *worker, *engine); err != nil {
+	classified := *point
+	if classified == "" {
+		var done func()
+		classified, done, err = e.newestObjectsPoint(ctx, b, *identity)
+		if err != nil {
+			r.Problems = append(r.Problems, "classify: "+err.Error())
+		}
+		defer done()
+	}
+	if classified != "" && classified != "none" {
+		if r.Classification, err = e.classify(b, classified, *catalog, *worker, *engine); err != nil {
 			r.Problems = append(r.Problems, "classify: "+err.Error())
 		} else {
 			r.Problems = append(r.Problems, switchover.ClassificationProblems(r.Unmatched, r.Classification)...)
@@ -267,6 +277,32 @@ func (t *terminal) Confirm(ctx context.Context, ref, message string, show []stri
 		return "", fmt.Errorf("%s was not confirmed", ref)
 	}
 	return t.who, nil
+}
+
+// newestObjectsPoint fetches the newest point of the plan's cluster-state data set into a temporary directory, as a
+// new run's early check does (CheckObjects), with the plan's repositories, the workstation's credential from the
+// environment and identity: the point switchover plan classifies when --point gives none. Empty for a plan whose
+// object restore takes no newest point. done removes what it fetched.
+func (e *Env) newestObjectsPoint(ctx context.Context, b *switchover.Bundle, identity string) (point string, done func(), err error) {
+	done = func() {}
+	plan := b.Plan
+	dataSet, ok := newestObjectsChecked(plan)
+	if !ok {
+		return "", done, nil
+	}
+	dir, err := os.MkdirTemp("", "yoink-plan-point-")
+	if err != nil {
+		return "", done, err
+	}
+	done = func() { os.RemoveAll(dir) }
+	// the fetch's own lines go to the error output, so that the report alone is the output (--json)
+	quiet := *e
+	quiet.Out = e.Err
+	steps := &SwitchoverSteps{Env: &quiet, Identity: identity, Stores: StoreArgs(plan.Spec.Repositories)}
+	if point, err = steps.fetchOf(ctx, plan.Spec.Source.Cluster, dataSet, "", filepath.Join(dir, "point")); err != nil {
+		return "", done, fmt.Errorf("the newest point of %s (give --point <point>.tar, or --point none to classify none): %w", dataSet, err)
+	}
+	return point, done, nil
 }
 
 // classify runs the extra action classify of the point's procedure with the plan's object settings, as a procedure
