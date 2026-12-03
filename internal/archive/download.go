@@ -52,6 +52,11 @@ func (o PointDownloadOptions) Query() url.Values {
 
 // pointDownloadFromQuery reads the options from a download's query, the parameter codec's conversion.
 func pointDownloadFromQuery(in *url.Values, out *PointDownloadOptions, _ conversion.Scope) error {
+	for _, key := range []string{"path", "offset", "length"} {
+		if len((*in)[key]) > 1 {
+			return fmt.Errorf("download option %q may appear only once", key)
+		}
+	}
 	*out = PointDownloadOptions{Path: in.Get("path")}
 	for name, field := range map[string]*int64{"offset": &out.Offset, "length": &out.Length} {
 		raw := in.Get(name)

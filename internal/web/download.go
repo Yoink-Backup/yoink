@@ -117,8 +117,7 @@ func servePointDownload(files pointFiles) http.HandlerFunc {
 		namespace, name, run := r.PathValue("namespace"), r.PathValue("name"), r.PathValue("run")
 		query, err := url.ParseQuery(r.URL.RawQuery)
 		file := query.Get("path")
-		delete(query, "path")
-		if _, runErr := repository.RunTime(run); err != nil || runErr != nil || len(query) != 0 || !statusview.ValidNamespace(namespace) ||
+		if _, runErr := repository.RunTime(run); err != nil || runErr != nil || !onlyOnce(query, "path") || !statusview.ValidNamespace(namespace) ||
 			len(validation.IsDNS1123Subdomain(name)) != 0 || (file != "" && !strings.HasPrefix(file, archive.FileRoot)) {
 			writeError(w, http.StatusBadRequest)
 			return

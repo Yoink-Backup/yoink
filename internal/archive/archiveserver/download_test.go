@@ -79,6 +79,19 @@ func TestAPermittedPersonDownloadsThroughTheArchiveAPI(t *testing.T) {
 	}
 }
 
+func TestArchiveDownloadRejectsRepeatedOptions(t *testing.T) {
+	k := &keyHolder{content: "hello world"}
+	srv := downloadServer(t, k)
+	for _, query := range []string{"path=&path=/point/dump", "offset=0&offset=2", "length=5&length=1"} {
+		if resp, _ := call(t, srv, "dora", http.MethodGet, pointPath+"?"+query, "", ""); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s returned HTTP %d", query, resp.StatusCode)
+		}
+	}
+	if len(k.asked) != 0 {
+		t.Errorf("broker received %d ambiguous requests", len(k.asked))
+	}
+}
+
 // Reading a point is not downloading it: a person who may get recoverypoints but not their download, one who may
 // download in another namespace only, and one the broker refuses, get no byte.
 func TestTheArchiveAPIRefusesADownloadTheClusterDoesNotAllow(t *testing.T) {
