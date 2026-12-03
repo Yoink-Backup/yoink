@@ -1,0 +1,1 @@
+- A step's digest covers its `goneWhen` action and that action's runtime, as an action step's own: a changed gone check is a change of its step, which a run takes with `--accept-plan-change` only while the step has not run.

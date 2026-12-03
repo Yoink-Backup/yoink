@@ -130,9 +130,10 @@ type digested struct {
 }
 
 // digestOf is the SHA-256 of what a run executes: of the whole plan when steps is nil, else of those steps (a
-// phase's), each with the actions the steps name, their runtimes (image and inline files) and binding formats, the
-// formats of the plan bindings they bind, and the policy documents' content when a step is a procedure step of the
-// plan's cluster-state data set, which receives them. An action, runtime or format no step names is not part of it.
+// phase's), each with the actions the steps name (an action step's own, a removesTarget step's goneWhen), their
+// runtimes (image and inline files) and binding formats, the formats of the plan bindings they bind, and the policy
+// documents' content when a step is a procedure step of the plan's cluster-state data set, which receives them. An
+// action, runtime or format no step names is not part of it.
 func (b *Bundle) digestOf(steps []v1alpha2.SwitchoverPlanStep) string {
 	d := digested{
 		Actions:  map[string]v1alpha2.SwitchoverActionSpec{},
@@ -164,20 +165,34 @@ func (b *Bundle) digestOf(steps []v1alpha2.SwitchoverPlanStep) string {
 		if s.Type == "procedure" && spec.Source.ClusterState != nil && s.DataSet == spec.Source.ClusterState.DataSet {
 			d.Policies = b.policies
 		}
-		action, ok := b.Actions[s.ActionRef]
-		if s.Type != "action" || !ok {
-			continue
+		if s.Type == "action" {
+			b.addAction(&d, s.ActionRef)
 		}
-		d.Actions[action.Name] = action.Spec
-		if rt, ok := b.Runtimes[action.Spec.RuntimeRef.Name]; ok {
-			d.Runtimes[rt.Name] = rt.Spec
-		}
-		for _, bd := range action.Spec.Bindings {
-			b.addFormat(&d, bd.FormatRef)
+		// the check that proves the step's target gone decides the step as its own action would
+		if s.GoneWhen != nil {
+			b.addAction(&d, s.GoneWhen.ActionRef)
+			for _, planName := range s.GoneWhen.Bind {
+				b.addFormat(&d, formatOf[planName])
+			}
 		}
 	}
 	raw, _ := json.Marshal(d)
 	return digest(raw)
+}
+
+// addAction adds an action, its runtime and its bindings' formats to what a digest covers.
+func (b *Bundle) addAction(d *digested, name string) {
+	action, ok := b.Actions[name]
+	if !ok {
+		return
+	}
+	d.Actions[action.Name] = action.Spec
+	if rt, ok := b.Runtimes[action.Spec.RuntimeRef.Name]; ok {
+		d.Runtimes[rt.Name] = rt.Spec
+	}
+	for _, bd := range action.Spec.Bindings {
+		b.addFormat(d, bd.FormatRef)
+	}
 }
 
 func (b *Bundle) addFormat(d *digested, name string) {

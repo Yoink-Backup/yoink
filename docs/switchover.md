@@ -104,9 +104,10 @@ yoink --offline switchover run --plan <plan>.yaml --plan <actions>.yaml --in <pr
   `--resolve <phase>.<step>=done` or `=redo`. Bindings that came from a secret output are gone with the program: give
   them again with `--bind`.
 - **One plan per run**: the journal pins the plan's digest, which covers what the run executes: the plan, the actions
-  its steps name with their runtimes (image and inline scripts), its bindings' formats and the content of its policy
-  documents beside the plan or inline (a path inside the procedure's runtime is the point's, which its ID pins). The
-  run hands its steps the policy documents as it read them with the plan. The journal also pins each step's digest.
+  its steps name (a `removesTarget` step's `goneWhen` included) with their runtimes (image and inline scripts), its
+  bindings' formats and the content of its policy documents beside the plan or inline (a path inside the procedure's
+  runtime is the point's, which its ID pins). The run hands its steps the policy documents as it read them with the
+  plan. The journal also pins each step's digest.
   A plan that changed only in what the run has not done is taken with `--accept-plan-change`: phases it has not
   started, and in a started phase steps that are pending or failed, so you can fix a step that failed (a policy that
   missed objects) and resume, or roll back, the same run. A change of a step that succeeded, was skipped, runs or was
