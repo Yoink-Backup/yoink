@@ -2090,7 +2090,7 @@ backup run's point in the cluster's repositories.
   SHA-256. Every download is a structured log line of the broker (`download`: user, cluster, namespace, data set,
   point, file, offset, bytes, time), the counters `yoink_broker_downloads_total` (by data set and outcome: `served`,
   `failed`, `refused`) and `yoink_broker_download_bytes_total`, and an Event `PointDownloaded` (`PointDownloadFailed`
-  for one that broke off) on the DataSet that names the person, the file, the point and the bytes.
+  for one that failed before or during streaming) on the DataSet that names the person, the file, the point and the bytes.
 - **Run it.** `yoink api --bucket <bucket> --region <region> --identity-seed <seed file> --cluster <cluster>
   --points site-a=<bucket> --points site-b=<bucket> --objects site-a=<bucket> --objects site-b=<bucket>
   --site site-a=region-a --site site-b=region-b --s3-endpoint region-a=<base URL> --s3-endpoint region-b=<base URL>

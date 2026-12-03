@@ -62,7 +62,7 @@ type DownloadAuthorizer interface {
 	MayDownload(ctx context.Context, user DownloadUser, namespace, point string) (bool, string, error)
 }
 
-// DownloadRecord is one download the broker served: who downloaded which file (empty: the point's tar) of which point,
+// DownloadRecord describes an authorized download: who requested which file (empty: the point's tar) of which point,
 // from where, how many bytes, when, and the failure that ended it early.
 type DownloadRecord struct {
 	User               string
@@ -107,14 +107,19 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	record := DownloadRecord{User: in.User.Name, Cluster: s.Config.Cluster, Namespace: in.Namespace, DataSet: in.DataSet,
+		Run: in.Run, Path: in.Path, Offset: in.Offset, Time: s.Now()}
 	p, target, err := s.downloadTarget(r.Context(), in)
 	if err != nil {
 		status, message := http.StatusInternalServerError, "the broker failed"
 		if errors.As(err, &ref) {
 			status, message = ref.status, ref.err.Error()
+		} else {
+			s.Log.Error("prepare download", "namespace", in.Namespace, "dataSet", in.DataSet, "point", in.Run, "error", err)
 		}
-		s.Log.Warn("download failed", "user", in.User.Name, "namespace", in.Namespace, "dataSet", in.DataSet, "point", in.Run,
-			"file", in.Path, "error", err.Error())
+		// The namespace's Event gets the same error detail as the client.
+		record.Err = errors.New(message)
+		s.recordDownload(r.Context(), record)
 		http.Error(w, message, status)
 		return
 	}
@@ -130,12 +135,10 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(DigestHeader, target.Digest)
 	}
 	w.WriteHeader(http.StatusOK)
-	started := s.Now()
-	n, err := target.WriteRange(r.Context(), w, p.index, p.chunk, offset, length)
-	record := DownloadRecord{User: in.User.Name, Cluster: s.Config.Cluster, Namespace: in.Namespace, DataSet: in.DataSet, Run: in.Run,
-		Path: in.Path, Offset: offset, Bytes: n, Time: started, Err: err}
+	record.Offset = offset
+	record.Bytes, record.Err = target.WriteRange(r.Context(), w, p.index, p.chunk, offset, length)
 	s.recordDownload(r.Context(), record)
-	if err != nil {
+	if record.Err != nil {
 		// the answer's length tells the reader that it ended early
 		panic(http.ErrAbortHandler)
 	}

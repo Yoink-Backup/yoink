@@ -199,3 +199,30 @@ func TestTheBrokerRefusesADownloadTheClusterDoesNotAllow(t *testing.T) {
 		}
 	}
 }
+
+func TestTheBrokerRecordsADownloadWhoseManifestCannotBeRead(t *testing.T) {
+	p, _, run, _, a, reg := downloadPlatform(t)
+	p.srv.Refuse = func(method, bucket, key string) bool {
+		return method == http.MethodGet && bucket == siteABackups && strings.HasSuffix(key, "/"+repository.ManifestName)
+	}
+	in := broker.DownloadRequest{User: broker.DownloadUser{Name: "alice"}, Namespace: "web-app", DataSet: "orders",
+		Run: run, Path: "/point/database.dump", Offset: 123}
+	resp, body := download(t, p, "archive", in)
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("unreadable manifest: %d %s", resp.StatusCode, body)
+	}
+	if len(a.records) != 1 {
+		t.Fatalf("got %d audit records for an authorized download that failed", len(a.records))
+	}
+	r := a.records[0]
+	if r.User != in.User.Name || r.Namespace != in.Namespace || r.DataSet != in.DataSet || r.Run != run ||
+		r.Path != in.Path || r.Offset != in.Offset || r.Bytes != 0 || r.Time.IsZero() || r.Err == nil {
+		t.Fatalf("failed download record: %+v", r)
+	}
+	if r.Err.Error() != strings.TrimSpace(string(body)) {
+		t.Fatalf("audit error %q differs from client error %q", r.Err, body)
+	}
+	if !served(reg, `yoink_broker_downloads_total{dataSet="orders",namespace="web-app",outcome="failed"} 1`) {
+		t.Fatal("the failed download was not counted")
+	}
+}
