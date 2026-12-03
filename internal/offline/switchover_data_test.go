@@ -218,3 +218,63 @@ func TestObjectNamesKeepTheirSuffix(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestResumedDataStepReportsThePointOfEachExistingRestore(t *testing.T) {
+	r := newDataRig(t, map[string]string{"shop/orders": "Succeeded", "shop/images": "Succeeded"})
+	first, err := r.run(t, r.steps(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := r.steps(t)
+	lookups := 0
+	steps.PointID = func(context.Context, string, string, string) (string, error) {
+		lookups++
+		return "sha256:" + strings.Repeat("c", 64), nil
+	}
+	resumed, err := r.run(t, steps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for dataSet, original := range first.Outputs {
+		if got := resumed.Outputs[dataSet]; got != original {
+			t.Errorf("%s: resumed evidence %q differs from original %q", dataSet, got, original)
+		}
+	}
+	if lookups != 0 {
+		t.Errorf("looked up %d new points for existing Restores", lookups)
+	}
+	// If only one Restore exists, the missing pair still selects its newest point.
+	step := r.e.Bundle().Plan.Spec.Phases.Restore.Steps[2]
+	name := objectName(r.e.Journal.ID, step.Name, "2")
+	if err := r.client.Resource(restores).Namespace("shop").Delete(t.Context(), name, metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	mixed, err := r.run(t, steps)
+	if err != nil || lookups != 1 || mixed.Outputs["shop/orders"] != first.Outputs["shop/orders"] ||
+		!strings.HasSuffix(mixed.Outputs["shop/images"], "sha256:"+strings.Repeat("c", 64)) {
+		t.Fatalf("partially resumed: %v, lookups %d, evidence %v", err, lookups, mixed.Outputs)
+	}
+}
+
+func TestResumedDataStepRefusesAnotherStepsRestore(t *testing.T) {
+	r := newDataRig(t, map[string]string{"shop/orders": "Succeeded", "shop/images": "Succeeded"})
+	if _, err := r.run(t, r.steps(t)); err != nil {
+		t.Fatal(err)
+	}
+	s := r.e.Bundle().Plan.Spec.Phases.Restore.Steps[2]
+	client := r.client.Resource(restores).Namespace("shop")
+	obj, err := client.Get(t.Context(), objectName(r.e.Journal.ID, s.Name, "1"), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unstructured.SetNestedField(obj.Object, "another step", "spec", "reason"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Update(t.Context(), obj, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := r.run(t, r.steps(t))
+	if err == nil || !strings.Contains(err.Error(), obj.GetName()) || len(rec.Outputs) != 0 {
+		t.Fatalf("resume with another step's Restore: %v, evidence %v", err, rec.Outputs)
+	}
+}
