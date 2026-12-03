@@ -1,0 +1,1 @@
+- Data set lists show storage totals and quota warnings first. Expand “Storage by location and repository” to inspect the site and repository figures.
