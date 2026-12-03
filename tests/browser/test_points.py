@@ -249,6 +249,26 @@ def test_a_data_set_the_console_cannot_read_is_never_called_missing(browser: Bro
     page.context.close()
 
 
+@pytest.mark.parametrize("width", [390, 1280, 1920, 3440])
+def test_copy_health_and_restore_options_share_the_first_detail_row_on_wide_screens(page: Page, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto(NEWEST)
+    copies = page.locator("#copies").bounding_box()
+    restore = page.locator("#restore").bounding_box()
+    files = page.locator("#files").bounding_box()
+    assert copies is not None
+    assert restore is not None
+    assert files is not None
+    assert files["y"] >= restore["y"] + restore["height"]
+    if width >= 1920:
+        assert abs(copies["y"] - restore["y"]) <= 1
+        assert restore["x"] >= copies["x"] + copies["width"]
+        assert page.locator("#copies .table-wrap").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+    else:
+        assert restore["y"] >= copies["y"] + copies["height"]
+    assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+
+
 @pytest.mark.parametrize("width", [390, 3440])
 def test_file_checksums_can_be_shown_together(page: Page, width: int) -> None:
     page.set_viewport_size({"width": width, "height": 900})

@@ -1,0 +1,1 @@
+- Recovery point pages put copy health and restore options first, side by side on wide screens, with file inventory and download links below the point details.
