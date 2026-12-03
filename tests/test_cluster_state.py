@@ -1738,3 +1738,42 @@ def test_verify_and_reconcile_compare_all_configmap_and_secret_data(server: tupl
         assert "extra" not in target.objects["", "secrets", "app", "db"]["data"]
         config["binaryData"] = {}  # an empty payload may also be omitted by the API server
         verify(turl, point, report, tmp_path)
+
+
+def test_reconcile_repairs_owner_references_using_target_uids(server: tuple[str, Store], tmp_path: Path) -> None:
+    url, source = server
+    seed(source)
+    dependent = ("", "configmaps", "app", "ns-owned")
+    secret = ("", "secrets", "app", "db")
+    source.objects[dependent]["metadata"]["ownerReferences"].append(
+        {"apiVersion": "v1", "kind": "Secret", "name": "db", "uid": source.objects[secret]["metadata"]["uid"]}
+    )
+    point = capture(url)
+    stamp = ["--policy-json", json.dumps(doc(stamp={"label": "yoink-backup.org/switchover"})), "--run-id", "owners"]
+    for turl, target in serve(Store(RESOURCES)):
+        report = restore(turl, point, *stamp)
+        assert not report["failed"]
+        meta = target.objects[dependent]["metadata"]
+        meta.setdefault("annotations", {})["example.org/assigned"] = "retained"
+        expected = meta.pop("ownerReferences")
+        assert expected[0]["uid"] == target.objects["", "namespaces", "", "app"]["metadata"]["uid"]
+        with pytest.raises(SystemExit, match="core/configmaps app/ns-owned: ownerReferences differ"):
+            verify(turl, point, report, tmp_path)
+        # The package controller reattached its CRD after its revision was restored in a later phase.
+        crd = ("apiextensions.k8s.io", "customresourcedefinitions", "", "configs.example.org")
+        adopted = copy.deepcopy(source.objects[crd]["metadata"]["ownerReferences"])
+        adopted[0]["uid"] = target.objects["example.org", "revisions", "", "pkg-1"]["metadata"]["uid"]
+        target.objects[crd]["metadata"]["ownerReferences"] = adopted
+        out = io.BytesIO()
+        cs.main(["reconcile", "--server", turl, "--qps", "0", *PAUSE, *stamp], io.BytesIO(point), out, {"KUBE_TOKEN": TOKEN})
+        assert json.loads(out.getvalue())["updated"] == ["core/configmaps app/ns-owned"]
+        assert target.objects[crd]["metadata"]["ownerReferences"] == adopted
+        assert target.objects[dependent]["metadata"]["ownerReferences"] == expected
+        assert target.objects[dependent]["metadata"]["annotations"]["example.org/assigned"] == "retained"
+        references = target.objects[dependent]["metadata"]["ownerReferences"]
+        references.reverse()
+        references[0]["controller"] = False
+        verify(turl, point, report, tmp_path)
+        out = io.BytesIO()
+        cs.main(["reconcile", "--server", turl, "--qps", "0", *PAUSE, *stamp], io.BytesIO(point), out, {"KUBE_TOKEN": TOKEN})
+        assert json.loads(out.getvalue())["updated"] == []
