@@ -16,6 +16,7 @@ import (
 
 	"sigs.k8s.io/yaml"
 
+	"github.com/Yoink-Backup/yoink/deploy"
 	"github.com/Yoink-Backup/yoink/internal/placement/placementtest"
 	"github.com/Yoink-Backup/yoink/internal/release"
 	"github.com/Yoink-Backup/yoink/internal/serve"
@@ -282,5 +283,71 @@ func TestEveryFlagSetIsMadeByFlagset(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// buildCRDs is the build's CRDs as a render carries them, one document each, after edit has changed their objects.
+func buildCRDs(t *testing.T, edit func(name string, crd map[string]any)) string {
+	t.Helper()
+	files, err := fs.Glob(deploy.CRDs, "*.yaml")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("the build's CRDs: %v", err)
+	}
+	var out strings.Builder
+	for _, f := range files {
+		raw, err := fs.ReadFile(deploy.CRDs, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var crd map[string]any
+		if err := yaml.Unmarshal(raw, &crd); err != nil {
+			t.Fatal(err)
+		}
+		edit(crd["metadata"].(map[string]any)["name"].(string), crd)
+		doc, err := yaml.Marshal(crd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out.WriteString("---\n")
+		out.Write(doc)
+	}
+	return out.String()
+}
+
+// check-deployment compares the schema of every CRD the render carries with the build's: a field the build writes or
+// reads that the render's CRD lacks would be pruned by the API server without a word (a Restore's
+// status.external.copy.exposedUntil, which the coordinator writes), so the render fails and names the CRD, version and path.
+func TestCheckDeploymentRefusesACRDThatLacksAFieldOfTheBuild(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "render.yaml")
+	write := func(crds string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(copierRender("copier, --config=/etc/yoink/platform.json, --key-dir=/k", platform)+crds), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(buildCRDs(t, func(string, map[string]any) {}))
+	if code, out, errs := execute(t, "0.27.0", "check-deployment", "--image", checkedImage, file); code != 0 || !strings.Contains(out, "ok the schemas of the render's") {
+		t.Errorf("the build's own CRDs: code %d, stdout %q, stderr %q", code, out, errs)
+	}
+	removed := false
+	write(buildCRDs(t, func(name string, crd map[string]any) {
+		if name != "restores.backup.yoink-backup.org" {
+			return
+		}
+		for _, v := range crd["spec"].(map[string]any)["versions"].([]any) {
+			props := v.(map[string]any)["schema"].(map[string]any)["openAPIV3Schema"].(map[string]any)
+			for _, field := range []string{"status", "external", "copy"} {
+				props = props["properties"].(map[string]any)[field].(map[string]any)
+			}
+			delete(props["properties"].(map[string]any), "exposedUntil")
+			removed = true
+		}
+	}))
+	if !removed {
+		t.Fatal("the build's Restore has no status.external.copy.exposedUntil")
+	}
+	code, out, errs := execute(t, "0.27.0", "check-deployment", "--image", checkedImage, file)
+	if code != exitFailed || !strings.Contains(errs, "restores.backup.yoink-backup.org v1alpha2 .status.external.copy.exposedUntil") {
+		t.Errorf("a Restore CRD without status.external.copy.exposedUntil: code %d, stdout %q, stderr %q", code, out, errs)
 	}
 }

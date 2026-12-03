@@ -2,7 +2,8 @@
 // container of the build's image must run one of its in-cluster commands, with flags its flag set takes and values they
 // parse and that pass the checks the command runs on them at start, and every file a command reads at start must be in
 // the render and pass the check the command runs on it, and what the render declares for the build beside its
-// containers, such as its procedures and policies, must pass the checks the build runs when it reads them. A
+// containers, such as its procedures and policies, must pass the checks the build runs when it reads them, and the CRDs
+// the render carries must take every field of the build's own CRDs in each version the build serves. A
 // deployment runs it with the binary of exactly the image it pins (`yoink check-deployment`), so a render that does
 // not fit that build fails there instead of crash-looping in the cluster.
 package deploycheck
@@ -14,6 +15,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path"
@@ -48,6 +50,10 @@ type Program struct {
 	// Declarations, if set, runs the render's objects through the build's own checks of what a deployment declares
 	// for it beside its containers, such as its procedures and policies: what the build refuses when it reads them
 	Declarations func(objects []map[string]any) error
+	// CRDs, if set, are the build's generated CustomResourceDefinitions, one YAML file each, whose schemas the CRDs the
+	// render carries must take: a field the build's components write or read that the render's schema lacks, the API
+	// server prunes without a word
+	CRDs fs.FS
 }
 
 // Check reads the rendered manifests and checks every container that runs image. It returns one line per container
@@ -111,6 +117,13 @@ func Check(manifests io.Reader, image string, p Program) ([]string, error) {
 			errs = append(errs, fmt.Errorf("the render's declarations: %w", err))
 		} else {
 			lines = append(lines, "ok the render's declarations")
+		}
+	}
+	if p.CRDs != nil {
+		if compared, err := crdSchemas(objects, p.CRDs); err != nil {
+			errs = append(errs, err)
+		} else if compared > 0 {
+			lines = append(lines, fmt.Sprintf("ok the schemas of the render's CRDs in the %d versions the build serves", compared))
 		}
 	}
 	return lines, errors.Join(errs...)
