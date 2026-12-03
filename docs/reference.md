@@ -2100,7 +2100,9 @@ backup run's point in the cluster's repositories.
   platform's roles grant together. A StepLog never changes: there is no update and no watch.
 - **Where it lies.** Each StepLog is two objects in the cluster's log bucket, under
   `logs/<namespace>/<run uid>/<step>/<pod>`: the object without its log in clear (`.json`: names and counts) and the log
-  itself encrypted with age to the log store's recipient (`.age`), whose identity only `yoink api` holds: it derives it
+  itself encrypted with age (`.<StepLog UID>.age`). The UID ties the ciphertext to the writer that published the metadata.
+  Earlier archives use `.age` and remain readable and removable. After a rollback to an older archive server,
+  reading text from newly written logs requires upgrading the server again. Only `yoink api` holds the decryption identity. It derives it
   with HKDF-SHA-256 from a seed of at least 32 random characters, which the hosting generates, so no key is made by hand. Its name is
   `<run uid>.<step>.<pod>`, which places it there, and it carries the labels `yoink-backup.org/run`, `step` and
   `attempt`. A list leaves the logs out; a get returns one with its log, at most 1 MiB, its beginning and its end.

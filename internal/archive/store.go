@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"path"
 	"slices"
 	"strings"
@@ -59,6 +60,20 @@ func key(namespace, name string) (string, error) {
 	return prefix + path.Join(namespace, uid, step, pod), nil
 }
 
+// storedStepLog records which encrypted object belongs to the published metadata.
+// Earlier records omit BodyByUID and use the shared .age key.
+type storedStepLog struct {
+	StepLog
+	BodyByUID bool `json:"bodyByUID,omitempty"`
+}
+
+func (log *storedStepLog) bodyKey(base string) string {
+	if log.BodyByUID {
+		return base + "." + url.PathEscape(string(log.UID)) + ".age"
+	}
+	return base + ".age"
+}
+
 // Put keeps a new StepLog: the log first, then its object, so a listed object always has its log. The object is
 // written only if none lies there, so two writers of the same log keep the first one.
 func (s Store) Put(ctx context.Context, log *StepLog) error {
@@ -92,15 +107,23 @@ func (s Store) Put(ctx context.Context, log *StepLog) error {
 	meta.UID = uuid.NewUUID()
 	meta.CreationTimestamp = metav1.NewTime(s.now().UTC().Truncate(time.Second))
 	meta.ResourceVersion = "1"
-	clear, err := json.Marshal(meta)
+	record := storedStepLog{StepLog: *meta, BodyByUID: true}
+	clear, err := json.Marshal(record)
 	if err != nil {
 		return err
 	}
-	if _, err := c.Put(ctx, base+".age", sealed.Bytes(), false); err != nil {
+	body := record.bodyKey(base)
+	if _, err := c.Put(ctx, body, sealed.Bytes(), true); err != nil {
 		return err
 	}
 	if _, err := c.Put(ctx, base+".json", clear, true); err != nil {
 		if store.StatusOf(err) == http.StatusPreconditionFailed {
+			// A different create published its metadata. Only our private body is discarded.
+			if r, ok := c.(store.Remover); ok {
+				if cleanupErr := r.Delete(ctx, body); cleanupErr != nil {
+					return fmt.Errorf("remove unpublished step log: %w", cleanupErr)
+				}
+			}
 			return ErrExists
 		}
 		return err
@@ -120,7 +143,11 @@ func (s Store) Meta(ctx context.Context, namespace, name string) (*StepLog, erro
 	if err != nil {
 		return nil, err
 	}
-	return s.object(ctx, c, base+".json")
+	record, err := s.object(ctx, c, base+".json")
+	if err != nil {
+		return nil, err
+	}
+	return &record.StepLog, nil
 }
 
 // Get reads a StepLog with its log.
@@ -137,7 +164,7 @@ func (s Store) Get(ctx context.Context, namespace, name string) (*StepLog, error
 	if err != nil {
 		return nil, err
 	}
-	sealed, err := c.Get(ctx, base+".age", "", "", 2*MaxLog)
+	sealed, err := c.Get(ctx, log.bodyKey(base), "", "", 2*MaxLog)
 	if err != nil {
 		return nil, notFound(err)
 	}
@@ -150,20 +177,20 @@ func (s Store) Get(ctx context.Context, namespace, name string) (*StepLog, error
 		return nil, err
 	}
 	log.Log = string(plain)
-	return log, nil
+	return &log.StepLog, nil
 }
 
-func (s Store) object(ctx context.Context, c store.Store, key string) (*StepLog, error) {
+func (s Store) object(ctx context.Context, c store.Store, key string) (*storedStepLog, error) {
 	raw, err := c.Get(ctx, key, "", "", metaLimit)
 	if err != nil {
 		return nil, notFound(err)
 	}
-	var log StepLog
+	var log storedStepLog
 	if err := json.Unmarshal(raw, &log); err != nil {
 		return nil, fmt.Errorf("the step log %s: %w", key, err)
 	}
 	log.Log = ""
-	current(&log)
+	current(&log.StepLog)
 	return &log, nil
 }
 
@@ -211,7 +238,7 @@ func (s Store) List(ctx context.Context, namespace string) ([]StepLog, error) {
 		}
 	}
 	const metadataReaders = 4
-	read := make([]*StepLog, len(keys))
+	read := make([]*storedStepLog, len(keys))
 	err = parallel.Each(ctx, len(keys), metadataReaders, func(ctx context.Context, i int) error {
 		log, err := s.object(ctx, c, keys[i])
 		if errors.Is(err, ErrNotFound) {
@@ -226,7 +253,7 @@ func (s Store) List(ctx context.Context, namespace string) ([]StepLog, error) {
 	var out []StepLog
 	for _, log := range read {
 		if log != nil {
-			out = append(out, *log)
+			out = append(out, log.StepLog)
 		}
 	}
 	slices.SortFunc(out, func(a, b StepLog) int {
@@ -249,8 +276,15 @@ func (s Store) Delete(ctx context.Context, namespace, name string) error {
 	if !ok {
 		return fmt.Errorf("the log bucket's driver %s removes no object", c.Capabilities().Driver)
 	}
+	record, err := s.object(ctx, c, base+".json")
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
 	if err := r.Delete(ctx, base+".json"); err != nil {
 		return err
 	}
-	return r.Delete(ctx, base+".age")
+	return r.Delete(ctx, record.bodyKey(base))
 }
