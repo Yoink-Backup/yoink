@@ -9,6 +9,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/archive"
 	"github.com/Yoink-Backup/yoink/internal/statusview"
 )
@@ -127,6 +128,29 @@ func TestAListSumsItsDataSetsStoragePerClusterAndLocation(t *testing.T) {
 	namespace := storageSummary(records[:3], "shop")[0]
 	if len(namespace.Quotas) != 3 || namespace.Quotas[1].Title != "Namespace quota shop" {
 		t.Errorf("a namespace's list shows its namespace's quota too: %+v", namespace.Quotas)
+	}
+}
+
+func TestConsoleStorageSumsStayWithinTheStatusCounterRange(t *testing.T) {
+	r := stored("east", "shop", "orders", 0)
+	r.Storage.StoredBytes, r.Storage.ProjectedBytes = math.MaxInt64, math.MaxInt64
+	r.Storage.Locations = []statusview.StorageLocation{
+		{Name: "east", Repository: "points", StoredBytes: math.MaxInt64, ProjectedBytes: math.MaxInt64},
+		{Name: "east", Repository: "objects", StoredBytes: 1, ProjectedBytes: 1},
+		{Name: "east", Class: "External", StoredBytes: math.MaxInt64},
+		{Name: "west", Class: "External", StoredBytes: 1},
+	}
+	want := api.ByteSize(math.MaxInt64)
+	dataset := r.StorageView()
+	if dataset.Sites[0].Stored != want || dataset.Sites[0].Projected != want || dataset.External != want {
+		t.Errorf("dataset site and external totals: %+v", dataset)
+	}
+	second := r
+	second.Name = "carts"
+	c := storageSummary(dataSetRecords{r, second}, "")[0]
+	if c.Stored != want || c.Projected != want || c.External != want || c.Sites[0].Stored != want ||
+		c.Sites[0].Projected != want || c.Sites[0].Places[1].Stored != want || c.Sites[0].Places[1].Projected != want {
+		t.Errorf("cluster, site and repository totals: %+v", c)
 	}
 }
 

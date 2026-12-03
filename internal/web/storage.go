@@ -2,7 +2,6 @@ package web
 
 import (
 	"cmp"
-	"fmt"
 	"math/big"
 	"slices"
 	"strings"
@@ -106,13 +105,28 @@ func (b quotaBar) Means() string {
 	return ""
 }
 
-// placeTotal is the stored bytes of one place: a site and one of its repositories, or where points the platform did
-// not make lie (External), which count toward no quota.
+type storageBytes struct {
+	stored, projected int64
+}
+
+func (b *storageBytes) add(stored, projected int64) {
+	b.stored = api.AddBytes(b.stored, stored)
+	b.projected = api.AddBytes(b.projected, projected)
+}
+
+// storagePlace identifies a repository and distinguishes observed storage from quota-bearing storage.
+type storagePlace struct {
+	site       storageSite
+	repository string
+}
+
+type storageSite struct {
+	name     string
+	external bool
+}
+
 type placeTotal struct {
-	Site, Repository  string
-	External          bool
-	Bytes, Forecast   int64
-	Stored, Projected string
+	Repository, Stored, Projected string
 }
 
 // siteTotal is a site with its repositories' bytes and their sum.
@@ -121,27 +135,24 @@ type siteTotal struct {
 	External          bool
 	Stored, Projected string
 	Places            []placeTotal
+	bytes             storageBytes
 }
 
 // sites groups places by site, the platform's own sites first, each site's repositories by name.
-func sites(places map[placeTotal]placeTotal) []siteTotal {
-	bySite := map[string]*siteTotal{}
-	sums, forecasts := map[string]int64{}, map[string]int64{}
-	for _, p := range places {
-		key := fmt.Sprintf("%t|%s", p.External, p.Site)
-		s := bySite[key]
+func sites(places map[storagePlace]storageBytes) []siteTotal {
+	bySite := map[storageSite]*siteTotal{}
+	for p, size := range places {
+		s := bySite[p.site]
 		if s == nil {
-			s = &siteTotal{Site: p.Site, External: p.External}
-			bySite[key] = s
+			s = &siteTotal{Site: p.site.name, External: p.site.external}
+			bySite[p.site] = s
 		}
-		p.Stored, p.Projected = api.ByteSize(p.Bytes), api.ByteSize(p.Forecast)
-		s.Places = append(s.Places, p)
-		sums[key] += p.Bytes
-		forecasts[key] += p.Forecast
+		s.Places = append(s.Places, placeTotal{p.repository, api.ByteSize(size.stored), api.ByteSize(size.projected)})
+		s.bytes.add(size.stored, size.projected)
 	}
 	out := make([]siteTotal, 0, len(bySite))
-	for key, s := range bySite {
-		s.Stored, s.Projected = api.ByteSize(sums[key]), api.ByteSize(forecasts[key])
+	for _, s := range bySite {
+		s.Stored, s.Projected = api.ByteSize(s.bytes.stored), api.ByteSize(s.bytes.projected)
 		slices.SortFunc(s.Places, func(a, b placeTotal) int { return strings.Compare(a.Repository, b.Repository) })
 		out = append(out, *s)
 	}
@@ -158,15 +169,19 @@ func boolInt(b bool) int {
 	return 0
 }
 
-// addPlaces adds a data set's places to the totals, keyed by site, repository and class.
-func addPlaces(totals map[placeTotal]placeTotal, locations []statusview.StorageLocation) {
+// addPlaces accumulates repository totals and returns the observed external bytes among these locations.
+func addPlaces(totals map[storagePlace]storageBytes, locations []statusview.StorageLocation) int64 {
+	var external int64
 	for _, l := range locations {
-		key := placeTotal{Site: l.Name, Repository: l.Repository, External: l.Class == "External"}
-		t := totals[key]
-		t.Site, t.Repository, t.External = key.Site, key.Repository, key.External
-		t.Bytes, t.Forecast = t.Bytes+l.StoredBytes, t.Forecast+l.ProjectedBytes
-		totals[key] = t
+		p := storagePlace{storageSite{l.Name, l.Class == "External"}, l.Repository}
+		t := totals[p]
+		t.add(l.StoredBytes, l.ProjectedBytes)
+		totals[p] = t
+		if p.site.external {
+			external = api.AddBytes(external, l.StoredBytes)
+		}
 	}
+	return external
 }
 
 // storageView is what a data set's page shows of its storage.
@@ -212,15 +227,9 @@ func (r dataSetRecord) StorageView() storageView {
 		v.Captured = api.ByteSize(s.LogicalBytes)
 	}
 	v.Stale = s.Measured != nil && time.Since(s.Measured.Time) > staleSizes
-	places := map[placeTotal]placeTotal{}
-	addPlaces(places, s.Locations)
+	places := map[storagePlace]storageBytes{}
+	external := addPlaces(places, s.Locations)
 	v.Sites = sites(places)
-	var external int64
-	for _, l := range s.Locations {
-		if l.Class == "External" {
-			external += l.StoredBytes
-		}
-	}
 	if external > 0 {
 		v.External = api.ByteSize(external)
 	}
@@ -306,16 +315,17 @@ func (c clusterStorage) NeedsAction() bool {
 func storageSummary(records dataSetRecords, namespace string) []clusterStorage {
 	type sums struct {
 		clusterStorage
-		stored, projected, external int64
-		places                      map[placeTotal]placeTotal
-		seen                        map[string]bool
-		limited                     bool
+		bytes    storageBytes
+		external int64
+		places   map[storagePlace]storageBytes
+		seen     map[string]bool
+		limited  bool
 	}
 	byCluster := map[string]*sums{}
 	for _, r := range records {
 		c := byCluster[r.Cluster]
 		if c == nil {
-			c = &sums{clusterStorage: clusterStorage{Cluster: r.Cluster}, places: map[placeTotal]placeTotal{}, seen: map[string]bool{}}
+			c = &sums{clusterStorage: clusterStorage{Cluster: r.Cluster}, places: map[storagePlace]storageBytes{}, seen: map[string]bool{}}
 			byCluster[r.Cluster] = c
 		}
 		s := r.Storage
@@ -324,13 +334,8 @@ func storageSummary(records dataSetRecords, namespace string) []clusterStorage {
 			continue
 		}
 		c.DataSets++
-		c.stored, c.projected = c.stored+s.StoredBytes, c.projected+s.ProjectedBytes
-		addPlaces(c.places, s.Locations)
-		for _, l := range s.Locations {
-			if l.Class == "External" {
-				c.external += l.StoredBytes
-			}
-		}
+		c.bytes.add(s.StoredBytes, s.ProjectedBytes)
+		c.external = api.AddBytes(c.external, addPlaces(c.places, s.Locations))
 		if s.Measured != nil && (c.Oldest == nil || s.Measured.Before(c.Oldest)) {
 			c.Oldest = s.Measured
 		}
@@ -354,7 +359,7 @@ func storageSummary(records dataSetRecords, namespace string) []clusterStorage {
 	}
 	out := make([]clusterStorage, 0, len(byCluster))
 	for _, c := range byCluster {
-		c.Stored, c.Projected, c.Sites = api.ByteSize(c.stored), api.ByteSize(c.projected), sites(c.places)
+		c.Stored, c.Projected, c.Sites = api.ByteSize(c.bytes.stored), api.ByteSize(c.bytes.projected), sites(c.places)
 		if c.external > 0 {
 			c.External = api.ByteSize(c.external)
 		}

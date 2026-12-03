@@ -1,0 +1,1 @@
+- The console caps combined storage and forecast totals at the same byte limit as dataset status, including per-repository and external storage summaries.
