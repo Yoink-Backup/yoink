@@ -1,0 +1,1 @@
+- Reduce CPU work during OpenTofu state archive inspection by parsing and hashing each state payload once.

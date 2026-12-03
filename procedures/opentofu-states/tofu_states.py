@@ -88,18 +88,6 @@ class Version:
     sha256: str
 
 
-def version_of(data: bytes) -> Version | None:
-    """The version of a state's bytes; None for bytes that are no state."""
-    try:
-        parsed = json.loads(data)
-    except ValueError:
-        return None
-    if not isinstance(parsed, dict) or type(parsed.get("serial")) is not int:
-        return None
-    lineage = parsed.get("lineage")
-    return Version(parsed["serial"], lineage if isinstance(lineage, str) else "", hashlib.sha256(data).hexdigest())
-
-
 def excluded(exclude: str | None) -> Callable[[str], bool]:
     """Whether a state's whole name matches the expression of the states another data set keeps."""
     if not exclude:
@@ -183,7 +171,7 @@ class GitLab:
         )
         if status != 200:  # noqa: PLR2004 - HTTP's OK
             return None
-        version = version_of(data)
+        version = inspect_state(data, None).version
         if version is None:
             raise SystemExit(f"the project's state {name} is no OpenTofu state")
         return version
@@ -258,12 +246,16 @@ def inspect_state(data: bytes, payloads: IO[bytes] | None) -> StateFile:
     if payloads is not None:
         offset = payloads.tell()
         payloads.write(data)
+    digest = hashlib.sha256(data).hexdigest()
     try:
-        json.loads(data)
-        valid_json = True
+        parsed = json.loads(data)
     except ValueError:
-        valid_json = False
-    return StateFile(len(data), hashlib.sha256(data).hexdigest(), valid_json, offset, version_of(data))
+        return StateFile(len(data), digest, valid_json=False, offset=offset)
+    version = None
+    if isinstance(parsed, dict) and type(parsed.get("serial")) is int:
+        lineage = parsed.get("lineage")
+        version = Version(parsed["serial"], lineage if isinstance(lineage, str) else "", digest)
+    return StateFile(len(data), digest, valid_json=True, offset=offset, version=version)
 
 
 def read_archive(source: IO[bytes], payloads: IO[bytes] | None) -> tuple[dict[str, Any], dict[str, StateFile]]:

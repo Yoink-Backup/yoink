@@ -20,6 +20,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING
+from unittest.mock import patch
 from urllib.parse import quote, unquote
 
 import pytest
@@ -43,6 +44,21 @@ def load() -> ModuleType:
 
 
 states = load()
+
+
+def test_archive_state_inspection_parses_and_hashes_each_payload_once() -> None:
+    data = b'{"serial": 12, "lineage": "sample"}'
+    digest = hashlib.sha256(data).hexdigest()
+    with (
+        patch.object(json, "loads", wraps=json.loads) as parse,
+        patch.object(hashlib, "sha256", wraps=hashlib.sha256) as hash_,
+    ):
+        member = states.inspect_state(data, None)
+    parse.assert_called_once_with(data)
+    hash_.assert_called_once_with(data)
+    assert member.valid_json
+    assert member.sha256 == digest
+    assert member.version == states.Version(12, "sample", digest)
 
 
 class GitLab:
