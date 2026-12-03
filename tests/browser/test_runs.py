@@ -96,6 +96,18 @@ def test_the_runs_of_a_data_set_name_it_and_widen_again(page: Page) -> None:
     expect(page).to_have_url(re.compile(r"/runs\?cluster=east&namespace=shop$"))
 
 
+def test_removing_the_data_set_filter_keeps_the_other_run_choices(page: Page) -> None:
+    page.goto("/runs?cluster=east&namespace=shop&dataset=payments&kind=backup&sort=oldest&from=2000-01-01")
+    original = query(page)
+    original.pop("dataset")
+    payments = runs(page)
+    page.get_by_role("link", name=re.compile("Data set: payments")).click()
+    assert query(page) == original
+    assert set(payments) < set(runs(page))
+    expect(page.get_by_role("combobox", name="Kind")).to_have_value("backup")
+    expect(page.get_by_role("combobox", name="Order")).to_have_value("oldest")
+
+
 @pytest.mark.parametrize(
     ("old", "new"),
     [

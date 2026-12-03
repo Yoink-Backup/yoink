@@ -3,6 +3,7 @@ package web
 import (
 	"cmp"
 	"context"
+	"maps"
 	"net/url"
 	"slices"
 	"strconv"
@@ -133,6 +134,13 @@ func (v fleetView) RunCount() string {
 		return "1 run"
 	}
 	return strconv.Itoa(n) + " runs"
+}
+
+// RunsWithoutDataSet links to the current run list with just the data set restriction removed.
+func (v fleetView) RunsWithoutDataSet() string {
+	filters := maps.Clone(v.Query)
+	filters.Del("dataset")
+	return place{Fleet: true}.listHref("runs", v.Selected, v.Namespace, filters, "")
 }
 
 // Filtering says whether any filter of the Runs list is chosen.
