@@ -299,8 +299,11 @@ func (s stepView) Took() string {
 		return ""
 	case s.Finished != nil:
 		return duration(s.Finished.Sub(s.Started.Time))
+	case s.Tone() == "run":
+		return duration(time.Since(s.Started.Time))
+	default:
+		return ""
 	}
-	return duration(time.Since(s.Started.Time))
 }
 
 // Since is when the step started while it runs; nil once it ended.
@@ -793,12 +796,14 @@ func (v *runPage) complete(ctx context.Context, client kubernetes.Interface, dyn
 		if found := jobs[s.Key]; len(found) > 0 {
 			step.JobSpec = describeJob(&found[len(found)-1], s.Key)
 			step.attempts(ctx, reader, found)
-			// a procedure's step records no times of its own: its attempts' are
-			if n := len(step.Attempts); n > 0 && step.Started == nil {
+		}
+		// Attempt timestamps survive Job cleanup. Fill only the step times the coordinator omitted.
+		if n := len(step.Attempts); n > 0 {
+			if step.Started == nil {
 				step.Started = step.Attempts[0].Started
-				if step.Tone() != "run" {
-					step.Finished = step.Attempts[n-1].Finished
-				}
+			}
+			if step.Finished == nil && (step.State == api.Succeeded || step.State == api.Failed) {
+				step.Finished = step.Attempts[n-1].Finished
 			}
 		}
 		if len(v.Phases) == 0 || v.Phases[len(v.Phases)-1].Name != s.Phase {

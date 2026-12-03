@@ -114,3 +114,33 @@ func TestRunLogLinkUsesKnownPodsAfterTheJobsAreGone(t *testing.T) {
 		t.Fatalf("Grafana link after cleanup: %s, want %s", page.ArchivedLogs, want)
 	}
 }
+
+func TestStepTimingAfterJobCleanup(t *testing.T) {
+	start, end := meta.NewTime(time.Unix(100, 0)), meta.NewTime(time.Unix(105, 0))
+	earlier, later := meta.NewTime(time.Unix(98, 0)), meta.NewTime(time.Unix(108, 0))
+	firstEnd, retryStart := meta.NewTime(time.Unix(101, 0)), meta.NewTime(time.Unix(103, 0))
+	attempts := []api.Attempt{{Pod: "first", StartedAt: &start, FinishedAt: &firstEnd},
+		{Pod: "retry", StartedAt: &retryStart, FinishedAt: &end}}
+	run := statusview.Run{Namespace: "demo", UID: "run", Engine: statusview.EngineProcedure, DataSet: "orders",
+		Steps: []statusview.RunStep{
+			{State: api.Succeeded, Attempts: attempts},
+			{State: api.Succeeded, Started: &earlier, Attempts: attempts},
+			{State: api.Succeeded, Finished: &later, Attempts: attempts},
+			{State: api.Running, Attempts: attempts},
+			{State: api.Failed, Started: &start},
+		}}
+	page := runPage{Run: runView{Run: run}}
+	page.complete(t.Context(), fake.NewClientset(), dynfake.NewSimpleDynamicClient(runtime.NewScheme()), nil)
+	steps := page.Phases[0].Steps
+	for i, want := range []string{"5 s", "7 s", "8 s"} {
+		if got := steps[i].Took(); got != want {
+			t.Errorf("step %d duration %q, want %q", i, got, want)
+		}
+	}
+	if steps[3].Since() == nil || !steps[3].Since().Equal(&start) {
+		t.Error("running retry did not retain its elapsed clock")
+	}
+	if got := steps[4].Took(); got != "" {
+		t.Errorf("failed step with no finish time shows duration %q", got)
+	}
+}
