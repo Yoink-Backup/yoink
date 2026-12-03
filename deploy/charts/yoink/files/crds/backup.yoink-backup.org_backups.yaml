@@ -176,6 +176,12 @@ spec:
               message:
                 maxLength: 32768
                 type: string
+              notReadyAtFailure:
+                description: |-
+                  Of a failed run: which of its DataSet's subject and readiness refs was not Ready when it failed, and why. A
+                  change test retries a capture that failed while one was not, once all are Ready again.
+                maxLength: 1024
+                type: string
               phase:
                 description: |-
                   Captured once every capture step succeeded; Succeeded once the point is sealed; Stopped once a person's stop

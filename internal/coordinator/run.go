@@ -155,6 +155,10 @@ type RunStatus struct {
 	StepImage       string       `json:"stepImage,omitempty"`
 	StartedAt       *metav1.Time `json:"startedAt,omitempty"`
 	FinishedAt      *metav1.Time `json:"finishedAt,omitempty"`
+	// NotReadyAtFailure says, of a failed run, which of its DataSet's subject and readiness refs was not Ready when it
+	// failed and why (subject_ready.go); empty when all were, or when that could not be read. A change test retries
+	// a capture that failed while one was not.
+	NotReadyAtFailure string `json:"notReadyAtFailure,omitempty"`
 }
 
 // RuntimeImage is one runtime image by its pinned manifest digest and platform.
@@ -1257,7 +1261,36 @@ func (r *Runner) fail(ctx context.Context, backup *unstructured.Unstructured, st
 	now := metav1.NewTime(r.Now())
 	status.Phase, status.Message, status.FinishedAt = PhaseFailed, cause.Error(), &now
 	status.Reason = string(classOf(cause, failure.PlatformError))
+	status.NotReadyAtFailure = r.notReadyAtFailure(ctx, backup)
 	return r.writeStatus(ctx, backup, status)
+}
+
+// notReadyAtFailure says which of the subject and readiness refs of a failing Backup's DataSet is not Ready and why,
+// by the rules of the first slot's wait (subject_ready.go); "" when all are, the DataSet binds no subject or its
+// readiness cannot be read, which the log says.
+func (r *Runner) notReadyAtFailure(ctx context.Context, backup *unstructured.Unstructured) string {
+	name, _, _ := unstructured.NestedString(backup.Object, "spec", "dataSetRef", "name")
+	if name == "" || r.Registrations == nil {
+		return ""
+	}
+	ds, err := r.Platform.Resource(api.DataSets).Namespace(backup.GetNamespace()).Get(ctx, name, metav1.GetOptions{})
+	if err == nil && dataSetSubject(ds).Name == "" {
+		return ""
+	}
+	var ready readiness
+	if err == nil {
+		ready, err = dataSetReadiness(ctx, r.Platform, r.Registrations.StoreResource, ds, r.Now())
+	}
+	if err != nil {
+		if !apierrors.IsNotFound(err) {
+			r.Log.Warn("the subject's readiness at the run's failure is unknown", "namespace", backup.GetNamespace(), "backup", backup.GetName(), "reason", err)
+		}
+		return ""
+	}
+	if ready.Ready {
+		return ""
+	}
+	return clip(ready.Why)
 }
 
 // adopt makes a Backup a person asked for its DataSet's child, as the scheduler's are made, so Argo CD shows it under

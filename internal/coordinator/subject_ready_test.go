@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,8 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/failure"
 	"github.com/Yoink-Backup/yoink/internal/metrics"
 
+	batch "k8s.io/api/batch/v1"
+	core "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	kruntime "k8s.io/apimachinery/pkg/runtime"
@@ -443,6 +446,57 @@ func TestAWorkloadIsReadyOnceItsRolloutIs(t *testing.T) {
 			got := readinessOf(obj, firstSlot)
 			if got.Ready != c.ready || !strings.Contains(got.Why, c.why) {
 				t.Fatalf("got %+v", got)
+			}
+		})
+	}
+}
+
+// failFirstStep ends the env's Backup's first step with a result of another step, which fails the run.
+func (e *env) failFirstStep() {
+	e.t.Helper()
+	s := e.status()
+	job, err := e.kube.BatchV1().Jobs("shop").Get(e.t.Context(), s.Steps[0].Job, metav1.GetOptions{})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	raw, _ := json.Marshal(map[string]any{"result": map[string]any{"stepDigest": "sha256:" + strings.Repeat("0", 64)}})
+	if _, err := e.kube.CoreV1().Pods("shop").Create(e.t.Context(), &core.Pod{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: "p", Labels: podLabels(job)},
+		Status:     core.PodStatus{ContainerStatuses: []core.ContainerStatus{{Name: "capture-1", State: core.ContainerState{Terminated: &core.ContainerStateTerminated{Message: string(raw)}}}}},
+	}, metav1.CreateOptions{}); err != nil {
+		e.t.Fatal(err)
+	}
+	job.Status.Conditions = []batch.JobCondition{{Type: batch.JobComplete, Status: core.ConditionTrue}}
+	if _, err := e.kube.BatchV1().Jobs("shop").UpdateStatus(e.t.Context(), job, metav1.UpdateOptions{}); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := e.reconcile(); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// A run that fails records whether its subject and its readiness refs were Ready when it failed: why one was not in
+// status.notReadyAtFailure, nothing while all were. A change test retries a capture that failed while they were not.
+func TestAFailedRunRecordsWhetherItsSubjectWasReady(t *testing.T) {
+	for ready, want := range map[string]string{"False": "Database orders is not Ready: condition Ready is False", "True": ""} {
+		t.Run("Ready "+ready, func(t *testing.T) {
+			e := newEnv(t)
+			e.t = t
+			subject := e.reg.subject.DeepCopy()
+			if _, err := e.platform.Resource(databases).Namespace("shop").Create(t.Context(), subject, metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			e.subjectReady("True")
+			for range 3 {
+				if err := e.reconcile(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e.subjectReady(ready)
+			e.failFirstStep()
+			s := e.status()
+			if s.Phase != PhaseFailed || !strings.HasPrefix(s.NotReadyAtFailure, want) || (want == "") != (s.NotReadyAtFailure == "") {
+				t.Fatalf("notReadyAtFailure %q, want %q: %+v", s.NotReadyAtFailure, want, s)
 			}
 		})
 	}

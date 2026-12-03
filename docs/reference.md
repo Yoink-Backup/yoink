@@ -1864,7 +1864,11 @@ a rollout's health check can require a recent pass.
   procedures share changes all of theirs. A newer digest stops the captures and drills of an older one that still run,
   through the normal stop (reason `superseded by digest <digest>`), which releases their copies. A capture or drill
   that failed with a transient class (`Evicted`, `ImageUnavailable`, `SourceUnreachable`) runs once more as
-  `<name>-retry` (a retried capture's drill takes the retry's name), once per change test; each step is bounded by the
+  `<name>-retry` (a retried capture's drill takes the retry's name), once per change test. So does a capture that
+  failed while its subject or a readiness ref was not Ready, whatever its class: a failed Backup records which one and
+  why in `status.notReadyAtFailure`, by the rules of [the subject's readiness](#the-subjects-readiness), and the retry
+  waits until all of them are Ready again (served as the result `subjectNotReady`), for at most the tier's
+  `captureEvery` after the failure; then the change test stays failed and the coordinator logs that it is not retried; each step is bounded by the
   list deadline. Every Restore of External points records `status.procedureDigest` and `status.stepImage` before its
   first step. The leader serves `yoink_procedure_tested{namespace, data_set, procedure, digest, restore, stage, result}`
   (1; `stage` `capture` for a capture, whose `restore` is the Backup's name, or `drill`; result `running`, `succeeded`,
