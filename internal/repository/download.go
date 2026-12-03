@@ -79,9 +79,15 @@ func (d *Download) WriteRange(ctx context.Context, w io.Writer, x *ChunkIndex, r
 	if offset < 0 || length < 0 {
 		return 0, errors.New("a download's range starts and lasts at least at 0")
 	}
-	end := min(offset+length, d.Size)
+	if offset >= d.Size || length == 0 {
+		return 0, nil
+	}
+	end := offset + min(length, d.Size-offset)
 	var written, at int64
 	for _, s := range d.parts {
+		if at >= end {
+			break
+		}
 		from, to := max(offset, at)-at, min(end, at+s.size)-at
 		at += s.size
 		if from >= to {
@@ -115,8 +121,11 @@ func writeFileRange(ctx context.Context, w io.Writer, x *ChunkIndex, f ChunkedFi
 	var pieces []piece
 	var at int64
 	for _, n := range f.Chunks {
+		if at >= to {
+			break
+		}
 		size := x.Chunks[n].Size
-		if at+size > from && at < to {
+		if at+size > from {
 			pieces = append(pieces, piece{n, max(from, at) - at, min(to, at+size) - at})
 		}
 		at += size

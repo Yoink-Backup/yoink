@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"math"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -58,7 +60,7 @@ func TestADownloadReadsARangeOfAFileFromItsChunksOnly(t *testing.T) {
 	reads.Store(0)
 	// a range in the middle that ends past the file's end reads to the end
 	offset := int64(len(dump)) - 3<<19
-	if got := readRange(t, target, x, read, offset, 4<<20); !bytes.Equal(got, dump[offset:]) {
+	if got := readRange(t, target, x, read, offset, math.MaxInt64); !bytes.Equal(got, dump[offset:]) {
 		t.Fatal("the file's tail did not come back")
 	}
 	if reads.Load() >= whole {
@@ -139,6 +141,19 @@ func TestThePointsTarIsItsExpandedFilesAndReadsInRanges(t *testing.T) {
 	for _, cut := range [][2]int64{{0, 100}, {511, 2}, {1000, 3 << 20}, {target.Size - 1500, 1500}, {target.Size - 10, 100}} {
 		if got := readRange(t, target, x, readStored(stored), cut[0], cut[1]); !bytes.Equal(got, whole[cut[0]:min(cut[0]+cut[1], target.Size)]) {
 			t.Fatalf("range %d+%d differs from the whole tar's", cut[0], cut[1])
+		}
+	}
+}
+
+func BenchmarkReadFirstTarBlock(b *testing.B) {
+	x := &ChunkIndex{Files: make([]ChunkedFile, 10000)}
+	for i := range x.Files {
+		x.Files[i] = ChunkedFile{Path: strconv.Itoa(i), Digest: emptyFileDigest}
+	}
+	d := TarDownload(x)
+	for b.Loop() {
+		if n, err := d.WriteRange(b.Context(), io.Discard, x, nil, 0, tarBlock); n != tarBlock || err != nil {
+			b.Fatalf("read %d bytes: %v", n, err)
 		}
 	}
 }

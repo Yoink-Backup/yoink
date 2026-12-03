@@ -1,0 +1,1 @@
+- Recovery point range reads clamp long requests to the remaining bytes and skip archive entries and chunks beyond the requested range.
