@@ -93,6 +93,17 @@ func TestAScopeWarnsAtEightyPercentAndIsExceededAtItsLimit(t *testing.T) {
 	}
 }
 
+func TestWarningAtTheExactByteOfALargeLimit(t *testing.T) {
+	const limit = int64(100000000000000003)
+	const firstWarning = int64(80000000000000003)
+	for used, want := range map[int64]string{firstWarning - 1: quota.Ok, firstWarning: quota.Warning} {
+		r := quota.Resolve([]quota.Quota{{Level: quota.Cluster, LimitBytes: limit}}, []quota.Usage{set("shop", "orders", used)})
+		if got := r.Scopes[0].State; got != want {
+			t.Errorf("%d of %d: %s, want %s", used, limit, got, want)
+		}
+	}
+}
+
 // An exceeded quota refuses nothing by default. Only one whose enforcement is Refuse refuses the captures of the data
 // sets in its scope, and the enrollment of new data sets there; a data set's own quota refuses only its own captures.
 func TestOnlyAnExceededRefuseQuotaRefuses(t *testing.T) {

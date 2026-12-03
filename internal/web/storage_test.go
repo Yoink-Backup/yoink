@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -45,6 +46,26 @@ func TestAQuotaNamedAfterItsLevelIsNamedOnce(t *testing.T) {
 	}
 	if got := newQuotaBar(statusview.StorageQuota{Level: "Namespace", Name: "shop"}, "shop").Title; got != "Namespace quota shop" {
 		t.Errorf("a namespace's quota: %q", got)
+	}
+}
+
+func TestQuotaBarShowsTheExactWholePercentage(t *testing.T) {
+	for _, tt := range []struct {
+		used, limit int64
+		percent     int
+		share       string
+	}{
+		{29, 100, 29, "29 %"},
+		{299, 1000, 29, "29 %"},
+		{math.MaxInt64 - 1, math.MaxInt64, 99, "99 %"},
+		{math.MaxInt64, 1, 100, "922337203685477580700 %"},
+		{1, 0, 100, "100 %"},
+		{0, 0, 0, "0 %"},
+	} {
+		b := newQuotaBar(quotaOf("DataSet", "", tt.used, tt.limit, "Ok"), "shop")
+		if b.Percent != tt.percent || b.Share != tt.share {
+			t.Errorf("%d of %d: meter %d, label %q", tt.used, tt.limit, b.Percent, b.Share)
+		}
 	}
 }
 
