@@ -1664,6 +1664,38 @@ spec:
             return differences
 
 
+        def owners(metadata: dict[str, Any]) -> dict[str, dict[str, Any]]:
+            """Kubernetes identifies owners by UID. Both optional flags default to false."""
+            return {
+                owner["uid"]: {key: value for key, value in owner.items() if key not in {"controller", "blockOwnerDeletion"} or value}
+                for owner in metadata.get("ownerReferences") or []
+            }
+
+
+        def live_owner_uids(api: API, item: Item, live: dict[str, Any], planned: dict[str, Item], uids: dict[str, str]) -> dict[str, str]:
+            """Resolve an already-attached owner that comes later in the restore plan, such as a package revision owning a CRD."""
+            attached = {ref["uid"] for ref in live["metadata"].get("ownerReferences") or []}
+            resolved = {}
+            for ref in item.obj["metadata"].get("ownerReferences") or []:
+                uid = ref["uid"]
+                if uid in uids:
+                    resolved[uid] = uids[uid]
+                    continue
+                if not attached or uid not in planned:
+                    continue
+                owner = planned[uid]
+                try:
+                    target = api.get(owner.res.path(owner.namespace, owner.name))
+                except APIError as e:
+                    if e.status == NOT_FOUND:
+                        continue
+                    raise
+                target_uid = target["metadata"]["uid"]
+                if target_uid in attached:
+                    resolved[uid] = target_uid
+            return resolved
+
+
         def verify(
             api: API, items: list[Item], report: dict[str, Any], guards: Guards, *, expect_cold: bool = False, stamp_check: bool = False
         ) -> list[str]:
@@ -1676,12 +1708,16 @@ spec:
             pending = created | existing
             problems = list(report.get("failed") or {})
             uids: dict[str, str] = {}
-            for _, item in plan(items, []):
+            order = plan(items, [])
+            planned = {item.uid: item for _, item in order if item.uid and item.ref in pending}
+            for _, item in order:
                 if item.ref not in pending:
                     continue
                 pending.remove(item.ref)
                 try:
                     live = api.get(item.res.path(item.namespace, item.name))
+                    if item.ref in created:
+                        owner_uids = live_owner_uids(api, item, live, planned, uids)
                 except APIError as e:
                     problems.append(f"{item.ref}: {e.status}")
                     continue
@@ -1693,7 +1729,7 @@ spec:
                     continue
                 if stamp_check:
                     problems.extend(stamp_problems(item, live, guards))
-                expected = prepared(item, uids, guards)
+                expected = prepared(item, owner_uids, guards)
                 problems.extend(f"{item.ref}: {key} differs" for key in differing_fields(item.res.key, live, expected))
                 meta, live_meta = expected["metadata"], live["metadata"]
                 problems.extend(
@@ -1701,7 +1737,7 @@ spec:
                     for p in ("labels", "annotations")
                     if not contains(live_meta.get(p) or {}, meta.get(p) or {})
                 )
-                if not contains(live_meta.get("ownerReferences") or [], meta.get("ownerReferences") or []):
+                if owners(live_meta) != owners(meta):
                     problems.append(f"{item.ref}: ownerReferences differ")
             problems.extend(f"{ref}: reported by restore but absent from the verification plan" for ref in sorted(pending))
             return problems
@@ -2030,6 +2066,7 @@ spec:
                 "failed": dict(selection.failed),
             }
             order = plan(selection.items, namespaces, selection.refs)
+            planned = {item.uid: item for _, item in order if item.uid}
             uids: dict[str, str] = {}
             for _, item in order:
                 path = item.res.path(item.namespace, item.name)
@@ -2040,9 +2077,8 @@ spec:
                         report["failed"][item.ref] = f"{e.status} {e.reason}"
                         continue
                     live = None
-                body = prepared(item, uids, guards)
                 if live is None:
-                    outcome, created = create(api, item, body)
+                    outcome, created = create(api, item, prepared(item, uids, guards))
                     if created is not None and item.uid:
                         uids[item.uid] = created["metadata"]["uid"]
                     if outcome == "created":
@@ -2055,16 +2091,13 @@ spec:
                 if (live["metadata"].get("labels") or {}).get(label) != run_id:
                     report["foreign"].append(item.ref)
                     continue
-                if same_content(item.res.key, live, body):
-                    report["unchanged"].append(item.ref)
-                    continue
-                body["metadata"]["resourceVersion"] = live["metadata"].get("resourceVersion")
                 try:
-                    api.request("PUT", path, body)
+                    body = prepared(item, live_owner_uids(api, item, live, planned, uids), guards)
+                    changed = update_restored(api, path, item.res.key, live, body)
                 except APIError as e:
                     report["failed"][item.ref] = f"{e.status} {e.reason}"
                     continue
-                report["updated"].append(item.ref)
+                report["updated" if changed else "unchanged"].append(item.ref)
             gone = obsolete(api, index, namespaces, guards.stamp, order, selection)
             for item in sorted(gone, key=base_phase, reverse=True):
                 try:
@@ -2084,6 +2117,21 @@ spec:
                 report["deleted"].append(item.ref)
             report["counts"] = {k: len(report[k]) for k in ("created", "updated", "unchanged", "deleted", "foreign", "failed")}
             return report
+
+
+        def update_restored(api: API, path: str, resource: str, live: dict[str, Any], body: dict[str, Any]) -> bool:
+            """Replace changed content, or patch just the ownership when other fields already match."""
+            metadata = body["metadata"]
+            version = live["metadata"]["resourceVersion"]
+            if same_content(resource, live, body):
+                if owners(live["metadata"]) == owners(metadata):
+                    return False
+                patch = {"metadata": {"ownerReferences": metadata.get("ownerReferences"), "resourceVersion": version}}
+                api.request("PATCH", path, patch, "application/merge-patch+json")
+            else:
+                metadata["resourceVersion"] = version
+                api.request("PUT", path, body)
+            return True
 
 
         def same_content(resource: str, live: dict[str, Any], body: dict[str, Any]) -> bool:

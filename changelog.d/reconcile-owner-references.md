@@ -1,0 +1,1 @@
+- Repair changed owner references on run-owned Kubernetes objects during cluster-state reconciliation using the owners’ target UIDs.
