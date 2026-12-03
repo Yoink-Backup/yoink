@@ -170,8 +170,9 @@ procedureCatalog:
                         "POST" if body is not None else "GET", path, "the state list or a state version", body=body, limit=limit
                     )[1]
 
-                def states(self, project: str) -> list[StateEntry]:
-                    out: list[StateEntry] = []
+                def listed(self, project: str) -> list[dict[str, Any]]:
+                    """Every state the project lists, with its latest version or none."""
+                    out: list[dict[str, Any]] = []
                     after: str | None = None
                     while True:
                         body = json.dumps({"query": STATE_LIST_QUERY, "variables": {"project": project, "after": after}}).encode()
@@ -180,11 +181,14 @@ procedureCatalog:
                         if answer.get("errors") or listed is None:
                             raise SystemExit(f"GitLab lists no states of project {project} for this token")
                         ts = listed["terraformStates"]
-                        # a state without a version holds nothing yet
-                        out += [StateEntry(n["name"], n["latestVersion"]["serial"]) for n in ts["nodes"] if n.get("latestVersion")]
+                        out += ts["nodes"]
                         if not ts["pageInfo"]["hasNextPage"]:
                             return out
                         after = ts["pageInfo"]["endCursor"]
+
+                def states(self, project: str) -> list[StateEntry]:
+                    # a state without a version holds nothing yet
+                    return [StateEntry(n["name"], n["latestVersion"]["serial"]) for n in self.listed(project) if n.get("latestVersion")]
 
                 def state(self, project: str, entry: StateEntry) -> bytes:
                     """The exact serial whose bytes are indexed."""
@@ -487,6 +491,19 @@ procedureCatalog:
                 return written, skips
 
 
+            def empty(target: Project, baseline: list[str]) -> None:
+                """Fail, naming each, when the project lists a state beyond the baseline (what the target's own deploy made) and
+                those another data set keeps: an into's check that it writes into an empty project. A state without a version
+                counts, since it exists."""
+                gitlab, project = live_gitlab(target.url, target.token), target.path
+                skip = excluded(target.exclude)
+                extra = sorted({n["name"] for n in gitlab.listed(project)} - set(baseline))
+                extra = [name for name in extra if not skip(name)]
+                if extra:
+                    raise SystemExit(f"the project is not empty: it holds {len(extra)} states beyond its baseline: {', '.join(extra)}")
+                print(f"the project holds no state beyond its baseline ({len(baseline)})", file=sys.stderr)
+
+
             def write_outputs(pushed: list[str], skipped: list[str], outputs: Path | None, stdout: IO[bytes]) -> None:
                 """The push's outputs, which the Restore records (status.checked), as files or one JSON object."""
                 values = {"pushed": len(pushed), "skipped": len(skipped), "pushedStates": pushed, "skippedStates": skipped}
@@ -532,13 +549,15 @@ procedureCatalog:
                 capture_command = commands.add_parser("capture")
                 push_command = commands.add_parser("push")
                 verify_live_command = commands.add_parser("verify-live")
-                for command in (capture_command, push_command, verify_live_command):
+                empty_command = commands.add_parser("empty")
+                for command in (capture_command, push_command, verify_live_command, empty_command):
                     command.add_argument("--url", required=True)
                     command.add_argument("--project", required=True)
                     command.add_argument("--exclude")
                 push_command.add_argument("--outputs", type=Path, help="directory for the outputs instead of standard output")
                 push_command.add_argument("--scratch", help="directory for the temporary state file")
                 verify_live_command.add_argument("--pushed", type=Path, help="push's pushed-states")
+                empty_command.add_argument("--baseline", nargs="*", default=[], metavar="STATE", help="the states the project may hold")
                 commands.add_parser("load-sql").add_argument("--scratch", help="directory for the temporary state file")
                 commands.add_parser("verify-sql")
                 args = parser.parse_args(argv)
@@ -549,6 +568,8 @@ procedureCatalog:
                     write_outputs(*push(Project(args.url, args.project, args.exclude, token), stdin, args.scratch), args.outputs, stdout)
                 elif args.command == "verify-live":
                     verify_live(Project(args.url, args.project, args.exclude, token), stdin, args.pushed)
+                elif args.command == "empty":
+                    empty(Project(args.url, args.project, args.exclude, token), args.baseline)
                 elif args.command == "load-sql":
                     load_sql(stdin, stdout, args.scratch)
                 else:

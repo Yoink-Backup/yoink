@@ -29,12 +29,14 @@ that file when it finishes. Verification reads the states one at a time and keep
 
 ## Restore into the live project
 
-Both subcommands read a point's `states` archive from standard input, take `capture`'s `--url`, `--project` and
-`--exclude`, and a `GITLAB_TOKEN` that may change the project's states (capture's stays `read_api`):
+All three take `capture`'s `--url`, `--project` and `--exclude` and a `GITLAB_TOKEN`; `push` and `verify-live` read a
+point's `states` archive from standard input, and `push` needs a token that may change the project's states (capture's
+stays `read_api`):
 
 | Subcommand | What it does |
 | --- | --- |
 | `push [--outputs <directory>] [--scratch <directory>]` | reads each state's live version, locks every state it writes through GitLab's state lock, printing the lock IDs to standard error for a force-unlock after a killed step, and pushes the point's bytes as captured: a state the project lacks or holds at a lower serial of the same lineage. It skips one the project holds at a higher serial (the higher serial wins) or at the same serial with the same bytes, and fails before it writes anything on the same serial with other bytes, another lineage or another's lock, naming every such state. It unlocks every lock at the end and writes `pushed` and `skipped`, the counts, and `pushed-states` and `skipped-states`, JSON lists of names, into the outputs directory, or one JSON object to standard output |
+| `empty [--baseline <state>...]` | fails, naming every such state, when the project lists a state beyond the baseline (the states the target's own deploy made, none by default) and the excluded ones, also one that holds no version yet; it reads and writes no state, so it needs only `read_api` |
 | `verify-live [--pushed <file>]` | fails, naming every such state, unless the project holds each of the point's states with its SHA-256, or at a higher serial of the same lineage; a state that `--pushed` (push's `pushed-states`) names must hold the point's SHA-256 |
 
 ## Install

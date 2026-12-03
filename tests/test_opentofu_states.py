@@ -523,3 +523,40 @@ def test_a_gitlab_error_names_the_state_and_status(live: LiveGitLab) -> None:
     live.failing = {"broken"}
     with pytest.raises(SystemExit, match="GitLab answered 500 to the push of state broken"):
         run(live, "push", point({"broken": tfstate("b", 1)}))
+
+
+def empty(g: GitLab, *extra: str) -> str:
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        states.main(
+            ["empty", "--url", g.url, "--project", "group/project", *extra],
+            stdin=io.BytesIO(),
+            stdout=io.BytesIO(),
+            environ={"GITLAB_TOKEN": TOKEN},
+        )
+    return err.getvalue()
+
+
+@pytest.mark.parametrize("gitlab", [["network", "prod/cluster"]], indirect=True)
+def test_empty_passes_a_project_that_holds_only_its_baseline_and_excluded_states(gitlab: GitLab) -> None:
+    """An into's first step: the target project holds no state beyond the baseline, what its own deploy made; the
+    states another data set keeps (--exclude) are not this one's to judge."""
+    err = empty(gitlab, "--exclude", "prod/.*", "--baseline", "network", "empty")
+    assert "holds no state beyond its baseline" in err
+    assert all(seen.startswith("POST /api/graphql") for seen in gitlab.seen)
+
+
+@pytest.mark.parametrize("gitlab", [["network", "prod/cluster"]], indirect=True)
+def test_empty_names_every_state_beyond_the_baseline_and_fails(gitlab: GitLab) -> None:
+    """Every listed state counts, also one that holds no version yet (it exists, and a push would lock it); each is
+    named, and the step fails before anything is written."""
+    with pytest.raises(SystemExit, match="holds 2 states beyond its baseline") as failed:
+        empty(gitlab, "--baseline", "network")
+    assert "prod/cluster" in str(failed.value)
+    assert "empty" in str(failed.value)
+    with pytest.raises(SystemExit, match="holds 3 states"):
+        empty(gitlab, "--baseline")
+    with pytest.raises(SystemExit, match="GITLAB_TOKEN"):
+        states.main(
+            ["empty", "--url", gitlab.url, "--project", "group/project"], stdin=io.BytesIO(), stdout=io.BytesIO(), environ={}
+        )
