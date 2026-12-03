@@ -405,3 +405,59 @@ func TestAFleetServesEachClustersReadingMCPTools(t *testing.T) {
 		t.Fatalf("alice's read through the fleet: %v", refused)
 	}
 }
+
+func TestConsoleResumesFileDownload(t *testing.T) {
+	a := newArchiveAPI()
+	h := testConsole(t, a.serve, false, "")
+	file := a.files["/point/dump"]
+	tag := strconv.Quote(a.digest["/point/dump"])
+	for _, tt := range []struct {
+		span, validator, token string
+		code                   int
+		contentRange, body     string
+	}{
+		{"bytes=19-39", tag, "dora", 206, "bytes 19-39/70", file[19:40]},
+		{"bytes=65-", "", "dora", 206, "bytes 65-69/70", file[65:]},
+		{"bytes=-4", "", "dora", 206, "bytes 66-69/70", file[66:]},
+		{"bytes=66-99999999999999999999999", "", "dora", 206, "bytes 66-69/70", file[66:]},
+		{"bytes=1-2,4-5", "", "dora", 200, "", file},
+		{"bytes=70-", "", "dora", 416, "bytes */70", ""},
+		{"bytes=70-", "", "alice", 403, "", ""},
+		{"bytes=19-", `"old"`, "dora", 200, "", file},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/clusters/cell/namespaces/shop/datasets/orders/points/20261202t210139z/download?path=/point/dump", nil)
+		req.Header.Set("Authorization", "Bearer "+tt.token)
+		req.Header.Set("Range", tt.span)
+		req.Header.Set("If-Range", tt.validator)
+		before := len(a.asked)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != tt.code || w.Header().Get("Content-Range") != tt.contentRange || tt.body != "" && w.Body.String() != tt.body {
+			t.Errorf("%s for %s: HTTP %d, Content-Range %q, body %q", tt.span, tt.token, w.Code, w.Header().Get("Content-Range"), w.Body.String())
+		}
+		if tt.span == "bytes=-4" {
+			reads := a.asked[before:]
+			if len(reads) != 2 || !strings.Contains(reads[0], "length=1&") ||
+				!strings.Contains(reads[1], "length=4&offset=66&") {
+				t.Errorf("suffix download read beyond its metadata probe and four-byte tail: %v", reads)
+			}
+		}
+		if w.Code < 300 && (w.Header().Get("Accept-Ranges") != "bytes" || w.Header().Get("ETag") != tag) {
+			t.Errorf("missing resume headers: %v", w.Header())
+		}
+	}
+}
+
+func TestConsoleResumeChecksFileIdentity(t *testing.T) {
+	a := newArchiveAPI()
+	a.laterHeaders = http.Header{"Yoink-Digest": {"sha256:different"}}
+	h := testConsole(t, a.serve, false, "")
+	req := httptest.NewRequest(http.MethodGet, "/clusters/cell/namespaces/shop/datasets/orders/points/20261202t210139z/download?path=/point/dump", nil)
+	req.Header.Set("Authorization", "Bearer dora")
+	req.Header.Set("Range", "bytes=-4")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusBadGateway || w.Header().Get("Content-Range") != "" {
+		t.Fatalf("resume after the archive changed the file digest: %d %v", w.Code, w.Header())
+	}
+}

@@ -1,0 +1,1 @@
+- The console can resume an interrupted recovery point file download from the requested byte.

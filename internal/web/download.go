@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -122,7 +123,16 @@ func servePointDownload(files pointFiles) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest)
 			return
 		}
-		first, err := files.read(r.Context(), token, namespace, name, run, archive.PointDownloadOptions{Path: file, Length: downloadRange})
+		read := func(offset, length int64) (*http.Response, error) {
+			return files.read(r.Context(), token, namespace, name, run, archive.PointDownloadOptions{Path: file, Offset: offset, Length: length})
+		}
+		header := r.Header.Get("Range")
+		probe := file != "" && header != "" && r.Method == http.MethodGet
+		length := int64(downloadRange)
+		if probe {
+			length = 1 // Learn the file size and digest through the authorized download.
+		}
+		first, err := read(0, length)
 		var refused *downloadRefused
 		if errors.As(err, &refused) {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -144,13 +154,54 @@ func servePointDownload(files pointFiles) http.HandlerFunc {
 		if file == "" {
 			filename, kind = name+"-"+run+".tar", "application/x-tar"
 		}
-		w.Header().Set("Content-Type", kind)
-		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
-		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
-		next := func(offset int64) (*http.Response, error) {
-			return files.read(r.Context(), token, namespace, name, run, archive.PointDownloadOptions{Path: file, Offset: offset, Length: downloadRange})
+		digest := first.Header.Get("Yoink-Digest")
+		start, end, status := int64(0), size, http.StatusOK
+		if file != "" && fileDigest.MatchString(digest) {
+			tag := strconv.Quote(digest)
+			w.Header().Set("ETag", tag)
+			w.Header().Set("Accept-Ranges", "bytes")
+			if validator := r.Header.Get("If-Range"); probe && (validator == "" || validator == tag) {
+				start, end, status = downloadSpan(header, size)
+			}
 		}
-		if err := streamRanges(w, first, size, first.Header.Get("Yoink-Digest"), next); err != nil {
+		if status == http.StatusRequestedRangeNotSatisfiable {
+			first.Body.Close()
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
+			writeError(w, status)
+			return
+		}
+		next := func(offset int64) (*http.Response, error) {
+			resp, err := read(offset, min(downloadRange, end-offset))
+			if err != nil {
+				return nil, err
+			}
+			rangeSize, err := strconv.ParseInt(resp.Header.Get("Yoink-Size"), 10, 64)
+			if err != nil || rangeSize != size || resp.Header.Get("Yoink-Digest") != digest {
+				resp.Body.Close()
+				return nil, errors.New("the archive API changed the download size or digest between ranges")
+			}
+			return resp, nil
+		}
+		if start > 0 {
+			first.Body.Close()
+			first, err = next(start)
+			if err != nil {
+				writeError(w, http.StatusBadGateway)
+				return
+			}
+		}
+		w.Header().Set("Content-Type", kind)
+		w.Header().Set("Content-Length", strconv.FormatInt(end-start, 10))
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
+		if status == http.StatusPartialContent {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end-1, size))
+			w.WriteHeader(status)
+		}
+		wholeDigest := digest
+		if start != 0 || end != size {
+			wholeDigest = "" // The repository verifies the chunks. A whole-file hash requires every byte.
+		}
+		if err := streamRanges(w, first, start, end, wholeDigest, next); err != nil {
 			// the answer's length tells the browser that the download ended early
 			panic(http.ErrAbortHandler)
 		}
@@ -176,39 +227,63 @@ func (d *digestWriter) Write(p []byte) (int, error) {
 	return d.out.Write(p)
 }
 
-// streamRanges writes size bytes to w, from first and then from the next ranges, each from where the one before
-// ended, and checks the whole against digest (sha256:<hex>) where one is given.
-func streamRanges(w io.Writer, first *http.Response, size int64, digest string, next func(offset int64) (*http.Response, error)) error {
+var fileDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+var singleRange = regexp.MustCompile(`(?i)^bytes=([0-9]*)-([0-9]*)$`)
+
+// downloadSpan returns the half-open interval for a single byte range. Unsupported
+// range sets and malformed ranges receive the ordinary complete representation.
+func downloadSpan(header string, size int64) (start, end int64, status int) {
+	m := singleRange.FindStringSubmatch(header)
+	if m == nil || m[1] == "" && m[2] == "" {
+		return 0, size, http.StatusOK
+	}
+	// The regexp accepts only decimal digits. ParseInt saturates overflow at MaxInt64.
+	if m[1] == "" {
+		suffix, _ := strconv.ParseInt(m[2], 10, 64)
+		start = size - min(suffix, size)
+	} else {
+		start, _ = strconv.ParseInt(m[1], 10, 64)
+	}
+	end = size
+	if m[1] != "" && m[2] != "" {
+		last, _ := strconv.ParseInt(m[2], 10, 64)
+		if last < start {
+			return 0, size, http.StatusOK
+		}
+		end = min(last, size-1) + 1
+	}
+	if start >= end {
+		return 0, 0, http.StatusRequestedRangeNotSatisfiable
+	}
+	return start, end, http.StatusPartialContent
+}
+
+// streamRanges streams [offset,end), checking the whole-file digest when supplied.
+func streamRanges(w io.Writer, first *http.Response, offset, end int64, digest string, next func(offset int64) (*http.Response, error)) error {
 	if digest != "" {
-		w = &digestWriter{out: w, whole: sha256.New(), want: digest, remaining: size}
-		if size == 0 {
+		w = &digestWriter{out: w, whole: sha256.New(), want: digest, remaining: end - offset}
+		if end == offset {
 			first.Body.Close()
 			_, err := w.Write(nil)
 			return err
 		}
 	}
 	resp := first
-	var offset int64
 	for {
-		n, err := io.Copy(w, io.LimitReader(resp.Body, size-offset))
+		n, err := io.Copy(w, io.LimitReader(resp.Body, end-offset))
 		resp.Body.Close()
 		if err != nil {
 			return err
 		}
 		offset += n
-		if offset >= size {
+		if offset >= end {
 			break
 		}
 		if n == 0 {
-			return fmt.Errorf("the archive API answered no byte at %d of %d", offset, size)
+			return fmt.Errorf("the archive API answered no byte at %d of %d", offset, end)
 		}
 		if resp, err = next(offset); err != nil {
 			return err
-		}
-		rangeSize, err := strconv.ParseInt(resp.Header.Get("Yoink-Size"), 10, 64)
-		if err != nil || rangeSize != size || resp.Header.Get("Yoink-Digest") != digest {
-			resp.Body.Close()
-			return errors.New("the archive API changed the download size or digest between ranges")
 		}
 	}
 	return nil
