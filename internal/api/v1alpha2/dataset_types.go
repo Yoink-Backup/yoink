@@ -94,7 +94,7 @@ type DataSetSpec struct {
 	// +optional
 	SubjectRef SubjectReference `json:"subjectRef,omitzero"`
 	// The workloads that serve this data set's store, which a switchover target's restore hold admits while it holds
-	// their namespace, so that a Restore into finds the store serving: each carries the label
+	// their namespace, so that a Restore into finds the store serving: each one's pod template carries the label
 	// yoink-backup.org/store-server with this data set's name, and the hold lists it (the chart's
 	// switchover.holdStoreServers). Every other workload of a held namespace stays held.
 	// +kubebuilder:validation:MaxItems=16

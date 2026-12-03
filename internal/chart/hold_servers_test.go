@@ -74,11 +74,16 @@ func TestAHeldNamespaceAdmitsOnlyItsDeclaredStoreServers(t *testing.T) {
 	}
 	pod := object{"containers": []any{object{"name": "c", "image": "registry.example.com/app@sha256:" + strings.Repeat("1", 64)}}}
 	build := func(kind, name, store string, owner object) *unstructured.Unstructured {
+		// the label is on the pod template (a workload) or on the Pod itself, as every chart can set it; a workload's
+		// own metadata carries only what its chart gives it
 		labels := object{"app": name}
 		if store != "" {
 			labels[label] = store
 		}
-		meta := object{"name": name, "namespace": "shop", "labels": labels}
+		meta := object{"name": name, "namespace": "shop", "labels": object{"app": name}}
+		if kind == "Pod" {
+			meta["labels"] = labels
+		}
 		if owner != nil {
 			meta["ownerReferences"] = []any{owner}
 		}
