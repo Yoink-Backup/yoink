@@ -487,3 +487,22 @@ func TestConsoleDownloadHEADReadsOnlyMetadataProbe(t *testing.T) {
 		}
 	}
 }
+
+func TestConsoleResumeReportsArchiveRefusalBeforeStreaming(t *testing.T) {
+	a := newArchiveAPI()
+	h := testConsole(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("offset") == "66" {
+			http.Error(w, "download permission revoked", http.StatusForbidden)
+			return
+		}
+		a.serve(w, r)
+	}, false, "")
+	req := httptest.NewRequest(http.MethodGet, "/clusters/cell/namespaces/shop/datasets/orders/points/20261202t210139z/download?path=/point/dump", nil)
+	req.Header.Set("Authorization", "Bearer dora")
+	req.Header.Set("Range", "bytes=-4")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden || w.Body.String() != "download permission revoked\n" || w.Header().Get("ETag") != "" || w.Header().Get("Accept-Ranges") != "" {
+		t.Fatalf("refused resume: HTTP %d, headers %v, body %q", w.Code, w.Header(), w.Body.String())
+	}
+}
