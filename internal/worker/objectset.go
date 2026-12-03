@@ -1,7 +1,6 @@
 package worker
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,6 +22,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/store"
+	"github.com/Yoink-Backup/yoink/internal/strictjson"
 )
 
 // An object set is a capture artifact of type versionedObjectSet: instead of copying an object store's bytes onto the
@@ -78,9 +78,7 @@ func readInventory(root *os.Root, rel string) ([]inventoryObject, error) {
 	var doc struct {
 		Objects *[]inventoryObject `json:"objects"`
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&doc); err != nil {
+	if err := strictjson.Decode(raw, &doc); err != nil {
 		return nil, fmt.Errorf("the inventory: %w", err)
 	}
 	if doc.Objects == nil {

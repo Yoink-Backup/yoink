@@ -122,7 +122,7 @@ func ChosenKeys(path string, objects []repository.BucketObject) ([]bool, error) 
 	if len(raw) > maxKeysFrom {
 		return nil, wrong(errors.New("the file is too large"))
 	}
-	if err := json.Unmarshal(raw, &file); err != nil {
+	if err := json.Unmarshal(raw, &file); err != nil || file.Keys == nil {
 		return nil, wrong(errors.New(`the file is no {"keys": [...]}`))
 	}
 	position := make(map[string]int, len(objects))

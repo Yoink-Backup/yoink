@@ -18,6 +18,9 @@ import (
 func writeKeys(t *testing.T, keys ...string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "keys.json")
+	if keys == nil {
+		keys = []string{}
+	}
 	raw, _ := json.Marshal(map[string]any{"keys": keys})
 	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		t.Fatal(err)
@@ -90,6 +93,35 @@ func TestAMaterializeRefusesAChoiceOfKeysItCannotWrite(t *testing.T) {
 	if _, err := m.job.Materialize(context.Background(), worker.MaterializeInput{Point: m.point, Artifact: "blobs", Indexes: m.out, Target: m.target(),
 		KeysFrom: writeKeys(t, "a.bin"), Sample: &worker.DefaultSample}); err == nil {
 		t.Error("a step both sampled and chose its keys")
+	}
+}
+
+func TestMaterializeRequiresAnExplicitKeyList(t *testing.T) {
+	m := fetchObjectSet(t, map[string]string{"a.bin": "alpha"})
+	for _, tc := range []struct {
+		name, document string
+		valid          bool
+	}{
+		{"missing list", `{}`, false},
+		{"misspelled list", `{"key":["a.bin"]}`, false},
+		{"null document", `null`, false},
+		{"null list", `{"keys":null}`, false},
+		{"empty list", `{"keys":[]}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "selection.json")
+			if err := os.WriteFile(file, []byte(tc.document), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			done, err := m.job.Materialize(t.Context(), worker.MaterializeInput{Point: m.point, Artifact: "blobs", Indexes: m.out, Dir: t.TempDir(), KeysFrom: file})
+			if tc.valid {
+				if err != nil || done.Verified != 1 || done.Written != 0 {
+					t.Fatalf("explicit empty selection: %+v, %v", done, err)
+				}
+			} else if failure.ClassOf(err) != failure.InvalidDeclaration {
+				t.Fatalf("invalid selection: %+v, %v", done, err)
+			}
+		})
 	}
 }
 

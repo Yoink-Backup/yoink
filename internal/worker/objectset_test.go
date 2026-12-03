@@ -307,13 +307,15 @@ func TestASealRefusesAnInventoryItsSourceContradicts(t *testing.T) {
 
 func TestASealRefusesAnInvalidInventory(t *testing.T) {
 	for name, raw := range map[string]string{
-		"duplicate key": `{"objects":[{"key":"a","versionId":"v1","size":1},{"key":"a","versionId":"v2","size":1}]}`,
-		"no version":    `{"objects":[{"key":"a","size":1}]}`,
-		"empty key":     `{"objects":[{"key":"","versionId":"v1","size":1}]}`,
-		"negative size": `{"objects":[{"key":"a","versionId":"v1","size":-1}]}`,
-		"bad sha256":    `{"objects":[{"key":"a","versionId":"v1","size":1,"sha256":"xyz"}]}`,
-		"unknown field": `{"objects":[{"key":"a","versionId":"v1","size":1,"etag":"x"}]}`,
-		"no objects":    `{}`,
+		"duplicate key":            `{"objects":[{"key":"a","versionId":"v1","size":1},{"key":"a","versionId":"v2","size":1}]}`,
+		"no version":               `{"objects":[{"key":"a","size":1}]}`,
+		"empty key":                `{"objects":[{"key":"","versionId":"v1","size":1}]}`,
+		"negative size":            `{"objects":[{"key":"a","versionId":"v1","size":-1}]}`,
+		"bad sha256":               `{"objects":[{"key":"a","versionId":"v1","size":1,"sha256":"xyz"}]}`,
+		"unknown field":            `{"objects":[{"key":"a","versionId":"v1","size":1,"etag":"x"}]}`,
+		"no objects":               `{}`,
+		"concatenated inventories": `{"objects":[]} {"objects":[{"key":"a","versionId":"v1","size":1}]}`,
+		"unfinished append":        `{"objects":[]} {`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newObjectSetSeal(t)
