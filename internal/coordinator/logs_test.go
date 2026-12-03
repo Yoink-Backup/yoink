@@ -3,6 +3,7 @@ package coordinator
 import (
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -65,6 +66,43 @@ func BenchmarkKeptShortLog(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		_, _, _ = keptLog(strings.NewReader(line), archive.MaxLog)
+	}
+}
+
+type fragmentedLogReader struct {
+	*strings.Reader
+	fragment int
+}
+
+func (r fragmentedLogReader) Read(p []byte) (int, error) {
+	return r.Reader.Read(p[:min(len(p), r.fragment)])
+}
+
+func TestKeptLogCutIsIndependentOfReadSize(t *testing.T) {
+	const limit = 257
+	const half = (limit - cutRoom) / 2
+	log := strings.Repeat("0123456789abcdef\n", 300)
+	want := log[:half] + "\n[… " + strconv.Itoa(len(log)-2*half) + " bytes cut …]\n" + log[len(log)-half:]
+	for _, fragment := range []int{1, 13, 128, 4096} {
+		got, original, err := keptLog(fragmentedLogReader{strings.NewReader(log), fragment}, limit)
+		if got != want || original != int64(len(log)) || err != nil {
+			t.Fatalf("fragment %d kept %q from %d bytes, err=%v", fragment, got, original, err)
+		}
+	}
+}
+
+func BenchmarkKeptLongLog(b *testing.B) {
+	log := strings.Repeat("tool output line\n", archive.MaxLog/4)
+	for _, fragment := range []int{128, 32 << 10} {
+		b.Run(strconv.Itoa(fragment), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				_, _, err := keptLog(fragmentedLogReader{strings.NewReader(log), fragment}, archive.MaxLog)
+				if err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }
 

@@ -1,0 +1,1 @@
+- The coordinator archives step logs more efficiently when container output arrives in small fragments.
