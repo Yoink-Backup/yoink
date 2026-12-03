@@ -1,0 +1,1 @@
+- The archive API verifies older recovery points using one shared set of part counts per data set and repository, reducing the time needed to list older backups.

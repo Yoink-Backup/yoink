@@ -220,10 +220,12 @@ type listing struct {
 
 	mu        sync.Mutex
 	manifests map[string]readManifest
-	// sizes measures the listing's copies; counted are the data sets whose manifests it has counted
-	sizes   *repository.SizeIndex
-	counted map[repository.DataSet]bool
+	// sizes measures each copy. Older manifests share the part counts recorded by their data set at this site.
+	sizes      *repository.SizeIndex
+	partCounts map[repository.DataSet]referenceCounts
 }
+
+type referenceCounts func() (map[string]int, error)
 
 type readManifest struct {
 	raw []byte
@@ -274,13 +276,10 @@ func (l *listing) counts(ctx context.Context, d repository.DataSet) (map[string]
 // leave out every object another point shares. A manifest that cannot be read leaves the data set's unique bytes
 // unknown.
 func (l *listing) count(ctx context.Context, d repository.DataSet) {
-	l.mu.Lock()
-	done := l.counted[d]
-	l.counted[d] = true
-	l.mu.Unlock()
-	if done {
+	if _, counted := l.partCounts[d]; counted {
 		return
 	}
+	l.partCounts[d] = sync.OnceValues(func() (map[string]int, error) { return l.counts(ctx, d) })
 	runs := l.backups[d]
 	manifests := make([]*repository.Manifest, len(runs))
 	var wg sync.WaitGroup
@@ -346,7 +345,7 @@ func (p *Points) scan(ctx context.Context, prefix string, want func(repository.B
 				l.stored[o.Key] = o
 			}
 		}
-		l.sizes, l.counted = repository.NewSizeIndex(l.objects, l.stored), map[repository.DataSet]bool{}
+		l.sizes, l.partCounts = repository.NewSizeIndex(l.objects, l.stored), map[repository.DataSet]referenceCounts{}
 		listings[i] = l
 		for d, backups := range l.backups {
 			for _, b := range backups {
@@ -422,7 +421,7 @@ func (p *Points) read(ctx context.Context, listings []*listing, copies []reposit
 		c := PointCopy{Site: l.repo.Site, Bucket: l.repo.Bucket, State: repository.CopyUnverified}
 		data, m, err := l.manifest(ctx, b)
 		if err == nil {
-			c.State, _ = repository.CopyState(m, b.Dir, l.objects, l.stored, func() (map[string]int, error) { return l.counts(ctx, b.DataSet) })
+			c.State, _ = repository.CopyState(m, b.Dir, l.objects, l.stored, l.partCounts[b.DataSet])
 			if manifest == nil {
 				facts, manifest, raw, dir = l, m, data, b.Dir
 			}
