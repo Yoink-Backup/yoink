@@ -127,13 +127,13 @@ func TestAPointsStatesRestoreIntoTheUpstreamImages(t *testing.T) {
 	// the steps and the recovery service's server as the coordinator runs them: the platform's security context
 	p := containertest.New(t)
 	scripts := map[string]string{}
-	for _, command := range []string{"load-sql", "verify-sql"} {
-		out, err := p.Run(replay.Container{Image: python, Network: "none", Entrypoint: "python3", Args: []string{"/procedure/tofu_states.py", command},
+	for _, args := range [][]string{{"load-sql", "--scratch", "/work"}, {"verify-sql"}} {
+		out, err := p.Run(replay.Container{Image: python, Network: "none", Entrypoint: "python3", Args: append([]string{"/procedure/tofu_states.py"}, args...), Tmpfs: []string{"/work"},
 			Mounts: []replay.Mount{{Source: script, Target: "/procedure/tofu_states.py", ReadOnly: true}}}, point)
 		if err != nil {
 			t.Fatal(err)
 		}
-		scripts[command] = out
+		scripts[args[0]] = out
 	}
 	name := p.Start(replay.Container{Image: postgres, Network: "none", Tmpfs: []string{"/var/lib/postgresql/data", "/var/run/postgresql", "/tmp"},
 		Secrets: map[string]string{"POSTGRES_PASSWORD": "test", "PGDATA": "/var/lib/postgresql/data/pgdata"}})
