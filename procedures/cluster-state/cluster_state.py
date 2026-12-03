@@ -2046,6 +2046,14 @@ def update_restored(api: API, path: str, resource: str, live: dict[str, Any], bo
         patch = {"metadata": {"ownerReferences": metadata.get("ownerReferences"), "resourceVersion": version}}
         api.request("PATCH", path, patch, "application/merge-patch+json")
     else:
+        if resource == "core/persistentvolumeclaims":
+            # A new claim binds on its target. A replacement must retain the binding the target assigned.
+            if "volumeName" in live["spec"]:
+                body["spec"]["volumeName"] = live["spec"]["volumeName"]
+            annotations = live["metadata"].get("annotations") or {}
+            for key in PVC_BINDING:
+                if key in annotations:
+                    metadata.setdefault("annotations", {})[key] = annotations[key]
         metadata["resourceVersion"] = version
         api.request("PUT", path, body)
     return True

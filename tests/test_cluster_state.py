@@ -55,6 +55,7 @@ RESOURCES = [
     ("", "v1", "events", "Event", True, []),
     ("", "v1", "endpoints", "Endpoints", True, []),
     ("", "v1", "persistentvolumes", "PersistentVolume", False, []),
+    ("", "v1", "persistentvolumeclaims", "PersistentVolumeClaim", True, []),
     ("apps", "v1", "deployments", "Deployment", True, []),
     ("apps", "v1", "replicasets", "ReplicaSet", True, []),
     ("apiextensions.k8s.io", "v1", "customresourcedefinitions", "CustomResourceDefinition", False, []),
@@ -1777,3 +1778,36 @@ def test_reconcile_repairs_owner_references_using_target_uids(server: tuple[str,
         out = io.BytesIO()
         cs.main(["reconcile", "--server", turl, "--qps", "0", *PAUSE, *stamp], io.BytesIO(point), out, {"KUBE_TOKEN": TOKEN})
         assert json.loads(out.getvalue())["updated"] == []
+
+
+def test_reconcile_resizes_a_claim_without_changing_its_target_volume_binding(server: tuple[str, Store]) -> None:
+    url, source = server
+    seed(source)
+    claim = ("", "persistentvolumeclaims", "app", "storage")
+    node = "volume.kubernetes.io/selected-node"
+    source.add(
+        "",
+        "persistentvolumeclaims",
+        {
+            "metadata": meta("storage", "app", annotations={node: "source-node"}),
+            "spec": {"volumeName": "source-volume", "resources": {"requests": {"storage": "1Gi"}}},
+        },
+    )
+    first = capture(url)
+    source.objects[claim]["spec"]["resources"]["requests"]["storage"] = "2Gi"
+    second = capture(url)
+    stamp = ["--policy-json", json.dumps(doc(stamp={"label": "yoink-backup.org/switchover"})), "--run-id", "claims"]
+    for turl, target in serve(Store(RESOURCES)):
+        assert not restore(turl, first, *stamp)["failed"]
+        live = target.objects[claim]
+        assert "volumeName" not in live["spec"]
+        assert node not in live["metadata"].get("annotations", {})
+        live["spec"]["volumeName"] = "target-volume"
+        live["metadata"]["annotations"] = {node: "target-node", "pv.kubernetes.io/bind-completed": "yes"}
+        out = io.BytesIO()
+        cs.main(["reconcile", "--server", turl, "--qps", "0", *PAUSE, *stamp], io.BytesIO(second), out, {"KUBE_TOKEN": TOKEN})
+        assert json.loads(out.getvalue())["updated"] == ["core/persistentvolumeclaims app/storage"]
+        updated = target.objects[claim]
+        assert updated["spec"]["resources"]["requests"]["storage"] == "2Gi"
+        assert updated["spec"].get("volumeName") == "target-volume"
+        assert updated["metadata"]["annotations"] == live["metadata"]["annotations"]
