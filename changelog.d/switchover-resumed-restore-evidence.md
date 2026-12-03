@@ -1,0 +1,1 @@
+- A resumed switchover data step reports the recovery point pinned by each existing Restore and looks up a point only for a Restore it still needs to create.

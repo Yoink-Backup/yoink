@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -37,6 +38,8 @@ const importLasts = api.MaxImportFor - time.Hour
 // dataPair is one pair of a data step: the source's data set, the target's, and the point restored.
 type dataPair struct {
 	from, to, point string
+	request         *unstructured.Unstructured
+	existing        bool
 }
 
 // dataStep restores each selected pair of spec.data.map from the source's point into the target's store, via the
@@ -74,11 +77,11 @@ func (r *SwitchoverSteps) dataStep(ctx context.Context, e *switchover.Engine, re
 		return err
 	}
 
-	pairs, err := r.dataPairs(ctx, e, s, reader)
+	name := objectName(e.Journal.ID, ref.Step, "")
+	pairs, err := r.dataPairs(ctx, e, ref, s, reader, client, name)
 	if err != nil {
 		return err
 	}
-	name := objectName(e.Journal.ID, ref.Step, "")
 	keys := map[string]any{}
 	listed := make([]any, 0, len(pairs))
 	for _, p := range pairs {
@@ -131,23 +134,16 @@ func (r *SwitchoverSteps) dataStep(ctx context.Context, e *switchover.Engine, re
 		rec.Outputs = map[string]string{}
 	}
 	var failed []string
-	for i, p := range pairs {
-		ns, dataSet, _ := strings.Cut(p.to, "/")
-		restore := objectName(e.Journal.ID, ref.Step, fmt.Sprint(i+1))
-		obj := &unstructured.Unstructured{Object: map[string]any{
-			"apiVersion": api.Group + "/v1alpha2", "kind": "Restore",
-			"metadata": map[string]any{"name": restore, "namespace": ns, "labels": label},
-			"spec": map[string]any{
-				"mode": api.ModeInto, "dataSetRef": map[string]any{"name": dataSet},
-				"import": map[string]any{"name": name, "dataSet": p.from, "point": p.point},
-				"reason": fmt.Sprintf("switchover %s from %s, step %s", e.Journal.ID, plan.Source.Cluster, ref),
-			},
-		}}
-		if _, err := client.Resource(restores).Namespace(ns).Create(ctx, obj, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
-			return fmt.Errorf("the Restore of %s into %s: %w", p.from, p.to, err)
+	for _, p := range pairs {
+		obj := p.request
+		ns, restore := obj.GetNamespace(), obj.GetName()
+		if !p.existing {
+			if _, err := client.Resource(restores).Namespace(ns).Create(ctx, obj, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+				return fmt.Errorf("the Restore of %s into %s: %w", p.from, p.to, err)
+			}
 		}
-		fmt.Fprintf(e.Output(), "%s: Restore %s/%s of %s point %s into %s\n", ref, ns, restore, p.from, p.point, p.to)
-		outcome, err := r.awaitRestore(ctx, client, s, ns, restore)
+		fmt.Fprintf(e.Output(), "%s: waiting for Restore %s/%s of %s into %s\n", ref, ns, restore, p.from, p.to)
+		outcome, err := r.awaitRestore(ctx, client, s, obj)
 		if err != nil {
 			return err
 		}
@@ -164,7 +160,7 @@ func (r *SwitchoverSteps) dataStep(ctx context.Context, e *switchover.Engine, re
 
 // dataPairs are the step's pairs with their points: the step's point, else the plan's default, else the latest; final
 // is the run's final point of the source's data set; a run's ID or a point's ID name one.
-func (r *SwitchoverSteps) dataPairs(ctx context.Context, e *switchover.Engine, s v1alpha2.SwitchoverPlanStep, reader map[string]string) ([]dataPair, error) {
+func (r *SwitchoverSteps) dataPairs(ctx context.Context, e *switchover.Engine, ref switchover.StepRef, s v1alpha2.SwitchoverPlanStep, reader map[string]string, client dynamic.Interface, importName string) ([]dataPair, error) {
 	plan := e.Bundle().Plan.Spec
 	which := s.Point
 	if which == "" && plan.Data.Defaults != nil {
@@ -178,31 +174,79 @@ func (r *SwitchoverSteps) dataPairs(ctx context.Context, e *switchover.Engine, s
 		if len(s.Select) > 0 && !slices.Contains(s.Select, m.From) {
 			continue
 		}
-		run := ""
-		switch which {
-		case "latest":
-		case "final":
-			run = e.Journal.Source.Points[m.From]
-			if run == "" {
-				return nil, fmt.Errorf("the run has taken no final point of %s yet", m.From)
+		request := dataRestore(e, ref, importName, m, len(pairs)+1)
+		namespace, name := request.GetNamespace(), request.GetName()
+		live, err := client.Resource(restores).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
+		var point string
+		switch {
+		case err == nil:
+			if err := matchesDataRestore(request, live); err != nil {
+				return nil, err
 			}
-		default:
-			run = which
-		}
-		point := run
-		if !strings.HasPrefix(run, "sha256:") {
-			id, err := r.pointID(ctx, plan.Source.Cluster, m.From, run, reader)
+			point, _, _ = unstructured.NestedString(live.Object, "spec", "import", "point")
+			if !api.ValidRecoveryPointID(point) {
+				return nil, fmt.Errorf("the Restore %s/%s has no valid import point", namespace, name)
+			}
+		case apierrors.IsNotFound(err):
+			point, err = r.dataPoint(ctx, e, m.From, which, reader)
 			if err != nil {
 				return nil, fmt.Errorf("the point of %s: %w", m.From, err)
 			}
-			point = id
+		default:
+			return nil, err
 		}
-		pairs = append(pairs, dataPair{from: m.From, to: m.To, point: point})
+		if err := unstructured.SetNestedField(request.Object, point, "spec", "import", "point"); err != nil {
+			return nil, err
+		}
+		pairs = append(pairs, dataPair{from: m.From, to: m.To, point: point, request: request, existing: live != nil})
 	}
 	if len(pairs) == 0 {
 		return nil, errors.New("the data step selects no pair of spec.data.map")
 	}
 	return pairs, nil
+}
+
+func (r *SwitchoverSteps) dataPoint(ctx context.Context, e *switchover.Engine, from, which string, reader map[string]string) (string, error) {
+	plan := e.Bundle().Plan.Spec
+	run := ""
+	switch which {
+	case "latest":
+	case "final":
+		run = e.Journal.Source.Points[from]
+		if run == "" {
+			return "", fmt.Errorf("the run has taken no final point of %s yet", from)
+		}
+	default:
+		run = which
+	}
+	if strings.HasPrefix(run, "sha256:") {
+		return run, nil
+	}
+	return r.pointID(ctx, plan.Source.Cluster, from, run, reader)
+}
+
+func dataRestore(e *switchover.Engine, ref switchover.StepRef, importName string, pair v1alpha2.SwitchoverPlanDataPair, ordinal int) *unstructured.Unstructured {
+	runID := e.Journal.ID
+	ns, dataSet, _ := strings.Cut(pair.To, "/")
+	restore := objectName(runID, ref.Step, fmt.Sprint(ordinal))
+	return &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": api.Group + "/v1alpha2", "kind": "Restore",
+		"metadata": map[string]any{"name": restore, "namespace": ns, "labels": map[string]any{"yoink-backup.org/switchover": runID}},
+		"spec": map[string]any{
+			"mode": api.ModeInto, "dataSetRef": map[string]any{"name": dataSet},
+			"import": map[string]any{"name": importName, "dataSet": pair.From},
+			"reason": fmt.Sprintf("switchover %s from %s, step %s", runID, e.Bundle().Plan.Spec.Source.Cluster, ref),
+		},
+	}}
+}
+
+// Compare only fields in the request. Admission and the controller add other
+// fields to the live Restore. Once selected, the point is part of the match.
+func matchesDataRestore(request, live *unstructured.Unstructured) error {
+	if !equality.Semantic.DeepDerivative(request.Object, live.Object) {
+		return fmt.Errorf("the Restore %s/%s differs from the request for this switchover step", request.GetNamespace(), request.GetName())
+	}
+	return nil
 }
 
 // pointID is the ID of a source data set's point in the plan's repositories, the newest complete one or the one of
@@ -256,7 +300,8 @@ func (e *Env) PointID(ctx context.Context, stores []string, cluster, dataSet, ru
 }
 
 // awaitRestore waits until a Restore ended and returns its phase.
-func (r *SwitchoverSteps) awaitRestore(ctx context.Context, client dynamic.Interface, s v1alpha2.SwitchoverPlanStep, namespace, name string) (string, error) {
+func (r *SwitchoverSteps) awaitRestore(ctx context.Context, client dynamic.Interface, s v1alpha2.SwitchoverPlanStep, request *unstructured.Unstructured) (string, error) {
+	namespace, name := request.GetNamespace(), request.GetName()
 	timeout := 6 * time.Hour
 	if s.Timeout != nil && s.Timeout.Duration > 0 {
 		timeout = s.Timeout.Duration
@@ -265,6 +310,9 @@ func (r *SwitchoverSteps) awaitRestore(ctx context.Context, client dynamic.Inter
 	for {
 		live, err := client.Resource(restores).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
+			return "", err
+		}
+		if err := matchesDataRestore(request, live); err != nil {
 			return "", err
 		}
 		phase, _, _ := unstructured.NestedString(live.Object, "status", "phase")
