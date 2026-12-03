@@ -165,16 +165,20 @@ func TestTheWatchWakesTheCoordinatorWhenAListJobEnds(t *testing.T) {
 }
 
 // selectingWatches makes the fake clientset's watches deliver only the objects their label selector selects, as an
-// API server's do; the fake's own deliver every object.
+// API server's do; the fake's own deliver every object. A watch starts at the resource version its informer listed,
+// so a change between the list and the watch is delivered, as an API server delivers it.
 func selectingWatches(kube *fake.Clientset) *fake.Clientset {
 	kube.PrependWatchReactor("*", func(action k8stesting.Action) (bool, watch.Interface, error) {
-		w, err := kube.Tracker().Watch(action.GetResource(), action.GetNamespace())
+		selector, version := labels.Everything(), ""
+		if a, ok := action.(k8stesting.WatchActionImpl); ok {
+			if a.WatchRestrictions.Labels != nil {
+				selector = a.WatchRestrictions.Labels
+			}
+			version = a.WatchRestrictions.ResourceVersion
+		}
+		w, err := kube.Tracker().Watch(action.GetResource(), action.GetNamespace(), metav1.ListOptions{ResourceVersion: version})
 		if err != nil {
 			return true, nil, err
-		}
-		selector := labels.Everything()
-		if a, ok := action.(k8stesting.WatchActionImpl); ok && a.WatchRestrictions.Labels != nil {
-			selector = a.WatchRestrictions.Labels
 		}
 		return true, watch.Filter(w, func(e watch.Event) (watch.Event, bool) {
 			o, ok := e.Object.(metav1.Object)
