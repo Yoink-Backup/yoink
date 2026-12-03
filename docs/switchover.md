@@ -321,8 +321,37 @@ namespaces:
 - The scheduler starts no scheduled Backup and no restore test there ([Held namespaces](reference.md#held-namespaces)), so
   no run's Pods meet the hold. A Restore's own Jobs, the data step's included, run as before.
 
-The policy matches by the authenticated requester and the ServiceAccount, never by a label anyone can set. An empty
-list, as a cluster normally runs, renders none of the three objects, and the cluster takes every workload again.
+The policy matches by the authenticated requester and the ServiceAccount, never by a label alone. An empty list, as a
+cluster normally runs, renders none of the three objects, and the cluster takes every workload again.
+
+### Let a store's own servers start
+
+A `Restore` with `mode: into` writes into the target's store as the target's own deploy runs it, such as a database
+server or a repository server in a held namespace. Declare those workloads on the data set, label them, and list
+them in the hold:
+
+```yaml
+# the DataSet in the target
+spec:
+  storeServers:
+    - {kind: StatefulSet, name: <store server>}
+---
+# the workload, on the object and on its pod template
+metadata:
+  labels: {yoink-backup.org/store-server: <data set>}
+---
+# the target cluster's chart values
+switchover:
+  holdNamespaces: [<namespace>]
+  holdStoreServers: [<namespace>/<data set>/StatefulSet/<store server>]
+```
+
+The hold then admits a store server only when both halves agree: the hold lists it under its data set, and it
+carries the label naming that data set. The same holds for its ReplicaSet (by the Deployment that owns it) and its
+Pods (by their StatefulSet or their ReplicaSet's Deployment), each labelled through the pod template. Every other
+workload of the namespace stays held: an app's writer, a new workload, one with the label that nothing lists, and a
+listed one without the label. A refusal says which half is missing. Render `holdStoreServers` from the same
+declaration as the data sets' `storeServers`, so that the two never differ.
 
 A hosting that runs its own chart applies the static policy file unchanged and renders the binding and the parameter
 object itself. Without the parameter object, or with an empty `namespaces`, the policy holds nothing:

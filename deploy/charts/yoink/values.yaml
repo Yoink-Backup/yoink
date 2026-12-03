@@ -159,6 +159,11 @@ coordinator:
 # policy yoink-restore-hold). Empty, as a cluster normally runs, it holds none.
 switchover:
   holdNamespaces: []
+  # The store servers that the held namespaces' DataSets declare (spec.storeServers), each
+  # <namespace>/<data set>/<Kind>/<name>: they start while their namespace is held, so that a Restore into finds its
+  # store serving, when they also carry the label yoink-backup.org/store-server naming their data set. Every other
+  # workload stays held.
+  holdStoreServers: []
 
 # External points: recovery points someone else makes, such as a provider's snapshots, which the platform lists,
 # and never counts as a backup. namespace is the platform's namespace for them, which this chart creates: the
