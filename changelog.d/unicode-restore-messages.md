@@ -1,0 +1,1 @@
+- Final backup reasons and replacement-check failure messages preserve Unicode text up to their 1,024-character limit.

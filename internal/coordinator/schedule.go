@@ -522,13 +522,18 @@ func (s *Scheduler) scheduleTests(ctx context.Context, ds *unstructured.Unstruct
 	return refusal, errors.Join(errs...)
 }
 
-// refusalMessage is the refusal's own words, at most what a status message holds, cut on a character's boundary.
-func refusalMessage(err error) string {
-	message := err.Error()
+// admissionMessage extracts the API server's explanation of a refused request.
+func admissionMessage(err error) string {
 	var status apierrors.APIStatus
 	if errors.As(err, &status) && status.Status().Message != "" {
-		message = status.Status().Message
+		return status.Status().Message
 	}
+	return err.Error()
+}
+
+// refusalMessage is the refusal's own words, at most what a status message holds, cut on a character's boundary.
+func refusalMessage(err error) string {
+	message := admissionMessage(err)
 	if len(message) > maxRefusal {
 		cut := maxRefusal
 		for cut > 0 && !utf8.RuneStart(message[cut]) {

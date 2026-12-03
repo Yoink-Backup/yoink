@@ -432,3 +432,25 @@ func TestAnIntoFromAnUnusableImportFailsBeforeItFetches(t *testing.T) {
 		})
 	}
 }
+
+func TestFinalBackupReasonUsesTheCRDCharacterLimit(t *testing.T) {
+	e, restore, cat := intoEnv(t)
+	reason := strings.Repeat("界", maxRunReason)
+	if err := unstructured.SetNestedField(restore.Object, reason, "spec", "reason"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.platform.Resource(Restores).Namespace("shop").Update(t.Context(), restore, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	run := intoRun{t: t, e: e, restore: restore, cat: cat}
+	run.reconcile()
+	backup, err := e.platform.Resource(Backups).Namespace("shop").Get(t.Context(), finalBackupName(string(restore.GetUID())), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _, _ := unstructured.NestedString(backup.Object, "spec", "reason")
+	const prefix = "the final point of Restore orders-move into Database orders-new: "
+	if want := prefix + strings.Repeat("界", maxRunReason-len(prefix)); got != want {
+		t.Fatalf("final Backup reason retained %d bytes, want %d", len(got), len(want))
+	}
+}

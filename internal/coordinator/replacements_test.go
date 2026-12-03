@@ -164,11 +164,12 @@ func TestAProcedureReplacementIsTestedOnTheOldestAndNewestPointOfEachReplacedGen
 		t.Fatalf("%d Restores after the first passed, want 2", len(e.restores()))
 	}
 	second := e.status(ClusterProcedures, "", "postgres").ReplacementChecks[1]
-	e.end(second.Restore, api.Failed, "verify: the restored rows differ")
+	message := strings.Repeat("界", 1023) + "é"
+	e.end(second.Restore, api.Failed, message)
 	e.pass()
 	s = e.status(ClusterProcedures, "", "postgres")
 	if s.ReplacementChecks[0].Result != CheckSucceeded || s.ReplacementChecks[1].Result != CheckFailed ||
-		s.ReplacementChecks[1].Message != "verify: the restored rows differ" || s.ReplacementChecks[2].Result != CheckRunning {
+		s.ReplacementChecks[1].Message != message || s.ReplacementChecks[2].Result != CheckRunning {
 		t.Fatalf("checks %+v", s.ReplacementChecks)
 	}
 	if c := condition(s); c.Status != "False" || c.Reason != "RestoreTestsFailed" || !strings.Contains(c.Message, "newest generation 2") {

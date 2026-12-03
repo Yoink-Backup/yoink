@@ -288,7 +288,7 @@ func (r *Replacements) replaced(d replacer, p frozenPoint) string {
 			return ""
 		}
 		if procedure.ReplacementIndex(spec.Replaces, d.obj, f.UID, f.Generation, f.Digest, p.run) >= 0 {
-			return fmt.Sprintf("generation %d (%s)", f.Generation, cut(f.Digest, 19))
+			return fmt.Sprintf("generation %d (%s)", f.Generation, firstCharacters(f.Digest, 19))
 		}
 	}
 	return ""
@@ -316,17 +316,10 @@ func (r *Replacements) progress(ctx context.Context, s *api.ReplacementStatusVie
 		case api.Succeeded, api.RestoreVerified:
 			c.Result, c.Message = CheckSucceeded, ""
 		case api.Failed, api.RestoreAborted, api.RunStopped:
-			c.Result, c.Message = CheckFailed, cut(message, 1024)
+			c.Result, c.Message = CheckFailed, firstCharacters(message, 1024)
 		}
 	}
 	return nil
-}
-
-func cut(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n]
 }
 
 // start creates a check's Restore: a drill of its point, which the restore reviewer admits for the coordinator alone.
@@ -366,7 +359,7 @@ func (r *Replacements) start(ctx context.Context, d replacer, c *api.Replacement
 	case err == nil || apierrors.IsAlreadyExists(err):
 		c.Restore, c.Result = name, CheckRunning
 	case apierrors.IsForbidden(err) || apierrors.IsInvalid(err):
-		c.Result, c.Message = CheckFailed, cut("the restore test was refused: "+refusalMessage(err), 1024)
+		c.Result, c.Message = CheckFailed, firstCharacters("the restore test was refused: "+admissionMessage(err), 1024)
 	default:
 		return err
 	}
@@ -396,7 +389,7 @@ func (r *Replacements) write(ctx context.Context, d replacer, s api.ReplacementS
 	switch {
 	case len(failed) > 0:
 		status, reason = metav1.ConditionFalse, "RestoreTestsFailed"
-		message = cut("Restore tests of points this declaration takes over failed: "+strings.Join(failed, "; "), 1024)
+		message = firstCharacters("Restore tests of points this declaration takes over failed: "+strings.Join(failed, "; "), 1024)
 	case pending > 0:
 		status, reason, message = metav1.ConditionUnknown, "RestoreTestsRunning", fmt.Sprintf("%d restore test(s) of points this declaration takes over still to run.", pending)
 	case len(s.ReplacementChecks) == 0:
