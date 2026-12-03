@@ -271,44 +271,27 @@ func (r *Reader) Poll(ctx context.Context) {
 	for i, l := range r.Locations {
 		ok, listed := true, true
 		found := map[string]bool{} // data sets with any object here
-		for _, tp := range polls[i] {
-			t, p, complete, err := tp.target, tp.poll, tp.complete, tp.err
+		live := map[string]int64{} // object bytes referenced by each data set's newest point here
+		for j := range polls[i] {
+			tp := &polls[i][j]
+			t := tp.target
 			where := l.Name + "/" + t.bucket
-			if err != nil {
-				r.Log.Warn("list failed", "location", l.Name, "bucket", t.bucket, "error", err.Error())
+			if tp.err != nil {
+				r.Log.Warn("list failed", "location", l.Name, "bucket", t.bucket, "error", tp.err.Error())
 				ok, listed = false, false
-				p = r.last[where]
+				tp.poll = r.last[where]
 				for id := range r.checked {
 					if strings.HasPrefix(id, where+"/") {
 						seen[id] = true // not expired, only unread
 					}
 				}
 			} else {
-				r.last[where] = p
-				ok = ok && complete
+				r.last[where] = tp.poll
+				ok = ok && tp.complete
 			}
+			p := tp.poll
 			if p == nil {
 				continue
-			}
-			measured[l.Name+"|"+t.repository] = p.listed
-			// what the newest point of each data set references here, from the location's points repositories
-			live := map[string]int64{}
-			for _, other := range polls[i] {
-				from := other.poll
-				if other.err != nil {
-					from = r.last[l.Name+"/"+other.target.bucket]
-				}
-				if from == nil {
-					continue
-				}
-				for k, bytes := range from.live {
-					live[k] = max(live[k], bytes)
-				}
-			}
-			for ds, size := range p.sizes {
-				size.logical = p.logical[l.Name+"|"+ds]
-				size.projected = project(size, p.days, cmp.Or(r.Growth, GrowthWindow), p.reuse, live[l.Name+"|"+ds], r.Now())
-				sizes[l.Name+"|"+ds+"|"+t.repository] = size
 			}
 			for k, point := range p.latest {
 				if point.Run > latest[k].Run || (point.Run == latest[k].Run && visibility(point.State) > visibility(latest[k].State)) {
@@ -316,10 +299,8 @@ func (r *Reader) Poll(ctx context.Context) {
 				}
 			}
 			for k, v := range p.newest {
-				if t := p.tiers[k]; t != "" {
-					tiers[k] = t
-				}
 				if p.runs[k] > newestRuns[k] || (p.runs[k] == newestRuns[k] && v > newestValues[k]) {
+					tiers[k], live[k] = p.tiers[k], p.live[k]
 					newestValues[k], newestLabels[k], newestRuns[k] = v, p.labels[k], p.runs[k]
 					if v, ok := p.interval[k]; ok {
 						intervalValues[k] = v
@@ -336,6 +317,19 @@ func (r *Reader) Poll(ctx context.Context) {
 			}
 			for ds := range p.found {
 				found[ds] = true
+			}
+		}
+		// Project each repository after choosing the newest complete point across the site.
+		for _, tp := range polls[i] {
+			p := tp.poll
+			if p == nil {
+				continue
+			}
+			measured[l.Name+"|"+tp.target.repository] = p.listed
+			for ds, size := range p.sizes {
+				size.logical = p.logical[l.Name+"|"+ds]
+				size.projected = project(size, p.days, cmp.Or(r.Growth, GrowthWindow), p.reuse, live[l.Name+"|"+ds], r.Now())
+				sizes[l.Name+"|"+ds+"|"+tp.target.repository] = size
 			}
 		}
 		// every kind of every data set of this location is served, zero where its locks are right
@@ -440,8 +434,8 @@ func (r *Reader) servePlans(newest map[string]float64, runs, tiers map[string]st
 		}
 		if runs[k] > d.run {
 			d.run = runs[k]
-			d.tier = cmp.Or(tiers[k], d.tier)
-		} else if d.tier == "" {
+			d.tier = tiers[k]
+		} else if runs[k] == d.run && d.tier == "" {
 			d.tier = tiers[k]
 		}
 		d.holders[location] = true
