@@ -1,0 +1,1 @@
+- Whole-file reads with a mismatched recovery point digest now stop before delivering the final chunk. Empty files are checked when the chunk index is read.

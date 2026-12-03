@@ -160,6 +160,10 @@ func writeFileRange(ctx context.Context, w io.Writer, x *ChunkIndex, f ChunkedFi
 		part := res.data[p.from:p.to]
 		if whole != nil {
 			whole.Write(part)
+			// A reader with the advertised length can finish before it sees a later error.
+			if k == len(pieces)-1 && fmt.Sprintf("sha256:%x", whole.Sum(nil)) != f.Digest {
+				return written, fmt.Errorf("file %s does not match its SHA-256 in the chunk index", f.Path)
+			}
 		}
 		n, err := w.Write(part)
 		written += int64(n)
@@ -167,8 +171,6 @@ func writeFileRange(ctx context.Context, w io.Writer, x *ChunkIndex, f ChunkedFi
 			return written, err
 		}
 	}
-	if whole != nil && fmt.Sprintf("sha256:%x", whole.Sum(nil)) != f.Digest {
-		return written, fmt.Errorf("file %s does not match its SHA-256 in the chunk index", f.Path)
-	}
+
 	return written, nil
 }

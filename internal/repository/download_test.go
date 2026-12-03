@@ -90,8 +90,19 @@ func TestADownloadRefusesAChangedChunk(t *testing.T) {
 	}
 	x.Files[0].Digest = "sha256:" + strings.Repeat("0", 64)
 	target, _ = FileDownload(x, "dump")
-	if _, err := target.WriteRange(context.Background(), io.Discard, x, readStored(stored), 0, target.Size); err == nil {
-		t.Fatal("a file that does not match its SHA-256 was downloaded whole")
+	var out bytes.Buffer
+	n, err := target.WriteRange(context.Background(), &out, x, readStored(stored), 0, target.Size)
+	if err == nil || n >= target.Size || n != int64(out.Len()) {
+		t.Fatalf("digest mismatch wrote %d bytes, reported %d of %d and error %v", out.Len(), n, target.Size, err)
+	}
+}
+
+func TestAnEmptyFileMustMatchItsRecordedDigest(t *testing.T) {
+	archive, checks, _ := chunkedPoint(t, map[string][]byte{"empty": {}}, []string{"empty"})
+	x := indexOf(t, archive, checks)
+	x.Files[0].Digest = Digest([]byte("other"))
+	if err := x.Validate(); err == nil {
+		t.Fatal("a validated index could serve an empty download with the wrong digest")
 	}
 }
 
