@@ -99,7 +99,7 @@ type RestoreSpec struct {
 	// A change test's: the content digest of the procedure (contentdigest) whose change the restore test proves and
 	// the platform image its steps run with, which only the coordinator records when that digest changes.
 	// +optional
-	ChangeTest *RestoreChangeTest `json:"changeTest,omitempty"`
+	ChangeTest *ChangeTest `json:"changeTest,omitempty"`
 	// A person's request to stop the run, added once while it runs: the coordinator ends the running step, removes
 	// what the run made and records the run as Stopped by them. requestedBy is the person as the API server
 	// authenticated them; admission stamps it and refuses another.
@@ -216,13 +216,14 @@ type RestoreRecoveryPointRef struct {
 	ID string `json:"id,omitempty"`
 }
 
-// RestoreChangeTest names the content digest a change test proves and the platform image its steps run with.
-type RestoreChangeTest struct {
+// ChangeTest names the content digest a change test proves and the platform image its steps run with: a Restore's
+// drill, and for a DataSet of Sealed points the Backup whose fresh point the drill restores.
+type ChangeTest struct {
 	// The procedure's content digest the coordinator computed when it started the test.
 	// +kubebuilder:validation:Pattern=`^sha256:[0-9a-f]{64}$`
 	// +required
 	Digest string `json:"digest"`
-	// The platform image, a repository pinned by its sha256 digest, whose program the test's steps run with: the
+	// The platform image, a repository pinned by its sha256 digest, whose program the run's steps run with: the
 	// coordinator's change-test image (its flag --change-test-platform-image), else its own.
 	// +kubebuilder:validation:Pattern=`^[^@\s]+@sha256:[0-9a-f]{64}$`
 	// +kubebuilder:validation:MaxLength=512

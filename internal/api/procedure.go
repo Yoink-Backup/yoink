@@ -180,3 +180,10 @@ func NewestPoint(runs []unstructured.Unstructured, namespace, dataSet string) st
 	}
 	return latest.ID
 }
+
+// ChangeTest is a change test's record on its Backup or Restore (spec.changeTest): the procedure's content digest
+// (contentdigest) it proves and the platform image its steps run with. Only the coordinator writes one.
+type ChangeTest struct {
+	Digest    string `json:"digest"`
+	StepImage string `json:"stepImage"`
+}

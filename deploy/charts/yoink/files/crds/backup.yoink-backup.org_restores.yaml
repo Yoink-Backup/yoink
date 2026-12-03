@@ -160,7 +160,7 @@ spec:
                     type: string
                   stepImage:
                     description: |-
-                      The platform image, a repository pinned by its sha256 digest, whose program the test's steps run with: the
+                      The platform image, a repository pinned by its sha256 digest, whose program the run's steps run with: the
                       coordinator's change-test image (its flag --change-test-platform-image), else its own.
                     maxLength: 512
                     pattern: ^[^@\s]+@sha256:[0-9a-f]{64}$

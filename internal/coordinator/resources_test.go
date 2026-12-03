@@ -46,7 +46,7 @@ func TestEveryContainerTheCoordinatorStartsDeclaresItsLimitsAndRequests(t *testi
 	var svc ServiceSpec
 	svc.Port, svc.DataPath, svc.WritablePaths = 5432, "/var/lib/postgresql/data", []string{"/tmp"}
 	svc.Readiness.Exec = []string{"pg_isready"}
-	check, err := (&Runner{PlatformImage: platform, Isolation: testIsolation()}).isolationContainer(t.Context())
+	check, err := (&Runner{Isolation: testIsolation()}).isolationContainer(t.Context(), platform)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestAServiceContainerAddsItsRuntimesCapabilities(t *testing.T) {
 	svc.Port, svc.DataPath = 6443, "/var/lib/etcd"
 	svc.Readiness.Exec = []string{"kube-apiserver", "--version"}
 	svc.Containers = []ServiceContainer{{Name: "etcd", Args: []string{"etcd"}}}
-	check, err := (&Runner{PlatformImage: "registry.example/yoink@sha256:" + strings.Repeat("c", 64), Isolation: testIsolation()}).isolationContainer(t.Context())
+	check, err := (&Runner{Isolation: testIsolation()}).isolationContainer(t.Context(), "registry.example/yoink@sha256:"+strings.Repeat("c", 64))
 	if err != nil {
 		t.Fatal(err)
 	}

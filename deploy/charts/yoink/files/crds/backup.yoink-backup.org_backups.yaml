@@ -50,6 +50,29 @@ spec:
             type: object
           spec:
             properties:
+              changeTest:
+                description: |-
+                  A change test's (trigger change-test): the content digest of the procedure (contentdigest) whose change the
+                  capture and the drill of its point prove, and the platform image every step of the capture runs with, which only
+                  the coordinator records when that digest changes. A Sealed point restores with the procedure frozen at its
+                  capture, so a change of it is tested by a fresh capture.
+                properties:
+                  digest:
+                    description: The procedure's content digest the coordinator computed
+                      when it started the test.
+                    pattern: ^sha256:[0-9a-f]{64}$
+                    type: string
+                  stepImage:
+                    description: |-
+                      The platform image, a repository pinned by its sha256 digest, whose program the run's steps run with: the
+                      coordinator's change-test image (its flag --change-test-platform-image), else its own.
+                    maxLength: 512
+                    pattern: ^[^@\s]+@sha256:[0-9a-f]{64}$
+                    type: string
+                required:
+                - digest
+                - stepImage
+                type: object
               dataSetRef:
                 description: The DataSet of this namespace whose registered procedure
                   the run captures.
@@ -108,9 +131,13 @@ spec:
                     type: string
                 type: object
               trigger:
+                description: |-
+                  What started the run: the coordinator's scheduler for a tier's slot (schedule) or for a change test
+                  (change-test), or a person's request (request).
                 enum:
                 - schedule
                 - request
+                - change-test
                 type: string
             required:
             - dataSetRef
@@ -126,10 +153,15 @@ spec:
                 == oldSelf.requestedBy : !has(oldSelf.requestedBy)) && (has(self.reason)
                 ? has(oldSelf.reason) && self.reason == oldSelf.reason : !has(oldSelf.reason))
                 && (has(self.schedule) ? has(oldSelf.schedule) && self.schedule ==
-                oldSelf.schedule : !has(oldSelf.schedule)) && (!has(oldSelf.stop)
-                || (has(self.stop) && self.stop == oldSelf.stop))'
+                oldSelf.schedule : !has(oldSelf.schedule)) && (has(self.changeTest)
+                ? has(oldSelf.changeTest) && self.changeTest == oldSelf.changeTest
+                : !has(oldSelf.changeTest)) && (!has(oldSelf.stop) || (has(self.stop)
+                && self.stop == oldSelf.stop))'
             - message: Only a scheduled Backup names its tier's slot.
               rule: '!has(self.schedule) || self.trigger == ''schedule'''
+            - message: A change test's Backup (trigger change-test), and only one,
+                names the change test it captures for.
+              rule: has(self.changeTest) == (self.trigger == 'change-test')
             - message: A Backup is stopped once it runs, never made stopped.
               optionalOldSelf: true
               rule: '!has(self.stop) || oldSelf.hasValue()'
@@ -206,6 +238,12 @@ spec:
                 - name
                 - uid
                 type: object
+              procedureDigest:
+                description: |-
+                  The content digest (contentdigest) of the procedure, its runtimes and the platform image the run's steps ran
+                  with, as the run's frozen catalog holds them, recorded when its steps start.
+                pattern: ^sha256:[0-9a-f]{64}$
+                type: string
               reason:
                 maxLength: 64
                 pattern: ^[A-Z][A-Za-z]*$
@@ -263,6 +301,10 @@ spec:
                 x-kubernetes-list-type: atomic
               startedAt:
                 format: date-time
+                type: string
+              stepImage:
+                description: The platform image the run's steps ran with.
+                maxLength: 512
                 type: string
               steps:
                 items:

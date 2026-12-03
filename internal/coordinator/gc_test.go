@@ -208,3 +208,53 @@ func TestTheHistoryKeepsTheRunOfTheCurrentSlot(t *testing.T) {
 		t.Fatalf("the current slot's stopped run was pruned, so the scheduler would start the slot again: %v", err)
 	}
 }
+
+// A Backup counts for the history like any other, a change test's capture too, but while a change test's drill of its
+// sealed point has not finished, the history keeps it: the drill proves that point, and the change test reads its
+// outcome beside it. Once the drill finished, the Backup is pruned as usual.
+func TestTheHistoryKeepsABackupWhileAChangeTestDrillsItsPoint(t *testing.T) {
+	now := time.Now()
+	var objs []kruntime.Object
+	for i := range 5 {
+		b := run(fmt.Sprintf("ok-%d", i), PhaseSucceeded, now.Add(time.Duration(i)*time.Hour))
+		b.Object["status"].(map[string]any)["point"] = map[string]any{"id": fmt.Sprintf("p-%d", i)}
+		objs = append(objs, b)
+	}
+	drill := func(name, point, phase string) *unstructured.Unstructured {
+		d := object(g, "Restore", "shop", name, map[string]any{"mode": "drill", "dataSetRef": map[string]any{"name": "orders"},
+			"recoveryPointRef": map[string]any{"id": point}})
+		d.SetLabels(map[string]string{api.Key("scheduled"): "change-test"})
+		d.Object["status"] = map[string]any{"phase": phase}
+		return d
+	}
+	objs = append(objs, drill("ok-0", "p-0", api.Running), drill("ok-1", "p-1", api.Succeeded))
+	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
+		Backups: "BackupList", Tiers: "BackupTierList", BoundSets: "DataSetList", Restores: "RestoreList",
+	}, objs...)
+	s := &Scheduler{Platform: coordinatorAPI.Dynamic(platform), Now: time.Now}
+	if err := s.Pass(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	names := func() string {
+		list, _ := platform.Resource(Backups).Namespace("shop").List(t.Context(), metav1.ListOptions{})
+		var out []string
+		for _, b := range list.Items {
+			out = append(out, b.GetName())
+		}
+		return fmt.Sprint(out)
+	}
+	if got := names(); got != "[ok-0 ok-2 ok-3 ok-4]" {
+		t.Fatalf("kept %s: the Backup whose point a change test still drills stays, a finished drill pins nothing", got)
+	}
+	d, _ := platform.Resource(Restores).Namespace("shop").Get(t.Context(), "ok-0", metav1.GetOptions{})
+	d.Object["status"] = map[string]any{"phase": api.Failed}
+	if _, err := platform.Resource(Restores).Namespace("shop").UpdateStatus(t.Context(), d, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Pass(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(); got != "[ok-2 ok-3 ok-4]" {
+		t.Fatalf("kept %s: once the drill finished, the Backup is pruned like any other", got)
+	}
+}

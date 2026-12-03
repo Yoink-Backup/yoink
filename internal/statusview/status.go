@@ -218,9 +218,11 @@ type Restore struct {
 	// Schedule is the tier rule of a restore test the coordinator started, nil for a person's Restore; Outcome is its
 	// condition Succeeded. RequestedBy is who requested the Restore, as admission recorded it, and Reason why, in their
 	// words.
-	Schedule    *api.RunSchedule `json:"-"`
-	RequestedBy string           `json:"-"`
-	Reason      string           `json:"-"`
+	Schedule *api.RunSchedule `json:"-"`
+	// ChangeTest is the content digest and step image of a change test the coordinator started, nil otherwise.
+	ChangeTest  *api.ChangeTest `json:"-"`
+	RequestedBy string          `json:"-"`
+	Reason      string          `json:"-"`
 	// Stop is a person's stop of a procedure Restore, as admission recorded it.
 	Stop    *api.RunStop `json:"-"`
 	Outcome Condition    `json:"-"`
@@ -415,6 +417,7 @@ func restoreView(o *unstructured.Unstructured, cluster string) (Restore, bool, e
 	var who struct {
 		Reason        string           `json:"reason"`
 		Schedule      *api.RunSchedule `json:"schedule"`
+		ChangeTest    *api.ChangeTest  `json:"changeTest"`
 		Stop          *api.RunStop     `json:"stop"`
 		Authorization struct {
 			RequestedBy string `json:"requestedBy"`
@@ -441,7 +444,7 @@ func restoreView(o *unstructured.Unstructured, cluster string) (Restore, bool, e
 		r.RequestedPoint = st.FinalPoint
 	}
 	// the tier rule the scheduler records, which only it may write
-	r.Schedule = who.Schedule
+	r.Schedule, r.ChangeTest = who.Schedule, who.ChangeTest
 	r.Outcome = condition(st.Conditions, "Succeeded")
 	if r.Outcome.Status == metav1.ConditionFalse {
 		r.Explanation = explain(r.Outcome.Reason)

@@ -215,7 +215,7 @@ func (r *Runner) materializeStep(ctx context.Context, restore *unstructured.Unst
 	}
 	ns, uid := restore.GetNamespace(), string(restore.GetUID())
 	want, err := MaterializeJob{
-		Namespace: ns, Name: shortName(uid, fmt.Sprintf("r%d", index)), Owner: owner(restore), PlatformImage: r.PlatformImage, Broker: r.Broker,
+		Namespace: ns, Name: shortName(uid, fmt.Sprintf("r%d", index)), Owner: owner(restore), PlatformImage: r.platformImageOf(restore), Broker: r.Broker,
 		DataSet: spec.DataSetRef.Name, Point: spec.RecoveryPointRef.ID, Artifact: m.Artifact, Inventory: proc.Artifacts[m.Artifact].Inventory,
 		Dir: dir, TargetSecret: secret, Sample: sample, Written: m.WrittenInventory, Workers: ObjectWorkersFor(m.Workers, MaterializeObjectWorkers, declared.Objects, declared.ObjectBytes), KeysFrom: m.KeysFrom, Verify: verify,
 		RunVolumeClaim: runVolumeName(restore), Deadline: r.StepDeadline,

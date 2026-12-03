@@ -156,3 +156,28 @@ func TestAStoppedRestoreHasEnded(t *testing.T) {
 		t.Fatalf("a stopped restore ended when its last step did: %+v", r.Finished)
 	}
 }
+
+// A change test, a capture or a drill the coordinator started for a procedure's new content digest, says so with the
+// digest, never as a person's run.
+func TestAChangeTestSaysItTestsAProceduresDigest(t *testing.T) {
+	const digest = "sha256:abababababababababababababababababababababababababababababababab"
+	b, err := statusview.BackupRun(object(t, `{"apiVersion":"backup.yoink-backup.org/v1alpha2","kind":"Backup",
+		"metadata":{"name":"orders-change-abababab","namespace":"shop","uid":"b1"},
+		"spec":{"dataSetRef":{"name":"orders"},"trigger":"change-test","changeTest":{"digest":"`+digest+`","stepImage":"r.example/yoink@sha256:00"}},
+		"status":{"phase":"Running"}}`), "inner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Trigger.By != "change" || b.Trigger.Digest != digest {
+		t.Fatalf("capture trigger: %+v", b.Trigger)
+	}
+	r, err := statusview.RestoreRun(object(t, `{"apiVersion":"backup.yoink-backup.org/v1alpha2","kind":"Restore",
+		"metadata":{"name":"orders-change-abababab","namespace":"shop","uid":"r1"},
+		"spec":{"mode":"drill","dataSetRef":{"name":"orders"},"recoveryPointRef":{"id":"p"},"changeTest":{"digest":"`+digest+`","stepImage":"r.example/yoink@sha256:00"}}}`), "inner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Trigger.By != "change" || r.Trigger.Digest != digest {
+		t.Fatalf("drill trigger: %+v", r.Trigger)
+	}
+}

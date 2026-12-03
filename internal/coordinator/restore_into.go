@@ -102,6 +102,7 @@ func (r *Runner) reconcileInto(ctx context.Context, restore *unstructured.Unstru
 	if c, declared.Catalog, status.Procedure, err = r.replacedProcedure(ctx, c, declared.Catalog, declared.Run); err != nil {
 		return r.restoreError(ctx, restore, status, err)
 	}
+	r.recordStepImage(restore, c, &status)
 	var chained procedureSpec
 	if err := api.Decode(c.Procedure.Object, &chained, "spec"); err == nil && chained.Chain != nil {
 		return r.finishRestore(ctx, restore, status, failure.Classed(failure.InvalidDeclaration, errors.New(
@@ -360,7 +361,7 @@ func (r *Runner) materializeInto(ctx context.Context, restore *unstructured.Unst
 	}
 	ns, uid := restore.GetNamespace(), string(restore.GetUID())
 	want := MaterializeJob{
-		Namespace: ns, Name: shortName(uid, fmt.Sprintf("i%d", index)), Owner: owner(restore), PlatformImage: r.PlatformImage, Broker: r.Broker,
+		Namespace: ns, Name: shortName(uid, fmt.Sprintf("i%d", index)), Owner: owner(restore), PlatformImage: r.platformImageOf(restore), Broker: r.Broker,
 		DataSet: spec.DataSetRef.Name, Point: point, Artifact: m.Artifact, Inventory: artifact.Inventory, Written: m.WrittenInventory, Workers: ObjectWorkersFor(m.Workers, MaterializeObjectWorkers, declared.Objects, declared.ObjectBytes), KeysFrom: m.KeysFrom,
 		RunVolumeClaim: runVolumeName(restore), Deadline: r.StepDeadline,
 		Labels: map[string]string{api.Key("run"): uid, api.Key("step"): label, "app.kubernetes.io/name": FetchAccount},

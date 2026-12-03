@@ -77,17 +77,42 @@ func kept(phase string) string {
 	return phase
 }
 
-// prune keeps the newest History finished Backups of each outcome per DataSet and deletes the older ones.
+// prune keeps the newest History finished Backups of each outcome per DataSet and deletes the older ones. A Backup
+// whose sealed point a change test's drill has not finished with is kept beyond History (drilledByChangeTests).
 func (s *Scheduler) prune(ctx context.Context, runs []unstructured.Unstructured) error {
+	drilled, err := s.drilledByChangeTests(ctx)
+	if err != nil {
+		return err
+	}
 	return s.pruneRuns(ctx, Backups, runs, func(b unstructured.Unstructured) (string, string, bool) {
 		var spec runSpec
 		var status RunStatus
 		if api.Decode(b.Object, &spec, "spec") != nil || api.Decode(b.Object, &status, "status") != nil || !terminal(status.Phase) ||
-			s.currentSlot(b) {
+			s.currentSlot(b) || (status.Point != nil && drilled[b.GetNamespace()+"/"+spec.DataSetRef.Name+"/"+status.Point.ID]) {
 			return "", "", false
 		}
 		return spec.DataSetRef.Name, kept(status.Phase), true
 	})
+}
+
+// drilledByChangeTests are the points (<namespace>/<DataSet>/<point>) that a change test's drill names and has not
+// finished with: the change test of a DataSet of sealed points drills the point its own capture sealed and reads both
+// side by side, so that Backup stays until the drill ended.
+func (s *Scheduler) drilledByChangeTests(ctx context.Context) (map[string]bool, error) {
+	list, err := s.Platform.Resource(Restores).List(ctx, metav1.ListOptions{LabelSelector: api.Key("scheduled") + "=" + changeTestScheduled})
+	if err != nil {
+		return nil, err
+	}
+	drilled := map[string]bool{}
+	for _, r := range list.Items {
+		phase, _, _ := unstructured.NestedString(r.Object, "status", "phase")
+		dataSet, _, _ := unstructured.NestedString(r.Object, "spec", "dataSetRef", "name")
+		point, _, _ := unstructured.NestedString(r.Object, "spec", "recoveryPointRef", "id")
+		if point != "" && !api.RestoreFinished(phase) {
+			drilled[r.GetNamespace()+"/"+dataSet+"/"+point] = true
+		}
+	}
+	return drilled, nil
 }
 
 // pruneTests keeps the newest History finished scheduled drills of each outcome per DataSet. A person's Restores are
