@@ -44,6 +44,9 @@ type SwitchoverSteps struct {
 	// PointID finds a source data set's point by run (the newest when empty); nil: the plan's repositories, read with
 	// the data step's reader binding.
 	PointID func(ctx context.Context, cluster, dataSet, run string) (string, error)
+	// Classify classifies a point in dir under the plan's object settings; nil: the point's procedure's extra action
+	// classify, replayed with Worker in Engine.
+	Classify func(ctx context.Context, b *switchover.Bundle, point, dir string) (map[string]any, error)
 }
 
 // The parameters through which a plan's object settings reach the procedure of its source's cluster-state data set:
@@ -246,7 +249,8 @@ func (r *SwitchoverSteps) fetch(ctx context.Context, e *switchover.Engine, dataS
 // set under the plan's object settings, as `switchover plan --point` does: a point the object restore would refuse
 // (an object no class takes under unmatched fail, a failed transform) stops the run before it builds the target, not
 // mid-restore. It checks a copy of its own (the restore takes the newest point when it runs) or the point --point
-// gives, and nothing for a plan whose object restore takes another point (final, a run's).
+// gives, and nothing for a plan whose object restore takes another point (final, a run's). Each attempt works in a
+// fresh directory of the run's, removed when it ends.
 func (r *SwitchoverSteps) CheckObjects(ctx context.Context, e *switchover.Engine) error {
 	plan := e.Bundle().Plan
 	if plan.Spec.Source.ClusterState == nil {
@@ -257,23 +261,20 @@ func (r *SwitchoverSteps) CheckObjects(ctx context.Context, e *switchover.Engine
 	if !ok || (step.Point != "" && step.Point != "latest") {
 		return nil
 	}
-	point, ok := r.Points[dataSet]
-	if !ok {
-		var err error
-		if point, err = r.fetch(ctx, e, dataSet, "", filepath.Join(e.Dir(), "points", strings.ReplaceAll(dataSet, "/", "_")+"-check")); err != nil {
-			return err
-		}
-	}
-	dir := filepath.Join(e.Dir(), "check")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	worker, err := r.Env.stepProgram(runtime.GOOS, r.Worker, r.Bundles, dir)
+	// each attempt checks in a directory of its own, which it removes: a resume after a refused check checks the
+	// newest point as it is then, and no work file of an earlier attempt stops it
+	dir, err := os.MkdirTemp(e.Dir(), "check-")
 	if err != nil {
 		return err
 	}
-	defer worker.close()
-	c, err := classifyPoint(ctx, e.Bundle(), point, dir, worker.path, r.Current, r.Engine, r.Env.Err)
+	defer os.RemoveAll(dir)
+	point, ok := r.Points[dataSet]
+	if !ok {
+		if point, err = r.fetch(ctx, e, dataSet, "", filepath.Join(dir, "point")); err != nil {
+			return err
+		}
+	}
+	c, err := r.classify(ctx, e.Bundle(), point, dir)
 	if err != nil {
 		return fmt.Errorf("the classify of %s's newest point: %w", dataSet, err)
 	}
@@ -286,6 +287,19 @@ func (r *SwitchoverSteps) CheckObjects(ctx context.Context, e *switchover.Engine
 			dataSet, len(problems), strings.Join(problems, "; "))
 	}
 	return nil
+}
+
+// classify classifies a point in dir (Classify), by default with the point's procedure's extra action classify.
+func (r *SwitchoverSteps) classify(ctx context.Context, b *switchover.Bundle, point, dir string) (map[string]any, error) {
+	if r.Classify != nil {
+		return r.Classify(ctx, b, point, dir)
+	}
+	worker, err := r.Env.stepProgram(runtime.GOOS, r.Worker, r.Bundles, dir)
+	if err != nil {
+		return nil, err
+	}
+	defer worker.close()
+	return classifyPoint(ctx, b, point, dir, worker.path, r.Current, r.Engine, r.Env.Err)
 }
 
 // objectRestore is the first procedure step of the run's phases on the cluster-state data set.
