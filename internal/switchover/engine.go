@@ -588,40 +588,32 @@ func (e *Engine) Rollback(ctx context.Context) error {
 	if j.Retired {
 		return fmt.Errorf("the run %s retired its source: there is nothing to go back to", j.ID)
 	}
-	e.begin("rollback", append(e.stepsRan(), PhaseSteps(e.o.Bundle.Plan, "rollback")...))
-	for pi := len(j.Phases) - 1; pi >= 0; pi-- {
-		p := &j.Phases[pi]
-		if p.Name == "rollback" || p.Name == "retire" || p.Name == "discard" {
+	actions := e.rollbackActions()
+	left := e.stepsLeft("rollback")
+	for _, a := range actions {
+		if a.hasUndo {
+			left = append(left, a.step)
+		}
+	}
+	e.begin("rollback", left)
+	for _, a := range actions {
+		ref, rec := a.ref, a.record
+		if !a.hasUndo {
+			fmt.Fprintf(e.o.Out, "%s: no undo, left as it is\n", ref)
 			continue
 		}
-		for si := len(p.Steps) - 1; si >= 0; si-- {
-			rec := &p.Steps[si]
-			if rec.State != Succeeded && rec.State != Running && rec.State != Interrupted && rec.State != Failed {
-				continue
-			}
-			ref := StepRef{p.Name, rec.Name}
-			s, ok := findStep(e.o.Bundle.Plan, ref)
-			if !ok || s.Type != "action" {
-				continue
-			}
-			action := e.o.Bundle.Actions[s.ActionRef]
-			if action == nil || action.Spec.Undo == nil {
-				fmt.Fprintf(e.o.Out, "%s: no undo, left as it is\n", ref)
-				continue
-			}
-			fmt.Fprintf(e.o.Out, "%s: undo\n", ref)
-			rec.Attempts = append(rec.Attempts, Attempt{Kind: "undo", Started: e.o.Now().UTC()})
-			if err := e.save(); err != nil {
-				return err
-			}
-			if err := e.action(ctx, ref, s, rec, "undo"); err != nil {
-				return fmt.Errorf("%s: its undo: %w", ref, err)
-			}
-			rec.State = Undone
-			j.Rolled = append(j.Rolled, ref.String())
-			if err := e.save(); err != nil {
-				return err
-			}
+		fmt.Fprintf(e.o.Out, "%s: undo\n", ref)
+		rec.Attempts = append(rec.Attempts, Attempt{Kind: "undo", Started: e.o.Now().UTC()})
+		if err := e.save(); err != nil {
+			return err
+		}
+		if err := e.action(ctx, ref, a.step, rec, "undo"); err != nil {
+			return fmt.Errorf("%s: its undo: %w", ref, err)
+		}
+		rec.State = Undone
+		j.Rolled = append(j.Rolled, ref.String())
+		if err := e.save(); err != nil {
+			return err
 		}
 	}
 	if steps := PhaseSteps(e.o.Bundle.Plan, "rollback"); len(steps) > 0 {
@@ -773,17 +765,36 @@ func (e *Engine) stepsLeft(phases ...string) []v1alpha2.SwitchoverPlanStep {
 	return left
 }
 
-// stepsRan are the steps a rollback may undo: those of the run's phases that ran.
-func (e *Engine) stepsRan() []v1alpha2.SwitchoverPlanStep {
-	ran := []v1alpha2.SwitchoverPlanStep{}
-	for _, p := range e.Journal.Phases {
-		for _, rec := range p.Steps {
-			if s, ok := findStep(e.o.Bundle.Plan, StepRef{p.Name, rec.Name}); ok && rec.State != Pending {
-				ran = append(ran, s)
+type rollbackAction struct {
+	ref     StepRef
+	step    v1alpha2.SwitchoverPlanStep
+	record  *StepRecord
+	hasUndo bool
+}
+
+// rollbackActions lists actions in undo order, including those reported as having no undo.
+func (e *Engine) rollbackActions() []rollbackAction {
+	var actions []rollbackAction
+	for pi := len(e.Journal.Phases) - 1; pi >= 0; pi-- {
+		p := &e.Journal.Phases[pi]
+		if p.Name == "rollback" || p.Name == "retire" || p.Name == "discard" {
+			continue
+		}
+		for si := len(p.Steps) - 1; si >= 0; si-- {
+			rec := &p.Steps[si]
+			if rec.State != Succeeded && rec.State != Running && rec.State != Interrupted && rec.State != Failed {
+				continue
 			}
+			ref := StepRef{p.Name, rec.Name}
+			s, ok := findStep(e.o.Bundle.Plan, ref)
+			if !ok || s.Type != "action" {
+				continue
+			}
+			action := e.o.Bundle.Actions[s.ActionRef]
+			actions = append(actions, rollbackAction{ref, s, rec, action != nil && action.Spec.Undo != nil})
 		}
 	}
-	return ran
+	return actions
 }
 
 // writesIn is the API binding of the cluster a step's type writes Yoink!'s own objects in: a backup step's Backups in

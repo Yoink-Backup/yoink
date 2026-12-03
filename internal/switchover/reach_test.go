@@ -148,3 +148,21 @@ func TestARollbackWhoseUndoBindsTheSourceChecksIt(t *testing.T) {
 		t.Fatalf("checked %v, leased %v", c.checked, leases.taken)
 	}
 }
+
+func TestRollbackLeavesTheSourceAloneWhenItsActionHasNoUndo(t *testing.T) {
+	plan := strings.Replace(reachPlan(""), "actionRef: once, bind: {api: targetApi}", "actionRef: once, bind: {api: sourceApi}", 1)
+	plan = strings.Replace(plan, "  undo: {exec: [/undo, once]}", "  idempotent: true", 1)
+	b, f, p, dir := engineBundle(t, plan), &fakeEngine{}, &person{}, t.TempDir()
+	keys := map[string]string{"targetApi": apiKeys(t), "sourceApi": sourceKeys(t)}
+	bind := func(o *Options) { o.Bind = keys; reachableAll(o) }
+	if err := open(t, b, dir, f, p, func(o *Options) { bind(o); o.Until = "precheck" }).Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	c := &serverCompat{incompatible: map[string]bool{sourceServer: true}}
+	if err := open(t, b, dir, f, p, func(o *Options) { bind(o); o.Compat = c }).Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(c.checked, sourceServer) || f.called("undo third") != 1 || f.called("undo once") != 0 {
+		t.Fatalf("checked %v, calls %v", c.checked, f.calls)
+	}
+}
