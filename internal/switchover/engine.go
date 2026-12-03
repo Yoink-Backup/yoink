@@ -22,6 +22,9 @@ type Options struct {
 	Dir string
 	// Until is the last phase a run takes; verify when empty.
 	Until string
+	// Build is this program's Yoink! build (its version), which the journal records for each command that runs it
+	// (Journal.Builds).
+	Build string
 	// Bind are the plan's bindings given at run time: each a directory of key files (--bind <binding>=<dir>).
 	Bind map[string]string
 	// Engine runs the steps' containers; Bundles are OCI layouts of the recovery bundle, tried before any registry.
@@ -142,6 +145,7 @@ func Open(o Options) (*Engine, error) {
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		j = &Journal{Version: 1, ID: NewRunID(o.Now()), Mode: o.Bundle.Plan.Spec.Mode, Outcome: Running, Started: o.Now().UTC()}
+		j.Builds = []RunBuild{{Build: o.Build, From: o.Now().UTC()}}
 		j.Plan.Name, j.Plan.Digest, j.Plan.Phases, j.Plan.Steps = o.Bundle.Plan.Name, o.Bundle.Digest, phaseDigests(o.Bundle), stepDigests(o.Bundle)
 		j.Source.Cluster, j.Target.Cluster = o.Bundle.Plan.Spec.Source.Cluster, o.Bundle.Plan.Spec.Target.Cluster
 		if err := j.write(o.Dir); err != nil {
@@ -152,6 +156,15 @@ func Open(o Options) (*Engine, error) {
 	default:
 		if err := checkPlan(j, o.Bundle, o.AcceptPlanChange); err != nil {
 			return nil, err
+		}
+		if last := j.lastBuild(); last != o.Build {
+			if last != "" {
+				fmt.Fprintf(o.Err, "this program is Yoink! %s; the run's earlier commands ran %s\n", o.Build, last)
+			}
+			j.Builds = append(j.Builds, RunBuild{Build: o.Build, From: o.Now().UTC()})
+			if err := j.write(o.Dir); err != nil {
+				return nil, err
+			}
 		}
 	}
 	e.Journal = j

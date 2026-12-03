@@ -902,3 +902,29 @@ func TestADiscardOfAReachableTargetChecksItAndNeverRunsTheGoneCheck(t *testing.T
 		t.Fatalf("a reachable target was taken for gone: %+v", j.TargetGone)
 	}
 }
+
+// The journal records the Yoink! build of the run's commands, once for each build from when it first ran, so a hosting
+// can keep the target's platform on the run's build while the run lasts; a resume by another build says so (drill 3:
+// the run's build moved with every refetch of the bindings, and nothing recorded which build ran which part).
+func TestTheJournalRecordsEachBuildOfTheRunsCommands(t *testing.T) {
+	b, f, p, dir := engineBundle(t, enginePlan), &fakeEngine{}, &person{}, t.TempDir()
+	build := func(v string) func(*Options) { return func(o *Options) { o.Build = v } }
+	open(t, b, dir, f, p, build("0.0.0-main.gaaaaaaa"))
+	open(t, b, dir, f, p, build("0.0.0-main.gaaaaaaa"))
+	var errs strings.Builder
+	e := open(t, b, dir, f, p, func(o *Options) { o.Build, o.Err = "0.0.0-main.gbbbbbbb", &errs })
+	j, err := ReadJournal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var builds []string
+	for _, r := range j.Builds {
+		builds = append(builds, r.Build)
+	}
+	if strings.Join(builds, ",") != "0.0.0-main.gaaaaaaa,0.0.0-main.gbbbbbbb" || e.Journal.lastBuild() != "0.0.0-main.gbbbbbbb" {
+		t.Fatalf("builds %v", builds)
+	}
+	if !strings.Contains(errs.String(), "this program is Yoink! 0.0.0-main.gbbbbbbb; the run's earlier commands ran 0.0.0-main.gaaaaaaa") {
+		t.Fatalf("the resume said %q", errs.String())
+	}
+}

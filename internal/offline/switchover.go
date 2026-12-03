@@ -122,7 +122,7 @@ func (e *Env) switchoverRun(ctx context.Context, command string, args []string) 
 		who = u.Username
 	}
 	o := switchover.Options{
-		Bundle: b, Dir: *in, Until: *until, Bind: binds, Engine: cli, Bundles: bundles, Out: e.Out, Err: e.Err,
+		Bundle: b, Dir: *in, Until: *until, Build: e.Version, Bind: binds, Engine: cli, Bundles: bundles, Out: e.Out, Err: e.Err,
 		Confirm: &terminal{in: bufio.NewReader(cmpReader(e.In)), out: e.Err, given: confirms, who: who}, Person: who, Now: now,
 		Resolve: resolves, AcceptPlanChange: *accept, Records: switchover.KubernetesRecords{},
 		Compat: switchover.KubernetesCompat{Version: e.Version},
@@ -206,6 +206,9 @@ func (e *Env) switchoverStatus(args []string) error {
 		return enc.Encode(j)
 	}
 	fmt.Fprintf(e.Out, "run %s of %s (%s): %s -> %s, %s\n", j.ID, j.Plan.Name, j.Mode, j.Source.Cluster, j.Target.Cluster, j.Outcome)
+	for _, b := range j.Builds {
+		fmt.Fprintf(e.Out, "build %s from %s\n", b.Build, b.From.Format(time.RFC3339))
+	}
 	for _, p := range j.Phases {
 		fmt.Fprintf(e.Out, "%s: %s\n", p.Name, p.State)
 		for _, s := range p.Steps {

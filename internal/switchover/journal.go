@@ -60,8 +60,27 @@ type Journal struct {
 	TargetGone *TargetGone `json:"targetGone,omitempty"`
 	// Checks are what each command did with the clusters of the plan's API bindings before it acted: checked their
 	// platform and took their lease, or skipped one, with the reason.
-	Checks []ClusterCheck  `json:"checks,omitempty"`
+	Checks []ClusterCheck `json:"checks,omitempty"`
+	// Builds are the Yoink! builds the run's commands ran, each from when it first ran: one for a run that one build
+	// ran throughout, so a hosting can keep the target's platform on that build while the run lasts; a journal of an
+	// older program has none.
+	Builds []RunBuild      `json:"builds,omitempty"`
 	Extra  json.RawMessage `json:"extra,omitempty"`
+}
+
+// RunBuild is a Yoink! build of a run's commands (its version, 0.0.0-main.g<commit> for a build of main) and when
+// it first ran one.
+type RunBuild struct {
+	Build string    `json:"build"`
+	From  time.Time `json:"from"`
+}
+
+// lastBuild is the build of the run's latest command, empty when the journal records none.
+func (j *Journal) lastBuild() string {
+	if len(j.Builds) == 0 {
+		return ""
+	}
+	return j.Builds[len(j.Builds)-1].Build
 }
 
 // ClusterRecord is a cluster of the run.
