@@ -86,6 +86,27 @@ def test_the_tier_and_kind_filters_apply_at_once(page: Page) -> None:
     expect(page.get_by_role("combobox", name="Tier")).to_have_value("T9")
 
 
+def test_an_empty_search_hides_the_table_until_a_match_returns(page: Page, console: Console) -> None:
+    page.goto("/datasets?q=no-such-data-set")
+    table = page.locator("#datasets table")
+    expect(page.locator("#filter-result")).to_have_text("No matching data sets.")
+    expect(table).to_be_hidden()
+    expect(page.locator("#datasets .empty")).to_be_hidden()
+    page.get_by_role("button", name="Clear filters").click()
+    expect(table).to_be_visible()
+    expect(page.locator("#filter-result")).to_be_empty()
+    assert len(rows(page)) == 11
+
+    page.goto("/datasets?cluster=east&q=newly-enrolled")
+    following(page)
+    expect(table).to_be_hidden()
+    east = console.clusters["east"]
+    dataset = east.find("DataSet", "shop", "orders")
+    east.add({**dataset, "metadata": {"name": "newly-enrolled", "namespace": "shop"}})
+    expect(table.get_by_role("link", name="newly-enrolled")).to_be_visible()
+    assert rows(page) == ["shop/newly-enrolled"]
+
+
 def test_live_tier_choices_follow_enrollment_changes(page: Page, console: Console) -> None:
     page.goto("/datasets?cluster=east&tier=T9")
     following(page)
