@@ -814,7 +814,7 @@ procedureCatalog:
         verify: &verify
           - &readRestoredDatabase
             bind: targetReader
-            exec: [pg_dump, --no-password, --format=custom, --compress=0]
+            exec: [pg_dump, --no-password, '--dbname=$(target.database)', --format=custom, --compress=0]
             stdout: {discard: true}
             resources: *stepSize
           - &pointList
@@ -826,7 +826,7 @@ procedureCatalog:
             resources: *stepSize
           - &targetSchemaArchive
             bind: targetReader
-            exec: [pg_dump, --no-password, --schema-only, --format=custom, --file=/work/target.dump]
+            exec: [pg_dump, --no-password, '--dbname=$(target.database)', --schema-only, --format=custom, --file=/work/target.dump]
             resources: *stepSize
           - &targetList
             exec: [pg_restore, --schema-only, --list, /work/target.dump]
@@ -836,7 +836,7 @@ procedureCatalog:
             exec: [pg_restore, --schema-only, --file=/work/target.sql, /work/target.dump]
             resources: *stepSize
           - bind: targetReader
-            exec: [psql, --no-psqlrc, --no-password, --quiet, --tuples-only, --no-align, --set=ON_ERROR_STOP=1, --file=/procedure/metadata.sql]
+            exec: [psql, --no-psqlrc, --no-password, --quiet, --tuples-only, --no-align, --set=ON_ERROR_STOP=1, '--dbname=$(target.database)', --file=/procedure/metadata.sql]
             stdout: {file: /work/target.json}
             resources: *stepSize
           - runtimeRef: *python
