@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -26,21 +27,22 @@ const cutRoom = 64
 func keptLog(r io.Reader, limit int) (string, int64, error) {
 	headLimit := limit / 2
 	tailLimit := limit - headLimit
-	var head, tail []byte
+	var head, tail bytes.Buffer
 	var original int64
 	buf := make([]byte, 32<<10)
 	for {
 		n, err := r.Read(buf)
 		original += int64(n)
 		p := buf[:n]
-		if room := headLimit - len(head); room > 0 {
+		if room := headLimit - head.Len(); room > 0 {
 			k := min(room, len(p))
-			head, p = append(head, p[:k]...), p[k:]
+			head.Write(p[:k])
+			p = p[k:]
 		}
 		if len(p) > 0 {
-			tail = append(tail, p...)
-			if over := len(tail) - tailLimit; over > 0 {
-				tail = append(tail[:0], tail[over:]...)
+			tail.Write(p)
+			if over := tail.Len() - tailLimit; over > 0 {
+				tail.Next(over)
 			}
 		}
 		if err == io.EOF {
@@ -50,15 +52,15 @@ func keptLog(r io.Reader, limit int) (string, int64, error) {
 			return "", original, err
 		}
 	}
-	if original == int64(len(head)+len(tail)) {
-		if whole := strings.ToValidUTF8(string(head)+string(tail), "\uFFFD"); len(whole) <= limit {
+	if original == int64(head.Len()+tail.Len()) {
+		if whole := strings.ToValidUTF8(head.String()+tail.String(), "\uFFFD"); len(whole) <= limit {
 			return whole, original, nil
 		}
 	}
 	// Only a cut log needs to reserve bytes for its truncation marker.
 	half := (limit - cutRoom) / 2
-	first, fromHead := validPrefix(head, half)
-	last, fromTail := validSuffix(tail, half)
+	first, fromHead := validPrefix(head.Bytes(), half)
+	last, fromTail := validSuffix(tail.Bytes(), half)
 	return first + fmt.Sprintf("\n[… %d bytes cut …]\n", original-int64(fromHead+fromTail)) + last, original, nil
 }
 
