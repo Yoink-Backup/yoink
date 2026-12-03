@@ -144,3 +144,11 @@ def test_a_live_logs_new_lines_join_its_view(page: Page, console: Console) -> No
     expect(blocks.last.locator("pre")).to_have_text("copying table orders\n  copying table carts")
     # the raw log keeps every line as the cluster sent it
     expect(page.locator("#step-1 pre.log")).to_contain_text(f"{stamp} copying table orders")
+    # A tool can overwrite its progress line with a carriage return. EventSource displays it on two lines.
+    stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    cluster.append_log("shop", pod, "capture", f"{stamp} progress 10%\rprogress 100%")
+    expect(view.locator("figure.log-tool pre").last).to_contain_text("progress 100%")
+    with page.expect_request(lambda r: parse_qs(urlsplit(r.url).query).get("log") == [pod + "/capture"]) as resumed:
+        console.stop()
+        console.start()
+    assert parse_qs(urlsplit(resumed.value.url).query)["after"] == [stamp]

@@ -89,9 +89,13 @@
   // the stream URL, which follows a log from the last line the page shows of it, not from where the page was read
   function streamURL() {
     const url = new URL(main.dataset.stream, location.href);
-    const lines = main.querySelector("pre.log[data-follow]")?.textContent.trimEnd().split("\n") ?? [];
-    const stamp = lines.at(-1)?.split(" ", 1)[0];
-    if (url.searchParams.has("log") && stamp) url.searchParams.set("after", stamp);
+    const log = main.querySelector("pre.log[data-follow]");
+    if (log && url.searchParams.has("log")) {
+      // The kept log owns its cursor even when a page refresh supplies a newer snapshot.
+      log.dataset.after ??= url.searchParams.get("after") || "";
+      if (log.dataset.after) url.searchParams.set("after", log.dataset.after);
+      else url.searchParams.delete("after");
+    }
     return url.href;
   }
   function open() {
@@ -114,6 +118,7 @@
       const view = log.nextElementSibling?.matches("[data-log-view]") ? log.nextElementSibling : null;
       const shown = view || log;
       const following = shown.scrollTop + shown.clientHeight >= shown.scrollHeight - 4;
+      log.dataset.after = event.data.split(/\s/, 1)[0];
       log.append(event.data + "\n");
       if (view) window.yoinkStepLog?.append(view, event.data);
       if (following) shown.scrollTop = shown.scrollHeight;

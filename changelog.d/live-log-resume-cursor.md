@@ -1,0 +1,1 @@
+- The console resumes a live step log from its last received timestamp even when a tool writes progress updates with carriage returns.
