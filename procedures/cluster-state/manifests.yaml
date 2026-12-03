@@ -605,6 +605,8 @@ spec:
             res: Resource
             obj: dict[str, Any]
             metadata_paths: frozenset[tuple[str, ...]] = frozenset()
+            # whether a DataSet of the point covers the object (mark_covered), which the selector key coveredByDataSet reads
+            covered: bool = False
 
             @property
             def namespace(self) -> str:
@@ -662,7 +664,36 @@ spec:
             problems += [f"{name} is not indexed" for name in files]
             if problems:
                 raise SystemExit("; ".join(problems[:20]))
+            mark_covered(items)
             return index, items
+
+
+        DATA_SETS = "backup.yoink-backup.org/datasets"
+
+
+        def mark_covered(items: list[Item]) -> None:
+            """Mark what a DataSet of the point covers: its subject (its subjectRef, in the DataSet's namespace) and, of a
+            subject StatefulSet, each claim of its volumeClaimTemplates (<template>-<StatefulSet>-<ordinal>), whose data the
+            data set restores."""
+            subjects: set[tuple[str, str, str, str]] = set()
+            for i in items:
+                if i.res.key == DATA_SETS:
+                    ref = (i.obj.get("spec") or {}).get("subjectRef") or {}
+                    group = str(ref.get("apiVersion", "")).rpartition("/")[0]
+                    subjects.add((group, str(ref.get("kind", "")), i.namespace, str(ref.get("name", ""))))
+            claims: set[tuple[str, str]] = set()
+            for i in items:
+                if (i.res.group, i.res.kind, i.namespace, i.name) not in subjects:
+                    continue
+                i.covered = True
+                if i.res.key == "apps/statefulsets":
+                    for template in (i.obj.get("spec") or {}).get("volumeClaimTemplates") or []:
+                        claims.add((i.namespace, f"{(template.get('metadata') or {}).get('name', '')}-{i.name}-"))
+            for i in items:
+                if i.res.key == "core/persistentvolumeclaims" and any(
+                    i.namespace == ns and i.name.startswith(prefix) and i.name[len(prefix) :].isdigit() for ns, prefix in claims
+                ):
+                    i.covered = True
 
 
         # ---- policy ----
@@ -693,7 +724,20 @@ spec:
         # a hold that leaves its path out, rather than setting a value
         ABSENT: Any = object()
         SELECTOR_KEYS = frozenset(
-            {"resource", "group", "kind", "category", "namespace", "name", "label", "annotation", "field", "owner", "ownerCategory"}
+            {
+                "resource",
+                "group",
+                "kind",
+                "category",
+                "namespace",
+                "name",
+                "label",
+                "annotation",
+                "field",
+                "owner",
+                "ownerCategory",
+                "coveredByDataSet",
+            }
         )
         MODE_KEYS = {
             "fresh": frozenset({"restore", "seed", "transforms", "onExisting"}),
@@ -736,8 +780,8 @@ spec:
             """Which objects a rule means: every key given must match. resource is <group>/<resource> (core for the core
             group), kind is <Kind> or <group>/<Kind>, owner is <group>/<Kind> of an owner reference; resource, namespace and
             name are glob patterns; label and annotation are a key or key=value (or a list of them, each of which must hold);
-            field is <path>=<value>; ownerCategory is a category of an owner's kind. A namespace pattern never matches a
-            cluster-scoped object."""
+            field is <path>=<value>; ownerCategory is a category of an owner's kind; coveredByDataSet (true or false) whether a
+            DataSet of the point covers the object (mark_covered). A namespace pattern never matches a cluster-scoped object."""
 
             spec: dict[str, Any]
 
@@ -748,6 +792,8 @@ spec:
                 for key in spec:
                     if key not in SELECTOR_KEYS:
                         raise SystemExit(f"{where}: unknown selector key {key}")
+                if "coveredByDataSet" in spec and not isinstance(spec["coveredByDataSet"], bool):
+                    raise SystemExit(f"{where}: coveredByDataSet is true or false")
                 return Selector(dict(spec))
 
             def matches(self, item: Item, categories: dict[tuple[str, str], list[str]]) -> bool:
@@ -767,6 +813,7 @@ spec:
                         for o in meta.get("ownerReferences") or []
                     ),
                     "ownerCategory": lambda v: any(str(v) in categories.get(owner_key(o), []) for o in meta.get("ownerReferences") or []),
+                    "coveredByDataSet": lambda v: item.covered is v,
                 }
                 return all(checks[k](v) for k, v in s.items())
 

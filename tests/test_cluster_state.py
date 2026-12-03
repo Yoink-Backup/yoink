@@ -1976,3 +1976,58 @@ def test_a_verify_of_a_restore_that_found_its_objects_existing_counts_them(
     )
     assert count.read_text() == "1"
     assert "verified objects: 1 (0 created, 1 existing)" in capsys.readouterr().err
+
+
+def test_covered_by_data_set_matches_a_data_sets_subject_and_its_statefulsets_claims() -> None:
+    """coveredByDataSet: true matches an object a DataSet of the point names as its subject, and each claim of a
+    subject StatefulSet's volumeClaimTemplates (<template>-<StatefulSet>-<ordinal>): the data set restores their data,
+    so a policy can class them like any object their controller makes again; a claim of a StatefulSet no DataSet
+    covers keeps its own class (drill: the claims of two StatefulSets a data set covered had no class but by name)."""
+    data_set = item(
+        "backup.yoink-backup.org",
+        "datasets",
+        "DataSet",
+        {
+            "metadata": {"name": "repositories", "namespace": "git"},
+            "spec": {"subjectRef": {"apiVersion": "apps/v1", "kind": "StatefulSet", "name": "store"}},
+        },
+    )
+    covered = item(
+        "apps",
+        "statefulsets",
+        "StatefulSet",
+        {"metadata": {"name": "store", "namespace": "git"}, "spec": {"volumeClaimTemplates": [{"metadata": {"name": "data"}}]}},
+    )
+    other = item(
+        "apps",
+        "statefulsets",
+        "StatefulSet",
+        {"metadata": {"name": "cache", "namespace": "git"}, "spec": {"volumeClaimTemplates": [{"metadata": {"name": "data"}}]}},
+    )
+
+    def claim(name: str, namespace: str = "git") -> Any:
+        return item("", "persistentvolumeclaims", "PersistentVolumeClaim", {"metadata": {"name": name, "namespace": namespace}})
+
+    claims = {
+        "data-store-0": True,
+        "data-store-12": True,
+        "data-cache-0": False,
+        "data-store-x": False,
+        "other-store-0": False,
+    }
+    pvcs = {name: claim(name) for name in claims}
+    elsewhere = claim("data-store-0", "other")
+    items = [data_set, covered, other, *pvcs.values(), elsewhere]
+    cs.mark_covered(items)
+    assert [i.covered for i in (covered, other, data_set, elsewhere)] == [True, False, False, False]
+    assert {name: pvc.covered for name, pvc in pvcs.items()} == claims
+    policy = cs.Policy.load(
+        [doc(classes=[{"name": "derived", "match": [{"resource": "core/persistentvolumeclaims", "coveredByDataSet": True}]}])]
+    )
+    assert policy.classify(pvcs["data-store-0"], {}) == "derived"
+    assert policy.classify(pvcs["data-cache-0"], {}) == cs.UNMATCHED
+    uncovered = cs.Policy.load([doc(classes=[{"name": "carried", "match": [{"coveredByDataSet": False}]}])])
+    assert uncovered.classify(other, {}) == "carried"
+    assert uncovered.classify(covered, {}) == cs.UNMATCHED
+    with pytest.raises(SystemExit, match="coveredByDataSet"):
+        cs.Policy.load([doc(classes=[{"name": "derived", "match": [{"coveredByDataSet": "yes"}]}])])
