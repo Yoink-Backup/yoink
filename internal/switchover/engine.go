@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -42,6 +43,8 @@ type Options struct {
 	Procedures StepRunner
 	// Leases takes and gives back the run's lease in a cluster; nil takes none.
 	Leases LeaseKeeper
+	// Reachable says whether the cluster of an API binding answers; nil probes its /readyz (tests replace it).
+	Reachable func(ctx context.Context, binding string) bool
 	// Compat checks that a cluster's platform takes what this program writes there (Compatible); nil checks none.
 	Compat CompatChecker
 	// Records writes the run's Switchover into its target when it ends; nil writes none.
@@ -107,6 +110,8 @@ type Engine struct {
 	leases   map[string]bool
 	// compatible are the API bindings whose cluster's platform Compat found compatible
 	compatible map[string]bool
+	// discarding is a discard's run, whose removesTarget step may prove the target gone (goneWhen)
+	discarding bool
 }
 
 type bindingSource struct {
@@ -681,6 +686,7 @@ func (e *Engine) Discard(ctx context.Context) error {
 	if len(steps) == 0 {
 		return fmt.Errorf("the plan has no discard steps")
 	}
+	e.discarding = true
 	if err := e.takeLeases(ctx); err != nil {
 		return err
 	}
@@ -706,8 +712,17 @@ func (e *Engine) takeLeases(ctx context.Context) error {
 		if name == "" || !ok || leased && checked || name == spec.Target.APIBinding && e.targetRemoved() {
 			continue
 		}
-		if name == spec.Source.APIBinding && !reachable(ctx, src) {
+		if name == spec.Source.APIBinding && !e.reachable(ctx, name, src) {
 			continue
+		}
+		if name == spec.Target.APIBinding {
+			gone, err := e.targetGone(ctx, src)
+			if err != nil {
+				return err
+			}
+			if gone {
+				continue
+			}
 		}
 		if err := e.checkCompat(ctx, name, false); err != nil {
 			return err
@@ -765,6 +780,9 @@ func (e *Engine) releaseLeases(ctx context.Context) {
 // targetRemoved tells whether a discard step that removes the target is done: the target cluster, and the run's
 // lease in it, no longer exist.
 func (e *Engine) targetRemoved() bool {
+	if e.Journal.TargetGone != nil {
+		return true
+	}
 	p := e.Journal.findPhase("discard")
 	if p == nil {
 		return false
@@ -787,4 +805,65 @@ func appendOnce(list []string, v string) []string {
 		return list
 	}
 	return append(list, v)
+}
+
+// reachable says whether the cluster of an API binding answers (Options.Reachable, else its /readyz).
+func (e *Engine) reachable(ctx context.Context, name string, src bindingSource) bool {
+	if e.o.Reachable != nil {
+		return e.o.Reachable(ctx, name)
+	}
+	return reachable(ctx, src)
+}
+
+// targetGone proves, in a discard whose removesTarget step declares goneWhen and has not run yet, that a target whose
+// API does not answer no longer exists: the step's gone check runs and exits 0 only on the hosting's positive
+// answer. Its output goes into the journal as the evidence (TargetGone), and the run goes on without the target's
+// platform check and lease. A reachable target, a discard without a gone check, or a check that exits otherwise is
+// no proof: the caller checks and leases the target as always, and an unreachable one fails as before.
+func (e *Engine) targetGone(ctx context.Context, src bindingSource) (bool, error) {
+	if !e.discarding || e.Journal.TargetGone != nil {
+		return e.Journal.TargetGone != nil, nil
+	}
+	var step *v1alpha2.SwitchoverPlanStep
+	for _, s := range PhaseSteps(e.o.Bundle.Plan, "discard") {
+		if s.RemovesTarget && s.GoneWhen != nil {
+			step = &s
+			break
+		}
+	}
+	target := e.o.Bundle.Plan.Spec.Target.APIBinding
+	if step == nil || e.reachable(ctx, target, src) {
+		return false, nil
+	}
+	g := step.GoneWhen
+	check := v1alpha2.SwitchoverPlanStep{Name: step.Name + "-gone", Type: "action", ActionRef: g.ActionRef, With: g.With, Bind: g.Bind, Network: g.Network}
+	ref := StepRef{Phase: "discard", Step: check.Name}
+	rec := &StepRecord{Name: check.Name, Type: "action", Action: g.ActionRef, Attempts: []Attempt{{Kind: "run", Started: e.o.Now().UTC()}}}
+	err := e.runAction(ctx, ref, check, rec, "run")
+	evidence := e.stepLog(ref, "run")
+	if err != nil {
+		fmt.Fprintf(e.o.Err, "the target does not answer, and %s does not prove it gone: %v\n", check.Name, err)
+		return false, nil
+	}
+	e.Journal.TargetGone = &TargetGone{
+		Cluster: e.o.Bundle.Plan.Spec.Target.Cluster, Step: step.Name, Action: g.ActionRef, Evidence: evidence, At: e.o.Now().UTC(),
+	}
+	fmt.Fprintf(e.o.Out, "the target %s does not answer and %s proves it gone: %s\n", e.Journal.TargetGone.Cluster, g.ActionRef, strings.TrimSpace(evidence))
+	return true, e.save()
+}
+
+// stepLog is the output a step's command wrote to its log (logFile), at most maxOutput of its end.
+func (e *Engine) stepLog(ref StepRef, kind string) string {
+	name := filepath.Base(e.StepDir(ref))
+	if kind != "run" {
+		name += "-" + kind
+	}
+	raw, err := os.ReadFile(filepath.Join(e.o.Dir, "logs", name+".log"))
+	if err != nil {
+		return ""
+	}
+	if len(raw) > maxOutput {
+		raw = raw[len(raw)-maxOutput:]
+	}
+	return string(raw)
 }

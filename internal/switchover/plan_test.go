@@ -66,6 +66,8 @@ func TestAPlanThatCannotRunIsRefusedWithEveryProblem(t *testing.T) {
 	p.Data.Via, p.Data.Namespace = "workstation", ""
 	p.Phases.Restore.Steps[2].Bind = map[string]string{"reader": "repositoryReader", "keys": "restoreMaster"}
 	p.Phases.Restore.Steps[0].RemovesTarget = true
+	// a gone check on a step that removes nothing, naming no action
+	p.Phases.Restore.Steps[1].GoneWhen = &v1alpha2.SwitchoverPlanGoneWhen{ActionRef: "nowhere"}
 	problems := Validate(b)
 	for _, want := range []string{
 		"a fresh switchover's target is a cluster of its own",
@@ -80,6 +82,8 @@ func TestAPlanThatCannotRunIsRefusedWithEveryProblem(t *testing.T) {
 		"restore.data: a data step binds master",
 		"restore.data: a data step has no binding keys",
 		"only a discard step removes the target",
+		"only a step that removes the target proves it gone (goneWhen)",
+		"goneWhen names no SwitchoverAction nowhere",
 	} {
 		if !slices.ContainsFunc(problems, func(p string) bool { return strings.Contains(p, want) }) {
 			t.Errorf("no problem says %q:\n%s", want, strings.Join(problems, "\n"))

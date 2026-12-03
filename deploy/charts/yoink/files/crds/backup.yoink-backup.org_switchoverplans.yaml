@@ -214,6 +214,42 @@ spec:
                               description: 'A backup taken after a write stop or the
                                 freeze: the final points.'
                               type: boolean
+                            goneWhen:
+                              description: |-
+                                A removesTarget step's: how the run proves the target gone when its API no longer answers, an action whose run
+                                command exits 0 only on the hosting's positive answer that the target does not exist (a lookup of the cluster by
+                                its ID that finds none) and otherwise not. Only then does the discard go on without the target's platform check
+                                and lease, and the journal keeps the check's output as the evidence; a target that merely does not answer, or
+                                one whose check exits otherwise, fails the discard. A reachable target is checked and leased as always.
+                              properties:
+                                actionRef:
+                                  description: The SwitchoverAction whose run command
+                                    exits 0 only on a positive answer that the target
+                                    does not exist.
+                                  maxLength: 253
+                                  minLength: 1
+                                  type: string
+                                bind:
+                                  additionalProperties:
+                                    type: string
+                                  description: 'The action''s bindings: its binding
+                                    names to the plan''s.'
+                                  maxProperties: 16
+                                  type: object
+                                network:
+                                  description: 'The engine network the check joins:
+                                    none (default), default or a named network.'
+                                  maxLength: 63
+                                  type: string
+                                with:
+                                  additionalProperties:
+                                    x-kubernetes-preserve-unknown-fields: true
+                                  description: The action's parameters.
+                                  maxProperties: 64
+                                  type: object
+                              required:
+                              - actionRef
+                              type: object
                             message:
                               description: What a confirm step asks.
                               maxLength: 4096
@@ -384,6 +420,42 @@ spec:
                               description: 'A backup taken after a write stop or the
                                 freeze: the final points.'
                               type: boolean
+                            goneWhen:
+                              description: |-
+                                A removesTarget step's: how the run proves the target gone when its API no longer answers, an action whose run
+                                command exits 0 only on the hosting's positive answer that the target does not exist (a lookup of the cluster by
+                                its ID that finds none) and otherwise not. Only then does the discard go on without the target's platform check
+                                and lease, and the journal keeps the check's output as the evidence; a target that merely does not answer, or
+                                one whose check exits otherwise, fails the discard. A reachable target is checked and leased as always.
+                              properties:
+                                actionRef:
+                                  description: The SwitchoverAction whose run command
+                                    exits 0 only on a positive answer that the target
+                                    does not exist.
+                                  maxLength: 253
+                                  minLength: 1
+                                  type: string
+                                bind:
+                                  additionalProperties:
+                                    type: string
+                                  description: 'The action''s bindings: its binding
+                                    names to the plan''s.'
+                                  maxProperties: 16
+                                  type: object
+                                network:
+                                  description: 'The engine network the check joins:
+                                    none (default), default or a named network.'
+                                  maxLength: 63
+                                  type: string
+                                with:
+                                  additionalProperties:
+                                    x-kubernetes-preserve-unknown-fields: true
+                                  description: The action's parameters.
+                                  maxProperties: 64
+                                  type: object
+                              required:
+                              - actionRef
+                              type: object
                             message:
                               description: What a confirm step asks.
                               maxLength: 4096
@@ -553,6 +625,42 @@ spec:
                               description: 'A backup taken after a write stop or the
                                 freeze: the final points.'
                               type: boolean
+                            goneWhen:
+                              description: |-
+                                A removesTarget step's: how the run proves the target gone when its API no longer answers, an action whose run
+                                command exits 0 only on the hosting's positive answer that the target does not exist (a lookup of the cluster by
+                                its ID that finds none) and otherwise not. Only then does the discard go on without the target's platform check
+                                and lease, and the journal keeps the check's output as the evidence; a target that merely does not answer, or
+                                one whose check exits otherwise, fails the discard. A reachable target is checked and leased as always.
+                              properties:
+                                actionRef:
+                                  description: The SwitchoverAction whose run command
+                                    exits 0 only on a positive answer that the target
+                                    does not exist.
+                                  maxLength: 253
+                                  minLength: 1
+                                  type: string
+                                bind:
+                                  additionalProperties:
+                                    type: string
+                                  description: 'The action''s bindings: its binding
+                                    names to the plan''s.'
+                                  maxProperties: 16
+                                  type: object
+                                network:
+                                  description: 'The engine network the check joins:
+                                    none (default), default or a named network.'
+                                  maxLength: 63
+                                  type: string
+                                with:
+                                  additionalProperties:
+                                    x-kubernetes-preserve-unknown-fields: true
+                                  description: The action's parameters.
+                                  maxProperties: 64
+                                  type: object
+                              required:
+                              - actionRef
+                              type: object
                             message:
                               description: What a confirm step asks.
                               maxLength: 4096
@@ -721,6 +829,42 @@ spec:
                               description: 'A backup taken after a write stop or the
                                 freeze: the final points.'
                               type: boolean
+                            goneWhen:
+                              description: |-
+                                A removesTarget step's: how the run proves the target gone when its API no longer answers, an action whose run
+                                command exits 0 only on the hosting's positive answer that the target does not exist (a lookup of the cluster by
+                                its ID that finds none) and otherwise not. Only then does the discard go on without the target's platform check
+                                and lease, and the journal keeps the check's output as the evidence; a target that merely does not answer, or
+                                one whose check exits otherwise, fails the discard. A reachable target is checked and leased as always.
+                              properties:
+                                actionRef:
+                                  description: The SwitchoverAction whose run command
+                                    exits 0 only on a positive answer that the target
+                                    does not exist.
+                                  maxLength: 253
+                                  minLength: 1
+                                  type: string
+                                bind:
+                                  additionalProperties:
+                                    type: string
+                                  description: 'The action''s bindings: its binding
+                                    names to the plan''s.'
+                                  maxProperties: 16
+                                  type: object
+                                network:
+                                  description: 'The engine network the check joins:
+                                    none (default), default or a named network.'
+                                  maxLength: 63
+                                  type: string
+                                with:
+                                  additionalProperties:
+                                    x-kubernetes-preserve-unknown-fields: true
+                                  description: The action's parameters.
+                                  maxProperties: 64
+                                  type: object
+                              required:
+                              - actionRef
+                              type: object
                             message:
                               description: What a confirm step asks.
                               maxLength: 4096
@@ -889,6 +1033,42 @@ spec:
                               description: 'A backup taken after a write stop or the
                                 freeze: the final points.'
                               type: boolean
+                            goneWhen:
+                              description: |-
+                                A removesTarget step's: how the run proves the target gone when its API no longer answers, an action whose run
+                                command exits 0 only on the hosting's positive answer that the target does not exist (a lookup of the cluster by
+                                its ID that finds none) and otherwise not. Only then does the discard go on without the target's platform check
+                                and lease, and the journal keeps the check's output as the evidence; a target that merely does not answer, or
+                                one whose check exits otherwise, fails the discard. A reachable target is checked and leased as always.
+                              properties:
+                                actionRef:
+                                  description: The SwitchoverAction whose run command
+                                    exits 0 only on a positive answer that the target
+                                    does not exist.
+                                  maxLength: 253
+                                  minLength: 1
+                                  type: string
+                                bind:
+                                  additionalProperties:
+                                    type: string
+                                  description: 'The action''s bindings: its binding
+                                    names to the plan''s.'
+                                  maxProperties: 16
+                                  type: object
+                                network:
+                                  description: 'The engine network the check joins:
+                                    none (default), default or a named network.'
+                                  maxLength: 63
+                                  type: string
+                                with:
+                                  additionalProperties:
+                                    x-kubernetes-preserve-unknown-fields: true
+                                  description: The action's parameters.
+                                  maxProperties: 64
+                                  type: object
+                              required:
+                              - actionRef
+                              type: object
                             message:
                               description: What a confirm step asks.
                               maxLength: 4096
@@ -1057,6 +1237,42 @@ spec:
                               description: 'A backup taken after a write stop or the
                                 freeze: the final points.'
                               type: boolean
+                            goneWhen:
+                              description: |-
+                                A removesTarget step's: how the run proves the target gone when its API no longer answers, an action whose run
+                                command exits 0 only on the hosting's positive answer that the target does not exist (a lookup of the cluster by
+                                its ID that finds none) and otherwise not. Only then does the discard go on without the target's platform check
+                                and lease, and the journal keeps the check's output as the evidence; a target that merely does not answer, or
+                                one whose check exits otherwise, fails the discard. A reachable target is checked and leased as always.
+                              properties:
+                                actionRef:
+                                  description: The SwitchoverAction whose run command
+                                    exits 0 only on a positive answer that the target
+                                    does not exist.
+                                  maxLength: 253
+                                  minLength: 1
+                                  type: string
+                                bind:
+                                  additionalProperties:
+                                    type: string
+                                  description: 'The action''s bindings: its binding
+                                    names to the plan''s.'
+                                  maxProperties: 16
+                                  type: object
+                                network:
+                                  description: 'The engine network the check joins:
+                                    none (default), default or a named network.'
+                                  maxLength: 63
+                                  type: string
+                                with:
+                                  additionalProperties:
+                                    x-kubernetes-preserve-unknown-fields: true
+                                  description: The action's parameters.
+                                  maxProperties: 64
+                                  type: object
+                              required:
+                              - actionRef
+                              type: object
                             message:
                               description: What a confirm step asks.
                               maxLength: 4096
@@ -1226,6 +1442,42 @@ spec:
                               description: 'A backup taken after a write stop or the
                                 freeze: the final points.'
                               type: boolean
+                            goneWhen:
+                              description: |-
+                                A removesTarget step's: how the run proves the target gone when its API no longer answers, an action whose run
+                                command exits 0 only on the hosting's positive answer that the target does not exist (a lookup of the cluster by
+                                its ID that finds none) and otherwise not. Only then does the discard go on without the target's platform check
+                                and lease, and the journal keeps the check's output as the evidence; a target that merely does not answer, or
+                                one whose check exits otherwise, fails the discard. A reachable target is checked and leased as always.
+                              properties:
+                                actionRef:
+                                  description: The SwitchoverAction whose run command
+                                    exits 0 only on a positive answer that the target
+                                    does not exist.
+                                  maxLength: 253
+                                  minLength: 1
+                                  type: string
+                                bind:
+                                  additionalProperties:
+                                    type: string
+                                  description: 'The action''s bindings: its binding
+                                    names to the plan''s.'
+                                  maxProperties: 16
+                                  type: object
+                                network:
+                                  description: 'The engine network the check joins:
+                                    none (default), default or a named network.'
+                                  maxLength: 63
+                                  type: string
+                                with:
+                                  additionalProperties:
+                                    x-kubernetes-preserve-unknown-fields: true
+                                  description: The action's parameters.
+                                  maxProperties: 64
+                                  type: object
+                              required:
+                              - actionRef
+                              type: object
                             message:
                               description: What a confirm step asks.
                               maxLength: 4096
@@ -1395,6 +1647,42 @@ spec:
                               description: 'A backup taken after a write stop or the
                                 freeze: the final points.'
                               type: boolean
+                            goneWhen:
+                              description: |-
+                                A removesTarget step's: how the run proves the target gone when its API no longer answers, an action whose run
+                                command exits 0 only on the hosting's positive answer that the target does not exist (a lookup of the cluster by
+                                its ID that finds none) and otherwise not. Only then does the discard go on without the target's platform check
+                                and lease, and the journal keeps the check's output as the evidence; a target that merely does not answer, or
+                                one whose check exits otherwise, fails the discard. A reachable target is checked and leased as always.
+                              properties:
+                                actionRef:
+                                  description: The SwitchoverAction whose run command
+                                    exits 0 only on a positive answer that the target
+                                    does not exist.
+                                  maxLength: 253
+                                  minLength: 1
+                                  type: string
+                                bind:
+                                  additionalProperties:
+                                    type: string
+                                  description: 'The action''s bindings: its binding
+                                    names to the plan''s.'
+                                  maxProperties: 16
+                                  type: object
+                                network:
+                                  description: 'The engine network the check joins:
+                                    none (default), default or a named network.'
+                                  maxLength: 63
+                                  type: string
+                                with:
+                                  additionalProperties:
+                                    x-kubernetes-preserve-unknown-fields: true
+                                  description: The action's parameters.
+                                  maxProperties: 64
+                                  type: object
+                              required:
+                              - actionRef
+                              type: object
                             message:
                               description: What a confirm step asks.
                               maxLength: 4096
@@ -1563,6 +1851,42 @@ spec:
                               description: 'A backup taken after a write stop or the
                                 freeze: the final points.'
                               type: boolean
+                            goneWhen:
+                              description: |-
+                                A removesTarget step's: how the run proves the target gone when its API no longer answers, an action whose run
+                                command exits 0 only on the hosting's positive answer that the target does not exist (a lookup of the cluster by
+                                its ID that finds none) and otherwise not. Only then does the discard go on without the target's platform check
+                                and lease, and the journal keeps the check's output as the evidence; a target that merely does not answer, or
+                                one whose check exits otherwise, fails the discard. A reachable target is checked and leased as always.
+                              properties:
+                                actionRef:
+                                  description: The SwitchoverAction whose run command
+                                    exits 0 only on a positive answer that the target
+                                    does not exist.
+                                  maxLength: 253
+                                  minLength: 1
+                                  type: string
+                                bind:
+                                  additionalProperties:
+                                    type: string
+                                  description: 'The action''s bindings: its binding
+                                    names to the plan''s.'
+                                  maxProperties: 16
+                                  type: object
+                                network:
+                                  description: 'The engine network the check joins:
+                                    none (default), default or a named network.'
+                                  maxLength: 63
+                                  type: string
+                                with:
+                                  additionalProperties:
+                                    x-kubernetes-preserve-unknown-fields: true
+                                  description: The action's parameters.
+                                  maxProperties: 64
+                                  type: object
+                              required:
+                              - actionRef
+                              type: object
                             message:
                               description: What a confirm step asks.
                               maxLength: 4096

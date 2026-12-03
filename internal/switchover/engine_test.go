@@ -82,6 +82,10 @@ func (f *fakeEngine) Run(_ context.Context, c replay.Container, _ io.Reader, std
 		if f.failAct != "" && name == f.failAct {
 			return 1, nil
 		}
+		if name == "absent" {
+			// a gone check's evidence, as the hosting's lookup prints it
+			fmt.Fprintln(stdout, "cluster c-1: not found")
+		}
 		fmt.Fprintf(stdout, "acting %s\n", name)
 		if err := os.WriteFile(filepath.Join(work, "record.json"), []byte(`{"did":"`+name+`"}`), 0o600); err != nil {
 			return 1, err
@@ -790,5 +794,99 @@ func TestANewRunChecksItsObjectsBeforeItProvisions(t *testing.T) {
 	}
 	if err := open(t, b, dir, f, p, func(o *Options) { o.Procedures = fixed; o.Bind = map[string]string{"targetApi": apiKeys(t)} }).Run(context.Background()); err != nil || fixed.checked != 1 {
 		t.Fatalf("a resumed run is not checked again: %v, checked %d", err, fixed.checked)
+	}
+}
+
+// goneAction is a SwitchoverAction that proves the target is gone, as a hosting's lookup of the cluster by its ID that
+// exits 0 only on a positive not-found; it binds nothing of the target.
+const goneAction = `
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverAction
+metadata: {name: lookup}
+spec:
+  runtimeRef: {kind: ClusterBackupRuntime, name: shell}
+  run: {exec: [/act, absent]}
+`
+
+// refused is a CompatChecker of a target whose API refuses every connection.
+type refused struct{ checks int }
+
+func (r *refused) Check(context.Context, map[string]string, bool) (bool, error) {
+	r.checks++
+	return false, errors.New("dial tcp 192.0.2.10:6443: connect: connection refused")
+}
+
+// A discard whose removesTarget step declares goneWhen, against a target that no longer answers: the check proves the
+// target gone, so the discard skips the target's platform check and lease, records the evidence and runs the step.
+// Without goneWhen, or when the check does not prove it gone, an unreachable target fails the discard as before: being
+// unreachable is no evidence.
+func TestADiscardSkipsATargetOnlyWhenItsGoneCheckProvesItGone(t *testing.T) {
+	gone := strings.Replace(retirePhases, "{what: discarded}, bind: {api: targetApi}}",
+		"{what: discarded}, bind: {api: targetApi}, removesTarget: true, goneWhen: {actionRef: lookup}}", 1)
+	plain := strings.Replace(retirePhases, "{what: discarded}, bind: {api: targetApi}}",
+		"{what: discarded}, bind: {api: targetApi}, removesTarget: true}", 1)
+	for _, tc := range []struct {
+		name, phases, failAct string
+		discarded             bool
+	}{
+		{"proved gone", gone, "", true},
+		{"no gone check", plain, "", false},
+		{"not proved gone", gone, "absent", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, f, p, dir := engineBundle(t, enginePlan+tc.phases+goneAction), &fakeEngine{}, &person{}, t.TempDir()
+			keys := apiKeys(t)
+			leases := &leaseLog{gone: map[string]bool{}}
+			given := func(o *Options) { o.Bind = map[string]string{"targetApi": keys}; o.Leases = leases }
+			if err := open(t, b, dir, f, p, func(o *Options) { given(o); o.Until = "precheck" }).Run(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			// the target is deleted: its API refuses every connection
+			leases.gone[keys] = true
+			r := &refused{}
+			f.failAct = tc.failAct
+			err := open(t, b, dir, f, p, func(o *Options) { given(o); o.Compat = r }).Discard(context.Background())
+			j, _ := ReadJournal(dir)
+			if !tc.discarded {
+				if err == nil || !strings.Contains(err.Error(), "connection refused") || j.Outcome == Discarded || f.called("act discarded") != 0 {
+					t.Fatalf("an unreachable target without proof: %v, %s, calls %v", err, j.Outcome, f.calls)
+				}
+				return
+			}
+			if err != nil || j.Outcome != Discarded || f.called("act discarded") != 1 || r.checks != 0 {
+				t.Fatalf("a target proved gone: %v, %s, calls %v, checks %d", err, j.Outcome, f.calls, r.checks)
+			}
+			if j.TargetGone == nil || j.TargetGone.Action != "lookup" || !strings.Contains(j.TargetGone.Evidence, "cluster c-1: not found") {
+				t.Fatalf("the journal keeps the evidence: %+v", j.TargetGone)
+			}
+		})
+	}
+}
+
+// A reachable target is checked and leased as before, even when the discard declares a gone check, which never runs.
+func TestADiscardOfAReachableTargetChecksItAndNeverRunsTheGoneCheck(t *testing.T) {
+	gone := strings.Replace(retirePhases, "{what: discarded}, bind: {api: targetApi}}",
+		"{what: discarded}, bind: {api: targetApi}, removesTarget: true, goneWhen: {actionRef: lookup}}", 1)
+	b, f, p, dir := engineBundle(t, enginePlan+gone+goneAction), &fakeEngine{}, &person{}, t.TempDir()
+	keys := apiKeys(t)
+	leases := &leaseLog{gone: map[string]bool{}}
+	c := &compat{}
+	given := func(o *Options) {
+		o.Bind = map[string]string{"targetApi": keys}
+		o.Leases = leases
+		o.Reachable = func(context.Context, string) bool { return true }
+	}
+	if err := open(t, b, dir, f, p, func(o *Options) { given(o); o.Until = "precheck" }).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := open(t, b, dir, f, p, func(o *Options) { given(o); o.Compat = c }).Discard(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if f.called("act absent") != 0 || len(c.needs) == 0 {
+		t.Fatalf("a reachable target: calls %v, checks %v", f.calls, c.needs)
+	}
+	if j, _ := ReadJournal(dir); j.TargetGone != nil {
+		t.Fatalf("a reachable target was taken for gone: %+v", j.TargetGone)
 	}
 }
