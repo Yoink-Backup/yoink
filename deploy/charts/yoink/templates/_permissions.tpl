@@ -400,6 +400,12 @@ rewrites this file. */ -}}
 
 {{- define "yoink.rules.yoink-coordinator.namespace" -}}
 - apiGroups:
+  - ""
+  resources:
+  - configmaps
+  verbs:
+  - list
+- apiGroups:
   - coordination.k8s.io
   resources:
   - leases

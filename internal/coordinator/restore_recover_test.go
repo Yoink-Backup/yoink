@@ -8,6 +8,7 @@ import (
 	apps "k8s.io/api/apps/v1"
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -354,4 +355,44 @@ func TestAChangeTestRecoverOfAFixtureIgnoresItsRunningApp(t *testing.T) {
 	if _, err := e.kube.BatchV1().Jobs("shop").Get(t.Context(), shortName(uid, "c1"), metav1.GetOptions{}); err != nil {
 		t.Fatalf("a change test's recover writes while its fixture's app runs: %v %+v", err, run.status())
 	}
+}
+
+func TestDeletedRecoverReleasesItsHoldWhenItsWorkersAreGone(t *testing.T) {
+	e, restore, cat := recoverEnv(t, 0, nil)
+	run := intoRun{t: t, e: e, restore: restore, cat: cat}
+	run.reconcile()
+	ctx := t.Context()
+	name := recoverHoldName(string(restore.GetUID()))
+	checkHold := func(want bool) {
+		t.Helper()
+		if err := e.runner().CollectJournal(ctx); err != nil {
+			t.Fatal(err)
+		}
+		_, err := e.kube.CoreV1().ConfigMaps(testJournal).Get(ctx, name, metav1.GetOptions{})
+		if (want && err != nil) || (!want && !apierrors.IsNotFound(err)) {
+			t.Fatalf("want hold present=%t, get returned %v", want, err)
+		}
+	}
+	checkHold(true)
+	meta := metav1.ObjectMeta{Name: "writing", Namespace: "shop", Labels: map[string]string{api.Key("run"): string(restore.GetUID())}}
+	jobs := e.kube.BatchV1().Jobs("shop")
+	pods := e.kube.CoreV1().Pods("shop")
+	if _, err := jobs.Create(ctx, &batch.Job{ObjectMeta: meta}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.platform.Resource(Restores).Namespace("shop").Delete(ctx, restore.GetName(), metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	checkHold(true)
+	if _, err := pods.Create(ctx, &core.Pod{ObjectMeta: meta, Status: core.PodStatus{Phase: core.PodRunning}}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := jobs.Delete(ctx, meta.Name, metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	checkHold(true)
+	if err := pods.Delete(ctx, meta.Name, metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	checkHold(false)
 }
