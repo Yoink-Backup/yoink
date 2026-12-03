@@ -1,5 +1,6 @@
 {{- /* switchover.holdNamespaces: the static policy files/policies/restore-hold.yaml, unchanged, its binding and its
-parameter object, which names the held namespaces and the coordinator's accounts. An empty list renders none of them,
+parameter object, which names the held namespaces, the coordinator's accounts and the declared store servers
+(switchover.holdStoreServers). An empty list renders none of them,
 and the cluster takes every workload again. */ -}}
 {{- with .Values.switchover.holdNamespaces }}
 {{ $.Files.Get "files/policies/restore-hold.yaml" }}
@@ -23,4 +24,5 @@ data:
   namespaces: {{ join "," . | quote }}
   workloadWriters: {{ printf "system:serviceaccount:%s:yoink-coordinator,system:serviceaccount:kube-system:job-controller,system:serviceaccount:kube-system:generic-garbage-collector" $.Release.Namespace | quote }}
   podAccounts: {{ include "yoink.coordinatorAccounts" $ | quote }}
+  storeServers: {{ join "," ($.Values.switchover.holdStoreServers | default list) | quote }}
 {{- end }}

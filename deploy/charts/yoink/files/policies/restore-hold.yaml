@@ -1,13 +1,19 @@
 # yoink-restore-hold holds the writers of a fresh switchover target's namespaces until its data step restored their
 # stores: there only Yoink! creates or changes workloads, so no app's migration or writer fills a store that a Restore
-# into must find empty. Its parameter object is the ConfigMap yoink-restore-hold of the platform's namespace, with three
+# into must find empty. Its parameter object is the ConfigMap yoink-restore-hold of the platform's namespace, with four
 # comma-separated lists, which its binding names (paramRef, parameterNotFoundAction Allow):
 #   namespaces       the held namespaces; empty, or no parameter object, holds none
 #   workloadWriters  the users who may create and change Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs and
 #                    CronJobs there: the coordinator's ServiceAccount, and the job controller and the garbage collector,
 #                    which update the coordinator's Jobs
 #   podAccounts      the ServiceAccounts whose Pods may be created there: the coordinator's step accounts
-# It matches by the authenticated requester and the Pod's ServiceAccount, never by a label. Deletes stay allowed.
+#   storeServers     the store servers the held namespaces' DataSets declare (spec.storeServers), each
+#                    <namespace>/<data set>/<Kind>/<name>: the Deployments and StatefulSets that serve a store a Restore
+#                    into writes into, admitted with their ReplicaSets and Pods
+# It matches by the authenticated requester and the Pod's ServiceAccount, and admits a store server only when both
+# halves agree: the hold lists it, and it carries the label yoink-backup.org/store-server naming its data set (a
+# ReplicaSet by the Deployment that owns it, a Pod by its StatefulSet or its ReplicaSet's Deployment, each labelled
+# too). A workload no DataSet declares, or a declared one without the label, stays held. Deletes stay allowed.
 # Release the hold by removing a namespace from namespaces (or the parameter object), then sync the held apps again.
 # This file has no templating, so a hosting that runs its own chart applies it unchanged.
 apiVersion: admissionregistration.k8s.io/v1
@@ -34,22 +40,60 @@ spec:
     - name: podAccounts
       expression: >-
         has(params.data) && 'podAccounts' in params.data ? params.data.podAccounts.split(',').map(n, n.trim()) : []
+    - name: storeServers
+      expression: >-
+        has(params.data) && 'storeServers' in params.data
+          ? params.data.storeServers.split(',').map(n, n.trim()).filter(n, n != '') : []
+    - name: storeLabel
+      expression: >-
+        has(object.metadata.labels) && 'yoink-backup.org/store-server' in object.metadata.labels
+          ? object.metadata.labels['yoink-backup.org/store-server'] : ''
+    # the workload whose store server this object is: itself, the Deployment of a ReplicaSet, the StatefulSet or the
+    # Deployment (its ReplicaSet's name without the hash) of a Pod; empty for any other owner
+    - name: owner
+      expression: >-
+        has(object.metadata.ownerReferences) && size(object.metadata.ownerReferences) > 0
+          ? object.metadata.ownerReferences[0] : {'kind': '', 'name': ''}
+    - name: served
+      expression: >-
+        request.kind.kind in ['Deployment', 'StatefulSet'] ? request.kind.kind + '/' + object.metadata.name :
+        request.kind.kind == 'ReplicaSet' && variables.owner.kind == 'Deployment' ? 'Deployment/' + variables.owner.name :
+        request.kind.kind == 'Pod' && variables.owner.kind == 'StatefulSet' ? 'StatefulSet/' + variables.owner.name :
+        request.kind.kind == 'Pod' && variables.owner.kind == 'ReplicaSet' && variables.owner.name.lastIndexOf('-') > 0
+          ? 'Deployment/' + variables.owner.name.substring(0, variables.owner.name.lastIndexOf('-')) : ''
+    - name: storeServer
+      expression: >-
+        variables.served != '' && variables.storeLabel != '' &&
+          (request.namespace + '/' + variables.storeLabel + '/' + variables.served) in variables.storeServers
+    - name: declared
+      expression: >-
+        variables.served != '' &&
+          variables.storeServers.exists(s, s.startsWith(request.namespace + '/') && s.endsWith('/' + variables.served))
+    - name: why
+      expression: >-
+        variables.declared && variables.storeLabel == ''
+          ? '; the store server ' + variables.served + ' lacks the label yoink-backup.org/store-server naming its data set' :
+        variables.storeLabel != '' && variables.served != ''
+          ? '; the data set ' + variables.storeLabel + ' declares no store server ' + variables.served.replace('/', ' ') +
+            ' in the hold (switchover.holdStoreServers)' : ''
     - name: release
       expression: >-
         'release the hold by removing ' + request.namespace + ' from namespaces of the ConfigMap yoink-restore-hold
         (the yoink chart\'s switchover.holdNamespaces) once the data step restored its stores'
   validations:
     - expression: >-
-        !variables.held || request.kind.kind == 'Pod' || request.userInfo.username in variables.workloadWriters
+        !variables.held || request.kind.kind == 'Pod' || request.userInfo.username in variables.workloadWriters ||
+          variables.storeServer
       messageExpression: >-
         'the namespace ' + request.namespace + ' is held for a switchover\'s data restore: only Yoink! creates or
-        changes ' + request.kind.kind + ' objects there, not ' + request.userInfo.username + '; ' + variables.release
+        changes ' + request.kind.kind + ' objects there, not ' + request.userInfo.username + variables.why + '; ' +
+        variables.release
       reason: Forbidden
     - expression: >-
-        !variables.held || request.kind.kind != 'Pod' ||
+        !variables.held || request.kind.kind != 'Pod' || variables.storeServer ||
           (has(object.spec.serviceAccountName) && object.spec.serviceAccountName in variables.podAccounts)
       messageExpression: >-
         'the namespace ' + request.namespace + ' is held for a switchover\'s data restore: only Pods of Yoink!\'s step
-        accounts start there, not one of ' + (has(object.spec.serviceAccountName) ? object.spec.serviceAccountName :
-        'default') + '; ' + variables.release
+        accounts and its declared store servers start there, not one of ' + (has(object.spec.serviceAccountName) ?
+        object.spec.serviceAccountName : 'default') + variables.why + '; ' + variables.release
       reason: Forbidden

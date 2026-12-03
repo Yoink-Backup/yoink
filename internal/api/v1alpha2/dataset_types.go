@@ -93,6 +93,14 @@ type DataSetSpec struct {
 	Source *DataSetSource `json:"source,omitempty"`
 	// +optional
 	SubjectRef SubjectReference `json:"subjectRef,omitzero"`
+	// The workloads that serve this data set's store, which a switchover target's restore hold admits while it holds
+	// their namespace, so that a Restore into finds the store serving: each carries the label
+	// yoink-backup.org/store-server with this data set's name, and the hold lists it (the chart's
+	// switchover.holdStoreServers). Every other workload of a held namespace stays held.
+	// +kubebuilder:validation:MaxItems=16
+	// +listType=atomic
+	// +optional
+	StoreServers []BackupProcedureRecoverWorkload `json:"storeServers,omitempty"`
 }
 
 // DataSetSource is where an observed data set's points are found: exactly one kind of source.

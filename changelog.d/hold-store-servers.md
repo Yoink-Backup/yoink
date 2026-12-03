@@ -1,0 +1,1 @@
+- The restore hold admits the store servers a data set declares (`spec.storeServers`, listed in `switchover.holdStoreServers` and labelled `yoink-backup.org/store-server`), with their ReplicaSets and Pods, so that a Restore into writes into a running store while every other workload of the held namespace stays held.
