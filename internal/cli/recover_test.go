@@ -163,3 +163,46 @@ func TestAFailedRecoverLeavesTheWritersStoppedAndSaysHowToGoOn(t *testing.T) {
 		})
 	}
 }
+
+func TestRecoverRetryChecksWhichRestoreFinishedBeforeStartingWriters(t *testing.T) {
+	for _, tc := range []struct {
+		field, value string
+		path         []string
+	}{
+		{"mode", api.ModeDrill, []string{"mode"}},
+		{"data set", "other", []string{"dataSetRef", "name"}},
+		{"point", finalPoint, []string{"recoveryPointRef", "id"}},
+		{"final point", api.FinalPointSkip, []string{"finalPoint"}},
+		{"matching", "Take", []string{"finalPoint"}},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			c := newRecoverCluster(t, api.Succeeded, "finished")
+			args := append(recoverArgs, "--confirm", "shop/orders")
+			var out, errs bytes.Buffer
+			if code := Main(t.Context(), args, &out, &errs, c.connect); code != ExitOK {
+				t.Fatalf("seed restore: %d %s", code, &errs)
+			}
+			if err := unstructured.SetNestedField(c.created.Object, tc.value, append([]string{"spec"}, tc.path...)...); err != nil {
+				t.Fatal(err)
+			}
+			c.core.ClearActions()
+			out.Reset()
+			errs.Reset()
+			code := Main(t.Context(), args, &out, &errs, c.connect)
+			if tc.field == "matching" {
+				if code != ExitOK || !strings.Contains(out.String(), "Recovered") {
+					t.Fatalf("matching restore: %d %q %q", code, &out, &errs)
+				}
+				return
+			}
+			if code != ExitFailed || !strings.Contains(errs.String(), "orders-recover") || strings.Contains(out.String(), "Recovered:") {
+				t.Errorf("conflicting restore: %d %q %q", code, &out, &errs)
+			}
+			for _, action := range c.core.Actions() {
+				if action.Matches("patch", "deployments") {
+					t.Fatal("started a writer from the conflicting restore")
+				}
+			}
+		})
+	}
+}

@@ -1,0 +1,1 @@
+- Check the saved Restore when retrying a recover so a reused request name cannot report another recovery's outcome or restart its writers.

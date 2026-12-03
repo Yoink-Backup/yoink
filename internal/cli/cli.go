@@ -374,7 +374,7 @@ func recoverRestore(ctx context.Context, env *Connection, req online.PointReques
 		}
 		fmt.Fprintf(out, "Restore %s/%s requested at recovery point %s\n", req.Namespace, req.Name, req.Point)
 	}
-	end, err := online.WaitRestore(ctx, env.Dyn, req.Namespace, req.Name, func(message string) { fmt.Fprintln(out, "  "+message) })
+	end, err := req.WaitRestore(ctx, env.Dyn, func(message string) { fmt.Fprintln(out, "  "+message) })
 	if err != nil {
 		fmt.Fprintln(errOut, err)
 		return ExitFailed
