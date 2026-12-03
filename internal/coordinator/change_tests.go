@@ -66,15 +66,19 @@ type ChangeTester struct {
 	// CaptureRefused says why the platform refuses a new capture of a data set now, "" when it does not, as for the
 	// scheduler's Backups (Storage.CaptureRefused); nil refuses none.
 	CaptureRefused func(namespace, name string) string
+	// Subjects resolves a DataSet's subject kind and those of its readiness refs: a capture of a DataSet whose subject
+	// has never been Ready with them waits as its first slot does (subject_ready.go); nil waits for none.
+	Subjects Subjects
 
 	tested, started, finished *metrics.Family
-	// waiting are the captures a pass did not start, by why: a held namespace ("held") or a refusing quota ("refused");
+	// waiting are the captures a pass did not start, by why: a held namespace ("held"), a refusing quota ("refused") or a
+	// subject that has never been Ready ("subjectNotReady");
 	// served as their change tests' results until a pass starts them
 	waiting map[string]map[string]string
 }
 
 // Register serves the change tests' metrics: yoink_procedure_tested is 1 for each stage of a change test with its
-// result (running, succeeded, failed, superseded or stopped; a capture that waits for a held namespace or a refusing quota is held or refused); yoink_procedure_test_started_timestamp_seconds and
+// result (running, succeeded, failed, superseded or stopped; a capture that waits for a held namespace, a refusing quota or a subject that has never been Ready is held, refused or subjectNotReady); yoink_procedure_test_started_timestamp_seconds and
 // yoink_procedure_test_finished_timestamp_seconds are when it was made and ended. Labels: namespace, data_set,
 // procedure, digest, restore (the drill's or the capture's name) and stage (capture or drill). A change test passed when
 // its drill succeeded; a failed capture or drill fails it.
@@ -322,6 +326,16 @@ func (c *ChangeTester) sealed(ctx context.Context, ds *unstructured.Unstructured
 		if why == "" && c.CaptureRefused != nil {
 			why, result = c.CaptureRefused(ds.GetNamespace(), ds.GetName()), "refused"
 		}
+		if why == "" {
+			// the first backup of a new data set, which a change test's capture may be, waits for its subject as the
+			// first slot does
+			why, err = c.subjectWait(ctx, ds)
+			result = "subjectNotReady"
+			if err != nil {
+				errs = append(errs, err)
+				return
+			}
+		}
 		if why != "" {
 			if c.Log != nil {
 				c.Log.Info("change test: the capture "+name+" waits: "+why, "namespace", ds.GetNamespace(), "data_set", ds.GetName())
@@ -355,6 +369,26 @@ func (c *ChangeTester) sealed(ctx context.Context, ds *unstructured.Unstructured
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// subjectWait says why a change-test capture of the DataSet waits for its subject, as a first slot would: its subject,
+// with its readiness refs, has never been Ready and the data set has no point. "" when it does not wait.
+func (c *ChangeTester) subjectWait(ctx context.Context, ds *unstructured.Unstructured) (string, error) {
+	if c.Subjects == nil || dataSetSubject(ds).Name == "" || subjectWasReady(ds) {
+		return "", nil
+	}
+	runs, err := c.Platform.Resource(Backups).Namespace(ds.GetNamespace()).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return "", err
+	}
+	if !firstSlotWaits(ds, api.NewestPoint(runs.Items, ds.GetNamespace(), ds.GetName())) {
+		return "", nil
+	}
+	ready, err := dataSetReadiness(ctx, c.Platform, c.Subjects, ds, c.Now())
+	if err != nil || ready.Ready {
+		return "", err
+	}
+	return "the subject has never been Ready: " + ready.Why, nil
 }
 
 // changeTestName is a DataSet's change test of one digest: the DataSet's name and the digest's first 40 bits.

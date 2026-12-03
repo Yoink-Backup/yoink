@@ -180,6 +180,34 @@ spec:
                 required:
                 - storedBytes
                 type: object
+              readinessRefs:
+                description: |-
+                  Objects of the data set's namespace besides its subject that must be Ready before its first backup: a service
+                  that writes or serves the subject's data, or a seed that fills it, when the subject turns Ready before them. The
+                  first backup, a scheduled one or a change test's capture, waits for each as for the subject (status
+                  subjectReadySince); later backups never do.
+                items:
+                  properties:
+                    apiVersion:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                    kind:
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                    name:
+                      maxLength: 253
+                      minLength: 1
+                      type: string
+                  required:
+                  - apiVersion
+                  - kind
+                  - name
+                  type: object
+                maxItems: 8
+                type: array
+                x-kubernetes-list-type: atomic
               restoreTest:
                 properties:
                   interval:

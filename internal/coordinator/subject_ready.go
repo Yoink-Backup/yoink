@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
@@ -77,7 +78,60 @@ func readinessOf(obj *unstructured.Unstructured, now time.Time) readiness {
 		}
 		return readiness{Ready: true, Since: since}
 	}
+	if why := rolloutPending(obj); why != "" {
+		return readiness{Why: why}
+	}
 	return readiness{Ready: true, Since: now}
+}
+
+// rolloutPending says why a workload of Kubernetes' own kinds, which report no Ready condition, has not rolled out, as
+// generic tools read its status: a Deployment until every replica is updated and available and no old one is left, a
+// StatefulSet until every replica is updated and ready, a DaemonSet until every scheduled Pod is updated and ready, a
+// Job until it completed. "" for one that has, and for any other kind.
+func rolloutPending(obj *unstructured.Unstructured) string {
+	count := func(path ...string) int64 {
+		n, _, _ := unstructured.NestedInt64(obj.Object, path...)
+		return n
+	}
+	desired := int64(1)
+	if n, found, _ := unstructured.NestedInt64(obj.Object, "spec", "replicas"); found {
+		desired = n
+	}
+	group, _, _ := strings.Cut(obj.GetAPIVersion(), "/")
+	switch {
+	case group == "apps" && obj.GetKind() == "Deployment":
+		switch {
+		case count("status", "updatedReplicas") < desired:
+			return fmt.Sprintf("its rollout is not done: %d of %d replicas updated", count("status", "updatedReplicas"), desired)
+		case count("status", "replicas") > desired:
+			return fmt.Sprintf("its rollout is not done: %d old replicas are left", count("status", "replicas")-desired)
+		case count("status", "availableReplicas") < desired:
+			return fmt.Sprintf("%d of %d replicas available", count("status", "availableReplicas"), desired)
+		}
+	case group == "apps" && obj.GetKind() == "StatefulSet":
+		current, _, _ := unstructured.NestedString(obj.Object, "status", "currentRevision")
+		update, _, _ := unstructured.NestedString(obj.Object, "status", "updateRevision")
+		switch {
+		case count("status", "updatedReplicas") < desired || (update != "" && current != update):
+			return fmt.Sprintf("its rollout is not done: %d of %d replicas updated", count("status", "updatedReplicas"), desired)
+		case count("status", "readyReplicas") < desired:
+			return fmt.Sprintf("%d of %d replicas ready", count("status", "readyReplicas"), desired)
+		}
+	case group == "apps" && obj.GetKind() == "DaemonSet":
+		scheduled := count("status", "desiredNumberScheduled")
+		if count("status", "updatedNumberScheduled") < scheduled || count("status", "numberReady") < scheduled {
+			return fmt.Sprintf("%d of %d scheduled Pods updated and ready", min(count("status", "updatedNumberScheduled"), count("status", "numberReady")), scheduled)
+		}
+	case group == "batch" && obj.GetKind() == "Job":
+		conditions, _, _ := unstructured.NestedSlice(obj.Object, "status", "conditions")
+		for _, c := range conditions {
+			if m, ok := c.(map[string]any); ok && m["type"] == "Complete" && m["status"] == "True" {
+				return ""
+			}
+		}
+		return "it has not completed"
+	}
+	return ""
 }
 
 // subjectReadiness reads the readiness of a DataSet's subject in its namespace. A subject that does not exist is not
@@ -95,6 +149,37 @@ func subjectReadiness(ctx context.Context, platform dynamic.Interface, resolve S
 		return readiness{}, err
 	}
 	return readinessOf(obj, now), nil
+}
+
+// dataSetReadiness reads whether a DataSet's subject and each of its readiness refs (spec.readinessRefs) are Ready in
+// its namespace, all of them, since the latest of their times; Why names the first that is not and says why.
+func dataSetReadiness(ctx context.Context, platform dynamic.Interface, resolve Subjects, ds *unstructured.Unstructured, now time.Time) (readiness, error) {
+	all := readiness{Ready: true}
+	for _, ref := range append([]api.StoreRef{dataSetSubject(ds)}, readinessRefs(ds)...) {
+		if ref.Name == "" {
+			continue
+		}
+		ready, err := subjectReadiness(ctx, platform, resolve, ds.GetNamespace(), ref, now)
+		if err != nil {
+			return readiness{}, fmt.Errorf("read the readiness of %s %s: %w", ref.Kind, ref.Name, err)
+		}
+		if !ready.Ready {
+			return readiness{Why: fmt.Sprintf("%s %s is not Ready: %s", ref.Kind, ref.Name, ready.Why)}, nil
+		}
+		if ready.Since.After(all.Since) {
+			all.Since = ready.Since
+		}
+	}
+	return all, nil
+}
+
+// readinessRefs are the objects besides its subject that a DataSet's first backup waits for (spec.readinessRefs).
+func readinessRefs(ds *unstructured.Unstructured) []api.StoreRef {
+	var spec struct {
+		ReadinessRefs []api.StoreRef `json:"readinessRefs"`
+	}
+	_ = api.Decode(ds.Object, &spec, "spec")
+	return spec.ReadinessRefs
 }
 
 // subjectRecord is what the coordinator writes into a DataSet's status of its subject's readiness.
@@ -179,9 +264,9 @@ func (r *Runner) awaitSubject(ctx context.Context, backup *unstructured.Unstruct
 		return false, nil
 	}
 	now := r.Now()
-	ready, err := subjectReadiness(ctx, r.Platform, r.Registrations.StoreResource, ns, subject, now)
+	ready, err := dataSetReadiness(ctx, r.Platform, r.Registrations.StoreResource, ds, now)
 	if err != nil {
-		return false, fmt.Errorf("read the readiness of %s %s: %w", subject.Kind, subject.Name, err)
+		return false, err
 	}
 	if ready.Ready {
 		return false, recordSubjectReady(ctx, r.Platform, ds, ready.Since)
@@ -190,15 +275,15 @@ func (r *Runner) awaitSubject(ctx context.Context, backup *unstructured.Unstruct
 	if every, err := api.ParseCadence(spec.Schedule.Every); err == nil {
 		end = end.Add(every)
 	}
-	what := fmt.Sprintf("%s %s is not Ready: %s", subject.Kind, subject.Name, ready.Why)
+	what := ready.Why
 	if !now.Before(end) {
 		finished := metav1.NewTime(now)
 		status.Phase, status.Reason, status.FinishedAt = PhaseSubjectNotReady, string(failure.SubjectNotReady), &finished
-		status.Message = fmt.Sprintf("the first backup of data set %s did not run: its slot ended at %s while its subject %s; the next slot waits for it again",
+		status.Message = fmt.Sprintf("the first backup of data set %s did not run: its slot ended at %s while %s; the next slot waits for it again",
 			spec.DataSetRef.Name, end.UTC().Format(time.RFC3339), what)
 		return true, r.writeStatus(ctx, backup, *status)
 	}
-	message := fmt.Sprintf("the first backup of data set %s waits for its subject, which has never been Ready: %s; it starts once the subject is Ready, or ends as SubjectNotReady at %s",
+	message := fmt.Sprintf("the first backup of data set %s waits for its subject, which has never been Ready with what it needs: %s; it starts once all of them are Ready, or ends as SubjectNotReady at %s",
 		spec.DataSetRef.Name, what, end.UTC().Format(time.RFC3339))
 	if status.Reason == string(failure.SubjectNotReady) && status.Message == message {
 		return true, nil

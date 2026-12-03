@@ -251,7 +251,7 @@ func (s *Scheduler) Pass(ctx context.Context) error {
 		latest := points[types.NamespacedName{Namespace: ds.GetNamespace(), Name: ds.GetName()}].ID
 		if subject := dataSetSubject(&ds); s.Subjects != nil && subject.Name != "" && !subjectWasReady(&ds) {
 			// the record that the subject has been Ready, from the first pass that sees it Ready
-			if ready, err := subjectReadiness(ctx, s.Platform, s.Subjects, ds.GetNamespace(), subject, now); err != nil {
+			if ready, err := dataSetReadiness(ctx, s.Platform, s.Subjects, &ds, now); err != nil {
 				errs = append(errs, fmt.Errorf("the readiness of the subject of DataSet %s/%s: %w", ds.GetNamespace(), ds.GetName(), err))
 			} else if ready.Ready {
 				errs = append(errs, recordSubjectReady(ctx, s.Platform, &ds, ready.Since))

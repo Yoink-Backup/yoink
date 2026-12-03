@@ -169,7 +169,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	}
 	// the change tests: a drill of each labelled DataSet whose procedure's content digest changed
 	changes := &coordinator.ChangeTester{Platform: platform, Image: *changeImage, Identity: username, Now: time.Now, Log: log,
-		CaptureRefused: captureRefused}
+		CaptureRefused: captureRefused, Subjects: registrations.StoreResource}
 	changes.Register(reg)
 	extras := []extraPass{{"replacement checks", replacements.Pass}, {"enrollment coverage", coverage.Pass}, {"change tests", changes.Pass}}
 	if *listNamespace != "" {

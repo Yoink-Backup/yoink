@@ -76,6 +76,14 @@ type DataSetSpec struct {
 	// the least room binds, so an own quota allows nothing beyond the namespace's. No quota means no limit of its own.
 	// +optional
 	Quota *StorageQuota `json:"quota,omitempty"`
+	// Objects of the data set's namespace besides its subject that must be Ready before its first backup: a service
+	// that writes or serves the subject's data, or a seed that fills it, when the subject turns Ready before them. The
+	// first backup, a scheduled one or a change test's capture, waits for each as for the subject (status
+	// subjectReadySince); later backups never do.
+	// +kubebuilder:validation:MaxItems=8
+	// +listType=atomic
+	// +optional
+	ReadinessRefs []SubjectReference `json:"readinessRefs,omitempty"`
 	// +optional
 	RestoreTest *DataSetRestoreTest `json:"restoreTest,omitempty"`
 	// Where an observed data set's points are found: the platform only reads there how old the newest is, and serves

@@ -565,7 +565,8 @@ fail. Scheduled runs start again with the next slot once the label is gone; a pe
 
 ### The subject's readiness
 
-Only the first slot of a data set waits, and only for its own subject:
+Only the first backup of a data set waits, and only for its own subject and the objects its DataSet names in
+`spec.readinessRefs`:
 
 1. A scheduled Backup of a data set whose subject has never been Ready does not start. Its `status.reason` is
    `SubjectNotReady` while its phase is still unset, its `status.message` names the subject and why it is not Ready,
@@ -579,13 +580,24 @@ Only the first slot of a data set waits, and only for its own subject:
    Ready runs and fails as any backup does, since that is when a backup matters. A data set that already has a point
    counts as one whose subject has been Ready.
 
-A person's Backup never waits, and a waiting first slot holds up no other run of its data set.
+A change test's capture (a DataSet labelled `change-test`) is a first backup as much as a first slot is: while the
+subject has never been Ready it is not made, the coordinator logs why, and `yoink_procedure_tested` serves the change
+test with `result="subjectNotReady"`; it is made at the pass after the subject turns Ready. A person's Backup never
+waits, and a waiting first backup holds up no other run of its data set.
 
 The subject is Ready as generic Kubernetes tools read it: its `Ready` condition is `True`, its controller has observed
 its current generation (`status.observedGeneration` and the condition's own), and it is not being deleted. A subject
-that does not exist is not Ready. A kind that reports no `Ready` condition counts as Ready, so its first slot never
-waits. Yoink reads no other signal, such as a seed Job: a deployment that seeds its store before it is usable includes
-the seed in the store's own Ready condition.
+that does not exist is not Ready. Kubernetes' own workloads report no `Ready` condition and are Ready once they rolled
+out: a Deployment when every replica is updated and available and no old one is left, a StatefulSet when every replica
+is updated and ready, a DaemonSet when every scheduled Pod is updated and ready, a Job when it completed. Any other kind
+that reports no `Ready` condition counts as Ready.
+
+A subject can turn Ready before its data can be captured: a database before the application that writes it, a token
+before the service it opens, a store before a seed fills it. Name those objects in the DataSet's `spec.readinessRefs`
+(up to 8 of its namespace, each with `apiVersion`, `kind` and `name`); the first backup waits until the subject and
+every one of them are Ready, by the same rules, and `status.subjectReadySince` records the latest of their times. The
+coordinator reads a readiness ref of a kind besides the subjects' only where the chart grants it
+(`coordinator.readinessReads`, API group and plural resource each, `get` alone).
 
 !!! note
     A data set whose first slots pass without its subject turning Ready has no point, so an alert on the age of its

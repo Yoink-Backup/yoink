@@ -54,6 +54,13 @@ rules:
   {{- range fromYamlArray (include "yoink.enrollmentSubjectReads" $ | default "[]") }}
   - {apiGroups: {{ toJson .apiGroups }}, resources: {{ toJson .resources }}, verbs: {{ include "yoink.rules.yoink-coordinator.subjects" $ }}}
   {{- end }}
+  {{- /* the kinds of the DataSets' readiness refs, whose readiness a first backup waits for */}}
+  {{- range $.Values.coordinator.readinessReads }}
+  {{- if not (and (hasKey . "group") (regexMatch "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$" .group) (regexMatch "^[a-z][a-z0-9-]*$" (.resource | default ""))) }}
+  {{- fail "coordinator.readinessReads requires an exact API group and plural resource name" }}
+  {{- end }}
+  - {apiGroups: [{{ .group | quote }}], resources: [{{ .resource | quote }}], verbs: [get]}
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

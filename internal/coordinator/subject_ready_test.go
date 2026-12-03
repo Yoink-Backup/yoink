@@ -370,3 +370,80 @@ func TestReadinessIsTheSubjectsOwnReadyCondition(t *testing.T) {
 		})
 	}
 }
+
+// A data set's subject is not always what tells that its data can be captured: a store may be Ready before the service
+// that writes or serves its data is, or before a seed fills it. The DataSet names those objects in
+// spec.readinessRefs, and the first slot waits for each of them as for its subject.
+func TestTheFirstSlotWaitsForTheDataSetsReadinessRefs(t *testing.T) {
+	e := newEnv(t)
+	e.scheduled("True")
+	ds := e.dataSet()
+	ds.Object["spec"].(map[string]any)["readinessRefs"] = []any{map[string]any{"apiVersion": "platform.example/v1", "kind": "Database", "name": "api"}}
+	if _, err := e.platform.Resource(api.DataSets).Namespace("shop").Update(t.Context(), ds, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	api := object("platform.example/v1", "Database", "shop", "api", map[string]any{})
+	api.Object["status"] = map[string]any{"conditions": []any{map[string]any{"type": "Ready", "status": "False", "reason": "Seeding"}}}
+	if _, err := e.platform.Resource(databases).Namespace("shop").Create(t.Context(), api, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.reconcile(); err != nil {
+		t.Fatal(err)
+	}
+	if s := e.status(); s.Phase != "" || s.Reason != string(failure.SubjectNotReady) || !strings.Contains(s.Message, "Database api is not Ready") {
+		t.Fatalf("the first slot must wait for its readiness refs: %+v", s)
+	}
+	if e.readySince() != "" {
+		t.Fatal("a data set whose readiness ref was never Ready must not be recorded as Ready")
+	}
+	api.Object["status"] = map[string]any{"conditions": []any{map[string]any{"type": "Ready", "status": "True", "lastTransitionTime": e.now.Format(time.RFC3339)}}}
+	if _, err := e.platform.Resource(databases).Namespace("shop").UpdateStatus(t.Context(), api, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.reconcile(); err != nil {
+		t.Fatal(err)
+	}
+	if s := e.status(); s.Phase != PhaseRunning {
+		t.Fatalf("the Backup must start once its readiness refs are Ready: %+v", s)
+	}
+}
+
+// Workloads report no Ready condition; generic tools read their rollout instead: every replica updated and available
+// (a Deployment), updated and ready (a StatefulSet), scheduled, updated and ready (a DaemonSet), or a Job that
+// completed. Until then the first slot waits for them as for any subject.
+func TestAWorkloadIsReadyOnceItsRolloutIs(t *testing.T) {
+	for name, c := range map[string]struct {
+		apiVersion, kind string
+		spec, status     map[string]any
+		ready            bool
+		why              string
+	}{
+		"deployment rolled out": {"apps/v1", "Deployment", map[string]any{"replicas": int64(2)},
+			map[string]any{"observedGeneration": int64(1), "replicas": int64(2), "updatedReplicas": int64(2), "availableReplicas": int64(2)}, true, ""},
+		"deployment starting": {"apps/v1", "Deployment", map[string]any{"replicas": int64(2)},
+			map[string]any{"observedGeneration": int64(1), "replicas": int64(2), "updatedReplicas": int64(2), "availableReplicas": int64(1)}, false, "1 of 2 replicas available"},
+		"deployment of one by default": {"apps/v1", "Deployment", map[string]any{},
+			map[string]any{"observedGeneration": int64(1)}, false, "0 of 1 replicas updated"},
+		"deployment rolling": {"apps/v1", "Deployment", map[string]any{"replicas": int64(1)},
+			map[string]any{"observedGeneration": int64(1), "replicas": int64(2), "updatedReplicas": int64(1), "availableReplicas": int64(1)}, false, "old replicas"},
+		"statefulset ready": {"apps/v1", "StatefulSet", map[string]any{"replicas": int64(1)},
+			map[string]any{"observedGeneration": int64(1), "replicas": int64(1), "updatedReplicas": int64(1), "readyReplicas": int64(1), "currentRevision": "r1", "updateRevision": "r1"}, true, ""},
+		"statefulset not ready": {"apps/v1", "StatefulSet", map[string]any{"replicas": int64(1)},
+			map[string]any{"observedGeneration": int64(1), "replicas": int64(1), "updatedReplicas": int64(1), "readyReplicas": int64(0)}, false, "0 of 1 replicas ready"},
+		"daemonset ready": {"apps/v1", "DaemonSet", map[string]any{},
+			map[string]any{"observedGeneration": int64(1), "desiredNumberScheduled": int64(3), "updatedNumberScheduled": int64(3), "numberReady": int64(3)}, true, ""},
+		"job complete": {"batch/v1", "Job", map[string]any{},
+			map[string]any{"conditions": []any{map[string]any{"type": "Complete", "status": "True"}}}, true, ""},
+		"job running": {"batch/v1", "Job", map[string]any{}, map[string]any{"active": int64(1)}, false, "has not completed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			obj := object(c.apiVersion, c.kind, "shop", "w", c.spec)
+			obj.SetGeneration(1)
+			obj.Object["status"] = c.status
+			got := readinessOf(obj, firstSlot)
+			if got.Ready != c.ready || !strings.Contains(got.Why, c.why) {
+				t.Fatalf("got %+v", got)
+			}
+		})
+	}
+}
