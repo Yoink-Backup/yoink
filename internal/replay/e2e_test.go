@@ -497,6 +497,7 @@ func TestAnOpenTofuStatesPointReplaysIntoItsRecoveryService(t *testing.T) {
 	rp.seal(t, ds, "20261130t040000z", catalog, captured)
 	restored := t.TempDir()
 	point := rp.restore(t, ds, restored)
+	decls := writeDeclarations(t, restored, objs)
 	// the PostgreSQL image from a retained recovery bundle: an OCI layout of the image by its digest, as skopeo copies it
 	server := find(t, objs, "ClusterBackupRuntime", "postgres-17-server")
 	if err := api.Decode(server.Object, &rt, "spec"); err != nil {
@@ -506,7 +507,7 @@ func TestAnOpenTofuStatesPointReplaysIntoItsRecoveryService(t *testing.T) {
 	if out, err := exec.Command("skopeo", "copy", "--quiet", "docker://"+rt.Image.Sources[0].Registry+"@"+rt.Image.Digest, "oci:"+bundle).CombinedOutput(); err != nil {
 		t.Fatalf("skopeo copies the image into a bundle layout: %v\n%s", err, out)
 	}
-	code, out := rp.offline(t, "replay", point, "--in", t.TempDir(), "--catalog", writeDeclarations(t, restored, objs), "--worker", l.worker,
+	code, out := rp.offline(t, "replay", point, "--in", t.TempDir(), "--catalog", decls, "--worker", l.worker,
 		"--engine", filepath.Base(l.engine.Program), "--bundle", bundle)
 	t.Log(out)
 	report := readReport(t, out)
@@ -515,6 +516,26 @@ func TestAnOpenTofuStatesPointReplaysIntoItsRecoveryService(t *testing.T) {
 	}
 	if !strings.Contains(out, "image "+rt.Image.Digest+" from the recovery bundle 1, verified") {
 		t.Fatal("the image did not come from the bundle")
+	}
+
+	// With an existing target, both load and verification use the operator's selected database.
+	password := rand.Text()
+	target := l.postgres(postgresImage(t, objs), password)
+	l.sql(target, "postgres", "CREATE DATABASE restored")
+	binding := writeKeys(t, t.TempDir(), "target.env", map[string]string{
+		"host": target, "port": "5432", "dbname": "postgres", "username": "postgres", "password": password, "sslmode": "disable",
+	})
+	code, out = rp.offline(t, "replay", point, "--in", t.TempDir(), "--catalog", decls, "--worker", l.worker,
+		"--engine", filepath.Base(l.engine.Program), "--network", l.network, "--value", "database=restored",
+		"--bind", "targetWriter="+binding, "--bind", "targetReader="+binding)
+	if code != 0 {
+		t.Fatalf("replay exited with %d: %s", code, out)
+	}
+	if got := l.sql(target, "postgres", "SELECT to_regnamespace('terraform_remote_state') IS NULL"); got != "t" {
+		t.Fatal("replay wrote state to the connection's default database")
+	}
+	if got := l.sql(target, "restored", "SELECT name, data::json->>'serial' FROM terraform_remote_state.states ORDER BY name"); got != "network|3\nprod/cluster|7" {
+		t.Fatalf("restored states: %s", got)
 	}
 }
 
