@@ -33,6 +33,15 @@
 <div class="heading"><div><h1>Point of {{$p.Label}}</h1><p class="sub">Recovery point of data set {{$p.Spec.DataSet.Name}}{{with $p.Spec.Tier}} · tier {{upper .}}{{end}}</p></div></div>
 {{template "point-glance" .}}
 {{if not $p.Spec.DataSet.Exists}}<p class="banner off">No DataSet {{$p.Spec.DataSet.Name}} exists in {{$p.Namespace}} now. The point stays in the repositories until its retention ends.</p>{{end}}
+<div class="point-details">
+<section class="card" id="copies" aria-labelledby="copies-title"><h2 id="copies-title">Where it lies and how long</h2>
+{{if $p.Copies}}<p class="hint">Nobody can delete or change a copy before its lock ends.</p><div class="table-wrap"><table class="records"><thead><tr><th scope="col">Site</th><th scope="col">Copy</th><th scope="col">State</th><th scope="col">Stored</th><th scope="col">Only this point</th><th scope="col">Locked until</th><th scope="col">Bucket</th></tr></thead><tbody>
+{{range $p.Copies}}<tr class="record-row"><th scope="row">{{.Site}}{{with .FailureDomain}}<small class="reason">failure domain {{.}}</small>{{end}}</th><td data-label="Copy">{{with .Copy}}{{.}}{{else}}<span class="gap-inline">{{if .Unplanned}}No plan's copy{{else}}Not read{{end}}</span>{{end}}</td><td data-label="State">{{template "status" (pill .Tone .State)}}{{if .Unplanned}} {{template "status" (pill "warn" "Unplanned")}}{{end}}{{with .Why}}<small class="reason">{{.}}</small>{{end}}</td><td data-label="Stored">{{if eq .State "Missing"}}<span class="gap-inline">Not there</span>{{else}}{{with .Stored}}{{.}}{{else}}<span class="gap-inline">Not measured</span>{{end}}{{end}}</td><td data-label="Only this point">{{if eq .State "Missing"}}<span class="gap-inline">Not there</span>{{else}}{{with .Unique}}{{.}}{{else}}<span class="gap-inline">Not known</span>{{end}}{{end}}</td><td data-label="Locked until">{{if eq .State "Missing"}}<span class="gap-inline">Not there</span>{{else}}{{with .LockedUntil}}{{.UTC.Format "2 Jan 2006 15:04"}} UTC{{else}}<span class="gap-inline">Lock not read</span>{{end}}{{end}}</td><td data-label="Bucket">{{with .Bucket}}<code>{{.}}</code>{{end}}</td></tr>{{end}}
+</tbody></table></div>
+<p class="note">{{if $p.Shares}}The points of a data set share stored chunks. <b>Stored</b> counts every chunk this point needs in full, also those other points need too, so the points' stored sizes add up to more than their data set holds. <b>Only this point</b> counts what no other point of the data set at that site references: what the site holds for this point alone.{{else}}<b>Stored</b> is what the site holds for this copy; <b>Only this point</b> the part no other point of the data set there shares.{{end}}</p>
+{{else}}<p class="gap">No repository's listing holds the point's manifest.</p>{{end}}</section>
+<section class="card" id="restore" aria-labelledby="restore-title"><h2 id="restore-title">Restore it</h2>
+{{with .NoRestore}}<p class="gap">{{.}}</p>{{else}}<p class="hint">Each opens its form on the data set's page, with this point chosen.</p>{{template "restore-choices" .Restore}}{{end}}</section>
 <section class="card" id="holds" aria-labelledby="holds-title"><h2 id="holds-title">What it holds</h2><dl class="kv">
 <dt>Store</dt><dd>{{with $p.Spec.Registration}}{{.Subject.Kind}} <code>{{.Subject.Name}}</code>{{else}}<span class="gap-inline">Not recorded: the point's catalog could not be read.</span>{{end}}</dd>
 <dt>Data as of</dt><dd>{{with $p.Spec.Started}}{{.UTC.Format "2 Jan 2006 15:04:05"}} UTC, when the backup started reading{{else}}Not recorded{{end}}</dd>
@@ -41,26 +50,19 @@
 <dt>ID</dt><dd>{{with $p.Spec.ID}}<code class="wrap">{{.}}</code>{{else}}<span class="gap-inline">None: no copy's manifest could be read.</span>{{end}}</dd>
 <dt>Payload digest</dt><dd>{{with $p.Spec.Digest}}<code class="wrap">{{.}}</code>{{else}}Not recorded{{end}}</dd>
 </dl></section>
-<section class="card" id="files" aria-labelledby="files-title"><h2 id="files-title">Files</h2>
-{{with .FilesNote}}<p class="gap">{{.}}</p>{{else}}{{if $p.Files}}{{$page := .}}{{if .MayDownload}}<p class="hint"><a class="action-button secondary" href="{{.DownloadHref ""}}" download>Download all files (.tar)</a> Each download is recorded on the data set with your name.</p>{{else}}<p class="hint">{{.NoDownload}}</p>{{end}}
-<label class="checksum-toggle"><input type="checkbox" aria-controls="point-files"> Show SHA-256 checksums</label>
-<div class="table-wrap"><table id="point-files" class="records"><thead><tr><th scope="col">Path</th><th scope="col">Size</th><th class="checksum" scope="col">SHA-256</th>{{if .MayDownload}}<th scope="col"><span class="sr-only">Download</span></th>{{end}}</tr></thead><tbody>
-{{range $p.Files}}<tr class="record-row"><th scope="row"><code>{{.Path}}</code></th><td data-label="Size">{{bytes .Bytes}}</td><td class="checksum" data-label="SHA-256"><code class="wrap">{{.SHA256}}</code></td>{{if $page.MayDownload}}<td><a href="{{$page.DownloadHref .Path}}" download>Download</a></td>{{end}}</tr>{{end}}
-</tbody></table></div>{{else}}<p class="gap">The point's file list names no file.</p>{{end}}{{end}}</section>
-<section class="card" id="copies" aria-labelledby="copies-title"><h2 id="copies-title">Where it lies and how long</h2>
-{{if $p.Copies}}<p class="hint">Nobody can delete or change a copy before its lock ends.</p><div class="table-wrap"><table class="records"><thead><tr><th scope="col">Site</th><th scope="col">Copy</th><th scope="col">State</th><th scope="col">Stored</th><th scope="col">Only this point</th><th scope="col">Locked until</th><th scope="col">Bucket</th></tr></thead><tbody>
-{{range $p.Copies}}<tr class="record-row"><th scope="row">{{.Site}}{{with .FailureDomain}}<small class="reason">failure domain {{.}}</small>{{end}}</th><td data-label="Copy">{{with .Copy}}{{.}}{{else}}<span class="gap-inline">{{if .Unplanned}}No plan's copy{{else}}Not read{{end}}</span>{{end}}</td><td data-label="State">{{template "status" (pill .Tone .State)}}{{if .Unplanned}} {{template "status" (pill "warn" "Unplanned")}}{{end}}{{with .Why}}<small class="reason">{{.}}</small>{{end}}</td><td data-label="Stored">{{if eq .State "Missing"}}<span class="gap-inline">Not there</span>{{else}}{{with .Stored}}{{.}}{{else}}<span class="gap-inline">Not measured</span>{{end}}{{end}}</td><td data-label="Only this point">{{if eq .State "Missing"}}<span class="gap-inline">Not there</span>{{else}}{{with .Unique}}{{.}}{{else}}<span class="gap-inline">Not known</span>{{end}}{{end}}</td><td data-label="Locked until">{{if eq .State "Missing"}}<span class="gap-inline">Not there</span>{{else}}{{with .LockedUntil}}{{.UTC.Format "2 Jan 2006 15:04"}} UTC{{else}}<span class="gap-inline">Lock not read</span>{{end}}{{end}}</td><td data-label="Bucket">{{with .Bucket}}<code>{{.}}</code>{{end}}</td></tr>{{end}}
-</tbody></table></div>
-<p class="note">{{if $p.Shares}}The points of a data set share stored chunks. <b>Stored</b> counts every chunk this point needs in full, also those other points need too, so the points' stored sizes add up to more than their data set holds. <b>Only this point</b> counts what no other point of the data set at that site references: what the site holds for this point alone.{{else}}<b>Stored</b> is what the site holds for this copy; <b>Only this point</b> the part no other point of the data set there shares.{{end}}</p>
-{{else}}<p class="gap">No repository's listing holds the point's manifest.</p>{{end}}</section>
 <section class="card" id="made" aria-labelledby="made-title"><h2 id="made-title">How it was made</h2><dl class="kv">
 <dt>Run</dt><dd>{{with $p.Spec.MadeBy}}{{.Kind}} <a href="{{$p.MadeByHref}}">{{.Name}}</a>{{else}}Not recorded{{end}}<small class="reason">repository run <code>{{$p.Spec.Run}}</code></small></dd>
 <dt>Kind</dt><dd>{{with $p.Spec.Kind}}{{.}}{{else}}Not recorded{{end}}</dd>
 <dt>Program version</dt><dd>{{with $p.Spec.Program}}{{.}}{{else}}Not recorded{{end}}</dd>
 <dt>Engine</dt><dd>{{range $i, $e := $p.Engine}}{{if $i}}, {{end}}{{$e}}{{else}}Not recorded{{end}}</dd>
 </dl></section>
-<section class="card" id="restore" aria-labelledby="restore-title"><h2 id="restore-title">Restore it</h2>
-{{with .NoRestore}}<p class="gap">{{.}}</p>{{else}}<p class="hint">Each opens its form on the data set's page, with this point chosen.</p>{{template "restore-choices" .Restore}}{{end}}</section>
+<section class="card" id="files" aria-labelledby="files-title"><h2 id="files-title">Files</h2>
+{{with .FilesNote}}<p class="gap">{{.}}</p>{{else}}{{if $p.Files}}{{$page := .}}{{if .MayDownload}}<p class="hint"><a class="action-button secondary" href="{{.DownloadHref ""}}" download>Download all files (.tar)</a> Each download is recorded on the data set with your name.</p>{{else}}<p class="hint">{{.NoDownload}}</p>{{end}}
+<label class="checksum-toggle"><input type="checkbox" aria-controls="point-files"> Show SHA-256 checksums</label>
+<div class="table-wrap"><table id="point-files" class="records"><thead><tr><th scope="col">Path</th><th scope="col">Size</th><th class="checksum" scope="col">SHA-256</th>{{if .MayDownload}}<th scope="col"><span class="sr-only">Download</span></th>{{end}}</tr></thead><tbody>
+{{range $p.Files}}<tr class="record-row"><th scope="row"><code>{{.Path}}</code></th><td data-label="Size">{{bytes .Bytes}}</td><td class="checksum" data-label="SHA-256"><code class="wrap">{{.SHA256}}</code></td>{{if $page.MayDownload}}<td><a href="{{$page.DownloadHref .Path}}" download>Download</a></td>{{end}}</tr>{{end}}
+</tbody></table></div>{{else}}<p class="gap">The point's file list names no file.</p>{{end}}{{end}}</section>
+</div>
 </main></body></html>{{end}}
 
 {{/* What a person asks of a point first: what it holds, whether its copies are there and locked, and whether it
