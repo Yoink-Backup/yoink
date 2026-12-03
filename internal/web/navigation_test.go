@@ -289,7 +289,7 @@ func TestLogTailKeepsAWholeLineExactlyAtTheBoundary(t *testing.T) {
 func TestLogTailShowsTheDiagnosticAtTheEndOfAnOversizedLine(t *testing.T) {
 	const stamp = "2026-11-28T10:00:00.123456Z"
 	for _, end := range []string{"", "\n"} {
-		raw := "older line\n" + stamp + " " + strings.Repeat("x", 70<<10) + " connection failed" + end
+		raw := "older line\n" + stamp + " " + strings.Repeat("x", 512<<10) + " connection failed" + end
 		got, err := logTail(strings.NewReader(raw))
 		if err != nil || len(got) > 64<<10 || !strings.HasPrefix(got, stamp+" ") || !strings.HasSuffix(got, " connection failed"+end) {
 			t.Errorf("newline=%t: got %d bytes, err=%v; want the last line's timestamp and final diagnostic", end != "", len(got), err)
@@ -351,6 +351,17 @@ func TestRelativeTimesChangeOnlyByTheMinute(t *testing.T) {
 		at := metav1.NewTime(vectors.Now.Add(-before))
 		if got := age(&at, vectors.Now); got != want {
 			t.Errorf("%v before now: got %q, want %q", before, got, want)
+		}
+	}
+}
+
+func BenchmarkLargePodLogTail(b *testing.B) {
+	const line = "2026-11-28T10:00:00Z "
+	input := strings.Repeat(line+strings.Repeat("x", 32<<10)+"\n", 300)
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := logTail(strings.NewReader(input)); err != nil {
+			b.Fatal(err)
 		}
 	}
 }

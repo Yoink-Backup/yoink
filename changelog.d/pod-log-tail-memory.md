@@ -1,0 +1,1 @@
+- The console retains a bounded tail while reading large Pod logs, reducing memory use when opening a run.

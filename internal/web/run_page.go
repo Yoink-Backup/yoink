@@ -1,10 +1,12 @@
 package web
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"html/template"
 	"io"
 	"net/http"
@@ -30,7 +32,6 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/statusview"
-	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // runHref is a run's page: /clusters/<cluster>/namespaces/<namespace>/runs/<name>, on a fleet's console and on a
@@ -578,9 +579,31 @@ func (s *stepView) attempts(ctx context.Context, reader jobPods, jobs []batch.Jo
 // that window, it keeps its timestamp for live following and marks the omitted text.
 func logTail(stream io.Reader) (string, error) {
 	const most = 64 << 10
-	raw, err := store.ReadLimited(stream, 16<<20)
-	if err != nil {
-		return "", err
+	const inputLimit = 16 << 20
+	input := &io.LimitedReader{R: stream, N: inputLimit + 1}
+	reader := bufio.NewReader(input)
+	var raw, lastPrefix []byte
+	lineStart := true
+	for {
+		part, err := reader.ReadSlice('\n')
+		if input.N == 0 {
+			return "", fmt.Errorf("the Pod log is larger than %d bytes", inputLimit)
+		}
+		if lineStart && len(part) > 0 {
+			lastPrefix = append(lastPrefix[:0], part[:min(len(part), len(time.RFC3339Nano)+1)]...)
+		}
+		// Compact in batches. The extra byte tells whether the window starts at a line boundary.
+		if len(raw)+len(part) > 2*most {
+			raw = append(raw[:0], raw[len(raw)-most-1:]...)
+		}
+		raw = append(raw, part...)
+		lineStart = err == nil
+		if err == io.EOF {
+			break
+		}
+		if err != nil && err != bufio.ErrBufferFull {
+			return "", err
+		}
 	}
 	offset := max(0, len(raw)-most)
 	text := strings.ToValidUTF8(string(raw[offset:]), "\uFFFD")
@@ -593,10 +616,8 @@ func logTail(stream io.Reader) (string, error) {
 	}
 
 	// The final line alone exceeds the window. Keep its timestamp when supplied by Kubernetes.
-	last := bytes.TrimSuffix(raw, []byte{'\n'})
-	last = last[bytes.LastIndexByte(last, '\n')+1:]
 	prefix := "[…] "
-	if stamp, _, found := bytes.Cut(last[:min(len(last), len(time.RFC3339Nano)+1)], []byte(" ")); found {
+	if stamp, _, found := bytes.Cut(lastPrefix, []byte(" ")); found {
 		if _, err := time.Parse(time.RFC3339Nano, string(stamp)); err == nil {
 			prefix = string(stamp) + " " + prefix
 		}
