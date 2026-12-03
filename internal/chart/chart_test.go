@@ -798,3 +798,26 @@ func TestTheNamespaceForExternalPointsRendersWithItsListAccount(t *testing.T) {
 		t.Fatalf("the journal as the namespace for external points rendered: %v %s", err, out)
 	}
 }
+
+// The kinds a DataSet's readiness refs may name are read by the coordinator alone, with get and nothing else: the
+// first backup only reads whether they are Ready. An operator lists them (coordinator.readinessReads); none by default.
+func TestTheCoordinatorGetsTheReadinessRefsKindsOnly(t *testing.T) {
+	rules := func(objects []object) []string {
+		var found []string
+		for _, r := range dig(named(t, objects, "ClusterRole", "yoink-coordinator"), "rules").([]any) {
+			m := r.(map[string]any)
+			if fmt.Sprint(m["verbs"]) == "[get]" {
+				found = append(found, fmt.Sprint(m["apiGroups"], m["resources"]))
+			}
+		}
+		return found
+	}
+	before := rules(render(t))
+	if slices.Contains(before, "[apps] [deployments]") {
+		t.Fatalf("no readiness reads by default, got %v", before)
+	}
+	got := rules(render(t, "coordinator.readinessReads[0].group=apps", "coordinator.readinessReads[0].resource=deployments"))
+	if len(got) != len(before)+1 || !slices.Contains(got, "[apps] [deployments]") {
+		t.Fatalf("the readiness reads: %v", got)
+	}
+}

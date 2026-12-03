@@ -56,6 +56,17 @@ func TestTheEnrollmentCoverageAlertsOnAnUnprotectedSubject(t *testing.T) {
 	}
 }
 
+// A first slot that passed while it waited for a subject that has never been Ready alerts: such a data set has no
+// point, so no alert on the age of its newest point can see it.
+func TestAFirstSlotWhoseSubjectNeverTurnedReadyAlerts(t *testing.T) {
+	rules := toJSON(t, named(t, render(t, "metrics.prometheusRules=true"), "PrometheusRule", "yoink-backups"))
+	for _, want := range []string{"YoinkBackupSubjectNotReady", `max by (namespace, data_set) (yoink_backup_subject_not_ready{state=\"Ended\"}) == 1`} {
+		if !strings.Contains(rules, want) {
+			t.Errorf("the backups' rules lack %s: %s", want, rules)
+		}
+	}
+}
+
 func TestWithoutTheBundleTheCoordinatorKeepsNone(t *testing.T) {
 	for _, o := range render(t) {
 		if dig(o, "metadata", "name") == "yoink-recovery-bundle-config" || o["kind"] == "PrometheusRule" {

@@ -179,13 +179,15 @@ spec:
               phase:
                 description: |-
                   Captured once every capture step succeeded; Succeeded once the point is sealed; Stopped once a person's stop
-                  ended it.
+                  ended it; SubjectNotReady once the first slot of a data set whose subject has never been Ready passed while it
+                  waited for the subject (reason SubjectNotReady with no phase while it waits).
                 enum:
                 - Running
                 - Captured
                 - Succeeded
                 - Failed
                 - Stopped
+                - SubjectNotReady
                 type: string
               point:
                 description: |-

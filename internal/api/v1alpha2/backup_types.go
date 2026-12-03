@@ -125,8 +125,9 @@ type BackupStatus struct {
 	// +optional
 	Message string `json:"message,omitempty"`
 	// Captured once every capture step succeeded; Succeeded once the point is sealed; Stopped once a person's stop
-	// ended it.
-	// +kubebuilder:validation:Enum="Running";"Captured";"Succeeded";"Failed";"Stopped"
+	// ended it; SubjectNotReady once the first slot of a data set whose subject has never been Ready passed while it
+	// waited for the subject (reason SubjectNotReady with no phase while it waits).
+	// +kubebuilder:validation:Enum="Running";"Captured";"Succeeded";"Failed";"Stopped";"SubjectNotReady"
 	// +optional
 	Phase string `json:"phase,omitempty"`
 	// The sealed point: its ID (its manifest's SHA-256, which a Restore's recoveryPointRef names), the repository

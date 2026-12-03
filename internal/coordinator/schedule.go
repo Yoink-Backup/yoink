@@ -57,7 +57,14 @@ type Scheduler struct {
 	// CaptureRefused says why the platform refuses a new capture of a data set now, "" when it does not
 	// (Storage.CaptureRefused): an exceeded quota whose enforcement is Refuse. nil refuses none.
 	CaptureRefused func(namespace, name string) string
-	reported       map[string]bool
+	// Subjects resolves a DataSet's subject kind, so that the pass records when a subject is first seen Ready
+	// (status.subjectReadySince, subject_ready.go); nil records none.
+	Subjects Subjects
+	// SubjectNotReady serves yoink_backup_subject_not_ready: 1 for each DataSet whose subject has never been Ready and
+	// whose first slot's Backup waits for it (state Waiting) or whose newest finished scheduled Backup ended
+	// SubjectNotReady (state Ended), with labels namespace, data_set and state; nil serves none.
+	SubjectNotReady *metrics.Family
+	reported        map[string]bool
 }
 
 // Slot is the start of the cadence slot that contains now. Slots are counted in UTC from the zero time (time.Truncate),
@@ -152,6 +159,9 @@ func (s *Scheduler) Pass(ctx context.Context) error {
 	exists := map[string]bool{}
 	refused, refusedLabels := map[string]float64{}, map[string]map[string]string{}
 	unknown, unknownLabels := map[string]float64{}, map[string]map[string]string{}
+	notReady, notReadyLabels := map[string]float64{}, map[string]map[string]string{}
+	// of each DataSet: whether a scheduled Backup waits for its subject, and how its newest finished one ended
+	waiting, ended := map[string]bool{}, map[string]endedRun{}
 	for _, b := range runs.Items {
 		exists[b.GetNamespace()+"/"+b.GetName()] = true
 		dataSet, _, _ := unstructured.NestedString(b.Object, "spec", "dataSetRef", "name")
@@ -159,8 +169,21 @@ func (s *Scheduler) Pass(ctx context.Context) error {
 		points[key] = points[key].WithBackup(&b)
 		var spec runSpec
 		var status RunStatus
-		if api.Decode(b.Object, &spec, "spec") == nil && api.Decode(b.Object, &status, "status") == nil && !terminal(status.Phase) {
-			active[b.GetNamespace()+"/"+spec.DataSetRef.Name] = b.GetName()
+		if api.Decode(b.Object, &spec, "spec") != nil || api.Decode(b.Object, &status, "status") != nil {
+			continue
+		}
+		own := b.GetNamespace() + "/" + spec.DataSetRef.Name
+		if !terminal(status.Phase) {
+			active[own] = b.GetName()
+		}
+		if spec.Trigger != "schedule" || spec.Schedule == nil {
+			continue
+		}
+		if waitsForSubject(status) {
+			waiting[own] = true
+		}
+		if terminal(status.Phase) && !spec.Schedule.Slot.Time.Before(ended[own].slot) {
+			ended[own] = endedRun{slot: spec.Schedule.Slot.Time, phase: status.Phase}
 		}
 	}
 	storeTiers := registeredStoreTiers(sets.Items)
@@ -226,6 +249,22 @@ func (s *Scheduler) Pass(ctx context.Context) error {
 		}
 		now := s.Now()
 		latest := points[types.NamespacedName{Namespace: ds.GetNamespace(), Name: ds.GetName()}].ID
+		if subject := dataSetSubject(&ds); s.Subjects != nil && subject.Name != "" && !subjectWasReady(&ds) {
+			// the record that the subject has been Ready, from the first pass that sees it Ready
+			if ready, err := dataSetReadiness(ctx, s.Platform, s.Subjects, &ds, now); err != nil {
+				errs = append(errs, fmt.Errorf("the readiness of the subject of DataSet %s/%s: %w", ds.GetNamespace(), ds.GetName(), err))
+			} else if ready.Ready {
+				errs = append(errs, recordSubjectReady(ctx, s.Platform, &ds, ready.Since))
+			}
+		}
+		if own := ds.GetNamespace() + "/" + ds.GetName(); firstSlotWaits(&ds, latest) {
+			for state, on := range map[string]bool{"Waiting": waiting[own], "Ended": ended[own].phase == PhaseSubjectNotReady} {
+				if on {
+					notReady[own+"/"+state] = 1
+					notReadyLabels[own+"/"+state] = map[string]string{"namespace": ds.GetNamespace(), "data_set": ds.GetName(), "state": state}
+				}
+			}
+		}
 		slot := Slot(now, t.every)
 		hold, err := held(ctx, ds.GetNamespace())
 		if err != nil || hold != "" {
@@ -286,7 +325,16 @@ func (s *Scheduler) Pass(ctx context.Context) error {
 	if s.UnknownTier != nil {
 		s.UnknownTier.Replace(unknown, unknownLabels)
 	}
+	if s.SubjectNotReady != nil {
+		s.SubjectNotReady.Replace(notReady, notReadyLabels)
+	}
 	return errors.Join(errs...)
+}
+
+// endedRun is a DataSet's newest finished scheduled Backup: its slot and how it ended.
+type endedRun struct {
+	slot  time.Time
+	phase string
 }
 
 // holds returns, for one pass, why a namespace is held ("" when it is not), reading each namespace once: the annotation

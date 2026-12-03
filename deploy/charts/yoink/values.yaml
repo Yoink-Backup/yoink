@@ -145,6 +145,11 @@ coordinator:
   # yoink-backup.org/api-server-token; empty, the coordinator may request none
   apiServerTokenAccounts: []
   #  - cluster-state-reader
+  # API group/plural pairs of the kinds DataSets name in spec.readinessRefs besides their subject's, such as the
+  # Deployment that serves a store's data: the coordinator reads them (get) to hold a data set's first backup until
+  # each is Ready; empty, it reads none, and a readiness ref of another kind fails that first backup's wait
+  readinessReads: []
+  #  - {group: apps, resource: deployments}
   resources:
     requests: {cpu: 20m, memory: 64Mi}
     limits: {memory: 256Mi}

@@ -629,3 +629,45 @@ func TestARefusingQuotaGetsNoChangeTestCapture(t *testing.T) {
 		t.Fatalf("a refusal that ended is still served: %d", n)
 	}
 }
+
+// A change test's capture is the first backup of a new data set as much as its first slot is: while the DataSet's
+// subject has never been Ready, the capture is not made and waits, visibly, as a held namespace's does, and it starts
+// at the pass after the subject turns Ready.
+func TestAChangeTestCaptureWaitsForASubjectThatWasNeverReady(t *testing.T) {
+	platform, c, reg, logs := sealedFixture(t)
+	c.Subjects = func(apiVersion, kind string) (schema.GroupVersionResource, error) { return databases, nil }
+	ds, err := platform.Resource(BoundSets).Namespace("shop").Get(t.Context(), "orders-db", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds.Object["spec"].(map[string]any)["subjectRef"] = map[string]any{"apiVersion": "platform.example/v1", "kind": "Database", "name": "orders"}
+	if _, err := platform.Resource(BoundSets).Namespace("shop").Update(t.Context(), ds, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	subject := object("platform.example/v1", "Database", "shop", "orders", map[string]any{})
+	subject.Object["status"] = map[string]any{"conditions": []any{map[string]any{"type": "Ready", "status": "False", "reason": "Creating"}}}
+	if _, err := platform.Resource(databases).Namespace("shop").Create(t.Context(), subject, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	pass(t, c)
+	if backups := captures(t, platform); len(backups) != 0 {
+		t.Fatalf("a subject that was never Ready got a change-test capture: %v", keys(backups))
+	}
+	if !strings.Contains(logs.String(), "Database orders is not Ready") {
+		t.Fatalf("the wait is not logged: %s", logs)
+	}
+	if n := series(reg, "yoink_procedure_tested", `result="subjectNotReady"`); n != 1 {
+		t.Fatalf("subjectNotReady series: %d, want 1", n)
+	}
+	subject.Object["status"] = map[string]any{"conditions": []any{map[string]any{"type": "Ready", "status": "True", "lastTransitionTime": "2026-12-03T06:20:00Z"}}}
+	if _, err := platform.Resource(databases).Namespace("shop").UpdateStatus(t.Context(), subject, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	pass(t, c)
+	if backups := captures(t, platform); len(backups) != 1 {
+		t.Fatalf("the capture starts once the subject is Ready: %v", keys(backups))
+	}
+	if n := series(reg, "yoink_procedure_tested", `result="subjectNotReady"`); n != 0 {
+		t.Fatalf("a wait that ended is still served: %d", n)
+	}
+}

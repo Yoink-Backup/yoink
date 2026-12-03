@@ -30,6 +30,9 @@ const (
 	OutcomeWaiting   = "waiting"
 	// OutcomeStopped: a person stopped the run; neither a success nor a failure of the data set.
 	OutcomeStopped = "stopped"
+	// OutcomeSubjectNotReady: the first slot passed while the backup waited for its subject, which had never been
+	// Ready; nothing ran, so neither a success nor a failure.
+	OutcomeSubjectNotReady = "subject-not-ready"
 )
 
 // EngineProcedure is the engine that runs a data set: a procedure the coordinator runs step by step.
@@ -318,6 +321,8 @@ func backupOutcome(phase string) string {
 		return OutcomeFailed
 	case api.RunStopped:
 		return OutcomeStopped
+	case api.RunSubjectNotReady:
+		return OutcomeSubjectNotReady
 	case "":
 		return OutcomeWaiting
 	}

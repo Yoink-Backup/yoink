@@ -2969,6 +2969,11 @@ func (in *DataSetSpec) DeepCopyInto(out *DataSetSpec) {
 		*out = new(StorageQuota)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.ReadinessRefs != nil {
+		in, out := &in.ReadinessRefs, &out.ReadinessRefs
+		*out = make([]SubjectReference, len(*in))
+		copy(*out, *in)
+	}
 	if in.RestoreTest != nil {
 		in, out := &in.RestoreTest, &out.RestoreTest
 		*out = new(DataSetRestoreTest)

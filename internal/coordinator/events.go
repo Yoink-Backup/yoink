@@ -82,10 +82,20 @@ func (r *Runner) backupEvents(ctx context.Context, backup *unstructured.Unstruct
 		}
 		r.event(run, false, api.ReasonOf(s.Phase)+verb, "%s %s", what, strings.ToLower(verb))
 	}
+	if waitsForSubject(now) && !waitsForSubject(before) {
+		ds := r.dataSetReference(ctx, backup.GetNamespace(), dataSet, "")
+		r.event(run, false, "BackupWaitsForSubject", "backup %s: %s", backup.GetName(), now.Message)
+		r.event(ds, false, "BackupWaitsForSubject", "backup %s: %s", backup.GetName(), now.Message)
+	}
 	if before.Phase == now.Phase || !terminal(now.Phase) {
 		return
 	}
 	ds := r.dataSetReference(ctx, backup.GetNamespace(), dataSet, "")
+	if now.Phase == PhaseSubjectNotReady {
+		r.event(run, true, "BackupSubjectNotReady", "backup %s: %s", backup.GetName(), now.Message)
+		r.event(ds, true, "BackupSubjectNotReady", "backup %s: %s", backup.GetName(), now.Message)
+		return
+	}
 	if now.Phase == PhaseStopped {
 		r.event(run, false, "BackupStopped", "backup %s: %s", backup.GetName(), now.Message)
 		r.event(ds, false, "BackupStopped", "backup %s: %s", backup.GetName(), now.Message)

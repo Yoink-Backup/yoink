@@ -41,6 +41,8 @@ func TestEveryStatusFieldTheCoordinatorWritesIsInTheAPI(t *testing.T) {
 		{"DataSet status.external.openCopies", reflect.TypeFor[ExternalCopy](), reflect.TypeFor[v1alpha2.DataSetExternalCopy](),
 			[]string{"confirmedGone"}}, // a confirmed copy is not open: changeCopies leaves it out of openCopies
 		{"Restore status.external", reflect.TypeFor[restoreExternal](), reflect.TypeFor[v1alpha2.RestoreExternal](), nil},
+		{"Backup status", reflect.TypeFor[RunStatus](), reflect.TypeFor[v1alpha2.BackupStatus](), nil},
+		{"DataSet status, the subject's readiness", reflect.TypeFor[subjectRecord](), reflect.TypeFor[v1alpha2.DataSetStatus](), nil},
 		{"Restore status.external.copy", reflect.TypeFor[externalpoints.Copy](), reflect.TypeFor[v1alpha2.RestoreExternalCopy](), nil},
 		{"Restore status.external.point", reflect.TypeFor[restoreExternalPoint](), reflect.TypeFor[v1alpha2.RestoreExternalPoint](), nil},
 	} {

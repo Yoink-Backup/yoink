@@ -389,7 +389,7 @@ func newEnv(t *testing.T) *env {
 	assignUIDs(kube)
 	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
 		Backups: "BackupList", Grants: "ClusterBackupGrantList", Formats: "ClusterBindingFormatList", api.BackupTiers: "BackupTierList", api.DataSets: "DataSetList",
-		api.Imports: "ClusterBackupImportList",
+		api.Imports: "ClusterBackupImportList", Restores: "RestoreList",
 	}, platformObjects...)
 	events := record.NewFakeRecorder(256)
 	events.IncludeObject = true

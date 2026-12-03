@@ -96,6 +96,8 @@ func (r runView) Tone() string {
 		return "run"
 	case statusview.OutcomeStopped:
 		return "off"
+	case statusview.OutcomeSubjectNotReady:
+		return "warn"
 	}
 	if r.Phase == api.RestoreVerified {
 		return "warn" // a switch waits for its person
@@ -120,6 +122,8 @@ func (r runView) State() string {
 		return "Running" + r.Progress()
 	case statusview.OutcomeStopped:
 		return "Stopped"
+	case statusview.OutcomeSubjectNotReady:
+		return "Subject not ready"
 	}
 	return "Waiting"
 }

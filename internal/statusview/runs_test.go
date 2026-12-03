@@ -181,3 +181,28 @@ func TestAChangeTestSaysItTestsAProceduresDigest(t *testing.T) {
 		t.Fatalf("drill trigger: %+v", r.Trigger)
 	}
 }
+
+// A first slot that passed while it waited for its subject is neither a success nor a failure, and says so in the
+// catalog's plain words; while it waits it is a waiting run that names its subject.
+func TestAFirstSlotThatWaitedForItsSubjectSaysSo(t *testing.T) {
+	ended, err := statusview.BackupRun(object(t, `{"apiVersion":"backup.yoink-backup.org/v1alpha2","kind":"Backup",
+		"metadata":{"name":"orders-20261203t0000z","namespace":"shop","uid":"b5"},
+		"spec":{"dataSetRef":{"name":"orders"},"trigger":"schedule","schedule":{"slot":"2026-12-03T00:00:00Z","tier":"t1","every":"6h"}},
+		"status":{"phase":"SubjectNotReady","reason":"SubjectNotReady","message":"the first backup of data set orders did not run"}}`), "inner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ended.Outcome != statusview.OutcomeSubjectNotReady || ended.Explanation == nil || ended.Message == "" {
+		t.Fatalf("an ended first slot: %+v", ended)
+	}
+	waiting, err := statusview.BackupRun(object(t, `{"apiVersion":"backup.yoink-backup.org/v1alpha2","kind":"Backup",
+		"metadata":{"name":"orders-20261203t0000z","namespace":"shop","uid":"b6"},
+		"spec":{"dataSetRef":{"name":"orders"},"trigger":"schedule","schedule":{"slot":"2026-12-03T00:00:00Z","tier":"t1","every":"6h"}},
+		"status":{"reason":"SubjectNotReady","message":"the first backup of data set orders waits for its subject"}}`), "inner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if waiting.Outcome != statusview.OutcomeWaiting || waiting.Message != "the first backup of data set orders waits for its subject" {
+		t.Fatalf("a waiting first slot: %+v", waiting)
+	}
+}

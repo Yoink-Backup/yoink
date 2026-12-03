@@ -126,7 +126,10 @@ When a quota is exceeded:
 | The reader's metrics | Age of the newest point per site, copies against the plan, lock findings, restore test results, stored and logical bytes per site and repository |
 
 Alert on `yoink_newest_timestamp_seconds` against the tier's interval, on `yoink_point_domains` below
-`yoink_required_domains` and on `yoink_object_lock_wrong`.
+`yoink_required_domains` and on `yoink_object_lock_wrong`. A data set without any point has no age series; the
+chart's `YoinkBackupSubjectNotReady` alerts when its first slot passed while it waited for a subject that has never
+been Ready ([reference](reference.md#the-subjects-readiness)). Read the Backup's `status.message` for the subject's
+condition; the next slot waits for it again.
 
 For restore tests the chart's rules (`metrics.prometheusRules`) alert, per data set:
 
