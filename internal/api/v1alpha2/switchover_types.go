@@ -324,6 +324,13 @@ type SwitchoverPlanStep struct {
 	// it, so the discard neither releases that lease nor takes it again when it resumes.
 	// +optional
 	RemovesTarget bool `json:"removesTarget,omitempty"`
+	// A removesTarget step's: how the run proves the target gone when its API no longer answers, an action whose run
+	// command exits 0 only on the hosting's positive answer that the target does not exist (a lookup of the cluster by
+	// its ID that finds none) and otherwise not. Only then does the discard go on without the target's platform check
+	// and lease, and the journal keeps the check's output as the evidence; a target that merely does not answer, or
+	// one whose check exits otherwise, fails the discard. A reachable target is checked and leased as always.
+	// +optional
+	GoneWhen *SwitchoverPlanGoneWhen `json:"goneWhen,omitempty"`
 
 	// A procedure step's data set, <namespace>/<data set>.
 	// +kubebuilder:validation:MaxLength=317
@@ -657,4 +664,27 @@ type SwitchoverConfirmation struct {
 
 func init() {
 	knownTypes = append(knownTypes, &Switchover{}, &SwitchoverList{})
+}
+
+// SwitchoverPlanGoneWhen is the action that proves a removesTarget step's target gone: a SwitchoverAction with its
+// parameters and bindings. It may bind the target's API binding to read what that records, such as the cluster's
+// address, which names it by its ID, but never takes an answer of that API for proof.
+type SwitchoverPlanGoneWhen struct {
+	// The SwitchoverAction whose run command exits 0 only on a positive answer that the target does not exist.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +required
+	ActionRef string `json:"actionRef,omitempty"`
+	// The action's parameters.
+	// +kubebuilder:validation:MaxProperties=64
+	// +optional
+	With map[string]apiextensionsv1.JSON `json:"with,omitempty"`
+	// The action's bindings: its binding names to the plan's.
+	// +kubebuilder:validation:MaxProperties=16
+	// +optional
+	Bind map[string]string `json:"bind,omitempty"`
+	// The engine network the check joins: none (default), default or a named network.
+	// +kubebuilder:validation:MaxLength=63
+	// +optional
+	Network string `json:"network,omitempty"`
 }

@@ -46,16 +46,19 @@ type Journal struct {
 		// changed; a journal of an older program has none.
 		Steps map[string]string `json:"steps,omitempty"`
 	} `json:"plan"`
-	Source  ClusterRecord   `json:"source"`
-	Target  ClusterRecord   `json:"target"`
-	Phases  []PhaseRecord   `json:"phases"`
-	Rolled  []string        `json:"rolledBack,omitempty"`
-	Retired bool            `json:"retired,omitempty"`
-	Outcome string          `json:"outcome"`
-	Started time.Time       `json:"started"`
-	Ended   *time.Time      `json:"ended,omitempty"`
-	Leases  []string        `json:"leases,omitempty"`
-	Extra   json.RawMessage `json:"extra,omitempty"`
+	Source  ClusterRecord `json:"source"`
+	Target  ClusterRecord `json:"target"`
+	Phases  []PhaseRecord `json:"phases"`
+	Rolled  []string      `json:"rolledBack,omitempty"`
+	Retired bool          `json:"retired,omitempty"`
+	Outcome string        `json:"outcome"`
+	Started time.Time     `json:"started"`
+	Ended   *time.Time    `json:"ended,omitempty"`
+	Leases  []string      `json:"leases,omitempty"`
+	// TargetGone is the proof that the target no longer exists, which a discard's goneWhen check gave while the
+	// target's API did not answer: the discard went on without the target's platform check and lease.
+	TargetGone *TargetGone     `json:"targetGone,omitempty"`
+	Extra      json.RawMessage `json:"extra,omitempty"`
 }
 
 // ClusterRecord is a cluster of the run.
@@ -193,3 +196,13 @@ func stepDigests(b *Bundle) map[string]string {
 }
 
 var errInterrupted = errors.New("interrupted")
+
+// TargetGone is a gone check's proof that the target no longer exists: the target, the check's action and step, its
+// output as the evidence, and when.
+type TargetGone struct {
+	Cluster  string    `json:"cluster"`
+	Step     string    `json:"step"`
+	Action   string    `json:"action"`
+	Evidence string    `json:"evidence"`
+	At       time.Time `json:"at"`
+}

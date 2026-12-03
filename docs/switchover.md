@@ -216,6 +216,16 @@ instead.
   again. Mark the step that deletes the target cluster as a whole with `removesTarget: true`: once it is done, the
   run's Lease went with the cluster, so the discard does not try to give it back, and a resumed discard does not try
   to take it, through an API name that may still answer for a while after the cluster is gone.
+  A target removed before that step ran, by a discard interrupted after its delete or by hand, no longer answers, and
+  an unanswered API is no proof that the cluster is gone: by default the discard fails, as it does on a target that is
+  only unreachable for a while. Give the step `goneWhen: {actionRef: <action>, with: {...}, bind: {...}}`, an action
+  whose run command exits 0 only on your hosting's positive answer that the cluster does not exist, such as a lookup
+  of the cluster by its ID that finds none, and otherwise not (an authorization error is no answer). When the target's
+  API does not answer, the discard runs that check first: on 0 it records the check's output as the proof in the
+  journal (`targetGone`), goes on without the target's platform check and Lease, and the step runs; on anything else it
+  fails as before. A reachable target is checked and leased as always, and the check never runs. The check binds
+  your hosting's credentials, and may bind the target's API binding to read what it records, such as an address that
+  names the cluster by its ID; an answer of that API is never the proof.
 
 When a run succeeds, is rolled back or retires its source, it writes its record, a `Switchover` named after the run's
 ID, into the target with the target's API binding, so the target's console lists it under

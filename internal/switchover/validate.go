@@ -118,6 +118,14 @@ func Validate(b *Bundle) []string {
 			if s.RemovesTarget && phase != "discard" {
 				add("%s: only a discard step removes the target", ref)
 			}
+			if g := s.GoneWhen; g != nil {
+				if !s.RemovesTarget {
+					add("%s: only a step that removes the target proves it gone (goneWhen)", ref)
+				}
+				if b.Actions[g.ActionRef] == nil {
+					add("%s: goneWhen names no SwitchoverAction %s", ref, g.ActionRef)
+				}
+			}
 			problems = append(problems, validateStep(b, ref, s, bindings)...)
 		}
 	}

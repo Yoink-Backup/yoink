@@ -54,6 +54,11 @@ func (e *Engine) action(ctx context.Context, ref StepRef, s v1alpha2.SwitchoverP
 	if err := e.takeLeases(ctx); err != nil {
 		return err
 	}
+	return e.runAction(ctx, ref, s, rec, kind)
+}
+
+// runAction runs an action step's command once the run holds its leases (action).
+func (e *Engine) runAction(ctx context.Context, ref StepRef, s v1alpha2.SwitchoverPlanStep, rec *StepRecord, kind string) error {
 	action := e.o.Bundle.Actions[s.ActionRef]
 	if action == nil {
 		return fmt.Errorf("no SwitchoverAction %s", s.ActionRef)
