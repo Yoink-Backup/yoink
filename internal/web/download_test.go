@@ -26,11 +26,12 @@ const pointBase = "/apis/" + archive.Group + "/" + archive.Version + "/namespace
 // may download and alice may only read. Each download answers at most perRequest bytes of the asked range, so a
 // console that reads a large file must ask in ranges.
 type archiveAPI struct {
-	files      map[string]string
-	digest     map[string]string
-	perRequest int
-	mu         sync.Mutex
-	asked      []string
+	files        map[string]string
+	digest       map[string]string
+	perRequest   int
+	laterHeaders http.Header
+	mu           sync.Mutex
+	asked        []string
 }
 
 func newArchiveAPI() *archiveAPI {
@@ -86,6 +87,11 @@ func (a *archiveAPI) serve(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Yoink-Size", strconv.Itoa(len(body)))
 		if digest != "" {
 			w.Header().Set("Yoink-Digest", digest)
+		}
+		if offset > 0 {
+			for key, values := range a.laterHeaders {
+				w.Header()[key] = values
+			}
 		}
 		_, _ = io.WriteString(w, body[min(offset, end):end])
 	default:
@@ -161,6 +167,28 @@ func TestTheConsoleStreamsAPointsFileInRanges(t *testing.T) {
 	if err != nil || resp.StatusCode != http.StatusOK || body != "a tar of both files" ||
 		resp.Header.Get("Content-Disposition") != `attachment; filename=orders-20261202t210139z.tar` || resp.Header.Get("Content-Type") != "application/x-tar" {
 		t.Fatalf("dora's tar: %d %v %q %v", resp.StatusCode, err, body, resp.Header)
+	}
+}
+
+// A later range must describe the same file or tar as the range that began the download.
+func TestTheConsoleStopsWhenDownloadMetadataChanges(t *testing.T) {
+	for _, tt := range []struct{ name, query, header, value string }{
+		{"tar grows", "", "Yoink-Size", "32"},
+		{"tar loses size", "", "Yoink-Size", ""},
+		{"file digest changes", "?path=%2Fpoint%2Fdump", "Yoink-Digest", "sha256:different"},
+		{"file loses digest", "?path=%2Fpoint%2Fdump", "Yoink-Digest", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			a := newArchiveAPI()
+			a.laterHeaders = make(http.Header)
+			a.laterHeaders.Set(tt.header, tt.value)
+			srv := httptest.NewServer(testConsole(t, a.serve, false, ""))
+			t.Cleanup(srv.Close)
+			url := "/clusters/cell/namespaces/shop/datasets/orders/points/20261202t210139z/download" + tt.query
+			if _, body, err := get(t, srv, url, "dora"); err == nil || len(body) > a.perRequest {
+				t.Fatalf("client received %d bytes, error %v", len(body), err)
+			}
+		})
 	}
 }
 
