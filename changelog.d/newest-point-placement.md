@@ -1,0 +1,1 @@
+- After a dataset moves between backup plans, the reader uses its newest complete point for planned copy sites and for estimating how many stored object bytes will be written again.

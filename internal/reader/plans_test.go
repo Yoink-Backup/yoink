@@ -31,6 +31,25 @@ func threeSites() placementtest.Spec {
 	return s
 }
 
+func storePlanPoint(t *testing.T, srv *s3test.Server, bucket, run, tier string, written time.Time, ids ...string) {
+	t.Helper()
+	m, err := repository.ReadManifest(referencing(t, ids...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Run, m.Tier = run, tier
+	dir, err := m.DataSet.BackupDir(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Store(bucket, dir+"data/00000.age", []byte("age"), written, nil)
+	srv.Store(bucket, dir+"manifest.json", data, written.Add(time.Minute), nil)
+}
+
 // For every data set the reader serves where the plan of its tier keeps copies, how late a copy may arrive at each,
 // and how many failure domains hold its newest point against how many the plan requires.
 func TestTheReaderServesEachDataSetsPlannedSitesAndDomains(t *testing.T) {
@@ -43,19 +62,10 @@ func TestTheReaderServesEachDataSetsPlannedSitesAndDomains(t *testing.T) {
 	r.Locations = locations(t, srv, spec)
 	r.CopyBudget = 2 * time.Hour
 	written := time.Date(2026, 11, 24, 4, 10, 0, 0, time.UTC)
-	older := "steel/web-app/web-app-postgresql/backups/2026/11/23/20261123t040000z/"
-	store := func(bucket, dir, run string) {
-		var m repository.Manifest
-		_ = json.Unmarshal(manifest(t), &m)
-		m.Run = run
-		data, _ := json.Marshal(m)
-		srv.Store(bucket, dir+"data/00000.age", []byte("age"), written, nil)
-		srv.Store(bucket, dir+"manifest.json", data, written.Add(time.Minute), nil)
-	}
 	// the newest point is at region-a and region-b (one domain); region-c holds only the one before
-	store("a-r30", dir, "20261124t040000z")
-	store("b-r30", dir, "20261124t040000z")
-	store("c-r30", older, "20261123t040000z")
+	storePlanPoint(t, srv, "a-r30", "20261124t040000z", "T2", written)
+	storePlanPoint(t, srv, "b-r30", "20261124t040000z", "T2", written)
+	storePlanPoint(t, srv, "c-r30", "20261123t040000z", "T2", written)
 	r.Poll(context.Background())
 	out := series(reg)
 	ds := `dataset="web-app/web-app-postgresql"`
@@ -74,9 +84,45 @@ func TestTheReaderServesEachDataSetsPlannedSitesAndDomains(t *testing.T) {
 		}
 	}
 	// the newest point reaches region-c: two domains
-	store("c-r30", dir, "20261124t040000z")
+	storePlanPoint(t, srv, "c-r30", "20261124t040000z", "T2", written)
 	r.Poll(context.Background())
 	if out := series(reg); !strings.Contains(out, `yoink_point_domains{`+ds+`} 2`) {
 		t.Errorf("after the copy to region-c:\n%s", out)
+	}
+}
+
+func TestPlanAndProjectionFollowTheNewestPointAcrossRepositories(t *testing.T) {
+	srv, r, reg := setup(t)
+	spec := placementtest.Pair()
+	spec.Sites["region-a"]["old"] = placementtest.Store{Bucket: "a-old", Days: 30}
+	spec.Plans["retired"] = placementtest.Plan{
+		Copies:  []placementtest.Copy{{Name: "primary", Site: "region-a", Class: "old", From: []string{placement.Capture}}},
+		Records: []placementtest.Record{{Site: "region-a", Class: "r730"}}, Tiers: []string{"old"},
+	}
+	srv.AddBucket("a-old", "region-a", 30, map[string][]string{"reader": {s3test.Get, s3test.List}})
+	r.Placement, r.Locations = placementtest.Read(t, spec), locations(t, srv, spec)
+	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	r.Now = func() time.Time { return now }
+	id := repository.NewObjectID()
+	srv.Store("a-r60", "steel/web-app/web-app-postgresql/objects/"+id+"/00000.age", []byte("bytes"), now.Add(-time.Hour), nil)
+	storePlanPoint(t, srv, "a-old", "20261123t040000z", "old", now, id)
+	storePlanPoint(t, srv, "a-r30", "20261124t040000z", "T2", now)
+	r.Poll(t.Context())
+	out := series(reg)
+	for _, want := range []string{
+		`yoink_copy_planned{dataset="web-app/web-app-postgresql",location="region-b"} 1`,
+		`yoink_projected_stored_bytes{dataset="web-app/web-app-postgresql",location="region-a",repository="a-r60"} 5`,
+	} {
+		if !strings.Contains(out, want+"\n") {
+			t.Errorf("missing series %s", want)
+		}
+	}
+	// A newer point without a tier uses the default even when another site has an older named tier.
+	srv.Store("b-r60", "steel/web-app/web-app-postgresql/objects/"+id+"/00000.age", []byte("bytes"), now.Add(-time.Hour), nil)
+	storePlanPoint(t, srv, "b-r30", "20261123t040000z", "old", now, id)
+	storePlanPoint(t, srv, "a-r30", "20261125t040000z", "", now)
+	r.Poll(t.Context())
+	if !strings.Contains(series(reg), `yoink_copy_planned{dataset="web-app/web-app-postgresql",location="region-b"} 1`) {
+		t.Fatal("an older tier displaced the default plan for the newest point")
 	}
 }
