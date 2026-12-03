@@ -486,7 +486,9 @@ INSERT INTO migrations VALUES (1), (2);
 		t.Fatalf("a v1 point holds the archive alone: %v", entries)
 	}
 	old := l.recoveryService()
-	oldTarget := map[string]map[string]string{"targetWriter": old, "targetReader": old}
+	oldReader := maps.Clone(old)
+	oldReader["PGDATABASE"] = "unused_default"
+	oldTarget := map[string]map[string]string{"targetWriter": old, "targetReader": oldReader}
 	legacy.work = l.scratch("legacy-restore")
 	if err := l.phase(v1, "restore", legacy, oldTarget); err != nil {
 		t.Fatal(err)

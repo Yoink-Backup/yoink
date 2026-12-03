@@ -1,0 +1,1 @@
+- PostgreSQL logical restores now verify the selected destination database even when the reader connection defaults to another database.
