@@ -31,6 +31,11 @@ import (
 // The protected coordinator freezes the API-admitted Job after authorizing the
 // source, runtime, plan mounts and target. The caller pins the entire approval
 // independently. A Job name or an annotation on a live Job cannot grant a ticket.
+// ApprovalLifetime is how long a step's approval lasts: from the approval, or, for a Job its approval released whose
+// Pod could not start in time (no node had room), from the Pod's start, so that a scheduling delay never fails the
+// claim. The Job's own deadline still bounds how long a released step can wait.
+const ApprovalLifetime = 10 * time.Minute
+
 type Approval struct {
 	GrantSecret *PinnedObject `json:"grantSecret,omitempty"`
 	// GrantConfigMap and GrantVolume are the step Job's copy of its granted ConfigMap files and of its granted claim.
