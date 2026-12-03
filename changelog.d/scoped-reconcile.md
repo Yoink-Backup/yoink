@@ -1,0 +1,1 @@
+- Limit cluster-state reconciliation deletions to objects inside the requested namespaces.
