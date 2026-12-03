@@ -14,6 +14,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/api"
 	v1alpha2 "github.com/Yoink-Backup/yoink/internal/api/v1alpha2"
 	"github.com/Yoink-Backup/yoink/internal/replay"
+	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/switchover"
 )
 
@@ -69,7 +70,7 @@ func (r *SwitchoverSteps) RunStep(ctx context.Context, e *switchover.Engine, ref
 	default:
 		return fmt.Errorf("this program runs no %s step yet", s.Type)
 	}
-	point, err := r.point(ctx, e, s.DataSet, s.Point)
+	point, work, err := r.point(ctx, e, s.DataSet, s.Point)
 	if err != nil {
 		return err
 	}
@@ -97,12 +98,6 @@ func (r *SwitchoverSteps) RunStep(ctx context.Context, e *switchover.Engine, ref
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	// the procedure steps on one point share their /work, as one restore's steps do: a verify reads its restore's report
-	which := s.Point
-	if which == "" {
-		which = "latest"
-	}
-	work := filepath.Join(e.Dir(), "work", strings.ReplaceAll(s.DataSet, "/", "_")+"-"+which)
 	if err := os.MkdirAll(work, 0o700); err != nil {
 		return err
 	}
@@ -188,14 +183,14 @@ func (r *SwitchoverSteps) parameters(e *switchover.Engine, s v1alpha2.Switchover
 	return set, nil
 }
 
-// point is the tar of a data set's point: a point given with --point, else fetched with the offline restore into the
-// run's directory, once per run: latest, final (the point the run's final backup step took) or a run's ID.
-func (r *SwitchoverSteps) point(ctx context.Context, e *switchover.Engine, dataSet, which string) (string, error) {
-	if path, ok := r.Points[dataSet]; ok {
-		return path, nil
-	}
+// point selects the procedure archive and the work directory shared by its restore and verify steps.
+func (r *SwitchoverSteps) point(ctx context.Context, e *switchover.Engine, dataSet, which string) (string, string, error) {
 	if which == "" {
 		which = "latest"
+	}
+	key := strings.ReplaceAll(dataSet, "/", "_") + "-" + which
+	if path, ok := r.Points[dataSet]; ok {
+		return path, filepath.Join(e.Dir(), "work", key), nil
 	}
 	run := ""
 	switch which {
@@ -203,12 +198,26 @@ func (r *SwitchoverSteps) point(ctx context.Context, e *switchover.Engine, dataS
 	case "final":
 		run = e.Journal.Source.Points[dataSet]
 		if run == "" {
-			return "", fmt.Errorf("the run has taken no final point of %s yet", dataSet)
+			return "", "", fmt.Errorf("the run has taken no final point of %s yet", dataSet)
+		}
+		if _, err := repository.RunTime(run); err != nil {
+			return "", "", err
+		}
+		// Earlier versions shared one final archive and work directory. Resume
+		// there only if that archive is the backup now recorded in the journal.
+		archive := restoreFilePrefix(e.Bundle().Plan.Spec.Source.Cluster, dataSet) + run + ".tar"
+		old, _, err := cachedTar(filepath.Join(e.Dir(), "points", key))
+		if err != nil {
+			return "", "", err
+		}
+		if filepath.Base(old) != archive {
+			key += "-" + run
 		}
 	default:
 		run = which
 	}
-	return r.fetch(ctx, e, dataSet, run, filepath.Join(e.Dir(), "points", strings.ReplaceAll(dataSet, "/", "_")+"-"+which))
+	path, err := r.fetch(ctx, e, dataSet, run, filepath.Join(e.Dir(), "points", key))
+	return path, filepath.Join(e.Dir(), "work", key), err
 }
 
 // CheckObjects classifies, before a new run provisions anything, the newest point of the plan's cluster-state data

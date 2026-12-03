@@ -584,7 +584,7 @@ func (e *Env) restoreCopy(ctx context.Context, c pointCopy, point selectedPoint,
 	}
 	fmt.Fprintf(e.Out, "restoring %s of %s from %s, run %s, %d parts, encrypted to key %s\n",
 		m.Kind, m.DataSet.Prefix(), from, m.Run, len(m.Payload.Parts), repository.Fingerprint(id.Recipient().String()))
-	base := filepath.Join(to, fmt.Sprintf("%s-%s-%s-%s", m.DataSet.Cluster, m.DataSet.Namespace, m.DataSet.Name, m.Run))
+	base := filepath.Join(to, restoreFilePrefix(m.DataSet.Cluster, m.DataSet.String())+m.Run)
 	path := base + extensions[m.Payload.Format]
 	// the payload first and the manifest's copy only after it: a restore that fails leaves nothing behind, so the
 	// same command can run again into the same directory
@@ -703,6 +703,10 @@ func (e *Env) escrow(path string) (*age.X25519Identity, error) {
 		return nil, err
 	}
 	return repository.ReadIdentity(text)
+}
+
+func restoreFilePrefix(cluster, dataSet string) string {
+	return cluster + "-" + strings.ReplaceAll(dataSet, "/", "-") + "-"
 }
 
 // fetchFile creates path, readable only by its owner and never over an existing file, and fills it with write; on any
