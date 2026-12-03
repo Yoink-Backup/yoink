@@ -66,18 +66,16 @@ func (r *StepLogREST) Create(ctx context.Context, obj runtime.Object, validate r
 			return nil, err
 		}
 	}
+	put := r.Store.Put
 	if options != nil && len(options.DryRun) > 0 {
-		// a dry run keeps nothing, but answers as the create would
-		if _, err := r.Store.Meta(ctx, ns, log.Name); err == nil {
-			return nil, apierrors.NewAlreadyExists(r.resource(), log.Name)
-		} else if !errors.Is(err, archive.ErrNotFound) {
-			return nil, apierrors.NewInternalError(err)
-		}
-		return log, nil
+		put = r.Store.DryRunPut
 	}
-	if err := r.Store.Put(ctx, log); err != nil {
-		if errors.Is(err, archive.ErrExists) {
+	if err := put(ctx, log); err != nil {
+		switch {
+		case errors.Is(err, archive.ErrExists):
 			return nil, apierrors.NewAlreadyExists(r.resource(), log.Name)
+		case errors.Is(err, archive.ErrMetadataTooLarge):
+			return nil, apierrors.NewRequestEntityTooLargeError(err.Error())
 		}
 		return nil, apierrors.NewInternalError(err)
 	}

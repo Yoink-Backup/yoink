@@ -51,10 +51,6 @@ func init() {
 		&metav1.APIGroup{}, &metav1.APIResourceList{})
 }
 
-// maxBody is the largest request the archive API reads: a archive.StepLog of archive.MaxLog bytes, written as JSON, with room for
-// escaped characters.
-const maxBody = 8 * archive.MaxLog
-
 // Config is what the archive API server needs beyond its generic configuration: the store of its logs, the cluster's
 // recovery points and how it learns and judges its callers. The program delegates the last to the cluster's API server;
 // a test supplies its own.
@@ -78,7 +74,7 @@ func NewServer(generic *genericapiserver.RecommendedConfig, c Config) (*generica
 	if generic.EffectiveVersion == nil {
 		generic.EffectiveVersion = basecompatibility.NewEffectiveVersionFromString("1.0.0", "", "")
 	}
-	generic.MaxRequestBodyBytes = maxBody
+	generic.MaxRequestBodyBytes = archive.MaxRequestBytes
 	// the kinds' schemas, which server-side apply and kubectl explain read
 	namer := openapinamer.NewDefinitionNamer(Scheme)
 	generic.OpenAPIConfig = genericapiserver.DefaultOpenAPIConfig(openapi.GetOpenAPIDefinitions, namer)
