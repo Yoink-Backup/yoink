@@ -1,0 +1,1 @@
+- The run page uses retained attempt timestamps to show step durations after Job cleanup and counts elapsed time only for running steps.
