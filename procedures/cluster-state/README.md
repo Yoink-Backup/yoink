@@ -185,8 +185,10 @@ verify's further checks as the parameter `checks`.
 - `cluster_state.py reconcile --run-id <id>` brings a cluster restored from an older point up to a newer one of the
   same data set, as a last round after the old cluster stopped. It touches only objects that carry the policy's stamp
   with the run's ID: a missing object is created, a changed one replaced with the point's content, and one the point no
-  longer holds deleted. Objects the run did not create are listed as foreign and left as they are. With `--namespace`, deletion is limited
-  to namespaced objects in the selected namespaces. Shared cluster-scoped dependencies are preserved.
+  longer holds deleted. Cleanup checks the resource types listed in the newer point, including types with zero objects.
+  Objects the run did not create are left as they are. With `--namespace`, deletion is limited to namespaced objects
+  in the selected namespaces. Shared cluster-scoped dependencies are preserved. A failed policy transform defers
+  cleanup until reconciliation can determine which objects to keep.
 
 The procedure declares both as extra actions; `compare` takes the parameter `expect`.
 

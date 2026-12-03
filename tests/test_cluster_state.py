@@ -1630,3 +1630,44 @@ def test_reconcile_preserves_an_object_changed_after_the_cleanup_scan(
     assert report["deleted"] == []
     assert report["failed"] == {"core/configmaps app/obsolete": f"409 {changed} precondition failed"}
     assert key in store.objects
+
+
+def test_reconcile_removes_the_last_deployment_but_preserves_foreign_and_excluded_resources(server: tuple[str, Store]) -> None:
+    url, source = server
+    seed(source)
+    stamp = ["--policy-json", json.dumps(doc(stamp={"label": "yoink-backup.org/switchover"})), "--run-id", "last"]
+    source.add("apps", "deployments", {"metadata": meta("operator-managed", "app")})
+    first = capture(url)
+    deployment = ("apps", "deployments", "app", "web")
+    del source.objects[deployment]
+    source.objects["apps", "deployments", "app", "operator-managed"]["metadata"]["labels"] = {cs.EXCLUDE_KEY: "true"}
+    second = capture(url, "--exclude", "core/services")
+    for turl, target in serve(Store(RESOURCES)):
+        assert restore(turl, first, *stamp)["failed"] == {}
+        target.add("apps", "deployments", {"metadata": meta("independent", "app")})
+        before = set(target.objects)
+        assert deployment in before
+        out = io.BytesIO()
+        cs.main(["reconcile", "--server", turl, "--qps", "0", *PAUSE, *stamp], io.BytesIO(second), out, {"KUBE_TOKEN": TOKEN})
+        report = json.loads(out.getvalue())
+        assert report["failed"] == {}
+        assert report["deleted"] == ["apps/deployments app/web"]
+        assert set(target.objects) == before - {deployment}
+
+
+def test_reconcile_defers_cleanup_if_a_transform_cannot_determine_the_desired_objects(server: tuple[str, Store]) -> None:
+    url, store = server
+    seed(store)
+    point = capture(url)
+    label = "yoink-backup.org/switchover"
+    key = ("apps", "deployments", "app", "obsolete")
+    store.add("apps", "deployments", {"metadata": meta("obsolete", "app", labels={label: "partial"})})
+    broken = fresh_document(transforms=[{"match": {"name": "db"}, "patch": [{"op": "remove", "path": "/data/missing"}]}])
+    args = ["--policy-json", json.dumps(broken), "--mode", "fresh", "--run-id", "partial"]
+    out = io.BytesIO()
+    with pytest.raises(SystemExit, match="objects were not reconciled"):
+        cs.main(["reconcile", "--server", url, "--qps", "0", *args], io.BytesIO(point), out, {"KUBE_TOKEN": TOKEN})
+    report = json.loads(out.getvalue())
+    assert "core/secrets app/db" in report["failed"]
+    assert report["deleted"] == []
+    assert key in store.objects
