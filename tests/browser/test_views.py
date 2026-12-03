@@ -84,6 +84,23 @@ def test_an_overview_with_nothing_to_attend_to_says_so_in_one_line(page: Page) -
     expect(section.locator("p:visible")).to_contain_text("No data set or restore needs attention.")
 
 
+@pytest.mark.parametrize("width", [1920, 3440])
+@pytest.mark.parametrize(
+    ("namespace", "idle", "busy"), [("wiki", "#activity", "#attention"), ("relay-engine", "#attention", "#activity")]
+)
+def test_wide_overview_gives_the_populated_panel_more_room(page: Page, width: int, namespace: str, idle: str, busy: str) -> None:
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto(f"/?cluster=east&namespace={namespace}")
+    expect(page.locator(f"{idle} .idle")).to_be_visible()
+    expect(page.locator(f"{busy} a.operation").first).to_be_visible()
+    empty_panel = page.locator(idle).bounding_box()
+    populated_panel = page.locator(busy).bounding_box()
+    assert empty_panel is not None
+    assert populated_panel is not None
+    assert abs(empty_panel["y"] - populated_panel["y"]) <= 1
+    assert populated_panel["width"] > 2 * empty_panel["width"]
+
+
 def test_an_attention_item_opens_its_record(page: Page) -> None:
     page.goto("/?cluster=east&namespace=wiki")
     page.locator('#attention [data-subject="wiki/postgresql-drill-20261126"]').get_by_role("link").click()

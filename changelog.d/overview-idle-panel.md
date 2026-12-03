@@ -1,0 +1,1 @@
+- Wide overviews give more room to active runs or records needing attention when the neighboring panel is empty.
