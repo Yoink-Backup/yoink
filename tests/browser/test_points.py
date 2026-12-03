@@ -9,6 +9,7 @@ import re
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+import pytest
 from conftest import BACKUP_OPERATOR, OPERATOR, open_context, submitting
 from playwright.sync_api import Browser, Page, expect
 
@@ -246,6 +247,25 @@ def test_a_data_set_the_console_cannot_read_is_never_called_missing(browser: Bro
     )
     expect(restore).not_to_contain_text("Recreate")
     page.context.close()
+
+
+@pytest.mark.parametrize("width", [390, 3440])
+def test_file_checksums_can_be_shown_together(page: Page, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto(NEWEST)
+    files = page.locator("#files")
+    digests = files.locator("tbody td[data-label='SHA-256']")
+    expect(digests).to_have_count(2)
+    expect(digests.first).to_be_hidden()
+    expect(files.get_by_text("/point/database.dump", exact=True)).to_be_visible()
+    toggle = files.get_by_role("checkbox", name="Show SHA-256 checksums")
+    toggle.focus()
+    page.keyboard.press("Space")
+    expect(digests.first).to_be_visible()
+    expect(digests.first).to_have_text("sha256:" + "1f" * 32)
+    expect(digests.last).to_be_visible()
+    toggle.uncheck()
+    expect(digests.last).to_be_hidden()
 
 
 def test_a_points_files_download_only_for_who_may_download_them(browser: Browser, console: Console) -> None:
