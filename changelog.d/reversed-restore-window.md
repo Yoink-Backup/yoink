@@ -1,0 +1,1 @@
+- Offline restore reports a reversed `--since` and `--at` window as a usage error before contacting recovery stores.
