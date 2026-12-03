@@ -513,9 +513,13 @@ func TestAReplayPutsAnObjectSetBackIntoWork(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(strings.TrimSuffix(tarPath, ".tar")+".objectsets", "set", "a.txt"), []byte("changed"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	code, out, _ = f.replay(t, &fakeEngine{})
-	if report := readReport(t, out); code != 1 || report.Outcome != replay.Failed || !strings.Contains(report.Message, "object 0 of set set") {
+	code, out, _ = f.replay(t, &fakeEngine{}, "--keep")
+	report = readReport(t, out)
+	if code != 1 || report.Outcome != replay.Failed || !strings.Contains(report.Message, "object 0 of set set") {
 		t.Fatalf("exit %d, %+v", code, report)
+	}
+	if _, err := os.Stat(filepath.Join(report.Directory, "work", "objects", "a.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed replay left an unverified object in the work directory: %v", err)
 	}
 }
 

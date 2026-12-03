@@ -146,8 +146,8 @@ func copyObject(source, dest *os.Root, o repository.BucketObject, write bool) (e
 				return err
 			}
 		}
-		out, err := dest.OpenFile(o.Key, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err != nil {
+		out, openErr := dest.OpenFile(o.Key, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if openErr != nil {
 			return errors.New("its file exists already")
 		}
 		defer func() {
