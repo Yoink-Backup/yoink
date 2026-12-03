@@ -1,0 +1,1 @@
+- Opening a dataset source link reveals its row even when a saved filter would hide it, and moves keyboard focus to the dataset link.

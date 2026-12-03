@@ -117,6 +117,20 @@ def test_a_link_to_a_row_opens_the_data_sets_page(page: Page, link: str, page_pa
     expect(page).to_have_url(re.compile(re.escape(page_path) + "$"))
 
 
+@pytest.mark.parametrize(("query", "remaining"), [("unrelated", ""), ("shop", "shop")])
+def test_a_source_link_reveals_its_dataset(page: Page, query: str, remaining: str) -> None:
+    page.goto("/datasets?cluster=east")
+    record = page.locator('#datasets [data-subject="shop/payments"]')
+    source = record.locator('[id^="source-"]').get_attribute("id")
+    assert source
+    page.goto(f"/datasets?cluster=east&q={query}#{source}")
+    expect(record).to_be_visible()
+    expect(page.get_by_role("searchbox", name="Search")).to_have_value(remaining)
+    expect(record.get_by_role("link", name="payments", exact=True)).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(page).to_have_url(re.compile(r"/clusters/east/namespaces/shop/datasets/payments$"))
+
+
 @pytest.mark.parametrize("path", ["/datasets", "/datasets?cluster=east"])
 def test_the_list_fits_a_phone(phone: Page, path: str) -> None:
     phone.goto(path)
