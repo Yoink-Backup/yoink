@@ -1,0 +1,1 @@
+- Long data set names wrap inside their table cells and mobile cards so the other fields stay visible.

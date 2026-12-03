@@ -410,3 +410,15 @@ def test_ultrawide_overview_places_activity_beside_attention(page: Page) -> None
     assert storage is not None
     assert abs(storage["y"] - attention["y"]) <= 1
     assert storage["x"] >= attention["x"] + attention["width"]
+
+
+@pytest.mark.parametrize("width", [390, 1920, 3440])
+def test_long_dataset_name_fits_the_records_panel(page: Page, console: Console, width: int) -> None:
+    east = console.clusters["east"]
+    name = ".".join(["a" * 63, "b" * 63, "c" * 63, "d" * 61])
+    dataset = {**east.find("DataSet", "shop", "orders"), "metadata": {"name": name, "namespace": "shop"}}
+    east.add(dataset)
+    page.set_viewport_size({"width": width, "height": 1440})
+    page.goto("/datasets?cluster=east")
+    expect(page.get_by_role("link", name=name, exact=True)).to_be_visible()
+    assert page.locator("#datasets .table-wrap").evaluate("panel => panel.scrollWidth <= panel.clientWidth + 1")

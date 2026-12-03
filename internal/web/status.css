@@ -245,7 +245,7 @@ table.records { width: 100%; border-collapse: collapse; }
 .record-row > th { min-width: 12rem; }
 .record-row > th > * { vertical-align: middle; }
 .record-row.fail > th, .record-row.warn > th { box-shadow: inset 3px 0 var(--c); }
-.record-name { display: inline-grid; min-width: 0; }
+.record-name { display: inline-grid; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .record-name strong, .record-name a { font-weight: 600; }
 tbody[data-record]:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .runs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .5rem 1rem; margin: 0; }
