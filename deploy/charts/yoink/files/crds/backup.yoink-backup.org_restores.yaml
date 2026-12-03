@@ -148,6 +148,27 @@ spec:
                 - requestedBy
                 - subjectUID
                 type: object
+              changeTest:
+                description: |-
+                  A change test's: the content digest of the procedure (contentdigest) whose change the restore test proves and
+                  the platform image its steps run with, which only the coordinator records when that digest changes.
+                properties:
+                  digest:
+                    description: The procedure's content digest the coordinator computed
+                      when it started the test.
+                    pattern: ^sha256:[0-9a-f]{64}$
+                    type: string
+                  stepImage:
+                    description: |-
+                      The platform image, a repository pinned by its sha256 digest, whose program the test's steps run with: the
+                      coordinator's change-test image (its flag --change-test-platform-image), else its own.
+                    maxLength: 512
+                    pattern: ^[^@\s]+@sha256:[0-9a-f]{64}$
+                    type: string
+                required:
+                - digest
+                - stepImage
+                type: object
               dataSet:
                 description: The earlier engine's data set, kept on its retained Restores
                   only.
@@ -368,8 +389,10 @@ spec:
                 ? has(oldSelf.schedule) && self.schedule == oldSelf.schedule : !has(oldSelf.schedule))
                 && (has(self.replacementCheck) ? has(oldSelf.replacementCheck) &&
                 self.replacementCheck == oldSelf.replacementCheck : !has(oldSelf.replacementCheck))
-                && (has(self.import) ? has(oldSelf.import) : !has(oldSelf.import))
-                && (!has(oldSelf.stop) || (has(self.stop) && self.stop == oldSelf.stop))'
+                && (has(self.changeTest) ? has(oldSelf.changeTest) && self.changeTest
+                == oldSelf.changeTest : !has(oldSelf.changeTest)) && (has(self.import)
+                ? has(oldSelf.import) : !has(oldSelf.import)) && (!has(oldSelf.stop)
+                || (has(self.stop) && self.stop == oldSelf.stop))'
             - message: only a procedure Restore, which the coordinator runs, can be
                 stopped
               rule: '!has(self.stop) || has(self.dataSetRef)'
@@ -380,6 +403,11 @@ spec:
                 it
               rule: '!has(self.schedule) || (has(self.dataSetRef) && self.mode ==
                 ''drill'')'
+            - message: only a procedure restore test the coordinator starts for a
+                changed procedure names that change, and nothing else that started
+                it
+              rule: '!has(self.changeTest) || (has(self.dataSetRef) && self.mode ==
+                ''drill'' && !has(self.schedule) && !has(self.replacementCheck))'
             - message: A Restore names a DataSet and either its recovery point (drill,
                 beside), its target (into) or an import (into the DataSet's own store);
                 the earlier engine's fields stay on its retained Restores only.
@@ -744,8 +772,18 @@ spec:
                         type: string
                     type: object
                 type: object
+              procedureDigest:
+                description: |-
+                  The content digest (contentdigest) of the procedure, its runtimes and the platform image the restore's steps ran
+                  with, recorded when its steps start.
+                pattern: ^sha256:[0-9a-f]{64}$
+                type: string
               run:
                 description: the restore's run
+                type: string
+              stepImage:
+                description: The platform image the restore's steps ran with.
+                maxLength: 512
                 type: string
               steps:
                 description: The restore's steps, by whoever does them; names and

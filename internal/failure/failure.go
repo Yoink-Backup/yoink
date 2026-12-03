@@ -76,6 +76,8 @@ type Explanation struct {
 type entry struct {
 	Explanation
 	declarable bool
+	// transient: the class says nothing of the data or the procedure, so the same run may pass when tried again
+	transient bool
 }
 
 var catalog = map[Class]entry{
@@ -87,11 +89,11 @@ var catalog = map[Class]entry{
 		Summary: "The step ran out of memory and was killed.",
 		Action:  "Raise the memory limit of the step in its procedure (resources.limits.memory).",
 	}},
-	Evicted: {Explanation: Explanation{
+	Evicted: {transient: true, Explanation: Explanation{
 		Summary: "Kubernetes evicted the step from its node.",
 		Action:  "The node ran short of resources; the next run tries again. If it repeats, look at the node.",
 	}},
-	ImageUnavailable: {Explanation: Explanation{
+	ImageUnavailable: {transient: true, Explanation: Explanation{
 		Summary: "A container image of the step could not be pulled.",
 		Action:  "Check that the runtime's image exists in the registry and that the cluster can pull it.",
 	}},
@@ -147,7 +149,7 @@ var catalog = map[Class]entry{
 		Summary: "The step signed in to the data store but lacks a right it needs.",
 		Action:  "Give the backup's sign-in the rights its procedure documents.",
 	}},
-	SourceUnreachable: {declarable: true, Explanation: Explanation{
+	SourceUnreachable: {declarable: true, transient: true, Explanation: Explanation{
 		Summary: "The step could not reach the data store.",
 		Action:  "Check that the data store runs and that its network policy lets the step connect.",
 	}},
@@ -180,6 +182,10 @@ func Known(name string) bool {
 	_, ok := catalog[Class(name)]
 	return ok
 }
+
+// Transient reports whether a class is one of the transient ones, Evicted, ImageUnavailable and SourceUnreachable: a
+// failure that says nothing of the data or the procedure, which a change test tries once more.
+func Transient(c Class) bool { return catalog[c].transient }
 
 // Declarable reports whether a procedure may declare name for its tool's messages.
 func Declarable(name string) bool { return catalog[Class(name)].declarable }

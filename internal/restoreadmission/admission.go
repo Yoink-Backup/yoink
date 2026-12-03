@@ -62,10 +62,18 @@ func Handler(resolve func(context.Context, string, string) (enrollment.RestoreSo
 				// whoever may restore the data set may change a scheduled drill's metadata
 				// the same for a replacement check (replacements.go of the coordinator): a drill that records the
 				// procedure or runtime whose replacement it proves, and never besides a tier rule
+				// and the same for a change test (change_tests.go of the coordinator): a drill that records the digest it
+				// proves and the platform image its steps run with, which nobody else may name
 				byScheduler := scheduler != "" && req.UserInfo.Username == scheduler
-				ruled, checked := obj.spec.Schedule != (tierRule{}), obj.spec.ReplacementCheck != (replacementCheck{})
-				scheduled := byScheduler && obj.spec.Mode == api.ModeDrill && ruled != checked
-				recorded := req.Operation != admissionv1.Create || byScheduler == (ruled || checked)
+				ruled, checked, changed := obj.spec.Schedule != (tierRule{}), obj.spec.ReplacementCheck != (replacementCheck{}), obj.spec.ChangeTest != (changeTest{})
+				records := 0
+				for _, set := range []bool{ruled, checked, changed} {
+					if set {
+						records++
+					}
+				}
+				scheduled := byScheduler && obj.spec.Mode == api.ModeDrill && records == 1
+				recorded := req.Operation != admissionv1.Create || byScheduler == (records > 0)
 				if err == nil && recorded &&
 					(scheduled || (!byScheduler && mayRestore(ctx, reviews, req, source.ResourceAttributes))) && explained(obj.spec, req.Operation) {
 					target, refused := intoTarget(ctx, obj.spec, req, source, targets, reviews)
@@ -213,6 +221,7 @@ type procedureSpec struct {
 	Reason           string
 	Schedule         tierRule
 	ReplacementCheck replacementCheck
+	ChangeTest       changeTest
 	Stop             runStop
 	Import           importRef
 }
@@ -228,6 +237,12 @@ type importRef struct {
 type replacementCheck struct {
 	Kind, Namespace, Name, Replaced, Which string
 	Generation                             int64
+}
+
+// changeTest is the content digest a change test's drill proves and the platform image its steps run with (api's
+// RestoreChangeTest): only the scheduler writes one, since the image runs the platform's program.
+type changeTest struct {
+	Digest, StepImage string
 }
 
 // runStop is a person's stop of a running procedure Restore (api.RunStop): added once, by an update, which the API

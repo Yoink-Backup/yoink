@@ -52,3 +52,16 @@ func TestAClassTravelsWithItsError(t *testing.T) {
 		t.Fatal("an unclassed error has no class")
 	}
 }
+
+// Only the classes that say nothing of the data or the procedure are transient.
+func TestTransientClasses(t *testing.T) {
+	for _, c := range Classes() {
+		want := c == Evicted || c == ImageUnavailable || c == SourceUnreachable
+		if Transient(c) != want {
+			t.Errorf("Transient(%s) = %v, want %v", c, Transient(c), want)
+		}
+	}
+	if Transient("Unknown") {
+		t.Error("an unknown class is transient")
+	}
+}

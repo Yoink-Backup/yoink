@@ -431,7 +431,7 @@ func (l *Lister) pass(ctx context.Context, policy *unstructured.Unstructured) er
 	if running || last == stamp(slot) {
 		return nil
 	}
-	job, files, err := l.build(ctx, policy, spec, listJobName(policy.GetName(), slot))
+	job, files, err := l.build(ctx, policy, spec, listJobName(policy.GetName(), slot), "")
 	if err != nil {
 		return l.failed(ctx, policy, err.Error())
 	}
@@ -497,7 +497,8 @@ func (l *Lister) procedure(ctx context.Context, spec listPolicy) (listProcedure,
 }
 
 // build is the list Job of one poll of a policy, or of one Restore that lists the points again.
-func (l *Lister) build(ctx context.Context, policy *unstructured.Unstructured, spec listPolicy, name string) (*batch.Job, map[string]string, error) {
+// image is the platform image its containers run, empty for the Lister's own (externalJob.PlatformImage).
+func (l *Lister) build(ctx context.Context, policy *unstructured.Unstructured, spec listPolicy, name, image string) (*batch.Job, map[string]string, error) {
 	proc, err := l.procedure(ctx, spec)
 	if err != nil {
 		return nil, nil, err
@@ -510,7 +511,7 @@ func (l *Lister) build(ctx context.Context, policy *unstructured.Unstructured, s
 		Name: name, Labels: map[string]string{LabelExternalPolicy: policy.GetName(), api.Key("component"): "list"},
 		Action: "list", Steps: proc.Actions.List, Runtime: proc.RuntimeRef, Credential: credential, Command: "list-step",
 		Plan:          func(_ int, step externalStep) (any, error) { return listStepPlan(step, spec.Source) },
-		ReportCommand: "list-report", Report: listMapping(proc, spec),
+		ReportCommand: "list-report", Report: listMapping(proc, spec), PlatformImage: image,
 	})
 }
 
@@ -573,6 +574,9 @@ type externalJob struct {
 	// ReportCommand ends the Job with the report it prints from Report; the report's container holds no credential.
 	ReportCommand string
 	Report        any
+	// PlatformImage is the platform image whose program the Job's containers run, repository@sha256: a change test's
+	// (its spec.changeTest.stepImage); empty, the Lister's own.
+	PlatformImage string
 }
 
 // job builds an action's Job: a container that installs the platform's program, one container per step in the image
@@ -589,7 +593,7 @@ func (l *Lister) job(ctx context.Context, j externalJob) (*batch.Job, map[string
 		{Name: "work", VolumeSource: core.VolumeSource{EmptyDir: &core.EmptyDirVolumeSource{SizeLimit: &workSize}}},
 	}
 	inits := []core.Container{{
-		Name: dispatch.InstallContainer, Image: l.PlatformImage, Command: []string{"/yoink"}, Args: []string{"install", toolsPath + "/yoink"},
+		Name: dispatch.InstallContainer, Image: cmp.Or(j.PlatformImage, l.PlatformImage), Command: []string{"/yoink"}, Args: []string{"install", toolsPath + "/yoink"},
 		SecurityContext: restrictedContainer(), Resources: installResources,
 		VolumeMounts: []core.VolumeMount{{Name: "tools", MountPath: toolsPath}},
 	}}
@@ -691,7 +695,7 @@ func (l *Lister) job(ctx context.Context, j externalJob) (*batch.Job, map[string
 					InitContainers: inits,
 					// the report holds no credential
 					Containers: []core.Container{{
-						Name: listReportContainer, Image: l.PlatformImage, Command: []string{"/yoink"}, Args: []string{j.ReportCommand},
+						Name: listReportContainer, Image: cmp.Or(j.PlatformImage, l.PlatformImage), Command: []string{"/yoink"}, Args: []string{j.ReportCommand},
 						Env:             []core.EnvVar{{Name: ListPlanEnv, Value: string(report)}},
 						SecurityContext: restrictedContainer(), Resources: CheckResources,
 						VolumeMounts: []core.VolumeMount{{Name: "work", MountPath: "/work", ReadOnly: true}},

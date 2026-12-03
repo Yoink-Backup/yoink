@@ -1,0 +1,52 @@
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ClusterBackupProcedure
+metadata:
+  name: fixture-v1
+spec:
+  actions:
+    capture:
+    - name: dump
+      exec: [pg_dump, --format=custom, "--file=/work/dump"]
+      runtimeRef: {kind: ClusterBackupRuntime, name: fixture-db}
+      resources:
+        limits: {cpu: "1", memory: 512Mi}
+    restore:
+    - name: load
+      exec: [/opt/fixture/run.sh, "<restore & check>"]
+      runtimeRef: {kind: ClusterBackupRuntime, name: fixture-tools}
+    verify:
+    - name: count
+      exec: [psql, --command, "select 1"]
+      runtimeRef: {kind: ClusterBackupRuntime, name: fixture-db}
+  parameters:
+    retries: {type: integer, default: 1000000}
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ClusterBackupRuntime
+metadata:
+  name: fixture-db
+spec:
+  image:
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    platform: linux/amd64
+    sources:
+    - registry: registry.example/library/postgres
+    - recoveryBundle: true
+  user: 70
+  files:
+    mountPath: /opt/fixture
+    items:
+      run.sh: |
+        #!/bin/sh
+        exec psql "$@"
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: ClusterBackupRuntime
+metadata:
+  name: fixture-tools
+spec:
+  image:
+    digest: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    platform: linux/amd64
+    sources:
+    - recoveryBundle: true

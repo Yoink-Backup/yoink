@@ -165,6 +165,7 @@ rewrites this file. */ -}}
   - watch
   - create
   - delete
+  - patch
 - apiGroups:
   - backup.yoink-backup.org
   resources:

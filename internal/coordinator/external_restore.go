@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -122,6 +123,8 @@ type externalRun struct {
 	resource  string
 	subject   api.StoreRef
 	namespace string
+	// image is the platform image the run's Jobs run, a change test's step image; empty, the Lister's own.
+	image string
 }
 
 func (r *Runner) externalRun(ctx context.Context, ds *unstructured.Unstructured) (externalRun, error) {
@@ -268,6 +271,21 @@ func (r *Runner) reconcileExternal(ctx context.Context, restore, ds *unstructure
 		}
 	}
 	run, err := r.externalRun(ctx, ds)
+	if spec.ChangeTest != nil {
+		run.image = spec.ChangeTest.StepImage
+	}
+	if err == nil && status.ProcedureDigest == "" && r.External != nil {
+		// what the steps run with, recorded once before the first of them starts
+		status.StepImage = cmp.Or(run.image, r.External.PlatformImage)
+		digest, derr := LiveContentDigest(ctx, r.Platform, run.spec.ProcedureRef.Kind, restore.GetNamespace(), run.spec.ProcedureRef.Name, status.StepImage)
+		if derr != nil {
+			if transient(derr) {
+				return derr
+			}
+			r.Log.Warn("no content digest of the restore's procedure", "namespace", restore.GetNamespace(), "restore", restore.GetName(), "error", derr)
+		}
+		status.ProcedureDigest = digest
+	}
 	if err != nil {
 		if classOf(err, "") != failure.InvalidDeclaration {
 			return err
@@ -291,7 +309,9 @@ func (r *Runner) reconcileExternal(ctx context.Context, restore, ds *unstructure
 	// 1. the points, listed again: a Restore never restores from a listing that may be stale
 	if cause == nil && x.Point == nil {
 		name := job("list")
-		_, state, err := r.externalJob(ctx, &status, "list", name, func() (*batch.Job, map[string]string, error) { return l.build(ctx, run.policy, run.spec, name) })
+		_, state, err := r.externalJob(ctx, &status, "list", name, func() (*batch.Job, map[string]string, error) {
+			return l.build(ctx, run.policy, run.spec, name, run.image)
+		})
 		switch {
 		case err != nil && classOf(err, "") == failure.InvalidDeclaration:
 			cause = err
@@ -508,7 +528,9 @@ func (r *Runner) findExternal(ctx context.Context, status *restoreStatus, run ex
 		last = r.Now().Sub(ended) >= lostCopySearch
 	}
 	name := shortName(uid, fmt.Sprintf("x-find-%d", x.FindAttempts))
-	_, state, err := r.externalJob(ctx, status, "find", name, func() (*batch.Job, map[string]string, error) { return l.build(ctx, run.policy, run.spec, name) })
+	_, state, err := r.externalJob(ctx, status, "find", name, func() (*batch.Job, map[string]string, error) {
+		return l.build(ctx, run.policy, run.spec, name, run.image)
+	})
 	switch {
 	case err != nil && classOf(err, "") == failure.InvalidDeclaration:
 		_ = failStep(status, "find", failure.InvalidDeclaration, err, r.Now())
@@ -588,7 +610,7 @@ func (r *Runner) closeExternal(ctx context.Context, status *restoreStatus, run e
 		}
 		base := externalpoints.ActionPlan{CopyName: x.Copy.Name, CopyID: x.Copy.ID}
 		j := externalJob{
-			Name: name, Action: externalpoints.ActionClose, Steps: run.proc.Actions.Close, Runtime: run.proc.RuntimeRef,
+			PlatformImage: run.image, Name: name, Action: externalpoints.ActionClose, Steps: run.proc.Actions.Close, Runtime: run.proc.RuntimeRef,
 			Labels:     map[string]string{api.Key(labelExternalRestore): run.policy.GetName(), api.Key("run"): uid, api.Key("component"): "external-close"},
 			Credential: run.spec.Credentials.RestoreSecretRef.Name, Command: "external-step",
 			Plan: func(i int, step externalStep) (any, error) {
@@ -931,7 +953,7 @@ func (r *Runner) startExternalRestore(ctx context.Context, status *restoreStatus
 	base := externalpoints.ActionPlan{Copy: mapping, CopyName: x.CopyName, TimeoutSeconds: timeout}
 	_, _, err = r.externalJob(ctx, status, "restore", name, func() (*batch.Job, map[string]string, error) {
 		j := externalJob{
-			Name: name, Labels: labels, Action: externalpoints.ActionRestore, Steps: run.proc.Actions.Restore, Runtime: run.proc.RuntimeRef,
+			PlatformImage: run.image, Name: name, Labels: labels, Action: externalpoints.ActionRestore, Steps: run.proc.Actions.Restore, Runtime: run.proc.RuntimeRef,
 			Credential: run.spec.Credentials.RestoreSecretRef.Name, Command: "external-step",
 			Plan: func(i int, step externalStep) (any, error) {
 				return actionPlan(externalpoints.ActionRestore, i, step, scalars, base, append(restoreKeeps(run.proc.ExternalPoints.Copy), runKeeps(run)...)...)
@@ -1008,7 +1030,7 @@ func (r *Runner) verifyJob(ctx context.Context, run externalRun, x *restoreExter
 	}
 	no := false
 	return l.job(ctx, externalJob{
-		Name: name, Labels: labels, Action: externalpoints.ActionVerify, Steps: run.proc.Actions.Verify, Runtime: run.proc.RuntimeRef, Command: "external-step",
+		PlatformImage: run.image, Name: name, Labels: labels, Action: externalpoints.ActionVerify, Steps: run.proc.Actions.Verify, Runtime: run.proc.RuntimeRef, Command: "external-step",
 		Plan: func(i int, step externalStep) (any, error) {
 			return verifyPlan(i, step, scalars, externalpoints.ActionPlan{CopyName: x.Copy.Name, CopyID: x.Copy.ID}, runKeeps(run))
 		},
@@ -1110,7 +1132,7 @@ func (r *Runner) releaseExternal(ctx context.Context, status *restoreStatus, run
 	build := func() (*batch.Job, map[string]string, error) {
 		base := externalpoints.ActionPlan{CopyName: x.Copy.Name, CopyID: x.Copy.ID}
 		j := externalJob{
-			Name: name, Action: externalpoints.ActionRelease, Steps: run.proc.Actions.Release, Runtime: run.proc.RuntimeRef,
+			PlatformImage: run.image, Name: name, Action: externalpoints.ActionRelease, Steps: run.proc.Actions.Release, Runtime: run.proc.RuntimeRef,
 			Labels:     map[string]string{api.Key(labelExternalRestore): run.policy.GetName(), api.Key("run"): uid, api.Key("component"): "external-release"},
 			Credential: run.spec.Credentials.RestoreSecretRef.Name, Command: "external-step",
 			Plan: func(i int, step externalStep) (any, error) {
@@ -1183,7 +1205,7 @@ func (r *Runner) goneExternal(ctx context.Context, run externalRun, uid string, 
 	jobs := r.Kube.BatchV1().Jobs(l.Namespace)
 	job, err := jobs.Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		want, files, err := l.build(ctx, run.policy, run.spec, name)
+		want, files, err := l.build(ctx, run.policy, run.spec, name, run.image)
 		if err != nil {
 			if transient(err) {
 				return false, false, err
