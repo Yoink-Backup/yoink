@@ -1,0 +1,1 @@
+- Both PostgreSQL logical restore procedures now check the destination for existing relations before creating roles, changing ownership or loading the dump.

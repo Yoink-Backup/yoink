@@ -17,7 +17,7 @@ data, write a procedure of your own on the same pattern (docs/concepts.md "Proce
 | Phase | Steps |
 | --- | --- |
 | capture | `psql -f capture.sql` writes the database's roles, owner, privileges and extensions (`metadata.sql`) as metadata and a custom-format `pg_dump` at one exported snapshot; `pg_restore --list` checks the archive |
-| restore | `here.sql` lists what the empty target offers, `bootstrap.py` writes the script that creates the captured roles, owner, privileges and extensions there, `psql` runs it, then `pg_restore` |
+| restore | `empty.sql` checks for existing relations before any changes, `here.sql` lists what the target offers, `bootstrap.py` writes the script that creates the captured roles, owner, privileges and extensions there, `psql` runs it, then `pg_restore` |
 | verify | a `pg_dump` of the copy; the schema-only tables of contents and scripts of the point's archive and of the copy's, and `metadata.sql` on the copy, each to `/work`; `compare.py verify` compares relations, extensions and privileges (each ACL entry's grants in any order, owner comments aside) and the metadata |
 | into | on a person's request only: `empty.sql` refuses a store with relations, `pg_restore --single-transaction --no-owner --no-acl` into it as its owner, then the tables of contents and data-only dumps of the point and the store; `compare.py contents` checks the relations, every table's rows and every sequence's value and reports how many matched |
 

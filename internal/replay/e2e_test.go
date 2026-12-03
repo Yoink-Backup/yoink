@@ -413,11 +413,17 @@ INSERT INTO orders (item) SELECT 'item ' || g FROM generate_series(1, 500) g;`)
 	}
 
 	// a point whose restore fails is the report's outcome, and the command's exit code
-	l.sql(empty, "restored", "DROP TABLE orders; CREATE TABLE orders (id int);")
+	l.sql(empty, "restored", "DROP TABLE orders; CREATE TABLE inventory (id int); INSERT INTO inventory VALUES (7); ALTER DATABASE restored OWNER TO postgres;")
+	// The database selected for the restore takes precedence over the binding's default.
+	conn["dbname"] = "postgres"
+	writeKeys(t, work, "target.env", conn)
 	code, out = rp.offline(t, "replay", point, "--in", work, "--catalog", decls, "--worker", l.worker, "--engine", filepath.Base(l.engine.Program),
 		"--bind", "targetWriter="+keys, "--bind", "targetReader="+keys, "--value", "database=restored", "--network", l.network)
-	if report := readReport(t, out); code != 1 || report.Outcome != replay.Failed {
+	if report := readReport(t, out); code != 1 || report.Outcome != replay.Failed || !strings.Contains(out, "select an empty database") {
 		t.Fatalf("a restore into a database that is not empty: exit %d, %+v", code, report)
+	}
+	if got := l.sql(empty, "restored", "SELECT id, to_regclass('orders') IS NULL, pg_get_userbyid(datdba) FROM inventory, pg_database WHERE datname=current_database();"); got != "7|t|postgres" {
+		t.Fatalf("refused restore changed the occupied database: %s", got)
 	}
 }
 

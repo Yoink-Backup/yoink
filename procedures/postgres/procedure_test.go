@@ -495,4 +495,9 @@ INSERT INTO migrations VALUES (1), (2);
 		t.Fatal(err)
 	}
 	expect(t, l.query(old, "SELECT body FROM notes"), "kept")
+	l.query(old, "ALTER TABLE notes RENAME TO inventory;")
+	if err := l.phase(v1, "restore", legacy, oldTarget); err == nil {
+		t.Error("legacy restore accepted an occupied target")
+	}
+	expect(t, l.query(old, "SELECT body, to_regclass('notes') IS NULL FROM inventory"), "kept|t")
 }
