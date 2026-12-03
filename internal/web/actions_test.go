@@ -6,14 +6,17 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
 	authorizationv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+	"sigs.k8s.io/yaml"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/archive"
@@ -102,6 +105,32 @@ func TestARestoresFormAsksForTheStoreRightsAdmissionRequires(t *testing.T) {
 	set.Binding.Subject.APIVersion = "gone.example.com/v1"
 	if rights := actionRights(t.Context(), core, jobs, set); rights[doTest].May() || rights[doTest].Lacks != "update the store Database orders" {
 		t.Errorf("a store of a kind the cluster does not serve: %+v", rights[doTest])
+	}
+}
+
+func TestKubectlExamplesPreserveDataSetNames(t *testing.T) {
+	for _, name := range []string{"true", "on", "null", "0123", "0x10", "payments"} {
+		v := &dataSetPage{Record: dataSetRecord{DataSet: statusview.DataSet{Namespace: "shop", Name: name}}}
+		for _, kind := range []string{doBackup, doTest, doBeside} {
+			form := v.dataSetAction(kind, "", nil, "", nil, nil)
+			i := slices.IndexFunc(form.Equivalents, func(e equivalent) bool { return e.Tool == "kubectl" })
+			if i < 0 {
+				t.Fatalf("%s form has no kubectl example", kind)
+			}
+			eq := form.Equivalents[i]
+			_, manifest, ok := strings.Cut(eq.Text+eq.Argument+eq.Tail, "<<'EOF'\n")
+			if !ok {
+				t.Fatalf("%s example lacks a manifest", kind)
+			}
+			var object map[string]any
+			if err := yaml.Unmarshal([]byte(strings.TrimSuffix(manifest, "EOF")), &object); err != nil {
+				t.Fatal(err)
+			}
+			got, _, err := unstructured.NestedString(object, "spec", "dataSetRef", "name")
+			if err != nil || got != name {
+				t.Errorf("%s example for %q: decoded name %q, error %v", kind, name, got, err)
+			}
+		}
 	}
 }
 

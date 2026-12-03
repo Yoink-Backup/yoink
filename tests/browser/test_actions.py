@@ -37,7 +37,7 @@ def test_back_up_now_starts_a_backup_and_opens_its_run(browser: Browser, console
     expect(form).to_contain_text("Starts one extra backup of shop/payments on east, with the same steps as a scheduled one.")
     expect(form.locator(".rights")).to_have_text("You may do this. It needs: create backups in namespace shop.")
     form.get_by_role("textbox", name="Reason").fill("before the schema migration")
-    expect(form.locator(".equivalent")).to_contain_text("trigger: request")
+    expect(form.locator(".equivalent")).to_contain_text('trigger: "request"')
     expect(form.locator(".equivalent")).to_contain_text("yoink backup shop/payments --cluster east --reason '<why>'")
     expect(form.locator(".equivalent")).to_contain_text(
         'start_backup {"namespace": "shop", "dataSet": "payments", "reason": "<why>"}'
