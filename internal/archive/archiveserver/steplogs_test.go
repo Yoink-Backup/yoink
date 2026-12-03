@@ -125,8 +125,10 @@ func TestADryRunChangesNoKeptLog(t *testing.T) {
 // encrypted half is gone still goes, or the namespace that holds it could never go.
 func TestALogGoesWithoutBeingRead(t *testing.T) {
 	store, srv := archivetest.Store(t)
+	var log *archive.StepLog
 	for _, pod := range []string{"a", "b"} {
-		if err := store.Put(context.Background(), archivetest.StepLog("shop", "uid-1", "capture-1", pod, "x")); err != nil {
+		log = archivetest.StepLog("shop", "uid-1", "capture-1", pod, "x")
+		if err := store.Put(context.Background(), log); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -135,7 +137,7 @@ func TestALogGoesWithoutBeingRead(t *testing.T) {
 	if _, _, err := r.Delete(in("shop"), archive.Name("uid-1", "capture-1", "a"), nil, &metav1.DeleteOptions{}); err != nil {
 		t.Fatalf("a log of another identity: %v", err)
 	}
-	if err := srv.Client("region-a", "logs").Delete(context.Background(), archivetest.Bucket, "logs/shop/uid-1/capture-1/b.age"); err != nil {
+	if err := srv.Client("region-a", "logs").Delete(context.Background(), archivetest.Bucket, "logs/shop/uid-1/capture-1/b."+string(log.UID)+".age"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.DeleteCollection(in("shop"), nil, &metav1.DeleteOptions{}, &metainternalversion.ListOptions{}); err != nil {

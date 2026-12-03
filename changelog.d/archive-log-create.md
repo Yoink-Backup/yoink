@@ -1,0 +1,1 @@
+- Concurrent creates of the same StepLog now keep the successful writer’s encrypted text and metadata together.
