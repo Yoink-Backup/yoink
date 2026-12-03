@@ -79,8 +79,8 @@ a restore under them: each class's objects counted per resource, and every objec
 | `carried` | Exists only in the cluster and nothing makes it again, such as a key an app generated |
 
 An object takes the class of the first rule that matches, in document order. One that no rule matches is unmatched:
-`--unmatched fail` refuses the restore before it writes anything and names each one, `skip` leaves them out and
-`carry` (the default) takes them.
+`--unmatched fail` stops restore and reconcile before either writes anything and reports the unmatched objects.
+`skip` leaves them out and `carry` (the default) takes them.
 
 ```json
 {

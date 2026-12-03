@@ -51,8 +51,8 @@ as one archive and restored in dependency order into an empty API server.
 
 Policy options: --policy <file> and --policy-json <document> name policy documents (format cluster-state-policy/v1,
 README.md), merged in the order given, whatever kind each is; --mode fresh|adopt (default adopt); --unmatched
-fail|skip|carry (default carry) says what happens to an object no class takes: a restore refuses to start, leaves it
-out, or takes it;
+fail|skip|carry (default carry) says what happens to an object no class takes: restore and reconcile refuse to start,
+leave it out, or take it;
 --run-id <id> (the parameter run) is the value of the policy's stamp label on every object a restore creates; with
 --seed a fresh restore (and its classify) takes only the objects the policy's fresh.seed selects.
 
@@ -2119,6 +2119,14 @@ def on_live_cluster(api: API, args: argparse.Namespace, policy: Policy) -> None:
     print(f"{args.command}: {json.dumps(counts, sort_keys=True)}", file=sys.stderr)
 
 
+def select_for_write(items: list[Item], policy: Policy, args: argparse.Namespace, *, seed: bool = False) -> Selection:
+    """Apply the mode and require a complete classification when the operator selected strict matching."""
+    selection = Selection.of(items, policy, args.mode, args.unmatched, seed=seed)
+    if args.unmatched == "fail" and (unmatched := selection.unmatched()):
+        raise SystemExit(f"{len(unmatched)} unmatched objects, which no class of the policy takes: {', '.join(unmatched[:50])}")
+    return selection
+
+
 def with_point(api: API, args: argparse.Namespace, policy: Policy, stdin: IO[bytes], stdout: IO[bytes]) -> None:
     """restore, verify, unpause, compare and reconcile: the point's archive on standard input against a cluster."""
     index, items = read_archive(stdin)
@@ -2126,12 +2134,7 @@ def with_point(api: API, args: argparse.Namespace, policy: Policy, stdin: IO[byt
     if args.command == "restore":
         # what the point left out, so that a restore shows it
         print(f"the point left out: {json.dumps(index.get('excluded', {}), sort_keys=True)}", file=sys.stderr)
-        selection = Selection.of(items, policy, args.mode, args.unmatched, seed=args.seed)
-        unmatched = selection.unmatched()
-        if unmatched and args.unmatched == "fail":
-            raise SystemExit(
-                f"{len(unmatched)} unmatched objects, which no class of the policy takes: {', '.join(unmatched[:50])}"
-            )
+        selection = select_for_write(items, policy, args, seed=args.seed)
         report = restore(api, items, args.namespace, guards, selection, policy.on_existing(args.mode))
         report["excluded"] = index.get("excluded") or {}
         emit(stdout, report)
@@ -2147,7 +2150,7 @@ def with_point(api: API, args: argparse.Namespace, policy: Policy, stdin: IO[byt
             raise SystemExit(f"compare ({args.expect}): " + "; ".join(result["problems"][:50]))
         print(f"compare ({args.expect}): {result['source']} names in the point, {result['target']} live", file=sys.stderr)
     elif args.command == "reconcile":
-        result = reconcile(api, args.namespace, guards, Selection.of(items, policy, args.mode, args.unmatched), index)
+        result = reconcile(api, args.namespace, guards, select_for_write(items, policy, args), index)
         emit(stdout, result)
         print(f"reconcile: {result['counts']}", file=sys.stderr)
         if result["failed"]:

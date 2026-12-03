@@ -1,0 +1,1 @@
+- Honor `--unmatched fail` during cluster-state reconciliation before creating, updating or deleting any target objects.

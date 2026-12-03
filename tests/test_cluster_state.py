@@ -1671,3 +1671,17 @@ def test_reconcile_defers_cleanup_if_a_transform_cannot_determine_the_desired_ob
     assert "core/secrets app/db" in report["failed"]
     assert report["deleted"] == []
     assert key in store.objects
+
+
+def test_reconcile_refuses_unmatched_objects_before_creating_or_deleting_anything(server: tuple[str, Store]) -> None:
+    url, source = server
+    seed(source)
+    point = capture(url)
+    args = ["--policy-json", json.dumps(fresh_document()), "--mode", "fresh", "--unmatched", "fail", "--run-id", "strict"]
+    for turl, target in serve(Store(RESOURCES)):
+        target.add("", "namespaces", {"metadata": meta("other")})
+        target.add("", "configmaps", {"metadata": meta("obsolete", "other", labels={"yoink-backup.org/switchover": "strict"})})
+        before = copy.deepcopy(target.objects)
+        with pytest.raises(SystemExit, match=r"unmatched objects.*core/configmaps other/settings"):
+            cs.main(["reconcile", "--server", turl, "--qps", "0", *args], io.BytesIO(point), io.BytesIO(), {"KUBE_TOKEN": TOKEN})
+        assert target.objects == before
