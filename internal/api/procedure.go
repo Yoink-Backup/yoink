@@ -126,18 +126,39 @@ type RunSchedule struct {
 	Select string      `json:"select,omitempty"`
 }
 
+// SealedPoint tracks the newest successful Backup that names a point for one DataSet.
+type SealedPoint struct {
+	// ID names the point, or is empty before the first sealed point.
+	ID      string
+	created time.Time
+}
+
+// WithBackup includes one Backup of the same DataSet. For equal creation times, the later list entry wins.
+func (p SealedPoint) WithBackup(b *unstructured.Unstructured) SealedPoint {
+	phase, _, _ := unstructured.NestedString(b.Object, "status", "phase")
+	if phase != RunSucceeded {
+		return p
+	}
+	id, _, _ := unstructured.NestedString(b.Object, "status", "point", "id")
+	if id != "" {
+		created := b.GetCreationTimestamp().Time
+		if !created.Before(p.created) {
+			return SealedPoint{ID: id, created: created}
+		}
+	}
+	return p
+}
+
 // NewestPoint is the newest sealed point of a DataSet among Backups: the ID of the newest one that succeeded and names
 // a point, by creation; empty when there is none.
 func NewestPoint(runs []unstructured.Unstructured, namespace, dataSet string) string {
-	var newest string
-	var at time.Time
-	for _, b := range runs {
+	var latest SealedPoint
+	for i := range runs {
+		b := &runs[i]
 		name, _, _ := unstructured.NestedString(b.Object, "spec", "dataSetRef", "name")
-		phase, _, _ := unstructured.NestedString(b.Object, "status", "phase")
-		id, _, _ := unstructured.NestedString(b.Object, "status", "point", "id")
-		if b.GetNamespace() == namespace && name == dataSet && phase == RunSucceeded && id != "" && !b.GetCreationTimestamp().Time.Before(at) {
-			newest, at = id, b.GetCreationTimestamp().Time
+		if b.GetNamespace() == namespace && name == dataSet {
+			latest = latest.WithBackup(b)
 		}
 	}
-	return newest
+	return latest.ID
 }
