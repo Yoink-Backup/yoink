@@ -180,11 +180,13 @@ details dl { display: grid; grid-template-columns: minmax(6rem, auto) 1fr; gap: 
 
 /* The overview: tiles, live activity and what needs attention. */
 @media (min-width: 1600px) {
-  .overview-panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 1rem; align-items: start; }
+  .overview-panels { display: grid; grid-template-columns: var(--activity-column, minmax(0, 1fr)) var(--attention-column, minmax(0, 1fr)); column-gap: 1rem; align-items: start; }
+  .overview-panels:has(#attention [data-record]:not([hidden])):not(:has(#activity .operation)) { --activity-column: 19rem; }
+  .overview-panels:has(#activity .operation):not(:has(#attention [data-record]:not([hidden]))) { --attention-column: 19rem; }
   .overview-panels > .storage-summaries { grid-column: 1 / -1; }
 }
 @media (min-width: 2400px) {
-  .overview-panels:has(.storage-attention) { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1fr); }
+  .overview-panels:has(.storage-attention) { grid-template-columns: var(--activity-column, minmax(0, 1fr)) var(--attention-column, minmax(0, 1.5fr)) minmax(0, 1fr); }
   .overview-panels:has(.storage-attention) > .storage-summaries { grid-column: auto; }
 }
 #activity, #attention { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 1rem; margin-bottom: 1rem; }
