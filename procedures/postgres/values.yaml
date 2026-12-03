@@ -43,14 +43,13 @@ procedureCatalog:
             \endif
             ROLLBACK;
           empty.sql: |
-            -- An into restores only into a database without relations outside the system's schemas: refuse any other before
-            -- anything is written.
+            -- Check for relations outside the system schemas before writing to a restore target.
             DO $$
             BEGIN
               IF EXISTS (SELECT FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
                          WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\_toast%'
                            AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')) THEN
-                RAISE EXCEPTION 'the target database is not empty: an into restores only into a database without relations';
+                RAISE EXCEPTION 'the target database contains relations; select an empty database for the restore';
               END IF;
             END
             $$;
@@ -796,14 +795,14 @@ procedureCatalog:
         # and privileges and its extensions there (bootstrap.py), that script, then the archive
         restore:
           - bind: targetWriter
-            exec: [psql, --no-psqlrc, --no-password, --quiet, --tuples-only, --no-align, --set=ON_ERROR_STOP=1, --file=/procedure/here.sql]
+            exec: [psql, --no-psqlrc, --no-password, --quiet, --tuples-only, --no-align, --set=ON_ERROR_STOP=1, '--dbname=$(target.database)', --file=/procedure/empty.sql, --file=/procedure/here.sql]
             stdout: {file: /work/offer.json}
             resources: *stepSize
           - runtimeRef: &python {kind: ClusterBackupRuntime, name: python-3}
             exec: [python3, /procedure/bootstrap.py, /point/database.json, /work/offer.json, /work/bootstrap.sql]
             resources: *stepSize
           - bind: targetWriter
-            exec: [psql, --no-psqlrc, --no-password, --quiet, --set=ON_ERROR_STOP=1, --file=/work/bootstrap.sql]
+            exec: [psql, --no-psqlrc, --no-password, --quiet, --set=ON_ERROR_STOP=1, '--dbname=$(target.database)', --file=/work/bootstrap.sql]
             resources: *stepSize
           - &restoreDump
             bind: targetWriter
@@ -909,6 +908,9 @@ procedureCatalog:
             resources: *stepSize
           - *listDump
         restore:
+          - bind: targetWriter
+            exec: [psql, --no-psqlrc, --no-password, --quiet, --set=ON_ERROR_STOP=1, '--dbname=$(target.database)', --file=/procedure/empty.sql]
+            resources: *stepSize
           - *restoreDump
         verify:
           - *readRestoredDatabase
