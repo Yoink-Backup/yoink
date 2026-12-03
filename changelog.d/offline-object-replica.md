@@ -1,0 +1,1 @@
+- When an offline restore reads a multipart object from replicas, it tries the site that supplied the previous verified part first, avoiding repeated requests to a site missing that object.
