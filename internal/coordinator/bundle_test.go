@@ -54,7 +54,7 @@ func newBundleEnv(t *testing.T) *bundleEnv {
 		map[string]any{"digest": "sha256:" + strings.Repeat("b", 64), "platform": "linux/amd64"},
 	}}
 	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
-		Backups: "BackupList", Runtimes: "ClusterBackupRuntimeList", NamespacedRuntimes: "BackupRuntimeList", api.DataSets: "DataSetList",
+		Backups: "BackupList", Restores: "RestoreList", Runtimes: "ClusterBackupRuntimeList", NamespacedRuntimes: "BackupRuntimeList", api.DataSets: "DataSetList",
 	}, runtimeObject("ClusterBackupRuntime", "", "postgres", toolDigest), succeeded)
 	e := &bundleEnv{t: t, kube: fake.NewClientset(), platform: platform, now: time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC), reg: &metrics.Registry{}}
 	e.bundler = &Bundler{

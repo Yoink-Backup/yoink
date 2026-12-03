@@ -38,13 +38,14 @@ type RestoreList struct {
 
 // ---
 // RestoreSpec is a part of the Restore schema.
-// +kubebuilder:validation:XValidation:rule=`(has(self.dataSetRef) ? has(oldSelf.dataSetRef) && self.dataSetRef == oldSelf.dataSetRef : !has(oldSelf.dataSetRef)) && (has(self.authorization) ? has(oldSelf.authorization) && self.authorization == oldSelf.authorization : !has(oldSelf.authorization)) && (has(self.recoveryPointRef) ? has(oldSelf.recoveryPointRef) && self.recoveryPointRef == oldSelf.recoveryPointRef : !has(oldSelf.recoveryPointRef)) && (has(self.target) ? has(oldSelf.target) && self.target == oldSelf.target : !has(oldSelf.target)) && (has(self.dataSet) ? has(oldSelf.dataSet) && self.dataSet == oldSelf.dataSet : !has(oldSelf.dataSet)) && (has(self.kind) ? has(oldSelf.kind) && self.kind == oldSelf.kind : !has(oldSelf.kind)) && (has(self.mode) ? has(oldSelf.mode) && self.mode == oldSelf.mode : !has(oldSelf.mode)) && (has(self.requestedBy) ? has(oldSelf.requestedBy) && self.requestedBy == oldSelf.requestedBy : !has(oldSelf.requestedBy)) && (has(self.reason) ? has(oldSelf.reason) && self.reason == oldSelf.reason : !has(oldSelf.reason)) && (has(self.from) ? has(oldSelf.from) && self.from == oldSelf.from : !has(oldSelf.from)) && (has(self.at) ? has(oldSelf.at) && self.at == oldSelf.at : !has(oldSelf.at)) && (has(self.schedule) ? has(oldSelf.schedule) && self.schedule == oldSelf.schedule : !has(oldSelf.schedule)) && (has(self.replacementCheck) ? has(oldSelf.replacementCheck) && self.replacementCheck == oldSelf.replacementCheck : !has(oldSelf.replacementCheck)) && (has(self.changeTest) ? has(oldSelf.changeTest) && self.changeTest == oldSelf.changeTest : !has(oldSelf.changeTest)) && (has(self.import) ? has(oldSelf.import) : !has(oldSelf.import)) && (!has(oldSelf.stop) || (has(self.stop) && self.stop == oldSelf.stop))`,message=`a Restore's request does not change once it is made; a stop is added once`
+// +kubebuilder:validation:XValidation:rule=`(has(self.dataSetRef) ? has(oldSelf.dataSetRef) && self.dataSetRef == oldSelf.dataSetRef : !has(oldSelf.dataSetRef)) && (has(self.authorization) ? has(oldSelf.authorization) && self.authorization == oldSelf.authorization : !has(oldSelf.authorization)) && (has(self.recoveryPointRef) ? has(oldSelf.recoveryPointRef) && self.recoveryPointRef == oldSelf.recoveryPointRef : !has(oldSelf.recoveryPointRef)) && (has(self.target) ? has(oldSelf.target) && self.target == oldSelf.target : !has(oldSelf.target)) && (has(self.dataSet) ? has(oldSelf.dataSet) && self.dataSet == oldSelf.dataSet : !has(oldSelf.dataSet)) && (has(self.kind) ? has(oldSelf.kind) && self.kind == oldSelf.kind : !has(oldSelf.kind)) && (has(self.mode) ? has(oldSelf.mode) && self.mode == oldSelf.mode : !has(oldSelf.mode)) && (has(self.requestedBy) ? has(oldSelf.requestedBy) && self.requestedBy == oldSelf.requestedBy : !has(oldSelf.requestedBy)) && (has(self.reason) ? has(oldSelf.reason) && self.reason == oldSelf.reason : !has(oldSelf.reason)) && (has(self.from) ? has(oldSelf.from) && self.from == oldSelf.from : !has(oldSelf.from)) && (has(self.at) ? has(oldSelf.at) && self.at == oldSelf.at : !has(oldSelf.at)) && (has(self.schedule) ? has(oldSelf.schedule) && self.schedule == oldSelf.schedule : !has(oldSelf.schedule)) && (has(self.replacementCheck) ? has(oldSelf.replacementCheck) && self.replacementCheck == oldSelf.replacementCheck : !has(oldSelf.replacementCheck)) && (has(self.changeTest) ? has(oldSelf.changeTest) && self.changeTest == oldSelf.changeTest : !has(oldSelf.changeTest)) && (has(self.import) ? has(oldSelf.import) : !has(oldSelf.import)) && (has(self.finalPoint) ? has(oldSelf.finalPoint) && self.finalPoint == oldSelf.finalPoint : !has(oldSelf.finalPoint)) && (!has(oldSelf.stop) || (has(self.stop) && self.stop == oldSelf.stop))`,message=`a Restore's request does not change once it is made; a stop is added once`
 // +kubebuilder:validation:XValidation:rule=`!has(self.stop) || has(self.dataSetRef)`,message=`only a procedure Restore, which the coordinator runs, can be stopped`
 // +kubebuilder:validation:XValidation:rule=`!has(self.stop) || oldSelf.hasValue()`,message=`a Restore is stopped once it runs, never made stopped`,optionalOldSelf=true
 // +kubebuilder:validation:XValidation:rule=`!has(self.schedule) || (has(self.dataSetRef) && self.mode == 'drill')`,message=`only a procedure restore test names the tier rule that scheduled it`
 // +kubebuilder:validation:XValidation:rule=`!has(self.changeTest) || (has(self.dataSetRef) && self.mode == 'drill' && !has(self.schedule) && !has(self.replacementCheck))`,message=`only a procedure restore test the coordinator starts for a changed procedure names that change, and nothing else that started it`
 // +kubebuilder:validation:XValidation:rule=`!has(self.kind) && !has(self.dataSet) && !has(self.at) && !has(self.from) && !has(self.requestedBy) && has(self.recoveryPointRef) != (self.mode == 'into') && has(self.target) == (self.mode == 'into' && !has(self.import)) && (!has(self.import) || self.mode == 'into')`,message=`A Restore names a DataSet and either its recovery point (drill, beside), its target (into) or an import (into the DataSet's own store); the earlier engine's fields stay on its retained Restores only.`
-// +kubebuilder:validation:XValidation:rule=`oldSelf.hasValue() || self.mode == 'drill' || (has(self.reason) && self.reason.trim().size() > 0)`,message=`A new restore beside the live data or into another store needs the person's reason.`,optionalOldSelf=true
+// +kubebuilder:validation:XValidation:rule=`oldSelf.hasValue() || self.mode == 'drill' || (has(self.reason) && self.reason.trim().size() > 0)`,message=`A new restore beside the live data, into another store or over its own needs the person's reason.`,optionalOldSelf=true
+// +kubebuilder:validation:XValidation:rule=`!has(self.finalPoint) || (has(self.mode) && self.mode == 'recover')`,message=`Only a recover chooses whether it takes a final point.`
 // +kubebuilder:validation:XValidation:rule=`has(self.authorization) || oldSelf.hasValue()`,message=`New procedure restores require the source identities and requester recorded during admission.`,optionalOldSelf=true
 type RestoreSpec struct {
 	// The newest backup that began at or before this time is restored; the newest when unset.
@@ -71,11 +72,12 @@ type RestoreSpec struct {
 	// +optional
 	Kind string `json:"kind,omitempty"`
 	// drill restores into an isolated target and deletes it; beside restores into a new copy beside the live data;
-	// into, where offered, restores into another existing store on a person's request.
-	// +kubebuilder:validation:Enum="drill";"beside";"into"
+	// into, where offered, restores into another existing store on a person's request; recover, where offered,
+	// overwrites the data set's own subject with the chosen point on a person's request.
+	// +kubebuilder:validation:Enum="drill";"beside";"into";"recover"
 	// +required
 	Mode string `json:"mode,omitempty"`
-	// Why the person asked for this restore, in their words; a new restore beside or into needs one.
+	// Why the person asked for this restore, in their words; a new restore beside, into or recover needs one.
 	// +kubebuilder:validation:MaxLength=1024
 	// +optional
 	Reason string `json:"reason,omitempty"`
@@ -117,6 +119,11 @@ type RestoreSpec struct {
 	// clusterbackupimports object); no final point is taken.
 	// +optional
 	Import *RestoreImport `json:"import,omitempty"`
+	// A recover's: Take (the default) takes a final point of the subject before it is overwritten, so the recover can
+	// be undone; Skip takes none, for a subject that holds nothing to keep, such as an empty volume after a rebuild.
+	// +kubebuilder:validation:Enum="Take";"Skip"
+	// +optional
+	FinalPoint string `json:"finalPoint,omitempty"`
 }
 
 // RestoreImport names a ClusterBackupImport, the other cluster's data set it lists and the point of it to restore.
@@ -298,10 +305,16 @@ type RestoreStatus struct {
 	// +kubebuilder:validation:MaxLength=253
 	// +optional
 	FinalBackup string `json:"finalBackup,omitempty"`
-	// an into's: the point its final Backup sealed, which it restores
+	// an into's: the point its final Backup sealed, which it restores; a recover's: the point that holds what the
+	// subject held before the recover overwrote it
 	// +kubebuilder:validation:MaxLength=256
 	// +optional
 	FinalPoint string `json:"finalPoint,omitempty"`
+	// a recover's: what it overwrites and loses, as its procedure says it (spec.recover.description), with the chosen
+	// point's time, recorded before it writes anything
+	// +kubebuilder:validation:MaxLength=2304
+	// +optional
+	Overwrites string `json:"overwrites,omitempty"`
 	// The platform's check, from inside each target service before any restore step ran, that DNS, the API server,
 	// the provider's API and object storage were unreachable and no ServiceAccount token was mounted; a failed check
 	// fails the Restore as TargetNotIsolated. Names and addresses, never tool output.

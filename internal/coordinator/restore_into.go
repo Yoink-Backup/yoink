@@ -22,7 +22,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/procedure"
 )
 
-// FinalBackupStep is the step of an into that takes its final point.
+// FinalBackupStep is the step of an into or a recover that takes its final point.
 const FinalBackupStep = "final-backup"
 
 // intoActions are a frozen procedure's into steps and the bindings they write into the target through.
@@ -212,6 +212,9 @@ func (r *Runner) finalPoint(ctx context.Context, restore *unstructured.Unstructu
 			return "", false, dsErr
 		}
 		reason := fmt.Sprintf("the final point of Restore %s into %s %s: %s", restore.GetName(), spec.Authorization.Target.Kind, spec.Authorization.Target.Name, spec.Reason)
+		if spec.Mode == api.ModeRecover {
+			reason = fmt.Sprintf("the final point of Restore %s before it overwrites %s %s: %s", restore.GetName(), spec.Authorization.Store.Kind, spec.Authorization.Store.Name, spec.Reason)
+		}
 		want := &unstructured.Unstructured{Object: map[string]any{
 			"apiVersion": Backups.GroupVersion().String(), "kind": "Backup",
 			"metadata": map[string]any{"namespace": ns, "name": name, "ownerReferences": dataSetOwner(ds),

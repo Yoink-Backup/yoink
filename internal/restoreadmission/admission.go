@@ -83,6 +83,9 @@ func Handler(resolve func(context.Context, string, string) (enrollment.RestoreSo
 					if refused == nil {
 						refused = refusedBeside(ctx, obj.spec, req, source, reviews)
 					}
+					if refused == nil {
+						refused = refusedRecover(obj.spec, req, source)
+					}
 					if refused != nil {
 						if !errors.Is(refused, errNoTarget) {
 							response.Result.Message = refused.Error()
@@ -224,6 +227,7 @@ type procedureSpec struct {
 	ChangeTest       changeTest
 	Stop             runStop
 	Import           importRef
+	FinalPoint       string
 }
 
 // importRef is a Restore's import (api.RestoreImport): the ClusterBackupImport, the other cluster's data set it lists
@@ -271,7 +275,20 @@ func explained(spec procedureSpec, op admissionv1.Operation) bool {
 	if len(spec.Reason) > maxReason {
 		return false
 	}
-	return op != admissionv1.Create || (spec.Mode != api.ModeBeside && spec.Mode != api.ModeInto) || strings.TrimSpace(spec.Reason) != ""
+	return op != admissionv1.Create || (spec.Mode != api.ModeBeside && spec.Mode != api.ModeInto && spec.Mode != api.ModeRecover) || strings.TrimSpace(spec.Reason) != ""
+}
+
+// refusedRecover refuses a new recover of a kind whose procedure does not declare recover: a recover overwrites the
+// data set's own subject, which only a procedure that says how, and what it loses, may do. The requester's right to
+// update the subject was checked with the DataSet. A retained request was checked when it was made.
+func refusedRecover(spec procedureSpec, req *admissionv1.AdmissionRequest, source enrollment.RestoreSource) error {
+	if req.Operation != admissionv1.Create || spec.Mode != api.ModeRecover {
+		return nil
+	}
+	if !source.RecoverAllowed {
+		return enrollment.RecoverRefusedError{Procedure: source.Procedure}
+	}
+	return nil
 }
 
 // refusedBeside refuses a new restore beside the live data of a kind whose procedure does not declare beside: beside
@@ -321,13 +338,17 @@ func decodeRequest(raw []byte, r *admissionv1.AdmissionRequest) (boundRequest, b
 	dec := json.NewDecoder(bytes.NewReader(object.Spec))
 	dec.DisallowUnknownFields()
 	if dec.Decode(&spec) != nil || len(validation.IsDNS1123Subdomain(spec.DataSetRef.Name)) != 0 ||
-		len(spec.RecoveryPointRef.ID) > 256 || (spec.Mode != api.ModeDrill && spec.Mode != api.ModeBeside && spec.Mode != api.ModeInto) {
+		len(spec.RecoveryPointRef.ID) > 256 || (spec.Mode != api.ModeDrill && spec.Mode != api.ModeBeside && spec.Mode != api.ModeInto && spec.Mode != api.ModeRecover) {
 		return boundRequest{}, false
 	}
 	// a restore into another store names its target and no point, since the coordinator takes the final one first; one
 	// from another cluster's backups names its import instead of a target, and restores into the DataSet's own store
 	into, imported := spec.Mode == api.ModeInto, spec.Import != (importRef{})
 	if into != (strings.TrimSpace(spec.RecoveryPointRef.ID) == "") || (into && !imported) != (spec.Target != api.StoreRef{}) || (imported && !into) {
+		return boundRequest{}, false
+	}
+	// only a recover chooses whether it takes a final point of the subject it overwrites
+	if spec.FinalPoint != "" && (spec.Mode != api.ModeRecover || (spec.FinalPoint != "Take" && spec.FinalPoint != api.FinalPointSkip)) {
 		return boundRequest{}, false
 	}
 	if imported && (len(validation.IsDNS1123Subdomain(spec.Import.Name)) != 0 || !api.ValidRecoveryPointID(spec.Import.Point) || !validDataSetPath(spec.Import.DataSet)) {

@@ -74,7 +74,7 @@ func networkClass(phase string) string {
 		return "target"
 	}
 	switch phase {
-	case "prepare", "into":
+	case "prepare", "into", "recover":
 		return "store"
 	}
 	return "source"

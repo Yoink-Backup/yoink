@@ -339,6 +339,19 @@ func (r *Runner) Reconcile(ctx context.Context, backup *unstructured.Unstructure
 		if err != nil {
 			return err
 		}
+		if holder == "" {
+			if holder, err = r.runningRecover(ctx, backup, spec.DataSetRef.Name); err != nil {
+				return err
+			}
+			if holder != "" {
+				message := fmt.Sprintf("waits for Restore %s, which recovers data set %s: no Backup reads the store while a recover overwrites it", holder, spec.DataSetRef.Name)
+				if status.Message == message {
+					return nil
+				}
+				status.Message = message
+				return r.writeStatus(ctx, backup, status)
+			}
+		}
 		if holder != "" {
 			message := fmt.Sprintf("waits for Backup %s of data set %s, which has not finished: one Backup of a data set runs at a time", holder, spec.DataSetRef.Name)
 			if status.Message == message {
@@ -826,7 +839,7 @@ func (r *Runner) release(ctx context.Context, c enrollment.CaptureCatalog, catal
 	switch frozenSteps[0].Phase {
 	case "capture":
 		approval.CaptureInputs = c.Inputs
-	case "prepare", "restore", "verify", "into":
+	case "prepare", "restore", "verify", "into", "recover":
 		identity, err := c.Identity()
 		if err != nil {
 			return released, declaration(err)
@@ -1653,6 +1666,28 @@ func (r *Runner) runningBackup(ctx context.Context, backup *unstructured.Unstruc
 		if phase != "" || older {
 			return other.GetName(), nil
 		}
+	}
+	return "", nil
+}
+
+// runningRecover names an unfinished Restore in mode recover of the same DataSet, which holds every Backup of it but the
+// final one it takes itself: a capture while the recover overwrites the store would read a store half restored.
+func (r *Runner) runningRecover(ctx context.Context, backup *unstructured.Unstructured, dataSet string) (string, error) {
+	list, err := r.Platform.Resource(Restores).Namespace(backup.GetNamespace()).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return "", err
+	}
+	for _, rs := range list.Items {
+		mode, _, _ := unstructured.NestedString(rs.Object, "spec", "mode")
+		name, _, _ := unstructured.NestedString(rs.Object, "spec", "dataSetRef", "name")
+		phase, _, _ := unstructured.NestedString(rs.Object, "status", "phase")
+		if mode != api.ModeRecover || name != dataSet || api.RestoreFinished(phase) || rs.GetDeletionTimestamp() != nil {
+			continue
+		}
+		if backup.GetLabels()[api.Key("restore")] == string(rs.GetUID()) {
+			continue // the recover's own final point
+		}
+		return rs.GetName(), nil
 	}
 	return "", nil
 }

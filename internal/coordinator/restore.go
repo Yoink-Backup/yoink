@@ -88,6 +88,8 @@ type restoreSpec struct {
 	Stop          *api.RunStop             `json:"stop"`
 	// Import is an into's from another cluster's backups: the import, its data set and the point.
 	Import api.RestoreImport `json:"import"`
+	// FinalPoint is a recover's: Skip takes no final point of the subject before it is overwritten.
+	FinalPoint string `json:"finalPoint"`
 	// ChangeTest is a change test's (ChangeTester): the digest it proves and the platform image its steps run with.
 	ChangeTest *struct {
 		Digest    string `json:"digest"`
@@ -112,8 +114,10 @@ type restoreStatus struct {
 	// FinalBackup and FinalPoint are an into's: the Backup it took of its data set and the point it sealed.
 	FinalBackup string `json:"finalBackup,omitempty"`
 	FinalPoint  string `json:"finalPoint,omitempty"`
-	// Checked is what an into's steps reported as they checked the target: their string outputs by name, such as how
-	// many tables, rows and sequences matched the point.
+	// Overwrites is a recover's: what it overwrites and loses, as its procedure says it, with the point's time.
+	Overwrites string `json:"overwrites,omitempty"`
+	// Checked is what an into's or a recover's steps reported as they checked the target: their string outputs by
+	// name, such as how many tables, rows and sequences matched the point.
 	Checked map[string]string `json:"checked,omitempty"`
 	Steps   []api.Step        `json:"steps,omitempty"`
 	// Procedure is the procedure generation the steps run in place of the point's frozen one, which it declares
@@ -308,6 +312,9 @@ func (r *Runner) ReconcileRestore(ctx context.Context, restore *unstructured.Uns
 	if spec.Mode == api.ModeInto {
 		return r.reconcileInto(ctx, restore, spec, status)
 	}
+	if spec.Mode == api.ModeRecover {
+		return r.reconcileRecover(ctx, restore, spec, status)
+	}
 	if spec.Mode != api.ModeDrill && spec.Mode != api.ModeBeside {
 		return r.finishRestore(ctx, restore, status, failure.Classed(failure.InvalidDeclaration, fmt.Errorf("mode %s of a procedure point is not available yet", spec.Mode)))
 	}
@@ -349,24 +356,34 @@ func (r *Runner) ReconcileRestore(ctx context.Context, restore *unstructured.Uns
 	if err := r.ensureClaimAccount(ctx, restore.GetNamespace(), StepServiceAccount); err != nil {
 		return err
 	}
-	// the fetch beside the target, which needs nothing of the point: its key material, made outside it before it
-	// starts, then its services; each restore and verify step in order once both are there. A move that is not
-	// finished ends the pass.
-	fetched, err := r.fetchPoint(ctx, restore, spec.DataSetRef.Name, spec.RecoveryPointRef.ID, len(declared.Evidence), &status)
+	declared.Catalog = catalog
+	if done, err := r.drillPoint(ctx, restore, spec, c, declared, &status); err != nil || !done {
+		return r.restoreError(ctx, restore, status, err)
+	}
+	return r.finishRestore(ctx, restore, status, nil)
+}
+
+// drillPoint restores a fetched point into its private target and verifies it there, as a drill does: the fetch beside
+// the target, which needs nothing of the point, the target's key material and services, then each restore and verify
+// step in order once both are there. It reports whether every step finished; a move that is not finished ends the pass.
+func (r *Runner) drillPoint(ctx context.Context, restore *unstructured.Unstructured, spec restoreSpec, c enrollment.CaptureCatalog, declared PointDeclarations,
+	status *restoreStatus) (bool, error) {
+	catalog := declared.Catalog
+	fetched, err := r.fetchPoint(ctx, restore, spec.DataSetRef.Name, spec.RecoveryPointRef.ID, len(declared.Evidence), status)
 	if err != nil {
-		return r.restoreError(ctx, restore, status, err)
+		return false, err
 	}
-	prepared, done, err := r.prepareTarget(ctx, restore, c, catalog, spec, &status)
+	prepared, done, err := r.prepareTarget(ctx, restore, c, catalog, spec, status)
 	if err != nil || !done {
-		return r.restoreError(ctx, restore, status, err)
+		return false, err
 	}
-	outputs, done, err := r.startTarget(ctx, restore, c, prepared, &status)
+	outputs, done, err := r.startTarget(ctx, restore, c, prepared, status)
 	if err != nil || !done || !fetched {
-		return r.restoreError(ctx, restore, status, err)
+		return false, err
 	}
 	var proc restoreActions
 	if err := api.Decode(c.Procedure.Object, &proc, "spec"); err != nil {
-		return err
+		return false, err
 	}
 	for _, phase := range []struct {
 		name    string
@@ -374,23 +391,23 @@ func (r *Runner) ReconcileRestore(ctx context.Context, restore *unstructured.Uns
 	}{{"restore", proc.Actions.Restore}, {"verify", proc.Actions.Verify}} {
 		groups, err := phaseGroups(c, phase.name, StepServiceAccount)
 		if err != nil {
-			return r.restoreError(ctx, restore, status, err)
+			return false, err
 		}
 		for _, g := range groups {
 			if action := phase.actions[g.Start]; action.Materialize != nil && phase.name == "restore" {
-				done, err := r.materializeStep(ctx, restore, c, proc, spec, outputs, declared, g.Start+1, *action.Materialize, &status)
+				done, err := r.materializeStep(ctx, restore, c, proc, spec, outputs, declared, g.Start+1, *action.Materialize, status)
 				if err != nil || !done {
-					return r.restoreError(ctx, restore, status, err)
+					return false, err
 				}
 				continue
 			}
-			done, err := r.restoreGroup(ctx, restore, c, catalog, proc, spec, declared, outputs, phase.name, g, phase.actions, &status)
+			done, err := r.restoreGroup(ctx, restore, c, catalog, proc, spec, declared, outputs, phase.name, g, phase.actions, status)
 			if err != nil || !done {
-				return r.restoreError(ctx, restore, status, err)
+				return false, err
 			}
 		}
 	}
-	return r.finishRestore(ctx, restore, status, nil)
+	return true, nil
 }
 
 // restoreError ends the pass: a transient error or an unfinished move is retried, anything else fails the Restore.
@@ -1206,7 +1223,7 @@ func (r *Runner) stopRestore(ctx context.Context, restore *unstructured.Unstruct
 // are Pods, which the removal of the target takes.
 func stepJobs(uid string, steps []api.Step) []string {
 	jobs := []string{shortName(uid, "fetch")}
-	next := map[string]int{"prepare": 1, "restore": 1, "verify": 1, "into": 1}
+	next := map[string]int{"prepare": 1, "restore": 1, "verify": 1, "into": 1, "recover": 1}
 	for _, s := range steps {
 		kind, n, numbered := strings.Cut(s.Name, "-")
 		if _, known := next[kind]; known && numbered {
@@ -1215,12 +1232,34 @@ func stepJobs(uid string, steps []api.Step) []string {
 			}
 		}
 	}
-	for _, kind := range []string{"prepare", "restore", "verify", "into"} {
+	for _, kind := range []string{"prepare", "restore", "verify", "into", "recover"} {
 		for i := 1; i <= next[kind]; i++ {
-			jobs = append(jobs, shortName(uid, fmt.Sprintf("%s%d", kind[:1], i)))
+			jobs = append(jobs, shortName(uid, fmt.Sprintf("%s%d", jobLetter[kind], i)))
 		}
 	}
 	return jobs
+}
+
+// jobLetter is the letter of a phase's step Jobs (shortName): a recover's are c, since r is a restore step's.
+var jobLetter = map[string]string{"prepare": "p", "restore": "r", "verify": "v", "into": "i", "recover": "c"}
+
+// removeTarget removes a Restore's private target: its services' Pods, Services and claims, and its credentials and
+// prepared key material, which go by label without being read: the coordinator never lists a namespace's Secrets.
+func (r *Runner) removeTarget(ctx context.Context, restore *unstructured.Unstructured) error {
+	ns, uid := restore.GetNamespace(), string(restore.GetUID())
+	selector := metav1.ListOptions{LabelSelector: api.Key("run") + "=" + uid + "," + api.Key("target")}
+	var errs []error
+	pods, err := r.Kube.CoreV1().Pods(ns).List(ctx, selector)
+	errs = append(errs, err)
+	if err == nil {
+		for _, p := range pods.Items {
+			errs = append(errs, ignoreGone(r.Kube.CoreV1().Pods(ns).Delete(ctx, p.Name, metav1.DeleteOptions{})))
+			errs = append(errs, ignoreGone(r.Kube.CoreV1().Services(ns).Delete(ctx, p.Name, metav1.DeleteOptions{})))
+			errs = append(errs, ignoreGone(r.Kube.CoreV1().PersistentVolumeClaims(ns).Delete(ctx, p.Name, metav1.DeleteOptions{})))
+		}
+	}
+	errs = append(errs, r.Kube.CoreV1().Secrets(ns).DeleteCollection(ctx, metav1.DeleteOptions{}, selector))
+	return errors.Join(errs...)
 }
 
 // finishRestore removes the private target and the run volume, writes the restore's record into the journal and then
@@ -1236,23 +1275,11 @@ func (r *Runner) finishRestore(ctx context.Context, restore *unstructured.Unstru
 		r.Log.Warn("restore failed; removing its target", "namespace", ns, "restore", restore.GetName(), "reason", cause)
 	}
 	r.keepEndingRestoreLogs(ctx, restore, status.Steps)
-	selector := metav1.ListOptions{LabelSelector: api.Key("run") + "=" + uid + "," + api.Key("target")}
-	var errs []error
-	pods, err := r.Kube.CoreV1().Pods(ns).List(ctx, selector)
-	errs = append(errs, err)
-	if err == nil {
-		for _, p := range pods.Items {
-			errs = append(errs, ignoreGone(r.Kube.CoreV1().Pods(ns).Delete(ctx, p.Name, metav1.DeleteOptions{})))
-			errs = append(errs, ignoreGone(r.Kube.CoreV1().Services(ns).Delete(ctx, p.Name, metav1.DeleteOptions{})))
-			errs = append(errs, ignoreGone(r.Kube.CoreV1().PersistentVolumeClaims(ns).Delete(ctx, p.Name, metav1.DeleteOptions{})))
-		}
-	}
-	// the target's credentials and prepared key material go by label without being read: the coordinator never lists a
-	// namespace's Secrets; so does the run's prepare identity, and the granted copies of prepare and into steps' credentials
-	errs = append(errs, r.Kube.CoreV1().Secrets(ns).DeleteCollection(ctx, metav1.DeleteOptions{}, selector))
+	// the run's prepare identity, and the granted copies of prepare, into and recover steps' credentials, go too
+	errs := []error{r.removeTarget(ctx, restore)}
 	errs = append(errs, ignoreGone(r.Kube.CoreV1().Secrets(r.Journal).Delete(ctx, prepareIdentityName(uid), metav1.DeleteOptions{})))
 	for _, s := range status.Steps {
-		for kind, short := range map[string]string{"prepare-": "p", "into-": "i"} {
+		for kind, short := range map[string]string{"prepare-": "p", "into-": "i", "recover-": jobLetter["recover"]} {
 			if n, ok := strings.CutPrefix(s.Name, kind); ok {
 				if i, err := strconv.Atoi(n); err == nil {
 					errs = append(errs, r.releaseGranted(ctx, ns, shortName(uid, fmt.Sprintf("%s%d", short, i))))
@@ -1280,6 +1307,17 @@ func (r *Runner) finishRestore(ctx context.Context, restore *unstructured.Unstru
 			message = fmt.Sprintf("restored point %s of %s through import %s into %s %s and checked it there", req.Import.Point, req.Import.DataSet, req.Import.Name, t.Kind, t.Name) + checkedSuffix(status)
 		}
 		status.outcome(metav1.ConditionTrue, "Restored", message, restore.GetGeneration(), r.Now())
+	case requestOf(restore).Mode == api.ModeRecover:
+		status.Phase = api.Succeeded
+		req := requestOf(restore)
+		s := req.Authorization.Store
+		message := fmt.Sprintf("restored point %s into %s %s, overwriting what it held, and checked it there", req.RecoveryPointRef.ID, s.Kind, s.Name)
+		if status.FinalPoint != "" {
+			message += "; the final point " + status.FinalPoint + " holds what it held before"
+		} else {
+			message += "; no final point was taken of what it held before"
+		}
+		status.outcome(metav1.ConditionTrue, "Recovered", message+checkedSuffix(status), restore.GetGeneration(), r.Now())
 	case requestOf(restore).Mode == api.ModeBeside && status.Target != nil:
 		status.Phase = api.Succeeded
 		t := status.Target

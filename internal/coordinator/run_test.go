@@ -202,7 +202,7 @@ func TestCaptureRunChainsStepsThroughTheDispatcherAndSurvivesRestarts(t *testing
 	assignUIDs(kube)
 	scheme := kruntime.NewScheme()
 	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(scheme, map[schema.GroupVersionResource]string{
-		Backups: "BackupList", Grants: "ClusterBackupGrantList", Formats: "ClusterBindingFormatList", api.BackupTiers: "BackupTierList", api.DataSets: "DataSetList",
+		Backups: "BackupList", Restores: "RestoreList", Grants: "ClusterBackupGrantList", Formats: "ClusterBindingFormatList", api.BackupTiers: "BackupTierList", api.DataSets: "DataSetList",
 		api.Imports: "ClusterBackupImportList",
 	}, platformObjects...)
 	newRunner := func() *Runner {
@@ -340,7 +340,7 @@ func TestCaptureRunFailsOnAForeignResult(t *testing.T) {
 	reg, platformObjects, backup := fixture()
 	kube := fake.NewClientset(&core.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: "orders-backup-reader"}, Data: map[string][]byte{"host": []byte("db"), "password": []byte("pw")}})
 	assignUIDs(kube)
-	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{Backups: "BackupList", Grants: "ClusterBackupGrantList", Formats: "ClusterBindingFormatList", api.BackupTiers: "BackupTierList", api.DataSets: "DataSetList"}, platformObjects...)
+	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{Backups: "BackupList", Restores: "RestoreList", Grants: "ClusterBackupGrantList", Formats: "ClusterBindingFormatList", api.BackupTiers: "BackupTierList", api.DataSets: "DataSetList"}, platformObjects...)
 	r := &Runner{Cluster: "east", Kube: coordinatorAPI.Kube(kube), Platform: coordinatorAPI.Dynamic(platform), Registrations: reg, Journal: "yoink-journal",
 		PlatformImage: "registry.example/yoink@sha256:" + strings.Repeat("c", 64), RunVolume: resource.MustParse("1Gi"),
 		StepDeadline: time.Hour, Now: time.Now, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
@@ -577,7 +577,7 @@ func TestAStepsPodCarriesItsDataSet(t *testing.T) {
 	reg, platformObjects, backup := fixture()
 	kube := fake.NewClientset(&core.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: "orders-backup-reader"}, Data: map[string][]byte{"host": []byte("db"), "password": []byte("pw")}})
 	assignUIDs(kube)
-	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{Backups: "BackupList", Grants: "ClusterBackupGrantList", Formats: "ClusterBindingFormatList", api.BackupTiers: "BackupTierList", api.DataSets: "DataSetList"}, platformObjects...)
+	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{Backups: "BackupList", Restores: "RestoreList", Grants: "ClusterBackupGrantList", Formats: "ClusterBindingFormatList", api.BackupTiers: "BackupTierList", api.DataSets: "DataSetList"}, platformObjects...)
 	r := &Runner{Cluster: "east", Kube: coordinatorAPI.Kube(kube), Platform: coordinatorAPI.Dynamic(platform), Registrations: reg, Journal: "yoink-journal",
 		PlatformImage: "registry.example/yoink@sha256:" + strings.Repeat("c", 64), RunVolume: resource.MustParse("1Gi"),
 		StepDeadline: time.Hour, Now: time.Now, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}

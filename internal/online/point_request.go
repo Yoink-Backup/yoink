@@ -3,6 +3,7 @@ package online
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -21,8 +22,13 @@ import (
 type PointRequest struct {
 	// Point is the recovery point's ID; empty for a restore test of the newest sealed point (NewestPoint).
 	Namespace, DataSet, Name, Point, Mode string
-	// Reason is why the person asks, in their words: required for a restore beside the live data (ReasonRequired).
+	// Reason is why the person asks, in their words: required for a restore beside the live data or a recover
+	// (ReasonRequired).
 	Reason string
+	// SkipFinalPoint is a recover's: it takes no final point of the subject before it overwrites it.
+	SkipFinalPoint bool
+	// Stopped is a recover's: the workloads its command stopped, which the Restore keeps (api.StoppedWorkloads).
+	Stopped []StoppedWorkload
 	// When a caller selected a displayed registration, preserve that selection across admission.
 	ExpectedCluster   string
 	DataSetUID        string
@@ -40,8 +46,11 @@ func (r PointRequest) Validate() error {
 	if (r.Point == "" && r.Mode != api.ModeDrill) || len(r.Point) > 256 || strings.IndexFunc(r.Point, func(c rune) bool { return unicode.IsSpace(c) || unicode.IsControl(c) }) >= 0 {
 		return errors.New("provide one immutable recovery point ID of up to 256 bytes without whitespace or control characters; only a drill may leave it out for the newest sealed point")
 	}
-	if r.Mode != api.ModeDrill && r.Mode != api.ModeBeside {
-		return errors.New("a procedure restore uses drill or beside")
+	if r.Mode != api.ModeDrill && r.Mode != api.ModeBeside && r.Mode != api.ModeRecover {
+		return errors.New("a procedure restore uses drill, beside or recover")
+	}
+	if r.SkipFinalPoint && r.Mode != api.ModeRecover {
+		return errors.New("only a recover skips its final point")
 	}
 	if ReasonTooLong(r.Reason) || (ReasonRequired(r.Mode) && strings.TrimSpace(r.Reason) == "") {
 		return fmt.Errorf("a restore %s needs a reason of up to %d characters", r.Mode, maxReason)
@@ -67,9 +76,20 @@ func (r *PointRequest) Create(ctx context.Context, client dynamic.Interface) (st
 	if r.Reason != "" {
 		spec["reason"] = r.Reason
 	}
+	if r.SkipFinalPoint {
+		spec["finalPoint"] = api.FinalPointSkip
+	}
+	metadata := map[string]any{"name": r.Name, "namespace": r.Namespace}
+	if len(r.Stopped) > 0 {
+		raw, err := json.Marshal(r.Stopped)
+		if err != nil {
+			return "", err
+		}
+		metadata["annotations"] = map[string]any{api.Key(api.StoppedWorkloads): string(raw)}
+	}
 	obj := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": gvr.GroupVersion().String(), "kind": "Restore",
-		"metadata": map[string]any{"name": r.Name, "namespace": r.Namespace},
+		"metadata": metadata,
 		"spec":     spec,
 	}}
 	requests := client.Resource(gvr).Namespace(r.Namespace)
