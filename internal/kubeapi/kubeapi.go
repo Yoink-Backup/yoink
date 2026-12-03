@@ -115,13 +115,14 @@ func ForStep(ctx context.Context, format string, keys map[string]string, warn io
 	if err != nil {
 		return nil, nil, err
 	}
-	return step, func(ctx context.Context, write func(map[string]string) error) { Keep(ctx, keys, warn, write) }, nil
+	issued := step[TokenKey]
+	return step, func(ctx context.Context, write func(map[string]string) error) { Keep(ctx, keys, issued, warn, write) }, nil
 }
 
 // Keep hands write a kubeconfig binding's StepKeys each time its token changes, until ctx ends: a step's files or
 // Secret, so that a step that outlives a token goes on with the next. A static binding's keys never change, and Keep
-// returns at once. What fails on the way is told to warn and tried again.
-func Keep(ctx context.Context, keys map[string]string, warn io.Writer, write func(map[string]string) error) {
+// returns at once. issued is the token originally handed to this step. Failed renewals are reported to warn and retried.
+func Keep(ctx context.Context, keys map[string]string, issued string, warn io.Writer, write func(map[string]string) error) {
 	if !Refreshing(keys) {
 		return
 	}
@@ -133,31 +134,24 @@ func Keep(ctx context.Context, keys map[string]string, warn io.Writer, write fun
 	if c.exec == nil {
 		return
 	}
-	last := ""
-	if current, err := c.stepKeys(ctx); err == nil {
-		last = current[TokenKey]
-	}
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(c.wait()):
-		}
+	for ctx.Err() == nil {
 		current, err := c.stepKeys(ctx)
 		if err != nil {
 			if ctx.Err() == nil {
 				fmt.Fprintf(warn, "the binding's token is not renewed: %v\n", err)
 			}
-			continue
+		} else if current[TokenKey] != issued {
+			if err := write(current); err != nil {
+				fmt.Fprintf(warn, "the binding's renewed token is not handed on: %v\n", err)
+			} else {
+				issued = current[TokenKey]
+			}
 		}
-		if current[TokenKey] == last {
-			continue
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(c.wait()):
 		}
-		if err := write(current); err != nil {
-			fmt.Fprintf(warn, "the binding's renewed token is not handed on: %v\n", err)
-			continue
-		}
-		last = current[TokenKey]
 	}
 }
 

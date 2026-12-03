@@ -85,7 +85,7 @@ type pollEngine struct {
 	tokens map[string]bool
 }
 
-func (p *pollEngine) Run(ctx context.Context, c replay.Container, _ io.Reader, stdout, _ io.Writer) (int, error) {
+func (p *pollEngine) Run(ctx context.Context, c replay.Container, _ io.Reader, _, stderr io.Writer) (int, error) {
 	if c.Entrypoint != "/poll" {
 		return 127, fmt.Errorf("no program %s", c.Entrypoint)
 	}
@@ -121,7 +121,7 @@ func (p *pollEngine) Run(ctx context.Context, c replay.Container, _ io.Reader, s
 	used := map[string]bool{}
 	for deadline := time.Now().Add(kubeapitest.Patience); len(used) < want; time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			fmt.Fprintf(stdout, "signed in with %d tokens in %s, not %d\n", len(used), kubeapitest.Patience, want)
+			fmt.Fprintf(stderr, "signed in with %d tokens in %s, not %d\n", len(used), kubeapitest.Patience, want)
 			return 1, nil
 		}
 		token := read("token")
@@ -139,7 +139,7 @@ func (p *pollEngine) Run(ctx context.Context, c replay.Container, _ io.Reader, s
 			}
 		}
 		if code != http.StatusOK {
-			fmt.Fprintf(stdout, "the API server answered %d\n", code)
+			fmt.Fprintf(stderr, "the API server answered %d\n", code)
 			return 1, nil
 		}
 		used[token] = true
@@ -160,6 +160,7 @@ func TestAKubeconfigBindingOutlivesItsShortTokens(t *testing.T) {
 	f := &pollEngine{tokens: map[string]bool{}}
 	e := open(t, b, t.TempDir(), &f.fakeEngine, &person{}, func(o *Options) {
 		o.Engine = f
+		o.Err = t.Output()
 		o.Bind = map[string]string{"targetApi": binding, "sourceApi": binding}
 	})
 	if err := e.Run(context.Background()); err != nil {
@@ -240,6 +241,7 @@ func TestAStepInAClusterGetsItsTokenRenewedInItsSecret(t *testing.T) {
 	f := &pollEngine{tokens: map[string]bool{}}
 	e := open(t, b, t.TempDir(), &f.fakeEngine, &person{}, func(o *Options) {
 		o.Engine = f
+		o.Err = t.Output()
 		o.Bind = map[string]string{"targetApi": binding, "sourceApi": binding}
 		o.Clusters = func(map[string]string) (kubernetes.Interface, error) { return client, nil }
 		o.PollInterval = 100 * time.Millisecond

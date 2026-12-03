@@ -133,7 +133,7 @@ func TestStepKeysAreStaticAndKeepRenewsThem(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), kubeapitest.Patience)
 	defer cancel()
 	tokens := map[string]bool{step[TokenKey]: true}
-	Keep(ctx, keys, os.Stderr, func(k map[string]string) error {
+	Keep(ctx, keys, step[TokenKey], os.Stderr, func(k map[string]string) error {
 		if !kubeapitest.Valid(k[TokenKey], time.Now()) {
 			t.Errorf("Keep handed on an expired token")
 		}
@@ -149,7 +149,7 @@ func TestStepKeysAreStaticAndKeepRenewsThem(t *testing.T) {
 	if got, _ := StepKeys(context.Background(), static); got[TokenKey] != "t" || len(got) != 2 {
 		t.Fatalf("static step keys %v", got)
 	}
-	Keep(context.Background(), static, os.Stderr, func(map[string]string) error { t.Error("a static binding changed"); return nil })
+	Keep(context.Background(), static, static[TokenKey], os.Stderr, func(map[string]string) error { t.Error("a static binding changed"); return nil })
 }
 
 // A kubeconfig's plugin never shares the terminal with the program: a token is taken while a step runs or a
@@ -193,5 +193,33 @@ func TestAPluginNeverGetsTheTerminal(t *testing.T) {
 	always := map[string]string{KubeconfigKey: strings.Replace(srv.InteractiveKubeconfig(t, time.Minute, t.TempDir()), "interactiveMode: IfAvailable", "interactiveMode: Always", 1)}
 	if _, err := StepKeys(context.Background(), always); err == nil || !strings.Contains(err.Error(), "needs the terminal, which a switchover's prompts use") {
 		t.Fatalf("a plugin that always needs the terminal: %v", err)
+	}
+}
+
+func TestStepReceivesTokenRenewedBetweenPreparationAndStartup(t *testing.T) {
+	keys := kubeconfigKeys(t, kubeapitest.NewServer(t), time.Hour)
+	step, renew, err := ForStep(t.Context(), Format, keys, os.Stderr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A second client of the same kubeconfig refreshes the credential before the step starts.
+	c, err := credentialOf(keys[KubeconfigKey])
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _, err := c.current(t.Context(), step[TokenKey])
+	if err != nil || want == step[TokenKey] {
+		t.Fatalf("shared credential did not rotate: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var published string
+	renew(ctx, func(next map[string]string) error {
+		published = next[TokenKey]
+		cancel()
+		return nil
+	})
+	if published != want {
+		t.Fatal("step missed the credential obtained before its renewal loop started")
 	}
 }
