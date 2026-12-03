@@ -61,7 +61,8 @@ func TestAStoreProfileNamesItsObjectsRepository(t *testing.T) {
 	if _, err := e.sites(storeOptions{files: stringList{path}, objects: stringList{"west-1/recovery-objects"}}); err == nil {
 		t.Error("--object-bucket was accepted for a store profile, which names its own")
 	}
-	_, err = pointSites{{location: location{region: "west-1", bucket: "recovery-data", origin: "https://s3.example"}}}.readObjectVersion(t.Context(), "k", 1, "x")
+	reader := objectPartReader{sites: pointSites{{location: location{region: "west-1", bucket: "recovery-data", origin: "https://s3.example"}}}}
+	_, err = reader.read(t.Context(), "k", 1, "x")
 	if err == nil || !strings.Contains(err.Error(), "objectBucket") {
 		t.Fatalf("the missing objects repository is not named: %v", err)
 	}

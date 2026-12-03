@@ -189,13 +189,14 @@ func needsNumberedPaths(objects []repository.BucketObject) (bool, error) {
 
 // writeObject decrypts and checks every indexed part, including parts for empty objects.
 func writeObject(ctx context.Context, sites pointSites, ds repository.DataSet, o repository.BucketObject, w io.Writer, id *age.X25519Identity) error {
+	reader := objectPartReader{sites: sites}
 	whole, size := sha256.New(), int64(0)
 	for _, p := range o.Parts {
 		key, err := ds.ObjectPartKey(p.Name)
 		if err != nil {
 			return err
 		}
-		sealed, err := sites.readObjectVersion(ctx, key, p.Size, p.SHA256)
+		sealed, err := reader.read(ctx, key, p.Size, p.SHA256)
 		if err != nil {
 			return err
 		}

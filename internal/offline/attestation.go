@@ -153,10 +153,18 @@ func (sites pointSites) readVersion(ctx context.Context, key string, size int64,
 	return nil, fmt.Errorf("no matching retained version at the requested sites: %w", errors.Join(failures...))
 }
 
-// readObjectVersion reads a referenced object's part from the objects repository of each site's region.
-func (sites pointSites) readObjectVersion(ctx context.Context, key string, size int64, checksum string) ([]byte, error) {
+// objectPartReader tries the site that supplied the preceding verified part first.
+// Each object has its own reader, so independent restores keep their configured site order.
+type objectPartReader struct {
+	sites     pointSites
+	preferred int
+}
+
+func (r *objectPartReader) read(ctx context.Context, key string, size int64, checksum string) ([]byte, error) {
 	var failures []error
-	for _, site := range sites {
+	for offset := range r.sites {
+		i := (r.preferred + offset) % len(r.sites)
+		site := r.sites[i]
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -166,6 +174,7 @@ func (sites pointSites) readObjectVersion(ctx context.Context, key string, size 
 		}
 		data, err := retainedVersion(ctx, site.client, site.objects, key, size, checksum)
 		if err == nil {
+			r.preferred = i
 			return data, nil
 		}
 		failures = append(failures, fmt.Errorf("%s: %w", site.location, err))
