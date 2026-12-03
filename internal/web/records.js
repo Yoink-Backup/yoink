@@ -181,13 +181,13 @@
 
   // Show the record a link names, even when the filters hid it, and bring it into view.
   function reveal() {
+    refilter();
     const record = linked();
     if (record) {
       if (record.hidden) clearFilters();
-      record.focus({preventScroll: true});
+      record.querySelector("a[href]")?.focus({preventScroll: true});
       record.scrollIntoView({block: "start"});
     }
-    refilter();
     const notice = document.getElementById("record-location");
     if (!record && notice && !notice.hidden) notice.focus();
   }
