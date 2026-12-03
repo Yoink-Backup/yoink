@@ -1,0 +1,1 @@
+- Storage and quota status preserve exact byte counts through the signed 64-bit limit. Larger totals and forecasts cap at that limit so exceeded quotas still refuse captures.
