@@ -104,12 +104,18 @@ func (p *pollEngine) Run(ctx context.Context, c replay.Container, _ io.Reader, _
 		return 1, errors.New("no ca.crt")
 	}
 	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}}
+	defer client.CloseIdleConnections()
 	want, err := strconv.Atoi(c.Args[0])
 	if err != nil {
 		return 1, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, kubeapitest.Patience)
+	defer cancel()
 	ask := func(token string) (int, error) {
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, read("server")+"/readyz", nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, read("server")+"/readyz", nil)
+		if err != nil {
+			return 0, err
+		}
 		req.Header.Set("Authorization", "Bearer "+token)
 		resp, err := client.Do(req)
 		if err != nil {
@@ -119,24 +125,10 @@ func (p *pollEngine) Run(ctx context.Context, c replay.Container, _ io.Reader, _
 		return resp.StatusCode, nil
 	}
 	used := map[string]bool{}
-	for deadline := time.Now().Add(kubeapitest.Patience); len(used) < want; time.Sleep(50 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			fmt.Fprintf(stderr, "signed in with %d tokens in %s, not %d\n", len(used), kubeapitest.Patience, want)
-			return 1, nil
-		}
-		token := read("token")
-		code, err := ask(token)
+	for len(used) < want {
+		token, code, err := pollCredential(ctx, read, ask)
 		if err != nil {
-			return 1, err
-		}
-		if code == http.StatusUnauthorized && read("expires") != "" {
-			for wait := time.Now().Add(5 * time.Second); read("token") == token && time.Now().Before(wait); {
-				time.Sleep(20 * time.Millisecond)
-			}
-			token = read("token")
-			if code, err = ask(token); err != nil {
-				return 1, err
-			}
+			return 1, fmt.Errorf("signed in with %d of %d tokens: %w", len(used), want, err)
 		}
 		if code != http.StatusOK {
 			fmt.Fprintf(stderr, "the API server answered %d\n", code)
@@ -146,8 +138,95 @@ func (p *pollEngine) Run(ctx context.Context, c replay.Container, _ io.Reader, _
 		p.mu.Lock()
 		p.tokens[token] = true
 		p.mu.Unlock()
+		if len(used) < want {
+			select {
+			case <-ctx.Done():
+				return 1, fmt.Errorf("signed in with %d of %d tokens: %w", len(used), want, ctx.Err())
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
 	}
 	return 0, nil
+}
+
+// pollCredential retries a 401 only with a different token of an expiring binding, within the step's deadline.
+func pollCredential(ctx context.Context, read func(string) string, ask func(string) (int, error)) (string, int, error) {
+	token := read("token")
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", 0, err
+		}
+		code, err := ask(token)
+		if err != nil || code != http.StatusUnauthorized || read("expires") == "" {
+			return token, code, err
+		}
+		for {
+			if err := ctx.Err(); err != nil {
+				return "", 0, err
+			}
+			if next := read("token"); next != "" && next != token {
+				token = next
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return "", 0, ctx.Err()
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+	}
+}
+
+// The first replacement may already be refused too. The server's replies advance the token file, not a clock.
+func TestPollCredentialRetriesSuccessiveRenewals(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		expires string
+		codes   []int
+		want    int
+		cancel  bool
+	}{
+		{"two renewals", "yes", []int{401, 401, 200}, 200, false},
+		{"static", "", []int{401}, 401, false},
+		{"forbidden", "yes", []int{403}, 403, false},
+		{"canceled", "yes", []int{401}, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			token, calls := "token-0", 0
+			read := func(key string) string {
+				if key == "expires" {
+					return tc.expires
+				}
+				return token
+			}
+			ask := func(got string) (int, error) {
+				if calls >= len(tc.codes) || got != fmt.Sprintf("token-%d", calls) {
+					t.Fatalf("unexpected request %d", calls+1)
+				}
+				code := tc.codes[calls]
+				calls++
+				if tc.cancel {
+					cancel()
+				} else if code == http.StatusUnauthorized {
+					token = fmt.Sprintf("token-%d", calls)
+				}
+				return code, nil
+			}
+			got, code, err := pollCredential(ctx, read, ask)
+			if tc.cancel {
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("expected cancellation, got %v", err)
+				}
+			} else if err != nil || code != tc.want || got != fmt.Sprintf("token-%d", len(tc.codes)-1) {
+				t.Fatalf("status %d, error %v", code, err)
+			}
+			if calls != len(tc.codes) {
+				t.Fatalf("made %d requests, want %d", calls, len(tc.codes))
+			}
+		})
+	}
 }
 
 // A binding given as a kubeconfig whose user is an exec credential plugin serves a run that outlives its tokens: a

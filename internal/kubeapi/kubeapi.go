@@ -5,10 +5,10 @@
 //
 // The program's own clients (RESTConfig) take a kubeconfig's token from the plugin as client-go's exec provider does:
 // cached, taken again when it expires and after a 401, and also ahead of its expiry, and they repeat a request the
-// server refused with 401 once with the new token. A step in a container or in a cluster cannot run the person's plugin:
-// it gets StepKeys, the static keys with the token of the moment and the key expires, and Keep rewrites them before the
-// token expires for as long as the step runs. One token cache per kubeconfig serves all of them, so the plugin runs
-// once per token, not once per client.
+// server refused with 401 with fresh tokens, within a bounded number of retries. A step in a container or in a cluster
+// cannot run the person's plugin: it gets StepKeys, the static keys with the token of the moment and the key expires,
+// and Keep rewrites them before the token expires for as long as the step runs. One token cache per kubeconfig serves
+// all of them, so the plugin runs once per token, not once per client.
 package kubeapi
 
 import (
@@ -57,6 +57,10 @@ const (
 	retryEvery = 5 * time.Second
 	// pluginTimeout bounds one run of the plugin, an interactive sign-in included.
 	pluginTimeout = 5 * time.Minute
+	// forcedInterval bounds the frequency of refreshes triggered by 401 across all clients of a credential.
+	forcedInterval = time.Second
+	// maxUnauthorizedRetries bounds replay even when the plugin keeps handing out different refused tokens.
+	maxUnauthorizedRetries = 3
 )
 
 // Refreshing tells whether a binding's keys are a kubeconfig, whose token changes while a run lasts.
@@ -162,12 +166,13 @@ type credential struct {
 	ca     []byte
 	exec   *clientcmdapi.ExecConfig
 
-	mu        sync.Mutex
-	token     string
-	expiry    time.Time // zero: the token does not expire
-	refreshAt time.Time // when the next token is taken, ahead of the expiry
-	retryAt   time.Time // when a plugin that handed out the same token or failed runs again
-	forcedAt  time.Time // when a 401 last made the plugin run
+	mu          sync.Mutex
+	token       string
+	expiry      time.Time // zero: the token does not expire
+	refreshAt   time.Time // when the next token is taken, ahead of the expiry
+	retryAt     time.Time // when a plugin that handed out the same token or failed runs again
+	forcedAt    time.Time // when a 401 last made the plugin run
+	forcedToken string    // the refused token that triggered that run
 }
 
 var (
@@ -239,40 +244,93 @@ func (c *credential) stepKeys(ctx context.Context) (map[string]string, error) {
 	return keys, nil
 }
 
-// current is the cached token while it is not due, else the plugin's. With refused set (the token a 401 refused), the
-// plugin runs at once, unless the cache holds another token already or it ran for a 401 a moment ago.
+// current is the cached token while it is valid and not due, else the plugin's. A refused token forces renewal;
+// another valid cached token can be used instead. Forced plugin calls share a cooldown across clients.
 func (c *credential) current(ctx context.Context, refused string) (string, time.Time, error) {
-	c.mu.Lock()
+	return c.currentWith(ctx, refused, time.Now, c.run, waitForRefresh)
+}
+
+// validAt is called with c.mu held.
+func (c *credential) validAt(now time.Time) bool {
+	return c.token != "" && (c.expiry.IsZero() || now.Before(c.expiry))
+}
+
+// currentWith takes the clock, plugin and cooldown wait separately so the timing paths can be tested without sleeps.
+func (c *credential) currentWith(ctx context.Context, refused string, clock func() time.Time,
+	run func(context.Context) (string, time.Time, error), pause func(context.Context, time.Duration) error) (string, time.Time, error) {
+	var now time.Time
+	for {
+		c.mu.Lock()
+		if err := ctx.Err(); err != nil {
+			c.mu.Unlock()
+			return "", time.Time{}, err
+		}
+		now = clock()
+		// A different rejected token may force another refresh, but not another plugin run inside the cooldown.
+		// Release the lock while waiting so other clients can use or renew the cache, then check it again.
+		if refused != "" && !(c.validAt(now) && c.token != refused) && now.Before(c.forcedAt.Add(forcedInterval)) {
+			if c.validAt(now) && c.token == refused && c.forcedToken == refused {
+				// The plugin has already been asked for this token. Let the caller return its 401.
+				token, expiry := c.token, c.expiry
+				c.mu.Unlock()
+				return token, expiry, nil
+			}
+			remaining := c.forcedAt.Add(forcedInterval).Sub(now)
+			c.mu.Unlock()
+			if err := pause(ctx, remaining); err != nil {
+				return "", time.Time{}, err
+			}
+			continue
+		}
+		break
+	}
 	defer c.mu.Unlock()
-	now := time.Now()
-	switch {
-	case refused != "":
-		if c.token != refused || now.Sub(c.forcedAt) < time.Second {
+	if refused != "" {
+		if c.validAt(now) && c.token != refused {
 			return c.token, c.expiry, nil
 		}
-		c.forcedAt = now
-	case c.token == "":
-	case c.expiry.IsZero(), now.Before(c.refreshAt), now.Before(c.retryAt) && now.Before(c.expiry):
+		c.forcedAt, c.forcedToken = now, refused
+	} else if c.validAt(now) && (c.expiry.IsZero() || now.Before(c.refreshAt) || now.Before(c.retryAt)) {
 		return c.token, c.expiry, nil
 	}
-	token, expiry, err := c.run(ctx)
+
+	token, expiry, err := run(ctx)
+	// The plugin may have taken longer than the old token's remaining lifetime, or even the new one's.
+	now = clock()
+	if ctx.Err() != nil {
+		return "", time.Time{}, ctx.Err()
+	}
+	if err == nil && (token == "" || !expiry.IsZero() && !now.Before(expiry)) {
+		err = errors.New("the exec plugin handed out no usable token")
+	}
 	if err != nil {
-		if c.token != "" && (c.expiry.IsZero() || now.Before(c.expiry)) {
+		if c.validAt(now) {
 			c.retryAt = now.Add(retryEvery)
 			return c.token, c.expiry, nil
 		}
 		return "", time.Time{}, err
 	}
-	if token == c.token {
-		// a plugin that hands out its cached token until it expires: ask again shortly
-		c.retryAt = now.Add(retryEvery)
-		return c.token, c.expiry, nil
-	}
-	c.token, c.expiry, c.retryAt = token, expiry, time.Time{}
+	// Even when the token is unchanged, its expiry may have been extended by the plugin.
+	unchanged := token == c.token
+	c.token, c.expiry, c.retryAt, c.refreshAt = token, expiry, time.Time{}, time.Time{}
 	if !expiry.IsZero() {
 		c.refreshAt = expiry.Add(-min(expiry.Sub(now)/3, maxMargin))
 	}
+	if unchanged {
+		c.retryAt = now.Add(retryEvery)
+	}
 	return c.token, c.expiry, nil
+}
+
+func waitForRefresh(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 // wait is how long Keep sleeps until the token may change: until it is due, at most a second.
@@ -381,36 +439,50 @@ func (c *credential) run(ctx context.Context) (string, time.Time, error) {
 	return cred.Status.Token, expiry, nil
 }
 
-// bearer signs a request in with the credential's token, and repeats one the server refused with 401 once with the
-// next token, when the plugin hands out another and the request's body can be sent again.
+// bearer signs a request in with the credential's token. It repeats a request refused with 401 only with a token
+// not yet tried for that request, within maxUnauthorizedRetries and the request's context, if its body is replayable.
 type bearer struct {
-	c    *credential
+	c interface {
+		current(context.Context, string) (string, time.Time, error)
+	}
 	next http.RoundTripper
 }
 
 func (b *bearer) RoundTrip(req *http.Request) (*http.Response, error) {
-	token, _, err := b.c.current(req.Context(), "")
+	ctx := req.Context()
+	token, _, err := b.c.current(ctx, "")
 	if err != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
 		return nil, err
 	}
-	first := req.Clone(req.Context())
-	first.Header.Set("Authorization", "Bearer "+token)
-	resp, err := b.next.RoundTrip(first)
-	if err != nil || resp.StatusCode != http.StatusUnauthorized || req.Body != nil && req.GetBody == nil {
-		return resp, err
-	}
-	fresh, _, err := b.c.current(req.Context(), token)
-	if err != nil || fresh == token {
-		return resp, nil
-	}
-	_, _ = io.Copy(io.Discard, resp.Body)
-	_ = resp.Body.Close()
-	again := req.Clone(req.Context())
-	if req.GetBody != nil {
-		if again.Body, err = req.GetBody(); err != nil {
-			return nil, err
+	attempt := req.Clone(ctx)
+	tried := map[string]bool{token: true}
+	for retries := 0; ; retries++ {
+		attempt.Header.Set("Authorization", "Bearer "+token)
+		resp, err := b.next.RoundTrip(attempt)
+		if err != nil || resp.StatusCode != http.StatusUnauthorized || retries == maxUnauthorizedRetries ||
+			(req.Body != nil && req.Body != http.NoBody && req.GetBody == nil) {
+			return resp, err
 		}
+		fresh, _, err := b.c.current(ctx, token)
+		if ctx.Err() != nil {
+			_ = resp.Body.Close()
+			return nil, ctx.Err()
+		}
+		if err != nil || fresh == "" || tried[fresh] {
+			// Preserve the server's 401 and its body if renewal cannot make progress.
+			return resp, nil
+		}
+		_ = resp.Body.Close()
+		attempt = req.Clone(ctx)
+		if req.Body != nil && req.Body != http.NoBody {
+			if attempt.Body, err = req.GetBody(); err != nil {
+				return nil, err
+			}
+		}
+		token = fresh
+		tried[token] = true
 	}
-	again.Header.Set("Authorization", "Bearer "+fresh)
-	return b.next.RoundTrip(again)
 }

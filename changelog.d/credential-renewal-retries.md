@@ -1,0 +1,1 @@
+- Keep retrying Kubernetes requests refused with 401 when successive expiring binding tokens are renewed, and never reuse an expired token after a slow exec credential plugin call.
