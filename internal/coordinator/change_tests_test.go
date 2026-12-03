@@ -1,6 +1,8 @@
 package coordinator
 
 import (
+	"bytes"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -47,7 +49,7 @@ func changeFixture(t *testing.T) (*fake.FakeDynamicClient, *ChangeTester, *metri
 		return ds
 	}
 	platform := fake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
-		BoundSets: "DataSetList", Restores: "RestoreList", Policies: "ExternalPointPolicyList", ClusterProcedures: "ClusterBackupProcedureList",
+		BoundSets: "DataSetList", Restores: "RestoreList", Backups: "BackupList", Policies: "ExternalPointPolicyList", ClusterProcedures: "ClusterBackupProcedureList",
 		Runtimes: "ClusterBackupRuntimeList", Namespaces: "NamespaceList",
 	}, runtime, procedure("snapshots-a"), procedure("snapshots-b"), policy("pol-a", "snapshots-a"), policy("pol-b", "snapshots-b"),
 		dataSet("orders-snapshots", "pol-a", true), dataSet("ledger-snapshots", "pol-b", true), dataSet("other-snapshots", "pol-a", false))
@@ -270,7 +272,7 @@ func TestEachDrillServesItsResultStartAndEnd(t *testing.T) {
 	}
 	pass(t, c)
 	digest := expected(t, platform, "snapshots-a", changeImage)
-	labels := map[string]string{"namespace": "shop", "data_set": "orders-snapshots", "procedure": "snapshots-a", "digest": digest}
+	labels := map[string]string{"namespace": "shop", "data_set": "orders-snapshots", "procedure": "snapshots-a", "digest": digest, "stage": "drill"}
 	var restore string
 	for name := range changeTests(t, platform) {
 		if strings.HasPrefix(name, "orders-snapshots-") {
@@ -319,4 +321,270 @@ func series(reg *metrics.Registry, family, fragment string) int {
 		}
 	}
 	return n
+}
+
+// sealedFixture is a cluster with one labelled, registered DataSet of Sealed points (spec.points unset) on the procedure
+// dump, one unlabelled such DataSet and one labelled DataSet that is not registered yet.
+func sealedFixture(t *testing.T) (*fake.FakeDynamicClient, *ChangeTester, *metrics.Registry, *bytes.Buffer) {
+	t.Helper()
+	runtime := object(g, "ClusterBackupRuntime", "", "tools", map[string]any{"image": map[string]any{"digest": changeRuntime, "platform": "linux/amd64"}})
+	procedure := object(g, "ClusterBackupProcedure", "", "dump", map[string]any{"actions": map[string]any{
+		"capture": []any{map[string]any{"name": "dump", "exec": []any{"dump"}, "runtimeRef": map[string]any{"kind": "ClusterBackupRuntime", "name": "tools"}}},
+	}})
+	dataSet := func(name string, labelled bool, state string) *unstructured.Unstructured {
+		ds := object(g, "DataSet", "shop", name, map[string]any{"procedureRef": map[string]any{"kind": "ClusterBackupProcedure", "name": "dump"}})
+		ds.SetUID(types.UID("ds-" + name))
+		if labelled {
+			ds.SetLabels(map[string]string{LabelChangeTest: "true"})
+		}
+		ds.Object["status"] = map[string]any{"enrollment": map[string]any{"state": state}}
+		return ds
+	}
+	platform := fake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
+		BoundSets: "DataSetList", Restores: "RestoreList", Backups: "BackupList", Policies: "ExternalPointPolicyList",
+		ClusterProcedures: "ClusterBackupProcedureList", Runtimes: "ClusterBackupRuntimeList", Namespaces: "NamespaceList",
+	}, runtime, procedure, dataSet("orders-db", true, "Registered"), dataSet("other-db", false, "Registered"), dataSet("new-db", true, "Pending"))
+	reg := &metrics.Registry{}
+	logs := &bytes.Buffer{}
+	c := &ChangeTester{Platform: coordinatorAPI.Dynamic(platform), Image: changeImage, Identity: "system:serviceaccount:backup:yoink-coordinator",
+		Now: time.Now, Log: slog.New(slog.NewTextHandler(logs, nil))}
+	c.Register(reg)
+	return platform, c, reg, logs
+}
+
+func captures(t *testing.T, platform *fake.FakeDynamicClient) map[string]*unstructured.Unstructured {
+	t.Helper()
+	list, err := platform.Resource(Backups).Namespace("shop").List(t.Context(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]*unstructured.Unstructured{}
+	for i := range list.Items {
+		out[list.Items[i].GetName()] = &list.Items[i]
+	}
+	return out
+}
+
+// setStatus replaces a Backup's or Restore's status.
+func setStatus(t *testing.T, platform *fake.FakeDynamicClient, resource schema.GroupVersionResource, name string, status map[string]any) {
+	t.Helper()
+	o, err := platform.Resource(resource).Namespace("shop").Get(t.Context(), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.Object["status"] = status
+	if _, err := platform.Resource(resource).Namespace("shop").UpdateStatus(t.Context(), o, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func dumpDigest(t *testing.T, platform *fake.FakeDynamicClient, image string) string {
+	t.Helper()
+	return expected(t, platform, "dump", image)
+}
+
+// A labelled, registered DataSet of Sealed points is change-tested by capture, then drill: a drill of an older point
+// would restore with the procedure frozen at its capture, so the coordinator first captures a point with the current
+// procedure and then drills exactly that point. Both carry the digest, and a pass over unchanged content starts nothing
+// again.
+func TestASealedDataSetCapturesThenDrillsTheCapturedPoint(t *testing.T) {
+	platform, c, reg, _ := sealedFixture(t)
+	pass(t, c)
+	pass(t, c)
+	digest := dumpDigest(t, platform, changeImage)
+	name := "orders-db-change-" + strings.TrimPrefix(digest, "sha256:")[:10]
+	backups := captures(t, platform)
+	if len(backups) != 1 || backups[name] == nil {
+		t.Fatalf("want one change-test capture %s of the labelled, registered DataSet, got %v", name, keys(backups))
+	}
+	if tests := changeTests(t, platform); len(tests) != 0 {
+		t.Fatalf("no drill before the capture sealed its point: %v", keys(tests))
+	}
+	b := backups[name]
+	ds, _, _ := unstructured.NestedString(b.Object, "spec", "dataSetRef", "name")
+	trigger, _, _ := unstructured.NestedString(b.Object, "spec", "trigger")
+	gotDigest, _, _ := unstructured.NestedString(b.Object, "spec", "changeTest", "digest")
+	image, _, _ := unstructured.NestedString(b.Object, "spec", "changeTest", "stepImage")
+	if ds != "orders-db" || trigger != "change-test" || gotDigest != digest || image != changeImage {
+		t.Fatalf("capture spec %v", b.Object["spec"])
+	}
+	if b.GetLabels()[api.Key("scheduled")] != "change-test" || b.GetLabels()[LabelChangeTestAttempt] != "1" ||
+		b.GetAnnotations()[AnnotationChangeTestProcedure] != "ClusterBackupProcedure/dump" || !ownedByDataSet(b, "orders-db") {
+		t.Fatalf("capture labels %v annotations %v owners %v", b.GetLabels(), b.GetAnnotations(), b.GetOwnerReferences())
+	}
+	if n := series(reg, "yoink_procedure_tested", `result="running"`); n != 1 || series(reg, "yoink_procedure_tested", `stage="capture"`) != 1 {
+		t.Fatalf("the running capture serves one series of stage capture: %d", n)
+	}
+	// a newer scheduled Backup sealed a later point: the drill still takes the change test's own
+	newer := object(g, "Backup", "shop", "orders-db-scheduled", map[string]any{"dataSetRef": map[string]any{"name": "orders-db"}})
+	newer.Object["status"] = map[string]any{"phase": PhaseSucceeded, "point": map[string]any{"id": "point-9"}}
+	if _, err := platform.Resource(Backups).Namespace("shop").Create(t.Context(), newer, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	setStatus(t, platform, Backups, name, map[string]any{"phase": PhaseSucceeded, "point": map[string]any{"id": "point-7"}, "finishedAt": "2026-12-03T10:05:00Z"})
+	pass(t, c)
+	pass(t, c)
+	tests := changeTests(t, platform)
+	if len(tests) != 1 || tests[name] == nil {
+		t.Fatalf("want one drill named after its capture, got %v", keys(tests))
+	}
+	r := tests[name]
+	mode, _, _ := unstructured.NestedString(r.Object, "spec", "mode")
+	point, _, _ := unstructured.NestedString(r.Object, "spec", "recoveryPointRef", "id")
+	ds, _, _ = unstructured.NestedString(r.Object, "spec", "dataSetRef", "name")
+	gotDigest, _, _ = unstructured.NestedString(r.Object, "spec", "changeTest", "digest")
+	image, _, _ = unstructured.NestedString(r.Object, "spec", "changeTest", "stepImage")
+	if mode != api.ModeDrill || point != "point-7" || ds != "orders-db" || gotDigest != digest || image != changeImage {
+		t.Fatalf("drill spec %v, want a drill of the capture's own point-7", r.Object["spec"])
+	}
+	if r.GetLabels()[api.Key("scheduled")] != "change-test" || r.GetLabels()[LabelChangeTestAttempt] != "1" ||
+		r.GetAnnotations()[AnnotationChangeTestProcedure] != "ClusterBackupProcedure/dump" || !ownedByDataSet(r, "orders-db") {
+		t.Fatalf("drill labels %v annotations %v", r.GetLabels(), r.GetAnnotations())
+	}
+	if len(captures(t, platform)) != 2 {
+		t.Fatal("a captured digest is not captured again")
+	}
+	labels := map[string]string{"namespace": "shop", "data_set": "orders-db", "procedure": "dump", "digest": digest, "restore": name}
+	with := func(extra ...string) map[string]string {
+		out := map[string]string{}
+		for k, v := range labels {
+			out[k] = v
+		}
+		for i := 0; i < len(extra); i += 2 {
+			out[extra[i]] = extra[i+1]
+		}
+		return out
+	}
+	if v, ok := c.tested.Value(with("stage", "capture", "result", "succeeded")); !ok || v != 1 {
+		t.Fatalf("the capture serves succeeded once captured: %v %v", v, ok)
+	}
+	if v, ok := c.finished.Value(with("stage", "capture")); !ok || v != float64(time.Date(2026, 12, 3, 10, 5, 0, 0, time.UTC).Unix()) {
+		t.Fatalf("capture finished: %v %v", v, ok)
+	}
+	if v, ok := c.tested.Value(with("stage", "drill", "result", "running")); !ok || v != 1 {
+		t.Fatalf("the drill serves its own series: %v %v", v, ok)
+	}
+}
+
+// A change test's capture waits while another Backup of the DataSet runs, as the scheduler's slots do, and says so.
+func TestASealedChangeTestWaitsForARunningBackup(t *testing.T) {
+	platform, c, _, logs := sealedFixture(t)
+	running := object(g, "Backup", "shop", "orders-db-slot", map[string]any{"dataSetRef": map[string]any{"name": "orders-db"}})
+	running.Object["status"] = map[string]any{"phase": PhaseRunning}
+	if _, err := platform.Resource(Backups).Namespace("shop").Create(t.Context(), running, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	pass(t, c)
+	if backups := captures(t, platform); len(backups) != 1 {
+		t.Fatalf("no capture beside a running Backup: %v", keys(backups))
+	}
+	if !strings.Contains(logs.String(), "waits for Backup orders-db-slot") {
+		t.Fatalf("the wait is not logged: %s", logs)
+	}
+	setStatus(t, platform, Backups, "orders-db-slot", map[string]any{"phase": PhaseSucceeded})
+	pass(t, c)
+	if backups := captures(t, platform); len(backups) != 2 {
+		t.Fatalf("the capture starts once the other Backup ended: %v", keys(backups))
+	}
+}
+
+// A capture that failed is a failed change test; a transient one is captured once more as <name>-retry, and the drill
+// of the retry's point is named after the retry.
+func TestAFailedCaptureFailsAndATransientOneRetriesOnce(t *testing.T) {
+	platform, c, reg, _ := sealedFixture(t)
+	pass(t, c)
+	digest := dumpDigest(t, platform, changeImage)
+	name := "orders-db-change-" + strings.TrimPrefix(digest, "sha256:")[:10]
+	setStatus(t, platform, Backups, name, map[string]any{"phase": PhaseFailed, "reason": "Evicted", "finishedAt": "2026-12-03T10:05:00Z"})
+	pass(t, c)
+	pass(t, c)
+	backups := captures(t, platform)
+	retry := backups[name+"-retry"]
+	if len(backups) != 2 || retry == nil || retry.GetLabels()[LabelChangeTestAttempt] != "2" {
+		t.Fatalf("want one retry with attempt 2, got %v", keys(backups))
+	}
+	if d, _, _ := unstructured.NestedString(retry.Object, "spec", "changeTest", "digest"); d != digest {
+		t.Fatalf("retry digest %q", d)
+	}
+	if len(changeTests(t, platform)) != 0 {
+		t.Fatal("a failed capture has no point to drill")
+	}
+	if n := series(reg, "yoink_procedure_tested", `result="failed"`); n != 1 {
+		t.Fatalf("the failed capture is a failed test: %d", n)
+	}
+	setStatus(t, platform, Backups, name+"-retry", map[string]any{"phase": PhaseSucceeded, "point": map[string]any{"id": "point-8"}})
+	pass(t, c)
+	tests := changeTests(t, platform)
+	r := tests[name+"-retry"]
+	if len(tests) != 1 || r == nil || r.GetLabels()[LabelChangeTestAttempt] != "2" {
+		t.Fatalf("want the drill named after the retry, got %v", keys(tests))
+	}
+	if point, _, _ := unstructured.NestedString(r.Object, "spec", "recoveryPointRef", "id"); point != "point-8" {
+		t.Fatalf("drill of %q, want the retry's point-8", point)
+	}
+	// the retry's drill failing transiently is final: the change test used its one retry
+	setStatus(t, platform, Restores, name+"-retry", map[string]any{"phase": api.Failed, "conditions": []any{map[string]any{
+		"type": Succeeded, "status": "False", "reason": "Evicted", "message": "x", "lastTransitionTime": "2026-12-03T10:09:00Z",
+	}}})
+	pass(t, c)
+	if len(captures(t, platform)) != 2 || len(changeTests(t, platform)) != 1 {
+		t.Fatalf("a change test retries once: %v %v", keys(captures(t, platform)), keys(changeTests(t, platform)))
+	}
+	if n := series(reg, "yoink_procedure_tested", `result="failed"`); n != 2 {
+		t.Fatalf("failed series of both stages: %d, want 2", n)
+	}
+}
+
+// A capture that failed for a reason of the data or the procedure is final.
+func TestANonTransientCaptureFailureIsFinal(t *testing.T) {
+	platform, c, _, _ := sealedFixture(t)
+	pass(t, c)
+	for name := range captures(t, platform) {
+		setStatus(t, platform, Backups, name, map[string]any{"phase": PhaseFailed, "reason": "ToolFailed"})
+	}
+	pass(t, c)
+	if len(captures(t, platform)) != 1 || len(changeTests(t, platform)) != 0 {
+		t.Fatalf("got %v %v", keys(captures(t, platform)), keys(changeTests(t, platform)))
+	}
+}
+
+// A newer digest stops the change-test captures of an older one that still run, with the reason naming the new digest,
+// and captures anew once the stopped one ended; the stopped capture counts superseded, never failed.
+func TestANewerDigestStopsASupersededCapture(t *testing.T) {
+	platform, c, reg, _ := sealedFixture(t)
+	pass(t, c)
+	old := ""
+	for name := range captures(t, platform) {
+		old = name
+		setStatus(t, platform, Backups, name, map[string]any{"phase": PhaseRunning})
+	}
+	c.Image = "registry.example/yoink@sha256:" + strings.Repeat("d", 64)
+	pass(t, c)
+	newDigest := dumpDigest(t, platform, c.Image)
+	b := captures(t, platform)[old]
+	stop, found, _ := unstructured.NestedMap(b.Object, "spec", "stop")
+	if !found || stop["reason"] != "superseded by digest "+newDigest || stop["requestedBy"] != c.Identity {
+		t.Fatalf("stop %v, want the coordinator's naming %s", stop, newDigest)
+	}
+	if len(captures(t, platform)) != 1 {
+		t.Fatal("the new capture waits until the superseded one ended")
+	}
+	setStatus(t, platform, Backups, old, map[string]any{"phase": PhaseStopped, "reason": "Stopped"})
+	pass(t, c)
+	if len(captures(t, platform)) != 2 {
+		t.Fatalf("want the new digest's capture, got %v", keys(captures(t, platform)))
+	}
+	if series(reg, "yoink_procedure_tested", `result="superseded"`) != 1 || series(reg, "yoink_procedure_tested", `result="failed"`) != 0 {
+		t.Fatal("the superseded capture counts superseded")
+	}
+	// a running drill of the old digest is stopped too
+	newName := "orders-db-change-" + strings.TrimPrefix(newDigest, "sha256:")[:10]
+	setStatus(t, platform, Backups, newName, map[string]any{"phase": PhaseSucceeded, "point": map[string]any{"id": "point-3"}})
+	pass(t, c)
+	setStatus(t, platform, Restores, newName, map[string]any{"phase": api.Running})
+	c.Image = changeImage
+	pass(t, c)
+	if _, found, _ := unstructured.NestedMap(changeTests(t, platform)[newName].Object, "spec", "stop"); !found {
+		t.Fatal("the superseded drill was not stopped")
+	}
 }

@@ -28,9 +28,9 @@ spec:
   policyName: yoink-run-requester
 ---
 # yoink-run-requests: who started a Backup is a fact, never a claim. A request records the authenticated requester
-# (after yoink-run-requester, whoever wrote the field); a tier's slot (trigger schedule) comes only from the
-# coordinator's scheduler and names no requester. It guards a new right (people may create Backups), so it denies from
-# the start.
+# (after yoink-run-requester, whoever wrote the field); a tier's slot (trigger schedule) and a change test (trigger
+# change-test, with spec.changeTest: the step image it names runs the platform's program) come only from the
+# coordinator and name no requester. It guards a new right (people may create Backups), so it denies from the start.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -56,6 +56,16 @@ spec:
       reason: Forbidden
     - expression: object.spec.trigger != 'schedule' || !has(object.spec.requestedBy)
       message: a scheduled Backup names no requester
+      reason: Forbidden
+    - expression: >-
+        (object.spec.trigger != 'change-test' && !has(object.spec.changeTest)) ||
+        request.userInfo.username == {{ printf "system:serviceaccount:%s:yoink-coordinator" .Release.Namespace | quote }}
+      messageExpression: >-
+        'only the coordinator starts a change test\'s Backup, not ' + request.userInfo.username + '; ask for one with
+        trigger request (the yoink chart)'
+      reason: Forbidden
+    - expression: object.spec.trigger != 'change-test' || !has(object.spec.requestedBy)
+      message: a change test's Backup names no requester
       reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1

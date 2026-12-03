@@ -35,8 +35,9 @@ type BackupList struct {
 
 // ---
 // BackupSpec is a part of the Backup schema.
-// +kubebuilder:validation:XValidation:rule=`(has(self.dataSetRef) ? has(oldSelf.dataSetRef) && self.dataSetRef == oldSelf.dataSetRef : !has(oldSelf.dataSetRef)) && (has(self.trigger) ? has(oldSelf.trigger) && self.trigger == oldSelf.trigger : !has(oldSelf.trigger)) && (has(self.requestedBy) ? has(oldSelf.requestedBy) && self.requestedBy == oldSelf.requestedBy : !has(oldSelf.requestedBy)) && (has(self.reason) ? has(oldSelf.reason) && self.reason == oldSelf.reason : !has(oldSelf.reason)) && (has(self.schedule) ? has(oldSelf.schedule) && self.schedule == oldSelf.schedule : !has(oldSelf.schedule)) && (!has(oldSelf.stop) || (has(self.stop) && self.stop == oldSelf.stop))`,message=`A Backup's request does not change once it is made; a stop is added once.`
+// +kubebuilder:validation:XValidation:rule=`(has(self.dataSetRef) ? has(oldSelf.dataSetRef) && self.dataSetRef == oldSelf.dataSetRef : !has(oldSelf.dataSetRef)) && (has(self.trigger) ? has(oldSelf.trigger) && self.trigger == oldSelf.trigger : !has(oldSelf.trigger)) && (has(self.requestedBy) ? has(oldSelf.requestedBy) && self.requestedBy == oldSelf.requestedBy : !has(oldSelf.requestedBy)) && (has(self.reason) ? has(oldSelf.reason) && self.reason == oldSelf.reason : !has(oldSelf.reason)) && (has(self.schedule) ? has(oldSelf.schedule) && self.schedule == oldSelf.schedule : !has(oldSelf.schedule)) && (has(self.changeTest) ? has(oldSelf.changeTest) && self.changeTest == oldSelf.changeTest : !has(oldSelf.changeTest)) && (!has(oldSelf.stop) || (has(self.stop) && self.stop == oldSelf.stop))`,message=`A Backup's request does not change once it is made; a stop is added once.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.schedule) || self.trigger == 'schedule'`,message=`Only a scheduled Backup names its tier's slot.`
+// +kubebuilder:validation:XValidation:rule=`has(self.changeTest) == (self.trigger == 'change-test')`,message=`A change test's Backup (trigger change-test), and only one, names the change test it captures for.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.stop) || oldSelf.hasValue()`,message=`A Backup is stopped once it runs, never made stopped.`,optionalOldSelf=true
 type BackupSpec struct {
 	// The DataSet of this namespace whose registered procedure the run captures.
@@ -56,12 +57,20 @@ type BackupSpec struct {
 	// coordinator's scheduler records.
 	// +optional
 	Schedule *BackupSchedule `json:"schedule,omitempty"`
+	// A change test's (trigger change-test): the content digest of the procedure (contentdigest) whose change the
+	// capture and the drill of its point prove, and the platform image every step of the capture runs with, which only
+	// the coordinator records when that digest changes. A Sealed point restores with the procedure frozen at its
+	// capture, so a change of it is tested by a fresh capture.
+	// +optional
+	ChangeTest *ChangeTest `json:"changeTest,omitempty"`
 	// A person's request to stop the run, added once while it runs: the coordinator ends the running step, removes
 	// what the run made and records the run as Stopped by them. requestedBy is the person as the API server
 	// authenticated them; admission stamps it and refuses another.
 	// +optional
 	Stop *BackupStop `json:"stop,omitempty"`
-	// +kubebuilder:validation:Enum="schedule";"request"
+	// What started the run: the coordinator's scheduler for a tier's slot (schedule) or for a change test
+	// (change-test), or a person's request (request).
+	// +kubebuilder:validation:Enum="schedule";"request";"change-test"
 	// +required
 	Trigger string `json:"trigger,omitempty"`
 }
@@ -143,6 +152,15 @@ type BackupStatus struct {
 	// The procedure the run's frozen catalog names, which a later generation may replace (spec.replaces).
 	// +optional
 	Procedure *BackupFrozenProcedure `json:"procedure,omitempty"`
+	// The content digest (contentdigest) of the procedure, its runtimes and the platform image the run's steps ran
+	// with, as the run's frozen catalog holds them, recorded when its steps start.
+	// +kubebuilder:validation:Pattern=`^sha256:[0-9a-f]{64}$`
+	// +optional
+	ProcedureDigest string `json:"procedureDigest,omitempty"`
+	// The platform image the run's steps ran with.
+	// +kubebuilder:validation:MaxLength=512
+	// +optional
+	StepImage string `json:"stepImage,omitempty"`
 	// +kubebuilder:validation:Format=date-time
 	// +optional
 	StartedAt string `json:"startedAt,omitempty"`

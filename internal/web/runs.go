@@ -51,7 +51,7 @@ type runFilter struct {
 var runChoices = map[string][][2]string{
 	"kind":    {{"", "Every kind"}, {statusview.RunBackup, "Backup"}, {statusview.RunTest, "Restore test"}, {statusview.RunRestore, "Restore"}},
 	"outcome": {{"", "Any outcome"}, {statusview.OutcomeRunning, "Running"}, {statusview.OutcomeFailed, "Failed"}, {statusview.OutcomeSucceeded, "Succeeded"}, {statusview.OutcomeWaiting, "Waiting"}},
-	"by":      {{"", "Anything"}, {"schedule", "The schedule or a tier rule"}, {"person", "A person"}},
+	"by":      {{"", "Anything"}, {"schedule", "The schedule, a tier rule or a change test"}, {"person", "A person"}},
 	"sort":    {{"", "Newest first"}, {"oldest", "Oldest first"}, {"problems", "Problems first"}},
 }
 
@@ -94,7 +94,7 @@ func (f runFilter) Choices(key string, query url.Values) []scopeOption {
 func (f runFilter) matches(r statusview.Run) bool {
 	day := r.When().UTC().Format(time.DateOnly)
 	return (f.Kind == "" || r.Kind == f.Kind) && (f.Outcome == "" || r.Outcome == f.Outcome) &&
-		(f.By == "" || (f.By == "person" && r.Trigger.By == "person") || (f.By == "schedule" && (r.Trigger.By == "schedule" || r.Trigger.By == "rule"))) &&
+		(f.By == "" || (f.By == "person" && r.Trigger.By == "person") || (f.By == "schedule" && (r.Trigger.By == "schedule" || r.Trigger.By == "rule" || r.Trigger.By == "change"))) &&
 		(f.From == "" || day >= f.From) && (f.To == "" || day <= f.To)
 }
 

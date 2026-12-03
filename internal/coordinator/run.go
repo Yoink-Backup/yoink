@@ -143,9 +143,14 @@ type RunStatus struct {
 	Runtimes []FrozenRuntime `json:"runtimes,omitempty"`
 	// Procedure is the generation of the procedure the run's catalog froze, which a later procedure may replace
 	// (replacements.go).
-	Procedure  *FrozenProcedure `json:"procedure,omitempty"`
-	StartedAt  *metav1.Time     `json:"startedAt,omitempty"`
-	FinishedAt *metav1.Time     `json:"finishedAt,omitempty"`
+	Procedure *FrozenProcedure `json:"procedure,omitempty"`
+	// ProcedureDigest and StepImage are what the run's steps run with: the content digest (contentdigest) of its frozen
+	// catalog's procedure and runtimes with the platform image, and that image, a change test's step image or the
+	// coordinator's own; recorded before the first step starts.
+	ProcedureDigest string       `json:"procedureDigest,omitempty"`
+	StepImage       string       `json:"stepImage,omitempty"`
+	StartedAt       *metav1.Time `json:"startedAt,omitempty"`
+	FinishedAt      *metav1.Time `json:"finishedAt,omitempty"`
 }
 
 // RuntimeImage is one runtime image by its pinned manifest digest and platform.
@@ -356,6 +361,16 @@ func (r *Runner) Reconcile(ctx context.Context, backup *unstructured.Unstructure
 	var proc procedureSpec
 	if err := api.Decode(c.Procedure.Object, &proc, "spec"); err != nil {
 		return err
+	}
+	if status.StepImage == "" {
+		// what the steps run with, recorded once before the first of them starts
+		status.StepImage = r.platformImageOf(backup)
+		if status.ProcedureDigest, err = catalogContentDigest(c, status.StepImage); err != nil {
+			r.Log.Warn("no content digest of the run's procedure", "namespace", ns, "backup", backup.GetName(), "error", err)
+		}
+		if err := r.writeStatus(ctx, backup, status); err != nil {
+			return err
+		}
 	}
 	if err := r.ensureRunVolume(ctx, backup); err != nil {
 		return err
@@ -786,7 +801,7 @@ func (r *Runner) release(ctx context.Context, c enrollment.CaptureCatalog, catal
 	spec := StepJob{
 		Namespace: s.Owner.GetNamespace(), Name: s.Name, Owner: owner(s.Owner), ServiceAccount: account,
 		Labels:        map[string]string{api.Key("run"): string(s.Owner.GetUID()), api.Key("step"): s.Steps[0].Label, api.Key("data-set"): dataSet},
-		PlatformImage: r.PlatformImage, PlanConfigMap: s.Name, Journal: r.Journal, Ticket: s.Name, RunVolumeClaim: s.RunVolume,
+		PlatformImage: r.platformImageOf(s.Owner), PlanConfigMap: s.Name, Journal: r.Journal, Ticket: s.Name, RunVolumeClaim: s.RunVolume,
 		Deadline: r.StepDeadline, Binding: s.binding(), Steps: jobSteps, RequiredNodes: s.RequiredNodes,
 	}
 	job, err := r.ensureJob(ctx, spec)
@@ -1454,7 +1469,7 @@ func (r *Runner) seal(ctx context.Context, backup *unstructured.Unstructured, da
 		return err
 	}
 	want, err := SealJob{
-		Namespace: ns, Name: name, Owner: owner(backup), PlatformImage: r.PlatformImage, Broker: r.Broker, DataSet: dataSet, Backup: backup.GetName(),
+		Namespace: ns, Name: name, Owner: owner(backup), PlatformImage: r.platformImageOf(backup), Broker: r.Broker, DataSet: dataSet, Backup: backup.GetName(),
 		Tier: tier, Interval: every, SealConfigMap: name, RunVolumeClaim: runVolumeName(backup), Deadline: r.StepDeadline,
 		Labels:     map[string]string{api.Key("run"): string(backup.GetUID()), api.Key("step"): "seal", "app.kubernetes.io/name": "yoink-seal"},
 		ObjectSets: sets,

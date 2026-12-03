@@ -331,6 +331,7 @@ func (r *Runner) ReconcileRestore(ctx context.Context, restore *unstructured.Uns
 	if c, catalog, status.Procedure, err = r.replacedProcedure(ctx, c, catalog, run); err != nil {
 		return r.restoreError(ctx, restore, status, err)
 	}
+	r.recordStepImage(restore, c, &status)
 	if err := r.checkChain(ctx, restore.GetNamespace(), spec.DataSetRef.Name, spec.RecoveryPointRef.ID, c); err != nil {
 		if transient(err) {
 			return r.restoreError(ctx, restore, status, err)
@@ -481,7 +482,7 @@ func (r *Runner) fetchPoint(ctx context.Context, restore *unstructured.Unstructu
 		return false, err
 	}
 	want, err := FetchJob{
-		Namespace: ns, Name: name, Owner: owner(restore), PlatformImage: r.PlatformImage, Broker: r.Broker,
+		Namespace: ns, Name: name, Owner: owner(restore), PlatformImage: r.platformImageOf(restore), Broker: r.Broker,
 		DataSet: dataSet, Point: point, RunVolumeClaim: runVolumeName(restore), Deadline: r.StepDeadline,
 		Labels: map[string]string{api.Key("run"): string(restore.GetUID()), api.Key("step"): "fetch", "app.kubernetes.io/name": FetchAccount},
 	}.Build()
@@ -701,7 +702,7 @@ func (r *Runner) startService(ctx context.Context, restore *unstructured.Unstruc
 	live, err := pods.Get(ctx, base, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		// the check's addresses are resolved for the Pod that is created, never on a later pass
-		check, checkErr := r.isolationContainer(ctx)
+		check, checkErr := r.isolationContainer(ctx, r.platformImageOf(restore))
 		if checkErr != nil {
 			return false, checkErr
 		}

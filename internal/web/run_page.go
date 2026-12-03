@@ -148,6 +148,9 @@ func (r runView) Why() string {
 		return "Rule " + strconv.Itoa(r.Trigger.Rule.Rule) + " of tier " + strings.ToUpper(r.Trigger.Rule.Tier) + slot
 	case r.Trigger.By == "rule":
 		return "Tier restore-test rule" + slot
+	case r.Trigger.By == "change":
+		hex := strings.TrimPrefix(r.Trigger.Digest, "sha256:")
+		return "Change test of the procedure's content digest " + hex[:min(12, len(hex))]
 	}
 	switch {
 	case r.Trigger.Person != "" && r.Trigger.Reason != "":

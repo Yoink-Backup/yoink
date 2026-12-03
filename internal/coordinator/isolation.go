@@ -65,9 +65,9 @@ type IsolationCheck struct {
 	Result  string `json:"result"`
 }
 
-// isolationContainer is the check's init container: the platform's image and security context, no volume, and the
-// addresses resolved now.
-func (r *Runner) isolationContainer(ctx context.Context) (core.Container, error) {
+// isolationContainer is the check's init container: the platform image the restore's steps run with (platformImageOf),
+// the platform's security context, no volume, and the addresses resolved now.
+func (r *Runner) isolationContainer(ctx context.Context, image string) (core.Container, error) {
 	i := r.Isolation
 	if len(i.Endpoints) == 0 {
 		return core.Container{}, failure.Classed(failure.PlatformError, errors.New("the coordinator knows no endpoint for the target's isolation check"))
@@ -89,7 +89,7 @@ func (r *Runner) isolationContainer(ctx context.Context) (core.Container, error)
 		}
 	}
 	return core.Container{
-		Name: IsolationContainer, Image: r.PlatformImage, Command: []string{"/yoink"}, Args: args,
+		Name: IsolationContainer, Image: image, Command: []string{"/yoink"}, Args: args,
 		SecurityContext: restrictedContainer(), Resources: CheckResources,
 		TerminationMessagePath: core.TerminationMessagePathDefault, TerminationMessagePolicy: core.TerminationMessageReadFile,
 	}, nil

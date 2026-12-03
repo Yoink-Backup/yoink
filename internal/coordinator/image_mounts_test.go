@@ -125,7 +125,7 @@ func TestNoContainerOfThePlatformImageMountsBeneathOneOfItsFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	check, err := (&Runner{PlatformImage: platform, Isolation: testIsolation()}).isolationContainer(t.Context())
+	check, err := (&Runner{Isolation: testIsolation()}).isolationContainer(t.Context(), platform)
 	if err != nil {
 		t.Fatal(err)
 	}

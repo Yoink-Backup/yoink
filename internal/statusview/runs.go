@@ -38,8 +38,8 @@ const EngineProcedure = "procedure"
 // ErrNoProcedureRun says that a Restore names no DataSet and no point: nothing runs it.
 var ErrNoProcedureRun = errors.New("no procedure Restore")
 
-// Trigger is why a run started: a tier's schedule slot (By "schedule"), a tier's restore-test rule ("rule"), or a
-// person's request ("person"), with the slot or the person and their reason when the platform records them. Rule is the
+// Trigger is why a run started: a tier's schedule slot (By "schedule"), a tier's restore-test rule ("rule"), a change
+// test of a procedure's new content digest ("change", with Digest), or a person's request ("person"), with the slot or the person and their reason when the platform records them. Rule is the
 // tier rule a scheduled run records (its tier, cadence and, for a restore test, rule number and selection); nil for a
 // person's run.
 type Trigger struct {
@@ -48,6 +48,7 @@ type Trigger struct {
 	Person string
 	Reason string
 	Rule   *api.RunSchedule
+	Digest string
 }
 
 // RunStep is one step of a run as the platform records it: its phase (Capture, Seal; Fetch, Target, Restore, Verify,
@@ -147,6 +148,7 @@ func BackupRun(o *unstructured.Unstructured, cluster string) (Run, error) {
 		Reason      string           `json:"reason"`
 		Schedule    *api.RunSchedule `json:"schedule"`
 		Stop        *api.RunStop     `json:"stop"`
+		ChangeTest  *api.ChangeTest  `json:"changeTest"`
 	}
 	var st struct {
 		Phase      string       `json:"phase"`
@@ -196,6 +198,9 @@ func BackupRun(o *unstructured.Unstructured, cluster string) (Run, error) {
 			r.Trigger.Slot = &spec.Schedule.Slot
 		}
 	}
+	if spec.ChangeTest != nil {
+		r.Trigger = Trigger{By: "change", Digest: spec.ChangeTest.Digest}
+	}
 	for _, s := range st.Steps {
 		step := RunStep{Index: s.Index, Attempt: s.Attempt, State: s.State, Job: s.Job, Digest: s.Digest, Outputs: s.Outputs, Message: s.Message,
 			Started: s.StartedAt, Finished: s.FinishedAt, Reason: s.Reason, Explanation: explain(s.Reason), Attempts: s.Attempts}
@@ -240,6 +245,9 @@ func (view Restore) Run(cluster string) Run {
 	r.Trigger = Trigger{By: "person", Person: view.RequestedBy, Reason: view.Reason}
 	if view.Schedule != nil {
 		r.Trigger = Trigger{By: "rule", Slot: &view.Schedule.Slot, Rule: view.Schedule}
+	}
+	if view.ChangeTest != nil {
+		r.Trigger = Trigger{By: "change", Digest: view.ChangeTest.Digest}
 	}
 	for _, s := range view.Steps {
 		step := RunStep{Key: s.Name, State: s.State, Message: s.Message, Started: s.Started, Finished: s.Finished,

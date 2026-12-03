@@ -17,32 +17,43 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 )
 
 // LabelChangeTest, "true" on a DataSet, has the coordinator prove each change of its procedure with a restore test:
-// whenever the procedure's content digest (contentdigest) changes, it starts one drill of the DataSet's newest point.
-// LabelChangeTestAttempt on such a drill is its attempt, 1 or 2; AnnotationChangeTestProcedure names the procedure
-// (<kind>/<name>) whose change it proves.
+// whenever the procedure's content digest (contentdigest) changes, it drills the DataSet (ChangeTester).
+// LabelChangeTestAttempt on such a drill, or on the capture before it, is its attempt, 1 or 2;
+// AnnotationChangeTestProcedure names the procedure (<kind>/<name>) whose change it proves.
 var (
 	LabelChangeTest               = api.LabelChangeTest
 	LabelChangeTestAttempt        = api.Key("change-test-attempt")
 	AnnotationChangeTestProcedure = api.Key("change-test-procedure")
 )
 
-// changeTestScheduled is the value of a change test's label <Domain>/scheduled.
+// changeTestScheduled is the value of a change test's label <Domain>/scheduled, on its drills and its captures.
 const changeTestScheduled = "change-test"
 
 // supersededBy is the start of a change test's stop reason when a newer digest of its procedure superseded it.
 const supersededBy = "superseded by digest "
 
-// ChangeTester starts the change tests: one drill per labelled DataSet and content digest of its procedure, under the
-// coordinator's own identity like the tiers' restore tests. Two passes over the same content start nothing again (the
-// drill's name carries the digest); a newer digest stops the drills of an older one that still run, through the normal
-// stop, which ends their steps and releases their copies; a drill that failed with a transient class (failure.Transient)
-// is tried once more. Only DataSets of External points are tested: their restore runs the procedure as it is now, while a
-// Sealed point restores with the procedure it was captured with, which a change does not reach.
+// The stages of a change test, its metrics' label stage: a DataSet of Sealed points is captured, then drilled; one of
+// External points is drilled only.
+const (
+	stageCapture = "capture"
+	stageDrill   = "drill"
+)
+
+// ChangeTester starts the change tests: per labelled DataSet and content digest of its procedure, under the
+// coordinator's own identity like the tiers' restore tests, one drill. A DataSet of External points drills its newest
+// point, whose restore runs the procedure as it is now. A Sealed point restores with the procedure frozen at its capture,
+// which a change does not reach, so a registered DataSet of Sealed points is first captured with the current procedure
+// (a change-test Backup, which waits while another Backup of the DataSet runs) and then the point that capture sealed is
+// drilled, under the capture's name. Two passes over the same content start nothing again (the names carry the digest);
+// a newer digest stops the captures and drills of an older one that still run, through the normal stop, which ends their
+// steps and releases their copies; a capture or drill that failed with a transient class (failure.Transient) is tried
+// once more as <name>-retry, once per change test.
 type ChangeTester struct {
 	Platform dynamic.Interface
 	// Image is the platform image whose program the change tests' steps run with, repository@sha256: the
@@ -56,37 +67,48 @@ type ChangeTester struct {
 	tested, started, finished *metrics.Family
 }
 
-// Register serves the change tests' metrics: yoink_procedure_tested is 1 for each change test with its result
-// (running, succeeded, failed, superseded or stopped); yoink_procedure_test_started_timestamp_seconds and
+// Register serves the change tests' metrics: yoink_procedure_tested is 1 for each stage of a change test with its
+// result (running, succeeded, failed, superseded or stopped); yoink_procedure_test_started_timestamp_seconds and
 // yoink_procedure_test_finished_timestamp_seconds are when it was made and ended. Labels: namespace, data_set,
-// procedure, digest and restore.
+// procedure, digest, restore (the drill's or the capture's name) and stage (capture or drill). A change test passed when
+// its drill succeeded; a failed capture or drill fails it.
 func (c *ChangeTester) Register(reg *metrics.Registry) {
-	c.tested = reg.New("yoink_procedure_tested", "gauge", "1 for each change test of a procedure's content digest, by its result.")
-	c.started = reg.New("yoink_procedure_test_started_timestamp_seconds", "gauge", "When a change test of a procedure's content digest was made.")
-	c.finished = reg.New("yoink_procedure_test_finished_timestamp_seconds", "gauge", "When a change test of a procedure's content digest ended.")
+	c.tested = reg.New("yoink_procedure_tested", "gauge", "1 for each stage of a change test of a procedure's content digest, by its result.")
+	c.started = reg.New("yoink_procedure_test_started_timestamp_seconds", "gauge", "When a stage of a change test of a procedure's content digest was made.")
+	c.finished = reg.New("yoink_procedure_test_finished_timestamp_seconds", "gauge", "When a stage of a change test of a procedure's content digest ended.")
 }
 
-// changeTest is what the tester reads of one of its drills.
+// changeTest is what the tester reads of one of its drills (Restores) or captures (Backups).
 type changeTest struct {
 	obj     *unstructured.Unstructured
+	stage   string
 	dataSet string
 	digest  string
 	phase   string
 	class   string
+	point   string // a capture's sealed point, a drill's point
 	stopped string // the stop's reason, "" without a stop
 	stop    bool
 	ended   time.Time
 }
 
-func readChangeTest(r *unstructured.Unstructured) changeTest {
-	t := changeTest{obj: r}
-	t.dataSet, _, _ = unstructured.NestedString(r.Object, "spec", "dataSetRef", "name")
-	t.digest, _, _ = unstructured.NestedString(r.Object, "spec", "changeTest", "digest")
-	t.phase, _, _ = unstructured.NestedString(r.Object, "status", "phase")
-	if stop, found, _ := unstructured.NestedMap(r.Object, "spec", "stop"); found {
+// readChangeTest reads the fields drills and captures share.
+func readChangeTest(o *unstructured.Unstructured, stage string) changeTest {
+	t := changeTest{obj: o, stage: stage}
+	t.dataSet, _, _ = unstructured.NestedString(o.Object, "spec", "dataSetRef", "name")
+	t.digest, _, _ = unstructured.NestedString(o.Object, "spec", "changeTest", "digest")
+	t.phase, _, _ = unstructured.NestedString(o.Object, "status", "phase")
+	if stop, found, _ := unstructured.NestedMap(o.Object, "spec", "stop"); found {
 		t.stop = true
 		t.stopped, _ = stop["reason"].(string)
 	}
+	return t
+}
+
+// readDrill reads a change test's Restore: its outcome's class and end from the condition Succeeded.
+func readDrill(r *unstructured.Unstructured) changeTest {
+	t := readChangeTest(r, stageDrill)
+	t.point, _, _ = unstructured.NestedString(r.Object, "spec", "recoveryPointRef", "id")
 	var status struct {
 		Conditions []metav1.Condition `json:"conditions"`
 	}
@@ -98,7 +120,31 @@ func readChangeTest(r *unstructured.Unstructured) changeTest {
 	return t
 }
 
-// result is the change test's result as the metric says it.
+// readCapture reads a change test's Backup: the point it sealed, a failed run's class (status.reason) and its end.
+func readCapture(b *unstructured.Unstructured) changeTest {
+	t := readChangeTest(b, stageCapture)
+	var status RunStatus
+	if api.Decode(b.Object, &status, "status") == nil {
+		t.class = status.Reason
+		if status.Point != nil {
+			t.point = status.Point.ID
+		}
+		if status.FinishedAt != nil {
+			t.ended = status.FinishedAt.Time
+		}
+	}
+	return t
+}
+
+// finished says whether the drill or capture ended.
+func (t changeTest) finished() bool {
+	if t.stage == stageCapture {
+		return terminal(t.phase)
+	}
+	return api.RestoreFinished(t.phase)
+}
+
+// result is the stage's result as the metric says it.
 func (t changeTest) result() string {
 	switch {
 	case t.phase == api.Succeeded:
@@ -114,6 +160,29 @@ func (t changeTest) result() string {
 	}
 }
 
+// retryable says whether the stage failed transiently on its first attempt and no <name>-retry exists among the
+// change test's others.
+func (t changeTest) retryable(others ...[]changeTest) bool {
+	if t.phase != api.Failed || !failure.Transient(failure.Class(t.class)) || t.obj.GetLabels()[LabelChangeTestAttempt] != "1" {
+		return false
+	}
+	for _, list := range others {
+		if named(list, t.obj.GetName()+"-retry") {
+			return false
+		}
+	}
+	return true
+}
+
+func named(tests []changeTest, name string) bool {
+	for _, t := range tests {
+		if t.obj.GetName() == name {
+			return true
+		}
+	}
+	return false
+}
+
 // Pass starts the change tests the labelled DataSets' current digests need, stops superseded ones, retries a transient
 // failure once and serves the metrics.
 func (c *ChangeTester) Pass(ctx context.Context) error {
@@ -125,75 +194,140 @@ func (c *ChangeTester) Pass(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("list change tests: %w", err)
 	}
-	byDataSet := map[string][]changeTest{}
+	backups, err := c.Platform.Resource(Backups).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("list Backups: %w", err)
+	}
+	var tests []changeTest
 	for i := range restores.Items {
-		t := readChangeTest(&restores.Items[i])
-		key := restores.Items[i].GetNamespace() + "/" + t.dataSet
+		tests = append(tests, readDrill(&restores.Items[i]))
+	}
+	active := map[string]string{} // a Backup of each DataSet that runs, as the scheduler keeps it
+	for i := range backups.Items {
+		b := &backups.Items[i]
+		if b.GetLabels()[api.Key("scheduled")] == changeTestScheduled {
+			tests = append(tests, readCapture(b))
+		}
+		dataSet, _, _ := unstructured.NestedString(b.Object, "spec", "dataSetRef", "name")
+		if phase, _, _ := unstructured.NestedString(b.Object, "status", "phase"); !terminal(phase) {
+			active[b.GetNamespace()+"/"+dataSet] = b.GetName()
+		}
+	}
+	byDataSet := map[string][]changeTest{}
+	for _, t := range tests {
+		key := t.obj.GetNamespace() + "/" + t.dataSet
 		byDataSet[key] = append(byDataSet[key], t)
 	}
 	var errs []error
 	for i := range sets.Items {
-		errs = append(errs, c.dataSet(ctx, &sets.Items[i], byDataSet[sets.Items[i].GetNamespace()+"/"+sets.Items[i].GetName()]))
+		key := sets.Items[i].GetNamespace() + "/" + sets.Items[i].GetName()
+		errs = append(errs, c.dataSet(ctx, &sets.Items[i], byDataSet[key], active[key]))
 	}
-	c.serve(restores.Items)
+	c.serve(tests)
 	return errors.Join(errs...)
 }
 
-// dataSet starts, stops and retries one labelled DataSet's change tests.
-func (c *ChangeTester) dataSet(ctx context.Context, ds *unstructured.Unstructured, tests []changeTest) error {
-	if points, _, _ := unstructured.NestedString(ds.Object, "spec", "points"); points != api.PointsExternal {
-		c.warn(ds, "change tests run on DataSets of External points only")
-		return nil
+// dataSet starts, stops and retries one labelled DataSet's change tests; active is a Backup of it that runs, if any.
+func (c *ChangeTester) dataSet(ctx context.Context, ds *unstructured.Unstructured, tests []changeTest, active string) error {
+	external := false
+	if points, _, _ := unstructured.NestedString(ds.Object, "spec", "points"); points == api.PointsExternal {
+		external = true
 	}
-	point, _, _ := unstructured.NestedString(ds.Object, "status", "external", "newestPoint")
-	policyName := ds.GetLabels()[LabelExternalPolicy]
-	if point == "" || policyName == "" {
-		return nil
+	var kind, name, point string
+	if external {
+		point, _, _ = unstructured.NestedString(ds.Object, "status", "external", "newestPoint")
+		policyName := ds.GetLabels()[LabelExternalPolicy]
+		if point == "" || policyName == "" {
+			return nil
+		}
+		policy, err := c.Platform.Resource(Policies).Get(ctx, policyName, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		kind, _, _ = unstructured.NestedString(policy.Object, "spec", "procedureRef", "kind")
+		name, _, _ = unstructured.NestedString(policy.Object, "spec", "procedureRef", "name")
+	} else {
+		// Sealed points: only a registered DataSet is captured, with the procedure it binds
+		state, _, _ := unstructured.NestedString(ds.Object, "status", "enrollment", "state")
+		kind, _, _ = unstructured.NestedString(ds.Object, "spec", "procedureRef", "kind")
+		name, _, _ = unstructured.NestedString(ds.Object, "spec", "procedureRef", "name")
+		if state != "Registered" || name == "" {
+			return nil
+		}
 	}
-	policy, err := c.Platform.Resource(Policies).Get(ctx, policyName, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	kind, _, _ := unstructured.NestedString(policy.Object, "spec", "procedureRef", "kind")
-	name, _, _ := unstructured.NestedString(policy.Object, "spec", "procedureRef", "name")
 	digest, err := LiveContentDigest(ctx, c.Platform, kind, ds.GetNamespace(), name, c.Image)
 	if err != nil {
 		c.warn(ds, "no content digest: "+err.Error())
 		return nil
 	}
+	procedure := kind + "/" + name
 	var errs []error
-	current := false
+	var drills, captures []changeTest
 	for _, t := range tests {
-		if t.digest == digest {
-			current = true
-			continue
-		}
-		if !t.stop && !api.RestoreFinished(t.phase) {
-			errs = append(errs, c.stop(ctx, t.obj, supersededBy+digest))
+		switch {
+		case t.digest != digest:
+			if !t.stop && !t.finished() {
+				errs = append(errs, c.stop(ctx, t, supersededBy+digest))
+			}
+		case t.stage == stageCapture:
+			captures = append(captures, t)
+		default:
+			drills = append(drills, t)
 		}
 	}
-	if !current {
-		errs = append(errs, c.create(ctx, ds, changeTestName(ds.GetName(), digest), kind+"/"+name, digest, point, 1))
+	if external {
+		if len(drills) == 0 {
+			errs = append(errs, c.drill(ctx, ds, changeTestName(ds.GetName(), digest), procedure, digest, point, 1))
+		}
+	} else {
+		errs = append(errs, c.sealed(ctx, ds, drills, captures, active, procedure, digest))
 	}
-	for _, t := range tests {
-		if t.digest == digest && t.phase == api.Failed && failure.Transient(failure.Class(t.class)) && t.obj.GetLabels()[LabelChangeTestAttempt] == "1" &&
-			!retried(tests, t.obj.GetName()) {
-			errs = append(errs, c.create(ctx, ds, t.obj.GetName()+"-retry", kind+"/"+name, digest, point, 2))
+	for _, t := range drills {
+		if t.retryable(drills, captures) {
+			// a Sealed drill retries the point its capture sealed, an External one the newest point
+			retryPoint := t.point
+			if external {
+				retryPoint = point
+			}
+			errs = append(errs, c.drill(ctx, ds, t.obj.GetName()+"-retry", procedure, digest, retryPoint, 2))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func retried(tests []changeTest, name string) bool {
-	for _, t := range tests {
-		if t.obj.GetName() == name+"-retry" {
-			return true
+// sealed captures a DataSet of Sealed points for the current digest when nothing of it exists yet, retries a capture
+// that failed transiently and drills the point each capture of the digest sealed, under the capture's name and attempt.
+// A capture waits while active, another Backup of the DataSet, runs.
+func (c *ChangeTester) sealed(ctx context.Context, ds *unstructured.Unstructured, drills, captures []changeTest, active, procedure, digest string) error {
+	var errs []error
+	capture := func(name string, attempt int) {
+		if active != "" {
+			if c.Log != nil {
+				c.Log.Info("change test: the capture "+name+" waits for Backup "+active+" of the DataSet", "namespace", ds.GetNamespace(), "data_set", ds.GetName())
+			}
+			return
+		}
+		errs = append(errs, c.capture(ctx, ds, name, procedure, digest, attempt))
+	}
+	if len(captures) == 0 && len(drills) == 0 {
+		capture(changeTestName(ds.GetName(), digest), 1)
+	}
+	for _, t := range captures {
+		attempt := 1
+		if t.obj.GetLabels()[LabelChangeTestAttempt] == "2" {
+			attempt = 2
+		}
+		switch {
+		case t.phase == api.Succeeded && t.point != "" && !named(drills, t.obj.GetName()):
+			errs = append(errs, c.drill(ctx, ds, t.obj.GetName(), procedure, digest, t.point, attempt))
+		case t.retryable(captures, drills):
+			capture(t.obj.GetName()+"-retry", 2)
 		}
 	}
-	return false
+	return errors.Join(errs...)
 }
 
 // changeTestName is a DataSet's change test of one digest: the DataSet's name and the digest's first 40 bits.
@@ -205,19 +339,34 @@ func changeTestName(dataSet, digest string) string {
 	return dataSet + suffix
 }
 
-func (c *ChangeTester) create(ctx context.Context, ds *unstructured.Unstructured, name, procedure, digest, point string, attempt int) error {
-	restore := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": Restores.GroupVersion().String(), "kind": "Restore",
+// drill creates a change test's drill Restore of one point.
+func (c *ChangeTester) drill(ctx context.Context, ds *unstructured.Unstructured, name, procedure, digest, point string, attempt int) error {
+	return c.create(ctx, ds, Restores, "Restore", name, procedure, attempt, map[string]any{
+		"mode": api.ModeDrill, "dataSetRef": map[string]any{"name": ds.GetName()}, "recoveryPointRef": map[string]any{"id": point},
+		"changeTest": map[string]any{"digest": digest, "stepImage": c.Image},
+	})
+}
+
+// capture creates a change test's capture Backup.
+func (c *ChangeTester) capture(ctx context.Context, ds *unstructured.Unstructured, name, procedure, digest string, attempt int) error {
+	return c.create(ctx, ds, Backups, "Backup", name, procedure, attempt, map[string]any{
+		"dataSetRef": map[string]any{"name": ds.GetName()}, "trigger": changeTestScheduled,
+		"changeTest": map[string]any{"digest": digest, "stepImage": c.Image},
+	})
+}
+
+func (c *ChangeTester) create(ctx context.Context, ds *unstructured.Unstructured, resource schema.GroupVersionResource, kind, name, procedure string, attempt int, spec map[string]any) error {
+	run := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": resource.GroupVersion().String(), "kind": kind,
 		"metadata": map[string]any{
 			"namespace": ds.GetNamespace(), "name": name,
 			"labels":          map[string]any{api.Key("scheduled"): changeTestScheduled, LabelChangeTestAttempt: fmt.Sprint(attempt)},
 			"annotations":     map[string]any{AnnotationChangeTestProcedure: procedure},
 			"ownerReferences": dataSetOwner(ds),
 		},
-		"spec": map[string]any{"mode": api.ModeDrill, "dataSetRef": map[string]any{"name": ds.GetName()}, "recoveryPointRef": map[string]any{"id": point},
-			"changeTest": map[string]any{"digest": digest, "stepImage": c.Image}},
+		"spec": spec,
 	}}
-	_, err := c.Platform.Resource(Restores).Namespace(ds.GetNamespace()).Create(ctx, restore, metav1.CreateOptions{})
+	_, err := c.Platform.Resource(resource).Namespace(ds.GetNamespace()).Create(ctx, run, metav1.CreateOptions{})
 	switch {
 	case err == nil || apierrors.IsAlreadyExists(err):
 		return nil
@@ -229,10 +378,14 @@ func (c *ChangeTester) create(ctx context.Context, ds *unstructured.Unstructured
 	}
 }
 
-// stop adds the coordinator's stop to a change test that still runs.
-func (c *ChangeTester) stop(ctx context.Context, r *unstructured.Unstructured, reason string) error {
+// stop adds the coordinator's stop to a change test's drill or capture that still runs.
+func (c *ChangeTester) stop(ctx context.Context, t changeTest, reason string) error {
+	resource := Restores
+	if t.stage == stageCapture {
+		resource = Backups
+	}
 	patch := fmt.Appendf(nil, `{"spec":{"stop":{"requestedBy":%q,"reason":%q}}}`, c.Identity, reason)
-	_, err := c.Platform.Resource(Restores).Namespace(r.GetNamespace()).Patch(ctx, r.GetName(), types.MergePatchType, patch, metav1.PatchOptions{})
+	_, err := c.Platform.Resource(resource).Namespace(t.obj.GetNamespace()).Patch(ctx, t.obj.GetName(), types.MergePatchType, patch, metav1.PatchOptions{})
 	if apierrors.IsNotFound(err) {
 		return nil
 	}
@@ -245,21 +398,21 @@ func (c *ChangeTester) warn(ds *unstructured.Unstructured, message string) {
 	}
 }
 
-// serve replaces the metrics with the change tests the pass found.
-func (c *ChangeTester) serve(restores []unstructured.Unstructured) {
+// serve replaces the metrics with the change tests' drills and captures the pass found.
+func (c *ChangeTester) serve(tests []changeTest) {
 	if c.tested == nil {
 		return
 	}
 	tested, testedLabels := map[string]float64{}, map[string]map[string]string{}
 	started, startedLabels := map[string]float64{}, map[string]map[string]string{}
 	finished, finishedLabels := map[string]float64{}, map[string]map[string]string{}
-	for i := range restores {
-		t := readChangeTest(&restores[i])
-		_, procedure, _ := strings.Cut(restores[i].GetAnnotations()[AnnotationChangeTestProcedure], "/")
-		labels := map[string]string{"namespace": restores[i].GetNamespace(), "data_set": t.dataSet, "procedure": procedure, "digest": t.digest, "restore": restores[i].GetName()}
-		key := restores[i].GetNamespace() + "/" + restores[i].GetName()
-		started[key], startedLabels[key] = float64(restores[i].GetCreationTimestamp().Unix()), labels
-		if !t.ended.IsZero() && api.RestoreFinished(t.phase) {
+	for _, t := range tests {
+		_, procedure, _ := strings.Cut(t.obj.GetAnnotations()[AnnotationChangeTestProcedure], "/")
+		labels := map[string]string{"namespace": t.obj.GetNamespace(), "data_set": t.dataSet, "procedure": procedure, "digest": t.digest,
+			"restore": t.obj.GetName(), "stage": t.stage}
+		key := t.obj.GetNamespace() + "/" + t.obj.GetName() + "/" + t.stage
+		started[key], startedLabels[key] = float64(t.obj.GetCreationTimestamp().Unix()), labels
+		if !t.ended.IsZero() && t.finished() {
 			finished[key], finishedLabels[key] = float64(t.ended.Unix()), labels
 		}
 		withResult := map[string]string{"result": t.result()}
