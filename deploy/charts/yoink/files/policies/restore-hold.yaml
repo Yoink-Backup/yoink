@@ -11,9 +11,9 @@
 #                    <namespace>/<data set>/<Kind>/<name>: the Deployments and StatefulSets that serve a store a Restore
 #                    into writes into, admitted with their ReplicaSets and Pods
 # It matches by the authenticated requester and the Pod's ServiceAccount, and admits a store server only when both
-# halves agree: the hold lists it, and it carries the label yoink-backup.org/store-server naming its data set (a
-# ReplicaSet by the Deployment that owns it, a Pod by its StatefulSet or its ReplicaSet's Deployment, each labelled
-# too). A workload no DataSet declares, or a declared one without the label, stays held. Deletes stay allowed.
+# halves agree: the hold lists it, and its pod template carries the label yoink-backup.org/store-server naming its data
+# set (a ReplicaSet by the Deployment that owns it, a Pod by its StatefulSet or its ReplicaSet's Deployment and its own
+# label). A workload no DataSet declares, or a declared one without the label, stays held. Deletes stay allowed.
 # Release the hold by removing a namespace from namespaces (or the parameter object), then sync the held apps again.
 # This file has no templating, so a hosting that runs its own chart applies it unchanged.
 apiVersion: admissionregistration.k8s.io/v1
@@ -44,10 +44,15 @@ spec:
       expression: >-
         has(params.data) && 'storeServers' in params.data
           ? params.data.storeServers.split(',').map(n, n.trim()).filter(n, n != '') : []
+    # the store-server label of a workload's pod template, or of a Pod itself: what every chart lets its user set
+    - name: storeLabels
+      expression: >-
+        request.kind.kind == 'Pod' ? (has(object.metadata.labels) ? object.metadata.labels : {}) :
+        has(object.spec.template) && has(object.spec.template.metadata) && has(object.spec.template.metadata.labels)
+          ? object.spec.template.metadata.labels : {}
     - name: storeLabel
       expression: >-
-        has(object.metadata.labels) && 'yoink-backup.org/store-server' in object.metadata.labels
-          ? object.metadata.labels['yoink-backup.org/store-server'] : ''
+        'yoink-backup.org/store-server' in variables.storeLabels ? variables.storeLabels['yoink-backup.org/store-server'] : ''
     # the workload whose store server this object is: itself, the Deployment of a ReplicaSet, the StatefulSet or the
     # Deployment (its ReplicaSet's name without the hash) of a Pod; empty for any other owner
     - name: controllers
