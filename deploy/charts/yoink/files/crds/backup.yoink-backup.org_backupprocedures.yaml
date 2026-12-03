@@ -47,7 +47,8 @@ spec:
                       namespace for external points with the policy's list credential, read the copy by $(copy.id), and may name
                       $(copy.name) and the policy's $(source.<name>); they see no point, store or run secret. The coordinator runs it
                       every 10 seconds while the listing or an earlier reading has shown the copy exposed or could not tell, and
-                      right after a restore step that restricts the copy (restricts). externalPoints.copies.access reads its files.
+                      right after the restore step whose output first shows the copy restricted (restricts).
+                      externalPoints.copies.access reads its files.
                     items:
                       description: 'ProcedureAccessStep is one step of the access
                         action: a command of the tool''s own image that reads the
@@ -2076,10 +2077,12 @@ spec:
                               <= 0)))'
                         restricts:
                           description: |-
-                            For a procedure of External points with an access action: the step restricts the copy's access list to the
-                            policy's allowed addresses. Once it succeeded, the restore holds for 30 seconds before its next step, and the
-                            coordinator reads the copy with the access action meanwhile, while the copy is still stable at its maker's; the
-                            restore goes on after the hold whatever that reading shows.
+                            For a procedure of External points with an access action: the step whose output first shows the copy restricted,
+                            its access list within the policy's allowed addresses: it writes the file externalPoints.copy.state.restricted
+                            reads, such as the read of the access list right after the step that sets it. Once it succeeded, the restore holds
+                            for 30 seconds before its next step, and the coordinator reads the copy with the access action meanwhile, while
+                            the copy is still stable at its maker's; the restore goes on after the hold whatever that reading shows. The
+                            steps count the copy exposed until a step's file shows it restricted, so a hold before that step would count too.
                           type: boolean
                         runtimeRef:
                           properties:
@@ -3458,6 +3461,15 @@ spec:
                 || self.actions.access.exists(s, s.stdout.file == ''/work/'' + self.externalPoints.copies.access.restricted.from))
                 && self.actions.access.map(s, has(s.env) ? s.exec + s.env.map(k, s.env[k])
                 : s.exec).all(values, values.all(v, !v.contains(''$(run.'') && !v.contains(''$(point.'')))))'
+            - message: 'A restore step with restricts is the step whose output first
+                shows the copy restricted: it writes the file externalPoints.copy.state.restricted
+                reads, so the restore holds right after the evidence.'
+              rule: '!has(self.actions.restore) || self.actions.restore.all(s, !has(s.restricts)
+                || !s.restricts || (has(self.externalPoints) && has(self.externalPoints.copy)
+                && has(self.externalPoints.copy.state) && has(self.externalPoints.copy.state.restricted)
+                && has(s.stdout) && has(s.stdout.file) && s.stdout.file == ''/work/''
+                + (has(self.externalPoints.copy.state.restricted.from) ? self.externalPoints.copy.state.restricted.from
+                : self.externalPoints.copy.state.from)))'
             - message: A restore step that restricts the copy (restricts) needs the
                 access action, with which the coordinator reads the copy right after
                 it.
