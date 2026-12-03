@@ -1,0 +1,1 @@
+- On narrow screens, recovery point lists show captured and stored sizes side by side and give copy locations, lock dates and run links the full card width.

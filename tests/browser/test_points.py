@@ -86,6 +86,25 @@ def test_recovery_points_list_every_point_and_the_ones_of_data_sets_that_no_long
     expect(page.locator("#gone")).to_have_count(0)
 
 
+@pytest.mark.parametrize("path", [PAYMENTS + "?tab=points", "/points?cluster=east&namespace=shop&dataset=payments"])
+def test_phone_point_cards_compare_sizes_and_use_the_row_for_copies(page: Page, path: str) -> None:
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(path)
+    row = page.locator(".points-table tbody tr").first
+    captured = row.locator("td[data-label=Captured]").bounding_box()
+    stored = row.locator("td[data-label=Stored]").bounding_box()
+    copies = row.locator("ul.copies").bounding_box()
+    assert captured is not None
+    assert stored is not None
+    assert copies is not None
+    assert abs(captured["y"] - stored["y"]) <= 1
+    assert stored["x"] >= captured["x"] + captured["width"]
+    assert abs(copies["x"] - captured["x"]) <= 1
+    assert copies["width"] >= stored["x"] + stored["width"] - captured["x"] - 1
+    expect(row.get_by_text("region-b", exact=False).first).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+
+
 def test_a_points_page_says_what_it_holds_where_it_lies_and_how_it_was_made(page: Page, console: Console) -> None:
     point = spec(console, "payments.20261127t080130z")
     page.goto(NEWEST)

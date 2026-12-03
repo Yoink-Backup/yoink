@@ -423,6 +423,10 @@ button[value="test"], button[value="request-point-beside"] { background: var(--s
   .records .record-row.fail, .records .record-row.warn { box-shadow: inset 3px 0 var(--c); }
   .records .record-row.fail > th, .records .record-row.warn > th { box-shadow: none; }
   .records .record-row > td::before { content: attr(data-label); position: absolute; left: 0; top: .35rem; width: 9rem; font-size: .75rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .points-table .record-row { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: .75rem; }
+  .points-table .record-row > * { grid-column: 1 / -1; padding-left: 0; overflow-wrap: anywhere; }
+  .points-table .record-row > :is([data-label="Captured"], [data-label="Stored"]) { grid-column: auto; }
+  .points-table .record-row > td::before { position: static; display: block; width: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
   .badge.run::before { animation: none; border-style: dotted; border-right-color: currentColor; }
