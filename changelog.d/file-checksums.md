@@ -1,0 +1,1 @@
+- Recovery point file lists show paths, sizes and available downloads first. Select “Show SHA-256 checksums” to see the full digest alongside every file.
