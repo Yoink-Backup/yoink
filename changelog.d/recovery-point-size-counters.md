@@ -1,0 +1,1 @@
+- Recovery points count the full range of recorded byte sizes and cap overflowing totals, so large points keep their captured data size and their copies report consistent stored and unique sizes.

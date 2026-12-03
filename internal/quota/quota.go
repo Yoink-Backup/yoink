@@ -18,7 +18,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // The levels of a quota, from the widest scope to the narrowest.
@@ -134,8 +134,8 @@ func boolRank(b bool) int {
 }
 
 func (s *Scope) addUsage(u Usage) {
-	s.UsedBytes = api.AddBytes(s.UsedBytes, u.StoredBytes)
-	s.ProjectedBytes = api.AddBytes(s.ProjectedBytes, u.ProjectedBytes)
+	s.UsedBytes = store.AddBytes(s.UsedBytes, u.StoredBytes)
+	s.ProjectedBytes = store.AddBytes(s.ProjectedBytes, u.ProjectedBytes)
 	s.DataSets++
 }
 

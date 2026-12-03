@@ -11,6 +11,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/statusview"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // staleSizes is how old a measurement may be before the console says that the sizes are not current: the age from
@@ -110,8 +111,8 @@ type storageBytes struct {
 }
 
 func (b *storageBytes) add(stored, projected int64) {
-	b.stored = api.AddBytes(b.stored, stored)
-	b.projected = api.AddBytes(b.projected, projected)
+	b.stored = store.AddBytes(b.stored, stored)
+	b.projected = store.AddBytes(b.projected, projected)
 }
 
 // storagePlace identifies a repository and distinguishes observed storage from quota-bearing storage.
@@ -178,7 +179,7 @@ func addPlaces(totals map[storagePlace]storageBytes, locations []statusview.Stor
 		t.add(l.StoredBytes, l.ProjectedBytes)
 		totals[p] = t
 		if p.site.external {
-			external = api.AddBytes(external, l.StoredBytes)
+			external = store.AddBytes(external, l.StoredBytes)
 		}
 	}
 	return external
@@ -335,7 +336,7 @@ func storageSummary(records dataSetRecords, namespace string) []clusterStorage {
 		}
 		c.DataSets++
 		c.bytes.add(s.StoredBytes, s.ProjectedBytes)
-		c.external = api.AddBytes(c.external, addPlaces(c.places, s.Locations))
+		c.external = store.AddBytes(c.external, addPlaces(c.places, s.Locations))
 		if s.Measured != nil && (c.Oldest == nil || s.Measured.Before(c.Oldest)) {
 			c.Oldest = s.Measured
 		}

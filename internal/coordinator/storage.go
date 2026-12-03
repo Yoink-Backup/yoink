@@ -18,6 +18,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/metrics"
 	"github.com/Yoink-Backup/yoink/internal/quota"
+	"github.com/Yoink-Backup/yoink/internal/store"
 
 	core "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -244,8 +245,8 @@ func (s *Storage) Pass(ctx context.Context) error {
 			for _, size := range locations[location].Sizes {
 				st.Locations = append(st.Locations, storageLocation{Name: location, Repository: size.Repository, Class: ClassSealed,
 					StoredBytes: size.StoredBytes, LogicalBytes: size.LogicalBytes, ProjectedBytes: size.ProjectedBytes, Measured: stamp(size.Measured)})
-				st.StoredBytes = api.AddBytes(st.StoredBytes, size.StoredBytes)
-				st.ProjectedBytes = api.AddBytes(st.ProjectedBytes, size.ProjectedBytes)
+				st.StoredBytes = store.AddBytes(st.StoredBytes, size.StoredBytes)
+				st.ProjectedBytes = store.AddBytes(st.ProjectedBytes, size.ProjectedBytes)
 				st.LogicalBytes = max(st.LogicalBytes, size.LogicalBytes)
 				if measured.IsZero() || size.Measured.Before(measured) {
 					measured = size.Measured

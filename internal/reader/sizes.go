@@ -37,7 +37,7 @@ func measure(objects []store.Object, window time.Duration, now time.Time) map[st
 			continue
 		}
 		s := out[ds]
-		s.stored = api.AddBytes(s.stored, o.Size)
+		s.stored = store.AddBytes(s.stored, o.Size)
 		if s.oldest.IsZero() || o.LastModified.Before(s.oldest) {
 			s.oldest = o.LastModified
 		}
@@ -50,9 +50,9 @@ func measure(objects []store.Object, window time.Duration, now time.Time) map[st
 		}
 		s := out[ds]
 		if at := o.LastModified; !at.Before(s.oldest.Add(settle)) {
-			s.later = api.AddBytes(s.later, o.Size)
+			s.later = store.AddBytes(s.later, o.Size)
 			if at.After(now.Add(-window)) {
-				s.recent = api.AddBytes(s.recent, o.Size)
+				s.recent = store.AddBytes(s.recent, o.Size)
 			}
 			out[ds] = s
 		}
