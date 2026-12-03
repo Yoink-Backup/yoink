@@ -1,9 +1,7 @@
 package coordinator
 
 import (
-	"bytes"
 	"cmp"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -62,6 +60,8 @@ const (
 	listReportContainer = "report"
 	// listingKey is a listing ConfigMap's key: the points as JSON, gzip-compressed.
 	listingKey = "points.json.gz"
+	// removalTotalsKey holds the absolute counts to record with a changed listing, including on retry.
+	removalTotalsKey = "removed-early.json.gz"
 	// maxListReport bounds the report the coordinator reads from a list Job's log.
 	maxListReport = 64 << 20
 	// listJobTTL is how long a finished list Job stays, for a person to read its steps' logs.
@@ -192,7 +192,8 @@ func (l *Lister) serve(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("list DataSets: %w", err)
 	}
-	info, disabled := map[string]float64{}, map[string]float64{}
+	info, disabled, removed := map[string]float64{}, map[string]float64{}, map[string]float64{}
+	removedLabels := map[string]map[string]string{}
 	infoLabels, disabledLabels := map[string]map[string]string{}, map[string]map[string]string{}
 	for i := range sets.Items {
 		ds := &sets.Items[i]
@@ -213,8 +214,9 @@ func (l *Lister) serve(ctx context.Context) error {
 				disabled[name] = 1
 			}
 		}
-		l.removed.Add(map[string]string{"dataset": name}, 0)
+		removed[name], removedLabels[name] = float64(st.RemovedEarly), map[string]string{"dataset": name}
 	}
+	l.removed.Replace(removed, removedLabels)
 	l.info.Replace(info, infoLabels)
 	l.disabled.Replace(disabled, disabledLabels)
 	return l.copies(ctx, sets.Items)
@@ -873,22 +875,17 @@ func cadence(d time.Duration) string {
 // apply records a listing: each of the policy's DataSets' status.external from the points of its resource, the
 // listing itself in the policy's ConfigMap, and the policy's status.
 func (l *Lister) apply(ctx context.Context, policy *unstructured.Unstructured, listing externalpoints.Listing, at time.Time) error {
-	previous, err := l.keep(ctx, policy.GetName(), listing)
+	sets, err := l.dataSets(ctx, policy.GetName())
 	if err != nil {
 		return err
 	}
-	removed := map[string]int64{}
-	for _, p := range externalpoints.RemovedEarly(previous, listing.Points, at) {
-		removed[p.Resource]++
-	}
-	sets, err := l.dataSets(ctx, policy.GetName())
+	totals, err := l.keep(ctx, policy.GetName(), listing, sets, at)
 	if err != nil {
 		return err
 	}
 	var errs []error
 	for i := range sets {
 		ds := &sets[i]
-		name := ds.GetNamespace() + "/" + ds.GetName()
 		id := ds.GetAnnotations()[AnnotationExternalResource]
 		before := externalOf(ds)
 		if id == "" {
@@ -898,14 +895,11 @@ func (l *Lister) apply(ctx context.Context, policy *unstructured.Unstructured, l
 		}
 		s := listing.Summarize(id)
 		now := externalStatus{LastListed: stamp(at), Newest: stamp(s.Newest), NewestPoint: s.NewestID, Oldest: stamp(s.Oldest), Points: int64(s.Points), StoredBytes: s.StoredBytes,
-			RemovedEarly: before.RemovedEarly + removed[id], Resource: &externalResource{ID: id, Location: s.Location}}
+			RemovedEarly: max(before.RemovedEarly, totals[removalKey(ds)]), Resource: &externalResource{ID: id, Location: s.Location}}
 		if sch := s.Schedule; sch != nil {
 			now.Schedule = &externalSchedule{Disabled: sch.Disabled, Every: cadence(sch.Every), Retention: cadence(sch.Retention)}
 		}
 		errs = append(errs, recordExternal(ctx, l.Platform, ds, now))
-		if l.removed != nil && removed[id] > 0 {
-			l.removed.Add(map[string]string{"dataset": name}, float64(removed[id]))
-		}
 	}
 	if l.up != nil {
 		l.up.Set(map[string]string{"source": policy.GetName()}, 1)
@@ -981,9 +975,15 @@ func listingName(policy string) string {
 	return fmt.Sprintf("yoink-external-points-%x", sha256.Sum256([]byte(policy)))[:42]
 }
 
-// keep stores a listing's points as the policy's ConfigMap in the journal, rewritten only when the set of points
-// changed, and returns the points it held before; nil for a policy's first listing.
-func (l *Lister) keep(ctx context.Context, policy string, listing externalpoints.Listing) ([]externalpoints.Point, error) {
+// removalKey ties a removal count to the enrolled DataSet and its resource. Recreating the DataSet or
+// rebinding its store must not apply another enrollment's pending count.
+func removalKey(ds *unstructured.Unstructured) string {
+	return ds.GetNamespace() + "/" + ds.GetName() + "/" + string(ds.GetUID()) + "/" + ds.GetAnnotations()[AnnotationExternalResource]
+}
+
+// keep publishes the points and their resulting removal totals in one journal write. Replaying a listing
+// returns the same targets, even if only some of its DataSet status writes succeeded on the first attempt.
+func (l *Lister) keep(ctx context.Context, policy string, listing externalpoints.Listing, sets []unstructured.Unstructured, at time.Time) (map[string]int64, error) {
 	points := slices.Clone(listing.Points)
 	slices.SortFunc(points, func(a, b externalpoints.Point) int { return cmp.Compare(a.ID, b.ID) })
 	if points == nil {
@@ -995,42 +995,61 @@ func (l *Lister) keep(ctx context.Context, policy string, listing externalpoints
 	}
 	sum := digest(raw)
 	maps := l.Kube.CoreV1().ConfigMaps(l.Journal)
-	var packed bytes.Buffer
-	zw := gzip.NewWriter(&packed)
-	if _, err := zw.Write(raw); err != nil {
-		return nil, err
-	}
-	if err := zw.Close(); err != nil {
-		return nil, err
-	}
 	cm, err := maps.Get(ctx, listingName(policy), metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		_, err = maps.Create(ctx, &core.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{Namespace: l.Journal, Name: listingName(policy), Labels: map[string]string{LabelExternalPolicy: policy},
-				Annotations: map[string]string{annotationListingDigest: sum}},
-			BinaryData: map[string][]byte{listingKey: packed.Bytes()},
-		}, metav1.CreateOptions{})
+	first := apierrors.IsNotFound(err)
+	if err != nil && !first {
 		return nil, err
 	}
-	if err != nil {
-		return nil, err
+	if first {
+		cm = &core.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: l.Journal, Name: listingName(policy), Labels: map[string]string{LabelExternalPolicy: policy}}}
+	} else if cm.Annotations[annotationListingDigest] == sum {
+		var totals map[string]int64
+		if err := unpackJSON(cm.BinaryData[removalTotalsKey], &totals); err != nil {
+			return nil, fmt.Errorf("read early removal counts: %w", err)
+		}
+		return totals, nil
 	}
 	var previous []externalpoints.Point
-	if zr, err := gzip.NewReader(bytes.NewReader(cm.BinaryData[listingKey])); err == nil {
-		// a listing that cannot be read back tells nothing of what was removed, and the new one replaces it
-		_ = json.NewDecoder(zr).Decode(&previous)
+	if err := unpackJSON(cm.BinaryData[listingKey], &previous); err != nil {
+		previous = nil // a listing that cannot be read back tells nothing of what was removed
 	}
-	if cm.Annotations[annotationListingDigest] == sum {
-		return previous, nil
+	removed := map[string]int64{}
+	for _, p := range externalpoints.RemovedEarly(previous, points, at) {
+		removed[p.Resource]++
+	}
+	totals := map[string]int64{}
+	for i := range sets {
+		ds := &sets[i]
+		if n := removed[ds.GetAnnotations()[AnnotationExternalResource]]; n > 0 {
+			totals[removalKey(ds)] = externalOf(ds).RemovedEarly + n
+		}
+	}
+	packed, err := packJSON(raw)
+	if err != nil {
+		return nil, err
 	}
 	copy := cm.DeepCopy()
 	if copy.Annotations == nil {
 		copy.Annotations = map[string]string{}
 	}
 	copy.Annotations[annotationListingDigest] = sum
-	copy.BinaryData = map[string][]byte{listingKey: packed.Bytes()}
-	_, err = maps.Update(ctx, copy, metav1.UpdateOptions{})
-	return previous, err
+	copy.BinaryData = map[string][]byte{listingKey: packed}
+	if len(totals) > 0 {
+		raw, err := json.Marshal(totals)
+		if err != nil {
+			return nil, err
+		}
+		copy.BinaryData[removalTotalsKey], err = packJSON(raw)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if first {
+		_, err = maps.Create(ctx, copy, metav1.CreateOptions{})
+	} else {
+		_, err = maps.Update(ctx, copy, metav1.UpdateOptions{})
+	}
+	return totals, err
 }
 
 // Register registers the listings' families: whether each policy's newest listing succeeded, when the last one did,

@@ -1,0 +1,1 @@
+- If recording an external listing succeeds for only some data sets, retrying it now records each early removal once for every affected data set.

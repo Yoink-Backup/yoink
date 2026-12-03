@@ -1,8 +1,6 @@
 package coordinator
 
 import (
-	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -94,15 +92,9 @@ func RestoreRecords(ctx context.Context, kube kubernetes.Interface, journal, nam
 }
 
 func unpackRecords(raw []byte) ([]RestoreRecord, error) {
-	if len(raw) == 0 {
-		return nil, nil
-	}
-	zr, err := gzip.NewReader(bytes.NewReader(raw))
-	if err != nil {
-		return nil, err
-	}
 	var records []RestoreRecord
-	return records, json.NewDecoder(zr).Decode(&records)
+	err := unpackJSON(raw, &records)
+	return records, err
 }
 
 func packRecords(records []RestoreRecord) ([]byte, error) {
@@ -110,15 +102,7 @@ func packRecords(records []RestoreRecord) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	var packed bytes.Buffer
-	zw := gzip.NewWriter(&packed)
-	if _, err := zw.Write(raw); err != nil {
-		return nil, err
-	}
-	if err := zw.Close(); err != nil {
-		return nil, err
-	}
-	return packed.Bytes(), nil
+	return packJSON(raw)
 }
 
 // recordRestore keeps the record of a Restore that ends: in the journal, and the newest in short in its DataSet's

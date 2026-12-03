@@ -78,14 +78,16 @@ func recordExternal(ctx context.Context, platform dynamic.Interface, ds *unstruc
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
 	}
-	patch, err := json.Marshal(map[string]any{"status": map[string]any{"external": fields}})
+	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"resourceVersion": ds.GetResourceVersion()}, "status": map[string]any{"external": fields}})
 	if err != nil {
 		return err
 	}
-	if _, err := platform.Resource(BoundSets).Namespace(ds.GetNamespace()).Patch(ctx, ds.GetName(), types.MergePatchType, patch,
-		metav1.PatchOptions{FieldManager: "yoink-external"}, "status"); err != nil {
+	saved, err := platform.Resource(BoundSets).Namespace(ds.GetNamespace()).Patch(ctx, ds.GetName(), types.MergePatchType, patch,
+		metav1.PatchOptions{FieldManager: "yoink-external"}, "status")
+	if err != nil {
 		return fmt.Errorf("the external points of DataSet %s/%s: %w", ds.GetNamespace(), ds.GetName(), err)
 	}
+	ds.Object = saved.Object
 	return nil
 }
 
