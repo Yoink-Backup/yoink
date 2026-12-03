@@ -41,7 +41,7 @@ import (
 )
 
 // Commands are the in-cluster commands' names.
-var Commands = []string{"broker", "worker", "install", "seed-path", "copier", "reader", "web", "restore-admission", "enrollment", "coordinator", "procedure-step", "procedure-done", "procedure-claim", "list-step", "list-report", "external-step", "external-report", "procedure-dispatch", "freeze-capture", "prepare-step", "materialize-runtime", "bundle", "isolation-check", "api"}
+var Commands = []string{"broker", "worker", "install", "seed-path", "copier", "reader", "web", "restore-admission", "enrollment", "coordinator", "procedure-step", "procedure-done", "procedure-claim", "list-step", "list-report", "external-step", "external-report", "external-hold", "procedure-dispatch", "freeze-capture", "prepare-step", "materialize-runtime", "bundle", "isolation-check", "api"}
 
 // Subcommands are the commands whose first argument names what they do, each with its own flags.
 var Subcommands = map[string][]string{
@@ -49,7 +49,7 @@ var Subcommands = map[string][]string{
 }
 
 // Flagless are the commands that take no flags, only arguments or none; `yoink check-deployment` never runs them.
-var Flagless = []string{"install", "seed-path", "procedure-done", "list-step", "list-report", "external-step", "external-report"}
+var Flagless = []string{"install", "seed-path", "procedure-done", "list-step", "list-report", "external-step", "external-report", "external-hold"}
 
 // DeploymentFiles are, per in-cluster command, the flags that name a file the deployment gives it, each with the check
 // the command runs on that file when it starts. `yoink check-deployment` runs it on the file the deployment renders,
@@ -182,6 +182,8 @@ func run(ctx context.Context, args []string, stderr io.Writer, log *slog.Logger,
 		err = externalStep(ctx, args[1:], os.Stdout, stderr)
 	case "external-report":
 		err = externalReport(args[1:], os.Stdout)
+	case "external-hold":
+		err = externalHold(ctx, args[1:], os.Stdout)
 	case "isolation-check":
 		err = runIsolationCheck(ctx, args[1:], os.Stdout, os.Getenv, nil)
 	case "restore-admission":

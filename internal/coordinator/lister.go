@@ -139,6 +139,8 @@ type externalStep struct {
 		File string `json:"file"`
 	} `json:"stdout"`
 	WritablePaths []string `json:"writablePaths"`
+	// Restricts is a restore step's that restricts the copy's access list: the restore holds after it (restrictHold).
+	Restricts bool `json:"restricts"`
 }
 
 // listProcedure is what the lister reads of a procedure of External points.
@@ -581,6 +583,8 @@ type externalJob struct {
 	Inspect     *externalStep
 	Guarded     func(step externalStep) bool
 	InspectPlan func(i int) (any, error)
+	// After are the containers that run right after step i's, before the next step's inspect: a restore's hold.
+	After func(i int, step externalStep) ([]core.Container, error)
 	// ReportCommand ends the Job with the report it prints from Report; the report's container holds no credential.
 	ReportCommand string
 	Report        any
@@ -680,6 +684,13 @@ func (l *Lister) job(ctx context.Context, j externalJob) (*batch.Job, map[string
 		}
 		if err := container(fmt.Sprintf("%s-%d", j.Action, i+1), step, plan, extra); err != nil {
 			return nil, nil, err
+		}
+		if j.After != nil {
+			after, err := j.After(i, step)
+			if err != nil {
+				return nil, nil, err
+			}
+			inits = append(inits, after...)
 		}
 	}
 	report, err := json.Marshal(j.Report)
