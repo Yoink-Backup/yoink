@@ -961,6 +961,7 @@ func (r *Runner) startExternalRestore(ctx context.Context, status *restoreStatus
 			StepEnv: func(step externalStep) []core.EnvVar { return runSecretEnv(uid, step) },
 			// every step is ended after its own time, within the Job's, so a step that hangs still leaves a report
 			ReportCommand: "external-report", Report: externalpoints.ReportPlan{Copy: mapping, CopyName: x.CopyName},
+			After: holdAfterRestricting(cmp.Or(run.image, l.PlatformImage), mapping, x.CopyName),
 		}
 		guard(&j, run, point.Location, x.CopyName, base)
 		return l.job(ctx, j)

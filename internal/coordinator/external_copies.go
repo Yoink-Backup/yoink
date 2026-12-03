@@ -64,6 +64,10 @@ type ExternalCopy struct {
 	ObservedID             string `json:"observedID,omitempty"`
 	ObservedExposedSince   string `json:"observedExposedSince,omitempty"`
 	ObservedExposedSeconds int64  `json:"observedExposedSeconds,omitempty"`
+	// Accessed is when the newest reading of the copy by the procedure's access action ended, AccessUnknown why it told
+	// nothing of the copy, which counts as exposed.
+	Accessed      string `json:"accessed,omitempty"`
+	AccessUnknown string `json:"accessUnknown,omitempty"`
 	// Unreleased says why the copy may still exist at the points' maker.
 	Unreleased string `json:"unreleased,omitempty"`
 	// ConfirmedGone is when a person confirmed that the copy is gone, by naming it in the DataSet's annotation
@@ -211,6 +215,7 @@ func (r *Runner) trackCopy(ctx context.Context, restore *unstructured.Unstructur
 			// what the listing observed is the lister's to write
 			entry.Observed, entry.ObservedID = copies[i].Observed, copies[i].ObservedID
 			entry.ObservedExposedSince, entry.ObservedExposedSeconds = copies[i].ObservedExposedSince, copies[i].ObservedExposedSeconds
+			entry.Accessed, entry.AccessUnknown = copies[i].Accessed, copies[i].AccessUnknown
 			copies[i] = entry
 		}
 		return copies

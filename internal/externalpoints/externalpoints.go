@@ -37,6 +37,8 @@ type CopiesMapping struct {
 	Public           *Condition          `json:"public,omitempty"`
 	Restricted       *RestrictionMapping `json:"restricted,omitempty"`
 	AllowedAddresses []string            `json:"allowedAddresses,omitempty"`
+	// Access is where the access action's files show one copy it read (ReadAccess).
+	Access *AccessMapping `json:"access,omitempty"`
 }
 
 // ListedCopy is a copy a restore made, as its maker lists it.

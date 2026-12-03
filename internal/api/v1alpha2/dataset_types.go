@@ -688,6 +688,14 @@ type DataSetExternalCopy struct {
 	// How long the listing showed it so in stretches a later listing ended.
 	// +optional
 	ObservedExposedSeconds int64 `json:"observedExposedSeconds,omitempty"`
+	// When the newest reading of the copy by the procedure's access action ended.
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	Accessed string `json:"accessed,omitempty"`
+	// Why that reading told nothing of the copy, which counts as exposed; unset for a reading of the copy.
+	// +kubebuilder:validation:MaxLength=1024
+	// +optional
+	AccessUnknown string `json:"accessUnknown,omitempty"`
 	// The Restore's name.
 	// +kubebuilder:validation:MaxLength=253
 	// +required

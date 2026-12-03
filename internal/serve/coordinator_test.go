@@ -164,6 +164,38 @@ func TestTheWatchWakesTheCoordinatorWhenAListJobEnds(t *testing.T) {
 	}
 }
 
+// An access Job, the coordinator's own reading of one copy, that ends wakes the coordinator: the reading is the
+// evidence a copy's exposure is judged by.
+func TestTheWatchWakesTheCoordinatorWhenAnAccessJobEnds(t *testing.T) {
+	kube := selectingWatches(fake.NewClientset())
+	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
+		coordinator.Backups: "BackupList", coordinator.Restores: "RestoreList",
+	})
+	job := &batch.Job{ObjectMeta: metav1.ObjectMeta{Namespace: "points", Name: "yoink-access-1", Labels: map[string]string{coordinator.LabelExternalAccess: "snapshots"}}}
+	if _, err := kube.BatchV1().Jobs("points").Create(t.Context(), job, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	wake := make(chan struct{}, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := watchRuns(ctx, kube, platform, wake); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-wake:
+	default:
+	}
+	job.Status.Conditions = []batch.JobCondition{{Type: batch.JobComplete, Status: core.ConditionTrue}}
+	if _, err := kube.BatchV1().Jobs("points").UpdateStatus(ctx, job, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-wake:
+	case <-time.After(5 * time.Second):
+		t.Fatal("an access Job that ended woke nothing")
+	}
+}
+
 // selectingWatches makes the fake clientset's watches deliver only the objects their label selector selects, as an
 // API server's do; the fake's own deliver every object. A watch starts at the resource version its informer listed,
 // so a change between the list and the watch is delivered, as an API server delivers it.
