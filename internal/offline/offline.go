@@ -476,27 +476,29 @@ func (e *Env) restoreSince(ctx context.Context, locations []site, namespace, nam
 	if err != nil {
 		return err
 	}
+	start := sort.Search(len(runs), func(i int) bool { return !runs[i][0].backup.Time.Before(from) })
 	var points []selectedPoint
-	var before *selectedPoint
-	for _, copies := range runs {
-		t := copies[0].backup.Time
-		if !until.IsZero() && t.After(until) {
+	for _, copies := range runs[start:] {
+		if !until.IsZero() && copies[0].backup.Time.After(until) {
 			break
 		}
 		point, err := e.readPoint(ctx, copies)
 		if err != nil {
 			return err
 		}
-		if t.Before(from) {
-			before = &point
-			continue
-		}
 		points = append(points, point)
 	}
 	if len(points) == 0 {
 		return fmt.Errorf("no complete backup of %s/%s from %s on in the reachable repositories", namespace, name, from.Format(time.RFC3339))
 	}
-	previous := before
+	var previous *selectedPoint
+	if _, chained := repository.ChainOf(points[0].manifest); chained && start > 0 {
+		before, err := e.readPoint(ctx, runs[start-1])
+		if err != nil {
+			return err
+		}
+		previous = &before
+	}
 	for i := range points {
 		if err := continues(previous, points[i]); err != nil {
 			return err
