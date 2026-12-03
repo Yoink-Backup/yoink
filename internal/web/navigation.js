@@ -262,10 +262,40 @@
   // open or focused select: Chromium closes the dropdown of a select whose options change. The select carries data-widened
   // once its choices are final, so that a script driving the page knows when to pick.
   const picker = form.querySelector("[data-namespace-picker]");
-  const scoped = picker?.value;
-  const final = () => picker?.setAttribute("data-widened", "");
-  if (!scoped) {
+  if (!picker) return;
+  const final = () => {
+    if (!picker.hasAttribute("data-widened")) picker.setAttribute("data-widened", "");
+  };
+  const choices = select => Array.from(select.options, option => [option.value, option.text]);
+  let pending;
+  function applyChoices() {
+    if (!pending) return;
+    const value = picker.value;
+    picker.replaceChildren(...pending.map(([key, label]) => new Option(label, key)));
+    picker.value = value;
+    pending = undefined;
     final();
+  }
+  function updateChoices(wanted) {
+    const current = choices(picker);
+    if (wanted.length === current.length && wanted.every(([key, label], i) => key === current[i][0] && label === current[i][1])) {
+      pending = undefined;
+      final();
+      return;
+    }
+    pending = wanted;
+    if (document.activeElement !== picker) applyChoices();
+  }
+  picker.addEventListener("blur", applyChoices);
+  if (!picker.value) {
+    final();
+    if (!picker.disabled) {
+      // The unscoped live page already lists all namespaces visible to this caller.
+      document.addEventListener("yoink:incoming", event => {
+        const other = event.detail.ownerDocument.querySelector("[data-namespace-picker]");
+        if (other && !other.disabled) updateChoices(choices(other));
+      });
+    }
     return;
   }
   async function widen() {
@@ -277,25 +307,8 @@
       if (!reply.ok) return final();
       const other = new DOMParser().parseFromString(await reply.text(), "text/html").querySelector("[data-namespace-picker]");
       if (!other) return final();
-      const values = new Set([...picker.options, ...other.options].map(option => option.value));
-      values.delete("");
-      const wanted = ["", ...Array.from(values).sort()];
-      if (wanted.join("\n") === Array.from(picker.options, option => option.value).join("\n")) return final();
-      const choose = () => {
-        const labels = new Map(Array.from(picker.options, option => [option.value, option.textContent]));
-        const options = wanted.map(value => {
-          const option = document.createElement("option");
-          option.value = value;
-          option.textContent = labels.get(value) ?? value;
-          return option;
-        });
-        const current = picker.value;
-        picker.replaceChildren(...options);
-        picker.value = current;
-        final();
-      };
-      if (document.activeElement === picker) picker.addEventListener("blur", choose, {once: true});
-      else choose();
+      const labels = new Map([...choices(other), ...choices(picker)]);
+      updateChoices(Array.from(labels.keys()).sort().map(key => [key, labels.get(key)]));
     } catch {
       final(); // the visible choices still work when the wider scope is unavailable
     }

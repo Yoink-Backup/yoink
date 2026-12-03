@@ -1,0 +1,1 @@
+- The namespace picker on a live, cluster-wide view now adds and removes namespaces as their visible records change, while keeping the choices stable during keyboard or pointer selection.
