@@ -349,10 +349,13 @@ func clusterHandler(cluster, kubeContext, server string, cert []byte, jobs Jobs,
 			mux.HandleFunc("POST /jobs", jobHandler(start, jobOrigin, here, page, who))
 		}
 	}
-	// Staff MCP mutations stay local to the cluster that hosts that server.
-	if !fleet {
-		mux.HandleFunc("POST /mcp", statusMCP(readStatus, start, &mcpPoints{files: files, clients: clients, cluster: cluster}))
+	// a fleet serves each cluster's MCP server below the cluster's path (/clusters/<cluster>/mcp) with the tools that read;
+	// the tools that start or stop runs stay with a cluster's own console
+	mcpStart := start
+	if fleet {
+		mcpStart = nil
 	}
+	mux.HandleFunc("POST /mcp", statusMCP(readStatus, mcpStart, &mcpPoints{files: files, clients: clients, cluster: cluster}))
 	for _, name := range assetNames {
 		mux.HandleFunc("GET /assets/"+name, serveAsset(name))
 	}

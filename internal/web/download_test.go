@@ -17,6 +17,7 @@ import (
 	"k8s.io/client-go/kubernetes/scheme"
 
 	"github.com/Yoink-Backup/yoink/internal/archive"
+	"github.com/Yoink-Backup/yoink/internal/web"
 )
 
 const pointBase = "/apis/" + archive.Group + "/" + archive.Version + "/namespaces/shop/recoverypoints/orders.20261202t210139z"
@@ -257,5 +258,46 @@ func TestTheMCPServerReadsAPointsFilesWithTheCallersRight(t *testing.T) {
 	refused := mcpCall(t, h, "alice", `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"read_point_file","arguments":{"namespace":"shop","dataSet":"orders","run":"20261202t210139z","path":"/point/dump"}}}`)
 	if r := refused["result"].(map[string]any); r["isError"] != true || !strings.Contains(fmt.Sprint(r["content"]), "recoverypoints/download") {
 		t.Fatalf("alice's read: %v", refused)
+	}
+}
+
+// A fleet serves each cluster's MCP server below the cluster's path, with the tools that read (the status and a point's
+// files) and none that starts or stops a run, which stay with a cluster's own console; a file reads with the caller's
+// token from that cluster alone.
+func TestAFleetServesEachClustersReadingMCPTools(t *testing.T) {
+	a := newArchiveAPI()
+	a.perRequest = 1 << 30
+	h, err := web.NewFleet([]web.FleetCluster{fleetTarget(t, "cell", a.serve)}, web.Jobs{Enabled: true, Origin: "https://yoink.example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(token, body string) map[string]any {
+		r := httptest.NewRequest(http.MethodPost, "/clusters/cell/mcp", strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		var out map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatalf("%d %s", w.Code, w.Body.String())
+		}
+		return out
+	}
+	listed := fmt.Sprint(call("dora", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	for _, tool := range []string{"backup_status", "list_point_files", "read_point_file"} {
+		if !strings.Contains(listed, tool) {
+			t.Fatalf("the fleet's MCP lacks %s: %s", tool, listed)
+		}
+	}
+	if strings.Contains(listed, "start_backup") || strings.Contains(listed, "stop_run") {
+		t.Fatalf("the fleet's MCP starts runs: %s", listed)
+	}
+	read := call("dora", `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"read_point_file","arguments":{"namespace":"shop","dataSet":"orders","run":"20261202t210139z","path":"/point/dump","length":10}}}`)
+	if got := fmt.Sprint(read["result"]); !strings.Contains(got, a.files["/point/dump"][:10]) {
+		t.Fatalf("the fleet's read: %v", read)
+	}
+	refused := call("alice", `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_point_file","arguments":{"namespace":"shop","dataSet":"orders","run":"20261202t210139z","path":"/point/dump"}}}`)
+	if r := refused["result"].(map[string]any); r["isError"] != true {
+		t.Fatalf("alice's read through the fleet: %v", refused)
 	}
 }
