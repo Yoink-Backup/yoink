@@ -11,6 +11,7 @@ import (
 
 	"k8s.io/client-go/dynamic"
 
+	"github.com/Yoink-Backup/yoink/internal/api"
 	v1alpha2 "github.com/Yoink-Backup/yoink/internal/api/v1alpha2"
 	"github.com/Yoink-Backup/yoink/internal/replay"
 	"github.com/Yoink-Backup/yoink/internal/switchover"
@@ -124,16 +125,32 @@ func (r *SwitchoverSteps) RunStep(ctx context.Context, e *switchover.Engine, ref
 		Out: e.Output(), Err: r.Env.Err,
 	})
 	if report != nil {
-		if rec.Outputs == nil {
-			rec.Outputs = map[string]string{}
-		}
-		rec.Outputs["report"] = filepath.Join(report.Directory, "report.json")
-		rec.Outputs["outcome"] = report.Outcome
-		if err == nil && report.Outcome != replay.Succeeded {
-			err = fmt.Errorf("the replay of %s: %s", s.Action, report.Message)
+		if outcome := procedureOutcome(report, s, rec); err == nil {
+			err = outcome
 		}
 	}
 	return err
+}
+
+// procedureOutcome records a procedure step's replay on its record: the report and its outcome, and the reason of a
+// restore that restored nothing (api.RestoredNothing), which fails the step when the plan's step requires restored
+// objects (requireRestored). A failed replay fails the step.
+func procedureOutcome(report *replay.Report, s v1alpha2.SwitchoverPlanStep, rec *switchover.StepRecord) error {
+	if rec.Outputs == nil {
+		rec.Outputs = map[string]string{}
+	}
+	rec.Outputs["report"] = filepath.Join(report.Directory, "report.json")
+	rec.Outputs["outcome"] = report.Outcome
+	switch {
+	case report.Outcome == replay.RestoredNothing && s.RequireRestored:
+		return fmt.Errorf("the replay of %s %s, and the step requires restored objects (requireRestored)", s.Action, report.Message)
+	case report.Outcome == replay.RestoredNothing:
+		_, restored, _ := strings.Cut(report.Message, "; ")
+		rec.Reason, rec.Message = api.RestoredNothing, restored
+	case report.Outcome != replay.Succeeded:
+		return fmt.Errorf("the replay of %s: %s", s.Action, report.Message)
+	}
+	return nil
 }
 
 // parameters are the step's parameters: for the procedure of the plan's cluster-state data set its object settings

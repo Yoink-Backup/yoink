@@ -1897,7 +1897,10 @@ a rollout's health check can require a recent pass.
   those Secrets, read-only). The coordinator then starts the target profile's
   private services (`ClusterRecoveryService`: a runtime, generated credentials, a request-scoped volume, readiness and
   outputs) as `yoink-target`, and runs the procedure's restore and verify steps through the dispatcher, bound to the
-  services' outputs by the profile's bindings and their `ClusterBindingFormat`. Before a service starts, the first init
+  services' outputs by the profile's bindings and their `ClusterBindingFormat`. Their string outputs (`outputs`, files
+  of `/work`) are recorded in `status.checked`; when the procedure names one of them as `restoredCount` and it is "0",
+  the Restore succeeds with the reason `RestoredNothing` ("restored nothing: restore-1 reported 0 objects") instead of
+  `Verified`, and its record's class is `RestoredNothing`. Before a service starts, the first init
   container of its Pod, `yoink isolation-check` from the platform's image, proves from inside the target that it
   can change no other system: a DNS query over UDP and TCP to the cluster's DNS servers (the coordinator's nameservers
   and the target's own `resolv.conf`), and a connection to the API server (the coordinator's and the one the kubelet

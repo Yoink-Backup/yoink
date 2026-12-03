@@ -117,8 +117,13 @@ func (e *Env) replayPoint(ctx context.Context, args []string) error {
 	}
 	report, err := replay.Replay(ctx, opts)
 	if report != nil {
-		fmt.Fprintf(e.Out, "%s: %s; the report: %s\n", report.Outcome, report.Message, filepath.Join(report.Directory, "report.json"))
-		if err == nil && report.Outcome != replay.Succeeded {
+		outcome := report.Outcome
+		if outcome == replay.RestoredNothing {
+			// a success that took nothing of the point, which the line says first
+			outcome = "Succeeded, restored nothing: 0 objects"
+		}
+		fmt.Fprintf(e.Out, "%s: %s; the report: %s\n", outcome, report.Message, filepath.Join(report.Directory, "report.json"))
+		if err == nil && !replay.Passed(report.Outcome) {
 			err = errors.New("the replay failed")
 		}
 	}

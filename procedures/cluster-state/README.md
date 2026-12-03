@@ -155,6 +155,15 @@ The shipped documents in `policies/` cover the tools they are named after; the r
 `/procedure/policy-<name>.json`. The procedure's default is `base.json`, `crossplane.json` and `argo-cd.json`. Add the
 others your cluster runs, and a document of your own for what only your cluster knows.
 
+## An empty restore
+
+The restore writes how many objects it created or found to `/work/restored`, the procedure's `restoredCount` output,
+and so does verify. When the mode takes none of the point's objects, as a fresh restore whose objects are all
+declared, derived, bound or the cluster's identity, the restore says so on its error output ("0 objects restored:
+every object of the point was declared 1694, derived 1444, … under mode fresh; mode fresh restores only carried
+objects"), verify says "verified nothing: the restore restored 0 objects", and the Restore, the replay or the
+switchover step ends with the reason `RestoredNothing` instead of a plain success.
+
 ## Freeze and release
 
 An adopt restore records every change it makes so that no controller acts on an object (a pause, a hold, a dormant

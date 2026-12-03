@@ -439,7 +439,7 @@ func (l launch) compileStreams(s *Step, a action, spec recipe) error {
 			continue
 		}
 		switch {
-		case v.Type == "string" && (l.Phase == "capture" || l.Phase == "into" || l.Phase == "recover"):
+		case v.Type == "string" && (l.Phase == "capture" || l.Phase == "into" || l.Phase == "recover" || l.Phase == "restore" || l.Phase == "verify"):
 			if s.Outputs == nil {
 				s.Outputs = map[string]string{}
 			}

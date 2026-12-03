@@ -253,6 +253,11 @@ spec:
                                 A discard step only: once it is done the target cluster no longer exists, and the run's lease there went with
                                 it, so the discard neither releases that lease nor takes it again when it resumes.
                               type: boolean
+                            requireRestored:
+                              description: |-
+                                A procedure step's: fail when the restore it runs restored nothing (its procedure's restoredCount at "0"), instead
+                                of succeeding with the reason RestoredNothing, for runs whose restore must take objects.
+                              type: boolean
                             select:
                               description: The data step's pairs of spec.data.map,
                                 by source data set; all by default.
@@ -418,6 +423,11 @@ spec:
                                 A discard step only: once it is done the target cluster no longer exists, and the run's lease there went with
                                 it, so the discard neither releases that lease nor takes it again when it resumes.
                               type: boolean
+                            requireRestored:
+                              description: |-
+                                A procedure step's: fail when the restore it runs restored nothing (its procedure's restoredCount at "0"), instead
+                                of succeeding with the reason RestoredNothing, for runs whose restore must take objects.
+                              type: boolean
                             select:
                               description: The data step's pairs of spec.data.map,
                                 by source data set; all by default.
@@ -582,6 +592,11 @@ spec:
                                 A discard step only: once it is done the target cluster no longer exists, and the run's lease there went with
                                 it, so the discard neither releases that lease nor takes it again when it resumes.
                               type: boolean
+                            requireRestored:
+                              description: |-
+                                A procedure step's: fail when the restore it runs restored nothing (its procedure's restoredCount at "0"), instead
+                                of succeeding with the reason RestoredNothing, for runs whose restore must take objects.
+                              type: boolean
                             select:
                               description: The data step's pairs of spec.data.map,
                                 by source data set; all by default.
@@ -744,6 +759,11 @@ spec:
                               description: |-
                                 A discard step only: once it is done the target cluster no longer exists, and the run's lease there went with
                                 it, so the discard neither releases that lease nor takes it again when it resumes.
+                              type: boolean
+                            requireRestored:
+                              description: |-
+                                A procedure step's: fail when the restore it runs restored nothing (its procedure's restoredCount at "0"), instead
+                                of succeeding with the reason RestoredNothing, for runs whose restore must take objects.
                               type: boolean
                             select:
                               description: The data step's pairs of spec.data.map,
@@ -908,6 +928,11 @@ spec:
                                 A discard step only: once it is done the target cluster no longer exists, and the run's lease there went with
                                 it, so the discard neither releases that lease nor takes it again when it resumes.
                               type: boolean
+                            requireRestored:
+                              description: |-
+                                A procedure step's: fail when the restore it runs restored nothing (its procedure's restoredCount at "0"), instead
+                                of succeeding with the reason RestoredNothing, for runs whose restore must take objects.
+                              type: boolean
                             select:
                               description: The data step's pairs of spec.data.map,
                                 by source data set; all by default.
@@ -1070,6 +1095,11 @@ spec:
                               description: |-
                                 A discard step only: once it is done the target cluster no longer exists, and the run's lease there went with
                                 it, so the discard neither releases that lease nor takes it again when it resumes.
+                              type: boolean
+                            requireRestored:
+                              description: |-
+                                A procedure step's: fail when the restore it runs restored nothing (its procedure's restoredCount at "0"), instead
+                                of succeeding with the reason RestoredNothing, for runs whose restore must take objects.
                               type: boolean
                             select:
                               description: The data step's pairs of spec.data.map,
@@ -1235,6 +1265,11 @@ spec:
                                 A discard step only: once it is done the target cluster no longer exists, and the run's lease there went with
                                 it, so the discard neither releases that lease nor takes it again when it resumes.
                               type: boolean
+                            requireRestored:
+                              description: |-
+                                A procedure step's: fail when the restore it runs restored nothing (its procedure's restoredCount at "0"), instead
+                                of succeeding with the reason RestoredNothing, for runs whose restore must take objects.
+                              type: boolean
                             select:
                               description: The data step's pairs of spec.data.map,
                                 by source data set; all by default.
@@ -1399,6 +1434,11 @@ spec:
                                 A discard step only: once it is done the target cluster no longer exists, and the run's lease there went with
                                 it, so the discard neither releases that lease nor takes it again when it resumes.
                               type: boolean
+                            requireRestored:
+                              description: |-
+                                A procedure step's: fail when the restore it runs restored nothing (its procedure's restoredCount at "0"), instead
+                                of succeeding with the reason RestoredNothing, for runs whose restore must take objects.
+                              type: boolean
                             select:
                               description: The data step's pairs of spec.data.map,
                                 by source data set; all by default.
@@ -1561,6 +1601,11 @@ spec:
                               description: |-
                                 A discard step only: once it is done the target cluster no longer exists, and the run's lease there went with
                                 it, so the discard neither releases that lease nor takes it again when it resumes.
+                              type: boolean
+                            requireRestored:
+                              description: |-
+                                A procedure step's: fail when the restore it runs restored nothing (its procedure's restoredCount at "0"), instead
+                                of succeeding with the reason RestoredNothing, for runs whose restore must take objects.
                               type: boolean
                             select:
                               description: The data step's pairs of spec.data.map,

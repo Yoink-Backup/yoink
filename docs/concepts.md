@@ -168,6 +168,11 @@ A **restore test** is a drill the coordinator schedules from the tier's `restore
 a person's restore. The coordinator fetches the point (`yoink-fetch`), runs the procedure's `prepare` steps, starts the
 **target profile**'s services and runs the `restore` and `verify` steps against them.
 
+A procedure may name the step output that counts what its restore wrote (`spec.restoredCount`, a string output of a
+restore or verify step). A restore whose count is 0 succeeds with the reason `RestoredNothing` instead of `Verified`,
+in a Restore's status, a replay's report and a switchover's step, so a restore that took nothing of its point is never
+mistaken for a full one.
+
 A **target profile** (`RecoveryTargetProfile`, `ClusterRecoveryTargetProfile`) says what a restore runs against: the
 **recovery services** (`ClusterRecoveryService`, or a namespace's `RecoveryService`), each one Pod on a request-scoped
 volume with generated credentials. Before a service starts, its first init container runs `yoink isolation-check`,

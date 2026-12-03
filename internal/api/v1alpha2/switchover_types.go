@@ -288,6 +288,10 @@ type SwitchoverPlanStep struct {
 	// +kubebuilder:validation:Enum=stop;continue
 	// +optional
 	OnFailure string `json:"onFailure,omitempty"`
+	// A procedure step's: fail when the restore it runs restored nothing (its procedure's restoredCount at "0"), instead
+	// of succeeding with the reason RestoredNothing, for runs whose restore must take objects.
+	// +optional
+	RequireRestored bool `json:"requireRestored,omitempty"`
 
 	// The SwitchoverAction an action step runs.
 	// +kubebuilder:validation:MaxLength=253

@@ -114,6 +114,9 @@ type restoreStatus struct {
 	// FinalBackup and FinalPoint are an into's: the Backup it took of its data set and the point it sealed.
 	FinalBackup string `json:"finalBackup,omitempty"`
 	FinalPoint  string `json:"finalPoint,omitempty"`
+	// Nothing is why a restore of a procedure that counts what it wrote (spec.restoredCount) wrote nothing, which its
+	// outcome says (api.RestoredNothing); set in the pass that ran its steps, never stored.
+	Nothing string `json:"-"`
 	// Overwrites is a recover's: what it overwrites and loses, as its procedure says it, with the point's time.
 	Overwrites string `json:"overwrites,omitempty"`
 	// Checked is what an into's or a recover's steps reported as they checked the target: their string outputs by
@@ -239,8 +242,10 @@ type restoreActions struct {
 }
 
 type stepAction struct {
-	Bind  string `json:"bind"`
-	Stdin *struct {
+	Bind string `json:"bind"`
+	// Outputs are the step's string outputs by name, files of /work it writes.
+	Outputs map[string]json.RawMessage `json:"outputs"`
+	Stdin   *struct {
 		Artifact string `json:"artifact"`
 	} `json:"stdin"`
 	// Materialize puts an object set back instead of running a command (materialize.go).
@@ -407,7 +412,26 @@ func (r *Runner) drillPoint(ctx context.Context, restore *unstructured.Unstructu
 			}
 		}
 	}
+	// a restore that wrote nothing of its point says so (spec.restoredCount)
+	if output := api.RestoredCountOutput(c.Procedure); api.NothingRestored(output, status.Checked) {
+		status.Nothing = fmt.Sprintf("restored nothing: %s reported 0 objects", countingStep(proc, output))
+	}
 	return true, nil
+}
+
+// countingStep is the label of the restore or verify step that declares output, restore-<n> or verify-<n>.
+func countingStep(proc restoreActions, output string) string {
+	for _, phase := range []struct {
+		name    string
+		actions []stepAction
+	}{{"restore", proc.Actions.Restore}, {"verify", proc.Actions.Verify}} {
+		for i, a := range phase.actions {
+			if _, ok := a.Outputs[output]; ok {
+				return fmt.Sprintf("%s-%d", phase.name, i+1)
+			}
+		}
+	}
+	return "the procedure's " + output
 }
 
 // restoreError ends the pass: a transient error or an unfinished move is retried, anything else fails the Restore.
@@ -1192,7 +1216,16 @@ func (r *Runner) restoreGroup(ctx context.Context, restore *unstructured.Unstruc
 		label := fmt.Sprintf("%s-%d", phase, index)
 		release.Steps = append(release.Steps, releaseStep{Label: label, Attempt: label, Request: request})
 	}
-	return r.runRestoreGroup(ctx, restore, c, catalog, release, status, func(int, StepStatus) (string, error) { return "", nil })
+	// the steps' string outputs, such as the count of what the restore wrote (spec.restoredCount)
+	return r.runRestoreGroup(ctx, restore, c, catalog, release, status, func(_ int, step StepStatus) (string, error) {
+		for k, v := range step.Outputs {
+			if status.Checked == nil {
+				status.Checked = map[string]string{}
+			}
+			status.Checked[k] = v
+		}
+		return "", nil
+	})
 }
 
 // stopRestore honours a person's stop of a running procedure Restore: it removes the Jobs its steps run in, ends the
@@ -1321,13 +1354,20 @@ func (r *Runner) finishRestore(ctx context.Context, restore *unstructured.Unstru
 		} else {
 			message += "; no final point was taken of what it held before"
 		}
-		status.outcome(metav1.ConditionTrue, "Recovered", message+checkedSuffix(status), restore.GetGeneration(), r.Now())
+		reason := "Recovered"
+		if status.Nothing != "" {
+			reason, message = api.RestoredNothing, status.Nothing+"; "+message
+		}
+		status.outcome(metav1.ConditionTrue, reason, message+checkedSuffix(status), restore.GetGeneration(), r.Now())
 	case requestOf(restore).Mode == api.ModeBeside && status.Target != nil:
 		status.Phase = api.Succeeded
 		t := status.Target
 		message := fmt.Sprintf("restored point %s into the new %s %s beside the live data and checked it there; it stays until a person removes it",
 			requestOf(restore).RecoveryPointRef.ID, t.Kind, t.Name) + checkedSuffix(status)
 		status.outcome(metav1.ConditionTrue, "Restored", message, restore.GetGeneration(), r.Now())
+	case status.Nothing != "":
+		status.Phase = api.Succeeded
+		status.outcome(metav1.ConditionTrue, api.RestoredNothing, status.Nothing+" in a private target, which was removed", restore.GetGeneration(), r.Now())
 	default:
 		status.Phase = api.Succeeded
 		status.outcome(metav1.ConditionTrue, "Verified", "restored and verified in a private target, which was removed", restore.GetGeneration(), r.Now())

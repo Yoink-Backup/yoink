@@ -157,6 +157,14 @@ func (e *Env) switchoverRun(ctx context.Context, command string, args []string) 
 		err = run.Run(ctx)
 	}
 	fmt.Fprintf(e.Out, "run %s: %s\n", run.Journal.ID, run.Journal.Outcome)
+	// a step that succeeded with a reason to note, such as a restore that restored nothing, is named again at the end
+	for _, p := range run.Journal.Phases {
+		for _, s := range p.Steps {
+			if s.Reason != "" && s.State == switchover.Succeeded {
+				fmt.Fprintf(e.Out, "  %s.%s: succeeded, %s\n", p.Name, s.Name, s.Message)
+			}
+		}
+	}
 	return err
 }
 
@@ -204,6 +212,9 @@ func (e *Env) switchoverStatus(args []string) error {
 			line := fmt.Sprintf("  %-28s %s", s.Name, s.State)
 			if s.Error != "" {
 				line += ": " + s.Error
+			}
+			if s.Reason != "" {
+				line += ", " + s.Message
 			}
 			fmt.Fprintln(e.Out, line)
 		}
@@ -311,7 +322,7 @@ func classifyPoint(ctx context.Context, b *switchover.Bundle, point, dir, progra
 	if err != nil {
 		return nil, err
 	}
-	if report.Outcome != replay.Succeeded {
+	if !replay.Passed(report.Outcome) {
 		return nil, errors.New(report.Message)
 	}
 	raw, err := os.ReadFile(filepath.Join(work, "classify.json"))

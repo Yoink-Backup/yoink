@@ -134,11 +134,16 @@ type StepReport struct {
 	Log      string            `json:"log,omitempty"`
 }
 
-// Outcomes of a replay.
+// Outcomes of a replay. RestoredNothing is a replay that succeeded without restoring an object of its point: its
+// procedure's restoredCount output (spec.restoredCount) reported "0".
 const (
-	Succeeded = "Succeeded"
-	Failed    = "Failed"
+	Succeeded       = "Succeeded"
+	Failed          = "Failed"
+	RestoredNothing = api.RestoredNothing
 )
+
+// Passed reports whether a replay's outcome is a success: Succeeded, or RestoredNothing.
+func Passed(outcome string) bool { return outcome == Succeeded || outcome == RestoredNothing }
 
 // procedureSpec is what a replay reads of a frozen procedure.
 type procedureSpec struct {
@@ -237,6 +242,9 @@ func Replay(ctx context.Context, o Options) (*Report, error) {
 	r.report.Outcome, r.report.Message = Succeeded, fmt.Sprintf("%d steps succeeded", len(r.report.Steps))
 	if runErr != nil {
 		r.report.Outcome, r.report.Message = Failed, runErr.Error()
+	} else if step := r.nothingRestored(); step != "" {
+		r.report.Outcome = RestoredNothing
+		r.report.Message = fmt.Sprintf("%d steps succeeded; restored nothing: %s reported 0 objects", len(r.report.Steps), step)
 	}
 	cleanup := r.teardown(context.WithoutCancel(ctx))
 	raw, err := json.MarshalIndent(r.report, "", "  ")
@@ -247,6 +255,21 @@ func Replay(ctx context.Context, o Options) (*Report, error) {
 		return r.report, err
 	}
 	return r.report, cleanup
+}
+
+// nothingRestored names the step whose count of restored objects (the procedure's restoredCount output) was "0", ""
+// when no step reported one or the restore wrote objects.
+func (r *run) nothingRestored() string {
+	if r.c.Procedure == nil {
+		return ""
+	}
+	output := api.RestoredCountOutput(r.c.Procedure)
+	for _, s := range r.report.Steps {
+		if api.NothingRestored(output, s.Outputs) {
+			return fmt.Sprintf("%s-%d", s.Phase, s.Index)
+		}
+	}
+	return ""
 }
 
 // load reads the point into the run's directory, checked against its manifest and evidence (worker.UnpackPoint, as a

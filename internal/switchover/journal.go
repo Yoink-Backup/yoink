@@ -83,6 +83,10 @@ type StepRecord struct {
 	Undo         string            `json:"undo,omitempty"`
 	Confirmation []Confirmation    `json:"confirmations,omitempty"`
 	Error        string            `json:"error,omitempty"`
+	// Reason and Message are a step's that succeeded with a reason to note, such as a restore that restored nothing
+	// (api.RestoredNothing): its state stays Succeeded, and the reason says what to know about it.
+	Reason  string `json:"reason,omitempty"`
+	Message string `json:"message,omitempty"`
 }
 
 // Attempt is one try of a step.
