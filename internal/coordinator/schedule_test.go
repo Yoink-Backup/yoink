@@ -19,6 +19,7 @@ import (
 	kruntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
 	dynfake "k8s.io/client-go/dynamic/fake"
 	kt "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/record"
@@ -756,5 +757,65 @@ func TestTheSchedulerStartsNothingInAHeldNamespace(t *testing.T) {
 	}
 	if count(Backups) != 2 {
 		t.Fatal("once the hold is gone, the slot's Backup starts")
+	}
+}
+
+func TestLongDataSetNamesGetDistinctScheduledRuns(t *testing.T) {
+	now := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	prefix := strings.Repeat(strings.Repeat("a", 59)+".", 4)
+	const suffix = "-20261127t1200z"
+	boundary := prefix[:253-len(suffix)]
+	names := []string{prefix + "east", prefix + "west", boundary}
+	tier := object(g, "BackupTier", "", "t1", map[string]any{"captureEvery": "6h",
+		"restoreTests": []any{map[string]any{"every": "6h", "select": []any{"latest"}}}})
+	objs := []kruntime.Object{tier}
+	for i, name := range names {
+		sealed := object(g, "Backup", "shop", fmt.Sprintf("previous-%d", i), map[string]any{"dataSetRef": map[string]any{"name": name}})
+		sealed.Object["status"] = map[string]any{"phase": PhaseSucceeded, "point": map[string]any{"id": "sha256:" + strings.Repeat("2", 64)}}
+		objs = append(objs, registered(name, "t1", "Registered"), sealed)
+	}
+	// Also exercise an upgrade with both legacy slot objects already completed. Their original
+	// names are exactly the names another, shorter data set would ordinarily use.
+	for _, upgrade := range []bool{false, true} {
+		t.Run(fmt.Sprintf("upgrade=%t", upgrade), func(t *testing.T) {
+			objects := slices.Clone(objs)
+			if upgrade {
+				for _, kind := range []string{"Backup", "Restore"} {
+					old := object(g, kind, "shop", boundary+suffix, map[string]any{"dataSetRef": map[string]any{"name": names[0]}})
+					old.SetOwnerReferences([]metav1.OwnerReference{*metav1.NewControllerRef(registered(names[0], "t1", "Registered"), BoundSets.GroupVersion().WithKind("DataSet"))})
+					old.Object["status"] = map[string]any{"phase": PhaseSucceeded}
+					objects = append(objects, old)
+				}
+			}
+			platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
+				Backups: "BackupList", Tiers: "BackupTierList", BoundSets: "DataSetList", Restores: "RestoreList",
+			}, objects...)
+			s := &Scheduler{Platform: coordinatorAPI.Dynamic(platform), Now: func() time.Time { return now }}
+			for range 2 {
+				if err := s.Pass(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, resource := range []schema.GroupVersionResource{Backups, Restores} {
+				list, err := platform.Resource(resource).Namespace("shop").List(t.Context(), metav1.ListOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, name := range names {
+					count := 0
+					for i := range list.Items {
+						if ownedByDataSet(&list.Items[i], name) {
+							if problems := validation.IsDNS1123Subdomain(list.Items[i].GetName()); len(problems) != 0 {
+								t.Fatalf("invalid run name %q: %v", list.Items[i].GetName(), problems)
+							}
+							count++
+						}
+					}
+					if count != 1 {
+						t.Errorf("got %d scheduled %s for %s, want 1", count, resource.Resource, name)
+					}
+				}
+			}
+		})
 	}
 }

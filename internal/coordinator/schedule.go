@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/tools/record"
 )
@@ -67,13 +69,42 @@ func Slot(now time.Time, every time.Duration) time.Time {
 	return now.UTC().Truncate(every)
 }
 
-// BackupName is the scheduled Backup of a DataSet for one slot.
+// BackupName is the name for a new scheduled Backup of a DataSet in one slot.
 func BackupName(dataSet string, slot time.Time) string {
-	suffix := "-" + strings.ToLower(slot.UTC().Format("20060102t1504z"))
-	if len(dataSet)+len(suffix) > 253 {
-		dataSet = dataSet[:253-len(suffix)]
+	name, _ := scheduledNames(dataSet, slot)
+	return name
+}
+
+// scheduledNames returns the new run name and, at the length limit, the name an earlier scheduler may have used.
+// A compact name has a separate label for the slot, so an ordinary name ending in -<slot> cannot match it.
+func scheduledNames(stem string, slot time.Time) (name, legacy string) {
+	stamp := strings.ToLower(slot.UTC().Format("20060102t1504z"))
+	limit := validation.DNS1123SubdomainMaxLength - 1 - len(stamp)
+	if len(stem) < limit {
+		return stem + "-" + stamp, ""
 	}
-	return dataSet + suffix
+	sum := sha256.Sum256([]byte(stem))
+	return fmt.Sprintf("%s.%x.%s", strings.TrimRight(stem[:40], ".-"), sum[:16], stamp), stem[:limit] + "-" + stamp
+}
+
+// slotName preserves a previously scheduled run only for its own data set.
+func (s *Scheduler) slotName(ctx context.Context, resource schema.GroupVersionResource, ds *unstructured.Unstructured, stem string, slot time.Time) (string, error) {
+	name, legacy := scheduledNames(stem, slot)
+	if legacy == "" || len(validation.IsDNS1123Subdomain(legacy)) != 0 {
+		return name, nil
+	}
+	run, err := s.Platform.Resource(resource).Namespace(ds.GetNamespace()).Get(ctx, legacy, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return name, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	owner, _, _ := unstructured.NestedString(run.Object, "spec", "dataSetRef", "name")
+	if owner == ds.GetName() {
+		return legacy, nil
+	}
+	return name, nil
 }
 
 // tierSpec is what the scheduler reads of a BackupTier: its capture cadence and its restore-test rules.
@@ -218,7 +249,11 @@ func (s *Scheduler) Pass(ctx context.Context) error {
 			SkippedSlot:        status.SkippedSlot,
 			RefusedRestoreTest: refusal,
 		}
-		own := BackupName(ds.GetName(), slot)
+		own, err := s.slotName(ctx, Backups, &ds, ds.GetName(), slot)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
 		why := ""
 		if s.CaptureRefused != nil && !exists[ds.GetNamespace()+"/"+own] {
 			why = s.CaptureRefused(ds.GetNamespace(), ds.GetName())
@@ -227,12 +262,19 @@ func (s *Scheduler) Pass(ctx context.Context) error {
 			// a quota refuses: the slot's Backup is not made, and the DataSet says which quota and that nothing is deleted
 			next.RefusedBackup = &api.RefusedRun{Slot: metav1.NewTime(slot), Class: failure.StorageQuotaExceeded, Message: why}
 		} else if !running {
-			errs = append(errs, s.create(ctx, &ds, api.RunSchedule{Slot: metav1.NewTime(slot), Tier: name, Every: t.CaptureEvery}))
+			errs = append(errs, s.create(ctx, &ds, own, api.RunSchedule{Slot: metav1.NewTime(slot), Tier: name, Every: t.CaptureEvery}))
 		} else if blocking != own && !exists[ds.GetNamespace()+"/"+own] {
 			next.WaitingSlot = &api.BlockedSlot{Slot: metav1.NewTime(slot), BlockedBy: blocking}
 		}
-		if w := status.WaitingSlot; w != nil && w.Slot.Time.Before(slot) && !exists[ds.GetNamespace()+"/"+BackupName(ds.GetName(), w.Slot.Time)] {
-			next.SkippedSlot = w
+		if w := status.WaitingSlot; w != nil && w.Slot.Time.Before(slot) {
+			previous, err := s.slotName(ctx, Backups, &ds, ds.GetName(), w.Slot.Time)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			if !exists[ds.GetNamespace()+"/"+previous] {
+				next.SkippedSlot = w
+			}
 		}
 		errs = append(errs, s.record(ctx, &ds, status.ScheduleStatus, next))
 	}
@@ -446,7 +488,11 @@ func (s *Scheduler) scheduleTests(ctx context.Context, ds *unstructured.Unstruct
 				continue
 			}
 			slot := Slot(s.Now(), every)
-			name := BackupName(ds.GetName()+"-test-"+sel, slot)
+			name, err := s.slotName(ctx, Restores, ds, ds.GetName()+"-test-"+sel, slot)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
 			started, err := encodeSchedule(api.RunSchedule{Slot: metav1.NewTime(slot), Tier: tier, Every: rule.Every, Rule: i + 1, Select: sel})
 			if err != nil {
 				return refusal, err
@@ -521,14 +567,14 @@ func encodeSchedule(started api.RunSchedule) (map[string]any, error) {
 }
 
 // create starts the Backup of a DataSet's tier slot, recording the slot and its tier rule.
-func (s *Scheduler) create(ctx context.Context, ds *unstructured.Unstructured, started api.RunSchedule) error {
+func (s *Scheduler) create(ctx context.Context, ds *unstructured.Unstructured, name string, started api.RunSchedule) error {
 	schedule, err := encodeSchedule(started)
 	if err != nil {
 		return err
 	}
 	b := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": Backups.GroupVersion().String(), "kind": "Backup",
-		"metadata": map[string]any{"namespace": ds.GetNamespace(), "name": BackupName(ds.GetName(), started.Slot.Time),
+		"metadata": map[string]any{"namespace": ds.GetNamespace(), "name": name,
 			"ownerReferences": dataSetOwner(ds)},
 		"spec": map[string]any{"dataSetRef": map[string]any{"name": ds.GetName()}, "trigger": "schedule", "schedule": schedule},
 	}}
