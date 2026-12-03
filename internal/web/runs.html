@@ -28,7 +28,7 @@
 {{define "cause"}}<small class="reason cause">{{.Words}}{{with .Code}} <code>{{.}}</code>{{end}}</small>{{end}}
 {{define "run-table"}}<div class="table-wrap"><table class="records runs-table" id="runs" aria-label="Runs" data-records="runs"><thead><tr><th scope="col">Run</th>{{if .DataSet}}<th scope="col">Data set</th>{{end}}<th scope="col">Outcome</th><th scope="col">Started</th><th scope="col">Why</th><th scope="col">Took</th></tr></thead><tbody>
 {{range .Runs}}<tr class="record-row{{if eq .Outcome "failed"}} problem fail{{end}}" id="run-{{.Cluster}}/{{.Namespace}}/{{.Name}}" data-key="{{.Cluster}}/{{.Namespace}}/{{.Name}}">
-<th scope="row"><span class="record-name"><a href="{{.Href}}">{{.KindLabel}}</a><span class="mono run-name">{{.Name}}</span></span></th>
+<th scope="row"><a class="record-name" href="{{.Href}}"><strong>{{.KindLabel}}</strong> <span class="mono run-name">{{.Name}}</span></a></th>
 {{if $.DataSet}}<td data-label="Data set">{{if .DataSet}}<a href="{{.DataSetHref}}">{{.DataSet}}</a>{{else}}<span class="muted">Not named</span>{{end}}<small class="reason">{{.Namespace}} · {{.Cluster}}</small></td>{{end}}
 <td data-label="Outcome">{{template "status" (pill .Tone .State | progress .KindLabel)}}{{if eq .Outcome "failed"}}{{template "cause" .Cause}}{{end}}</td>
 <td data-label="Started">{{template "when" .StartedAt}}</td>
