@@ -1,0 +1,1 @@
+- Concurrent recovery-point listings for the same namespace share the repository scan, while each caller still gets current DataSet information and can cancel independently.
