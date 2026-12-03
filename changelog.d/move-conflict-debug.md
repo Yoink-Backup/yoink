@@ -1,0 +1,1 @@
+- A move of a Restore or a Backup that lost an optimistic-lock race (the object changed since the pass read it) is logged at debug, not as an error: the next pass reads it again and carries on.

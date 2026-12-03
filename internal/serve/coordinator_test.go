@@ -1,10 +1,13 @@
 package serve
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +17,7 @@ import (
 
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
@@ -218,4 +222,21 @@ func selectingWatches(kube *fake.Clientset) *fake.Clientset {
 		}), nil
 	})
 	return kube
+}
+
+// A move that lost an optimistic-lock race, the run changed by another write since the pass read it, is an expected
+// race the next pass carries on from: logged at debug. Every other failed move stays an error.
+func TestAMoveThatLostARaceIsNoError(t *testing.T) {
+	var out bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	conflict := apierrors.NewConflict(schema.GroupResource{Group: api.Group, Resource: "restores"}, "r", errors.New("the object has been modified"))
+	moveFailed(log, "restore", fmt.Errorf("write the status: %w", conflict), "restore", "r")
+	if strings.Contains(out.String(), "level=ERROR") || !strings.Contains(out.String(), "level=DEBUG") {
+		t.Fatalf("a conflict: %s", out.String())
+	}
+	out.Reset()
+	moveFailed(log, "restore", errors.New("list the Jobs: forbidden"), "restore", "r")
+	if !strings.Contains(out.String(), "level=ERROR") || !strings.Contains(out.String(), "restore move failed") {
+		t.Fatalf("another failure: %s", out.String())
+	}
 }
