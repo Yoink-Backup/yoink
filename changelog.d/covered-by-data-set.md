@@ -1,0 +1,1 @@
+- The cluster-state policy's selectors take `coveredByDataSet`: whether a DataSet of the point covers the object, as its subject or as a claim of a subject StatefulSet's `volumeClaimTemplates`.

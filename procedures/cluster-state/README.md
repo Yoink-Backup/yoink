@@ -114,8 +114,10 @@ An object takes the class of the first rule that matches, in document order. One
 - A **selector** matches when every key it names matches: `resource` (`<group>/<resource>`, `core` for the core
   group), `group`, `namespace` and `name` (glob patterns), `kind` (`<Kind>` or `<group>/<Kind>`), `category`, `label`
   and `annotation` (a key, or `key=value`; a list where each must hold), `field` (`<path>=<value>`, the path's names
-  separated by dots), `owner` (`<group>/<Kind>` of an owner reference) and `ownerCategory` (a category of an owner's
-  kind). A `namespace` pattern never matches a cluster-scoped object.
+  separated by dots), `owner` (`<group>/<Kind>` of an owner reference), `ownerCategory` (a category of an owner's
+  kind) and `coveredByDataSet` (`true` or `false`: whether a DataSet of the point covers the object, as its subject or
+  as a claim of a subject StatefulSet's `volumeClaimTemplates`, so that its data set restores the data). A `namespace`
+  pattern never matches a cluster-scoped object.
 - The **modes**: `adopt` (the default) restores objects to take over what the point's cluster ran, paused and held;
   `fresh` restores only what a new cluster built by its own configuration management lacks. Each mode's `restore`
   lists its classes; a later document's list replaces an earlier one's. A restore also creates the Namespace objects
