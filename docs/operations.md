@@ -26,7 +26,8 @@ yoink check-deployment --image ghcr.io/yoink-backup/yoink@sha256:<digest> render
 ```
 
 `check-deployment` fails on a container whose command, flags or mounted files the build does not accept, and on a
-policy or procedure of external points with a step the coordinator would refuse, so a chart and an image that do not
+policy or procedure of external points with a step the coordinator would refuse, and on a rendered CRD whose schema
+lacks a field of the build's own CRDs (which the API server would prune from what the build writes), so a chart and an image that do not
 fit are caught before they run. Each image carries the roles its build needs at
 `/permissions.yaml` (`yoink permissions` prints the same).
 

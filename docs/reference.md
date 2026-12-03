@@ -2027,8 +2027,13 @@ a rollout's health check can require a recent pass.
   also gets the whole render, for a check that reads what else the deployment declares. The render's ExternalPointPolicies
   and their ClusterBackupProcedures then run through the coordinator's own checks of every step of every action, with
   the values the action gives it (the policy's source, a point's and the copy's declared outputs), as the coordinator
-  runs them when it builds each Job: a step it would refuse fails the render, named by policy, action and step. It
-  prints a line per container that fits and fails with every one that does not, so a deployment that runs it with the
+  runs them when it builds each Job: a step it would refuse fails the render, named by policy, action and step. The
+  CRDs the render carries are compared with the build's own (`deploy/charts/yoink/files/crds` at its commit, which the
+  binary embeds) in every version the build serves: each field of the build's schema, in spec and status, must be in
+  the render's with the same type, the values the build's take and no field the build's do not require, or the API
+  server prunes or refuses what the build's components write and read; a newer CRD that takes more fits. A missing
+  field, type, value, CRD or version fails the render, named by CRD, version and path. A render that carries none of
+  the build's CRDs (`crds.install: false`) is not compared. It prints a line per container that fits and fails with every one that does not, so a deployment that runs it with the
   binary of exactly the image it pins learns of a chart that does not fit before it deploys.
 
 ## The archive API

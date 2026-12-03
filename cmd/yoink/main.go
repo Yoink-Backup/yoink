@@ -176,6 +176,8 @@ func deployedProgram(ctx context.Context) deploycheck.Program {
 		Validate: func(line []string) error { return serve.Validate(ctx, line) },
 		// the coordinator's checks of the policies and procedures of external points, as it builds their Jobs
 		Declarations: coordinator.CheckExternalPoints,
+		// the CRDs the build was generated with, whose fields its components write and read
+		CRDs: deploy.CRDs,
 	}
 }
 
