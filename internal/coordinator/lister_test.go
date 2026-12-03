@@ -467,3 +467,27 @@ func TestAListingsPointsOfNoResourceAreCounted(t *testing.T) {
 		t.Fatalf("the series:\n%s", out)
 	}
 }
+
+// A list step's runtime files reach its container as any External step's do.
+func TestAListStepGetsItsRuntimesFiles(t *testing.T) {
+	e := newListEnv(t, snapshotSet("orders-snapshots", "db-1"))
+	if _, err := e.platform.Resource(Runtimes).Create(t.Context(), clientRuntime(), metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	proc, err := e.platform.Resource(ClusterProcedures).Get(t.Context(), "snapshots", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, _, _ := unstructured.NestedSlice(proc.Object, "spec", "actions", "list")
+	list[1].(map[string]any)["runtimeRef"] = map[string]any{"kind": "ClusterBackupRuntime", "name": "client"}
+	_ = unstructured.SetNestedSlice(proc.Object, list, "spec", "actions", "list")
+	if _, err := e.platform.Resource(ClusterProcedures).Update(t.Context(), proc, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	e.pass()
+	jobs := e.jobs()
+	if len(jobs) != 1 {
+		t.Fatalf("%d Jobs", len(jobs))
+	}
+	assertRuntimeFiles(t, e.kube, &jobs[0], "list-2")
+}

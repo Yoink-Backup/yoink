@@ -24,6 +24,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	dynfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes"
 	kt "k8s.io/client-go/testing"
 )
 
@@ -1112,5 +1113,69 @@ func TestARestoreStepsDeclaredFailureClassesTheRestore(t *testing.T) {
 	st := e.move()
 	if st.Conditions[0].Reason != "PermissionDenied" || !strings.Contains(st.cause(), "name=relay") || stepState(st, "restore") != api.Failed {
 		t.Fatalf("status: %s %q", st.Conditions[0].Reason, st.cause())
+	}
+}
+
+// clientRuntime is a runtime whose files hold a client program, as a procedure's own scripts are.
+func clientRuntime() *unstructured.Unstructured {
+	return object(g, "ClusterBackupRuntime", "", "client", map[string]any{
+		"image": map[string]any{"digest": "sha256:" + strings.Repeat("b", 64), "sources": []any{map[string]any{"registry": "registry.example.com/library/python"}}},
+		"files": map[string]any{"mountPath": "/client", "items": map[string]any{"client.py": "print('client')\n", "lib.py": "x = 1\n"}}})
+}
+
+// A step of an External action whose runtime declares files has them at the runtime's path, read-only, from a
+// ConfigMap of the Job's name that the Job owns, so they go with it; a step of another runtime mounts none of them.
+func TestAnExternalStepGetsItsRuntimesFilesAtTheirPath(t *testing.T) {
+	e := newCopyRestoreEnv(t, api.ModeDrill, func(spec map[string]any) {
+		restore := spec["actions"].(map[string]any)["restore"].([]any)
+		restore[1] = map[string]any{"runtimeRef": map[string]any{"kind": "ClusterBackupRuntime", "name": "client"}, "exec": []any{"python3", "/client/client.py", "$(copy.id)"}}
+	})
+	if _, err := e.platform.Resource(Runtimes).Create(t.Context(), clientRuntime(), metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	e.move()
+	e.listed()
+	e.move()
+	job := e.job("restore")
+	assertRuntimeFiles(t, e.kube, job, "restore-2")
+}
+
+// assertRuntimeFiles holds a Job to its runtime files: the container step mounts them at /client, read-only, from
+// the ConfigMap of the Job's name, which holds them and is owned by the Job; no other container mounts them.
+func assertRuntimeFiles(t *testing.T, kube kubernetes.Interface, job *batch.Job, step string) {
+	t.Helper()
+	pod := job.Spec.Template.Spec
+	var volume string
+	for _, c := range append(slices.Clone(pod.InitContainers), pod.Containers...) {
+		for _, m := range c.VolumeMounts {
+			if m.MountPath != "/client" {
+				continue
+			}
+			if c.Name != step || !m.ReadOnly {
+				t.Fatalf("%s mounts the runtime's files (read-only %v)", c.Name, m.ReadOnly)
+			}
+			volume = m.Name
+		}
+	}
+	if volume == "" {
+		t.Fatalf("%s does not mount its runtime's files", step)
+	}
+	i := slices.IndexFunc(pod.Volumes, func(v core.Volume) bool { return v.Name == volume })
+	if i < 0 || pod.Volumes[i].ConfigMap == nil || pod.Volumes[i].ConfigMap.Name != job.Name {
+		t.Fatalf("the files' volume: %+v", pod.Volumes)
+	}
+	paths := map[string]string{}
+	for _, item := range pod.Volumes[i].ConfigMap.Items {
+		paths[item.Key] = item.Path
+	}
+	if len(paths) != 2 || paths[FileKey(step, "client.py")] != "client.py" || paths[FileKey(step, "lib.py")] != "lib.py" {
+		t.Fatalf("the files' items: %v", paths)
+	}
+	cm, err := kube.CoreV1().ConfigMaps(job.Namespace).Get(t.Context(), job.Name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("the files' ConfigMap: %v", err)
+	}
+	if cm.Data[FileKey(step, "client.py")] != "print('client')\n" || len(cm.OwnerReferences) != 1 || cm.OwnerReferences[0].Kind != "Job" || cm.OwnerReferences[0].Name != job.Name {
+		t.Fatalf("the files' ConfigMap: %+v", cm)
 	}
 }
