@@ -1,0 +1,1 @@
+- Include existing objects in the cluster-state verification summary so its total agrees with the count reported by the procedure.
