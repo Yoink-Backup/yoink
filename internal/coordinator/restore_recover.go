@@ -92,8 +92,13 @@ func (r *Runner) reconcileRecover(ctx context.Context, restore *unstructured.Uns
 			return err
 		}
 	}
-	// the stopped workloads stay stopped while the recover runs (files/policies/recover-hold.yaml)
-	if err := r.ensureRecoverHold(ctx, restore, recovers.Stopped); err != nil {
+	// the stopped workloads stay stopped while the recover runs (files/policies/recover-hold.yaml); a change test
+	// recovers a disposable fixture that opted in (api.LabelChangeTestRecover), whose app may run
+	stopped := recovers.Stopped
+	if spec.ChangeTest != nil {
+		stopped = nil
+	}
+	if err := r.ensureRecoverHold(ctx, restore, stopped); err != nil {
 		return err
 	}
 	if spec.FinalPoint != api.FinalPointSkip {
@@ -122,7 +127,7 @@ func (r *Runner) reconcileRecover(ctx context.Context, restore *unstructured.Uns
 	if err := r.removeTarget(ctx, restore); err != nil {
 		return err
 	}
-	done, err := r.runRecover(ctx, restore, c, declared, spec, recovers.Stopped, &status)
+	done, err := r.runRecover(ctx, restore, c, declared, spec, stopped, &status)
 	if err != nil || !done {
 		return r.restoreError(ctx, restore, status, err)
 	}

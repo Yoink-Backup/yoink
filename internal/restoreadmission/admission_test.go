@@ -865,3 +865,45 @@ func TestARecoverIsAPersonsRequestWithAReasonOfAProcedureThatDeclaresIt(t *testi
 		})
 	}
 }
+
+// The scheduler recovers over a store only in a change test, recorded on the request, of a DataSet that opted in to it
+// (yoink-backup.org/change-test-recover): its fixture is disposable. Without the label, or without the record, it is
+// refused like any other recover by the scheduler.
+func TestTheSchedulerRecoversOnlyAFixtureThatOptedIn(t *testing.T) {
+	const scheduler = "system:serviceaccount:backup:yoink-coordinator"
+	fixture := enrollment.RestoreSource{ResourceAttributes: authorizationv1.ResourceAttributes{Verb: "update", Group: "platform.example", Resource: "databases", Namespace: "shop", Name: "orders"},
+		Cluster: "lab", DataSetUID: "set-uid", DataSetGeneration: 3, SubjectUID: "source-uid", Identity: shopOrders,
+		Procedure: enrollment.Procedure{Kind: "BackupProcedure", Name: "store-v1"}, RecoverAllowed: true, ChangeTestRecover: true}
+	notOptedIn := fixture
+	notOptedIn.ChangeTestRecover = false
+	spec := map[string]any{"mode": "recover", "dataSetRef": map[string]string{"name": "orders"}, "recoveryPointRef": map[string]string{"id": "sealed"},
+		"reason": "the change test recovers its fixture", "finalPoint": "Skip", "changeTest": map[string]string{"digest": "sha256:" + strings.Repeat("a", 64), "stepImage": "registry.example/yoink@sha256:" + strings.Repeat("b", 64)}}
+	withoutRecord := map[string]any{}
+	for k, v := range spec {
+		if k != "changeTest" {
+			withoutRecord[k] = v
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		source  enrollment.RestoreSource
+		spec    map[string]any
+		allowed bool
+	}{
+		{"a change test of a fixture that opted in", fixture, spec, true},
+		{"a change test of a DataSet that did not opt in", notOptedIn, spec, false},
+		{"a recover by the scheduler without a change test", fixture, withoutRecord, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := fake.NewClientset()
+			client.PrependReactor("create", "subjectaccessreviews", func(ktesting.Action) (bool, runtime.Object, error) {
+				return true, &authorizationv1.SubjectAccessReview{Status: authorizationv1.SubjectAccessReviewStatus{Allowed: false}}, nil
+			})
+			source := tc.source
+			handler := Handler(func(context.Context, string, string) (enrollment.RestoreSource, error) { return source, nil }, nil, nil, reviewerAPI.Kube(client).AuthorizationV1().SubjectAccessReviews(), true, scheduler)
+			if reply := review(t, handler, "/bind-restore", scheduler, tc.spec); reply.Allowed != tc.allowed {
+				t.Fatalf("want allowed=%v, got %+v", tc.allowed, reply)
+			}
+		})
+	}
+}

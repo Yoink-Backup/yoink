@@ -72,7 +72,9 @@ func Handler(resolve func(context.Context, string, string) (enrollment.RestoreSo
 						records++
 					}
 				}
-				scheduled := byScheduler && obj.spec.Mode == api.ModeDrill && records == 1
+				// a change test recovers over the store only of a DataSet that opted in to it
+				fixtureRecover := obj.spec.Mode == api.ModeRecover && changed && source.ChangeTestRecover
+				scheduled := byScheduler && (obj.spec.Mode == api.ModeDrill || fixtureRecover) && records == 1
 				recorded := req.Operation != admissionv1.Create || byScheduler == (records > 0)
 				if err == nil && recorded &&
 					(scheduled || (!byScheduler && mayRestore(ctx, reviews, req, source.ResourceAttributes))) && explained(obj.spec, req.Operation) {

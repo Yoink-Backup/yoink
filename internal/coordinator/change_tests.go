@@ -10,6 +10,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/contentdigest"
+	"github.com/Yoink-Backup/yoink/internal/enrollment"
 	"github.com/Yoink-Backup/yoink/internal/failure"
 	"github.com/Yoink-Backup/yoink/internal/metrics"
 
@@ -28,6 +29,7 @@ import (
 // AnnotationChangeTestProcedure names the procedure (<kind>/<name>) whose change it proves.
 var (
 	LabelChangeTest               = api.LabelChangeTest
+	LabelChangeTestRecover        = api.LabelChangeTestRecover
 	LabelChangeTestAttempt        = api.Key("change-test-attempt")
 	AnnotationChangeTestProcedure = api.Key("change-test-procedure")
 )
@@ -476,10 +478,43 @@ func changeTestName(dataSet, digest string) string {
 
 // drill creates a change test's drill Restore of one point.
 func (c *ChangeTester) drill(ctx context.Context, ds *unstructured.Unstructured, name, procedure, digest, point string, attempt int) error {
-	return c.create(ctx, ds, Restores, "Restore", name, procedure, attempt, map[string]any{
+	spec := map[string]any{
 		"mode": api.ModeDrill, "dataSetRef": map[string]any{"name": ds.GetName()}, "recoveryPointRef": map[string]any{"id": point},
 		"changeTest": map[string]any{"digest": digest, "stepImage": c.Image},
-	})
+	}
+	recovers, err := c.recovers(ctx, ds, procedure)
+	if err != nil {
+		return err
+	}
+	if recovers {
+		// a disposable fixture that opted in: its store is overwritten with the point, after the point's drill, and
+		// nothing of it is kept
+		spec["mode"], spec["finalPoint"] = api.ModeRecover, api.FinalPointSkip
+		spec["reason"] = "the change test of " + procedure + " " + digest + " recovers its fixture"
+	}
+	return c.create(ctx, ds, Restores, "Restore", name, procedure, attempt, spec)
+}
+
+// recovers reports whether a change test of the DataSet recovers its point over the store instead of drilling it: the
+// DataSet opts in (LabelChangeTestRecover) and its procedure (<kind>/<name>) declares recover now.
+func (c *ChangeTester) recovers(ctx context.Context, ds *unstructured.Unstructured, procedure string) (bool, error) {
+	if ds.GetLabels()[LabelChangeTestRecover] != "true" {
+		return false, nil
+	}
+	kind, name, _ := strings.Cut(procedure, "/")
+	var procs dynamic.ResourceInterface = c.Platform.Resource(ClusterProcedures)
+	if kind == "BackupProcedure" {
+		procs = c.Platform.Resource(NamespacedProcedures).Namespace(ds.GetNamespace())
+	}
+	proc, err := procs.Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	declared, err := enrollment.Recover(proc)
+	return err == nil && declared != nil, nil
 }
 
 // capture creates a change test's capture Backup.
