@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -203,14 +202,10 @@ func (s *Server) downloadTarget(ctx context.Context, in DownloadRequest) (*downl
 	if err != nil {
 		return nil, nil, err
 	}
-	listed, err := backups.List(ctx, dir)
-	if err != nil {
-		return nil, nil, err
-	}
-	if !slices.ContainsFunc(listed, func(o store.Object) bool { return o.Key == dir+repository.ManifestName }) {
+	raw, err := backups.Get(ctx, dir+repository.ManifestName, "", "", maxManifest)
+	if store.StatusOf(err) == http.StatusNotFound {
 		return nil, nil, refuse(http.StatusNotFound, "no-backup", "%s has no point %s", d, in.Run)
 	}
-	raw, err := backups.Get(ctx, dir+repository.ManifestName, "", "", maxManifest)
 	if err != nil {
 		return nil, nil, err
 	}

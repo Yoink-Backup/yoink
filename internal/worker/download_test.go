@@ -94,6 +94,10 @@ func download(t *testing.T, p *platform, token string, in broker.DownloadRequest
 // file's size and SHA-256; the broker records who downloaded what as an audit record and in its metrics.
 func TestAPermittedPersonDownloadsARangeOfAPointsFile(t *testing.T) {
 	p, _, run, dump, a, reg := downloadPlatform(t)
+	// Reading a known point needs no listing of its parts.
+	p.srv.Refuse = func(method, bucket, key string) bool {
+		return method == http.MethodGet && bucket == siteABackups && key == ""
+	}
 	alice := broker.DownloadUser{Name: "alice", UID: "u-1", Groups: []string{"operators"}}
 	resp, body := download(t, p, "archive", broker.DownloadRequest{User: alice, Namespace: "web-app", DataSet: "orders", Run: run,
 		Path: "/point/database.dump", Offset: 1000, Length: 2 << 20})

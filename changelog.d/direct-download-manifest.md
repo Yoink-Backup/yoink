@@ -1,0 +1,1 @@
+- The broker reads a recovery point’s manifest directly for downloads, avoiding a listing of all its parts for each requested range.
