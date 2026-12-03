@@ -1,0 +1,1 @@
+- Yoink rejects trailing data in an object inventory and a missing or null list in a restore's `keysFrom` file, so malformed input can no longer silently omit objects. An explicit `{"keys":[]}` still selects zero objects.
