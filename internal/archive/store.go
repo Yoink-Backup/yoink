@@ -22,17 +22,15 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
-// The answers of a Store that the API turns into Kubernetes' NotFound and AlreadyExists.
+// Errors that the API translates into Kubernetes status responses.
 var (
-	ErrNotFound = errors.New("no such step log")
-	ErrExists   = errors.New("the step log is kept already")
+	ErrNotFound         = errors.New("no such step log")
+	ErrExists           = errors.New("the step log is kept already")
+	ErrMetadataTooLarge = fmt.Errorf("encoded step log metadata exceeds %d bytes", MaxRequestBytes)
 )
 
 // prefix is where the logs lie in the bucket.
 const prefix = "logs/"
-
-// metaLimit bounds what one object's clear part may hold: names and counts.
-const metaLimit = 64 << 10
 
 // Store keeps StepLogs in one bucket: each log's object in clear without the log, and the log encrypted to the
 // identity's recipient. It never replaces a kept log.
@@ -77,6 +75,15 @@ func (log *storedStepLog) bodyKey(base string) string {
 // Put keeps a new StepLog: the log first, then its object, so a listed object always has its log. The object is
 // written only if none lies there, so two writers of the same log keep the first one.
 func (s Store) Put(ctx context.Context, log *StepLog) error {
+	return s.put(ctx, log, false)
+}
+
+// DryRunPut checks a create against the bucket and the encoded metadata limit without writing either object.
+func (s Store) DryRunPut(ctx context.Context, log *StepLog) error {
+	return s.put(ctx, log, true)
+}
+
+func (s Store) put(ctx context.Context, log *StepLog, dryRun bool) error {
 	base, err := key(log.Namespace, log.Name)
 	if err != nil {
 		return err
@@ -90,17 +97,6 @@ func (s Store) Put(ctx context.Context, log *StepLog) error {
 	} else if store.StatusOf(err) != http.StatusNotFound {
 		return err
 	}
-	var sealed bytes.Buffer
-	w, err := age.Encrypt(&sealed, s.Identity.Recipient())
-	if err != nil {
-		return err
-	}
-	if _, err := io.WriteString(w, log.Log); err != nil {
-		return err
-	}
-	if err := w.Close(); err != nil {
-		return err
-	}
 	meta := log.DeepCopy()
 	meta.Log = ""
 	meta.TypeMeta = metav1.TypeMeta{APIVersion: GroupVersion.String(), Kind: "StepLog"}
@@ -110,6 +106,23 @@ func (s Store) Put(ctx context.Context, log *StepLog) error {
 	record := storedStepLog{StepLog: *meta, BodyByUID: true}
 	clear, err := json.Marshal(record)
 	if err != nil {
+		return err
+	}
+	if len(clear) > MaxRequestBytes {
+		return ErrMetadataTooLarge
+	}
+	if dryRun {
+		return nil
+	}
+	var sealed bytes.Buffer
+	w, err := age.Encrypt(&sealed, s.Identity.Recipient())
+	if err != nil {
+		return err
+	}
+	if _, err := io.WriteString(w, log.Log); err != nil {
+		return err
+	}
+	if err := w.Close(); err != nil {
 		return err
 	}
 	body := record.bodyKey(base)
@@ -181,7 +194,7 @@ func (s Store) Get(ctx context.Context, namespace, name string) (*StepLog, error
 }
 
 func (s Store) object(ctx context.Context, c store.Store, key string) (*storedStepLog, error) {
-	raw, err := c.Get(ctx, key, "", "", metaLimit)
+	raw, err := c.Get(ctx, key, "", "", MaxRequestBytes)
 	if err != nil {
 		return nil, notFound(err)
 	}

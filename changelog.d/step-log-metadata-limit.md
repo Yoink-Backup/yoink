@@ -1,0 +1,1 @@
+- StepLogs with encoded metadata up to 8 MiB can now be read, listed and deleted. Creates and dry runs report an error before writing if the metadata exceeds that limit.

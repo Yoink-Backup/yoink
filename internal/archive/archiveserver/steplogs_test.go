@@ -147,3 +147,46 @@ func TestALogGoesWithoutBeingRead(t *testing.T) {
 		t.Fatalf("left %v", keys)
 	}
 }
+
+func TestStepLogWithLargeAnnotationsRoundTrips(t *testing.T) {
+	store, _ := archivetest.Store(t)
+	r := &StepLogREST{Store: store}
+	log := archivetest.StepLog("shop", "run", "capture", "pod", "kept")
+	log.Annotations = map[string]string{"details": strings.Repeat("x", 70<<10)}
+	want := log.DeepCopy()
+	if _, err := r.Create(in("shop"), log, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.Get(in("shop"), log.Name, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := got.(*archive.StepLog)
+	if item.Annotations["details"] != want.Annotations["details"] || item.Log != want.Log {
+		t.Fatal("reading the log lost its annotation or text")
+	}
+	listed, err := r.List(in("shop"), nil)
+	if err != nil || len(listed.(*archive.StepLogList).Items) != 1 {
+		t.Fatalf("list: %v", err)
+	}
+	if _, _, err := r.Delete(in("shop"), log.Name, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCreateChecksEncodedStepLogMetadataSizeBeforeWriting(t *testing.T) {
+	store, srv := archivetest.Store(t)
+	r := &StepLogREST{Store: store}
+	log := archivetest.StepLog("shop", "run", "capture", "pod", "kept")
+	// The API accepts '<' literally, but encoding the stored JSON escapes each one.
+	log.Annotations = map[string]string{"details": strings.Repeat("<", archive.MaxRequestBytes/6)}
+	for _, dry := range [][]string{{metav1.DryRunAll}, nil} {
+		_, err := r.Create(in("shop"), log.DeepCopy(), nil, &metav1.CreateOptions{DryRun: dry})
+		if !apierrors.IsRequestEntityTooLargeError(err) {
+			t.Errorf("dryRun=%v: got %v, want request entity too large", dry, err)
+		}
+	}
+	if keys := srv.Keys(archivetest.Bucket); len(keys) != 0 {
+		t.Fatalf("oversize metadata left objects: %v", keys)
+	}
+}

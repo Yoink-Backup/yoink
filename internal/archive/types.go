@@ -32,6 +32,10 @@ var StepLogs = GroupVersion.WithResource(StepLogResource)
 // between them.
 const MaxLog = 1 << 20
 
+// MaxRequestBytes bounds an archive API request and a stored StepLog metadata record.
+// It leaves room for JSON escaping in a request carrying MaxLog bytes of text.
+const MaxRequestBytes = 8 * MaxLog
+
 // The labels of a StepLog, under the platform's API group: the run (its UID), the step and the attempt (the Pod).
 var (
 	LabelRun     = api.Key("run")
