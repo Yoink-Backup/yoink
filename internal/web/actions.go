@@ -173,10 +173,7 @@ type pointChoice struct {
 // Shell quotes the point for the command line.
 func (p pointChoice) Shell() string { return shellWord(p.ID) }
 
-// YAML formats the point for a restore manifest.
-func (p pointChoice) YAML() string { return yamlScalar(p.ID) }
-
-// JSON quotes the point for MCP arguments.
+// JSON quotes the point for MCP arguments and YAML manifests.
 func (p pointChoice) JSON() string { return jsonText(p.ID) }
 
 // restoreChoice is one of the two things a recovery point restores into, as a link that opens its form: what it does
@@ -391,17 +388,9 @@ func restoreEquivalents(d dataSetRecord, mode, request, chosen, mcpNote string) 
 	p := pointChoice{ID: chosen}
 	return []equivalent{
 		argument("Command line", cmd, "shell", shellWord(marker), p.Shell()),
-		argument("kubectl", kubectlCreate(d.Place, d.Namespace, object), "yaml", yamlScalar(marker), p.YAML()),
+		argument("kubectl", kubectlCreate(d.Place, d.Namespace, object), "json", jsonText(marker), p.JSON()),
 		argument("MCP ("+mcpNote+")", call, "json", jsonText(marker), p.JSON()),
 	}
-}
-
-// yamlScalar renders one manifest value in the form used by the copyable kubectl command.
-func yamlScalar(value any) string {
-	if str, ok := value.(string); ok && plainYAML.MatchString(str) {
-		return str
-	}
-	return jsonText(value)
 }
 
 // toYAML writes a manifest's maps and strings as block YAML, keys in Kubernetes' order: apiVersion, kind, metadata,
@@ -430,7 +419,7 @@ func toYAML(object map[string]any, indent string) string {
 		case map[string]any:
 			out.WriteString(indent + k + ":\n" + toYAML(value, indent+"  "))
 		default:
-			out.WriteString(indent + k + ": " + yamlScalar(value) + "\n")
+			out.WriteString(indent + k + ": " + jsonText(value) + "\n")
 		}
 	}
 	return out.String()
@@ -461,12 +450,12 @@ func runStop(v runPage, right actionRight, prefix, cancel string) *actionForm {
 // pointID is a recovery point's ID: the SHA-256 of its manifest.
 var pointID = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
-// plainYAML is a string YAML reads as itself without quotes.
-var plainYAML = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+// plainShellWord matches words that need no shell quoting.
+var plainShellWord = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 
 // shellWord is a value as one word of a shell command: as it is when it is plain, in single quotes otherwise.
 func shellWord(value string) string {
-	if plainYAML.MatchString(value) || pointID.MatchString(value) {
+	if plainShellWord.MatchString(value) || pointID.MatchString(value) {
 		return value
 	}
 	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
