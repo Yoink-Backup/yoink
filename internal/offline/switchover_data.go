@@ -45,7 +45,8 @@ type dataPair struct {
 // cluster: with the person's target binding it creates a ClusterBackupImport in the target with Secrets that hold the
 // reader credential and the mapped namespaces' keys, derived from the source's restore master, then a Restore into
 // for each pair that names the import, and waits for each. The import and its Secrets are removed when the step ends,
-// whatever its outcome; a resumed step makes them again and finds its Restores by the names the run gave them.
+// whatever its outcome; a resumed step makes them again and finds its Restores by the names the run gave them, and
+// makes anew those that ended without success (replaceEnded).
 func (r *SwitchoverSteps) dataStep(ctx context.Context, e *switchover.Engine, ref switchover.StepRef, s v1alpha2.SwitchoverPlanStep, rec *switchover.StepRecord) error {
 	plan := e.Bundle().Plan.Spec
 	data := plan.Data
@@ -136,10 +137,12 @@ func (r *SwitchoverSteps) dataStep(ctx context.Context, e *switchover.Engine, re
 	for _, p := range pairs {
 		obj := p.request
 		ns, restore := obj.GetNamespace(), obj.GetName()
-		if !p.existing {
-			if _, err := client.Resource(restores).Namespace(ns).Create(ctx, obj, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+		if p.existing {
+			if err := r.replaceEnded(ctx, client, e.Output(), ref, obj); err != nil {
 				return fmt.Errorf("the Restore of %s into %s: %w", p.from, p.to, err)
 			}
+		} else if _, err := client.Resource(restores).Namespace(ns).Create(ctx, obj, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+			return fmt.Errorf("the Restore of %s into %s: %w", p.from, p.to, err)
 		}
 		fmt.Fprintf(e.Output(), "%s: waiting for Restore %s/%s of %s into %s\n", ref, ns, restore, p.from, p.to)
 		outcome, err := r.awaitRestore(ctx, client, s, obj)
@@ -155,6 +158,46 @@ func (r *SwitchoverSteps) dataStep(ctx context.Context, e *switchover.Engine, re
 		return fmt.Errorf("%d of %d restores did not succeed: %s", len(failed), len(pairs), strings.Join(failed, "; "))
 	}
 	return nil
+}
+
+// replaceEnded makes anew an earlier attempt's Restore of the request that ended without success: a Restore never
+// runs twice, so a resumed or redone step removes its own failed or stopped Restore, waits until it is gone and creates
+// the request again, with the point the earlier attempt pinned. One that succeeded or still runs is kept.
+func (r *SwitchoverSteps) replaceEnded(ctx context.Context, client dynamic.Interface, w io.Writer, ref switchover.StepRef, request *unstructured.Unstructured) error {
+	ns, name := request.GetNamespace(), request.GetName()
+	live, err := client.Resource(restores).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return err
+	}
+	phase, _, _ := unstructured.NestedString(live.Object, "status", "phase")
+	if phase != "Failed" && phase != "Stopped" {
+		return nil
+	}
+	uid := live.GetUID()
+	if err := client.Resource(restores).Namespace(ns).Delete(ctx, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("the earlier attempt's Restore %s/%s (%s) was not removed: %w", ns, name, phase, err)
+	}
+	fmt.Fprintf(w, "%s: Restore %s/%s of an earlier attempt ended %s: made anew\n", ref, ns, name, phase)
+	deadline := time.Now().Add(10 * time.Minute)
+	for {
+		_, err := client.Resource(restores).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the earlier attempt's Restore %s/%s is still there after 10m", ns, name)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(r.poll()):
+		}
+	}
+	_, err = client.Resource(restores).Namespace(ns).Create(ctx, request, metav1.CreateOptions{})
+	return err
 }
 
 // dataPairs are the step's pairs with their points: the step's point, else the plan's default, else the latest; final

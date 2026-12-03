@@ -278,3 +278,62 @@ func TestResumedDataStepRefusesAnotherStepsRestore(t *testing.T) {
 		t.Fatalf("resume with another step's Restore: %v, evidence %v", err, rec.Outputs)
 	}
 }
+
+// A data step that runs again (a resume, or --resolve <step>=redo) replaces the Restores of its own run that ended
+// without success, since a Restore never runs twice, and keeps the ones that succeeded (drill 3: the redo reused the
+// failed Restore by name and failed at once).
+func TestADataStepRunAgainReplacesItsFailedRestoresAndKeepsTheSucceededOnes(t *testing.T) {
+	outcome := map[string]string{"shop/orders": "Failed", "shop/images": "Succeeded"}
+	r := newDataRig(t, outcome)
+	if _, err := r.run(t, r.steps(t)); err == nil {
+		t.Fatal("the first attempt passed")
+	}
+	outcome["shop/orders"] = "Succeeded"
+	r.created, r.deleted = nil, nil
+	rec, err := r.run(t, r.steps(t))
+	if err != nil {
+		t.Fatalf("the step run again: %v", err)
+	}
+	var restoresMade, restoresRemoved []string
+	for _, c := range r.created {
+		if strings.HasPrefix(c, "Restore ") {
+			restoresMade = append(restoresMade, c)
+		}
+	}
+	for _, d := range r.deleted {
+		if strings.HasPrefix(d, "restores ") {
+			restoresRemoved = append(restoresRemoved, d)
+		}
+	}
+	// the failed one is removed and made anew with the point its first attempt pinned, the succeeded one stays as it was
+	if len(restoresRemoved) != 1 || len(restoresMade) != 1 ||
+		strings.TrimPrefix(restoresMade[0], "Restore ") != strings.TrimPrefix(restoresRemoved[0], "restores ") {
+		t.Fatalf("made %v, removed %v", restoresMade, restoresRemoved)
+	}
+	if !strings.HasPrefix(rec.Outputs["shop/orders"], "Succeeded ") || !strings.HasPrefix(rec.Outputs["shop/images"], "Succeeded ") {
+		t.Fatalf("outputs %v", rec.Outputs)
+	}
+}
+
+// A failed Restore of the step's name that another run or a person made is never replaced: the step fails naming it.
+func TestADataStepNeverReplacesARestoreOfAnotherRun(t *testing.T) {
+	r := newDataRig(t, map[string]string{"shop/orders": "Succeeded", "shop/images": "Succeeded"})
+	name := objectName(r.e.Journal.ID, r.e.Bundle().Plan.Spec.Phases.Restore.Steps[2].Name, "1")
+	other := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": api.Group + "/v1alpha2", "kind": "Restore",
+		"metadata": map[string]any{"name": name, "namespace": "shop"},
+		"status":   map[string]any{"phase": "Failed"},
+	}}
+	if _, err := r.client.Resource(restores).Namespace("shop").Create(context.Background(), other, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := r.run(t, r.steps(t))
+	if err == nil || !strings.Contains(err.Error(), "differs from the request") || !strings.Contains(err.Error(), name) {
+		t.Fatalf("another's Restore: %v", err)
+	}
+	for _, d := range r.deleted {
+		if strings.HasPrefix(d, "restores ") {
+			t.Fatalf("removed %v", r.deleted)
+		}
+	}
+}
