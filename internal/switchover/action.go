@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -54,11 +55,11 @@ func (e *Engine) action(ctx context.Context, ref StepRef, s v1alpha2.SwitchoverP
 	if err := e.takeLeases(ctx); err != nil {
 		return err
 	}
-	return e.runAction(ctx, ref, s, rec, kind)
+	return e.runAction(ctx, ref, s, rec, kind, nil)
 }
 
 // runAction runs an action step's command once the run holds its leases (action).
-func (e *Engine) runAction(ctx context.Context, ref StepRef, s v1alpha2.SwitchoverPlanStep, rec *StepRecord, kind string) error {
+func (e *Engine) runAction(ctx context.Context, ref StepRef, s v1alpha2.SwitchoverPlanStep, rec *StepRecord, kind string, evidence *evidenceTail) error {
 	action := e.o.Bundle.Actions[s.ActionRef]
 	if action == nil {
 		return fmt.Errorf("no SwitchoverAction %s", s.ActionRef)
@@ -168,7 +169,11 @@ func (e *Engine) runAction(ctx context.Context, ref StepRef, s v1alpha2.Switchov
 		return err
 	}
 	defer log.Close()
-	code, err := e.o.Engine.Run(ctx, c, nil, log, io.MultiWriter(log, e.o.Err))
+	var output io.Writer = log
+	if evidence != nil {
+		output = io.MultiWriter(log, evidence)
+	}
+	code, err := e.o.Engine.Run(ctx, c, nil, output, io.MultiWriter(output, e.o.Err))
 	if err != nil {
 		return fmt.Errorf("the container engine: %w", err)
 	}
@@ -178,6 +183,23 @@ func (e *Engine) runAction(ctx context.Context, ref StepRef, s v1alpha2.Switchov
 		return fmt.Errorf("%s exited with code %d (its output: %s)", kind, code, log.Name())
 	}
 	return nil
+}
+
+// evidenceTail keeps the last maxOutput bytes of one check. The container engine can
+// write stdout and stderr concurrently. The caller reads the buffer after Run returns.
+type evidenceTail struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (t *evidenceTail) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	n := len(p)
+	p = p[max(0, n-maxOutput):]
+	t.buf.Next(max(0, t.buf.Len()+len(p)-maxOutput))
+	t.buf.Write(p)
+	return n, nil
 }
 
 func network(name string) string {

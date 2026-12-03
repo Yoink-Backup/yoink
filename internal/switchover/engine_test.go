@@ -80,6 +80,7 @@ func (f *fakeEngine) Run(_ context.Context, c replay.Container, _ io.Reader, std
 			f.onAct(name)
 		}
 		if f.failAct != "" && name == f.failAct {
+			fmt.Fprintf(stdout, "%s failed\n", name)
 			return 1, nil
 		}
 		if name == "absent" {
@@ -852,12 +853,23 @@ func TestADiscardSkipsATargetOnlyWhenItsGoneCheckProvesItGone(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), "connection refused") || j.Outcome == Discarded || f.called("act discarded") != 0 {
 					t.Fatalf("an unreachable target without proof: %v, %s, calls %v", err, j.Outcome, f.calls)
 				}
-				return
+				if tc.failAct == "" {
+					return
+				}
+				// Retry the same discard after the hosting lookup recovers.
+				f.failAct = ""
+				r = &refused{}
+				err = open(t, b, dir, f, p, func(o *Options) { given(o); o.Compat = r }).Discard(context.Background())
+				j, _ = ReadJournal(dir)
+				log, readErr := os.ReadFile(filepath.Join(dir, "logs", "discard-00-remove-target-gone.log"))
+				if readErr != nil || string(log) != "absent failed\ncluster c-1: not found\nacting absent\n" {
+					t.Fatalf("check log after retry: %q, %v", log, readErr)
+				}
 			}
 			if err != nil || j.Outcome != Discarded || f.called("act discarded") != 1 || r.checks != 0 {
 				t.Fatalf("a target proved gone: %v, %s, calls %v, checks %d", err, j.Outcome, f.calls, r.checks)
 			}
-			if j.TargetGone == nil || j.TargetGone.Action != "lookup" || !strings.Contains(j.TargetGone.Evidence, "cluster c-1: not found") {
+			if j.TargetGone == nil || j.TargetGone.Action != "lookup" || j.TargetGone.Evidence != "cluster c-1: not found\nacting absent\n" {
 				t.Fatalf("the journal keeps the evidence: %+v", j.TargetGone)
 			}
 		})

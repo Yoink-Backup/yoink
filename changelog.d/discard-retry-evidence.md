@@ -1,0 +1,1 @@
+- A retried switchover discard records only the successful target-deletion check’s output as evidence. The step log still includes all attempts.
