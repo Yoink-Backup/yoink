@@ -19,6 +19,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/broker"
 	"github.com/Yoink-Backup/yoink/internal/failure"
+	"github.com/Yoink-Backup/yoink/internal/parallel"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/store"
@@ -158,7 +159,7 @@ func (j *Job) storeObjectSets(ctx context.Context, begin broker.BeginAnswer, rec
 		index := repository.BucketIndex{Bucket: set.Source.Bucket, Objects: make([]repository.BucketObject, len(inventory))}
 		fresh := make([]bool, len(inventory))
 		// the objects move on the Job's workers, each one object at a time, which bounds the parts held in memory
-		err = eachObject(ctx, len(inventory), j.objectWorkers(), func(ctx context.Context, i int) error {
+		err = parallel.Each(ctx, len(inventory), j.objectWorkers(), func(ctx context.Context, i int) error {
 			want := inventory[i]
 			mismatch := failure.Classed(failure.VerifyMismatch, at("objects", fmt.Errorf("an object of set %s differs from its inventory", set.Artifact)))
 			// a null version (written while the bucket's versioning was off) is replaced in place by a later write: its
