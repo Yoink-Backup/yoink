@@ -311,11 +311,20 @@ def test_a_run_shows_events_only_to_who_may_list_them(browser: Browser, console:
     context.close()
 
 
-def test_a_steps_preparation_is_folded_below_its_command(page: Page) -> None:
+@pytest.mark.parametrize("width", [390, 3440])
+def test_a_steps_job_configuration_and_preparation_open_on_demand(page: Page, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": 900})
     page.goto(FAILED_BACKUP)
     step = page.locator("#step-1")
-    expect(step.locator(".step-body > dl.kv > dt", has_text="Command")).to_have_count(1)
-    expect(step.locator(".step-body > dl.kv > dd").filter(has_text='"pg_dump"')).to_have_count(1)
+    command = step.locator("dd > code.argv").first
+    expect(command).to_be_hidden()
+    expect(step.locator(".attempts")).to_be_visible()
+    expect(step.get_by_role("log")).to_be_visible()
+    toggle = step.get_by_text("Job configuration", exact=True)
+    toggle.focus()
+    page.keyboard.press("Enter")
+    expect(command).to_be_visible()
+    expect(command).to_contain_text('"pg_dump"')
     preparation = step.locator("details.preparation")
     expect(preparation.locator("summary")).to_have_text("2 containers run before it: claim, install")
     expect(preparation).not_to_have_attribute("open", "")

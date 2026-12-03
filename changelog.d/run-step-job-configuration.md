@@ -1,0 +1,1 @@
+- Run steps keep job names, outcomes, attempts and logs in view. Open “Job configuration” for the service account, commands, images, limits and preparation containers.
