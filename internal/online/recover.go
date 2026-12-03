@@ -15,6 +15,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/api/v1alpha2"
 	"github.com/Yoink-Backup/yoink/internal/archive"
 	"github.com/Yoink-Backup/yoink/internal/enrollment"
 )
@@ -208,13 +209,22 @@ type RestoreEnd struct {
 	Stopped                    []StoppedWorkload
 }
 
-// WaitRestore waits until a Restore of the namespace ends, telling progress each new message of its outcome.
-func WaitRestore(ctx context.Context, dyn dynamic.Interface, namespace, name string, progress func(string)) (RestoreEnd, error) {
+// WaitRestore waits for the requested recovery and reports each new outcome message. A name collision must
+// be detected before consuming the outcome or the list of writers to restart.
+func (r PointRequest) WaitRestore(ctx context.Context, dyn dynamic.Interface, progress func(string)) (RestoreEnd, error) {
 	last := ""
 	for {
-		obj, err := dyn.Resource(pointRestores).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
+		obj, err := dyn.Resource(pointRestores).Namespace(r.Namespace).Get(ctx, r.Name, metav1.GetOptions{})
 		if err != nil {
 			return RestoreEnd{}, err
+		}
+		var spec v1alpha2.RestoreSpec
+		if err := api.Decode(obj.Object, &spec, "spec"); err != nil {
+			return RestoreEnd{}, err
+		}
+		if spec.Mode != r.Mode || spec.DataSetRef.Name != r.DataSet || spec.RecoveryPointRef == nil || spec.RecoveryPointRef.ID != r.Point ||
+			(spec.FinalPoint == api.FinalPointSkip) != r.SkipFinalPoint {
+			return RestoreEnd{}, fmt.Errorf("the Restore %s/%s already names a different recovery request; check the data set, mode, point and final-point setting, or choose another request name", r.Namespace, r.Name)
 		}
 		end, err := restoreEnd(obj.Object, obj.GetAnnotations())
 		if err != nil {
