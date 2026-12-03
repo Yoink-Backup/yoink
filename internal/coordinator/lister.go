@@ -395,25 +395,9 @@ func (l *Lister) pass(ctx context.Context, policy *unstructured.Unstructured) er
 	if err != nil {
 		return l.failed(ctx, policy, "pollEvery: "+err.Error())
 	}
-	jobs, err := l.Kube.BatchV1().Jobs(l.Namespace).List(ctx, metav1.ListOptions{LabelSelector: LabelExternalPolicy + "=" + policy.GetName()})
+	running, err := l.recordEnded(ctx, policy)
 	if err != nil {
 		return err
-	}
-	slices.SortFunc(jobs.Items, func(a, b batch.Job) int { return a.CreationTimestamp.Compare(b.CreationTimestamp.Time) })
-	running := false
-	for i := range jobs.Items {
-		job := &jobs.Items[i]
-		done, ok := jobEnded(job)
-		if !done {
-			running = true
-			continue
-		}
-		if job.Annotations[annotationListRecorded] != "" {
-			continue
-		}
-		if err := l.record(ctx, policy, job, ok); err != nil {
-			return err
-		}
 	}
 	// while a copy is not dealt with, the listing watches it: a poll every minute, where the listing shows copies
 	if every > copyWatchEvery {
@@ -439,6 +423,32 @@ func (l *Lister) pass(ctx context.Context, policy *unstructured.Unstructured) er
 		return err
 	}
 	return l.status(ctx, policy, map[string]any{"lastPoll": stamp(slot)})
+}
+
+// recordEnded records each of the policy's list Jobs that ended and is not recorded yet, oldest first, and reports
+// whether one still runs. The judgement of a copy's exposure calls it first, so it reads every listing that ended
+// before it, also one that ended after the lister's last pass.
+func (l *Lister) recordEnded(ctx context.Context, policy *unstructured.Unstructured) (running bool, err error) {
+	jobs, err := l.Kube.BatchV1().Jobs(l.Namespace).List(ctx, metav1.ListOptions{LabelSelector: LabelExternalPolicy + "=" + policy.GetName()})
+	if err != nil {
+		return false, err
+	}
+	slices.SortFunc(jobs.Items, func(a, b batch.Job) int { return a.CreationTimestamp.Compare(b.CreationTimestamp.Time) })
+	for i := range jobs.Items {
+		job := &jobs.Items[i]
+		done, ok := jobEnded(job)
+		if !done {
+			running = true
+			continue
+		}
+		if job.Annotations[annotationListRecorded] != "" {
+			continue
+		}
+		if err := l.record(ctx, policy, job, ok); err != nil {
+			return running, err
+		}
+	}
+	return running, nil
 }
 
 // listJobName names a policy's list Job of one poll: a digest of the policy's name, since a Pod's name is a DNS

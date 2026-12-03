@@ -129,6 +129,9 @@ type Copy struct {
 	// ExposedSeconds is how long the steps' state showed the copy so in the stretches a later step ended, each from
 	// the end of the step that opened it to the end of the one that ended it; an open one is ShownPublic's.
 	ExposedSeconds int64 `json:"exposedSeconds,omitempty"`
+	// ExposedUntil is when the step ended whose state closed the newest of those stretches: an exposure another
+	// observer saw in the same time counts once.
+	ExposedUntil time.Time `json:"exposedUntil,omitzero"`
 }
 
 // StepFailure is the step that ended a restore action, and why.
@@ -222,6 +225,7 @@ type copyTimes struct {
 	PrivateSince   time.Time `json:"privateSince,omitzero"`
 	ShownPublic    time.Time `json:"shownPublic,omitzero"`
 	ExposedSeconds int64     `json:"exposedSeconds,omitempty"`
+	ExposedUntil   time.Time `json:"exposedUntil,omitzero"`
 }
 
 var placeholder = regexp.MustCompile(`\$\(([^)]*)\)`)
@@ -318,8 +322,9 @@ func RunAction(ctx context.Context, plan ActionPlan, work string, stdout, stderr
 		times.ShownPublic = now().UTC()
 	case !shown && (!c.Public || c.Restricted) && !times.ShownPublic.IsZero():
 		// the stretch the copy admitted addresses beyond the allowed ones ends with this step
-		times.ExposedSeconds += int64(now().UTC().Sub(times.ShownPublic) / time.Second)
-		times.ShownPublic = time.Time{}
+		end := now().UTC()
+		times.ExposedSeconds += int64(end.Sub(times.ShownPublic) / time.Second)
+		times.ShownPublic, times.ExposedUntil = time.Time{}, end
 	}
 	if times == before {
 		return nil
@@ -1008,7 +1013,7 @@ func ReportRun(plan ReportPlan, work string, w io.Writer) error {
 		case err == nil && c != nil:
 			var times copyTimes
 			readOwn(work, timesFile, &times)
-			c.Created, c.PrivateSince, c.ShownPublic, c.ExposedSeconds = times.Created, times.PrivateSince, times.ShownPublic, times.ExposedSeconds
+			c.Created, c.PrivateSince, c.ShownPublic, c.ExposedSeconds, c.ExposedUntil = times.Created, times.PrivateSince, times.ShownPublic, times.ExposedSeconds, times.ExposedUntil
 			if c.Public {
 				c.PrivateSince = time.Time{}
 			}

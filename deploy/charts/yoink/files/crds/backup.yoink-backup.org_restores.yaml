@@ -494,6 +494,12 @@ spec:
                           in the stretches a later step of theirs ended.
                         format: int64
                         type: integer
+                      exposedUntil:
+                        description: |-
+                          When the step ended whose state closed the newest of those stretches. An exposure the policy's listing saw in
+                          the same time counts once in the restore's exposedSeconds.
+                        format: date-time
+                        type: string
                       id:
                         maxLength: 1024
                         type: string
@@ -550,7 +556,9 @@ spec:
                     description: |-
                       How long the steps showed the copy admitting addresses beyond the policy's allowed ones (any address, without
                       an allowed list), all stretches summed: each from the end of the step whose state opened it to the end of the
-                      step whose state showed the copy restricted or private, or to its close or release.
+                      step whose state showed the copy restricted or private, or to its close or release. A restore the coordinator
+                      ended because the policy's listing showed the copy exposed too long adds the listing's stretch, from its start or
+                      from copy.exposedUntil where that is later, to the release: the time both saw counts once.
                     format: int64
                     type: integer
                   exposedSince:

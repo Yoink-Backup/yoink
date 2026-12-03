@@ -16,8 +16,10 @@ import (
 	core "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	kruntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/watch"
 	dynfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
@@ -88,7 +90,7 @@ func TestAWakeRunsAPassAtOnce(t *testing.T) {
 
 // The watch wakes the coordinator when a run's Job or Pod changes, and when a Backup or a Restore does.
 func TestTheWatchWakesTheCoordinatorOnARunsChange(t *testing.T) {
-	kube := fake.NewClientset()
+	kube := selectingWatches(fake.NewClientset())
 	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
 		coordinator.Backups: "BackupList", coordinator.Restores: "RestoreList",
 	})
@@ -128,4 +130,56 @@ func TestTheWatchWakesTheCoordinatorOnARunsChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	expectWake("a Backup")
+}
+
+// A list Job of an ExternalPointPolicy that ends wakes the coordinator too: the listing it leaves is the evidence a
+// copy's exposure is judged by, and the next poll that is due starts at once.
+func TestTheWatchWakesTheCoordinatorWhenAListJobEnds(t *testing.T) {
+	kube := selectingWatches(fake.NewClientset())
+	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{
+		coordinator.Backups: "BackupList", coordinator.Restores: "RestoreList",
+	})
+	job := &batch.Job{ObjectMeta: metav1.ObjectMeta{Namespace: "points", Name: "yoink-list-1", Labels: map[string]string{coordinator.LabelExternalPolicy: "snapshots"}}}
+	if _, err := kube.BatchV1().Jobs("points").Create(t.Context(), job, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	wake := make(chan struct{}, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := watchRuns(ctx, kube, platform, wake); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-wake:
+	default:
+	}
+	job.Status.Conditions = []batch.JobCondition{{Type: batch.JobComplete, Status: core.ConditionTrue}}
+	if _, err := kube.BatchV1().Jobs("points").UpdateStatus(ctx, job, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-wake:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a list Job that ended woke nothing")
+	}
+}
+
+// selectingWatches makes the fake clientset's watches deliver only the objects their label selector selects, as an
+// API server's do; the fake's own deliver every object.
+func selectingWatches(kube *fake.Clientset) *fake.Clientset {
+	kube.PrependWatchReactor("*", func(action k8stesting.Action) (bool, watch.Interface, error) {
+		w, err := kube.Tracker().Watch(action.GetResource(), action.GetNamespace())
+		if err != nil {
+			return true, nil, err
+		}
+		selector := labels.Everything()
+		if a, ok := action.(k8stesting.WatchActionImpl); ok && a.WatchRestrictions.Labels != nil {
+			selector = a.WatchRestrictions.Labels
+		}
+		return true, watch.Filter(w, func(e watch.Event) (watch.Event, bool) {
+			o, ok := e.Object.(metav1.Object)
+			return e, ok && selector.Matches(labels.Set(o.GetLabels()))
+		}), nil
+	})
+	return kube
 }

@@ -303,8 +303,9 @@ func coordinateEvery(ctx context.Context, pass func(), every time.Duration, wake
 	}
 }
 
-// watchRuns wakes the coordinator whenever a run's Job or Pod (labelled with the run's UID), a Backup or a Restore
-// changes, so a finished step moves on at once instead of at the next interval. The interval's passes stay: a change
+// watchRuns wakes the coordinator whenever a run's Job or Pod (labelled with the run's UID), a policy's list Job, a
+// Backup or a Restore changes, so a finished step moves on at once instead of at the next interval, and a listing that
+// ended is recorded before a copy's exposure is judged without it. The interval's passes stay: a change
 // the watch misses waits for one. It returns once the watch's caches are filled.
 func watchRuns(ctx context.Context, kube kubernetes.Interface, platform dynamic.Interface, wake chan<- struct{}) error {
 	nudge := func(any) {
@@ -317,9 +318,12 @@ func watchRuns(ctx context.Context, kube kubernetes.Interface, platform dynamic.
 	runs := informers.NewSharedInformerFactoryWithOptions(kube, 0, informers.WithTweakListOptions(func(o *metav1.ListOptions) {
 		o.LabelSelector = api.Key("run")
 	}))
+	listings := informers.NewSharedInformerFactoryWithOptions(kube, 0, informers.WithTweakListOptions(func(o *metav1.ListOptions) {
+		o.LabelSelector = coordinator.LabelExternalPolicy
+	}))
 	records := dynamicinformer.NewDynamicSharedInformerFactory(platform, 0)
 	for _, informer := range []cache.SharedIndexInformer{
-		runs.Batch().V1().Jobs().Informer(), runs.Core().V1().Pods().Informer(),
+		runs.Batch().V1().Jobs().Informer(), runs.Core().V1().Pods().Informer(), listings.Batch().V1().Jobs().Informer(),
 		records.ForResource(coordinator.Backups).Informer(), records.ForResource(coordinator.Restores).Informer(),
 	} {
 		if _, err := informer.AddEventHandler(handler); err != nil {
@@ -327,10 +331,13 @@ func watchRuns(ctx context.Context, kube kubernetes.Interface, platform dynamic.
 		}
 	}
 	runs.Start(ctx.Done())
+	listings.Start(ctx.Done())
 	records.Start(ctx.Done())
-	for typ, synced := range runs.WaitForCacheSync(ctx.Done()) {
-		if !synced {
-			return fmt.Errorf("the watch of %v did not start", typ)
+	for _, factory := range []informers.SharedInformerFactory{runs, listings} {
+		for typ, synced := range factory.WaitForCacheSync(ctx.Done()) {
+			if !synced {
+				return fmt.Errorf("the watch of %v did not start", typ)
+			}
 		}
 	}
 	for gvr, synced := range records.WaitForCacheSync(ctx.Done()) {

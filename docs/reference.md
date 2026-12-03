@@ -1483,7 +1483,11 @@ and for how long it did in stretches that ended (`observedExposedSeconds`), and
 `yoink_external_copy_exposed_seconds` counts from the older of that and the steps' own observation, and `yoink_external_copy_exposed_since_timestamp_seconds` is that start as a Unix time, which the chart's `YoinkExternalCopyExposed` ages itself (`time() - …> 60`), so it fires between the coordinator's passes. Once the listing
 has shown a copy exposed for longer than `copyAccess.releaseExposedAfter` (default `1m`), the coordinator ends the
 restore: it deletes its running restore, verify or close Job, fails the Restore (`TargetNotIsolated`), takes the
-copy's ID from the listing where no report named it yet, and starts the release at once, also for a `beside`.
+copy's ID from the listing where no report named it yet, and starts the release at once, also for a `beside`. It
+records every list Job that ended before it judges, so a listing that ended since the last pass and shows the copy
+restricted, private or gone ends the stretch first; a list Job that ended without a listing leaves it open. The
+Restore's `exposedSeconds` then adds the listing's stretch from its start, or from `copy.exposedUntil` (when the
+steps' newest stretch ended) where that is later, so the time both saw counts once.
 
 A list step may run once per item of a list an earlier list step wrote, such as once per listed copy for a tool that
 shows one access list per call: `forEach: {from, items, as, where, key}` as for a restore step, with `where.prefix`
@@ -1686,8 +1690,8 @@ a rollout's health check can require a recent pass.
   stdout, or an earlier step's output): its document is frozen before the group starts. The seal, the fetch and the
   target always run in Pods of their own. Each step's status, attempts, exit code, result and kept log come from its
   own container. A new Job of a run that mounts its run volume prefers the node of the run's newest Pod that
-  mounted it, where the volume is still attached. The coordinator watches its runs' Jobs and Pods, the Backups and the
-  Restores, and makes its next pass as soon as one changes; its interval (`--every`) only catches what a watch misses.
+  mounted it, where the volume is still attached. The coordinator watches its runs' Jobs and Pods, the policies' list Jobs, the
+  Backups and the Restores, and makes its next pass as soon as one changes; its interval (`--every`) only catches what a watch misses.
 - **Seal.** Once every capture step succeeded (`Captured`), a seal Job runs the platform's program alone in the
   DataSet's namespace as `yoink-seal`, the only account the broker lets write procedure points, and only for a Backup
   that finished its capture. It checks every reported file against its step's length and SHA-256, then writes one

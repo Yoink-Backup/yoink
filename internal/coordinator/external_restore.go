@@ -1347,6 +1347,11 @@ func (r *Runner) releaseExposed(ctx context.Context, restore *unstructured.Unstr
 	if x.ExposedRelease != "" || x.Released != "" || spec.DataSetRef.Name == "" {
 		return "", nil
 	}
+	// a listing that ended since the lister's last pass is evidence too: it is recorded before the judgement reads
+	// the ledger, so a copy it shows restricted is never ended for a stretch it already closed
+	if _, err := r.External.recordEnded(ctx, run.policy); err != nil {
+		return "", err
+	}
 	copies, err := ExternalCopies(ctx, r.Kube, r.Journal, restore.GetNamespace(), spec.DataSetRef.Name)
 	if err != nil {
 		return "", err
@@ -1375,7 +1380,12 @@ func (r *Runner) releaseExposed(ctx context.Context, restore *unstructured.Unstr
 	}
 	x.ExposedRelease = stamp(r.Now())
 	if x.ExposedSince == "" {
+		// the listing's stretch counts from its start, or from the end of the steps' newest stretch where that is
+		// later: the time both saw the copy exposed counts once
 		x.ExposedSince = entry.ObservedExposedSince
+		if x.Copy != nil && x.Copy.ExposedUntil.After(since) {
+			x.ExposedSince = stamp(x.Copy.ExposedUntil)
+		}
 	}
 	if x.Copy == nil && entry.ObservedID != "" {
 		pointID := ""
