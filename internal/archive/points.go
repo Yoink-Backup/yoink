@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -65,15 +66,18 @@ type Points struct {
 	DataSets DataSetLookup
 	Now      func() time.Time
 
-	mu       sync.Mutex
-	cache    map[string]keptPoints
-	scanning map[string]*pointScan
+	mu        sync.Mutex
+	cache     map[string]keptPoints
+	nextSweep time.Time
+	scanning  map[string]*pointScan
 }
 
 type keptPoints struct {
 	at     time.Time
 	points []RecoveryPoint
 }
+
+func (k keptPoints) expired(at time.Time) bool { return at.Sub(k.at) >= PointsTTL }
 
 // A pointScan shares one repository read among callers waiting for the same namespace.
 type pointScan struct {
@@ -112,7 +116,12 @@ func (p *Points) listed(ctx context.Context, namespace string) ([]RecoveryPoint,
 		}
 		p.mu.Lock()
 		at := p.now()
-		if kept, ok := p.cache[namespace]; ok && at.Sub(kept.at) < PointsTTL {
+		// Reclaim listings even when their namespaces are never requested again.
+		if !at.Before(p.nextSweep) {
+			maps.DeleteFunc(p.cache, func(_ string, kept keptPoints) bool { return kept.expired(at) })
+			p.nextSweep = at.Add(PointsTTL)
+		}
+		if kept, ok := p.cache[namespace]; ok && !kept.expired(at) {
 			p.mu.Unlock()
 			return kept.points, nil
 		}

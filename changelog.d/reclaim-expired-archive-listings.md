@@ -1,0 +1,1 @@
+- The archive API reclaims expired recovery-point listings as requests arrive, including entries for namespaces that are never listed again.
