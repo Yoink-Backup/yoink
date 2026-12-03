@@ -1956,7 +1956,15 @@ def reconcile(api: API, namespaces: list[str], guards: Guards, selection: Select
     gone = [i for i in stamped(api, order, label, run_id, namespaces) if i.ref not in kept]
     for item in sorted(gone, key=base_phase, reverse=True):
         try:
-            api.request("DELETE", item.res.path(item.namespace, item.name))
+            api.request(
+                "DELETE",
+                item.res.path(item.namespace, item.name),
+                {
+                    "apiVersion": "v1",
+                    "kind": "DeleteOptions",
+                    "preconditions": {key: item.obj["metadata"][key] for key in ("uid", "resourceVersion")},
+                },
+            )
         except APIError as e:
             if e.status != NOT_FOUND:
                 report["failed"][item.ref] = f"{e.status} {e.reason}"
