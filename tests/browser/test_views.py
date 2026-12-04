@@ -276,3 +276,21 @@ def test_the_data_sets_say_why_a_cell_is_empty(page: Page) -> None:
 def test_stores_without_a_tier_are_left_out_where_no_inventory_is_configured(page: Page) -> None:
     page.goto("/datasets?cluster=east")
     expect(page.locator("#untiered")).to_have_count(0)
+
+
+@pytest.mark.parametrize("all_unavailable", [False, True])
+def test_fleet_overview_reports_which_clusters_contribute_health(page: Page, console: Console, all_unavailable: bool) -> None:
+    console.clusters["east"].unavailable.add("datasets")
+    if all_unavailable:
+        console.clusters["west"].unavailable.add("datasets")
+    page.goto("/")
+    access = page.get_by_role("navigation", name="Cluster access")
+    expect(access.get_by_role("link", name=re.compile("east"))).to_contain_text("Unavailable")
+    if all_unavailable:
+        expect(page.get_by_text("No cluster in this scope reported health or activity.")).to_be_visible()
+        expect(page.get_by_role("region", name="Health")).to_have_count(0)
+        expect(page.get_by_text("No data set or restore needs attention.")).to_be_hidden()
+    else:
+        expect(page.get_by_text("Health and activity cover 1 of 2 clusters.")).to_be_visible()
+        expect(page.get_by_role("region", name="Health")).to_be_visible()
+        assert attention(page, "datasets") == ["product/translator-db"]
