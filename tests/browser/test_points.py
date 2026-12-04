@@ -82,6 +82,17 @@ def test_complete_copies_with_different_sizes_stay_separate(page: Page, console:
     expect(entries.last).to_contain_text("1.0 GB stored")
 
 
+@pytest.mark.parametrize(
+    ("query", "heading"),
+    [("", "payments shop · east"), ("?cluster=east", "payments shop"), ("?cluster=east&namespace=shop", "payments")],
+)
+def test_point_group_heading_names_the_unselected_scope(page: Page, query: str, heading: str) -> None:
+    page.goto("/points" + query)
+    group = page.locator(".point-group").filter(has=page.locator(f'h3 a[href="{PAYMENTS}"]'))
+    expect(group.get_by_role("heading")).to_have_text(heading)
+    expect(group.get_by_role("table")).to_have_accessible_name("Recovery points of shop/payments in east")
+
+
 def test_recovery_points_list_every_point_and_the_ones_of_data_sets_that_no_longer_exist(page: Page, console: Console) -> None:
     page.goto("/datasets?cluster=east&namespace=shop")
     page.get_by_role("navigation", name="Main").get_by_role("link", name="Recovery points").click()

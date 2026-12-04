@@ -1,0 +1,1 @@
+- Recovery-point group headings omit the cluster or namespace already shown in the scope bar. Fleet-wide headings still identify both.
