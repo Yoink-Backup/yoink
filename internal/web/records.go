@@ -254,7 +254,18 @@ func (v fleetView) Filters() listFilters { return filtersOf(v.Records()) }
 func (d dashboard) Heading() heading { return viewHeading(d.View, len(d.DataSets)) }
 
 // Heading is the fleet's view's heading.
-func (v fleetView) Heading() heading { return viewHeading(v.View, len(v.Records())) }
+func (v fleetView) Heading() heading {
+	if v.View != "datasets" || v.ReportingClusters() == 0 {
+		return heading{Label: viewLabel(v.View)}
+	}
+	var sets int
+	for _, result := range v.Results {
+		if result.Status != nil {
+			sets += len(result.Status.DataSets)
+		}
+	}
+	return viewHeading(v.View, sets)
+}
 
 // attention is what an overview lists below its live activity: the data sets with a problem and the restores that failed or
 // are in progress.

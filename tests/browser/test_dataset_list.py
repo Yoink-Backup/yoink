@@ -221,3 +221,22 @@ def test_sort_indicator_matches_numeric_row_order(page: Page, column: str) -> No
         assert values == sorted(values, reverse=direction == "descending")
         expect(header).to_have_attribute("aria-sort", direction)
         header.get_by_role("button").click()
+
+
+@pytest.mark.parametrize("all_unavailable", [False, True])
+def test_fleet_inventory_reports_cluster_coverage(page: Page, console: Console, all_unavailable: bool) -> None:
+    console.clusters["east"].unavailable.add("datasets")
+    if all_unavailable:
+        console.clusters["west"].unavailable.add("datasets")
+    page.goto("/datasets")
+    access = page.get_by_role("navigation", name="Cluster access")
+    expect(access.get_by_role("link", name=re.compile("east"))).to_contain_text("Unavailable")
+    if all_unavailable:
+        expect(page.get_by_text("No cluster in this scope reported its data sets.")).to_be_visible()
+        expect(page.locator("[data-record-count]")).to_be_hidden()
+        expect(page.get_by_role("search")).to_have_count(0)
+        expect(page.locator("#datasets .empty")).to_be_hidden()
+    else:
+        expect(page.get_by_text("Data sets from 1 of 2 clusters are shown.")).to_be_visible()
+        expect(page.get_by_role("search")).to_be_visible()
+        assert "product/translator-db" in rows(page)

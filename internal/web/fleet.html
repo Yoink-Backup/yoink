@@ -16,23 +16,24 @@
 <main id="main" class="page fleet" tabindex="-1" data-view="{{.View}}" data-stream="{{.Stream}}">{{template "view-heading" .Heading}}
 {{if .Restricted}}<div class="banner off"><p>Your sign-in may not list every namespace of every cluster, so this list may lack records you can read.</p>{{template "namespace-entry" (dict "Action" (list .View "" "") "Cluster" .Selected "Namespace" "")}}</div>{{end}}
 <nav class="fleet-clusters" aria-label="Cluster access">{{range .Results}}<a class="fleet-cluster" data-cluster="{{.Cluster}}" href="{{list $.View .Cluster $.Namespace}}"><strong>{{.Cluster}}</strong>{{if .Status}}{{template "status" (pill "ok" .State)}}{{else}}{{template "status" (pill "warn" .State)}}{{end}}</a>{{end}}</nav>
-{{if eq .View "datasets"}}{{template "storage-summary" .Storage}}
+{{$reporting := .ReportingClusters}}{{$datasets := eq .View "datasets"}}
+{{if not $reporting}}<p class="note" role="status">{{if $datasets}}No cluster in this scope reported its data sets.{{else}}No cluster in this scope reported health or activity.{{end}}</p>
+{{else if lt $reporting (len .Results)}}<p class="note" role="status">{{if $datasets}}Data sets from {{$reporting}} of {{len .Results}} clusters are shown.{{else}}Health and activity cover {{$reporting}} of {{len .Results}} clusters.{{end}}</p>{{end}}
+<div id="fleet-results"{{if not $reporting}} hidden{{end}}>
+{{if $datasets}}{{template "storage-summary" .Storage}}
 {{template "dataset-filters" .Filters}}{{template "record-location"}}
 <section id="datasets" aria-labelledby="view-title">
 <div class="table-wrap"><table class="records" aria-labelledby="view-title" data-records="datasets">{{template "dataset-head"}}
 {{range .Records}}{{template "dataset-record" .}}{{end}}
 </table></div><p class="empty">No registered DataSets reported in this scope.</p>
 <p class="gap">Stores that no enrollment rule backs up are not listed: the platform does not report them yet.</p></section>
-{{else}}{{$reporting := .ReportingClusters}}
-{{if not $reporting}}<p class="note" role="status">No cluster in this scope reported health or activity.</p>
-{{else if lt $reporting (len .Results)}}<p class="note" role="status">Health and activity cover {{$reporting}} of {{len .Results}} clusters.</p>{{end}}
-<div id="fleet-health"{{if not $reporting}} hidden{{end}}>{{template "health" .Tiles}}
+{{else}}{{template "health" .Tiles}}
 <div class="overview-panels">
 <section id="activity" aria-labelledby="activity-title"><h2 id="activity-title">Live activity</h2>
 <div class="activity-board">{{range .Results}}{{range .Activity}}{{template "operation" .}}{{end}}{{end}}
 <div class="idle"><span class="idle-icon" aria-hidden="true">✓</span>No backup or restore operations in progress.</div></div></section>
 {{template "attention" .Attention}}
 {{template "storage-attention" .Storage}}
-</div></div>
-{{end}}
+</div>
+{{end}}</div>
 </main></body></html>{{end}}
