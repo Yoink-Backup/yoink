@@ -20,18 +20,18 @@
 {{with .RunFilter.Unknown}}<p class="banner warn">This link names {{range $i, $v := .}}{{if $i}} and {{end}}{{$v}}{{end}}, which this page does not know; it shows no such filter.</p>{{end}}
 {{$complete := true}}{{range .Results}}{{if ne .State "Available"}}{{$complete = false}}<p class="banner warn">Cluster <strong>{{.Cluster}}</strong>: {{.State}}. Its runs are not listed.</p>{{else if .Runs.Notice}}{{$complete = false}}<p class="note">{{.Cluster}}: {{.Runs.Notice}}</p>{{end}}{{end}}
 {{$runs := .RunList}}<p class="note" role="status">{{len $runs}} run{{if ne (len $runs) 1}}s{{end}} shown{{if .Filtering}} after filtering{{end}}. Runs are listed while their objects or Jobs are in the cluster.{{if or .Filtering .RunFilter.Unknown}} <a href="{{.RunsWithoutFilters}}">Show every run</a>{{end}}</p>
-{{if $runs}}{{template "run-table" (dict "Runs" $runs "DataSet" true)}}
+{{if $runs}}{{template "run-table" (dict "Runs" $runs "List" .)}}
 {{else if or $complete $reversed}}<p class="{{if $complete}}empty-state{{else}}note{{end}}">{{if $reversed}}<span id="runs-date-error">Choose a From date on or before the To date.</span>{{else if .Filtering}}No run matches the filters.{{else}}No runs in this scope: none is going, and the cluster keeps no finished one here.{{end}}</p>{{end}}
 {{range .Results}}{{if .Runs.Histories}}<details data-key="history-{{.Cluster}}"><summary>Older outcomes of {{.Cluster}} in Grafana</summary><p>Grafana keeps the outcomes the workers reported after Kubernetes removed their Jobs. It opens on the past 24 hours.</p><ul>{{range .Runs.Histories}}<li><a href="{{.URL}}" rel="noreferrer">{{.Namespace}} / {{.DataSet}}</a></li>{{end}}</ul></details>{{end}}{{end}}
 </main></body></html>{{end}}
 
-{{/* A table of runs, with their data set's column unless they are one data set's (DataSet false). */}}
+{{/* A table of runs, with a linked data set and its location when rendered on the Runs list. */}}
 {{/* Why a run failed, below its pill: the words, and the raw reason code they stand for, small beside them. */}}
 {{define "cause"}}{{$cause := .Cause}}{{$preview := diagnosticPreview $cause.Words}}<small class="reason cause">{{if and $preview (ne $preview $cause.Words)}}<a href="{{.Href}}">{{$preview}}</a>{{else}}{{$cause.Words}}{{end}}{{with $cause.Code}} <code>{{.}}</code>{{end}}</small>{{end}}
-{{define "run-table"}}<div class="table-wrap"><table class="records runs-table" id="runs" aria-label="Runs" data-records="runs"><thead><tr><th scope="col">Run</th>{{if .DataSet}}<th scope="col">Data set</th>{{end}}<th scope="col">Outcome</th><th scope="col">Started</th><th scope="col">Why</th><th scope="col">Took</th></tr></thead><tbody>
+{{define "run-table"}}<div class="table-wrap"><table class="records runs-table" id="runs" aria-label="Runs" data-records="runs"><thead><tr><th scope="col">Run</th>{{if .List}}<th scope="col">Data set</th>{{end}}<th scope="col">Outcome</th><th scope="col">Started</th><th scope="col">Why</th><th scope="col">Took</th></tr></thead><tbody>
 {{range .Runs}}<tr class="record-row{{if eq .Outcome "failed"}} problem fail{{end}}" id="run-{{.Cluster}}/{{.Namespace}}/{{.Name}}" data-key="{{.Cluster}}/{{.Namespace}}/{{.Name}}">
 <th scope="row"><a class="record-name" href="{{.Href}}"><strong>{{.KindLabel}}</strong> <span class="mono run-name">{{.Name}}</span></a>{{template "departed-note"}}</th>
-{{if $.DataSet}}<td data-label="Data set">{{if .DataSet}}<a href="{{.DataSetHref}}">{{.DataSet}}</a>{{else}}<span class="muted">Not named</span>{{end}}<small class="reason">{{.Namespace}} · {{.Cluster}}</small></td>{{end}}
+{{if $.List}}<td data-label="Data set">{{if .DataSet}}<a href="{{.DataSetHref}}">{{.DataSet}}</a>{{else}}<span class="muted">Not named</span>{{end}}{{with $.List.LocationLabel .Cluster .Namespace}}<small class="reason">{{.}}</small>{{end}}</td>{{end}}
 <td data-label="Outcome">{{template "status" (pill .Tone .State | progress .KindLabel)}}{{if eq .Outcome "failed"}}{{template "cause" .}}{{end}}</td>
 <td data-label="Started">{{template "when" .StartedAt}}</td>
 <td data-label="Why">{{template "diagnostic-message" .Why}}</td>
