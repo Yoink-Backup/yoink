@@ -9,8 +9,9 @@
 {{template "run-choice" (dict "Label" "Kind" "Name" "kind" "Options" (.RunFilter.Choices "kind" .Query))}}
 {{template "run-choice" (dict "Label" "Outcome" "Name" "outcome" "Options" (.RunFilter.Choices "outcome" .Query))}}
 {{template "run-choice" (dict "Label" "Started by" "Name" "by" "Options" (.RunFilter.Choices "by" .Query))}}
-<div class="filter-field"><label for="runs-from">From (UTC)</label><input id="runs-from" type="date" name="from" value="{{.Query.Get "from"}}"></div>
-<div class="filter-field"><label for="runs-to">To (UTC)</label><input id="runs-to" type="date" name="to" value="{{.Query.Get "to"}}"></div>
+{{$reversed := and .RunFilter.To (gt .RunFilter.From .RunFilter.To)}}
+<div class="filter-field"><label for="runs-from">From (UTC)</label><input id="runs-from"{{if $reversed}} aria-invalid="true" aria-describedby="runs-date-error"{{end}} type="date" name="from" value="{{.Query.Get "from"}}"></div>
+<div class="filter-field"><label for="runs-to">To (UTC)</label><input id="runs-to"{{if $reversed}} aria-invalid="true" aria-describedby="runs-date-error"{{end}} type="date" name="to" value="{{.Query.Get "to"}}"></div>
 {{template "run-choice" (dict "Label" "Order" "Name" "sort" "Options" (.RunFilter.Choices "sort" .Query))}}
 <button type="submit" class="apply">Apply</button>
 {{with .DataSet}}<a class="chip" href="{{$.RunsWithoutDataSet}}">Data set: {{.}} <span aria-hidden="true">×</span><span class="sr-only">, show every data set</span></a>{{end}}
@@ -19,7 +20,7 @@
 {{$complete := true}}{{range .Results}}{{if ne .State "Available"}}{{$complete = false}}<p class="banner warn">Cluster <strong>{{.Cluster}}</strong>: {{.State}}. Its runs are not listed.</p>{{else if .Runs.Notice}}{{$complete = false}}<p class="note">{{.Cluster}}: {{.Runs.Notice}}</p>{{end}}{{end}}
 {{$runs := .RunList}}<p class="note" role="status">{{len $runs}} run{{if ne (len $runs) 1}}s{{end}} shown{{if .Filtering}} after filtering{{end}}. Runs are listed while their objects or Jobs are in the cluster.</p>
 {{if $runs}}{{template "run-table" (dict "Runs" $runs "DataSet" true)}}
-{{else if or $complete .Filtering}}<p class="{{if $complete}}empty-state{{else}}note{{end}}">{{if .Filtering}}{{if $complete}}No run matches the filters. {{end}}<a href="{{runs .Selected .Namespace ""}}">Show every run</a>{{else}}No runs in this scope: none is going, and the cluster keeps no finished one here.{{end}}</p>{{end}}
+{{else if or $complete .Filtering}}<p class="{{if $complete}}empty-state{{else}}note{{end}}">{{if .Filtering}}{{if $reversed}}<span id="runs-date-error">Choose a From date on or before the To date.</span> {{else if $complete}}No run matches the filters. {{end}}<a href="{{runs .Selected .Namespace ""}}">Show every run</a>{{else}}No runs in this scope: none is going, and the cluster keeps no finished one here.{{end}}</p>{{end}}
 {{range .Results}}{{if .Runs.Histories}}<details data-key="history-{{.Cluster}}"><summary>Older outcomes of {{.Cluster}} in Grafana</summary><p>Grafana keeps the outcomes the workers reported after Kubernetes removed their Jobs. It opens on the past 24 hours.</p><ul>{{range .Runs.Histories}}<li><a href="{{.URL}}" rel="noreferrer">{{.Namespace}} / {{.DataSet}}</a></li>{{end}}</ul></details>{{end}}{{end}}
 </main></body></html>{{end}}
 
