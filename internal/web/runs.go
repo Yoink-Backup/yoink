@@ -6,7 +6,6 @@ import (
 	"maps"
 	"net/url"
 	"slices"
-	"strconv"
 	"time"
 
 	"k8s.io/client-go/kubernetes"
@@ -28,6 +27,9 @@ type runReader func(context.Context, string, Status, string) runIndex
 // readRuns lists a cluster's runs as far as the caller may read them, of one data set when dataset names one.
 func readRuns(ctx context.Context, client kubernetes.Interface, s Status, dataset string) runIndex {
 	index := runIndex{}
+	if s.BackupsUnreadable {
+		index.Notice = "Backup runs could not be listed."
+	}
 	for _, b := range s.Backups {
 		if dataset == "" || b.DataSet == dataset {
 			index.Runs = append(index.Runs, b)
@@ -125,15 +127,6 @@ func (v fleetView) RunList() []runView {
 		return cmp.Or(order, cmp.Compare(a.Cluster, b.Cluster), cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name))
 	})
 	return all
-}
-
-// RunCount says how many runs the list shows.
-func (v fleetView) RunCount() string {
-	n := len(v.RunList())
-	if n == 1 {
-		return "1 run"
-	}
-	return strconv.Itoa(n) + " runs"
 }
 
 // RunsWithoutDataSet links to the current run list with just the data set restriction removed.

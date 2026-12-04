@@ -557,3 +557,26 @@ def test_run_steps_and_events_can_be_compared_on_wide_screens(page: Page, width:
     else:
         assert events["y"] >= steps["y"] + steps["height"]
     assert page.evaluate("document.documentElement.scrollWidth") <= width
+
+
+def test_unreadable_backups_preserve_visible_runs_and_explain_missing_results(page: Page, console: Console) -> None:
+    console.clusters["east"].denied[OPERATOR] = frozenset({"backups"})
+    page.goto("/runs?cluster=east&namespace=shop")
+    expect(page.locator("main")).to_contain_text("Backup runs could not be listed.")
+    expect(page.get_by_role("link", name="Restore test orders-test-latest-20261127t1000z")).to_be_visible()
+    page.goto("/runs?cluster=east&namespace=shop&kind=backup")
+    expect(page.locator("main [role=status]")).to_contain_text("0 runs shown")
+    expect(page.get_by_text("No run matches the filters.")).to_have_count(0)
+    expect(page.get_by_role("link", name="Show every run")).to_have_attribute("href", "/runs?cluster=east&namespace=shop")
+    page.goto("/clusters/east/namespaces/shop/datasets/payments?tab=runs")
+    region = page.get_by_role("region", name="Runs of payments")
+    expect(region).to_contain_text("Backup runs could not be listed.")
+    expect(region.locator(".empty-state")).to_have_count(0)
+
+
+def test_an_unavailable_cluster_does_not_claim_there_are_no_runs(page: Page, console: Console) -> None:
+    console.clusters["east"].unavailable.add("datasets")
+    page.goto("/runs?cluster=east")
+    expect(page.locator("main .banner")).to_contain_text("Unavailable")
+    expect(page.locator("main [role=status]")).to_contain_text("0 runs shown")
+    expect(page.locator(".empty-state")).to_have_count(0)
