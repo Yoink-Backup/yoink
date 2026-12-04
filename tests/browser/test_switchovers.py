@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
+import pytest
 from conftest import KEYCLOAK_ONLY, open_context
 from playwright.sync_api import Browser, Page, expect
 
@@ -118,3 +119,21 @@ def test_a_viewer_who_may_not_list_switchovers_is_told_so(browser: Browser, cons
     assert response.status == 403
     expect(page.get_by_role("heading", level=2)).to_have_text("You may not read this switchover")
     context.close()
+
+
+@pytest.mark.parametrize("width", [390, 1280, 1920, 3440])
+def test_wide_switchover_shows_the_phase_history_beside_the_run_record(page: Page, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto(ROLLED_BACK)
+    run = page.locator("#run").bounding_box()
+    points = page.locator("#points").bounding_box()
+    phases = page.locator("#phases").bounding_box()
+    assert run is not None
+    assert points is not None
+    assert phases is not None
+    if width >= 1920:
+        assert abs(run["y"] - phases["y"]) <= 1
+        assert phases["x"] >= max(run["x"] + run["width"], points["x"] + points["width"])
+    else:
+        assert phases["y"] >= max(run["y"] + run["height"], points["y"] + points["height"])
+    assert page.evaluate("document.documentElement.scrollWidth") <= width

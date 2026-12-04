@@ -32,6 +32,7 @@
 {{else if eq .Spec.Outcome "Retired"}}<p>The run succeeded and then retired its source.</p>
 {{else if eq .Spec.Outcome "RolledBack"}}<p>The run was rolled back: what ran was taken back, newest first, through each action's undo, then the plan's rollback steps ran.</p>{{end}}
 {{range $failures}}<p><b>{{.Phase}} step <a href="#{{.ID}}">{{.Name}}</a> failed{{if gt .Attempts 1}} after {{.Attempts}} attempts{{end}}:</b></p>{{with .Error}}<pre class="cause fail">{{.}}</pre>{{else}}<p class="gap">The run recorded no message for this failure.</p>{{end}}{{end}}</div>
+<div class="switchover-details">
 <div class="grid two">
 <section class="card" id="run" aria-labelledby="run-title"><h2 id="run-title">The run</h2><dl class="kv">
 <dt>Run ID</dt><dd><code>{{.Spec.RunID}}</code></dd>
@@ -64,6 +65,7 @@
 </dl></div></details></li>{{end}}</ol>{{else}}<p class="gap">The phase recorded no step.</p>{{end}}
 {{else}}<p class="gap">The run recorded no phase.</p>{{end}}
 </section>
+</div>
 <details class="card" data-key="terminal"><summary>The same from a terminal</summary><pre class="terminal">{{.Terminal}}</pre></details>
 {{else}}<div class="heading"><h1>{{.Name}}</h1></div><div class="banner off"><h2>{{.Heading}}</h2><p>{{.Missing}}</p><p><a href="{{.List}}">The switchovers of {{.Cluster}}</a></p></div>{{end}}
 </main></body></html>{{end}}
