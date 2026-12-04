@@ -1,0 +1,1 @@
+- Retained runs keep the recorded data set name when its page is unavailable, and restore runs link to its archived recovery points.
