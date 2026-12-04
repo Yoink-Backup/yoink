@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	authorizationv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -149,6 +151,34 @@ func TestRestoreFormsSupplyValidNamesForLongDataSets(t *testing.T) {
 		if problems := validation.IsDNS1123Subdomain(name); len(problems) != 0 {
 			t.Errorf("%s form has invalid Restore name %q: %v", kind, name, problems)
 		}
+	}
+}
+
+func TestRestorePickerKeepsItsDefaultWhenTheNewestPointsTie(t *testing.T) {
+	finished := metav1.Now()
+	earlier := metav1.NewTime(finished.Add(-time.Minute))
+	point := func(id string, at *metav1.Time) archive.RecoveryPoint {
+		return archive.RecoveryPoint{Spec: archive.RecoveryPointSpec{DataSet: archive.PointDataSet{Name: "db"}, ID: id, Finished: at}}
+	}
+	points := []archive.RecoveryPoint{point("b", &finished), point("older", &earlier), point("a", &finished)}
+	for range 2 {
+		sealed := sealedPoints(nil, points, "db", nil)
+		for _, requested := range []string{"", "b"} {
+			var form actionForm
+			want := cmp.Or(requested, "a")
+			if got := form.choosePoint(sealed, requested); got != want {
+				t.Errorf("requested %q: selected %q, want %q", requested, got, want)
+			}
+			for _, choice := range form.Points {
+				if newest := strings.Contains(choice.Label, " · newest · "); newest != (choice.ID != "older") {
+					t.Errorf("incorrect newest label for %q: %q", choice.ID, choice.Label)
+				}
+				if choice.Selected != (choice.ID == want) {
+					t.Errorf("choice %q selected = %t, want selection %q", choice.ID, choice.Selected, want)
+				}
+			}
+		}
+		slices.Reverse(points)
 	}
 }
 
