@@ -1,0 +1,1 @@
+- Recovery points with more than ten files group the file list under a count. The archive download stays in reach and printing includes the full file list and checksums.
