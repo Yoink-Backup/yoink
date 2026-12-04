@@ -1,0 +1,1 @@
+- Failed runs keep the recommended action and step link with the explanation, beside the full platform message on wide screens and above it on smaller screens.
