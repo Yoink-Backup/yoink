@@ -1,0 +1,1 @@
+- Hosts can select a Kubernetes PriorityClass for backup, restore and recovery test workloads with the Helm value `workloadPriorityClassName`.

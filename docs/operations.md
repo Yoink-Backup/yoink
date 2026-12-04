@@ -9,6 +9,12 @@ decides what you may do and its audit log names you.
 
 ## Install and upgrade
 
+Set the Helm value `workloadPriorityClassName` to an existing Kubernetes PriorityClass to schedule backup steps,
+restore steps and target Pods, recovery tests, external-point Jobs, recovery bundles, and the copier and enrollment
+CronJobs at that priority. The coordinator accepts the same setting through `--workload-priority-class-name`. Leaving
+it empty uses cluster defaults. Changes take effect for newly created workloads. Kubernetes resolves the numeric
+priority and preemption policy from the class.
+
 Install the chart from a snapshot build of `main`, pinned by version:
 
 ```shell

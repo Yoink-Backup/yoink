@@ -80,10 +80,12 @@ type Registrations interface {
 // Runner advances capture runs. Each call to Reconcile makes the next safe move of one Backup and records it before
 // acting on it, so a restarted coordinator continues every run where its records end.
 type Runner struct {
-	Cluster       string
-	Kube          kubernetes.Interface
-	Platform      dynamic.Interface
-	Registrations Registrations
+	// WorkloadPriorityClassName selects the host PriorityClass for newly created workloads.
+	WorkloadPriorityClassName string
+	Cluster                   string
+	Kube                      kubernetes.Interface
+	Platform                  dynamic.Interface
+	Registrations             Registrations
 	// Catalogs reads a point's frozen catalog for its restores.
 	Catalogs Catalogs
 	// Chains reads where the points of a chained procedure (spec.chain) start and end.

@@ -42,6 +42,9 @@ spec:
         metadata:
           labels: {app.kubernetes.io/name: yoink-enrollment}
         spec:
+          {{- with $.Values.workloadPriorityClassName }}
+          priorityClassName: {{ . | quote }}
+          {{- end }}
           serviceAccountName: yoink-enrollment
           automountServiceAccountToken: true
           restartPolicy: Never

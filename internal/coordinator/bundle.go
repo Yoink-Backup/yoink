@@ -498,6 +498,7 @@ func (b *Bundler) start(ctx context.Context, name, input string, runtimes []json
 		},
 	}
 	jobs := b.Kube.BatchV1().Jobs(namespace)
+	job.Spec.Template.Spec.PriorityClassName = b.WorkloadPriorityClassName
 	created, err := jobs.Create(ctx, job, metav1.CreateOptions{})
 	if apierrors.IsAlreadyExists(err) {
 		created, err = jobs.Get(ctx, name, metav1.GetOptions{})

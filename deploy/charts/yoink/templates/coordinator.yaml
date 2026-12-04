@@ -222,6 +222,9 @@ spec:
             {{- if $.Values.reader.enabled }}
             - {{ printf "--reader=http://backup-reader.%s.svc:9090" $.Release.Namespace | quote }}
             {{- end }}
+            {{- with $.Values.workloadPriorityClassName }}
+            - {{ printf "--workload-priority-class-name=%s" . | quote }}
+            {{- end }}
             {{- with .storageClass }}
             - {{ printf "--storage-class=%s" . | quote }}
             {{- end }}
