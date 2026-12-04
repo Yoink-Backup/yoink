@@ -167,8 +167,8 @@ type actionButton struct {
 // pointChoice is one sealed point a restore can take, newest first: its ID and its label, which says when it was
 // sealed, its size and how its last restore test ended.
 type pointChoice struct {
-	ID, Label string
-	Selected  bool
+	ID, Label, TestResult string
+	Selected              bool
 }
 
 // Shell quotes the point for the command line.
@@ -293,11 +293,11 @@ func (f *actionForm) choosePoint(sealed []sealedPoint, point string) string {
 		if i == 0 {
 			label += " · newest"
 		}
-		label += " · " + cmp.Or(p.Tested, "no restore test on record")
-		f.Points = append(f.Points, pointChoice{p.ID, label, p.ID == chosen})
+		result := cmp.Or(p.Tested, "no restore test on record")
+		f.Points = append(f.Points, pointChoice{ID: p.ID, Label: label + " · " + result, TestResult: result, Selected: p.ID == chosen})
 	}
 	if chosen != "" && !slices.ContainsFunc(f.Points, func(p pointChoice) bool { return p.Selected }) {
-		f.Points = append(f.Points, pointChoice{chosen, chosen + " (not a sealed point of this data set)", true})
+		f.Points = append(f.Points, pointChoice{ID: chosen, Label: chosen + " (not a sealed point of this data set)", Selected: true})
 		f.UnlistedPoint = chosen
 	}
 	if len(f.Points) == 0 {

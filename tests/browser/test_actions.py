@@ -326,3 +326,20 @@ def test_restore_commands_follow_the_recovery_point_selection(browser: Browser, 
             for command in commands.all():
                 expect(command).to_contain_text(selected)
     page.context.close()
+
+
+def test_phone_restore_picker_shows_the_selected_points_test_result(phone: Page, console: Console) -> None:
+    cluster = console.clusters["east"]
+    tested_id = cluster.find("RecoveryPoint", "shop", "orders.20261126t110030z")["spec"]["id"]
+    name = "orders-test-latest-20261127t1000z"
+    drill = cluster.find("Restore", "shop", name)["spec"]
+    cluster.update("Restore", "shop", name, {"spec": {**drill, "recoveryPointRef": {"id": tested_id}}})
+    phone.goto(f"/clusters/east/namespaces/shop/datasets/orders?do=test&point={tested_id}")
+    point = phone.get_by_role("combobox", name="Recovery point")
+    hint = phone.locator("#action-point-hint")
+    tested = point.locator("option", has_text="restore test passed")
+    untested = point.locator("option", has_text="no restore test on record")
+    expect(hint).to_contain_text("restore test passed", use_inner_text=True)
+    for option, result in ((untested, "no restore test on record"), (tested, "restore test passed")):
+        point.select_option(label=option.first.inner_text())
+        expect(hint).to_contain_text(result, use_inner_text=True)
