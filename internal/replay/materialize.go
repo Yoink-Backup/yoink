@@ -1,6 +1,7 @@
 package replay
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -14,30 +15,31 @@ import (
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/coordinator"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/worker"
 )
 
 // materializeStep is what a replay reads of a restore step that puts an object set back.
 type materializeStep struct {
-	Artifact         string `json:"artifact"`
-	Destination      string `json:"destination"`
-	WrittenInventory string `json:"writtenInventory"`
-	KeysFrom         string `json:"keysFrom"`
+	Artifact         string                         `json:"artifact"`
+	Destination      string                         `json:"destination"`
+	WrittenInventory string                         `json:"writtenInventory"`
+	KeysFrom         string                         `json:"keysFrom"`
+	Sample           *coordinator.MaterializeSample `json:"sample"`
 }
 
 var workDestination = regexp.MustCompile(`^work/([a-z0-9][a-z0-9-]*)$`)
 
-// materialize puts an object set back into a directory of /work, as a Restore's materialize step does into its run
+// materialize puts an object set back into a directory of /work or a replay service bucket, as a Restore's materialize step does into its run
 // volume: every object of the point's index (or the keys keysFrom names), under its key, from the objects the offline
 // restore wrote beside the point, each checked against its size and SHA-256 in the index, which the point's manifest
-// vouches for; the index must cover the capture's inventory. A destination in the target's object store is not
-// replayed.
-func (r *run) materialize(index int, raw json.RawMessage) error {
+// vouches for; the index must cover the capture's inventory.
+func (r *run) materialize(ctx context.Context, index int, raw json.RawMessage, t target) error {
 	label := fmt.Sprintf("restore-%d", index)
 	rec := StepReport{Step: api.Step{Name: label}, Phase: "restore", Index: index}
 	started := time.Now()
-	err := r.materializeInto(raw)
+	err := r.materializeInto(ctx, label, raw, t)
 	rec.Started, rec.Finished = timeOf(started), timeOf(time.Now())
 	rec.State = api.Succeeded
 	if err != nil {
@@ -52,14 +54,18 @@ func (r *run) materialize(index int, raw json.RawMessage) error {
 	return nil
 }
 
-func (r *run) materializeInto(raw json.RawMessage) error {
+func (r *run) materializeInto(ctx context.Context, label string, raw json.RawMessage, t target) error {
 	var m materializeStep
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return err
 	}
 	w := workDestination.FindStringSubmatch(m.Destination)
-	if w == nil {
-		return fmt.Errorf("it puts the object set %s into %s: a replay puts object sets back only into a directory of /work; restore the set with the offline restore, which writes its objects", m.Artifact, m.Destination)
+	binding, bucket := strings.CutPrefix(m.Destination, "target.")
+	if w == nil && (!bucket || binding == "" || r.report.Target != "services") {
+		return fmt.Errorf("materialize destination %s needs a work directory or a replay-created target bucket", m.Destination)
+	}
+	if !repository.IsArtifactName(m.Artifact) {
+		return errors.New("invalid object set name")
 	}
 	rawIndex, err := os.ReadFile(filepath.Join(r.dir, "meta", filepath.FromSlash(repository.ObjectSetEntry(m.Artifact))))
 	if err != nil {
@@ -87,6 +93,14 @@ func (r *run) materializeInto(raw json.RawMessage) error {
 		if write, err = worker.ChosenKeys(filepath.Join(r.work, filepath.FromSlash(local)), idx.Objects); err != nil {
 			return err
 		}
+	} else if bucket {
+		bounds, err := m.Sample.Bounds()
+		if err != nil {
+			return err
+		}
+		for _, i := range worker.ChooseSample(idx.Objects, bounds) {
+			write[i] = true
+		}
 	} else {
 		for i := range write {
 			write[i] = true
@@ -95,12 +109,33 @@ func (r *run) materializeInto(raw json.RawMessage) error {
 	if r.o.ObjectSets == "" {
 		return errors.New("no directory of the point's object sets: the offline restore writes them beside the point (<point>.objectsets)")
 	}
-	source, err := os.OpenRoot(filepath.Join(r.o.ObjectSets, m.Artifact))
+	if bucket {
+		err = r.materializeBucket(ctx, label, t, binding, m.Artifact, idx.Objects, write)
+	} else {
+		err = r.materializeWork(w[1], m.Artifact, idx, write)
+	}
 	if err != nil {
-		return fmt.Errorf("the object set %s the offline restore wrote: %w", m.Artifact, err)
+		return err
+	}
+	if m.WrittenInventory != "" {
+		local, ok := strings.CutPrefix(m.WrittenInventory, "/work/")
+		if !ok {
+			return fmt.Errorf("writtenInventory %s is no file of /work", m.WrittenInventory)
+		}
+		if err := worker.WriteInventory(filepath.Join(r.work, filepath.FromSlash(local)), idx.Objects, write); err != nil {
+			return fmt.Errorf("the inventory of what it wrote: %w", err)
+		}
+	}
+	return nil
+}
+
+func (r *run) materializeWork(directory, artifact string, idx repository.BucketIndex, write []bool) error {
+	source, err := os.OpenRoot(filepath.Join(r.o.ObjectSets, artifact))
+	if err != nil {
+		return fmt.Errorf("the object set %s the offline restore wrote: %w", artifact, err)
 	}
 	defer source.Close()
-	dir := filepath.Join(r.work, w[1])
+	dir := filepath.Join(r.work, directory)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -112,19 +147,10 @@ func (r *run) materializeInto(raw json.RawMessage) error {
 	for i, o := range idx.Objects {
 		// a key may name data: an error names only the object's position in the index
 		if !worker.SafeObjectPath(o.Key) {
-			return fmt.Errorf("object %d of set %s: its key is no relative path", i, m.Artifact)
+			return fmt.Errorf("object %d of set %s: its key is no relative path", i, artifact)
 		}
 		if err := copyObject(source, dest, o, write[i]); err != nil {
-			return fmt.Errorf("object %d of set %s: %w", i, m.Artifact, err)
-		}
-	}
-	if m.WrittenInventory != "" {
-		local, ok := strings.CutPrefix(m.WrittenInventory, "/work/")
-		if !ok {
-			return fmt.Errorf("writtenInventory %s is no file of /work", m.WrittenInventory)
-		}
-		if err := worker.WriteInventory(filepath.Join(r.work, filepath.FromSlash(local)), idx.Objects, write); err != nil {
-			return fmt.Errorf("the inventory of what it wrote: %w", err)
+			return fmt.Errorf("object %d of set %s: %w", i, artifact, err)
 		}
 	}
 	return nil

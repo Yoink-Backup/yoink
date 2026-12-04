@@ -32,6 +32,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/offline"
 	"github.com/Yoink-Backup/yoink/internal/permissions"
 	"github.com/Yoink-Backup/yoink/internal/release"
+	"github.com/Yoink-Backup/yoink/internal/replay"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/serve"
 )
@@ -85,6 +86,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	switch args[0] {
+	case "replay-write-bucket":
+		if len(args) != 1 {
+			return exitUsage
+		}
+		if err := replay.WriteBucket(ctx, os.Stdin); err != nil {
+			fmt.Fprintln(stderr, err)
+			return exitFailed
+		}
+		return exitOK
 	case "--offline":
 		return offline.Main(ctx, args[1:], offlineEnv(stdout, stderr))
 	case "version", "--version", "-version":

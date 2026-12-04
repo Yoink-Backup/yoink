@@ -660,7 +660,7 @@ func (r *run) phase(ctx context.Context, phase string, t target) error {
 		for i := g[0]; i < g[1]; i++ {
 			a := actions[i]
 			if len(a.Materialize) > 0 && string(a.Materialize) != "null" {
-				if err := r.materialize(i+1, a.Materialize); err != nil {
+				if err := r.materialize(ctx, i+1, a.Materialize, t); err != nil {
 					return err
 				}
 				continue

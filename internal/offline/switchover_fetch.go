@@ -172,7 +172,7 @@ func legacyPointComplete(ctx context.Context, path, cluster, dataSet, run string
 }
 
 func completeObjects(ctx context.Context, root *os.Root, objects []repository.BucketObject) bool {
-	numbered, err := needsNumberedPaths(objects)
+	numbered, err := repository.NeedsNumberedPaths(objects)
 	if err != nil {
 		return false
 	}
@@ -180,7 +180,7 @@ func completeObjects(ctx context.Context, root *os.Root, objects []repository.Bu
 		if ctx.Err() != nil {
 			return false
 		}
-		path, directory := indexedObjectPath(o, i, numbered)
+		path, directory := repository.IndexedObjectPath(o, i, numbered)
 		if directory {
 			entry, err := root.Stat(path)
 			if err != nil || !entry.IsDir() {

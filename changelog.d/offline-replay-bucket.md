@@ -1,0 +1,1 @@
+- Offline replay can restore a versioned object set into a recovery service bucket and verify the restored data and metadata.
