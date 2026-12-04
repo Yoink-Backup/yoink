@@ -475,3 +475,31 @@ def test_long_file_inventories_leave_the_archive_download_in_reach(browser: Brow
     expect(files.locator("tbody tr").last.get_by_text("/point/part-10", exact=True)).to_be_visible()
     expect(files.locator("tbody tr").last.get_by_text(item["sha256"], exact=True)).to_be_visible()
     page.context.close()
+
+
+def test_points_sealed_in_one_minute_are_distinguishable_in_the_list_and_restore_picker(page: Page, console: Console) -> None:
+    cluster = console.clusters["east"]
+    sample = cluster.find("RecoveryPoint", "shop", "payments.20261127t080130z")
+    for start, finish in (("01", "12"), ("02", "14"), ("03", "14")):
+        run = f"20251001t0300{start}z"
+        digest = "sha256:" + start * 32
+        cluster.add(
+            {
+                **sample,
+                "metadata": {"name": f"payments.{run}", "namespace": "shop", "labels": sample["metadata"]["labels"]},
+                "spec": {**sample["spec"], "id": digest, "run": run, "finished": f"2025-10-01T03:00:{finish}Z"},
+            }
+        )
+    page.goto("/points?cluster=east&namespace=shop&dataset=payments")
+    points = page.get_by_role("table").get_by_role("rowheader")
+    page_labels = [link.inner_text() for link in points.get_by_role("link").all()]
+    page.goto(PAYMENTS + "?do=test")
+    picker = page.get_by_role("combobox", name="Recovery point")
+    options = picker.get_by_role("option").all_text_contents()
+    second_id = "sha256:" + "02" * 32
+    third_id = "sha256:" + "03" * 32
+    for label in ("03:00:12 UTC", f"03:00:14 UTC · {second_id}", f"03:00:14 UTC · {third_id}"):
+        assert sum(label in text for text in page_labels) == 1
+        assert sum(label in text for text in options) == 1
+    picker.select_option(label=next(text for text in options if second_id in text))
+    expect(picker).to_have_value(second_id)
