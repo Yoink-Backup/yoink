@@ -7,7 +7,7 @@ import re
 from typing import TYPE_CHECKING
 
 import pytest
-from conftest import KEYCLOAK_ONLY, open_context
+from conftest import KEYCLOAK_ONLY, OPERATOR, open_context
 from playwright.sync_api import Browser, Page, expect
 
 if TYPE_CHECKING:
@@ -164,3 +164,21 @@ def test_full_point_ids_are_available_even_after_the_point_is_gone(page: Page, c
     expect(region.get_by_text(missing, exact=True)).to_be_visible()
     expect(region.get_by_text("no longer listed in this cluster")).to_be_visible()
     assert region.locator(".table-wrap").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+
+
+@pytest.mark.parametrize("denied", [True, False], ids=["permission", "outage"])
+def test_failed_point_lookups_keep_recorded_ids(page: Page, console: Console, denied: bool) -> None:
+    cluster = console.clusters["east"]
+    if denied:
+        cluster.denied[OPERATOR] = frozenset({"recoverypoints"})
+        notice = "Recovery points need the right to list recoverypoints in shop."
+    else:
+        cluster.unavailable.add("recoverypoints")
+        notice = "The archive API does not answer"
+    page.goto(ROLLED_BACK)
+    region = page.locator("#points")
+    expect(region).to_contain_text(notice)
+    expect(region).not_to_contain_text("no longer listed")
+    expect(region.get_by_role("link")).to_have_count(0)
+    region.get_by_role("checkbox").check()
+    expect(region).to_contain_text(cluster.find("RecoveryPoint", "shop", "payments.20261127t080130z")["spec"]["id"])

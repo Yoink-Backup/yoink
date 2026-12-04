@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -32,9 +33,8 @@ type switchoverView struct {
 	v1alpha2.Switchover
 	Cluster string
 	Place   place
-	// PointRuns are the runs of the points the run took, by data set, that the record's cluster still lists; a point it
-	// no longer lists, or the person may not read, has none.
-	PointRuns map[string]string
+	// TakenPoints preserves each recorded ID and the result of looking it up in the target cluster.
+	TakenPoints []takenPoint
 }
 
 // Href is the switchover's page.
@@ -193,48 +193,32 @@ func (s switchoverView) Failures() []switchoverStep {
 	return failed
 }
 
-// pointRuns finds the run of each point a switchover took among its data set's recovery points, so that its page can
-// link them; a point the cluster does not list, or that the person may not read, stays unlinked.
-func pointRuns(ctx context.Context, client dynamic.Interface, points map[string]string) map[string]string {
-	runs := map[string]string{}
-	for dataSet, id := range points {
-		namespace, name, ok := strings.Cut(dataSet, "/")
-		if !ok || id == "" {
-			continue
-		}
-		listed, err := statusview.ReadRecoveryPoints(ctx, client, namespace, name)
-		if err != nil {
-			continue
-		}
-		for _, p := range listed {
-			if p.Spec.ID == id {
-				runs[dataSet] = p.Spec.Run
-				break
-			}
-		}
-	}
-	return runs
-}
-
-// takenPoint is a point a switchover took: its data set, its ID in full and short, and its page while the cluster lists
-// it.
+// takenPoint is a recorded point and either its current link or the reason it is unlinked.
 type takenPoint struct {
-	DataSet, ID, Short, Href string
+	DataSet, ID, Short, Href, Notice string
 }
 
-// TakenPoints are the points the run took, by data set in order.
-func (s switchoverView) TakenPoints() []takenPoint {
-	points := make([]takenPoint, 0, len(s.Spec.Points))
-	for _, dataSet := range s.PointNames() {
-		id := s.Spec.Points[dataSet]
-		p := takenPoint{DataSet: dataSet, ID: id, Short: shortID(id)}
-		if run, ok := s.PointRuns[dataSet]; ok {
-			namespace, name, _ := strings.Cut(dataSet, "/")
-			p.Href = s.Place.dataSetHref(s.Cluster, namespace, name) + "/points/" + run
-		}
-		points = append(points, p)
+func (s switchoverView) lookupPoint(ctx context.Context, client dynamic.Interface, dataSet string) takenPoint {
+	id := s.Spec.Points[dataSet]
+	point := takenPoint{DataSet: dataSet, ID: id, Short: shortID(id)}
+	namespace, name, ok := strings.Cut(dataSet, "/")
+	if !ok || namespace == "" || name == "" || id == "" {
+		point.Notice = "The record lacks a data set or point ID for this lookup."
+		return point
 	}
-	return points
+	listed, err := statusview.ReadRecoveryPoints(ctx, client, namespace, name)
+	if err != nil {
+		point.Notice = pointsNotice(err, namespace, "point listing")
+		return point
+	}
+	for _, p := range listed {
+		if p.Spec.ID == id {
+			point.Href = s.Place.dataSetHref(s.Cluster, namespace, name) + "/points/" + p.Spec.Run
+			return point
+		}
+	}
+	point.Notice = "no longer listed in this cluster"
+	return point
 }
 
 // shortID is a point ID as people compare it: its algorithm and the first 12 digits of its digest.
@@ -244,16 +228,6 @@ func shortID(id string) string {
 		return id
 	}
 	return algorithm + ":" + digest[:12]
-}
-
-// PointNames are the data sets the run took points of, in order.
-func (s switchoverView) PointNames() []string {
-	names := make([]string, 0, len(s.Spec.Points))
-	for name := range s.Spec.Points {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	return names
 }
 
 // Terminal is the kubectl command that shows the record.
@@ -432,7 +406,10 @@ func showSwitchover(page *template.Template, dyn func(string) (dynamic.Interface
 		case err != nil:
 			code, v.Heading, v.Missing = http.StatusServiceUnavailable, "The switchover cannot be shown now", switchoversNotice(err, here.Cluster, "get")
 		default:
-			v.Switchover = &switchoverView{Switchover: found, Cluster: here.Cluster, Place: here, PointRuns: pointRuns(ctx, client, found.Spec.Points)}
+			v.Switchover = &switchoverView{Switchover: found, Cluster: here.Cluster, Place: here}
+			for _, dataSet := range slices.Sorted(maps.Keys(found.Spec.Points)) {
+				v.Switchover.TakenPoints = append(v.Switchover.TakenPoints, v.Switchover.lookupPoint(ctx, client, dataSet))
+			}
 		}
 		v.Viewer = <-viewerRead
 		servePage(w, r, page, "switchover", v, code)
