@@ -19,9 +19,9 @@
 </form></details>
 {{with .RunFilter.Unknown}}<p class="banner warn">This link names {{range $i, $v := .}}{{if $i}} and {{end}}{{$v}}{{end}}, which this page does not know; it shows no such filter.</p>{{end}}
 {{$complete := true}}{{range .Results}}{{if ne .State "Available"}}{{$complete = false}}<p class="banner warn">Cluster <strong>{{.Cluster}}</strong>: {{.State}}. Its runs are not listed.</p>{{else if .Runs.Notice}}{{$complete = false}}<p class="note">{{.Cluster}}: {{.Runs.Notice}}</p>{{end}}{{end}}
-{{$runs := .RunList}}<p class="note" role="status">{{len $runs}} run{{if ne (len $runs) 1}}s{{end}} shown{{if .Filtering}} after filtering{{end}}. Runs are listed while their objects or Jobs are in the cluster.</p>
+{{$runs := .RunList}}<p class="note" role="status">{{len $runs}} run{{if ne (len $runs) 1}}s{{end}} shown{{if .Filtering}} after filtering{{end}}. Runs are listed while their objects or Jobs are in the cluster.{{if or .Filtering .RunFilter.Unknown}} <a href="{{.RunsWithoutFilters}}">Show every run</a>{{end}}</p>
 {{if $runs}}{{template "run-table" (dict "Runs" $runs "DataSet" true)}}
-{{else if or $complete .Filtering}}<p class="{{if $complete}}empty-state{{else}}note{{end}}">{{if .Filtering}}{{if $reversed}}<span id="runs-date-error">Choose a From date on or before the To date.</span> {{else if $complete}}No run matches the filters. {{end}}<a href="{{runs .Selected .Namespace ""}}">Show every run</a>{{else}}No runs in this scope: none is going, and the cluster keeps no finished one here.{{end}}</p>{{end}}
+{{else if or $complete $reversed}}<p class="{{if $complete}}empty-state{{else}}note{{end}}">{{if $reversed}}<span id="runs-date-error">Choose a From date on or before the To date.</span>{{else if .Filtering}}No run matches the filters.{{else}}No runs in this scope: none is going, and the cluster keeps no finished one here.{{end}}</p>{{end}}
 {{range .Results}}{{if .Runs.Histories}}<details data-key="history-{{.Cluster}}"><summary>Older outcomes of {{.Cluster}} in Grafana</summary><p>Grafana keeps the outcomes the workers reported after Kubernetes removed their Jobs. It opens on the past 24 hours.</p><ul>{{range .Runs.Histories}}<li><a href="{{.URL}}" rel="noreferrer">{{.Namespace}} / {{.DataSet}}</a></li>{{end}}</ul></details>{{end}}{{end}}
 </main></body></html>{{end}}
 
