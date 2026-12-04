@@ -161,6 +161,26 @@ def test_the_fleets_list_shows_each_clusters_storage(page: Page) -> None:
     expect(west).not_to_have_attribute("open", "")
 
 
+@pytest.mark.parametrize("width", [390, 1920, 2560, 3440])
+def test_fleet_storage_comparison_layout(page: Page, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto("/datasets")
+    east = page.locator('details.storage-summary[data-storage="east"]')
+    west = page.locator('details.storage-summary[data-storage="west"]')
+    east.get_by_text("Storage by location and repository", exact=True).click()
+    expect(east.locator("table.storage-places")).to_be_visible()
+    first = east.bounding_box()
+    second = west.bounding_box()
+    assert first is not None
+    assert second is not None
+    if width >= 2560:
+        assert second["x"] >= first["x"] + first["width"]
+        assert second["y"] == first["y"]
+    else:
+        assert second["y"] >= first["y"] + first["height"]
+    assert fits(page)
+
+
 def test_the_overview_shows_only_the_quotas_that_need_a_person(page: Page, console: Console) -> None:
     page.goto("/")
     attention = page.locator(".storage-attention")
