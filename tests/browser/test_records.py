@@ -89,3 +89,19 @@ def test_fleet_rows_are_unique_across_clusters(page: Page) -> None:
     expect(record).to_have_attribute("id", "dataset-east/idp/postgresql")
     ids = page.locator("[id]").evaluate_all("nodes => nodes.map(node => node.id)")
     assert len(ids) == len(set(ids))
+
+
+def test_empty_health_filter_can_be_cleared_from_needs_attention(page: Page) -> None:
+    page.goto("/?cluster=east&namespace=idp&health=overdue")
+    panel = page.get_by_role("region", name="Needs attention")
+    status = panel.get_by_role("status")
+    expect(status).to_have_text("No matching data sets.")
+    expect(panel.get_by_role("link")).to_have_count(0)
+    clear = panel.get_by_role("button", name="Clear health filter")
+    clear.focus()
+    page.keyboard.press("Enter")
+    expect(panel.get_by_role("link", name=re.compile("postgresql"))).to_be_visible()
+    expect(tile(page, "Overdue")).to_be_focused()
+    expect(clear).to_be_hidden()
+    expect(status).to_be_empty()
+    expect(page).to_have_url(re.compile(r"/\?cluster=east&namespace=idp$"))

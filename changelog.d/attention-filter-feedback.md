@@ -1,0 +1,1 @@
+- The overview shows health filter results inside Needs attention and lets you clear the filter there to see all affected data sets again.

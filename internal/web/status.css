@@ -216,6 +216,9 @@ details dl { display: grid; grid-template-columns: minmax(6rem, auto) 1fr; gap: 
 .record-count { color: var(--muted); font-size: .8125rem; }
 #clear-filters { background: transparent; color: var(--brand); padding: .3rem; border: 0; }
 #filter-result:not(:empty) { color: var(--muted); font-size: .875rem; margin: -.4rem 0 .8rem; }
+.attention-filter { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .75rem; }
+.attention-filter:has(#clear-filters:not([hidden])) { margin-bottom: .6rem; }
+.attention-filter #filter-result { margin: 0; }
 #record-location:not([hidden]) { border-left: 3px solid var(--line); padding: .3rem .7rem; }
 #untiered { border-top: 1px solid var(--line); margin-top: 1.5rem; padding-top: 1rem; }
 .empty { color: var(--muted); margin: 0; }
