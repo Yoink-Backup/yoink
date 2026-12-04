@@ -54,6 +54,7 @@
 <section class="card" aria-labelledby="why-title"><h2 id="why-title">Why it started</h2>{{template "run-why" .}}</section>
 <section class="card" aria-labelledby="what-title"><h2 id="what-title">{{if eq .Run.Kind "backup"}}What it backs up{{else}}What it restores{{end}}</h2>{{template "run-what" .}}</section>
 </div>
+<div class="run-diagnostics{{if and .Phases .Events}} with-event-table{{end}}">
 <section aria-labelledby="steps-title"><h2 id="steps-title">Steps</h2>
 {{with .JobsNotice}}<p class="gap">{{.}}</p>{{end}}
 {{if eq .Run.Kind "backup"}}{{if eq .Run.Engine "procedure"}}{{if eq .Run.Outcome "running"}}<p class="gap">The platform lists a capture step only when it starts, so how many steps are still to come is not shown.</p>{{end}}{{end}}{{end}}
@@ -65,6 +66,7 @@
 {{if .Events}}<div class="table-wrap"><table class="records events"><thead><tr><th scope="col">When</th><th scope="col">Type</th><th scope="col">Reason</th><th scope="col">Message</th><th scope="col">From</th></tr></thead><tbody>
 {{range .Events}}<tr class="record-row"><th scope="row">{{template "ago" (ref .Last)}}{{if gt .Count 1}} <small>· {{.Count}} times</small>{{end}}</th><td data-label="Type">{{template "status" (pill .Tone .Type)}}</td><td data-label="Reason"><code>{{.Reason}}</code></td><td data-label="Message" class="verbatim">{{.Message}}</td><td data-label="From">{{with .Source}}{{.}}{{else}}Not recorded{{end}}</td></tr>{{end}}
 </tbody></table></div>{{else}}<p class="gap">{{.EventsNote}}</p>{{end}}</section>
+</div>
 <details class="card" data-key="terminal"><summary>The same from a terminal</summary><pre class="terminal">{{range .Terminal}}{{.}}
 {{end}}</pre><p class="note">The console's MCP server answers <code>backup_status</code> with <code>{"namespace": "{{.Run.Namespace}}"}</code> in cluster {{.Run.Cluster}}.</p></details>
 {{with .Raw}}<details class="card" data-key="raw"><summary>Raw object</summary><pre class="raw" tabindex="0" aria-label="The run's object as YAML">{{.}}</pre></details>{{end}}

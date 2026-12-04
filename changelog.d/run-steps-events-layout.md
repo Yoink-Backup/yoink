@@ -1,0 +1,1 @@
+- On wide screens, a run shows its steps beside its events so you can compare a failed step with the cluster's messages.

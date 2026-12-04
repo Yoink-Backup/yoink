@@ -287,7 +287,7 @@ dl.kv dd { margin: 0; overflow-wrap: anywhere; }
 .gap { display: block; color: var(--muted); font-size: .875rem; margin: .25rem 0; }
 .gap-inline { color: var(--muted); }
 /* the page's rhythm: a section ends with the space a card ends with, and a line above a table or a card keeps clear of it */
-.page > section { margin-bottom: 1rem; }
+.page > section, .run-diagnostics { margin-bottom: 1rem; }
 :is(.note, .gap, .hint):has(+ .table-wrap, + details, + .card, + .choices) { margin-bottom: .5rem; }
 /* why something is as it is: an explanation, set off from its fact by a rule, never colored */
 .why { border-left: 3px solid var(--line); padding: .1rem 0 .1rem .75rem; color: var(--muted); }
@@ -353,8 +353,9 @@ ul.copies { list-style: none; margin: 0; padding: 0; display: grid; gap: .25rem;
 .point-details { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; align-items: start; }
 .point-details > .card { margin: 0; min-width: 0; }
 @media (min-width: 1920px) {
-  .condition-event-tables { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; }
-  .condition-event-tables > #events { margin-top: 0; }
+  .with-event-table { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; }
+  .with-event-table > section { min-width: 0; }
+  .with-event-table > #events { margin-top: 0; }
   .point-details { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
   .point-details > #files { grid-column: 1 / -1; }
 }
