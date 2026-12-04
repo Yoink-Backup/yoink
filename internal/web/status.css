@@ -271,6 +271,8 @@ tbody[data-record]:focus-visible { outline: 2px solid var(--focus); outline-offs
 #run-filters { margin-bottom: .75rem; }
 details.filter-disclosure { margin: 0; border: 0; padding: 0; }
 .filter-disclosure > summary { cursor: pointer; min-height: 44px; align-content: center; font-weight: 600; }
+#dataset-filter-summary { overflow-wrap: anywhere; font-weight: normal; }
+.filter-disclosure[open] #dataset-filter-summary { display: none; }
 @media (min-width: 860px) { .filter-disclosure[open] > summary { display: none; } }
 .filters { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem .75rem; margin-bottom: .75rem; }
 .filter-field { display: grid; gap: 1px; }

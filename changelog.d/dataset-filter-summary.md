@@ -1,0 +1,1 @@
+- On phones, collapsing More filters on the Data sets page keeps the selected state, tier and kind visible in its summary.
