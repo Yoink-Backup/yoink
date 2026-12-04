@@ -77,8 +77,10 @@ const (
 // credential: it maps the tools' output to points as the procedure declares and prints the listing, which the
 // coordinator reads from its log. The platform writes nothing to the points' maker.
 type Lister struct {
-	Kube     kubernetes.Interface
-	Platform dynamic.Interface
+	// WorkloadPriorityClassName selects the host PriorityClass for newly created workloads.
+	WorkloadPriorityClassName string
+	Kube                      kubernetes.Interface
+	Platform                  dynamic.Interface
 	// Namespace is the platform's namespace for external points, where the list Jobs run and the policies' credentials
 	// lie; Journal holds the listings.
 	Namespace, Journal string
@@ -1157,6 +1159,7 @@ func (l *Lister) observe(ctx context.Context, policy *unstructured.Unstructured,
 // already is started the same way, should an earlier pass have stopped between the two; one that runs is left as it is.
 func (l *Lister) start(ctx context.Context, job *batch.Job, files map[string]string) (*batch.Job, error) {
 	jobs := l.Kube.BatchV1().Jobs(l.Namespace)
+	job.Spec.Template.Spec.PriorityClassName = l.WorkloadPriorityClassName
 	created, err := jobs.Create(ctx, job, metav1.CreateOptions{})
 	if apierrors.IsAlreadyExists(err) {
 		created, err = jobs.Get(ctx, job.Name, metav1.GetOptions{})

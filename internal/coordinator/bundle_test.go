@@ -142,12 +142,16 @@ func TestPointImageRequirementsAreSortedAndUniqueForEachDataSet(t *testing.T) {
 
 func TestTheBundleJobRunsTheProgramInTheToolImageWithTheRuntimesAndTheImagesPointsNeed(t *testing.T) {
 	e := newBundleEnv(t)
+	e.bundler.WorkloadPriorityClassName = "backup-work"
 	e.pass()
 	jobs := e.jobs()
 	if len(jobs) != 1 {
 		t.Fatalf("%d bundle Jobs, want 1", len(jobs))
 	}
 	spec := jobs[0].Spec.Template.Spec
+	if spec.PriorityClassName != "backup-work" {
+		t.Fatalf("unexpected workload priority class %q", spec.PriorityClassName)
+	}
 	if spec.InitContainers[0].Image != e.bundler.PlatformImage || spec.Containers[0].Image != e.bundler.Config.ToolImage ||
 		*spec.AutomountServiceAccountToken {
 		t.Fatalf("pod %+v", spec)

@@ -751,6 +751,7 @@ func (r *Runner) startService(ctx context.Context, restore *unstructured.Unstruc
 		if podErr != nil {
 			return false, declaration(podErr)
 		}
+		pod.Spec.PriorityClassName = r.WorkloadPriorityClassName
 		live, _, err = getOrCreate(ctx, pods, pod)
 	}
 	if err != nil {

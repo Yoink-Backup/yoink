@@ -184,6 +184,7 @@ func listedPoint(id, resource string, created time.Time, size int64) externalpoi
 // reports the listing holds no credential.
 func TestAPolicysListActionRunsAsOneJobPerPoll(t *testing.T) {
 	e := newListEnv(t, snapshotSet("orders-snapshots", "db-1"))
+	e.lister.WorkloadPriorityClassName = "backup-work"
 	e.pass()
 	e.pass()
 	jobs := e.jobs()
@@ -192,6 +193,9 @@ func TestAPolicysListActionRunsAsOneJobPerPoll(t *testing.T) {
 	}
 	job := jobs[0]
 	pod := job.Spec.Template.Spec
+	if pod.PriorityClassName != "backup-work" {
+		t.Fatalf("unexpected workload priority class %q", pod.PriorityClassName)
+	}
 	if job.Namespace != listNamespace || job.Labels[LabelExternalPolicy] != "database-snapshots" || pod.ServiceAccountName != ListServiceAccount ||
 		*pod.AutomountServiceAccountToken || pod.RestartPolicy != core.RestartPolicyNever || *job.Spec.BackoffLimit != 0 {
 		t.Fatalf("the Job: %+v", job.ObjectMeta)

@@ -16,10 +16,11 @@ import (
 
 // serviceDrill reconciles the env's Restore from cat, and completes a Job with a report.
 type serviceDrill struct {
-	t       *testing.T
-	e       *env
-	restore *unstructured.Unstructured
-	cat     catalogs
+	priorityClass string
+	t             *testing.T
+	e             *env
+	restore       *unstructured.Unstructured
+	cat           catalogs
 }
 
 func (d serviceDrill) reconcile() error {
@@ -30,6 +31,7 @@ func (d serviceDrill) reconcile() error {
 	}
 	r := d.e.runner()
 	r.Catalogs = d.cat
+	r.WorkloadPriorityClassName = d.priorityClass
 	return r.ReconcileRestore(d.t.Context(), b)
 }
 
@@ -113,6 +115,30 @@ func storeService() map[string]any {
 			"database":         map[string]any{"value": "store"},
 			"writerConnection": map[string]any{"binding": map[string]any{"host": "$(service.host)", "password": "none"}},
 		},
+	}
+}
+
+func TestRestoreWorkloadPriorityClass(t *testing.T) {
+	for _, class := range []string{"", "backup-work"} {
+		t.Run("class="+class, func(t *testing.T) {
+			e, restore, cat := restoreEnv(t)
+			d := serviceDrill{t: t, e: e, restore: restore, cat: withTarget(t, cat, storeService()), priorityClass: class}
+			d.fetched()
+			uid := string(restore.GetUID())
+			fetch, err := e.kube.BatchV1().Jobs("shop").Get(t.Context(), shortName(uid, "fetch"), metav1.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			pod, err := e.kube.CoreV1().Pods("shop").Get(t.Context(), shortName(uid, "target-store"), metav1.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, spec := range []core.PodSpec{fetch.Spec.Template.Spec, pod.Spec} {
+				if spec.PriorityClassName != class || spec.Priority != nil {
+					t.Fatalf("got class %q and priority %v, want class %q with priority assigned by Kubernetes", spec.PriorityClassName, spec.Priority, class)
+				}
+			}
+		})
 	}
 }
 

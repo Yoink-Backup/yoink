@@ -123,6 +123,9 @@ broker:
     requests: {cpu: 20m, memory: 48Mi}
     limits: {memory: 128Mi}
 
+# Existing Kubernetes PriorityClass for backup, restore, test and scheduled workloads.
+workloadPriorityClassName: ""
+
 # The coordinator: schedules a Backup per registered DataSet and tier slot and runs each frozen step as a Job in the
 # DataSet's namespace, released only through a one-use ticket in the journal namespace.
 coordinator:

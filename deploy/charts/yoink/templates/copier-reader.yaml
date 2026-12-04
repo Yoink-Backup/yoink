@@ -92,6 +92,9 @@ spec:
           annotations:
             checksum/platform: {{ include "yoink.platformJson" $ | sha256sum | trunc 16 }}
         spec:
+          {{- with $.Values.workloadPriorityClassName }}
+          priorityClassName: {{ . | quote }}
+          {{- end }}
           serviceAccountName: backup-copier
           # its token to read the placement (yoink-placement-read)
           automountServiceAccountToken: true

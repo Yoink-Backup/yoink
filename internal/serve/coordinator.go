@@ -50,6 +50,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	brokerURL := fs.String("broker", "http://backup-broker.backup.svc:8080", "the broker's address, for seal Jobs")
 	readerURL := fs.String("reader", "", "the age reader's address (http://<host>:<port>), for the data sets' sizes and the storage quotas; without it no size is recorded and no quota evaluated")
 	image := fs.String("image", "", "this program's image, repository@sha256, for the steps' claim and install containers")
+	priorityClass := fs.String("workload-priority-class-name", "", "Kubernetes PriorityClass for newly created workload Jobs and target Pods")
 	storageClass := fs.String("storage-class", "", "StorageClass of the runs' encrypted volumes (empty: the cluster default)")
 	volume := fs.String("run-volume", "10Gi", "size of a run's volume")
 	deadline := fs.Duration("step-deadline", 3*time.Hour, "deadline of one native step")
@@ -124,7 +125,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 		Cluster: *cluster, Kube: kube, Platform: platform, Registrations: registrations, Journal: *journal,
 		PlatformImage: *image, Broker: *brokerURL, StorageClass: *storageClass, RunVolume: size, StepDeadline: *deadline, Now: time.Now, Log: log,
 		StepResources: coordinator.DefaultStepResources, Events: recorder, Isolation: targetIsolation(cfg.Host, probes),
-		APIAudiences: audiences,
+		APIAudiences: audiences, WorkloadPriorityClassName: *priorityClass,
 	}
 	catalogs := coordinator.BrokerCatalogs{URL: *brokerURL, TokenFile: "/var/run/secrets/backup-broker/token", HTTP: &http.Client{Timeout: time.Minute}}
 	runner.Catalogs, runner.Chains = catalogs, catalogs
@@ -175,7 +176,7 @@ func runCoordinator(ctx context.Context, args []string, log *slog.Logger) error 
 	if *listNamespace != "" {
 		// the points someone else makes: each ExternalPointPolicy's list action, once per poll
 		lister := &coordinator.Lister{Kube: kube, Platform: platform, Namespace: *listNamespace, Journal: *journal, PlatformImage: *image,
-			Deadline: *listDeadline, Resources: coordinator.DefaultStepResources, Now: time.Now, Log: log}
+			WorkloadPriorityClassName: *priorityClass, Deadline: *listDeadline, Resources: coordinator.DefaultStepResources, Now: time.Now, Log: log}
 		lister.Register(reg)
 		// and their restores: the procedure's restore, verify and release actions, in the same namespace
 		runner.External = lister

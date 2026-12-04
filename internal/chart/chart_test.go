@@ -97,6 +97,37 @@ func dig(o any, path ...any) any {
 	return o
 }
 
+func TestWorkloadPriorityClass(t *testing.T) {
+	for _, class := range []string{"", "backup-work"} {
+		t.Run("class="+class, func(t *testing.T) {
+			var sets []string
+			if class != "" {
+				sets = append(sets, "workloadPriorityClassName="+class)
+			}
+			objects := render(t, sets...)
+			for _, name := range []string{"backup-copier", "yoink-enrollment"} {
+				job := named(t, objects, "CronJob", name)
+				spec := dig(job, "spec", "jobTemplate", "spec", "template", "spec").(object)
+				got, exists := spec["priorityClassName"]
+				if exists != (class != "") || (exists && got != class) {
+					t.Fatalf("%s: priorityClassName = %v", name, got)
+				}
+			}
+			coord := named(t, objects, "Deployment", "yoink-coordinator")
+			args := dig(coord, "spec", "template", "spec", "containers", 0, "args").([]any)
+			var flags []string
+			for _, arg := range args {
+				if flag, ok := strings.CutPrefix(arg.(string), "--workload-priority-class-name="); ok {
+					flags = append(flags, flag)
+				}
+			}
+			if class == "" && len(flags) != 0 || class != "" && !slices.Equal(flags, []string{class}) {
+				t.Fatalf("priority flags %v for class %q", flags, class)
+			}
+		})
+	}
+}
+
 func TestTheChartRendersForEveryProvider(t *testing.T) {
 	for provider, kind := range map[string]string{"admin": "AdminNetworkPolicy", "cilium": "CiliumClusterwideNetworkPolicy", "kubernetes": "NetworkPolicy", "none": ""} {
 		objects := render(t, "networkPolicy.provider="+provider, "networkPolicy.namespaces={shop}")

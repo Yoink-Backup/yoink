@@ -29,6 +29,7 @@ func (r *Runner) createOrGetJob(ctx context.Context, want *batch.Job, ownerUID a
 			}
 			preferNode(&want.Spec.Template.Spec, node)
 		}
+		want.Spec.Template.Spec.PriorityClassName = r.WorkloadPriorityClassName
 		job, err = jobs.Create(ctx, want, metav1.CreateOptions{})
 		if apierrors.IsAlreadyExists(err) {
 			job, err = jobs.Get(ctx, want.Name, metav1.GetOptions{})
