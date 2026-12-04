@@ -240,9 +240,6 @@
     const desktop = matchMedia("(min-width: 860px)");
     const fitFilters = () => {
       disclosure.open = desktop.matches || disclosure.hasAttribute("data-active") || disclosure.contains(document.activeElement);
-      if (desktop.matches && document.activeElement === disclosure.querySelector("summary")) {
-        disclosure.querySelector("select, button")?.focus();
-      }
     };
     fitFilters();
     desktop.addEventListener("change", fitFilters);

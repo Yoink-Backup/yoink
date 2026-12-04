@@ -1,0 +1,1 @@
+- Desktop users can collapse the Runs and Data sets filters with the mouse or keyboard. The folded controls show the active selections.
