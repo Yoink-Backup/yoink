@@ -68,6 +68,12 @@ def test_a_live_update_of_the_fleet_keeps_the_filter(page: Page, console: Consol
     # the row the filter no longer matches stays, dimmed, until the filter changes
     assert sorted(rows(page)) == ["idp/postgresql", "product/translator-db", "shop/payments", "wiki/postgresql"]
     expect(record).to_have_class(re.compile(r"\bunmatched\b"))
+    status = page.locator("#filter-result")
+    expect(status).to_have_text("3 of 11 data sets. 1 previous match is still shown.")
+    chip(page, "Failing").click()
+    chip(page, "Failing").click()
+    expect(status).to_have_text("3 of 11 data sets")
+    expect(record).to_be_hidden()
 
 
 def test_a_cluster_whose_access_ends_leaves_the_fleets_counts(page: Page, console: Console) -> None:

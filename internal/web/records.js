@@ -95,17 +95,15 @@
   // Filter and order the records of the lists in root as the page shows them: the live page, or a part a live
   // update is about to put in its place, so that an unchanged part compares equal and stays.
   function shape(root) {
-    const found = {datasets: [], restores: []};
-    if (!root) return {found, shown: {datasets: 0, restores: 0}, counts: {}};
+    const summary = {total: 0, matching: 0, retained: 0, counts: {}};
+    if (!root) return summary;
     const term = query?.value.trim().toLowerCase() ?? "";
-    const counts = {};
-    const shown = {datasets: 0, restores: 0};
     for (const list of lists(root)) {
       const kind = list.dataset.records;
       const all = records(list);
       for (const record of all) {
         const keys = (record.dataset[filterKey] || "").split(" ").filter(Boolean);
-        if (kind === "datasets") for (const key of keys) counts[key] = (counts[key] || 0) + 1;
+        if (kind === "datasets") for (const key of keys) summary.counts[key] = (summary.counts[key] || 0) + 1;
         const names = (record.dataset.subject + " " + (record.dataset.related || "")).toLowerCase();
         // the tiles, chips and selects filter only data sets
         const chosen = Object.entries(fields).every(([field, value]) => !value || kind !== "datasets" || record.dataset[field] === value);
@@ -113,10 +111,13 @@
         const hidden = !matches && !stay.has(key(record));
         if (record.hidden !== hidden) record.hidden = hidden;
         record.classList.toggle("unmatched", !matches && !hidden);
-        if (!hidden) shown[kind]++;
+        if (kind === "datasets") {
+          if (matches) summary.matching++;
+          else if (!hidden) summary.retained++;
+        }
       }
-      found[kind].push(...all);
       if (kind === "datasets") {
+        summary.total += all.length;
         // a list the person points at or works in keeps its order until they leave it (live.js)
         const held = root === document && list.matches(":hover, :focus-within") && !sorting;
         const ordered = all.slice().sort(compare);
@@ -128,7 +129,7 @@
         }
       }
     }
-    return {found, shown, counts};
+    return summary;
   }
 
   function fragment() {
@@ -160,7 +161,7 @@
 
   function apply() {
     markActiveFilters();
-    const {found, shown, counts} = shape(document);
+    const {total, matching, retained, counts} = shape(document);
     for (const tile of tiles) {
       const count = String(counts[tile.dataset.filter] || 0);
       const label = tile.querySelector("[data-count]");
@@ -169,9 +170,12 @@
       tile.setAttribute("aria-pressed", String(tile.dataset.filter === filter));
     }
     // the view's own records are its data sets; the overview's restores only follow the search
-    const total = found.datasets.length;
     const filtering = Boolean(filter || query?.value.trim() || Object.values(fields).some(Boolean));
-    const message = filtering && total ? (shown.datasets ? shown.datasets + " of " + total + " data sets" : "No matching data sets.") : "";
+    let message = filtering && total ? (matching ? matching + " of " + total + " data sets" : "No matching data sets.") : "";
+    if (retained) {
+      if (matching) message += ".";
+      message += retained === 1 ? " 1 previous match is still shown." : " " + retained + " previous matches are still shown.";
+    }
     if (result && result.textContent !== message) result.textContent = message;
     if (clear) {
       const params = new URLSearchParams(location.search);
