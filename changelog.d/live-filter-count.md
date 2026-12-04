@@ -1,0 +1,1 @@
+- After live updates, filtered data set counts distinguish current matches from previously matching rows still shown on screen.
