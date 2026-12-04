@@ -476,9 +476,37 @@ def test_widening_the_window_keeps_keyboard_focus_in_filters(phone: Page, path: 
     summary.focus()
     if expanded:
         phone.keyboard.press("Enter")
-    expect(summary).to_be_focused()
+        phone.locator(control).first.focus()
+    focused = phone.locator(control).first if expanded else summary
+    expect(focused).to_be_focused()
     phone.set_viewport_size({"width": 1920, "height": 900})
-    expect(phone.locator(control).first).to_be_focused()
-    expect(summary).to_be_hidden()
+    expect(focused).to_be_focused()
+    expect(summary).to_be_visible()
     phone.set_viewport_size({"width": 390, "height": 844})
-    expect(phone.locator(control).first).to_be_focused()
+    expect(focused).to_be_focused()
+
+
+@pytest.mark.parametrize(
+    ("path", "control", "selection"), [("/runs?kind=backup", "#runs-kind", "Backup"), ("/datasets?tier=T2", "#filter-tier", "T2")]
+)
+def test_desktop_filter_controls_can_be_folded_away(page: Page, path: str, control: str, selection: str) -> None:
+    page.set_viewport_size({"width": 3440, "height": 1440})
+    page.goto(path)
+    summary = page.locator(".filter-disclosure > summary")
+    field = page.locator(control)
+    expect(field).to_be_visible()
+    expect(summary).to_be_visible()
+    summary_box = summary.bounding_box()
+    field_box = field.bounding_box()
+    assert summary_box is not None
+    assert field_box is not None
+    assert summary_box["x"] + summary_box["width"] <= field_box["x"]
+    assert summary_box["y"] < field_box["y"] + field_box["height"]
+    assert field_box["y"] < summary_box["y"] + summary_box["height"]
+    summary.focus()
+    page.keyboard.press("Enter")
+    expect(field).to_be_hidden()
+    expect(summary.locator(".filter-summary")).to_contain_text(selection)
+    page.keyboard.press("Space")
+    expect(field).to_be_visible()
+    expect(summary).to_be_focused()
