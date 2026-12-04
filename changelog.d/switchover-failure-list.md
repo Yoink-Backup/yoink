@@ -1,0 +1,1 @@
+- The Switchovers list shows the first failed step and groups additional failures under their count, with a direct link to each step’s full diagnostic.

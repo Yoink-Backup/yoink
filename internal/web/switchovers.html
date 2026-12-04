@@ -8,7 +8,9 @@
 {{if $all}}<div class="table-wrap"><table class="records switchovers-table" id="switchovers" aria-label="Switchovers"><thead><tr><th scope="col">Run</th><th scope="col">Outcome</th><th scope="col">Mode</th><th scope="col">From → to</th><th scope="col">Run by</th><th scope="col">Started</th><th scope="col">Took</th></tr></thead><tbody>
 {{range $all}}{{$href := .Href}}<tr class="record-row{{if eq .Tone "fail"}} problem fail{{end}}" id="switchover-{{.Cluster}}/{{.Name}}" data-key="{{.Cluster}}/{{.Name}}">
 <th scope="row"><span class="record-name"><a href="{{.Href}}">{{with .Spec.RunID}}{{.}}{{else}}{{.Name}}{{end}}</a><small class="reason">plan {{.Spec.Plan}} · record in {{.Cluster}}</small></span></th>
-<td data-label="Outcome">{{template "status" (pill .Tone .Word)}}{{range .Failures}}<small class="reason cause"><a href="{{$href}}#{{.ID}}">{{.Phase}} · {{.Name}}</a>{{with diagnosticPreview .Error}}: {{.}}{{end}}</small>{{end}}</td>
+<td data-label="Outcome">{{template "status" (pill .Tone .Word)}}{{with .Failures}}
+{{template "failed-step-links" (dict "Href" $href "Steps" (slice . 0 1))}}
+{{with slice . 1}}<details><summary>{{len .}} more failed step{{if ne (len .) 1}}s{{end}}</summary>{{template "failed-step-links" (dict "Href" $href "Steps" .)}}</details>{{end}}{{end}}</td>
 <td data-label="Mode">{{.Spec.Mode}}</td>
 <td data-label="From → to">{{.Spec.Source}} → {{.Spec.Target}}</td>
 <td data-label="Run by">{{with .Spec.RunBy}}{{.}}{{else}}<span class="muted">Not recorded</span>{{end}}</td>
@@ -17,6 +19,8 @@
 </tbody></table></div>
 {{end}}
 </main></body></html>{{end}}
+
+{{define "failed-step-links"}}{{range .Steps}}<small class="reason cause"><a href="{{$.Href}}#{{.ID}}">{{.Phase}} · {{.Name}}</a>{{with diagnosticPreview .Error}}: {{.}}{{end}}</small>{{end}}{{end}}
 
 {{/* A switchover's page: its outcome, what ran where and by whom, the points it took, and every phase and step with its
      state, its error in full, its plain outputs and who confirmed it when. Routine successes start folded. */}}
