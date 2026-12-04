@@ -239,6 +239,9 @@ type deniedView struct {
 // visibleNamespaces are the namespaces of the backup records visible to this caller, for the namespace select. A
 // namespace-only operator can still open a known namespace without permission to enumerate a whole cluster.
 func visibleNamespaces(statuses ...Status) []string {
+	if len(statuses) == 0 {
+		return nil // No inventory was read, so namespace presence is unknown.
+	}
 	found := map[string]bool{}
 	for _, s := range statuses {
 		for _, d := range s.DataSets {

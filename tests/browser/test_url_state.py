@@ -8,6 +8,7 @@ import re
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlsplit
 
+import pytest
 from conftest import OPERATOR, open_context, pick
 from playwright.sync_api import Browser, Locator, Page, expect
 
@@ -108,6 +109,21 @@ def test_back_and_forward_restore_the_filters_of_their_entry(page: Page) -> None
     expect(running).to_have_attribute("aria-pressed", "true")
     expect(page.locator("#datasets tbody[data-record]:visible")).to_have_count(1)
     assert subjects(page) == ["relay-engine/relay"]
+
+
+@pytest.mark.parametrize("cluster", ["nowhere", "east"])
+def test_unread_cluster_inventory_does_not_label_the_namespace_empty(page: Page, console: Console, cluster: str) -> None:
+    console.clusters["east"].unavailable.add("datasets")
+    page.goto(f"/points?cluster={cluster}&namespace=shop")
+    scope = page.get_by_role("region", name="Scope")
+    picker = scope.get_by_role("combobox", name="Namespace")
+    expect(picker).to_have_value("shop")
+    expect(picker.locator("option:checked")).to_have_text("shop")
+    expect(scope).not_to_contain_text("holds no records")
+    if cluster == "nowhere":
+        expect(scope).to_contain_text("which this console does not have")
+    else:
+        expect(page.get_by_role("main")).to_contain_text("Unavailable")
 
 
 def test_a_namespace_without_visible_records_is_shown_as_such(page: Page) -> None:
