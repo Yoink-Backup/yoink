@@ -748,3 +748,23 @@ def test_phone_event_message_uses_the_card_width_and_long_reason_wraps(phone: Pa
     preview.click()
     expect(row.locator("pre")).to_be_visible()
     assert phone.locator("#events .table-wrap").evaluate("box => box.scrollWidth <= box.clientWidth")
+
+
+@pytest.mark.parametrize("width", [390, 3440])
+def test_failed_run_keeps_guidance_in_view_before_the_full_diagnostic(page: Page, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto(FAILED_BACKUP)
+    banner = page.locator(".banner.fail")
+    guidance = banner.locator("p", has_text="What to do:")
+    message = banner.locator("pre")
+    action_box = guidance.bounding_box()
+    message_box = message.bounding_box()
+    assert action_box is not None
+    assert message_box is not None
+    if width == 3440:
+        assert action_box["x"] + action_box["width"] <= message_box["x"]
+    else:
+        assert action_box["y"] + action_box["height"] <= message_box["y"]
+    expect(message).to_contain_text("password authentication failed")
+    guidance.get_by_role("link", name="Step 1").click()
+    expect(page).to_have_url(re.compile(r"#step-1$"))
