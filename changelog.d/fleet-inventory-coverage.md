@@ -1,0 +1,1 @@
+- The fleet Data sets list shows which share of clusters reported and replaces its count and filters with an availability message when inventory is unreadable.
