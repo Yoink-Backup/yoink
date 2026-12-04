@@ -3,10 +3,10 @@
 <body>{{template "frame" (frame "points" .Selected .Namespace .Namespaces .Viewer)}}
 <main id="main" class="page" tabindex="-1"><div class="heading"><h1>Recovery points</h1></div>
 {{with .DataSet}}<p><a class="chip" href="{{points $.Selected $.Namespace ""}}">Data set: {{.}} <span aria-hidden="true">×</span><span class="sr-only">, show every data set</span></a></p>{{end}}
-{{range .Results}}{{if ne .State "Available"}}<p class="banner warn">Cluster <strong>{{.Cluster}}</strong>: {{.State}}. Its points are not listed.</p>{{else if .Points.Notice}}<p class="banner warn">{{.Cluster}}: {{.Points.Notice}}</p>{{end}}{{end}}
-<p class="note" role="status">{{.PointCount}}. The repositories keep each point until its retention ends, also after its data set is gone.</p>
+{{$complete := true}}{{range .Results}}{{if ne .State "Available"}}{{$complete = false}}<p class="banner warn">Cluster <strong>{{.Cluster}}</strong>: {{.State}}. Its points are not listed.</p>{{else if .Points.Notice}}{{$complete = false}}<p class="banner warn">{{.Cluster}}: {{.Points.Notice}}</p>{{end}}{{end}}
 {{$current := .PointGroups true}}{{$gone := .PointGroups false}}
-<section id="current" aria-label="Points of the data sets">{{range $current}}{{template "point-group" .}}{{else}}<p class="empty-state">No data set in this scope has a recovery point yet.</p>{{end}}</section>
+<p class="note" role="status">{{if and $complete (not $current) (not $gone)}}No recovery points in this scope.{{else}}{{.PointCount}}{{if not $complete}} shown{{end}}.{{end}} The repositories keep each point until its retention ends, also after its data set is gone.</p>
+{{if $current}}<section id="current" aria-label="Points of the data sets">{{range $current}}{{template "point-group" .}}{{end}}</section>{{end}}
 {{if $gone}}<section id="gone" aria-labelledby="gone-title"><h2 id="gone-title">Data sets that no longer exist</h2>
 <p class="note">No DataSet of these names exists in their namespace now. Their points stay restorable: recreate the store, and its DataSet comes back with it.</p>
 {{range $gone}}{{template "point-group" .}}{{end}}</section>{{end}}
