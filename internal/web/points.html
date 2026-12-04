@@ -54,7 +54,7 @@
 <section class="card" id="holds" aria-labelledby="holds-title"><h2 id="holds-title">What it holds</h2><dl class="kv">
 <dt>Store</dt><dd>{{with $p.Spec.Registration}}{{.Subject.Kind}} <code>{{.Subject.Name}}</code>{{else}}<span class="gap-inline">Not recorded: the point's catalog could not be read.</span>{{end}}</dd>
 <dt>Data as of</dt><dd>{{with $p.Spec.Started}}{{.UTC.Format "2 Jan 2006 15:04:05"}} UTC, when the backup started reading{{else}}Not recorded{{end}}</dd>
-<dt>Captured</dt><dd>{{$p.Captured}}<small class="reason"> before compression and encryption: what a restore of the point writes. {{$p.Size}} of it are the point's archive: its catalog, indexes and evidence</small></dd>
+<dt>Captured</dt><dd>{{$p.Captured}}{{if or $p.Spec.ID $p.Spec.Size}}<small class="reason"> before compression and encryption: what a restore of the point writes. {{$p.Size}} of it are the point's archive: its catalog, indexes and evidence</small>{{end}}</dd>
 <dt>Stored</dt><dd>{{$p.Stored}}<small class="reason"> across repositories, after compression and encryption</small></dd>
 </dl><details{{if not (and $p.Spec.ID $p.Spec.Digest)}} open{{end}}><summary>Point ID and payload digest</summary><dl class="kv">
 <dt>ID</dt><dd>{{with $p.Spec.ID}}<code class="wrap">{{.}}</code>{{else}}<span class="gap-inline">None: no copy's manifest could be read.</span>{{end}}</dd>
