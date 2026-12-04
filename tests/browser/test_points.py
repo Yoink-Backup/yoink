@@ -542,3 +542,15 @@ def test_partially_measured_size_names_its_coverage_in_list_and_detail(page: Pag
     link.click()
     expect(page.locator("#holds dt", has_text="Stored").locator("+ dd")).to_contain_text("3.9 GB (1 of 2 copies measured)")
     expect(page.locator("#copies tbody tr").nth(1).locator("td[data-label=Stored]")).to_have_text("Not measured")
+
+
+def test_unread_point_manifest_shows_no_invented_archive_size(page: Page, console: Console) -> None:
+    name = "payments.20261127t080130z"
+    point = spec(console, name)
+    unread = {key: point[key] for key in ("run", "dataSet")}
+    unread["copies"] = [{"site": "region-a", "state": "Unverified"}]
+    console.clusters["east"].update("RecoveryPoint", "shop", name, {"spec": unread})
+    page.goto(NEWEST)
+    captured = page.locator("#holds dt", has_text="Captured").locator("+ dd")
+    expect(captured).to_have_text("Not recorded")
+    expect(page.locator("#copies tbody tr").first).to_contain_text("Not checked")

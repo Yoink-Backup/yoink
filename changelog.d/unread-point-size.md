@@ -1,0 +1,1 @@
+- Recovery point details show the captured size as unrecorded when the manifest is unreadable, without reporting a zero-byte archive.
