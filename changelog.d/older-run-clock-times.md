@@ -1,0 +1,1 @@
+- Run and restore timestamps a week or more away show the UTC time alongside the date, so runs on the same day can be distinguished without hovering.

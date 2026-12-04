@@ -39,7 +39,7 @@
 {{define "run-choice"}}<div class="filter-field"><label for="runs-{{.Name}}">{{.Label}}</label><select id="runs-{{.Name}}" name="{{.Name}}">{{range .Options}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></div>{{end}}
 
 {{/* A time as "24 minutes ago · 28 Nov 08:25 UTC"; in a table cell the date goes below, without its dot. */}}
-{{define "when"}}{{template "ago" .}} <small class="at"><span class="sep">· </span>{{.UTC.Format "2 Jan 15:04"}} UTC</small>{{end}}
+{{define "when"}}{{template "ago" .}} <small class="at"><span class="sep">· </span><span class="short-date">{{.UTC.Format "2 Jan"}} </span>{{.UTC.Format "15:04"}} UTC</small>{{end}}
 
 {{/* A run's page: one layout for backups, restore tests and restores. */}}
 {{define "run"}}<!doctype html><html lang="en"><head>{{template "head" .Title}}</head><body>
