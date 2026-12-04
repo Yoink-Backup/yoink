@@ -1,0 +1,1 @@
+- Run attempts show a preview of long exit messages alongside the exit code and reason, with the full diagnostic available in place.

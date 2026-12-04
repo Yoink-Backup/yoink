@@ -555,6 +555,23 @@ def test_completed_runs_and_attempts_report_missing_timing(page: Page, console: 
     expect(attempts.first.locator("td[data-label=Exit]")).to_have_text("Not recorded")
 
 
+def test_failed_attempt_keeps_exit_reason_visible_beside_expandable_message(phone: Page, console: Console) -> None:
+    message = "Connection closed during capture\nRetry exhausted after reading the catalog"
+    attempt = {"pod": "capture-attempt", "exitCode": 1, "reason": "Error", "message": message}
+    step = {"index": 1, "phase": "capture", "state": "Failed", "attempts": [attempt]}
+    console.clusters["east"].update("Backup", "shop", "payments-20261127t1100z", {"status": {"phase": "Failed", "steps": [step]}})
+    phone.goto(FAILED_BACKUP)
+    row = phone.locator("#step-1 .attempts tr").filter(has_text="capture-attempt")
+    cell = row.locator("td[data-label=Exit]")
+    expect(cell).to_contain_text("1 Error")
+    expect(cell.locator("summary")).to_have_text("Connection closed during capture…", use_inner_text=True)
+    expect(cell.locator("pre")).to_be_hidden()
+    cell.locator("summary").focus()
+    phone.keyboard.press("Enter")
+    expect(cell.locator("pre")).to_be_visible()
+    expect(cell.locator("pre")).to_have_text(message)
+
+
 @pytest.mark.parametrize("width", [390, 1280, 1920, 3440])
 def test_run_steps_and_events_can_be_compared_on_wide_screens(page: Page, width: int) -> None:
     page.set_viewport_size({"width": width, "height": 900})
