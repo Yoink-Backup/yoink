@@ -267,6 +267,9 @@ tbody[data-record]:focus-visible { outline: 2px solid var(--focus); outline-offs
 
 /* Runs and a run. */
 .sub { color: var(--muted); margin-top: .25rem; max-width: 70ch; }
+#run-filters { margin: 0 0 .75rem; border: 0; padding: 0; }
+#run-filters > summary { cursor: pointer; min-height: 44px; align-content: center; font-weight: 600; }
+@media (min-width: 860px) { #run-filters[open] > summary { display: none; } }
 .filters { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem .75rem; margin-bottom: .75rem; }
 .filter-field { display: grid; gap: 1px; }
 .filter-field label { font-size: .75rem; color: var(--muted); }

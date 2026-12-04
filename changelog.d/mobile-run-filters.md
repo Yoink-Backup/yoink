@@ -1,0 +1,1 @@
+- On phones, the Runs list starts with unused filters folded and opens filters that a shared link already applies.

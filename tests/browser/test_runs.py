@@ -619,3 +619,26 @@ def test_reversed_run_dates_explain_how_to_correct_the_range(page: Page) -> None
     expect(page.get_by_text(explanation, exact=True)).to_have_count(0)
     expect(page.locator(".empty-state")).to_contain_text("No run matches the filters")
     assert query(page) == {"cluster": ["east"], "kind": ["backup"], "from": ["2000-01-01"], "to": ["2000-01-01"]}
+
+
+def test_phone_run_filters_open_on_demand_and_stay_visible_after_selection(phone: Page) -> None:
+    phone.goto("/runs?cluster=east")
+    kind = phone.get_by_label("Kind", exact=True)
+    expect(kind).to_be_hidden()
+    first = phone.locator("#runs tbody tr").first
+    collapsed = first.bounding_box()
+    assert collapsed is not None
+    toggle = phone.get_by_text("Filter runs", exact=True)
+    toggle.focus()
+    phone.keyboard.press("Enter")
+    expect(kind).to_be_visible()
+    expanded = first.bounding_box()
+    assert expanded is not None
+    assert expanded["y"] > collapsed["y"] + 100
+    pick(kind, "backup")
+    phone.wait_for_url(re.compile("kind=backup"))
+    expect(kind).to_be_visible()
+    expect(kind).to_have_value("backup")
+    toggle.click()
+    phone.set_viewport_size({"width": 1280, "height": 900})
+    expect(kind).to_be_visible()
