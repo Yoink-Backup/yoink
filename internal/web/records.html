@@ -48,9 +48,9 @@
 <div class="filter-field grow"><label for="record-query">Search</label><input type="search" id="record-query" placeholder="Name or namespace" autocomplete="off"></div>
 <button id="clear-filters" type="button" hidden>Clear filters</button>
 </div>
-<details id="dataset-filters" class="filter-disclosure" open><summary>More filters</summary>
+<details id="dataset-filters" class="filter-disclosure" open><summary>More filters<span id="dataset-filter-summary"></span></summary>
 <div class="filter-row">
-<div class="chips" role="group" aria-label="State" data-filter-key="status">{{range .Chips}}<button type="button" class="state-chip" data-filter="{{.Key}}" aria-pressed="false" aria-controls="datasets"{{if not .Count}} data-zero{{end}}>{{.Label}} <strong data-count>{{.Count}}</strong></button>{{end}}</div>
+<div class="chips" role="group" aria-label="State" data-filter-key="status">{{range .Chips}}<button type="button" class="state-chip" data-filter="{{.Key}}" aria-pressed="false" aria-controls="datasets"{{if not .Count}} data-zero{{end}}><span data-filter-label>{{.Label}}</span> <strong data-count>{{.Count}}</strong></button>{{end}}</div>
 <div class="filter-field"><label for="filter-tier">Tier</label><select id="filter-tier" data-filter-field="tier"><option value="">Any tier</option>{{range .Tiers}}<option value="{{.}}">{{.}}</option>{{end}}</select></div>
 <div class="filter-field"><label for="filter-kind">Kind</label><select id="filter-kind" data-filter-field="kind"><option value="">Any kind</option>{{range .Kinds}}<option value="{{.}}">{{.}}</option>{{end}}</select></div>
 </div></details></div>
