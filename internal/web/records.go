@@ -334,6 +334,14 @@ func currentAttention(records dataSetRecords, restores []linkedRestore) attentio
 	return attention{sets, failures}
 }
 
+// LocationLabel names a record's namespace when the single-cluster page spans namespaces.
+func (d dashboard) LocationLabel(_, namespace string) string {
+	if namespace == d.Namespace {
+		return ""
+	}
+	return namespace
+}
+
 // Records are the cluster page's data sets, problems first, with each one's actions.
 func (d dashboard) Records() dataSetRecords {
 	now := time.Now()
@@ -341,12 +349,8 @@ func (d dashboard) Records() dataSetRecords {
 	records := make(dataSetRecords, 0, len(d.DataSets))
 	for _, set := range d.DataSets {
 		key := set.Namespace + "/" + set.Name
-		var scopeLabel string
-		if set.Namespace != d.Namespace {
-			scopeLabel = set.Namespace
-		}
 		records = append(records, dataSetRecord{DataSet: set, Cluster: d.Cluster, Health: assessHealth(set, evidence[key], now), Procedure: evidence[key],
-			Place: d.Place, ScopeLabel: scopeLabel,
+			Place: d.Place, ScopeLabel: d.LocationLabel(d.Cluster, set.Namespace),
 			LatestRequest: d.LatestRequest[key],
 			Events:        d.DataSetEvents[key], EventsNote: d.EventsNote})
 	}

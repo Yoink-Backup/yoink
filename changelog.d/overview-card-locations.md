@@ -1,0 +1,1 @@
+- Show only the cluster and namespace details outside the selected scope on overview activity and attention cards.
