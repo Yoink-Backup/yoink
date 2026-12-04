@@ -111,3 +111,23 @@ def test_empty_health_filter_can_be_cleared_from_needs_attention(page: Page) -> 
     expect(clear).to_be_hidden()
     expect(status).to_be_empty()
     expect(page).to_have_url(re.compile(r"/\?cluster=east&namespace=idp$"))
+
+
+def test_a_departed_data_set_keeps_focus_without_counting_as_current(page: Page, console: Console) -> None:
+    east = console.clusters["east"]
+    dataset = east.find("DataSet", "shop", "orders")
+    east.add({**dataset, "metadata": {"name": "temporary", "namespace": "shop"}})
+    page.goto("/datasets?cluster=east&namespace=shop&q=temporary")
+    following(page)
+    row = page.locator('tbody[data-subject="shop/temporary"]')
+    link = row.get_by_role("link", name="temporary", exact=True)
+    link.focus()
+    expect(page.locator("#filter-result")).to_have_text("1 of 4 data sets")
+    east.remove("DataSet", "shop", "temporary")
+    expect(row).to_have_class(re.compile(r"\bgone\b"))
+    expect(page.locator("[data-record-count]")).to_have_text("3 data sets")
+    expect(page.locator("#filter-result")).to_have_text("No matching data sets.")
+    expect(row.get_by_text("No longer in this view")).to_be_visible()
+    expect(link).to_be_focused()
+    page.get_by_role("searchbox").focus()
+    expect(row).to_have_count(0)

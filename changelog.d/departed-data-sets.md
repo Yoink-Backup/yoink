@@ -1,0 +1,1 @@
+- When a data set leaves a live list while its table is in use, its row explains why it remains and the counts reflect the current data sets.
