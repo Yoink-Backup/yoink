@@ -1,0 +1,1 @@
+- The Runs list offers a single link to clear filters alongside the result count, keeping the selected cluster, namespace and sort order.

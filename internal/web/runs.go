@@ -140,6 +140,15 @@ func (v fleetView) RunsWithoutDataSet() string {
 	return place{Fleet: true}.listHref("runs", v.Selected, v.Namespace, filters, "")
 }
 
+// RunsWithoutFilters links to every run in the current cluster and namespace, in the chosen order.
+func (v fleetView) RunsWithoutFilters() string {
+	query := url.Values{}
+	if v.RunFilter.Sort != "" {
+		query.Set("sort", v.RunFilter.Sort)
+	}
+	return place{Fleet: true}.listHref("runs", v.Selected, v.Namespace, query, "")
+}
+
 // Filtering says whether any filter of the Runs list is chosen.
 func (v fleetView) Filtering() bool {
 	f := v.RunFilter

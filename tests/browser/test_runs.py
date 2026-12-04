@@ -658,3 +658,16 @@ def test_long_run_errors_link_to_the_full_diagnostic(page: Page, console: Consol
     expect(preview).to_have_attribute("href", FAILED_DRILL)
     preview.click()
     expect(page.locator(".banner pre.cause")).to_have_text(message)
+
+
+@pytest.mark.parametrize("filters", ["kind=backup&dataset=payments", "kind=backup&from=2099-01-01", "kind=unrecognized"])
+def test_clear_run_filters_keeps_scope_and_order(phone: Page, filters: str) -> None:
+    phone.goto(f"/runs?cluster=east&namespace=shop&sort=oldest&{filters}")
+    reset = phone.get_by_role("link", name="Show every run")
+    expect(reset).to_have_attribute("href", "/runs?cluster=east&namespace=shop&sort=oldest")
+    reset.click()
+    expect(phone.get_by_label("Order", exact=True)).to_have_value("oldest")
+    expect(reset).to_have_count(0)
+    expect(phone.locator("#runs tbody tr").first).to_be_visible()
+    phone.go_back()
+    expect(reset).to_be_visible()
