@@ -9,8 +9,7 @@
 <button type="button" class="tile warn" data-filter="overdue" aria-pressed="false" aria-controls="{{.Controls}}"{{if not .Overdue}} data-zero{{end}}><span>Overdue</span> <strong data-count>{{.Overdue}}</strong></button>
 {{with .RunningHref}}<a class="tile run" href="{{.}}"{{if not $.Running}} data-zero{{end}}><span>Running now</span> <strong>{{$.Running}}</strong></a>
 {{else}}<button type="button" class="tile run" data-filter="running" aria-pressed="false" aria-controls="{{.Controls}}"{{if not .Running}} data-zero{{end}}><span>Running</span> <strong data-count>{{.Running}}</strong></button>{{end}}
-</section>
-{{template "filter-result"}}{{end}}
+</section>{{end}}
 
 {{define "filter-result"}}<p id="filter-result" role="status"></p>{{end}}
 
@@ -28,6 +27,7 @@
      progress, each a card that opens its record in its view. On the fleet's overview every card names its cluster and is
      its cluster's part (fleet.js). */}}
 {{define "attention"}}<section id="attention" aria-labelledby="attention-title"><h2 id="attention-title">Needs attention</h2>
+<div class="attention-filter" data-live="keep">{{template "filter-result"}}<button id="clear-filters" type="button" hidden>Clear health filter</button></div>
 <div class="attention-lists">
 <ul class="attention-board" data-records="datasets" aria-label="Data sets">{{range .Sets}}<li data-record data-subject="{{.Namespace}}/{{.Name}}" data-health="{{.Health.Keys}}" data-sort-health="{{.Health.Rank}}" data-sort-name="{{.Namespace}}/{{.Name}}" data-sort-cluster="{{.Cluster}}"{{if .Fleet}} data-cluster="{{.Cluster}}"{{end}}>
 <a class="operation problem" href="{{.Page}}"><span class="op-type">Data set</span><span class="op-health">{{template "health-chips" .Health}}</span>

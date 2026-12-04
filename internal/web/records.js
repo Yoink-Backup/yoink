@@ -249,7 +249,11 @@
     });
   }
   state.listen(() => { load(); refilter(); });
-  clear?.addEventListener("click", () => { clearFilters(); query?.focus(); });
+  clear?.addEventListener("click", () => {
+    const focusTarget = query ?? tiles.find(tile => tile.dataset.filter === filter) ?? tiles[0];
+    clearFilters();
+    focusTarget?.focus();
+  });
   document.addEventListener("click", event => {
     const header = event.target.closest("th[data-sort] button");
     if (header) {
