@@ -656,11 +656,11 @@ def test_restore_creates_in_dependency_order_owners_first_paused_and_held(server
         assert tstore.objects["argoproj.io", "applications", "app", "web"]["spec"]["syncPolicy"] == {"automated": {"prune": True}}
 
 
-def verify(url: str, archive: bytes, report: dict[str, Any], tmp: Path) -> None:
+def verify(url: str, archive: bytes, report: dict[str, Any], tmp: Path, *extra: str) -> None:
     path = tmp / "report.json"
     path.write_text(json.dumps(report))
     cs.main(
-        ["verify", "--server", url, "--qps", "0", "--report", str(path), *PAUSE],
+        ["verify", "--server", url, "--qps", "0", "--report", str(path), *PAUSE, *extra],
         io.BytesIO(archive),
         io.BytesIO(),
         {"KUBE_TOKEN": TOKEN},
@@ -1046,6 +1046,25 @@ def test_classify_reports_each_class_per_resource_the_unmatched_objects_and_what
     adopt = classify(archive, *fresh_policy(tmp_path))
     assert adopt["mode"] == "adopt"
     assert adopt["restore"] == ["binding", "carried", "declared", "derived", "identity"]
+
+
+@pytest.mark.parametrize("mode", ["adopt", "fresh"])
+def test_historical_ephemeral_registration_is_reported_and_left_for_its_controller(
+    server: tuple[str, Store], tmp_path: Path, mode: str
+) -> None:
+    url, source = server
+    seed(source)
+    archive = capture(url)
+    entry = {"resource": "core/configmaps", "namespace": "other", "name": "settings"}
+    policy = ["--policy-json", json.dumps(doc(classes=[{"name": "ephemeral", "match": [entry]}])), "--mode", mode]
+    assert classify(archive, *policy)["classes"]["ephemeral"] == {"core/configmaps": 1}
+    assert "ephemeral" not in classify(archive, *policy)["restore"]
+    for target, store in serve(Store(RESOURCES)):
+        report = restore(target, archive, *policy)
+        assert report["skipped"]["ephemeral"] == 1
+        assert ("", "configmaps", "other", "settings") not in store.objects
+        assert ("", "secrets", "app", "db") in store.objects
+        verify(target, archive, report, tmp_path, *policy)
 
 
 def test_a_fresh_restore_takes_only_carried_objects_and_refuses_unmatched_ones_before_any_write(
