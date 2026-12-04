@@ -23,13 +23,16 @@
 {{range .Records}}{{template "dataset-record" .}}{{end}}
 </table></div><p class="empty">No registered DataSets reported in this scope.</p>
 <p class="gap">Stores that no enrollment rule backs up are not listed: the platform does not report them yet.</p></section>
-{{else}}{{template "health" .Tiles}}
+{{else}}{{$reporting := .ReportingClusters}}
+{{if not $reporting}}<p class="note" role="status">No cluster in this scope reported health or activity.</p>
+{{else if lt $reporting (len .Results)}}<p class="note" role="status">Health and activity cover {{$reporting}} of {{len .Results}} clusters.</p>{{end}}
+<div id="fleet-health"{{if not $reporting}} hidden{{end}}>{{template "health" .Tiles}}
 <div class="overview-panels">
 <section id="activity" aria-labelledby="activity-title"><h2 id="activity-title">Live activity</h2>
 <div class="activity-board">{{range .Results}}{{range .Activity}}{{template "operation" .}}{{end}}{{end}}
 <div class="idle"><span class="idle-icon" aria-hidden="true">✓</span>No backup or restore operations in progress.</div></div></section>
 {{template "attention" .Attention}}
 {{template "storage-attention" .Storage}}
-</div>
+</div></div>
 {{end}}
 </main></body></html>{{end}}

@@ -1,0 +1,1 @@
+- The fleet overview shows how many clusters reported when coverage is partial and replaces zero health counts with an availability message when none reported.

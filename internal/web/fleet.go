@@ -217,6 +217,17 @@ func fleetOverview(names []string, consoles map[string]*clusterConsole, display 
 	}
 }
 
+// ReportingClusters counts the clusters in scope whose status the console could read.
+func (v fleetView) ReportingClusters() int {
+	count := 0
+	for _, result := range v.Results {
+		if result.Status != nil {
+			count++
+		}
+	}
+	return count
+}
+
 // Stream is the live stream of the fleet's list: its clusters, from the versions each was read at.
 func (v fleetView) Stream() string {
 	var statuses []*Status
