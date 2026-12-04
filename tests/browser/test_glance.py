@@ -97,3 +97,23 @@ def test_a_points_summary_says_what_it_holds_whether_its_copies_are_there_and_wh
     region = page.get_by_role("region", name="At a glance")
     expect(region.get_by_role("link", name="2 of 2 complete")).to_have_attribute("href", "#copies")
     expect(region.get_by_role("link", name="Possible")).to_have_attribute("href", "#restore")
+
+
+@pytest.mark.parametrize("width", [390, 1920, 2560, 3440])
+def test_restore_history_sits_beside_schedules_when_the_screen_has_room(page: Page, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto(ORDERS)
+    backup = page.locator("#backups").bounding_box()
+    tests = page.locator("#restore-tests").bounding_box()
+    history = page.locator("#finished-restores").bounding_box()
+    assert backup is not None
+    assert tests is not None
+    assert history is not None
+    if width >= 2400:
+        assert abs(backup["y"] - history["y"]) <= 1
+        assert history["x"] >= max(backup["x"] + backup["width"], tests["x"] + tests["width"])
+        assert abs(backup["y"] - tests["y"]) <= 1
+        assert page.locator("#finished-restores .table-wrap").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+    else:
+        assert history["y"] >= max(backup["y"] + backup["height"], tests["y"] + tests["height"])
+    assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")

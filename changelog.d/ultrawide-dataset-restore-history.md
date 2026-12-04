@@ -1,0 +1,1 @@
+- On ultrawide screens, the data set summary shows finished restores beside the backup and restore-test schedules so they can be compared on one row.
