@@ -1,0 +1,1 @@
+- The recovery point summary shows shared lock dates once and identifies the earliest known date when copy locks differ or some could not be read.
