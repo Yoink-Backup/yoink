@@ -193,11 +193,12 @@ details dl { display: grid; grid-template-columns: minmax(6rem, auto) 1fr; gap: 
 }
 #activity, #attention { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 1rem; margin-bottom: 1rem; }
 #attention h2, #activity h2 { margin: 0 0 .75rem; }
-.activity-board, .attention-board { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); gap: .6rem; }
-.attention-board { list-style: none; padding: 0; margin: 0; }
-.attention-board + .attention-board { margin-top: .6rem; }
+.activity-board, .attention-board { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: .6rem; }
+.attention-lists { display: flex; flex-wrap: wrap; align-items: start; gap: .6rem; }
+.attention-board { flex: 1 1 22rem; min-width: 0; list-style: none; padding: 0; margin: 0; }
+.attention-board:has([data-record]:not([hidden]) ~ [data-record]:not([hidden])) { flex-grow: 3; }
 .attention-board li { min-width: 0; display: grid; }
-.attention-board:not(:has([data-record])), #attention:has([data-record]) .idle, .activity-board:has(.operation) .idle { display: none; }
+.attention-board:not(:has([data-record]:not([hidden]))), #attention:has([data-record]) .idle, .activity-board:has(.operation) .idle { display: none; }
 .operation { min-width: 0; align-content: start; display: grid; grid-template-columns: 1fr auto; gap: .35rem .8rem; padding: .7rem .85rem; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); text-decoration: none; }
 .operation:hover { border-color: var(--muted); }
 .operation .badge { justify-self: end; align-self: start; }
