@@ -138,6 +138,21 @@ type copyView struct {
 	Unplanned bool
 }
 
+type pointCopies []copyView
+
+// ShareListDetails reports whether every site's list entry can share its state, lock and displayed size.
+func (copies pointCopies) ShareListDetails() bool {
+	if len(copies) < 2 || copies[0].LockedUntil == nil || copies[0].Stored == "" {
+		return false
+	}
+	for _, c := range copies {
+		if c.State != "Complete" || c.Unplanned || c.Stored != copies[0].Stored || !copies[0].LockedUntil.Equal(c.LockedUntil) {
+			return false
+		}
+	}
+	return true
+}
+
 // CopiesAtAGlance is the point's copies in one pill: how many of them are complete, red when one is missing or lacks
 // parts, grey while some were not checked.
 func (p pointView) CopiesAtAGlance() pill {
@@ -174,7 +189,7 @@ func (p pointView) SoonestLockEnd() *metav1.Time {
 
 // Copies are the point's copies by site, in words: each copy found, and each site the plan names where none is, as
 // missing.
-func (p pointView) Copies() []copyView {
+func (p pointView) Copies() pointCopies {
 	at := map[string][]placement.PlannedCopy{}
 	for _, c := range p.Planned {
 		at[c.Site] = append(at[c.Site], c)

@@ -50,6 +50,12 @@ def test_a_data_sets_points_are_a_tab_of_its_page(page: Page, console: Console) 
     expect(newest.locator("td[data-label=Stored]")).to_have_text("7.8 GB")
     expect(newest.locator("td[data-label=Copies]")).to_contain_text("region-a")
     expect(newest.locator("td[data-label=Copies] li").first).to_contain_text("3.9 GB stored")
+    copies = newest.locator("ul.copies")
+    expect(copies.get_by_text("locked until", exact=False)).to_have_count(1)
+    expect(copies).to_contain_text("region-a, region-b")
+    expect(copies).to_contain_text("3.9 GB stored per copy")
+    expect(copies).to_contain_text("2 complete copies")
+    expect(rows.last.locator("ul.copies li")).to_have_count(2)
     locked = shown(newest_point["copies"][0]["lockedUntil"], "%-d %b %Y")
     expect(newest.locator("td[data-label=Copies]")).to_contain_text("locked until " + locked)
     expect(newest.locator("td[data-label='Made by'] a")).to_have_attribute(
@@ -61,6 +67,19 @@ def test_a_data_sets_points_are_a_tab_of_its_page(page: Page, console: Console) 
     expect(page.get_by_role("link", name="Every recovery point and where its copies lie")).to_have_attribute(
         "href", PAYMENTS + "?tab=points"
     )
+
+
+def test_complete_copies_with_different_sizes_stay_separate(page: Page, console: Console) -> None:
+    name = "payments.20261127t080130z"
+    point = spec(console, name)
+    copies = point["copies"]
+    copies[1]["size"]["storedBytes"] = 1_000_000_000
+    console.clusters["east"].update("RecoveryPoint", "shop", name, {"spec": point})
+    page.goto("/points?cluster=east&namespace=shop&dataset=payments")
+    entries = page.locator(".points-table tbody tr").first.locator("ul.copies li")
+    expect(entries).to_have_count(2)
+    expect(entries.first).to_contain_text("3.9 GB stored")
+    expect(entries.last).to_contain_text("1.0 GB stored")
 
 
 def test_recovery_points_list_every_point_and_the_ones_of_data_sets_that_no_longer_exist(page: Page, console: Console) -> None:
