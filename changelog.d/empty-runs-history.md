@@ -1,0 +1,1 @@
+- The Runs tab links to a data set’s retained restore history even after the cluster removes its last run.
