@@ -174,6 +174,19 @@ def test_below_860_px_the_sidebar_is_a_drawer(browser: Browser, console: Console
     context.close()
 
 
+def test_opening_the_drawer_brings_the_current_destination_into_view(phone: Page) -> None:
+    phone.set_viewport_size({"width": 740, "height": 260})
+    phone.goto("/switchovers?cluster=east")
+    toggle = phone.get_by_role("button", name="Menu", exact=True)
+    toggle.focus()
+    phone.keyboard.press("Enter")
+    current = phone.get_by_role("navigation", name="Main navigation").get_by_role("link", name="Switchovers")
+    expect(current).to_be_focused()
+    expect(current).to_be_in_viewport(ratio=1)
+    phone.keyboard.press("Escape")
+    expect(toggle).to_be_focused()
+
+
 def test_open_drawer_keeps_the_background_out_of_keyboard_navigation(phone: Page) -> None:
     phone.goto("/?cluster=east")
     toggle = phone.get_by_role("button", name="Menu", exact=True)

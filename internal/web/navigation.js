@@ -95,7 +95,7 @@
   opened();
   addEventListener("hashchange", opened);
 
-  // Below 860 px the sidebar is a drawer behind the scope bar's menu button: it opens with focus on its first link over a
+  // Below 860 px the sidebar is a drawer behind the scope bar's menu button: it opens with focus on the current section over a
   // backdrop that holds the page still, and closes on Escape, the backdrop, or a chosen link, returning focus to the
   // button.
   const toggle = document.querySelector(".menu-toggle");
@@ -122,7 +122,10 @@
     };
     toggle.addEventListener("click", () => {
       show(!open());
-      if (open()) drawer.querySelector("nav a")?.focus();
+      if (open()) {
+        const destination = drawer.querySelector('nav a[aria-current="page"]') ?? drawer.querySelector("nav a");
+        destination?.focus();
+      }
     });
     const dismiss = () => {
       show(false);
