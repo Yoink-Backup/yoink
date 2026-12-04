@@ -1,0 +1,1 @@
+- The Recovery points namespace picker includes namespaces that still have archived points after their data sets are gone.

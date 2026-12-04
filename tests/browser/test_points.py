@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from conftest import BACKUP_OPERATOR, OPERATOR, open_context, submitting
+from conftest import BACKUP_OPERATOR, OPERATOR, open_context, pick, submitting
 from playwright.sync_api import Browser, Page, expect
 
 if TYPE_CHECKING:
@@ -106,6 +106,19 @@ def test_point_group_heading_names_the_unselected_scope(page: Page, query: str, 
     group = page.locator(".point-group").filter(has=page.locator(f'h3 a[href="{PAYMENTS}"]'))
     expect(group.get_by_role("heading")).to_have_text(heading)
     expect(group.get_by_role("table")).to_have_accessible_name("Recovery points of shop/payments in east")
+
+
+def test_archive_only_namespace_can_be_selected_from_the_points_list(page: Page, console: Console) -> None:
+    cluster = console.clusters["east"]
+    source = cluster.find("RecoveryPoint", "shop", "invoices.20261101t020050z")
+    cluster.add({**source, "metadata": {**source["metadata"], "namespace": "former-store"}})
+    page.goto("/points?cluster=east")
+    picker = page.get_by_role("combobox", name="Namespace")
+    expect(picker.locator('option[value="former-store"]')).to_have_count(1)
+    pick(picker, "former-store")
+    expect(page.get_by_role("table", name="Recovery points of former-store/invoices in east")).to_be_visible()
+    expect(picker.locator("option:checked")).to_have_text("former-store")
+    expect(page.get_by_role("region", name="Scope")).not_to_contain_text("holds no records")
 
 
 def test_hyphenated_data_set_names_label_their_own_recovery_point_regions(page: Page, console: Console) -> None:
