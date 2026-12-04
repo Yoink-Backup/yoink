@@ -123,22 +123,22 @@ func (p pointView) Captured() string {
 	return api.ByteSize(p.Spec.LogicalBytes)
 }
 
-// Stored is what the repositories hold for the point in all its copies, in words; "Not measured" when no copy has a
-// size. StoredPartial says that only some of its copies have one.
+// Stored describes the point's total measured storage and, for a partial total, how many copies it covers.
 func (p pointView) Stored() string {
-	if !slices.ContainsFunc(p.Spec.Copies, func(c archive.PointCopy) bool { return c.Size != nil }) {
+	measured := 0
+	for _, copy := range p.Spec.Copies {
+		if copy.Size != nil {
+			measured++
+		}
+	}
+	if measured == 0 {
 		return "Not measured"
 	}
-	return api.ByteSize(p.Spec.StoredBytes)
-}
-
-// StoredPartial reports whether some copy of the point has no size, so that Stored is less than the point holds.
-func (p pointView) StoredPartial() bool {
-	measured, unmeasured := false, false
-	for _, c := range p.Spec.Copies {
-		measured, unmeasured = measured || c.Size != nil, unmeasured || c.Size == nil
+	size := api.ByteSize(p.Spec.StoredBytes)
+	if measured < len(p.Spec.Copies) {
+		return fmt.Sprintf("%s (%d of %d copies measured)", size, measured, len(p.Spec.Copies))
 	}
-	return measured && unmeasured
+	return size
 }
 
 // Shares reports whether a copy of the point references objects other points may share: then its stored size counts

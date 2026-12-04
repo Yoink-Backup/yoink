@@ -525,3 +525,20 @@ def test_point_lock_summary_distinguishes_shared_and_partial_dates(
     lock = page.locator("#glance dt", has_text="Locked until").locator("+ dd")
     expect(lock).to_have_text(expected)
     expect(lock.get_by_role("link")).to_have_attribute("href", "#copies")
+
+
+def test_partially_measured_size_names_its_coverage_in_list_and_detail(page: Page, console: Console) -> None:
+    name = "payments.20261127t080130z"
+    point = spec(console, name)
+    measured, unread = point["copies"]
+    copies = [measured, {**unread, "size": None}]
+    console.clusters["east"].update(
+        "RecoveryPoint", "shop", name, {"spec": {**point, "copies": copies, "storedBytes": measured["size"]["storedBytes"]}}
+    )
+    page.goto(PAYMENTS + "?tab=points")
+    link = page.locator(f'#points a[href="{NEWEST}"]')
+    row = page.get_by_role("row").filter(has=page.locator(f'a[href="{NEWEST}"]'))
+    expect(row.locator("td[data-label=Stored]")).to_have_text("3.9 GB (1 of 2 copies measured)")
+    link.click()
+    expect(page.locator("#holds dt", has_text="Stored").locator("+ dd")).to_contain_text("3.9 GB (1 of 2 copies measured)")
+    expect(page.locator("#copies tbody tr").nth(1).locator("td[data-label=Stored]")).to_have_text("Not measured")
