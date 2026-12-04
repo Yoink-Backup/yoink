@@ -242,6 +242,9 @@ func (found namespaceSet) addStatus(s Status) {
 	for _, d := range s.DataSets {
 		found[d.Namespace] = true
 	}
+	for i := range s.Backups {
+		found[s.Backups[i].Namespace] = true
+	}
 	for _, r := range s.Restores {
 		found[r.Namespace] = true
 	}
