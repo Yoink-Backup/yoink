@@ -27,14 +27,20 @@ import (
 // putObject writes one object of a run into a bucket, from its parts fetched by version and decrypted; onlyIfMissing
 // sends If-None-Match: *. point names the procedure point the object belongs to, empty for a bucket data set's run.
 func (j *Job) putObject(ctx context.Context, dst *s3.Client, bucket string, reads *partGrants, o repository.BucketObject, onlyIfMissing bool) error {
+	return putObjectParts(ctx, dst, bucket, o, onlyIfMissing, len(o.Parts), func(each func(int, []byte) error) error {
+		return j.readParts(ctx, reads, o, each)
+	})
+}
+
+func putObjectParts(ctx context.Context, dst *s3.Client, bucket string, o repository.BucketObject, onlyIfMissing bool, count int, read func(func(int, []byte) error) error) error {
 	headers := map[string]string{}
 	if onlyIfMissing {
 		headers["If-None-Match"] = "*"
 	}
-	if len(o.Parts) <= 1 {
+	if count <= 1 {
 		maps.Copy(headers, o.Metadata)
 		var plain []byte
-		if err := j.readParts(ctx, reads, o, func(_ int, p []byte) error { plain = p; return nil }); err != nil {
+		if err := read(func(_ int, p []byte) error { plain = p; return nil }); err != nil {
 			return err
 		}
 		headers[s3.HeaderChecksum] = store.Checksum(plain)
@@ -48,8 +54,8 @@ func (j *Job) putObject(ctx context.Context, dst *s3.Client, bucket string, read
 		_ = dst.AbortUpload(context.WithoutCancel(ctx), bucket, o.Key, upload)
 		return store.Keyless(err)
 	}
-	tags := make([]string, 0, len(o.Parts))
-	err = j.readParts(ctx, reads, o, func(i int, plain []byte) error {
+	tags := make([]string, 0, count)
+	err = read(func(i int, plain []byte) error {
 		tag, err := dst.UploadPart(ctx, bucket, o.Key, upload, i+1, plain)
 		tags = append(tags, tag)
 		return err

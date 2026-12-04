@@ -82,7 +82,7 @@ func verifyPoint(ctx context.Context, get repository.Getter, sites pointSites, m
 		return err
 	}
 	for _, artifact := range slices.Sorted(maps.Keys(sets)) {
-		if _, err := needsNumberedPaths(sets[artifact].Objects); err != nil {
+		if _, err := repository.NeedsNumberedPaths(sets[artifact].Objects); err != nil {
 			return err
 		}
 		for _, o := range sets[artifact].Objects {

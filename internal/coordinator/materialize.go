@@ -33,32 +33,35 @@ import (
 
 // materializeAction is a materialize step of a frozen procedure.
 type materializeAction struct {
-	Artifact           string `json:"artifact"`
-	Destination        string `json:"destination"`
-	PreserveObjectKeys bool   `json:"preserveObjectKeys"`
-	WrittenInventory   string `json:"writtenInventory"`
-	Workers            int    `json:"workers"`
-	KeysFrom           string `json:"keysFrom"`
-	VerifyWithin       string `json:"verifyWithin"`
-	Sample             *struct {
-		MaxObjects *int64 `json:"maxObjects"`
-		MaxBytes   string `json:"maxBytes"`
-	} `json:"sample"`
+	Artifact           string             `json:"artifact"`
+	Destination        string             `json:"destination"`
+	PreserveObjectKeys bool               `json:"preserveObjectKeys"`
+	WrittenInventory   string             `json:"writtenInventory"`
+	Workers            int                `json:"workers"`
+	KeysFrom           string             `json:"keysFrom"`
+	VerifyWithin       string             `json:"verifyWithin"`
+	Sample             *MaterializeSample `json:"sample"`
 }
 
-// sampleOf is the bounds of a drill's sample the step declares, the default where it declares none.
-func (m materializeAction) sampleOf() (worker.Sample, error) {
+// MaterializeSample declares the bounds of a restore test's bucket sample.
+type MaterializeSample struct {
+	MaxObjects *int64 `json:"maxObjects"`
+	MaxBytes   string `json:"maxBytes"`
+}
+
+// Bounds resolves the declared sample limits, using the drill defaults for omitted values.
+func (sample *MaterializeSample) Bounds() (worker.Sample, error) {
 	out := worker.DefaultSample
-	if m.Sample == nil {
+	if sample == nil {
 		return out, nil
 	}
-	if m.Sample.MaxObjects != nil {
-		out.MaxObjects = int(*m.Sample.MaxObjects)
+	if sample.MaxObjects != nil {
+		out.MaxObjects = int(*sample.MaxObjects)
 	}
-	if m.Sample.MaxBytes != "" {
-		q, err := resource.ParseQuantity(m.Sample.MaxBytes)
+	if sample.MaxBytes != "" {
+		q, err := resource.ParseQuantity(sample.MaxBytes)
 		if err != nil || q.Sign() < 0 {
-			return out, fmt.Errorf("the sample's maxBytes %q is no quantity of bytes", m.Sample.MaxBytes)
+			return out, fmt.Errorf("the sample's maxBytes %q is no quantity of bytes", sample.MaxBytes)
 		}
 		out.MaxBytes = q.Value()
 	}
@@ -203,7 +206,7 @@ func (r *Runner) materializeStep(ctx context.Context, restore *unstructured.Unst
 	// a drill samples a target bucket; a directory of the run volume is the input of later steps and holds the whole set
 	var sample *worker.Sample
 	if spec.Mode == api.ModeDrill && secret != "" && m.KeysFrom == "" {
-		bounds, err := m.sampleOf()
+		bounds, err := m.Sample.Bounds()
 		if err != nil {
 			return false, failStep(status, label, failure.InvalidDeclaration, err, r.Now())
 		}

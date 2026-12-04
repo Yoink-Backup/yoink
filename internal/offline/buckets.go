@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"filippo.io/age"
 
@@ -40,7 +39,7 @@ func verifyIndexedPayload(ctx context.Context, get repository.Getter, sites poin
 	if err = errors.Join(err, <-done); err != nil {
 		return err
 	}
-	if _, err := needsNumberedPaths(index.Objects); err != nil {
+	if _, err := repository.NeedsNumberedPaths(index.Objects); err != nil {
 		return err
 	}
 	for _, object := range index.Objects {
@@ -121,7 +120,7 @@ func fetchObjects(ctx context.Context, sites pointSites, m *repository.Manifest,
 // writeIndexedObjects writes objects into the new directory dir, each under its key, or numbered in index order when
 // keys collide on disk or exceed the filename limit. It removes the directory on failure.
 func writeIndexedObjects(ctx context.Context, sites pointSites, ds repository.DataSet, objects []repository.BucketObject, dir string, id *age.X25519Identity) (count int, numbered bool, err error) {
-	numbered, err = needsNumberedPaths(objects)
+	numbered, err = repository.NeedsNumberedPaths(objects)
 	if err != nil {
 		return 0, false, err
 	}
@@ -129,7 +128,7 @@ func writeIndexedObjects(ctx context.Context, sites pointSites, ds repository.Da
 		return 0, false, err
 	}
 	for i, o := range objects {
-		name, directory := indexedObjectPath(o, i, numbered)
+		name, directory := repository.IndexedObjectPath(o, i, numbered)
 		path := filepath.Join(dir, name)
 		if directory {
 			if err = writeObject(ctx, sites, ds, o, io.Discard, id); err == nil {
@@ -144,47 +143,6 @@ func writeIndexedObjects(ctx context.Context, sites pointSites, ds repository.Da
 		}
 	}
 	return len(objects), numbered, nil
-}
-
-// indexedObjectPath is the relative filename or directory marker used for an object on disk.
-func indexedObjectPath(o repository.BucketObject, i int, numbered bool) (name string, directory bool) {
-	if numbered {
-		return fmt.Sprintf("%08d", i+1), false
-	}
-	return filepath.FromSlash(o.Key), strings.HasSuffix(o.Key, "/") && o.Size == 0
-}
-
-// needsNumberedPaths detects keys that cannot be represented together as ordinary filesystem paths.
-func needsNumberedPaths(objects []repository.BucketObject) (bool, error) {
-	seen := map[string]bool{} // each object's path, true for an empty directory marker
-	var numbered bool
-	for _, o := range objects {
-		path := filepath.FromSlash(strings.TrimSuffix(o.Key, "/"))
-		if !filepath.IsLocal(path) {
-			return false, fmt.Errorf("object %s has a key that is no path inside the directory: nothing was written", o.ID)
-		}
-		path = filepath.Clean(path)
-		for component := range strings.SplitSeq(path, string(filepath.Separator)) {
-			// Common filesystems limit each filename to 255 bytes. Measure the original spelling.
-			if len(component) > 255 {
-				numbered = true
-				break
-			}
-		}
-		path = strings.ToLower(path) // remain distinct on a case-insensitive file system
-		if _, exists := seen[path]; exists || path == "." {
-			numbered = true
-		}
-		seen[path] = strings.HasSuffix(o.Key, "/") && o.Size == 0
-	}
-	for path := range seen {
-		for parent := filepath.Dir(path); parent != "."; parent = filepath.Dir(parent) {
-			if directory, exists := seen[parent]; exists && !directory {
-				return true, nil
-			}
-		}
-	}
-	return numbered, nil
 }
 
 // writeObject decrypts and checks every indexed part, including parts for empty objects.
