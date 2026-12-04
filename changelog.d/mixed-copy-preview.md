@@ -1,0 +1,1 @@
+- Recovery-point lists group matching complete copies even when another site needs attention, keeping each affected site visible.

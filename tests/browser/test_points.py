@@ -69,6 +69,21 @@ def test_a_data_sets_points_are_a_tab_of_its_page(page: Page, console: Console) 
     )
 
 
+def test_matching_complete_copies_share_a_line_beside_a_damaged_copy(page: Page, console: Console) -> None:
+    name = "payments.20261127t080130z"
+    point = spec(console, name)
+    point["copies"].insert(1, {**point["copies"][0], "site": "region-c", "state": "MissingParts"})
+    console.clusters["east"].update("RecoveryPoint", "shop", name, {"spec": point})
+    page.goto("/points?cluster=east&namespace=shop&dataset=payments")
+    entries = page.locator(".points-table tbody tr").first.locator("ul.copies li")
+    expect(entries).to_have_count(2)
+    expect(entries.first).to_contain_text("region-a, region-b")
+    expect(entries.first).to_contain_text("2 complete copies")
+    expect(entries.first).to_contain_text("3.9 GB stored per copy")
+    expect(entries.last).to_contain_text("region-c")
+    expect(entries.last).to_contain_text("Parts missing")
+
+
 def test_complete_copies_with_different_sizes_stay_separate(page: Page, console: Console) -> None:
     name = "payments.20261127t080130z"
     point = spec(console, name)

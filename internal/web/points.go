@@ -169,17 +169,31 @@ type copyView struct {
 
 type pointCopies []copyView
 
-// ShareListDetails reports whether every site's list entry can share its state, lock and displayed size.
-func (copies pointCopies) ShareListDetails() bool {
-	if len(copies) < 2 || copies[0].LockedUntil == nil || copies[0].Stored == "" {
-		return false
+type copyListEntry struct {
+	copyView
+	Sites []string
+}
+
+// ListEntries shares one list entry among planned complete copies with the same known lock and displayed size.
+func (copies pointCopies) ListEntries() []copyListEntry {
+	type details struct {
+		lock   time.Time
+		stored string
 	}
+	var entries []copyListEntry
+	shared := make(map[details]int)
 	for _, c := range copies {
-		if c.State != "Complete" || c.Unplanned || c.Stored != copies[0].Stored || !copies[0].LockedUntil.Equal(c.LockedUntil) {
-			return false
+		if c.State == "Complete" && !c.Unplanned && c.LockedUntil != nil && c.Stored != "" {
+			key := details{c.LockedUntil.UTC(), c.Stored}
+			if i, ok := shared[key]; ok {
+				entries[i].Sites = append(entries[i].Sites, c.Site)
+				continue
+			}
+			shared[key] = len(entries)
 		}
+		entries = append(entries, copyListEntry{copyView: c, Sites: []string{c.Site}})
 	}
-	return true
+	return entries
 }
 
 // CopiesAtAGlance is the point's copies in one pill: how many of them are complete, red when one is missing or lacks
