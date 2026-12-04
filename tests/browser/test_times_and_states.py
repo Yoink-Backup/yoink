@@ -102,7 +102,11 @@ def test_a_time_a_week_away_shows_its_date_once(page: Page) -> None:
     page.goto("/clusters/east/namespaces/shop/datasets/orders?show=all")
     row = page.locator("#finished-restores tbody tr", has_text="orders-test-20261120t1000z")
     expect(row.locator("time[data-dated]")).to_have_text(re.compile(r"^\d{1,2} [A-Z][a-z]{2} \d{4}$"))
-    expect(row.locator(".at")).to_be_hidden()
+    stamp = row.locator("time[data-dated]").get_attribute("datetime")
+    assert stamp is not None
+    clock = datetime.fromisoformat(stamp).strftime("%H:%M UTC")
+    expect(row.locator(".at")).to_be_visible()
+    assert row.locator(".at").inner_text().removeprefix("· ").strip() == clock
     recent = page.locator("#finished-restores tbody tr", has_text="orders-test-20261126t1000z")
     expect(recent.locator(".at")).to_be_visible()
 
