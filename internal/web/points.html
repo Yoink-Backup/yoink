@@ -57,13 +57,17 @@
 <dt>Engine</dt><dd>{{range $i, $e := $p.Engine}}{{if $i}}, {{end}}{{$e}}{{else}}Not recorded{{end}}</dd>
 </dl></section>
 <section class="card" id="files" aria-labelledby="files-title"><h2 id="files-title">Files</h2>
-{{with .FilesNote}}<p class="gap">{{.}}</p>{{else}}{{if $p.Files}}{{$page := .}}{{if .MayDownload}}<p class="hint"><a class="action-button secondary" href="{{.DownloadHref ""}}" download>Download all files (.tar)</a> Select a file path to download it individually. Each download is recorded on the data set with your name.</p>{{else}}<p class="hint">{{.NoDownload}}</p>{{end}}
-<label class="table-toggle"><input type="checkbox" aria-controls="point-files"> Show SHA-256 checksums</label>
-<div class="table-wrap"><table id="point-files" class="records"><thead><tr><th scope="col">Path</th><th scope="col">Size</th><th class="checksum" scope="col">SHA-256</th></tr></thead><tbody>
-{{range $p.Files}}<tr class="record-row"><th scope="row">{{if $page.MayDownload}}<a href="{{$page.DownloadHref .Path}}" download><span class="sr-only">Download </span><code>{{.Path}}</code></a>{{else}}<code>{{.Path}}</code>{{end}}</th><td data-label="Size">{{bytes .Bytes}}</td><td class="checksum" data-label="SHA-256"><code class="wrap">{{.SHA256}}</code></td></tr>{{end}}
-</tbody></table></div>{{else}}<p class="gap">The point's file list names no file.</p>{{end}}{{end}}</section>
+{{with .FilesNote}}<p class="gap">{{.}}</p>{{else}}{{if $p.Files}}{{if .MayDownload}}<p class="hint"><a class="action-button secondary" href="{{.DownloadHref ""}}" download>Download all files (.tar)</a> Each download is recorded on the data set with your name.</p>{{else}}<p class="hint">{{.NoDownload}}</p>{{end}}
+{{if gt (len $p.Files) 10}}<details><summary>Browse {{len $p.Files}} files</summary>{{template "point-file-table" .}}</details>
+{{else}}{{template "point-file-table" .}}{{end}}{{else}}<p class="gap">The point's file list names no file.</p>{{end}}{{end}}</section>
 </div>
 </main></body></html>{{end}}
+
+{{define "point-file-table"}}{{if .MayDownload}}<p class="hint">Select a file path to download it individually.</p>{{end}}
+<label class="table-toggle"><input type="checkbox" aria-controls="point-files"> Show SHA-256 checksums</label>
+<div class="table-wrap"><table id="point-files" class="records"><thead><tr><th scope="col">Path</th><th scope="col">Size</th><th class="checksum" scope="col">SHA-256</th></tr></thead><tbody>
+{{range .Point.Files}}<tr class="record-row"><th scope="row">{{if $.MayDownload}}<a href="{{$.DownloadHref .Path}}" download><span class="sr-only">Download </span><code>{{.Path}}</code></a>{{else}}<code>{{.Path}}</code>{{end}}</th><td data-label="Size">{{bytes .Bytes}}</td><td class="checksum" data-label="SHA-256"><code class="wrap">{{.SHA256}}</code></td></tr>{{end}}
+</tbody></table></div>{{end}}
 
 {{/* What a person asks of a point first: what it holds, whether its copies are there and locked, and whether it
      restores now, each linking to its details below. */}}

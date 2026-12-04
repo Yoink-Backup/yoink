@@ -405,3 +405,29 @@ def test_long_point_groups_link_to_the_full_history(page: Page, console: Console
     expect(rows.last.get_by_role("link")).to_have_attribute("href", re.compile("/points/20251001t030000z$"))
     page.go_back()
     expect(rows).to_have_count(3)
+
+
+def test_long_file_inventories_leave_the_archive_download_in_reach(browser: Browser, console: Console) -> None:
+    cluster = console.clusters["east"]
+    name = "payments.20261127t080130z"
+    item = cluster.find("RecoveryPoint", "shop", name)["files"][0]
+    manifest = [{**item, "path": f"/point/part-{i:02}"} for i in range(11)]
+    cluster.update("RecoveryPoint", "shop", name, {"files": manifest})
+    page = open_context(browser, console, OPERATOR).new_page()
+    page.goto(NEWEST)
+    files = page.get_by_role("region", name="Files", exact=True)
+    expect(files.get_by_role("link", name="Download all files (.tar)")).to_be_visible()
+    path = files.get_by_role("link", name="Download /point/part-10")
+    expect(path).to_be_hidden()
+    summary = files.get_by_text("Browse 11 files", exact=True)
+    summary.focus()
+    page.keyboard.press("Enter")
+    expect(files.get_by_role("rowheader")).to_have_count(11)
+    expect(path).to_be_visible()
+    files.get_by_role("checkbox", name="Show SHA-256 checksums").check()
+    expect(files.get_by_role("row").last).to_contain_text(item["sha256"])
+    summary.click()
+    page.emulate_media(media="print")
+    expect(files.locator("tbody tr").last.get_by_text("/point/part-10", exact=True)).to_be_visible()
+    expect(files.locator("tbody tr").last.get_by_text(item["sha256"], exact=True)).to_be_visible()
+    page.context.close()
