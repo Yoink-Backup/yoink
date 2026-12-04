@@ -1,0 +1,1 @@
+- Widening the console while the filter toggle has keyboard focus moves focus to the first filter on the Runs and Data sets pages.

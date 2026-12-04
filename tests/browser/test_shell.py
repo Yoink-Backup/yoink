@@ -466,3 +466,19 @@ def test_long_dataset_name_fits_the_records_panel(page: Page, console: Console, 
     page.goto("/datasets?cluster=east")
     expect(page.get_by_role("link", name=name, exact=True)).to_be_visible()
     assert page.locator("#datasets .table-wrap").evaluate("panel => panel.scrollWidth <= panel.clientWidth + 1")
+
+
+@pytest.mark.parametrize(("path", "control"), [("/runs", "#runs-kind"), ("/datasets", ".state-chip")])
+@pytest.mark.parametrize("expanded", [False, True])
+def test_widening_the_window_keeps_keyboard_focus_in_filters(phone: Page, path: str, control: str, expanded: bool) -> None:
+    phone.goto(path)
+    summary = phone.locator(".filter-disclosure > summary")
+    summary.focus()
+    if expanded:
+        phone.keyboard.press("Enter")
+    expect(summary).to_be_focused()
+    phone.set_viewport_size({"width": 1920, "height": 900})
+    expect(phone.locator(control).first).to_be_focused()
+    expect(summary).to_be_hidden()
+    phone.set_viewport_size({"width": 390, "height": 844})
+    expect(phone.locator(control).first).to_be_focused()
