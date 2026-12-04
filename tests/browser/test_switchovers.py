@@ -137,3 +137,30 @@ def test_wide_switchover_shows_the_phase_history_beside_the_run_record(page: Pag
     else:
         assert phases["y"] >= max(run["y"] + run["height"], points["y"] + points["height"])
     assert page.evaluate("document.documentElement.scrollWidth") <= width
+
+
+@pytest.mark.parametrize("width", [390, 3440])
+def test_full_point_ids_are_available_even_after_the_point_is_gone(page: Page, console: Console, width: int) -> None:
+    cluster = console.clusters["east"]
+    current = cluster.find("RecoveryPoint", "shop", "payments.20261127t080130z")["spec"]["id"]
+    missing = "sha256:" + "ab" * 32
+    cluster.add(
+        {
+            "apiVersion": "backup.yoink-backup.org/v1alpha2",
+            "kind": "Switchover",
+            "metadata": {"name": "recorded-points"},
+            "spec": {"points": {"shop/payments": current, "shop/removed": missing}},
+        }
+    )
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto("/clusters/east/switchovers/recorded-points")
+    region = page.locator("#points")
+    toggle = region.get_by_role("checkbox", name="Show full point IDs")
+    expect(toggle).not_to_be_checked()
+    expect(region.get_by_role("link")).to_have_text("sha256:4f1d0c2a9b8e", use_inner_text=True)
+    toggle.focus()
+    page.keyboard.press("Space")
+    expect(region.get_by_role("link")).to_have_text(current, use_inner_text=True)
+    expect(region.get_by_text(missing, exact=True)).to_be_visible()
+    expect(region.get_by_text("no longer listed in this cluster")).to_be_visible()
+    assert region.locator(".table-wrap").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
