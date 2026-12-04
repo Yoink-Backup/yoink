@@ -818,3 +818,21 @@ def test_long_request_reasons_expand_in_runs_and_finished_history(page: Page, co
         expect(cell.locator("pre")).to_be_visible()
         expect(cell.locator("pre")).to_contain_text(reason)
         page.emulate_media(media="screen")
+
+
+@pytest.mark.parametrize("path", ["/runs?cluster=east", "/clusters/east/namespaces/shop/datasets/orders?tab=runs"])
+def test_a_departed_run_is_identified_while_its_link_has_focus(page: Page, console: Console, path: str) -> None:
+    name = "orders-20261127t1100z"
+    page.goto(path)
+    following(page)
+    link = page.get_by_role("link", name=f"Backup {name}", exact=True)
+    row = page.get_by_role("row").filter(has=link)
+    note = row.get_by_text("No longer in this view")
+    expect(note).to_be_hidden()
+    link.focus()
+    console.clusters["east"].remove("Backup", "shop", name)
+    expect(row).to_have_class(re.compile(r"\bgone\b"))
+    expect(note).to_be_visible()
+    expect(link).to_be_focused()
+    page.locator("main").focus()
+    expect(row).to_have_count(0)

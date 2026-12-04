@@ -263,7 +263,8 @@ tbody[data-record]:focus-visible { outline: 2px solid var(--focus); outline-offs
 /* live updates: a new row is highlighted once; a row that no longer matches the filter, or is gone, stays dimmed */
 .arrived { animation: arrive 2.5s ease-out; }
 @keyframes arrive { from { background: var(--brand-soft); } to { background: transparent; } }
-[data-record]:not(.gone) .departed-note { display: none; }
+.departed-note { display: none; }
+.gone .departed-note { display: block; }
 .unmatched, .gone { opacity: .55; }
 
 /* The fleet's lists. */
