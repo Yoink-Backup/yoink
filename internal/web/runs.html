@@ -16,10 +16,10 @@
 {{with .DataSet}}<a class="chip" href="{{$.RunsWithoutDataSet}}">Data set: {{.}} <span aria-hidden="true">×</span><span class="sr-only">, show every data set</span></a>{{end}}
 </form>
 {{with .RunFilter.Unknown}}<p class="banner warn">This link names {{range $i, $v := .}}{{if $i}} and {{end}}{{$v}}{{end}}, which this page does not know; it shows no such filter.</p>{{end}}
-{{range .Results}}{{if ne .State "Available"}}<p class="banner warn">Cluster <strong>{{.Cluster}}</strong>: {{.State}}. Its runs are not listed.</p>{{else if .Runs.Notice}}<p class="note">{{.Cluster}}: {{.Runs.Notice}}</p>{{end}}{{end}}
-{{$runs := .RunList}}<p class="note" role="status">{{.RunCount}}{{if .Filtering}} match the filters{{end}}. Runs are listed while their objects or Jobs are in the cluster.</p>
+{{$complete := true}}{{range .Results}}{{if ne .State "Available"}}{{$complete = false}}<p class="banner warn">Cluster <strong>{{.Cluster}}</strong>: {{.State}}. Its runs are not listed.</p>{{else if .Runs.Notice}}{{$complete = false}}<p class="note">{{.Cluster}}: {{.Runs.Notice}}</p>{{end}}{{end}}
+{{$runs := .RunList}}<p class="note" role="status">{{len $runs}} run{{if ne (len $runs) 1}}s{{end}} shown{{if .Filtering}} after filtering{{end}}. Runs are listed while their objects or Jobs are in the cluster.</p>
 {{if $runs}}{{template "run-table" (dict "Runs" $runs "DataSet" true)}}
-{{else}}<p class="empty-state">{{if .Filtering}}No run matches the filters. <a href="{{runs .Selected .Namespace ""}}">Show every run</a>{{else}}No runs in this scope: none is going, and the cluster keeps no finished one here.{{end}}</p>{{end}}
+{{else if or $complete .Filtering}}<p class="{{if $complete}}empty-state{{else}}note{{end}}">{{if .Filtering}}{{if $complete}}No run matches the filters. {{end}}<a href="{{runs .Selected .Namespace ""}}">Show every run</a>{{else}}No runs in this scope: none is going, and the cluster keeps no finished one here.{{end}}</p>{{end}}
 {{range .Results}}{{if .Runs.Histories}}<details data-key="history-{{.Cluster}}"><summary>Older outcomes of {{.Cluster}} in Grafana</summary><p>Grafana keeps the outcomes the workers reported after Kubernetes removed their Jobs. It opens on the past 24 hours.</p><ul>{{range .Runs.Histories}}<li><a href="{{.URL}}" rel="noreferrer">{{.Namespace}} / {{.DataSet}}</a></li>{{end}}</ul></details>{{end}}{{end}}
 </main></body></html>{{end}}
 

@@ -1,0 +1,1 @@
+- Run lists flag unreadable backups, keep visible restores, and report how many runs were shown when a cluster cannot be read.
