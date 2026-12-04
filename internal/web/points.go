@@ -517,33 +517,37 @@ type pointGroup struct {
 // PointGroups are the listed points by data set, of the data sets that exist or of those that no longer do, by cluster,
 // namespace and name.
 func (v fleetView) PointGroups(exist bool) []pointGroup {
+	const preview = 3
+	type groupKey struct{ cluster, namespace, name string }
+	indices := make(map[groupKey]int)
 	var groups []pointGroup
 	for _, r := range v.Results {
-		for _, p := range r.Points.Points {
+		for j := range r.Points.Points {
+			p := &r.Points.Points[j]
 			if p.Spec.DataSet.Exists != exist {
 				continue
 			}
-			i := slices.IndexFunc(groups, func(g pointGroup) bool {
-				return g.Cluster == p.Cluster && g.Namespace == p.Namespace && g.Name == p.Spec.DataSet.Name
-			})
-			if i < 0 {
-				g := pointGroup{Cluster: p.Cluster, Namespace: p.Namespace, Name: p.Spec.DataSet.Name, Href: p.SetHref()}
-				groups, i = append(groups, g), len(groups)
+			key := groupKey{p.Cluster, p.Namespace, p.Spec.DataSet.Name}
+			i, found := indices[key]
+			if !found {
+				i = len(groups)
+				indices[key] = i
+				groups = append(groups, pointGroup{Cluster: p.Cluster, Namespace: p.Namespace, Name: p.Spec.DataSet.Name, Href: p.SetHref()})
 			}
-			groups[i].Points = append(groups[i].Points, p)
+			g := &groups[i]
+			if v.DataSet != "" || len(g.Points) < preview {
+				g.Points = append(g.Points, *p)
+				continue
+			}
+			if g.More == nil {
+				g.More = &showMore{Shown: preview, Total: preview, Noun: "recovery points", Href: pointsHref(g.Cluster, g.Namespace, g.Name)}
+			}
+			g.More.Total++
 		}
 	}
 	slices.SortStableFunc(groups, func(a, b pointGroup) int {
 		return cmp.Or(cmp.Compare(a.Cluster, b.Cluster), cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name))
 	})
-	const preview = 3
-	for i := range groups {
-		g := &groups[i]
-		if v.DataSet == "" && len(g.Points) > preview {
-			g.More = &showMore{Shown: preview, Total: len(g.Points), Noun: "recovery points", Href: pointsHref(g.Cluster, g.Namespace, g.Name)}
-			g.Points = g.Points[:preview]
-		}
-	}
 	return groups
 }
 
