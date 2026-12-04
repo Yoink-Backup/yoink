@@ -1,0 +1,1 @@
+- Recovery points sealed in the same minute show seconds in the list and restore picker. Points sealed in the same second also show their identifier.

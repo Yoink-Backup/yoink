@@ -79,8 +79,37 @@ func (p pointView) When() time.Time {
 	return t
 }
 
+const pointMinuteLayout = "2 Jan 2006 15:04 UTC"
+
 // Label names the point by its time: "27 Nov 2026 08:01 UTC".
-func (p pointView) Label() string { return p.When().UTC().Format("2 Jan 2006 15:04") + " UTC" }
+func (p pointView) Label() string { return p.When().UTC().Format(pointMinuteLayout) }
+
+// pointTimeLabels add precision only where the displayed points would otherwise have the same timestamp.
+func pointTimeLabels[T any](points []T, when func(T) time.Time, identifier func(T) string) []string {
+	minutes, seconds := make(map[time.Time]int), make(map[time.Time]int)
+	for _, p := range points {
+		at := when(p).UTC()
+		minutes[at.Truncate(time.Minute)]++
+		seconds[at.Truncate(time.Second)]++
+	}
+	labels := make([]string, len(points))
+	for i, p := range points {
+		at := when(p).UTC()
+		switch {
+		case seconds[at.Truncate(time.Second)] > 1:
+			labels[i] = at.Format("2 Jan 2006 15:04:05 UTC") + " · " + identifier(p)
+		case minutes[at.Truncate(time.Minute)] > 1:
+			labels[i] = at.Format("2 Jan 2006 15:04:05 UTC")
+		default:
+			labels[i] = at.Format(pointMinuteLayout)
+		}
+	}
+	return labels
+}
+
+func pointTableLabels(points []pointView) []string {
+	return pointTimeLabels(points, pointView.When, func(p pointView) string { return cmp.Or(p.Spec.ID, p.Spec.Run) })
+}
 
 // Size is the payload's plain size in words: a procedure point's index archive, not its data.
 func (p pointView) Size() string { return api.ByteSize(p.Spec.Size) }

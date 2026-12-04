@@ -18,7 +18,7 @@
 {{/* A table of points, newest first: when, what it captured and what the repositories hold for it, its copies by site
      with each one's stored size, and the run that made each. */}}
 {{define "point-table"}}{{$first := index . 0}}<div class="table-wrap"><table class="records points-table" aria-label="Recovery points of {{$first.Namespace}}/{{$first.Spec.DataSet.Name}} in {{$first.Cluster}}"><thead><tr><th scope="col">Point</th><th scope="col">Captured</th><th scope="col">Stored</th><th scope="col">Copies</th><th scope="col">Made by</th></tr></thead><tbody>
-{{range $p := .}}<tr class="record-row"><th scope="row"><a href="{{$p.Href}}">{{$p.Label}}</a></th>
+{{$labels := pointTableLabels .}}{{range $i, $p := .}}<tr class="record-row"><th scope="row"><a href="{{$p.Href}}">{{index $labels $i}}</a></th>
 <td data-label="Captured">{{$p.Captured}}</td>
 <td data-label="Stored">{{$p.Stored}}{{if $p.StoredPartial}}<small class="reason">without the copies not measured</small>{{end}}</td>
 <td data-label="Copies">{{template "point-copy-list" $p.Copies}}</td>
