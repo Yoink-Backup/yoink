@@ -1,0 +1,1 @@
+- Recovery point pages group the full point ID and payload digest under one expandable label and show missing identifier details immediately.

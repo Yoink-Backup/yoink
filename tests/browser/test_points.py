@@ -143,7 +143,15 @@ def test_a_points_page_says_what_it_holds_where_it_lies_and_how_it_was_made(page
     expect(crumbs.get_by_role("link", name="Recovery points")).to_have_attribute("href", "/points")
     expect(crumbs.get_by_role("link", name="payments")).to_have_attribute("href", PAYMENTS)
     holds = page.locator("#holds")
-    expect(holds).to_contain_text(NEWEST_ID)
+    point_id = holds.get_by_text(NEWEST_ID, exact=True)
+    digest = holds.get_by_text(point["digest"], exact=True)
+    expect(point_id).to_be_hidden()
+    expect(digest).to_be_hidden()
+    toggle = holds.get_by_text("Point ID and payload digest", exact=True)
+    toggle.focus()
+    page.keyboard.press("Enter")
+    expect(point_id).to_be_visible()
+    expect(digest).to_be_visible()
     expect(holds).to_contain_text("PostgreSQLDatabase payments")
     files = page.locator("#files tbody tr")
     expect(files).to_have_count(2)
@@ -167,6 +175,14 @@ def test_a_points_page_says_what_it_holds_where_it_lies_and_how_it_was_made(page
     expect(restore.get_by_role("link", name="Restore a separate copy")).to_have_attribute(
         "href", PAYMENTS + "?do=beside&point=" + NEWEST_ID.replace(":", "%3A")
     )
+
+
+@pytest.mark.parametrize(("field", "message"), [("id", "None: no copy's manifest could be read."), ("digest", "Not recorded")])
+def test_point_shows_missing_identifiers_on_arrival(page: Page, console: Console, field: str, message: str) -> None:
+    name = "payments.20261127t080130z"
+    console.clusters["east"].update("RecoveryPoint", "shop", name, {"spec": {**spec(console, name), field: ""}})
+    page.goto(NEWEST)
+    expect(page.locator("#holds details").get_by_text(message, exact=True)).to_be_visible()
 
 
 def test_a_copy_with_missing_parts_or_an_unread_lock_says_so(page: Page) -> None:

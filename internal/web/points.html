@@ -51,9 +51,10 @@
 <dt>Data as of</dt><dd>{{with $p.Spec.Started}}{{.UTC.Format "2 Jan 2006 15:04:05"}} UTC, when the backup started reading{{else}}Not recorded{{end}}</dd>
 <dt>Captured</dt><dd>{{$p.Captured}}<small class="reason"> before compression and encryption: what a restore of the point writes. {{$p.Size}} of it are the point's archive: its catalog, indexes and evidence</small></dd>
 <dt>Stored</dt><dd>{{$p.Stored}}<small class="reason"> in the repositories, all copies together, compressed and encrypted{{if $p.StoredPartial}}; without the copies that could not be measured{{end}}</small></dd>
+</dl><details{{if not (and $p.Spec.ID $p.Spec.Digest)}} open{{end}}><summary>Point ID and payload digest</summary><dl class="kv">
 <dt>ID</dt><dd>{{with $p.Spec.ID}}<code class="wrap">{{.}}</code>{{else}}<span class="gap-inline">None: no copy's manifest could be read.</span>{{end}}</dd>
 <dt>Payload digest</dt><dd>{{with $p.Spec.Digest}}<code class="wrap">{{.}}</code>{{else}}Not recorded{{end}}</dd>
-</dl></section>
+</dl></details></section>
 <section class="card" id="made" aria-labelledby="made-title"><h2 id="made-title">How it was made</h2><dl class="kv">
 <dt>Run</dt><dd>{{with $p.Spec.MadeBy}}{{.Kind}} <a href="{{$p.MadeByHref}}">{{.Name}}</a>{{else}}Not recorded{{end}}<small class="reason">repository run <code>{{$p.Spec.Run}}</code></small></dd>
 <dt>Kind</dt><dd>{{with $p.Spec.Kind}}{{.}}{{else}}Not recorded{{end}}</dd>
