@@ -1,0 +1,1 @@
+- On wide screens, the data set’s Conditions and events tab shows its two tables side by side so operators can compare current conditions with recent events.

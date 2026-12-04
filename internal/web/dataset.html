@@ -124,7 +124,8 @@
 {{else}}<p class="empty-state">No runs of this data set are in the cluster: none is going, and the cluster keeps no finished one.</p>{{end}}</section>{{end}}
 
 {{/* The data set's conditions and Events, verbatim. */}}
-{{define "dataset-events"}}{{$d := .Record}}<section id="conditions" aria-labelledby="conditions-title"><h2 id="conditions-title">Conditions</h2>
+{{define "dataset-events"}}{{$d := .Record}}<div{{if and $d.Conditions $d.Events}} class="condition-event-tables"{{end}}>
+<section id="conditions" aria-labelledby="conditions-title"><h2 id="conditions-title">Conditions</h2>
 {{with $d.Binding}}<p>Enrollment {{template "status" (status .State)}}{{with .Policy}} by policy <code>{{.}}</code>{{end}}, procedure {{.Procedure.Kind}} <code>{{.Procedure.Name}}</code>, subject {{.Subject.Kind}} <code>{{.Subject.Name}}</code>{{with .Inputs}}, inputs {{range $name, $ref := .}}<code>{{$name}}</code> ({{$ref.Kind}} <code>{{$ref.Name}}</code>) {{end}}{{end}}.</p>{{end}}
 {{if $d.Conditions}}<div class="table-wrap"><table class="records"><thead><tr><th scope="col">Condition</th><th scope="col">Status</th><th scope="col">Reason</th><th scope="col">Message</th><th scope="col">Since</th></tr></thead><tbody>
 {{range $d.Conditions}}<tr class="record-row"><th scope="row"><code>{{.Type}}</code></th><td data-label="Status">{{template "status" (conditionPill .Status)}}</td><td data-label="Reason">{{with .Reason}}<code>{{.}}</code>{{else}}<span class="gap-inline">None given</span>{{end}}</td><td data-label="Message">{{with .Message}}<span class="verbatim">{{.}}</span>{{else}}<span class="gap-inline">None given</span>{{end}}</td><td data-label="Since">{{with .Changed}}{{template "when" .}}{{else}}<span class="gap-inline">Not recorded</span>{{end}}</td></tr>{{end}}
@@ -133,7 +134,8 @@
 {{if $d.Events}}<div class="table-wrap"><table class="records events"><thead><tr><th scope="col">When</th><th scope="col">Type</th><th scope="col">Reason</th><th scope="col">Message</th><th scope="col">From</th></tr></thead><tbody>
 {{range $d.Events}}<tr class="record-row"><th scope="row">{{template "ago" (ref .Last)}}{{if gt .Count 1}} <small>· {{.Count}} times</small>{{end}}</th><td data-label="Type">{{template "status" (pill .Tone .Type)}}</td><td data-label="Reason"><code>{{.Reason}}</code></td><td data-label="Message" class="verbatim">{{.Message}}</td><td data-label="From">{{with .Source}}{{.}}{{else}}Not recorded{{end}}</td></tr>{{end}}
 </tbody></table></div><p class="note">Each run's own Events are on its page.</p>
-{{else}}<p class="gap">{{with .EventsNote}}{{.}}{{else}}No Events are on this data set: the cluster keeps Events for an hour. Each run's own Events are on its page.{{end}}</p>{{end}}</section>{{end}}
+{{else}}<p class="gap">{{with .EventsNote}}{{.}}{{else}}No Events are on this data set: the cluster keeps Events for an hour. Each run's own Events are on its page.{{end}}</p>{{end}}</section>
+</div>{{end}}
 
 {{/* A data set the cluster does not have: the page keeps its name. */}}
 {{define "dataset-missing"}}<!doctype html><html lang="en"><head>{{template "head" (printf "Data set %s · Yoink!" .Name)}}</head><body>

@@ -8,6 +8,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
+import pytest
 from conftest import KEYCLOAK_ONLY, OPERATOR, following, open_context
 from playwright.sync_api import Browser, Page, expect
 
@@ -231,6 +232,23 @@ def test_the_tabs_live_in_the_url(page: Page) -> None:
     expect(events).to_have_count(1)
     expect(events.first).to_contain_text("BackupFailed")
     expect(page.locator("#events")).to_contain_text("Each run's own Events are on its page.")
+
+
+@pytest.mark.parametrize("width", [390, 1280, 1920, 3440])
+def test_conditions_and_events_can_be_compared_on_wide_screens(page: Page, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto(PAYMENTS + "?tab=events")
+    conditions = page.locator("#conditions").bounding_box()
+    events = page.locator("#events").bounding_box()
+    assert conditions is not None
+    assert events is not None
+    if width >= 1920:
+        assert abs(conditions["y"] - events["y"]) <= 1
+        assert events["x"] >= conditions["x"] + conditions["width"]
+        for table in page.locator("#conditions .table-wrap, #events .table-wrap").all():
+            assert table.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+    else:
+        assert events["y"] >= conditions["y"] + conditions["height"]
 
 
 def test_a_tab_the_page_does_not_have_is_shown_as_such(page: Page) -> None:
