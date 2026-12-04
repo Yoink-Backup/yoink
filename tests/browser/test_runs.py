@@ -641,7 +641,8 @@ def test_phone_run_filters_open_on_demand_and_stay_visible_after_selection(phone
     first = phone.locator("#runs tbody tr").first
     collapsed = first.bounding_box()
     assert collapsed is not None
-    toggle = phone.get_by_text("Filter runs", exact=True)
+    toggle = phone.locator("#run-filters > summary")
+    expect(toggle).to_have_accessible_name("Filter runs")
     toggle.focus()
     phone.keyboard.press("Enter")
     expect(kind).to_be_visible()
@@ -696,3 +697,19 @@ def test_recurring_event_uses_its_latest_occurrence_and_count(page: Page, consol
     expect(row).to_contain_text("BackupStarted")
     expect(row.get_by_role("rowheader")).to_contain_text("37 times")
     expect(row.locator("time")).to_have_attribute("datetime", now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+
+
+def test_collapsed_run_filters_describe_the_applied_selection(phone: Page) -> None:
+    phone.goto(
+        "/runs?cluster=east&namespace=shop&dataset=payments&kind=backup&outcome=failed&by=person"
+        "&from=2026-11-01&to=2026-11-30&sort=oldest"
+    )
+    toggle = phone.locator("#run-filters > summary")
+    expect(toggle).to_have_accessible_name("Filter runs")
+    toggle.click()
+    expect(toggle).to_have_accessible_name(
+        "Filter runs · Data set: payments · Backup · Failed · A person · From 2026-11-01 UTC · To 2026-11-30 UTC · Oldest first"
+    )
+    phone.get_by_role("link", name="Show every run").click()
+    toggle.click()
+    expect(toggle).to_have_accessible_name("Filter runs · Oldest first")
