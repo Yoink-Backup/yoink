@@ -38,7 +38,7 @@
     return Math.floor(h / 24) + " d" + (h % 24 ? " " + h % 24 + " h" : "");
   }
   function tick(root = document, now = Date.now()) {
-    for (const time of root.querySelectorAll("time[data-rel], time[data-elapsed]")) {
+    for (const time of root.querySelectorAll("time[data-rel], time[data-elapsed]:not(.gone *)")) {
       const at = Date.parse(time.dateTime);
       if (!Number.isFinite(at)) continue;
       const suffix = time.dataset.elapsed;

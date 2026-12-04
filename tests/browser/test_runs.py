@@ -836,3 +836,21 @@ def test_a_departed_run_is_identified_while_its_link_has_focus(page: Page, conso
     expect(link).to_be_focused()
     page.locator("main").focus()
     expect(row).to_have_count(0)
+
+
+def test_departed_run_duration_stops_while_current_runs_keep_counting(page: Page, console: Console) -> None:
+    page.clock.install()
+    page.goto("/runs?cluster=east")
+    following(page)
+    name = "postgresql-beside-20261127"
+    row = page.get_by_role("row").filter(has=page.locator(".run-name", has_text=name))
+    elapsed = row.locator("time[data-elapsed]")
+    other = page.get_by_role("row").filter(has_text="relay-backup-29929558").locator("time[data-elapsed]")
+    row.locator("th a").focus()
+    console.clusters["east"].remove("Restore", "idp", name)
+    expect(row.get_by_text("No longer in this view")).to_be_visible()
+    last_seen = elapsed.inner_text()
+    current = other.inner_text()
+    page.clock.fast_forward(120_000)
+    expect(other).not_to_have_text(current)
+    expect(elapsed).to_have_text(last_seen)
