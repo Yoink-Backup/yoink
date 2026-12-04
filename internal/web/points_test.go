@@ -1,6 +1,7 @@
 package web
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -98,5 +99,26 @@ func TestMissingCopyHasOneExplanationInItsRow(t *testing.T) {
 	}
 	if strings.Count(row, "<td ") != 2 || !strings.Contains(row, `colspan="5"`) || !strings.Contains(row, "none is there") {
 		t.Fatalf("expected just the planned copy and its absence explanation: %s", row)
+	}
+}
+
+func BenchmarkFleetPointGroups(b *testing.B) {
+	const sets, history = 500, 20
+	points := make([]pointView, 0, sets*history)
+	for range history {
+		for i := range sets {
+			p := pointView{Cluster: "east"}
+			p.Namespace = "shop"
+			p.Spec.DataSet = archive.PointDataSet{Name: "set-" + strconv.Itoa(i), Exists: true}
+			points = append(points, p)
+		}
+	}
+	v := fleetView{Results: []fleetResult{{Points: pointIndex{Points: points}}}}
+	b.ReportAllocs()
+	for b.Loop() {
+		groups := v.PointGroups(true)
+		if len(groups) != sets || len(groups[0].Points) != 3 || groups[0].More.Total != history {
+			b.Fatal("incorrect fleet preview")
+		}
 	}
 }

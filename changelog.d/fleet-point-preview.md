@@ -1,0 +1,1 @@
+- The console groups recovery points faster and uses less memory when showing fleet previews for many data sets.
