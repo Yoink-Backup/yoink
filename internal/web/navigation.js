@@ -330,7 +330,13 @@
   // URL too. Without scripts it shows in the page.
   const action = document.querySelector("dialog[data-modal]");
   const point = action?.querySelector("#action-point");
+  function showPointTest() {
+    const result = point.selectedOptions[0]?.dataset.testResult;
+    action.querySelector("#selected-point-test").textContent = result ? "Selected point: " + result + "." : "";
+  }
+  if (point) showPointTest();
   point?.addEventListener("change", () => {
+    showPointTest();
     const warning = action.querySelector("[data-unlisted-point]");
     if (warning) warning.hidden = point.value !== warning.dataset.unlistedPoint;
     for (const arg of action.querySelectorAll("[data-point-format]")) {

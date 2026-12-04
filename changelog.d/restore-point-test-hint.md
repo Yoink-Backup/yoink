@@ -1,0 +1,1 @@
+- On narrow screens the restore form shows the selected recovery point’s last restore test result beneath the picker, where long option labels cannot clip it.

@@ -164,8 +164,8 @@
 <form class="stack" method="post" action="{{$f.Post}}"><h2 id="action-title">{{$f.Title}}</h2>
 {{with $f.What}}<p>{{.}}</p>{{end}}
 {{with $f.Choices}}<div class="field" role="group" aria-labelledby="action-choice"><span class="field-label" id="action-choice">What to do</span>{{template "restore-choices" .}}</div>{{end}}
-{{with $f.Points}}<div class="field"><label for="action-point">Recovery point</label><select id="action-point" name="point" aria-describedby="action-point-hint" autofocus>{{range .}}<option value="{{.ID}}" data-shell="{{.Shell}}" data-json="{{.JSON}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
-<p class="hint" id="action-point-hint">The data set's sealed points, newest first: when each was sealed, its size, and how its last restore test in the cluster ended.</p></div>{{end}}
+{{with $f.Points}}<div class="field"><label for="action-point">Recovery point</label><select id="action-point" name="point" aria-describedby="action-point-hint" autofocus>{{range .}}<option value="{{.ID}}" data-test-result="{{.TestResult}}" data-shell="{{.Shell}}" data-json="{{.JSON}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+<p class="hint" id="action-point-hint">Sealed points, newest first. <span id="selected-point-test"></span><span>Each option shows the seal time, size and last restore test result in this cluster.</span></p></div>{{end}}
 {{with $f.UnlistedPoint}}<p class="banner warn" data-unlisted-point="{{.}}">This link names the point {{.}}, which is not among this data set's sealed points.</p>{{end}}
 {{if $f.Reason}}<div class="field"><label for="action-reason">Reason <span class="field-flag">{{if $f.ReasonRequired}}required{{else}}optional{{end}}</span></label><input id="action-reason" name="reason" maxlength="1024" autocomplete="off" aria-describedby="action-reason-hint"{{if $f.ReasonRequired}} required{{end}}{{if not $f.Points}} autofocus{{end}}>
 <p class="hint" id="action-reason-hint">Why you ask, in your words. The run shows it to everyone who may read it.</p></div>{{end}}

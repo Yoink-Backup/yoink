@@ -498,6 +498,11 @@ button[value="test"], button[value="request-point-beside"] { background: var(--s
 .field { display: grid; gap: .3rem; min-width: 0; }
 .field > label, .field-label { font-weight: 600; font-size: .875rem; }
 .field input, .field select { width: 100%; }
+#selected-point-test { display: none; }
+@media (max-width: 600px) {
+  #selected-point-test:not(:empty) { display: inline; }
+  #selected-point-test:not(:empty) + span { display: none; }
+}
 .field-flag { font-weight: 400; font-size: .75rem; color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 0 .45rem; margin-left: .35rem; }
 .hint { margin: 0; font-size: .8125rem; color: var(--muted); }
 .form-row { display: grid; grid-template-columns: minmax(0, 24rem) auto; grid-template-areas: "label ." "input button" "hint hint"; justify-content: start; gap: .3rem .5rem; }
