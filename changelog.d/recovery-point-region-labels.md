@@ -1,0 +1,1 @@
+- Screen readers identify each recovery-point group by its own heading even when hyphenated data set and namespace names look alike.

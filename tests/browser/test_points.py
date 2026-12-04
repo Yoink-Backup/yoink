@@ -93,6 +93,24 @@ def test_point_group_heading_names_the_unselected_scope(page: Page, query: str, 
     expect(group.get_by_role("table")).to_have_accessible_name("Recovery points of shop/payments in east")
 
 
+def test_hyphenated_data_set_names_label_their_own_recovery_point_regions(page: Page, console: Console) -> None:
+    cluster = console.clusters["east"]
+    source = cluster.find("RecoveryPoint", "shop", "payments.20261127t080130z")
+    groups = [("shop", "west-orders"), ("shop-west", "orders")]
+    for namespace, dataset in groups:
+        cluster.add(
+            {
+                **source,
+                "metadata": {"namespace": namespace, "name": f"{dataset}.20261127t080130z"},
+                "spec": {**source["spec"], "dataSet": {"name": dataset, "exists": False}},
+            }
+        )
+    page.goto("/points?cluster=east")
+    for namespace, dataset in groups:
+        region = page.get_by_role("region", name=f"{dataset} {namespace}", exact=True)
+        expect(region.get_by_role("table", name=f"Recovery points of {namespace}/{dataset} in east")).to_be_visible()
+
+
 def test_recovery_points_list_every_point_and_the_ones_of_data_sets_that_no_longer_exist(page: Page, console: Console) -> None:
     page.goto("/datasets?cluster=east&namespace=shop")
     page.get_by_role("navigation", name="Main").get_by_role("link", name="Recovery points").click()
