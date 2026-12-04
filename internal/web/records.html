@@ -15,27 +15,27 @@
 
 {{define "record-location"}}<p id="record-location" tabindex="-1" role="status" hidden></p>{{end}}
 
+{{define "overview-record-name"}}<span class="op-name">{{with .Location}}<small>{{.}}</small>{{end}}<strong>{{.Name}}</strong></span>{{end}}
+
 {{/* One card of the live activity, which opens its record in its view. */}}
-{{define "operation"}}<a class="operation {{if eq .Kind "Backup"}}capture{{else}}recover{{end}}" href="{{.Href}}">
+{{define "operation"}}{{with .Operation}}<a class="operation {{if eq .Kind "Backup"}}capture{{else}}recover{{end}}" href="{{.Href}}">
 <span class="op-type"><span class="op-icon" aria-hidden="true">{{if eq .Kind "Backup"}}↑{{else}}↓{{end}}</span>{{.Kind}}</span>
 {{template "status" (status .Phase)}}
-<span class="op-name"><small>{{with .Cluster}}{{.}} / {{end}}{{.Namespace}}</small><strong>{{.Name}}</strong></span>
+{{template "overview-record-name" (dict "Location" $.Location "Name" .Name)}}
 <span class="op-phase">{{if .Step}}<small>Step · {{.Step}}</small>{{end}}{{if .ReportedSteps}}<span>{{.CompletedSteps}} of {{.ReportedSteps}} reported steps complete</span>{{end}}</span>
-{{with .Started}}<span class="op-time"><small>Started</small> {{template "ago" .}}</span>{{end}}</a>{{end}}
+{{with .Started}}<span class="op-time"><small>Started</small> {{template "ago" .}}</span>{{end}}</a>{{end}}{{end}}
 
-{{/* What an overview lists below its live activity: the data sets with a problem and the restores that failed or are in
-     progress, each a card that opens its record in its view. On the fleet's overview every card names its cluster and is
-     its cluster's part (fleet.js). */}}
-{{define "attention"}}<section id="attention" aria-labelledby="attention-title"><h2 id="attention-title">Needs attention</h2>
+{{/* Attention cards link directly to the affected data set or restore run. */}}
+{{define "attention"}}{{$items := .Attention}}<section id="attention" aria-labelledby="attention-title"><h2 id="attention-title">Needs attention</h2>
 <div class="attention-filter" data-live="keep">{{template "filter-result"}}<button id="clear-filters" type="button" hidden>Clear health filter</button></div>
 <div class="attention-lists">
-<ul class="attention-board" data-records="datasets" aria-label="Data sets">{{range .Sets}}<li data-record data-subject="{{.Namespace}}/{{.Name}}" data-health="{{.Health.Keys}}" data-sort-health="{{.Health.Rank}}" data-sort-name="{{.Namespace}}/{{.Name}}" data-sort-cluster="{{.Cluster}}"{{if .Fleet}} data-cluster="{{.Cluster}}"{{end}}>
+<ul class="attention-board" data-records="datasets" aria-label="Data sets">{{range $items.Sets}}<li data-record data-subject="{{.Namespace}}/{{.Name}}" data-health="{{.Health.Keys}}" data-sort-health="{{.Health.Rank}}" data-sort-name="{{.Namespace}}/{{.Name}}" data-sort-cluster="{{.Cluster}}"{{if .Fleet}} data-cluster="{{.Cluster}}"{{end}}>
 <a class="operation problem" href="{{.Page}}"><span class="op-type">Data set</span><span class="op-health">{{template "health-chips" .Health}}</span>
-<span class="op-name"><small>{{if .Fleet}}{{.Cluster}} / {{end}}{{.Namespace}}</small><strong>{{.Name}}</strong></span>
+{{template "overview-record-name" (dict "Location" .ScopeLabel "Name" .Name)}}
 <span class="op-phase">{{with .Tier}}<small>Tier · {{upper .}}</small>{{end}}<span>{{with .Health.LastGood}}Last good backup {{template "ago" .}}{{else}}No good backup yet{{end}}</span></span></a></li>{{end}}</ul>
-<ul class="attention-board" data-records="restores" aria-label="Restores">{{range .Restores}}<li data-record data-subject="{{.Namespace}}/{{.Name}}"{{if .Fleet}} data-cluster="{{.Cluster}}"{{end}}>
+<ul class="attention-board" data-records="restores" aria-label="Restores">{{range $items.Restores}}<li data-record data-subject="{{.Namespace}}/{{.Name}}"{{if .Fleet}} data-cluster="{{.Cluster}}"{{end}}>
 <a class="operation recover" href="{{.Link}}"><span class="op-type"><span class="op-icon" aria-hidden="true">↓</span>Restore</span>{{template "status" (status .State)}}
-<span class="op-name"><small>{{if .Fleet}}{{.Cluster}} / {{end}}{{.Namespace}}</small><strong>{{.Name}}</strong></span>
+{{template "overview-record-name" (dict "Location" ($.LocationLabel .Cluster .Namespace) "Name" .Name)}}
 <span class="op-phase"><small>Data set · {{.DataSet}}</small>{{with steps .Steps}}<span>{{.}} steps complete</span>{{end}}</span></a></li>{{end}}</ul>
 </div><p class="idle"><span class="idle-icon" aria-hidden="true">✓</span>No data set or restore needs attention.</p>
 </section>{{end}}

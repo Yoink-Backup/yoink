@@ -114,6 +114,37 @@ def test_wide_overview_gives_the_populated_panel_more_room(page: Page, width: in
     assert populated_panel["width"] > 2 * empty_panel["width"]
 
 
+@pytest.mark.parametrize(
+    ("scope", "wiki", "relay"),
+    [
+        ("", "wiki · east", "relay-engine · east"),
+        ("?cluster=east", "wiki", "relay-engine"),
+        ("?namespace=wiki", "east", None),
+        ("?cluster=east&namespace=wiki", "", None),
+        ("?cluster=east&namespace=relay-engine", None, ""),
+    ],
+)
+def test_overview_cards_name_only_the_location_outside_the_selected_scope(
+    page: Page, console: Console, scope: str, wiki: str | None, relay: str | None
+) -> None:
+    add_independent_failed_drill(console)
+    page.goto("/" + scope)
+    cards = [
+        ('#attention [data-subject="wiki/postgresql"]', wiki),
+        ('#attention [data-subject="wiki/manual-drill"]', wiki),
+        ('#activity a[href$="/relay-backup-29929558"]', relay),
+    ]
+    for selector, label in cards:
+        if label is None:
+            continue
+        name = page.locator(selector).locator(".op-name")
+        expect(name.locator("strong")).to_be_visible()
+        if label:
+            expect(name.locator("small")).to_have_text(label)
+        else:
+            expect(name.locator("small")).to_have_count(0)
+
+
 def test_an_attention_item_opens_its_record(page: Page, console: Console) -> None:
     add_independent_failed_drill(console)
     page.goto("/?cluster=east&namespace=wiki")

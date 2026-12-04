@@ -30,9 +30,9 @@
 {{else}}{{template "health" .Tiles}}
 <div class="overview-panels">
 <section id="activity" aria-labelledby="activity-title"><h2 id="activity-title">Live activity</h2>
-<div class="activity-board">{{range .Results}}{{range .Activity}}{{template "operation" .}}{{end}}{{end}}
+<div class="activity-board">{{range .Results}}{{range .Activity}}{{template "operation" (dict "Operation" . "Location" ($.LocationLabel .Cluster .Namespace))}}{{end}}{{end}}
 <div class="idle"><span class="idle-icon" aria-hidden="true">✓</span>No backup or restore operations in progress.</div></div></section>
-{{template "attention" .Attention}}
+{{template "attention" .}}
 {{template "storage-attention" .Storage}}
 </div>
 {{end}}</div>
