@@ -194,11 +194,23 @@ def test_failed_point_lookups_keep_recorded_ids(page: Page, console: Console, de
     expect(region).to_contain_text(cluster.find("RecoveryPoint", "shop", "payments.20261127t080130z")["spec"]["id"])
 
 
+def test_clusters_with_the_same_switchover_outage_share_a_notice(page: Page, console: Console) -> None:
+    for cluster in console.clusters.values():
+        cluster.unavailable.add("switchovers")
+    page.goto("/switchovers")
+    notices = page.locator("main .banner")
+    expect(notices).to_have_count(1)
+    expect(notices).to_contain_text("east")
+    expect(notices).to_contain_text("west")
+    expect(notices).to_contain_text("does not answer")
+    expect(page.locator("main [role=status]")).to_contain_text("0 switchovers shown")
+
+
 @pytest.mark.parametrize(("unavailable", "count"), [("west", 2), ("east", 0)])
 def test_partial_switchover_counts(page: Page, console: Console, unavailable: str, count: int) -> None:
     console.clusters[unavailable].unavailable.add("switchovers")
     page.goto("/switchovers")
-    expect(page.locator("main .banner")).to_contain_text(f"Cluster {unavailable} does not answer")
+    expect(page.locator("main .banner")).to_contain_text(f"Cluster {unavailable}: The Kubernetes API does not answer")
     expect(page.locator("main [role=status]")).to_contain_text(f"{count} switchovers shown")
     expect(page.locator("#switchovers tbody tr")).to_have_count(count)
     expect(page.locator("main")).not_to_contain_text("did not let you list")

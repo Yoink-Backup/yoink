@@ -58,15 +58,22 @@ type listNotice struct {
 
 // ListNotices groups matching explanations for incomplete Runs and Recovery points lists.
 func (v fleetView) ListNotices() []listNotice {
-	var notices []listNotice
-	indices := make(map[string]int)
-	for _, result := range v.Results {
+	return groupListNotices(v.Results, func(result fleetResult) (string, string, bool) {
 		message := result.Runs.Notice
 		if result.State != "Available" {
 			message = result.State + ". " + viewLabel(v.View) + " could not be listed."
 		} else if v.View == "points" {
 			message = result.Points.Notice
 		}
+		return result.Cluster, message, v.View == "points" || result.State != "Available"
+	})
+}
+
+func groupListNotices[T any](results []T, describe func(T) (cluster, message string, warning bool)) []listNotice {
+	var notices []listNotice
+	indices := make(map[string]int)
+	for _, result := range results {
+		cluster, message, warning := describe(result)
 		if message == "" {
 			continue
 		}
@@ -74,9 +81,9 @@ func (v fleetView) ListNotices() []listNotice {
 		if !found {
 			i = len(notices)
 			indices[message] = i
-			notices = append(notices, listNotice{Message: message, Warning: v.View == "points" || result.State != "Available"})
+			notices = append(notices, listNotice{Message: message, Warning: warning})
 		}
-		notices[i].Clusters = append(notices[i].Clusters, result.Cluster)
+		notices[i].Clusters = append(notices[i].Clusters, cluster)
 	}
 	return notices
 }
