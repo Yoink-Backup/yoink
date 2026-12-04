@@ -360,6 +360,7 @@ ul.copies { list-style: none; margin: 0; padding: 0; display: grid; gap: .25rem;
 .point-details > .card { margin: 0; min-width: 0; }
 @media (min-width: 1920px) {
   .switchover-details:has(.phase) { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 1rem; align-items: start; }
+  .storage-details:has(.quotas) { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 1.5rem; align-items: start; }
   .with-event-table { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; }
   .with-event-table > section { min-width: 0; }
   .with-event-table > #events { margin-top: 0; }

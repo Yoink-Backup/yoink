@@ -8,6 +8,7 @@ import copy
 import re
 from typing import TYPE_CHECKING, Any
 
+import pytest
 from playwright.sync_api import Page, expect
 
 if TYPE_CHECKING:
@@ -218,3 +219,22 @@ def test_the_storage_views_fit_a_phone(phone: Page, console: Console) -> None:
         assert fits(phone), f"{path} scrolls sideways on a phone"
     phone.goto(PAYMENTS + "?tab=storage")
     expect(phone.locator("#storage .quota").nth(1).locator("progress")).to_be_visible()
+
+
+@pytest.mark.parametrize("width", [390, 1280, 1920, 3440])
+def test_storage_usage_and_quotas_share_wide_screens(page: Page, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto(PAYMENTS + "?tab=storage")
+    usage = page.locator("#storage dl").bounding_box()
+    sites = page.locator("#storage .table-wrap").bounding_box()
+    quotas = page.locator("#storage .quotas").bounding_box()
+    assert usage is not None
+    assert sites is not None
+    assert quotas is not None
+    if width >= 1920:
+        assert quotas["x"] >= sites["x"] + sites["width"]
+        assert quotas["y"] < sites["y"] + sites["height"]
+        assert usage["x"] == sites["x"]
+    else:
+        assert quotas["y"] >= sites["y"] + sites["height"]
+    assert fits(page)

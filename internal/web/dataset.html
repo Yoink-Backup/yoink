@@ -100,6 +100,7 @@
 {{define "dataset-storage"}}<section class="card" id="storage" aria-labelledby="storage-title"><h2 id="storage-title">Storage</h2>
 {{if not .Recorded}}<p class="gap">The platform has recorded no sizes for this data set yet: it measures the repositories every few minutes.</p>
 {{else}}{{if .Stale}}<p class="banner warn">These sizes were last measured {{template "ago" .Measured}}: the platform cannot list a repository, so they and the quotas show an earlier state, and no quota refuses a backup on them.</p>{{end}}
+<div class="storage-details"><div>
 <dl class="kv">
 <dt>Stored</dt><dd>{{.Stored}}<small class="reason"> in the platform's repositories, all copies at all sites, compressed and encrypted</small></dd>
 {{with .External}}<dt>External</dt><dd>{{.}}<small class="reason"> in points the platform observes but did not make; they count toward no quota</small></dd>{{end}}
@@ -108,12 +109,13 @@
 <dt>Measured</dt><dd>{{with .Measured}}{{template "ago" .}}{{else}}<span class="gap-inline">Not recorded</span>{{end}}</dd>
 </dl>
 {{if .Sites}}{{template "storage-places" .Sites}}{{end}}
+</div><div>
 <h3 id="quota-title">Quota</h3>
 {{if .Quotas}}<p class="hint">Every quota below applies at once. The one with the least room left binds.</p>{{template "quota-bars" .Quotas}}
 {{with .OwnCapped}}<p class="note">Its own quota is larger than the namespace's {{.}}, so it allows nothing beyond the namespace's.</p>{{end}}
 {{else if .ExternalOnly}}<p class="note">Quotas count only what the platform's own repositories hold. This data set's points are someone else's, so no quota applies to it.</p>
 {{else}}<p class="note">No storage quota applies: this data set may store without limit.</p>{{end}}
-{{end}}</section>{{end}}
+</div></div>{{end}}</section>{{end}}
 
 {{/* One run on the summary: its outcome, when it started and why. */}}
 {{define "dataset-run"}}{{$r := .Run}}<a href="{{$r.Href}}">{{template "status" (pill $r.Tone $r.State)}}</a> {{template "when" $r.StartedAt}}
