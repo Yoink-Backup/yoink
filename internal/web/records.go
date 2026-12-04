@@ -317,6 +317,22 @@ func needAttention(restores []linkedRestore) []linkedRestore {
 	return failures
 }
 
+// A failed scheduled test is already shown on its dataset's attention card. Keep independent
+// failures, including a historical point that failed to restore, visible alongside it.
+func currentAttention(records dataSetRecords, restores []linkedRestore) attention {
+	sets := records.NeedAttention()
+	type run struct{ cluster, namespace, name string }
+	listed := make(map[run]bool)
+	for _, set := range sets {
+		if drill := set.Procedure.Drill; drill != nil && drill.Phase == api.Failed {
+			listed[run{set.Cluster, drill.Namespace, drill.Name}] = true
+		}
+	}
+	failures := needAttention(restores)
+	failures = slices.DeleteFunc(failures, func(r linkedRestore) bool { return listed[run{r.Cluster, r.Namespace, r.Name}] })
+	return attention{sets, failures}
+}
+
 // Records are the cluster page's data sets, problems first, with each one's actions.
 func (d dashboard) Records() dataSetRecords {
 	now := time.Now()
@@ -344,7 +360,7 @@ func (d dashboard) Attention() attention {
 	for _, r := range d.Restores {
 		restores = append(restores, linkedRestore{r, d.Cluster, d.Place.runHref(d.Cluster, r.Namespace, r.Name), false})
 	}
-	return attention{d.Records().NeedAttention(), needAttention(restores)}
+	return currentAttention(d.Records(), restores)
 }
 
 // Records are the data sets of every available cluster in the fleet's scope, problems first, each linked to its row on
@@ -406,7 +422,7 @@ func (v fleetView) Tiles() healthCounts {
 
 // Attention is what the fleet's overview lists.
 func (v fleetView) Attention() attention {
-	return attention{v.Records().NeedAttention(), needAttention(v.restores())}
+	return currentAttention(v.Records(), v.restores())
 }
 
 // stepProgress is "n of m" steps of a restore that succeeded, or empty before it reports any.
