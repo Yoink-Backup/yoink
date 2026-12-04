@@ -1,0 +1,1 @@
+- The account menu scrolls within short screens so expanded permissions and appearance settings stay reachable.

@@ -85,7 +85,7 @@ button:hover { filter: brightness(1.08); }
 .drawer-backdrop { display: none; }
 
 /* The scope bar: cluster, namespace, the interruption of live updates and the person menu, at the top while the page scrolls. */
-.scopebar { grid-column: 2; grid-row: 1; position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; padding: .5rem 1.25rem; background: var(--surface); border-bottom: 1px solid var(--line); min-width: 0; }
+.scopebar { --scope-inset: 1.25rem; grid-column: 2; grid-row: 1; position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; padding: .5rem var(--scope-inset); background: var(--surface); border-bottom: 1px solid var(--line); min-width: 0; }
 .scopebar form { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; flex: 0 1 auto; min-width: 0; }
 .scope-field { display: grid; gap: 1px; min-width: 0; }
 .scope-field label, .scope-label { font-size: .75rem; color: var(--muted); }
@@ -96,14 +96,14 @@ button:hover { filter: brightness(1.08); }
 .live-pill { align-self: center; display: inline-flex; align-items: center; gap: .4rem; font-size: .8125rem; color: var(--c); background: var(--soft); padding: .2rem .6rem; border-radius: 99px; margin-left: auto; }
 .live-pill i { width: 12px; height: 12px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; }
 .live-pill a { color: inherit; }
-.person { position: relative; margin: 0 0 0 auto; padding: 0; border: 0; align-self: center; }
+.person { margin: 0 0 0 auto; padding: 0; border: 0; align-self: center; }
 .live-pill:not([hidden]) + .person { margin-left: 0; }
 .person-button { list-style: none; cursor: pointer; color: var(--text); display: inline-flex; align-items: center; min-height: 36px; padding: .35rem .8rem; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font-weight: 600; max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .person-button::-webkit-details-marker { display: none; }
 /* a long name ends in an ellipsis */
 .person-id { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .person-button:hover { border-color: var(--muted); }
-.person-menu { position: absolute; right: 0; top: calc(100% + 6px); width: 320px; max-width: calc(100vw - 1.5rem); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); padding: .75rem; z-index: 40; display: grid; gap: .4rem; }
+.person-menu { position: absolute; right: var(--scope-inset); top: 100%; max-height: calc(100dvh - 100% - .5rem); overflow-y: auto; overscroll-behavior: contain; width: 320px; max-width: calc(100vw - 1.5rem); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); padding: .75rem; z-index: 40; display: grid; gap: .4rem; }
 .person-name { font-weight: 650; overflow-wrap: anywhere; }
 .person-label { font-size: .75rem; color: var(--muted); }
 .person-groups { margin: 0; padding-left: 1.1rem; font-size: .8125rem; overflow-wrap: anywhere; }
@@ -413,7 +413,7 @@ button[value="test"], button[value="request-point-beside"] { background: var(--s
   .menu-icon::before, .menu-icon::after { content: ""; position: absolute; left: 0; }
   .menu-icon::before { top: -6px; }
   .menu-icon::after { top: 6px; }
-  .scopebar { padding: .5rem .75rem; gap: .4rem; }
+  .scopebar { --scope-inset: .75rem; gap: .4rem; }
   .scopebar form { flex: 1 1 14rem; flex-wrap: nowrap; }
   .scope-field { flex: 1 1 0; }
   .scope-field label, .scope-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
