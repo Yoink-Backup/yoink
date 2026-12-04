@@ -235,6 +235,8 @@ def test_points_need_the_right_to_read_them_and_an_archive_api_that_answers(brow
     expect(page.locator("#points")).to_contain_text("Recovery points need the right to list recoverypoints in shop.")
     page.goto("/points?cluster=east&namespace=shop")
     expect(page.locator("main")).to_contain_text("Recovery points need the right to list recoverypoints in shop.")
+    expect(page.get_by_role("status").filter(has_text="recovery points shown")).to_contain_text("0 recovery points shown")
+    expect(page.get_by_text("No data set in this scope has a recovery point yet.")).to_have_count(0)
     del console.clusters["east"].denied[OPERATOR]
     console.clusters["east"].unavailable.add("recoverypoints")
     page.goto(PAYMENTS + "?tab=points")
@@ -332,3 +334,13 @@ def test_a_points_files_download_only_for_who_may_download_them(browser: Browser
     expect(files.get_by_text(path, exact=True)).to_be_visible()
     expect(files).to_contain_text("Downloading this point's files needs the right get recoverypoints/download in namespace shop")
     del console.clusters["east"].denied[OPERATOR]
+
+
+@pytest.mark.parametrize("dataset", ["invoices", "no-matching-dataset"])
+def test_empty_point_message_only_appears_for_a_confirmed_empty_list(page: Page, dataset: str) -> None:
+    page.goto(f"/points?cluster=east&namespace=shop&dataset={dataset}")
+    if dataset == "invoices":
+        expect(page.locator("#gone tbody tr").first).to_be_visible()
+        expect(page.get_by_text("No data set in this scope has a recovery point yet.")).to_have_count(0)
+    else:
+        expect(page.get_by_role("status").filter(has_text="No recovery points in this scope.")).to_be_visible()

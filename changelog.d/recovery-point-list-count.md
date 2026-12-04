@@ -1,0 +1,1 @@
+- Recovery point lists distinguish an empty scope from an incomplete read and show retained points without an empty-list message.
