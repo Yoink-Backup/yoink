@@ -540,3 +540,20 @@ def test_completed_runs_and_attempts_report_missing_timing(page: Page, console: 
     expect(attempts.locator("td[data-label=Took]")).to_have_text(["Not recorded", "Not recorded"])
     expect(attempts.first.locator("td[data-label=Started]")).to_have_text("Not recorded")
     expect(attempts.first.locator("td[data-label=Exit]")).to_have_text("Not recorded")
+
+
+@pytest.mark.parametrize("width", [390, 1280, 1920, 3440])
+def test_run_steps_and_events_can_be_compared_on_wide_screens(page: Page, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto(FAILED_BACKUP)
+    steps = page.get_by_role("region", name="Steps").bounding_box()
+    events = page.get_by_role("region", name="Events").bounding_box()
+    assert steps is not None
+    assert events is not None
+    if width >= 1920:
+        assert abs(steps["y"] - events["y"]) <= 1
+        assert events["x"] >= steps["x"] + steps["width"]
+        assert page.locator("#events .table-wrap").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+    else:
+        assert events["y"] >= steps["y"] + steps["height"]
+    assert page.evaluate("document.documentElement.scrollWidth") <= width

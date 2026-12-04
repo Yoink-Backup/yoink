@@ -124,7 +124,7 @@
 {{else}}<p class="empty-state">No runs of this data set are in the cluster: none is going, and the cluster keeps no finished one.</p>{{end}}</section>{{end}}
 
 {{/* The data set's conditions and Events, verbatim. */}}
-{{define "dataset-events"}}{{$d := .Record}}<div{{if and $d.Conditions $d.Events}} class="condition-event-tables"{{end}}>
+{{define "dataset-events"}}{{$d := .Record}}<div{{if and $d.Conditions $d.Events}} class="with-event-table"{{end}}>
 <section id="conditions" aria-labelledby="conditions-title"><h2 id="conditions-title">Conditions</h2>
 {{with $d.Binding}}<p>Enrollment {{template "status" (status .State)}}{{with .Policy}} by policy <code>{{.}}</code>{{end}}, procedure {{.Procedure.Kind}} <code>{{.Procedure.Name}}</code>, subject {{.Subject.Kind}} <code>{{.Subject.Name}}</code>{{with .Inputs}}, inputs {{range $name, $ref := .}}<code>{{$name}}</code> ({{$ref.Kind}} <code>{{$ref.Name}}</code>) {{end}}{{end}}.</p>{{end}}
 {{if $d.Conditions}}<div class="table-wrap"><table class="records"><thead><tr><th scope="col">Condition</th><th scope="col">Status</th><th scope="col">Reason</th><th scope="col">Message</th><th scope="col">Since</th></tr></thead><tbody>
