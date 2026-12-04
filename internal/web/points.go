@@ -44,12 +44,21 @@ func (p pointView) DataSetHref() string {
 	return p.Place.dataSetHref(p.Cluster, p.Namespace, p.Spec.DataSet.Name)
 }
 
+// pointsHref links to the recovery point list in the requested scope.
+func pointsHref(cluster, namespace, dataSet string) string {
+	filters := url.Values{}
+	if dataSet != "" {
+		filters.Set("dataset", dataSet)
+	}
+	return place{Fleet: true}.listHref("points", cluster, namespace, filters, "")
+}
+
 // SetHref is where the point's data set's name leads: its page while it exists, else the list of its points.
 func (p pointView) SetHref() string {
 	if p.Spec.DataSet.Exists {
 		return p.DataSetHref()
 	}
-	return place{Fleet: true}.listHref("points", p.Cluster, p.Namespace, url.Values{"dataset": {p.Spec.DataSet.Name}}, "")
+	return pointsHref(p.Cluster, p.Namespace, p.Spec.DataSet.Name)
 }
 
 // When is when the backup finished, the point's time; its run's time when the manifest gave none.
@@ -362,7 +371,7 @@ func showPoint(page *template.Template, clients func(string) (kubernetes.Interfa
 		}
 		point, err := statusview.ReadRecoveryPoint(ctx, dyn, namespace, archive.PointName(name, run))
 		missing := pointMissing{Cluster: here.Cluster, Namespace: namespace, Name: name, Run: run,
-			List: place{Fleet: true}.listHref("points", here.Cluster, namespace, url.Values{"dataset": {name}}, "")}
+			List: pointsHref(here.Cluster, namespace, name)}
 		code := http.StatusOK
 		switch {
 		case apierrors.IsUnauthorized(err):
@@ -432,6 +441,7 @@ func isPointNotFound(err error) bool {
 type pointGroup struct {
 	Cluster, Namespace, Name, Href string
 	Points                         []pointView
+	More                           *showMore
 }
 
 // PointGroups are the listed points by data set, of the data sets that exist or of those that no longer do, by cluster,
@@ -456,6 +466,14 @@ func (v fleetView) PointGroups(exist bool) []pointGroup {
 	slices.SortStableFunc(groups, func(a, b pointGroup) int {
 		return cmp.Or(cmp.Compare(a.Cluster, b.Cluster), cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name))
 	})
+	const preview = 3
+	for i := range groups {
+		g := &groups[i]
+		if v.DataSet == "" && len(g.Points) > preview {
+			g.More = &showMore{Shown: preview, Total: len(g.Points), Noun: "recovery points", Href: pointsHref(g.Cluster, g.Namespace, g.Name)}
+			g.Points = g.Points[:preview]
+		}
+	}
 	return groups
 }
 

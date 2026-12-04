@@ -45,13 +45,7 @@ func pages(p place) *template.Template {
 		"crumbs": p.breadcrumbs,
 		"crumb":  func(kind, label, href string) crumb { return crumb{kind, label, href} },
 		// a list of points always names its cluster, as runs' does
-		"points": func(cluster, namespace, dataSet string) string {
-			filters := url.Values{}
-			if dataSet != "" {
-				filters.Set("dataset", dataSet)
-			}
-			return place{Fleet: true}.listHref("points", cluster, namespace, filters, "")
-		},
+		"points":       pointsHref,
 		"pointSetHref": pointView.SetHref,
 		"steps":        stepProgress,
 		"upper":        strings.ToUpper,
