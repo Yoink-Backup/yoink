@@ -55,6 +55,21 @@ def test_a_row_says_the_state_and_the_runs_of_its_data_set(page: Page) -> None:
     expect(cell(page, "relay-engine/relay", "State")).to_have_text("Protected")
 
 
+@pytest.mark.parametrize(
+    ("path", "label"),
+    [
+        ("/datasets", "PostgreSQL database · shop · east"),
+        ("/datasets?cluster=east", "PostgreSQL database · shop"),
+        ("/datasets?cluster=east&namespace=shop", "PostgreSQL database"),
+    ],
+)
+def test_data_set_row_names_its_kind_and_unselected_location(page: Page, path: str, label: str) -> None:
+    page.goto(path)
+    row = page.get_by_role("rowheader").filter(has=page.locator('a[href="/clusters/east/namespaces/shop/datasets/payments"]'))
+    expect(row.locator(".reason")).to_have_text(label)
+    expect(row.get_by_role("link", name="payments")).to_have_attribute("href", "/clusters/east/namespaces/shop/datasets/payments")
+
+
 def test_the_state_chips_filter_and_live_in_the_url(page: Page) -> None:
     page.goto("/datasets")
     failing = chip(page, "Failing")
