@@ -201,3 +201,23 @@ def test_partial_switchover_counts(page: Page, console: Console, unavailable: st
     expect(page.locator("main .banner")).to_have_count(0)
     if count == 0:
         expect(page.locator("main [role=status]")).to_contain_text("No switchover has written its record into cluster west")
+
+
+def test_long_switchover_route_fits_the_phone_card(phone: Page, console: Console) -> None:
+    cluster = console.clusters["east"]
+    source = "source-" + "a" * 50
+    target = "target-" + "b" * 50
+    cluster.add(
+        {
+            "apiVersion": "backup.yoink-backup.org/v1alpha2",
+            "kind": "Switchover",
+            "metadata": {"name": "long-route"},
+            "spec": {"source": source, "target": target, "outcome": "Succeeded"},
+        }
+    )
+    phone.goto("/switchovers?cluster=east")
+    route = phone.get_by_role("row", name=re.compile("long-route")).locator('td[data-label="From → to"]')
+    expect(route).to_have_text(f"{source} → {target}")
+    assert route.evaluate("cell => cell.scrollWidth <= cell.clientWidth")
+    table = phone.locator(".table-wrap", has=route)
+    assert table.evaluate("box => box.scrollWidth <= box.clientWidth")
