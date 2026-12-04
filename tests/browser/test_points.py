@@ -316,6 +316,21 @@ def test_a_restore_test_offers_the_points_the_archive_api_reads(page: Page) -> N
     expect(form).not_to_contain_text("not among this data set's sealed points")
 
 
+@pytest.mark.parametrize(
+    ("path", "resource", "reason"),
+    [("/points", "datasets", "Unavailable"), ("/points", "recoverypoints", "archive API"), ("/runs", "datasets", "Unavailable")],
+)
+def test_matching_cluster_failures_share_one_notice(page: Page, console: Console, path: str, resource: str, reason: str) -> None:
+    for cluster in console.clusters.values():
+        cluster.unavailable.add(resource)
+    page.goto(path)
+    notice = page.locator("main .banner").filter(has_text=reason)
+    expect(notice).to_have_count(1)
+    expect(notice).to_contain_text("east")
+    expect(notice).to_contain_text("west")
+    expect(page.get_by_role("main").get_by_role("status")).to_contain_text("shown")
+
+
 def test_points_need_the_right_to_read_them_and_an_archive_api_that_answers(browser: Browser, console: Console) -> None:
     console.clusters["east"].denied[OPERATOR] = frozenset({"recoverypoints"})
     page = open_context(browser, console, OPERATOR).new_page()

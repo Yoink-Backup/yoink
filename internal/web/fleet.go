@@ -50,6 +50,37 @@ type fleetView struct {
 	Results   []fleetResult `json:"clusters"`
 }
 
+type listNotice struct {
+	Message  string
+	Clusters []string
+	Warning  bool
+}
+
+// ListNotices groups matching explanations for incomplete Runs and Recovery points lists.
+func (v fleetView) ListNotices() []listNotice {
+	var notices []listNotice
+	indices := make(map[string]int)
+	for _, result := range v.Results {
+		message := result.Runs.Notice
+		if result.State != "Available" {
+			message = result.State + ". " + viewLabel(v.View) + " could not be listed."
+		} else if v.View == "points" {
+			message = result.Points.Notice
+		}
+		if message == "" {
+			continue
+		}
+		i, found := indices[message]
+		if !found {
+			i = len(notices)
+			indices[message] = i
+			notices = append(notices, listNotice{Message: message, Warning: v.View == "points" || result.State != "Available"})
+		}
+		notices[i].Clusters = append(notices[i].Clusters, result.Cluster)
+	}
+	return notices
+}
+
 // LocationLabel names the parts of a record's location not already selected in the scope bar.
 func (v fleetView) LocationLabel(cluster, namespace string) string {
 	var labels []string
