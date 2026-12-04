@@ -1,0 +1,1 @@
+- On wide screens, switchover phases and steps appear beside the run record and its recovery points.
