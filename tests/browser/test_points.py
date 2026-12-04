@@ -344,3 +344,24 @@ def test_empty_point_message_only_appears_for_a_confirmed_empty_list(page: Page,
         expect(page.get_by_text("No data set in this scope has a recovery point yet.")).to_have_count(0)
     else:
         expect(page.get_by_role("status").filter(has_text="No recovery points in this scope.")).to_be_visible()
+
+
+@pytest.mark.parametrize("width", [390, 1920, 2560, 3440])
+def test_recovery_point_tables_share_an_ultrawide_row(page: Page, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto("/points?cluster=east&namespace=shop")
+    groups = page.locator("#current .point-group")
+    first = groups.nth(0).bounding_box()
+    second = groups.nth(1).bounding_box()
+    assert first is not None
+    assert second is not None
+    if width >= 2560:
+        assert abs(first["y"] - second["y"]) <= 1
+        assert second["x"] >= first["x"] + first["width"]
+    else:
+        assert second["y"] >= first["y"] + first["height"]
+    for table in groups.locator(".table-wrap").all():
+        assert table.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+    gone = page.locator("#gone").bounding_box()
+    assert gone is not None
+    assert gone["y"] >= max(first["y"] + first["height"], second["y"] + second["height"])
