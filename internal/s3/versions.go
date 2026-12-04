@@ -71,17 +71,7 @@ func (c *Client) listVersions(ctx context.Context, bucket, prefix string, verify
 			q.Set("key-marker", keyMarker)
 			q.Set("version-id-marker", versionMarker)
 		}
-		resp, err := c.do(ctx, http.MethodGet, c.base(bucket)+"/?"+q.Encode(), nil, nil)
-		if err != nil {
-			return nil, err
-		}
-		if resp.StatusCode/100 != 2 {
-			err := errorOf("ListObjectVersions", bucket, "list versions "+bucket, resp)
-			resp.Body.Close()
-			return nil, err
-		}
-		body, err := store.ReadLimited(resp.Body, 64<<20)
-		resp.Body.Close()
+		body, err := c.listBody(ctx, bucket, q, 64<<20, "ListObjectVersions", "list versions "+bucket)
 		if err != nil {
 			return nil, err
 		}

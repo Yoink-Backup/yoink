@@ -1,0 +1,1 @@
+- Repository listings retry interrupted connections on the same page, including when restoring from a single available site.
