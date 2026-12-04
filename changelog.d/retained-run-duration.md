@@ -1,0 +1,1 @@
+- A running row retained after it leaves the live list keeps its last displayed duration while current runs continue counting.
