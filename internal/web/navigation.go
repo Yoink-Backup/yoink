@@ -236,35 +236,48 @@ type deniedView struct {
 	View               string
 }
 
-// visibleNamespaces are the namespaces of the backup records visible to this caller, for the namespace select. A
-// namespace-only operator can still open a known namespace without permission to enumerate a whole cluster.
-func visibleNamespaces(statuses ...Status) []string {
-	if len(statuses) == 0 {
-		return nil // No inventory was read, so namespace presence is unknown.
+type namespaceSet map[string]bool
+
+func (found namespaceSet) addStatus(s Status) {
+	for _, d := range s.DataSets {
+		found[d.Namespace] = true
 	}
-	found := map[string]bool{}
-	for _, s := range statuses {
-		for _, d := range s.DataSets {
-			found[d.Namespace] = true
-		}
-		for _, r := range s.Restores {
-			found[r.Namespace] = true
-		}
+	for _, r := range s.Restores {
+		found[r.Namespace] = true
 	}
-	delete(found, "")
-	return append([]string{}, slices.Sorted(maps.Keys(found))...) // a listing's namespaces, never nil
 }
 
-func (d dashboard) Namespaces() []string { return visibleNamespaces(d.Status) }
+func (found namespaceSet) sorted() []string {
+	if found == nil {
+		return nil // No inventory was read, so namespace presence is unknown.
+	}
+	delete(found, "")
+	return append([]string{}, slices.Sorted(maps.Keys(found))...)
+}
 
+// Namespaces lists the namespaces of the records visible to the caller.
+func (d dashboard) Namespaces() []string {
+	found := namespaceSet{}
+	found.addStatus(d.Status)
+	return found.sorted()
+}
+
+// Namespaces also includes namespaces known only from the displayed archive inventory.
 func (v fleetView) Namespaces() []string {
-	var statuses []Status
+	var found namespaceSet
 	for _, r := range v.Results {
-		if r.Status != nil {
-			statuses = append(statuses, *r.Status)
+		if r.Status == nil {
+			continue
+		}
+		if found == nil {
+			found = namespaceSet{}
+		}
+		found.addStatus(*r.Status)
+		for i := range r.Points.Points {
+			found[r.Points.Points[i].Namespace] = true
 		}
 	}
-	return visibleNamespaces(statuses...)
+	return found.sorted()
 }
 
 func (v fleetView) Restricted() bool {
