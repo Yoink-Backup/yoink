@@ -1,0 +1,1 @@
+- Finished restores show compact recovery point digests, with a table control to reveal the full IDs and full values in print.

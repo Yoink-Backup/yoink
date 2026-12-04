@@ -47,6 +47,7 @@ func pages(p place) *template.Template {
 		// a list of points always names its cluster, as runs' does
 		"points":       pointsHref,
 		"pointSetHref": pointView.SetHref,
+		"shortID":      shortID,
 		"steps":        stepProgress,
 		"upper":        strings.ToUpper,
 		// a failure class in the platform's words: what happened and what to do

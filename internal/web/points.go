@@ -44,6 +44,15 @@ func (p pointView) DataSetHref() string {
 	return p.Place.dataSetHref(p.Cluster, p.Namespace, p.Spec.DataSet.Name)
 }
 
+// shortID is a point ID as people compare it: its algorithm and the first 12 digits of its digest.
+func shortID(id string) string {
+	algorithm, digest, ok := strings.Cut(id, ":")
+	if !ok || len(digest) <= 12 || strings.Trim(digest, "0123456789abcdefABCDEF") != "" {
+		return id
+	}
+	return algorithm + ":" + digest[:12]
+}
+
 // pointsHref links to the recovery point list in the requested scope.
 func pointsHref(cluster, namespace, dataSet string) string {
 	filters := url.Values{}
