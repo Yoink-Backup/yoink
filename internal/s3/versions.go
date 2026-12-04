@@ -112,15 +112,7 @@ func (c *Client) VersionURL(bucket, key, versionID string) string {
 
 // GetVersion reads one version of an object whole, at most limit bytes.
 func (c *Client) GetVersion(ctx context.Context, bucket, key, versionID string, limit int64) ([]byte, error) {
-	resp, err := c.do(ctx, http.MethodGet, c.VersionURL(bucket, key, versionID), nil, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		return nil, errorOf("GetObject", bucket, "get "+key, resp)
-	}
-	return store.ReadLimited(resp.Body, limit)
+	return c.readBody(ctx, bucket, c.VersionURL(bucket, key, versionID), limit, "GetObject", "get "+key)
 }
 
 // GetRange reads length bytes of a version of an object (the current one for versionID "") from offset, fewer at its
