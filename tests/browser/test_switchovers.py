@@ -223,7 +223,7 @@ def test_long_switchover_route_fits_the_phone_card(phone: Page, console: Console
     assert table.evaluate("box => box.scrollWidth <= box.clientWidth")
 
 
-def test_switchover_row_keeps_the_first_failure_and_groups_the_rest(phone: Page, console: Console) -> None:
+def test_switchover_list_and_detail_keep_the_first_failure_and_group_the_rest(phone: Page, console: Console) -> None:
     steps = [{"name": name, "state": "Failed", "error": f"{name} unavailable"} for name in ("catalog", "orders", "payments")]
     console.clusters["east"].add(
         {
@@ -243,3 +243,16 @@ def test_switchover_row_keeps_the_first_failure_and_groups_the_rest(phone: Page,
     expect(outcome.get_by_role("link", name="restore · orders")).to_be_visible()
     outcome.get_by_role("link", name="restore · payments").click()
     expect(phone.locator('[id="step-restore.payments"] pre')).to_have_text("payments unavailable")
+    banner = phone.locator("#outcome")
+    expect(banner.get_by_role("link", name="catalog")).to_be_visible()
+    expect(banner.get_by_text("payments", exact=True)).to_be_hidden()
+    more = banner.get_by_text("2 more failed steps", exact=True)
+    more.focus()
+    phone.keyboard.press("Enter")
+    expect(banner.get_by_role("link", name="orders")).to_be_visible()
+    banner.get_by_role("link", name="orders").click()
+    expect(phone).to_have_url(re.compile(r"#step-restore\.orders$"))
+    expect(phone.locator('[id="step-restore.orders"] pre')).to_have_text("orders unavailable")
+    more.click()
+    phone.emulate_media(media="print")
+    expect(banner.get_by_text("payments", exact=True)).to_be_visible()

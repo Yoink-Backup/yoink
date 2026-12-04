@@ -1,0 +1,1 @@
+- Switchover outcomes show the first failed step and group additional diagnostics under a count, with every failure visible in print.
