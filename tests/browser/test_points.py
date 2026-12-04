@@ -378,3 +378,30 @@ def test_point_tables_name_the_data_set_namespace_and_cluster(page: Page, width:
         expect(point).to_have_attribute("href", re.compile(f"/{dataset}/points/"))
     page.goto(PAYMENTS + "?tab=points")
     expect(page.get_by_role("table", name="Recovery points of shop/payments in east", exact=True)).to_be_visible()
+
+
+@pytest.mark.parametrize(("dataset", "sample"), [("payments", "20261127t080130z"), ("invoices", "20261101t020050z")])
+def test_long_point_groups_link_to_the_full_history(page: Page, console: Console, dataset: str, sample: str) -> None:
+    cluster = console.clusters["east"]
+    point = cluster.find("RecoveryPoint", "shop", f"{dataset}.{sample}")
+    for day in range(1, 5):
+        run = f"2025100{day}t030000z"
+        stamp = f"2025-10-0{day}T03:00:00Z"
+        cluster.add(
+            {
+                **point,
+                "metadata": {"name": f"{dataset}.{run}", "namespace": "shop", "labels": point["metadata"]["labels"]},
+                "spec": {**point["spec"], "id": run, "run": run, "started": stamp, "finished": stamp},
+            }
+        )
+    page.goto("/points?cluster=east&namespace=shop")
+    group = page.get_by_role("region", name=re.compile(rf"^{dataset}\b"))
+    rows = group.get_by_role("rowheader")
+    expect(rows).to_have_count(3)
+    expect(rows.first.get_by_role("link")).to_have_attribute("href", re.compile(f"/points/{sample}$"))
+    total = 6 if dataset == "payments" else 5
+    group.get_by_role("link", name=f"Show all {total} recovery points").click()
+    expect(rows).to_have_count(total)
+    expect(rows.last.get_by_role("link")).to_have_attribute("href", re.compile("/points/20251001t030000z$"))
+    page.go_back()
+    expect(rows).to_have_count(3)

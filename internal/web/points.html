@@ -13,7 +13,7 @@
 </main></body></html>{{end}}
 
 {{define "point-group"}}<section class="point-group" aria-labelledby="points-{{.Cluster}}-{{.Namespace}}-{{.Name}}"><h3 id="points-{{.Cluster}}-{{.Namespace}}-{{.Name}}"><a href="{{.Href}}">{{.Name}}</a> <small class="reason">{{.Namespace}} · {{.Cluster}}</small></h3>
-{{template "point-table" .Points}}</section>{{end}}
+{{template "point-table" .Points}}{{template "show-more" .More}}</section>{{end}}
 
 {{/* A table of points, newest first: when, what it captured and what the repositories hold for it, its copies by site
      with each one's stored size, and the run that made each. */}}
