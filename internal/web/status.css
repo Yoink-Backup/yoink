@@ -449,8 +449,8 @@ button[value="test"], button[value="request-point-beside"] { background: var(--s
   .points-table .record-row > * { grid-column: 1 / -1; padding-left: 0; overflow-wrap: anywhere; }
   .points-table .record-row > :is([data-label="Captured"], [data-label="Stored"]) { grid-column: auto; }
   .events td[data-label="Reason"] code { white-space: normal; }
-  .events .record-row > .verbatim { padding-left: 0; }
-  .events .record-row > .verbatim::before,
+  .records .record-row > .verbatim { padding-left: 0; }
+  .records .record-row > .verbatim::before,
   .points-table .record-row > td::before { position: static; display: block; width: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
