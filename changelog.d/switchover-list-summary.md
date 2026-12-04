@@ -1,0 +1,1 @@
+- The Switchovers list distinguishes an empty cluster from an incomplete read and counts the records shown when a cluster is unavailable.

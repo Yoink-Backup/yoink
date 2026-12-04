@@ -3,7 +3,6 @@ package web
 import (
 	"context"
 	"errors"
-	"fmt"
 	"html/template"
 	"maps"
 	"net/http"
@@ -275,23 +274,6 @@ func (l switchoverList) Switchovers() []switchoverView {
 		return statusview.SwitchoverStarted(b.Switchover).Compare(statusview.SwitchoverStarted(a.Switchover).Time)
 	})
 	return all
-}
-
-// Count says how many switchovers the list shows.
-func (l switchoverList) Count() string {
-	n := 0
-	for _, r := range l.Results {
-		n += len(r.Items)
-	}
-	if n == 1 {
-		return "1 switchover"
-	}
-	return fmt.Sprintf("%d switchovers", n)
-}
-
-// Refused says whether a cluster's switchovers could not be read.
-func (l switchoverList) Refused() bool {
-	return slices.ContainsFunc(l.Results, func(r switchoverResult) bool { return r.Notice != "" })
 }
 
 // switchoverReader reads a cluster's Switchover records with the person's token.

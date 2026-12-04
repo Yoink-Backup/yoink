@@ -99,7 +99,7 @@ func TestAViewerWhoMayNotReadSwitchoversIsToldSo(t *testing.T) {
 	h := handler(t, switchoverAPI(t))
 	w := request(h, "GET", "/switchovers", "stranger")
 	if page := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(page, "Switchovers need the right to list switchovers ("+api.Group+") in cluster cell") ||
-		!strings.Contains(page, "did not let you list theirs") || strings.Contains(page, "No switchover has written") {
+		!strings.Contains(page, "0 switchovers shown") || strings.Contains(page, "No switchover has written") {
 		t.Errorf("a refused list: HTTP %d\n%s", w.Code, page)
 	}
 	w = request(h, "GET", "/clusters/cell/switchovers/20261129t101500z-k3f9", "stranger")
