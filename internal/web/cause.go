@@ -1,6 +1,10 @@
 package web
 
-import "github.com/Yoink-Backup/yoink/internal/failure"
+import (
+	"strings"
+
+	"github.com/Yoink-Backup/yoink/internal/failure"
+)
 
 // reasonWords are the plain words of the reasons a run can end with that are no class of the failure catalog: the
 // reasons of Kubernetes' Jobs and containers, and older reasons of the platform's. A reason that is a class has its
@@ -44,4 +48,19 @@ func (c cause) Sentence() string {
 		return c.Words
 	}
 	return c.Words + " (" + c.Code + ")"
+}
+
+// diagnosticPreview keeps the first line of a diagnostic within 120 characters, plus an ellipsis when more follows.
+func diagnosticPreview(message string) string {
+	message = strings.TrimSpace(message)
+	line, more, _ := strings.Cut(message, "\n")
+	const limit = 120
+	chars := []rune(strings.TrimSpace(line))
+	if len(chars) > limit {
+		return string(chars[:limit]) + "…"
+	}
+	if more != "" {
+		return string(chars) + "…"
+	}
+	return string(chars)
 }

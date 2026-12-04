@@ -642,3 +642,19 @@ def test_phone_run_filters_open_on_demand_and_stay_visible_after_selection(phone
     toggle.click()
     phone.set_viewport_size({"width": 1280, "height": 900})
     expect(kind).to_be_visible()
+
+
+def test_long_run_errors_link_to_the_full_diagnostic(page: Page, console: Console) -> None:
+    cluster = console.clusters["east"]
+    name = "postgresql-drill-20261126"
+    status = cluster.find("Restore", "wiki", name)["status"]
+    message = "Verification timed out\nLast completed check: restored indexes"
+    condition = {**status["conditions"][0], "message": message}
+    cluster.update("Restore", "wiki", name, {"status": {**status, "conditions": [condition]}})
+    page.goto("/runs?cluster=east&namespace=wiki")
+    outcome = page.locator("tr", has_text=name).locator("td[data-label=Outcome]")
+    expect(outcome).not_to_contain_text("restored indexes")
+    preview = outcome.get_by_role("link", name="Verification timed out…")
+    expect(preview).to_have_attribute("href", FAILED_DRILL)
+    preview.click()
+    expect(page.locator(".banner pre.cause")).to_have_text(message)

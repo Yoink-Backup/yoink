@@ -45,11 +45,12 @@ func pages(p place) *template.Template {
 		"crumbs": p.breadcrumbs,
 		"crumb":  func(kind, label, href string) crumb { return crumb{kind, label, href} },
 		// a list of points always names its cluster, as runs' does
-		"points":       pointsHref,
-		"pointSetHref": pointView.SetHref,
-		"shortID":      shortID,
-		"steps":        stepProgress,
-		"upper":        strings.ToUpper,
+		"points":            pointsHref,
+		"pointSetHref":      pointView.SetHref,
+		"shortID":           shortID,
+		"diagnosticPreview": diagnosticPreview,
+		"steps":             stepProgress,
+		"upper":             strings.ToUpper,
 		// a failure class in the platform's words: what happened and what to do
 		"explain": func(c failure.Class) failure.Explanation { e, _ := failure.Explain(c); return e },
 		"outcome": func(phase string) string {

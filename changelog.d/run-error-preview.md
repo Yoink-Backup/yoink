@@ -1,0 +1,1 @@
+- Failed rows in run lists preview long diagnostics and link to the run with the full recorded message.
