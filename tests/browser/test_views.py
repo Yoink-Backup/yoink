@@ -294,3 +294,19 @@ def test_fleet_overview_reports_which_clusters_contribute_health(page: Page, con
         expect(page.get_by_text("Health and activity cover 1 of 2 clusters.")).to_be_visible()
         expect(page.get_by_role("region", name="Health")).to_be_visible()
         assert attention(page, "datasets") == ["product/translator-db"]
+
+
+@pytest.mark.parametrize("width", [390, 3440])
+def test_overview_places_related_attention_cards_side_by_side_when_they_fit(page: Page, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto("/?cluster=east&namespace=wiki")
+    panel = page.get_by_role("region", name="Needs attention")
+    dataset = panel.get_by_role("list", name="Data sets").get_by_role("link").bounding_box()
+    restore = panel.get_by_role("list", name="Restores").get_by_role("link").bounding_box()
+    assert dataset is not None
+    assert restore is not None
+    if width == 390:
+        assert restore["y"] >= dataset["y"] + dataset["height"]
+    else:
+        assert abs(restore["y"] - dataset["y"]) <= 1
+        assert restore["x"] >= dataset["x"] + dataset["width"]

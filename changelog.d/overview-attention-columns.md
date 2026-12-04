@@ -1,0 +1,1 @@
+- The overview places data sets and restores needing attention side by side when the panel has room, and keeps them stacked on phones.

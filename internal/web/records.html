@@ -28,6 +28,7 @@
      progress, each a card that opens its record in its view. On the fleet's overview every card names its cluster and is
      its cluster's part (fleet.js). */}}
 {{define "attention"}}<section id="attention" aria-labelledby="attention-title"><h2 id="attention-title">Needs attention</h2>
+<div class="attention-lists">
 <ul class="attention-board" data-records="datasets" aria-label="Data sets">{{range .Sets}}<li data-record data-subject="{{.Namespace}}/{{.Name}}" data-health="{{.Health.Keys}}" data-sort-health="{{.Health.Rank}}" data-sort-name="{{.Namespace}}/{{.Name}}" data-sort-cluster="{{.Cluster}}"{{if .Fleet}} data-cluster="{{.Cluster}}"{{end}}>
 <a class="operation problem" href="{{.Page}}"><span class="op-type">Data set</span><span class="op-health">{{template "health-chips" .Health}}</span>
 <span class="op-name"><small>{{if .Fleet}}{{.Cluster}} / {{end}}{{.Namespace}}</small><strong>{{.Name}}</strong></span>
@@ -36,7 +37,7 @@
 <a class="operation recover" href="{{.Link}}"><span class="op-type"><span class="op-icon" aria-hidden="true">↓</span>Restore</span>{{template "status" (status .State)}}
 <span class="op-name"><small>{{if .Fleet}}{{.Cluster}} / {{end}}{{.Namespace}}</small><strong>{{.Name}}</strong></span>
 <span class="op-phase"><small>Data set · {{.DataSet}}</small>{{with steps .Steps}}<span>{{.}} steps complete</span>{{end}}</span></a></li>{{end}}</ul>
-<p class="idle"><span class="idle-icon" aria-hidden="true">✓</span>No data set or restore needs attention.</p>
+</div><p class="idle"><span class="idle-icon" aria-hidden="true">✓</span>No data set or restore needs attention.</p>
 </section>{{end}}
 
 {{define "health-chips"}}{{if .Failed}}{{template "status" (pill "fail" "Failed")}}{{end}}{{if .Overdue}}{{template "status" (pill "warn" "Overdue")}}{{end}}{{if .Running}}{{template "status" (pill "run" "Running")}}{{end}}{{if .Unreadable}}{{template "status" (pill "off" "Not readable")}}{{else if eq .Rank 3}}{{template "status" (pill "off" "No results yet")}}{{else if eq .Rank 4}}{{template "status" (pill "ok" "OK")}}{{end}}{{end}}
