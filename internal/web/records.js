@@ -18,6 +18,7 @@
   // the list's selects, each matching its record attribute (tier, kind) exactly
   const selects = Array.from(document.querySelectorAll("select[data-filter-field]"));
   const query = document.getElementById("record-query");
+  const disclosure = document.getElementById("dataset-filters");
   const clear = document.getElementById("clear-filters");
   const result = document.getElementById("filter-result");
   const counter = document.querySelector("[data-record-count]");
@@ -50,11 +51,17 @@
     }
     select.value = fields[key] || named;
   }
+  function markActiveFilters() {
+    const active = Boolean(filter || selects.some(select => select.value));
+    disclosure?.toggleAttribute("data-active", active);
+    return active;
+  }
   function load() {
     if (tiles.length) filter = state.get(filterKey);
     for (const select of selects) loadSelect(select);
     if (sortable) sort = {key: state.get("sort"), direction: state.get("order")};
     if (query) query.value = state.get("q");
+    if (markActiveFilters() && disclosure) disclosure.open = true;
   }
   load();
   // the filters work with scripts only, so they show only then
@@ -140,6 +147,7 @@
 
   // apply shows the records as the filters say; refilter is the person's new filter, which starts what stays anew
   function refilter() {
+    markActiveFilters();
     stay = new Set();
     apply();
     stay = new Set(lists().flatMap(records).filter(record => !record.hidden).map(key));

@@ -1,0 +1,1 @@
+- The Data sets page keeps search visible on phones and groups state, tier and kind under More filters. Links with an active filter open the group automatically.

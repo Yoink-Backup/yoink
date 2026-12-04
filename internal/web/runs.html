@@ -4,7 +4,7 @@
 {{define "runs"}}<!doctype html><html lang="en"><head>{{template "head" "Runs · Yoink!"}}</head>
 <body>{{template "frame" (frame "runs" .Selected .Namespace .Namespaces .Viewer)}}
 <main id="main" class="page" tabindex="-1" data-stream="{{.Stream}}"><div class="heading"><h1>Runs</h1></div>
-<details id="run-filters" open{{if or .Filtering .RunFilter.Sort .RunFilter.Unknown}} data-active{{end}}><summary>Filter runs</summary>
+<details id="run-filters" class="filter-disclosure" open{{if or .Filtering .RunFilter.Sort .RunFilter.Unknown}} data-active{{end}}><summary>Filter runs</summary>
 <form class="filters" method="get" action="/runs" data-filters aria-label="Filter runs">
 {{with .Selected}}<input type="hidden" name="cluster" value="{{.}}">{{end}}{{with .Namespace}}<input type="hidden" name="namespace" value="{{.}}">{{end}}{{with .DataSet}}<input type="hidden" name="dataset" value="{{.}}">{{end}}
 {{template "run-choice" (dict "Label" "Kind" "Name" "kind" "Options" (.RunFilter.Choices "kind" .Query))}}

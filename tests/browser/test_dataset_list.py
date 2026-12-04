@@ -240,3 +240,21 @@ def test_fleet_inventory_reports_cluster_coverage(page: Page, console: Console, 
         expect(page.get_by_text("Data sets from 1 of 2 clusters are shown.")).to_be_visible()
         expect(page.get_by_role("search")).to_be_visible()
         assert "product/translator-db" in rows(page)
+
+
+def test_phone_search_leaves_state_tier_and_kind_within_reach(page: Page) -> None:
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto("/datasets?cluster=east")
+    search = page.get_by_role("searchbox", name="Search")
+    expect(search).to_be_visible()
+    tier = page.get_by_role("combobox", name="Tier")
+    expect(tier).to_be_hidden()
+    search.fill("payments")
+    assert rows(page) == ["shop/payments"]
+    page.get_by_text("More filters", exact=True).click()
+    expect(chip(page, "Failing")).to_be_visible()
+    pick(tier, "T2")
+    page.reload()
+    expect(tier).to_be_visible()
+    expect(tier).to_have_value("T2")
+    expect(search).to_have_value("payments")
