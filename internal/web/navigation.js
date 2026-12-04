@@ -236,6 +236,13 @@
   // A list's filters: the form's fields are the URL's query, empty ones left out.
   const filters = document.querySelector("form[data-filters]");
   if (filters) {
+    const disclosure = document.getElementById("run-filters");
+    const desktop = matchMedia("(min-width: 860px)");
+    const fitFilters = () => {
+      disclosure.open = desktop.matches || disclosure.hasAttribute("data-active") || filters.contains(document.activeElement);
+    };
+    fitFilters();
+    desktop.addEventListener("change", fitFilters);
     applyOnChoice(filters, () => {
       const url = new URL(filters.action);
       for (const field of filters.elements) if (field.name && field.value) url.searchParams.set(field.name, field.value);

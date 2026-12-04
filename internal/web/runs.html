@@ -4,6 +4,7 @@
 {{define "runs"}}<!doctype html><html lang="en"><head>{{template "head" "Runs · Yoink!"}}</head>
 <body>{{template "frame" (frame "runs" .Selected .Namespace .Namespaces .Viewer)}}
 <main id="main" class="page" tabindex="-1" data-stream="{{.Stream}}"><div class="heading"><h1>Runs</h1></div>
+<details id="run-filters" open{{if or .Filtering .RunFilter.Sort .RunFilter.Unknown}} data-active{{end}}><summary>Filter runs</summary>
 <form class="filters" method="get" action="/runs" data-filters aria-label="Filter runs">
 {{with .Selected}}<input type="hidden" name="cluster" value="{{.}}">{{end}}{{with .Namespace}}<input type="hidden" name="namespace" value="{{.}}">{{end}}{{with .DataSet}}<input type="hidden" name="dataset" value="{{.}}">{{end}}
 {{template "run-choice" (dict "Label" "Kind" "Name" "kind" "Options" (.RunFilter.Choices "kind" .Query))}}
@@ -15,7 +16,7 @@
 {{template "run-choice" (dict "Label" "Order" "Name" "sort" "Options" (.RunFilter.Choices "sort" .Query))}}
 <button type="submit" class="apply">Apply</button>
 {{with .DataSet}}<a class="chip" href="{{$.RunsWithoutDataSet}}">Data set: {{.}} <span aria-hidden="true">×</span><span class="sr-only">, show every data set</span></a>{{end}}
-</form>
+</form></details>
 {{with .RunFilter.Unknown}}<p class="banner warn">This link names {{range $i, $v := .}}{{if $i}} and {{end}}{{$v}}{{end}}, which this page does not know; it shows no such filter.</p>{{end}}
 {{$complete := true}}{{range .Results}}{{if ne .State "Available"}}{{$complete = false}}<p class="banner warn">Cluster <strong>{{.Cluster}}</strong>: {{.State}}. Its runs are not listed.</p>{{else if .Runs.Notice}}{{$complete = false}}<p class="note">{{.Cluster}}: {{.Runs.Notice}}</p>{{end}}{{end}}
 {{$runs := .RunList}}<p class="note" role="status">{{len $runs}} run{{if ne (len $runs) 1}}s{{end}} shown{{if .Filtering}} after filtering{{end}}. Runs are listed while their objects or Jobs are in the cluster.</p>
