@@ -461,6 +461,11 @@ spec:
                     description: When the points were last listed with success.
                     format: date-time
                     type: string
+                  lastRemovedEarly:
+                    description: When a listing last detected an increase in the early
+                      removal count.
+                    format: date-time
+                    type: string
                   listError:
                     description: |-
                       Why the newest listing failed, in the listing's own words without an object key; unset after one that

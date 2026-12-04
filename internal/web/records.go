@@ -19,6 +19,7 @@ import (
 // healthy either. Rank orders data sets problems first: failed, overdue, running, no results yet, then the healthy ones.
 type dataSetHealth struct {
 	Failed, Overdue, Running, NoResults bool
+	ExternalWarning                     string
 	// Unreadable is a data set whose Backups the caller may not read: its health is unknown.
 	Unreadable bool
 	// LastGood is the newest backup known complete: the data set's sealed point.
@@ -102,6 +103,9 @@ func assessHealth(d statusview.DataSet, e procedureEvidence, now time.Time) data
 		// takes a colour
 		state := externalState(d, now)
 		h.Overdue = state.Tone == "warn"
+		if h.Overdue {
+			h.ExternalWarning = state.Label
+		}
 		h.NoResults = state.Label == "Not listed yet"
 		if d.ExternalPoints != nil {
 			h.LastGood = d.ExternalPoints.Newest
@@ -274,9 +278,43 @@ type attention struct {
 	Restores []linkedRestore
 }
 
-// needAttention are the restores that failed.
+// Both the cluster and fleet supply restores newest first. Only a terminal result displaces
+// a previous failure. Keep the original slice intact for the rest of the overview and run history.
 func needAttention(restores []linkedRestore) []linkedRestore {
-	return slices.DeleteFunc(restores, func(r linkedRestore) bool { return statusTone(r.State()) != "fail" })
+	type scope struct {
+		cluster, namespace, dataset, uid, mode, check, point, tier, selection string
+		rule                                                                  int
+	}
+	seen := make(map[scope]bool)
+	var failures []linkedRestore
+	for _, r := range restores {
+		failed := statusTone(r.State()) == "fail"
+		if !failed && r.Phase != api.Succeeded {
+			continue
+		}
+		key := scope{cluster: r.Cluster, namespace: r.Namespace, dataset: r.DataSet, uid: r.SourceUID, mode: r.Mode}
+		switch {
+		case r.DataSet == "":
+			key.check = r.Name
+		case r.ReplacementCheck:
+			key.check, key.point = "replacement", r.RequestedPoint
+		case r.Schedule != nil:
+			key.check, key.tier, key.selection, key.rule = "schedule", r.Schedule.Tier, r.Schedule.Select, r.Schedule.Rule
+		case r.ChangeTest != nil:
+			key.check = "change"
+		case r.Mode != api.ModeDrill:
+			// A separate recovery request can have a different destination or operator intent.
+			key.check = r.Name
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		if failed {
+			failures = append(failures, r)
+		}
+	}
+	return failures
 }
 
 // Records are the cluster page's data sets, problems first, with each one's actions.

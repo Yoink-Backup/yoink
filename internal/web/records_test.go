@@ -102,3 +102,49 @@ func TestStepProgress(t *testing.T) {
 		t.Error("a restore without steps reports progress")
 	}
 }
+
+func TestAttentionKeepsOnlyOutstandingRestoreFailures(t *testing.T) {
+	run := func(name, phase string) linkedRestore {
+		return linkedRestore{Cluster: "east", Restore: statusview.Restore{Namespace: "db", DataSet: "orders", SourceUID: "a", Name: name, Mode: api.ModeDrill, Phase: phase}}
+	}
+	ok := run("retry", api.Succeeded)
+	old := run("old", api.Failed)
+	pending := run("pending", api.Running)
+	other := old
+	other.Cluster = "west"
+	replaced := old
+	replaced.SourceUID = "b"
+	target := old
+	target.Mode = api.ModeBeside
+	targetOK := target
+	targetOK.Phase = api.Succeeded
+	targetOK.Name = "other-copy"
+	historic := old
+	historic.ReplacementCheck = true
+	historic.RequestedPoint = "point-a"
+	otherPoint := historic
+	otherPoint.Phase = api.Succeeded
+	otherPoint.RequestedPoint = "point-b"
+	checked := old
+	checked.ChangeTest = &api.ChangeTest{Digest: "old"}
+	checkOK := ok
+	checkOK.ChangeTest = &api.ChangeTest{Digest: "new"}
+	scheduled := old
+	scheduled.Schedule = &api.RunSchedule{Tier: "daily", Rule: 1, Select: "oldest"}
+	newRule := ok
+	newRule.Schedule = &api.RunSchedule{Tier: "daily", Rule: 2, Select: "latest"}
+	for _, tc := range []struct {
+		name string
+		runs []linkedRestore
+		want int
+	}{
+		{"successful retry", []linkedRestore{ok, old}, 0}, {"repeat failures", []linkedRestore{old, old}, 1}, {"retry in progress", []linkedRestore{pending, old}, 1}, {"cluster", []linkedRestore{ok, other}, 1}, {"recreated dataset", []linkedRestore{ok, replaced}, 1}, {"different recovery request", []linkedRestore{targetOK, target}, 1}, {"historical point", []linkedRestore{otherPoint, ok, historic}, 1}, {"procedure changed", []linkedRestore{checkOK, checked}, 0}, {"schedule rule", []linkedRestore{newRule, ok, scheduled}, 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := fmt.Sprint(tc.runs)
+			got := needAttention(tc.runs)
+			if len(got) != tc.want || fmt.Sprint(tc.runs) != before {
+				t.Fatalf("attention %v; source %v", got, tc.runs)
+			}
+		})
+	}
+}

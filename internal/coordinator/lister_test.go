@@ -350,6 +350,10 @@ func TestAPointRemovedBeforeItsExpiryIsCounted(t *testing.T) {
 	e.pass()
 	e.finish(&externalpoints.Listing{Points: []externalpoints.Point{listedPoint("s3", "db-1", fresh.Add(time.Minute), 1)}}, nil)
 	e.pass()
+	noticed := e.externalOf("orders-snapshots").LastRemovedEarly
+	if noticed != stamp(e.now) {
+		t.Fatalf("removal noticed at %q, want %s", noticed, stamp(e.now))
+	}
 	if got := e.externalOf("orders-snapshots"); got.RemovedEarly != 1 || got.Points != 1 {
 		t.Fatalf("%+v", got)
 	}
@@ -372,7 +376,7 @@ func TestAPointRemovedBeforeItsExpiryIsCounted(t *testing.T) {
 			updates++
 		}
 	}
-	if got := e.externalOf("orders-snapshots"); got.RemovedEarly != 1 || updates != 1 {
+	if got := e.externalOf("orders-snapshots"); got.RemovedEarly != 1 || got.LastRemovedEarly != noticed || updates != 1 {
 		t.Fatalf("%+v, %d rewrites of the listing (version %s)", got, updates, version)
 	}
 }

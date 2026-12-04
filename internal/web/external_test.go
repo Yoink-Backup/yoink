@@ -37,7 +37,12 @@ func TestExternalPointsAreObservedAndNeverProtected(t *testing.T) {
 		"an old newest":    {func(x *statusview.ExternalPoints) { x.Newest = measured(4 * time.Hour) }, "warn", "Overdue", "every hour", true},
 		"no point":         {func(x *statusview.ExternalPoints) { x.Points, x.Newest, x.Oldest = 0, nil, nil }, "warn", "No point", "holds no point", true},
 		"never listed":     {func(x *statusview.ExternalPoints) { *x = statusview.ExternalPoints{Policy: "database-snapshots"} }, "off", "Not listed yet", "database-snapshots", false},
-		"points removed":   {func(x *statusview.ExternalPoints) { x.RemovedEarly = 2 }, "warn", "Points removed early", "2 points", true},
+		"points removed": {func(x *statusview.ExternalPoints) {
+			x.RemovedEarly = 2
+			x.LastRemovedEarly = measured(15 * time.Minute)
+		}, "warn", "Points removed early", "2 points", true},
+		"past removals":        {func(x *statusview.ExternalPoints) { x.RemovedEarly = 2; x.LastRemovedEarly = measured(2 * time.Hour) }, "off", "Observed", "336 points", false},
+		"legacy removal count": {func(x *statusview.ExternalPoints) { x.RemovedEarly = 2 }, "off", "Observed", "336 points", false},
 		"an observed prefix": {func(x *statusview.ExternalPoints) {
 			*x = statusview.ExternalPoints{Source: "the objects under events/ in bucket b at site a", ExpectedEvery: "30m", Newest: measured(10 * time.Minute), LastListed: measured(time.Minute), Location: "a"}
 		}, "off", "Observed", "10 min", false},
@@ -47,6 +52,9 @@ func TestExternalPointsAreObservedAndNeverProtected(t *testing.T) {
 			s := r.State()
 			if s.Tone != c.tone || s.Label != c.label || !strings.Contains(s.Sentence, c.sentence) {
 				t.Fatalf("%+v", s)
+			}
+			if c.attention && r.Health.ExternalWarning != c.label {
+				t.Fatalf("overview label %q, want %q", r.Health.ExternalWarning, c.label)
 			}
 			if s.Label == "Protected" || s.Tone == "ok" || s.StatusKey() == "ok" {
 				t.Fatalf("external points pass for protection: %+v", s)

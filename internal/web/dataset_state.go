@@ -228,8 +228,8 @@ func externalState(d statusview.DataSet, now time.Time) dataSetState {
 		return dataSetState{"warn", "No point", "The listing of " + age(x.LastListed, now) + " holds no point of it. " + externalNote, ""}
 	case overdue(interval, x.Newest, d.Created, now):
 		return dataSetState{"warn", "Overdue", "Its newest point is " + elapsed(x.Newest, now) + " old; one is made " + every(interval) + ". " + externalNote, ""}
-	case x.RemovedEarly > 0:
-		return dataSetState{"warn", "Points removed early", plural(x.RemovedEarly, "point") + " left the listing before the time their maker said they expire: someone deleted them. " + externalNote, ""}
+	case x.RemovedEarly > 0 && x.LastRemovedEarly != nil && now.Sub(x.LastRemovedEarly.Time) < time.Hour:
+		return dataSetState{"warn", "Points removed early", "The listing detected an early removal " + age(x.LastRemovedEarly, now) + ". " + plural(x.RemovedEarly, "point") + " removed early in total. " + externalNote, ""}
 	}
 	words := "Its newest point is " + elapsed(x.Newest, now) + " old"
 	if x.Points > 0 {
