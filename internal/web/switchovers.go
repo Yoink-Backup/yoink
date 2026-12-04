@@ -227,17 +227,16 @@ func (s switchoverView) Terminal() string {
 
 // switchoversNotice says why a cluster's Switchovers cannot be shown: the person's right, a cluster that does not serve
 // the kind, or one that does not answer.
-func switchoversNotice(err error, cluster, verb string) string {
+func switchoversNotice(err error, verb string) string {
 	switch {
 	case apierrors.IsForbidden(err):
-		return "Switchovers need the right to " + verb + " switchovers (" + api.Group + ") in cluster " + cluster +
-			", which you do not have there; ask its platform admins for it."
+		return "Switchovers need the right to " + verb + " switchovers (" + api.Group + "). Ask the platform admins for access."
 	case apierrors.IsUnauthorized(err):
-		return "Cluster " + cluster + " did not accept your sign-in."
+		return "The Kubernetes API did not accept your sign-in."
 	case apierrors.IsNotFound(err):
-		return "Cluster " + cluster + " does not serve the Switchover kind: its Yoink! is older than the switchover records."
+		return "The Kubernetes API does not serve the Switchover kind. The installed Yoink! version predates switchover records."
 	}
-	return "Cluster " + cluster + " does not answer, so its switchovers cannot be shown now."
+	return "The Kubernetes API does not answer, so switchovers cannot be shown now."
 }
 
 // switchoverResult is one cluster's switchovers in a list, or why they cannot be shown.
@@ -253,6 +252,13 @@ type switchoverList struct {
 	Selected  string
 	Namespace string
 	Results   []switchoverResult
+}
+
+// ListNotices names all clusters affected by each problem listing switchovers.
+func (l switchoverList) ListNotices() []listNotice {
+	return groupListNotices(l.Results, func(r switchoverResult) (string, string, bool) {
+		return r.Cluster, r.Notice, true
+	})
 }
 
 // Switchovers are the listed records of every cluster in scope, newest first.
@@ -309,7 +315,7 @@ func serveSwitchovers(names []string, consoles map[string]*clusterConsole, displ
 				result := switchoverResult{Cluster: name}
 				found, err := consoles[name].switchovers(ctx, token)
 				if err != nil {
-					result.Notice = switchoversNotice(err, name, "list")
+					result.Notice = switchoversNotice(err, "list")
 				}
 				for _, s := range found {
 					result.Items = append(result.Items, switchoverView{Switchover: s, Cluster: name, Place: consoles[name].place})
@@ -375,9 +381,9 @@ func showSwitchover(page *template.Template, dyn func(string) (dynamic.Interface
 			code, v.Heading = http.StatusNotFound, "No such switchover"
 			v.Missing = "Cluster " + here.Cluster + " holds no Switchover " + name + ". A run writes its record into its target when it ends; until then, and in a target without the kind, its journal is its only record."
 		case apierrors.IsForbidden(err):
-			code, v.Heading, v.Missing = http.StatusForbidden, "You may not read this switchover", switchoversNotice(err, here.Cluster, "get")
+			code, v.Heading, v.Missing = http.StatusForbidden, "You may not read this switchover", "Cluster "+here.Cluster+": "+switchoversNotice(err, "get")
 		case err != nil:
-			code, v.Heading, v.Missing = http.StatusServiceUnavailable, "The switchover cannot be shown now", switchoversNotice(err, here.Cluster, "get")
+			code, v.Heading, v.Missing = http.StatusServiceUnavailable, "The switchover cannot be shown now", "Cluster "+here.Cluster+": "+switchoversNotice(err, "get")
 		default:
 			v.Switchover = &switchoverView{Switchover: found, Cluster: here.Cluster, Place: here}
 			for _, dataSet := range slices.Sorted(maps.Keys(found.Spec.Points)) {

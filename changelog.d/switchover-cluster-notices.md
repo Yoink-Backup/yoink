@@ -1,0 +1,1 @@
+- The Switchovers list shows each shared read failure once and names every affected cluster.
