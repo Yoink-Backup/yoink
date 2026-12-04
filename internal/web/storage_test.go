@@ -203,8 +203,8 @@ func TestAPointShowsWhatItCapturedAndWhatEachCopyStores(t *testing.T) {
 		{Site: "region-a", State: "Visible", Size: &archive.PointCopySize{StoredBytes: 2 * gb, OwnBytes: 1000, ReferencedBytes: 2*gb - 1000, UniqueBytes: &unique}},
 		{Site: "region-b", State: "Unverified"},
 	}
-	if p.Captured() != "7.0 GB" || p.Stored() != "2.0 GB" || !p.StoredPartial() || !p.Shares() {
-		t.Fatalf("captured %q, stored %q, partial %v", p.Captured(), p.Stored(), p.StoredPartial())
+	if p.Captured() != "7.0 GB" || p.Stored() != "2.0 GB (1 of 2 copies measured)" || !p.Shares() {
+		t.Fatalf("captured %q, stored %q, shares %v", p.Captured(), p.Stored(), p.Shares())
 	}
 	copies := p.Copies()
 	if copies[0].Stored != "2.0 GB" || copies[0].Unique != "40 MB" || copies[1].Stored != "" || copies[1].Unique != "" {

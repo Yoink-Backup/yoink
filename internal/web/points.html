@@ -20,7 +20,7 @@
 {{define "point-table"}}{{$first := index . 0}}<div class="table-wrap"><table class="records points-table" aria-label="Recovery points of {{$first.Namespace}}/{{$first.Spec.DataSet.Name}} in {{$first.Cluster}}"><thead><tr><th scope="col">Point</th><th scope="col">Captured</th><th scope="col">Stored</th><th scope="col">Copies</th><th scope="col">Made by</th></tr></thead><tbody>
 {{$labels := pointTableLabels .}}{{range $i, $p := .}}<tr class="record-row"><th scope="row"><a href="{{$p.Href}}">{{index $labels $i}}</a></th>
 <td data-label="Captured">{{$p.Captured}}</td>
-<td data-label="Stored">{{$p.Stored}}{{if $p.StoredPartial}}<small class="reason">without the copies not measured</small>{{end}}</td>
+<td data-label="Stored">{{$p.Stored}}</td>
 <td data-label="Copies">{{template "point-copy-list" $p.Copies}}</td>
 <td data-label="Made by">{{with $p.Spec.MadeBy}}<a href="{{$p.MadeByHref}}">{{.Name}}</a>{{else}}<span class="muted">Not recorded</span>{{end}}</td></tr>{{end}}
 </tbody></table></div>{{end}}
@@ -50,7 +50,7 @@
 <dt>Store</dt><dd>{{with $p.Spec.Registration}}{{.Subject.Kind}} <code>{{.Subject.Name}}</code>{{else}}<span class="gap-inline">Not recorded: the point's catalog could not be read.</span>{{end}}</dd>
 <dt>Data as of</dt><dd>{{with $p.Spec.Started}}{{.UTC.Format "2 Jan 2006 15:04:05"}} UTC, when the backup started reading{{else}}Not recorded{{end}}</dd>
 <dt>Captured</dt><dd>{{$p.Captured}}<small class="reason"> before compression and encryption: what a restore of the point writes. {{$p.Size}} of it are the point's archive: its catalog, indexes and evidence</small></dd>
-<dt>Stored</dt><dd>{{$p.Stored}}<small class="reason"> in the repositories, all copies together, compressed and encrypted{{if $p.StoredPartial}}; without the copies that could not be measured{{end}}</small></dd>
+<dt>Stored</dt><dd>{{$p.Stored}}<small class="reason"> across repositories, after compression and encryption</small></dd>
 </dl><details{{if not (and $p.Spec.ID $p.Spec.Digest)}} open{{end}}><summary>Point ID and payload digest</summary><dl class="kv">
 <dt>ID</dt><dd>{{with $p.Spec.ID}}<code class="wrap">{{.}}</code>{{else}}<span class="gap-inline">None: no copy's manifest could be read.</span>{{end}}</dd>
 <dt>Payload digest</dt><dd>{{with $p.Spec.Digest}}<code class="wrap">{{.}}</code>{{else}}Not recorded{{end}}</dd>

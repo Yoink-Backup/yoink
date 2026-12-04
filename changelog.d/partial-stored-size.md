@@ -1,0 +1,1 @@
+- A recovery point’s stored size now shows how many copies were measured when the repository total is partial.
