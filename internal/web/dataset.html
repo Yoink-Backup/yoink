@@ -134,9 +134,7 @@
 {{range $d.Conditions}}<tr class="record-row"><th scope="row"><code>{{.Type}}</code></th><td data-label="Status">{{template "status" (conditionPill .Status)}}</td><td data-label="Reason">{{with .Reason}}<code>{{.}}</code>{{else}}<span class="gap-inline">None given</span>{{end}}</td><td data-label="Message">{{with .Message}}<span class="verbatim">{{.}}</span>{{else}}<span class="gap-inline">None given</span>{{end}}</td><td data-label="Since">{{with .Changed}}{{template "when" .}}{{else}}<span class="gap-inline">Not recorded</span>{{end}}</td></tr>{{end}}
 </tbody></table></div>{{else}}<p class="gap">The platform reports no conditions on this data set.</p>{{end}}</section>
 <section id="events" aria-labelledby="events-title"><h2 id="events-title">Events</h2>
-{{if $d.Events}}<div class="table-wrap"><table class="records events"><thead><tr><th scope="col">When</th><th scope="col">Type</th><th scope="col">Reason</th><th scope="col">Message</th><th scope="col">From</th></tr></thead><tbody>
-{{range $d.Events}}<tr class="record-row"><th scope="row">{{template "ago" (ref .Last)}}{{if gt .Count 1}} <small>· {{.Count}} times</small>{{end}}</th><td data-label="Type">{{template "status" (pill .Tone .Type)}}</td><td data-label="Reason"><code>{{.Reason}}</code></td><td data-label="Message" class="verbatim">{{.Message}}</td><td data-label="From">{{with .Source}}{{.}}{{else}}Not recorded{{end}}</td></tr>{{end}}
-</tbody></table></div><p class="note">Each run's own Events are on its page.</p>
+{{if $d.Events}}{{template "event-table" $d.Events}}<p class="note">Each run's own Events are on its page.</p>
 {{else}}<p class="gap">{{with .EventsNote}}{{.}}{{else}}No Events are on this data set: the cluster keeps Events for an hour. Each run's own Events are on its page.{{end}}</p>{{end}}</section>
 </div>{{end}}
 
