@@ -287,7 +287,9 @@ func sealedPoints(backups []statusview.Run, points []archive.RecoveryPoint, name
 			add(sealedPoint{p.Spec.ID, p.Spec.Finished.Time, p.Spec.Size, tested[p.Spec.ID]})
 		}
 	}
-	slices.SortStableFunc(found, func(a, b sealedPoint) int { return b.Finished.Compare(a.Finished) })
+	slices.SortFunc(found, func(a, b sealedPoint) int {
+		return cmp.Or(b.Finished.Compare(a.Finished), cmp.Compare(a.ID, b.ID))
+	})
 	return found
 }
 
@@ -301,7 +303,7 @@ func (f *actionForm) choosePoint(sealed []sealedPoint, point string) string {
 	labels := pointTimeLabels(sealed, func(p sealedPoint) time.Time { return p.Finished }, func(p sealedPoint) string { return p.ID })
 	for i, p := range sealed {
 		label := labels[i] + " · " + api.ByteSize(p.Bytes)
-		if i == 0 {
+		if p.Finished.Equal(sealed[0].Finished) {
 			label += " · newest"
 		}
 		result := cmp.Or(p.Tested, "no restore test on record")

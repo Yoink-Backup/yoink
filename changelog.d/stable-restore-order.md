@@ -1,0 +1,1 @@
+- Restore choices with identical seal times are ordered by point ID, so reopening the form selects the same default and every point tied for newest is labelled.
