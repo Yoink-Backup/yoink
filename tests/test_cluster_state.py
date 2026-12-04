@@ -2050,3 +2050,40 @@ def test_covered_by_data_set_matches_a_data_sets_subject_and_its_statefulsets_cl
     assert uncovered.classify(covered, {}) == cs.UNMATCHED
     with pytest.raises(SystemExit, match="coveredByDataSet"):
         cs.Policy.load([doc(classes=[{"name": "derived", "match": [{"coveredByDataSet": "yes"}]}])])
+
+
+def test_private_restore_service_is_omitted_from_new_and_historical_points(
+    server: tuple[str, Store], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url, store = server
+    seed(store)
+    labels = {cs.RUN_LABEL: "uid", "yoink-backup.org/target": "raft", "app.kubernetes.io/name": "yoink-target"}
+    owner = {
+        "apiVersion": "backup.yoink-backup.org/v1alpha2",
+        "kind": "Restore",
+        "name": "restore",
+        "uid": "uid",
+        "controller": True,
+    }
+    for name, owners, markers in (
+        ("target", [owner], labels),
+        ("application", [], labels),
+        ("unlabelled", [owner], {}),
+        ("wrong-run", [dict(owner, uid="other")], labels),
+    ):
+        store.add("", "services", {"metadata": meta(name, "app", labels=markers, ownerReferences=owners)})
+    prefix = "objects/core/services/app/"
+    current = members(capture(url))
+    assert prefix + "target.json" not in current
+    assert all(prefix + name + ".json" in current for name in ("application", "unlabelled", "wrong-run"))
+    with monkeypatch.context() as patch:
+        patch.setattr(cs, "regenerated", lambda *_: False)
+        historical = capture(url)
+    assert prefix + "target.json" in members(historical)
+    report = classify(historical, *fresh_policy(tmp_path), "--mode", "fresh", "--unmatched", "fail")
+    assert "core/services app/target" not in report["unmatched"]
+    assert "core/services app/application" in report["unmatched"]
+    for target, restored in serve(Store(RESOURCES)):
+        restore(target, historical, *PAUSE)
+        assert ("", "services", "app", "target") not in restored.objects
+        assert ("", "services", "app", "application") in restored.objects
