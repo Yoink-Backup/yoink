@@ -1,0 +1,1 @@
+- When a scope includes both current and former data sets, the recovery-point summary links directly to the points retained for former data sets.

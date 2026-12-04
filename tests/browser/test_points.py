@@ -94,6 +94,14 @@ def test_recovery_points_list_every_point_and_the_ones_of_data_sets_that_no_long
     expect(current.get_by_role("heading", name="payments")).to_be_visible()
     expect(current.get_by_role("link", name="payments", exact=True)).to_have_attribute("href", PAYMENTS)
     gone = page.locator("#gone")
+    count = gone.get_by_role("heading", level=3).count()
+    group_label = "data set that no longer exists" if count == 1 else "data sets that no longer exist"
+    summary = page.get_by_role("main").get_by_role("status")
+    shortcut = summary.get_by_role("link", name=f"points from {count} {group_label}", exact=True)
+    shortcut.focus()
+    page.keyboard.press("Enter")
+    expect(gone.get_by_role("heading", level=2)).to_be_focused()
+    expect(gone.get_by_role("heading", level=2)).to_be_in_viewport()
     expect(gone.get_by_role("heading", level=2)).to_have_text("Data sets that no longer exist")
     expect(gone).to_contain_text("invoices")
     invoices = shown(spec(console, "invoices.20261101t020050z")["finished"])
@@ -103,6 +111,7 @@ def test_recovery_points_list_every_point_and_the_ones_of_data_sets_that_no_long
     page.goto("/points?cluster=east&namespace=shop&dataset=orders")
     expect(page.locator("#current tbody tr")).to_have_count(2)
     expect(page.locator("#gone")).to_have_count(0)
+    expect(summary.get_by_role("link")).to_have_count(0)
 
 
 @pytest.mark.parametrize("path", [PAYMENTS + "?tab=points", "/points?cluster=east&namespace=shop&dataset=payments"])
