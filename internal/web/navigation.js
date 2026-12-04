@@ -148,7 +148,7 @@
     matchMedia("(min-width: 860px)").addEventListener("change", event => { if (event.matches) show(false); });
   }
 
-  // The person menu: a disclosure that Escape and a click elsewhere close, returning focus to its button. Its appearance
+  // The person menu closes when focus or a click moves outside. Escape returns focus to its button. Its appearance
   // is this browser's setting (theme.js); "What may I do?" asks the page's cluster once, when it is opened.
   const person = document.getElementById("person");
   if (person) {
@@ -158,7 +158,9 @@
       person.open = false;
       button.focus();
     });
-    document.addEventListener("click", event => { if (person.open && !person.contains(event.target)) person.open = false; });
+    for (const type of ["click", "focusin"]) {
+      document.addEventListener(type, event => { if (person.open && !person.contains(event.target)) person.open = false; });
+    }
     const appearance = document.getElementById("appearance");
     appearance.value = document.documentElement.dataset.theme ?? "";
     appearance.addEventListener("change", () => {

@@ -1,0 +1,1 @@
+- Tabbing out of the signed-in user menu closes it and leaves focus on the next page control.

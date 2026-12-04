@@ -304,6 +304,22 @@ def test_the_person_menu_names_the_signed_in_person_and_their_groups(page: Page)
     expect(person).to_be_focused()
 
 
+@pytest.mark.parametrize("width", [390, 1280])
+def test_tabbing_out_of_the_person_menu_closes_it_and_keeps_focus_on_the_page(page: Page, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto("/?cluster=east")
+    person = page.locator(".person-button")
+    person.focus()
+    page.keyboard.press("Enter")
+    page.keyboard.press("Tab")
+    expect(page.get_by_text("What may I do?", exact=True)).to_be_focused()
+    page.keyboard.press("Tab")
+    expect(page.get_by_label("Appearance")).to_be_focused()
+    page.keyboard.press("Tab")
+    expect(page.locator(".person-menu")).to_be_hidden()
+    assert page.get_by_role("main").evaluate("main => main.contains(document.activeElement)")
+
+
 def test_what_may_i_do_asks_the_pages_cluster(page: Page) -> None:
     page.goto("/datasets?cluster=east&namespace=idp")
     page.locator(".person-button").click()
