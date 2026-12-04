@@ -112,9 +112,9 @@
 <summary>Storage · {{.Cluster}} <span class="storage-total">{{if .DataSets}}{{.Stored}} stored{{else}}Not measured yet{{end}}</span>{{range .Quotas}}{{if ne .Tone "off"}} {{template "status" (pill .Tone (print .Title ": " .State))}}{{end}}{{end}}</summary>
 {{if .DataSets}}<p class="note">{{.Stored}} in the platform's repositories, all copies at all sites, of {{.DataSets}} data set{{if ne .DataSets 1}}s{{end}}{{if .Unmeasured}} ({{.Unmeasured}} more not measured yet){{end}}; {{.Projected}} expected once as much expires as is written.{{with .External}} {{.}} more lie in points the platform observes but did not make.{{end}}</p>
 {{if .Stale}}<p class="banner warn">These sizes were last measured {{template "ago" .Oldest}}: the platform cannot list a repository, so they and the quotas show an earlier state.</p>{{end}}
-{{if .Quotas}}{{template "quota-bars" .Quotas}}{{else if .Unlimited}}<p class="note">No storage quota applies to these data sets: they may store without limit.</p>{{else}}<p class="note">Every quota that applies here is within its limit; each data set's page shows its own.</p>{{end}}
+<div class="scope-storage-details">{{if .Quotas}}{{template "quota-bars" .Quotas}}{{else if .Unlimited}}<p class="note">No storage quota applies to these data sets: they may store without limit.</p>{{else}}<p class="note">Every quota that applies here is within its limit; each data set's page shows its own.</p>{{end}}
 {{with .Sites}}<details data-key="storage-places"><summary>Storage by location and repository</summary>
-{{template "storage-places" .}}</details>{{end}}
+{{template "storage-places" .}}</details>{{end}}</div>
 {{else}}<p class="gap">The platform has recorded no sizes for these data sets yet{{if .Unmeasured}} ({{.Unmeasured}} data set{{if ne .Unmeasured 1}}s{{end}}){{end}}.</p>{{end}}
 </details>{{end}}</div>{{end}}
 
