@@ -243,6 +243,8 @@
     };
     fitFilters();
     desktop.addEventListener("change", fitFilters);
+    // Once the operator opens or closes the filters, resizing should keep that choice.
+    disclosure.querySelector("summary").addEventListener("click", () => desktop.removeEventListener("change", fitFilters), {once: true});
   }
 
   // A list's filters: the form's fields are the URL's query, empty ones left out.

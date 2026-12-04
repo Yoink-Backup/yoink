@@ -1,0 +1,1 @@
+- The Runs and Data sets filters keep the open or closed state you chose when the window crosses between mobile and desktop layouts.

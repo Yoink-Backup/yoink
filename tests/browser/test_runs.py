@@ -691,7 +691,8 @@ def test_phone_run_filters_open_on_demand_and_stay_visible_after_selection(phone
     expect(kind).to_have_value("backup")
     toggle.click()
     phone.set_viewport_size({"width": 1280, "height": 900})
-    expect(kind).to_be_visible()
+    expect(phone.get_by_role("navigation", name="Main navigation")).to_be_visible()
+    expect(kind).to_be_hidden()
 
 
 def test_long_run_errors_link_to_the_full_diagnostic(page: Page, console: Console) -> None:
