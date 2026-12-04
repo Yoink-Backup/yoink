@@ -13,11 +13,14 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
-// Retry the current page before advancing the cursor. A partial response is discarded.
 func (c *Client) listBody(ctx context.Context, bucket string, q url.Values, limit int64, action, op string) ([]byte, error) {
-	address := c.base(bucket) + "/?" + q.Encode()
+	return c.readBody(ctx, bucket, c.base(bucket)+"/?"+q.Encode(), limit, action, op)
+}
+
+// Discard partial responses before retrying the same listing page or object version.
+func (c *Client) readBody(ctx context.Context, bucket, address string, limit int64, action, op string) ([]byte, error) {
 	for attempt := 0; ; attempt++ {
-		body, err := c.readListing(ctx, bucket, address, limit, action, op)
+		body, err := c.readBodyOnce(ctx, bucket, address, limit, action, op)
 		if err == nil {
 			return body, nil
 		}
@@ -37,7 +40,7 @@ func (c *Client) listBody(ctx context.Context, bucket string, q url.Values, limi
 	}
 }
 
-func (c *Client) readListing(ctx context.Context, bucket, address string, limit int64, action, op string) ([]byte, error) {
+func (c *Client) readBodyOnce(ctx context.Context, bucket, address string, limit int64, action, op string) ([]byte, error) {
 	resp, err := c.do(ctx, http.MethodGet, address, nil, nil)
 	if err != nil {
 		return nil, err

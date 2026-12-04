@@ -1,0 +1,1 @@
+- Retry interrupted reads of retained S3 object versions during recovery, discarding the partial response before checking the replacement.
