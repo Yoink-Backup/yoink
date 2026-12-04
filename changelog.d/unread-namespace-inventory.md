@@ -1,0 +1,1 @@
+- The scope bar keeps the selected namespace without marking it empty when the console could not read any cluster inventory.
