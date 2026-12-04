@@ -18,7 +18,7 @@
 {{with .DataSet}}<a class="chip" href="{{$.RunsWithoutDataSet}}">Data set: {{.}} <span aria-hidden="true">×</span><span class="sr-only">, show every data set</span></a>{{end}}
 </form></details>
 {{with .RunFilter.Unknown}}<p class="banner warn">This link names {{range $i, $v := .}}{{if $i}} and {{end}}{{$v}}{{end}}, which this page does not know; it shows no such filter.</p>{{end}}
-{{$complete := true}}{{range .Results}}{{if ne .State "Available"}}{{$complete = false}}<p class="banner warn">Cluster <strong>{{.Cluster}}</strong>: {{.State}}. Its runs are not listed.</p>{{else if .Runs.Notice}}{{$complete = false}}<p class="note">{{.Cluster}}: {{.Runs.Notice}}</p>{{end}}{{end}}
+{{$notices := .ListNotices}}{{$complete := not $notices}}{{template "list-notices" $notices}}
 {{$runs := .RunList}}<p class="note" role="status">{{len $runs}} run{{if ne (len $runs) 1}}s{{end}} shown{{if .Filtering}} after filtering{{end}}. Runs are listed while their objects or Jobs are in the cluster.{{if or .Filtering .RunFilter.Unknown}} <a href="{{.RunsWithoutFilters}}">Show every run</a>{{end}}</p>
 {{if $runs}}{{template "run-table" (dict "Runs" $runs "List" .)}}
 {{else if or $complete $reversed}}<p class="{{if $complete}}empty-state{{else}}note{{end}}">{{if $reversed}}<span id="runs-date-error">Choose a From date on or before the To date.</span>{{else if .Filtering}}No run matches the filters.{{else}}No runs in this scope: none is going, and the cluster keeps no finished one here.{{end}}</p>{{end}}

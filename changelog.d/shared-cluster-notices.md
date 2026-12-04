@@ -1,0 +1,1 @@
+- The Runs and Recovery points lists show a shared warning once and name every affected cluster when several clusters report the same problem.

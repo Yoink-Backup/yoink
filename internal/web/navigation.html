@@ -64,3 +64,5 @@
 {{/* How long something took; while it runs, from its start, which live.js counts on by the second in this element alone. */}}
 {{define "elapsed"}}<time datetime="{{instant .}}" data-elapsed="" title="since {{date .}}">{{since .}}</time>{{end}}
 {{define "took"}}{{with .Since}}<time datetime="{{instant .}}" data-elapsed="{{$.Suffix}}" title="since {{date .}}">{{$.Took}}</time>{{else}}{{.Took}}{{end}}{{end}}
+
+{{define "list-notices"}}{{range .}}<p class="{{if .Warning}}banner warn{{else}}note{{end}}">{{if eq (len .Clusters) 1}}Cluster{{else}}Clusters{{end}} <strong>{{join .Clusters ", "}}</strong>: {{.Message}}</p>{{end}}{{end}}
