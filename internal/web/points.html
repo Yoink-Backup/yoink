@@ -6,10 +6,10 @@
 {{$complete := true}}{{range .Results}}{{if ne .State "Available"}}{{$complete = false}}<p class="banner warn">Cluster <strong>{{.Cluster}}</strong>: {{.State}}. Its points are not listed.</p>{{else if .Points.Notice}}{{$complete = false}}<p class="banner warn">{{.Cluster}}: {{.Points.Notice}}</p>{{end}}{{end}}
 {{$current := .PointGroups true}}{{$gone := .PointGroups false}}
 <p class="note" role="status">{{if and $complete (not $current) (not $gone)}}No recovery points in this scope.{{else}}{{.PointCount}}{{if not $complete}} shown{{end}}.{{end}} The repositories keep each point until its retention ends, also after its data set is gone.</p>
-{{if $current}}<section id="current" aria-label="Points of the data sets">{{range $current}}{{template "point-group" .}}{{end}}</section>{{end}}
+{{if $current}}<section id="current" class="point-groups" aria-label="Points of the data sets">{{range $current}}{{template "point-group" .}}{{end}}</section>{{end}}
 {{if $gone}}<section id="gone" aria-labelledby="gone-title"><h2 id="gone-title">Data sets that no longer exist</h2>
 <p class="note">No DataSet of these names exists in their namespace now. Their points stay restorable: recreate the store, and its DataSet comes back with it.</p>
-{{range $gone}}{{template "point-group" .}}{{end}}</section>{{end}}
+<div class="point-groups">{{range $gone}}{{template "point-group" .}}{{end}}</div></section>{{end}}
 </main></body></html>{{end}}
 
 {{define "point-group"}}<section class="point-group" aria-labelledby="points-{{.Cluster}}-{{.Namespace}}-{{.Name}}"><h3 id="points-{{.Cluster}}-{{.Namespace}}-{{.Name}}"><a href="{{.Href}}">{{.Name}}</a> <small class="reason">{{.Namespace}} · {{.Cluster}}</small></h3>
