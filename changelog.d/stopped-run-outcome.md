@@ -1,0 +1,1 @@
+- Runs can be filtered to Stopped, and Problems first shows failures ahead of stopped runs and backups whose subject was not ready.
