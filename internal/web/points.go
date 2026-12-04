@@ -509,9 +509,9 @@ func isPointNotFound(err error) bool {
 // pointGroup is the points of one data set in a list, newest first: one that exists links its page, one that no longer
 // exists the list of its points.
 type pointGroup struct {
-	Cluster, Namespace, Name, Href string
-	Points                         []pointView
-	More                           *showMore
+	Cluster, Namespace, Name, Href, ScopeLabel string
+	Points                                     []pointView
+	More                                       *showMore
 }
 
 // PointGroups are the listed points by data set, of the data sets that exist or of those that no longer do, by cluster,
@@ -532,7 +532,10 @@ func (v fleetView) PointGroups(exist bool) []pointGroup {
 			if !found {
 				i = len(groups)
 				indices[key] = i
-				groups = append(groups, pointGroup{Cluster: p.Cluster, Namespace: p.Namespace, Name: p.Spec.DataSet.Name, Href: p.SetHref()})
+				groups = append(groups, pointGroup{
+					Cluster: p.Cluster, Namespace: p.Namespace, Name: p.Spec.DataSet.Name,
+					Href: p.SetHref(), ScopeLabel: v.pointScopeLabel(p),
+				})
 			}
 			g := &groups[i]
 			if v.DataSet != "" || len(g.Points) < preview {
@@ -549,6 +552,18 @@ func (v fleetView) PointGroups(exist bool) []pointGroup {
 		return cmp.Or(cmp.Compare(a.Cluster, b.Cluster), cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name))
 	})
 	return groups
+}
+
+// pointScopeLabel names the parts of a group's location not already selected in the scope bar.
+func (v fleetView) pointScopeLabel(p *pointView) string {
+	var labels []string
+	if p.Namespace != v.Namespace {
+		labels = append(labels, p.Namespace)
+	}
+	if p.Cluster != v.Selected {
+		labels = append(labels, p.Cluster)
+	}
+	return strings.Join(labels, " · ")
 }
 
 // PointCount says how many points the list shows.
