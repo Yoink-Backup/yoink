@@ -59,6 +59,22 @@ def test_namespace_with_only_a_backup_run_is_selectable(page: Page, console: Con
     expect(page.get_by_role("region", name="Scope")).not_to_contain_text("holds no records")
 
 
+def test_a_retained_run_links_to_points_after_its_data_set_is_gone(page: Page, console: Console) -> None:
+    console.clusters["east"].remove("DataSet", "shop", "orders")
+    page.goto("/runs?cluster=east&namespace=shop")
+    row = page.locator("#runs tr", has=page.locator(f'a[href="{PASSED_TEST}"]'))
+    cell = row.locator("td[data-label='Data set']")
+    expect(cell).to_have_text("orders")
+    expect(cell.get_by_role("link")).to_have_count(0)
+    row.get_by_role("rowheader").get_by_role("link").click()
+    expect(page.locator(".heading .sub")).to_contain_text("orders")
+    expect(page.locator(".heading .sub a")).to_have_count(0)
+    page.get_by_role("link", name="the recovery points of orders").click()
+    expect(page).to_have_url(re.compile(r"/points\?"))
+    assert query(page) == {"cluster": ["east"], "namespace": ["shop"], "dataset": ["orders"]}
+    expect(page.get_by_role("table", name="Recovery points of shop/orders in east")).to_be_visible()
+
+
 def test_the_runs_list_every_kind_with_its_outcome_and_why(page: Page) -> None:
     page.goto("/runs?cluster=east")
     names = runs(page)

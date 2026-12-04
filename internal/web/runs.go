@@ -110,17 +110,29 @@ func runRank(r statusview.Run) int {
 	return len(order)
 }
 
+type listedRun struct {
+	runView
+	HasDataSet bool
+}
+
 // RunList is the Runs list: the runs of every available cluster in scope that match the filters, in the chosen order.
-func (v fleetView) RunList() []runView {
-	var all []runView
+func (v fleetView) RunList() []listedRun {
+	var all []listedRun
 	for _, result := range v.Results {
+		if result.Status == nil {
+			continue
+		}
+		sets := make(map[string]bool, len(result.Status.DataSets))
+		for _, set := range result.Status.DataSets {
+			sets[set.Namespace+"/"+set.Name] = true
+		}
 		for _, r := range result.Runs.Runs {
 			if v.RunFilter.matches(r) {
-				all = append(all, runView{r, v.place(r.Cluster)})
+				all = append(all, listedRun{runView{r, v.place(r.Cluster)}, sets[r.Namespace+"/"+r.DataSet]})
 			}
 		}
 	}
-	slices.SortStableFunc(all, func(a, b runView) int {
+	slices.SortStableFunc(all, func(a, b listedRun) int {
 		order := b.When().Compare(a.When().Time)
 		if v.RunFilter.Sort == "oldest" {
 			order = -order

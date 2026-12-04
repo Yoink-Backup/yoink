@@ -31,7 +31,7 @@
 {{define "run-table"}}<div class="table-wrap"><table class="records runs-table" id="runs" aria-label="Runs" data-records="runs"><thead><tr><th scope="col">Run</th>{{if .List}}<th scope="col">Data set</th>{{end}}<th scope="col">Outcome</th><th scope="col">Started</th><th scope="col">Why</th><th scope="col">Took</th></tr></thead><tbody>
 {{range .Runs}}<tr class="record-row{{if eq .Outcome "failed"}} problem fail{{end}}" id="run-{{.Cluster}}/{{.Namespace}}/{{.Name}}" data-key="{{.Cluster}}/{{.Namespace}}/{{.Name}}">
 <th scope="row"><a class="record-name" href="{{.Href}}"><strong>{{.KindLabel}}</strong> <span class="mono run-name">{{.Name}}</span></a>{{template "departed-note"}}</th>
-{{if $.List}}<td data-label="Data set">{{if .DataSet}}<a href="{{.DataSetHref}}">{{.DataSet}}</a>{{else}}<span class="muted">Not named</span>{{end}}{{with $.List.LocationLabel .Cluster .Namespace}}<small class="reason">{{.}}</small>{{end}}</td>{{end}}
+{{if $.List}}<td data-label="Data set">{{if .HasDataSet}}<a href="{{.DataSetHref}}">{{.DataSet}}</a>{{else if .DataSet}}{{.DataSet}}{{else}}<span class="muted">Not named</span>{{end}}{{with $.List.LocationLabel .Cluster .Namespace}}<small class="reason">{{.}}</small>{{end}}</td>{{end}}
 <td data-label="Outcome">{{template "status" (pill .Tone .State | progress .KindLabel)}}{{if eq .Outcome "failed"}}{{template "cause" .}}{{end}}</td>
 <td data-label="Started">{{template "when" .StartedAt}}</td>
 <td data-label="Why">{{template "diagnostic-message" .Why}}</td>
@@ -48,7 +48,7 @@
 {{template "frame" (frame "runs" .Run.Cluster .Run.Namespace nil .Viewer)}}
 <main id="main" class="page run-page" tabindex="-1" data-stream="{{.Stream}}" data-title="{{.Title}}">
 {{template "breadcrumbs" (crumbs "runs" .Run.Cluster .Run.Namespace (crumb "Run" .Run.Name ""))}}
-{{with .Run}}<div class="heading"><div><h1>{{.Name}}</h1><p class="sub">{{.KindLabel}} of {{if .DataSet}}<a href="{{.DataSetHref}}">{{.DataSet}}</a>{{else}}a data set the run does not name{{end}}</p></div>{{with $.Stop}}<div class="actions">{{template "action-button" .}}</div>{{end}}</div>{{end}}
+{{with .Run}}<div class="heading"><div><h1>{{.Name}}</h1><p class="sub">{{.KindLabel}} of {{if $.Set}}<a href="{{.DataSetHref}}">{{.DataSet}}</a>{{else if .DataSet}}{{.DataSet}}{{else}}a data set the run does not name{{end}}</p></div>{{with $.Stop}}<div class="actions">{{template "action-button" .}}</div>{{end}}</div>{{end}}
 {{with .UnknownDo}}<p class="banner warn">This link names the action “{{.}}”, which this run's page does not have now; it shows no form.</p>{{end}}
 {{with .StopForm}}{{template "action-form" (dict "Form" . "Viewer" $.Viewer)}}{{end}}
 {{template "run-outcome" .}}
@@ -100,7 +100,7 @@
 {{/* What the run backs up or restores, and where it is defined. */}}
 {{define "run-what"}}{{$r := .Run}}<dl class="kv">
 {{if eq $r.Kind "backup"}}{{with .Set}}{{with .Binding}}<dt>Subject</dt><dd>{{.Subject.Kind}} <code>{{.Subject.Name}}</code></dd>{{end}}{{else}}<dt>Data set</dt><dd><code>{{$r.Namespace}}/{{$r.DataSet}}</code> <span class="gap-inline">is gone, or you may not read it.</span></dd>{{end}}
-{{else}}<dt>Recovery point</dt><dd>{{with $r.RequestedPoint}}One of <a href="{{$r.DataSetHref}}?tab=points">the recovery points of {{$r.DataSet}}</a><small class="reason">ID <code class="wrap">{{.}}</code></small>{{else}}the newest at the request's time{{end}}</dd>
+{{else}}<dt>Recovery point</dt><dd>{{with $r.RequestedPoint}}One of <a href="{{if $.Set}}{{$r.DataSetHref}}?tab=points{{else}}{{points $r.Cluster $r.Namespace $r.DataSet}}{{end}}">the recovery points of {{$r.DataSet}}</a><small class="reason">ID <code class="wrap">{{.}}</code></small>{{else}}the newest at the request's time{{end}}</dd>
 <dt>Into</dt><dd>{{if eq $r.Kind "test"}}a throwaway target, removed afterwards{{else}}a copy beside the live data{{end}}</dd>{{end}}
 <dt>Defined by</dt><dd>{{if eq $r.Engine "procedure"}}{{with .Set}}{{with .Binding}}procedure {{.Procedure.Kind}} <code>{{.Procedure.Name}}</code>{{end}}{{else}}a procedure{{end}}{{with $r.Catalog}}, frozen at the start as <code>{{.}}</code>{{end}}<span class="gap">The definition frozen for this run is kept in its journal, which staff cannot read yet; each step below shows its Job as it ran.</span>{{else}}the earlier engine's fixed steps in the worker program{{end}}</dd>
 </dl>{{with .Restore}}{{if .ExportUID}}<p class="record-links"><a class="download-request" href="{{prefix}}/restore-request.json?namespace={{.Namespace}}&amp;name={{.Name}}&amp;uid={{.ExportUID}}" download>Download recovery request</a></p>{{end}}{{end}}{{end}}
