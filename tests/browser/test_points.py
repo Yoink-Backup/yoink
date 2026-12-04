@@ -365,3 +365,16 @@ def test_recovery_point_tables_share_an_ultrawide_row(page: Page, width: int) ->
     gone = page.locator("#gone").bounding_box()
     assert gone is not None
     assert gone["y"] >= max(first["y"] + first["height"], second["y"] + second["height"])
+
+
+@pytest.mark.parametrize("width", [390, 3440])
+def test_point_tables_name_the_data_set_namespace_and_cluster(page: Page, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto("/points?cluster=east&namespace=shop")
+    for dataset in ("payments", "orders", "invoices"):
+        table = page.get_by_role("table", name=f"Recovery points of shop/{dataset} in east", exact=True)
+        expect(table).to_be_visible()
+        point = table.get_by_role("rowheader").first.get_by_role("link")
+        expect(point).to_have_attribute("href", re.compile(f"/{dataset}/points/"))
+    page.goto(PAYMENTS + "?tab=points")
+    expect(page.get_by_role("table", name="Recovery points of shop/payments in east", exact=True)).to_be_visible()
