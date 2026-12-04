@@ -580,3 +580,25 @@ def test_an_unavailable_cluster_does_not_claim_there_are_no_runs(page: Page, con
     expect(page.locator("main .banner")).to_contain_text("Unavailable")
     expect(page.locator("main [role=status]")).to_contain_text("0 runs shown")
     expect(page.locator(".empty-state")).to_have_count(0)
+
+
+def test_stopped_runs_can_be_filtered(page: Page, console: Console) -> None:
+    cluster = console.clusters["east"]
+    stopped = "payments-20261127t0800z"
+    status = cluster.find("Backup", "shop", stopped)["status"]
+    cluster.update("Backup", "shop", stopped, {"status": {**status, "phase": "Stopped"}})
+    page.goto("/runs?cluster=east&outcome=stopped")
+    expect(page.get_by_label("Outcome").locator("option:checked")).to_have_text("Stopped")
+    assert runs(page) == [stopped]
+    expect(page.locator("#runs .badge")).to_have_text("Stopped")
+
+
+@pytest.mark.parametrize("phase", ["Stopped", "SubjectNotReady"])
+def test_problems_first_puts_failures_before_other_outcomes(page: Page, console: Console, phase: str) -> None:
+    cluster = console.clusters["east"]
+    name = "payments-20261127t0800z"
+    status = cluster.find("Backup", "shop", name)["status"]
+    cluster.update("Backup", "shop", name, {"status": {**status, "phase": phase}})
+    page.goto("/runs?cluster=east&sort=problems")
+    names = runs(page)
+    assert names.index("payments-20261127t1100z") < names.index(name)

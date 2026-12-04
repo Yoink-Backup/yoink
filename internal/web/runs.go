@@ -53,7 +53,7 @@ type runFilter struct {
 // runChoices are the values each filter knows, in the order its select offers them.
 var runChoices = map[string][][2]string{
 	"kind":    {{"", "Every kind"}, {statusview.RunBackup, "Backup"}, {statusview.RunTest, "Restore test"}, {statusview.RunRestore, "Restore"}},
-	"outcome": {{"", "Any outcome"}, {statusview.OutcomeRunning, "Running"}, {statusview.OutcomeFailed, "Failed"}, {statusview.OutcomeSucceeded, "Succeeded"}, {statusview.OutcomeWaiting, "Waiting"}, {statusview.OutcomeSubjectNotReady, "Subject not ready"}},
+	"outcome": {{"", "Any outcome"}, {statusview.OutcomeRunning, "Running"}, {statusview.OutcomeFailed, "Failed"}, {statusview.OutcomeSucceeded, "Succeeded"}, {statusview.OutcomeWaiting, "Waiting"}, {statusview.OutcomeSubjectNotReady, "Subject not ready"}, {statusview.OutcomeStopped, "Stopped"}},
 	"by":      {{"", "Anything"}, {"schedule", "The schedule, a tier rule or a change test"}, {"person", "A person"}},
 	"sort":    {{"", "Newest first"}, {"oldest", "Oldest first"}, {"problems", "Problems first"}},
 }
@@ -101,9 +101,13 @@ func (f runFilter) matches(r statusview.Run) bool {
 		(f.From == "" || day >= f.From) && (f.To == "" || day <= f.To)
 }
 
-// runRank orders problems first: failed, running, waiting, then succeeded.
+// runRank puts failures and missed backups ahead of active, waiting and finished runs.
 func runRank(r statusview.Run) int {
-	return slices.Index([]string{statusview.OutcomeFailed, statusview.OutcomeRunning, statusview.OutcomeWaiting, statusview.OutcomeSucceeded}, r.Outcome)
+	order := []string{statusview.OutcomeFailed, statusview.OutcomeSubjectNotReady, statusview.OutcomeRunning, statusview.OutcomeWaiting, statusview.OutcomeStopped, statusview.OutcomeSucceeded}
+	if rank := slices.Index(order, r.Outcome); rank >= 0 {
+		return rank
+	}
+	return len(order)
 }
 
 // RunList is the Runs list: the runs of every available cluster in scope that match the filters, in the chosen order.
