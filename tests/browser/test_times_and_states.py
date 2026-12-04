@@ -163,12 +163,16 @@ def test_restore_history_exposes_full_point_ids_on_demand(page: Page, console: C
     expect(toggle).to_be_hidden()
     cluster = console.clusters["east"]
     status = cluster.find("DataSet", "shop", "orders")["status"]
-    digest = "sha256:" + "ef" * 32
+    sealed = cluster.find("Backup", "shop", "orders-20261127t1100z")["status"]["point"]
+    digest = sealed["id"]
+    cluster.remove("Restore", "shop", status["restores"][-1]["restore"])
     restores = [*status["restores"][:-1], {**status["restores"][-1], "point": digest}]
     cluster.update("DataSet", "shop", "orders", {"status": {**status, "restores": restores}})
     page.reload()
     point = history.locator("tbody tr").first.locator("td[data-label=Point] code")
-    expect(point).to_have_text("sha256:efefefefefef", use_inner_text=True)
+    link = point.get_by_role("link")
+    expect(link).to_have_attribute("href", f"{url}/points/{sealed['run']}")
+    expect(point).to_have_text(digest[:19], use_inner_text=True)
     toggle.focus()
     page.keyboard.press("Space")
     expect(point).to_have_text(digest, use_inner_text=True)

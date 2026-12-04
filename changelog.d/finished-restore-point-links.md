@@ -1,0 +1,1 @@
+- The console links a finished restore’s point ID to its recovery point when the data set still has a visible backup for it.

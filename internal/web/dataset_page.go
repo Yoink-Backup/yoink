@@ -54,6 +54,8 @@ type dataSetPage struct {
 	// Runs are the data set's runs, newest first; RunsNotice says why part of them could not be read.
 	Runs       []runView
 	RunsNotice string
+	// PointHrefs maps the visible backups' sealed point IDs to their detail pages.
+	PointHrefs map[string]string
 	// EventsNote says why no Events are shown.
 	EventsNote string
 	// Points are the data set's recovery points, newest first, which the Recovery points tab and the restore forms
@@ -354,8 +356,12 @@ func dataSetPageOf(ctx context.Context, s Status, here place, name, tab string, 
 	}
 	slices.SortStableFunc(v.Runs, func(a, b runView) int { return cmp.Or(b.When().Compare(a.When().Time), cmp.Compare(a.Name, b.Name)) })
 	v.Record.RunHrefs = make(map[string]string, len(v.Runs))
+	v.PointHrefs = make(map[string]string)
 	for _, r := range v.Runs {
 		v.Record.RunHrefs[r.Name] = r.Href()
+		if href := r.PointHref(); href != "" && r.Point.ID != "" && v.PointHrefs[r.Point.ID] == "" {
+			v.PointHrefs[r.Point.ID] = href
+		}
 	}
 	v.RunsNotice = index.Notice
 	v.EventsNote = s.EventsNote
