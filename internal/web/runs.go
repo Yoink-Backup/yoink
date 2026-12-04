@@ -133,6 +133,37 @@ func (v fleetView) RunList() []runView {
 	return all
 }
 
+// RunFilterLabels describes the applied restrictions and order when the filter controls are collapsed.
+func (v fleetView) RunFilterLabels() []string {
+	var labels []string
+	addChoice := func(key, value string) {
+		if value == "" {
+			return
+		}
+		for _, choice := range runChoices[key] {
+			if choice[0] == value {
+				labels = append(labels, choice[1])
+				return
+			}
+		}
+	}
+	f := v.RunFilter
+	if v.DataSet != "" {
+		labels = append(labels, "Data set: "+v.DataSet)
+	}
+	addChoice("kind", f.Kind)
+	addChoice("outcome", f.Outcome)
+	addChoice("by", f.By)
+	if f.From != "" {
+		labels = append(labels, "From "+f.From+" UTC")
+	}
+	if f.To != "" {
+		labels = append(labels, "To "+f.To+" UTC")
+	}
+	addChoice("sort", f.Sort)
+	return labels
+}
+
 // RunsWithoutDataSet links to the current run list with just the data set restriction removed.
 func (v fleetView) RunsWithoutDataSet() string {
 	filters := maps.Clone(v.Query)

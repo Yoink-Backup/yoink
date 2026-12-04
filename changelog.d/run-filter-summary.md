@@ -1,0 +1,1 @@
+- On phones, collapsing Filter runs keeps the applied filters and sort order visible beside the control.
