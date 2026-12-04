@@ -1,0 +1,1 @@
+- Screen reader table navigation identifies recovery point tables by data set, namespace and cluster.
