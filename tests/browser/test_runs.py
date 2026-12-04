@@ -223,6 +223,8 @@ def test_a_change_patches_the_run_in_place_and_keeps_a_step_the_person_opened(pa
     first = page.locator("#step-1")
     first.locator("summary").click()
     expect(first).to_have_attribute("open", "")
+    current = page.locator(".banner.run h2 a")
+    expect(current).to_have_attribute("href", "#step-2")
     restore = console.clusters["east"].find("Restore", "idp", "postgresql-beside-20261127")
     steps = restore["status"]["steps"]
     steps[1] = {**steps[1], "state": "Succeeded", "finished": steps[1]["started"]}
@@ -234,6 +236,9 @@ def test_a_change_patches_the_run_in_place_and_keeps_a_step_the_person_opened(pa
     expect(page.locator("#step-3")).to_have_attribute("open", "")
     expect(first).to_have_attribute("open", "")
     expect(page).to_have_title(re.compile(r"^Running · step 3"))
+    expect(current).to_have_attribute("href", "#step-3")
+    current.click()
+    expect(page.locator("#step-3 summary")).to_be_in_viewport()
 
 
 def test_a_namespace_only_operator_reads_the_runs_of_their_namespace(browser: Browser, console: Console) -> None:
@@ -768,3 +773,20 @@ def test_failed_run_keeps_guidance_in_view_before_the_full_diagnostic(page: Page
     expect(message).to_contain_text("password authentication failed")
     guidance.get_by_role("link", name="Step 1").click()
     expect(page).to_have_url(re.compile(r"#step-1$"))
+
+
+def test_running_backup_previews_a_long_platform_message(phone: Page, console: Console) -> None:
+    cluster = console.clusters["east"]
+    name = "relay-backup-29929558"
+    status = cluster.find("Backup", "relay-engine", name)["status"]
+    message = "Waiting for capture storage.\nThe volume claim is pending."
+    cluster.update("Backup", "relay-engine", name, {"status": {**status, "message": message}})
+    phone.goto(f"/clusters/east/namespaces/relay-engine/runs/{name}")
+    banner = phone.locator(".banner.run")
+    summary = banner.locator("summary")
+    expect(summary).to_have_text("Waiting for capture storage.…", use_inner_text=True)
+    full = banner.locator("pre")
+    expect(full).to_be_hidden()
+    summary.focus()
+    phone.keyboard.press("Enter")
+    expect(full).to_have_text(message, use_inner_text=True)
