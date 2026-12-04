@@ -21,9 +21,13 @@
 {{range $p := .}}<tr class="record-row"><th scope="row"><a href="{{$p.Href}}">{{$p.Label}}</a></th>
 <td data-label="Captured">{{$p.Captured}}</td>
 <td data-label="Stored">{{$p.Stored}}{{if $p.StoredPartial}}<small class="reason">without the copies not measured</small>{{end}}</td>
-<td data-label="Copies"><ul class="copies">{{range $p.Copies}}<li>{{.Site}} {{template "status" (pill .Tone .State)}}{{if .Unplanned}} {{template "status" (pill "warn" "Unplanned")}}{{end}} <small class="reason">{{if eq .State "Missing"}}the plan's copy is not there{{else}}{{with .LockedUntil}}locked until {{.UTC.Format "2 Jan 2006"}}{{else}}lock not read{{end}}{{end}}</small>{{with .Stored}}<small class="reason">{{.}} stored</small>{{end}}</li>{{else}}<li class="muted">No copy found</li>{{end}}</ul></td>
+<td data-label="Copies">{{template "point-copy-list" $p.Copies}}</td>
 <td data-label="Made by">{{with $p.Spec.MadeBy}}<a href="{{$p.MadeByHref}}">{{.Name}}</a>{{else}}<span class="muted">Not recorded</span>{{end}}</td></tr>{{end}}
 </tbody></table></div>{{end}}
+
+{{define "point-copy-list"}}<ul class="copies">{{if .ShareListDetails}}<li>{{range $i, $c := .}}{{if $i}}, {{end}}{{$c.Site}}{{end}} {{template "status" (pill "ok" (printf "%d complete copies" (len .)))}}
+{{with index . 0}}<small class="reason">locked until {{.LockedUntil.UTC.Format "2 Jan 2006"}}</small><small class="reason">{{.Stored}} stored per copy</small>{{end}}</li>
+{{else}}{{range .}}<li>{{.Site}} {{template "status" (pill .Tone .State)}}{{if .Unplanned}} {{template "status" (pill "warn" "Unplanned")}}{{end}} <small class="reason">{{if eq .State "Missing"}}the plan's copy is not there{{else}}{{with .LockedUntil}}locked until {{.UTC.Format "2 Jan 2006"}}{{else}}lock not read{{end}}{{end}}</small>{{with .Stored}}<small class="reason">{{.}} stored</small>{{end}}</li>{{else}}<li class="muted">No copy found</li>{{end}}{{end}}</ul>{{end}}
 
 {{/* A point's page: what it holds, where its copies lie and until when, how it was made, and its restores. */}}
 {{define "point"}}{{$p := .Point}}<!doctype html><html lang="en"><head>{{template "head" .Title}}</head><body>

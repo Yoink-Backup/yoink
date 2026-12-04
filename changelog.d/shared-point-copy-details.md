@@ -1,0 +1,1 @@
+- Recovery point lists show the site names together when complete copies share a lock and displayed size, keeping differing copies and warnings visible per site.
