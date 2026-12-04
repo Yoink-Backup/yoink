@@ -88,3 +88,6 @@
 {{define "dataset-points"}}<section id="points" aria-label="Recovery points of {{.Record.Name}}">{{with .PointsNote}}<p class="banner warn">{{.}}</p>
 {{else}}{{if .Points}}{{template "point-table" .PointsShown}}{{template "show-more" .PointsMore}}<p class="note">The repositories keep each point until its retention ends, also after its Backup is gone.</p>
 {{else}}<p class="empty-state">The repositories hold no point of this data set yet.</p>{{end}}{{end}}</section>{{end}}
+
+{{define "point-id-toggle"}}<label class="table-toggle point-id-toggle"><input type="checkbox" aria-controls="{{.}}"> Show full point IDs</label>{{end}}
+{{define "point-id"}}{{$short := shortID .}}{{$short}}{{if ne $short .}}<span class="id-suffix">{{slice . (len $short)}}</span>{{end}}{{end}}

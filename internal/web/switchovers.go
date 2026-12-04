@@ -209,12 +209,12 @@ func (s switchoverView) Failures() []switchoverStep {
 
 // takenPoint is a recorded point and either its current link or the reason it is unlinked.
 type takenPoint struct {
-	DataSet, ID, Short, Href, Notice string
+	DataSet, ID, Href, Notice string
 }
 
 func (s switchoverView) lookupPoint(ctx context.Context, client dynamic.Interface, dataSet string) takenPoint {
 	id := s.Spec.Points[dataSet]
-	point := takenPoint{DataSet: dataSet, ID: id, Short: shortID(id)}
+	point := takenPoint{DataSet: dataSet, ID: id}
 	namespace, name, ok := strings.Cut(dataSet, "/")
 	if !ok || namespace == "" || name == "" || id == "" {
 		point.Notice = "The record lacks a data set or point ID for this lookup."
@@ -233,15 +233,6 @@ func (s switchoverView) lookupPoint(ctx context.Context, client dynamic.Interfac
 	}
 	point.Notice = "no longer listed in this cluster"
 	return point
-}
-
-// shortID is a point ID as people compare it: its algorithm and the first 12 digits of its digest.
-func shortID(id string) string {
-	algorithm, digest, ok := strings.Cut(id, ":")
-	if !ok || len(digest) <= 12 {
-		return id
-	}
-	return algorithm + ":" + digest[:12]
 }
 
 // Terminal is the kubectl command that shows the record.

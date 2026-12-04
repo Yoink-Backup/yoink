@@ -152,3 +152,26 @@ def test_a_phones_scope_bar_is_one_row(browser: Browser, console: Console) -> No
     assert box
     assert box["x"] + box["width"] <= 390
     context.close()
+
+
+def test_restore_history_exposes_full_point_ids_on_demand(page: Page, console: Console) -> None:
+    page.set_viewport_size({"width": 390, "height": 844})
+    url = "/clusters/east/namespaces/shop/datasets/orders"
+    page.goto(url)
+    history = page.locator("#finished-restores")
+    toggle = history.get_by_role("checkbox", name="Show full point IDs")
+    expect(toggle).to_be_hidden()
+    cluster = console.clusters["east"]
+    status = cluster.find("DataSet", "shop", "orders")["status"]
+    digest = "sha256:" + "ef" * 32
+    restores = [*status["restores"][:-1], {**status["restores"][-1], "point": digest}]
+    cluster.update("DataSet", "shop", "orders", {"status": {**status, "restores": restores}})
+    page.reload()
+    point = history.locator("tbody tr").first.locator("td[data-label=Point] code")
+    expect(point).to_have_text("sha256:efefefefefef", use_inner_text=True)
+    toggle.focus()
+    page.keyboard.press("Space")
+    expect(point).to_have_text(digest, use_inner_text=True)
+    toggle.uncheck()
+    page.emulate_media(media="print")
+    expect(point).to_have_text(digest, use_inner_text=True)

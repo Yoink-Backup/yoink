@@ -44,9 +44,9 @@
 <dt>Ended</dt><dd>{{with .Spec.Ended}}{{template "when" .}}{{else}}Not recorded{{end}}</dd>
 </dl></section>
 <section class="card" id="points" aria-labelledby="points-title"><h2 id="points-title">Points it took</h2>
-{{with .TakenPoints}}<label class="table-toggle"><input type="checkbox" aria-controls="taken-points"> Show full point IDs</label>
+{{with .TakenPoints}}{{template "point-id-toggle" "taken-points"}}
 <div class="table-wrap"><table id="taken-points" class="records"><thead><tr><th scope="col">Data set</th><th scope="col">Point</th></tr></thead><tbody>
-{{range .}}<tr class="record-row"><th scope="row"><code>{{.DataSet}}</code></th><td data-label="Point">{{if .Href}}<a href="{{.Href}}" title="{{.ID}}">{{template "taken-point-id" .}}</a>{{else}}{{template "taken-point-id" .}}<small class="reason">{{.Notice}}</small>{{end}}</td></tr>{{end}}
+{{range .}}<tr class="record-row"><th scope="row"><code>{{.DataSet}}</code></th><td data-label="Point">{{if .Href}}<a href="{{.Href}}" title="{{.ID}}"><code>{{template "point-id" .ID}}</code></a>{{else}}<code title="{{.ID}}">{{template "point-id" .ID}}</code><small class="reason">{{.Notice}}</small>{{end}}</td></tr>{{end}}
 </tbody></table></div>{{else}}<p class="gap">The run recorded no point.</p>{{end}}</section>
 </div>
 <section id="phases" aria-labelledby="phases-title"><h2 id="phases-title">Phases and steps</h2>
@@ -69,5 +69,3 @@
 <details class="card" data-key="terminal"><summary>The same from a terminal</summary><pre class="terminal">{{.Terminal}}</pre></details>
 {{else}}<div class="heading"><h1>{{.Name}}</h1></div><div class="banner off"><h2>{{.Heading}}</h2><p>{{.Missing}}</p><p><a href="{{.List}}">The switchovers of {{.Cluster}}</a></p></div>{{end}}
 </main></body></html>{{end}}
-
-{{define "taken-point-id"}}<code{{if not .Href}} title="{{.ID}}"{{end}}>{{.Short}}{{if ne .Short .ID}}<span class="id-suffix">{{slice .ID (len .Short)}}</span>{{end}}</code>{{end}}
