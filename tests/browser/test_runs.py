@@ -730,3 +730,21 @@ def test_collapsed_run_filters_describe_the_applied_selection(phone: Page) -> No
     phone.get_by_role("link", name="Show every run").click()
     toggle.click()
     expect(toggle).to_have_accessible_name("Filter runs · Oldest first")
+
+
+def test_phone_event_message_uses_the_card_width_and_long_reason_wraps(phone: Page, console: Console) -> None:
+    reason = "RecoveryPointManifestVerificationFailedAfterRetry"
+    console.clusters["east"].update("Event", "shop", "payments-1100.3", {"reason": reason})
+    phone.goto(FAILED_BACKUP)
+    row = phone.locator("#events tr").filter(has_text=reason)
+    code = row.locator("td[data-label=Reason]")
+    assert code.evaluate("cell => cell.scrollWidth <= cell.clientWidth")
+    preview = row.locator("td[data-label=Message] summary")
+    preview_box = preview.bounding_box()
+    heading_box = row.get_by_role("rowheader").bounding_box()
+    assert preview_box is not None
+    assert heading_box is not None
+    assert preview_box["width"] >= heading_box["width"] - 1
+    preview.click()
+    expect(row.locator("pre")).to_be_visible()
+    assert phone.locator("#events .table-wrap").evaluate("box => box.scrollWidth <= box.clientWidth")
