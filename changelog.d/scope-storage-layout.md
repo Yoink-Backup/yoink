@@ -1,0 +1,1 @@
+- On wide screens, the data sets list places storage quotas beside the location and repository breakdown so both can be read together.

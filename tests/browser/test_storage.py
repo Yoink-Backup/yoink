@@ -238,3 +238,21 @@ def test_storage_usage_and_quotas_share_wide_screens(page: Page, width: int) -> 
     else:
         assert quotas["y"] >= sites["y"] + sites["height"]
     assert fits(page)
+
+
+@pytest.mark.parametrize("width", [390, 1280, 1920, 3440])
+def test_namespace_storage_breakdown_layout(page: Page, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto("/datasets?cluster=east&namespace=shop")
+    summary = page.locator("details.storage-summary")
+    summary.get_by_text("Storage by location and repository", exact=True).click()
+    quotas = summary.locator(".quotas").bounding_box()
+    places = summary.locator("table.storage-places").bounding_box()
+    assert quotas is not None
+    assert places is not None
+    if width >= 1920:
+        assert places["x"] >= quotas["x"] + quotas["width"]
+        assert places["y"] < quotas["y"] + quotas["height"]
+    else:
+        assert places["y"] >= quotas["y"] + quotas["height"]
+    assert fits(page)
