@@ -602,3 +602,20 @@ def test_problems_first_puts_failures_before_other_outcomes(page: Page, console:
     page.goto("/runs?cluster=east&sort=problems")
     names = runs(page)
     assert names.index("payments-20261127t1100z") < names.index(name)
+
+
+def test_reversed_run_dates_explain_how_to_correct_the_range(page: Page) -> None:
+    page.goto("/runs?cluster=east&kind=backup&from=2099-01-01&to=2000-01-01")
+    start = page.get_by_label("From (UTC)", exact=True)
+    end = page.get_by_label("To (UTC)", exact=True)
+    explanation = "Choose a From date on or before the To date."
+    expect(page.get_by_text(explanation, exact=True)).to_be_visible()
+    for field in (start, end):
+        expect(field).to_have_accessible_description(explanation)
+        expect(field).to_have_attribute("aria-invalid", "true")
+    expect(page.locator("main")).not_to_contain_text("No run matches the filters")
+    start.fill("2000-01-01")
+    start.press("Tab")
+    expect(page.get_by_text(explanation, exact=True)).to_have_count(0)
+    expect(page.locator(".empty-state")).to_contain_text("No run matches the filters")
+    assert query(page) == {"cluster": ["east"], "kind": ["backup"], "from": ["2000-01-01"], "to": ["2000-01-01"]}
