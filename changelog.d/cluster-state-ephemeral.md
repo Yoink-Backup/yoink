@@ -1,0 +1,1 @@
+- Cluster-state restore policies can classify transient registrations in historical points as `ephemeral`. Fresh and adopt restores omit them by default and report the skipped count.

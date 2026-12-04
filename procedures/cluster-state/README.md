@@ -77,6 +77,11 @@ a restore under them: each class's objects counted per resource, and every objec
 | `derived` | A controller of the cluster makes it again from another object, such as an issued certificate's Secret |
 | `identity` | Is the cluster's own identity towards others, such as its mesh settings or a provider credential |
 | `carried` | Exists only in the cluster and nothing makes it again, such as a key an app generated |
+| `ephemeral` | Records transient source-cluster state, such as a membership heartbeat that the application writes again on startup |
+
+A policy can classify transient records already present in an older point as `ephemeral`. Fresh and adopt restores
+omit that class by default and count it in the restore report. A mode can explicitly include it in its restore list.
+Capture exclusions still control which objects are written to new points.
 
 An object takes the class of the first rule that matches, in document order. One that no rule matches is unmatched:
 `--unmatched fail` stops restore and reconcile before either writes anything and reports the unmatched objects.

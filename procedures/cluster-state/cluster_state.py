@@ -616,7 +616,8 @@ def mark_covered(items: list[Item]) -> None:
 # ---- policy ----
 
 POLICY_FORMAT = "cluster-state-policy/v1"
-CLASSES = ("binding", "declared", "derived", "identity", "carried")
+DEFAULT_ADOPT_CLASSES = ("binding", "declared", "derived", "identity", "carried")
+CLASSES = (*DEFAULT_ADOPT_CLASSES, "ephemeral")
 UNMATCHED = "unmatched"
 MODES = ("fresh", "adopt")
 # the annotation that records, on the object itself, what an adopt restore or a freeze changed and the values before
@@ -1258,7 +1259,7 @@ class Policy:
 
     def restore(self, mode: str) -> set[str]:
         chosen = self.modes[mode]["restore"]
-        return set(CLASSES) if chosen is None and mode == "adopt" else set(chosen or ())
+        return set(DEFAULT_ADOPT_CLASSES) if chosen is None and mode == "adopt" else set(chosen or ())
 
     def pauses(self, mode: str) -> list[Pause]:
         return list(self.modes[mode]["pause"])
