@@ -1,0 +1,1 @@
+- Action forms keep granted permissions under an expandable confirmation and show denial and blocking reasons immediately.
