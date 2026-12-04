@@ -73,7 +73,7 @@
   // the filters work with scripts only, so they show only then
   for (const box of document.querySelectorAll("#record-filter, .list-filters")) box.hidden = false;
 
-  const records = list => Array.from(list.children).filter(child => child.matches("[data-record]"));
+  const records = list => Array.from(list.children).filter(child => child.matches("[data-record]:not(.gone)"));
   // a record's identity across live updates: its list, cluster, id, UID and subject, as the same namespace/name can be a
   // data set and a restore, or a data set in two clusters
   const key = record => [record.parentElement?.dataset.records, record.dataset.cluster || "", record.id, record.dataset.uid || "", record.dataset.subject].join("\n");
