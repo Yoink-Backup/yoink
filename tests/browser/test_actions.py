@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlsplit
 
+import pytest
 from conftest import BACKUP_OPERATOR, OPERATOR, RUN_CREATOR, STORE_UPDATER, open_context, submitting
 from playwright.sync_api import Browser, Page, expect
 
@@ -343,3 +344,26 @@ def test_phone_restore_picker_shows_the_selected_points_test_result(phone: Page,
     for option, result in ((untested, "no restore test on record"), (tested, "restore test passed")):
         point.select_option(label=option.first.inner_text())
         expect(hint).to_contain_text(result, use_inner_text=True)
+
+
+@pytest.mark.parametrize("width", [390, 3440])
+def test_restore_form_and_expanded_commands_share_wide_screens(page: Page, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto(PAYMENTS + "?do=test")
+    form = page.get_by_role("dialog")
+    point = form.get_by_role("combobox", name="Recovery point")
+    disclosure = form.locator(".equivalent")
+    disclosure.locator("summary").click()
+    field = point.bounding_box()
+    commands = disclosure.bounding_box()
+    assert field is not None
+    assert commands is not None
+    if width == 3440:
+        assert commands["x"] >= field["x"] + field["width"]
+        assert commands["y"] <= field["y"] < commands["y"] + commands["height"]
+    else:
+        assert commands["y"] >= field["y"] + field["height"]
+    assert form.evaluate("dialog => dialog.scrollWidth <= dialog.clientWidth")
+    expect(form.get_by_role("link", name="Cancel")).to_be_in_viewport()
+    disclosure.locator("summary").click()
+    expect(disclosure.locator("pre").first).to_be_hidden()

@@ -1,0 +1,1 @@
+- On wide screens, opening an action’s terminal and MCP examples shows them beside its fields so operators can compare the selected recovery point and commands.
