@@ -671,3 +671,15 @@ def test_clear_run_filters_keeps_scope_and_order(phone: Page, filters: str) -> N
     expect(phone.locator("#runs tbody tr").first).to_be_visible()
     phone.go_back()
     expect(reset).to_be_visible()
+
+
+def test_recurring_event_uses_its_latest_occurrence_and_count(page: Page, console: Console) -> None:
+    cluster = console.clusters["east"]
+    now = datetime.now(UTC)
+    latest = now.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    cluster.update("Event", "shop", "payments-1100.1", {"series": {"count": 37, "lastObservedTime": latest}})
+    page.goto(FAILED_BACKUP)
+    row = page.locator("#events tbody tr").first
+    expect(row).to_contain_text("BackupStarted")
+    expect(row.get_by_role("rowheader")).to_contain_text("37 times")
+    expect(row.locator("time")).to_have_attribute("datetime", now.strftime("%Y-%m-%dT%H:%M:%SZ"))
