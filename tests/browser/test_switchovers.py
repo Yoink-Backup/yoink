@@ -221,3 +221,25 @@ def test_long_switchover_route_fits_the_phone_card(phone: Page, console: Console
     assert route.evaluate("cell => cell.scrollWidth <= cell.clientWidth")
     table = phone.locator(".table-wrap", has=route)
     assert table.evaluate("box => box.scrollWidth <= box.clientWidth")
+
+
+def test_switchover_row_keeps_the_first_failure_and_groups_the_rest(phone: Page, console: Console) -> None:
+    steps = [{"name": name, "state": "Failed", "error": f"{name} unavailable"} for name in ("catalog", "orders", "payments")]
+    console.clusters["east"].add(
+        {
+            "apiVersion": "backup.yoink-backup.org/v1alpha2",
+            "kind": "Switchover",
+            "metadata": {"name": "failed-steps"},
+            "spec": {"outcome": "RolledBack", "phases": [{"name": "restore", "state": "Failed", "steps": steps}]},
+        }
+    )
+    phone.goto("/switchovers?cluster=east")
+    outcome = phone.get_by_role("row", name=re.compile("failed-steps")).locator('td[data-label="Outcome"]')
+    expect(outcome.get_by_role("link", name="restore · catalog")).to_be_visible()
+    expect(outcome.get_by_text("restore · payments", exact=True)).to_be_hidden()
+    toggle = outcome.get_by_text("2 more failed steps", exact=True)
+    toggle.focus()
+    phone.keyboard.press("Enter")
+    expect(outcome.get_by_role("link", name="restore · orders")).to_be_visible()
+    outcome.get_by_role("link", name="restore · payments").click()
+    expect(phone.locator('[id="step-restore.payments"] pre')).to_have_text("payments unavailable")
