@@ -534,7 +534,7 @@ func (v fleetView) PointGroups(exist bool) []pointGroup {
 				indices[key] = i
 				groups = append(groups, pointGroup{
 					Cluster: p.Cluster, Namespace: p.Namespace, Name: p.Spec.DataSet.Name,
-					Href: p.SetHref(), ScopeLabel: v.pointScopeLabel(p),
+					Href: p.SetHref(), ScopeLabel: v.LocationLabel(p.Cluster, p.Namespace),
 				})
 			}
 			g := &groups[i]
@@ -552,18 +552,6 @@ func (v fleetView) PointGroups(exist bool) []pointGroup {
 		return cmp.Or(cmp.Compare(a.Cluster, b.Cluster), cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name))
 	})
 	return groups
-}
-
-// pointScopeLabel names the parts of a group's location not already selected in the scope bar.
-func (v fleetView) pointScopeLabel(p *pointView) string {
-	var labels []string
-	if p.Namespace != v.Namespace {
-		labels = append(labels, p.Namespace)
-	}
-	if p.Cluster != v.Selected {
-		labels = append(labels, p.Cluster)
-	}
-	return strings.Join(labels, " · ")
 }
 
 // PointCount says how many points the list shows.

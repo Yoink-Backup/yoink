@@ -32,6 +32,20 @@ def query(page: Page) -> dict[str, list[str]]:
     return parse_qs(urlsplit(page.url).query)
 
 
+@pytest.mark.parametrize(
+    ("query", "location"),
+    [("", "shop · east"), ("?cluster=east", "shop"), ("?cluster=east&namespace=shop", "")],
+)
+def test_run_rows_show_only_the_unselected_location(page: Page, query: str, location: str) -> None:
+    page.goto("/runs" + query)
+    row = page.locator("#runs tr", has=page.locator(f'a[href="{FAILED_BACKUP}"]'))
+    cell = row.locator("td[data-label='Data set']")
+    expect(cell.get_by_role("link", name="payments")).to_have_attribute(
+        "href", "/clusters/east/namespaces/shop/datasets/payments"
+    )
+    expect(cell.locator("small")).to_have_text([location] if location else [])
+
+
 def test_the_runs_list_every_kind_with_its_outcome_and_why(page: Page) -> None:
     page.goto("/runs?cluster=east")
     names = runs(page)

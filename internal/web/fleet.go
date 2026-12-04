@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -47,6 +48,18 @@ type fleetView struct {
 	View      string        `json:"-"`
 	Namespace string        `json:"namespace,omitempty"`
 	Results   []fleetResult `json:"clusters"`
+}
+
+// LocationLabel names the parts of a record's location not already selected in the scope bar.
+func (v fleetView) LocationLabel(cluster, namespace string) string {
+	var labels []string
+	if namespace != v.Namespace {
+		labels = append(labels, namespace)
+	}
+	if cluster != v.Selected {
+		labels = append(labels, cluster)
+	}
+	return strings.Join(labels, " · ")
 }
 
 // LoadFleet reads the platform-owned JSON inventory and builds the console routes.

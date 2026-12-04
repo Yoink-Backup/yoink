@@ -1,0 +1,1 @@
+- The Runs list shows the data set link on every named run and only repeats location details that the scope bar leaves open.
