@@ -381,8 +381,8 @@ ul.copies { list-style: none; margin: 0; padding: 0; display: grid; gap: .25rem;
 .diagnostic-message { margin: 0; border: 0; padding: 0; }
 .diagnostic-message:not([open]) summary span:last-child, .diagnostic-message[open] summary span:first-child { display: none; }
 @media print {
-  #files details::details-content, .diagnostic-message::details-content { content-visibility: visible; }
-  #files summary, .diagnostic-message summary, .table-toggle { display: none; }
+  #files details::details-content, .diagnostic-message::details-content, .more-failures::details-content { content-visibility: visible; }
+  #files summary, .diagnostic-message summary, .more-failures summary, .table-toggle { display: none; }
 }
 code.wrap, #taken-points code { overflow-wrap: anywhere; }
 
