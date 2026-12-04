@@ -1,0 +1,1 @@
+- A missing planned copy now has a single explanation in the recovery point table, alongside its site, failure domain and copy name.

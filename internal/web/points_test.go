@@ -1,6 +1,7 @@
 package web
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/Yoink-Backup/yoink/internal/archive"
@@ -81,5 +82,21 @@ func TestAPointsCopiesFollowThePlanOfItsTier(t *testing.T) {
 		if c.Unplanned || c.State == "Missing" {
 			t.Errorf("without the plan %+v", c)
 		}
+	}
+}
+
+func TestMissingCopyHasOneExplanationInItsRow(t *testing.T) {
+	p := pointView{Planned: []placement.PlannedCopy{{Name: "remote", Site: "region-b", FailureDomain: "domain-2"}}}
+	var out strings.Builder
+	if err := pages(place{}).ExecuteTemplate(&out, "point", pointPage{Point: p}); err != nil {
+		t.Fatal(err)
+	}
+	_, tail, ok := strings.Cut(out.String(), `<th scope="row">region-b`)
+	row, _, _ := strings.Cut(tail, "</tr>")
+	if !ok || !strings.Contains(row, "domain-2") || !strings.Contains(row, "remote") || !strings.Contains(row, ">Missing<") {
+		t.Fatalf("missing copy lost its identity or state: %s", row)
+	}
+	if strings.Count(row, "<td ") != 2 || !strings.Contains(row, `colspan="5"`) || !strings.Contains(row, "none is there") {
+		t.Fatalf("expected just the planned copy and its absence explanation: %s", row)
 	}
 }
