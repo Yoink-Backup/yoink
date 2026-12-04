@@ -1,0 +1,1 @@
+- Opening the navigation drawer focuses the current section and brings its link into view on short screens.
