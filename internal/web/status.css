@@ -490,6 +490,11 @@ button[value="test"], button[value="request-point-beside"] { background: var(--s
 .equivalent h3 { font-size: .8125rem; margin: .6rem 0 .25rem; color: var(--muted); }
 
 .action-form .terminal { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (min-width: 90rem) {
+  .action-form:modal:has(.equivalent[open]) { width: min(94vw, 96rem); }
+  .action-form:modal > form:has(.equivalent[open]) { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-items: start; column-gap: 1.5rem; }
+  .action-form .form-foot { grid-column: 1 / -1; }
+}
 /* the form's buttons stay in reach below a long form */
 .stack > .form-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; position: sticky; bottom: 0; background: var(--surface); border-top: 1px solid var(--line); margin: 0 -1.25rem; padding: .75rem 1.25rem; }
 .action-form[open]:not(:modal) { padding-bottom: 0; }
