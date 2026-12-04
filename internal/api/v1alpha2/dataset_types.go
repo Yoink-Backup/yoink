@@ -489,6 +489,10 @@ type DataSetExternal struct {
 	// +kubebuilder:validation:Minimum=0
 	// +optional
 	RemovedEarly int64 `json:"removedEarly,omitempty"`
+	// When a listing last detected an increase in the early removal count.
+	// +kubebuilder:validation:Format=date-time
+	// +optional
+	LastRemovedEarly string `json:"lastRemovedEarly,omitempty"`
 	// What the points belong to at their maker's.
 	// +optional
 	Resource *DataSetExternalResource `json:"resource,omitempty"`

@@ -931,6 +931,10 @@ func (l *Lister) apply(ctx context.Context, policy *unstructured.Unstructured, l
 		s := summaries[id]
 		now := externalStatus{LastListed: stamp(at), Newest: stamp(s.Newest), NewestPoint: s.NewestID, Oldest: stamp(s.Oldest), Points: int64(s.Points), StoredBytes: s.StoredBytes,
 			RemovedEarly: max(before.RemovedEarly, totals[removalKey(ds)]), Resource: &externalResource{ID: id, Location: s.Location}}
+		now.LastRemovedEarly = before.LastRemovedEarly
+		if now.RemovedEarly > before.RemovedEarly {
+			now.LastRemovedEarly = stamp(at)
+		}
 		if sch := s.Schedule; sch != nil {
 			now.Schedule = &externalSchedule{Disabled: sch.Disabled, Every: cadence(sch.Every), Retention: cadence(sch.Retention)}
 		}

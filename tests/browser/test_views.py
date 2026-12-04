@@ -4,6 +4,7 @@ fleet console and on a cluster's page, in the same scope, with links from before
 from __future__ import annotations
 
 import re
+from copy import deepcopy
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlsplit
 
@@ -21,7 +22,19 @@ INFRA_ATTENTION = [
     "shop/payments",
     "wiki/postgresql",
 ]
-INFRA_RESTORES_ATTENTION = ["wiki/postgresql-drill-20261126"]
+
+
+def add_independent_failed_drill(console: Console) -> None:
+    cluster = console.clusters["east"]
+    run = deepcopy(
+        next(
+            obj for obj in cluster.objects if obj["kind"] == "Restore" and obj["metadata"]["name"] == "postgresql-drill-20261126"
+        )
+    )
+    run["metadata"]["name"] = "manual-drill"
+    run["metadata"].pop("uid")
+    run["spec"].pop("schedule")
+    cluster.add(run)
 
 
 def attention(page: Page, kind: str) -> list[str]:
@@ -63,7 +76,7 @@ def test_the_overview_lists_only_the_data_sets_and_restores_that_need_attention(
     expect(page.get_by_role("region", name="Health")).to_be_visible()
     expect(page.get_by_role("region", name="Live activity")).to_be_visible()
     assert attention(page, "datasets") == INFRA_ATTENTION
-    assert attention(page, "restores") == INFRA_RESTORES_ATTENTION
+    assert attention(page, "restores") == []
     expect(page.locator("table")).to_have_count(0)
 
 
@@ -101,10 +114,11 @@ def test_wide_overview_gives_the_populated_panel_more_room(page: Page, width: in
     assert populated_panel["width"] > 2 * empty_panel["width"]
 
 
-def test_an_attention_item_opens_its_record(page: Page) -> None:
+def test_an_attention_item_opens_its_record(page: Page, console: Console) -> None:
+    add_independent_failed_drill(console)
     page.goto("/?cluster=east&namespace=wiki")
-    page.locator('#attention [data-subject="wiki/postgresql-drill-20261126"]').get_by_role("link").click()
-    expect(page).to_have_url(re.compile(r"/clusters/east/namespaces/wiki/runs/postgresql-drill-20261126$"))
+    page.locator('#attention [data-subject="wiki/manual-drill"]').get_by_role("link").click()
+    expect(page).to_have_url(re.compile(r"/clusters/east/namespaces/wiki/runs/manual-drill$"))
     page.goto("/?cluster=east&namespace=idp")
     page.locator('#attention [data-subject="idp/postgresql"]').get_by_role("link").click()
     expect(page).to_have_url(re.compile(r"/clusters/east/namespaces/idp/datasets/postgresql$"))
@@ -201,10 +215,11 @@ def test_the_running_tile_counts_the_running_runs_it_opens(page: Page, path: str
     expect(page.locator("#runs tbody tr")).to_have_count(int(shown or "-1"))
 
 
-def test_a_health_tile_filters_only_the_data_sets_it_counts(page: Page) -> None:
+def test_a_health_tile_filters_only_the_data_sets_it_counts(page: Page, console: Console) -> None:
+    add_independent_failed_drill(console)
     # the tiles count data sets, so the restores in the attention list stay as they are
     page.goto("/?cluster=east&health=overdue")
-    assert attention(page, "restores") == INFRA_RESTORES_ATTENTION
+    assert attention(page, "restores") == ["wiki/manual-drill"]
 
 
 def test_a_health_filter_applies_to_the_view_it_is_on(page: Page, browser: Browser, console: Console) -> None:
@@ -297,7 +312,8 @@ def test_fleet_overview_reports_which_clusters_contribute_health(page: Page, con
 
 
 @pytest.mark.parametrize("width", [390, 3440])
-def test_overview_places_related_attention_cards_side_by_side_when_they_fit(page: Page, width: int) -> None:
+def test_overview_places_related_attention_cards_side_by_side_when_they_fit(page: Page, console: Console, width: int) -> None:
+    add_independent_failed_drill(console)
     page.set_viewport_size({"width": width, "height": 900})
     page.goto("/?cluster=east&namespace=wiki")
     panel = page.get_by_role("region", name="Needs attention")

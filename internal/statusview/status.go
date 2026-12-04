@@ -81,11 +81,12 @@ type ExternalPoints struct {
 	ResourceID string `json:"resourceID,omitempty"`
 	Location   string `json:"location,omitempty"`
 	// Points counts the listed points that can be restored; StoredBytes is what their maker reports for them.
-	Points       int64        `json:"points,omitempty"`
-	StoredBytes  int64        `json:"storedBytes,omitempty"`
-	Newest       *metav1.Time `json:"newest,omitempty"`
-	Oldest       *metav1.Time `json:"oldest,omitempty"`
-	RemovedEarly int64        `json:"removedEarly,omitempty"`
+	Points           int64        `json:"points,omitempty"`
+	StoredBytes      int64        `json:"storedBytes,omitempty"`
+	Newest           *metav1.Time `json:"newest,omitempty"`
+	Oldest           *metav1.Time `json:"oldest,omitempty"`
+	RemovedEarly     int64        `json:"removedEarly,omitempty"`
+	LastRemovedEarly *metav1.Time `json:"lastRemovedEarly,omitempty"`
 	// Every, Retention and ScheduleDisabled are the maker's schedule as it reports it.
 	Every            string `json:"every,omitempty"`
 	Retention        string `json:"retention,omitempty"`
@@ -201,17 +202,18 @@ type Condition struct {
 
 // Restore is a retained request, including its progress.
 type Restore struct {
-	UID            string      `json:"-"`
-	SourceUID      string      `json:"-"`
-	ExportUID      string      `json:"-"`
-	RequestedPoint string      `json:"requestedPoint,omitempty"`
-	Namespace      string      `json:"namespace"`
-	Name           string      `json:"name"`
-	DataSet        string      `json:"dataSet"`
-	Mode           string      `json:"mode"`
-	Created        metav1.Time `json:"created"`
-	Phase          string      `json:"phase,omitempty"`
-	Steps          []Step      `json:"steps,omitempty"`
+	UID              string      `json:"-"`
+	SourceUID        string      `json:"-"`
+	ExportUID        string      `json:"-"`
+	RequestedPoint   string      `json:"requestedPoint,omitempty"`
+	ReplacementCheck bool        `json:"-"`
+	Namespace        string      `json:"namespace"`
+	Name             string      `json:"name"`
+	DataSet          string      `json:"dataSet"`
+	Mode             string      `json:"mode"`
+	Created          metav1.Time `json:"created"`
+	Phase            string      `json:"phase,omitempty"`
+	Steps            []Step      `json:"steps,omitempty"`
 	// Explanation is a failed Restore's class (Outcome's reason) in plain words, nil for a class the catalog does not
 	// know.
 	Explanation *failure.Explanation `json:"explanation,omitempty"`
@@ -347,15 +349,16 @@ func DataSetView(o *unstructured.Unstructured) (DataSet, bool, error) {
 		Storage  *Storage          `json:"storage"`
 		Restores []FinishedRestore `json:"restores"`
 		External *struct {
-			LastListed   *metav1.Time   `json:"lastListed"`
-			ListError    string         `json:"listError"`
-			OpenCopies   []ExternalCopy `json:"openCopies"`
-			Newest       *metav1.Time   `json:"newest"`
-			Oldest       *metav1.Time   `json:"oldest"`
-			Points       int64          `json:"points"`
-			RemovedEarly int64          `json:"removedEarly"`
-			StoredBytes  int64          `json:"storedBytes"`
-			Resource     struct {
+			LastListed       *metav1.Time   `json:"lastListed"`
+			ListError        string         `json:"listError"`
+			OpenCopies       []ExternalCopy `json:"openCopies"`
+			Newest           *metav1.Time   `json:"newest"`
+			Oldest           *metav1.Time   `json:"oldest"`
+			Points           int64          `json:"points"`
+			RemovedEarly     int64          `json:"removedEarly"`
+			LastRemovedEarly *metav1.Time   `json:"lastRemovedEarly,omitempty"`
+			StoredBytes      int64          `json:"storedBytes"`
+			Resource         struct {
 				ID       string `json:"id"`
 				Location string `json:"location"`
 			} `json:"resource"`
@@ -383,6 +386,7 @@ func DataSetView(o *unstructured.Unstructured) (DataSet, bool, error) {
 		}
 		if e := observed.External; e != nil {
 			x.ResourceID, x.Location, x.Points, x.StoredBytes, x.Newest, x.Oldest = e.Resource.ID, e.Resource.Location, e.Points, e.StoredBytes, e.Newest, e.Oldest
+			x.LastRemovedEarly = e.LastRemovedEarly
 			x.RemovedEarly, x.Every, x.Retention, x.ScheduleDisabled = e.RemovedEarly, e.Schedule.Every, e.Schedule.Retention, e.Schedule.Disabled
 			x.LastListed, x.ListError, x.OpenCopies = e.LastListed, e.ListError, e.OpenCopies
 		}
@@ -415,11 +419,12 @@ func restoreView(o *unstructured.Unstructured, cluster string) (Restore, bool, e
 	// who asked for it and why, as admission recorded it in its authorization, and the tier rule of a scheduled restore
 	// test
 	var who struct {
-		Reason        string           `json:"reason"`
-		Schedule      *api.RunSchedule `json:"schedule"`
-		ChangeTest    *api.ChangeTest  `json:"changeTest"`
-		Stop          *api.RunStop     `json:"stop"`
-		Authorization struct {
+		Reason           string           `json:"reason"`
+		Schedule         *api.RunSchedule `json:"schedule"`
+		ChangeTest       *api.ChangeTest  `json:"changeTest"`
+		ReplacementCheck *struct{}        `json:"replacementCheck"`
+		Stop             *api.RunStop     `json:"stop"`
+		Authorization    struct {
 			RequestedBy string `json:"requestedBy"`
 		} `json:"authorization"`
 	}
@@ -445,6 +450,7 @@ func restoreView(o *unstructured.Unstructured, cluster string) (Restore, bool, e
 	}
 	// the tier rule the scheduler records, which only it may write
 	r.Schedule, r.ChangeTest = who.Schedule, who.ChangeTest
+	r.ReplacementCheck = who.ReplacementCheck != nil
 	r.Outcome = condition(st.Conditions, "Succeeded")
 	if r.Outcome.Status == metav1.ConditionFalse {
 		r.Explanation = explain(r.Outcome.Reason)

@@ -20,16 +20,17 @@ const maxListError = 1024
 
 // externalStatus is a DataSet's status.external as the coordinator writes it (v1alpha2.DataSetExternal).
 type externalStatus struct {
-	LastListed   string            `json:"lastListed,omitempty"`
-	ListError    string            `json:"listError,omitempty"`
-	Newest       string            `json:"newest,omitempty"`
-	NewestPoint  string            `json:"newestPoint,omitempty"`
-	Oldest       string            `json:"oldest,omitempty"`
-	Points       int64             `json:"points,omitempty"`
-	RemovedEarly int64             `json:"removedEarly,omitempty"`
-	Resource     *externalResource `json:"resource,omitempty"`
-	Schedule     *externalSchedule `json:"schedule,omitempty"`
-	StoredBytes  int64             `json:"storedBytes,omitempty"`
+	LastListed       string            `json:"lastListed,omitempty"`
+	ListError        string            `json:"listError,omitempty"`
+	Newest           string            `json:"newest,omitempty"`
+	NewestPoint      string            `json:"newestPoint,omitempty"`
+	Oldest           string            `json:"oldest,omitempty"`
+	Points           int64             `json:"points,omitempty"`
+	RemovedEarly     int64             `json:"removedEarly,omitempty"`
+	LastRemovedEarly string            `json:"lastRemovedEarly,omitempty"`
+	Resource         *externalResource `json:"resource,omitempty"`
+	Schedule         *externalSchedule `json:"schedule,omitempty"`
+	StoredBytes      int64             `json:"storedBytes,omitempty"`
 }
 
 type externalResource struct {
@@ -73,7 +74,7 @@ func recordExternal(ctx context.Context, platform dynamic.Interface, ds *unstruc
 	if err != nil {
 		return err
 	}
-	fields := map[string]any{"lastListed": nil, "listError": nil, "newest": nil, "newestPoint": nil, "oldest": nil, "points": nil, "removedEarly": nil,
+	fields := map[string]any{"lastListed": nil, "listError": nil, "newest": nil, "newestPoint": nil, "oldest": nil, "points": nil, "removedEarly": nil, "lastRemovedEarly": nil,
 		"resource": nil, "schedule": nil, "storedBytes": nil}
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err

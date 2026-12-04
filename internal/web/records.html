@@ -40,7 +40,7 @@
 </div><p class="idle"><span class="idle-icon" aria-hidden="true">✓</span>No data set or restore needs attention.</p>
 </section>{{end}}
 
-{{define "health-chips"}}{{if .Failed}}{{template "status" (pill "fail" "Failed")}}{{end}}{{if .Overdue}}{{template "status" (pill "warn" "Overdue")}}{{end}}{{if .Running}}{{template "status" (pill "run" "Running")}}{{end}}{{if .Unreadable}}{{template "status" (pill "off" "Not readable")}}{{else if eq .Rank 3}}{{template "status" (pill "off" "No results yet")}}{{else if eq .Rank 4}}{{template "status" (pill "ok" "OK")}}{{end}}{{end}}
+{{define "health-chips"}}{{if .Failed}}{{template "status" (pill "fail" "Failed")}}{{end}}{{if .Overdue}}{{template "status" (pill "warn" (or .ExternalWarning "Overdue"))}}{{end}}{{if .Running}}{{template "status" (pill "run" "Running")}}{{end}}{{if .Unreadable}}{{template "status" (pill "off" "Not readable")}}{{else if eq .Rank 3}}{{template "status" (pill "off" "No results yet")}}{{else if eq .Rank 4}}{{template "status" (pill "ok" "OK")}}{{end}}{{end}}
 
 {{/* The Data sets list's filters: the state chips, the tier and the kind, and the search, all in the URL (records.js).
      Without scripts every row shows. */}}

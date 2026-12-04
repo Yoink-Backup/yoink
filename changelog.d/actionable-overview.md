@@ -1,0 +1,1 @@
+- The overview shows the latest unresolved restore failure for each check and reports newly detected early point removals for one hour. All retained attempts are still in run history, and each external data set keeps its total early removals.
