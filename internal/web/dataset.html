@@ -123,8 +123,9 @@
 
 {{/* The data set's runs, newest first. */}}
 {{define "dataset-runs"}}<section aria-label="Runs of {{.Record.Name}}">{{with .RunsNotice}}<p class="note">{{.}}</p>{{end}}
-{{if .Runs}}{{template "run-table" (dict "Runs" .RunsShown "DataSet" false)}}{{template "show-more" .RunsMore}}<p class="note">Runs are listed while their objects or Jobs are in the cluster.{{if .Record.Finished}} The data set keeps its newest finished restores after that: <a href="{{.TabHref ""}}#finished-restores">Finished restores</a>.{{end}}</p>
-{{else if not .RunsNotice}}<p class="empty-state">No runs of this data set are in the cluster: none is going, and the cluster keeps no finished one.</p>{{end}}</section>{{end}}
+{{if .Runs}}{{template "run-table" (dict "Runs" .RunsShown "DataSet" false)}}{{template "show-more" .RunsMore}}
+{{else if not .RunsNotice}}<p class="empty-state">No runs of this data set are in the cluster.</p>{{end}}
+{{if or .Runs .Record.Finished}}<p class="note">{{if .Runs}}Runs are listed while their objects or Jobs are in the cluster. {{end}}{{if .Record.Finished}}See <a href="{{.TabHref ""}}#finished-restores">Finished restores</a> for the newest restore records kept by this data set.{{end}}</p>{{end}}</section>{{end}}
 
 {{/* The data set's conditions and Events, verbatim. */}}
 {{define "dataset-events"}}{{$d := .Record}}<div{{if and $d.Conditions $d.Events}} class="with-event-table"{{end}}>

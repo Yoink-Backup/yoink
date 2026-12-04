@@ -117,3 +117,17 @@ def test_restore_history_sits_beside_schedules_when_the_screen_has_room(page: Pa
     else:
         assert history["y"] >= max(backup["y"] + backup["height"], tests["y"] + tests["height"])
     assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+
+
+def test_runs_tab_reaches_retained_history_after_the_cluster_removes_its_runs(page: Page, console: Console) -> None:
+    cluster = console.clusters["east"]
+    cluster.remove("Restore", "shop", "orders-test-latest-20261127t1000z")
+    cluster.remove("Backup", "shop", "orders-20261127t1100z")
+    page.goto(ORDERS + "?tab=runs")
+    runs = page.get_by_role("region", name="Runs of orders")
+    expect(runs.locator(".empty-state")).to_be_visible()
+    history = runs.get_by_role("link", name="Finished restores")
+    expect(history).to_have_attribute("href", ORDERS + "#finished-restores")
+    history.click()
+    expect(page.locator("#finished-restores")).to_be_in_viewport()
+    expect(page.locator("#finished-restore-records tbody tr")).to_have_count(3)
