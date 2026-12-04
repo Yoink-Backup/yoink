@@ -328,14 +328,21 @@ def test_long_condition_messages_expand_in_place_and_print_in_full(page: Page, c
     message = "A capture image is missing.\nThe repository has no matching digest."
     conditions = [{**status["conditions"][0], "message": message}]
     cluster.update("DataSet", "shop", "payments", {"status": {**status, "conditions": conditions}})
+    page.set_viewport_size({"width": 390, "height": 844})
     page.goto(PAYMENTS + "?tab=events")
     row = page.locator("#conditions tr").filter(has_text="RecoveryBundle")
     summary = row.locator("summary")
     expect(summary).to_have_text("A capture image is missing.…", use_inner_text=True)
     expect(row.get_by_text("ImagesMissing", exact=True)).to_be_visible()
+    preview_box = summary.bounding_box()
+    heading_box = row.get_by_role("rowheader").bounding_box()
+    assert preview_box is not None
+    assert heading_box is not None
+    assert preview_box["width"] >= heading_box["width"] - 1
     summary.focus()
     page.keyboard.press("Enter")
     expect(row.locator("pre")).to_have_text(message, use_inner_text=True)
+    assert page.locator("#conditions .table-wrap").evaluate("box => box.scrollWidth <= box.clientWidth")
     page.keyboard.press("Enter")
     expect(row.locator("pre")).to_be_hidden()
     page.emulate_media(media="print")

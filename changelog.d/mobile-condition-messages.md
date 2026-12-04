@@ -1,0 +1,1 @@
+- On phones, data set condition messages use the full card width for easier reading.
