@@ -44,7 +44,13 @@ func ReadEvents(ctx context.Context, client dynamic.Interface, namespace, select
 		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(item.Object, &e); err != nil {
 			return nil, err
 		}
-		last := e.LastTimestamp
+		count, last := e.Count, e.LastTimestamp
+		if e.Series != nil {
+			count = cmp.Or(e.Series.Count, count)
+			if !e.Series.LastObservedTime.IsZero() {
+				last = metav1.NewTime(e.Series.LastObservedTime.Time)
+			}
+		}
 		if last.IsZero() {
 			last = metav1.NewTime(e.EventTime.Time)
 		}
@@ -52,7 +58,7 @@ func ReadEvents(ctx context.Context, client dynamic.Interface, namespace, select
 			last = e.CreationTimestamp
 		}
 		found = append(found, Event{Type: e.Type, Reason: e.Reason, Message: e.Message, Source: cmp.Or(e.Source.Component, e.ReportingController),
-			Namespace: e.Namespace, Object: e.InvolvedObject.Name, Count: max(e.Count, 1), Last: last})
+			Namespace: e.Namespace, Object: e.InvolvedObject.Name, Count: max(count, 1), Last: last})
 	}
 	slices.SortStableFunc(found, func(a, b Event) int { return b.Last.Compare(a.Last.Time) })
 	return found, nil
