@@ -228,6 +228,14 @@ def test_the_restore_form_fits_a_phone(browser: Browser, console: Console) -> No
         assert box is not None
         assert box["x"] >= frame["x"]
         assert box["x"] + box["width"] <= frame["x"] + frame["width"]
+    rights = form.locator(".rights")
+    requirements = rights.get_by_text(re.compile("It needs:"))
+    expect(requirements).to_be_hidden()
+    summary = rights.get_by_text("You may do this.", exact=True)
+    summary.focus()
+    page.keyboard.press("Enter")
+    expect(requirements).to_be_visible()
+    expect(requirements).to_contain_text("create postgresqldatabases in namespace shop")
     # the form's button stays in reach, however long the form is
     expect(form.get_by_role("button", name="Restore a separate copy")).to_be_in_viewport()
     context.close()
