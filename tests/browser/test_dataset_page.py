@@ -320,3 +320,23 @@ def test_a_data_set_that_is_not_registered_gets_no_next_run(page: Page, console:
     expect(page.locator("#restore-tests dd").nth(1)).to_have_text(
         "None: the platform schedules no restore test of a data set that is not registered."
     )
+
+
+def test_long_condition_messages_expand_in_place_and_print_in_full(page: Page, console: Console) -> None:
+    cluster = console.clusters["east"]
+    status = cluster.find("DataSet", "shop", "payments")["status"]
+    message = "A capture image is missing.\nThe repository has no matching digest."
+    conditions = [{**status["conditions"][0], "message": message}]
+    cluster.update("DataSet", "shop", "payments", {"status": {**status, "conditions": conditions}})
+    page.goto(PAYMENTS + "?tab=events")
+    row = page.locator("#conditions tr").filter(has_text="RecoveryBundle")
+    summary = row.locator("summary")
+    expect(summary).to_have_text("A capture image is missing.…", use_inner_text=True)
+    expect(row.get_by_text("ImagesMissing", exact=True)).to_be_visible()
+    summary.focus()
+    page.keyboard.press("Enter")
+    expect(row.locator("pre")).to_have_text(message, use_inner_text=True)
+    page.keyboard.press("Enter")
+    expect(row.locator("pre")).to_be_hidden()
+    page.emulate_media(media="print")
+    expect(row.locator("pre")).to_be_visible()
