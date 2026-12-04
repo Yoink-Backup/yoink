@@ -113,7 +113,8 @@ def test_a_viewer_who_may_not_list_switchovers_is_told_so(browser: Browser, cons
     page = context.new_page()
     page.goto("/switchovers?cluster=east")
     expect(page.locator(".banner.warn")).to_contain_text("Switchovers need the right to list switchovers")
-    expect(page.locator(".empty-state")).to_have_text("No switchover is listed: the clusters above did not let you list theirs.")
+    expect(page.locator("main [role=status]")).to_contain_text("0 switchovers shown")
+    expect(page.locator(".empty-state")).to_have_count(0)
     response = page.goto(ROLLED_BACK)
     assert response is not None
     assert response.status == 403
@@ -182,3 +183,17 @@ def test_failed_point_lookups_keep_recorded_ids(page: Page, console: Console, de
     expect(region.get_by_role("link")).to_have_count(0)
     region.get_by_role("checkbox").check()
     expect(region).to_contain_text(cluster.find("RecoveryPoint", "shop", "payments.20261127t080130z")["spec"]["id"])
+
+
+@pytest.mark.parametrize(("unavailable", "count"), [("west", 2), ("east", 0)])
+def test_partial_switchover_counts(page: Page, console: Console, unavailable: str, count: int) -> None:
+    console.clusters[unavailable].unavailable.add("switchovers")
+    page.goto("/switchovers")
+    expect(page.locator("main .banner")).to_contain_text(f"Cluster {unavailable} does not answer")
+    expect(page.locator("main [role=status]")).to_contain_text(f"{count} switchovers shown")
+    expect(page.locator("#switchovers tbody tr")).to_have_count(count)
+    expect(page.locator("main")).not_to_contain_text("did not let you list")
+    page.goto("/switchovers?cluster=west" if unavailable == "east" else "/switchovers?cluster=east")
+    expect(page.locator("main .banner")).to_have_count(0)
+    if count == 0:
+        expect(page.locator("main [role=status]")).to_contain_text("No switchover has written its record into cluster west")
