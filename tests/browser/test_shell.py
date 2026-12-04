@@ -102,6 +102,21 @@ def test_a_cluster_the_console_does_not_have_is_shown_not_replaced(page: Page) -
     expect(page.locator("#datasets tbody[data-record]")).to_have_count(0)
 
 
+@pytest.mark.parametrize(
+    ("path", "count", "empty"),
+    [
+        ("/runs", "0 runs shown", "No runs in this scope"),
+        ("/points", "0 recovery points shown", "No recovery points in this scope"),
+    ],
+)
+def test_a_removed_cluster_is_not_reported_as_an_empty_inventory(page: Page, path: str, count: str, empty: str) -> None:
+    page.goto(path + "?cluster=nowhere")
+    expect(page.get_by_role("region", name="Scope")).to_contain_text("which this console does not have")
+    main = page.get_by_role("main")
+    expect(main.get_by_role("status")).to_contain_text(count)
+    expect(main).not_to_contain_text(empty)
+
+
 @pytest.mark.parametrize("path", ["/", "/datasets?cluster=east", "/runs", RUN])
 def test_the_menu_marks_the_section_of_every_page(page: Page, path: str) -> None:
     page.goto(path)

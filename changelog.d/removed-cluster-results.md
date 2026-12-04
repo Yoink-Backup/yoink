@@ -1,0 +1,1 @@
+- Saved Runs and Recovery points links to a removed cluster now report zero results shown without claiming the cluster has no records.
