@@ -1,0 +1,1 @@
+- Switchover records can show full recovery point IDs, including those of points the cluster no longer lists.

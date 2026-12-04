@@ -360,14 +360,15 @@ ul.copies { list-style: none; margin: 0; padding: 0; display: grid; gap: .25rem;
   .point-details { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
   .point-details > #files { grid-column: 1 / -1; }
 }
-.checksum-toggle { display: inline-flex; align-items: center; gap: .35rem; padding-block: .4rem; cursor: pointer; }
+.table-toggle { display: inline-flex; align-items: center; gap: .35rem; padding-block: .4rem; cursor: pointer; }
 @media screen {
-  #files:has(.checksum-toggle input:not(:checked)) .checksum { display: none; }
+  #points:not(:has(.id-suffix)) > .table-toggle,
+  .table-toggle:has(input:not(:checked)) + .table-wrap :is(.checksum, .id-suffix) { display: none; }
 }
 @media print {
-  .checksum-toggle { display: none; }
+  .table-toggle { display: none; }
 }
-code.wrap { overflow-wrap: anywhere; }
+code.wrap, #taken-points code { overflow-wrap: anywhere; }
 
 /* Action forms: labelled fields, a primary action per form, and the switches that change what an app serves in the
    failure tone. */
