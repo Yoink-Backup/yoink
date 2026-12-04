@@ -790,3 +790,31 @@ def test_running_backup_previews_a_long_platform_message(phone: Page, console: C
     summary.focus()
     phone.keyboard.press("Enter")
     expect(full).to_have_text(message, use_inner_text=True)
+
+
+def test_long_request_reasons_expand_in_runs_and_finished_history(page: Page, console: Console) -> None:
+    cluster = console.clusters["east"]
+    reason = "Verify the migration. " * 25 + "Check the final invoice."
+    restore = cluster.find("Restore", "idp", "postgresql-beside-20261127")
+    cluster.update("Restore", "idp", restore["metadata"]["name"], {"spec": {**restore["spec"], "reason": reason}})
+    status = cluster.find("DataSet", "shop", "orders")["status"]
+    restores = [{**entry, "reason": reason} if entry.get("requestedBy") else entry for entry in status["restores"]]
+    cluster.update("DataSet", "shop", "orders", {"status": {**status, "restores": restores}})
+
+    for url, label in [
+        ("/runs?cluster=east&namespace=idp", "Why"),
+        ("/clusters/east/namespaces/shop/datasets/orders", "Asked by"),
+    ]:
+        page.goto(url)
+        cell = page.locator(f'td[data-label="{label}"]').filter(has_text="oidc:anna").filter(has_text=reason)
+        summary = cell.locator("summary")
+        expect(summary).to_be_visible()
+        expect(cell).not_to_contain_text("final invoice", use_inner_text=True)
+        summary.focus()
+        page.keyboard.press("Enter")
+        expect(cell).to_contain_text(reason, use_inner_text=True)
+        page.keyboard.press("Enter")
+        page.emulate_media(media="print")
+        expect(cell.locator("pre")).to_be_visible()
+        expect(cell.locator("pre")).to_contain_text(reason)
+        page.emulate_media(media="screen")

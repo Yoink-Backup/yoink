@@ -34,7 +34,7 @@
 {{if $.DataSet}}<td data-label="Data set">{{if .DataSet}}<a href="{{.DataSetHref}}">{{.DataSet}}</a>{{else}}<span class="muted">Not named</span>{{end}}<small class="reason">{{.Namespace}} · {{.Cluster}}</small></td>{{end}}
 <td data-label="Outcome">{{template "status" (pill .Tone .State | progress .KindLabel)}}{{if eq .Outcome "failed"}}{{template "cause" .}}{{end}}</td>
 <td data-label="Started">{{template "when" .StartedAt}}</td>
-<td data-label="Why">{{.Why}}</td>
+<td data-label="Why">{{template "diagnostic-message" .Why}}</td>
 <td data-label="Took">{{template "took" .}}</td></tr>{{end}}
 </tbody></table></div>{{end}}
 
