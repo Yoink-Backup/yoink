@@ -1,0 +1,1 @@
+- Printing the data sets list includes its storage quotas and repository breakdown, even when their sections are collapsed on screen.

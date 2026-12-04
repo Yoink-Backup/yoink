@@ -256,3 +256,20 @@ def test_namespace_storage_breakdown_layout(page: Page, width: int) -> None:
     else:
         assert places["y"] >= quotas["y"] + quotas["height"]
     assert fits(page)
+
+
+def test_print_includes_closed_storage_summary_and_repository_breakdown(page: Page) -> None:
+    page.goto("/datasets?cluster=east&namespace=shop")
+    summary = page.locator("details.storage-summary")
+    summary.locator(":scope > summary").click()
+    quota = summary.get_by_text("Namespace quota shop", exact=True)
+    location = summary.locator("table.storage-places tbody tr").first
+    expect(quota).to_be_hidden()
+    expect(location).to_be_hidden()
+    page.emulate_media(media="print")
+    expect(quota).to_be_visible()
+    expect(location).to_be_visible()
+    expect(location).to_contain_text("23 GB")
+    page.emulate_media(media="screen")
+    expect(quota).to_be_hidden()
+    expect(location).to_be_hidden()
