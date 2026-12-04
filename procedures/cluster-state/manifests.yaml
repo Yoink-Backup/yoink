@@ -394,9 +394,21 @@ spec:
 
         def regenerated(res: Resource, obj: dict[str, Any]) -> bool:
             """Whether a controller makes the object again from another object: managed endpoints, controller-owned replica
-            sets, token Secrets of service accounts, the Secrets Yoink! makes for one of its runs (RUN_LABEL: they belong to the
-            run, which no point holds, and the next run gets its own) and the cluster's root certificate in every namespace."""
+            sets, service account token Secrets, Yoink!'s run Secrets and private restore Services, and the cluster's root
+            certificate in every namespace."""
             meta = obj.get("metadata") or {}
+            if res.key == "core/services":
+                labels = meta.get("labels") or {}
+                return (
+                    labels.get("app.kubernetes.io/name") == "yoink-target"
+                    and bool(labels.get(RUN_LABEL) and labels.get("yoink-backup.org/target"))
+                    and any(
+                        owner_key(ref) == ("backup.yoink-backup.org", "Restore")
+                        and ref.get("controller")
+                        and ref.get("uid") == labels[RUN_LABEL]
+                        for ref in meta.get("ownerReferences") or []
+                    )
+                )
             if res.key == "core/endpoints":
                 return ENDPOINT_CHANGE in (meta.get("annotations") or {})
             if res.key == "discovery.k8s.io/endpointslices":

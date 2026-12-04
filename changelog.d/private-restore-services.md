@@ -1,0 +1,1 @@
+- Omit private restore Services from cluster-state captures and recognize them as ephemeral when recovering older points.
