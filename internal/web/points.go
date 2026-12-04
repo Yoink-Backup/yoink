@@ -205,15 +205,32 @@ func (p pointView) CopiesAtAGlance() pill {
 	return pill{Tone: tone, Word: fmt.Sprintf("%d of %d complete", complete, len(copies))}
 }
 
-// SoonestLockEnd is when the first of the point's copies' locks ends, nil when no lock was read.
-func (p pointView) SoonestLockEnd() *metav1.Time {
-	var soonest *metav1.Time
-	for _, c := range p.Spec.Copies {
-		if c.LockedUntil != nil && (soonest == nil || c.LockedUntil.Before(soonest)) {
-			soonest = c.LockedUntil
+type lockSummary struct {
+	End  *metav1.Time
+	Note string
+}
+
+// LockSummary describes the earliest observed lock end and how widely it applies.
+func (p pointView) LockSummary() lockSummary {
+	var summary lockSummary
+	known := 0
+	for _, copy := range p.Spec.Copies {
+		end := copy.LockedUntil
+		if end == nil {
+			continue
+		}
+		known++
+		if summary.End != nil && !end.Equal(summary.End) {
+			summary.Note = "Earliest copy lock"
+		}
+		if summary.End == nil || end.Before(summary.End) {
+			summary.End = end
 		}
 	}
-	return soonest
+	if known > 0 && known < len(p.Spec.Copies) {
+		summary.Note = fmt.Sprintf("Earliest known · %d of %d locks read", known, len(p.Spec.Copies))
+	}
+	return summary
 }
 
 // Copies are the point's copies by site, in words: each copy found, and each site the plan names where none is, as

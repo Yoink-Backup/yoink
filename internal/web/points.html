@@ -80,7 +80,7 @@
 <div><dt>Data as of</dt><dd>{{with $p.Spec.Started}}{{.UTC.Format "2 Jan 15:04"}} UTC <small>{{template "ago" .}}</small>{{else}}<span class="gap-inline">Not recorded</span>{{end}}</dd></div>
 <div><dt>Captured</dt><dd><a href="#holds">{{$p.Captured}}</a></dd></div>
 <div><dt>Copies</dt><dd><a href="#copies">{{template "status" $p.CopiesAtAGlance}}</a></dd></div>
-<div><dt>Locked until</dt><dd>{{with $p.SoonestLockEnd}}<a href="#copies">{{.UTC.Format "2 Jan 2006"}}</a>{{if gt (len $p.Spec.Copies) 1}} <small>its first copy's lock</small>{{end}}{{else}}<a class="gap-inline" href="#copies">Not read</a>{{end}}</dd></div>
+<div><dt>Locked until</dt><dd>{{$lock := $p.LockSummary}}{{with $lock.End}}<a href="#copies">{{.UTC.Format "2 Jan 2006"}}</a>{{with $lock.Note}} <small>{{.}}</small>{{end}}{{else}}<a class="gap-inline" href="#copies">Not read</a>{{end}}</dd></div>
 <div><dt>Restore</dt><dd>{{if .NoRestore}}<a href="#restore">{{template "status" (pill "warn" "Not now")}}</a>{{else}}<a href="#restore">{{template "status" (pill "ok" "Possible")}}</a>{{end}}</dd></div>
 </dl></section>{{end}}
 

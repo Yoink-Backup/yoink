@@ -503,3 +503,25 @@ def test_points_sealed_in_one_minute_are_distinguishable_in_the_list_and_restore
         assert sum(label in text for text in options) == 1
     picker.select_option(label=next(text for text in options if second_id in text))
     expect(picker).to_have_value(second_id)
+
+
+@pytest.mark.parametrize(
+    ("ends", "expected"),
+    [
+        (["2030-01-02T12:00:00Z", "2030-01-02T12:00:00Z"], "2 Jan 2030"),
+        (["2030-01-03T12:00:00Z", "2030-01-02T12:00:00Z"], "2 Jan 2030 Earliest copy lock"),
+        ([None, "2030-01-02T12:00:00Z"], "2 Jan 2030 Earliest known · 1 of 2 locks read"),
+        ([None, None], "Not read"),
+    ],
+)
+def test_point_lock_summary_distinguishes_shared_and_partial_dates(
+    page: Page, console: Console, ends: list[str | None], expected: str
+) -> None:
+    name = "payments.20261127t080130z"
+    point = spec(console, name)
+    copies = [{**copy, "lockedUntil": end} for copy, end in zip(point["copies"], ends, strict=True)]
+    console.clusters["east"].update("RecoveryPoint", "shop", name, {"spec": {**point, "copies": copies}})
+    page.goto(NEWEST)
+    lock = page.locator("#glance dt", has_text="Locked until").locator("+ dd")
+    expect(lock).to_have_text(expected)
+    expect(lock.get_by_role("link")).to_have_attribute("href", "#copies")
