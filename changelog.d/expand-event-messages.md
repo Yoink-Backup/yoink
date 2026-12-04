@@ -1,0 +1,1 @@
+- Run and data set Events tables preview long messages. Expand a message in place to read or copy it in full, with line breaks preserved.

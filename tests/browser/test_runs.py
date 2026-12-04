@@ -289,6 +289,13 @@ def test_a_runs_events_are_listed_newest_first_and_verbatim(page: Page, console:
     expect(events.first).to_contain_text("failed: AuthenticationFailed: pg_dump: error: connection to server failed")
     expect(events.last).to_contain_text("BackupStarted")
     expect(page.locator("#events")).not_to_contain_text("BackupFailed")  # the data set's Events belong to the data set
+    failure = events.filter(has_text="CaptureFailed")
+    message = console.clusters["east"].find("Event", "shop", "payments-1100.3")["message"]
+    disclosure = failure.locator("summary")
+    expect(disclosure).to_have_text(message[:120] + "…", use_inner_text=True)
+    disclosure.focus()
+    page.keyboard.press("Enter")
+    expect(failure.locator("pre")).to_have_text(message)
     now = page.evaluate("new Date().toISOString().slice(0, 19) + 'Z'")
     console.clusters["east"].add(
         {
@@ -311,6 +318,12 @@ def test_a_runs_events_are_listed_newest_first_and_verbatim(page: Page, console:
     )
     expect(events).to_have_count(4)
     expect(events.first).to_contain_text("a later word")
+    expect(disclosure).to_be_focused()
+    expect(failure.locator("pre")).to_be_visible()
+    page.keyboard.press("Enter")
+    expect(failure.locator("pre")).to_be_hidden()
+    page.emulate_media(media="print")
+    expect(failure.locator("pre")).to_be_visible()
 
 
 def test_a_run_shows_events_only_to_who_may_list_them(browser: Browser, console: Console) -> None:

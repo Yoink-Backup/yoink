@@ -14,6 +14,8 @@ import (
 
 // Event is one Kubernetes Event on a run or a data set, as it was written: the platform's word on what happened.
 type Event struct {
+	// UID identifies the row across live console updates.
+	UID                           string `json:"-"`
 	Type, Reason, Message, Source string
 	// Namespace and Object name the object it is on, Count how often it happened, Last when it happened last.
 	Namespace, Object string
@@ -57,7 +59,7 @@ func ReadEvents(ctx context.Context, client dynamic.Interface, namespace, select
 		if last.IsZero() {
 			last = e.CreationTimestamp
 		}
-		found = append(found, Event{Type: e.Type, Reason: e.Reason, Message: e.Message, Source: cmp.Or(e.Source.Component, e.ReportingController),
+		found = append(found, Event{UID: string(e.UID), Type: e.Type, Reason: e.Reason, Message: e.Message, Source: cmp.Or(e.Source.Component, e.ReportingController),
 			Namespace: e.Namespace, Object: e.InvolvedObject.Name, Count: max(count, 1), Last: last})
 	}
 	slices.SortStableFunc(found, func(a, b Event) int { return b.Last.Compare(a.Last.Time) })
