@@ -333,6 +333,21 @@ def test_what_may_i_do_asks_the_pages_cluster(page: Page) -> None:
     expect(page.locator(".rights")).to_contain_text("Choose a cluster")
 
 
+def test_expanded_account_permissions_fit_a_short_viewport(page: Page) -> None:
+    page.set_viewport_size({"width": 844, "height": 390})
+    page.goto("/datasets?cluster=east&namespace=idp")
+    page.locator(".person-button").click()
+    page.get_by_text("What may I do?").click()
+    expect(page.locator(".rights-list")).to_contain_text("Start a backup")
+    menu = page.locator(".person-menu")
+    assert menu.evaluate("menu => menu.getBoundingClientRect().bottom <= innerHeight")
+    appearance = page.get_by_label("Appearance")
+    appearance.scroll_into_view_if_needed()
+    expect(appearance).to_be_in_viewport(ratio=1)
+    appearance.select_option("dark")
+    expect(appearance).to_have_value("dark")
+
+
 def test_the_appearance_is_the_viewers_and_outlasts_the_page(page: Page) -> None:
     page.goto("/")
     page.locator(".person-button").click()
