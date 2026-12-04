@@ -47,7 +47,7 @@
 <section class="card" id="points" aria-labelledby="points-title"><h2 id="points-title">Points it took</h2>
 {{with .TakenPoints}}<label class="table-toggle"><input type="checkbox" aria-controls="taken-points"> Show full point IDs</label>
 <div class="table-wrap"><table id="taken-points" class="records"><thead><tr><th scope="col">Data set</th><th scope="col">Point</th></tr></thead><tbody>
-{{range .}}<tr class="record-row"><th scope="row"><code>{{.DataSet}}</code></th><td data-label="Point">{{if .Href}}<a href="{{.Href}}" title="{{.ID}}">{{template "taken-point-id" .}}</a>{{else}}{{template "taken-point-id" .}}<small class="reason">no longer listed in this cluster</small>{{end}}</td></tr>{{end}}
+{{range .}}<tr class="record-row"><th scope="row"><code>{{.DataSet}}</code></th><td data-label="Point">{{if .Href}}<a href="{{.Href}}" title="{{.ID}}">{{template "taken-point-id" .}}</a>{{else}}{{template "taken-point-id" .}}<small class="reason">{{.Notice}}</small>{{end}}</td></tr>{{end}}
 </tbody></table></div>{{else}}<p class="gap">The run recorded no point.</p>{{end}}</section>
 </div>
 <section id="phases" aria-labelledby="phases-title"><h2 id="phases-title">Phases and steps</h2>
