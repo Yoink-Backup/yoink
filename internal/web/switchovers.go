@@ -89,6 +89,21 @@ func (s switchoverStep) Tone() string { return statusTone(s.State) }
 // Word is the step's state in words.
 func (s switchoverStep) Word() string { return statusWord(s.State) }
 
+// ErrorSummary previews the recorded diagnostic in lists and outcome banners.
+func (s switchoverStep) ErrorSummary() string {
+	message := strings.TrimSpace(s.Error)
+	line, more, _ := strings.Cut(message, "\n")
+	const limit = 120
+	chars := []rune(strings.TrimSpace(line))
+	if len(chars) > limit {
+		return string(chars[:limit]) + "…"
+	}
+	if more != "" {
+		return string(chars) + "…"
+	}
+	return string(chars)
+}
+
 // Means says what a state that is neither a success nor a failure means for the step; "" for those two, which their
 // words and the run's message say.
 func (s switchoverStep) Means() string {

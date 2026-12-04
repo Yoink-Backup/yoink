@@ -64,7 +64,7 @@ func TestSwitchoversAreListedNewestFirstWithTheirOutcome(t *testing.T) {
 	}
 	for _, want := range []string{
 		`href="/clusters/cell/switchovers/20261129t101500z-k3f9"`, `<span class="badge warn">Rolled back</span>`, `<span class="badge ok">Retired</span>`,
-		"restore · orders: psql: connection refused", "cell-a → cell", "oidc:jonas", "32 min", `data-nav="switchovers" aria-current="page"`, "2 switchovers",
+		`href="/clusters/cell/switchovers/20261129t101500z-k3f9#step-restore.orders">restore · orders</a>: psql: connection refused…`, "cell-a → cell", "oidc:jonas", "32 min", `data-nav="switchovers" aria-current="page"`, "2 switchovers",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the list lacks %q", want)

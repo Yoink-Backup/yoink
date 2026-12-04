@@ -6,9 +6,9 @@
 {{$complete := gt (len .Results) 0}}{{range .Results}}{{with .Notice}}{{$complete = false}}<p class="banner warn">{{.}}</p>{{end}}{{end}}
 {{$all := .Switchovers}}<p class="note" role="status">{{if and $complete (not $all)}}No switchover has written its record into {{with .Selected}}cluster {{.}}{{else}}these clusters{{end}} yet.{{else}}{{len $all}} switchover{{if ne (len $all) 1}}s{{end}}{{if not $complete}} shown{{end}}.{{end}} A switchover run writes its record into its target cluster when it succeeds, is rolled back or retires its source.{{if .Namespace}} Switchovers are cluster-wide, so the namespace selection does not narrow this list.{{end}}</p>
 {{if $all}}<div class="table-wrap"><table class="records switchovers-table" id="switchovers" aria-label="Switchovers"><thead><tr><th scope="col">Run</th><th scope="col">Outcome</th><th scope="col">Mode</th><th scope="col">From → to</th><th scope="col">Run by</th><th scope="col">Started</th><th scope="col">Took</th></tr></thead><tbody>
-{{range $all}}<tr class="record-row{{if eq .Tone "fail"}} problem fail{{end}}" id="switchover-{{.Cluster}}/{{.Name}}" data-key="{{.Cluster}}/{{.Name}}">
+{{range $all}}{{$href := .Href}}<tr class="record-row{{if eq .Tone "fail"}} problem fail{{end}}" id="switchover-{{.Cluster}}/{{.Name}}" data-key="{{.Cluster}}/{{.Name}}">
 <th scope="row"><span class="record-name"><a href="{{.Href}}">{{with .Spec.RunID}}{{.}}{{else}}{{.Name}}{{end}}</a><small class="reason">plan {{.Spec.Plan}} · record in {{.Cluster}}</small></span></th>
-<td data-label="Outcome">{{template "status" (pill .Tone .Word)}}{{range .Failures}}<small class="reason cause">{{.Phase}} · {{.Name}}: {{.Error}}</small>{{end}}</td>
+<td data-label="Outcome">{{template "status" (pill .Tone .Word)}}{{range .Failures}}<small class="reason cause"><a href="{{$href}}#{{.ID}}">{{.Phase}} · {{.Name}}</a>{{with .ErrorSummary}}: {{.}}{{end}}</small>{{end}}</td>
 <td data-label="Mode">{{.Spec.Mode}}</td>
 <td data-label="From → to" class="nowrap">{{.Spec.Source}} → {{.Spec.Target}}</td>
 <td data-label="Run by">{{with .Spec.RunBy}}{{.}}{{else}}<span class="muted">Not recorded</span>{{end}}</td>
@@ -30,7 +30,7 @@
 {{if eq .Spec.Outcome "Succeeded"}}<p>The run took its phases to their end; the target runs.</p>
 {{else if eq .Spec.Outcome "Retired"}}<p>The run succeeded and then retired its source.</p>
 {{else if eq .Spec.Outcome "RolledBack"}}<p>The run was rolled back: what ran was taken back, newest first, through each action's undo, then the plan's rollback steps ran.</p>{{end}}
-{{range $failures}}<p><b>{{.Phase}} step <a href="#{{.ID}}">{{.Name}}</a> failed{{if gt .Attempts 1}} after {{.Attempts}} attempts{{end}}:</b></p>{{with .Error}}<pre class="cause fail">{{.}}</pre>{{else}}<p class="gap">The run recorded no message for this failure.</p>{{end}}{{end}}</div>
+{{range $failures}}<p><b>{{.Phase}} step <a href="#{{.ID}}">{{.Name}}</a> failed{{if gt .Attempts 1}} after {{.Attempts}} attempts{{end}}</b>{{with .ErrorSummary}}: {{.}}{{else}}. The run recorded no message for this failure.{{end}}</p>{{end}}</div>
 <div class="switchover-details">
 <div class="grid two">
 <section class="card" id="run" aria-labelledby="run-title"><h2 id="run-title">The run</h2><dl class="kv">

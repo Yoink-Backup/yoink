@@ -32,6 +32,9 @@ def test_the_switchovers_are_a_section_newest_first_with_their_outcome(page: Pag
     expect(newest.locator("td[data-label=Outcome]")).to_contain_text(
         "restore · payments: restore of shop/payments: connection refused"
     )
+    failure = newest.get_by_role("link", name=re.compile("payments"))
+    expect(failure).to_have_attribute("href", ROLLED_BACK + "#step-restore.payments")
+    expect(newest).not_to_contain_text("the target's store did not become ready")
     expect(newest.locator("td[data-label='From → to']")).to_have_text("west → east")
     expect(newest.locator("td[data-label=Took]")).to_have_text("40 min")
     expect(rows.last.locator("td[data-label=Outcome]")).to_have_text("Succeeded")
@@ -50,7 +53,8 @@ def test_a_switchovers_page_shows_every_phase_and_step_at_its_own_url(page: Page
     expect(crumbs.get_by_role("link", name="east")).to_have_attribute("href", "/switchovers?cluster=east")
     outcome = page.locator("#outcome")
     expect(outcome).to_contain_text("Rolled back")
-    expect(outcome).to_contain_text("the target's store did not become ready within 10m")
+    expect(outcome).to_contain_text("restore of shop/payments: connection refused…")
+    expect(outcome).not_to_contain_text("the target's store did not become ready within 10m")
     run = page.locator("#run")
     expect(run).to_contain_text("move-to-region-b")
     expect(run).to_contain_text("oidc:operator")
