@@ -799,6 +799,8 @@ func restoreRun(t *testing.T, item string) http.HandlerFunc {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/datasets"):
 			list(w, "DataSet", "", "")
+		case strings.HasSuffix(r.URL.Path, "/backups"):
+			list(w, "Backup", "", "")
 		case strings.HasSuffix(r.URL.Path, "/restores"):
 			list(w, "Restore", item, "")
 		case strings.Contains(r.URL.Path, "/namespaces/shop/restores/"):

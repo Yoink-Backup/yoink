@@ -466,7 +466,7 @@ func readDataSetEvents(ctx context.Context, client dynamic.Interface, people kub
 	}
 }
 
-// readProcedureRuns adds the Backups of the DataSets and their tiers, as far as the caller
+// readProcedureRuns adds retained Backups and the tiers used by current DataSets, as far as the caller
 // may read them: a caller without Backups gets BackupsUnreadable, and a tier it may not read is missing.
 func readProcedureRuns(ctx context.Context, client dynamic.Interface, s *Status, namespace string) error {
 	tiers := map[string]bool{}
@@ -474,9 +474,6 @@ func readProcedureRuns(ctx context.Context, client dynamic.Interface, s *Status,
 		if set.Tier != "" {
 			tiers[set.Tier] = true
 		}
-	}
-	if len(s.DataSets) == 0 {
-		return nil
 	}
 	backups, version, err := statusview.ReadBackups(ctx, client, s.Cluster, namespace)
 	switch {

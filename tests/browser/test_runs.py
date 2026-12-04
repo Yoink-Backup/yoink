@@ -46,6 +46,19 @@ def test_run_rows_show_only_the_unselected_location(page: Page, query: str, loca
     expect(cell.locator("small")).to_have_text([location] if location else [])
 
 
+def test_namespace_with_only_a_backup_run_is_selectable(page: Page, console: Console) -> None:
+    cluster = console.clusters["east"]
+    backup = cluster.find("Backup", "shop", "payments-20261127t1100z")
+    cluster.add({**backup, "metadata": {**backup["metadata"], "namespace": "former-store", "uid": "former-store-backup"}})
+    page.goto("/runs?cluster=east")
+    picker = page.get_by_role("combobox", name="Namespace")
+    expect(picker.locator('option[value="former-store"]')).to_have_count(1)
+    pick(picker, "former-store")
+    expect(page.locator("#runs .run-name")).to_have_text("payments-20261127t1100z")
+    expect(picker.locator("option:checked")).to_have_text("former-store")
+    expect(page.get_by_role("region", name="Scope")).not_to_contain_text("holds no records")
+
+
 def test_the_runs_list_every_kind_with_its_outcome_and_why(page: Page) -> None:
     page.goto("/runs?cluster=east")
     names = runs(page)

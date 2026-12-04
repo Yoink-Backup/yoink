@@ -1,0 +1,1 @@
+- The Runs list keeps retained backups visible and their namespace selectable after the last data set is deleted.
