@@ -27,12 +27,12 @@
 
 {{/* A table of runs, with their data set's column unless they are one data set's (DataSet false). */}}
 {{/* Why a run failed, below its pill: the words, and the raw reason code they stand for, small beside them. */}}
-{{define "cause"}}<small class="reason cause">{{.Words}}{{with .Code}} <code>{{.}}</code>{{end}}</small>{{end}}
+{{define "cause"}}{{$cause := .Cause}}{{$preview := diagnosticPreview $cause.Words}}<small class="reason cause">{{if and $preview (ne $preview $cause.Words)}}<a href="{{.Href}}">{{$preview}}</a>{{else}}{{$cause.Words}}{{end}}{{with $cause.Code}} <code>{{.}}</code>{{end}}</small>{{end}}
 {{define "run-table"}}<div class="table-wrap"><table class="records runs-table" id="runs" aria-label="Runs" data-records="runs"><thead><tr><th scope="col">Run</th>{{if .DataSet}}<th scope="col">Data set</th>{{end}}<th scope="col">Outcome</th><th scope="col">Started</th><th scope="col">Why</th><th scope="col">Took</th></tr></thead><tbody>
 {{range .Runs}}<tr class="record-row{{if eq .Outcome "failed"}} problem fail{{end}}" id="run-{{.Cluster}}/{{.Namespace}}/{{.Name}}" data-key="{{.Cluster}}/{{.Namespace}}/{{.Name}}">
 <th scope="row"><a class="record-name" href="{{.Href}}"><strong>{{.KindLabel}}</strong> <span class="mono run-name">{{.Name}}</span></a></th>
 {{if $.DataSet}}<td data-label="Data set">{{if .DataSet}}<a href="{{.DataSetHref}}">{{.DataSet}}</a>{{else}}<span class="muted">Not named</span>{{end}}<small class="reason">{{.Namespace}} · {{.Cluster}}</small></td>{{end}}
-<td data-label="Outcome">{{template "status" (pill .Tone .State | progress .KindLabel)}}{{if eq .Outcome "failed"}}{{template "cause" .Cause}}{{end}}</td>
+<td data-label="Outcome">{{template "status" (pill .Tone .State | progress .KindLabel)}}{{if eq .Outcome "failed"}}{{template "cause" .}}{{end}}</td>
 <td data-label="Started">{{template "when" .StartedAt}}</td>
 <td data-label="Why">{{.Why}}</td>
 <td data-label="Took">{{template "took" .}}</td></tr>{{end}}
