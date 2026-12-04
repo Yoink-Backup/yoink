@@ -1,0 +1,1 @@
+- A running backup or restore links directly to its current step and previews long platform updates, with the full message available in place.
