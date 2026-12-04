@@ -1,0 +1,1 @@
+- On wide screens, the Storage tab shows a data set’s repository usage beside its quotas so operators can compare stored bytes with the limit that binds.
