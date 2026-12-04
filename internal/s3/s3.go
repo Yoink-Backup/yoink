@@ -432,15 +432,7 @@ func (c *Client) listPages(ctx context.Context, bucket string, q url.Values, lim
 }
 
 func (c *Client) listPage(ctx context.Context, bucket string, q url.Values, limit int64) (*listResult, error) {
-	resp, err := c.do(ctx, http.MethodGet, c.base(bucket)+"/?"+q.Encode(), nil, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		return nil, errorOf("ListObjectsV2", bucket, "list "+bucket, resp)
-	}
-	body, err := store.ReadLimited(resp.Body, limit)
+	body, err := c.listBody(ctx, bucket, q, limit, "ListObjectsV2", "list "+bucket)
 	if err != nil {
 		return nil, err
 	}
