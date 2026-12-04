@@ -1,0 +1,1 @@
+- On phones, event messages use the full card width and long reason codes wrap so the diagnostic can be read without sideways scrolling.
