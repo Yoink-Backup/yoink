@@ -1,0 +1,1 @@
+- Restore forms list a sealed recovery point once when multiple backup records reference its ID and use the latest backup finish time for that choice.

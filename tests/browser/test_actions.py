@@ -367,3 +367,24 @@ def test_restore_form_and_expanded_commands_share_wide_screens(page: Page, width
     expect(form.get_by_role("link", name="Cancel")).to_be_in_viewport()
     disclosure.locator("summary").click()
     expect(disclosure.locator("pre").first).to_be_hidden()
+
+
+def test_restore_picker_shows_one_choice_per_sealed_point(page: Page, console: Console) -> None:
+    cluster = console.clusters["east"]
+    backup = cluster.find("Backup", "shop", "payments-20261127t0800z")
+    status = backup["status"]
+    cluster.add(
+        {
+            **backup,
+            "metadata": {"name": "payments-second-record", "namespace": "shop"},
+            "status": {**status, "finishedAt": "2025-01-01T01:00:00Z"},
+        }
+    )
+    page.goto(PAYMENTS + "?do=test")
+    picker = page.get_by_role("combobox", name="Recovery point")
+    newest = picker.locator(f'option[value="{NEWEST_POINT}"]')
+    expect(newest).to_have_count(1)
+    expect(newest).to_contain_text("newest")
+    expect(newest).not_to_contain_text("1 Jan 2025")
+    expect(picker).to_have_value(NEWEST_POINT)
+    expect(picker.get_by_role("option")).to_have_count(2)

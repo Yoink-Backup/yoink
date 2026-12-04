@@ -264,17 +264,27 @@ func tested(runs []runView) map[string]string {
 // those the archive API reads from the repositories, which keep a point after its Backup is gone.
 func sealedPoints(backups []statusview.Run, points []archive.RecoveryPoint, name string, tested map[string]string) []sealedPoint {
 	var found []sealedPoint
-	seen := make(map[string]bool)
+	byID := make(map[string]int)
+	add := func(p sealedPoint) {
+		byID[p.ID] = len(found)
+		found = append(found, p)
+	}
 	for _, b := range backups {
-		if b.DataSet == name && b.Point != nil && b.Point.ID != "" && b.Finished != nil {
-			seen[b.Point.ID] = true
-			found = append(found, sealedPoint{b.Point.ID, b.Finished.Time, b.Point.Bytes, tested[b.Point.ID]})
+		if b.DataSet != name || b.Point == nil || b.Point.ID == "" || b.Finished == nil {
+			continue
+		}
+		p := sealedPoint{b.Point.ID, b.Finished.Time, b.Point.Bytes, tested[b.Point.ID]}
+		if i, exists := byID[p.ID]; exists {
+			if p.Finished.After(found[i].Finished) {
+				found[i] = p
+			}
+		} else {
+			add(p)
 		}
 	}
 	for _, p := range points {
-		if p.Spec.DataSet.Name == name && p.Spec.ID != "" && p.Spec.Finished != nil && !seen[p.Spec.ID] {
-			seen[p.Spec.ID] = true
-			found = append(found, sealedPoint{p.Spec.ID, p.Spec.Finished.Time, p.Spec.Size, tested[p.Spec.ID]})
+		if _, exists := byID[p.Spec.ID]; !exists && p.Spec.DataSet.Name == name && p.Spec.ID != "" && p.Spec.Finished != nil {
+			add(sealedPoint{p.Spec.ID, p.Spec.Finished.Time, p.Spec.Size, tested[p.Spec.ID]})
 		}
 	}
 	slices.SortStableFunc(found, func(a, b sealedPoint) int { return b.Finished.Compare(a.Finished) })
