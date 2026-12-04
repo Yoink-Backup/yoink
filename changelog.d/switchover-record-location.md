@@ -1,0 +1,1 @@
+- Show a separate record location on switchover routes only when the record is held outside its named target.

@@ -7,10 +7,10 @@
 {{$all := .Switchovers}}<p class="note" role="status">{{if and $complete (not $all)}}No switchover has written its record into {{with .Selected}}cluster {{.}}{{else}}these clusters{{end}} yet.{{else}}{{len $all}} switchover{{if ne (len $all) 1}}s{{end}}{{if not $complete}} shown{{end}}.{{end}} A switchover run writes its record into its target cluster when it succeeds, is rolled back or retires its source.{{if .Namespace}} Switchovers are cluster-wide, so the namespace selection does not narrow this list.{{end}}</p>
 {{if $all}}<div class="table-wrap"><table class="records switchovers-table" id="switchovers" aria-label="Switchovers"><thead><tr><th scope="col">Run</th><th scope="col">Outcome</th><th scope="col">Mode</th><th scope="col">From → to</th><th scope="col">Run by</th><th scope="col">Started</th><th scope="col">Took</th></tr></thead><tbody>
 {{range $all}}<tr class="record-row{{if eq .Tone "fail"}} problem fail{{end}}" id="switchover-{{.Cluster}}/{{.Name}}" data-key="{{.Cluster}}/{{.Name}}">
-<th scope="row"><span class="record-name"><a href="{{.Href}}">{{with .Spec.RunID}}{{.}}{{else}}{{.Name}}{{end}}</a><small class="reason">plan {{.Spec.Plan}} · record in {{.Cluster}}</small></span></th>
+<th scope="row"><span class="record-name"><a href="{{.Href}}">{{with .Spec.RunID}}{{.}}{{else}}{{.Name}}{{end}}</a>{{with .Spec.Plan}}<small class="reason">plan {{.}}</small>{{end}}</span></th>
 <td data-label="Outcome">{{template "status" (pill .Tone .Word)}}{{template "switchover-failures" (dict "Steps" .Failures "Href" .Href)}}</td>
 <td data-label="Mode">{{.Spec.Mode}}</td>
-<td data-label="From → to">{{.Spec.Source}} → {{.Spec.Target}}</td>
+<td data-label="From → to">{{.Spec.Source}} → {{.Spec.Target}}{{with .OtherRecordCluster}} <small class="reason">record in cluster {{.}}</small>{{end}}</td>
 <td data-label="Run by">{{with .Spec.RunBy}}{{.}}{{else}}<span class="muted">Not recorded</span>{{end}}</td>
 <td data-label="Started">{{with .Started}}{{template "when" .}}{{else}}<span class="muted">Not recorded</span>{{end}}</td>
 <td data-label="Took">{{with .Took}}{{.}}{{else}}<span class="muted">Not recorded</span>{{end}}</td></tr>{{end}}
@@ -33,7 +33,7 @@
 <main id="main" class="page run-page switchover-page" tabindex="-1">
 {{template "breadcrumbs" (crumbs "switchovers" .Cluster "" (crumb "Switchover" .Name ""))}}
 {{with .Switchover}}{{$s := .}}
-<div class="heading"><div><h1>{{.Name}}</h1><p class="sub">Switchover {{.Spec.Mode}} from cluster {{.Spec.Source}} to cluster {{.Spec.Target}} · record in cluster {{.Cluster}}</p></div></div>
+<div class="heading"><div><h1>{{.Name}}</h1><p class="sub">Switchover {{.Spec.Mode}} from cluster {{.Spec.Source}} to cluster {{.Spec.Target}}{{with .OtherRecordCluster}} · record in cluster {{.}}{{end}}</p></div></div>
 <div class="banner {{.Tone}}" role="status" id="outcome"><h2>{{template "status" (pill .Tone .Word)}}{{with .Took}} after {{.}}{{end}}</h2>
 {{if eq .Spec.Outcome "Succeeded"}}<p>The run took its phases to their end; the target runs.</p>
 {{else if eq .Spec.Outcome "Retired"}}<p>The run succeeded and then retired its source.</p>
