@@ -118,7 +118,7 @@
 </details>{{end}}</div>{{end}}
 
 {{define "event-table"}}<div class="table-wrap"><table class="records events"><thead><tr><th scope="col">When</th><th scope="col">Type</th><th scope="col">Reason</th><th scope="col">Message</th><th scope="col">From</th></tr></thead><tbody>
-{{range .}}<tr class="record-row" data-key="{{.UID}}"><th scope="row">{{template "ago" (ref .Last)}}{{if gt .Count 1}} <small>· {{.Count}} times</small>{{end}}</th><td data-label="Type">{{template "status" (pill .Tone .Type)}}</td><td data-label="Reason"><code>{{.Reason}}</code></td><td data-label="Message" class="verbatim">{{template "event-message" .Message}}</td><td data-label="From">{{with .Source}}{{.}}{{else}}Not recorded{{end}}</td></tr>{{end}}
+{{range .}}<tr class="record-row" data-key="{{.UID}}"><th scope="row">{{template "ago" (ref .Last)}}{{if gt .Count 1}} <small>· {{.Count}} times</small>{{end}}</th><td data-label="Type">{{template "status" (pill .Tone .Type)}}</td><td data-label="Reason"><code>{{.Reason}}</code></td><td data-label="Message" class="verbatim">{{template "diagnostic-message" .Message}}</td><td data-label="From">{{with .Source}}{{.}}{{else}}Not recorded{{end}}</td></tr>{{end}}
 </tbody></table></div>{{end}}
 
-{{define "event-message"}}{{$preview := diagnosticPreview .}}{{if and $preview (ne $preview .)}}<details class="event-message"><summary><span>{{$preview}}</span><span>Hide full message</span></summary><pre>{{.}}</pre></details>{{else}}{{.}}{{end}}{{end}}
+{{define "diagnostic-message"}}{{$preview := diagnosticPreview .}}{{if and $preview (ne $preview .)}}<details class="diagnostic-message"><summary><span>{{$preview}}</span><span>Hide full message</span></summary><pre>{{.}}</pre></details>{{else}}{{.}}{{end}}{{end}}
