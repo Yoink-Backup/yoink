@@ -158,6 +158,7 @@ type healthCounts struct {
 type dataSetRecord struct {
 	statusview.DataSet
 	Cluster       string
+	ScopeLabel    string
 	Fleet         bool
 	Place         place
 	Health        dataSetHealth
@@ -340,8 +341,12 @@ func (d dashboard) Records() dataSetRecords {
 	records := make(dataSetRecords, 0, len(d.DataSets))
 	for _, set := range d.DataSets {
 		key := set.Namespace + "/" + set.Name
+		var scopeLabel string
+		if set.Namespace != d.Namespace {
+			scopeLabel = set.Namespace
+		}
 		records = append(records, dataSetRecord{DataSet: set, Cluster: d.Cluster, Health: assessHealth(set, evidence[key], now), Procedure: evidence[key],
-			Place:         d.Place,
+			Place: d.Place, ScopeLabel: scopeLabel,
 			LatestRequest: d.LatestRequest[key],
 			Events:        d.DataSetEvents[key], EventsNote: d.EventsNote})
 	}
@@ -376,7 +381,8 @@ func (v fleetView) Records() dataSetRecords {
 		for _, set := range result.Status.DataSets {
 			key := set.Namespace + "/" + set.Name
 			records = append(records, dataSetRecord{DataSet: set, Cluster: result.Cluster, Fleet: true, Place: v.place(result.Cluster),
-				Events: result.Status.DataSetEvents[key], EventsNote: result.Status.EventsNote,
+				ScopeLabel: v.LocationLabel(result.Cluster, set.Namespace),
+				Events:     result.Status.DataSetEvents[key], EventsNote: result.Status.EventsNote,
 				Health: assessHealth(set, evidence[key], now), Procedure: evidence[key]})
 		}
 	}

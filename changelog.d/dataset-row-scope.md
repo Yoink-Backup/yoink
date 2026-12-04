@@ -1,0 +1,1 @@
+- Data set rows show the resource kind and only the location details left open by the scope bar.
