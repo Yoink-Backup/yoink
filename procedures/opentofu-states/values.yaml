@@ -491,17 +491,22 @@ procedureCatalog:
                 return written, skips
 
 
-            def empty(target: Project, baseline: list[str]) -> None:
+            def empty(target: Project, baseline: list[str], point: IO[bytes] | None = None) -> None:
                 """Fail, naming each, when the project lists a state beyond the baseline (what the target's own deploy made) and
                 those another data set keeps: an into's check that it writes into an empty project. A state without a version
-                counts, since it exists."""
+                counts, since it exists. With the point's archive, a state the point holds is the push's to decide, not foreign:
+                a switchover that restored the GitLab database first finds the point's states listed already, their files missing."""
                 gitlab, project = live_gitlab(target.url, target.token), target.path
                 skip = excluded(target.exclude)
-                extra = sorted({n["name"] for n in gitlab.listed(project)} - set(baseline))
+                known = set(baseline)
+                if point is not None:
+                    known |= {entry.name for entry, _, _ in point_states(point, target.exclude, None)}
+                extra = sorted({n["name"] for n in gitlab.listed(project)} - known)
                 extra = [name for name in extra if not skip(name)]
+                beyond = "its baseline and the point" if point is not None else "its baseline"
                 if extra:
-                    raise SystemExit(f"the project is not empty: it holds {len(extra)} states beyond its baseline: {', '.join(extra)}")
-                print(f"the project holds no state beyond its baseline ({len(baseline)})", file=sys.stderr)
+                    raise SystemExit(f"the project is not empty: it holds {len(extra)} states beyond {beyond}: {', '.join(extra)}")
+                print(f"the project holds no state beyond {beyond} ({len(baseline)})", file=sys.stderr)
 
 
             def write_outputs(pushed: list[str], skipped: list[str], outputs: Path | None, stdout: IO[bytes]) -> None:
@@ -558,6 +563,7 @@ procedureCatalog:
                 push_command.add_argument("--scratch", help="directory for the temporary state file")
                 verify_live_command.add_argument("--pushed", type=Path, help="push's pushed-states")
                 empty_command.add_argument("--baseline", nargs="*", default=[], metavar="STATE", help="the states the project may hold")
+                empty_command.add_argument("--point", action="store_true", help="read the point's archive from standard input")
                 commands.add_parser("load-sql").add_argument("--scratch", help="directory for the temporary state file")
                 commands.add_parser("verify-sql")
                 args = parser.parse_args(argv)
@@ -569,7 +575,7 @@ procedureCatalog:
                 elif args.command == "verify-live":
                     verify_live(Project(args.url, args.project, args.exclude, token), stdin, args.pushed)
                 elif args.command == "empty":
-                    empty(Project(args.url, args.project, args.exclude, token), args.baseline)
+                    empty(Project(args.url, args.project, args.exclude, token), args.baseline, stdin if args.point else None)
                 elif args.command == "load-sql":
                     load_sql(stdin, stdout, args.scratch)
                 else:

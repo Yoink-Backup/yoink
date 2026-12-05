@@ -1,0 +1,1 @@
+- The OpenTofu states procedure's `empty` check takes `--point`: with the point's archive on standard input, a state the point holds no longer counts as foreign, so an into after a GitLab database restore finds the project empty enough to restore into.
