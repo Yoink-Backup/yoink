@@ -14,10 +14,11 @@
 <header class="scopebar" role="region" aria-label="Scope">
 <button type="button" class="menu-toggle" aria-controls="sidebar" aria-expanded="false" hidden><span class="menu-icon" aria-hidden="true"></span><span class="sr-only">Menu</span></button>
 <form method="get" action="{{.Action}}" data-scope>
+{{$namespaceField := ne .Current "switchovers"}}
 {{if .ClusterField}}<div class="scope-field"><label for="scope-cluster">Cluster</label><select id="scope-cluster" name="cluster">{{range .Clusters}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></div>
 {{else}}{{range .Clusters}}<div class="scope-field"><span class="scope-label">Cluster</span><strong class="scope-fixed">{{.Label}}</strong></div>{{end}}{{end}}
-<div class="scope-field"><label for="scope-namespace">Namespace</label><select id="scope-namespace" name="namespace" data-namespace-picker{{if .NamespaceOff}} disabled title="Pick a cluster to choose one of its namespaces"{{end}}><option value="">All namespaces</option>{{range .Namespaces}}<option value="{{.}}"{{if eq . $.Namespace}} selected{{end}}>{{.}}{{if and $.UnknownNamespace (eq . $.Namespace)}} (no records you can read){{end}}</option>{{end}}</select></div>
-<button type="submit" class="apply">Apply</button></form>
+{{if $namespaceField}}<div class="scope-field"><label for="scope-namespace">Namespace</label><select id="scope-namespace" name="namespace" data-namespace-picker{{if .NamespaceOff}} disabled title="Pick a cluster to choose one of its namespaces"{{end}}><option value="">All namespaces</option>{{range .Namespaces}}<option value="{{.}}"{{if eq . $.Namespace}} selected{{end}}>{{.}}{{if and $.UnknownNamespace (eq . $.Namespace)}} (no records you can read){{end}}</option>{{end}}</select></div>{{end}}
+{{if or .ClusterField $namespaceField}}<button type="submit" class="apply">Apply</button>{{end}}</form>
 <span class="live-pill warn" id="live-pill" role="status" hidden><i aria-hidden="true"></i><span>Live updates interrupted · retrying</span></span>
 {{template "person" .}}
 {{if .UnknownCluster}}<p class="scope-unknown warn">This link names the cluster <strong>{{.Cluster}}</strong>, which this console does not have; it shows nothing from it.</p>{{end}}

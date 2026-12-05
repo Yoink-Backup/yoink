@@ -55,7 +55,11 @@ def test_every_page_has_the_sidebar_and_one_sticky_scope_bar(page: Page, path: s
     assert scope.evaluate("element => getComputedStyle(element).position") == "sticky"
     assert scope.evaluate("element => !element.closest('main')"), "the scope bar is the frame's, not the content's"
     expect(scope.get_by_role("combobox", name="Cluster")).to_have_value(cluster)
-    expect(scope.get_by_role("combobox", name="Namespace")).to_have_value(namespace)
+    namespace_picker = scope.get_by_role("combobox", name="Namespace")
+    if path.startswith("/switchovers"):
+        expect(namespace_picker).to_have_count(0)
+    else:
+        expect(namespace_picker).to_have_value(namespace)
 
 
 def test_a_clusters_lists_are_the_fleets_lists_in_its_scope(page: Page) -> None:

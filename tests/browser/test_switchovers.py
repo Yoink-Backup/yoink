@@ -16,6 +16,21 @@ if TYPE_CHECKING:
 ROLLED_BACK = "/clusters/east/switchovers/20261127t090000z-m4x2"
 
 
+def test_cluster_wide_switchovers_preserve_namespace_on_return_to_runs(page: Page) -> None:
+    page.goto("/runs?cluster=east&namespace=shop")
+    menu = page.get_by_role("navigation", name="Main navigation")
+    menu.get_by_role("link", name="Switchovers").click()
+    scope = page.get_by_role("region", name="Scope")
+    expect(scope.get_by_role("combobox", name="Namespace")).to_have_count(0)
+    expect(scope.get_by_role("combobox", name="Cluster")).to_have_value("east")
+    expect(page.get_by_role("main").get_by_role("status")).to_contain_text("shop")
+    expect(page.locator("#switchovers tbody tr")).to_have_count(2)
+    menu.get_by_role("link", name="Runs").click()
+    expect(scope.get_by_role("combobox", name="Namespace")).to_have_value("shop")
+    page.goto(ROLLED_BACK)
+    expect(scope.get_by_role("combobox", name="Namespace")).to_have_count(0)
+
+
 def test_the_switchovers_are_a_section_newest_first_with_their_outcome(page: Page) -> None:
     page.goto("/datasets?cluster=east")
     page.get_by_role("navigation", name="Main").get_by_role("link", name="Switchovers").click()
