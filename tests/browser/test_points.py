@@ -454,6 +454,30 @@ def test_file_checksums_can_be_shown_together(page: Page, width: int) -> None:
     expect(digests.last).to_be_hidden()
 
 
+@pytest.mark.parametrize("download", [True, False])
+def test_manifest_paths_with_different_spacing_remain_distinguishable(phone: Page, console: Console, download: bool) -> None:
+    cluster = console.clusters["east"]
+    name = "payments.20261127t080130z"
+    item = cluster.find("RecoveryPoint", "shop", name)["files"][0]
+    paths = ["/point/ledger entries.dump", "/point/ledger  entries.dump"]
+    cluster.update("RecoveryPoint", "shop", name, {"files": [{**item, "path": path} for path in paths]})
+    if not download:
+        cluster.denied[OPERATOR] = frozenset({"recoverypoints/download"})
+    phone.goto(NEWEST)
+    files = phone.locator("#point-files")
+    assert sorted(files.locator("th[scope=row] code").all_inner_texts()) == sorted(paths)
+    if download:
+        expect(files.get_by_role("link")).to_have_count(len(paths))
+        for link in files.get_by_role("link").all():
+            href = link.get_attribute("href")
+            assert href is not None
+            response = phone.request.get(href)
+            assert response.status == 200
+            assert response.body().decode() == link.locator("code").inner_text()
+    else:
+        expect(files.get_by_role("link")).to_have_count(0)
+
+
 def test_a_points_files_download_only_for_who_may_download_them(browser: Browser, console: Console) -> None:
     page = open_context(browser, console, OPERATOR).new_page()
     page.goto(NEWEST)
