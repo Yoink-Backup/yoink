@@ -525,12 +525,12 @@ def test_a_gitlab_error_names_the_state_and_status(live: LiveGitLab) -> None:
         run(live, "push", point({"broken": tfstate("b", 1)}))
 
 
-def empty(g: GitLab, *extra: str) -> str:
+def empty(g: GitLab, *extra: str, stdin: bytes = b"") -> str:
     err = io.StringIO()
     with contextlib.redirect_stderr(err):
         states.main(
             ["empty", "--url", g.url, "--project", "group/project", *extra],
-            stdin=io.BytesIO(),
+            stdin=io.BytesIO(stdin),
             stdout=io.BytesIO(),
             environ={"GITLAB_TOKEN": TOKEN},
         )
@@ -560,3 +560,15 @@ def test_empty_names_every_state_beyond_the_baseline_and_fails(gitlab: GitLab) -
         states.main(
             ["empty", "--url", gitlab.url, "--project", "group/project"], stdin=io.BytesIO(), stdout=io.BytesIO(), environ={}
         )
+
+
+@pytest.mark.parametrize("gitlab", [["network", "prod/cluster"]], indirect=True)
+def test_empty_with_the_point_passes_the_states_the_point_holds(gitlab: GitLab) -> None:
+    """A switchover restores the GitLab database before the states: the restored database already lists the point's
+    states, whose files the target's object store lacks. With --point (the point's archive on standard input), a state
+    the point holds is the push's to decide, not a foreign one; any other still fails the step."""
+    archive = point({"network": tfstate("n", 1), "empty": tfstate("e", 1)})
+    err = empty(gitlab, "--point", "--exclude", "prod/.*", stdin=archive)
+    assert "holds no state beyond its baseline and the point" in err
+    with pytest.raises(SystemExit, match="holds 1 states beyond its baseline and the point: prod/cluster"):
+        empty(gitlab, "--point", stdin=archive)
