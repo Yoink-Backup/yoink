@@ -12,7 +12,7 @@
 <div class="point-groups">{{range $gone}}{{template "point-group" .}}{{end}}</div></section>{{end}}
 </main></body></html>{{end}}
 
-{{define "point-group"}}{{$heading := print "points-" .Href}}<section class="point-group" aria-labelledby="{{$heading}}"><h3 id="{{$heading}}"><a href="{{.Href}}">{{.Name}}</a>{{with .ScopeLabel}} <small class="reason">{{.}}</small>{{end}}</h3>
+{{define "point-group"}}{{$heading := print "points-" .Href}}<section class="point-group" aria-labelledby="{{$heading}}"><h3 id="{{$heading}}">{{if .LinkHeading}}<a href="{{.Href}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}{{with .ScopeLabel}} <small class="reason">{{.}}</small>{{end}}</h3>
 {{template "point-table" .Points}}{{template "show-more" .More}}</section>{{end}}
 
 {{/* A table of points, newest first: when, what it captured and what the repositories hold for it, its copies by site

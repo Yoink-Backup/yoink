@@ -528,6 +528,7 @@ func isPointNotFound(err error) bool {
 // exists the list of its points.
 type pointGroup struct {
 	Cluster, Namespace, Name, Href, ScopeLabel string
+	LinkHeading                                bool
 	Points                                     []pointView
 	More                                       *showMore
 }
@@ -566,6 +567,11 @@ func (v fleetView) PointGroups(exist bool) []pointGroup {
 			}
 			g.More.Total++
 		}
+	}
+	listHref := pointsHref(v.Selected, v.Namespace, v.DataSet)
+	for i := range groups {
+		g := &groups[i]
+		g.LinkHeading = g.Href != listHref && (g.More == nil || g.More.Href != g.Href)
 	}
 	slices.SortStableFunc(groups, func(a, b pointGroup) int {
 		return cmp.Or(cmp.Compare(a.Cluster, b.Cluster), cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name))

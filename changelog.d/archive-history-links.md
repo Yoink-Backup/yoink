@@ -1,0 +1,1 @@
+- Keep recovery-point group headings as plain labels when the full-history link already leads to the same place or the history is already open.

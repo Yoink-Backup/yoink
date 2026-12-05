@@ -568,8 +568,19 @@ def test_long_point_groups_link_to_the_full_history(page: Page, console: Console
     rows = group.get_by_role("rowheader")
     expect(rows).to_have_count(3)
     expect(rows.first.get_by_role("link")).to_have_attribute("href", re.compile(f"/points/{sample}$"))
+    heading = group.get_by_role("heading", name=dataset, exact=True)
+    heading_link = heading.get_by_role("link")
+    if dataset == "invoices":
+        expect(heading_link).to_have_count(0)
+    else:
+        expect(heading_link).to_have_attribute("href", PAYMENTS)
     total = 6 if dataset == "payments" else 5
     group.get_by_role("link", name=f"Show all {total} recovery points").click()
+    expect(heading).to_be_visible()
+    if dataset == "invoices":
+        expect(heading_link).to_have_count(0)
+    else:
+        expect(heading_link).to_have_attribute("href", PAYMENTS)
     expect(rows).to_have_count(total)
     expect(rows.last.get_by_role("link")).to_have_attribute("href", re.compile("/points/20251001t030000z$"))
     page.go_back()
