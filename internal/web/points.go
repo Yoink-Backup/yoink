@@ -62,9 +62,9 @@ func pointsHref(cluster, namespace, dataSet string) string {
 	return place{Fleet: true}.listHref("points", cluster, namespace, filters, "")
 }
 
-// SetHref is where the point's data set's name leads: its page while it exists, else the list of its points.
-func (p pointView) SetHref() string {
-	if p.Spec.DataSet.Exists {
+// SetHref is where the point's data set's name leads: its page when readable, otherwise its archived points.
+func (p pointView) SetHref(readable bool) string {
+	if p.Spec.DataSet.Exists && readable {
 		return p.DataSetHref()
 	}
 	return pointsHref(p.Cluster, p.Namespace, p.Spec.DataSet.Name)
@@ -394,8 +394,9 @@ func whyNoRestore(p archive.RecoveryPoint, set *statusview.DataSet) string {
 // pointPage is a recovery point's page: what it holds, where its copies lie and until when, how it was made, and its
 // restore test and restore, or why it cannot be restored now.
 type pointPage struct {
-	Viewer viewer
-	Point  pointView
+	Viewer     viewer
+	Point      pointView
+	CanReadSet bool
 	// FilesNote says why the point's files are not listed.
 	FilesNote string
 	// NoRestore says why the point cannot be restored now; Restore are its two restores when it can, each opening its
@@ -497,6 +498,7 @@ func showPoint(page *template.Template, clients func(string) (kubernetes.Interfa
 					v.NoRestore = "The DataSet " + name + " could not be read now, so the console cannot tell whether this point restores into it."
 				}
 			}
+			v.CanReadSet = set != nil
 			if v.NoRestore == "" {
 				v.NoRestore = whyNoRestore(point, set)
 			}
@@ -536,6 +538,7 @@ func (v fleetView) PointGroups(exist bool) []pointGroup {
 	indices := make(map[groupKey]int)
 	var groups []pointGroup
 	for _, r := range v.Results {
+		sets := r.listedDataSets()
 		for j := range r.Points.Points {
 			p := &r.Points.Points[j]
 			if p.Spec.DataSet.Exists != exist {
@@ -548,7 +551,7 @@ func (v fleetView) PointGroups(exist bool) []pointGroup {
 				indices[key] = i
 				groups = append(groups, pointGroup{
 					Cluster: p.Cluster, Namespace: p.Namespace, Name: p.Spec.DataSet.Name,
-					Href: p.SetHref(), ScopeLabel: v.LocationLabel(p.Cluster, p.Namespace),
+					Href: p.SetHref(sets[p.Namespace+"/"+p.Spec.DataSet.Name]), ScopeLabel: v.LocationLabel(p.Cluster, p.Namespace),
 				})
 			}
 			g := &groups[i]

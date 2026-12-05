@@ -33,7 +33,7 @@
 {{define "point"}}{{$p := .Point}}<!doctype html><html lang="en"><head>{{template "head" .Title}}</head><body>
 {{template "frame" (frame "points" $p.Cluster $p.Namespace nil .Viewer)}}
 <main id="main" class="page point-page" tabindex="-1">
-{{template "breadcrumbs" (crumbs "points" $p.Cluster $p.Namespace (crumb "Data set" $p.Spec.DataSet.Name (pointSetHref $p)) (crumb "Recovery point" $p.Label ""))}}
+{{template "breadcrumbs" (crumbs "points" $p.Cluster $p.Namespace (crumb "Data set" $p.Spec.DataSet.Name ($p.SetHref .CanReadSet)) (crumb "Recovery point" $p.Label ""))}}
 <div class="heading"><div><h1>Point of {{$p.Label}}</h1><p class="sub">Recovery point of data set {{$p.Spec.DataSet.Name}}{{with $p.Spec.Tier}} · tier {{upper .}}{{end}}</p></div></div>
 {{template "point-glance" .}}
 {{if not $p.Spec.DataSet.Exists}}<p class="banner off">No DataSet {{$p.Spec.DataSet.Name}} exists in {{$p.Namespace}} now. The point stays in the repositories until its retention ends.</p>{{end}}

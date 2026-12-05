@@ -47,7 +47,6 @@ func pages(p place) *template.Template {
 		// a list of points always names its cluster, as runs' does
 		"points":            pointsHref,
 		"pointTableLabels":  pointTableLabels,
-		"pointSetHref":      pointView.SetHref,
 		"shortID":           shortID,
 		"diagnosticPreview": diagnosticPreview,
 		"steps":             stepProgress,

@@ -122,10 +122,7 @@ func (v fleetView) RunList() []listedRun {
 		if result.Status == nil {
 			continue
 		}
-		sets := make(map[string]bool, len(result.Status.DataSets))
-		for _, set := range result.Status.DataSets {
-			sets[set.Namespace+"/"+set.Name] = true
-		}
+		sets := result.listedDataSets()
 		for _, r := range result.Runs.Runs {
 			if v.RunFilter.matches(r) {
 				all = append(all, listedRun{runView{r, v.place(r.Cluster)}, sets[r.Namespace+"/"+r.DataSet]})
