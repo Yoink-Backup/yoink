@@ -38,6 +38,19 @@ type fleetResult struct {
 	Points   pointIndex  `json:"-"`
 	Activity []operation `json:"-"`
 }
+
+// listedDataSets indexes the data sets the viewer can open in this cluster.
+func (r fleetResult) listedDataSets() map[string]bool {
+	if r.Status == nil {
+		return nil
+	}
+	sets := make(map[string]bool, len(r.Status.DataSets))
+	for _, set := range r.Status.DataSets {
+		sets[set.Namespace+"/"+set.Name] = true
+	}
+	return sets
+}
+
 type fleetView struct {
 	Viewer    viewer        `json:"-"`
 	RunFilter runFilter     `json:"-"`
@@ -59,13 +72,14 @@ type listNotice struct {
 // ListNotices groups matching explanations for incomplete Runs and Recovery points lists.
 func (v fleetView) ListNotices() []listNotice {
 	return groupListNotices(v.Results, func(result fleetResult) (string, string, bool) {
+		if v.View == "points" {
+			return result.Cluster, result.Points.Notice, true
+		}
 		message := result.Runs.Notice
 		if result.State != "Available" {
 			message = result.State + ". " + viewLabel(v.View) + " could not be listed."
-		} else if v.View == "points" {
-			message = result.Points.Notice
 		}
-		return result.Cluster, message, v.View == "points" || result.State != "Available"
+		return result.Cluster, message, result.State != "Available"
 	})
 }
 
@@ -223,12 +237,21 @@ func fleetOverview(names []string, consoles map[string]*clusterConsole, display 
 			group.Go(func() { v.Viewer = consoles[asked].who(r.Context(), token) })
 		}
 		for i, name := range visible {
+			result := &v.Results[i]
+			result.Cluster = name
+			if r.URL.Path == "/points" {
+				// The archive has its own availability and permissions.
+				group.Go(func() {
+					ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+					defer cancel()
+					result.Points = consoles[name].points(ctx, token, ns, dataset)
+				})
+			}
 			group.Go(func() {
 				// Bound a slow cluster independently of the other targets.
 				ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 				defer cancel()
 				s, err := consoles[name].read(ctx, token, ns)
-				result := fleetResult{Cluster: name}
 				switch {
 				case err == nil:
 					result.State = "Available"
@@ -236,9 +259,7 @@ func fleetOverview(names []string, consoles map[string]*clusterConsole, display 
 					switch r.URL.Path {
 					case "/runs":
 						result.Runs = consoles[name].runs(ctx, token, s, dataset)
-					case "/points":
-						result.Points = consoles[name].points(ctx, token, ns, dataset)
-					default:
+					case "/", "/datasets", "/api/v1/status":
 						result.Activity = newDashboard(s, place{Fleet: true, Clusters: names, Cluster: name}).Activity
 						for i := range result.Activity {
 							result.Activity[i].Cluster = name
@@ -251,7 +272,6 @@ func fleetOverview(names []string, consoles map[string]*clusterConsole, display 
 				default:
 					result.State = "Unavailable"
 				}
-				v.Results[i] = result
 			})
 		}
 		group.Wait()

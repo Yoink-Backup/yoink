@@ -1,0 +1,1 @@
+- Browse recovery points and their archived history when the archive is readable but the live data set inventory is unavailable or access is denied.

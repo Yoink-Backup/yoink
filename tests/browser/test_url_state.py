@@ -113,7 +113,7 @@ def test_back_and_forward_restore_the_filters_of_their_entry(page: Page) -> None
 
 @pytest.mark.parametrize("cluster", ["nowhere", "east"])
 def test_unread_cluster_inventory_does_not_label_the_namespace_empty(page: Page, console: Console, cluster: str) -> None:
-    console.clusters["east"].unavailable.add("datasets")
+    console.clusters["east"].unavailable.update({"datasets", "recoverypoints"})
     page.goto(f"/points?cluster={cluster}&namespace=shop")
     scope = page.get_by_role("region", name="Scope")
     picker = scope.get_by_role("combobox", name="Namespace")
@@ -123,7 +123,7 @@ def test_unread_cluster_inventory_does_not_label_the_namespace_empty(page: Page,
     if cluster == "nowhere":
         expect(scope).to_contain_text("which this console does not have")
     else:
-        expect(page.get_by_role("main")).to_contain_text("Unavailable")
+        expect(page.get_by_role("main")).to_contain_text("The archive API does not answer")
 
 
 def test_a_namespace_without_visible_records_is_shown_as_such(page: Page) -> None:

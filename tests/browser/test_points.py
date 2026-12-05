@@ -331,7 +331,7 @@ def test_a_restore_test_offers_the_points_the_archive_api_reads(page: Page) -> N
 
 @pytest.mark.parametrize(
     ("path", "resource", "reason"),
-    [("/points", "datasets", "Unavailable"), ("/points", "recoverypoints", "archive API"), ("/runs", "datasets", "Unavailable")],
+    [("/points", "recoverypoints", "archive API"), ("/runs", "datasets", "Unavailable")],
 )
 def test_matching_cluster_failures_share_one_notice(page: Page, console: Console, path: str, resource: str, reason: str) -> None:
     for cluster in console.clusters.values():
@@ -374,8 +374,12 @@ def test_a_point_the_repositories_do_not_hold_is_not_found(page: Page) -> None:
     assert response.status == 400
 
 
-def test_a_data_set_the_console_cannot_read_is_never_called_missing(browser: Browser, console: Console) -> None:
-    console.clusters["east"].denied[OPERATOR] = frozenset({"datasets"})
+@pytest.mark.parametrize("denied", [True, False], ids=["permission", "outage"])
+def test_a_data_set_the_console_cannot_read_is_never_called_missing(browser: Browser, console: Console, denied: bool) -> None:
+    if denied:
+        console.clusters["east"].denied[OPERATOR] = frozenset({"datasets"})
+    else:
+        console.clusters["east"].unavailable.add("datasets")
     page = open_context(browser, console, OPERATOR).new_page()
     page.goto(NEWEST)
     restore = page.locator("#restore")
@@ -383,6 +387,16 @@ def test_a_data_set_the_console_cannot_read_is_never_called_missing(browser: Bro
         "The DataSet payments could not be read now, so the console cannot tell whether this point restores into it."
     )
     expect(restore).not_to_contain_text("Recreate")
+    page.get_by_role("navigation", name="Breadcrumb").get_by_role("link", name="payments").click()
+    table = page.get_by_role("table", name="Recovery points of shop/payments in east")
+    expect(table).to_be_visible()
+    expect(table.get_by_role("link").first).to_have_attribute("href", NEWEST)
+    expect(page.get_by_role("main")).not_to_contain_text("could not be listed")
+    page.goto("/points?cluster=east")
+    expect(page.get_by_role("combobox", name="Namespace").locator('option[value="shop"]')).to_have_count(1)
+    group = page.locator(".point-group").filter(has=table)
+    group.get_by_role("heading").get_by_role("link").click()
+    expect(table).to_be_visible()
     page.context.close()
 
 

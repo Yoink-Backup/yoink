@@ -269,13 +269,15 @@ func (d dashboard) Namespaces() []string {
 func (v fleetView) Namespaces() []string {
 	var found namespaceSet
 	for _, r := range v.Results {
-		if r.Status == nil {
+		if r.Status == nil && len(r.Points.Points) == 0 {
 			continue
 		}
 		if found == nil {
 			found = namespaceSet{}
 		}
-		found.addStatus(*r.Status)
+		if r.Status != nil {
+			found.addStatus(*r.Status)
+		}
 		for i := range r.Points.Points {
 			found[r.Points.Points[i].Namespace] = true
 		}

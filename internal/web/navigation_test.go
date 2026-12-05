@@ -105,7 +105,7 @@ func TestEachBreadcrumbNamesItsObjectsKind(t *testing.T) {
 		Finished: &metav1.Time{Time: time.Date(2026, 12, 2, 21, 1, 39, 0, time.UTC)}}}
 	point.Namespace = "orders"
 	var out strings.Builder
-	if err := pages(fleetPlace).ExecuteTemplate(&out, "point", pointPage{Point: pointView{RecoveryPoint: point, Place: fleetPlace, Cluster: "east"}}); err != nil {
+	if err := pages(fleetPlace).ExecuteTemplate(&out, "point", pointPage{Point: pointView{RecoveryPoint: point, Place: fleetPlace, Cluster: "east"}, CanReadSet: true}); err != nil {
 		t.Fatal(err)
 	}
 	page := out.String()
