@@ -39,6 +39,14 @@ type switchoverView struct {
 // Href is the switchover's page.
 func (s switchoverView) Href() string { return switchoverHref(s.Cluster, s.Name) }
 
+// OtherRecordCluster names the cluster holding the record when it differs from the recorded target.
+func (s switchoverView) OtherRecordCluster() string {
+	if s.Cluster == s.Spec.Target {
+		return ""
+	}
+	return s.Cluster
+}
+
 // Started is when the run started, or when its record was written where it records no start.
 func (s switchoverView) Started() *metav1.Time {
 	t := statusview.SwitchoverStarted(s.Switchover)

@@ -43,6 +43,37 @@ def test_the_switchovers_are_a_section_newest_first_with_their_outcome(page: Pag
     expect(page.locator("#switchovers tbody tr")).to_have_count(2)
 
 
+@pytest.mark.parametrize("target", ["east", "recovery"])
+def test_switchover_location_is_shown_separately_only_when_it_differs_from_the_target(
+    page: Page, console: Console, target: str
+) -> None:
+    console.clusters["east"].add(
+        {
+            "apiVersion": "backup.yoink-backup.org/v1alpha2",
+            "kind": "Switchover",
+            "metadata": {"name": "location-check"},
+            "spec": {"mode": "fresh", "plan": "move", "source": "west", "target": target},
+        }
+    )
+    page.goto("/switchovers")
+    row = page.get_by_role("row", name=re.compile("location-check"))
+    expect(row.get_by_role("rowheader").locator("small")).to_have_text("plan move")
+    route = row.locator("td[data-label='From → to']")
+    expect(route).to_contain_text(f"west → {target}")
+    location = "record in cluster east"
+    if target == "east":
+        expect(row).not_to_contain_text("record in")
+    else:
+        expect(route).to_contain_text(location)
+    row.get_by_role("link").click()
+    heading = page.locator(".heading .sub")
+    expect(heading).to_contain_text(f"from cluster west to cluster {target}")
+    if target == "east":
+        expect(heading).not_to_contain_text("record in")
+    else:
+        expect(heading).to_contain_text(location)
+
+
 def test_a_switchovers_page_shows_every_phase_and_step_at_its_own_url(page: Page) -> None:
     page.goto("/switchovers?cluster=east")
     page.get_by_role("link", name="20261127t090000z-m4x2").click()
@@ -234,7 +265,7 @@ def test_long_switchover_route_fits_the_phone_card(phone: Page, console: Console
     )
     phone.goto("/switchovers?cluster=east")
     route = phone.get_by_role("row", name=re.compile("long-route")).locator('td[data-label="From → to"]')
-    expect(route).to_have_text(f"{source} → {target}")
+    expect(route).to_have_text(f"{source} → {target} record in cluster east")
     assert route.evaluate("cell => cell.scrollWidth <= cell.clientWidth")
     table = phone.locator(".table-wrap", has=route)
     assert table.evaluate("box => box.scrollWidth <= box.clientWidth")
