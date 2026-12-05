@@ -389,7 +389,7 @@ func clusterHandler(cluster, kubeContext, server string, cert []byte, jobs Jobs,
 	console.points = func(ctx context.Context, token, namespace, dataSet string) pointIndex {
 		_, dyn, err := clients(token)
 		if err != nil {
-			return pointIndex{Notice: "The archive API does not answer, so the points cannot be shown now."}
+			return pointIndex{Notice: pointListNotice(err, namespace)}
 		}
 		return readPoints(ctx, dyn, here, cluster, namespace, dataSet)
 	}

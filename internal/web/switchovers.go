@@ -215,7 +215,7 @@ func (s switchoverView) lookupPoint(ctx context.Context, client dynamic.Interfac
 	}
 	listed, err := statusview.ReadRecoveryPoints(ctx, client, namespace, name)
 	if err != nil {
-		point.Notice = pointsNotice(err, namespace, "point listing")
+		point.Notice = pointListNotice(err, namespace)
 		return point
 	}
 	for _, p := range listed {

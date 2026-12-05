@@ -338,16 +338,18 @@ type pointIndex struct {
 	Notice string
 }
 
-// pointsNotice says why the archive API gave no points: the person's right, or an API that does not answer.
-func pointsNotice(err error, namespace, what string) string {
+// pointListNotice explains why the archive could not list recovery points in the requested scope.
+func pointListNotice(err error, namespace string) string {
 	switch {
 	case apierrors.IsForbidden(err):
 		if namespace == "" {
 			return "Recovery points need the right to list recoverypoints in every namespace."
 		}
 		return "Recovery points need the right to list recoverypoints in " + namespace + "."
+	case apierrors.IsUnauthorized(err):
+		return "The archive API did not accept your sign-in."
 	default:
-		return "The archive API does not answer, so the " + what + " cannot be shown now."
+		return "The archive API does not answer, so the points cannot be shown now."
 	}
 }
 
@@ -355,7 +357,7 @@ func pointsNotice(err error, namespace, what string) string {
 func readPoints(ctx context.Context, dyn dynamic.Interface, here place, cluster, namespace, dataSet string) pointIndex {
 	points, err := statusview.ReadRecoveryPoints(ctx, dyn, namespace, dataSet)
 	if err != nil {
-		return pointIndex{Notice: pointsNotice(err, namespace, "points")}
+		return pointIndex{Notice: pointListNotice(err, namespace)}
 	}
 	index := pointIndex{Points: make([]pointView, len(points))}
 	for i, p := range points {
@@ -470,10 +472,10 @@ func showPoint(page *template.Template, clients func(string) (kubernetes.Interfa
 			missing.Heading, missing.Message = "No such point", fmt.Sprintf("The repositories hold no point %s of %s.", run, name)
 		case apierrors.IsForbidden(err):
 			code = http.StatusForbidden
-			missing.Heading, missing.Message = "You may not read this point", pointsNotice(err, namespace, "point")
+			missing.Heading, missing.Message = "You may not read this point", "Opening this point needs the right to get recoverypoints in "+namespace+"."
 		case err != nil:
 			code = http.StatusServiceUnavailable
-			missing.Heading, missing.Message = "The point cannot be shown now", pointsNotice(err, namespace, "point")
+			missing.Heading, missing.Message = "The point cannot be shown now", "The archive API does not answer, so the point cannot be shown now."
 		}
 		if err != nil {
 			missing.Viewer = <-viewerRead

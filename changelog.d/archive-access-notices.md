@@ -1,0 +1,1 @@
+- Name the permission needed to open an individual recovery point and distinguish a rejected archive sign-in from an outage when listing points.
