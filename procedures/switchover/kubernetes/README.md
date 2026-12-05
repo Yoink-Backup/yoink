@@ -23,6 +23,7 @@ write their summary to `/work/out/summary.json` (see [the conventions](../README
 | | `namespace`, `name`, `selector` | `""` | One object by name, or every object the label selector matches (at least one) |
 | | `condition` | `Ready=True` | `<type>=<status>`; a condition written for an older generation does not count |
 | | `field` | `""` | `<path>=<value>`, such as `status.phase=Bound` or `metadata.annotations[example.org/key]=a` |
+| | `observedGeneration` | `""` | Field path that must equal the object’s current generation, e.g. `status.enrollment.observedGeneration` |
 | | `timeout` | `5m` | How long to wait |
 | `apply-manifest` | `manifest` | required | One object, an array or a `List`, in JSON |
 | | `namespace` | `""` | The namespace of namespaced objects that name none (`default` when empty) |

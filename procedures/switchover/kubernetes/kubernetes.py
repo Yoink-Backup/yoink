@@ -5,7 +5,7 @@ Kubernetes API, signed in to with a binding of the format kubernetes-api (--cred
       waits until every Deployment, StatefulSet and DaemonSet of the namespaces (all, when none is named) is rolled out:
       its controller observed its generation, every replica runs the current revision and is available
   wait-condition --credentials <dir> --resource <group>/<resource> [--namespace <ns>] [--name <name>] [--selector <s>]
-                 [--condition <type>=<status>] [--field <path>=<value>] --timeout <duration>
+                 [--condition <type>=<status>] [--field <path>=<value>] [--observed-generation <path>] --timeout <duration>
       waits until each named or selected object (at least one) has the condition, current for its generation, and the
       field value
   apply-manifest run|check|undo --credentials <dir> [--manifest <JSON>] [--namespace <ns>] [--field-manager <name>]
@@ -133,7 +133,7 @@ def split_pair(text: str, what: str) -> tuple[str, str]:
     return key, value
 
 
-def unmet(obj: dict[str, Any], cond: str, fld: str) -> str | None:
+def unmet(obj: dict[str, Any], cond: str, fld: str, observed_generation: str = "") -> str | None:
     """Why an object does not meet the wanted condition and field, None when it does."""
     if cond:
         kind, want = split_pair(cond, "condition")
@@ -145,6 +145,13 @@ def unmet(obj: dict[str, Any], cond: str, fld: str) -> str | None:
             return f"condition {kind} is for generation {c['observedGeneration']}, not {generation}"
         if c.get("status") != want:
             return f"condition {kind} is {c.get('status')}: {c.get('reason', '')} {c.get('message', '')}".rstrip()
+    if observed_generation:
+        generation = (obj.get("metadata") or {}).get("generation")
+        found, value = lookup(obj, observed_generation)
+        if type(generation) is not int:
+            return "no integer metadata.generation"
+        if not found or type(value) is not int or value != generation:
+            return f"{observed_generation} is {value}, waiting for generation {generation}"
     if fld:
         path, want = split_pair(fld, "field")
         found, value = lookup(obj, path)
@@ -157,8 +164,8 @@ def unmet(obj: dict[str, Any], cond: str, fld: str) -> str | None:
 
 def wait_condition(api: API, args: argparse.Namespace) -> int:
     res = api.resource(args.resource)
-    if not args.condition and not args.field:
-        raise SystemExit("name a --condition, a --field or both")
+    if not args.condition and not args.field and not args.observed_generation:
+        raise SystemExit("name a --condition, --field or --observed-generation")
 
     def attempt() -> tuple[bool, dict[str, str]]:
         if args.name:
@@ -166,11 +173,13 @@ def wait_condition(api: API, args: argparse.Namespace) -> int:
             objects = [obj | {"apiVersion": res.api_version, "kind": res.kind}] if obj else []
         else:
             objects = api.list_objects(res, args.namespace, args.selector)
-        states = {object_name(o): unmet(o, args.condition, args.field) or "met" for o in objects}
+        states = {object_name(o): unmet(o, args.condition, args.field, args.observed_generation) or "met" for o in objects}
         return bool(states) and all(s == "met" for s in states.values()), states
 
     done, states = wait(duration(args.timeout), attempt)
     summary = {"action": "wait-condition", "resource": res.key, "condition": args.condition, "field": args.field}
+    if args.observed_generation:
+        summary["observedGeneration"] = args.observed_generation
     return finish(summary | {"objects": states or {"(none)": "no object matches yet"}}, ok=done)
 
 
@@ -378,6 +387,7 @@ def command_line() -> argparse.ArgumentParser:
     cond.add_argument("--selector", default="")
     cond.add_argument("--condition", default="")
     cond.add_argument("--field", default="")
+    cond.add_argument("--observed-generation", default="")
     cond.add_argument("--timeout", default="5m")
     apply = commands.add_parser("apply-manifest")
     apply.add_argument("mode", choices=("run", "check", "undo"))

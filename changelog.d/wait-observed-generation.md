@@ -1,0 +1,1 @@
+- Switchover plans can wait for a controller to observe the current object generation alongside a status field, including DataSet enrollment.

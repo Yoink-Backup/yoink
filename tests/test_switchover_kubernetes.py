@@ -137,6 +137,22 @@ def test_a_condition_counts_only_for_the_generation_it_was_written_for() -> None
     assert k8s.unmet(obj, "", "metadata.annotations[example.org/name]=b") == "metadata.annotations[example.org/name] is a"
 
 
+def test_enrollment_must_observe_the_current_dataset_generation() -> None:
+    enrollment: dict[str, Any] = {"state": "Registered"}
+    obj = {"metadata": {"generation": 2}, "status": {"enrollment": enrollment}}
+    field = "status.enrollment.state=Registered"
+    observed = "status.enrollment.observedGeneration"
+    for generation in (None, 1, 3, "2", True):
+        enrollment["observedGeneration"] = generation
+        assert k8s.unmet(obj, "", field, observed)
+    del enrollment["observedGeneration"]
+    assert k8s.unmet(obj, "", field, observed)
+    enrollment["observedGeneration"] = 2
+    assert k8s.unmet(obj, "", field, observed) is None
+    enrollment["state"] = "Pending"
+    assert k8s.unmet(obj, "", field, observed)
+
+
 def test_wait_condition_needs_at_least_one_object(api: FakeAPI, tmp_path: Path) -> None:
     args = ["wait-condition", "--credentials", str(api.binding), "--resource", "core/configmaps", "--namespace", "app"]
     assert k8s.main([*args, "--field", "data.k=v", "--timeout", "0s"]) == 1
