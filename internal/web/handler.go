@@ -33,7 +33,7 @@ import (
 // Status is the registered DataSet and Restore view returned by the web API.
 type Status = statusview.Status
 
-//go:embed status.html status.css theme.js live.js yoink-mark.png points.html fleet.html navigation.html navigation.js runs.html records.html records.js dataset.html switchovers.html steplog.js
+//go:embed status.html status.css theme.js live.js yoink-mark.png points.html fleet.html navigation.html navigation.js runs.html records.html records.js point-files.js dataset.html switchovers.html steplog.js
 var assets embed.FS
 
 // pages parses the console's templates for one place of a console: a fleet's lists, a fleet's cluster, or a single
@@ -417,7 +417,7 @@ func clusterHandler(cluster, kubeContext, server string, cert []byte, jobs Jobs,
 }
 
 // assetNames are the console's stylesheet, scripts and images, served below /assets/.
-var assetNames = []string{"status.css", "theme.js", "navigation.js", "steplog.js", "live.js", "records.js", "yoink-mark.png"}
+var assetNames = []string{"status.css", "theme.js", "navigation.js", "steplog.js", "live.js", "records.js", "point-files.js", "yoink-mark.png"}
 
 func serveAsset(name string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, assets, name) }

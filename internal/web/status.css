@@ -386,7 +386,9 @@ ul.copies { list-style: none; margin: 0; padding: 0; display: grid; gap: .25rem;
   .point-details > #files { grid-column: 1 / -1; }
 }
 .table-toggle { display: inline-flex; align-items: center; gap: .35rem; padding-block: .4rem; cursor: pointer; }
+#file-filter { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; margin-block: .6rem; }
 @media screen {
+  #point-files .file-unmatched,
   .point-id-toggle:not(:has(+ .table-wrap .id-suffix)),
   .table-toggle:has(input:not(:checked)) + .table-wrap :is(.checksum, .id-suffix) { display: none; }
 }
@@ -395,7 +397,7 @@ ul.copies { list-style: none; margin: 0; padding: 0; display: grid; gap: .25rem;
 @media print {
   #phases .step::details-content, #files details::details-content, .diagnostic-message::details-content, .more-failures::details-content,
   .storage-summary::details-content, .scope-storage-details > details::details-content { content-visibility: visible; }
-  #phases .step > summary::before, #files summary, .diagnostic-message summary, .more-failures summary, .table-toggle { display: none; }
+  #phases .step > summary::before, #files summary, #file-filter, .diagnostic-message summary, .more-failures summary, .table-toggle { display: none; }
 }
 code.wrap, #taken-points code { overflow-wrap: anywhere; }
 

@@ -68,7 +68,9 @@
 </dl></section>
 <section class="card" id="files" aria-labelledby="files-title"><h2 id="files-title">Files</h2>
 {{with .FilesNote}}<p class="gap">{{.}}</p>{{else}}{{if $p.Files}}{{if .MayDownload}}<p class="hint"><a class="action-button secondary" href="{{.DownloadHref ""}}" download>Download all files (.tar)</a> Each download is recorded on the data set with your name.</p>{{else}}<p class="hint">{{.NoDownload}}</p>{{end}}
-{{if gt (len $p.Files) 10}}<details><summary>Browse {{len $p.Files}} files</summary>{{template "point-file-table" .}}</details>
+{{if gt (len $p.Files) 10}}<details><summary>Browse {{len $p.Files}} files</summary>
+<div id="file-filter" hidden><label class="filter-field">Filter by file path <input type="search" aria-controls="point-files"></label> <span class="note" role="status"></span></div>
+<script defer src="/assets/point-files.js"></script>{{template "point-file-table" .}}</details>
 {{else}}{{template "point-file-table" .}}{{end}}{{else}}<p class="gap">The point's file list names no file.</p>{{end}}{{end}}</section>
 </div>
 </main></body></html>{{end}}
