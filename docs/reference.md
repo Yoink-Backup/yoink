@@ -837,7 +837,8 @@ success (`every`) and an hour after a failure (`retryAfter`). The Job installs t
 Backup froze (`Backup.status.runtimeImages`) as `--require`. It needs no ServiceAccount token. The coordinator records
 each run in the ConfigMap `yoink-recovery-bundle` of the journal (`state.json`: the bundle's directory and SHA-256, its
 images, what was missing, and per data set the frozen images the stores lack), sets the condition `RecoveryBundle` of
-each such DataSet, and serves the metrics below. The condition is `False` (`ImagesMissing`) for confirmed missing images, which the DataSet’s console page names.
+each such DataSet, and serves the metrics below. A finished bundle Job goes with its Pod an hour after it ended
+(`ttlSecondsAfterFinished`); the ConfigMap keeps its record. The condition is `False` (`ImagesMissing`) for confirmed missing images, which the DataSet’s console page names.
 If the report lists only some missing images, a DataSet with no named match is `Unknown` (`IncompleteBundleReport`)
 until a complete report establishes coverage.
 

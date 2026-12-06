@@ -455,7 +455,7 @@ func (b *Bundler) start(ctx context.Context, name, input string, runtimes []json
 		resources = *b.Config.Resources
 	}
 	yes, no := true, false
-	user, backoff, deadline, ttl := int64(65532), int32(0), int64(3600), int32(7*24*3600)
+	user, backoff, deadline, ttl := int64(65532), int32(0), int64(3600), finishedJobTTL
 	restricted := restrictedContainer()
 	secret := func(key string) core.EnvVar {
 		return core.EnvVar{Name: key, ValueFrom: &core.EnvVarSource{SecretKeyRef: &core.SecretKeySelector{

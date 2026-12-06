@@ -176,6 +176,24 @@ func TestTheBundleJobRunsTheProgramInTheToolImageWithTheRuntimesAndTheImagesPoin
 	}
 }
 
+// A bundle Job runs again every day and after every failure, so finished ones must not outlive what reads them: the
+// coordinator records a run's end in its next pass, and a person reads a failed run's log soon after.
+func TestAFinishedBundleJobGoesWithinAnHour(t *testing.T) {
+	e := newBundleEnv(t)
+	e.pass()
+	jobs := e.jobs()
+	if len(jobs) != 1 {
+		t.Fatalf("%d bundle Jobs, want 1", len(jobs))
+	}
+	ttl := jobs[0].Spec.TTLSecondsAfterFinished
+	if ttl == nil {
+		t.Fatal("the bundle Job has no ttlSecondsAfterFinished")
+	}
+	if *ttl <= 0 || *ttl > 3600 {
+		t.Fatalf("ttlSecondsAfterFinished %d, want at most an hour", *ttl)
+	}
+}
+
 func TestBundleStartRetriesAfterAPartialWrite(t *testing.T) {
 	for _, failure := range []string{"job response", "plan write", "journal write", "journal acknowledgement"} {
 		t.Run(failure, func(t *testing.T) {

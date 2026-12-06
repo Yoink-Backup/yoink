@@ -64,8 +64,9 @@ const (
 	removalTotalsKey = "removed-early.json.gz"
 	// maxListReport bounds the report the coordinator reads from a list Job's log.
 	maxListReport = 64 << 20
-	// listJobTTL is how long a finished list Job stays, for a person to read its steps' logs.
-	listJobTTL = int32(3600)
+	// finishedJobTTL is how long a finished Job that no run owns (a list or bundle Job) stays: for a person to read its
+	// steps' logs, and well past the coordinator's next pass, which records its end.
+	finishedJobTTL = int32(3600)
 )
 
 // Lister lists the points someone else makes: for every ExternalPointPolicy it runs the list action of the policy's
@@ -617,7 +618,7 @@ type externalJob struct {
 func (l *Lister) job(ctx context.Context, j externalJob) (*batch.Job, map[string]string, error) {
 	yes, no := true, false
 	user := StepUser
-	backoff, ttl := int32(0), listJobTTL
+	backoff, ttl := int32(0), finishedJobTTL
 	deadline := int64(l.Deadline/time.Second) * int64(len(j.Steps)+1)
 	workSize := resource.MustParse("512Mi")
 	volumes := []core.Volume{

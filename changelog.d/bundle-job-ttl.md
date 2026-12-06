@@ -1,0 +1,1 @@
+- Finished recovery bundle Jobs and their Pods go an hour after they ended, as list Jobs do, instead of piling up for a week.
