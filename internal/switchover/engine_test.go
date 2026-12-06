@@ -970,7 +970,6 @@ func TestABindingTheRunProvidedReachesTheCommandsAfterIt(t *testing.T) {
 	}
 }
 
-
 // A target that a step provides is leased and checked before the first step that reaches it, not before every action
 // once the binding exists: a step between, which never reaches the target, may be what makes it reachable (drill four's
 // run 3: the VPN promotion that routes the new cluster's API failed on the target's lease it never needed).
