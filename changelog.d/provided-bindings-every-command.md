@@ -1,0 +1,1 @@
+- A binding that a step of a switchover run provided reaches `discard`, `rollback` and `retire`, as it reaches a resumed run, instead of having to be given again with `--bind`.

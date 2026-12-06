@@ -928,3 +928,39 @@ func TestTheJournalRecordsEachBuildOfTheRunsCommands(t *testing.T) {
 		t.Fatalf("the resume said %q", errs.String())
 	}
 }
+
+// A binding a step of the run provided on the disk reaches the commands after the run as it reaches a resumed run: the
+// discard, the rollback and the retire find it, so their steps and the target's lease need no --bind of it.
+func TestABindingTheRunProvidedReachesTheCommandsAfterIt(t *testing.T) {
+	plan := strings.Replace(enginePlan, "binding: true, secret: true", "binding: true", 1)
+	for _, command := range []string{"discard", "rollback", "retire"} {
+		t.Run(command, func(t *testing.T) {
+			b, f, p, dir := engineBundle(t, plan+retirePhases), &fakeEngine{}, &person{}, t.TempDir()
+			leases := &leaseLog{gone: map[string]bool{}}
+			until := "precheck"
+			if command == "retire" {
+				until = "verify"
+			}
+			if err := open(t, b, dir, f, p, func(o *Options) { o.Leases = leases; o.Until = until }).Run(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			taken := len(leases.taken)
+			e := open(t, b, dir, f, p, func(o *Options) { o.Leases = leases })
+			var err error
+			switch command {
+			case "discard":
+				err = e.Discard(context.Background())
+			case "rollback":
+				err = e.Rollback(context.Background())
+			default:
+				err = e.Retire(context.Background())
+			}
+			if err != nil {
+				t.Fatalf("%s without --bind of the provided binding: %v", command, err)
+			}
+			if len(leases.taken) == taken {
+				t.Fatalf("%s took no lease in the target", command)
+			}
+		})
+	}
+}

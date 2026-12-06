@@ -315,6 +315,9 @@ func (e *Engine) Run(ctx context.Context) error {
 		return fmt.Errorf("--until %s is none of %s", until, strings.Join(Phases, ", "))
 	}
 	e.begin("run", e.stepsLeft(Phases[:slices.Index(Phases, until)+1]...))
+	if err := e.restoreProvided(); err != nil {
+		return err
+	}
 	if err := e.takeLeases(ctx); err != nil {
 		return err
 	}
@@ -609,6 +612,9 @@ func (e *Engine) Rollback(ctx context.Context) error {
 		}
 	}
 	e.begin("rollback", left)
+	if err := e.restoreProvided(); err != nil {
+		return err
+	}
 	for _, a := range actions {
 		ref, rec := a.ref, a.record
 		if !a.hasUndo {
@@ -670,6 +676,9 @@ func (e *Engine) Retire(ctx context.Context) error {
 		return fmt.Errorf("the plan has no retire steps")
 	}
 	e.begin("retire", e.stepsLeft("retire"))
+	if err := e.restoreProvided(); err != nil {
+		return err
+	}
 	if err := e.takeLeases(ctx); err != nil {
 		return err
 	}
@@ -698,6 +707,9 @@ func (e *Engine) Discard(ctx context.Context) error {
 	}
 	e.discarding = true
 	e.begin("discard", e.stepsLeft("discard"))
+	if err := e.restoreProvided(); err != nil {
+		return err
+	}
 	if err := e.takeLeases(ctx); err != nil {
 		return err
 	}

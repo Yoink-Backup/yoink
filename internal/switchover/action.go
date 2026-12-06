@@ -248,7 +248,7 @@ func (e *Engine) keys(name string) (map[string][]byte, error) {
 	if !ok {
 		for _, bd := range e.o.Bundle.Plan.Spec.Bindings {
 			if bd.Name == name && bd.From != nil {
-				return nil, fmt.Errorf("%s comes from a secret output of %s.%s, which this run no longer holds: give it with --bind %s=<dir>", name, bd.From.Phase, bd.From.Step, name)
+				return nil, fmt.Errorf("%s comes from output %s of %s.%s, which this run does not hold (a secret output, or a step that has not succeeded): give it with --bind %s=<dir>", name, bd.From.Output, bd.From.Phase, bd.From.Step, name)
 			}
 		}
 		return nil, fmt.Errorf("give %s with --bind %s=<dir>", name, name)
@@ -422,6 +422,25 @@ func (e *Engine) restoreOutputs(ref StepRef, s v1alpha2.SwitchoverPlanStep, _ *S
 			if bd.From != nil && bd.From.Phase == ref.Phase && bd.From.Step == ref.Step && bd.From.Output == out.Name {
 				if _, given := e.bindings[bd.Name]; !given {
 					e.bindings[bd.Name] = bindingSource{dir: path}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// restoreProvided makes the bindings that the run's succeeded steps provided on the disk available to a command that
+// runs none of those steps again: a discard, a rollback or a retire, and a run that resumes past them.
+func (e *Engine) restoreProvided() error {
+	for _, phase := range append(slices.Clone(Phases), "retire", "rollback", "discard") {
+		p := e.Journal.findPhase(phase)
+		if p == nil {
+			continue
+		}
+		for _, s := range PhaseSteps(e.o.Bundle.Plan, phase) {
+			if rec := p.findStep(s.Name); rec != nil && rec.State == Succeeded {
+				if err := e.restoreOutputs(StepRef{phase, s.Name}, s, rec); err != nil {
+					return err
 				}
 			}
 		}
