@@ -1107,3 +1107,120 @@ func TestADiscardOrRollbackTakesAChangedPlanInStepsThatCompleted(t *testing.T) {
 		}
 	})
 }
+
+// withoutUndo is the engine plan whose actions have no undo: a run of it leaves no effect a rollback would take back.
+func withoutUndo(plan string) string {
+	plan = strings.Replace(plan, "  undo: {exec: [/undo, '$(parameters.what)']}\n", "", 1)
+	return strings.Replace(plan, "  undo: {exec: [/undo, once]}\n", "", 1)
+}
+
+// abandoning opens the run in dir for switchover abandon.
+func abandoning(t *testing.T, b *Bundle, dir string, leases LeaseKeeper, bind map[string]string) *Engine {
+	t.Helper()
+	return open(t, b, dir, &fakeEngine{}, &person{}, func(o *Options) { o.Command, o.Leases, o.Bind = "abandon", leases, bind })
+}
+
+// A run given up with abandon gives back the leases it holds, is recorded as abandoned and is closed: no command takes
+// it again.
+func TestAnAbandonedRunGivesBackItsLeasesAndIsClosed(t *testing.T) {
+	b, f, p, dir := engineBundle(t, withoutUndo(enginePlan)+retirePhases), &fakeEngine{failAct: "third"}, &person{}, t.TempDir()
+	keys := apiKeys(t)
+	bind := map[string]string{"targetApi": keys}
+	leases := &leaseLog{gone: map[string]bool{}}
+	if err := open(t, b, dir, f, p, func(o *Options) { o.Leases, o.Bind = leases, bind }).Run(context.Background()); err == nil {
+		t.Fatal("the failing step ran")
+	}
+	if len(leases.taken) == 0 || len(leases.released) != 0 {
+		t.Fatalf("the failed run's leases: taken %v, released %v", leases.taken, leases.released)
+	}
+	if err := abandoning(t, b, dir, leases, bind).Abandon(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(leases.released, []string{keys}) {
+		t.Fatalf("released %v, want the target's", leases.released)
+	}
+	j, _ := ReadJournal(dir)
+	if j.Outcome != Abandoned || j.Abandonment == nil || j.Abandonment.By != "a person" || len(j.Abandonment.LeftEffects) != 0 || j.Ended == nil || len(j.Leases) != 0 {
+		t.Fatalf("journal %s %+v, leases %v", j.Outcome, j.Abandonment, j.Leases)
+	}
+	e := open(t, b, dir, f, p, func(o *Options) { o.Leases, o.Bind = leases, bind })
+	for name, command := range map[string]func(context.Context) error{"run": e.Run, "rollback": e.Rollback, "retire": e.Retire, "discard": e.Discard} {
+		if err := command(context.Background()); err == nil || !strings.Contains(err.Error(), "abandoned") {
+			t.Fatalf("%s of an abandoned run: %v", name, err)
+		}
+	}
+	if err := abandoning(t, b, dir, leases, bind).Abandon(context.Background(), false); err == nil || !strings.Contains(err.Error(), "abandoned") {
+		t.Fatalf("a second abandon: %v", err)
+	}
+}
+
+// abandon refuses a run with effects an undo has not taken back, naming them and the commands that take them back;
+// --leave-effects abandons it all the same and the journal records the effects it left. A plan that changed since the
+// run does not keep it from being abandoned.
+func TestAbandonRefusesEffectsAnUndoHasNotTakenBackUnlessTheyAreLeft(t *testing.T) {
+	b, p, dir := engineBundle(t, enginePlan+retirePhases), &person{}, t.TempDir()
+	keys := apiKeys(t)
+	bind := map[string]string{"targetApi": keys}
+	leases := &leaseLog{gone: map[string]bool{}}
+	if err := open(t, b, dir, &fakeEngine{failAct: "third"}, p, func(o *Options) { o.Leases, o.Bind = leases, bind }).Run(context.Background()); err == nil {
+		t.Fatal("the failing step ran")
+	}
+	// the plan changed in the failed action with an undo: no run, rollback or discard takes it
+	changed := engineBundle(t, strings.Replace(enginePlan+retirePhases, "with: {what: third}", "with: {what: third-fixed}", 1))
+	err := abandoning(t, changed, dir, leases, bind).Abandon(context.Background(), false)
+	if err == nil || !strings.Contains(err.Error(), "provision.first, restore.second, precheck.third") ||
+		!strings.Contains(err.Error(), "rollback") || !strings.Contains(err.Error(), "discard") || !strings.Contains(err.Error(), "--leave-effects") {
+		t.Fatalf("abandon of a run with effects: %v", err)
+	}
+	if j, _ := ReadJournal(dir); j.Abandonment != nil || len(leases.released) != 0 {
+		t.Fatalf("the refused abandon closed the run or gave back %v", leases.released)
+	}
+	if err := abandoning(t, changed, dir, leases, bind).Abandon(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	j, _ := ReadJournal(dir)
+	if j.Outcome != Abandoned || j.Abandonment == nil || !slices.Equal(j.Abandonment.LeftEffects, []string{"provision.first", "restore.second", "precheck.third"}) {
+		t.Fatalf("journal %s %+v", j.Outcome, j.Abandonment)
+	}
+	if !slices.Equal(leases.released, []string{keys}) {
+		t.Fatalf("released %v", leases.released)
+	}
+}
+
+// A lease abandon cannot give back keeps the run open, so that abandon can be run again: a lease it holds in a cluster
+// without keys here, or one whose cluster refuses. A lease it gave back is no longer the run's.
+func TestAbandonKeepsTheRunOpenWhileALeaseStays(t *testing.T) {
+	b, p, dir := engineBundle(t, withoutUndo(enginePlan)), &person{}, t.TempDir()
+	keys := apiKeys(t)
+	bind := map[string]string{"targetApi": keys}
+	leases := &leaseLog{gone: map[string]bool{}}
+	if err := open(t, b, dir, &fakeEngine{}, p, func(o *Options) { o.Leases, o.Bind, o.Until = leases, bind, "restore" }).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// the binding came from the secret kubeconfig output, gone with the program
+	if err := abandoning(t, b, dir, leases, nil).Abandon(context.Background(), false); err == nil || !strings.Contains(err.Error(), "--bind targetApi=") {
+		t.Fatalf("abandon without the target's keys: %v", err)
+	}
+	leases.gone[keys] = true
+	if err := abandoning(t, b, dir, leases, bind).Abandon(context.Background(), false); err == nil || !strings.Contains(err.Error(), "targetApi") {
+		t.Fatalf("abandon with a refusing target: %v", err)
+	}
+	if j, _ := ReadJournal(dir); j.Abandonment != nil || !slices.Equal(j.Leases, []string{"targetApi"}) {
+		t.Fatalf("the run closed with a lease that stays: %+v %v", j.Abandonment, j.Leases)
+	}
+	leases.gone[keys] = false
+	if err := abandoning(t, b, dir, leases, bind).Abandon(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// abandon needs a run: a directory without a journal gets none started.
+func TestAbandonNeedsARun(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := Open(Options{Bundle: engineBundle(t, enginePlan), Dir: dir, Command: "abandon"}); err == nil || !strings.Contains(err.Error(), "no run") {
+		t.Fatalf("abandon of an empty directory: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, JournalFile)); err == nil {
+		t.Fatal("abandon started a run")
+	}
+}

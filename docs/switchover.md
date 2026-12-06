@@ -129,7 +129,8 @@ yoink --offline switchover run --plan <plan>.yaml --plan <actions>.yaml --in <pr
   needs it. `switchover plan --bind <binding>=<dir>` checks the clusters of the bindings you give the same way.
 - **One run per cluster**: the run holds a Lease `yoink-switchover` in the namespace `--lease-namespace` (default
   `kube-system`) of each cluster whose API binding it has, with the person's identity; a second run is refused and told
-  who holds it. The run gives the Leases back when it ends.
+  who holds it. The run gives the Leases back when it ends; `switchover abandon` gives back those of a run that
+  cannot go on.
 - **Only the clusters it reaches**: each command (`run`, `rollback`, `retire`, `discard`) checks the source's platform
   only when a step it has left reaches it: a backup step, an action that runs as a Pod there (`where: source`), or a
   step that binds the source's API binding (a rollback counts the steps whose undo it runs). A `confirm` step and its
@@ -245,6 +246,18 @@ instead.
   fails as before. A reachable target is checked and leased as always, and the check never runs. The check binds
   your hosting's credentials, and may bind the target's API binding to read what it records, such as an address that
   names the cluster by its ID; an answer of that API is never the proof.
+
+- `switchover abandon --plan ... --in <dir>` gives up a run that cannot go on, such as one whose plan changed in a
+  failed action with an undo, which neither `run` nor `rollback` nor `discard` takes. It gives back the Leases the run
+  holds in every cluster, each only while this run holds it (a Lease another run holds stays), records the
+  abandonment in the journal and closes the run: `switchover status` shows it as `Abandoned`, and `run`, `rollback`,
+  `retire` and `discard` refuse it. It runs no step and takes the plan of the run's name as it is now; give `--bind`
+  for each cluster whose binding came from a secret output. A Lease it cannot give back, in a cluster that refuses or
+  whose keys are not given, keeps the run open: run `abandon` again once it can. It refuses a run with actions whose
+  undo has not run (those that succeeded, failed or were interrupted, as a rollback would undo them) and names them:
+  take their effects back with `rollback`, or remove a fresh run's target with `discard`, instead. `--leave-effects`
+  abandons the run all the same; the journal records the actions whose effects it left, and `switchover status`
+  shows them.
 
 When a run succeeds, is rolled back or retires its source, it writes its record, a `Switchover` named after the run's
 ID, into the target with the target's API binding, so the target's console lists it under

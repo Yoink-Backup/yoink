@@ -64,8 +64,26 @@ type Journal struct {
 	// Builds are the Yoink! builds the run's commands ran, each from when it first ran: one for a run that one build
 	// ran throughout, so a hosting can keep the target's platform on that build while the run lasts; a journal of an
 	// older program has none.
-	Builds []RunBuild      `json:"builds,omitempty"`
-	Extra  json.RawMessage `json:"extra,omitempty"`
+	Builds []RunBuild `json:"builds,omitempty"`
+	// Abandonment is the run's abandonment (switchover abandon), which closed it: no command takes it again.
+	Abandonment *Abandonment    `json:"abandoned,omitempty"`
+	Extra       json.RawMessage `json:"extra,omitempty"`
+}
+
+// Abandonment is who gave a run up and when, and the actions (<phase>.<step>) whose effects they left without
+// their undo (--leave-effects).
+type Abandonment struct {
+	By          string    `json:"by"`
+	At          time.Time `json:"at"`
+	LeftEffects []string  `json:"leftEffects,omitempty"`
+}
+
+// refuseAbandoned refuses a command of a run that was abandoned.
+func (j *Journal) refuseAbandoned() error {
+	if j.Abandonment != nil {
+		return fmt.Errorf("the run %s was abandoned: start a new run in a new directory", j.ID)
+	}
+	return nil
 }
 
 // RunBuild is a Yoink! build of a run's commands (its version, 0.0.0-main.g<commit> for a build of main) and when

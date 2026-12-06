@@ -20,15 +20,16 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/switchover"
 )
 
-// switchoverCommand runs one switchover command (internal/switchover): plan, run, status or rollback.
+// switchoverCommand runs one switchover command (internal/switchover): plan, run, status, rollback, retire, discard or
+// abandon.
 func (e *Env) switchoverCommand(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return usageError{errors.New("switchover needs a command: plan, run, status, rollback, retire or discard")}
+		return usageError{errors.New("switchover needs a command: plan, run, status, rollback, retire, discard or abandon")}
 	}
 	switch args[0] {
 	case "plan":
 		return e.switchoverPlan(ctx, args[1:])
-	case "run", "rollback", "retire", "discard":
+	case "run", "rollback", "retire", "discard", "abandon":
 		return e.switchoverRun(ctx, args[0], args[1:])
 	case "status":
 		return e.switchoverStatus(args[1:])
@@ -109,6 +110,10 @@ func (e *Env) switchoverRun(ctx context.Context, command string, args []string) 
 	identity := fs.String("identity", "", "a file with the escrowed key the points are fetched with; without it the key is asked for")
 	catalog := fs.String("catalog", "", "the current declarations (JSON or YAML): procedures' extra actions and replacements")
 	worker := fs.String("worker", "", "the Linux yoink program the procedure steps run; by default this one, on Linux")
+	var leaveEffects *bool
+	if command == "abandon" {
+		leaveEffects = fs.Bool("leave-effects", false, "abandon a run whose actions' effects no undo took back, and record them")
+	}
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || len(plans) == 0 || *in == "" {
 		return usageError{fmt.Errorf("switchover %s needs --plan <file> and --in <private directory>", command)}
 	}
@@ -119,9 +124,12 @@ func (e *Env) switchoverRun(ctx context.Context, command string, args []string) 
 	if problems := switchover.Validate(b); len(problems) > 0 {
 		return fmt.Errorf("the plan cannot run (switchover plan shows why): %s", strings.Join(problems, "; "))
 	}
-	cli, err := NewEngine(*engine)
-	if err != nil {
-		return err
+	var cli replay.Engine
+	if command != "abandon" {
+		// an abandon runs no container
+		if cli, err = NewEngine(*engine); err != nil {
+			return err
+		}
 	}
 	now := e.Now
 	if now == nil {
@@ -163,6 +171,8 @@ func (e *Env) switchoverRun(ctx context.Context, command string, args []string) 
 		err = run.Retire(ctx)
 	case "discard":
 		err = run.Discard(ctx)
+	case "abandon":
+		err = run.Abandon(ctx, *leaveEffects)
 	default:
 		err = run.Run(ctx)
 	}
@@ -216,6 +226,12 @@ func (e *Env) switchoverStatus(args []string) error {
 		return enc.Encode(j)
 	}
 	fmt.Fprintf(e.Out, "run %s of %s (%s): %s -> %s, %s\n", j.ID, j.Plan.Name, j.Mode, j.Source.Cluster, j.Target.Cluster, j.Outcome)
+	if a := j.Abandonment; a != nil {
+		fmt.Fprintf(e.Out, "abandoned by %s at %s\n", a.By, a.At.Format(time.RFC3339))
+		if len(a.LeftEffects) > 0 {
+			fmt.Fprintf(e.Out, "effects left without their undo: %s\n", strings.Join(a.LeftEffects, ", "))
+		}
+	}
 	for _, b := range j.Builds {
 		fmt.Fprintf(e.Out, "build %s from %s\n", b.Build, b.From.Format(time.RFC3339))
 	}
