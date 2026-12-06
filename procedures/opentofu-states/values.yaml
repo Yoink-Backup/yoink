@@ -34,7 +34,7 @@ procedureCatalog:
               load-sql | verify-sql
                   read that archive from standard input, check every state against its index and write the psql script that loads
                   the states into terraform_remote_state.states, or fails unless that table holds exactly the archive's states.
-              push --url <GitLab> --project <path> [--exclude <expression>] [--outputs <directory>] [--scratch <directory>]
+              push --url <GitLab> --project <path> [--exclude <expression>] [--outputs <directory>] [--scratch <directory>] [--files-lost]
                   reads that archive from standard input and writes its states back into the project through GitLab's state API, with
                   a GITLAB_TOKEN that may change the project's states: it pushes a state the project lacks or holds at a lower serial
                   of the same lineage, skips one the project holds at a higher serial or at the same serial with the same bytes, and
@@ -42,7 +42,9 @@ procedureCatalog:
                   lineage. It locks every state it writes before the first write, printing each lock's ID to standard error, fails
                   without writing when another holds a lock, and unlocks them all at the end. It writes pushed and skipped, the
                   counts, and pushed-states and skipped-states, their names as JSON lists, into the outputs directory, or all four
-                  as one JSON object to standard output.
+                  as one JSON object to standard output. With --files-lost, a state the project lists but whose file GitLab cannot
+                  read (it answers 500) counts as absent and is pushed: a project whose GitLab database was restored without its
+                  object store lists states whose files are gone. Without it, such a state fails the push before any write.
               verify-live --url <GitLab> --project <path> [--exclude <expression>] [--pushed <file>]
                   reads that archive from standard input and fails unless the project holds every state of it with the point's
                   SHA-256 or at a higher serial of the same lineage; a state the file (push's pushed-states) names must hold the
@@ -194,11 +196,15 @@ procedureCatalog:
                     """The exact serial whose bytes are indexed."""
                     return self.request(f"{state_path(project, entry.name)}/versions/{entry.serial}", limit=MAX_STATE)
 
-                def live(self, project: str, name: str) -> Version | None:
-                    """The version of the state the project holds now; None when it holds none (404) or one without a version (204)."""
-                    status, data = self.call(
-                        "GET", state_path(project, name), f"the read of state {name}", accept=(200, 204, 404), limit=MAX_STATE
-                    )
+                def live(self, project: str, name: str, *, files_lost: bool = False) -> Version | None:
+                    """The version of the state the project holds now; None when it holds none (404) or one without a version (204),
+                    and with files_lost when GitLab cannot read its file (500): a database restored without its object store lists
+                    states whose files are gone."""
+                    accept = (200, 204, 404, 500) if files_lost else (200, 204, 404)
+                    status, data = self.call("GET", state_path(project, name), f"the read of state {name}", accept=accept, limit=MAX_STATE)
+                    if status == 500:  # noqa: PLR2004 - HTTP's internal server error
+                        print(f"GitLab cannot read state {name}: its file is lost, the point's state replaces it", file=sys.stderr)
+                        return None
                     if status != 200:  # noqa: PLR2004 - HTTP's OK
                         return None
                     version = inspect_state(data, None).version
@@ -430,14 +436,14 @@ procedureCatalog:
 
 
             def plan(
-                gitlab: GitLab, project: str, checked: list[tuple[StateEntry, StateFile, Version]]
+                gitlab: GitLab, project: str, checked: list[tuple[StateEntry, StateFile, Version]], *, files_lost: bool = False
             ) -> tuple[list[tuple[StateEntry, StateFile, Version]], list[str]]:
                 """The states to push and the names of those to skip, or a failure naming every state that forbids the push."""
                 pushes: list[tuple[StateEntry, StateFile, Version]] = []
                 skips: list[str] = []
                 problems: list[str] = []
                 for entry, member, version in checked:
-                    write, problem_ = decide(entry.name, version, gitlab.live(project, entry.name))
+                    write, problem_ = decide(entry.name, version, gitlab.live(project, entry.name, files_lost=files_lost))
                     if problem_:
                         problems.append(problem_)
                     elif write:
@@ -449,11 +455,12 @@ procedureCatalog:
                 return pushes, skips
 
 
-            def push(target: Project, source: IO[bytes], scratch: str | None) -> tuple[list[str], list[str]]:
-                """Write the point's states back into the project; the names of those pushed and those skipped."""
+            def push(target: Project, source: IO[bytes], scratch: str | None, *, files_lost: bool = False) -> tuple[list[str], list[str]]:
+                """Write the point's states back into the project; the names of those pushed and those skipped. With files_lost (an
+                into right after its target's database restore) a state GitLab lists but cannot read counts as absent."""
                 gitlab, project = live_gitlab(target.url, target.token), target.path
                 with tempfile.TemporaryFile(dir=scratch) as payloads:
-                    pushes, skips = plan(gitlab, project, point_states(source, target.exclude, payloads))
+                    pushes, skips = plan(gitlab, project, point_states(source, target.exclude, payloads), files_lost=files_lost)
                     locks: dict[str, str] = {}
                     written: list[str] = []
                     failed = True
@@ -465,7 +472,7 @@ procedureCatalog:
                                 raise SystemExit(f"nothing pushed: state {entry.name} is locked by another")
                             locks[entry.name] = lock_id
                         # what changed before its lock decides again
-                        locked, newer = plan(gitlab, project, pushes)
+                        locked, newer = plan(gitlab, project, pushes, files_lost=files_lost)
                         skips += newer
                         for entry, member, _ in locked:
                             payloads.seek(member.offset)
@@ -561,6 +568,12 @@ procedureCatalog:
                     command.add_argument("--exclude")
                 push_command.add_argument("--outputs", type=Path, help="directory for the outputs instead of standard output")
                 push_command.add_argument("--scratch", help="directory for the temporary state file")
+                push_command.add_argument(
+                    "--files-lost",
+                    action="store_true",
+                    help="a state the project lists but whose file GitLab cannot read (500) counts as absent: an into after its "
+                    "target's database restore",
+                )
                 verify_live_command.add_argument("--pushed", type=Path, help="push's pushed-states")
                 empty_command.add_argument("--baseline", nargs="*", default=[], metavar="STATE", help="the states the project may hold")
                 empty_command.add_argument("--point", action="store_true", help="read the point's archive from standard input")
@@ -571,7 +584,8 @@ procedureCatalog:
                 if args.command == "capture":
                     capture(args.url, args.project, args.exclude, token, stdout)
                 elif args.command == "push":
-                    write_outputs(*push(Project(args.url, args.project, args.exclude, token), stdin, args.scratch), args.outputs, stdout)
+                    target = Project(args.url, args.project, args.exclude, token)
+                    write_outputs(*push(target, stdin, args.scratch, files_lost=args.files_lost), args.outputs, stdout)
                 elif args.command == "verify-live":
                     verify_live(Project(args.url, args.project, args.exclude, token), stdin, args.pushed)
                 elif args.command == "empty":

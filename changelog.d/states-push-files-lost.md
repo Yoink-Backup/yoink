@@ -1,0 +1,1 @@
+- The OpenTofu states procedure's `push` takes `--files-lost`: a state GitLab lists but cannot read, as after a GitLab database restore into a new object store, counts as absent and is pushed instead of failing the into.
