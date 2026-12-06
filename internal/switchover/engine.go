@@ -41,8 +41,9 @@ type Options struct {
 	Resolve map[string]string
 	// AcceptPlanChange lets a resumed run take a plan that changed in phases it has not started.
 	AcceptPlanChange bool
-	// Command is the command the run is opened for: run (or empty), rollback, retire or discard. A rollback and a
-	// discard run no step of the run again, so they may take a plan that changed in steps that completed (checkPlan).
+	// Command is the command the run is opened for: run (or empty), rollback, retire, discard or abandon. A rollback and
+	// a discard run no step of the run again, so they may take a plan that changed in steps that completed (checkPlan);
+	// an abandon runs no step at all and takes the plan of the run's name as it is.
 	Command string
 	// Procedures runs procedure, data and backup steps; nil refuses them.
 	Procedures StepRunner
@@ -146,6 +147,8 @@ func Open(o Options) (*Engine, error) {
 	e := &Engine{o: o, bindings: map[string]bindingSource{}, images: map[string]string{}, leases: map[string]bool{}, compatible: map[string]bool{}}
 	j, err := ReadJournal(o.Dir)
 	switch {
+	case errors.Is(err, os.ErrNotExist) && o.Command == "abandon":
+		return nil, fmt.Errorf("--in %s holds no run to abandon", o.Dir)
 	case errors.Is(err, os.ErrNotExist):
 		j = &Journal{Version: 1, ID: NewRunID(o.Now()), Mode: o.Bundle.Plan.Spec.Mode, Outcome: Running, Started: o.Now().UTC()}
 		j.Builds = []RunBuild{{Build: o.Build, From: o.Now().UTC()}}
@@ -193,6 +196,10 @@ func checkPlan(j *Journal, b *Bundle, accept bool, command string) error {
 	}
 	if j.Plan.Name != b.Plan.Name {
 		return fmt.Errorf("the directory holds the run %s of the plan %s, not of %s", j.ID, j.Plan.Name, b.Plan.Name)
+	}
+	if command == "abandon" {
+		// an abandon runs no step: it needs the plan's bindings to reach the clusters, and the journal stays the run's
+		return nil
 	}
 	now, steps := phaseDigests(b), stepDigests(b)
 	var changed []string
@@ -329,6 +336,9 @@ func (e *Engine) hook(at string) error {
 // Run takes the plan's phases in order up to Until, resuming where the journal stopped.
 func (e *Engine) Run(ctx context.Context) error {
 	j := e.Journal
+	if err := j.refuseAbandoned(); err != nil {
+		return err
+	}
 	if j.Outcome == RolledBack || len(j.Rolled) > 0 {
 		return fmt.Errorf("the run %s was rolled back: start a new run in a new directory", j.ID)
 	}
@@ -641,6 +651,9 @@ func (e *Engine) output(name string) string {
 // Rollback takes back what ran, newest first, through each step's undo, then runs the plan's rollback steps.
 func (e *Engine) Rollback(ctx context.Context) error {
 	j := e.Journal
+	if err := j.refuseAbandoned(); err != nil {
+		return err
+	}
 	if j.Retired {
 		return fmt.Errorf("the run %s retired its source: there is nothing to go back to", j.ID)
 	}
@@ -699,6 +712,8 @@ const Discarded = "Discarded"
 func (e *Engine) Retire(ctx context.Context) error {
 	j := e.Journal
 	switch {
+	case j.Abandonment != nil:
+		return j.refuseAbandoned()
 	case j.Retired:
 		return fmt.Errorf("the run %s retired its source already", j.ID)
 	case len(j.Rolled) > 0 || j.Outcome == RolledBack || j.Outcome == Discarded:
@@ -735,6 +750,9 @@ func (e *Engine) Retire(ctx context.Context) error {
 // was never touched. Never after the source was retired.
 func (e *Engine) Discard(ctx context.Context) error {
 	j := e.Journal
+	if err := j.refuseAbandoned(); err != nil {
+		return err
+	}
 	if j.Mode != "fresh" {
 		return fmt.Errorf("only a fresh run discards its target: an adopt target is the source's successor (roll back instead)")
 	}
@@ -971,17 +989,28 @@ func (e *Engine) releaseLeases(ctx context.Context) {
 	if e.o.Leases == nil {
 		return
 	}
-	target := e.o.Bundle.Plan.Spec.Target.APIBinding
 	for _, name := range e.Journal.Leases {
-		if name == target && e.targetRemoved() {
-			continue
-		}
-		if src, ok := e.bindings[name]; ok && src.dir != "" {
-			if err := e.o.Leases.Release(ctx, src.dir, e.Journal.ID); err != nil {
-				fmt.Fprintf(e.o.Err, "the lease in the cluster of %s stays: %v\n", name, err)
-			}
+		if _, err := e.releaseLease(ctx, name); err != nil {
+			fmt.Fprintf(e.o.Err, "the lease in the cluster of %s stays: %v\n", name, err)
 		}
 	}
+}
+
+// releaseLease gives back the run's lease in the cluster of an API binding (Options.Leases): false when this command
+// has no keys of the binding; true when the lease is no longer the run's, given back or gone with a target a discard
+// removed.
+func (e *Engine) releaseLease(ctx context.Context, name string) (bool, error) {
+	if name == e.o.Bundle.Plan.Spec.Target.APIBinding && e.targetRemoved() {
+		return true, nil
+	}
+	src, ok := e.bindings[name]
+	if !ok || src.dir == "" {
+		return false, nil
+	}
+	if err := e.o.Leases.Release(ctx, src.dir, e.Journal.ID); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // targetRemoved tells whether a discard step that removes the target is done: the target cluster, and the run's
@@ -1057,4 +1086,92 @@ func (e *Engine) targetGone(ctx context.Context, src bindingSource) (bool, error
 	}
 	fmt.Fprintf(e.o.Out, "the target %s does not answer and %s proves it gone: %s\n", e.Journal.TargetGone.Cluster, g.ActionRef, strings.TrimSpace(evidence))
 	return true, e.save()
+}
+
+// Abandoned is the outcome of a run given up with abandon.
+const Abandoned = "Abandoned"
+
+// Abandon gives up a run that cannot go on, such as one whose plan changed in a failed action with an undo: it gives
+// back the leases the run holds, in every cluster, and closes the run, so that no command takes it again. Each lease
+// is given back only while this run holds it (LeaseKeeper.Release); one held by another run stays. A lease it cannot
+// give back keeps the run open for abandon to run again. It refuses a run with effects an undo has not taken back
+// (effects), which rollback or discard take back instead, unless leaveEffects, which the journal records with them.
+func (e *Engine) Abandon(ctx context.Context, leaveEffects bool) error {
+	j := e.Journal
+	switch {
+	case j.Abandonment != nil:
+		return fmt.Errorf("the run %s was abandoned already", j.ID)
+	case j.Retired:
+		return fmt.Errorf("the run %s retired its source: it ended and holds no lease", j.ID)
+	case j.Outcome == RolledBack || j.Outcome == Discarded:
+		return fmt.Errorf("the run %s ended %s: it holds no lease", j.ID, j.Outcome)
+	}
+	effects := e.effects()
+	if len(effects) > 0 && !leaveEffects {
+		return fmt.Errorf("the run %s has effects an undo has not taken back: %s; take them back with switchover rollback, or remove a fresh run's target with switchover discard, instead; --leave-effects abandons the run with them", j.ID, strings.Join(effects, ", "))
+	}
+	if e.o.Leases == nil && len(j.Leases) > 0 {
+		return fmt.Errorf("the run %s holds leases in the clusters of %s, which abandon gives back: give a lease namespace", j.ID, strings.Join(j.Leases, ", "))
+	}
+	if err := e.restoreProvided(); err != nil {
+		return err
+	}
+	var stays []string
+	if e.o.Leases != nil {
+		spec := e.o.Bundle.Plan.Spec
+		held := slices.Clone(j.Leases)
+		for _, name := range []string{spec.Target.APIBinding, spec.Source.APIBinding} {
+			if name != "" && !slices.Contains(held, name) {
+				// a lease taken by a command that ended before it saved the journal: given back if this run holds it
+				if _, err := e.releaseLease(ctx, name); err != nil {
+					fmt.Fprintf(e.o.Err, "the cluster of %s: %v\n", name, err)
+				}
+			}
+		}
+		for _, name := range held {
+			released, err := e.releaseLease(ctx, name)
+			switch {
+			case err != nil:
+				stays = append(stays, fmt.Sprintf("%s: %v", name, err))
+			case !released:
+				stays = append(stays, fmt.Sprintf("%s: give its keys with --bind %s=<dir>", name, name))
+			default:
+				j.Leases = slices.DeleteFunc(j.Leases, func(n string) bool { return n == name })
+				fmt.Fprintf(e.o.Out, "abandon: gave back the lease in the cluster of %s\n", name)
+			}
+		}
+	}
+	if len(stays) > 0 {
+		if err := e.save(); err != nil {
+			return err
+		}
+		return fmt.Errorf("the run %s keeps its leases in the clusters of %s: run abandon again once they can be given back", j.ID, strings.Join(stays, "; "))
+	}
+	now := e.o.Now().UTC()
+	j.Abandonment = &Abandonment{By: e.o.Person, At: now}
+	if leaveEffects {
+		j.Abandonment.LeftEffects = effects
+	}
+	j.Outcome, j.Ended = Abandoned, &now
+	return e.save()
+}
+
+// effects are the run's actions (<phase>.<step>, in the order they ran) whose undo a rollback would run and that it has
+// not taken back: those that succeeded, failed, run or were interrupted, as the plan or the journal gives their undo.
+func (e *Engine) effects() []string {
+	var out []string
+	for _, p := range e.Journal.Phases {
+		if p.Name == "rollback" || p.Name == "retire" || p.Name == "discard" {
+			continue
+		}
+		for _, rec := range p.Steps {
+			switch rec.State {
+			case Succeeded, Failed, Running, Interrupted:
+				if rec.Type == "action" && undoable(e.o.Bundle, e.Journal, p.Name, rec.Name) {
+					out = append(out, p.Name+"."+rec.Name)
+				}
+			}
+		}
+	}
+	return out
 }

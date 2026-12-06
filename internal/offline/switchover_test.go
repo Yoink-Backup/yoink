@@ -139,3 +139,38 @@ func TestStatusNamesAStepThatCompletedUnderAnEarlierPlan(t *testing.T) {
 		t.Fatalf("status:\n%s", out.String())
 	}
 }
+
+// switchover status shows an abandoned run: who gave it up, when, and the effects left without their undo.
+func TestStatusShowsAnAbandonedRun(t *testing.T) {
+	dir := t.TempDir()
+	journal := `{"version":1,"id":"sw-1","mode":"fresh","plan":{"name":"move"},"source":{"cluster":"a"},"target":{"cluster":"b"},
+"outcome":"Abandoned","started":"2027-01-14T09:15:00Z","abandoned":{"by":"a person","at":"2027-01-14T10:00:00Z",
+"leftEffects":["provision.first","restore.second"]}}`
+	if err := os.WriteFile(filepath.Join(dir, "switchover.json"), []byte(journal), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errs bytes.Buffer
+	if code := Main(context.Background(), []string{"switchover", "status", "--in", dir}, &Env{Out: &out, Err: &errs}); code != 0 {
+		t.Fatalf("status: exit %d\n%s%s", code, out.String(), errs.String())
+	}
+	for _, want := range []string{"a -> b, Abandoned\n", "abandoned by a person at 2027-01-14T10:00:00Z\n", "effects left without their undo: provision.first, restore.second\n"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("status lacks %q:\n%s", want, out.String())
+		}
+	}
+}
+
+// switchover abandon takes the plan and the run's directory, and starts no run in a directory without one; it runs no
+// container, so it needs no container engine.
+func TestAbandonNeedsARunAndNoContainerEngine(t *testing.T) {
+	dir := t.TempDir()
+	args := []string{"switchover", "abandon", "--plan", "../switchover/testdata/fresh/plan.yaml", "--plan", "../switchover/testdata/actions.yaml", "--in", dir, "--leave-effects"}
+	var out, errs bytes.Buffer
+	t.Setenv("PATH", t.TempDir())
+	if code := Main(context.Background(), args, &Env{Out: &out, Err: &errs}); code == 0 || !strings.Contains(errs.String()+out.String(), "holds no run to abandon") {
+		t.Fatalf("abandon of an empty directory: exit %d\n%s%s", code, out.String(), errs.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "switchover.json")); err == nil {
+		t.Fatal("abandon started a run")
+	}
+}
