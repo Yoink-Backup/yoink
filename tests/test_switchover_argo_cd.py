@@ -356,3 +356,22 @@ def test_await_synced_fails_at_once_on_an_out_of_sync_application(api: FakeAPI, 
     assert "outOfSync" not in summary(tmp_path)
     # an excepted namespace's Application is not looked at, and Synced ones pass
     assert argo.main([*base, "--fail-on", "outOfSync", "--except-namespace", "shop", "--timeout", "1h"]) == 0
+
+
+def test_an_application_whose_sync_runs_is_no_drift_and_is_waited_for(api: FakeAPI, tmp_path: Path) -> None:
+    """An OutOfSync Application whose sync operation runs is rolling out a change of its source, not drifting from it
+    (a drill's precheck met a release rolling out that had nothing to do with the restore): --fail-on outOfSync waits
+    for it like any Application that is not synced yet, and its timeout still ends the wait."""
+    api.store.add(held("web", "web", SYNCED))
+    api.store.add(
+        held(
+            "rolling",
+            "edge",
+            {"sync": {"status": "OutOfSync"}, "health": {"status": "Healthy"}, "operationState": {"phase": "Running"}},
+        )
+    )
+    base = ["await-synced", "--credentials", str(api.binding)]
+    assert argo.main([*base, "--fail-on", "outOfSync", "--timeout", "0s"]) == 1
+    got = summary(tmp_path)
+    assert "outOfSync" not in got
+    assert got["applications"]["rolling"] == "an operation is running"
