@@ -1,0 +1,1 @@
+- A step container ends with its step: a cancelled run removes its container, which kept running and acting after the program was stopped, and a run first removes a container of its name that a killed program left behind.
