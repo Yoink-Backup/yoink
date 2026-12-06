@@ -228,10 +228,21 @@ def render(args: argparse.Namespace) -> str:
 
 def holding(repo: Repository, path: str, content: str | None, timeout: float, note: Callable[[], None]) -> tuple[bool, str]:
     """Waits until the branch holds the content at path; returns whether it did and the branch's head then. Each look
-    that finds it not yet held calls note, which says where the wait is."""
+    that finds it not yet held calls note, which says where the wait is. A look whose fetch fails (the Git server did not
+    answer for a moment) says why and counts as not held yet: the wait lasts until its timeout, not its first error."""
+    failed: list[str] = []
 
     def attempt() -> tuple[bool, str]:
-        head = repo.fetch(repo.branch)
+        try:
+            head = repo.fetch(repo.branch)
+        except SystemExit as e:
+            if not failed or failed[-1] != str(e):
+                sys.stderr.write(f"could not fetch {repo.branch}, looking again: {e}\n")
+                sys.stderr.flush()
+            failed.append(str(e))
+            note()
+            return False, ""
+        failed.clear()
         held = repo.content(head, path) == content
         if not held:
             note()

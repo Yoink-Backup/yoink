@@ -162,6 +162,34 @@ def test_a_change_for_review_waits_until_the_branch_holds_it(env: tuple[FakeAPI,
     assert git(origin, "show", "main:apps/web.yaml") == "replicas: 1"
 
 
+def test_a_failed_fetch_while_it_waits_is_one_more_look_not_the_end(
+    env: tuple[FakeAPI, Path], origin: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The wait for the merge fetches the branch every few seconds for up to an hour: a look whose fetch fails (the
+    Git server's name did not resolve for a moment) says so and counts as not held yet, and the wait goes on."""
+    api, _ = env
+    away = tmp_path / "away.git"
+    waits: list[int] = []
+
+    def flaky(_timeout: float, attempt: Any, **_: Any) -> Any:
+        waits.append(1)
+        if len(waits) == 1:
+            origin.rename(away)
+            held, _ = attempt()
+            away.rename(origin)
+            assert held is False
+            # the person merges the review branch
+            git(origin, "update-ref", "refs/heads/main", git(origin, "rev-parse", "switchover"))
+            return attempt()
+        report(api, origin)
+        return attempt()
+
+    monkeypatch.setattr(gc, "wait", flaky)
+    assert run(env, "run", *TEMPLATE, "--review-branch", "switchover") == 0
+    assert "could not fetch main" in capsys.readouterr().err
+    assert summary(tmp_path)["revision"] == git(origin, "rev-parse", "main")
+
+
 def test_a_template_value_that_is_not_given_is_refused(env: tuple[FakeAPI, Path]) -> None:
     with pytest.raises(SystemExit, match="not given"):
         run(env, "run", "--template", "replicas: ${replicas}\n")
