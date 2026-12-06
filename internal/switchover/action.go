@@ -52,7 +52,7 @@ func (e *Engine) logFile(ref StepRef, kind string) (*os.File, error) {
 // (and its format's environment variables), on the step's network, as the platform runs a step (read-only root,
 // every capability dropped but the runtime's).
 func (e *Engine) action(ctx context.Context, ref StepRef, s v1alpha2.SwitchoverPlanStep, rec *StepRecord, kind string) error {
-	if err := e.takeLeases(ctx); err != nil {
+	if err := e.takeLeases(ctx, &s); err != nil {
 		return err
 	}
 	return e.runAction(ctx, ref, s, rec, kind, nil)

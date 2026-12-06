@@ -1,0 +1,1 @@
+- A switchover takes a target's lease and platform check before the first step that reaches it, not before every action once a step provided the target's binding: a step between, such as one that routes the network to the new cluster, may be what makes the target reachable.

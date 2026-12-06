@@ -318,7 +318,7 @@ func (e *Engine) Run(ctx context.Context) error {
 	if err := e.restoreProvided(); err != nil {
 		return err
 	}
-	if err := e.takeLeases(ctx); err != nil {
+	if err := e.takeLeases(ctx, nil); err != nil {
 		return err
 	}
 	if checker, ok := e.o.Procedures.(ObjectChecker); ok && e.Journal.findPhase("provision") == nil {
@@ -452,7 +452,10 @@ func (e *Engine) runStep(ctx context.Context, ref StepRef, s v1alpha2.Switchover
 		case e.o.Procedures == nil:
 			err = fmt.Errorf("this program runs no %s step here", s.Type)
 		case writesIn(spec, s) != "":
-			err = e.checkCompat(ctx, writesIn(spec, s), true)
+			// the target's lease too, when a step provided its binding after the run's start
+			if err = e.takeLeases(ctx, &s); err == nil {
+				err = e.checkCompat(ctx, writesIn(spec, s), true)
+			}
 		}
 		if err == nil && e.o.Procedures != nil {
 			err = e.o.Procedures.RunStep(ctx, e, ref, s, rec)
@@ -679,7 +682,7 @@ func (e *Engine) Retire(ctx context.Context) error {
 	if err := e.restoreProvided(); err != nil {
 		return err
 	}
-	if err := e.takeLeases(ctx); err != nil {
+	if err := e.takeLeases(ctx, nil); err != nil {
 		return err
 	}
 	if err := e.runPhase(ctx, "retire", steps); err != nil {
@@ -710,7 +713,7 @@ func (e *Engine) Discard(ctx context.Context) error {
 	if err := e.restoreProvided(); err != nil {
 		return err
 	}
-	if err := e.takeLeases(ctx); err != nil {
+	if err := e.takeLeases(ctx, nil); err != nil {
 		return err
 	}
 	if err := e.runPhase(ctx, "discard", steps); err != nil {
@@ -725,10 +728,15 @@ func (e *Engine) Discard(ctx context.Context) error {
 
 // takeLeases checks the platform of each cluster whose API binding the run has (once it is found compatible) and holds
 // its lease (once): the target's, and the source's while it is reachable. A cluster whose platform is incompatible
-// stops the run before anything acts on it.
-func (e *Engine) takeLeases(ctx context.Context) error {
+// stops the run before anything acts on it. Before a step (step not nil), the target is checked and leased only when that
+// step reaches it: a target a step of the run provides may be reachable only after a step between, which never acts
+// there (a network route to the new cluster's API).
+func (e *Engine) takeLeases(ctx context.Context, step *v1alpha2.SwitchoverPlanStep) error {
 	spec := e.o.Bundle.Plan.Spec
 	for _, name := range []string{spec.Target.APIBinding, spec.Source.APIBinding} {
+		if step != nil && name == spec.Target.APIBinding && !stepReaches(spec, *step, name) {
+			continue
+		}
 		src, ok := e.bindings[name]
 		leased := e.leases[name] || e.o.Leases == nil || src.dir == ""
 		checked := e.compatible[name] || e.o.Compat == nil
@@ -863,16 +871,23 @@ func (e *Engine) reaches(binding string) bool {
 	if e.left == nil {
 		return true
 	}
-	spec := e.o.Bundle.Plan.Spec
-	where := map[string]string{"source": spec.Source.APIBinding, "target": spec.Target.APIBinding}
 	for _, s := range e.left {
-		if writesIn(spec, s) == binding || (s.Where != "" && where[s.Where] == binding) {
+		if stepReaches(e.o.Bundle.Plan.Spec, s, binding) {
 			return true
 		}
-		for _, bound := range s.Bind {
-			if bound == binding {
-				return true
-			}
+	}
+	return false
+}
+
+// stepReaches tells whether a step acts in the cluster of an API binding: it writes there, runs there, or binds it.
+func stepReaches(spec v1alpha2.SwitchoverPlanSpec, s v1alpha2.SwitchoverPlanStep, binding string) bool {
+	where := map[string]string{"source": spec.Source.APIBinding, "target": spec.Target.APIBinding}
+	if writesIn(spec, s) == binding || (s.Where != "" && where[s.Where] == binding) {
+		return true
+	}
+	for _, bound := range s.Bind {
+		if bound == binding {
+			return true
 		}
 	}
 	return false
