@@ -291,12 +291,17 @@ class LiveGitLab:
         self.writes: list[tuple[str, str]] = []
         self.calls: list[str] = []
         self.failing: set[str] = set()
-        # states the project lists whose file GitLab cannot read (500): its database restored without its object store
-        self.lost: set[str] = set()
+        # the serials of each state's versions whose files GitLab cannot read (500): its database restored without its
+        # object store; the state's latest version is its highest serial, lost or not
+        self.lost: dict[str, set[int]] = {}
         self.url = ""
 
 
-STATE_PATH = re.compile(r"/api/v4/projects/group%2Fproject/terraform/state/([^/?]+)(/lock)?(?:\?ID=([^&]*))?")
+STATE_PATH = re.compile(r"/api/v4/projects/group%2Fproject/terraform/state/([^/?]+)(/lock|/versions/(\d+))?(?:\?ID=([^&]*))?")
+
+
+def serial(data: bytes | None) -> int:
+    return -1 if data is None else int(json.loads(data)["serial"])
 
 
 @pytest.fixture
@@ -313,13 +318,15 @@ def live() -> Iterator[LiveGitLab]:  # noqa: C901 - the fake GitLab's handlers
             self.end_headers()
             self.wfile.write(body)
 
-        def route(self) -> tuple[str, bool, str | None] | None:
+        def route(self) -> tuple[str, bool, int | None, str | None] | None:
+            """The state's name, whether the path is its lock, the version the path names and the lock ID."""
             g.calls.append(f"{self.command} {self.path}")
             match = STATE_PATH.fullmatch(self.path)
             if self.headers.get("Authorization") != f"Bearer {TOKEN}" or match is None:
                 self.answer(401 if match else 404)
                 return None
-            return unquote(match[1]), match[2] is not None, unquote(match[3]) if match[3] is not None else None
+            version = int(match[3]) if match[3] is not None else None
+            return unquote(match[1]), match[2] == "/lock", version, unquote(match[4]) if match[4] is not None else None
 
         def body(self) -> bytes:
             return self.rfile.read(int(self.headers.get("Content-Length") or 0))
@@ -327,20 +334,27 @@ def live() -> Iterator[LiveGitLab]:  # noqa: C901 - the fake GitLab's handlers
         def do_GET(self) -> None:
             if (route := self.route()) is None:
                 return
-            name = route[0]
-            if name not in g.states:
+            name, _, version, _ = route
+            lost = g.lost.get(name, set())
+            if name not in g.states and not lost:
                 self.answer(404)
                 return
-            if name in g.lost:
+            data = g.states.get(name)
+            if version is not None:
+                if version in lost:
+                    self.answer(500)
+                else:
+                    self.answer(200, data or b"") if data is not None and serial(data) == version else self.answer(404)
+                return
+            if lost and max(lost) > serial(data):
                 self.answer(500)
                 return
-            data = g.states[name]
             self.answer(204) if data is None else self.answer(200, data)
 
         def do_POST(self) -> None:
             if (route := self.route()) is None:
                 return
-            name, lock, lock_id = route
+            name, lock, _, lock_id = route
             data = self.body()
             if lock:
                 info = json.loads(data)
@@ -358,15 +372,25 @@ def live() -> Iterator[LiveGitLab]:  # noqa: C901 - the fake GitLab's handlers
             if name in g.failing:
                 self.answer(500)
                 return
+            if serial(data) in g.lost.get(name, set()):
+                # GitLab's unique version per serial (ActiveRecord::RecordNotUnique)
+                self.answer(422)
+                return
             g.states[name] = data
-            g.lost.discard(name)
             g.writes.append((name, hashlib.sha256(data).hexdigest()))
             self.answer(200)
 
         def do_DELETE(self) -> None:
             if (route := self.route()) is None:
                 return
-            name, lock, lock_id = route
+            name, lock, version, lock_id = route
+            if version is not None:
+                if version not in g.lost.get(name, set()):
+                    self.answer(404)
+                    return
+                g.lost[name].discard(version)
+                self.answer(204)
+                return
             if not lock or name not in g.states:
                 self.answer(404)
                 return
@@ -424,12 +448,14 @@ def test_push_writes_missing_and_older_states_and_skips_newer_and_equal_ones(liv
     assert not any("/state/newer/lock" in c or "/state/equal/lock" in c for c in live.calls)
 
 
-def test_push_with_files_lost_writes_a_listed_state_whose_file_gitlab_cannot_read(live: LiveGitLab) -> None:
+def test_push_with_files_lost_replaces_a_lost_version_at_the_points_serial(live: LiveGitLab) -> None:
     """A switchover restores the target's GitLab database before the states: the database lists the point's states, but
-    the target's new object store lacks their files, and GitLab answers 500 to their read. With --files-lost (the into's
-    push) such a state counts as absent and is written; without it the push fails before any write."""
-    live.states = {"network": tfstate("n", 1), "kept": tfstate("k", 7)}
-    live.lost = {"network"}
+    the target's new object store lacks their files, and GitLab answers 500 to their read and refuses a push of a serial
+    it holds already (422). With --files-lost (the into's push) such a state counts as absent: the lost version at the
+    point's serial is deleted under the lock, then the point's state written; without it the push fails before any
+    write."""
+    live.states = {"kept": tfstate("k", 7)}
+    live.lost = {"network": {1, 2}}
     archive = point({"network": tfstate("n", 2), "kept": tfstate("k", 7)})
     with pytest.raises(SystemExit, match="GitLab answered 500 to the read of state network"):
         run(live, "push", archive)
@@ -438,10 +464,27 @@ def test_push_with_files_lost_writes_a_listed_state_whose_file_gitlab_cannot_rea
     assert json.loads(out)["pushedStates"] == ["network"]
     assert json.loads(out)["skippedStates"] == ["kept"]
     assert live.states["network"] == tfstate("n", 2)
+    assert live.lost["network"] == {1}
     assert "GitLab cannot read state network" in err
+    assert "deleted the lost version 2 of state network" in err
+    delete = next(i for i, c in enumerate(live.calls) if c.startswith("DELETE") and "/versions/2" in c)
+    lock = next(i for i, c in enumerate(live.calls) if c.endswith("/state/network/lock"))
+    assert lock < delete
     assert live.locks == {}
     _, verified = run(live, "verify-live", archive)
     assert "2 states hold in the project" in verified
+
+
+def test_push_with_files_lost_leaves_a_newer_lost_version_to_verify_live(live: LiveGitLab) -> None:
+    """A lost version above the point's serial (an apply between the point and the database's backup) is not the
+    point's to replace: the push writes the point's serial, and verify-live fails on the newer version it cannot read."""
+    live.lost = {"network": {3}}
+    archive = point({"network": tfstate("n", 2)})
+    out, _ = run(live, "push", archive, "--files-lost")
+    assert json.loads(out)["pushedStates"] == ["network"]
+    assert live.lost["network"] == {3}
+    with pytest.raises(SystemExit, match="GitLab answered 500 to the read of state network"):
+        run(live, "verify-live", archive)
 
 
 def test_push_writes_its_outputs_into_a_directory(live: LiveGitLab, tmp_path: Path) -> None:
