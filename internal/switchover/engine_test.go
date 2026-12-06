@@ -673,9 +673,14 @@ func TestARunStopsAtATargetOfAnIncompatibleRelease(t *testing.T) {
 type leaseLog struct {
 	taken, released []string
 	gone            map[string]bool
+	// refusing: every cluster resets the connection, as a target whose API admits the workstation only once a step routed it
+	refusing bool
 }
 
 func (l *leaseLog) Take(_ context.Context, binding, _, _ string) error {
+	if l.refusing {
+		return errors.New("read: connection reset by peer")
+	}
 	if l.gone[binding] {
 		return errors.New("tls: failed to verify certificate")
 	}
@@ -962,5 +967,39 @@ func TestABindingTheRunProvidedReachesTheCommandsAfterIt(t *testing.T) {
 				t.Fatalf("%s took no lease in the target", command)
 			}
 		})
+	}
+}
+
+
+// A target that a step provides is leased and checked before the first step that reaches it, not before every action
+// once the binding exists: a step between, which never reaches the target, may be what makes it reachable (drill four's
+// run 3: the VPN promotion that routes the new cluster's API failed on the target's lease it never needed).
+func TestATargetIsLeasedOnlyBeforeAStepThatReachesIt(t *testing.T) {
+	plan := strings.Replace(enginePlan, "binding: true, secret: true", "binding: true", 1)
+	plan = strings.Replace(plan,
+		"        - {name: kubeconfig, type: action, actionRef: kubeconfig}\n",
+		"        - {name: kubeconfig, type: action, actionRef: kubeconfig}\n        - {name: route, type: action, actionRef: route}\n", 1)
+	plan = strings.Replace(plan, "kind: SwitchoverPlan\n", `kind: SwitchoverAction
+metadata: {name: route}
+spec:
+  runtimeRef: {kind: ClusterBackupRuntime, name: shell}
+  run: {exec: [/act, route]}
+  idempotent: true
+---
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: SwitchoverPlan
+`, 1)
+	b, f, p, dir := engineBundle(t, plan), &fakeEngine{}, &person{}, t.TempDir()
+	leases := &leaseLog{gone: map[string]bool{}, refusing: true}
+	f.onAct = func(name string) {
+		if name == "route" {
+			leases.refusing = false
+		}
+	}
+	if err := open(t, b, dir, f, p, func(o *Options) { o.Leases = leases; o.Until = "provision" }).Run(context.Background()); err != nil {
+		t.Fatalf("a step that never reaches the target failed on its lease: %v", err)
+	}
+	if len(leases.taken) != 1 {
+		t.Fatalf("the target's lease: taken %v, want once, before provision.first", leases.taken)
 	}
 }
