@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	core "k8s.io/api/core/v1"
 )
@@ -242,8 +243,11 @@ func securityArgs(s *core.SecurityContext) []string {
 	return args
 }
 
-// Run implements Engine.
+// Run implements Engine. The container ends with the step: the engine's client ends with ctx, but the container it
+// attached to would keep running and acting, so a cancelled run removes it, and a run first removes a container of its
+// name that a killed program left behind, which would refuse it.
 func (e *CLI) Run(ctx context.Context, c Container, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	e.removeContainer(c.Name)
 	args := []string{"run", "--rm"}
 	if stdin != nil {
 		args = append(args, "--interactive")
@@ -252,11 +256,25 @@ func (e *CLI) Run(ctx context.Context, c Container, stdin io.Reader, stdout, std
 	cmd.Env = withSecrets(c.Secrets)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 	err := cmd.Run()
+	if ctx.Err() != nil {
+		e.removeContainer(c.Name)
+	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		return exit.ExitCode(), nil
 	}
 	return 0, err
+}
+
+// removeTimeout bounds the removal of a step's container, which runs after the step's own context ended.
+const removeTimeout = time.Minute
+
+// removeContainer stops and removes the container of the name, if there is one, with a context of its own; an engine
+// that knows no such container answers an error, which is no failure here.
+func (e *CLI) removeContainer(name string) {
+	ctx, cancel := context.WithTimeout(context.Background(), removeTimeout)
+	defer cancel()
+	_, _ = e.run(ctx, "rm", "--force", name)
 }
 
 // Start implements Engine.
