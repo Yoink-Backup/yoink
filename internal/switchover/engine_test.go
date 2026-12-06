@@ -1019,3 +1019,91 @@ kind: SwitchoverPlan
 		t.Fatalf("the resumed run failed on the target's lease before the routing step: %v", err)
 	}
 }
+
+// A discard or a rollback runs no step of the run again: with --accept-plan-change it takes a plan that changed in steps
+// that completed (an action's code fixed after its step succeeded), and the journal records each as completed under an
+// earlier plan. A forward run still refuses such a change, a rollback refuses one in a step whose undo it would run with
+// the changed definition, and a failed action with an undo keeps its definition for every command.
+func TestADiscardOrRollbackTakesAChangedPlanInStepsThatCompleted(t *testing.T) {
+	plan := enginePlan + retirePhases
+	// the code of the kubeconfig action, which has no undo, and the parameters of provision.first, which has one
+	codeFixed := strings.Replace(plan, "run: {exec: [/act, kubeconfig, kubeconfig]}", "run: {exec: [/act, kubeconfig, kubeconfig, fixed]}", 1)
+	bothFixed := strings.Replace(codeFixed, "with: {what: first, also: [x, y]}", "with: {what: first}", 1)
+	bind := map[string]string{"targetApi": apiKeys(t)}
+	p := &person{}
+	ran := func(t *testing.T) string {
+		t.Helper()
+		dir := t.TempDir()
+		if err := open(t, engineBundle(t, plan), dir, &fakeEngine{}, p, func(o *Options) { o.Until = "restore"; o.Bind = bind }).Run(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+
+	t.Run("discard", func(t *testing.T) {
+		dir, f := ran(t), &fakeEngine{}
+		changed := engineBundle(t, bothFixed)
+		if _, err := Open(Options{Bundle: changed, Dir: dir, Engine: f, Command: "discard"}); err == nil ||
+			!strings.Contains(err.Error(), "provision.kubeconfig") || !strings.Contains(err.Error(), "--accept-plan-change") {
+			t.Fatalf("a discard of a changed completed step without accept: %v", err)
+		}
+		e := open(t, changed, dir, f, p, func(o *Options) { o.Command, o.AcceptPlanChange, o.Bind = "discard", true, bind })
+		if err := e.Discard(context.Background()); err != nil {
+			t.Fatalf("the discard with the accepted plan: %v", err)
+		}
+		j, _ := ReadJournal(dir)
+		if j.Outcome != Discarded || f.called("act discarded") != 1 || f.called("act kubeconfig") != 0 {
+			t.Fatalf("discard: %s, calls %v", j.Outcome, f.calls)
+		}
+		earlier := map[string]bool{}
+		for _, ph := range j.Phases {
+			for _, s := range ph.Steps {
+				if s.EarlierPlan != "" {
+					earlier[ph.Name+"."+s.Name] = true
+				}
+			}
+		}
+		if len(earlier) != 2 || !earlier["provision.kubeconfig"] || !earlier["provision.first"] {
+			t.Fatalf("steps completed under an earlier plan: %v", earlier)
+		}
+		if err := open(t, changed, dir, f, p, func(o *Options) { o.Bind = bind }).Run(context.Background()); err == nil || !strings.Contains(err.Error(), "earlier plan") {
+			t.Fatalf("a run after the discard took steps of an earlier plan: %v", err)
+		}
+	})
+
+	t.Run("forward run", func(t *testing.T) {
+		dir := ran(t)
+		if _, err := Open(Options{Bundle: engineBundle(t, codeFixed), Dir: dir, Engine: &fakeEngine{}, AcceptPlanChange: true}); err == nil ||
+			!strings.Contains(err.Error(), "the step provision.kubeconfig, which succeeded in the run") {
+			t.Fatalf("a forward run of a changed completed step: %v", err)
+		}
+	})
+
+	t.Run("rollback", func(t *testing.T) {
+		dir, f := ran(t), &fakeEngine{}
+		if _, err := Open(Options{Bundle: engineBundle(t, bothFixed), Dir: dir, Engine: f, Command: "rollback", AcceptPlanChange: true}); err == nil ||
+			!strings.Contains(err.Error(), "provision.first") || !strings.Contains(err.Error(), "undo") {
+			t.Fatalf("a rollback that would undo a changed step: %v", err)
+		}
+		e := open(t, engineBundle(t, codeFixed), dir, f, p, func(o *Options) { o.Command, o.AcceptPlanChange, o.Bind = "rollback", true, bind })
+		if err := e.Rollback(context.Background()); err != nil {
+			t.Fatalf("the rollback with the accepted plan: %v", err)
+		}
+		if want := []string{"undo once", "undo first"}; !slices.Equal(f.calls, want) {
+			t.Fatalf("undo %v, want %v", f.calls, want)
+		}
+	})
+
+	t.Run("failed action with an undo", func(t *testing.T) {
+		dir, f := t.TempDir(), &fakeEngine{failAct: "third"}
+		if err := open(t, engineBundle(t, plan), dir, f, p, func(o *Options) { o.Bind = bind }).Run(context.Background()); err == nil {
+			t.Fatal("the failing step ran")
+		}
+		changed := engineBundle(t, strings.Replace(plan, "with: {what: third}", "with: {what: third-fixed}", 1))
+		for _, command := range []string{"discard", "rollback"} {
+			if _, err := Open(Options{Bundle: changed, Dir: dir, Engine: f, Command: command, AcceptPlanChange: true}); err == nil || !strings.Contains(err.Error(), "a failed action with an undo") {
+				t.Fatalf("%s of a changed failed action with an undo: %v", command, err)
+			}
+		}
+	})
+}

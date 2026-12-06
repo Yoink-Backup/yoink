@@ -119,3 +119,23 @@ func TestThePlanClassifiesTheNewestPointByDefault(t *testing.T) {
 		t.Fatalf("--point none: exit %d\n%s%s", code, out.String(), errs.String())
 	}
 }
+
+// switchover status names a step that completed under an earlier plan, which a discard or a rollback took.
+func TestStatusNamesAStepThatCompletedUnderAnEarlierPlan(t *testing.T) {
+	dir := t.TempDir()
+	journal := `{"version":1,"id":"sw-1","mode":"fresh","plan":{"name":"move","digest":"sha256:new"},"outcome":"Discarded",
+"started":"2027-01-14T09:15:00Z","phases":[{"name":"provision","state":"Succeeded","steps":[
+{"name":"switched-on","type":"action","state":"Succeeded","earlierPlan":"sha256:old"},
+{"name":"other","type":"action","state":"Succeeded"}]}]}`
+	if err := os.WriteFile(filepath.Join(dir, "switchover.json"), []byte(journal), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errs bytes.Buffer
+	if code := Main(context.Background(), []string{"switchover", "status", "--in", dir}, &Env{Out: &out, Err: &errs}); code != 0 {
+		t.Fatalf("status: exit %d\n%s%s", code, out.String(), errs.String())
+	}
+	if !strings.Contains(out.String(), "switched-on                  Succeeded, under the earlier plan sha256:old\n") ||
+		strings.Contains(out.String(), "other                        Succeeded,") {
+		t.Fatalf("status:\n%s", out.String())
+	}
+}

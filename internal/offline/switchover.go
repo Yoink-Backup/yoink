@@ -102,7 +102,7 @@ func (e *Env) switchoverRun(ctx context.Context, command string, args []string) 
 	fs.Var(resolves, "resolve", "<phase>.<step>=done|redo: whether an interrupted step that cannot tell took effect (repeatable)")
 	fs.Var(&bundles, "bundle", "an OCI layout of the recovery bundle, tried before any registry (repeatable, in order)")
 	engine := fs.String("engine", "", "podman or docker; by default podman, else docker, on PATH")
-	accept := fs.Bool("accept-plan-change", false, "take a plan that changed in phases the run has not started")
+	accept := fs.Bool("accept-plan-change", false, "take a plan that changed in steps the run has not done; for rollback and discard also in steps that completed")
 	leaseNamespace := fs.String("lease-namespace", "kube-system", "the namespace of the Lease that holds each cluster for the run; empty takes none")
 	points := pairs{}
 	fs.Var(points, "point", "<namespace>/<data set>=<point>.tar: a point restored before (--offline restore), taken instead of fetching it (repeatable)")
@@ -134,7 +134,7 @@ func (e *Env) switchoverRun(ctx context.Context, command string, args []string) 
 	o := switchover.Options{
 		Bundle: b, Dir: *in, Until: *until, Build: e.Version, Bind: binds, Engine: cli, Bundles: bundles, Out: e.Out, Err: e.Err,
 		Confirm: &terminal{in: bufio.NewReader(cmpReader(e.In)), out: e.Err, given: confirms, who: who}, Person: who, Now: now,
-		Resolve: resolves, AcceptPlanChange: *accept, Records: switchover.KubernetesRecords{},
+		Resolve: resolves, AcceptPlanChange: *accept, Command: command, Records: switchover.KubernetesRecords{},
 		Compat: switchover.KubernetesCompat{Version: e.Version},
 	}
 	steps := &SwitchoverSteps{Env: e, Points: points, Identity: *identity, Stores: StoreArgs(b.Plan.Spec.Repositories), Worker: *worker, Bundles: bundles, Engine: cli}
@@ -228,6 +228,9 @@ func (e *Env) switchoverStatus(args []string) error {
 			}
 			if s.Reason != "" {
 				line += ", " + s.Message
+			}
+			if s.EarlierPlan != "" {
+				line += ", under the earlier plan " + s.EarlierPlan
 			}
 			fmt.Fprintln(e.Out, line)
 		}

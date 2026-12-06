@@ -41,6 +41,9 @@ type Options struct {
 	Resolve map[string]string
 	// AcceptPlanChange lets a resumed run take a plan that changed in phases it has not started.
 	AcceptPlanChange bool
+	// Command is the command the run is opened for: run (or empty), rollback, retire or discard. A rollback and a
+	// discard run no step of the run again, so they may take a plan that changed in steps that completed (checkPlan).
+	Command string
 	// Procedures runs procedure, data and backup steps; nil refuses them.
 	Procedures StepRunner
 	// Leases takes and gives back the run's lease in a cluster; nil takes none.
@@ -154,7 +157,7 @@ func Open(o Options) (*Engine, error) {
 	case err != nil:
 		return nil, err
 	default:
-		if err := checkPlan(j, o.Bundle, o.AcceptPlanChange); err != nil {
+		if err := checkPlan(j, o.Bundle, o.AcceptPlanChange, o.Command); err != nil {
 			return nil, err
 		}
 		if last := j.lastBuild(); last != o.Build {
@@ -179,7 +182,12 @@ func Open(o Options) (*Engine, error) {
 // failed, unless it is an action a rollback would undo), with the steps that did in the same order. A step that succeeded, was
 // skipped, runs or was interrupted keeps its definition, so a resume and a rollback act on what the run recorded. A
 // journal without step digests (an older program's) takes no change of a started phase.
-func checkPlan(j *Journal, b *Bundle, accept bool) error {
+//
+// A discard and a rollback (command) run none of the run's steps again: they also take a changed definition of a step
+// that completed (succeeded or was skipped), which the journal then records as completed under an earlier plan
+// (StepRecord.EarlierPlan), so that a fix of an action's code does not keep a run from being cleaned up. A rollback
+// still refuses one whose undo it would run, as that undo would be the changed definition's.
+func checkPlan(j *Journal, b *Bundle, accept bool, command string) error {
 	if j.Plan.Digest == b.Digest {
 		return nil
 	}
@@ -188,6 +196,7 @@ func checkPlan(j *Journal, b *Bundle, accept bool) error {
 	}
 	now, steps := phaseDigests(b), stepDigests(b)
 	var changed []string
+	var earlier []*StepRecord
 	for _, phase := range allPhases {
 		if now[phase] == j.Plan.Phases[phase] {
 			continue
@@ -200,14 +209,23 @@ func checkPlan(j *Journal, b *Bundle, accept bool) error {
 		if j.Plan.Steps == nil {
 			return fmt.Errorf("the plan changed in the phase %s, which the run %s started: start a new run instead", phase, j.ID)
 		}
-		inPhase, err := changedSteps(j, p, b, steps)
+		inPhase, completed, err := changedSteps(j, p, b, steps, command)
 		if err != nil {
 			return err
 		}
 		changed = append(changed, inPhase...)
+		earlier = append(earlier, completed...)
+	}
+	if !accept && len(earlier) > 0 {
+		return fmt.Errorf("the plan changed in %s, which the run %s has not done or which completed and the %s runs no more: run again with --accept-plan-change to take it", strings.Join(changed, ", "), j.ID, command)
 	}
 	if !accept {
 		return fmt.Errorf("the plan changed in %s, which the run %s has not done: run again with --accept-plan-change to take it", strings.Join(changed, ", "), j.ID)
+	}
+	for _, rec := range earlier {
+		if rec.EarlierPlan == "" {
+			rec.EarlierPlan = j.Plan.Digest
+		}
 	}
 	j.Plan.Digest, j.Plan.Phases, j.Plan.Steps = b.Digest, now, steps
 	return nil
@@ -221,16 +239,17 @@ func undoable(b *Bundle, j *Journal, phase, name string) bool {
 		}
 	}
 	if p := j.findPhase(phase); p != nil {
-		if rec := p.findStep(name); rec != nil && rec.Type == "action" && rec.Undo != "" {
+		if rec := p.findStep(name); rec != nil && rec.Type == "action" && rec.Undo != "" && rec.Undo != "none" {
 			return true
 		}
 	}
 	return false
 }
 
-// changedSteps are the steps (<phase>.<step>) of a started phase that the plan changed, added or removed; an error when
-// one of them took effect or the steps that did are in another order now.
-func changedSteps(j *Journal, p *PhaseRecord, b *Bundle, steps map[string]string) ([]string, error) {
+// changedSteps are the steps (<phase>.<step>) of a started phase that the plan changed, added or removed, and the records
+// of those among them that completed, which a discard or a rollback (command) takes; an error when one of them took
+// effect otherwise or the steps that did are in another order now.
+func changedSteps(j *Journal, p *PhaseRecord, b *Bundle, steps map[string]string, command string) ([]string, []*StepRecord, error) {
 	var names, done []string
 	for _, s := range PhaseSteps(b.Plan, p.Name) {
 		names = append(names, s.Name)
@@ -241,10 +260,12 @@ func changedSteps(j *Journal, p *PhaseRecord, b *Bundle, steps map[string]string
 		}
 	}
 	var changed []string
+	var completed []*StepRecord
 	for _, name := range names {
 		ref := p.Name + "." + name
 		state := Pending
-		if rec := p.findStep(name); rec != nil {
+		rec := p.findStep(name)
+		if rec != nil {
 			state = rec.State
 		}
 		if state != Pending && state != Failed {
@@ -253,12 +274,16 @@ func changedSteps(j *Journal, p *PhaseRecord, b *Bundle, steps map[string]string
 		if steps[ref] == j.Plan.Steps[ref] {
 			continue
 		}
-		if state != Pending && state != Failed {
-			return nil, fmt.Errorf("the plan changed in the step %s, which %s in the run %s: start a new run instead", ref, strings.ToLower(state), j.ID)
-		}
-		if state == Failed && undoable(b, j, p.Name, name) {
+		switch {
+		case state == Succeeded && command == "rollback" && rec.Type == "action" && undoable(b, j, p.Name, name):
+			return nil, nil, fmt.Errorf("the plan changed in the step %s, which succeeded in the run %s and whose undo a rollback would run as the changed plan defines it: roll back with the plan the run ran instead", ref, j.ID)
+		case (state == Succeeded || state == Skipped) && (command == "rollback" || command == "discard"):
+			completed = append(completed, rec)
+		case state != Pending && state != Failed:
+			return nil, nil, fmt.Errorf("the plan changed in the step %s, which %s in the run %s: start a new run instead", ref, strings.ToLower(state), j.ID)
+		case state == Failed && undoable(b, j, p.Name, name):
 			// a rollback undoes a failed action, which may have acted in part, with the undo the run started it with
-			return nil, fmt.Errorf("the plan changed in the step %s, a failed action with an undo, in the run %s: start a new run instead", ref, j.ID)
+			return nil, nil, fmt.Errorf("the plan changed in the step %s, a failed action with an undo, in the run %s: start a new run instead", ref, j.ID)
 		}
 		changed = append(changed, ref)
 	}
@@ -269,15 +294,18 @@ func changedSteps(j *Journal, p *PhaseRecord, b *Bundle, steps map[string]string
 		}
 	}
 	var ran []string
-	for _, rec := range p.Steps {
-		if slices.Contains(done, rec.Name) {
+	for i := range p.Steps {
+		rec := &p.Steps[i]
+		// a completed step the plan removed is in no order of the plan's
+		removed := steps[p.Name+"."+rec.Name] == "" && slices.Contains(completed, rec)
+		if slices.Contains(done, rec.Name) && !removed {
 			ran = append(ran, rec.Name)
 		}
 	}
 	if !slices.Equal(order, ran) {
-		return nil, fmt.Errorf("the plan reordered the steps of the phase %s that the run %s took: start a new run instead", p.Name, j.ID)
+		return nil, nil, fmt.Errorf("the plan reordered the steps of the phase %s that the run %s took: start a new run instead", p.Name, j.ID)
 	}
-	return changed, nil
+	return changed, completed, nil
 }
 
 func (j *Journal) findPhase(name string) *PhaseRecord {
@@ -306,6 +334,9 @@ func (e *Engine) Run(ctx context.Context) error {
 	}
 	if j.Retired {
 		return fmt.Errorf("the run %s retired its source", j.ID)
+	}
+	if ref := j.earlierPlanStep(); ref != "" {
+		return fmt.Errorf("the step %s of the run %s completed under an earlier plan, which a discard or a rollback took: the run goes no further", ref, j.ID)
 	}
 	until := e.o.Until
 	if until == "" {
