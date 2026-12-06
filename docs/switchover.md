@@ -112,7 +112,12 @@ yoink --offline switchover run --plan <plan>.yaml --plan <actions>.yaml --in <pr
   started, and in a started phase steps that are pending or failed, so you can fix a step that failed (a policy that
   missed objects) and resume, or roll back, the same run. A change of a step that succeeded, was skipped, runs or was
   interrupted is refused, and so is one of a failed action with an undo (a rollback undoes it as it ran) or a new
-  order of the steps that ran: start a new run. A run of an older program, whose journal has no step digests, takes
+  order of the steps that ran: start a new run. `switchover discard` and `switchover rollback` run none of the run's
+  steps again, so with `--accept-plan-change` they also take a change of a step that succeeded or was skipped, such
+  as a fix of an action's code that a discard step needs after an earlier step used the action: the journal records
+  each such step with the digest of the plan it ran under (`earlierPlan`), `switchover status` names it, and `run`
+  refuses the run from then on. A rollback still refuses a change of a step whose undo it would run, as it would run
+  the changed undo. A run of an older program, whose journal has no step digests, takes
   no change of a started phase. An action, runtime or format no step names is not part of the digest.
 - **One release**: before it acts on a cluster whose API binding it has, the run checks that the cluster's Yoink!
   takes what this program writes there (Backups, the import, Restores, DataSets and the run's record): each of
