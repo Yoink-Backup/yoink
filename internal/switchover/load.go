@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 
 	"sigs.k8s.io/yaml"
@@ -273,6 +274,9 @@ func (b *Bundle) add(path string, data []byte) error {
 
 // Phases are the phases a run takes, in order; retire and rollback are commands of their own.
 var Phases = []string{"provision", "restore", "precheck", "freeze", "activate", "verify"}
+
+// runPhase tells whether a phase is one a run takes, not one of the commands of their own (retire, rollback, discard).
+func runPhase(phase string) bool { return slices.Contains(Phases, phase) }
 
 // allPhases are a plan's phases: those a run takes, then those of their own commands.
 var allPhases = append(append([]string{}, Phases...), "retire", "rollback", "discard")

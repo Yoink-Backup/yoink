@@ -1224,3 +1224,31 @@ func TestAbandonNeedsARun(t *testing.T) {
 		t.Fatal("abandon started a run")
 	}
 }
+
+// A failed step of the discard, rollback or retire phase is never undone (rollbackActions skips those phases), so a
+// failed action with an undo there keeps no definition to protect: with --accept-plan-change the command that runs the
+// phase takes the step's fixed definition and runs it again. A failed action with an undo in a phase of the run still
+// keeps its definition.
+func TestAFailedStepOfTheDiscardTakesAFixedPlan(t *testing.T) {
+	plan := enginePlan + retirePhases
+	bind := map[string]string{"targetApi": apiKeys(t)}
+	p, dir := &person{}, t.TempDir()
+	if err := open(t, engineBundle(t, plan), dir, &fakeEngine{}, p, func(o *Options) { o.Until = "restore"; o.Bind = bind }).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := open(t, engineBundle(t, plan), dir, &fakeEngine{failAct: "discarded"}, p, func(o *Options) { o.Command, o.Bind = "discard", bind }).Discard(context.Background()); err == nil {
+		t.Fatal("the failing discard step ran")
+	}
+	fixed := engineBundle(t, strings.Replace(plan, "with: {what: discarded}", "with: {what: discarded-fixed}", 1))
+	if _, err := Open(Options{Bundle: fixed, Dir: dir, Engine: &fakeEngine{}, Command: "discard"}); err == nil ||
+		!strings.Contains(err.Error(), "discard.remove-target") || !strings.Contains(err.Error(), "--accept-plan-change") {
+		t.Fatalf("a fixed discard step without accept: %v", err)
+	}
+	f := &fakeEngine{}
+	if err := open(t, fixed, dir, f, p, func(o *Options) { o.Command, o.AcceptPlanChange, o.Bind = "discard", true, bind }).Discard(context.Background()); err != nil {
+		t.Fatalf("the discard with the fixed step: %v", err)
+	}
+	if j, _ := ReadJournal(dir); j.Outcome != Discarded || f.called("act discarded-fixed") != 1 {
+		t.Fatalf("discard: %s, calls %v", j.Outcome, f.calls)
+	}
+}

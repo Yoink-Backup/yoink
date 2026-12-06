@@ -1,0 +1,1 @@
+- A failed step of the discard, rollback or retire phase takes a fixed plan with `--accept-plan-change`: no rollback undoes such a step, so its definition is no longer kept as if one could.

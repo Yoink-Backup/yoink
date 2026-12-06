@@ -240,6 +240,10 @@ func checkPlan(j *Journal, b *Bundle, accept bool, command string) error {
 
 // undoable tells whether a step of the run, as the plan now has it or as it ran, is an action a rollback undoes.
 func undoable(b *Bundle, j *Journal, phase, name string) bool {
+	if !runPhase(phase) {
+		// a rollback undoes only the steps of the run's phases (rollbackActions)
+		return false
+	}
 	if s, ok := findStep(b.Plan, StepRef{phase, name}); ok && s.Type == "action" {
 		if a := b.Actions[s.ActionRef]; a == nil || a.Spec.Undo != nil {
 			return true
@@ -886,7 +890,7 @@ func (e *Engine) rollbackActions() []rollbackAction {
 	var actions []rollbackAction
 	for pi := len(e.Journal.Phases) - 1; pi >= 0; pi-- {
 		p := &e.Journal.Phases[pi]
-		if p.Name == "rollback" || p.Name == "retire" || p.Name == "discard" {
+		if !runPhase(p.Name) {
 			continue
 		}
 		for si := len(p.Steps) - 1; si >= 0; si-- {
