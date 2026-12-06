@@ -6,7 +6,8 @@ kubernetes-api (--credentials <directory>).
                [--health <status>] [--fail-on pendingPrune|outOfSync...] [--except-namespace <ns>...] --timeout <duration>
       waits until every named or selected Application is synced (at the revision, when one is given), has the health
       and runs no operation; with --fail-on pendingPrune it fails at once when an Application would prune a resource,
-      with --fail-on outOfSync when an Application reports OutOfSync (a precheck after a restore waits for no drift);
+      with --fail-on outOfSync when an Application reports OutOfSync while no sync of it runs (a precheck after a restore
+      waits for no drift; a rollout in progress is waited for);
       the Applications of an excepted destination namespace (held for a data restore) are not awaited
   diff-gate --credentials <dir> --namespace <ns> [--application <name>...] [--selector <s>] --stamp-label <key>
             [--protected-category <c>...] [--protected-kind <group>/<Kind>...]
@@ -110,7 +111,8 @@ def await_synced(api: API, args: argparse.Namespace) -> int:
         apps = applications(api, args)
         states = {a["metadata"]["name"]: app_state(a, args.revision, args.health) or "synced" for a in apps}
         prunes = {a["metadata"]["name"]: p for a in apps if prune_fails and (p := pruning(a))}
-        drifted = sorted(a["metadata"]["name"] for a in apps if drift_fails and sync_status(a) == "OutOfSync")
+        # an Application whose sync runs rolls out a change of its source: no drift, it is waited for as any other
+        drifted = sorted(a["metadata"]["name"] for a in apps if drift_fails and sync_status(a) == "OutOfSync" and not syncing(a))
         done = bool(states) and all(s == "synced" for s in states.values())
         return done or bool(prunes) or bool(drifted), (states, prunes, drifted)
 
@@ -121,6 +123,11 @@ def await_synced(api: API, args: argparse.Namespace) -> int:
     if drifted:
         summary["outOfSync"] = drifted
     return finish(summary, ok=done and not prunes and not drifted)
+
+
+def syncing(app: dict[str, Any]) -> bool:
+    """Whether a sync operation of the Application runs or is requested."""
+    return bool(app.get("operation")) or ((app.get("status") or {}).get("operationState") or {}).get("phase") == "Running"
 
 
 def sync_status(app: dict[str, Any]) -> str:
