@@ -275,6 +275,9 @@ class Forge:
     def __init__(self, dialect: str) -> None:
         self.dialect = dialect
         self.requests: list[dict[str, Any]] = []
+        # how many more requests to open a review request it refuses as a forge does whose API does not know the pushed
+        # source branch yet (it records a push after the push answered)
+        self.unknown_branch = 0
         self.calls: list[tuple[str, str, dict[str, list[str]], Any, str | None]] = []
         forge = self
 
@@ -317,6 +320,9 @@ class Forge:
                 found = [r for r in self.requests if r["source_branch"] == query["source_branch"][0] and r["state"] == "opened"]
                 return 200, found
             if method == "POST" and path.endswith("/merge_requests"):
+                if self.unknown_branch:
+                    self.unknown_branch -= 1
+                    return 400, {"message": {"source_branch": ["does not exist"]}}
                 labels = [label for label in body["labels"].split(",") if label]
                 request = body | {"iid": len(self.requests) + 1, "state": "opened", "labels": labels}
                 request["web_url"] = f"{self.url}/mr/{request['iid']}"
@@ -331,6 +337,12 @@ class Forge:
                 head = query["head"][0].split(":", 1)[1]
                 return 200, [r for r in self.requests if r["head"] == head and r["state"] == "open"]
             if method == "POST" and path.endswith("/pulls"):
+                if self.unknown_branch:
+                    self.unknown_branch -= 1
+                    return 422, {
+                        "message": "Validation Failed",
+                        "errors": [{"resource": "PullRequest", "field": "head", "code": "invalid"}],
+                    }
                 request = body | {"number": len(self.requests) + 1, "state": "open", "labels": []}
                 request["html_url"] = f"{self.url}/pull/{request['number']}"
                 self.requests.append(request)
@@ -416,3 +428,24 @@ def test_the_wait_for_the_merge_and_the_apply_reports_its_progress(
     url = forge.requests[0].get("web_url") or forge.requests[0].get("html_url")
     assert f"opened {url}" in err
     assert err.count(f"waiting for main to hold apps/web.yaml from switchover ({url})") == 3
+
+
+def test_a_pushed_branch_the_forge_does_not_know_yet_is_asked_for_again(
+    env: tuple[FakeAPI, Path], forge: Forge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # GitLab and GitHub record a push only after it answered: a review request opened right after the push of a new branch
+    # is refused for a source branch they do not know yet, which the action asks for again
+    monkeypatch.setattr(gc, "BRANCH_RETRY_INTERVAL", 0)
+    forge.unknown_branch = 2
+    assert run(env, "run", *TEMPLATE, *review(forge, "--review-project", "group/config")) == 1
+    assert len(forge.requests) == 1
+
+
+def test_a_branch_the_forge_never_knows_ends_the_step(
+    env: tuple[FakeAPI, Path], forge: Forge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gc, "BRANCH_RETRY_INTERVAL", 0)
+    forge.unknown_branch = 1000
+    with pytest.raises(SystemExit, match="does not know the branch switchover"):
+        run(env, "run", *TEMPLATE, *review(forge, "--review-project", "group/config"))
+    assert not forge.requests
