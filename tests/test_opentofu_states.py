@@ -291,6 +291,8 @@ class LiveGitLab:
         self.writes: list[tuple[str, str]] = []
         self.calls: list[str] = []
         self.failing: set[str] = set()
+        # states the project lists whose file GitLab cannot read (500): its database restored without its object store
+        self.lost: set[str] = set()
         self.url = ""
 
 
@@ -329,6 +331,9 @@ def live() -> Iterator[LiveGitLab]:  # noqa: C901 - the fake GitLab's handlers
             if name not in g.states:
                 self.answer(404)
                 return
+            if name in g.lost:
+                self.answer(500)
+                return
             data = g.states[name]
             self.answer(204) if data is None else self.answer(200, data)
 
@@ -354,6 +359,7 @@ def live() -> Iterator[LiveGitLab]:  # noqa: C901 - the fake GitLab's handlers
                 self.answer(500)
                 return
             g.states[name] = data
+            g.lost.discard(name)
             g.writes.append((name, hashlib.sha256(data).hexdigest()))
             self.answer(200)
 
@@ -416,6 +422,26 @@ def test_push_writes_missing_and_older_states_and_skips_newer_and_equal_ones(liv
     assert len(locks) == 2
     assert max(locks) < first_write
     assert not any("/state/newer/lock" in c or "/state/equal/lock" in c for c in live.calls)
+
+
+def test_push_with_files_lost_writes_a_listed_state_whose_file_gitlab_cannot_read(live: LiveGitLab) -> None:
+    """A switchover restores the target's GitLab database before the states: the database lists the point's states, but
+    the target's new object store lacks their files, and GitLab answers 500 to their read. With --files-lost (the into's
+    push) such a state counts as absent and is written; without it the push fails before any write."""
+    live.states = {"network": tfstate("n", 1), "kept": tfstate("k", 7)}
+    live.lost = {"network"}
+    archive = point({"network": tfstate("n", 2), "kept": tfstate("k", 7)})
+    with pytest.raises(SystemExit, match="GitLab answered 500 to the read of state network"):
+        run(live, "push", archive)
+    assert live.writes == []
+    out, err = run(live, "push", archive, "--files-lost")
+    assert json.loads(out)["pushedStates"] == ["network"]
+    assert json.loads(out)["skippedStates"] == ["kept"]
+    assert live.states["network"] == tfstate("n", 2)
+    assert "GitLab cannot read state network" in err
+    assert live.locks == {}
+    _, verified = run(live, "verify-live", archive)
+    assert "2 states hold in the project" in verified
 
 
 def test_push_writes_its_outputs_into_a_directory(live: LiveGitLab, tmp_path: Path) -> None:
