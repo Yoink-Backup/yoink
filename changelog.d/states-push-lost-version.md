@@ -1,0 +1,1 @@
+- The OpenTofu states procedure's `push --files-lost` deletes a state's lost version at the point's serial before writing it, as GitLab refused the write of a serial it held already.

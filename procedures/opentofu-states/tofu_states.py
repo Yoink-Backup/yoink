@@ -18,7 +18,9 @@ into the schema of OpenTofu's pg backend in an isolated PostgreSQL target.
       counts, and pushed-states and skipped-states, their names as JSON lists, into the outputs directory, or all four
       as one JSON object to standard output. With --files-lost, a state the project lists but whose file GitLab cannot
       read (it answers 500) counts as absent and is pushed: a project whose GitLab database was restored without its
-      object store lists states whose files are gone. Without it, such a state fails the push before any write.
+      object store lists states whose files are gone; under its lock, the push first deletes such a state's lost
+      version at the point's serial, since GitLab holds one version per serial. Without it, such a state fails the push
+      before any write.
   verify-live --url <GitLab> --project <path> [--exclude <expression>] [--pushed <file>]
       reads that archive from standard input and fails unless the project holds every state of it with the point's
       SHA-256 or at a higher serial of the same lineage; a state the file (push's pushed-states) names must hold the
@@ -205,6 +207,20 @@ class GitLab:
             accept=(200, 409),
         )
         return status == 200  # noqa: PLR2004 - HTTP's OK
+
+    def drop_lost_version(self, project: str, name: str, serial: int) -> None:
+        """Delete the state's version of that serial when GitLab lists it but cannot read its file (500): GitLab holds one
+        version per serial, so a push of that serial fails (422) while the lost one stays. Nothing when it has none (404);
+        a version it can read is not lost and fails."""
+        path = f"{state_path(project, name)}/versions/{serial}"
+        status, _ = self.call(
+            "GET", path, f"the read of version {serial} of state {name}", accept=(200, 404, 500), limit=MAX_STATE
+        )
+        if status == 200:  # noqa: PLR2004 - HTTP's OK
+            raise SystemExit(f"state {name} holds a readable version {serial} that its latest version hides")
+        if status == 500:  # noqa: PLR2004 - HTTP's internal server error
+            self.call("DELETE", path, f"the deletion of version {serial} of state {name}", accept=(204,))
+            print(f"deleted the lost version {serial} of state {name}", file=sys.stderr, flush=True)
 
     def unlock(self, project: str, name: str, lock_id: str) -> None:
         """Remove the lock it took; GitLab refuses one of another ID (409)."""
@@ -431,7 +447,8 @@ def plan(
 
 def push(target: Project, source: IO[bytes], scratch: str | None, *, files_lost: bool = False) -> tuple[list[str], list[str]]:
     """Write the point's states back into the project; the names of those pushed and those skipped. With files_lost (an
-    into right after its target's database restore) a state GitLab lists but cannot read counts as absent."""
+    into right after its target's database restore) a state GitLab lists but cannot read counts as absent, and its lost
+    version at the point's serial is deleted under the lock before the write."""
     gitlab, project = live_gitlab(target.url, target.token), target.path
     with tempfile.TemporaryFile(dir=scratch) as payloads:
         pushes, skips = plan(gitlab, project, point_states(source, target.exclude, payloads), files_lost=files_lost)
@@ -448,10 +465,12 @@ def push(target: Project, source: IO[bytes], scratch: str | None, *, files_lost:
             # what changed before its lock decides again
             locked, newer = plan(gitlab, project, pushes, files_lost=files_lost)
             skips += newer
-            for entry, member, _ in locked:
+            for entry, member, version in locked:
                 payloads.seek(member.offset)
                 data = payloads.read(member.size)
                 try:
+                    if files_lost:
+                        gitlab.drop_lost_version(project, entry.name, version.serial)
                     gitlab.push(project, entry.name, data, locks[entry.name])
                 except SystemExit as e:
                     raise SystemExit(f"{e}; pushed before it: {', '.join(written) or 'none'}") from None
