@@ -318,7 +318,13 @@ func (e *Engine) Run(ctx context.Context) error {
 	if err := e.restoreProvided(); err != nil {
 		return err
 	}
-	if err := e.takeLeases(ctx, nil); err != nil {
+	// a target that a step provided is left alone until a step reaches it: the run's next step may be what makes it
+	// reachable (takeLeases)
+	var next *v1alpha2.SwitchoverPlanStep
+	if len(e.left) > 0 {
+		next = &e.left[0]
+	}
+	if err := e.takeLeases(ctx, next); err != nil {
 		return err
 	}
 	if checker, ok := e.o.Procedures.(ObjectChecker); ok && e.Journal.findPhase("provision") == nil {
