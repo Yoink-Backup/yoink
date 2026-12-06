@@ -1,0 +1,1 @@
+- The switchover action `git-commit-and-wait` keeps waiting for the merge when a fetch fails for a moment, such as a Git server name that did not resolve, instead of failing the step.
