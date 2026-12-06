@@ -507,6 +507,20 @@ spec:
         # how often a wait prints where it is, in seconds
         PROGRESS_INTERVAL = 60
         FORGE_TIMEOUT = 30
+        # a forge records a push only after the push answered, so a review request of a branch just pushed may find no such
+        # branch yet: it is asked for again every BRANCH_RETRY_INTERVAL seconds, BRANCH_ATTEMPTS times in all
+        BRANCH_RETRY_INTERVAL = 5
+        BRANCH_ATTEMPTS = 24
+        # the HTTP statuses with which GitLab and GitHub refuse a review request of a source branch they do not know
+        GITLAB_INVALID, GITHUB_UNPROCESSABLE = 400, 422
+
+
+        class ForgeError(SystemExit):
+            """A forge's refusal: its HTTP status and the start of its answer."""
+
+            def __init__(self, method: str, path: str, status: int, detail: str) -> None:
+                super().__init__(f"the forge answered {method} {path} with {status}: {detail}")
+                self.status, self.detail = status, detail
 
 
         class Repository:
@@ -611,8 +625,7 @@ spec:
                     with urllib.request.urlopen(request, timeout=FORGE_TIMEOUT) as response:  # noqa: S310
                         return json.loads(response.read() or b"null")
                 except urllib.error.HTTPError as e:
-                    detail = e.read(2048).decode(errors="replace")
-                    raise SystemExit(f"the forge answered {method} {path} with {e.code}: {detail}") from None
+                    raise ForgeError(method, path, e.code, e.read(2048).decode(errors="replace")) from None
                 except OSError as e:
                     raise SystemExit(f"the forge did not answer {method} {path}: {e}") from None
 
@@ -629,16 +642,40 @@ spec:
                             mr = self.call("PUT", f"{base}/{mr['iid']}", {"add_labels": ",".join(labels)})
                         return str(mr["web_url"])
                     body = {"source_branch": source, "target_branch": target, "title": title, "labels": ",".join(labels)}
-                    return str(self.call("POST", base, body)["web_url"])
+                    return str(self.opened(source, lambda: self.call("POST", base, body))["web_url"])
                 base = f"/repos/{self.project}"
                 owner = self.project.split("/", 1)[0]
                 query = urlencode({"head": f"{owner}:{source}", "base": target, "state": "open"})
                 found = self.call("GET", f"{base}/pulls?{query}")
-                pr = found[0] if found else self.call("POST", f"{base}/pulls", {"head": source, "base": target, "title": title})
+                body = {"head": source, "base": target, "title": title}
+                pr = found[0] if found else self.opened(source, lambda: self.call("POST", f"{base}/pulls", body))
                 have = {label["name"] if isinstance(label, dict) else label for label in pr.get("labels") or []}
                 if set(labels) - have:
                     self.call("POST", f"{base}/issues/{pr['number']}/labels", {"labels": labels})
                 return str(pr["html_url"])
+
+            def opened(self, source: str, create: Callable[[], Any]) -> Any:
+                """Opens a review request with create, asking again while the forge does not know the source branch yet."""
+                for attempt in range(1, BRANCH_ATTEMPTS + 1):
+                    try:
+                        return create()
+                    except ForgeError as e:
+                        if not self.unknown_branch(e):
+                            raise
+                        if attempt == BRANCH_ATTEMPTS:
+                            raise SystemExit(
+                                f"the forge does not know the branch {source} {BRANCH_ATTEMPTS} times after its push: {e}"
+                            ) from None
+                        sys.stderr.write(f"the forge does not know the branch {source} yet, asking again\n")
+                        time.sleep(BRANCH_RETRY_INTERVAL)
+                raise AssertionError("unreachable")
+
+            def unknown_branch(self, e: ForgeError) -> bool:
+                """Whether the forge refused a review request for a source branch it does not know: GitLab's 400 on
+                source_branch, GitHub's 422 on the field head."""
+                if self.kind == "gitlab":
+                    return e.status == GITLAB_INVALID and "source_branch" in e.detail
+                return e.status == GITHUB_UNPROCESSABLE and '"head"' in e.detail
 
 
         class Progress:
