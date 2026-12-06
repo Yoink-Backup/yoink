@@ -1,0 +1,1 @@
+- A resumed switchover run takes the target's lease and platform check at its start only when its next step reaches the target, as each step does since the lease is taken per step.

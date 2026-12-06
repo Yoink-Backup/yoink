@@ -1001,4 +1001,21 @@ kind: SwitchoverPlan
 	if len(leases.taken) != 1 {
 		t.Fatalf("the target's lease: taken %v, want once, before provision.first", leases.taken)
 	}
+
+	// resumed after the routing step failed: the run's start takes no lease of the target either, as its next step
+	// never reaches it (drill four's run 3 resumed into the same reset connection)
+	b, f, dir = engineBundle(t, plan), &fakeEngine{failAct: "route"}, t.TempDir()
+	leases = &leaseLog{gone: map[string]bool{}, refusing: true}
+	if err := open(t, b, dir, f, p, func(o *Options) { o.Leases = leases; o.Until = "provision" }).Run(context.Background()); err == nil {
+		t.Fatal("the routing step's failure did not fail the run")
+	}
+	f.failAct = ""
+	f.onAct = func(name string) {
+		if name == "route" {
+			leases.refusing = false
+		}
+	}
+	if err := open(t, b, dir, f, p, func(o *Options) { o.Leases = leases; o.Until = "provision" }).Run(context.Background()); err != nil {
+		t.Fatalf("the resumed run failed on the target's lease before the routing step: %v", err)
+	}
 }
