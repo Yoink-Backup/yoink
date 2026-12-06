@@ -279,7 +279,9 @@ func changedSteps(j *Journal, p *PhaseRecord, b *Bundle, steps map[string]string
 		if rec != nil {
 			state = rec.State
 		}
-		if state != Pending && state != Failed {
+		// a failed or an interrupted step may have acted in part and runs again: it has not done what it does
+		reruns := state == Failed || state == Interrupted
+		if state != Pending && !reruns {
 			done = append(done, name)
 		}
 		if steps[ref] == j.Plan.Steps[ref] {
@@ -290,11 +292,12 @@ func changedSteps(j *Journal, p *PhaseRecord, b *Bundle, steps map[string]string
 			return nil, nil, fmt.Errorf("the plan changed in the step %s, which succeeded in the run %s and whose undo a rollback would run as the changed plan defines it: roll back with the plan the run ran instead", ref, j.ID)
 		case (state == Succeeded || state == Skipped) && (command == "rollback" || command == "discard"):
 			completed = append(completed, rec)
-		case state != Pending && state != Failed:
+		case state != Pending && !reruns:
 			return nil, nil, fmt.Errorf("the plan changed in the step %s, which %s in the run %s: start a new run instead", ref, strings.ToLower(state), j.ID)
-		case state == Failed && undoable(b, j, p.Name, name):
-			// a rollback undoes a failed action, which may have acted in part, with the undo the run started it with
-			return nil, nil, fmt.Errorf("the plan changed in the step %s, a failed action with an undo, in the run %s: start a new run instead", ref, j.ID)
+		case reruns && undoable(b, j, p.Name, name):
+			// a rollback undoes a failed or an interrupted action, which may have acted in part, with the undo the run
+			// started it with
+			return nil, nil, fmt.Errorf("the plan changed in the step %s, %s action with an undo, in the run %s: start a new run instead", ref, map[string]string{Failed: "a failed", Interrupted: "an interrupted"}[state], j.ID)
 		}
 		changed = append(changed, ref)
 	}

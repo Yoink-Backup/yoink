@@ -1,0 +1,1 @@
+- A changed plan treats an interrupted step as a failed one: an interrupted step of the discard, rollback or retire phase takes its fixed definition with `--accept-plan-change`, and an interrupted action with an undo in a phase of the run keeps its definition.

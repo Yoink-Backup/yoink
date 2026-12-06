@@ -1252,3 +1252,39 @@ func TestAFailedStepOfTheDiscardTakesAFixedPlan(t *testing.T) {
 		t.Fatalf("discard: %s, calls %v", j.Outcome, f.calls)
 	}
 }
+
+// An interrupted step may have acted in part, as a failed one may: a changed definition is taken on the same terms. An
+// interrupted step of the discard (which no rollback undoes) takes its fixed definition with --accept-plan-change and
+// runs again; an interrupted action with an undo in a phase of the run keeps its definition.
+func TestAnInterruptedStepTakesAFixedPlanAsAFailedOneDoes(t *testing.T) {
+	plan := enginePlan + retirePhases
+	bind := map[string]string{"targetApi": apiKeys(t)}
+	p, dir := &person{}, t.TempDir()
+	if err := open(t, engineBundle(t, plan), dir, &fakeEngine{}, p, func(o *Options) { o.Until = "restore"; o.Bind = bind }).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := open(t, engineBundle(t, plan), dir, &fakeEngine{signalAt: "discarded", signal: cancel}, p, func(o *Options) { o.Command, o.Bind = "discard", bind }).Discard(ctx); err == nil {
+		t.Fatal("the interrupted discard ended")
+	}
+	fixed := engineBundle(t, strings.Replace(plan, "with: {what: discarded}", "with: {what: discarded-fixed}", 1))
+	f := &fakeEngine{}
+	if err := open(t, fixed, dir, f, p, func(o *Options) { o.Command, o.AcceptPlanChange, o.Bind = "discard", true, bind }).Discard(context.Background()); err != nil {
+		t.Fatalf("the discard with the fixed step: %v", err)
+	}
+	if j, _ := ReadJournal(dir); j.Outcome != Discarded || f.called("act discarded-fixed") != 1 {
+		t.Fatalf("discard: %s, calls %v", j.Outcome, f.calls)
+	}
+
+	interrupted := t.TempDir()
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	if err := open(t, engineBundle(t, plan), interrupted, &fakeEngine{signalAt: "third", signal: cancel2}, p, func(o *Options) { o.Bind = bind }).Run(ctx2); err == nil {
+		t.Fatal("the interrupted step ran")
+	}
+	changed := engineBundle(t, strings.Replace(plan, "with: {what: third}", "with: {what: third-fixed}", 1))
+	if _, err := Open(Options{Bundle: changed, Dir: interrupted, Engine: &fakeEngine{}, AcceptPlanChange: true}); err == nil || !strings.Contains(err.Error(), "an interrupted action with an undo") {
+		t.Fatalf("a change of an interrupted action with an undo: %v", err)
+	}
+}
