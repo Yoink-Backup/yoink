@@ -51,6 +51,42 @@ func same(t *testing.T, generated, committed string) {
 	}
 }
 
+// TestTheResourcesReferenceIsCurrent: the pages of docs/resources and their index docs/resources.md are what
+// cmd/crd-docs makes of the CRDs now, so the reference of every kind is its schema's and nobody writes one by hand. Run
+// `go generate ./internal/api/v1alpha2` after changing a type.
+func TestTheResourcesReferenceIsCurrent(t *testing.T) {
+	const docs = "../../../docs"
+	out := t.TempDir()
+	cmd := exec.Command("go", "run", "../../../cmd/crd-docs", "--crds", crdDir, "--output", filepath.Join(out, "resources"),
+		"--index", filepath.Join(out, "resources.md"))
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("crd-docs: %v: %s", err, stderr.String())
+	}
+	sameDocs(t, filepath.Join(out, "resources.md"), filepath.Join(docs, "resources.md"))
+	want, _ := filepath.Glob(filepath.Join(out, "resources", "*.md"))
+	got, _ := filepath.Glob(filepath.Join(docs, "resources", "*.md"))
+	if len(want) == 0 || len(want) != len(got) {
+		t.Fatalf("crd-docs makes %d pages, docs/resources holds %d: run go generate ./internal/api/v1alpha2", len(want), len(got))
+	}
+	for _, w := range want {
+		sameDocs(t, w, filepath.Join(docs, "resources", filepath.Base(w)))
+	}
+}
+
+func sameDocs(t *testing.T, generated, committed string) {
+	t.Helper()
+	a, err := os.ReadFile(generated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(committed)
+	if err != nil || !bytes.Equal(a, b) {
+		t.Errorf("%s is not what crd-docs makes of the CRDs: run go generate ./internal/api/v1alpha2", committed)
+	}
+}
+
 // TestARunsRequestDoesNotChange: the rule on a Backup's and a Restore's spec that keeps its request once it is made
 // names every field of the spec but stop, so a field added to the spec is not left open to change.
 func TestARunsRequestDoesNotChange(t *testing.T) {
