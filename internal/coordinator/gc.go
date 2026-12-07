@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 
@@ -22,11 +23,13 @@ const History = 3
 
 // CollectJournal deletes the journal's catalogs, approvals and tickets whose Backup or Restore no longer exists, and the
 // run secrets and recovery holds that are no longer in use. Kubernetes cannot garbage-collect them by owner,
-// since a Backup or Restore lives in another namespace.
+// since a Backup or Restore lives in another namespace. A finished run's catalog and approvals, and the plans of its
+// steps, go as soon as it ended (collectFinished): a kept run must not keep them in the cluster's store.
 func (r *Runner) CollectJournal(ctx context.Context) error {
 	// List the holds before their owners so a newly started recovery cannot look abandoned.
 	holds, holdErr := r.Kube.CoreV1().ConfigMaps(r.Journal).List(ctx, metav1.ListOptions{LabelSelector: LabelRecoverHold + "=true," + api.Key("run")})
 	live := map[string]bool{}
+	finished := map[string]finishedRun{}
 	var running []string // the Restores that have not ended
 	for _, kind := range []schema.GroupVersionResource{Backups, Restores} {
 		runs, err := r.Platform.Resource(kind).List(ctx, metav1.ListOptions{})
@@ -34,9 +37,16 @@ func (r *Runner) CollectJournal(ctx context.Context) error {
 			return err
 		}
 		for _, b := range runs.Items {
-			live[string(b.GetUID())] = true
-			if phase, _, _ := unstructured.NestedString(b.Object, "status", "phase"); kind == Restores && !api.RestoreFinished(phase) {
-				running = append(running, string(b.GetUID()))
+			uid := string(b.GetUID())
+			live[uid] = true
+			phase, _, _ := unstructured.NestedString(b.Object, "status", "phase")
+			switch {
+			case kind == Backups && terminal(phase):
+				finished[uid] = finishedRun{namespace: b.GetNamespace(), seal: sealJobName(&b)}
+			case kind == Restores && api.RestoreFinished(phase):
+				finished[uid] = finishedRun{namespace: b.GetNamespace()}
+			case kind == Restores:
+				running = append(running, uid)
 			}
 		}
 	}
@@ -47,9 +57,17 @@ func (r *Runner) CollectJournal(ctx context.Context) error {
 		return err
 	}
 	for _, s := range secrets.Items {
-		if !live[s.Labels[api.Key("run")]] {
+		uid := s.Labels[api.Key("run")]
+		switch run, ended := finished[uid]; {
+		case !live[uid]:
 			errs = append(errs, ignoreGone(r.Kube.CoreV1().Secrets(r.Journal).Delete(ctx, s.Name, metav1.DeleteOptions{})))
+		case ended:
+			run.records = append(run.records, s.Name)
+			finished[uid] = run
 		}
+	}
+	for _, run := range finished {
+		errs = append(errs, r.collectFinished(ctx, run))
 	}
 	leases, err := r.Kube.CoordinationV1().Leases(r.Journal).List(ctx, selector)
 	if err != nil {
@@ -71,6 +89,41 @@ func (r *Runner) CollectJournal(ctx context.Context) error {
 		}
 	}
 	errs = append(errs, r.collectRunSecrets(ctx, running))
+	return errors.Join(errs...)
+}
+
+// finishedRun is a finished Backup or Restore as the journal collection sees it: its namespace, its seal's name (a
+// Backup's) and the names of the journal records it still has.
+type finishedRun struct {
+	namespace, seal string
+	records         []string
+}
+
+// collectFinished removes what a finished run's steps needed only while they ran: the plan of each released step
+// group, named like the group's Job and approval, the seal's plan, and then its journal records (its frozen catalog
+// and the approvals). Nothing releases a finished run's steps again, and its point carries the catalog. Each plan goes
+// before the approval that names it, so a plan that stays keeps its approval and a later pass removes both. A run
+// without records has nothing left to remove, so a finished run costs one pass.
+func (r *Runner) collectFinished(ctx context.Context, run finishedRun) error {
+	if len(run.records) == 0 {
+		return nil
+	}
+	plans := r.Kube.CoreV1().ConfigMaps(run.namespace)
+	var errs []error
+	if run.seal != "" {
+		errs = append(errs, ignoreGone(plans.Delete(ctx, run.seal, metav1.DeleteOptions{})))
+	}
+	for _, name := range run.records {
+		if job, ok := strings.CutSuffix(name, approvalSuffix); ok {
+			errs = append(errs, ignoreGone(plans.Delete(ctx, job, metav1.DeleteOptions{})))
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	for _, name := range run.records {
+		errs = append(errs, ignoreGone(r.Kube.CoreV1().Secrets(r.Journal).Delete(ctx, name, metav1.DeleteOptions{})))
+	}
 	return errors.Join(errs...)
 }
 

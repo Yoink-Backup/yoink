@@ -1,0 +1,1 @@
+- A finished run's frozen catalog, step approvals and step plans go at the next pass instead of staying as long as the run is kept, so kept runs no longer fill the cluster's store (an approval of a step group is up to a few hundred kB); the records that runs which ended earlier left are removed the same way.
