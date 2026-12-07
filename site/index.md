@@ -6,4 +6,4 @@ hide:
   - toc
 ---
 
-# No key can delete a backup.
+# Backups that prove they restore.

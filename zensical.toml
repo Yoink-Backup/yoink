@@ -4,7 +4,7 @@
 [project]
 site_name = "Yoink!"
 site_url = "https://yoink-backup.github.io/"
-site_description = "A backup platform for Kubernetes clusters: no key can delete a backup."
+site_description = "A backup platform for Kubernetes clusters: backups that prove they restore."
 repo_url = "https://github.com/Yoink-Backup/yoink"
 repo_name = "Yoink-Backup/yoink"
 copyright = "Apache License 2.0. This site sets no cookies and loads nothing from other hosts."
@@ -18,6 +18,7 @@ nav = [
   { "Security" = ["docs/security-model.md", "docs/compliance.md", "docs/recovery-asset-approval.md"] },
   { "Procedures" = [
     "docs/procedures.md",
+    "docs/write-a-procedure.md",
     "docs/procedures/postgres.md",
     "docs/procedures/object-sets.md",
     "docs/procedures/cluster-state.md",

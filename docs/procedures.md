@@ -37,6 +37,8 @@ The [switchover actions](../procedures/switchover/README.md) are declared the sa
 
 ## Write your own
 
+The tutorial [Write a procedure](write-a-procedure.md) builds one piece by piece. In short:
+
 1. Choose the upstream image that holds your store's own tools, and declare it as a runtime by its digest.
 2. Declare the files your steps need in the runtime's `files`.
 3. Write the `capture` steps. They write the point's files; steps hand each other files in `/work`.
