@@ -343,7 +343,7 @@ namespaces:
   `yoink-seal`, `yoink-fetch` or `yoink-target`. Pods come from the kube controllers, so the policy goes by the
   Pod's ServiceAccount; the chart's `yoink-coordinator-identities` already holds who creates a Pod of those accounts.
 - Deletes stay allowed. The refusal names the hold and how to release it.
-- The scheduler starts no scheduled Backup and no restore test there ([Held namespaces](reference.md#held-namespaces)), so
+- The scheduler starts no scheduled Backup and no restore test there ([Held namespaces](reference/copier-and-age-reader.md#held-namespaces)), so
   no run's Pods meet the hold. A Restore's own Jobs, the data step's included, run as before.
 
 The policy matches by the authenticated requester and the ServiceAccount, never by a label alone. An empty list, as a

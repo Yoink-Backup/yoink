@@ -103,11 +103,11 @@ func TestARealAPIServerTakesEveryCRDAndTheChartsOwnObjects(t *testing.T) {
 // documentedTier: the reference's example of a tier across three backends is objects the API server takes.
 func documentedTier(t *testing.T, client dynamic.Interface, plurals map[string]string) {
 	t.Helper()
-	raw, err := os.ReadFile("../../docs/reference.md")
+	raw, err := os.ReadFile("../../docs/reference/store-backends.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, section, _ := strings.Cut(string(raw), "### A tier across three backends")
+	_, section, _ := strings.Cut(string(raw), "## A tier across three backends")
 	_, block, _ := strings.Cut(section, "```yaml\n")
 	block, _, _ = strings.Cut(block, "```")
 	docs := strings.Split(block, "\n---\n")

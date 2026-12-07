@@ -3,7 +3,7 @@
 ## Overview
 
 The drivers' tests run against emulators or a stand-in, which enforce no retention lock (see
-[store backends](reference.md#store-backends)). The workflow `real-services` (`.github/workflows/real-services.yml`)
+[store backends](reference/store-backends.md)). The workflow `real-services` (`.github/workflows/real-services.yml`)
 runs the `azureBlob` and `gcs` drivers' proofs against Azure Blob Storage and Google Cloud Storage themselves, so that a
 driver's status can move from emulator or stand-in to **Verified**. Each run:
 
@@ -160,5 +160,5 @@ buckets, policies, HMAC keys or federation.
 
 ## Further reading
 
-- [Store backends](reference.md#store-backends): the capabilities each driver proves and its status.
+- [Store backends](reference/store-backends.md): the capabilities each driver proves and its status.
 - [Hosting contract](hosting-contract.md#object-storage): what a hosting's object storage must have enabled.

@@ -37,14 +37,14 @@ An External DataSet that is only **observed** names a `spec.source` instead of a
 reads how old the newest point there is and serves the data set's age against the interval you expect, so the alert
 that judges your backups' age judges it too. Nothing of an observed data set is tested or restored. The one source so
 far is `objectPrefix`, the newest object under a prefix of a bucket (see the
-[reference](reference.md#observed-data-sets)).
+[reference](reference/copier-and-age-reader.md#observed-data-sets)).
 
 An **ExternalPointPolicy** observes the points a provider makes of a whole kind of store, such as the snapshots of
 every managed database. It names the stores, a procedure of External points whose `list` action lists the points
 with the provider's own tool, and the credential the listing runs with. Enrollment registers one External DataSet per
 store beside its Sealed one, and the coordinator records in each how many points there are, how old the newest is,
 where they lie and the schedule the provider follows. The platform reads that schedule and never sets it (see the
-[reference](reference.md#external-points)).
+[reference](reference/external-points.md)).
 
 **Enrollment** (`yoink enrollment`) reads the admins' `BackupEnrollmentPolicy` objects, finds matching stores through
 the metadata API and registers each as a DataSet. The tier comes from the store's own `yoink-backup.org/tier`
@@ -85,7 +85,7 @@ approval) goes once the run has ended, so a kept Backup or Restore costs the clu
     after a small change, so none of its chunks is found again in the next point and every backup stores a full copy.
 
 How chunks are compressed is CRD data: a tier's `compression` sets the default and the range (algorithm `zstd` with a
-level, or `none`), and a procedure or a DataSet chooses within it ([reference](reference.md#chunks-and-compression)).
+level, or `none`), and a procedure or a DataSet chooses within it ([reference](reference/repository.md#chunks-and-compression)).
 
 The **broker** is the one holder of the cluster's writer key. Steps hold no storage key: the seal and fetch Jobs ask the
 broker, which checks their ServiceAccount token and hands out presigned requests for exactly one run's objects.

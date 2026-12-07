@@ -1,0 +1,47 @@
+# Restore without the platform
+
+## Overview
+
+With nothing but a provider key that may read the bucket (the restore identity's one-day key) and the escrowed key, which
+goes in through a pipe from the hosting's escrow and is never shown:
+`<print the escrowed key of the zone> | yoink --offline restore … --identity /dev/stdin`.
+
+```shell
+export AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=…   # or leave them out and type them when asked, without echo
+stores="--s3-endpoint region-a=https://s3.region-a.example.com --s3-endpoint region-b=https://s3.region-b.example.com"
+yoink --offline status $stores --bucket region-a/<bucket> --bucket region-b/<bucket>
+yoink --offline restore <namespace>/<data set> $stores --bucket region-b/<bucket> --to <dir on an encrypted disk> [--at <time>]
+```
+
+Every `--bucket <region>/<bucket>` is read at its region's `--s3-endpoint <region>=<base URL>`, by the bucket's own host
+name (`<bucket>.<host>`), or by path (`<base URL>/<bucket>`) with `--s3-path-style`; the program knows no object storage
+of its own.
+
+To verify a stored copy without writing decrypted files, replace `--to <directory>` with `--verify-only`. The reader checks the encrypted parts, decrypts them in memory, and checks the full plaintext size and SHA-256. For the `bucket-index` payload format it also reads and verifies every referenced object, whatever application produced the index. To qualify one site independently, select only its bucket or supply its `--data-site` with a signed point and inventory. A multi-site verification can draw parts from different sites. An application restore test additionally runs the procedure's restore and verification steps on an isolated target.
+
+For recovery from multiple sites, repeat `--bucket` and specify `--cluster`. The reader selects the newest
+visible run across the listed sites. Use `--run <run ID>` to pin a specific point for a retry or a drill.
+When one listing fails, the reader reports the gap and requires an explicit cluster to avoid an ambiguous selection.
+It compares readable copies of the selected manifest before restoring and rejects conflicting manifests. If the
+selected payload fails verification at one site, it tries another copy of that same run. A different run cannot
+satisfy the request. Check the reported region and bucket for the copy actually restored.
+
+`restore --since <time>` writes every point from that time on (up to `--at`), oldest first, each as `restore` writes one;
+when the data set's points are deltas (a procedure's `chain`), it first checks from the manifests that each starts where
+the one before it ends, the first where the newest point before the range ends, and writes nothing on a gap or an
+overlap. A range needs every requested repository listed.
+
+`status` lists every data set's newest backup per bucket. The key is used as it is; buckets that need different keys are
+named with a `--store` profile each. `restore` takes the newest complete backup at or before
+`--at`, checks every part against the manifest before it decrypts it, asks for the escrowed key (or reads it from
+`--identity <file>`), refuses a backup that is not encrypted to that key, and writes the plaintext (a procedure point's
+tar, `.tar`) and a copy of the manifest into the directory, readable only by you; it never overwrites a file. It refuses
+the earlier engine's payload formats (`pg_dump-custom`, `tar-tofu-state`, `artifact-keeper-tar`), which are retired with
+it. A bucket point (an object set's, or a snapshot repository's of earlier versions) writes its index
+(`.index.json`) and its objects into `<run>.objects/`, each file checked against its size and SHA-256; its objects come from
+the objects repository of the copy's region, named with `--object-bucket <region>/<bucket>` beside that region's
+`--bucket`, or as `objectBucket` of a store profile (also a signed inventory site's), on its endpoint and with its
+credentials. Files use their keys as paths. If keys collide as paths or a path component exceeds 255 bytes, all files are
+numbered starting at `00000001` in index order and the index gives the original keys. A part
+is found by its key, since the second region's copy has version IDs of its own, as the one version of that key that is
+no delete marker. A key that would lead out of that directory writes nothing at all.

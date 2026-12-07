@@ -1,5 +1,5 @@
 {{- /*
-The archive API (`yoink api`, docs/reference.md "The archive API"), run from the program's one image: an aggregated Kubernetes API,
+The archive API (`yoink api`, docs/reference/archive-api.md), run from the program's one image: an aggregated Kubernetes API,
 v1alpha1.archive.yoink-backup.org, that keeps the kept step logs of the cluster's runs (StepLog) in the cluster's log
 bucket (archive.bucket), never in etcd. The cluster's API server authenticates every caller and hands it on through its
 front proxy; the server checks the proxy's client certificate (extension-apiserver-authentication in kube-system) and asks
