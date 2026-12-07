@@ -61,6 +61,11 @@ another host. Every pull request builds it (job `site`).
 The repository `Yoink-Backup/yoink-backup.github.io` holds no page: its workflow checks out `main` of this repository,
 runs the same build and publishes the result. The site therefore shows `main`, like the snapshot builds.
 
+It publishes every hour, and at once when the workflow `publish` here asks it to after a push to `main`. That takes
+the secret `WEBSITE_DISPATCH_TOKEN` in this repository: a fine-grained token for `Yoink-Backup/yoink-backup.github.io`
+alone with the permission "Contents: read and write", which a repository dispatch needs. Without the secret the job
+does nothing.
+
 ## The hosting's part
 
 A hosting may also build the program in its own GitLab pipeline, for example to build only from its own mirrors.
