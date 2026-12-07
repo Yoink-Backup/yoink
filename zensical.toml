@@ -1,0 +1,109 @@
+# The project's website (scripts/build_site.py): the generator's configuration. The pages are the repository's own
+# Markdown, which scripts/build_site.py stages below docs_dir; the navigation names every one of them but the generated
+# pages of the kinds (docs/resources), and the build fails on a page it lacks.
+[project]
+site_name = "Yoink!"
+site_url = "https://yoink-backup.github.io/"
+site_description = "A backup platform for Kubernetes clusters: no key can delete a backup."
+repo_url = "https://github.com/Yoink-Backup/yoink"
+repo_name = "Yoink-Backup/yoink"
+copyright = "Apache License 2.0. This site sets no cookies and loads nothing from other hosts."
+docs_dir = "dist/site/pages"
+site_dir = "dist/site/html"
+extra_css = ["assets/yoink.css"]
+nav = [
+  { "Home" = "index.md" },
+  { "Get started" = ["docs/quickstart.md", "docs/concepts.md"] },
+  { "Run it" = ["docs/hosting-contract.md", "docs/operations.md", "docs/switchover.md"] },
+  { "Security" = ["docs/security-model.md", "docs/compliance.md", "docs/recovery-asset-approval.md"] },
+  { "Procedures" = [
+    "docs/procedures.md",
+    "docs/procedures/postgres.md",
+    "docs/procedures/object-sets.md",
+    "docs/procedures/cluster-state.md",
+    "docs/procedures/opentofu-states.md",
+    { "Switchover actions" = [
+      "docs/procedures/switchover.md",
+      "docs/procedures/switchover/argo-cd.md",
+      "docs/procedures/switchover/crossplane.md",
+      "docs/procedures/switchover/dns.md",
+      "docs/procedures/switchover/flux.md",
+      "docs/procedures/switchover/git.md",
+      "docs/procedures/switchover/kubernetes.md",
+      "docs/procedures/switchover/opentofu.md",
+    ] },
+  ] },
+  { "Reference" = [
+    "docs/reference.md",
+    "docs/reference/repository.md",
+    "docs/reference/store-backends.md",
+    "docs/reference/storage-permissions.md",
+    "docs/reference/broker-and-workers.md",
+    "docs/reference/copier-and-age-reader.md",
+    "docs/reference/storage-quotas.md",
+    "docs/reference/web-status-and-api.md",
+    "docs/reference/recovery-assets.md",
+    "docs/reference/s3-recovery-stores.md",
+    "docs/reference/restore-without-the-platform.md",
+    "docs/reference/replay.md",
+    "docs/reference/enrollment-qualification.md",
+    "docs/reference/external-points.md",
+    "docs/reference/procedure-runs.md",
+    "docs/reference/archive-api.md",
+    "docs/reference/procedure-restore-admission.md",
+    "docs/reference/frozen-procedure-steps.md",
+    "docs/resources.md",
+    "docs/chart-values.md",
+  ] },
+  { "Project" = [
+    "docs/releasing.md",
+    "docs/real-service-ci.md",
+    "docs/project/contributing.md",
+    "docs/project/governance.md",
+    "docs/project/security-policy.md",
+    "docs/project/code-of-conduct.md",
+    "docs/project/changelog.md",
+  ] },
+]
+
+[project.theme]
+language = "en"
+custom_dir = "site/overrides"
+# no font from another host: the readers' own system fonts (site/assets/yoink.css)
+font = false
+logo = "assets/yoink-mark.png"
+favicon = "assets/yoink-mark.png"
+features = [
+  "content.code.copy",
+  "navigation.footer",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.top",
+  "search.highlight",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to light mode"
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+tables = {}
+# anchors as the forge makes them of a heading, so one link works there and here
+toc = { permalink = true, slugify = { object = "pymdownx.slugs.slugify", kwds = { case = "lower" } } }
+pymdownx.highlight = { anchor_linenums = true, pygments_lang_class = true }
+pymdownx.inlinehilite = {}
+pymdownx.superfences = {}

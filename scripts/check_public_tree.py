@@ -48,6 +48,7 @@ PUBLIC_HOSTS = (
     "docs.renovatebot.com",
     "ghcr.io",
     "github.com",
+    "yoink-backup.github.io",
     "go.dev",
     "golang.org",
     "helm.sh",

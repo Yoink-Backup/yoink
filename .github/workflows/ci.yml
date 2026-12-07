@@ -95,6 +95,19 @@ jobs:
         if: matrix.check == 'release'
         run: python3 scripts/check_release.py
 
+  # the website builds from the repository's Markdown, and every link of it leads somewhere (scripts/build_site.py)
+  site:
+    runs-on: ubuntu-24.04
+    container: python:3.15.2@sha256:e4bc83a3314d078d651f06c8440e9a03ba892ee2f6577437f174abd8731fb343
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: the checkout belongs to another user than the container's
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: the site's lock, by hash
+        run: 'pip install --only-binary=:all: --require-hashes --no-deps --requirement tools/python/requirements-site.txt'
+      - name: build the site and check its links
+        run: python3 scripts/build_site.py
+
   secrets:
     runs-on: ubuntu-24.04
     container:
