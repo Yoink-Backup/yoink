@@ -10,7 +10,7 @@ and why, so that you can check a platform before you install. Each requirement n
 
 You need write-once object storage that one of the drivers reaches: `s3` (S3-compatible storage), `azureBlob` (Azure
 Blob Storage) or `gcs` (Google Cloud Storage). Whichever it is, the backend must offer the five capabilities the
-platform asks of every driver ([the capabilities of each driver](reference.md#store-backends)):
+platform asks of every driver ([the capabilities of each driver](reference/store-backends.md)):
 
 | Capability | Why |
 | --- | --- |
@@ -30,7 +30,7 @@ containers:
 | `gcs` | Object retention, enabled when the bucket is created | Object Versioning |
 
 Not every S3-compatible server honours the conditional create and the checksum; check yours against
-[the S3-compatible backends](reference.md#s3-compatible-backends) before you place copies on it.
+[the S3-compatible backends](reference/store-backends.md#s3-compatible-backends) before you place copies on it.
 
 Create one bucket (or container) per **site** and **retention class** (for example a 30-day and a 730-day class at each
 site), plus an objects bucket per site for the objects that points reference (bucket data sets, object sets). Set each
@@ -50,7 +50,7 @@ when fewer do. Put at least one copy outside the cluster's own region if you nee
 
 ## Keys
 
-Give every identity its own key per site, as narrow as your storage allows ([the actions each needs](reference.md#storage-permissions)):
+Give every identity its own key per site, as narrow as your storage allows ([the actions each needs](reference/storage-permissions.md)):
 
 | Identity | Needs | Must not |
 | --- | --- | --- |
@@ -96,7 +96,7 @@ runs each ExternalPointPolicy's list Job there. You provide:
 - **The copies' way out of public reach.** In the procedure, declare a `close` action if a restore beside the store
   should keep a copy whose restore failed half-way, and `externalPoints.copies` if the provider's listing shows
   copies: only then does Yoink! find a copy whose restore steps ended without reporting it. Page on
-  `YoinkExternalCopyPublicTooLong` ([reference](reference.md#copies-that-are-not-dealt-with)).
+  `YoinkExternalCopyPublicTooLong` ([reference](reference/external-points.md#copies-that-are-not-dealt-with)).
 - **The verify steps' network path.** The verify Job runs in the same namespace and reads the copy over its private
   endpoint. Your network policy for the namespace decides whether it reaches the copy: allow the private network the
   restore steps attach the copy to, and nothing of your live stores.
@@ -151,4 +151,4 @@ short-lived reading key for the buckets and the `yoink` binary.
 
 - [Quickstart](quickstart.md): a hosting of all of this on one kind cluster.
 - [Security model](security-model.md): what each requirement protects.
-- [Reference](reference.md#restore-without-the-platform): the offline restore.
+- [Reference](reference/restore-without-the-platform.md): the offline restore.

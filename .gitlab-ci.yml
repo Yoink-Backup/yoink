@@ -247,6 +247,15 @@ python-tests:
   script:
     - pytest -n 4 --ignore=tests/browser
 
+# the website builds from the repository's Markdown, and every link of it leads somewhere (scripts/build_site.py)
+site:
+  extends: .python
+  stage: test
+  before_script:
+    - 'pip install --only-binary=:all: --require-hashes --no-deps --requirement tools/python/requirements-site.txt'
+  script:
+    - python3 scripts/build_site.py
+
 # The binaries of every platform (scripts/build_release.py). The binaries are public (docs/releasing.md "What is public"):
 # every build job fails on a name of BINARY_FORBIDDEN_NAMES or a private key in one, and the linux/amd64 build must start.
 .build:

@@ -134,7 +134,7 @@ When a quota is exceeded:
 Alert on `yoink_newest_timestamp_seconds` against the tier's interval, on `yoink_point_domains` below
 `yoink_required_domains` and on `yoink_object_lock_wrong`. A data set without any point has no age series; the
 chart's `YoinkBackupSubjectNotReady` alerts when its first slot passed while it waited for a subject that has never
-been Ready ([reference](reference.md#the-subjects-readiness)). Read the Backup's `status.message` for the subject's
+been Ready ([reference](reference/copier-and-age-reader.md#the-subjects-readiness)). Read the Backup's `status.message` for the subject's
 condition; the next slot waits for it again.
 
 For restore tests the chart's rules (`metrics.prometheusRules`) alert, per data set:
@@ -146,7 +146,7 @@ For restore tests the chart's rules (`metrics.prometheusRules`) alert, per data 
 | `YoinkRestoreTestNeverFinished` | A tier rule tests the data set, but no restore test of it has finished for a day | As above. The first restore test is created as soon as the data set has a point |
 
 So a restore test that stops arriving alerts as one that fails does; it never reads as healthy. The series come from
-the [record](reference.md#restore-records) the coordinator writes of every Restore before it reports its end. A
+the [record](reference/procedure-runs.md#restore-records) the coordinator writes of every Restore before it reports its end. A
 restore a person asked for (`type="restore"`) counts as no restore test. A data set whose tier has no restore-test
 rule has no `yoink_restore_test_interval_seconds` and none of these alerts.
 
@@ -154,7 +154,7 @@ rule has no `yoink_restore_test_interval_seconds` and none of these alerts.
     These rules judge the restore tests' outcome and arrival, not your recovery targets. To hold a tier to its
     targets, alert on `yoink_restore_seconds` and `yoink_restore_data_age_seconds` by `tier` with your own thresholds.
 
-For [external points](reference.md#external-points) the chart's rules alert on a listing that fails
+For [external points](reference/external-points.md) the chart's rules alert on a listing that fails
 (`YoinkExternalListFailed`, by `source`, the policy), on a schedule the points' maker has switched off
 (`YoinkExternalScheduleDisabled`), on a store that names a tier that does not exist (`YoinkExternalTierUnknown`), on
 points removed before they expire (`YoinkExternalPointsRemovedEarly`), on a
@@ -164,7 +164,7 @@ restore's copy that is not released (`YoinkExternalCopyUnreleased`), on a copy t
 for a day (`YoinkExternalRestoreCredentialStale`). `YoinkExternalCopyPublic` fires during every restore for the
 minutes its steps take to close the copy; route it as information and page on the critical one. Its description is
 its runbook: a copy whose restore steps ended without reporting it is found by the platform only where the
-procedure's list action shows copies ([reference](reference.md#copies-that-are-not-dealt-with)). While
+procedure's list action shows copies ([reference](reference/external-points.md#copies-that-are-not-dealt-with)). While
 a policy's listing fails, the age of its data sets is only what the last listing found. Let your alert on a data
 set's age stand back then, so a lister's outage pages once and not once per data set:
 
@@ -187,7 +187,7 @@ Watch `yoink_stored_bytes` per data set, site and repository for what your objec
 (`metrics.prometheusRules`) alert when a repository's sizes were last measured over three hours ago
 (`YoinkSizesStale`) or no repository is measured at all (`YoinkSizesUnknown`), and on every storage quota that is
 nearly full, exceeded, refusing backups or projected to be exceeded
-([reference](reference.md#storage-quotas)).
+([reference](reference/storage-quotas.md)).
 
 A failed run names a class of the failure catalog in `reason` (for example `OutOfMemory`, `QuotaExceeded`,
 `StorageQuotaExceeded`, `AuthenticationFailed`, `TargetNotIsolated`), which the console explains in plain words.
@@ -267,7 +267,7 @@ yoink --offline status $stores --bucket region-a/<bucket> --bucket region-b/<buc
 
 Add `--verify-only` instead of `--to` to check a copy without writing decrypted files. Keep a signed site inventory with
 your recovery material so that you know every site that may hold a point
-([reference](reference.md#generic-s3-recovery-stores)).
+([reference](reference/s3-recovery-stores.md)).
 
 !!! note
     Practise this regularly from a machine that has never seen the cluster. It is the one path that must work when

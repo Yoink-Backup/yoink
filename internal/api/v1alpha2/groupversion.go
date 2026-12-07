@@ -14,6 +14,7 @@ import (
 )
 
 //go:generate go tool controller-gen object paths=. crd:crdVersions=v1 output:crd:dir=../../../deploy/charts/yoink/files/crds
+//go:generate go run ../../../cmd/crd-docs --crds ../../../deploy/charts/yoink/files/crds --output ../../../docs/resources --index ../../../docs/resources.md
 
 // GroupVersion is the group and version of every resource of this package.
 var GroupVersion = schema.GroupVersion{Group: "backup.yoink-backup.org", Version: "v1alpha2"}

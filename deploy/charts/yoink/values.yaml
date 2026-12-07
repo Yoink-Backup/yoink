@@ -302,7 +302,7 @@ storageQuotas: []
 #  - {name: per-namespace, scope: Namespace, storedBytes: 200Gi}
 #  - {name: shop, scope: Namespace, namespaces: [shop], storedBytes: 50Gi, enforcement: Refuse}
 
-# The recovery bundle (docs/reference.md "Recovery bundles"): the coordinator's leader keeps every runtime image the
+# The recovery bundle (docs/reference/recovery-assets.md "Recovery bundles"): the coordinator's leader keeps every runtime image the
 # cluster declares and the platform's own image and program in the bundle stores, starting the bundle Job whenever a
 # runtime, the platform's image or this configuration changes, when the images earlier points froze are missing, a day
 # after its last success and an hour after a failure. Its state: the ConfigMap yoink-recovery-bundle of the journal, the

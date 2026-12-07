@@ -50,6 +50,17 @@ merge request whose fragment is named otherwise or holds anything but one line t
 
 Only the release merge request changes `CHANGELOG.md`: `scripts/changelog.py` moves the fragments into it and deletes them.
 
+## The website
+
+The website <https://yoink-backup.github.io/> is the repository's own Markdown: `docs/`, every procedure's `README.md`,
+the project's files in `.github`, the changelog and the chart's values. Only its landing page (`site/`) is written for
+it. `scripts/build_site.py` stages the pages, runs the generator of `tools/python/requirements-site.txt` with
+`zensical.toml`, and fails on a link that leads nowhere, a page the navigation lacks or a file a page would load from
+another host. Every pull request builds it (job `site`).
+
+The repository `Yoink-Backup/yoink-backup.github.io` holds no page: its workflow checks out `main` of this repository,
+runs the same build and publishes the result. The site therefore shows `main`, like the snapshot builds.
+
 ## The hosting's part
 
 A hosting may also build the program in its own GitLab pipeline, for example to build only from its own mirrors.

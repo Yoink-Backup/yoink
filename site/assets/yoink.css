@@ -1,0 +1,88 @@
+/* The website's colours and its landing page (site/overrides/home.html). The colours are the console's
+   (internal/web/status.css): cream, ink, the brand's blue and the cassette's amber, once for light and once for dark.
+   The fonts are the reader's own system fonts; the site loads none. */
+:root {
+  --md-text-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Liberation Sans", "Noto Sans", "DejaVu Sans";
+  --md-code-font: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono", "DejaVu Sans Mono", Menlo, Consolas;
+}
+[data-md-color-scheme="default"] {
+  --yk-bg: #FAF6EC; --yk-surface: #FFFFFF; --yk-surface2: #F3EDE0; --yk-line: #DDD4C2; --yk-text: #1A2133; --yk-muted: #566075;
+  --yk-brand: #1D45C4; --yk-brand-ink: #FFFFFF; --yk-amber: #8A5700; --yk-amber-soft: #FCEFCF; --yk-amber-line: #E9D49A;
+  --md-default-bg-color: var(--yk-bg);
+  --md-default-fg-color: var(--yk-text);
+  --md-typeset-color: var(--yk-text);
+  --md-typeset-a-color: var(--yk-brand);
+  --md-primary-fg-color: var(--yk-bg);
+  --md-primary-bg-color: var(--yk-text);
+  --md-accent-fg-color: #12308F;
+  --md-code-bg-color: var(--yk-surface2);
+  --md-footer-bg-color: #101829;
+}
+[data-md-color-scheme="slate"] {
+  --yk-bg: #0E131E; --yk-surface: #161C2A; --yk-surface2: #1D2435; --yk-line: #2C3549; --yk-text: #E7EAF2; --yk-muted: #9BA6BB;
+  --yk-brand: #93ABFF; --yk-brand-ink: #0E131E; --yk-amber: #F0BC4E; --yk-amber-soft: #3A2F12; --yk-amber-line: #5A4A1E;
+  --md-default-bg-color: var(--yk-bg);
+  --md-default-fg-color: var(--yk-text);
+  --md-typeset-color: var(--yk-text);
+  --md-typeset-a-color: var(--yk-brand);
+  --md-primary-fg-color: var(--yk-bg);
+  --md-primary-bg-color: var(--yk-text);
+  --md-accent-fg-color: #C3D0FF;
+  --md-code-bg-color: var(--yk-surface2);
+  --md-footer-bg-color: #0A0F1A;
+}
+.md-header { border-bottom: 1px solid var(--yk-line); box-shadow: none; }
+.md-header__button.md-logo img { height: 1.8rem; border-radius: .3rem; }
+.md-typeset table:not([class]) { background: var(--yk-surface); border: 1px solid var(--yk-line); }
+.md-typeset table:not([class]) th { background: var(--yk-surface2); }
+
+.md-typeset td:first-child code { white-space: nowrap; }
+
+.yk-home { flex: 1 1 0; min-width: 0; color: var(--yk-text); font-size: .8rem; line-height: 1.55; }
+.yk-home h1, .yk-home h2, .yk-home h3, .yk-home p { margin: 0; }
+.yk-home code { font-family: var(--md-code-font), monospace; font-size: .9em; }
+.yk-home a { text-decoration: none; }
+.yk-hero, .yk-section, .yk-band__inner { max-width: 56rem; margin: 0 auto; padding: 0 1.2rem; box-sizing: border-box; }
+.yk-hero { display: flex; flex-wrap: wrap; align-items: center; gap: 2rem 2.8rem; padding-top: 3.6rem; padding-bottom: 3.6rem; }
+.yk-hero__text { flex: 999 1 26rem; min-width: 0; display: flex; flex-direction: column; gap: 1.1rem; }
+.yk-hero h1 { font-size: clamp(2rem, 5.4vw, 3.4rem); line-height: 1.04; font-weight: 800; letter-spacing: -.02em; }
+.yk-hero__mark { flex: 1 1 14rem; width: 100%; max-width: 19rem; height: auto; margin: 0 auto; border-radius: 1.4rem; }
+.yk-eyebrow { font-size: .65rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--yk-amber); }
+.yk-lead { font-size: 1rem; line-height: 1.5; max-width: 34rem; opacity: .86; }
+.yk-note { font-size: .7rem; color: var(--yk-muted); }
+.yk-actions { display: flex; flex-wrap: wrap; gap: .6rem; }
+.yk-button { display: inline-flex; align-items: center; min-height: 2.4rem; padding: 0 1.1rem; border-radius: .4rem; font-weight: 600;
+  background: var(--yk-surface); color: var(--yk-text); border: 1px solid var(--yk-line); }
+.yk-button:hover { border-color: var(--yk-brand); }
+.yk-button--primary { background: var(--yk-brand); color: var(--yk-brand-ink); border-color: var(--yk-brand); }
+.yk-button--dark { background: #1A2133; color: #FFFFFF; border-color: #1A2133; flex: none; }
+.yk-band { background: #101829; color: #E7EAF2; width: calc(100% - 2.4rem); max-width: 53.6rem; margin: 0 auto; border-radius: .7rem; }
+.yk-band__inner { display: flex; flex-wrap: wrap; align-items: center; gap: 1.2rem 2.8rem; padding-top: 2.4rem; padding-bottom: 2.4rem; }
+.yk-band__text { flex: 1 1 15rem; display: flex; flex-direction: column; gap: .5rem; }
+.yk-band__text p:last-child { color: #B4BDD0; }
+.yk-band .yk-eyebrow { color: #F0BC4E; }
+.yk-band h2, .yk-callout h2 { font-size: 1.4rem; line-height: 1.2; }
+.yk-code { flex: 999 1 24rem; min-width: 0; margin: 0; overflow-x: auto; background: #0A0F1A; border: 1px solid #2C3549; border-radius: .5rem;
+  padding: 1.1rem 1.2rem; font-size: .7rem; line-height: 1.7; color: #E7EAF2; }
+.yk-code code { font-size: inherit; }
+.yk-code__comment { color: #9BA6BB; }
+.yk-code__mark { color: #F0BC4E; }
+.yk-section { display: flex; flex-direction: column; gap: 1rem; padding-top: 3.6rem; }
+.yk-section:last-child { padding-bottom: 4rem; }
+.yk-section > h2 { font-size: 1.8rem; line-height: 1.15; letter-spacing: -.01em; }
+.yk-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1rem; margin-top: .6rem; }
+.yk-cards--small { grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: .8rem; }
+.yk-card { display: flex; flex-direction: column; gap: .4rem; padding: 1.2rem; border-radius: .5rem;
+  background: var(--yk-surface); border: 1px solid var(--yk-line); color: var(--yk-text); }
+.yk-card:hover { border-color: var(--yk-brand); }
+.yk-card h3 { font-size: .9rem; line-height: 1.3; }
+.yk-card p { font-size: .75rem; color: var(--yk-muted); }
+.yk-card--lead { background: #1D45C4; border-color: #1D45C4; }
+.yk-card--lead h3 { color: #FFFFFF; }
+.yk-card--lead p { color: #DCE4FB; }
+.yk-card--own { border-style: dashed; }
+.yk-table { overflow-x: auto; margin-top: .6rem; }
+.yk-table table { display: table; width: 100%; min-width: 32rem; margin: 0; font-size: .75rem; }
+.yk-callout { display: flex; flex-wrap: wrap; align-items: center; gap: 1.2rem 2.4rem; padding: 1.8rem 2rem; border-radius: .7rem;
+  background: var(--yk-amber-soft); border: 1px solid var(--yk-amber-line); }
+.yk-callout > div { flex: 999 1 21rem; min-width: 0; display: flex; flex-direction: column; gap: .5rem; }

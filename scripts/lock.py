@@ -2,7 +2,8 @@
 """Regenerate the lock files of the Python tools, every package pinned with its hashes, resolved through PyPI (or the mirror
 UV_INDEX_URL names) for the image's Python and platform, wheels only, all in tools/python (LOCK_DIR): requirements-dev.txt from
 requirements-dev.in (the style checks, types and tests of the repository's scripts) and requirements-browser.txt from
-requirements-browser.in (the console's browser tests, which run in the Playwright image and its Python: PYTHONS). The
+requirements-browser.in (the console's browser tests, which run in the Playwright image and its Python: PYTHONS) and requirements-site.txt from
+requirements-site.in (the website's generator, which scripts/build_site.py runs). The
 scripts themselves use the standard library only.
 
 uv takes its settings from pyproject.toml's [tool.uv.pip]: the index, hashes, wheels only, the image's Python and
@@ -26,6 +27,7 @@ LOCK_DIR = Path("tools", "python")
 LOCKS = {
     "requirements-dev.txt": "requirements-dev.in",
     "requirements-browser.txt": "requirements-browser.in",
+    "requirements-site.txt": "requirements-site.in",
 }
 # a lock for another Python than pyproject.toml's [tool.uv.pip] (scripts/check_lock.py compares it with the image that installs it)
 PYTHONS = {"requirements-browser.txt": "3.12"}

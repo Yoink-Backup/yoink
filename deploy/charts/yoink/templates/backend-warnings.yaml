@@ -1,7 +1,7 @@
 {{- /*
 A warning, never a refusal, when an administrator writes a BackupStore of the s3 driver whose endpoint lies at a host
 of storageCatalog.unverifiedBackends: S3-compatible backends whose own documentation leaves the conditional create or
-the upload checksum the platform relies on unverified (docs/reference.md "S3-compatible backends"). The store is still
+the upload checksum the platform relies on unverified (docs/reference/store-backends.md "S3-compatible backends"). The store is still
 taken; test its conditional create, checksum and lock before it holds copies.
 */ -}}
 {{- with .Values.storageCatalog.unverifiedBackends }}
@@ -25,7 +25,7 @@ spec:
       messageExpression: >-
         'BackupStore ' + object.metadata.name + ': its backend at ' + variables.host + ' is not verified to honour
         If-None-Match and x-amz-checksum-sha256 in presigned requests and Object Lock in compliance mode; test them
-        against it before it holds copies (docs/reference.md, S3-compatible backends)'
+        against it before it holds copies (docs/reference/store-backends.md, S3-compatible backends)'
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
