@@ -205,3 +205,14 @@ jobs:
           name: crds-${{ needs.snapshot.outputs.version }}
           path: build/crds.yaml
           retention-days: 90
+
+  # The website follows main at once (docs/releasing.md "The website"): ask its repository to publish. That takes a
+  # token of that repository in the secret WEBSITE_DISPATCH_TOKEN; without one the site follows within the hour.
+  website:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ secrets.WEBSITE_DISPATCH_TOKEN }}
+    steps:
+      - name: ask the website's repository to publish
+        if: env.GH_TOKEN != ''
+        run: gh api --method POST repos/Yoink-Backup/yoink-backup.github.io/dispatches -f event_type=publish

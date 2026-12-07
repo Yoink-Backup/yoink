@@ -30,6 +30,7 @@ The documentation is also a website: <https://yoink-backup.github.io/>.
 - [Operations](docs/operations.md): install, enroll, watch, restore, recover from a notebook
 - [Security model](docs/security-model.md): the boundaries Yoink! keeps and how it proves them
 - [Procedures](docs/procedures.md): what a procedure declares, the ones that ship here, and how to write your own
+  ([tutorial](docs/write-a-procedure.md))
 - [Reference](docs/reference.md): every component, command and format
 - [Resources](docs/resources.md): every field of every kind
 
