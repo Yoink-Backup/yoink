@@ -258,3 +258,87 @@ func TestTheHistoryKeepsABackupWhileAChangeTestDrillsItsPoint(t *testing.T) {
 		t.Fatalf("kept %s: once the drill finished, the Backup is pruned like any other", got)
 	}
 }
+
+// A finished run's journal records (its frozen catalog and its step approvals) and its steps' plans end with the run:
+// nothing releases or reads them again, and a kept run (History, a person's drills) must not keep them in the
+// cluster's store. A running run keeps everything.
+func TestAFinishedRunsRecordsAndPlansEndWithIt(t *testing.T) {
+	done := run("orders-done", PhaseSucceeded, time.Now())
+	live := run("orders-live", PhaseRunning, time.Now())
+	drill := object(g, "Restore", "shop", "orders-drill", map[string]any{"mode": "drill"})
+	drill.Object["status"] = map[string]any{"phase": api.Failed}
+	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{Backups: "BackupList", Restores: "RestoreList"}, done, live, drill)
+	label := func(u *unstructured.Unstructured) map[string]string {
+		return map[string]string{api.Key("run"): string(u.GetUID())}
+	}
+	secret := func(name string, u *unstructured.Unstructured) *core.Secret {
+		return &core.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "yoink-journal", Name: name, Labels: label(u)}}
+	}
+	plan := func(name string, u *unstructured.Unstructured) *core.ConfigMap {
+		return &core.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: name, Labels: label(u)}}
+	}
+	kube := fake.NewClientset(
+		secret("done-catalog", done), secret("done-c1-a1-approval", done), secret("done-c2-a1-approval", done),
+		secret("live-catalog", live), secret("live-c1-a1-approval", live),
+		secret("drill-r1-approval", drill),
+		plan("done-c1-a1", done), plan("done-c2-a1", done), plan(sealJobName(done), done),
+		plan("live-c1-a1", live), plan("drill-r1", drill),
+		&core.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: "the-apps-own"}},
+	)
+	r := &Runner{Kube: coordinatorAPI.Kube(kube), Platform: coordinatorAPI.Dynamic(platform), Journal: "yoink-journal"}
+	if err := r.CollectJournal(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	secrets, _ := kube.CoreV1().Secrets("yoink-journal").List(t.Context(), metav1.ListOptions{})
+	var names []string
+	for _, s := range secrets.Items {
+		names = append(names, s.Name)
+	}
+	if fmt.Sprint(names) != "[live-c1-a1-approval live-catalog]" {
+		t.Fatalf("journal keeps %v", names)
+	}
+	configMaps, _ := kube.CoreV1().ConfigMaps("shop").List(t.Context(), metav1.ListOptions{})
+	names = nil
+	for _, m := range configMaps.Items {
+		names = append(names, m.Name)
+	}
+	if fmt.Sprint(names) != "[live-c1-a1 the-apps-own]" {
+		t.Fatalf("namespace keeps %v", names)
+	}
+}
+
+// The approvals tell the collection which plans a finished run left: a plan that cannot be removed keeps its
+// approval, so a later pass removes both.
+func TestAPlanThatStaysKeepsItsApproval(t *testing.T) {
+	done := run("orders-done", PhaseFailed, time.Now())
+	platform := dynfake.NewSimpleDynamicClientWithCustomListKinds(kruntime.NewScheme(), map[schema.GroupVersionResource]string{Backups: "BackupList", Restores: "RestoreList"}, done)
+	label := map[string]string{api.Key("run"): string(done.GetUID())}
+	kube := fake.NewClientset(
+		&core.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "yoink-journal", Name: "done-c1-a1-approval", Labels: label}},
+		&core.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: "done-c1-a1", Labels: label}},
+	)
+	fail := true
+	kube.PrependReactor("delete", "configmaps", func(kt.Action) (bool, kruntime.Object, error) {
+		if fail {
+			return true, nil, apierrors.NewServiceUnavailable("the API server is busy")
+		}
+		return false, nil, nil
+	})
+	r := &Runner{Kube: coordinatorAPI.Kube(kube), Platform: coordinatorAPI.Dynamic(platform), Journal: "yoink-journal"}
+	if err := r.CollectJournal(t.Context()); err == nil {
+		t.Fatal("a plan that could not be removed is an error of the pass")
+	}
+	if _, err := kube.CoreV1().Secrets("yoink-journal").Get(t.Context(), "done-c1-a1-approval", metav1.GetOptions{}); err != nil {
+		t.Fatalf("the approval of a plan that stayed is gone: %v", err)
+	}
+	fail = false
+	if err := r.CollectJournal(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := kube.CoreV1().ConfigMaps("shop").Get(t.Context(), "done-c1-a1", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("the plan stays: %v", err)
+	}
+	if _, err := kube.CoreV1().Secrets("yoink-journal").Get(t.Context(), "done-c1-a1-approval", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("the approval stays: %v", err)
+	}
+}

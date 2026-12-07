@@ -1060,6 +1060,9 @@ func (r *Runner) ensureJob(ctx context.Context, spec StepJob) (*batch.Job, error
 	return job, nil
 }
 
+// approvalSuffix ends the name of a step group's approval in the journal; the rest is the group's Job's and plan's name.
+const approvalSuffix = "-approval"
+
 // ensureApproval stores the approval once in the journal. A restarted coordinator releases with the stored bytes, so
 // the ticket it may already have issued still matches.
 func (r *Runner) ensureApproval(ctx context.Context, name string, a dispatch.Approval) ([]byte, error) {
@@ -1070,7 +1073,7 @@ func (r *Runner) ensureApproval(ctx context.Context, name string, a dispatch.App
 	}
 	yes := true
 	s, existed, err := getOrCreate(ctx, secrets, &core.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: name + "-approval", Namespace: r.Journal, Labels: map[string]string{api.Key("run"): string(a.Job.OwnerReferences[0].UID)}},
+		ObjectMeta: metav1.ObjectMeta{Name: name + approvalSuffix, Namespace: r.Journal, Labels: map[string]string{api.Key("run"): string(a.Job.OwnerReferences[0].UID)}},
 		Immutable:  &yes, Type: core.SecretTypeOpaque, Data: map[string][]byte{"approval.json": raw},
 	})
 	if err == nil && existed {
@@ -1088,7 +1091,7 @@ func (r *Runner) ensureApproval(ctx context.Context, name string, a dispatch.App
 // approval has expired, together with its ticket if the dispatcher issued one that nobody claimed. The step can then be
 // approved again: the Job cannot run without a release, so nothing of the old approval can still act.
 func (r *Runner) withdrawExpiredApproval(ctx context.Context, job *batch.Job, name string) error {
-	stored, err := r.Kube.CoreV1().Secrets(r.Journal).Get(ctx, name+"-approval", metav1.GetOptions{})
+	stored, err := r.Kube.CoreV1().Secrets(r.Journal).Get(ctx, name+approvalSuffix, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return nil
 	}

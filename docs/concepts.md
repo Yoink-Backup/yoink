@@ -76,7 +76,8 @@ an immutable catalog, runs each capture step as a Job in the data's namespace un
 seals the point: a seal Job (`yoink-seal`) cuts every file the steps wrote into content-defined chunks, stores each
 chunk the data set's newest point does not hold already, compressed and encrypted, in the objects repository, and
 writes the point's index of its files and chunks, with its manifest last, into the repository. The point is then
-immutable. Three backups of a database that changed a little need about one copy of it plus the changed chunks.
+immutable. What the steps needed in the cluster while they ran (the frozen catalog, each step group's plan and
+approval) goes once the run has ended, so a kept Backup or Restore costs the cluster's store only its own object. Three backups of a database that changed a little need about one copy of it plus the changed chunks.
 
 !!! warning
     Procedures must not compress backup data. Write dumps and archives uncompressed (`pg_dump --compress=0`, a plain
