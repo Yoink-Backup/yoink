@@ -2,14 +2,14 @@
 
 ## Overview
 
-A switchover moves what a cluster runs to another cluster. Its plan (a `SwitchoverPlan`) is a list of steps, and most
-steps run a [SwitchoverAction](../../docs/resources/switchoveraction.v1alpha2.md): one reusable command in an upstream
-image, with parameters, the bindings it needs, the files it leaves, and optionally a `check` that tells whether it
-already took effect and an `undo` that takes it back. The program knows none of the tools these actions drive.
+A [cluster switchover](../../docs/switchover.md)'s plan is a list of steps, and most steps run a
+[SwitchoverAction](../../docs/resources/switchoveraction.v1alpha2.md): one reusable command in an upstream image, with
+parameters, the bindings it needs, the files it leaves, and optionally a `check` that tells whether it already took
+effect and an `undo` that takes it back. The program knows none of the tools these actions drive.
 
 The switchover recipes declare actions for some common tools. They are examples, written exactly as you would write
 your own, and starting points to change, not supported targets ([Recipes](../../docs/recipes.md)): a plan may name
-them, actions of your own, or both. Each recipe's page walks through its resources and links its definition.
+them, actions of your own, or both.
 
 | Recipe | Actions | Definition |
 | --- | --- | --- |
@@ -23,67 +23,78 @@ them, actions of your own, or both. Each recipe's page walks through its resourc
 
 ## Conventions
 
-Each recipe file declares its actions (`procedureCatalog.switchoverActions`) and the
-[ClusterBackupRuntime](../../docs/resources/clusterbackupruntime.v1alpha2.md) they run in (`sharedRuntimes`), whose
-`files` carry the scripts inline, and any [ClusterBindingFormat](../../docs/resources/clusterbindingformat.v1alpha2.md)
-of its own (`sharedBindingFormats`). The directory beside this page holds the scripts, a `README.md` and a
-`procedure_test.go`. The actions and runtimes are cluster-scoped, so every plan can name them.
+Each recipe file declares three kinds of entries under `procedureCatalog`. All are cluster-scoped, so every plan can
+name them.
 
-- **Images.** Actions run in the upstream image of the tool they drive, by digest. Actions that only need HTTP, such as
-  everything read through a Kubernetes API, run typed Python of the standard library in the upstream Python image.
-- **Bindings.** An action signs in with the bindings it declares, mounted at `/bindings/<name>`. A Kubernetes API is a
-  binding of the format `kubernetes-api`, declared by the recipe [`kubernetes-api`](../kubernetes-api/README.md),
-  which the recipes that use it require: the files `server`, `token` and `ca.crt`. When the person gives the binding as
-  a kubeconfig, the switchover renews `token` while the step runs and adds `expires`: read `token` again for every
-  request, and after a 401 with `expires` present wait for the renewed token, as `kube.py` does.
-- **Summary.** Every action writes what it found or did as JSON to `/work/out/summary.json`, also printed to its
-  standard output, with `"ok"` telling whether it succeeded. It exits 1 when what it waits for did not happen in time.
-- **Record.** An action with an undo writes, before its first change, what it is about to change and the values
-  before to `/work/record.json`. Its `undo` reads that record, so an undo after an interruption takes back exactly what
-  happened.
-- **Parameters.** A parameter whose script takes only some values names them in `enum` (for a list, each item's), so
-  `switchover plan` refuses another value before the run. An action that waits on a condition of a resource names
-  the two parameters in `waits: {resource: <parameter>, condition: <parameter>}`, so the review refuses a condition
-  the kind never sets ([Review a plan](../../docs/switchover.md#review-a-plan)).
-- **Owners.** No action patches a live object that a configuration manager would revert. A change to something an
-  owner manages goes through the owner: a commit and a wait, or the owner's documented pause.
+| Entry | Resource | What it holds |
+| --- | --- | --- |
+| `switchoverActions` | [SwitchoverAction](../../docs/resources/switchoveraction.v1alpha2.md) | The recipe's actions |
+| `sharedRuntimes` | [ClusterBackupRuntime](../../docs/resources/clusterbackupruntime.v1alpha2.md) | The runtime the actions run in: the image by digest, and the scripts inline in its `files`, mounted at `/procedure` |
+| `sharedBindingFormats` | [ClusterBindingFormat](../../docs/resources/clusterbindingformat.v1alpha2.md) | Any binding format of the recipe's own |
 
-[`kubernetes/kube.py`](./kubernetes/kube.py) is the API client of the actions that read a Kubernetes API: the runtimes
-of `switchover-kubernetes`, `switchover-argo-cd`, `switchover-crossplane`, `switchover-flux` and `switchover-git` each
-carry a copy of it, and each directory's test checks that the copy equals the source. The runtimes of `switchover-dns`
-and `switchover-opentofu` reach no Kubernetes API and carry none.
+The directory beside this page holds each recipe's scripts, a `README.md` and a `procedure_test.go`. Every action
+follows the same rules:
+
+| Rule | What it means |
+| --- | --- |
+| Images | An action runs in the upstream image of the tool it drives, by digest, from its upstream registry (Docker Hub, or `ghcr.io` for OpenTofu) with the recovery bundle as a second source. Actions that only need HTTP, such as everything read through a Kubernetes API, run typed Python of the standard library in the upstream Python image (`python:3.15.2-slim-trixie`, the image of the `cluster-state` procedure) |
+| Bindings | An action signs in with the bindings it declares, mounted at `/bindings/<name>` |
+| Summary | Every action writes what it found or did as JSON to `/work/out/summary.json` (the output `summary`), also printed to its standard output, with `"ok"` telling whether it succeeded. It exits 1 when what it waits for did not happen in time |
+| Check | A waiting action's `check` is the same command with `--timeout 0s`, so a step that already took effect is not run again |
+| Record | An action with an undo writes, before its first change, what it is about to change and the values before to `/work/record.json`. Its `undo` reads that record, so an undo after an interruption takes back exactly what happened |
+| Parameters | A parameter whose script takes only some values names them in `enum` (for a list, each item's), so `switchover plan` refuses another value before the run. An action that waits on a condition of a resource names the two parameters in `waits: {resource: <parameter>, condition: <parameter>}`, so the review refuses a condition the kind never sets ([Review a plan](../../docs/switchover.md#review-a-plan)) |
+| Owners | No action patches a live object that a configuration manager would revert. A change to something an owner manages goes through the owner: a commit and a wait, or the owner's documented pause |
+
+### The Kubernetes API binding
+
+A Kubernetes API is a binding of the format `kubernetes-api`, declared by the recipe
+[`kubernetes-api`](../kubernetes-api/README.md): the files `server`, `token` and `ca.crt`. When the person gives the
+binding as a kubeconfig, the switchover renews `token` while the step runs and adds `expires`. Read `token` again for
+every request, and after a 401 with `expires` present wait for the renewed token, as `kube.py` does
+([API bindings](../../docs/switchover.md#api-bindings)).
+
+[`kubernetes/kube.py`](./kubernetes/kube.py) is the API client of the actions that read a Kubernetes API.
+
+| Recipes | `kube.py` | Requires `kubernetes-api` |
+| --- | --- | --- |
+| `switchover-kubernetes`, `switchover-argo-cd`, `switchover-crossplane`, `switchover-flux`, `switchover-git` | Each runtime carries a copy, and each directory's test checks that the copy equals the source | Yes: the chart fails when one of them is enabled without it |
+| `switchover-dns`, `switchover-opentofu` | None: they reach no Kubernetes API | No |
 
 ## Install and customise
 
-The chart installs every switchover recipe by default. Opt out of one with `recipes.<recipe>.enabled: false`, such as
-`recipes.switchover-flux.enabled: false` on a cluster that runs no Flux. The recipes that read a Kubernetes API require
-the recipe `kubernetes-api`, and the chart fails when one of them is enabled without it; `switchover-dns` and
-`switchover-opentofu` require none. A switchover reads its actions from files, not
-from a cluster: give `switchover plan` and `switchover run` the chart rendered with your values (`helm template`) as one
-of their `--plan` files ([Cluster switchover](../../docs/switchover.md)).
-
-An action's parameters are a map, so your values change one parameter's default and keep the rest, such as Argo CD's
-namespace:
+The chart installs every switchover recipe by default. A switchover reads its actions from files, not from a cluster:
+give `switchover plan` and `switchover run` the chart rendered with your values (`helm template`) as one of their
+`--plan` files ([Cluster switchover](../../docs/switchover.md)).
 
 ```yaml
+recipes:
+  switchover-flux:
+    enabled: false            # opt out of a recipe, such as on a cluster that runs no Flux
 procedureCatalog:
   switchoverActions:
     argo-await-synced:
       parameters:
-        namespace: {default: <Argo CD's namespace>}
+        namespace: {default: <Argo CD's namespace>}   # change one parameter's default and keep the rest
 ```
 
-A plan's step sets a parameter for one step with `with`. For a tool no recipe covers, add a `SwitchoverAction` and
-its runtime of your own under `procedureCatalog.switchoverActions` and `sharedRuntimes`, on the pattern of these.
+| To change | Do this |
+| --- | --- |
+| A parameter for one step | Set it in the plan step's `with` |
+| A parameter's default | Set it in your values, key by key, as above: an action's parameters are a map |
+| The image | Keep or move its digest in `sharedRuntimes.<recipe>`, and point its registry at your mirror if you run one |
+| A script | Change it in the recipe's directory and copy it into the recipe file; for `kube.py`, change [`kubernetes/kube.py`](./kubernetes/kube.py) and copy it into every recipe that carries it |
+| A tool no recipe covers | Add a `SwitchoverAction` and its runtime of your own under `procedureCatalog.switchoverActions` and `sharedRuntimes`, on the pattern of these |
+
+[Recipes](../../docs/recipes.md) says how entries of your values merge over a recipe's and how to copy a recipe.
 
 ## Tests
 
-Each `procedure_test.go` checks always that the recipe's runtime files equal their sources and that every action is
-valid: its runtime is declared, its commands name only declared parameters, its bindings have known formats and its
-outputs lie below `/work/out`. With `YOINK_PROCEDURE_IMAGES=1` (the pipeline's `procedures` job) it also runs each
-action's commands in the runtime's image, under the platform's security context, against the tool it drives. A
-Kubernetes cluster there is one k3s container without its agent: the control plane and its controllers, no node. A
-test that needs a workload rolled out sets its Pods' status as a kubelet would, and the controllers do the rest.
+| Test | When | What it checks |
+| --- | --- | --- |
+| Each `procedure_test.go` | Always | The recipe's runtime files equal their sources, and every action is valid: its runtime is declared, its commands name only declared parameters, its bindings have known formats and its outputs lie below `/work/out` |
+| Each `procedure_test.go` | With `YOINK_PROCEDURE_IMAGES=1` (the pipeline's `procedures` job) | It runs each action's commands in the runtime's image, under the platform's security context, against the tool it drives |
+| `tests/test_switchover_<directory>.py` | Always | The scripts' unit tests, against an in-memory API server (`tests/kube_fake.py`) |
 
-The scripts' unit tests are `tests/test_switchover_<directory>.py`, against an in-memory API server
-(`tests/kube_fake.py`).
+A Kubernetes cluster in the image tests is one k3s container without its agent: the control plane and its
+controllers, no node. A test that needs a workload rolled out sets its Pods' status as a kubelet would, and the
+controllers do the rest.

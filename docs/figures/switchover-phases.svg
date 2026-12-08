@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 296" role="img" aria-labelledby="t d" font-family="-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
+  <title id="t">The phases of a cluster switchover</title>
+  <desc id="d">The command switchover run takes the phases provision, restore, precheck, freeze, activate and verify in order; freeze exists in adopt mode only. Rollback, retire and discard are commands of their own: rollback and discard work until the source is retired, retire only after the run succeeded, and discard in fresh mode only.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1D45C4"/></marker>
+  </defs>
+  <rect width="880" height="296" rx="12" fill="#FAF6EC" stroke="#DDD4C2"/>
+  <rect x="16" y="34" width="848" height="106" rx="10" fill="none" stroke="#8A5700" stroke-dasharray="5 4"/>
+  <text x="28" y="26" font-size="12" font-weight="700" fill="#8A5700">SWITCHOVER RUN: THE PHASES IN ORDER, UP TO --until</text>
+  <g fill="#1D45C4" stroke="#1D45C4">
+    <rect x="24" y="54" width="122" height="66" rx="8"/>
+    <rect x="166" y="54" width="122" height="66" rx="8"/>
+    <rect x="308" y="54" width="122" height="66" rx="8"/>
+    <rect x="450" y="54" width="122" height="66" rx="8"/>
+    <rect x="592" y="54" width="122" height="66" rx="8"/>
+    <rect x="734" y="54" width="122" height="66" rx="8"/>
+  </g>
+  <g fill="#FFFFFF" stroke="#DDD4C2">
+    <rect x="30" y="208" width="240" height="66" rx="8"/>
+    <rect x="320" y="208" width="240" height="66" rx="8"/>
+    <rect x="610" y="208" width="238" height="66" rx="8"/>
+  </g>
+  <g font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">
+    <text x="85" y="83">provision</text>
+    <text x="227" y="83">restore</text>
+    <text x="369" y="83">precheck</text>
+    <text x="511" y="83">freeze</text>
+    <text x="653" y="83">activate</text>
+    <text x="795" y="83">verify</text>
+  </g>
+  <g font-size="12" fill="#DCE4FB" text-anchor="middle">
+    <text x="85" y="103">build the target</text>
+    <text x="227" y="103">objects and data</text>
+    <text x="369" y="103">check the target</text>
+    <text x="511" y="103">adopt mode only</text>
+    <text x="653" y="103">move the traffic</text>
+    <text x="795" y="103">check the takeover</text>
+  </g>
+  <g font-size="14" font-weight="700" fill="#1A2133" text-anchor="middle">
+    <text x="150" y="237">switchover rollback</text>
+    <text x="440" y="237">switchover retire</text>
+    <text x="729" y="237">switchover discard</text>
+  </g>
+  <g font-size="12" fill="#566075" text-anchor="middle">
+    <text x="150" y="257">undo what ran, newest first</text>
+    <text x="440" y="257">remove the source</text>
+    <text x="729" y="257">remove the target</text>
+  </g>
+  <g stroke="#1D45C4" stroke-width="1.6" fill="none" marker-end="url(#a)">
+    <path d="M146 87H164"/>
+    <path d="M288 87H306"/>
+    <path d="M430 87H448"/>
+    <path d="M572 87H590"/>
+    <path d="M714 87H732"/>
+    <path d="M150 140V206"/>
+    <path d="M440 140V206"/>
+    <path d="M729 140V206"/>
+  </g>
+  <g font-size="12" fill="#1A2133">
+    <text x="160" y="178">until the source is retired</text>
+    <text x="450" y="178">after the run succeeded</text>
+    <text x="739" y="178">fresh mode only</text>
+  </g>
+</svg>
