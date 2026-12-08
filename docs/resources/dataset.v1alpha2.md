@@ -195,16 +195,6 @@ together, and the [resources](../resources.md) page lists them all.
 | `status.storage.quotas[].state` | string | Required. One of `Ok`, `Warning`, `Exceeded`. |
 | `status.storage.quotas[].usedBytes` | integer (int64) | The stored bytes of the quota's scope: the cluster's, the namespace's or the data set's. Required. |
 | `status.storage.storedBytes` | integer (int64) | The bytes the platform's repositories hold of the data set, all copies at all sites, as stored (compressed and encrypted). Places of class External do not count. Required. |
-| `status.store` | object | What the data set's store serves and keeps beside it, for a kind whose store keeps restore copies, as the platform reads it from what the store declares and requests, never from a status the store's provisioner writes. Database names only. |
-| `status.store.copies` | list of object | The restore copies the store keeps beside its declared database. |
-| `status.store.copies[].created` | string (date-time) | the restore's request, from the copy's name |
-| `status.store.copies[].database` | string | Required. |
-| `status.store.copies[].ready` | boolean | its database and the store's user's privilege on it exist |
-| `status.store.declared` | string | the database the store declares |
-| `status.store.release` | object | The release of a copy the store follows, until a later one. |
-| `status.store.release.database` | string | Required. |
-| `status.store.release.state` | string | Required. One of `Adopting`, `Deleting`, `Released`. |
-| `status.store.served` | string | the database the store serves: the declared one, a copy, or unknown while the store does not say (its Synced condition is not True) |
 | `status.subjectReadySince` | string (date-time) | When the coordinator first saw the subject report Ready (its Ready condition's lastTransitionTime, else when it saw it). Once set it stays: from then on a scheduled backup never waits for the subject, so one of a subject that is not Ready fails as any backup does. Without it only the first slot waits, ending as SubjectNotReady when it passes first. |
 | `status.tier` | string |  |
 | `status.waitingSlot` | object | A backup slot held up by an unfinished earlier run of the data set (blockedBy, a Backup): the current slot while its Backup waits (waitingSlot), or the newest slot that passed without one (skippedSlot). |

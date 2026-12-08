@@ -1,28 +1,10 @@
 package api_test
 
 import (
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 )
-
-// A Restore's ID comes from its creation in UTC, and its target is the database's name with the ID, cut to PostgreSQL's
-// 63 characters: the restore program and its job name the same target.
-func TestARestoresTargetIsNamedAfterItsDatabaseAndID(t *testing.T) {
-	id := api.RestoreID(time.Date(2026, 11, 23, 16, 30, 0, 0, time.FixedZone("CET", 3600)))
-	if id != "20261123t153000z" {
-		t.Fatal(id)
-	}
-	if got := api.TargetName("idp", id); got != "idp_r20261123t153000z" {
-		t.Fatal(got)
-	}
-	long := strings.Repeat("a", 60)
-	if got := api.TargetName(long, id); len(got) != 63 || !strings.HasPrefix(got, strings.Repeat("a", 45)+"_r") {
-		t.Fatalf("%s (%d)", got, len(got))
-	}
-}
 
 // The platform's API group sits below its domain and its keys under it: a label under another domain's key counts for
 // nothing.

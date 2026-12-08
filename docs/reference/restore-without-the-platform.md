@@ -38,8 +38,7 @@ named with a `--store` profile each. `restore` takes the newest complete backup 
 `--at`, checks every part against the manifest before it decrypts it, asks for the escrowed key (or reads it from
 `--identity <file>`), refuses a backup that is not encrypted to that key, and writes the plaintext (a procedure point's
 tar, `.tar`) and a copy of the manifest into the directory, readable only by you; it never overwrites a file. It refuses
-the earlier engine's payload formats (`pg_dump-custom`, `tar-tofu-state`, `artifact-keeper-tar`), which are retired with
-it. A bucket point (an object set's, or a snapshot repository's of earlier versions) writes its index
+the earlier engine's payload formats, which are retired with it. A bucket point (an object set's, or a snapshot repository's of earlier versions) writes its index
 (`.index.json`) and its objects into `<run>.objects/`, each file checked against its size and SHA-256; its objects come from
 the objects repository of the copy's region, named with `--object-bucket <region>/<bucket>` beside that region's
 `--bucket`, or as `objectBucket` of a store profile (also a signed inventory site's), on its endpoint and with its

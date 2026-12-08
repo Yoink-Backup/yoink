@@ -37,33 +37,6 @@ capabilities: { drop: [ALL] }
 service: {namespace: {{ .root.Release.Namespace | quote }}, name: yoink-restore-admission, path: {{ .path | quote }}, port: 443}
 {{- end -}}
 
-{{- /* The store kinds as yoink reads them (values storeKinds), each kind and key required. */ -}}
-{{- define "yoink.storeKindsJson" -}}
-{{- $k := .Values.storeKinds }}
-{{- range $name := list "database" "instance" "bucket" }}
-{{- $kind := get $k $name }}
-{{- range $field := list "group" "version" "resource" "kind" }}
-{{- if not (get $kind $field) }}{{ fail (printf "storeKinds.%s.%s" $name $field) }}{{ end }}
-{{- end }}
-{{- end }}
-{{- range $key := list "restoreDatabases" "restoreDatabase" "releaseDatabase" "serveDatabase" "database" }}
-{{- if not (get $k.annotations $key) }}{{ fail (printf "storeKinds.annotations.%s" $key) }}{{ end }}
-{{- end }}
-{{- toJson $k }}
-{{- end }}
-
-{{- /* The store kinds' file for a container of yoink that reads stores: its variable, mount and volume. */ -}}
-{{- define "yoink.storeKindsEnv" -}}
-- { name: YOINK_STORE_KINDS, value: /etc/yoink-store-kinds/store-kinds.json }
-{{- end }}
-{{- define "yoink.storeKindsMount" -}}
-- { name: store-kinds, mountPath: /etc/yoink-store-kinds, readOnly: true }
-{{- end }}
-{{- define "yoink.storeKindsVolume" -}}
-- { name: store-kinds, configMap: { name: backup-store-kinds } }
-{{- end }}
-
-
 {{- /* An image by repository and digest (dict "image" <values> "what" <values path>), required: every component runs a
 pinned build. An optional tag goes before the digest (<repository>:<tag>@<digest>), for whoever reads the manifests; the
 digest alone decides what runs. */ -}}

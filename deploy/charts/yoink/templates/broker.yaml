@@ -69,8 +69,6 @@ spec:
   template:
     metadata:
       labels: { app.kubernetes.io/name: backup-broker }
-      annotations:
-        checksum/store-kinds: {{ include "yoink.storeKindsJson" $ | sha256sum | trunc 16 }}
     spec:
       serviceAccountName: backup-broker
       automountServiceAccountToken: true
@@ -110,13 +108,10 @@ spec:
           livenessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 30, failureThreshold: 5 }
           resources: {{- toYaml .resources | nindent 12 }}
           securityContext: {{- include "yoink.containerSecurity" $ | nindent 12 }}
-          env: {{- include "yoink.storeKindsEnv" $ | nindent 12 }}
           volumeMounts:
             - { name: writer, mountPath: /etc/yoink/writer, readOnly: true }
             - { name: master, mountPath: /etc/yoink/master, readOnly: true }
-            {{- include "yoink.storeKindsMount" $ | nindent 12 }}
       volumes:
-        {{- include "yoink.storeKindsVolume" $ | nindent 8 }}
         - name: writer
           secret:
             secretName: {{ $.Values.keys.writer | quote }}

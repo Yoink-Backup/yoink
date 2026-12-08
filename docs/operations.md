@@ -22,7 +22,7 @@ helm upgrade --install yoink oci://ghcr.io/yoink-backup/charts/yoink --version 0
   --namespace yoink-system --create-namespace --values <your-values.yaml>
 ```
 
-The values name your stores, sites, tiers and keys, the store kinds, the network isolation provider and the images; see
+The values name your stores, sites, tiers and keys, the network isolation provider and the images; see
 `deploy/charts/yoink/values.yaml` for every key. Before you deploy a new build, check your rendered manifests against
 its binary:
 

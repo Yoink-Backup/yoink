@@ -21,7 +21,7 @@ var declared embed.FS
 
 // Section is one component's rules, in the shape of RBAC's: those it needs in every namespace (its ClusterRole), those
 // it needs in one namespace alone (its Role of the same name there), and the verbs it needs on the deployment's
-// subject and input kinds, which the deployment names (the store kinds).
+// subject and input kinds, which the deployment names.
 type Section struct {
 	Cluster   []Rule   `json:"cluster,omitempty"`
 	Namespace []Rule   `json:"namespace,omitempty"`
@@ -89,7 +89,7 @@ func Document(version string) ([]byte, error) {
 	head := "version: " + version + "\n" +
 		"# The Kubernetes API requests of each of the platform's components, by its role: `cluster` in every namespace (its\n" +
 		"# ClusterRole), `namespace` in one namespace alone (its Role of the same name there) and `subjects`, the verbs on\n" +
-		"# the deployment's subject and input kinds (the store kinds).\n"
+		"# the deployment's subject and input kinds.\n"
 	return append([]byte(head), body...), nil
 }
 

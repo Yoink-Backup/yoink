@@ -101,16 +101,10 @@ func (r dataSetRecord) cadenceWords() string {
 	return ""
 }
 
-// KindWords is what the data set is, in plain words: "PostgreSQL database", "OpenTofu states".
+// KindWords is what the data set is: its subject's kind as the cluster declares it, the same for every kind, or "Data set"
+// while none is known.
 func (r dataSetRecord) KindWords() string {
-	switch kind := r.Binding.Subject.Kind; kind {
-	case "PostgreSQLDatabase":
-		return "PostgreSQL database"
-	case "":
-		return "Data set"
-	default:
-		return kind
-	}
+	return firstOf(r.Binding.Subject.Kind, "Data set")
 }
 
 func firstOf(values ...string) string {

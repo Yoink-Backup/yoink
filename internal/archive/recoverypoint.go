@@ -50,12 +50,11 @@ type RecoveryPointSpec struct {
 	Run      string       `json:"run"`
 	Started  *metav1.Time `json:"started,omitempty"`
 	Finished *metav1.Time `json:"finished,omitempty"`
-	// Kind is the data set's kind the manifest records (postgres, procedure, …), Tier its tier, Program the yoink
-	// version that wrote it and Engine the source's engine and the tool that read it.
-	Kind    string            `json:"kind,omitempty"`
-	Tier    string            `json:"tier,omitempty"`
-	Program string            `json:"program,omitempty"`
-	Engine  map[string]string `json:"engine,omitempty"`
+	// Kind is the kind of point the manifest records (procedure), Tier its tier and Program the yoink version that wrote
+	// it.
+	Kind    string `json:"kind,omitempty"`
+	Tier    string `json:"tier,omitempty"`
+	Program string `json:"program,omitempty"`
 	// Size and Digest are the payload's plaintext size and SHA-256 (sha256:<hex>): a procedure point's index archive
 	// (its catalog, indexes and evidence), not its data.
 	Size   int64  `json:"size"`
@@ -188,12 +187,6 @@ func (p *RecoveryPoint) DeepCopy() *RecoveryPoint {
 		s.Registration = &r
 	}
 	s.Started, s.Finished = p.Spec.Started.DeepCopy(), p.Spec.Finished.DeepCopy()
-	if p.Spec.Engine != nil {
-		s.Engine = make(map[string]string, len(p.Spec.Engine))
-		for k, v := range p.Spec.Engine {
-			s.Engine[k] = v
-		}
-	}
 	if p.Spec.MadeBy != nil {
 		m := *p.Spec.MadeBy
 		s.MadeBy = &m

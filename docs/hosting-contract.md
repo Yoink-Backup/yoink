@@ -69,13 +69,15 @@ API's identity seed (`seed`) and its log bucket key (`access_key`, `secret_key`,
 `client_id`, `client_secret`, as the capture site's driver needs) are Secrets of their own. How the
 Secrets get there is yours: an external secrets operator, a sealed secret or your provisioning tool.
 
-## Store kinds
+## Subject kinds
 
-The **store kinds** are the Kubernetes kinds whose objects hold data Yoink! protects: a PostgreSQL operator's cluster
-resource, a bucket claim, a volume claim. You name them in the chart's values. The chart grants the components exactly
-the verbs on those kinds that the components declare (`internal/permissions/declared`, the `subjects` of each role), and
-nothing on other kinds. For each kind you also provide, or take from the shipped ones, a procedure that backs it up and
-restores it, a grant that says which Secret holds its credential, and a binding format.
+The **subject kinds** are the Kubernetes kinds whose objects hold data Yoink! protects: a database operator's cluster
+resource, a bucket claim, a volume claim. The program knows none of them: your enrollment policies and procedures name
+them, every kind alike. You grant the components exactly the verbs on those kinds that the components declare
+(`internal/permissions/declared`, the `subjects` of each role), and nothing on other kinds; the chart's
+`enrollment.clusterSubjectReads` lists the kinds the enrollment and the restore reviewer list cluster-wide. For each kind
+you also provide, or take from the shipped ones, a procedure that backs it up and restores it, a grant that says which
+Secret holds its credential, and a binding format.
 
 ## External points
 

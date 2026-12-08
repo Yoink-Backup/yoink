@@ -233,7 +233,6 @@ def test_a_points_page_says_what_it_holds_where_it_lies_and_how_it_was_made(page
         "href", "/clusters/east/namespaces/shop/runs/payments-20261127t0800z"
     )
     expect(made).to_contain_text("0.24.0")
-    expect(made).to_contain_text("pg_dump 17.6")
     restore = page.locator("#restore")
     expect(restore.get_by_role("link", name="Test a restore")).to_have_attribute(
         "href", PAYMENTS + "?do=test&point=" + NEWEST_ID.replace(":", "%3A")

@@ -77,7 +77,7 @@ func backup(t *testing.T, srv *s3test.Server, run string, commit bool) {
 		key, _ := ds.ObjectKey(run, name)
 		return c.Put(ctx, "a-r30", key, body, map[string]string{s3.HeaderChecksum: store.Checksum(body), "If-None-Match": "*"})
 	}
-	payload, err := repository.Write(context.Background(), bytes.NewReader(bytes.Repeat([]byte("x"), 2500)), recipients, upload, 1000, "pg_dump-custom")
+	payload, err := repository.Write(context.Background(), bytes.NewReader(bytes.Repeat([]byte("x"), 2500)), recipients, upload, 1000, "format-of-an-earlier-engine")
 	if err != nil {
 		t.Fatal(err)
 	}

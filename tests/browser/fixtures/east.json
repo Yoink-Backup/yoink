@@ -1821,10 +1821,6 @@
     "kind": "postgres",
     "tier": "t2",
     "program": "0.24.0",
-    "engine": {
-     "postgres": "17.6",
-     "tool": "pg_dump 17.6"
-    },
     "size": 5242880,
     "dataBytes": 7340032000,
     "digest": "sha256:abababababababababababababababababababababababababababababababab",
@@ -1907,10 +1903,6 @@
     "kind": "postgres",
     "tier": "t2",
     "program": "0.24.0",
-    "engine": {
-     "postgres": "17.6",
-     "tool": "pg_dump 17.6"
-    },
     "size": 5100000,
     "digest": "sha256:abababababababababababababababababababababababababababababababab",
     "copies": [
@@ -1981,10 +1973,6 @@
     "kind": "postgres",
     "tier": "t2",
     "program": "0.24.0",
-    "engine": {
-     "postgres": "17.6",
-     "tool": "pg_dump 17.6"
-    },
     "size": 993000,
     "digest": "sha256:abababababababababababababababababababababababababababababababab",
     "copies": [
@@ -2041,10 +2029,6 @@
     "kind": "postgres",
     "tier": "t2",
     "program": "0.24.0",
-    "engine": {
-     "postgres": "17.6",
-     "tool": "pg_dump 17.6"
-    },
     "size": 990000,
     "digest": "sha256:abababababababababababababababababababababababababababababababab",
     "copies": [
@@ -2084,10 +2068,6 @@
     "kind": "postgres",
     "tier": "t2",
     "program": "0.24.0",
-    "engine": {
-     "postgres": "17.6",
-     "tool": "pg_dump 17.6"
-    },
     "size": 12000,
     "digest": "sha256:abababababababababababababababababababababababababababababababab",
     "copies": [
@@ -2134,10 +2114,6 @@
     "kind": "postgres",
     "tier": "t2",
     "program": "0.24.0",
-    "engine": {
-     "postgres": "17.6",
-     "tool": "pg_dump 17.6"
-    },
     "size": 2048000,
     "digest": "sha256:abababababababababababababababababababababababababababababababab",
     "copies": [

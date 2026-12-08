@@ -448,7 +448,7 @@ func (p *Points) read(ctx context.Context, listings []*listing, copies []reposit
 	m := manifest
 	s := &point.Spec
 	point.Labels[LabelKind] = m.Kind
-	s.ID, s.Kind, s.Tier, s.Program, s.Engine, s.Size = repository.PointID(raw), m.Kind, m.Tier, m.Program, m.Engine, m.Payload.Size
+	s.ID, s.Kind, s.Tier, s.Program, s.Size = repository.PointID(raw), m.Kind, m.Tier, m.Program, m.Payload.Size
 	s.DataBytes = m.DataBytes()
 	s.LogicalBytes = store.AddBytes(s.Size, s.DataBytes)
 	s.Started, s.Finished = &metav1.Time{Time: m.Started.UTC()}, &metav1.Time{Time: m.Finished.UTC()}

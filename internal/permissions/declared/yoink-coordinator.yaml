@@ -63,6 +63,6 @@ namespace:
   - {apiGroups: [""], resources: [secrets], verbs: [list]}
   - {apiGroups: [rbac.authorization.k8s.io], resources: [rolebindings], verbs: [get]}
   - {apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles], verbs: [bind], resourceNames: [yoink-step-claim-tickets]}
-# on the store kinds: read a binding's source, and create the new store a Restore in mode beside restores into, of
+# on the subject kinds: read a binding's source, and create the new store a Restore in mode beside restores into, of
 # its data set's kind (internal/coordinator restore_beside.go); it never updates or deletes one
 subjects: [get, list, create]

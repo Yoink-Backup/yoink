@@ -102,7 +102,7 @@ func unmask(masked []byte) []byte {
 }
 
 // DerivedIdentity is the age identity HKDF-SHA-256 derives from a secret, a salt naming its use and info: one secret
-// that OpenTofu generates and keeps gives a key that every holder derives alike and none stores.
+// that the hosting generates and keeps gives a key that every holder derives alike and none stores.
 func DerivedIdentity(secret []byte, salt, info string) (*age.X25519Identity, error) {
 	key, err := hkdf.Key(sha256.New, secret, []byte(salt), info, 32)
 	if err != nil {

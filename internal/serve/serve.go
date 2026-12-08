@@ -437,7 +437,8 @@ func runWorker(ctx context.Context, args []string, log *slog.Logger, version str
 	return materializePoint(ctx, job, in, *target)
 }
 
-// install copies the running program to a path, so that an engine's image (PostgreSQL's) runs it from a shared volume.
+// install copies the running program to a path, so that a step's runtime image, the one its target's project publishes,
+// runs it from a shared volume.
 func install(args []string) error {
 	if len(args) != 1 {
 		return errors.New("install <path>")

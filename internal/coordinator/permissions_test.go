@@ -15,7 +15,7 @@ var coordinatorAPI = recorded.Account(map[string]string{"yoink-coordinator": tes
 
 // TestMain fails the package on a request the coordinator makes that its declaration
 // (internal/permissions/declared/yoink-coordinator.yaml) lacks, so a role that grants the declaration cannot miss a
-// verb the code uses. The tests' subject and input kinds stand for a deployment's store kinds.
+// verb the code uses. The tests' subject and input kinds stand for a deployment's subject kinds.
 func TestMain(m *testing.M) {
 	recorded.Main(m, "platform.example", "stores.example.com", "example.com")
 }

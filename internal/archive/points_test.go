@@ -66,7 +66,7 @@ func TestANamespacesPointsComeFromBothRepositories(t *testing.T) {
 	s := p.Spec
 	if p.Namespace != "shop" || p.Labels[archive.LabelDataSet] != "orders" || p.Labels[archive.LabelKind] != "procedure" ||
 		s.ID != id || s.Run != "20261127t040000z" || s.Kind != "procedure" || s.Tier != "T1" || s.Program != "v0.24.0" ||
-		s.Engine["server"] != "17" || s.Size != 4096 || s.Digest != "sha256:"+strings.Repeat("00", 32) ||
+		s.Size != 4096 || s.Digest != "sha256:"+strings.Repeat("00", 32) ||
 		s.Started == nil || s.Finished == nil || !s.Finished.Time.Equal(s.Started.Add(90*time.Second)) || !p.CreationTimestamp.Time.Equal(s.Finished.Time) {
 		t.Fatalf("the manifest's facts: %+v", p)
 	}
@@ -74,7 +74,7 @@ func TestANamespacesPointsComeFromBothRepositories(t *testing.T) {
 		t.Fatalf("the DataSet as it is now: %+v", s.DataSet)
 	}
 	if s.Registration == nil || *s.Registration != (archive.PointRegistration{DataSetUID: "uid-then",
-		Subject: archive.PointSubject{APIVersion: "postgresql.cnpg.io/v1", Kind: "Cluster", Name: "orders"}}) {
+		Subject: archive.PointSubject{APIVersion: "stores.example.com/v1", Kind: "Store", Name: "orders"}}) {
 		t.Fatalf("the registration from the catalog: %+v", s.Registration)
 	}
 	if s.MadeBy == nil || *s.MadeBy != (archive.PointMaker{Kind: "Backup", Name: "orders-x7"}) {

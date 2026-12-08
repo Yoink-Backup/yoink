@@ -39,9 +39,8 @@ func strs(v any) []string {
 	return out
 }
 
-// TestTheConsoleRunsInANamespaceOfItsOwn: web.namespace puts every object of the console, and a copy of the store kinds
-// it reads, into a namespace the chart creates, apart from the platform's components; without it they stay in the
-// release's namespace.
+// TestTheConsoleRunsInANamespaceOfItsOwn: web.namespace puts every object of the console into a namespace the chart
+// creates, apart from the platform's components; without it they stay in the release's namespace.
 func TestTheConsoleRunsInANamespaceOfItsOwn(t *testing.T) {
 	objects := render(t, "web.namespace=yoink-web")
 	ns := named(t, objects, "Namespace", "yoink-web")
@@ -56,16 +55,6 @@ func TestTheConsoleRunsInANamespaceOfItsOwn(t *testing.T) {
 		if dig(o, "metadata", "namespace") != "yoink-web" {
 			t.Errorf("%s %s outside the console's namespace", o["kind"], dig(o, "metadata", "name"))
 		}
-	}
-	var kinds []string
-	for _, o := range objects {
-		if o["kind"] == "ConfigMap" && dig(o, "metadata", "name") == "backup-store-kinds" {
-			ns, _ := dig(o, "metadata", "namespace").(string)
-			kinds = append(kinds, ns)
-		}
-	}
-	if !slices.Equal(kinds, []string{"", "yoink-web"}) {
-		t.Fatalf("store kinds in %q, want the release's and the console's namespace", kinds)
 	}
 
 	for _, o := range webObjects(render(t)) {

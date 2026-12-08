@@ -289,11 +289,6 @@ type DataSetStatus struct {
 	// +kubebuilder:validation:Format=date-time
 	// +optional
 	SubjectReadySince string `json:"subjectReadySince,omitempty"`
-	// What the data set's store serves and keeps beside it, for a kind whose store keeps restore copies, as the
-	// platform reads it from what the store declares and requests, never from a status the store's provisioner
-	// writes. Database names only.
-	// +optional
-	Store *DataSetStore `json:"store,omitempty"`
 	// +optional
 	Tier string `json:"tier,omitempty"`
 	// A backup slot held up by an unfinished earlier run of the data set (blockedBy, a Backup): the current slot
@@ -625,51 +620,6 @@ type DataSetStorageQuota struct {
 	// Whether this quota binds: it has the least room left among those that apply.
 	// +optional
 	Binding bool `json:"binding,omitempty"`
-}
-
-// What the data set's store serves and keeps beside it, for a kind whose store keeps restore copies, as the
-// platform reads it from what the store declares and requests, never from a status the store's provisioner
-// writes. Database names only.
-type DataSetStore struct {
-	// The restore copies the store keeps beside its declared database.
-	// +kubebuilder:validation:MaxItems=16
-	// +listType=map
-	// +listMapKey=database
-	// +optional
-	Copies []DataSetStoreCopy `json:"copies,omitempty"`
-	// the database the store declares
-	// +optional
-	Declared string `json:"declared,omitempty"`
-	// The release of a copy the store follows, until a later one.
-	// +optional
-	Release *DataSetStoreRelease `json:"release,omitempty"`
-	// the database the store serves: the declared one, a copy, or unknown while the store does not say (its Synced
-	// condition is not True)
-	// +optional
-	Served string `json:"served,omitempty"`
-}
-
-// ---
-// DataSetStoreCopy is a part of the DataSet schema.
-type DataSetStoreCopy struct {
-	// the restore's request, from the copy's name
-	// +kubebuilder:validation:Format=date-time
-	// +optional
-	Created string `json:"created,omitempty"`
-	// +required
-	Database string `json:"database,omitempty"`
-	// its database and the store's user's privilege on it exist
-	// +optional
-	Ready bool `json:"ready,omitempty"`
-}
-
-// The release of a copy the store follows, until a later one.
-type DataSetStoreRelease struct {
-	// +required
-	Database string `json:"database,omitempty"`
-	// +kubebuilder:validation:Enum="Adopting";"Deleting";"Released"
-	// +required
-	State string `json:"state,omitempty"`
 }
 
 func init() {

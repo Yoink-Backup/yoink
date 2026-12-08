@@ -64,7 +64,6 @@
 <dt>Run</dt><dd>{{with $p.Spec.MadeBy}}{{.Kind}} <a href="{{$p.MadeByHref}}">{{.Name}}</a>{{else}}Not recorded{{end}}<small class="reason">repository run <code>{{$p.Spec.Run}}</code></small></dd>
 <dt>Kind</dt><dd>{{with $p.Spec.Kind}}{{.}}{{else}}Not recorded{{end}}</dd>
 <dt>Program version</dt><dd>{{with $p.Spec.Program}}{{.}}{{else}}Not recorded{{end}}</dd>
-<dt>Engine</dt><dd>{{range $i, $e := $p.Engine}}{{if $i}}, {{end}}{{$e}}{{else}}Not recorded{{end}}</dd>
 </dl></section>
 <section class="card" id="files" aria-labelledby="files-title"><h2 id="files-title">Files</h2>
 {{with .FilesNote}}<p class="gap">{{.}}</p>{{else}}{{if $p.Files}}{{if .MayDownload}}<p class="hint"><a class="action-button secondary" href="{{.DownloadHref ""}}" download>Download all files (.tar)</a> Each download is recorded on the data set with your name.</p>{{else}}<p class="hint">{{.NoDownload}}</p>{{end}}

@@ -318,20 +318,6 @@ func withPlans(ctx context.Context, dyn dynamic.Interface, points []pointView) {
 	}
 }
 
-// Engine is the source's engine and the tool that read it, in the manifest's order of keys.
-func (p pointView) Engine() []string {
-	keys := make([]string, 0, len(p.Spec.Engine))
-	for k := range p.Spec.Engine {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	words := make([]string, 0, len(keys))
-	for _, k := range keys {
-		words = append(words, k+" "+p.Spec.Engine[k])
-	}
-	return words
-}
-
 // pointIndex is the points of a scope, newest first, or why they cannot be shown.
 type pointIndex struct {
 	Points []pointView
