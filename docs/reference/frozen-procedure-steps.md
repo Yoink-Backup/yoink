@@ -148,9 +148,9 @@ retains the admitted Job Kubernetes returns, including its UID and defaulted spe
 | Every image | Pinned by digest |
 | Pod | `restartPolicy: Never`, `automountServiceAccountToken: false`, a positive Job deadline |
 
-The controller supplies the same digest to the claim and to the step. It must enforce that the Pod template, pinned images,
-plan mount, namespace and service account are controlled by the platform. Restrict Pod creation, exec, ephemeral
-containers and token issuance in that namespace.
+The controller supplies the same digest to the claim and to the step. It must enforce that the Pod template, pinned
+images, plan mount, namespace and service account are controlled by the platform. Restrict Pod creation, exec,
+ephemeral containers and token issuance in that namespace.
 
 ### The ticket and its claim
 

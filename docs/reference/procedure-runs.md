@@ -132,10 +132,9 @@ same stores little more than what changed, as long as the step writes an unchang
 
 ### Bindings
 
-A step's `bind` names a procedure capture binding. Its `grantRef` names a `ClusterBackupGrant`, which says per
-subject kind which Secret of the DataSet's namespace holds the credential and which keys the step receives. Its
-`configRef` names a `ClusterBindingFormat`, which maps those keys to environment variables. Neither the procedure
-nor the app operator names a Secret.
+A step's `bind` names a procedure capture binding: its `grantRef` a `ClusterBackupGrant` and its `configRef` a
+`ClusterBindingFormat` ([concepts](../concepts.md#how-a-backup-is-made)). Neither the procedure nor the app operator
+names a Secret.
 
 | The grant gives | The step receives | Where (the format's field, and its default) |
 | --- | --- | --- |
@@ -312,9 +311,9 @@ of a cluster's. Such a service may also:
 
 ### Records of finished restores
 
-<a id="restore-records"></a>Every Restore leaves a record that outlives it, whatever its mode (a restore test, a separate copy, an `into`, also
-as a switchover's data step) and whoever made its point. When a Restore ends, the coordinator writes the record into
-the journal and only then reports the end in the Restore's status.
+<a id="restore-records"></a>Every Restore leaves a record that outlives it, whatever its mode (a restore test, a
+separate copy, an `into`, also as a switchover's data step) and whoever made its point. When a Restore ends, the
+coordinator writes the record into the journal and only then reports the end in the Restore's status.
 
 | Property | Value |
 | --- | --- |
