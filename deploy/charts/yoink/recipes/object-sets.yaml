@@ -200,8 +200,8 @@ procedureCatalog:
                         conn.close()
                         raise
                     if response.status >= ERROR_STATUS:
-                        text = response.read(64 << 10)
-                        conn.close()
+                        with contextlib.closing(conn):
+                            text = response.read(64 << 10)
                         code = ""
                         with contextlib.suppress(ET.ParseError):
                             code = ET.fromstring(text).findtext("Code") or ""  # noqa: S314 the bucket's own answer
@@ -221,10 +221,8 @@ procedureCatalog:
                     for attempt in range(ATTEMPTS):
                         try:
                             conn, response = self.send(method, key, query, headers=headers, body=body or None, payload=payload)
-                            try:
+                            with contextlib.closing(conn):
                                 return response.read(), response.headers
-                            finally:
-                                conn.close()
                         except (OSError, http.client.HTTPException, StatusError) as e:
                             if (isinstance(e, StatusError) and e.status < SERVER_ERROR) or attempt == ATTEMPTS - 1:
                                 raise
@@ -330,17 +328,16 @@ procedureCatalog:
                     fd, name = tempfile.mkstemp(dir=scratch)
                     try:
                         digest = hashlib.sha256()
-                        conn, response = bucket.send("GET", entry["key"], {"versionId": entry["versionId"]})
-                        try:
-                            metadata = metadata_of(response.headers)
-                            size = 0
-                            with os.fdopen(fd, "wb") as f:
+                        size = 0
+                        # the file is closed on every path, also when the request fails before a byte is read
+                        with os.fdopen(fd, "wb") as f:
+                            conn, response = bucket.send("GET", entry["key"], {"versionId": entry["versionId"]})
+                            with contextlib.closing(conn):
+                                metadata = metadata_of(response.headers)
                                 while chunk := response.read(COPY_BUFFER):
                                     f.write(chunk)
                                     digest.update(chunk)
                                     size += len(chunk)
-                        finally:
-                            conn.close()
                         require_size(entry, size)
                         return name, digest.hexdigest(), metadata
                     except (OSError, http.client.HTTPException, StatusError) as e:
@@ -520,8 +517,8 @@ procedureCatalog:
                 if entry["size"] <= single_limit:
                     headers["Content-Length"] = str(entry["size"])
                     conn, response = bucket.send("PUT", entry["key"], headers=headers, body=hashing, payload=digest)  # type: ignore[arg-type]
-                    response.read()
-                    conn.close()
+                    with contextlib.closing(conn):
+                        response.read()
                     require_digest(entry, hashing, digest)
                     return
                 answer, _ = bucket.call("POST", entry["key"], {"uploads": ""}, headers)
@@ -583,14 +580,12 @@ procedureCatalog:
                         if entry["key"] not in written:
                             continue
                         conn, response = bucket.send("GET", entry["key"])
-                        try:
+                        with contextlib.closing(conn):
                             metadata = metadata_of(response.headers)
                             copy = Hashing(response, 1 << 62)  # type: ignore[arg-type]
                             size = 0
                             while chunk := copy.read(COPY_BUFFER):
                                 size += len(chunk)
-                        finally:
-                            conn.close()
                         if size != entry["size"] or copy.digest.hexdigest() != digest:
                             raise StepError(f"object {entry['member']} differs in the bucket")
                         for name, value in entry["metadata"].items():

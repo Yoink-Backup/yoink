@@ -1,0 +1,1 @@
+- `argo-sync` waits until the sync it requested has run, recognized by an info item of its operation, before it judges an Application, instead of counting a Synced status or an earlier operation's state from before the request; the object-set recipe closes its scratch file and connections when a request to the bucket fails.
