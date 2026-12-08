@@ -34,7 +34,7 @@ def test_a_row_says_the_state_and_the_runs_of_its_data_set(page: Page) -> None:
         ["Data set", "State", "Tier", "Last backup", "Next backup", "Last restore test", "Newest point", "Stored"]
     )
     payments = page.locator('tbody[data-subject="shop/payments"] th')
-    expect(payments).to_contain_text("PostgreSQL database · shop")
+    expect(payments).to_contain_text("PostgreSQLDatabase · shop")
     expect(payments.get_by_role("link", name="payments")).to_have_attribute(
         "href", "/clusters/east/namespaces/shop/datasets/payments"
     )
@@ -58,9 +58,9 @@ def test_a_row_says_the_state_and_the_runs_of_its_data_set(page: Page) -> None:
 @pytest.mark.parametrize(
     ("path", "label"),
     [
-        ("/datasets", "PostgreSQL database · shop · east"),
-        ("/datasets?cluster=east", "PostgreSQL database · shop"),
-        ("/datasets?cluster=east&namespace=shop", "PostgreSQL database"),
+        ("/datasets", "PostgreSQLDatabase · shop · east"),
+        ("/datasets?cluster=east", "PostgreSQLDatabase · shop"),
+        ("/datasets?cluster=east&namespace=shop", "PostgreSQLDatabase"),
     ],
 )
 def test_data_set_row_names_its_kind_and_unselected_location(page: Page, path: str, label: str) -> None:
@@ -274,10 +274,10 @@ def test_phone_search_leaves_state_tier_and_kind_within_reach(page: Page) -> Non
     expect(tier).to_have_value("T2")
     expect(search).to_have_value("payments")
     chip(page, "Failing").click()
-    pick(page.get_by_role("combobox", name="Kind"), "PostgreSQL database")
+    pick(page.get_by_role("combobox", name="Kind"), "PostgreSQLDatabase")
     summary = page.locator("#dataset-filters > summary")
     summary.click()
-    expect(summary).to_have_accessible_name("More filters · Failing · T2 · PostgreSQL database")
+    expect(summary).to_have_accessible_name("More filters · Failing · T2 · PostgreSQLDatabase")
     expect(tier).to_be_hidden()
     page.get_by_role("button", name="Clear filters").click()
     expect(summary).to_have_text("More filters")

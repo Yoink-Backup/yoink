@@ -17,9 +17,9 @@ Yoink! separates three roles:
 
 ## What is protected
 
-A **store** is a Kubernetes object that holds data: a PostgreSQL cluster of an operator, a bucket claim, a volume
-claim. Which kinds count as stores is the hosting's choice (the chart's store kinds, see the
-[hosting contract](hosting-contract.md#store-kinds)).
+A **store** is a Kubernetes object that holds data: a database cluster of an operator, a bucket claim, a volume
+claim. Which kinds count as stores is the hosting's choice (its enrollment policies and procedures, see the
+[hosting contract](hosting-contract.md#subject-kinds)).
 
 A **DataSet** registers one store for protection. It names its subject (the store's `apiVersion`, `kind` and `name`),
 its inputs (the store's credentials and other objects a backup reads), its procedure and its tier. Enrollment creates

@@ -116,7 +116,7 @@ func roundTrip(t *testing.T, size int) {
 	}
 	plain := make([]byte, size)
 	_, _ = rand.Read(plain)
-	payload, err := repository.Write(ctx, bytes.NewReader(plain), recipients, upload, 1000, "pg_dump-custom")
+	payload, err := repository.Write(ctx, bytes.NewReader(plain), recipients, upload, 1000, "format-of-an-earlier-engine")
 	if err != nil {
 		t.Fatal(err)
 	}

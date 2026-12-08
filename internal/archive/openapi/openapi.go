@@ -534,7 +534,7 @@ func schema_Yoink_Backup_yoink_internal_archive_RecoveryPointSpec(ref common.Ref
 					},
 					"kind": {
 						SchemaProps: spec.SchemaProps{
-							Description: "Kind is the data set's kind the manifest records (postgres, procedure, …), Tier its tier, Program the yoink version that wrote it and Engine the source's engine and the tool that read it.",
+							Description: "Kind is the kind of point the manifest records (procedure), Tier its tier and Program the yoink version that wrote it.",
 							Type:        []string{"string"},
 							Format:      "",
 						},
@@ -549,20 +549,6 @@ func schema_Yoink_Backup_yoink_internal_archive_RecoveryPointSpec(ref common.Ref
 						SchemaProps: spec.SchemaProps{
 							Type:   []string{"string"},
 							Format: "",
-						},
-					},
-					"engine": {
-						SchemaProps: spec.SchemaProps{
-							Type: []string{"object"},
-							AdditionalProperties: &spec.SchemaOrBool{
-								Allows: true,
-								Schema: &spec.Schema{
-									SchemaProps: spec.SchemaProps{
-										Type:   []string{"string"},
-										Format: "",
-									},
-								},
-							},
 						},
 					},
 					"size": {

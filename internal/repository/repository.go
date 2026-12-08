@@ -147,11 +147,9 @@ type Manifest struct {
 	IntervalSeconds int64
 	Started         time.Time
 	Finished        time.Time
-	Program         string // the yoink version that wrote it
-	// Engine names the source's engine and the tool that read it, so a restore picks a client of a fitting version.
-	Engine     map[string]string
-	Recipients []string // the age recipients (public keys) every part is encrypted to
-	Payload    Payload
+	Program         string   // the yoink version that wrote it
+	Recipients      []string // the age recipients (public keys) every part is encrypted to
+	Payload         Payload
 	// Checks are what the worker verified before it wrote the manifest, as numbers or short words, never data.
 	Checks map[string]string
 	// References are the IDs of the objects a bucket data set's run references (objects/<id>/), which every region
@@ -174,7 +172,6 @@ type manifestJSON struct {
 	Started             time.Time         `json:"started"`
 	Finished            time.Time         `json:"finished"`
 	Program             string            `json:"program"`
-	Engine              map[string]string `json:"engine"`
 	Recipients          []string          `json:"recipients"`
 	Payload             Payload           `json:"payload"`
 	Checks              map[string]string `json:"checks,omitempty"`
@@ -187,7 +184,7 @@ func (m Manifest) MarshalJSON() ([]byte, error) {
 	return json.Marshal(manifestJSON{
 		Format: m.Format, Kind: m.Kind, Cluster: m.DataSet.Cluster, Namespace: m.DataSet.Namespace, DataSet: m.DataSet.Name,
 		Run: m.Run, Tier: m.Tier, IntervalSeconds: m.IntervalSeconds, Started: m.Started, Finished: m.Finished,
-		Program: m.Program, Engine: m.Engine, Recipients: m.Recipients, Payload: m.Payload, Checks: m.Checks,
+		Program: m.Program, Recipients: m.Recipients, Payload: m.Payload, Checks: m.Checks,
 		References: m.References, ReferencePartCounts: m.ReferencePartCounts,
 	})
 }
@@ -202,7 +199,7 @@ func (m *Manifest) UnmarshalJSON(data []byte) error {
 	*m = Manifest{
 		Format: j.Format, Kind: j.Kind, DataSet: DataSet{Cluster: j.Cluster, Namespace: j.Namespace, Name: j.DataSet},
 		Run: j.Run, Tier: j.Tier, IntervalSeconds: j.IntervalSeconds, Started: j.Started, Finished: j.Finished,
-		Program: j.Program, Engine: j.Engine, Recipients: j.Recipients, Payload: j.Payload, Checks: j.Checks,
+		Program: j.Program, Recipients: j.Recipients, Payload: j.Payload, Checks: j.Checks,
 		References: j.References, ReferencePartCounts: j.ReferencePartCounts,
 	}
 	return nil

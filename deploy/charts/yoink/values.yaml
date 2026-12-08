@@ -1,5 +1,5 @@
 # The Yoink! chart: one cluster's backup platform. Everything a hosting must provide is a value here: the cluster's name,
-# the sites and their buckets, the keys as Secrets, the escrow recipient and the store kinds. See docs/hosting-contract.md
+# the sites and their buckets, the keys as Secrets and the escrow recipient. See docs/hosting-contract.md
 # for what each must be, and docs/quickstart.md for a complete example on kind.
 
 # the cluster's name: the first path element of its points in every repository
@@ -44,20 +44,6 @@ keys:
   archive: yoink-archive-key      # the archive API's log bucket
   archiveSeed: yoink-archive-seed # the seed of the archive API's identity
   catalog: yoink-catalog-key      # the archive API's: lists and reads the repositories of every site
-
-# The store kinds the hosting's databases and buckets are (internal/api "Store kinds"): the custom resources an app's
-# operators request their stores as, and the annotations by which the platform asks a database store for a restore copy.
-# The broker and the console read them; there is no default, since every hosting names its own.
-storeKinds: {}
-#  database: {group: stores.example.com, version: v1, resource: postgresqldatabases, kind: PostgreSQLDatabase}
-#  instance: {group: stores.example.com, version: v1, resource: postgresqlinstances, kind: PostgreSQLInstance}
-#  bucket: {group: stores.example.com, version: v1, resource: buckets, kind: Bucket}
-#  annotations:
-#    restoreDatabases: stores.example.com/restore-databases
-#    restoreDatabase: stores.example.com/restore-database
-#    releaseDatabase: stores.example.com/release-database
-#    serveDatabase: stores.example.com/serve-database
-#    database: stores.example.com/database
 
 # The administrator's placement: where copies lie and for how long. Sites are failure domains, each with its stores, one
 # bucket per store class, locked in compliance mode for the class's days; plans list a tier's copies by site and class;
@@ -180,7 +166,7 @@ enrollment:
   enabled: true
   schedule: "*/5 * * * *"
   activeDeadlineSeconds: 240
-  # API group/plural pairs of subject kinds (the store kinds) the enrollment and the restore reviewer list cluster-wide
+  # API group/plural pairs of subject kinds the enrollment and the restore reviewer list cluster-wide
   clusterSubjectReads: []
   #  - {group: stores.example.com, resource: postgresqldatabases}
   resources:
@@ -235,7 +221,7 @@ reader:
 # The web console: each person's own view and actions, with their own token (templates/web.yaml)
 web:
   enabled: true
-  # the console's own namespace, which the chart creates (with a copy of the store kinds), so that the sign-in in front
+  # the console's own namespace, which the chart creates, so that the sign-in in front
   # of it and its ingress need no access to the platform's namespace; empty: the release's
   namespace: ""
   replicas: 2

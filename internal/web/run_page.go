@@ -77,10 +77,6 @@ func (r runView) KindLabel() string {
 		return "Restore test"
 	case r.Mode == api.ModeBeside:
 		return "Separate copy"
-	case r.Mode == api.ModeSwitch:
-		return "Restore and switch"
-	case r.Mode == api.ModeSwitchBack:
-		return "Switch back"
 	}
 	return "Restore"
 }

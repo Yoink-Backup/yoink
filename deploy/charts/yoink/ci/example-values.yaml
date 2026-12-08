@@ -3,16 +3,6 @@ cluster: {name: lab}
 image: {digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111"}
 escrow:
   recipients: [age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p]
-storeKinds:
-  database: {group: stores.example.com, version: v1, resource: postgresqldatabases, kind: PostgreSQLDatabase}
-  instance: {group: stores.example.com, version: v1, resource: postgresqlinstances, kind: PostgreSQLInstance}
-  bucket: {group: stores.example.com, version: v1, resource: buckets, kind: Bucket}
-  annotations:
-    restoreDatabases: stores.example.com/restore-databases
-    restoreDatabase: stores.example.com/restore-database
-    releaseDatabase: stores.example.com/release-database
-    serveDatabase: stores.example.com/serve-database
-    database: stores.example.com/database
 storageCatalog:
   captureSite: site-a
   sites:

@@ -131,28 +131,6 @@ const (
 	RestoreAborted   = "Aborted"
 )
 
-// SwitchSteps are the steps the person's program writes into a Restore's status while it switches the app, in order;
-// StepAbort ends an unfinished Restore. The controller's own steps are the kinds of its jobs (restore, record).
-var SwitchSteps = []string{"pause", "stop", "switch", "start", "healthy", "resume"}
-
-// StepAbort is the step with which the person's program ends an unfinished Restore.
-const StepAbort = "abort"
-
-// RestoreID is a Restore's ID, from its creation in UTC (20261124t170000z): the suffix of its target database.
-func RestoreID(created time.Time) string {
-	return strings.ToLower(created.UTC().Format("20060102T150405Z"))
-}
-
-// TargetName is the database beside database that a restore of ID id restores into: <database>_r<id>, at most 63
-// characters, PostgreSQL's limit.
-func TargetName(database, id string) string {
-	suffix := "_r" + id
-	if len(database)+len(suffix) > 63 {
-		database = database[:63-len(suffix)]
-	}
-	return database + suffix
-}
-
 // Findings is what the age reader found in the cluster's repositories, which it serves to the controller at
 // FindingsPath once it has polled: per data set (namespace/name) and location (the region), the newest complete backup
 // and the objects whose lock is not their repository's, and what the poll could not read, so that an unread lock never
@@ -238,8 +216,6 @@ const (
 	// ModeBeside restores into a new store of the data set's kind beside the live one, as its procedure declares it
 	// (spec.beside), and checks it; the app is not touched, and the new store stays until a person removes it.
 	ModeBeside = "beside"
-	// ModeSwitch restores as beside does and then switches the app to the restored database: the point of no return.
-	ModeSwitch = "switch"
 	// ModeInto restores a final point of the data set, which the coordinator takes first, into another existing, empty
 	// store of the namespace (spec.target), the move of an app's data into a new store of its own; the app is not
 	// touched, and switching it to the new store stays a person's change. Only a person requests it, with a reason.
@@ -252,9 +228,6 @@ const (
 	ModeRecover = "recover"
 	// FinalPointSkip is a recover's spec.finalPoint that takes no final point of the subject.
 	FinalPointSkip = "Skip"
-	// ModeSwitchBack switches an app that serves a copy (From) back to its declared database with a switch's steps,
-	// losing what the app wrote since the switch; it restores nothing, and its record names the copy it left.
-	ModeSwitchBack = "switch-back"
 )
 
 // RecordJob is the annotation (Key under the Restore's own group) that names, on a switch's Restore, the Job that writes
@@ -283,7 +256,7 @@ type RestoreSpec struct {
 		ID string `json:"id"`
 	} `json:"recoveryPointRef,omitempty"`
 	DataSet string       `json:"dataSet"` // a data set of the Restore's namespace
-	Kind    string       `json:"kind"`    // the data set's kind (postgres, …): whose store's update right lets a person restore it
+	Kind    string       `json:"kind"`    // the earlier engine's data set kind, kept on its retained Restores only
 	Mode    string       `json:"mode"`
 	At      *metav1.Time `json:"at,omitempty"`   // the newest backup that began at or before it is restored; none: the newest
 	From    string       `json:"from,omitempty"` // a switch-back's: the copy the store serves, which it leaves

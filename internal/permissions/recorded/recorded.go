@@ -91,7 +91,7 @@ func (r *Recorder) String() string {
 }
 
 // granted reports whether the roles grant one request: each of For's roles, or one of Account's where it is bound.
-// storeGroups stand for a deployment's store kinds, whose verbs a role's subjects name.
+// storeGroups stand for a deployment's subject kinds, whose verbs a role's subjects name.
 func (r *Recorder) granted(roles map[string]permissions.Section, q request, storeGroups []string) (bool, string) {
 	grants := func(role string, own bool) (bool, string) {
 		declared, ok := roles[role]
@@ -197,7 +197,7 @@ func (r *Recorder) Metadata(client metadata.Interface) metadata.Interface {
 }
 
 // Main runs a package's tests and then fails it when any recorded request is one its role does not grant. storeGroups
-// are the API groups of the tests' subject and input kinds, which stand for a deployment's store kinds: a request on
+// are the API groups of the tests' subject and input kinds, which stand for a deployment's subject kinds: a request on
 // them needs a verb of the role's subjects.
 func Main(m *testing.M, storeGroups ...string) {
 	code := m.Run()

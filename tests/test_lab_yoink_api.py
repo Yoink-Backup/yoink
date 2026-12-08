@@ -183,7 +183,7 @@ def point_objects(namespace: str, data_set: str, run: str, uid: str) -> dict[str
                 "apiVersion": "backup.yoink-backup.org/v1alpha2",
                 "kind": "DataSet",
                 "metadata": {"namespace": namespace, "name": data_set, "uid": uid},
-                "spec": {"subjectRef": {"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster", "name": data_set}},
+                "spec": {"subjectRef": {"apiVersion": "stores.example.com/v1", "kind": "Store", "name": data_set}},
             },
             "procedure": None,
             "targetProfile": None,
@@ -205,7 +205,6 @@ def point_objects(namespace: str, data_set: str, run: str, uid: str) -> dict[str
             "started": started,
             "finished": started,
             "program": "lab",
-            "engine": {},
             "recipients": ["age1lab"],
             "payload": {
                 "format": "yoink-point-tar",
@@ -271,7 +270,7 @@ def test_a_person_lists_a_namespaces_recovery_points_from_both_repositories() ->
     orders = points["orders.20261127t040000z"]["spec"]
     assert orders["dataSet"]["exists"] is True, orders
     assert orders["registration"]["dataSetUID"] == "uid-orders", orders
-    assert orders["registration"]["subject"] == {"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster", "name": "orders"}
+    assert orders["registration"]["subject"] == {"apiVersion": "stores.example.com/v1", "kind": "Store", "name": "orders"}
     assert orders["id"] == "sha256:" + hashlib.sha256(copied[next(k for k in copied if k.endswith("manifest.json"))]).hexdigest()
     assert orders["madeBy"] == {"kind": "Backup", "name": "orders-x7"}, orders
     assert [(c["site"], c["state"]) for c in orders["copies"]] == [("region-a", "Visible"), ("region-b", "Visible")], orders

@@ -852,3 +852,17 @@ func TestTheCoordinatorGetsTheReadinessRefsKindsOnly(t *testing.T) {
 		t.Fatalf("the readiness reads: %v", got)
 	}
 }
+
+// TestTheChartKnowsNoKindOfStore: the chart takes no store kinds and passes none to a component; which kinds hold data
+// is the procedures' and the enrollment policies' to say, the same way for every kind.
+func TestTheChartKnowsNoKindOfStore(t *testing.T) {
+	for _, o := range render(t) {
+		raw, err := json.Marshal(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if text := strings.ToLower(string(raw)); strings.Contains(text, "store-kinds") || strings.Contains(text, "store_kinds") {
+			t.Errorf("%v %v carries store kinds", o["kind"], dig(o, "metadata", "name"))
+		}
+	}
+}

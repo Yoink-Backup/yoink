@@ -93,8 +93,8 @@ func Points(t *testing.T) (*archive.Points, *s3test.Server, DataSets) {
 // Point is a point to write into a repository as a seal writes it.
 type Point struct {
 	Namespace, DataSet, Run string
-	// Kind is the manifest's kind; a procedure point also has its catalog (for DataSetUID and its subject, a
-	// postgres-operator Cluster named after the data set) and its file list (Files), and records its Backup.
+	// Kind is the manifest's kind; a procedure point also has its catalog (for DataSetUID and its subject, a store
+	// named after the data set) and its file list (Files), and records its Backup.
 	Kind       string
 	DataSetUID string
 	Backup     string
@@ -115,7 +115,7 @@ func Seed(t *testing.T, srv *s3test.Server, bucket string, p Point) string {
 	part := []byte("sealed part of " + p.DataSet)
 	m := repository.Manifest{
 		Format: repository.Format, Kind: p.Kind, DataSet: d, Run: p.Run, Tier: "T1", Started: started,
-		Finished: started.Add(90 * time.Second), Program: "v0.24.0", Engine: map[string]string{"server": "17"},
+		Finished: started.Add(90 * time.Second), Program: "v0.24.0",
 		Recipients: []string{"age1lab"},
 		Payload: repository.Payload{Format: repository.PointArchive, Size: 4096, SHA256: base64.StdEncoding.EncodeToString(make([]byte, 32)),
 			Parts: []repository.Part{{Name: repository.PartName(0), Size: int64(len(part)), SHA256: store.Checksum(part)}}},
@@ -129,7 +129,7 @@ func Seed(t *testing.T, srv *s3test.Server, bucket string, p Point) string {
 	srv.Store(bucket, dir+repository.PartName(0), part, at, nil)
 	if p.Kind == "procedure" {
 		ds := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{
-			"subjectRef": map[string]any{"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster", "name": p.DataSet}}}}
+			"subjectRef": map[string]any{"apiVersion": "stores.example.com/v1", "kind": "Store", "name": p.DataSet}}}}
 		ds.SetAPIVersion(api.Group + "/" + api.Version)
 		ds.SetKind("DataSet")
 		ds.SetNamespace(p.Namespace)

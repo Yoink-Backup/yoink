@@ -5,17 +5,6 @@ cluster: {name: lab}
 image: {digest: "sha256:<digest of ghcr.io/yoink-backup/yoink:main-<commit>>"}
 escrow:
   recipients: [age1<your public key>]
-# the kind your lab's PostgreSQL operator provisions databases as (docs/hosting-contract.md "Store kinds")
-storeKinds:
-  database: {group: stores.example.com, version: v1, resource: postgresqldatabases, kind: PostgreSQLDatabase}
-  instance: {group: stores.example.com, version: v1, resource: postgresqlinstances, kind: PostgreSQLInstance}
-  bucket: {group: stores.example.com, version: v1, resource: buckets, kind: Bucket}
-  annotations:
-    restoreDatabases: stores.example.com/restore-databases
-    restoreDatabase: stores.example.com/restore-database
-    releaseDatabase: stores.example.com/release-database
-    serveDatabase: stores.example.com/serve-database
-    database: stores.example.com/database
 storageCatalog:
   pathStyle: true
   captureSite: site-a

@@ -225,7 +225,7 @@ func TestOneTiersCopiesLieOnThreeBackends(t *testing.T) {
 		return nil
 	}
 	plain := bytes.Repeat([]byte("orders of the shop "), 200_000) // several parts
-	payload, err := repository.Write(ctx, bytes.NewReader(plain), recipients, upload, 1<<20, "pg_dump-custom")
+	payload, err := repository.Write(ctx, bytes.NewReader(plain), recipients, upload, 1<<20, "format-of-an-earlier-engine")
 	if err != nil {
 		t.Fatal(err)
 	}

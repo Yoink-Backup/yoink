@@ -2851,29 +2851,6 @@ spec:
                   type: object
                 maxProperties: 64
                 type: object
-              captureMetadata:
-                additionalProperties:
-                  properties:
-                    exportRef:
-                      maxLength: 253
-                      minLength: 1
-                      type: string
-                    field:
-                      maxLength: 128
-                      minLength: 1
-                      type: string
-                    from:
-                      maxLength: 128
-                      minLength: 1
-                      type: string
-                  required:
-                  - from
-                  type: object
-                  x-kubernetes-validations:
-                  - message: Choose one metadata field or export.
-                    rule: has(self.field) != has(self.exportRef)
-                maxProperties: 64
-                type: object
               chain:
                 description: |-
                   Makes each point a delta that continues the one before it, such as the objects an append-only store added

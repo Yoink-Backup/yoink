@@ -1,0 +1,1 @@
+- The console names every data set by its subject's kind as declared, with no friendlier word for one kind; the chart takes no `storeKinds` any more, procedures no `captureMetadata`, DataSets no `status.store`, and manifests and recovery points no longer record a source engine.

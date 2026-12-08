@@ -30,7 +30,7 @@ func as(c Controller, r *recorded.Recorder) Controller {
 }
 
 // TestMain fails the package on a request a method makes that its roles' declarations
-// (internal/permissions/declared) lack. The tests' store kinds stand for a deployment's.
+// (internal/permissions/declared) lack. The tests' subject kinds stand for a deployment's.
 func TestMain(m *testing.M) {
 	recorded.Main(m, "test.example", "platform.example", "example.org")
 }

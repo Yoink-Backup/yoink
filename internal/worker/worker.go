@@ -1,5 +1,5 @@
-// Package worker is what the coordinator's seal, fetch and materialize Jobs run in the data's namespace, and the
-// tofu-state procedure's steps: the worker holds no provider key and no secret of its own. A seal asks the broker, with
+// Package worker is what the coordinator's seal, fetch and materialize Jobs run in the data's namespace: the worker
+// holds no provider key and no secret of its own. A seal asks the broker, with
 // its projected ServiceAccount token, for the run's recipients and for one presigned request per object, encrypts the
 // captured point before it leaves the namespace, uploads it in parts to the in-region repository and writes the
 // manifest last. A fetch asks the broker for the point an open Restore names and decrypts it onto the run volume.

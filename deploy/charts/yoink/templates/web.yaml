@@ -88,7 +88,6 @@ spec:
     metadata:
       annotations:
         checksum/right-holders: {{ .rightHolders | toJson | sha256sum | trunc 16 }}
-        checksum/store-kinds: {{ include "yoink.storeKindsJson" $ | sha256sum | trunc 16 }}
         {{- if $fleet }}
         checksum/fleet: {{ $inventory | toJson | sha256sum | trunc 16 }}
         {{- end }}
@@ -118,18 +117,14 @@ spec:
           readinessProbe: {tcpSocket: {port: http}}
           resources: {{- toYaml .resources | nindent 12 }}
           securityContext: {{- include "yoink.containerSecurity" $ | nindent 12 }}
-          env: {{- include "yoink.storeKindsEnv" $ | nindent 12 }}
           volumeMounts:
             - {name: right-holders, mountPath: /etc/yoink-rights, readOnly: true}
-            # the store kinds at /etc/yoink-store-kinds, beside the fleet's /etc/yoink, never inside a read-only mount
-            {{- include "yoink.storeKindsMount" $ | nindent 12 }}
             {{- if $fleet }}
             - {name: fleet, mountPath: /etc/yoink, readOnly: true}
             {{- else }}
             - {name: kube-ca, mountPath: /etc/yoink/kubernetes, readOnly: true}
             {{- end }}
       volumes:
-        {{- include "yoink.storeKindsVolume" $ | nindent 8 }}
         - {name: right-holders, configMap: {name: backup-web-right-holders}}
         {{- if $fleet }}
         - {name: fleet, configMap: {name: yoink-fleet}}

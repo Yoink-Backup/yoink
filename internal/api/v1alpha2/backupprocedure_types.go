@@ -122,9 +122,6 @@ type BackupProcedureSpec struct {
 	// repository ends where it starts, so a gap or an overlap in the chain is never silent.
 	// +optional
 	Chain *BackupProcedureChain `json:"chain,omitempty"`
-	// +kubebuilder:validation:MaxProperties=64
-	// +optional
-	CaptureMetadata map[string]BackupProcedureCaptureMetadataValue `json:"captureMetadata,omitempty"`
 	// How the list action's output maps to external points, for a procedure of External points: where each of a
 	// point's fields stands in the tool's own JSON. No script lies between the tool and the platform.
 	// +optional
@@ -1414,24 +1411,6 @@ type BackupProcedureCaptureBindingsValue struct {
 	// +kubebuilder:validation:MaxLength=253
 	// +required
 	GrantRef string `json:"grantRef,omitempty"`
-}
-
-// ---
-// BackupProcedureCaptureMetadataValue is a part of the BackupProcedure schema.
-// +kubebuilder:validation:XValidation:rule=`has(self.field) != has(self.exportRef)`,message=`Choose one metadata field or export.`
-type BackupProcedureCaptureMetadataValue struct {
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=253
-	// +optional
-	ExportRef string `json:"exportRef,omitempty"`
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=128
-	// +optional
-	Field string `json:"field,omitempty"`
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=128
-	// +required
-	From string `json:"from,omitempty"`
 }
 
 // ---

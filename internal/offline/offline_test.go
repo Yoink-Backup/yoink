@@ -61,7 +61,7 @@ func setupFormat(t *testing.T, format string) *fixture {
 				t.Fatal(err)
 			}
 			m := &repository.Manifest{Kind: "postgres", DataSet: ds, Run: run, Tier: "T2", Recipients: []string{escrow.Recipient().String()},
-				Payload: payload, Engine: map[string]string{"server": "17.6"}}
+				Payload: payload}
 			if err := repository.Commit(ctx, m, upload); err != nil {
 				t.Fatal(err)
 			}
@@ -318,7 +318,7 @@ func withStores(args []string) []string {
 // The earlier engine's payload formats are retired with it: a point of one is refused, read or verified, and nothing
 // is written.
 func TestTheEarlierEnginesFormatsAreRefused(t *testing.T) {
-	for _, format := range []string{"pg_dump-custom", "tar-tofu-state", "artifact-keeper-tar"} {
+	for _, format := range []string{"dump-of-an-earlier-engine", "tar-of-an-earlier-engine"} {
 		for _, mode := range [][]string{{"--to", ""}, {"--verify-only"}} {
 			f := setupFormat(t, format)
 			args := []string{"restore", "web-app/web-app-postgresql", "--bucket", "region-a/repo-region-a"}
