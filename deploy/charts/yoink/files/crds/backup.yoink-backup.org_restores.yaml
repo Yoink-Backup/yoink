@@ -35,9 +35,13 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          One person's request to restore a data set of this namespace, created with their own token so that the
-          cluster's access rules decide and its audit log names them: a drill or a copy beside the live data. Its status
-          shows the restore's steps and its outcome.
+          A request to restore a recovery point of a data set of this namespace, in one mode: drill, into a throwaway target
+          that reaches nothing, which it verifies and removes; beside, into a new copy next to the live data; into, into
+          another existing, empty store of the namespace after a final point of the data set, or with spec.import a point of
+          another cluster's data set into this data set's own store; recover, over the data set's own store after a final
+          point and a drill of the chosen point. The coordinator's scheduler creates the drills of the tier's restore tests;
+          a person creates the others with their own token, so that the cluster's access rules decide and its audit log names
+          them. Its status shows the restore's steps and its outcome.
         properties:
           apiVersion:
             description: |-
@@ -68,22 +72,28 @@ spec:
                   Required on new procedure requests.
                 properties:
                   cluster:
+                    description: The cluster the request was made in.
                     maxLength: 253
                     minLength: 1
                     type: string
                   dataSetGeneration:
+                    description: The DataSet's generation when admission decided.
                     format: int64
                     minimum: 1
                     type: integer
                   dataSetUID:
+                    description: The DataSet's UID.
                     maxLength: 128
                     minLength: 1
                     type: string
                   requestedBy:
+                    description: The person who asked, as the API server authenticated
+                      them.
                     maxLength: 1024
                     minLength: 1
                     type: string
                   requesterUID:
+                    description: Their UID, where the API server names one.
                     maxLength: 256
                     minLength: 1
                     type: string
@@ -93,14 +103,17 @@ spec:
                       of an earlier registration of the same store restores into it again.
                     properties:
                       apiVersion:
+                        description: The store's API version.
                         maxLength: 316
                         minLength: 1
                         type: string
                       kind:
+                        description: The store's kind.
                         maxLength: 63
                         minLength: 1
                         type: string
                       name:
+                        description: The store's name.
                         maxLength: 253
                         minLength: 1
                         type: string
@@ -110,6 +123,7 @@ spec:
                     - name
                     type: object
                   subjectUID:
+                    description: The UID of the store the DataSet protects.
                     maxLength: 128
                     minLength: 1
                     type: string
@@ -121,14 +135,17 @@ spec:
                       targetUID only.
                     properties:
                       apiVersion:
+                        description: The store's API version.
                         maxLength: 316
                         minLength: 1
                         type: string
                       kind:
+                        description: The store's kind.
                         maxLength: 63
                         minLength: 1
                         type: string
                       name:
+                        description: The store's name.
                         maxLength: 253
                         minLength: 1
                         type: string
@@ -138,6 +155,7 @@ spec:
                     - name
                     type: object
                   targetUID:
+                    description: 'An into''s: the UID of its target store.'
                     maxLength: 128
                     minLength: 1
                     type: string
@@ -176,8 +194,11 @@ spec:
                 pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                 type: string
               dataSetRef:
+                description: The DataSet of this namespace whose point the Restore
+                  restores.
                 properties:
                   name:
+                    description: The DataSet's name.
                     maxLength: 253
                     minLength: 1
                     pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
@@ -213,6 +234,7 @@ spec:
                     pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                     type: string
                   name:
+                    description: The ClusterBackupImport's name.
                     maxLength: 253
                     pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                     type: string
@@ -251,8 +273,11 @@ spec:
                 maxLength: 1024
                 type: string
               recoveryPointRef:
+                description: The point to restore (drill, beside, recover, and into
+                  without an import).
                 properties:
                   id:
+                    description: The point's ID, sha256:<its manifest's SHA-256>.
                     maxLength: 256
                     minLength: 1
                     pattern: ^[^[:space:][:cntrl:]]+$
@@ -266,6 +291,7 @@ spec:
                   point it takes over, which only the coordinator records.
                 properties:
                   generation:
+                    description: Its generation that replaces.
                     format: int64
                     minimum: 1
                     type: integer
@@ -277,15 +303,21 @@ spec:
                     - ClusterBackupRuntime
                     type: string
                   name:
+                    description: The declaration's name.
                     maxLength: 253
                     type: string
                   namespace:
+                    description: A namespaced declaration's namespace.
                     maxLength: 63
                     type: string
                   replaced:
+                    description: 'What it replaces: generation <n> of a procedure,
+                      or a runtime''s image digest.'
                     maxLength: 128
                     type: string
                   which:
+                    description: Whether the point is the oldest or the newest retained
+                      one of what is replaced.
                     enum:
                     - oldest
                     - newest
@@ -311,20 +343,26 @@ spec:
                   and the points it selects.
                 properties:
                   every:
+                    description: The rule's cadence as the tier names it.
                     maxLength: 16
                     minLength: 2
                     type: string
                   rule:
+                    description: The rule's number in the tier's restoreTests, from
+                      1.
                     minimum: 1
                     type: integer
                   select:
+                    description: 'Which point the rule selected: latest or oldest.'
                     maxLength: 32
                     minLength: 1
                     type: string
                   slot:
+                    description: The slot's start.
                     format: date-time
                     type: string
                   tier:
+                    description: The tier.
                     maxLength: 253
                     minLength: 1
                     type: string
@@ -342,9 +380,11 @@ spec:
                   authenticated them; admission stamps it and refuses another.
                 properties:
                   reason:
+                    description: Why the person stopped the run, in their words.
                     maxLength: 1024
                     type: string
                   requestedBy:
+                    description: The person who stopped it.
                     maxLength: 256
                     minLength: 1
                     type: string
@@ -357,14 +397,17 @@ spec:
                   targetUID only.
                 properties:
                   apiVersion:
+                    description: The store's API version.
                     maxLength: 316
                     minLength: 1
                     type: string
                   kind:
+                    description: The store's kind.
                     maxLength: 63
                     minLength: 1
                     type: string
                   name:
+                    description: The store's name.
                     maxLength: 253
                     minLength: 1
                     type: string
@@ -453,6 +496,9 @@ spec:
                 maxProperties: 64
                 type: object
               conditions:
+                description: |-
+                  Succeeded: True once the restore is verified (reason Verified, or RestoredNothing when it restored nothing),
+                  False naming why it failed.
                 items:
                   properties:
                     lastTransitionTime:
@@ -462,6 +508,7 @@ spec:
                       maxLength: 32768
                       type: string
                     observedGeneration:
+                      description: The generation the status is of.
                       format: int64
                       minimum: 0
                       type: integer
@@ -516,15 +563,18 @@ spec:
                         format: date-time
                         type: string
                       id:
+                        description: The copy's ID at the points' maker.
                         maxLength: 1024
                         type: string
                       name:
+                        description: The copy's name.
                         maxLength: 253
                         type: string
                       outputs:
                         additionalProperties:
                           maxLength: 8192
                           type: string
+                        description: The steps' string outputs of the copy.
                         maxProperties: 16
                         type: object
                       privateSince:
@@ -588,6 +638,7 @@ spec:
                       where the procedure's externalPoints.copies says how it shows copies.
                     type: integer
                   findTried:
+                    description: When the newest search started.
                     format: date-time
                     type: string
                   isolation:
@@ -600,12 +651,15 @@ spec:
                       Restore held it.
                     properties:
                       created:
+                        description: When the maker made the point.
                         format: date-time
                         type: string
                       id:
+                        description: The point's ID at its maker.
                         maxLength: 256
                         type: string
                       location:
+                        description: Where the point lies, such as its region.
                         maxLength: 253
                         type: string
                     required:
@@ -651,18 +705,25 @@ spec:
                   fails the Restore as TargetNotIsolated. Names and addresses, never tool output.
                 properties:
                   checkedAt:
+                    description: When the check ran.
                     format: date-time
                     type: string
                   checks:
+                    description: Each probe of each service.
                     items:
                       properties:
                         address:
+                          description: The address probed.
                           maxLength: 300
                           type: string
                         name:
+                          description: 'The check: dns-udp, dns-tcp, api-server, an
+                            endpoint named in the isolation probes, or service-account-token.'
                           maxLength: 63
                           type: string
                         result:
+                          description: unreachable or absent passes; reached, present
+                            or error fails.
                           enum:
                           - unreachable
                           - reached
@@ -671,6 +732,7 @@ spec:
                           - present
                           type: string
                         service:
+                          description: The target service the probe ran in.
                           maxLength: 63
                           type: string
                       required:
@@ -681,9 +743,11 @@ spec:
                     maxItems: 256
                     type: array
                   message:
+                    description: What reached what, when the target is not isolated.
                     maxLength: 4096
                     type: string
                   result:
+                    description: Isolated, or NotIsolated.
                     enum:
                     - Isolated
                     - NotIsolated
@@ -699,6 +763,7 @@ spec:
                     Restore did with its object set.
                   properties:
                     artifact:
+                      description: The point's object-set artifact.
                       maxLength: 128
                       type: string
                     bytesPerSecond:
@@ -732,6 +797,7 @@ spec:
                       maxLength: 63
                       type: string
                     verifiedBytes:
+                      description: Their bytes.
                       format: int64
                       type: integer
                     verifiedObjects:
@@ -745,6 +811,7 @@ spec:
                       maxLength: 32
                       type: string
                     writtenBytes:
+                      description: Their bytes.
                       format: int64
                       type: integer
                     writtenObjects:
@@ -762,6 +829,7 @@ spec:
                 - step
                 x-kubernetes-list-type: map
               observedGeneration:
+                description: The Restore's generation the status is of.
                 format: int64
                 type: integer
               overwrites:
@@ -771,6 +839,7 @@ spec:
                 maxLength: 2304
                 type: string
               phase:
+                description: Running, then Succeeded, Failed or Stopped.
                 type: string
               pointDataSetUID:
                 description: the registration (DataSet UID) the restored point came
@@ -786,18 +855,23 @@ spec:
                     format: int64
                     type: integer
                   reason:
+                    description: Why it replaces the frozen one, as its replaces entry
+                      says.
                     maxLength: 1024
                     type: string
                   replaces:
                     description: the frozen generation it replaced
                     properties:
                       digest:
+                        description: The SHA-256 of its spec.
                         maxLength: 71
                         type: string
                       generation:
+                        description: Its generation.
                         format: int64
                         type: integer
                       uid:
+                        description: Its UID.
                         maxLength: 128
                         type: string
                     type: object
@@ -828,30 +902,41 @@ spec:
                       items:
                         properties:
                           container:
+                            description: The container that ended the attempt.
                             maxLength: 63
                             type: string
                           exitCode:
+                            description: Its exit code.
                             format: int32
                             type: integer
                           finishedAt:
+                            description: When it ended.
                             format: date-time
                             type: string
                           message:
+                            description: The container's or the Pod's message.
                             maxLength: 4096
                             type: string
                           node:
+                            description: The node the Pod ran on.
                             maxLength: 253
                             type: string
                           pod:
+                            description: The Pod.
                             maxLength: 253
                             type: string
                           reason:
+                            description: |-
+                              The container's reason (OOMKilled), the reason it waits (ImagePullBackOff) or the Pod's (Evicted,
+                              DeadlineExceeded).
                             maxLength: 1024
                             type: string
                           signal:
+                            description: The signal that ended the container.
                             format: int32
                             type: integer
                           startedAt:
+                            description: When the Pod started.
                             format: date-time
                             type: string
                         required:
@@ -860,12 +945,15 @@ spec:
                       maxItems: 16
                       type: array
                     finished:
+                      description: When the step ended.
                       format: date-time
                       type: string
                     message:
+                      description: The platform's words on how the step ended.
                       maxLength: 1024
                       type: string
                     name:
+                      description: The step, such as restore-1 or verify-2.
                       maxLength: 63
                       type: string
                     procedure:
@@ -878,23 +966,29 @@ spec:
                           format: int64
                           type: integer
                         reason:
+                          description: Why it replaces the frozen one, as its replaces
+                            entry says.
                           maxLength: 1024
                           type: string
                         replaces:
                           description: the frozen generation it replaced
                           properties:
                             digest:
+                              description: The SHA-256 of its spec.
                               maxLength: 71
                               type: string
                             generation:
+                              description: Its generation.
                               format: int64
                               type: integer
                             uid:
+                              description: Its UID.
                               maxLength: 128
                               type: string
                           type: object
                       type: object
                     reason:
+                      description: The failure class of a failed step.
                       maxLength: 64
                       pattern: ^[A-Z][A-Za-z]*$
                       type: string
@@ -903,12 +997,15 @@ spec:
                         frozen one, which its runtime declares replaced
                       properties:
                         digest:
+                          description: The image's digest that ran.
                           maxLength: 71
                           type: string
                         reason:
+                          description: Why it replaces the frozen one.
                           maxLength: 1024
                           type: string
                         replaces:
+                          description: The frozen image's digest it replaced.
                           maxLength: 71
                           type: string
                         replacesSpec:
@@ -924,9 +1021,11 @@ spec:
                           type: string
                       type: object
                     started:
+                      description: When the step started.
                       format: date-time
                       type: string
                     state:
+                      description: Running, or how the step ended.
                       enum:
                       - Running
                       - Succeeded
@@ -947,18 +1046,22 @@ spec:
                   so a person finds it whether the restore succeeded or failed. The coordinator never deletes it.
                 properties:
                   apiVersion:
+                    description: The store's API version.
                     maxLength: 316
                     minLength: 1
                     type: string
                   kind:
+                    description: The store's kind.
                     maxLength: 63
                     minLength: 1
                     type: string
                   name:
+                    description: The store's name.
                     maxLength: 253
                     minLength: 1
                     type: string
                   uid:
+                    description: The store's UID.
                     maxLength: 128
                     type: string
                 required:

@@ -51,7 +51,10 @@ offline, with nothing but the backups' buckets, a provider key and the escrowed 
 the backup platform's own, in a cluster:
 ` + serve.Usage + `
 
-  version      print the version, the system and the newest backup format it reads
+` + programUsage
+
+// programUsage is the usage of the commands about the program itself.
+const programUsage = `  version      print the version, the system and the newest backup format it reads
   crds         print the CustomResourceDefinitions this build was generated with, one YAML document each
   permissions  print the Kubernetes API requests of each component, as RBAC rules by role, with this version
   check-deployment --image <ref> [<file>]   check a deployment's rendered manifests (a file, or standard input)

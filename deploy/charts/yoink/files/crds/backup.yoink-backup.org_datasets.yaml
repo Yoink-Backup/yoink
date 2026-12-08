@@ -16,11 +16,8 @@ spec:
   scope: Namespaced
   versions:
   - additionalPrinterColumns:
-    - jsonPath: .status.tier
+    - jsonPath: .status.enrollment.tier
       name: Tier
-      type: string
-    - jsonPath: .status.interval
-      name: Interval
       type: string
     - jsonPath: .status.conditions[?(@.type=="Ready")].status
       name: Ready
@@ -44,9 +41,9 @@ spec:
     schema:
       openAPIV3Schema:
         description: |-
-          One data set of the backup platform, named after its store: the overrides of its tier's defaults, which the
-          consumer's chart renders, and the status the controller writes (its schedules, its last backup and restore
-          test).
+          One data set of the backup platform: a subject the enrollment controller enrolled through a BackupEnrollmentPolicy
+          (or one an operator registers), the procedure that backs it up, the overrides of its tier's defaults, and the status
+          the platform writes (its enrollment, schedules, last backup and restore test).
         properties:
           apiVersion:
             description: |-
@@ -73,11 +70,13 @@ spec:
                   when unset.
                 properties:
                   algorithm:
+                    description: none, or zstd.
                     enum:
                     - none
                     - zstd
                     type: string
                   level:
+                    description: zstd's level, 1 to 22; 3 when unset. none takes none.
                     format: int32
                     maximum: 22
                     minimum: 1
@@ -108,6 +107,9 @@ spec:
                   - kind
                   - name
                   type: object
+                description: |-
+                  Further objects of the namespace that the procedure's steps bind besides the subject (captureBindings from
+                  inputs.<name>), by the procedure's input names.
                 maxProperties: 64
                 type: object
               interval:
@@ -209,6 +211,9 @@ spec:
                 type: array
                 x-kubernetes-list-type: atomic
               restoreTest:
+                description: |-
+                  How often the restore is tested and the tables a restored copy must hold rows in; a DataSet with a subject takes
+                  both from its tier and procedure instead.
                 properties:
                   interval:
                     description: How often the restore is tested, daily or weekly;
@@ -345,6 +350,8 @@ spec:
                 type: array
                 x-kubernetes-list-type: atomic
               subjectRef:
+                description: The object the data set backs up, of a kind the procedure's
+                  subjectTypes names, in the DataSet's namespace.
                 properties:
                   apiVersion:
                     maxLength: 253
@@ -386,6 +393,7 @@ spec:
           status:
             properties:
               conditions:
+                description: The data set's conditions, Ready among them.
                 items:
                   properties:
                     lastTransitionTime:
@@ -395,6 +403,7 @@ spec:
                       maxLength: 32768
                       type: string
                     observedGeneration:
+                      description: The generation the status is of.
                       format: int64
                       minimum: 0
                       type: integer
@@ -426,13 +435,17 @@ spec:
                   Execution checks the current policy and grants.
                 properties:
                   bindingRef:
+                    description: The binding the policy's subject entry names.
                     maxLength: 253
                     minLength: 1
                     type: string
                   observedGeneration:
+                    description: The generation the status is of.
                     format: int64
                     type: integer
                   policy:
+                    description: The BackupEnrollmentPolicy that registered the data
+                      set.
                     maxLength: 253
                     minLength: 1
                     type: string
@@ -441,10 +454,12 @@ spec:
                     minLength: 1
                     type: string
                   subjectUID:
+                    description: The UID of the subject as the enrollment found it.
                     maxLength: 128
                     minLength: 1
                     type: string
                   tier:
+                    description: The tier the policy or an annotation assigned.
                     maxLength: 253
                     minLength: 1
                     type: string
@@ -541,6 +556,7 @@ spec:
                           format: date-time
                           type: string
                         observedID:
+                          description: The copy's ID in that listing.
                           maxLength: 1024
                           type: string
                         publicSince:
@@ -621,10 +637,6 @@ spec:
                     minimum: 0
                     type: integer
                 type: object
-              interval:
-                type: string
-              kind:
-                type: string
               lastBackup:
                 description: The data set's newest backup Job as the controller saw
                   it; never data, keys or tool output.
@@ -633,6 +645,7 @@ spec:
                     description: the step the backup failed at
                     type: string
                   finished:
+                    description: When it ended.
                     format: date-time
                     type: string
                   job:
@@ -651,6 +664,7 @@ spec:
                     format: int64
                     type: integer
                   started:
+                    description: When it started.
                     format: date-time
                     type: string
                 required:
@@ -716,9 +730,13 @@ spec:
                     minLength: 2
                     type: string
                   rule:
+                    description: 'A restore test''s rule: its number in the tier''s
+                      restoreTests, from 1.'
                     minimum: 1
                     type: integer
                   select:
+                    description: 'A restore test''s rule: the points it selects, such
+                      as latest.'
                     maxLength: 32
                     minLength: 1
                     type: string
@@ -744,9 +762,13 @@ spec:
                     minLength: 2
                     type: string
                   rule:
+                    description: 'A restore test''s rule: its number in the tier''s
+                      restoreTests, from 1.'
                     minimum: 1
                     type: integer
                   select:
+                    description: 'A restore test''s rule: the points it selects, such
+                      as latest.'
                     maxLength: 32
                     minLength: 1
                     type: string
@@ -760,6 +782,7 @@ spec:
                 - tier
                 type: object
               observedGeneration:
+                description: The generation the status is of.
                 format: int64
                 type: integer
               refusedBackup:
@@ -774,6 +797,8 @@ spec:
                     maxLength: 1024
                     type: string
                   rule:
+                    description: 'A restore test''s rule: its number in the tier''s
+                      restoreTests, from 1.'
                     minimum: 1
                     type: integer
                   slot:
@@ -795,6 +820,8 @@ spec:
                     maxLength: 1024
                     type: string
                   rule:
+                    description: 'A restore test''s rule: its number in the tier''s
+                      restoreTests, from 1.'
                     minimum: 1
                     type: integer
                   slot:
@@ -893,8 +920,6 @@ spec:
                 maxItems: 12
                 type: array
                 x-kubernetes-list-type: atomic
-              schedule:
-                type: string
               skippedSlot:
                 description: |-
                   A backup slot held up by an unfinished earlier run of the data set (blockedBy, a Backup): the current slot
@@ -937,9 +962,12 @@ spec:
                           - External
                           type: string
                         logicalBytes:
+                          description: The bytes the data set's newest complete point
+                            there captured.
                           format: int64
                           type: integer
                         measured:
+                          description: When the place was listed.
                           format: date-time
                           type: string
                         name:
@@ -947,6 +975,8 @@ spec:
                             maker says they lie.
                           type: string
                         projectedBytes:
+                          description: The stored bytes expected there once as much
+                            expires as is written.
                           format: int64
                           type: integer
                         repository:
@@ -954,6 +984,8 @@ spec:
                             for class External.'
                           type: string
                         storedBytes:
+                          description: The bytes the place holds of the data set,
+                            as stored.
                           format: int64
                           type: integer
                       required:
@@ -1054,8 +1086,6 @@ spec:
                   is not Ready fails as any backup does. Without it only the first slot waits, ending as SubjectNotReady when it
                   passes first.
                 format: date-time
-                type: string
-              tier:
                 type: string
               waitingSlot:
                 description: |-

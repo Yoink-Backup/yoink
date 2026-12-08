@@ -27,6 +27,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/backend"
+	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/retention"
 	"github.com/Yoink-Backup/yoink/internal/store"
 )
@@ -474,6 +475,12 @@ func (p Placement) resolve(name string, plans map[string]map[string]any, retenti
 		}
 		if until.After(anchor.AddDate(0, 0, c.Store.Days)) {
 			return fail("retention strategy %s keeps copy %s longer than store %s locks it (%d days)", retentionRef, c.Name, c.Store.Name, c.Store.Days)
+		}
+		// a point references objects stored up to the reuse window before it, which the objects store must still lock
+		// when the copy's retention ends
+		if objects := c.Site.Objects; until.After(anchor.AddDate(0, 0, objects.Days-repository.ReuseDays)) {
+			return fail("retention strategy %s keeps copy %s longer than objects store %s locks the objects its points reference (%d days, less the reuse window of %d)",
+				retentionRef, c.Name, objects.Name, objects.Days, repository.ReuseDays)
 		}
 	}
 	return plan, nil

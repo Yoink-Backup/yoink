@@ -81,6 +81,7 @@ type StorageQuota struct {
 
 // BackupQuotaStatus is what the coordinator found of the quota.
 type BackupQuotaStatus struct {
+	// The quota's generation the status is of.
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 	// When the sizes the status rests on were measured: the oldest listing among the repositories.
@@ -112,6 +113,7 @@ type BackupQuotaScope struct {
 	// How many data sets count.
 	// +required
 	DataSets int `json:"dataSets"`
+	// Ok, Warning from 80 % of the limit or projected over it, Exceeded at the limit.
 	// +kubebuilder:validation:Enum="Ok";"Warning";"Exceeded"
 	// +required
 	State string `json:"state,omitempty"`

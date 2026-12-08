@@ -32,12 +32,12 @@ BackupQuotaStatus is what the coordinator found of the quota.
 | Field | Type | Description |
 | --- | --- | --- |
 | `status.measured` | string (date-time) | When the sizes the status rests on were measured: the oldest listing among the repositories. |
-| `status.observedGeneration` | integer (int64) |  |
+| `status.observedGeneration` | integer (int64) | The quota's generation the status is of. |
 | `status.scopes` | list of object | The quota's use per scope: the cluster (no namespace), or each namespace it applies to that holds a data set. |
 | `status.scopes[].dataSets` | integer | How many data sets count. Required. |
 | `status.scopes[].namespace` | string | The namespace; unset for the cluster. |
 | `status.scopes[].projectedBytes` | integer (int64) | The stored bytes expected once as much expires as is written. Required. |
 | `status.scopes[].refusing` | boolean | Whether the quota refuses new captures and enrollments in the scope now. |
-| `status.scopes[].state` | string | Required. One of `Ok`, `Warning`, `Exceeded`. |
+| `status.scopes[].state` | string | Ok, Warning from 80 % of the limit or projected over it, Exceeded at the limit. Required. One of `Ok`, `Warning`, `Exceeded`. |
 | `status.scopes[].usedBytes` | integer (int64) | The stored bytes of the scope's data sets. Required. |
 | `status.state` | string | The worst state among the quota's scopes. One of `Ok`, `Warning`, `Exceeded`. |

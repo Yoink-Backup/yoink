@@ -2,8 +2,10 @@ package v1alpha2
 
 import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-// ---
-// ClusterBackupGrant is a part of the ClusterBackupGrant schema.
+// An administrator's rule for the credentials a procedure's step gets of its subject: per subject kind, which Secret
+// of the DataSet's namespace holds the credential and which of its keys the step receives, and which files, tokens or
+// volume snapshot it gets besides. A procedure's binding names a grant (grantRef); neither the procedure nor the app
+// operator names a Secret.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Cluster,path=clusterbackupgrants,singular=clusterbackupgrant
@@ -34,9 +36,11 @@ type ClusterBackupGrantList struct {
 // +kubebuilder:validation:XValidation:rule=`self.subjects.all(s, !has(s.files) || s.files.all(g, s.files[g].all(f, has(f.secret) != has(f.configMap))))`,message=`A file source is one Secret or one ConfigMap.`
 // +kubebuilder:validation:XValidation:rule=`self.subjects.all(s, !has(s.apiServerToken) || (s.apiVersion == 'v1' && s.kind == 'ServiceAccount'))`,message=`An API server token is granted for a ServiceAccount alone.`
 type ClusterBackupGrantSpec struct {
+	// What the grant gives, for people.
 	// +kubebuilder:validation:MaxLength=1024
 	// +optional
 	Description string `json:"description,omitempty"`
+	// One rule per subject kind (apiVersion and kind).
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +listType=map
@@ -56,6 +60,7 @@ type ClusterBackupGrantSubject struct {
 	// the keys token and ca.crt.
 	// +optional
 	APIServerToken *ClusterBackupGrantSubjectAPIServerToken `json:"apiServerToken,omitempty"`
+	// The subject kind's API version.
 	// +kubebuilder:validation:Pattern=`^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?v[0-9]+((alpha|beta)[0-9]+)?$`
 	// +kubebuilder:validation:MaxLength=253
 	// +required
@@ -64,11 +69,13 @@ type ClusterBackupGrantSubject struct {
 	// +kubebuilder:validation:MaxProperties=8
 	// +optional
 	Files map[string]GrantFiles `json:"files,omitempty"`
+	// The keys of the granted Secret the step receives; required with secret.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=32
 	// +listType=set
 	// +optional
 	Keys []KeyName `json:"keys,omitempty"`
+	// The subject's kind.
 	// +kubebuilder:validation:Pattern=`^[A-Z][A-Za-z0-9]*$`
 	// +kubebuilder:validation:MaxLength=128
 	// +required
@@ -89,15 +96,18 @@ type ClusterBackupGrantSubject struct {
 // ---
 // GrantFile is a part of the ClusterBackupGrant schema.
 type GrantFile struct {
+	// The ConfigMap the files come from; one of secret and configMap.
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`
 	// +kubebuilder:validation:MaxLength=253
 	// +optional
 	ConfigMap string `json:"configMap,omitempty"`
+	// The keys that become files, each at its path.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=64
 	// +listType=atomic
 	// +required
 	Items []GrantFileItem `json:"items,omitempty"`
+	// The Secret the files come from; one of secret and configMap.
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`
 	// +kubebuilder:validation:MaxLength=253
 	// +optional
@@ -107,6 +117,7 @@ type GrantFile struct {
 // ---
 // GrantFileItem is a part of the ClusterBackupGrant schema.
 type GrantFileItem struct {
+	// The Secret's or ConfigMap's key.
 	// +kubebuilder:validation:Pattern=`^[-._a-zA-Z0-9]+$`
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
@@ -117,6 +128,7 @@ type GrantFileItem struct {
 	// +kubebuilder:validation:Maximum=365
 	// +optional
 	Mode int `json:"mode,omitempty"`
+	// The file's relative path in its group, unique in it.
 	// +kubebuilder:validation:Pattern=`^(\.[-_a-zA-Z0-9][-._a-zA-Z0-9]*|\.\.[-._a-zA-Z0-9]+|[-_a-zA-Z0-9][-._a-zA-Z0-9]*)(/(\.[-_a-zA-Z0-9][-._a-zA-Z0-9]*|\.\.[-._a-zA-Z0-9]+|[-_a-zA-Z0-9][-._a-zA-Z0-9]*))*$`
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=512
@@ -140,10 +152,12 @@ type KeyName string
 
 // The Secret in the DataSet's namespace: the string field nameFrom of the subject, followed by suffix.
 type ClusterBackupGrantSubjectSecret struct {
+	// The subject's string field, a dotted path such as spec.credentialsSecret, whose value starts the Secret's name.
 	// +kubebuilder:validation:Pattern=`^[A-Za-z][A-Za-z0-9]*(\.[A-Za-z][A-Za-z0-9]*)*$`
 	// +kubebuilder:validation:MaxLength=256
 	// +required
 	NameFrom string `json:"nameFrom,omitempty"`
+	// What follows the field's value in the Secret's name.
 	// +kubebuilder:validation:Pattern=`^[-.a-z0-9]+$`
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=63
@@ -154,10 +168,12 @@ type ClusterBackupGrantSubjectSecret struct {
 // A projected token of the step's own account for this audience alone, which a store's own authentication
 // reviews; the coordinator refuses the API server's audiences.
 type ClusterBackupGrantSubjectServiceAccountToken struct {
+	// The token's only audience.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required
 	Audience string `json:"audience,omitempty"`
+	// How long the token lives: 600 to 3600 seconds.
 	// +kubebuilder:validation:Minimum=600
 	// +kubebuilder:validation:Maximum=3600
 	// +kubebuilder:default=600
@@ -178,8 +194,10 @@ type ClusterBackupGrantSubjectAPIServerToken struct {
 // A frozen, read-only copy of the subject's claim prefix + <claim.nameFrom> + suffix, taken as a VolumeSnapshot
 // of snapshotClassName when the step is prepared and restored into a claim of its own.
 type ClusterBackupGrantSubjectVolumeSnapshot struct {
+	// The subject's claim, by name.
 	// +required
 	Claim ClusterBackupGrantSubjectVolumeSnapshotClaim `json:"claim"`
+	// The VolumeSnapshotClass of the snapshot.
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`
 	// +kubebuilder:validation:MaxLength=253
 	// +required
@@ -189,15 +207,18 @@ type ClusterBackupGrantSubjectVolumeSnapshot struct {
 // ---
 // ClusterBackupGrantSubjectVolumeSnapshotClaim is a part of the ClusterBackupGrant schema.
 type ClusterBackupGrantSubjectVolumeSnapshotClaim struct {
+	// The subject's string field, a dotted path, whose value is the middle of the claim's name.
 	// +kubebuilder:validation:Pattern=`^[A-Za-z][A-Za-z0-9]*(\.[A-Za-z][A-Za-z0-9]*)*$`
 	// +kubebuilder:validation:MaxLength=256
 	// +required
 	NameFrom string `json:"nameFrom,omitempty"`
+	// What precedes the field's value in the claim's name.
 	// +kubebuilder:validation:Pattern=`^[-.a-z0-9]+$`
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=63
 	// +optional
 	Prefix string `json:"prefix,omitempty"`
+	// What follows the field's value in the claim's name.
 	// +kubebuilder:validation:Pattern=`^[-.a-z0-9]+$`
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=63

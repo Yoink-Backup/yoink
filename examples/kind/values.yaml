@@ -17,7 +17,7 @@ storageCatalog:
       writerBindingRef: yoink-writer
       stores:
         - {class: points, days: 1, bucket: points-site-a}
-        - {class: objects, days: 2, bucket: objects-site-a}
+        - {class: objects, days: 31, bucket: objects-site-a}
         - {class: records, days: 2, bucket: records-site-a}
     - name: site-b
       failureDomain: region-b
@@ -26,7 +26,7 @@ storageCatalog:
       writerBindingRef: yoink-copier
       stores:
         - {class: points, days: 1, bucket: points-site-b}
-        - {class: objects, days: 2, bucket: objects-site-b}
+        - {class: objects, days: 31, bucket: objects-site-b}
         - {class: records, days: 2, bucket: records-site-b}
   plans:
     lab:

@@ -2,8 +2,9 @@ package v1alpha2
 
 import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-// ---
-// BackupRuntime is a part of the BackupRuntime schema.
+// The image a procedure's steps run in, pinned by digest, with the files, user and capabilities it adds to them and
+// the earlier images it replaces. A BackupProcedure of the same namespace names it; a ClusterBackupRuntime serves
+// every namespace.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Namespaced,path=backupruntimes,singular=backupruntime
@@ -31,8 +32,7 @@ type BackupRuntimeList struct {
 	Items []BackupRuntime `json:"items"`
 }
 
-// ---
-// ClusterBackupRuntime is a part of the ClusterBackupRuntime schema.
+// A BackupRuntime that every namespace's procedures may name.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Cluster,path=clusterbackupruntimes,singular=clusterbackupruntime
@@ -68,6 +68,7 @@ type BackupRuntimeSpec struct {
 	// exactly as the step froze them. They hold at most 256 KiB together.
 	// +optional
 	Files *BackupRuntimeFiles `json:"files,omitempty"`
+	// The runtime's image: its digest, platform and the sources it is pulled from.
 	// +required
 	Image BackupRuntimeImage `json:"image"`
 	// The user the image runs its program as, for an upstream image that keeps its program to its own user (its
@@ -145,6 +146,7 @@ type BackupRuntimeImage struct {
 // BackupRuntimeImageSource is a part of the BackupRuntime schema.
 // +kubebuilder:validation:XValidation:rule=`has(self.registry) != has(self.recoveryBundle)`,message=`Each source must identify one registry repository or the recovery bundle.`
 type BackupRuntimeImageSource struct {
+	// The image comes from the recovery bundle the coordinator keeps, not from a registry.
 	// +kubebuilder:validation:Enum=true
 	// +optional
 	RecoveryBundle bool `json:"recoveryBundle,omitempty"`
@@ -159,10 +161,12 @@ type BackupRuntimeImageSource struct {
 // ---
 // BackupRuntimeReplace is a part of the BackupRuntime schema.
 type BackupRuntimeReplace struct {
+	// The replaced image's digest.
 	// +kubebuilder:validation:Pattern=`^sha256:[0-9a-f]{64}$`
 	// +kubebuilder:validation:MaxLength=71
 	// +required
 	Digest string `json:"digest,omitempty"`
+	// Why it is replaced, for people.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=1024
 	// +required

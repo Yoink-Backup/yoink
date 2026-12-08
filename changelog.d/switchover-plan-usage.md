@@ -1,0 +1,1 @@
+- `yoink help` lists every option of `--offline switchover plan` and `run`, and the documentation has a command reference generated from it.

@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"strings"
 	"testing"
 
 	"sigs.k8s.io/yaml"
@@ -103,4 +105,52 @@ func TestTheCRDsCanBeLeftToAnotherInstaller(t *testing.T) {
 			t.Errorf("%s keeps its sync wave %v", name, a)
 		}
 	}
+}
+
+// TestEveryPrintedColumnReadsAField: each additional printer column of a generated CRD reads a field its schema
+// declares, so no column of kubectl get stays empty after a field is removed.
+func TestEveryPrintedColumnReadsAField(t *testing.T) {
+	for name, crd := range generatedCRDs(t) {
+		versions, _ := dig(crd, "spec", "versions").([]any)
+		for _, v := range versions {
+			version, _ := v.(map[string]any)
+			schema, _ := dig(version, "schema", "openAPIV3Schema").(map[string]any)
+			columns, _ := version["additionalPrinterColumns"].([]any)
+			for _, c := range columns {
+				column, _ := c.(map[string]any)
+				path, _ := column["jsonPath"].(string)
+				if !schemaHas(schema, path) {
+					t.Errorf("%s: the column %v reads %s, which the schema does not declare", name, column["name"], path)
+				}
+			}
+		}
+	}
+}
+
+var filters = regexp.MustCompile(`\[[^]]*\]`)
+
+// schemaHas reports whether the JSONPath's fields (.a.b, .a[?(...)].b) are declared in the schema, or lie below an
+// object of any keys.
+func schemaHas(schema map[string]any, path string) bool {
+	for _, field := range strings.Split(strings.TrimPrefix(filters.ReplaceAllString(path, "[]"), "."), ".") {
+		filtered := strings.Contains(field, "[")
+		field, _, _ = strings.Cut(field, "[")
+		if properties, ok := schema["properties"].(map[string]any); ok {
+			next, ok := properties[field].(map[string]any)
+			if !ok {
+				return false
+			}
+			schema = next
+		} else if field != "metadata" && schema["x-kubernetes-preserve-unknown-fields"] != true {
+			return false
+		}
+		if filtered {
+			items, _ := schema["items"].(map[string]any)
+			schema = items
+		}
+		if field == "metadata" && schema["properties"] == nil {
+			return true
+		}
+	}
+	return true
 }

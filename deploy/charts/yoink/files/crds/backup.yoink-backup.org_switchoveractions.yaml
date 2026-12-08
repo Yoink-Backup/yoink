@@ -17,6 +17,9 @@ spec:
   - name: v1alpha2
     schema:
       openAPIV3Schema:
+        description: |-
+          SwitchoverAction is one reusable step of a switchover: a runtime, a command, its parameters, the bindings it
+          needs, its outputs, and optionally a check and an undo (docs/switchover.md).
         properties:
           apiVersion:
             description: |-
@@ -77,6 +80,8 @@ spec:
                 description: Whether run may be repeated after an interruption.
                 type: boolean
               outputs:
+                description: 'What the action reports, each a file of /work/out: a
+                  value later steps name, or a binding.'
                 items:
                   properties:
                     binding:
@@ -112,6 +117,7 @@ spec:
                         parameter is required.
                       x-kubernetes-preserve-unknown-fields: true
                     description:
+                      description: What the parameter means, for the plan's review.
                       maxLength: 1024
                       type: string
                     enum:

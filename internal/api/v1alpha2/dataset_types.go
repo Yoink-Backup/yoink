@@ -2,16 +2,15 @@ package v1alpha2
 
 import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-// One data set of the backup platform, named after its store: the overrides of its tier's defaults, which the
-// consumer's chart renders, and the status the controller writes (its schedules, its last backup and restore
-// test).
+// One data set of the backup platform: a subject the enrollment controller enrolled through a BackupEnrollmentPolicy
+// (or one an operator registers), the procedure that backs it up, the overrides of its tier's defaults, and the status
+// the platform writes (its enrollment, schedules, last backup and restore test).
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Namespaced,path=datasets,singular=dataset
 // +kubebuilder:metadata:annotations="backup.yoink-backup.org/condition-types=ExternalCopyUnreleased,ExternalCopyPublic,RecoveryBundle,TierKnown"
 // +kubebuilder:subresource:status
-// +kubebuilder:printcolumn:name="Tier",type=string,JSONPath=`.status.tier`
-// +kubebuilder:printcolumn:name="Interval",type=string,JSONPath=`.status.interval`
+// +kubebuilder:printcolumn:name="Tier",type=string,JSONPath=`.status.enrollment.tier`
 // +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
 // +kubebuilder:printcolumn:name="Backup",type=string,JSONPath=`.status.conditions[?(@.type=="BackupSucceeded")].reason`
 // +kubebuilder:printcolumn:name="Last backup",type=date,JSONPath=`.status.lastBackup.finished`
@@ -52,6 +51,8 @@ type DataSetSpec struct {
 	// when unset.
 	// +optional
 	Compression *Compression `json:"compression,omitempty"`
+	// Further objects of the namespace that the procedure's steps bind besides the subject (captureBindings from
+	// inputs.<name>), by the procedure's input names.
 	// +kubebuilder:validation:MaxProperties=64
 	// +optional
 	Inputs map[string]SubjectReference `json:"inputs,omitempty"`
@@ -84,6 +85,8 @@ type DataSetSpec struct {
 	// +listType=atomic
 	// +optional
 	ReadinessRefs []SubjectReference `json:"readinessRefs,omitempty"`
+	// How often the restore is tested and the tables a restored copy must hold rows in; a DataSet with a subject takes
+	// both from its tier and procedure instead.
 	// +optional
 	RestoreTest *DataSetRestoreTest `json:"restoreTest,omitempty"`
 	// Where an observed data set's points are found: the platform only reads there how old the newest is, and serves
@@ -91,6 +94,7 @@ type DataSetSpec struct {
 	// so nothing of it is ever tested or restored.
 	// +optional
 	Source *DataSetSource `json:"source,omitempty"`
+	// The object the data set backs up, of a kind the procedure's subjectTypes names, in the DataSet's namespace.
 	// +optional
 	SubjectRef SubjectReference `json:"subjectRef,omitzero"`
 	// The workloads that serve this data set's store, which a switchover target's restore hold admits while it holds
@@ -224,6 +228,7 @@ type DataSetRestoreTestRequireTable string
 // ---
 // DataSetStatus is a part of the DataSet schema.
 type DataSetStatus struct {
+	// The data set's conditions, Ready among them.
 	// +listType=map
 	// +listMapKey=type
 	// +optional
@@ -235,10 +240,6 @@ type DataSetStatus struct {
 	// there are, how old the newest is and what their maker's schedule says. Never a lock or a copy of the platform's.
 	// +optional
 	External *DataSetExternal `json:"external,omitempty"`
-	// +optional
-	Interval string `json:"interval,omitempty"`
-	// +optional
-	Kind string `json:"kind,omitempty"`
 	// The data set's newest backup Job as the controller saw it; never data, keys or tool output.
 	// +optional
 	LastBackup *DataSetLastBackup `json:"lastBackup,omitempty"`
@@ -255,6 +256,7 @@ type DataSetStatus struct {
 	// it and, for a restore test, the rule's number in the tier's restoreTests (from 1) and the points it selects.
 	// +optional
 	NextRestoreTest *DataSetNextBackup `json:"nextRestoreTest,omitempty"`
+	// The generation the status is of.
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 	// The newest scheduled backup the platform refused to start, such as under an exceeded quota that refuses
@@ -272,8 +274,6 @@ type DataSetStatus struct {
 	// +listType=atomic
 	// +optional
 	Restores []DataSetRestore `json:"restores,omitempty"`
-	// +optional
-	Schedule string `json:"schedule,omitempty"`
 	// A backup slot held up by an unfinished earlier run of the data set (blockedBy, a Backup): the current slot
 	// while its Backup waits (waitingSlot), or the newest slot that passed without one (skippedSlot).
 	// +optional
@@ -289,8 +289,6 @@ type DataSetStatus struct {
 	// +kubebuilder:validation:Format=date-time
 	// +optional
 	SubjectReadySince string `json:"subjectReadySince,omitempty"`
-	// +optional
-	Tier string `json:"tier,omitempty"`
 	// A backup slot held up by an unfinished earlier run of the data set (blockedBy, a Backup): the current slot
 	// while its Backup waits (waitingSlot), or the newest slot that passed without one (skippedSlot).
 	// +optional
@@ -306,6 +304,7 @@ type Condition struct {
 	// +kubebuilder:validation:MaxLength=32768
 	// +required
 	Message string `json:"message,omitempty"`
+	// The generation the status is of.
 	// +kubebuilder:validation:Minimum=0
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
@@ -322,12 +321,15 @@ type Condition struct {
 
 // Registration decisions from the enrollment controller. Execution checks the current policy and grants.
 type DataSetEnrollment struct {
+	// The binding the policy's subject entry names.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +optional
 	BindingRef string `json:"bindingRef,omitempty"`
+	// The generation the status is of.
 	// +required
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+	// The BackupEnrollmentPolicy that registered the data set.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +optional
@@ -336,10 +338,12 @@ type DataSetEnrollment struct {
 	// +kubebuilder:validation:MaxLength=80
 	// +required
 	State string `json:"state,omitempty"`
+	// The UID of the subject as the enrollment found it.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
 	// +optional
 	SubjectUID string `json:"subjectUID,omitempty"`
+	// The tier the policy or an annotation assigned.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +optional
@@ -351,6 +355,7 @@ type DataSetLastBackup struct {
 	// the step the backup failed at
 	// +optional
 	Failed string `json:"failed,omitempty"`
+	// When it ended.
 	// +kubebuilder:validation:Format=date-time
 	// +optional
 	Finished string `json:"finished,omitempty"`
@@ -365,6 +370,7 @@ type DataSetLastBackup struct {
 	// the backup's payload in bytes
 	// +optional
 	Size int64 `json:"size,omitempty"`
+	// When it started.
 	// +kubebuilder:validation:Format=date-time
 	// +optional
 	Started string `json:"started,omitempty"`
@@ -411,9 +417,11 @@ type DataSetNextBackup struct {
 	// +kubebuilder:validation:MaxLength=16
 	// +required
 	Every string `json:"every,omitempty"`
+	// A restore test's rule: its number in the tier's restoreTests, from 1.
 	// +kubebuilder:validation:Minimum=1
 	// +optional
 	Rule int `json:"rule,omitempty"`
+	// A restore test's rule: the points it selects, such as latest.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=32
 	// +optional
@@ -442,6 +450,7 @@ type DataSetRefusedRun struct {
 	// +kubebuilder:validation:Format=date-time
 	// +required
 	Slot string `json:"slot,omitempty"`
+	// A restore test's rule: its number in the tier's restoreTests, from 1.
 	// +kubebuilder:validation:Minimum=1
 	// +optional
 	Rule int `json:"rule,omitempty"`
@@ -584,12 +593,16 @@ type DataSetStorageLocation struct {
 	// +kubebuilder:default="Sealed"
 	// +optional
 	Class string `json:"class,omitempty"`
+	// The bytes the place holds of the data set, as stored.
 	// +required
 	StoredBytes int64 `json:"storedBytes"`
+	// The bytes the data set's newest complete point there captured.
 	// +optional
 	LogicalBytes int64 `json:"logicalBytes,omitempty"`
+	// The stored bytes expected there once as much expires as is written.
 	// +optional
 	ProjectedBytes int64 `json:"projectedBytes,omitempty"`
+	// When the place was listed.
 	// +kubebuilder:validation:Format=date-time
 	// +optional
 	Measured string `json:"measured,omitempty"`
@@ -655,6 +668,7 @@ type DataSetExternalCopy struct {
 	// +kubebuilder:validation:Format=date-time
 	// +optional
 	Observed string `json:"observed,omitempty"`
+	// The copy's ID in that listing.
 	// +kubebuilder:validation:MaxLength=1024
 	// +optional
 	ObservedID string `json:"observedID,omitempty"`

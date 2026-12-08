@@ -4,7 +4,7 @@
 
 ## Overview
 
-One data set of the backup platform, named after its store: the overrides of its tier's defaults, which the consumer's chart renders, and the status the controller writes (its schedules, its last backup and restore test).
+One data set of the backup platform: a subject the enrollment controller enrolled through a BackupEnrollmentPolicy (or one an operator registers), the procedure that backs it up, the overrides of its tier's defaults, and the status the platform writes (its enrollment, schedules, last backup and restore test).
 
 - API version: `backup.yoink-backup.org/v1alpha2`
 - Kind: `DataSet`
@@ -19,9 +19,9 @@ together, and the [resources](../resources.md) page lists them all.
 | Field | Type | Description |
 | --- | --- | --- |
 | `spec.compression` | object | How the seal compresses this DataSet's points, within its tier's range; the procedure's, else the tier's default, when unset. |
-| `spec.compression.algorithm` | string | Required. One of `none`, `zstd`. |
-| `spec.compression.level` | integer (int32) |  |
-| `spec.inputs` | map of object |  |
+| `spec.compression.algorithm` | string | none, or zstd. Required. One of `none`, `zstd`. |
+| `spec.compression.level` | integer (int32) | zstd's level, 1 to 22; 3 when unset. none takes none. |
+| `spec.inputs` | map of object | Further objects of the namespace that the procedure's steps bind besides the subject (captureBindings from inputs.&lt;name&gt;), by the procedure's input names. |
 | `spec.inputs.*.apiVersion` | string | Required. |
 | `spec.inputs.*.kind` | string | Required. |
 | `spec.inputs.*.name` | string | Required. |
@@ -37,7 +37,7 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.readinessRefs[].apiVersion` | string | Required. |
 | `spec.readinessRefs[].kind` | string | Required. |
 | `spec.readinessRefs[].name` | string | Required. |
-| `spec.restoreTest` | object |  |
+| `spec.restoreTest` | object | How often the restore is tested and the tables a restored copy must hold rows in; a DataSet with a subject takes both from its tier and procedure instead. |
 | `spec.restoreTest.interval` | string | How often the restore is tested, daily or weekly; the tier's when unset. One of `24h`, `168h`. |
 | `spec.restoreTest.requireTables` | list of string | Tables (schema.table, lower case) that a restored copy must hold rows in. |
 | `spec.source` | object | Where an observed data set's points are found: the platform only reads there how old the newest is, and serves the data set's age and expected interval as it does a Sealed data set's. An observed data set has no procedure, so nothing of it is ever tested or restored. |
@@ -55,7 +55,7 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.storeServers` | list of object | The workloads that serve this data set's store, which a switchover target's restore hold admits while it holds their namespace, so that a Restore into finds the store serving: each one's pod template carries the label yoink-backup.org/store-server with this data set's name, and the hold lists it (the chart's switchover.holdStoreServers). Every other workload of a held namespace stays held. |
 | `spec.storeServers[].kind` | string | Required. One of `Deployment`, `StatefulSet`. |
 | `spec.storeServers[].name` | string | Required. |
-| `spec.subjectRef` | object |  |
+| `spec.subjectRef` | object | The object the data set backs up, of a kind the procedure's subjectTypes names, in the DataSet's namespace. |
 | `spec.subjectRef.apiVersion` | string | Required. |
 | `spec.subjectRef.kind` | string | Required. |
 | `spec.subjectRef.name` | string | Required. |
@@ -64,20 +64,20 @@ together, and the [resources](../resources.md) page lists them all.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `status.conditions` | list of object |  |
+| `status.conditions` | list of object | The data set's conditions, Ready among them. |
 | `status.conditions[].lastTransitionTime` | string (date-time) | Required. |
 | `status.conditions[].message` | string | Required. |
-| `status.conditions[].observedGeneration` | integer (int64) |  |
+| `status.conditions[].observedGeneration` | integer (int64) | The generation the status is of. |
 | `status.conditions[].reason` | string | Required. |
 | `status.conditions[].status` | string | Required. One of `True`, `False`, `Unknown`. |
 | `status.conditions[].type` | string | Required. |
 | `status.enrollment` | object | Registration decisions from the enrollment controller. Execution checks the current policy and grants. |
-| `status.enrollment.bindingRef` | string |  |
-| `status.enrollment.observedGeneration` | integer (int64) | Required. |
-| `status.enrollment.policy` | string |  |
+| `status.enrollment.bindingRef` | string | The binding the policy's subject entry names. |
+| `status.enrollment.observedGeneration` | integer (int64) | The generation the status is of. Required. |
+| `status.enrollment.policy` | string | The BackupEnrollmentPolicy that registered the data set. |
 | `status.enrollment.state` | string | Required. |
-| `status.enrollment.subjectUID` | string |  |
-| `status.enrollment.tier` | string |  |
+| `status.enrollment.subjectUID` | string | The UID of the subject as the enrollment found it. |
+| `status.enrollment.tier` | string | The tier the policy or an annotation assigned. |
 | `status.external` | object | What the platform observes of an External data set's points, which someone else makes: where they lie, how many there are, how old the newest is and what their maker's schedule says. Never a lock or a copy of the platform's. |
 | `status.external.lastListed` | string (date-time) | When the points were last listed with success. |
 | `status.external.lastRemovedEarly` | string (date-time) | When a listing last detected an increase in the early removal count. |
@@ -95,7 +95,7 @@ together, and the [resources](../resources.md) page lists them all.
 | `status.external.openCopies[].observed` | string (date-time) | When the policy's listing last showed the copy, and the copy's ID there. |
 | `status.external.openCopies[].observedExposedSeconds` | integer (int64) | How long the listing showed it so in stretches a later listing ended. |
 | `status.external.openCopies[].observedExposedSince` | string (date-time) | Since when the policy's listing shows the copy admitting addresses beyond the allowed ones. |
-| `status.external.openCopies[].observedID` | string |  |
+| `status.external.openCopies[].observedID` | string | The copy's ID in that listing. |
 | `status.external.openCopies[].publicSince` | string (date-time) | Since when the copy counts as reachable publicly; unset for a copy shown reachable only privately. |
 | `status.external.openCopies[].restore` | string | The Restore's name. Required. |
 | `status.external.openCopies[].restricted` | boolean | True while the copy's access list admits only the policy's allowed addresses. |
@@ -111,16 +111,14 @@ together, and the [resources](../resources.md) page lists them all.
 | `status.external.schedule.every` | string | Between two points. |
 | `status.external.schedule.retention` | string | How long the maker keeps a point. |
 | `status.external.storedBytes` | integer (int64) | The bytes the points' maker reports for the listed points together. They count toward no quota. |
-| `status.interval` | string |  |
-| `status.kind` | string |  |
 | `status.lastBackup` | object | The data set's newest backup Job as the controller saw it; never data, keys or tool output. |
 | `status.lastBackup.failed` | string | the step the backup failed at |
-| `status.lastBackup.finished` | string (date-time) |  |
+| `status.lastBackup.finished` | string (date-time) | When it ended. |
 | `status.lastBackup.job` | string | Required. |
 | `status.lastBackup.phase` | string | Required. One of `Running`, `Succeeded`, `Failed`. |
 | `status.lastBackup.run` | string | the backup's run, as in the bucket |
 | `status.lastBackup.size` | integer (int64) | the backup's payload in bytes |
-| `status.lastBackup.started` | string (date-time) |  |
+| `status.lastBackup.started` | string (date-time) | When it started. |
 | `status.locations` | list of object | What the age reader found of the data set in each location; no object key. |
 | `status.locations[].latestPoint` | object | Presence of the newest published run's required parts in this site's current listing. |
 | `status.locations[].latestPoint.run` | string | Required. |
@@ -132,25 +130,25 @@ together, and the [resources](../resources.md) page lists them all.
 | `status.nextBackup` | object | When the next scheduled run is due and the tier rule that decides it: the tier, its cadence as the tier names it and, for a restore test, the rule's number in the tier's restoreTests (from 1) and the points it selects. |
 | `status.nextBackup.at` | string (date-time) | Required. |
 | `status.nextBackup.every` | string | Required. |
-| `status.nextBackup.rule` | integer |  |
-| `status.nextBackup.select` | string |  |
+| `status.nextBackup.rule` | integer | A restore test's rule: its number in the tier's restoreTests, from 1. |
+| `status.nextBackup.select` | string | A restore test's rule: the points it selects, such as latest. |
 | `status.nextBackup.tier` | string | Required. |
 | `status.nextRestoreTest` | object | When the next scheduled run is due and the tier rule that decides it: the tier, its cadence as the tier names it and, for a restore test, the rule's number in the tier's restoreTests (from 1) and the points it selects. |
 | `status.nextRestoreTest.at` | string (date-time) | Required. |
 | `status.nextRestoreTest.every` | string | Required. |
-| `status.nextRestoreTest.rule` | integer |  |
-| `status.nextRestoreTest.select` | string |  |
+| `status.nextRestoreTest.rule` | integer | A restore test's rule: its number in the tier's restoreTests, from 1. |
+| `status.nextRestoreTest.select` | string | A restore test's rule: the points it selects, such as latest. |
 | `status.nextRestoreTest.tier` | string | Required. |
-| `status.observedGeneration` | integer (int64) |  |
+| `status.observedGeneration` | integer (int64) | The generation the status is of. |
 | `status.refusedBackup` | object | The newest scheduled backup the platform refused to start, such as under an exceeded quota that refuses captures, until one starts again. |
 | `status.refusedBackup.class` | string | Required. |
 | `status.refusedBackup.message` | string | Required. |
-| `status.refusedBackup.rule` | integer |  |
+| `status.refusedBackup.rule` | integer | A restore test's rule: its number in the tier's restoreTests, from 1. |
 | `status.refusedBackup.slot` | string (date-time) | Required. |
 | `status.refusedRestoreTest` | object | The newest scheduled restore test the cluster's admission refused to create, until one is admitted again. |
 | `status.refusedRestoreTest.class` | string | Required. |
 | `status.refusedRestoreTest.message` | string | Required. |
-| `status.refusedRestoreTest.rule` | integer |  |
+| `status.refusedRestoreTest.rule` | integer | A restore test's rule: its number in the tier's restoreTests, from 1. |
 | `status.refusedRestoreTest.slot` | string (date-time) | Required. |
 | `status.restores` | list of object | The newest finished restores of the data set, oldest first: restore tests and restores a person asked for, with who asked or which tier rule, the point, how it ended, how long it took and how old the data was. Beside the newest 10 it keeps the newest restore test and the newest restore of a person when they are older. They stay when their Restores are deleted; the journal keeps the full records. |
 | `status.restores[].check` | string | "replacement" for a replacement check: a drill of an older point with the procedure that replaces its frozen one, whose series carry type="replacement", apart from the restore tests'. One of `replacement`. |
@@ -168,7 +166,6 @@ together, and the [resources](../resources.md) page lists them all.
 | `status.restores[].seconds` | integer (int64) | How long it took, from its request to its end. |
 | `status.restores[].tier` | string | The tier whose recovery targets it is held to: the rule's of a scheduled restore test, else the data set's. |
 | `status.restores[].unreleased` | string | Why an external point's copy may still exist at the points' maker. |
-| `status.schedule` | string |  |
 | `status.skippedSlot` | object | A backup slot held up by an unfinished earlier run of the data set (blockedBy, a Backup): the current slot while its Backup waits (waitingSlot), or the newest slot that passed without one (skippedSlot). |
 | `status.skippedSlot.blockedBy` | string | Required. |
 | `status.skippedSlot.slot` | string (date-time) | Required. |
@@ -176,12 +173,12 @@ together, and the [resources](../resources.md) page lists them all.
 | `status.storage.captureRefused` | string | Why the platform refuses the data set's new captures now: the exceeded quotas whose enforcement is Refuse. |
 | `status.storage.locations` | list of object | The bytes per place: a site and one of its repositories. |
 | `status.storage.locations[].class` | string | Whose the bytes are. Sealed: the platform's own repositories', which quotas count. External: points the platform observes but did not make, which count toward no quota. One of `Sealed`, `External`. Default: `"Sealed"`. |
-| `status.storage.locations[].logicalBytes` | integer (int64) |  |
-| `status.storage.locations[].measured` | string (date-time) |  |
+| `status.storage.locations[].logicalBytes` | integer (int64) | The bytes the data set's newest complete point there captured. |
+| `status.storage.locations[].measured` | string (date-time) | When the place was listed. |
 | `status.storage.locations[].name` | string | The site, or for class External where the points' maker says they lie. Required. |
-| `status.storage.locations[].projectedBytes` | integer (int64) |  |
+| `status.storage.locations[].projectedBytes` | integer (int64) | The stored bytes expected there once as much expires as is written. |
 | `status.storage.locations[].repository` | string | The repository: the BackupStore's name. Unset for class External. |
-| `status.storage.locations[].storedBytes` | integer (int64) | Required. |
+| `status.storage.locations[].storedBytes` | integer (int64) | The bytes the place holds of the data set, as stored. Required. |
 | `status.storage.logicalBytes` | integer (int64) | The bytes the data set's newest complete point captured, before compression and encryption. |
 | `status.storage.measured` | string (date-time) | When the sizes were measured: the oldest listing among the data set's repositories. |
 | `status.storage.projectedBytes` | integer (int64) | The stored bytes expected once as much expires as is written. Required. |
@@ -196,7 +193,6 @@ together, and the [resources](../resources.md) page lists them all.
 | `status.storage.quotas[].usedBytes` | integer (int64) | The stored bytes of the quota's scope: the cluster's, the namespace's or the data set's. Required. |
 | `status.storage.storedBytes` | integer (int64) | The bytes the platform's repositories hold of the data set, all copies at all sites, as stored (compressed and encrypted). Places of class External do not count. Required. |
 | `status.subjectReadySince` | string (date-time) | When the coordinator first saw the subject report Ready (its Ready condition's lastTransitionTime, else when it saw it). Once set it stays: from then on a scheduled backup never waits for the subject, so one of a subject that is not Ready fails as any backup does. Without it only the first slot waits, ending as SubjectNotReady when it passes first. |
-| `status.tier` | string |  |
 | `status.waitingSlot` | object | A backup slot held up by an unfinished earlier run of the data set (blockedBy, a Backup): the current slot while its Backup waits (waitingSlot), or the newest slot that passed without one (skippedSlot). |
 | `status.waitingSlot.blockedBy` | string | Required. |
 | `status.waitingSlot.slot` | string (date-time) | Required. |

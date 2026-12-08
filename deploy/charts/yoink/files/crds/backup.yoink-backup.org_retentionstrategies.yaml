@@ -17,6 +17,9 @@ spec:
   - name: v1alpha2
     schema:
       openAPIV3Schema:
+        description: |-
+          How long a tier's points are kept: windows, each keeping the points it selects of the named plan copies for a while.
+          A copy is never kept longer than its store's lock; after that the provider's lifecycle disposes of it.
         properties:
           apiVersion:
             description: |-
@@ -38,17 +41,23 @@ spec:
           spec:
             properties:
               engine:
+                description: 'calendar/v1: the windows are counted in calendar periods.'
                 enum:
                 - calendar/v1
                 type: string
               timezone:
+                description: The windows' time zone; UTC.
                 enum:
                 - UTC
                 type: string
               windows:
+                description: The windows; a point is kept as long as the longest window
+                  that selects it.
                 items:
                   properties:
                     copies:
+                      description: The plan copies, by name, the window keeps points
+                        of.
                       items:
                         maxLength: 63
                         minLength: 1
@@ -63,12 +72,16 @@ spec:
                       pattern: ^[1-9][0-9]{0,5}(h|d|y)$
                       type: string
                     select:
+                      description: 'Which points the window keeps: every sealed point,
+                        or the first sealed in each calendar day, week, month or year.'
                       properties:
                         everySealedPoint:
+                          description: Keeps every sealed point.
                           enum:
                           - true
                           type: boolean
                         firstSealedIn:
+                          description: Keeps the first point sealed in each such period.
                           enum:
                           - calendarDay
                           - calendarWeek

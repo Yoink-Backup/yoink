@@ -1,0 +1,1 @@
+- A SwitchoverPlan no longer takes `spec.data.unmapped`, which did nothing: a data set the map does not name is never restored. The DataSet's `status.interval`, `status.kind`, `status.schedule` and `status.tier`, which no component wrote, are gone.

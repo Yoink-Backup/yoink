@@ -21,13 +21,13 @@ ClusterBackupImportSpec names the other cluster's repositories, the Secrets that
 | Field | Type | Description |
 | --- | --- | --- |
 | `spec.credentialsRef` | object | A Secret of the platform's namespace with the keys access\_key and secret\_key: a reader credential for the repositories, issued for this import, which never writes or deletes. Required. |
-| `spec.credentialsRef.name` | string | Required. |
+| `spec.credentialsRef.name` | string | The Secret's name. Required. |
 | `spec.dataSets` | list of object | Each pair of the other cluster's data set and this cluster's data set a Restore may restore into through the import, each as &lt;namespace&gt;/&lt;name&gt;. Required. |
-| `spec.dataSets[].from` | string | Required. |
-| `spec.dataSets[].to` | string | Required. |
+| `spec.dataSets[].from` | string | The other cluster's data set, &lt;namespace&gt;/&lt;name&gt;. Required. |
+| `spec.dataSets[].to` | string | This cluster's data set it may restore into, &lt;namespace&gt;/&lt;name&gt;. Required. |
 | `spec.expires` | string (date-time) | When the import ends: at most a day after it was created. After it, the broker serves no read through it. Required. |
 | `spec.keysRef` | object | A Secret of the platform's namespace whose keys are the other cluster's namespaces of the mapped data sets and whose values are each namespace's decryption key (an age identity), and no other namespace's. Required. |
-| `spec.keysRef.name` | string | Required. |
+| `spec.keysRef.name` | string | The Secret's name. Required. |
 | `spec.repositories` | list of object | The other cluster's repositories, read in this order: the first that holds a point serves it. Required. |
 | `spec.repositories[].bucket` | string | The backups' repository, &lt;region&gt;/&lt;bucket&gt;: its region signs the requests. Required. |
 | `spec.repositories[].endpoint` | string | The object storage's S3 endpoint, an HTTPS base URL. Required. |
@@ -42,11 +42,11 @@ ClusterBackupImportStatus is what the coordinator found of the import: Ready whi
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `status.conditions` | list of object |  |
+| `status.conditions` | list of object | Ready while the import serves; Expired once it ended. |
 | `status.conditions[].lastTransitionTime` | string (date-time) | Required. |
 | `status.conditions[].message` | string | Required. |
-| `status.conditions[].observedGeneration` | integer (int64) |  |
+| `status.conditions[].observedGeneration` | integer (int64) | The generation the status is of. |
 | `status.conditions[].reason` | string | Required. |
 | `status.conditions[].status` | string | Required. One of `True`, `False`, `Unknown`. |
 | `status.conditions[].type` | string | Required. |
-| `status.observedGeneration` | integer (int64) |  |
+| `status.observedGeneration` | integer (int64) | The import's generation the status is of. |

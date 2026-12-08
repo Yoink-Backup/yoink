@@ -2,8 +2,9 @@ package v1alpha2
 
 import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-// ---
-// ClusterRecoveryService is a part of the ClusterRecoveryService schema.
+// A service a restore's target runs, such as a database server, that every namespace's target profiles may name: its
+// runtime, port, data volume, readiness check, generated credentials and the outputs the profile's bindings take from
+// it. A RecoveryService is the same for one namespace.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Cluster,path=clusterrecoveryservices,singular=clusterrecoveryservice
@@ -26,8 +27,9 @@ type ClusterRecoveryServiceList struct {
 	Items []ClusterRecoveryService `json:"items"`
 }
 
-// ---
-// RecoveryService is a part of the RecoveryService schema.
+// A service a restore's target runs in this namespace, such as a database server: its runtime, port, data volume,
+// readiness check, files, further containers, generated credentials and certificates, and the outputs the profile's
+// bindings take from it.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Namespaced,path=recoveryservices,singular=recoveryservice
@@ -87,6 +89,7 @@ type ClusterRecoveryServiceSpec struct {
 	// +kubebuilder:validation:Maximum=65535
 	// +required
 	Port int `json:"port,omitempty"`
+	// How the coordinator knows the service serves.
 	// +required
 	Readiness ClusterRecoveryServiceReadiness `json:"readiness"`
 	// The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
@@ -124,10 +127,12 @@ type StringUpTo512 string
 // ---
 // ClusterRecoveryServiceOutputsValue is a part of the ClusterRecoveryService schema.
 type ClusterRecoveryServiceOutputsValue struct {
+	// A binding output: each key a step receives and its value.
 	// +kubebuilder:validation:MinProperties=1
 	// +kubebuilder:validation:MaxProperties=16
 	// +optional
 	Binding map[string]StringUpTo512 `json:"binding,omitempty"`
+	// A value output, the scalar $(target.<binding>).
 	// +kubebuilder:validation:MaxLength=512
 	// +optional
 	Value string `json:"value,omitempty"`
@@ -159,6 +164,7 @@ type ClusterRecoveryServiceRuntimeRef struct {
 	// +kubebuilder:validation:Enum="ClusterBackupRuntime"
 	// +required
 	Kind string `json:"kind,omitempty"`
+	// The runtime's name.
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`
 	// +kubebuilder:validation:MaxLength=253
 	// +required
@@ -243,6 +249,7 @@ type RecoveryServiceSpec struct {
 	// +kubebuilder:validation:Maximum=65535
 	// +required
 	Port int `json:"port,omitempty"`
+	// How the coordinator knows the service serves.
 	// +required
 	Readiness ClusterRecoveryServiceReadiness `json:"readiness"`
 	// The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
@@ -276,6 +283,7 @@ type RecoveryServiceContainer struct {
 	// +kubebuilder:validation:MaxProperties=32
 	// +optional
 	Env map[string]StringUpTo512 `json:"env,omitempty"`
+	// The container's name; service is the server's own.
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
 	// +kubebuilder:validation:MaxLength=63
 	// +required
@@ -297,6 +305,7 @@ type RecoveryServiceContainer struct {
 // ---
 // RecoveryServiceFile is a part of the RecoveryService schema.
 type RecoveryServiceFile struct {
+	// The ConfigMap of this namespace the files come from.
 	// +optional
 	ConfigMap *RecoveryServiceFileConfigMap `json:"configMap,omitempty"`
 	// Files made from the service's generated credentials: each item a file of path, its text a template that may
@@ -304,12 +313,15 @@ type RecoveryServiceFile struct {
 	// $(service.host).
 	// +optional
 	Credentials *RecoveryServiceFileCredentials `json:"credentials,omitempty"`
+	// The absolute directory the files appear in.
 	// +kubebuilder:validation:Pattern=`^(/[A-Za-z0-9._-]+)+$`
 	// +kubebuilder:validation:MaxLength=1024
 	// +required
 	Path string `json:"path,omitempty"`
+	// The secret outputs of the procedure's prepare steps the files come from.
 	// +optional
 	Prepared *RecoveryServiceFilePrepared `json:"prepared,omitempty"`
+	// The Secret of this namespace the files come from.
 	// +optional
 	Secret *RecoveryServiceFileConfigMap `json:"secret,omitempty"`
 }
@@ -332,11 +344,13 @@ type StringUpTo4096 string
 // ---
 // RecoveryServiceFileConfigMap is a part of the RecoveryService schema.
 type RecoveryServiceFileConfigMap struct {
+	// The keys that become files, each named after its key.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
 	// +listType=set
 	// +required
 	Keys []RecoveryServiceFileConfigMapKey `json:"keys,omitempty"`
+	// The object's name.
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`
 	// +kubebuilder:validation:MaxLength=253
 	// +required
@@ -352,6 +366,7 @@ type RecoveryServiceFileConfigMapKey string
 // ---
 // RecoveryServiceFilePrepared is a part of the RecoveryService schema.
 type RecoveryServiceFilePrepared struct {
+	// The prepare steps' secret outputs that become files, each named after its output.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=16
 	// +listType=set
@@ -370,6 +385,7 @@ type RecoveryServiceRuntimeRef struct {
 	// +kubebuilder:validation:Enum="ClusterBackupRuntime";"BackupRuntime"
 	// +required
 	Kind string `json:"kind,omitempty"`
+	// The runtime's name.
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`
 	// +kubebuilder:validation:MaxLength=253
 	// +required

@@ -8,3 +8,8 @@ datasets.backup.yoink-backup.org v1alpha2 .status.restoreTestSchedule a status f
 backupprocedures.backup.yoink-backup.org v1alpha2 .spec.captureMetadata a field no component reads: the API server prunes it from a procedure's stored spec on its next write, and the shipped procedures no longer set it
 clusterbackupprocedures.backup.yoink-backup.org v1alpha2 .spec.captureMetadata a field no component reads: the API server prunes it from a procedure's stored spec on its next write, and the shipped procedures no longer set it
 datasets.backup.yoink-backup.org v1alpha2 .status.store a status field no component writes (the database names of the earlier engine's restore copies): the API server prunes it on the DataSet's next status write
+datasets.backup.yoink-backup.org v1alpha2 .status.interval a status field no component writes: the API server prunes it on the DataSet's next status write
+datasets.backup.yoink-backup.org v1alpha2 .status.kind a status field no component writes: the API server prunes it on the DataSet's next status write
+datasets.backup.yoink-backup.org v1alpha2 .status.schedule a status field no component writes: the API server prunes it on the DataSet's next status write
+datasets.backup.yoink-backup.org v1alpha2 .status.tier a status field no component writes: the API server prunes it on the DataSet's next status write
+switchoverplans.backup.yoink-backup.org v1alpha2 .spec.data.unmapped a field the program never acted on: a data set the map does not name is never restored; the offline program reads plans from files, where it now refuses the field

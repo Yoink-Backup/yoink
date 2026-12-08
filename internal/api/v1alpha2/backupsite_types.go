@@ -2,8 +2,8 @@ package v1alpha2
 
 import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-// ---
-// BackupSite is a part of the BackupSite schema.
+// One site of the platform's object storage, its own failure domain unless it shares one: its store classes, each
+// mapped to a BackupStore, and whether points read from it at once (online). A BackupPlan places its copies at sites.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Cluster,path=backupsites,singular=backupsite
@@ -30,17 +30,24 @@ type BackupSiteList struct {
 // BackupSiteSpec is a part of the BackupSite schema.
 // +kubebuilder:validation:XValidation:rule=`self.access == 'asynchronousRecall' ? has(self.storageClass) && has(self.catalogClass) && self.catalogClass != self.storageClass : true`,message=`An archival site requires distinct payload and online catalog storage classes.`
 type BackupSiteSpec struct {
+	// online: the copier writes copies here and a restore reads them at once. asynchronousRecall: an archival site,
+	// whose objects must be recalled before they are read, which no plan's copy may name.
 	// +kubebuilder:validation:Enum="online";"asynchronousRecall"
 	// +required
 	Access string `json:"access,omitempty"`
+	// An archival site's storage class for what must stay online (the manifests and catalogs); distinct from
+	// storageClass.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
 	// +optional
 	CatalogClass string `json:"catalogClass,omitempty"`
+	// The failure domain the site belongs to: sites of one domain fail together, and a plan's
+	// requiredIndependentDomains counts domains.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
 	// +required
 	FailureDomain string `json:"failureDomain,omitempty"`
+	// An archival site's storage class for the points' parts.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
 	// +optional

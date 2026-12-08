@@ -111,12 +111,15 @@ type ExternalPointPolicyCredentials struct {
 	// points are observed only.
 	// +optional
 	RestoreSecretRef *ExternalPointPolicySecretRef `json:"restoreSecretRef,omitempty"`
+	// The list and verify steps' credential: a Secret of the platform's namespace for external points, whose keys
+	// become their environment variables.
 	// +required
 	SecretRef ExternalPointPolicySecretRef `json:"secretRef"`
 }
 
 // ExternalPointPolicySecretRef names a Secret of the platform's namespace for external points.
 type ExternalPointPolicySecretRef struct {
+	// The Secret's name.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required
@@ -138,6 +141,7 @@ type ExternalPointPolicyProcedureRef struct {
 	// +kubebuilder:validation:Enum="ClusterBackupProcedure"
 	// +required
 	Kind string `json:"kind,omitempty"`
+	// The ClusterBackupProcedure's name; it declares the list, restore, verify and release actions.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required
@@ -148,6 +152,7 @@ type ExternalPointPolicyProcedureRef struct {
 // +kubebuilder:validation:XValidation:rule=`(has(self.scope) && self.scope == 'Cluster') == (has(self.dataSetNamespace) || has(self.dataSetNamespaceFrom))`,message=`A cluster-scoped store, and only one, says which namespace its DataSet goes to.`
 // +kubebuilder:validation:XValidation:rule=`!(has(self.dataSetNamespace) && has(self.dataSetNamespaceFrom))`,message=`Name the DataSet's namespace, or the store's field that holds it, not both.`
 type ExternalPointPolicySubject struct {
+	// The store kind's API version.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required
@@ -159,10 +164,12 @@ type ExternalPointPolicySubject struct {
 	// The field of a cluster-scoped store that holds the namespace of its DataSet.
 	// +optional
 	DataSetNamespaceFrom ExternalPointsPath `json:"dataSetNamespaceFrom,omitempty"`
+	// The store's kind.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
 	// +required
 	Kind string `json:"kind,omitempty"`
+	// Selects only stores with these labels, as a Kubernetes label selector.
 	// +kubebuilder:validation:MaxLength=1024
 	// +optional
 	LabelSelector string `json:"labelSelector,omitempty"`
@@ -181,6 +188,7 @@ type ExternalPointPolicySubject struct {
 	// +kubebuilder:validation:MaxLength=1024
 	// +optional
 	ResourceIDPattern string `json:"resourceIDPattern,omitempty"`
+	// Whether the kind is Namespaced or Cluster-scoped; a Cluster store names its DataSet's namespace.
 	// +kubebuilder:validation:Enum="Namespaced";"Cluster"
 	// +kubebuilder:default="Namespaced"
 	// +optional
@@ -229,10 +237,12 @@ type ExternalPointPolicyResource struct {
 
 // ExternalPointPolicyResourceDataSet names a resource's External DataSet.
 type ExternalPointPolicyResourceDataSet struct {
+	// The DataSet's namespace.
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
 	// +kubebuilder:validation:MaxLength=63
 	// +required
 	Namespace string `json:"namespace,omitempty"`
+	// The DataSet's name.
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
 	// +kubebuilder:validation:MaxLength=253
 	// +required
@@ -260,6 +270,7 @@ type ExternalPointPolicyStatus struct {
 	// +kubebuilder:validation:Format=date-time
 	// +optional
 	LastPoll string `json:"lastPoll,omitempty"`
+	// The policy's generation the status is of.
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 	// How many points the newest successful listing holds, of all resources.

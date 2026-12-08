@@ -17,6 +17,11 @@ spec:
   - name: v1alpha2
     schema:
       openAPIV3Schema:
+        description: |-
+          An administrator's rule for the credentials a procedure's step gets of its subject: per subject kind, which Secret
+          of the DataSet's namespace holds the credential and which of its keys the step receives, and which files, tokens or
+          volume snapshot it gets besides. A procedure's binding names a grant (grantRef); neither the procedure nor the app
+          operator names a Secret.
         properties:
           apiVersion:
             description: |-
@@ -38,9 +43,11 @@ spec:
           spec:
             properties:
               description:
+                description: What the grant gives, for people.
                 maxLength: 1024
                 type: string
               subjects:
+                description: One rule per subject kind (apiVersion and kind).
                 items:
                   properties:
                     apiServerToken:
@@ -60,6 +67,7 @@ spec:
                           type: integer
                       type: object
                     apiVersion:
+                      description: The subject kind's API version.
                       maxLength: 253
                       pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?v[0-9]+((alpha|beta)[0-9]+)?$
                       type: string
@@ -68,13 +76,18 @@ spec:
                         items:
                           properties:
                             configMap:
+                              description: The ConfigMap the files come from; one
+                                of secret and configMap.
                               maxLength: 253
                               pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
                               type: string
                             items:
+                              description: The keys that become files, each at its
+                                path.
                               items:
                                 properties:
                                   key:
+                                    description: The Secret's or ConfigMap's key.
                                     maxLength: 253
                                     minLength: 1
                                     pattern: ^[-._a-zA-Z0-9]+$
@@ -85,6 +98,8 @@ spec:
                                     minimum: 256
                                     type: integer
                                   path:
+                                    description: The file's relative path in its group,
+                                      unique in it.
                                     maxLength: 512
                                     minLength: 1
                                     pattern: ^(\.[-_a-zA-Z0-9][-._a-zA-Z0-9]*|\.\.[-._a-zA-Z0-9]+|[-_a-zA-Z0-9][-._a-zA-Z0-9]*)(/(\.[-_a-zA-Z0-9][-._a-zA-Z0-9]*|\.\.[-._a-zA-Z0-9]+|[-_a-zA-Z0-9][-._a-zA-Z0-9]*))*$
@@ -98,6 +113,8 @@ spec:
                               type: array
                               x-kubernetes-list-type: atomic
                             secret:
+                              description: The Secret the files come from; one of
+                                secret and configMap.
                               maxLength: 253
                               pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
                               type: string
@@ -113,6 +130,8 @@ spec:
                       maxProperties: 8
                       type: object
                     keys:
+                      description: The keys of the granted Secret the step receives;
+                        required with secret.
                       items:
                         maxLength: 253
                         minLength: 1
@@ -123,6 +142,7 @@ spec:
                       type: array
                       x-kubernetes-list-type: set
                     kind:
+                      description: The subject's kind.
                       maxLength: 128
                       pattern: ^[A-Z][A-Za-z0-9]*$
                       type: string
@@ -131,10 +151,15 @@ spec:
                         field nameFrom of the subject, followed by suffix.'
                       properties:
                         nameFrom:
+                          description: The subject's string field, a dotted path such
+                            as spec.credentialsSecret, whose value starts the Secret's
+                            name.
                           maxLength: 256
                           pattern: ^[A-Za-z][A-Za-z0-9]*(\.[A-Za-z][A-Za-z0-9]*)*$
                           type: string
                         suffix:
+                          description: What follows the field's value in the Secret's
+                            name.
                           maxLength: 63
                           minLength: 1
                           pattern: ^[-.a-z0-9]+$
@@ -148,11 +173,13 @@ spec:
                         reviews; the coordinator refuses the API server's audiences.
                       properties:
                         audience:
+                          description: The token's only audience.
                           maxLength: 253
                           minLength: 1
                           type: string
                         expirationSeconds:
                           default: 600
+                          description: 'How long the token lives: 600 to 3600 seconds.'
                           maximum: 3600
                           minimum: 600
                           type: integer
@@ -165,17 +192,24 @@ spec:
                         of snapshotClassName when the step is prepared and restored into a claim of its own.
                       properties:
                         claim:
+                          description: The subject's claim, by name.
                           properties:
                             nameFrom:
+                              description: The subject's string field, a dotted path,
+                                whose value is the middle of the claim's name.
                               maxLength: 256
                               pattern: ^[A-Za-z][A-Za-z0-9]*(\.[A-Za-z][A-Za-z0-9]*)*$
                               type: string
                             prefix:
+                              description: What precedes the field's value in the
+                                claim's name.
                               maxLength: 63
                               minLength: 1
                               pattern: ^[-.a-z0-9]+$
                               type: string
                             suffix:
+                              description: What follows the field's value in the claim's
+                                name.
                               maxLength: 63
                               minLength: 1
                               pattern: ^[-.a-z0-9]+$
@@ -184,6 +218,7 @@ spec:
                           - nameFrom
                           type: object
                         snapshotClassName:
+                          description: The VolumeSnapshotClass of the snapshot.
                           maxLength: 253
                           pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
                           type: string

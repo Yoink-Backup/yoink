@@ -2,8 +2,9 @@ package v1alpha2
 
 import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-// ---
-// BackupStore is a part of the BackupStore schema.
+// One bucket of a site's object storage: the driver and endpoint that reach it, the compliance lock that every object
+// gets from its write, and the disposal of what is older. A BackupSite maps a store class to it. The platform refuses
+// a store weaker than a compliance lock with versioning.
 //
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Cluster,path=backupstores,singular=backupstore
@@ -30,12 +31,17 @@ type BackupStoreList struct {
 // BackupStoreSpec is a part of the BackupStore schema.
 // +kubebuilder:validation:XValidation:rule=`self.backend.driver == 's3' ? self.immutability.mechanism == 's3ObjectLock' : self.backend.driver == 'azureBlob' ? self.immutability.mechanism == 'azureVersionImmutability' : self.immutability.mechanism == 'gcsObjectRetention'`,message=`The immutability mechanism must be the driver's: s3ObjectLock for s3, azureVersionImmutability for azureBlob, gcsObjectRetention for gcs.`
 type BackupStoreSpec struct {
+	// The bindings of the identities that write, verify and restore the store; the program reads each identity's keys
+	// from its key directory.
 	// +required
 	Access BackupStoreAccess `json:"access"`
+	// Which driver reaches the bucket and where.
 	// +required
 	Backend BackupStoreBackend `json:"backend"`
+	// Who disposes of objects once their lock has expired: the provider's lifecycle, never the platform.
 	// +required
 	Disposal BackupStoreDisposal `json:"disposal"`
+	// The bucket's lock: versioning and a compliance-mode default retention, without legal holds.
 	// +required
 	Immutability BackupStoreImmutability `json:"immutability"`
 }
@@ -44,14 +50,17 @@ type BackupStoreSpec struct {
 // BackupStoreAccess is a part of the BackupStore schema.
 // +kubebuilder:validation:XValidation:rule=`self.writerBindingRef != self.verifierBindingRef && self.writerBindingRef != self.restoreBindingRef`,message=`Independent verification and recovery require bindings separate from the writer.`
 type BackupStoreAccess struct {
+	// The binding of the key that reads the store for a restore.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required
 	RestoreBindingRef string `json:"restoreBindingRef,omitempty"`
+	// The binding of the key that reads the store to verify it (the age reader's).
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required
 	VerifierBindingRef string `json:"verifierBindingRef,omitempty"`
+	// The binding of the key that writes the store (the broker's or the copier's).
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required
@@ -87,6 +96,7 @@ type BackupStoreBackend struct {
 	// +kubebuilder:validation:MaxLength=512
 	// +required
 	Endpoint string `json:"endpoint,omitempty"`
+	// The bucket's (or Azure container's) name.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required
@@ -101,9 +111,11 @@ type BackupStoreBackend struct {
 // ---
 // BackupStoreDisposal is a part of the BackupStore schema.
 type BackupStoreDisposal struct {
+	// Objects are disposed of only after their lock has expired; always true.
 	// +kubebuilder:validation:Enum=true
 	// +required
 	AfterLockExpiry bool `json:"afterLockExpiry,omitempty"`
+	// Who disposes of them: providerLifecycle, a lifecycle rule of the bucket.
 	// +kubebuilder:validation:Enum="providerLifecycle"
 	// +required
 	Authority string `json:"authority,omitempty"`
@@ -112,8 +124,10 @@ type BackupStoreDisposal struct {
 // ---
 // BackupStoreImmutability is a part of the BackupStore schema.
 type BackupStoreImmutability struct {
+	// The bucket's default retention.
 	// +required
 	BucketDefault BackupStoreImmutabilityBucketDefault `json:"bucketDefault"`
+	// OFF: no object is under a legal hold, which the age reader checks.
 	// +kubebuilder:validation:Enum="OFF"
 	// +required
 	LegalHold string `json:"legalHold,omitempty"`
@@ -123,12 +137,15 @@ type BackupStoreImmutability struct {
 	// +kubebuilder:validation:Enum="s3ObjectLock";"azureVersionImmutability";"gcsObjectRetention"
 	// +required
 	Mechanism string `json:"mechanism,omitempty"`
+	// COMPLIANCE: no key, an administrator's included, may delete a locked object or shorten its lock.
 	// +kubebuilder:validation:Enum="COMPLIANCE"
 	// +required
 	Mode string `json:"mode,omitempty"`
+	// EveryObjectVersion: the age reader checks the lock of every new object version.
 	// +kubebuilder:validation:Enum="EveryObjectVersion"
 	// +required
 	Verify string `json:"verify,omitempty"`
+	// Enabled: the bucket keeps every version of an object.
 	// +kubebuilder:validation:Enum="Enabled"
 	// +required
 	Versioning string `json:"versioning,omitempty"`
@@ -137,6 +154,7 @@ type BackupStoreImmutability struct {
 // ---
 // BackupStoreImmutabilityBucketDefault is a part of the BackupStore schema.
 type BackupStoreImmutabilityBucketDefault struct {
+	// How many days each object stays locked from its write.
 	// +kubebuilder:validation:Minimum=1
 	// +required
 	Days int `json:"days,omitempty"`

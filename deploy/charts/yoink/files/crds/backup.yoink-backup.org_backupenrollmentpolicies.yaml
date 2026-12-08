@@ -17,6 +17,11 @@ spec:
   - name: v1alpha2
     schema:
       openAPIV3Schema:
+        description: |-
+          An administrator's rule that registers a DataSet for every subject it selects: the subjects (instances of a store
+          kind), the procedure that backs them up, whether they are enrolled by default, which annotations may opt a subject
+          or its namespace in or out, and the tier each gets. The enrollment reads every policy on each pass and records its
+          decision in the DataSet's status.enrollment.
         properties:
           apiVersion:
             description: |-
@@ -38,10 +43,16 @@ spec:
           spec:
             properties:
               defaultEnrollment:
+                description: 'Whether a selected subject without an enrollment annotation
+                  is enrolled: by the cluster''s name, else otherwise.'
                 properties:
                   enabledWhen:
+                    description: Enrolls every selected subject without an annotation
+                      in the clusters it names.
                     properties:
                       clusterNameIn:
+                        description: The installations' cluster names (the enrollment's
+                          --cluster) where the condition holds.
                         items:
                           maxLength: 253
                           minLength: 1
@@ -54,6 +65,9 @@ spec:
                     - clusterNameIn
                     type: object
                   otherwise:
+                    description: |-
+                      The decision elsewhere: enabled registers the subject, disabled does not, explicitDataSet leaves it to a DataSet
+                      a person writes.
                     enum:
                     - enabled
                     - disabled
@@ -63,12 +77,17 @@ spec:
                 - otherwise
                 type: object
               instanceAnnotation:
+                description: The annotation on a subject that enrolls it (enabled)
+                  or not (disabled); it wins over the namespace's.
                 properties:
                   key:
+                    description: The annotation's key.
                     maxLength: 317
                     minLength: 1
                     type: string
                   values:
+                    description: The values the annotation may take; another value
+                      is a finding, not a decision.
                     items:
                       enum:
                       - enabled
@@ -83,8 +102,13 @@ spec:
                 - values
                 type: object
               instanceTierAnnotation:
+                description: |-
+                  The annotation on a subject whose value chooses its tier by a BackupTier's exact name; it wins over the
+                  namespace's.
                 properties:
                   key:
+                    description: The annotation's key. A value that names no BackupTier
+                      leaves the DataSet InvalidAnnotation.
                     maxLength: 317
                     minLength: 1
                     type: string
@@ -92,12 +116,17 @@ spec:
                 - key
                 type: object
               namespaceAnnotation:
+                description: The annotation on a subject's namespace that enrolls
+                  its subjects (enabled) or not (disabled).
                 properties:
                   key:
+                    description: The annotation's key.
                     maxLength: 317
                     minLength: 1
                     type: string
                   values:
+                    description: The values the annotation may take; another value
+                      is a finding, not a decision.
                     items:
                       enum:
                       - enabled
@@ -112,8 +141,13 @@ spec:
                 - values
                 type: object
               namespaceTierAnnotation:
+                description: |-
+                  The annotation on a subject's namespace whose value chooses the tier of its subjects by a BackupTier's exact
+                  name.
                 properties:
                   key:
+                    description: The annotation's key. A value that names no BackupTier
+                      leaves the DataSet InvalidAnnotation.
                     maxLength: 317
                     minLength: 1
                     type: string
@@ -121,6 +155,8 @@ spec:
                 - key
                 type: object
               procedureRef:
+                description: The procedure that backs up every subject the policy
+                  registers.
                 properties:
                   kind:
                     enum:
@@ -128,10 +164,13 @@ spec:
                     - ClusterBackupProcedure
                     type: string
                   name:
+                    description: The procedure's name.
                     maxLength: 253
                     minLength: 1
                     type: string
                   namespace:
+                    description: A BackupProcedure's namespace; a ClusterBackupProcedure
+                      takes none.
                     maxLength: 63
                     pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                     type: string
@@ -140,6 +179,8 @@ spec:
                 - name
                 type: object
               subjects:
+                description: 'The subjects the policy selects: instances of a store
+                  kind, found through the metadata API.'
                 items:
                   properties:
                     apiVersion:
@@ -147,10 +188,14 @@ spec:
                       minLength: 1
                       type: string
                     bindingRef:
+                      description: The binding the registration records in the DataSet's
+                        status.enrollment.bindingRef.
                       maxLength: 253
                       minLength: 1
                       type: string
                     dataSetNamespace:
+                      description: 'For a cluster-scoped kind: the namespace its DataSets
+                        are registered in.'
                       maxLength: 63
                       pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                       type: string
@@ -164,14 +209,19 @@ spec:
                       maxLength: 2048
                       type: string
                     name:
+                      description: Selects only the instance of this name.
                       maxLength: 253
                       minLength: 1
                       type: string
                     namespace:
+                      description: Selects only instances in this namespace; a cluster-scoped
+                        kind takes none.
                       maxLength: 63
                       pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                       type: string
                     scope:
+                      description: Whether the kind is Namespaced (the default) or
+                        Cluster-scoped; a Cluster kind needs dataSetNamespace.
                       enum:
                       - Namespaced
                       - Cluster
@@ -189,15 +239,19 @@ spec:
                 minItems: 1
                 type: array
               tierAssignment:
+                description: 'The tier of a subject that no tier annotation names:
+                  the cluster''s, else otherwise.'
                 properties:
                   byCluster:
                     additionalProperties:
                       maxLength: 253
                       minLength: 1
                       type: string
+                    description: The tier by the installation's cluster name.
                     maxProperties: 128
                     type: object
                   otherwise:
+                    description: The tier in every other cluster.
                     maxLength: 253
                     minLength: 1
                     type: string

@@ -1,5 +1,5 @@
 SwitchoverPlan prod-to-new-zone (adopt): prod -> prod
-digest sha256:6923222bc6ca96e0891ce85884f620ef99b9000966051b878133b0c1a3c0c798
+digest sha256:88f75f5b7e5c642e2755b11495c86ecaa4bfcefa8ee2cbedb8b9ea10000f0f6e
 
 repositories:
   site-a: region-a/backups-prod, objects region-a/backups-prod-objects at https://s3.region-a.example.com
@@ -21,7 +21,6 @@ object policy (unmatched: carry):
 
 data:
   search/index-volume -> search/index-volume (point final, via cluster)
-  unmapped source data sets: skip
 
 provision:
   1. plan-cluster                 action tofu-plan, network default (undo: none)

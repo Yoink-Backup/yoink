@@ -103,6 +103,7 @@ type ClusterBackupImportRepository struct {
 
 // ClusterBackupImportSecretRef names a Secret of the platform's namespace.
 type ClusterBackupImportSecretRef struct {
+	// The Secret's name.
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
 	// +kubebuilder:validation:MaxLength=253
 	// +required
@@ -111,10 +112,12 @@ type ClusterBackupImportSecretRef struct {
 
 // ClusterBackupImportDataSet is one pair of data sets: the other cluster's and this cluster's, each <namespace>/<name>.
 type ClusterBackupImportDataSet struct {
+	// The other cluster's data set, <namespace>/<name>.
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
 	// +kubebuilder:validation:MaxLength=317
 	// +required
 	From string `json:"from,omitempty"`
+	// This cluster's data set it may restore into, <namespace>/<name>.
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
 	// +kubebuilder:validation:MaxLength=317
 	// +required
@@ -123,10 +126,12 @@ type ClusterBackupImportDataSet struct {
 
 // ClusterBackupImportStatus is what the coordinator found of the import: Ready while it serves, Expired once it ended.
 type ClusterBackupImportStatus struct {
+	// Ready while the import serves; Expired once it ended.
 	// +listType=map
 	// +listMapKey=type
 	// +optional
 	Conditions []Condition `json:"conditions,omitempty"`
+	// The import's generation the status is of.
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 }
