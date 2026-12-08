@@ -1,7 +1,6 @@
 package coordinator
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -14,7 +13,6 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/dispatch"
 	"github.com/Yoink-Backup/yoink/internal/procedure"
-	"github.com/Yoink-Backup/yoink/internal/worker"
 
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
@@ -489,8 +487,6 @@ var (
 		Requests: core.ResourceList{core.ResourceCPU: resource.MustParse("100m"), core.ResourceMemory: resource.MustParse("128Mi")},
 		Limits:   core.ResourceList{core.ResourceCPU: resource.MustParse("500m"), core.ResourceMemory: resource.MustParse("512Mi")},
 	}
-	// MaterializeResources bound a materialize Job of MaterializeObjectWorkers workers (ObjectWorkerResources).
-	MaterializeResources = MaterializeResourcesFor(MaterializeObjectWorkers)
 	// CheckResources bound the platform's small init containers: a step's claim and a target's isolation check.
 	CheckResources = core.ResourceRequirements{
 		Requests: core.ResourceList{core.ResourceCPU: resource.MustParse("10m"), core.ResourceMemory: resource.MustParse("32Mi")},
@@ -543,8 +539,6 @@ type SealJob struct {
 	SealConfigMap         string
 	RunVolumeClaim        string
 	Deadline              time.Duration
-	// ObjectSets are the point's object sets, whose credential copies the Job mounts read-only.
-	ObjectSets []sealObjectSet
 }
 
 // Build returns the seal Job.
@@ -552,31 +546,17 @@ func (s SealJob) Build() (*batch.Job, error) {
 	if s.Broker == "" || s.Backup == "" {
 		return nil, errors.New("a seal Job needs the broker and its Backup")
 	}
-	setMounts, setVolumes := objectSetVolumes(s.Name, s.ObjectSets)
 	args := []string{"worker", "seal", "--data-set", s.DataSet, "--tier", s.Tier, "--interval", s.Interval.String(),
 		"--backup", s.Backup, "--broker", s.Broker, "--point", "/point", "--seal", api.SealDir}
-	var resources *core.ResourceRequirements
-	if len(s.ObjectSets) > 0 {
-		// the most workers any set's procedure names, the workers' default without one
-		workers := 0
-		for _, set := range s.ObjectSets {
-			workers = max(workers, set.workers)
-		}
-		workers = cmp.Or(workers, worker.DefaultObjectWorkers)
-		args = append(args, "--object-workers", fmt.Sprint(workers))
-		r := SealResourcesFor(workers)
-		resources = &r
-	}
 	return platformJob{
 		Namespace: s.Namespace, Name: s.Name, Labels: s.Labels, Owner: s.Owner, Image: s.PlatformImage, Account: SealAccount, Process: "seal",
 		Args:   args,
-		Mounts: append([]core.VolumeMount{{Name: "seal", MountPath: api.SealDir, ReadOnly: true}, {Name: "run", MountPath: "/point", SubPath: "point", ReadOnly: true}}, setMounts...),
-		Volumes: append([]core.Volume{
+		Mounts: []core.VolumeMount{{Name: "seal", MountPath: api.SealDir, ReadOnly: true}, {Name: "run", MountPath: "/point", SubPath: "point", ReadOnly: true}},
+		Volumes: []core.Volume{
 			{Name: "seal", VolumeSource: core.VolumeSource{ConfigMap: &core.ConfigMapVolumeSource{LocalObjectReference: core.LocalObjectReference{Name: s.SealConfigMap}}}},
 			runVolume(s.RunVolumeClaim, true),
-		}, setVolumes...),
-		Deadline:  s.Deadline,
-		Resources: resources,
+		},
+		Deadline: s.Deadline,
 	}.build()
 }
 
@@ -604,55 +584,6 @@ func (f FetchJob) Build() (*batch.Job, error) {
 		Volumes:  []core.Volume{runVolume(f.RunVolumeClaim, false)},
 		Deadline: f.Deadline,
 	}.build()
-}
-
-// MaterializeResourcesFor bounds a materialize Job of the given workers, which read, check and decrypt that many
-// objects at once: each holds a part and its sealed copy (2 × repository.PartSize). Measured 2026-11-30 on a set of
-// 4943 objects (136 GB): 16 workers used 1.3 CPUs and 1.0 GiB at most, 32 workers 1.4 CPUs and 1.7 GiB. The requests
-// hold that (65m CPU and 38 MiB per worker, 300m and 512 MiB besides), the limits twice the requests' CPU and room for
-// every worker's part (128 MiB per worker and 1 GiB besides).
-func MaterializeResourcesFor(workers int) core.ResourceRequirements {
-	workers = max(workers, 1)
-	cpu := int64(workers)*65 + 300
-	return workerResources(cpu, 2*cpu, int64(workers)*(38<<20)+(512<<20), int64(workers)*(128<<20)+(1<<30))
-}
-
-// SealResourcesFor bounds a seal Job of object sets with the given workers, which mostly wait on the source and the
-// repository while each holds a part and its sealed copy. Measured 2026-11-30: 16 workers used 0.23 CPUs and about
-// 2 GiB. The requests hold that (10m CPU and 96 MiB per worker, 100m and 512 MiB besides), so 32 workers still fit a
-// 4-CPU node; the limits give the cipher a CPU and more (50m per worker and 1 CPU besides) and room for every worker's
-// part (160 MiB per worker and 1 GiB besides).
-func SealResourcesFor(workers int) core.ResourceRequirements {
-	workers = max(workers, 1)
-	return workerResources(int64(workers)*10+100, int64(workers)*50+1000, int64(workers)*(96<<20)+(512<<20), int64(workers)*(160<<20)+(1<<30))
-}
-
-// workerResources are requests and limits of CPU (millicores) and memory (bytes).
-func workerResources(cpuRequest, cpuLimit, memoryRequest, memoryLimit int64) core.ResourceRequirements {
-	return core.ResourceRequirements{
-		Requests: core.ResourceList{
-			core.ResourceCPU:    *resource.NewMilliQuantity(cpuRequest, resource.DecimalSI),
-			core.ResourceMemory: *resource.NewQuantity(memoryRequest, resource.BinarySI),
-		},
-		Limits: core.ResourceList{
-			core.ResourceCPU:    *resource.NewMilliQuantity(cpuLimit, resource.DecimalSI),
-			core.ResourceMemory: *resource.NewQuantity(memoryLimit, resource.BinarySI),
-		},
-	}
-}
-
-// ObjectWorkersFor is how many object workers a Job of a set gets: the step's own number or the default, but no more
-// than the set's objects and about one per 64 MiB of its bytes, so a small set's Job asks for little; a count of 0 is
-// unknown and bounds nothing.
-func ObjectWorkersFor(declared, defaultWorkers, objects int, bytes int64) int {
-	workers := cmp.Or(declared, defaultWorkers)
-	if objects > 0 {
-		workers = min(workers, objects)
-	}
-	if bytes > 0 {
-		workers = min(workers, int(bytes/(64<<20))+1)
-	}
-	return max(workers, 1)
 }
 
 // requireNodes is an affinity that requires these nodes, or none.

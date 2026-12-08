@@ -1432,6 +1432,15 @@ func (r *Runner) writeStatus(ctx context.Context, backup *unstructured.Unstructu
 	return nil
 }
 
+// sealJobName is the name of a run's seal Job and of its ConfigMap.
+func sealJobName(backup metav1.Object) string { return fmt.Sprintf("yk-%.12s-seal", backup.GetUID()) }
+
+// removeSeal removes a stopped run's seal Job, whether or not its start was recorded.
+func (r *Runner) removeSeal(ctx context.Context, backup *unstructured.Unstructured) error {
+	background := metav1.DeletePropagationBackground
+	return ignoreGone(r.Kube.BatchV1().Jobs(backup.GetNamespace()).Delete(ctx, sealJobName(backup), metav1.DeleteOptions{PropagationPolicy: &background}))
+}
+
 // seal writes the captured point through a seal Job: the platform's program encrypts it in the DataSet's namespace and
 // commits it through the broker. The run volume ends with a sealed point; a failed seal keeps it for diagnosis until
 // the Backup is deleted.
@@ -1453,17 +1462,6 @@ func (r *Runner) seal(ctx context.Context, backup *unstructured.Unstructured, da
 	rawEvidence, err := json.Marshal(evidence)
 	if err != nil {
 		return err
-	}
-	sets, err := objectSets(c)
-	if err != nil {
-		return r.fail(ctx, backup, status, err)
-	}
-	granted, err := r.resolveObjectSets(ctx, c, sets)
-	if err != nil {
-		if transient(err) {
-			return err
-		}
-		return r.fail(ctx, backup, status, err)
 	}
 	tier, every, compression, err := r.tierOf(ctx, c)
 	if err != nil {
@@ -1515,11 +1513,6 @@ func (r *Runner) seal(ctx context.Context, backup *unstructured.Unstructured, da
 			data["chain.json"] = string(raw)
 		}
 	}
-	if len(sets) > 0 {
-		if data["objectsets.json"], err = objectSetConfig(sets); err != nil {
-			return err
-		}
-	}
 	yes := true
 	if _, _, err := getOrCreate(ctx, r.Kube.CoreV1().ConfigMaps(ns), &core.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, OwnerReferences: []metav1.OwnerReference{owner(backup)}, Labels: map[string]string{api.Key("run"): string(backup.GetUID())}},
@@ -1530,8 +1523,7 @@ func (r *Runner) seal(ctx context.Context, backup *unstructured.Unstructured, da
 	want, err := SealJob{
 		Namespace: ns, Name: name, Owner: owner(backup), PlatformImage: r.platformImageOf(backup), Broker: r.Broker, DataSet: dataSet, Backup: backup.GetName(),
 		Tier: tier, Interval: every, SealConfigMap: name, RunVolumeClaim: runVolumeName(backup), Deadline: r.StepDeadline,
-		Labels:     map[string]string{api.Key("run"): string(backup.GetUID()), api.Key("step"): "seal", "app.kubernetes.io/name": "yoink-seal"},
-		ObjectSets: sets,
+		Labels: map[string]string{api.Key("run"): string(backup.GetUID()), api.Key("step"): "seal", "app.kubernetes.io/name": "yoink-seal"},
 	}.Build()
 	if err != nil {
 		return err
@@ -1539,17 +1531,6 @@ func (r *Runner) seal(ctx context.Context, backup *unstructured.Unstructured, da
 	job, err := r.createOrGetJob(ctx, want, backup.GetUID())
 	if err != nil {
 		return err
-	}
-	if finished, _ := jobDone(job); !finished {
-		if err := r.grantObjectSets(ctx, c, job, status.Catalog, sets, granted); err != nil {
-			if transient(err) {
-				return err
-			}
-			if err := r.abandonSeal(ctx, backup, name, sets); err != nil {
-				return err
-			}
-			return r.fail(ctx, backup, status, declaration(err))
-		}
 	}
 	i := slices.IndexFunc(status.Steps, func(s StepStatus) bool { return s.Phase == "seal" })
 	if i < 0 {
@@ -1570,10 +1551,6 @@ func (r *Runner) seal(ctx context.Context, backup *unstructured.Unstructured, da
 			return r.writeStatus(ctx, backup, status)
 		}
 		return nil
-	}
-	// the seal's credential copies end with the seal, not with its retained Job
-	if err := r.revokeObjectSets(ctx, backup, name, sets); err != nil {
-		return err
 	}
 	report, reportErr := reportOf(pods, "seal")
 	var sealed PointStatus

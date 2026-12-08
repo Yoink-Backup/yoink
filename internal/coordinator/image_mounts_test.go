@@ -105,7 +105,6 @@ func TestNoContainerOfThePlatformImageMountsBeneathOneOfItsFiles(t *testing.T) {
 		Namespace: "shop", Name: "orders-run-seal", Owner: owner, PlatformImage: platform, Broker: "http://broker:8080",
 		DataSet: "orders", Backup: "orders-run", Tier: "t2", Interval: 24 * time.Hour, SealConfigMap: "orders-run-seal",
 		RunVolumeClaim: "orders-run", Deadline: time.Hour,
-		ObjectSets: []sealObjectSet{{SealObjectSet: SealObjectSet{Artifact: "blobs", Inventory: "blobs.json", Credentials: objectSetDir("blobs")}}},
 	}.Build()
 	if err != nil {
 		t.Fatal(err)
@@ -117,21 +116,13 @@ func TestNoContainerOfThePlatformImageMountsBeneathOneOfItsFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	materialize, err := MaterializeJob{
-		Namespace: "shop", Name: "orders-drill-r1", Owner: owner, PlatformImage: platform, Broker: "http://broker:8080",
-		DataSet: "orders", Point: "sha256:" + strings.Repeat("e", 64), Artifact: "blobs", Inventory: "/point/blobs.json", TargetSecret: "orders-drill-bucket",
-		RunVolumeClaim: "orders-drill", Deadline: time.Hour,
-	}.Build()
-	if err != nil {
-		t.Fatal(err)
-	}
 	check, err := (&Runner{Isolation: testIsolation()}).isolationContainer(t.Context(), platform)
 	if err != nil {
 		t.Fatal(err)
 	}
 	pods := map[string]core.PodSpec{
 		"step": step.Spec.Template.Spec, "seal": seal.Spec.Template.Spec, "fetch": fetch.Spec.Template.Spec,
-		"materialize": materialize.Spec.Template.Spec, "isolation": {Containers: []core.Container{check}},
+		"isolation": {Containers: []core.Container{check}},
 	}
 	checked := 0
 	for kind, pod := range pods {

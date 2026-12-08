@@ -48,10 +48,10 @@ func TestPartGrantPrefetchIsBoundedAcrossMultipartObjects(t *testing.T) {
 	for i := range parts {
 		parts[i] = repository.ObjectPart{Name: fmt.Sprintf("part-%d", i), VersionID: fmt.Sprintf("version-%d", i)}
 	}
-	first := repository.BucketObject{ID: "first", Parts: parts[:1]}
-	large := repository.BucketObject{ID: "large", Parts: parts[1:]}
-	g := j.newPartGrants("point", []repository.BucketObject{first, large})
-	read := func(o repository.BucketObject, n int) {
+	first := repository.StoredObject{ID: "first", Parts: parts[:1]}
+	large := repository.StoredObject{ID: "large", Parts: parts[1:]}
+	g := j.newPartGrants("point", []repository.StoredObject{first, large})
+	read := func(o repository.StoredObject, n int) {
 		t.Helper()
 		grant, _, err := g.grant(t.Context(), o, n)
 		if err != nil || grant.URL != o.Parts[n].VersionID {
@@ -77,7 +77,7 @@ func TestPartGrantPrefetchIsBoundedAcrossMultipartObjects(t *testing.T) {
 	if batch := nextBatch(); len(batch) != 2 || batch[0].Name != large.Parts[broker.MaxObjects-1].Name {
 		t.Fatalf("unexpected second batch: %v", batch)
 	}
-	cold := j.newPartGrants("point", []repository.BucketObject{large})
+	cold := j.newPartGrants("point", []repository.StoredObject{large})
 	if _, _, err := cold.grant(t.Context(), large, 0); err != nil {
 		t.Fatal(err)
 	}

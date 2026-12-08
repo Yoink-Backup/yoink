@@ -100,7 +100,7 @@ func fixture() (*registrations, []kruntime.Object, *unstructured.Unstructured) {
 		"subjectTypes": []any{map[string]any{"apiVersion": "platform.example/v1", "kind": "Database"}},
 		"runtimeRef":   map[string]any{"kind": "ClusterBackupRuntime", "name": "postgres-client"}, "targetProfileRef": "target",
 		"captureBindings": map[string]any{"sourceReader": map[string]any{"from": "subjectRef", "grantRef": "database-backup-reader", "configRef": "libpq-environment"}},
-		"artifacts":       map[string]any{"dump": map[string]any{"type": "file", "path": "/point/database.dump"}},
+		"artifacts":       map[string]any{"dump": map[string]any{"path": "/point/database.dump"}},
 		"actions": map[string]any{
 			"capture": []any{
 				map[string]any{"bind": "sourceReader", "exec": []any{"pg_dump", "--format=custom"}, "stdout": map[string]any{"artifact": "dump"}},

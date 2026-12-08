@@ -638,9 +638,9 @@ procedureCatalog:
       captureBindings:
         stateReader: {from: subjectRef, grantRef: gitlab-api-token, configRef: gitlab-api-token}
       artifacts:
-        states: {type: file, path: /point/states.tar}
-        loadScript: {type: file, path: /point/load.sql}
-        verifyScript: {type: file, path: /point/verify.sql}
+        states: {path: /point/states.tar}
+        loadScript: {path: /point/load.sql}
+        verifyScript: {path: /point/verify.sql}
       parameters:
         # tofu_states.py capture's source: GitLab's address, the project and optionally an expression of the state names
         # another data set keeps (--exclude)

@@ -1,1 +1,0 @@
-- Offline restore preserves bucket and object-set keys with filename components longer than 255 bytes by writing numbered files in index order.

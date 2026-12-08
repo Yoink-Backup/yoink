@@ -21,7 +21,6 @@ import (
 	kt "k8s.io/client-go/testing"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
-	"github.com/Yoink-Backup/yoink/internal/enrollment"
 	"github.com/Yoink-Backup/yoink/internal/failure"
 )
 
@@ -257,63 +256,5 @@ func TestABesideStoreIsNamedAfterTheSubjectAndTheRestore(t *testing.T) {
 		if got := besideStoreName(subject, "0123abcd-ef01-2345-6789-abcdefabcdef"); got != want || len(got) > 63 {
 			t.Errorf("%s: got %s, want %s", subject, got, want)
 		}
-	}
-}
-
-// A beside of an object set creates its new store like any other and, once the store's bucket key is there,
-// materializes the point's set whole into the new store's bucket through the into binding its destination names.
-func TestARestoreBesideMaterializesAnObjectSetIntoTheNewStoresBucket(t *testing.T) {
-	e, restore, cat := besideEnv(t)
-	var c enrollment.CaptureCatalog
-	if err := json.Unmarshal(cat.raw, &c); err != nil {
-		t.Fatal(err)
-	}
-	proc := c.Procedure
-	_ = unstructured.SetNestedField(proc.Object, map[string]any{"type": "versionedObjectSet", "inventory": "/point/objects.json", "source": "blobs"}, "spec", "artifacts", "blobs")
-	_ = unstructured.SetNestedField(proc.Object, map[string]any{"bucket": map[string]any{"from": "target", "grantRef": "bucket-writer", "configRef": "s3-reader"}}, "spec", "intoBindings")
-	_ = unstructured.SetNestedSlice(proc.Object, []any{map[string]any{"materialize": map[string]any{
-		"artifact": "blobs", "destination": "into.bucket", "preserveObjectKeys": true, "writtenInventory": "/work/blobs-written.json"}}}, "spec", "actions", "into")
-	raw, err := json.Marshal(c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cat.raw = raw
-	grant := object(g, "ClusterBackupGrant", "", "bucket-writer", map[string]any{"subjects": []any{map[string]any{
-		"apiVersion": "platform.example/v1", "kind": "Database", "secret": map[string]any{"nameFrom": "metadata.name", "suffix": "-bucket"},
-		"keys": []any{"endpoint", "region", "bucket", "access-key-id", "secret-access-key"},
-	}}})
-	format := object(g, "ClusterBindingFormat", "", "s3-reader", map[string]any{"env": map[string]any{"S3_BUCKET": "bucket"}})
-	for gvr, o := range map[schema.GroupVersionResource]*unstructured.Unstructured{Grants: grant, Formats: format} {
-		if _, err := e.platform.Resource(gvr).Create(t.Context(), o, metav1.CreateOptions{}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	run := intoRun{t: t, e: e, restore: restore, cat: cat}
-	uid := string(restore.GetUID())
-	run.reconcile()
-	run.finish(shortName(uid, "fetch"), "fetch", map[string]any{"point": point, "run": "20261127t120000z", "files": 1})
-	run.reconcile()
-	into := shortName(uid, "i1")
-	if _, err := e.kube.BatchV1().Jobs("shop").Get(t.Context(), into, metav1.GetOptions{}); err == nil {
-		t.Fatal("the materialize ran before the new store's bucket key was there")
-	}
-	if _, err := e.kube.CoreV1().Secrets("shop").Create(t.Context(), &core.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: besideStoreOf + "-bucket"},
-		Data: map[string][]byte{"endpoint": []byte("https://s3.example.com"), "region": []byte("region-a"), "bucket": []byte(besideStoreOf),
-			"access-key-id": []byte("writer"), "secret-access-key": []byte("secret")}}, metav1.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	run.reconcile()
-	store, err := besideStore(t, e)
-	if err != nil {
-		t.Fatal(err)
-	}
-	copied, err := e.kube.CoreV1().Secrets("shop").Get(t.Context(), into+"-target", metav1.GetOptions{})
-	if err != nil || string(copied.Data["bucket"]) != besideStoreOf || copied.Annotations[api.Key("grant-source-uid")] != string(store.GetUID()) {
-		t.Fatalf("the materialize writes into the new store's bucket: %v", err)
-	}
-	run.finish(into, "materialize", map[string]any{"verified": 2, "verifiedBytes": 2000, "written": 2, "writtenBytes": 2000, "milliseconds": 1000})
-	run.reconcile()
-	if s := run.status(); s.Phase != api.Succeeded || len(s.ObjectSets) != 1 || s.ObjectSets[0].WrittenObjects != 2 || s.Target == nil {
-		t.Fatalf("the beside records what it wrote and its store: %+v", s)
 	}
 }

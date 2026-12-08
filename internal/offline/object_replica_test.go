@@ -29,7 +29,7 @@ func TestMultipartObjectTriesItsLastReadableReplicaFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	object := repository.BucketObject{ID: repository.NewObjectID()}
+	object := repository.StoredObject{ID: repository.NewObjectID()}
 	var want bytes.Buffer
 	// The second site holds the first three parts. The last part requires falling back to the first.
 	for i, replica := range []*s3test.Server{replicas[1], replicas[1], replicas[1], replicas[0]} {

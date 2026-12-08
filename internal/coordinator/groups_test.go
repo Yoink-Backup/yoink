@@ -113,14 +113,14 @@ func TestCaptureTraitsSeeWhatAStepConsumesAndProduces(t *testing.T) {
 func TestRestoreTraitsNeverConsumeTheirGroup(t *testing.T) {
 	// a restore step's stdin is the point's file, whose evidence the point holds: no step of its run produces it
 	var actions []json.RawMessage
-	if err := json.Unmarshal([]byte(`[{"bind": "t", "exec": ["load"], "stdin": {"artifact": "dump"}}, {"bind": "t", "exec": ["analyze"]}, {"materialize": {"objectSet": "files"}}, {"bind": "t", "exec": ["x"]}]`), &actions); err != nil {
+	if err := json.Unmarshal([]byte(`[{"bind": "t", "exec": ["load"], "stdin": {"artifact": "dump"}}, {"bind": "t", "exec": ["analyze"]}, {"bind": "t", "exec": ["x"]}]`), &actions); err != nil {
 		t.Fatal(err)
 	}
 	traits, err := actionTraits("restore", actions, StepServiceAccount)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := groupSteps(traits); !slices.Equal(got, []stepGroupRange{{0, 2}, {2, 3}, {3, 4}}) {
+	if got := groupSteps(traits); !slices.Equal(got, []stepGroupRange{{0, 3}}) {
 		t.Fatalf("groups = %v", got)
 	}
 }

@@ -64,17 +64,14 @@ type ClusterBackupProcedureList struct {
 
 // ---
 // BackupProcedureSpec is a part of the BackupProcedure schema.
-// +kubebuilder:validation:XValidation:rule=`!has(self.actions.capture) || self.actions.capture.all(s, (!has(s.stdin) || (s.stdin.artifact in self.artifacts && self.artifacts[s.stdin.artifact].type == 'file')) && (!has(s.stdout) || !has(s.stdout.artifact) || (s.stdout.artifact in self.artifacts && self.artifacts[s.stdout.artifact].type == 'file')))`,message=`Command input and output streams must name declared file artifacts.`
-// +kubebuilder:validation:XValidation:rule=`!has(self.actions.restore) || self.actions.restore.all(s, (!has(s.stdin) || (s.stdin.artifact in self.artifacts && self.artifacts[s.stdin.artifact].type == 'file')) && (!has(s.stdout) || !has(s.stdout.artifact) || (s.stdout.artifact in self.artifacts && self.artifacts[s.stdout.artifact].type == 'file')))`,message=`Command input and output streams must name declared file artifacts.`
-// +kubebuilder:validation:XValidation:rule=`!has(self.actions.verify) || self.actions.verify.all(s, (!has(s.stdin) || (s.stdin.artifact in self.artifacts && self.artifacts[s.stdin.artifact].type == 'file')) && (!has(s.stdout) || !has(s.stdout.artifact) || (s.stdout.artifact in self.artifacts && self.artifacts[s.stdout.artifact].type == 'file')))`,message=`Command input and output streams must name declared file artifacts.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.actions.capture) || self.actions.capture.all(s, (!has(s.stdin) || (s.stdin.artifact in self.artifacts)) && (!has(s.stdout) || !has(s.stdout.artifact) || (s.stdout.artifact in self.artifacts)))`,message=`Command input and output streams must name declared file artifacts.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.actions.restore) || self.actions.restore.all(s, (!has(s.stdin) || (s.stdin.artifact in self.artifacts)) && (!has(s.stdout) || !has(s.stdout.artifact) || (s.stdout.artifact in self.artifacts)))`,message=`Command input and output streams must name declared file artifacts.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.actions.verify) || self.actions.verify.all(s, (!has(s.stdin) || (s.stdin.artifact in self.artifacts)) && (!has(s.stdout) || !has(s.stdout.artifact) || (s.stdout.artifact in self.artifacts)))`,message=`Command input and output streams must name declared file artifacts.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.actions.prepare) || self.actions.prepare.all(s, !has(s.bind) || (has(self.prepareBindings) && s.bind in self.prepareBindings))`,message=`A prepare step binds only a declared prepare binding.`
-// +kubebuilder:validation:XValidation:rule=`!has(self.actions.restore) || self.actions.restore.all(s, !has(s.materialize) || (s.materialize.artifact in self.artifacts && self.artifacts[s.materialize.artifact].type == 'versionedObjectSet' && !s.materialize.destination.startsWith('into.')))`,message=`Materialize must name a declared versioned object set; a restore step writes into its target or the run volume.`
-// +kubebuilder:validation:XValidation:rule=`!has(self.actions.into) || self.actions.into.all(s, !has(s.materialize) || (s.materialize.artifact in self.artifacts && self.artifacts[s.materialize.artifact].type == 'versionedObjectSet' && (s.materialize.destination.startsWith('work/') || (s.materialize.destination.startsWith('into.') && has(self.intoBindings) && s.materialize.destination.substring(5) in self.intoBindings))))`,message=`An into's materialize names a declared versioned object set and writes into one of its into bindings or the run volume.`
-// +kubebuilder:validation:XValidation:rule=`!has(self.artifacts) || self.artifacts.all(k, self.artifacts[k].type != 'versionedObjectSet' || (has(self.inputTypes) && has(self.artifacts[k].source) && self.artifacts[k].source in self.inputTypes))`,message=`A versioned object set must name a declared input.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.beside) || (has(self.actions.into) && has(self.intoBindings))`,message=`A procedure that restores beside declares the into steps and into bindings that write into the new store.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.restoredCount) || ((has(self.actions.restore) && self.actions.restore.exists(s, has(s.outputs) && self.restoredCount.output in s.outputs)) || (has(self.actions.verify) && self.actions.verify.exists(s, has(s.outputs) && self.restoredCount.output in s.outputs)))`,message=`restoredCount names an output of a restore or verify step.`
 // +kubebuilder:validation:XValidation:rule=`has(self.recover) == has(self.actions.recover)`,message=`A procedure that recovers its subject declares recover and its recover steps, and only it has recover steps.`
-// +kubebuilder:validation:XValidation:rule=`!has(self.actions.recover) || self.actions.recover.all(s, !has(s.materialize) && (!has(s.bind) || (has(self.recoverBindings) && s.bind in self.recoverBindings)))`,message=`A recover step is a command that binds only a declared recover binding.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.actions.recover) || self.actions.recover.all(s, !has(s.bind) || (has(self.recoverBindings) && s.bind in self.recoverBindings))`,message=`A recover step binds only a declared recover binding.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.recoverBindings) || self.recoverBindings.all(k, self.recoverBindings[k].from == 'subjectRef')`,message=`A recover binding binds the live subject (subjectRef).`
 // +kubebuilder:validation:XValidation:rule=`!(has(self.points) && self.points == 'External') || (!has(self.recover) && !has(self.recoverBindings))`,message=`A procedure of External points recovers nothing: someone else makes its points.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.chain) || (has(self.actions.capture) && self.actions.capture.exists(s, has(s.outputs) && self.chain.from in s.outputs) && self.actions.capture.exists(s, has(s.outputs) && self.chain.to in s.outputs))`,message=`A chain names two outputs of the capture steps.`
@@ -83,7 +80,7 @@ type ClusterBackupProcedureList struct {
 // +kubebuilder:validation:XValidation:rule=`!has(self.externalPoints) || (self.actions.list.exists(s, s.stdout.file == '/work/' + self.externalPoints.points.from) && (!has(self.externalPoints.schedule) || self.actions.list.exists(s, s.stdout.file == '/work/' + self.externalPoints.schedule.from)))`,message=`externalPoints reads files that a list step writes.`
 // +kubebuilder:validation:XValidation:rule=`!(has(self.points) && self.points == 'External') || ((has(self.actions.restore) == has(self.actions.release)) && (has(self.actions.restore) == has(self.externalPoints.copy)) && (!has(self.actions.verify) || has(self.actions.restore)) && (!has(self.actions.close) || has(self.actions.restore)))`,message=`A procedure of External points that restores names the copy it makes (externalPoints.copy) and declares the release action that removes it; verify, release and close come only with a restore.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.externalPoints) || !has(self.externalPoints.copy) || (has(self.actions.restore) && self.actions.restore.exists(s, has(s.stdout) && has(s.stdout.file) && s.stdout.file == '/work/' + self.externalPoints.copy.from) && (!has(self.externalPoints.copy.state) || self.actions.restore.exists(s, has(s.stdout) && has(s.stdout.file) && s.stdout.file == '/work/' + self.externalPoints.copy.state.from)))`,message=`externalPoints.copy reads files that a restore step writes.`
-// +kubebuilder:validation:XValidation:rule=`!(has(self.points) && self.points == 'External') || ((!has(self.actions.restore) || self.actions.restore.all(s, !has(s.bind) && !has(s.materialize) && !has(s.stdin) && !has(s.seedFromImage) && (!has(s.stdout) || has(s.stdout.file)))) && (!has(self.actions.verify) || self.actions.verify.all(s, !has(s.failures) && !has(s.stdin) && !has(s.seedFromImage) && (!has(s.stdout) || has(s.stdout.file)))))`,message=`The restore and verify steps of a procedure of External points are commands of the tool's own image: exec, env, files, resources, runtimeRef, a file of /work for the output and writablePaths, and a restore step's declared failures.`
+// +kubebuilder:validation:XValidation:rule=`!(has(self.points) && self.points == 'External') || ((!has(self.actions.restore) || self.actions.restore.all(s, !has(s.bind) && !has(s.stdin) && !has(s.seedFromImage) && (!has(s.stdout) || has(s.stdout.file)))) && (!has(self.actions.verify) || self.actions.verify.all(s, !has(s.failures) && !has(s.stdin) && !has(s.seedFromImage) && (!has(s.stdout) || has(s.stdout.file)))))`,message=`The restore and verify steps of a procedure of External points are commands of the tool's own image: exec, env, files, resources, runtimeRef, a file of /work for the output and writablePaths, and a restore step's declared failures.`
 // +kubebuilder:validation:XValidation:rule=`!(has(self.points) && self.points == 'External') || !has(self.actions.verify) || self.actions.verify.all(s, !has(s.bind) || (s.bind == 'store' && has(self.externalPoints.verifyBinding)))`,message=`A verify step of a procedure of External points binds the store alone, with the grant and format externalPoints.verifyBinding names.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.actions.close) || (has(self.externalPoints) && has(self.externalPoints.copy) && has(self.externalPoints.copy.state) && has(self.externalPoints.copy.state.public) && self.actions.close.exists(s, has(s.stdout) && s.stdout.file == '/work/' + self.externalPoints.copy.state.from))`,message=`A close action writes the file of externalPoints.copy.state again, whose public condition then shows whether the copy is still reachable publicly.`
 // +kubebuilder:validation:XValidation:rule=`!(has(self.points) && self.points == 'External') || (has(self.actions.restore) == has(self.actions.inspect) && (!has(self.actions.restore) || (has(self.externalPoints.copy) && has(self.externalPoints.copy.inspect))))`,message=`A procedure of External points that restores declares the inspect action, one step that reads the copy by $(copy.id), and externalPoints.copy.inspect, where its output names that object; an inspect action comes only with a restore.`
@@ -1127,8 +1124,6 @@ type PrepareStepOutputsValue struct {
 
 // ---
 // ProcedureRestoreStep is a part of the BackupProcedure schema.
-// +kubebuilder:validation:XValidation:rule=`has(self.exec) != has(self.materialize)`,message=`Choose one command or materialization step.`
-// +kubebuilder:validation:XValidation:rule=`!has(self.materialize) || !(has(self.runtimeRef) || has(self.env) || has(self.bind) || has(self.stdin) || has(self.stdout) || has(self.outputs))`,message=`A materialization step takes only its own settings.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.seedFromImage) || (has(self.writablePaths) && self.seedFromImage.all(p, p in self.writablePaths))`,message=`A seeded directory is one of the step's writable paths.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.forEach) || !has(self.stdout)`,message=`A step for each item of a list writes no file.`
 type ProcedureRestoreStep struct {
@@ -1167,7 +1162,7 @@ type ProcedureRestoreStep struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=256
 	// +kubebuilder:validation:XValidation:rule=`size(self[0]) > 0`,message=`A command requires an executable name.`
-	// +optional
+	// +required
 	Exec []StringUpTo8192 `json:"exec,omitempty"`
 	// The lines of the tool's standard error that mean a class of yoink's failure catalog, matched in order. The
 	// class must be one the catalog lets a procedure declare, or the procedure registers nothing (InvalidProcedure).
@@ -1175,8 +1170,6 @@ type ProcedureRestoreStep struct {
 	// +listType=atomic
 	// +optional
 	Failures []ProcedureStepFailure `json:"failures,omitempty"`
-	// +optional
-	Materialize *ProcedureRestoreStepMaterialize `json:"materialize,omitempty"`
 	// The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both
 	// required, and optional requests within them. Without it, the coordinator's defaults apply.
 	// +optional
@@ -1211,10 +1204,8 @@ type ProcedureRestoreStep struct {
 	Outputs map[string]ProcedureStepOutputsValue `json:"outputs,omitempty"`
 }
 
-// ProcedureIntoStep is a step of an into: a command, or a materialize step that writes a versioned object set of the
-// final point whole into the bucket of an into binding (into.<binding>), which must exist and be empty.
-// +kubebuilder:validation:XValidation:rule=`has(self.exec) != has(self.materialize)`,message=`Choose one command or materialization step.`
-// +kubebuilder:validation:XValidation:rule=`!has(self.materialize) || !(has(self.runtimeRef) || has(self.env) || has(self.bind) || has(self.stdin) || has(self.stdout) || has(self.outputs) || has(self.seedFromImage))`,message=`A materialization step takes only its own settings.`
+// ProcedureIntoStep is a step of an into: a command in its runtime's image, which writes the final point into the
+// existing store through an into binding.
 // +kubebuilder:validation:XValidation:rule=`!has(self.seedFromImage) || (has(self.writablePaths) && self.seedFromImage.all(p, p in self.writablePaths))`,message=`A seeded directory is one of the step's writable paths.`
 type ProcedureIntoStep struct {
 	// The binding of the phase's bindings whose granted credential the step receives, in its binding format.
@@ -1231,7 +1222,7 @@ type ProcedureIntoStep struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=256
 	// +kubebuilder:validation:XValidation:rule=`size(self[0]) > 0`,message=`A command requires an executable name.`
-	// +optional
+	// +required
 	Exec []StringUpTo8192 `json:"exec,omitempty"`
 	// The lines of the tool's standard error that mean a class of yoink's failure catalog, matched in order. The
 	// class must be one the catalog lets a procedure declare, or the procedure registers nothing (InvalidProcedure).
@@ -1239,8 +1230,6 @@ type ProcedureIntoStep struct {
 	// +listType=atomic
 	// +optional
 	Failures []ProcedureStepFailure `json:"failures,omitempty"`
-	// +optional
-	Materialize *ProcedureRestoreStepMaterialize `json:"materialize,omitempty"`
 	// The step's string outputs, files of /work it writes, by name, which later steps and the procedure's restoredCount
 	// may name. They are recorded with the step.
 	// +kubebuilder:validation:MaxProperties=64
@@ -1273,82 +1262,6 @@ type ProcedureIntoStep struct {
 	// +listType=set
 	// +optional
 	SeedFromImage []ProcedureStepWritablePath `json:"seedFromImage,omitempty"`
-}
-
-// ---
-// ProcedureRestoreStepMaterialize puts a versioned object set of the point back, every version under its key with its
-// metadata, each checked against the point's index and the capture's inventory: into a directory of the run volume
-// (work/<name>, the input of later steps), into a bucket of the target (target.<binding>), or, as an into's step, into
-// the bucket of an into binding (into.<binding>) of the existing store, which must be empty. A restore test
-// into a target bucket writes only a sample of the set (sample) and reads each sampled object back; it reads every
-// other object from the repository, checks it and discards it, so the target needs room for the sample only.
-// A step may instead write only the keys an earlier restore step chose (keysFrom), still checking every object; and a
-// restore test of a large set may read back only the stored copies that are due (verifyWithin).
-// +kubebuilder:validation:XValidation:rule=`!has(self.sample) || self.destination.startsWith('target.')`,message=`Only a target bucket takes a sample; a directory of the run volume is the input of later steps and holds the whole set.`
-// +kubebuilder:validation:XValidation:rule=`!has(self.sample) || !has(self.keysFrom)`,message=`A step writes a sample or the keys an earlier step chose, not both.`
-type ProcedureRestoreStepMaterialize struct {
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=128
-	// +required
-	Artifact string `json:"artifact,omitempty"`
-	// +kubebuilder:validation:Pattern=`^((target|into)\.[a-zA-Z][a-zA-Z0-9_-]*|work/[a-z0-9][a-z0-9-]*)$`
-	// +kubebuilder:validation:MaxLength=256
-	// +required
-	Destination string `json:"destination,omitempty"`
-	// +kubebuilder:validation:Enum=true
-	// +required
-	PreserveObjectKeys bool `json:"preserveObjectKeys,omitempty"`
-	// The bounds of a restore test's sample in a target bucket: one object of each form the set holds (keys that start
-	// with @ or hold percent-encoded bytes, an object of several parts, objects with metadata, versions written with
-	// and without the source's versioning, an empty object and more), the smallest of each, and then objects in a
-	// fixed order as many as these bounds take. The same point always gives the same sample. Absent, at most 64 more
-	// objects of at most 512Mi.
-	// +optional
-	Sample *ProcedureRestoreStepMaterializeSample `json:"sample,omitempty"`
-	// A file of /work the step writes the inventory of what it wrote into, in the format of a capture's inventory
-	// ({"objects": [{"key", "versionId", "size", "sha256"}]}): every object of the set, or a restore test's sample.
-	// The verify steps that read the destination back compare it against this file.
-	// +kubebuilder:validation:Pattern=`^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$`
-	// +kubebuilder:validation:MaxLength=512
-	// +optional
-	WrittenInventory string `json:"writtenInventory,omitempty"`
-	// A file of /work an earlier restore step wrote, {"keys": [...]}: the step writes exactly these keys of the set into
-	// its destination, in every mode, instead of the whole set or a sample, and still checks every object. A key the
-	// set lacks or a key listed twice fails the step.
-	// +kubebuilder:validation:Pattern=`^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$`
-	// +kubebuilder:validation:MaxLength=512
-	// +optional
-	KeysFrom string `json:"keysFrom,omitempty"`
-	// How often a restore test reads back each stored copy of the set at least, for a set too large to read whole on
-	// every test (a Go duration, such as 720h). A restore test then reads back the copies stored since the previous
-	// test (by the tier's shortest restore-test interval and a day's margin) and a share of the older ones, so that
-	// successive tests read every copy within this time; the objects it writes are always read and checked. Absent,
-	// without a restore-test rule in the tier, or in a restore, every object is read.
-	// +kubebuilder:validation:Pattern=`^([0-9]+h)?([0-9]+m)?$`
-	// +kubebuilder:validation:MinLength=2
-	// +kubebuilder:validation:MaxLength=16
-	// +optional
-	VerifyWithin string `json:"verifyWithin,omitempty"`
-	// How many objects the step's Job moves or checks at once, 16 when unset, which reached the link's limit to the
-	// repository where it was measured. Its memory and CPU grow with the workers (64 MiB and a tenth of a CPU each
-	// requested, twice the CPU and 128 MiB each at most).
-	// +kubebuilder:validation:Minimum=1
-	// +kubebuilder:validation:Maximum=64
-	// +optional
-	Workers *int32 `json:"workers,omitempty"`
-}
-
-// ProcedureRestoreStepMaterializeSample bounds the objects a restore test's sample takes beyond one of each form.
-// +kubebuilder:validation:XValidation:rule=`!has(self.maxBytes) || (isQuantity(self.maxBytes) && quantity(self.maxBytes).compareTo(quantity('0')) >= 0)`,message=`maxBytes is a quantity of bytes.`
-type ProcedureRestoreStepMaterializeSample struct {
-	// +kubebuilder:validation:Minimum=0
-	// +kubebuilder:validation:Maximum=100000
-	// +optional
-	MaxObjects *int32 `json:"maxObjects,omitempty"`
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=32
-	// +optional
-	MaxBytes string `json:"maxBytes,omitempty"`
 }
 
 // ---
@@ -1420,34 +1333,15 @@ type VerifyStep struct {
 
 // ---
 // BackupProcedureArtifactsValue is a part of the BackupProcedure schema.
-// +kubebuilder:validation:XValidation:rule=`self.type == 'file' ? has(self.path) && !has(self.inventory) && !has(self.source) && !has(self.workers) : has(self.inventory) && has(self.source) && !has(self.path) && !has(self.allowEmpty)`,message=`A file needs a path. An object set needs an inventory and source; only an object set has workers.`
 type BackupProcedureArtifactsValue struct {
 	// Permit zero bytes for this file artifact.
 	// +optional
 	AllowEmpty bool `json:"allowEmpty,omitempty"`
+	// The file of the point, which a capture step writes (its stdout) and a restore, verify or into step reads.
 	// +kubebuilder:validation:Pattern=`^/point/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$`
 	// +kubebuilder:validation:MaxLength=512
-	// +optional
-	Inventory string `json:"inventory,omitempty"`
-	// +kubebuilder:validation:Pattern=`^/point/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$`
-	// +kubebuilder:validation:MaxLength=512
-	// +optional
-	Path string `json:"path,omitempty"`
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=128
-	// +optional
-	Source string `json:"source,omitempty"`
-	// +kubebuilder:validation:Enum="file";"versionedObjectSet"
 	// +required
-	Type string `json:"type,omitempty"`
-	// How many objects of the set the seal stores at once, 4 when unset; a seal of several sets moves the most any of
-	// them names. Its memory and CPU grow with the workers like a materialize's (64 MiB and a tenth of a CPU each
-	// requested, twice the CPU and 128 MiB each at most), and a set of many large objects stores in a fraction of the
-	// time.
-	// +kubebuilder:validation:Minimum=1
-	// +kubebuilder:validation:Maximum=64
-	// +optional
-	Workers *int32 `json:"workers,omitempty"`
+	Path string `json:"path,omitempty"`
 }
 
 // ---

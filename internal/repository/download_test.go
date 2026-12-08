@@ -14,7 +14,7 @@ import (
 // indexOf reads the chunk index of a chunked point archive.
 func indexOf(t *testing.T, archive []byte, checks map[string]string) *ChunkIndex {
 	t.Helper()
-	_, x, err := ReadPointIndexes(bytes.NewReader(archive), checks)
+	x, err := ReadChunkIndex(bytes.NewReader(archive), checks)
 	if err != nil || x == nil {
 		t.Fatalf("the point's chunk index: %v", err)
 	}

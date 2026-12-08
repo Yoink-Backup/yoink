@@ -1,5 +1,5 @@
 // Package serve holds the commands the backup platform runs inside a cluster: the broker, the coordinator and
-// its steps (the seal, fetch and materialize workers among them), the archive API server (api), and install, which copies the program into a tool
+// its steps (the seal and fetch workers among them), the archive API server (api), and install, which copies the program into a tool
 // image. They read their
 // configuration from options and mounted files, never from a person's kubeconfig.
 package serve
@@ -45,7 +45,7 @@ var Commands = []string{"broker", "worker", "install", "seed-path", "copier", "r
 
 // Subcommands are the commands whose first argument names what they do, each with its own flags.
 var Subcommands = map[string][]string{
-	"worker": {"seal", "fetch", "materialize"},
+	"worker": {"seal", "fetch"},
 }
 
 // Flagless are the commands that take no flags, only arguments or none; `yoink check-deployment` never runs them.
@@ -83,7 +83,7 @@ func followsPlacement(path, render string) error {
 
 // Usage lists them.
 const Usage = `  broker     [options]                      the broker: grants for the coordinator's seal and fetch Jobs
-  worker     seal|fetch|materialize [options]  a seal, fetch or materialize Job of the coordinator in the data's namespace
+  worker     seal|fetch [options]              a seal or fetch Job of the coordinator in the data's namespace
   freeze-capture [options]                  save the registered source and capture and recovery declarations
   prepare-step [options]                    prepare a native step from a pinned catalog and request
   coordinator --cluster <name> --journal <ns> --image <ref> --isolation-probe <name>=<host>:<port>   schedule and run registered capture procedures
@@ -391,21 +391,8 @@ func runWorker(ctx context.Context, args []string, log *slog.Logger, version str
 	point := fs.String("point", "/point", "a seal's captured point directory")
 	sealDir := fs.String("seal", api.SealDir, "a seal's directory with catalog.json and evidence.json from the coordinator")
 	recoveryPoint := fs.String("recovery-point", "", "a fetch's point, by its manifest's sha256:<hex>")
-	fetchOut := fs.String("fetch-out", api.FetchDir, "a fetch's directory for the point's catalog.json, evidence.json and object indexes")
-	artifact := fs.String("artifact", "", "a materialize step's object set")
-	materializeDir := fs.String("materialize-dir", "", "a materialize step's directory of the run volume")
-	target := fs.String("target", "", "a materialize step's target bucket credential directory (endpoint, region, bucket, access-key-id, secret-access-key)")
-	inventory := fs.String("inventory", "", "a materialize step's capture inventory of its set in the fetched point, which the set's index must cover")
-	written := fs.String("written-inventory", "", "a new file a materialize step writes the inventory of what it wrote into")
-	sample := fs.Bool("sample", false, "a restore test's materialize step: write only a sample of the set into the target, check every object")
-	sampleObjects := fs.Int("sample-objects", worker.DefaultSample.MaxObjects, "the objects a sample adds beyond one of each form")
-	sampleBytes := fs.Int64("sample-bytes", worker.DefaultSample.MaxBytes, "the bytes of the objects a sample adds beyond one of each form")
-	existingEmpty := fs.Bool("existing-empty", false, "a materialize step's target is an existing store's bucket, which must be empty (an into's)")
-	keysFrom := fs.String("keys-from", "", `a file an earlier step wrote, {"keys": [...]}: a materialize step writes exactly these keys and checks every object`)
-	verifySlices := fs.Int("verify-slices", 0, "a rotating restore test's number of slots: it reads back the older stored copies of its slot only")
-	verifySlot := fs.Int("verify-slot", 0, "a rotating restore test's slot")
-	verifyNewAfter := fs.String("verify-new-after", "", "a rotating restore test reads back every copy stored after this time (RFC 3339)")
-	objectWorkers := fs.Int("object-workers", worker.DefaultObjectWorkers, "how many objects a seal or a materialize moves at once")
+	fetchOut := fs.String("fetch-out", api.FetchDir, "a fetch's directory for the point's catalog.json and evidence.json")
+	objectWorkers := fs.Int("object-workers", worker.DefaultObjectWorkers, "how many chunks a seal stores at once")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -417,24 +404,10 @@ func runWorker(ctx context.Context, args []string, log *slog.Logger, version str
 		HTTP:   &http.Client{Timeout: 30 * time.Minute}, DataSet: *dataSet, Tier: *tier,
 		Interval: *interval, Version: version, Now: time.Now, Log: log, ObjectWorkers: *objectWorkers,
 	}
-	switch args[0] {
-	case "seal":
+	if args[0] == "seal" {
 		return sealPoint(ctx, job, *backup, *point, *sealDir)
-	case "fetch":
-		return fetchPoint(ctx, job, *recoveryPoint, *point, *fetchOut)
 	}
-	in := worker.MaterializeInput{Point: *recoveryPoint, Artifact: *artifact, Indexes: *fetchOut, Dir: *materializeDir, Inventory: *inventory, Written: *written, ExistingEmpty: *existingEmpty, KeysFrom: *keysFrom}
-	if *sample {
-		in.Sample = &worker.Sample{MaxObjects: *sampleObjects, MaxBytes: *sampleBytes}
-	}
-	if *verifySlices > 1 {
-		after, err := time.Parse(time.RFC3339, *verifyNewAfter)
-		if err != nil || *verifySlot < 0 || *verifySlot >= *verifySlices {
-			return errors.New("--verify-slices needs --verify-slot below it and --verify-new-after as RFC 3339")
-		}
-		in.Verify = &worker.Rotation{Slices: *verifySlices, Slot: *verifySlot, NewAfter: after}
-	}
-	return materializePoint(ctx, job, in, *target)
+	return fetchPoint(ctx, job, *recoveryPoint, *point, *fetchOut)
 }
 
 // install copies the running program to a path, so that a step's runtime image, the one its target's project publishes,

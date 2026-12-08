@@ -21,13 +21,13 @@ import (
 
 // A procedure point's files lie in the objects repository as chunks (chunker.go), each compressed on its own and then
 // encrypted like every part, under objects/<id>/00000.age of the data set's place, where id is random and of no
-// meaning. The point's archive holds no file's bytes: its entry chunks.json, right after the object sets' indexes, is
+// meaning. The point's archive holds no file's bytes: its entry chunks.json, right after its catalog, is
 // the ChunkIndex that names every chunk and each file's chunks in order, and the manifest vouches for it (check
 // "chunks") and lists the chunks' IDs among its References, which the copier copies to every other site before the
 // manifest and the reader counts.
 //
 // A seal reuses a chunk of its data set's newest point instead of storing it again while the stored copy is Reusable
-// at the run's start, exactly as an object set reuses an object: the objects repository's lock then outlasts the run's
+// at the run's start: the objects repository's lock then outlasts the run's
 // own retention, and no key needs a right to extend a lock. Chunks are never shared between data sets: another data
 // set may lie in another namespace, whose key could not open them, and the broker grants a fetch only the objects of
 // its own data set's points.
@@ -65,8 +65,8 @@ type Chunk struct {
 }
 
 // Object is the chunk's stored copy as an object of the objects repository, whose plaintext is the compressed bytes.
-func (c Chunk) Object() BucketObject {
-	return BucketObject{Key: c.SHA256, Size: c.StoredSize, SHA256: c.StoredSHA256, ID: c.ID, Parts: c.Parts, StoredAt: c.StoredAt}
+func (c Chunk) Object() StoredObject {
+	return StoredObject{Size: c.StoredSize, SHA256: c.StoredSHA256, ID: c.ID, Parts: c.Parts, StoredAt: c.StoredAt}
 }
 
 // ChunkedFile is one file of the point, its path below /point, size, digest (sha256:<hex>, as the evidence writes
@@ -111,8 +111,8 @@ func (x *ChunkIndex) Validate() error {
 }
 
 // Objects are the stored copies of the index's chunks.
-func (x *ChunkIndex) Objects() []BucketObject {
-	out := make([]BucketObject, len(x.Chunks))
+func (x *ChunkIndex) Objects() []StoredObject {
+	out := make([]StoredObject, len(x.Chunks))
 	for i, c := range x.Chunks {
 		out[i] = c.Object()
 	}

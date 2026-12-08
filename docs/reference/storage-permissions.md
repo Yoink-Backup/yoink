@@ -18,6 +18,6 @@ repository reads stored versions too, since the objects repository's parts are r
 | The archive API (`yoink api`'s StepLogs) | the cluster's log bucket only, on any driver (Azure `blobs/read`, `blobs/write`, `blobs/delete`; Google Cloud Storage `storage.objects.create`, `get`, `list`, `delete`) | `PutObject`, `GetObject`, `ListBucket`, `DeleteObject` |
 
 The broker's presigned requests act with the broker's key, so a seal's upload and a fetch's read of an object part
-need the broker's actions above: a fetch without `GetObjectVersion` on the objects repository fails its materialize
-step with `object storage answered 403`. A capture step's own binding (a procedure's source) is the data set's and
+need the broker's actions above: a fetch without `GetObjectVersion` on the objects repository fails
+with `object storage answered 403`. A capture step's own binding (a procedure's source) is the data set's and
 is granted by its store, not by the platform.

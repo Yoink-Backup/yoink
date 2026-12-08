@@ -40,9 +40,6 @@ type Options struct {
 	// Point is the tar an offline restore wrote (<cluster>-<namespace>-<data set>-<run>.tar), Manifest the copy of its
 	// manifest beside it.
 	Point, Manifest string
-	// ObjectSets is the directory of the point's object sets the offline restore wrote beside it
-	// (<point>.objectsets), which a step that puts an object set back into /work reads.
-	ObjectSets string
 	// Parent is an existing private directory on an encrypted disk: the replay works in a new directory of it.
 	Parent string
 	// Current are the declarations as they are now (procedures, runtimes, binding formats, recovery services), which
@@ -148,9 +145,7 @@ func Passed(outcome string) bool { return outcome == Succeeded || outcome == Res
 // procedureSpec is what a replay reads of a frozen procedure.
 type procedureSpec struct {
 	Artifacts map[string]struct {
-		Type      string `json:"type"`
-		Path      string `json:"path"`
-		Inventory string `json:"inventory"`
+		Path string `json:"path"`
 	} `json:"artifacts"`
 	PrepareBindings map[string]struct {
 		ConfigRef string `json:"configRef"`
@@ -163,8 +158,7 @@ type procedureSpec struct {
 		Stdin *struct {
 			Artifact string `json:"artifact"`
 		} `json:"stdin"`
-		Materialize json.RawMessage `json:"materialize"`
-		Outputs     map[string]struct {
+		Outputs map[string]struct {
 			Type string `json:"type"`
 		} `json:"outputs"`
 	}] `json:"actions"`
@@ -225,9 +219,6 @@ func Replay(ctx context.Context, o Options) (*Report, error) {
 	}
 	if o.Manifest == "" {
 		o.Manifest = strings.TrimSuffix(o.Point, ".tar") + ".manifest.json"
-	}
-	if o.ObjectSets == "" {
-		o.ObjectSets = strings.TrimSuffix(o.Point, ".tar") + ".objectsets"
 	}
 	dir, err := os.MkdirTemp(o.Parent, "yoink-replay-")
 	if err != nil {
@@ -659,12 +650,6 @@ func (r *run) phase(ctx context.Context, phase string, t target) error {
 		}
 		for i := g[0]; i < g[1]; i++ {
 			a := actions[i]
-			if len(a.Materialize) > 0 && string(a.Materialize) != "null" {
-				if err := r.materialize(ctx, i+1, a.Materialize, t); err != nil {
-					return err
-				}
-				continue
-			}
 			request := map[string]any{"phase": phase, "stepIndex": i + 1, "runID": r.report.Run, "timeout": r.o.StepTimeout.String()}
 			if len(scalars) > 0 {
 				request["scalars"] = scalars

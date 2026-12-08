@@ -163,7 +163,7 @@ func (r *Runner) besideTarget(ctx context.Context, ns string, status restoreStat
 }
 
 // storeConnects reports what a new store still lacks before the into steps can write into it, empty once nothing: the
-// grant of every into binding they bind or materialize into resolves on the store to Secrets and ConfigMaps that hold the granted keys, the
+// grant of every into binding they bind resolves on the store to Secrets and ConfigMaps that hold the granted keys, the
 // connection its provisioner writes once the store is ready. A grant that does not cover the store is an error.
 func (r *Runner) storeConnects(ctx context.Context, ns string, c enrollment.CaptureCatalog, store *unstructured.Unstructured) (string, error) {
 	var proc intoActions
@@ -174,12 +174,6 @@ func (r *Runner) storeConnects(ctx context.Context, ns string, c enrollment.Capt
 	for _, a := range proc.Actions.Into {
 		if a.Bind != "" {
 			bound[a.Bind] = true
-		}
-		// a materialize step writes into the bucket of the into binding its destination names
-		if a.Materialize != nil {
-			if bind, ok := strings.CutPrefix(a.Materialize.Destination, "into."); ok {
-				bound[bind] = true
-			}
 		}
 	}
 	readSecret := func(name string) (map[string][]byte, error) {

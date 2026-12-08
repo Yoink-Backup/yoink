@@ -139,7 +139,7 @@ func step(s restoreStatus, name string) api.Step {
 	return api.Step{}
 }
 
-var dumpOnly = map[string]any{"dump": map[string]any{"type": "file", "path": "/point/database.dump"}}
+var dumpOnly = map[string]any{"dump": map[string]any{"path": "/point/database.dump"}}
 
 // A point restores with the procedure its catalog froze while the cluster's procedure of the same name names no
 // earlier generation it replaces, whatever that procedure declares now.
@@ -203,8 +203,8 @@ func TestADeclaredProcedureReplacementRestoresThePoint(t *testing.T) {
 // the same type and path, fails the Restore and says which artifact the point lacks, before any step runs.
 func TestAReplacementWithArtifactsThePointLacksFailsTheRestore(t *testing.T) {
 	for name, artifacts := range map[string]map[string]any{
-		"another artifact": {"dump": dumpOnly["dump"], "metadata": map[string]any{"type": "file", "path": "/point/database.json"}},
-		"another path":     {"dump": map[string]any{"type": "file", "path": "/point/other.dump"}},
+		"another artifact": {"dump": dumpOnly["dump"], "metadata": map[string]any{"path": "/point/database.json"}},
+		"another path":     {"dump": map[string]any{"path": "/point/other.dump"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			image, _, s := restoreWithLive(t, func(frozen *unstructured.Unstructured) []*unstructured.Unstructured {
@@ -259,7 +259,7 @@ func TestAllEarlierReplacesOnlyOlderGenerationsOfItsOwnProcedure(t *testing.T) {
 	}
 	// an older generation of a recreated object with artifacts the point lacks is refused as any replacement is
 	_, _, s := restoreWithLive(t, func(frozen *unstructured.Unstructured) []*unstructured.Unstructured {
-		other := map[string]any{"dump": map[string]any{"type": "file", "path": "/point/other.dump"}}
+		other := map[string]any{"dump": map[string]any{"path": "/point/other.dump"}}
 		return []*unstructured.Unstructured{liveProcedure(t, frozen, other, all), upstreamRuntime()}
 	})
 	if s.Phase != api.Failed || !strings.Contains(s.cause(), "artifact") {

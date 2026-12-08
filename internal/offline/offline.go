@@ -347,7 +347,7 @@ func bytesText(n int64) string {
 }
 
 // extensions name the file of a payload format, so the engine's tool takes it.
-var extensions = map[string]string{repository.BucketIndexFormat: ".index.json", repository.PointArchive: ".tar", archivebucket.Format: ".tar"}
+var extensions = map[string]string{repository.PointArchive: ".tar", archivebucket.Format: ".tar"}
 
 func (e *Env) restore(ctx context.Context, args []string) error {
 	fs := flagset.New("restore", flag.ContinueOnError)
@@ -558,9 +558,9 @@ func continues(previous *selectedPoint, point selectedPoint) error {
 func (e *Env) restoreCopy(ctx context.Context, c pointCopy, point selectedPoint, to string, id *age.X25519Identity) error {
 	m := point.manifest
 	if _, ok := extensions[m.Payload.Format]; !ok {
-		return fmt.Errorf("run %s holds the earlier engine's payload format %s, which is retired with it: only procedure points, snapshot repositories and archive buckets are restored", m.Run, m.Payload.Format)
+		return fmt.Errorf("run %s holds the earlier engine's payload format %s, which is retired with it: only procedure points and archive buckets are restored", m.Run, m.Payload.Format)
 	}
-	if len(m.References) > 0 && m.Payload.Format != repository.BucketIndexFormat && m.Payload.Format != repository.PointArchive {
+	if len(m.References) > 0 && m.Payload.Format != repository.PointArchive {
 		return errors.New("cannot verify referenced objects of an unsupported payload format")
 	}
 	get := repository.BucketGetter(c.repo, c.backup)
@@ -576,11 +576,7 @@ func (e *Env) restoreCopy(ctx context.Context, c pointCopy, point selectedPoint,
 		if len(sites) == 1 {
 			from = sites[0].location.String()
 		}
-		if m.Payload.Format == repository.BucketIndexFormat {
-			if err := verifyIndexedPayload(ctx, get, sites, m, id); err != nil {
-				return err
-			}
-		} else if m.Payload.Format == archivebucket.Format {
+		if m.Payload.Format == archivebucket.Format {
 			if err := e.verifyArchive(m, func(w io.Writer) error { return repository.Fetch(ctx, get, m, w, id) }); err != nil {
 				return err
 			}
@@ -600,11 +596,10 @@ func (e *Env) restoreCopy(ctx context.Context, c pointCopy, point selectedPoint,
 	path := base + extensions[m.Payload.Format]
 	// the payload first and the manifest's copy only after it: a restore that fails leaves nothing behind, so the
 	// same command can run again into the same directory
-	var sets map[string]repository.BucketIndex
 	write := func(w io.Writer) error { return repository.Fetch(ctx, get, m, w, id) }
 	if m.Payload.Format == repository.PointArchive && (len(m.References) > 0 || m.Checks[repository.ChunksCheck] != "") {
 		var err error
-		if sets, _, err = pointIndexes(ctx, get, m, id); err != nil {
+		if _, err = pointChunks(ctx, get, m, id); err != nil {
 			return err
 		}
 		write = func(w io.Writer) error { return expandPoint(ctx, get, sites, m, w, id) }
@@ -643,28 +638,6 @@ func (e *Env) restoreCopy(ctx context.Context, c pointCopy, point selectedPoint,
 	case repository.PointArchive:
 		fmt.Fprintf(&result, "next: extract %s; point/ holds the captured files, catalog.json the frozen procedure whose restore and verify"+
 			" steps read them, evidence.json what each capture step reported\n", path)
-		if len(sets) > 0 {
-			n, err := fetchPointObjectSets(ctx, sites, m, sets, base+".objectsets", id)
-			if err != nil {
-				_ = os.Remove(path)
-				_ = os.Remove(base + ".manifest.json")
-				return err
-			}
-			fmt.Fprintf(&result, "wrote %d objects of the point's object sets into %s.objectsets/<artifact>, each under its key (numbered in index order for collisions or overlong filenames) and checked against its size and SHA-256\n", n, base)
-		}
-	case repository.BucketIndexFormat:
-		n, numbered, err := fetchObjects(ctx, sites, m, path, base+".objects", id)
-		if err != nil {
-			_ = os.Remove(path)
-			_ = os.Remove(base + ".manifest.json")
-			return err
-		}
-		fmt.Fprintf(&result, "wrote %d objects into %s.objects, each checked against its size and SHA-256\n", n, base)
-		if numbered {
-			fmt.Fprintln(&result, "file names are numbered starting at 00000001 in index order; the index gives each original key")
-		} else {
-			fmt.Fprintln(&result, "each file's path is its key")
-		}
 	}
 	fmt.Fprint(e.Out, result.String())
 	return nil

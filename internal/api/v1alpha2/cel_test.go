@@ -143,7 +143,7 @@ spec:
   subjectTypes: [{apiVersion: v1, kind: ServiceAccount}]
   runtimeRef: {kind: BackupRuntime, name: r}
   targetProfileRef: t
-  artifacts: {objects: {type: file, path: /point/objects.tar}}
+  artifacts: {objects: {path: /point/objects.tar}}
   actions:
     capture: [{exec: [capture]}]
     restore: [{exec: [restore]}]
@@ -280,7 +280,7 @@ spec:
   runtimeRef: {kind: ClusterBackupRuntime, name: provider-cli}
 `
 	const sealed = `  targetProfileRef: t
-  artifacts: {dump: {type: file, path: /point/dump}}
+  artifacts: {dump: {path: /point/dump}}
   actions:
     capture: [{exec: [capture]}]
     restore: [{exec: [restore]}]
@@ -299,7 +299,7 @@ spec:
 		"a procedure of Sealed points":   {sealed, ""},
 		"a procedure of External points": {external, ""},
 		"Sealed points without a capture": {`  targetProfileRef: t
-  artifacts: {dump: {type: file, path: /point/dump}}
+  artifacts: {dump: {path: /point/dump}}
   actions:
     restore: [{exec: [restore]}]
     verify: [{exec: [verify]}]
@@ -400,9 +400,7 @@ spec:
 		"a copy no restore step writes":  {strings.Replace(mapping, "from: copy.json", "from: other.json", 1) + actions, "files that a restore step writes"},
 		"a state no restore step writes": {strings.Replace(mapping, "from: ready.json", "from: other.json", 1) + actions, "files that a restore step writes"},
 		"a restore step that binds":      {mapping + strings.Replace(actions, `- {exec: [cli, instance, get`, `- {bind: store, exec: [cli, instance, get`, 1), "commands of the tool's own image"},
-		"a restore step that materializes": {mapping + strings.Replace(actions, `- {exec: [cli, instance, get, "$(copy.id)"], stdout: {file: /work/ready.json}}`,
-			`- {exec: [cli, instance, get], stdout: {file: /work/ready.json}, materialize: {artifact: a, destination: work/x}}`, 1), "commands of the tool's own image"},
-		"a verify step with input": {mapping + strings.Replace(actions, "exec: [dump, --file, /dev/null]", "exec: [dump], stdin: {artifact: dump}", 1), "commands of the tool's own image"},
+		"a verify step with input":       {mapping + strings.Replace(actions, "exec: [dump, --file, /dev/null]", "exec: [dump], stdin: {artifact: dump}", 1), "commands of the tool's own image"},
 		// a restore step's declared failures class its tool's message (a refused grant), as a sealed procedure's do
 		"a restore step with declared failures": {mapping + strings.Replace(actions, `- {exec: [cli, instance, get, "$(copy.id)"], stdout: {file: /work/ready.json}}`,
 			`- {exec: [cli, instance, get, "$(copy.id)"], stdout: {file: /work/ready.json}, failures: [{class: PermissionDenied, pattern: "not managed"}]}`, 1), ""},
@@ -434,7 +432,7 @@ spec:
 		})
 	}
 	sealed := strings.Replace(head, "  points: External\n", "", 1) + `  targetProfileRef: t
-  artifacts: {dump: {type: file, path: /point/dump}}
+  artifacts: {dump: {path: /point/dump}}
   actions:
     capture: [{exec: [capture]}]
     restore: [{exec: [restore]}]
@@ -638,7 +636,7 @@ spec:
   subjectTypes: [{apiVersion: example.com/v1, kind: Database}]
   runtimeRef: {kind: ClusterBackupRuntime, name: database}
   targetProfileRef: t
-  artifacts: {dump: {type: file, path: /point/dump}}
+  artifacts: {dump: {path: /point/dump}}
   actions:
     capture: [{exec: [capture]}]
     restore: [{exec: [restore]}]

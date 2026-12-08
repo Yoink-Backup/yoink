@@ -136,7 +136,7 @@ procedureCatalog:
       captureBindings:
         sourceReader: {from: subjectRef, grantRef: database-backup-reader, configRef: libpq-environment}
       artifacts:
-        dump: {type: file, path: /point/database.dump}
+        dump: {path: /point/database.dump}
 ```
 
 `sourceReader` joins the parts of step 2: the credential the grant gives for the DataSet's store, in the format's

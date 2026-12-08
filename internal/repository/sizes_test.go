@@ -86,8 +86,8 @@ func TestAnUnreadManifestLeavesTheDataSetsUniqueSizesUnknown(t *testing.T) {
 
 // The logical size is what the point captured: the payload's plaintext and the data the payload only names.
 func TestAPointsLogicalBytesAreItsPayloadAndTheDataItNames(t *testing.T) {
-	m := &repository.Manifest{Payload: repository.Payload{Size: 4096}, Checks: map[string]string{"chunkBytes": "2000000000", "objectBytes": "56445884", "storedBytes": "7"}}
-	if got := m.LogicalBytes(); got != 2056449980 {
+	m := &repository.Manifest{Payload: repository.Payload{Size: 4096}, Checks: map[string]string{"chunkBytes": "2000000000", "storedBytes": "7"}}
+	if got := m.LogicalBytes(); got != 2000004096 {
 		t.Fatal(got)
 	}
 	plain := &repository.Manifest{Payload: repository.Payload{Size: 123}, Checks: map[string]string{"chunkBytes": "-4"}}
@@ -109,7 +109,7 @@ func TestLogicalByteChecksUseTheFullCounterRange(t *testing.T) {
 		{"+10", 1, 1},
 		{"00010", 1, 11},
 	} {
-		m := repository.Manifest{Payload: repository.Payload{Size: tc.payload}, Checks: map[string]string{"objectBytes": tc.check}}
+		m := repository.Manifest{Payload: repository.Payload{Size: tc.payload}, Checks: map[string]string{"chunkBytes": tc.check}}
 		if got := m.LogicalBytes(); got != tc.want {
 			t.Errorf("payload %d, check %q: got %d, want %d", tc.payload, tc.check, got, tc.want)
 		}

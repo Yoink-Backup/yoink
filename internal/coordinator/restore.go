@@ -69,10 +69,6 @@ type PointDeclarations struct {
 	// Outputs are the capture outputs the point's manifest records (repository.OutputsOf), which its restore, verify
 	// and into steps read as $(point.outputs.<name>).
 	Outputs map[string]string
-	// Objects and ObjectBytes are how many objects the point's object sets hold and their plaintext bytes, as its
-	// manifest counts them (checks objects and objectBytes); 0 for a point without object sets.
-	Objects     int
-	ObjectBytes int64
 }
 
 type restoreSpec struct {
@@ -131,8 +127,6 @@ type restoreStatus struct {
 	Target *statusTarget `json:"target,omitempty"`
 	// Isolation is what the target's isolation checks showed, before any restore step ran.
 	Isolation *RestoreIsolation `json:"isolation,omitempty"`
-	// ObjectSets are what the materialize steps did with their object sets.
-	ObjectSets []RestoreObjectSet `json:"objectSets,omitempty"`
 	// External is what a restore of an external point did at the points' maker.
 	External *restoreExternal `json:"external,omitempty"`
 	// ProcedureDigest and StepImage are what the steps ran with: the procedure's content digest (contentdigest) and
@@ -231,9 +225,7 @@ type FileSource struct {
 
 type restoreActions struct {
 	Artifacts map[string]struct {
-		Type      string `json:"type"`
-		Path      string `json:"path"`
-		Inventory string `json:"inventory"`
+		Path string `json:"path"`
 	} `json:"artifacts"`
 	Actions struct {
 		Restore []stepAction `json:"restore"`
@@ -248,8 +240,6 @@ type stepAction struct {
 	Stdin   *struct {
 		Artifact string `json:"artifact"`
 	} `json:"stdin"`
-	// Materialize puts an object set back instead of running a command (materialize.go).
-	Materialize *materializeAction `json:"materialize"`
 }
 
 // checkChain checks a delta point of a chained procedure (spec.chain) against the point before it in the repository:
@@ -399,13 +389,6 @@ func (r *Runner) drillPoint(ctx context.Context, restore *unstructured.Unstructu
 			return false, err
 		}
 		for _, g := range groups {
-			if action := phase.actions[g.Start]; action.Materialize != nil && phase.name == "restore" {
-				done, err := r.materializeStep(ctx, restore, c, proc, spec, outputs, declared, g.Start+1, *action.Materialize, status)
-				if err != nil || !done {
-					return false, err
-				}
-				continue
-			}
 			done, err := r.restoreGroup(ctx, restore, c, catalog, proc, spec, declared, outputs, phase.name, g, phase.actions, status)
 			if err != nil || !done {
 				return false, err

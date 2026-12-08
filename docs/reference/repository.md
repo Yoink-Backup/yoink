@@ -9,8 +9,7 @@ class, locked in compliance mode, which is also its catalog (`internal/repositor
 <cluster>/<namespace>/<data set>/backups/<yyyy>/<mm>/<dd>/<run>/data/<nnnnn>.age   the payload in parts of at most 32 MiB
 <cluster>/<namespace>/<data set>/backups/<yyyy>/<mm>/<dd>/<run>/manifest.json     written last: what the backup is
 <cluster>/<namespace>/<data set>/records/<drill|restore>/<yyyy>/<mm>/<dd>/<run>.json   a restore's record of an earlier version; none is written any more
-<cluster>/<namespace>/<data set>/objects/<id>/<nnnnn>.age                          in the objects repository: chunks and object set objects
-<cluster>/<namespace>/<data set>/objects/<id>/record.age                           an object set object's record, written after its last part
+<cluster>/<namespace>/<data set>/objects/<id>/<nnnnn>.age                          in the objects repository: the points' chunks
 ```
 
 A run is named after its start in UTC (`20261124t101500z`). A backup counts once its manifest exists; nothing is ever
@@ -23,7 +22,7 @@ engine's and tool's versions, the recipients, and each part's size and SHA-256 w
 
 ## Chunks and compression
 
-A procedure point's payload is a tar of its frozen catalog, its object sets' indexes, its chunk index `chunks.json` and
+A procedure point's payload is a tar of its frozen catalog, its chunk index `chunks.json` and
 the steps' evidence; it holds no file's bytes. The seal cuts every file of the point into chunks by their content and
 stores each chunk as one object `objects/<id>/00000.age` of the data set's place in the objects repository: compressed,
 then encrypted to the point's recipients, under a random ID. The chunk index names every chunk once (its size and

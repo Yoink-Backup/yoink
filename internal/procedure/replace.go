@@ -88,7 +88,7 @@ func ReplaceProcedure(ctx context.Context, c enrollment.CaptureCatalog, catalog 
 	}
 	for _, name := range slices.Sorted(maps.Keys(spec.Artifacts)) {
 		if a, ok := held.Artifacts[name]; !ok || a != spec.Artifacts[name] {
-			return c, catalog, nil, refuse(fmt.Sprintf("its artifact %s (%s %s) is not one the point holds", name, spec.Artifacts[name].Type, spec.Artifacts[name].Path))
+			return c, catalog, nil, refuse(fmt.Sprintf("its artifact %s (%s) is not one the point holds", name, spec.Artifacts[name].Path))
 		}
 	}
 	if spec.Target != held.Target {
@@ -127,7 +127,6 @@ func ReplaceProcedure(ctx context.Context, c enrollment.CaptureCatalog, catalog 
 
 // artifactDecl is what a procedure declares of an artifact that a replacement must hold alike.
 type artifactDecl struct {
-	Type string `json:"type"`
 	Path string `json:"path"`
 }
 

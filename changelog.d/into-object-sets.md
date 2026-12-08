@@ -1,1 +1,0 @@
-- An into's steps may materialize an object set (`materialize` in `actions.into`, destination `into.<binding>`): a platform Job writes the final point's whole set straight into the bucket of an into binding of the target, which must exist and be empty, with a job-owned copy of what the binding's grant gives, and records what it checked and wrote in `Restore.status.objectSets`.

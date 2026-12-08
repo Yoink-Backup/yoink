@@ -4,12 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 
 	"filippo.io/age"
 
@@ -18,62 +16,14 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
-// A bucket data set's run restores offline as its index and its objects: each object under its key in the
-// directory <run>.objects (numbered by index order when paths collide), decrypted and checked against its size and SHA-256, so a person puts them back with their own
-// tools. A part is found by its key, not by the version the index names: those are the first region's, and the second
-// region's copy has its own. Check the key's retained versions against the encrypted part's evidence,
-// including when a delete marker hides the part or another version holds different bytes. Keys stay out of the output: they may be data.
-
-// verifyIndexedPayload decodes the index while Fetch checks it. Read referenced
-// objects only after the complete index has passed its plaintext checksum.
-func verifyIndexedPayload(ctx context.Context, get repository.Getter, sites pointSites, m *repository.Manifest, id *age.X25519Identity) error {
-	r, w := io.Pipe()
-	done := make(chan error, 1)
-	go func() {
-		err := repository.Fetch(ctx, get, m, w, id)
-		_ = w.CloseWithError(err)
-		done <- err
-	}()
-	index, err := readObjectIndex(r, m)
-	_ = r.CloseWithError(err)
-	if err = errors.Join(err, <-done); err != nil {
-		return err
-	}
-	if _, err := repository.NeedsNumberedPaths(index.Objects); err != nil {
-		return err
-	}
-	for _, object := range index.Objects {
-		if err := writeObject(ctx, sites, m.DataSet, object, io.Discard, id); err != nil {
-			return keyless(err)
-		}
-	}
-	return nil
-}
-
-func readObjectIndex(r io.Reader, m *repository.Manifest) (*repository.BucketIndex, error) {
-	decoder := json.NewDecoder(r)
-	var index *repository.BucketIndex
-	if err := decoder.Decode(&index); err != nil {
-		return nil, fmt.Errorf("the index: %w", err)
-	}
-	if index == nil || index.Bucket == "" {
-		return nil, errors.New("the object index lacks a source bucket")
-	}
-	if _, err := decoder.Token(); err != io.EOF {
-		if err != nil {
-			return nil, fmt.Errorf("the index: %w", err)
-		}
-		return nil, errors.New("the object index has trailing data")
-	}
-	if err := checkIndexParts(index.Objects, m); err != nil {
-		return nil, err
-	}
-	return index, nil
-}
+// A point's chunks restore offline from the objects repository of a copy's region: a part is found by its key, not by
+// the version the index names: those are the first region's, and the second region's copy has its own. The key's
+// retained versions are checked against the encrypted part's evidence, including when a delete marker hides the part
+// or another version holds different bytes.
 
 // Every part belongs to its indexed object. If the manifest declares shared
 // references, the encrypted index must account for the exact same set.
-func checkIndexParts(objects []repository.BucketObject, m *repository.Manifest) error {
+func checkIndexParts(objects []repository.StoredObject, m *repository.Manifest) error {
 	counts := make(map[string]int, len(objects))
 	for _, object := range objects {
 		if len(object.Parts) == 0 || !repository.IsObjectPartName(object.Parts[0].Name) {
@@ -104,49 +54,8 @@ func checkIndexParts(objects []repository.BucketObject, m *repository.Manifest) 
 	return nil
 }
 
-// fetchObjects writes the objects indexed at indexPath into a new directory. It removes the directory on failure.
-func fetchObjects(ctx context.Context, sites pointSites, m *repository.Manifest, indexPath, dir string, id *age.X25519Identity) (count int, numbered bool, err error) {
-	f, err := os.Open(indexPath)
-	if err != nil {
-		return 0, false, err
-	}
-	index, err := readObjectIndex(f, m)
-	if err = errors.Join(err, f.Close()); err != nil {
-		return 0, false, err
-	}
-	return writeIndexedObjects(ctx, sites, m.DataSet, index.Objects, dir, id)
-}
-
-// writeIndexedObjects writes objects into the new directory dir, each under its key, or numbered in index order when
-// keys collide on disk or exceed the filename limit. It removes the directory on failure.
-func writeIndexedObjects(ctx context.Context, sites pointSites, ds repository.DataSet, objects []repository.BucketObject, dir string, id *age.X25519Identity) (count int, numbered bool, err error) {
-	numbered, err = repository.NeedsNumberedPaths(objects)
-	if err != nil {
-		return 0, false, err
-	}
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		return 0, false, err
-	}
-	for i, o := range objects {
-		name, directory := repository.IndexedObjectPath(o, i, numbered)
-		path := filepath.Join(dir, name)
-		if directory {
-			if err = writeObject(ctx, sites, ds, o, io.Discard, id); err == nil {
-				err = os.MkdirAll(path, 0o700)
-			}
-		} else if err = os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
-			err = fetchFile(ctx, path, func(w io.Writer) error { return writeObject(ctx, sites, ds, o, w, id) })
-		}
-		if err != nil {
-			_ = os.RemoveAll(dir)
-			return 0, false, fmt.Errorf("object %s: %w", o.ID, keyless(err))
-		}
-	}
-	return len(objects), numbered, nil
-}
-
 // writeObject decrypts and checks every indexed part, including parts for empty objects.
-func writeObject(ctx context.Context, sites pointSites, ds repository.DataSet, o repository.BucketObject, w io.Writer, id *age.X25519Identity) error {
+func writeObject(ctx context.Context, sites pointSites, ds repository.DataSet, o repository.StoredObject, w io.Writer, id *age.X25519Identity) error {
 	reader := objectPartReader{sites: sites}
 	whole, size := sha256.New(), int64(0)
 	for _, p := range o.Parts {

@@ -27,8 +27,6 @@ type SealInput struct {
 	Point    string
 	Catalog  []byte
 	Evidence []procedure.Input
-	// ObjectSets are the point's versionedObjectSet artifacts, whose versions the seal stores (objectset.go).
-	ObjectSets []ObjectSet
 	// Chain bounds a delta point of a chained procedure, which the manifest records; nil for any other point.
 	Chain *repository.Chain
 	// Outputs are the capture steps' string outputs, which the manifest records for the point's restores
@@ -46,7 +44,7 @@ type Sealed struct {
 }
 
 // Seal writes a captured point to the repository: every file of the point as chunks in the objects repository
-// (chunks.go), one encrypted tar of the frozen catalog, the object sets' and the chunks' indexes and the steps'
+// (chunks.go), one encrypted tar of the frozen catalog, the chunk index and the steps'
 // evidence, then the manifest. A file whose length or digest differs from its step's report, or a
 // reported file that is missing, ends the seal before the manifest, so no point exists.
 func (j *Job) Seal(ctx context.Context, in SealInput) (Sealed, error) {
@@ -95,18 +93,11 @@ func (j *Job) seal(ctx context.Context, begin broker.BeginAnswer, in SealInput, 
 	if err := compression.Validate(); err != nil {
 		return Sealed{}, at("chunks", err)
 	}
-	// the newest point's indexes name what this point may reference instead of storing it again; an object set needs
-	// them, while the chunks are only stored again without them
-	previousSets, previousChunks, err := j.previousIndexes(ctx)
-	if err != nil && len(in.ObjectSets) > 0 {
-		return Sealed{}, at("objects", fmt.Errorf("the previous point's indexes: %w", err))
-	}
+	// the newest point's chunk index names what this point may reference instead of storing it again; without it the
+	// chunks are only stored again
+	previousChunks, err := j.previousChunks(ctx)
 	if err != nil {
-		j.Log.Warn("the newest point's indexes are unreadable: every chunk is stored again", "dataSet", j.DataSet, "error", err)
-	}
-	sets, err := j.storeObjectSets(ctx, begin, recipients, root, in.ObjectSets, previousSets)
-	if err != nil {
-		return Sealed{}, err
+		j.Log.Warn("the newest point's chunk index is unreadable: every chunk is stored again", "dataSet", j.DataSet, "error", err)
 	}
 	stored, err := j.storeChunks(ctx, begin, recipients, root, files, expected, previousChunks, compression)
 	if err != nil {
@@ -126,13 +117,8 @@ func (j *Job) seal(ctx context.Context, begin broker.BeginAnswer, in SealInput, 
 	}
 	produce := func(_ context.Context, w io.Writer) error {
 		t := tar.NewWriter(w)
-		// the object sets' and the chunks' indexes right after the catalog, so the next seal reads them from the first
-		// parts
-		entries := []archiveEntry{{repository.CatalogName, in.Catalog}}
-		for _, s := range sets {
-			entries = append(entries, archiveEntry{repository.ObjectSetEntry(s.artifact), s.index})
-		}
-		entries = append(entries, archiveEntry{repository.ChunkIndexEntry, chunkIndex}, archiveEntry{"evidence.json", rawEvidence})
+		// the chunk index right after the catalog, so the next seal reads it from the first parts
+		entries := []archiveEntry{{repository.CatalogName, in.Catalog}, {repository.ChunkIndexEntry, chunkIndex}, {"evidence.json", rawEvidence}}
 		for _, e := range entries {
 			if err := t.WriteHeader(header(e.name, int64(len(e.body)))); err != nil {
 				return err
@@ -153,7 +139,6 @@ func (j *Job) seal(ctx context.Context, begin broker.BeginAnswer, in SealInput, 
 		Program: j.Version, Recipients: begin.Recipients, Payload: payload,
 		Checks: map[string]string{"catalog": fmt.Sprintf("sha256:%x", sha256.Sum256(in.Catalog)), "files": fmt.Sprint(len(files)), "backup": in.Backup},
 	}
-	objectSetChecks(sets, m.Checks)
 	if in.Chain != nil {
 		m.Checks[repository.ChainFromCheck], m.Checks[repository.ChainToCheck] = in.Chain.From, in.Chain.To
 	}
@@ -166,7 +151,7 @@ func (j *Job) seal(ctx context.Context, begin broker.BeginAnswer, in SealInput, 
 	m.Checks["chunksStored"] = fmt.Sprint(stored.stored)
 	m.Checks["chunkBytes"] = fmt.Sprint(stored.fileBytes)
 	m.Checks["storedBytes"] = fmt.Sprint(stored.storedBytes)
-	if m.References, m.ReferencePartCounts, err = references(sets, stored.index.Objects()); err != nil {
+	if m.References, m.ReferencePartCounts, err = references(stored.index.Objects()); err != nil {
 		return Sealed{}, at("commit", err)
 	}
 	upload := j.uploader(begin)

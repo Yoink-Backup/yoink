@@ -273,8 +273,8 @@ func (s *Server) pointCatalog(ctx context.Context, in CatalogRequest) (CatalogAn
 	return CatalogAnswer{Run: b.Run, Manifest: data, Catalog: catalog, Evidence: evidence}, nil
 }
 
-// readNewestPoint grants a seal the reads of its DataSet's newest procedure point, whose object sets it may reuse
-// (worker/objectset.go); it names no run, point or time, and the seal account reads nothing else.
+// readNewestPoint grants a seal the reads of its DataSet's newest procedure point, whose chunks it may reuse
+// (worker/previous.go); it names no run, point or time, and the seal account reads nothing else.
 func (s *Server) readNewestPoint(ctx context.Context, namespace string, in Read) (ReadAnswer, error) {
 	if in.Point != "" {
 		return ReadAnswer{}, refuse(http.StatusBadRequest, "read", "the seal account reads only its data set's newest point")

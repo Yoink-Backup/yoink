@@ -74,8 +74,3 @@ then from each registry the runtime declares, by digest, which the engine checks
 size its `bundle.json` records (`--worker <file>` names another Linux build); it is mounted read-only at
 `/tools/yoink`.
 
-A `materialize` step reads the files beside the point in `<point>.objectsets/<artifact>/`. Their sizes and SHA-256
-digests must match the point's index and the index must cover the capture's inventory. A `work/<name>` destination
-puts the files under their keys in the shared work directory. A `target.<binding>` destination writes the restore-test sample (or the keys selected by `keysFrom`) and
-its metadata into the bucket of the replay-created recovery service and reads them back. The bucket writer runs on
-the service's private network. The step writes the inventory of selected objects to its declared `writtenInventory`.

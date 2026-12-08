@@ -73,7 +73,7 @@ func TestAFrozenRegistrationOfAnEarlierGroupCompiles(t *testing.T) {
 func TestAnActionsStdoutMayNameAWorkFile(t *testing.T) {
 	ds := json.RawMessage(`{"apiVersion":"backup.yoink-backup.org/v1alpha2","kind":"DataSet","metadata":{"name":"db","namespace":"app","uid":"ds-1","generation":1},"spec":{"subjectRef":{"apiVersion":"apps/v1","kind":"StatefulSet","name":"server"},"procedureRef":{"kind":"BackupProcedure","name":"native"}}}`)
 	withStdout := func(phase, stdout string) launch {
-		proc := json.RawMessage(`{"apiVersion":"backup.yoink-backup.org/v1alpha2","kind":"BackupProcedure","metadata":{"name":"native","namespace":"app","uid":"proc-1","generation":1},"spec":{"subjectTypes":[{"apiVersion":"apps/v1","kind":"StatefulSet"}],"runtimeRef":{"kind":"BackupRuntime","name":"tools"},"artifacts":{"dump":{"type":"file","path":"/point/dump"}},"actions":{"` + phase + `":[{"exec":["tool"],"stdout":` + stdout + `}]}}}`)
+		proc := json.RawMessage(`{"apiVersion":"backup.yoink-backup.org/v1alpha2","kind":"BackupProcedure","metadata":{"name":"native","namespace":"app","uid":"proc-1","generation":1},"spec":{"subjectTypes":[{"apiVersion":"apps/v1","kind":"StatefulSet"}],"runtimeRef":{"kind":"BackupRuntime","name":"tools"},"artifacts":{"dump":{"path":"/point/dump"}},"actions":{"` + phase + `":[{"exec":["tool"],"stdout":` + stdout + `}]}}}`)
 		return launch{Version: 1, RunID: "r", Phase: phase, Index: 1, Timeout: "5s", DataSet: ds, Procedure: proc, Runtime: runtimeSelection{Kind: "BackupRuntime", Name: "tools", Digest: digest([]byte("image"))}}
 	}
 	for _, phase := range []string{"capture", "restore", "verify"} {

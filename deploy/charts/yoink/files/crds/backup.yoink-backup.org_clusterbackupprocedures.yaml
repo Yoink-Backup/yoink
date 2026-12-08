@@ -1044,8 +1044,8 @@ spec:
                       store through intoBindings.
                     items:
                       description: |-
-                        ProcedureIntoStep is a step of an into: a command, or a materialize step that writes a versioned object set of the
-                        final point whole into the bucket of an into binding (into.<binding>), which must exist and be empty.
+                        ProcedureIntoStep is a step of an into: a command in its runtime's image, which writes the final point into the
+                        existing store through an into binding.
                       properties:
                         bind:
                           description: The binding of the phase's bindings whose granted
@@ -1095,92 +1095,6 @@ spec:
                           maxItems: 32
                           type: array
                           x-kubernetes-list-type: atomic
-                        materialize:
-                          properties:
-                            artifact:
-                              maxLength: 128
-                              minLength: 1
-                              type: string
-                            destination:
-                              maxLength: 256
-                              pattern: ^((target|into)\.[a-zA-Z][a-zA-Z0-9_-]*|work/[a-z0-9][a-z0-9-]*)$
-                              type: string
-                            keysFrom:
-                              description: |-
-                                A file of /work an earlier restore step wrote, {"keys": [...]}: the step writes exactly these keys of the set into
-                                its destination, in every mode, instead of the whole set or a sample, and still checks every object. A key the
-                                set lacks or a key listed twice fails the step.
-                              maxLength: 512
-                              pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
-                              type: string
-                            preserveObjectKeys:
-                              enum:
-                              - true
-                              type: boolean
-                            sample:
-                              description: |-
-                                The bounds of a restore test's sample in a target bucket: one object of each form the set holds (keys that start
-                                with @ or hold percent-encoded bytes, an object of several parts, objects with metadata, versions written with
-                                and without the source's versioning, an empty object and more), the smallest of each, and then objects in a
-                                fixed order as many as these bounds take. The same point always gives the same sample. Absent, at most 64 more
-                                objects of at most 512Mi.
-                              properties:
-                                maxBytes:
-                                  maxLength: 32
-                                  minLength: 1
-                                  type: string
-                                maxObjects:
-                                  format: int32
-                                  maximum: 100000
-                                  minimum: 0
-                                  type: integer
-                              type: object
-                              x-kubernetes-validations:
-                              - message: maxBytes is a quantity of bytes.
-                                rule: '!has(self.maxBytes) || (isQuantity(self.maxBytes)
-                                  && quantity(self.maxBytes).compareTo(quantity(''0''))
-                                  >= 0)'
-                            verifyWithin:
-                              description: |-
-                                How often a restore test reads back each stored copy of the set at least, for a set too large to read whole on
-                                every test (a Go duration, such as 720h). A restore test then reads back the copies stored since the previous
-                                test (by the tier's shortest restore-test interval and a day's margin) and a share of the older ones, so that
-                                successive tests read every copy within this time; the objects it writes are always read and checked. Absent,
-                                without a restore-test rule in the tier, or in a restore, every object is read.
-                              maxLength: 16
-                              minLength: 2
-                              pattern: ^([0-9]+h)?([0-9]+m)?$
-                              type: string
-                            workers:
-                              description: |-
-                                How many objects the step's Job moves or checks at once, 16 when unset, which reached the link's limit to the
-                                repository where it was measured. Its memory and CPU grow with the workers (64 MiB and a tenth of a CPU each
-                                requested, twice the CPU and 128 MiB each at most).
-                              format: int32
-                              maximum: 64
-                              minimum: 1
-                              type: integer
-                            writtenInventory:
-                              description: |-
-                                A file of /work the step writes the inventory of what it wrote into, in the format of a capture's inventory
-                                ({"objects": [{"key", "versionId", "size", "sha256"}]}): every object of the set, or a restore test's sample.
-                                The verify steps that read the destination back compare it against this file.
-                              maxLength: 512
-                              pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
-                              type: string
-                          required:
-                          - artifact
-                          - destination
-                          - preserveObjectKeys
-                          type: object
-                          x-kubernetes-validations:
-                          - message: Only a target bucket takes a sample; a directory
-                              of the run volume is the input of later steps and holds
-                              the whole set.
-                            rule: '!has(self.sample) || self.destination.startsWith(''target.'')'
-                          - message: A step writes a sample or the keys an earlier
-                              step chose, not both.
-                            rule: '!has(self.sample) || !has(self.keysFrom)'
                         outputs:
                           additionalProperties:
                             properties:
@@ -1342,14 +1256,10 @@ spec:
                           maxItems: 8
                           type: array
                           x-kubernetes-list-type: set
+                      required:
+                      - exec
                       type: object
                       x-kubernetes-validations:
-                      - message: Choose one command or materialization step.
-                        rule: has(self.exec) != has(self.materialize)
-                      - message: A materialization step takes only its own settings.
-                        rule: '!has(self.materialize) || !(has(self.runtimeRef) ||
-                          has(self.env) || has(self.bind) || has(self.stdin) || has(self.stdout)
-                          || has(self.outputs) || has(self.seedFromImage))'
                       - message: A seeded directory is one of the step's writable
                           paths.
                         rule: '!has(self.seedFromImage) || (has(self.writablePaths)
@@ -1816,8 +1726,8 @@ spec:
                       recoverBindings, and check it there, after the point passed its drill. Each is a command.
                     items:
                       description: |-
-                        ProcedureIntoStep is a step of an into: a command, or a materialize step that writes a versioned object set of the
-                        final point whole into the bucket of an into binding (into.<binding>), which must exist and be empty.
+                        ProcedureIntoStep is a step of an into: a command in its runtime's image, which writes the final point into the
+                        existing store through an into binding.
                       properties:
                         bind:
                           description: The binding of the phase's bindings whose granted
@@ -1867,92 +1777,6 @@ spec:
                           maxItems: 32
                           type: array
                           x-kubernetes-list-type: atomic
-                        materialize:
-                          properties:
-                            artifact:
-                              maxLength: 128
-                              minLength: 1
-                              type: string
-                            destination:
-                              maxLength: 256
-                              pattern: ^((target|into)\.[a-zA-Z][a-zA-Z0-9_-]*|work/[a-z0-9][a-z0-9-]*)$
-                              type: string
-                            keysFrom:
-                              description: |-
-                                A file of /work an earlier restore step wrote, {"keys": [...]}: the step writes exactly these keys of the set into
-                                its destination, in every mode, instead of the whole set or a sample, and still checks every object. A key the
-                                set lacks or a key listed twice fails the step.
-                              maxLength: 512
-                              pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
-                              type: string
-                            preserveObjectKeys:
-                              enum:
-                              - true
-                              type: boolean
-                            sample:
-                              description: |-
-                                The bounds of a restore test's sample in a target bucket: one object of each form the set holds (keys that start
-                                with @ or hold percent-encoded bytes, an object of several parts, objects with metadata, versions written with
-                                and without the source's versioning, an empty object and more), the smallest of each, and then objects in a
-                                fixed order as many as these bounds take. The same point always gives the same sample. Absent, at most 64 more
-                                objects of at most 512Mi.
-                              properties:
-                                maxBytes:
-                                  maxLength: 32
-                                  minLength: 1
-                                  type: string
-                                maxObjects:
-                                  format: int32
-                                  maximum: 100000
-                                  minimum: 0
-                                  type: integer
-                              type: object
-                              x-kubernetes-validations:
-                              - message: maxBytes is a quantity of bytes.
-                                rule: '!has(self.maxBytes) || (isQuantity(self.maxBytes)
-                                  && quantity(self.maxBytes).compareTo(quantity(''0''))
-                                  >= 0)'
-                            verifyWithin:
-                              description: |-
-                                How often a restore test reads back each stored copy of the set at least, for a set too large to read whole on
-                                every test (a Go duration, such as 720h). A restore test then reads back the copies stored since the previous
-                                test (by the tier's shortest restore-test interval and a day's margin) and a share of the older ones, so that
-                                successive tests read every copy within this time; the objects it writes are always read and checked. Absent,
-                                without a restore-test rule in the tier, or in a restore, every object is read.
-                              maxLength: 16
-                              minLength: 2
-                              pattern: ^([0-9]+h)?([0-9]+m)?$
-                              type: string
-                            workers:
-                              description: |-
-                                How many objects the step's Job moves or checks at once, 16 when unset, which reached the link's limit to the
-                                repository where it was measured. Its memory and CPU grow with the workers (64 MiB and a tenth of a CPU each
-                                requested, twice the CPU and 128 MiB each at most).
-                              format: int32
-                              maximum: 64
-                              minimum: 1
-                              type: integer
-                            writtenInventory:
-                              description: |-
-                                A file of /work the step writes the inventory of what it wrote into, in the format of a capture's inventory
-                                ({"objects": [{"key", "versionId", "size", "sha256"}]}): every object of the set, or a restore test's sample.
-                                The verify steps that read the destination back compare it against this file.
-                              maxLength: 512
-                              pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
-                              type: string
-                          required:
-                          - artifact
-                          - destination
-                          - preserveObjectKeys
-                          type: object
-                          x-kubernetes-validations:
-                          - message: Only a target bucket takes a sample; a directory
-                              of the run volume is the input of later steps and holds
-                              the whole set.
-                            rule: '!has(self.sample) || self.destination.startsWith(''target.'')'
-                          - message: A step writes a sample or the keys an earlier
-                              step chose, not both.
-                            rule: '!has(self.sample) || !has(self.keysFrom)'
                         outputs:
                           additionalProperties:
                             properties:
@@ -2114,14 +1938,10 @@ spec:
                           maxItems: 8
                           type: array
                           x-kubernetes-list-type: set
+                      required:
+                      - exec
                       type: object
                       x-kubernetes-validations:
-                      - message: Choose one command or materialization step.
-                        rule: has(self.exec) != has(self.materialize)
-                      - message: A materialization step takes only its own settings.
-                        rule: '!has(self.materialize) || !(has(self.runtimeRef) ||
-                          has(self.env) || has(self.bind) || has(self.stdin) || has(self.stdout)
-                          || has(self.outputs) || has(self.seedFromImage))'
                       - message: A seeded directory is one of the step's writable
                           paths.
                         rule: '!has(self.seedFromImage) || (has(self.writablePaths)
@@ -2431,92 +2251,6 @@ spec:
                           - as
                           - from
                           type: object
-                        materialize:
-                          properties:
-                            artifact:
-                              maxLength: 128
-                              minLength: 1
-                              type: string
-                            destination:
-                              maxLength: 256
-                              pattern: ^((target|into)\.[a-zA-Z][a-zA-Z0-9_-]*|work/[a-z0-9][a-z0-9-]*)$
-                              type: string
-                            keysFrom:
-                              description: |-
-                                A file of /work an earlier restore step wrote, {"keys": [...]}: the step writes exactly these keys of the set into
-                                its destination, in every mode, instead of the whole set or a sample, and still checks every object. A key the
-                                set lacks or a key listed twice fails the step.
-                              maxLength: 512
-                              pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
-                              type: string
-                            preserveObjectKeys:
-                              enum:
-                              - true
-                              type: boolean
-                            sample:
-                              description: |-
-                                The bounds of a restore test's sample in a target bucket: one object of each form the set holds (keys that start
-                                with @ or hold percent-encoded bytes, an object of several parts, objects with metadata, versions written with
-                                and without the source's versioning, an empty object and more), the smallest of each, and then objects in a
-                                fixed order as many as these bounds take. The same point always gives the same sample. Absent, at most 64 more
-                                objects of at most 512Mi.
-                              properties:
-                                maxBytes:
-                                  maxLength: 32
-                                  minLength: 1
-                                  type: string
-                                maxObjects:
-                                  format: int32
-                                  maximum: 100000
-                                  minimum: 0
-                                  type: integer
-                              type: object
-                              x-kubernetes-validations:
-                              - message: maxBytes is a quantity of bytes.
-                                rule: '!has(self.maxBytes) || (isQuantity(self.maxBytes)
-                                  && quantity(self.maxBytes).compareTo(quantity(''0''))
-                                  >= 0)'
-                            verifyWithin:
-                              description: |-
-                                How often a restore test reads back each stored copy of the set at least, for a set too large to read whole on
-                                every test (a Go duration, such as 720h). A restore test then reads back the copies stored since the previous
-                                test (by the tier's shortest restore-test interval and a day's margin) and a share of the older ones, so that
-                                successive tests read every copy within this time; the objects it writes are always read and checked. Absent,
-                                without a restore-test rule in the tier, or in a restore, every object is read.
-                              maxLength: 16
-                              minLength: 2
-                              pattern: ^([0-9]+h)?([0-9]+m)?$
-                              type: string
-                            workers:
-                              description: |-
-                                How many objects the step's Job moves or checks at once, 16 when unset, which reached the link's limit to the
-                                repository where it was measured. Its memory and CPU grow with the workers (64 MiB and a tenth of a CPU each
-                                requested, twice the CPU and 128 MiB each at most).
-                              format: int32
-                              maximum: 64
-                              minimum: 1
-                              type: integer
-                            writtenInventory:
-                              description: |-
-                                A file of /work the step writes the inventory of what it wrote into, in the format of a capture's inventory
-                                ({"objects": [{"key", "versionId", "size", "sha256"}]}): every object of the set, or a restore test's sample.
-                                The verify steps that read the destination back compare it against this file.
-                              maxLength: 512
-                              pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
-                              type: string
-                          required:
-                          - artifact
-                          - destination
-                          - preserveObjectKeys
-                          type: object
-                          x-kubernetes-validations:
-                          - message: Only a target bucket takes a sample; a directory
-                              of the run volume is the input of later steps and holds
-                              the whole set.
-                            rule: '!has(self.sample) || self.destination.startsWith(''target.'')'
-                          - message: A step writes a sample or the keys an earlier
-                              step chose, not both.
-                            rule: '!has(self.sample) || !has(self.keysFrom)'
                         outputs:
                           additionalProperties:
                             properties:
@@ -2687,14 +2421,10 @@ spec:
                           maxItems: 8
                           type: array
                           x-kubernetes-list-type: set
+                      required:
+                      - exec
                       type: object
                       x-kubernetes-validations:
-                      - message: Choose one command or materialization step.
-                        rule: has(self.exec) != has(self.materialize)
-                      - message: A materialization step takes only its own settings.
-                        rule: '!has(self.materialize) || !(has(self.runtimeRef) ||
-                          has(self.env) || has(self.bind) || has(self.stdin) || has(self.stdout)
-                          || has(self.outputs))'
                       - message: A seeded directory is one of the step's writable
                           paths.
                         rule: '!has(self.seedFromImage) || (has(self.writablePaths)
@@ -2954,42 +2684,15 @@ spec:
                     allowEmpty:
                       description: Permit zero bytes for this file artifact.
                       type: boolean
-                    inventory:
-                      maxLength: 512
-                      pattern: ^/point/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
-                      type: string
                     path:
+                      description: The file of the point, which a capture step writes
+                        (its stdout) and a restore, verify or into step reads.
                       maxLength: 512
                       pattern: ^/point/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
                       type: string
-                    source:
-                      maxLength: 128
-                      minLength: 1
-                      type: string
-                    type:
-                      enum:
-                      - file
-                      - versionedObjectSet
-                      type: string
-                    workers:
-                      description: |-
-                        How many objects of the set the seal stores at once, 4 when unset; a seal of several sets moves the most any of
-                        them names. Its memory and CPU grow with the workers like a materialize's (64 MiB and a tenth of a CPU each
-                        requested, twice the CPU and 128 MiB each at most), and a set of many large objects stores in a fraction of the
-                        time.
-                      format: int32
-                      maximum: 64
-                      minimum: 1
-                      type: integer
                   required:
-                  - type
+                  - path
                   type: object
-                  x-kubernetes-validations:
-                  - message: A file needs a path. An object set needs an inventory
-                      and source; only an object set has workers.
-                    rule: 'self.type == ''file'' ? has(self.path) && !has(self.inventory)
-                      && !has(self.source) && !has(self.workers) : has(self.inventory)
-                      && has(self.source) && !has(self.path) && !has(self.allowEmpty)'
                 description: 'The files of a point, by name: what the capture steps
                   write and the restore, verify, into and recover steps read.'
                 maxProperties: 128
@@ -3959,38 +3662,19 @@ spec:
             x-kubernetes-validations:
             - message: Command input and output streams must name declared file artifacts.
               rule: '!has(self.actions.capture) || self.actions.capture.all(s, (!has(s.stdin)
-                || (s.stdin.artifact in self.artifacts && self.artifacts[s.stdin.artifact].type
-                == ''file'')) && (!has(s.stdout) || !has(s.stdout.artifact) || (s.stdout.artifact
-                in self.artifacts && self.artifacts[s.stdout.artifact].type == ''file'')))'
+                || (s.stdin.artifact in self.artifacts)) && (!has(s.stdout) || !has(s.stdout.artifact)
+                || (s.stdout.artifact in self.artifacts)))'
             - message: Command input and output streams must name declared file artifacts.
               rule: '!has(self.actions.restore) || self.actions.restore.all(s, (!has(s.stdin)
-                || (s.stdin.artifact in self.artifacts && self.artifacts[s.stdin.artifact].type
-                == ''file'')) && (!has(s.stdout) || !has(s.stdout.artifact) || (s.stdout.artifact
-                in self.artifacts && self.artifacts[s.stdout.artifact].type == ''file'')))'
+                || (s.stdin.artifact in self.artifacts)) && (!has(s.stdout) || !has(s.stdout.artifact)
+                || (s.stdout.artifact in self.artifacts)))'
             - message: Command input and output streams must name declared file artifacts.
               rule: '!has(self.actions.verify) || self.actions.verify.all(s, (!has(s.stdin)
-                || (s.stdin.artifact in self.artifacts && self.artifacts[s.stdin.artifact].type
-                == ''file'')) && (!has(s.stdout) || !has(s.stdout.artifact) || (s.stdout.artifact
-                in self.artifacts && self.artifacts[s.stdout.artifact].type == ''file'')))'
+                || (s.stdin.artifact in self.artifacts)) && (!has(s.stdout) || !has(s.stdout.artifact)
+                || (s.stdout.artifact in self.artifacts)))'
             - message: A prepare step binds only a declared prepare binding.
               rule: '!has(self.actions.prepare) || self.actions.prepare.all(s, !has(s.bind)
                 || (has(self.prepareBindings) && s.bind in self.prepareBindings))'
-            - message: Materialize must name a declared versioned object set; a restore
-                step writes into its target or the run volume.
-              rule: '!has(self.actions.restore) || self.actions.restore.all(s, !has(s.materialize)
-                || (s.materialize.artifact in self.artifacts && self.artifacts[s.materialize.artifact].type
-                == ''versionedObjectSet'' && !s.materialize.destination.startsWith(''into.'')))'
-            - message: An into's materialize names a declared versioned object set
-                and writes into one of its into bindings or the run volume.
-              rule: '!has(self.actions.into) || self.actions.into.all(s, !has(s.materialize)
-                || (s.materialize.artifact in self.artifacts && self.artifacts[s.materialize.artifact].type
-                == ''versionedObjectSet'' && (s.materialize.destination.startsWith(''work/'')
-                || (s.materialize.destination.startsWith(''into.'') && has(self.intoBindings)
-                && s.materialize.destination.substring(5) in self.intoBindings))))'
-            - message: A versioned object set must name a declared input.
-              rule: '!has(self.artifacts) || self.artifacts.all(k, self.artifacts[k].type
-                != ''versionedObjectSet'' || (has(self.inputTypes) && has(self.artifacts[k].source)
-                && self.artifacts[k].source in self.inputTypes))'
             - message: A procedure that restores beside declares the into steps and
                 into bindings that write into the new store.
               rule: '!has(self.beside) || (has(self.actions.into) && has(self.intoBindings))'
@@ -4002,10 +3686,9 @@ spec:
             - message: A procedure that recovers its subject declares recover and
                 its recover steps, and only it has recover steps.
               rule: has(self.recover) == has(self.actions.recover)
-            - message: A recover step is a command that binds only a declared recover
-                binding.
-              rule: '!has(self.actions.recover) || self.actions.recover.all(s, !has(s.materialize)
-                && (!has(s.bind) || (has(self.recoverBindings) && s.bind in self.recoverBindings)))'
+            - message: A recover step binds only a declared recover binding.
+              rule: '!has(self.actions.recover) || self.actions.recover.all(s, !has(s.bind)
+                || (has(self.recoverBindings) && s.bind in self.recoverBindings))'
             - message: A recover binding binds the live subject (subjectRef).
               rule: '!has(self.recoverBindings) || self.recoverBindings.all(k, self.recoverBindings[k].from
                 == ''subjectRef'')'
@@ -4054,10 +3737,10 @@ spec:
                 runtimeRef, a file of /work for the output and writablePaths, and
                 a restore step''s declared failures.'
               rule: '!(has(self.points) && self.points == ''External'') || ((!has(self.actions.restore)
-                || self.actions.restore.all(s, !has(s.bind) && !has(s.materialize)
-                && !has(s.stdin) && !has(s.seedFromImage) && (!has(s.stdout) || has(s.stdout.file))))
-                && (!has(self.actions.verify) || self.actions.verify.all(s, !has(s.failures)
-                && !has(s.stdin) && !has(s.seedFromImage) && (!has(s.stdout) || has(s.stdout.file)))))'
+                || self.actions.restore.all(s, !has(s.bind) && !has(s.stdin) && !has(s.seedFromImage)
+                && (!has(s.stdout) || has(s.stdout.file)))) && (!has(self.actions.verify)
+                || self.actions.verify.all(s, !has(s.failures) && !has(s.stdin) &&
+                !has(s.seedFromImage) && (!has(s.stdout) || has(s.stdout.file)))))'
             - message: A verify step of a procedure of External points binds the store
                 alone, with the grant and format externalPoints.verifyBinding names.
               rule: '!(has(self.points) && self.points == ''External'') || !has(self.actions.verify)

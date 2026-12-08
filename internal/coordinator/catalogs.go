@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
 
 	"github.com/Yoink-Backup/yoink/internal/broker"
@@ -64,9 +63,7 @@ func (b BrokerCatalogs) catalog(ctx context.Context, in broker.CatalogRequest) (
 	if err := json.Unmarshal(answer.Evidence, &evidence); err != nil {
 		return PointDeclarations{}, fmt.Errorf("the point's file list: %w", err)
 	}
-	objects, _ := strconv.Atoi(m.Checks["objects"])
-	objectBytes, _ := strconv.ParseInt(m.Checks["objectBytes"], 10, 64)
-	return PointDeclarations{Run: answer.Run, Catalog: answer.Catalog, Evidence: evidence, Outputs: repository.OutputsOf(m), Objects: objects, ObjectBytes: objectBytes}, nil
+	return PointDeclarations{Run: answer.Run, Catalog: answer.Catalog, Evidence: evidence, Outputs: repository.OutputsOf(m)}, nil
 }
 
 // Chain returns a chained data set's links around a point (broker.ChainAnswer): with no point, where its newest point

@@ -251,7 +251,7 @@ func pointChunks(ctx context.Context, get repository.Getter, m *repository.Manif
 		_ = w.CloseWithError(err)
 		done <- err
 	}()
-	_, index, err := repository.ReadPointIndexes(r, m.Checks)
+	index, err := repository.ReadChunkIndex(r, m.Checks)
 	// the rest of the archive is not needed: stop the fetch
 	_ = r.CloseWithError(errors.New("the chunk index is read"))
 	if fetchErr := <-done; err == nil && index == nil {

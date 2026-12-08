@@ -1,13 +1,11 @@
 package replay_test
 
 import (
-	"archive/tar"
 	"context"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -436,120 +434,6 @@ func TestABindingsKeysFileNamesAMultiLineValueByItsFile(t *testing.T) {
 	if code != 0 || !strings.Contains(engine.envs[engine.runs[0].Name], "PGPASSWORD=line one\nline two\n") {
 		t.Fatalf("exit %d %q\n%s", code, engine.envs[engine.runs[0].Name], out)
 	}
-}
-
-// A step that puts an object set back into /work copies the objects the offline restore wrote beside the point, each
-// checked against the point's index, and writes the inventory of what it wrote; the steps after it read them there.
-func TestAReplayPutsAnObjectSetBackIntoWork(t *testing.T) {
-	objs := rendered(t, "../../procedures/postgres/values.yaml")
-	for _, o := range objs {
-		if o.GetKind() == "ClusterBackupProcedure" && o.GetName() == "postgres-logical-v2" {
-			spec := o.Object["spec"].(map[string]any)
-			spec["artifacts"] = map[string]any{
-				"set":       map[string]any{"type": "versionedObjectSet", "source": "bucket", "inventory": "/point/objects.json"},
-				"inventory": map[string]any{"type": "file", "path": "/point/objects.json"},
-			}
-			spec["actions"].(map[string]any)["restore"] = []any{
-				map[string]any{"materialize": map[string]any{"artifact": "set", "destination": "work/objects", "preserveObjectKeys": true, "writtenInventory": "/work/written.json"}},
-				map[string]any{"runtimeRef": map[string]any{"kind": "ClusterBackupRuntime", "name": "python-3"}, "exec": []any{"python3", "-c", "pass"}},
-			}
-			spec["actions"].(map[string]any)["verify"] = []any{map[string]any{"runtimeRef": map[string]any{"kind": "ClusterBackupRuntime", "name": "python-3"}, "exec": []any{"python3", "-c", "pass"}}}
-		}
-	}
-	catalog := frozenCatalog(t, objs, "files", "postgres-logical-v2", nil)
-	objects := map[string]string{"a.txt": "first", "dir/b.bin": "second object"}
-	var index repository.BucketIndex
-	var inventory []map[string]any
-	for _, k := range []string{"a.txt", "dir/b.bin"} {
-		sum := fmt.Sprintf("%x", sha256.Sum256([]byte(objects[k])))
-		index.Objects = append(index.Objects, repository.BucketObject{Key: k, SourceVersion: "v1", Size: int64(len(objects[k])), SHA256: sum})
-		inventory = append(inventory, map[string]any{"key": k, "versionId": "v1", "size": len(objects[k]), "sha256": sum})
-	}
-	rawIndex, _ := json.Marshal(index)
-	rawInventory, _ := json.Marshal(map[string]any{"objects": inventory})
-	dir := t.TempDir()
-	point := filepath.Join(dir, "point")
-	if err := os.Mkdir(point, 0o700); err != nil || os.WriteFile(filepath.Join(point, "objects.json"), rawInventory, 0o600) != nil {
-		t.Fatal(err)
-	}
-	evidence := []procedure.Input{{Path: "/point/objects.json", Bytes: int64(len(rawInventory)), Digest: fmt.Sprintf("sha256:%x", sha256.Sum256(rawInventory))}}
-	// the point as the offline restore writes it: its tar with the set's index, its manifest and the set's objects
-	tarPath := filepath.Join(dir, "region-a-cluster-shop-files-20261130t040000z.tar")
-	writeTar(t, tarPath, map[string][]byte{repository.CatalogName: catalog, repository.EvidenceName: mustJSON(t, evidence),
-		repository.ObjectSetEntry("set"): rawIndex, "point/objects.json": rawInventory})
-	m := repository.Manifest{Format: repository.Format, Kind: repository.KindProcedure, DataSet: repository.DataSet{Cluster: "region-a-cluster", Namespace: "shop", Name: "files"},
-		Run: "20261130t040000z", Recipients: []string{"age1stand-in"},
-		Payload: repository.Payload{Format: repository.PointArchive, Parts: []repository.Part{{Name: repository.PartName(0), Size: 1, SHA256: "stand-in"}}},
-		Checks:  map[string]string{"catalog": fmt.Sprintf("sha256:%x", sha256.Sum256(catalog)), repository.ObjectSetCheck("set"): repository.Digest(rawIndex)}}
-	rawManifest, err := json.Marshal(m)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(strings.TrimSuffix(tarPath, ".tar")+".manifest.json", rawManifest, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for k, v := range objects {
-		p := filepath.Join(strings.TrimSuffix(tarPath, ".tar")+".objectsets", "set", filepath.FromSlash(k))
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil || os.WriteFile(p, []byte(v), 0o600) != nil {
-			t.Fatal(err)
-		}
-	}
-	f := fixture{point: tarPath, decls: writeDeclarations(t, dir, objs), worker: filepath.Join(dir, "yoink"), rp: newRepo(t)}
-	engine := &fakeEngine{}
-	code, out, _ := f.replay(t, engine, "--keep")
-	report := readReport(t, out)
-	if code != 0 || len(report.Steps) != 3 || report.Steps[0].ExitCode != nil {
-		t.Fatalf("exit %d, %+v\n%s", code, report, out)
-	}
-	got, err := os.ReadFile(filepath.Join(report.Directory, "work", "objects", "dir", "b.bin"))
-	if err != nil || string(got) != "second object" {
-		t.Fatalf("%q %v", got, err)
-	}
-	written, err := os.ReadFile(filepath.Join(report.Directory, "work", "written.json"))
-	if err != nil || !strings.Contains(string(written), `"key":"a.txt"`) {
-		t.Fatalf("%s %v", written, err)
-	}
-	// an object that differs from the index fails the step, and the replay
-	if err := os.WriteFile(filepath.Join(strings.TrimSuffix(tarPath, ".tar")+".objectsets", "set", "a.txt"), []byte("changed"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	code, out, _ = f.replay(t, &fakeEngine{}, "--keep")
-	report = readReport(t, out)
-	if code != 1 || report.Outcome != replay.Failed || !strings.Contains(report.Message, "object 0 of set set") {
-		t.Fatalf("exit %d, %+v", code, report)
-	}
-	if _, err := os.Stat(filepath.Join(report.Directory, "work", "objects", "a.txt")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("failed replay left an unverified object in the work directory: %v", err)
-	}
-}
-
-func writeTar(t *testing.T, path string, files map[string][]byte) {
-	t.Helper()
-	f, err := os.Create(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tw := tar.NewWriter(f)
-	for _, name := range slices.Sorted(maps.Keys(files)) {
-		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: int64(len(files[name])), Typeflag: tar.TypeReg}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tw.Write(files[name]); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := errors.Join(tw.Close(), f.Close()); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func mustJSON(t *testing.T, v any) []byte {
-	t.Helper()
-	raw, err := json.Marshal(v)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return raw
 }
 
 // A recovery service with a further container, a generated certificate and credential files starts as its Pod does:

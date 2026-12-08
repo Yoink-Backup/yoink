@@ -1,1 +1,0 @@
-- A materialize Job gets no more workers than its point's objects and about one per 64 MiB of their bytes, so a drill of a small set no longer requests the resources of a large one, and a seal's requests follow what its workers were measured to use (10m CPU and 96 MiB each), apart from a materialize's, so a seal of 32 workers fits a 4-CPU node.
