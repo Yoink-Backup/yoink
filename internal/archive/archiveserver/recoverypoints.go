@@ -85,7 +85,7 @@ func (r *RecoveryPointREST) ConvertToTable(_ context.Context, object runtime.Obj
 		{Name: "Data Set", Type: "string"},
 		{Name: "Exists", Type: "boolean", Description: "a DataSet of that name exists now"},
 		{Name: "Run", Type: "string"},
-		{Name: "Data", Type: "string", Description: "the point's data bytes as captured: its files' and its object sets' objects'"},
+		{Name: "Data", Type: "string", Description: "the point's data bytes as captured: its files'"},
 		{Name: "Index", Type: "string", Description: "the point archive's plaintext bytes: its catalog, indexes and evidence"},
 		{Name: "Copies", Type: "string", Description: "visible copies of the repositories"},
 		{Name: "Age", Type: "date"},

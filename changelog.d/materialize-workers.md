@@ -1,1 +1,0 @@
-- A materialize step takes `workers` (1 to 64, 8 by default): its Job moves or checks that many objects at once, and its memory and CPU follow (128 MiB and a quarter CPU per worker, 1 GiB and 2 CPUs besides).

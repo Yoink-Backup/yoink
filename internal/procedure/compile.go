@@ -56,7 +56,6 @@ type recipe struct {
 	RecoverBindings map[string]json.RawMessage `json:"recoverBindings"`
 	Parameters      map[string][]string        `json:"parameters"`
 	Artifacts       map[string]struct {
-		Type       string `json:"type"`
 		Path       string `json:"path"`
 		AllowEmpty bool   `json:"allowEmpty"`
 	} `json:"artifacts"`
@@ -398,7 +397,7 @@ func (l launch) compileStreams(s *Step, a action, spec recipe) error {
 	if a.Stdin != nil {
 		artifact := spec.Artifacts[a.Stdin.Artifact]
 		e := l.Inputs[a.Stdin.Artifact]
-		if artifact.Type != "file" || e.Bytes == nil {
+		if !pointPath.MatchString(artifact.Path) || e.Bytes == nil {
 			return errors.New("stdin lacks declared file or pinned evidence")
 		}
 		s.Stdin = &Input{Path: artifact.Path, Bytes: *e.Bytes, Digest: e.Digest}
@@ -420,7 +419,7 @@ func (l launch) compileStreams(s *Step, a action, spec recipe) error {
 			s.StdoutFile = a.Stdout.File
 		} else if !a.Stdout.Discard {
 			art := spec.Artifacts[a.Stdout.Artifact]
-			if art.Type != "file" || !pointPath.MatchString(art.Path) {
+			if !pointPath.MatchString(art.Path) {
 				return errors.New("stdout refers to an invalid file")
 			}
 			s.Stdout = art.Path

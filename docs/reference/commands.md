@@ -111,7 +111,7 @@ The platform's own components, which the chart runs:
 
 ```text
   broker     [options]                      the broker: grants for the coordinator's seal and fetch Jobs
-  worker     seal|fetch|materialize [options]  a seal, fetch or materialize Job of the coordinator in the data's namespace
+  worker     seal|fetch [options]              a seal or fetch Job of the coordinator in the data's namespace
   freeze-capture [options]                  save the registered source and capture and recovery declarations
   prepare-step [options]                    prepare a native step from a pinned catalog and request
   coordinator --cluster <name> --journal <ns> --image <ref> --isolation-probe <name>=<host>:<port>   schedule and run registered capture procedures

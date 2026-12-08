@@ -21,7 +21,7 @@ import (
 type partGrants struct {
 	job     *Job
 	point   string
-	objects []repository.BucketObject
+	objects []repository.StoredObject
 	mu      sync.Mutex
 	at      map[string]int // each object's position by ID
 	grants  map[string]store.Grant
@@ -29,7 +29,7 @@ type partGrants struct {
 }
 
 // newPartGrants is the read grants of a point's objects, in the order they are read.
-func (j *Job) newPartGrants(point string, objects []repository.BucketObject) *partGrants {
+func (j *Job) newPartGrants(point string, objects []repository.StoredObject) *partGrants {
 	at := make(map[string]int, len(objects))
 	for i, o := range objects {
 		if _, seen := at[o.ID]; !seen {
@@ -40,7 +40,7 @@ func (j *Job) newPartGrants(point string, objects []repository.BucketObject) *pa
 }
 
 // grant is the grant of part n of object o and the identity that opens it.
-func (g *partGrants) grant(ctx context.Context, o repository.BucketObject, n int) (store.Grant, *age.X25519Identity, error) {
+func (g *partGrants) grant(ctx context.Context, o repository.StoredObject, n int) (store.Grant, *age.X25519Identity, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	name := o.Parts[n].Name
@@ -67,7 +67,7 @@ func (g *partGrants) grant(ctx context.Context, o repository.BucketObject, n int
 
 // batch takes at most one broker request's worth of parts, starting at n.
 // A batch may end partway through either this object or a following object.
-func (g *partGrants) batch(o repository.BucketObject, n int) []broker.ObjectRef {
+func (g *partGrants) batch(o repository.StoredObject, n int) []broker.ObjectRef {
 	var refs []broker.ObjectRef
 	appendParts := func(parts []repository.ObjectPart) {
 		for _, p := range parts[:min(len(parts), broker.MaxObjects-len(refs))] {

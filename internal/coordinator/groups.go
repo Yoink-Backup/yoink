@@ -13,7 +13,7 @@ import (
 
 // stepTraits are what decides whether a procedure step may share its Pod with the step before it: the Pod's security
 // context (the binding whose credentials it mounts, the account it runs as and the network its namespace's policies give
-// that account), whether it runs alone (a platform step, such as a materialize), and what it consumes and produces that
+// that account), whether it runs alone (a recover step), and what it consumes and produces that
 // a later step's frozen document pins (an artifact's evidence, a capture output's value).
 type stepTraits struct {
 	Bind, Account, Network string
@@ -89,11 +89,10 @@ func actionTraits(phase string, actions []json.RawMessage, account string) ([]st
 	out := make([]stepTraits, 0, len(actions))
 	for i, raw := range actions {
 		var a struct {
-			Bind        string            `json:"bind"`
-			Exec        []string          `json:"exec"`
-			Env         map[string]string `json:"env"`
-			Materialize json.RawMessage   `json:"materialize"`
-			Stdin       *struct {
+			Bind  string            `json:"bind"`
+			Exec  []string          `json:"exec"`
+			Env   map[string]string `json:"env"`
+			Stdin *struct {
 				Artifact string `json:"artifact"`
 			} `json:"stdin"`
 			Stdout *struct {
@@ -105,7 +104,7 @@ func actionTraits(phase string, actions []json.RawMessage, account string) ([]st
 			return nil, fmt.Errorf("%s action %d: %w", phase, i+1, err)
 		}
 		// a recover step runs alone, so the coordinator checks the stopped workloads again before each one writes
-		t := stepTraits{Bind: a.Bind, Account: account, Network: networkClass(phase), Alone: (len(a.Materialize) > 0 && string(a.Materialize) != "null") || phase == "recover"}
+		t := stepTraits{Bind: a.Bind, Account: account, Network: networkClass(phase), Alone: phase == "recover"}
 		if phase == "capture" {
 			if a.Stdout != nil && a.Stdout.Artifact != "" {
 				t.Produces = append(t.Produces, "artifact:"+a.Stdout.Artifact)

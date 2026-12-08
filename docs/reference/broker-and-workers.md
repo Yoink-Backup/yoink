@@ -13,11 +13,10 @@ each. It answers:
 | Request | Answer |
 | --- | --- |
 | `POST /v1/begin` | for a seal of a `Backup` that finished its capture: the run's ID, the recipients (the escrow key and the namespace's), the part size and the namespace's chunker and object keys |
-| `POST /v1/upload` | for a seal: one presigned PUT of a part or the manifest under the data set's place in the in-region repository (an object part of the point's object sets in the objects repository), signing `x-amz-checksum-sha256` and `If-None-Match: *`, never `Content-MD5`; only for a run of the last day |
-| `POST /v1/uploads` | for a seal: the same grants for up to 64 objects of the run in one request, which the seal asks for its chunks and its object sets' parts and records a batch at a time |
-| `POST /v1/stored` | for a seal of its current run: for up to 64 derived object IDs, each one's record in the objects repository, or whether its first part exists without one, and the namespace's key, which opens the records |
+| `POST /v1/upload` | for a seal: one presigned PUT of a part or the manifest under the data set's place in the in-region repository (a chunk in the objects repository), signing `x-amz-checksum-sha256` and `If-None-Match: *`, never `Content-MD5`; only for a run of the last day |
+| `POST /v1/uploads` | for a seal: the same grants for up to 64 objects of the run in one request, which the seal asks for its chunks a batch at a time |
 | `POST /v1/written` | for a seal of its current run: whether an object it uploaded exists with the given size and SHA-256 (the backend's stored checksum, or the object read back), and its version: a create-only upload that answered 412 after an attempt whose answer was lost, which then counts as written |
-| `POST /v1/read` | for a seal its data set's newest point, whose chunks and object sets it may reuse; for a fetch the point an open `Restore` names: the manifest, a presigned GET per part and the namespace's key |
+| `POST /v1/read` | for a seal its data set's newest point, whose chunks it may reuse; for a fetch the point an open `Restore` names: the manifest, a presigned GET per part and the namespace's key |
 | `POST /v1/objects` | for a fetch: a presigned GET per part of the chunks and objects the point its open `Restore` names references, in the objects repository (`--object-bucket`), by version, and the namespace's key |
 | `POST /v1/catalog` | for the coordinator's ServiceAccount only: a procedure point's frozen catalog, the declarations its restore steps run from, before anything is decrypted |
 | `POST /v1/chain` | for the coordinator's ServiceAccount only: a chained data set's links around a point, read from the manifests alone ([procedure runs](procedure-runs.md)) |

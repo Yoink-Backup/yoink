@@ -13,8 +13,8 @@ type CopySize struct {
 	// Own are the copy's own objects in the points repository: its parts, manifest, catalog and file list, which no
 	// other point shares.
 	Own int64
-	// Referenced are the objects the point references in the site's objects repository (chunks and object set
-	// objects), each counted in full, also where other points of the data set reference it too.
+	// Referenced are the objects the point references in the site's objects repository (its chunks),
+	// each counted in full, also where other points of the data set reference it too.
 	Referenced int64
 	// Unique is Own plus the referenced objects that no other point of the data set at this site references: what the
 	// site holds for this point alone. UniqueKnown is false while a manifest of the data set there could not be read,
@@ -28,15 +28,14 @@ type CopySize struct {
 func (c CopySize) Stored() int64 { return store.AddBytes(c.Own, c.Referenced) }
 
 // LogicalBytes are the bytes the point captured, before compression and encryption: its payload's plaintext and the
-// data its payload only names, its files' chunks and its object sets' objects, the ones it reuses from earlier points
-// included. It is what a restore of the point writes.
+// data its payload only names, its files' chunks, the ones it reuses from earlier points included. It is what a restore of the point writes.
 func (m *Manifest) LogicalBytes() int64 {
 	return store.AddBytes(m.Payload.Size, m.DataBytes())
 }
 
-// DataBytes is the plaintext size of the chunks and object sets named by the payload.
+// DataBytes is the plaintext size of the chunks named by the payload.
 func (m *Manifest) DataBytes() int64 {
-	return store.AddBytes(checkBytes(m.Checks["chunkBytes"]), checkBytes(m.Checks["objectBytes"]))
+	return checkBytes(m.Checks["chunkBytes"])
 }
 
 // checkBytes is a manifest check's byte count, 0 when it has none or none that reads as one.

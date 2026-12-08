@@ -1,1 +1,0 @@
-- The chart ships the JSON Schema of a versioned object set's inventory (`files/schemas/object-set-inventory.schema.json`), held to what the seal reads, so a procedure's tests can check the inventory its capture writes.

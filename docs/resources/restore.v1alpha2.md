@@ -128,20 +128,6 @@ together, and the [resources](../resources.md) page lists them all.
 | `status.isolation.checks[].service` | string | The target service the probe ran in. Required. |
 | `status.isolation.message` | string | What reached what, when the target is not isolated. |
 | `status.isolation.result` | string | Isolated, or NotIsolated. One of `Isolated`, `NotIsolated`. |
-| `status.objectSets` | list of object | What each materialize step did with its object set: the objects and bytes it read from the repository and checked (every object of the set), those it wrote into its destination (all of them, or a restore test's sample) and how fast. Counts, never keys. |
-| `status.objectSets[].artifact` | string | The point's object-set artifact. Required. |
-| `status.objectSets[].bytesPerSecond` | integer (int64) | the verified bytes per second of the transfer |
-| `status.objectSets[].chosen` | boolean | whether the step wrote the keys an earlier step chose (keysFrom), not the whole set |
-| `status.objectSets[].destination` | string | work/&lt;name&gt; or target.&lt;binding&gt;, as the procedure names it |
-| `status.objectSets[].milliseconds` | integer (int64) | how long the step's transfer took |
-| `status.objectSets[].sampled` | boolean | whether the step wrote a restore test's sample, not the whole set |
-| `status.objectSets[].skippedObjects` | integer (int64) | the stored copies a rotating restore test did not read back, since an earlier one read them within verifyWithin |
-| `status.objectSets[].step` | string | the restore step, as in steps Required. |
-| `status.objectSets[].verifiedBytes` | integer (int64) | Their bytes. |
-| `status.objectSets[].verifiedObjects` | integer (int64) | the objects read from the repository and checked against the point's index: every object of the set, but those a rotating restore test skipped (skippedObjects) |
-| `status.objectSets[].verifyWithin` | string | the step's verifyWithin, when it skipped copies |
-| `status.objectSets[].writtenBytes` | integer (int64) | Their bytes. |
-| `status.objectSets[].writtenObjects` | integer (int64) | the objects written into the destination and checked there: all of them, or a restore test's sample |
 | `status.observedGeneration` | integer (int64) | The Restore's generation the status is of. |
 | `status.overwrites` | string | a recover's: what it overwrites and loses, as its procedure says it (spec.recover.description), with the chosen point's time, recorded before it writes anything |
 | `status.phase` | string | Running, then Succeeded, Failed or Stopped. |

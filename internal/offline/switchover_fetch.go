@@ -2,7 +2,6 @@ package offline
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -38,7 +37,7 @@ func (r *SwitchoverSteps) fetchOf(ctx context.Context, cluster, dataSet, run, di
 			return "", fmt.Errorf("cached point %s does not match %s run %q", old, dataSet, run)
 		}
 		run = id
-		if legacyPointComplete(ctx, old, cluster, dataSet, run) {
+		if legacyPointComplete(old, cluster, dataSet, run) {
 			return old, nil
 		}
 	}
@@ -122,9 +121,8 @@ func tarName(dir string) (string, error) {
 	return name, nil
 }
 
-// The old restore closed the verified archive before writing the manifest,
-// but could still be writing object sets when interrupted.
-func legacyPointComplete(ctx context.Context, path, cluster, dataSet, run string) bool {
+// The old restore closed the verified archive before writing the manifest.
+func legacyPointComplete(path, cluster, dataSet, run string) bool {
 	base := strings.TrimSuffix(path, ".tar")
 	f, err := os.Open(base + ".manifest.json")
 	if err != nil {
@@ -136,68 +134,5 @@ func legacyPointComplete(ctx context.Context, path, cluster, dataSet, run string
 		return false
 	}
 	m, err := repository.ReadManifest(raw)
-	if err != nil || m.Run != run || m.DataSet.Cluster != cluster || m.DataSet.String() != dataSet {
-		return false
-	}
-	checks := map[string]string{}
-	for name, digest := range m.Checks {
-		if strings.HasPrefix(name, "objectset/") {
-			checks[name] = digest
-		}
-	}
-	if len(checks) == 0 {
-		return true
-	}
-	archive, err := os.Open(path)
-	if err != nil {
-		return false
-	}
-	defer archive.Close()
-	sets, _, err := repository.ReadPointIndexes(archive, checks)
-	if err != nil {
-		return false
-	}
-	for name, set := range sets {
-		root, err := os.OpenRoot(filepath.Join(base+".objectsets", name))
-		if err != nil {
-			return false
-		}
-		ok := completeObjects(ctx, root, set.Objects)
-		_ = root.Close()
-		if !ok {
-			return false
-		}
-	}
-	return true
-}
-
-func completeObjects(ctx context.Context, root *os.Root, objects []repository.BucketObject) bool {
-	numbered, err := repository.NeedsNumberedPaths(objects)
-	if err != nil {
-		return false
-	}
-	for i, o := range objects {
-		if ctx.Err() != nil {
-			return false
-		}
-		path, directory := repository.IndexedObjectPath(o, i, numbered)
-		if directory {
-			entry, err := root.Stat(path)
-			if err != nil || !entry.IsDir() {
-				return false
-			}
-			continue
-		}
-		f, err := root.Open(path)
-		if err != nil {
-			return false
-		}
-		hash := sha256.New()
-		n, err := io.Copy(hash, f)
-		_ = f.Close()
-		if err != nil || n != o.Size || fmt.Sprintf("%x", hash.Sum(nil)) != o.SHA256 {
-			return false
-		}
-	}
-	return true
+	return err == nil && m.Run == run && m.DataSet.Cluster == cluster && m.DataSet.String() == dataSet
 }

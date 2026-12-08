@@ -15,7 +15,6 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
-	"github.com/Yoink-Backup/yoink/internal/enrollment"
 )
 
 var finalPointID = "sha256:" + strings.Repeat("9", 64)
@@ -263,76 +262,6 @@ func TestAnIntoRecordsWhatItsStepsChecked(t *testing.T) {
 	cond := meta.FindStatusCondition(s.Conditions, Succeeded)
 	if cond == nil || !strings.Contains(cond.Message, "rows 385687, sequences 3, tables 19") {
 		t.Fatalf("the message names it: %+v", cond)
-	}
-}
-
-// An into of an object set writes the final point's set whole into the bucket of an into binding, an existing store
-// that must be empty, with a job-owned copy of what the binding's grant gives for the target, then records what it
-// checked and wrote.
-func TestAnIntoMaterializesAnObjectSetStraightIntoTheTargetsBucket(t *testing.T) {
-	e, restore, cat := intoEnv(t)
-	var c enrollment.CaptureCatalog
-	if err := json.Unmarshal(cat.raw, &c); err != nil {
-		t.Fatal(err)
-	}
-	proc := c.Procedure
-	_ = unstructured.SetNestedField(proc.Object, map[string]any{"type": "versionedObjectSet", "inventory": "/point/objects.json", "source": "blobs"}, "spec", "artifacts", "blobs")
-	_ = unstructured.SetNestedField(proc.Object, map[string]any{"bucket": map[string]any{"from": "target", "grantRef": "bucket-writer", "configRef": "s3-reader"}}, "spec", "intoBindings")
-	_ = unstructured.SetNestedSlice(proc.Object, []any{map[string]any{"materialize": map[string]any{
-		"artifact": "blobs", "destination": "into.bucket", "preserveObjectKeys": true, "writtenInventory": "/work/blobs-written.json"}}}, "spec", "actions", "into")
-	raw, err := json.Marshal(c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cat.raw = raw
-	if _, err := e.kube.CoreV1().Secrets("shop").Create(t.Context(), &core.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: "orders-new-bucket"},
-		Data: map[string][]byte{"endpoint": []byte("https://s3.example.com"), "region": []byte("region-a"), "bucket": []byte("orders-new"),
-			"access-key-id": []byte("writer"), "secret-access-key": []byte("secret")}}, metav1.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	grant := object(g, "ClusterBackupGrant", "", "bucket-writer", map[string]any{"subjects": []any{map[string]any{
-		"apiVersion": "platform.example/v1", "kind": "Database", "secret": map[string]any{"nameFrom": "metadata.name", "suffix": "-bucket"},
-		"keys": []any{"endpoint", "region", "bucket", "access-key-id", "secret-access-key"},
-	}}})
-	if _, err := e.platform.Resource(Grants).Create(t.Context(), grant, metav1.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	format := object(g, "ClusterBindingFormat", "", "s3-reader", map[string]any{"env": map[string]any{"S3_BUCKET": "bucket"}})
-	if _, err := e.platform.Resource(Formats).Create(t.Context(), format, metav1.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	run := intoRun{t: t, e: e, restore: restore, cat: cat}
-	uid := string(restore.GetUID())
-	run.reconcile()
-	run.finalBackup(api.RunSucceeded)
-	run.reconcile()
-	run.finish(shortName(uid, "fetch"), "fetch", map[string]any{"point": finalPointID, "run": "20261129t080000z", "files": 1})
-	run.reconcile()
-	into := shortName(uid, "i1")
-	job, err := e.kube.BatchV1().Jobs("shop").Get(t.Context(), into, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("the materialize Job: %v", err)
-	}
-	args := strings.Join(job.Spec.Template.Spec.Containers[0].Args, " ")
-	for _, want := range []string{"worker materialize", "--recovery-point " + finalPointID, "--target /run/yoink/target", "--existing-empty",
-		"--written-inventory /work/blobs-written.json", "--inventory /point/objects.json"} {
-		if !strings.Contains(args, want) {
-			t.Errorf("materialize Job without %q: %s", want, args)
-		}
-	}
-	if strings.Contains(args, "--sample") {
-		t.Errorf("an into writes the whole set: %s", args)
-	}
-	copied, err := e.kube.CoreV1().Secrets("shop").Get(t.Context(), into+"-target", metav1.GetOptions{})
-	if err != nil || string(copied.Data["bucket"]) != "orders-new" || copied.Annotations[api.Key("grant-source-uid")] != string(e.reg.target.GetUID()) ||
-		len(copied.OwnerReferences) != 1 || copied.OwnerReferences[0].Name != into {
-		t.Fatalf("the Job's copy of the target's bucket key: %+v %v", copied, err)
-	}
-	run.finish(into, "materialize", map[string]any{"verified": 2, "verifiedBytes": 2000, "written": 2, "writtenBytes": 2000, "milliseconds": 1000})
-	run.reconcile()
-	s := run.status()
-	if s.Phase != api.Succeeded || len(s.ObjectSets) != 1 || s.ObjectSets[0].Step != "into-1" || s.ObjectSets[0].WrittenObjects != 2 || s.ObjectSets[0].Sampled {
-		t.Fatalf("the into records what it wrote: %+v", s)
 	}
 }
 

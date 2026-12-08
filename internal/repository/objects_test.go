@@ -84,7 +84,7 @@ func TestAStoredObjectIsReusedOnlyWithinTheReuseWindow(t *testing.T) {
 		{time.Time{}, false}, // an older index records no write time
 		{run.Add(2 * time.Hour), false},
 	} {
-		o := repository.BucketObject{StoredAt: c.stored}
+		o := repository.StoredObject{StoredAt: c.stored}
 		if got := o.Reusable(run); got != c.reuse {
 			t.Errorf("stored %s, run %s: reusable %v, want %v", c.stored, run, got, c.reuse)
 		}

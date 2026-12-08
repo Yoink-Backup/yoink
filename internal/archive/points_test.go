@@ -295,18 +295,18 @@ func TestACopyThatReferencesObjectsCountsTheObjectsRepository(t *testing.T) {
 
 }
 
-// A point's index archive is small: its data lies in the chunks and object set objects it references, whose bytes
+// A point's index archive is small: its data lies in the chunks it references, whose bytes
 // (as captured, the ones it reuses included) it shows beside the index's, so a point never looks empty.
 func TestAPointShowsItsDataBytesBesideItsIndex(t *testing.T) {
 	points, srv, _ := archivetest.Points(t)
 	archivetest.Seed(t, srv, archivetest.PointsA, archivetest.Point{Namespace: "shop", DataSet: "orders", Run: "20261127t040000z", Kind: "procedure",
-		DataSetUID: "u", Backup: "b", Checks: map[string]string{"chunkBytes": "2000000000", "objectBytes": "56445884"}})
+		DataSetUID: "u", Backup: "b", Checks: map[string]string{"chunkBytes": "2000000000"}})
 	archivetest.Seed(t, srv, archivetest.PointsA, archivetest.Point{Namespace: "shop", DataSet: "orders", Run: "20261128t040000z", Kind: "procedure", DataSetUID: "u", Backup: "c"})
 	p, err := points.Get(context.Background(), "shop", "orders.20261127t040000z")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Spec.Size != 4096 || p.Spec.DataBytes != 2056445884 {
+	if p.Spec.Size != 4096 || p.Spec.DataBytes != 2000000000 {
 		t.Fatalf("index %d, data %d", p.Spec.Size, p.Spec.DataBytes)
 	}
 	if old, _ := points.Get(context.Background(), "shop", "orders.20261128t040000z"); old.Spec.DataBytes != 0 {

@@ -22,7 +22,7 @@ func TestAnIntoStepCompilesWithItsGrantOnTheTarget(t *testing.T) {
 			"restore": []any{map[string]any{"exec": []string{"load"}}}, "verify": []any{map[string]any{"exec": []string{"check"}}},
 			"into": []any{load},
 		},
-		"artifacts":        map[string]any{"dump": map[string]string{"type": "file", "path": "/point/dump"}},
+		"artifacts":        map[string]any{"dump": map[string]string{"path": "/point/dump"}},
 		"intoBindings":     map[string]any{"writer": map[string]string{"from": "target", "grantRef": "owner-writer", "configRef": "libpq"}},
 		"targetProfileRef": "target", "subjectTypes": []any{map[string]string{"kind": "ConfigMap", "apiVersion": "v1"}}, "runtimeRef": ref,
 	}

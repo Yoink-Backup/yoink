@@ -159,7 +159,7 @@ func schema_Yoink_Backup_yoink_internal_archive_PointCopySize(ref common.Referen
 					},
 					"referencedBytes": {
 						SchemaProps: spec.SchemaProps{
-							Description: "ReferencedBytes are the objects the point references in the site's objects repository (chunks and object set objects), each counted in full, also where other points of the data set reference it too.",
+							Description: "ReferencedBytes are the objects the point references in the site's objects repository (its chunks), each counted in full, also where other points of the data set reference it too.",
 							Default:     0,
 							Type:        []string{"integer"},
 							Format:      "int64",
@@ -567,7 +567,7 @@ func schema_Yoink_Backup_yoink_internal_archive_RecoveryPointSpec(ref common.Ref
 					},
 					"dataBytes": {
 						SchemaProps: spec.SchemaProps{
-							Description: "DataBytes are a procedure point's data bytes as captured: its files' (in the chunks it references) and its object sets' objects', the ones it reuses from earlier points included; 0 for a point that records none.",
+							Description: "DataBytes are a procedure point's data bytes as captured: its files' (in the chunks it references), the ones it reuses from earlier points included; 0 for a point that records none.",
 							Type:        []string{"integer"},
 							Format:      "int64",
 						},

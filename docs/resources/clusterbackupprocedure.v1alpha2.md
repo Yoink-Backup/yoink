@@ -142,21 +142,10 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.actions.into` | list of object | The steps of a Restore in mode into or beside (spec.into, spec.beside): they write a fetched point into the target store through intoBindings. |
 | `spec.actions.into[].bind` | string | The binding of the phase's bindings whose granted credential the step receives, in its binding format. |
 | `spec.actions.into[].env` | map of string | Further environment variables of the step, by name. |
-| `spec.actions.into[].exec` | list of string | Argument vector. An entire $(parameters.name\[\*\]) argument expands a declared string list; $(env.NAME) becomes that variable of the step's own environment (its env or its binding's) when the program starts. |
+| `spec.actions.into[].exec` | list of string | Argument vector. An entire $(parameters.name\[\*\]) argument expands a declared string list; $(env.NAME) becomes that variable of the step's own environment (its env or its binding's) when the program starts. Required. |
 | `spec.actions.into[].failures` | list of object | The lines of the tool's standard error that mean a class of yoink's failure catalog, matched in order. The class must be one the catalog lets a procedure declare, or the procedure registers nothing (InvalidProcedure). |
 | `spec.actions.into[].failures[].class` | string | Required. |
 | `spec.actions.into[].failures[].pattern` | string | Required. |
-| `spec.actions.into[].materialize` | object |  |
-| `spec.actions.into[].materialize.artifact` | string | Required. |
-| `spec.actions.into[].materialize.destination` | string | Required. |
-| `spec.actions.into[].materialize.keysFrom` | string | A file of /work an earlier restore step wrote, {"keys": \[...\]}: the step writes exactly these keys of the set into its destination, in every mode, instead of the whole set or a sample, and still checks every object. A key the set lacks or a key listed twice fails the step. |
-| `spec.actions.into[].materialize.preserveObjectKeys` | boolean | Required. One of `true`. |
-| `spec.actions.into[].materialize.sample` | object | The bounds of a restore test's sample in a target bucket: one object of each form the set holds (keys that start with @ or hold percent-encoded bytes, an object of several parts, objects with metadata, versions written with and without the source's versioning, an empty object and more), the smallest of each, and then objects in a fixed order as many as these bounds take. The same point always gives the same sample. Absent, at most 64 more objects of at most 512Mi. |
-| `spec.actions.into[].materialize.sample.maxBytes` | string |  |
-| `spec.actions.into[].materialize.sample.maxObjects` | integer (int32) |  |
-| `spec.actions.into[].materialize.verifyWithin` | string | How often a restore test reads back each stored copy of the set at least, for a set too large to read whole on every test (a Go duration, such as 720h). A restore test then reads back the copies stored since the previous test (by the tier's shortest restore-test interval and a day's margin) and a share of the older ones, so that successive tests read every copy within this time; the objects it writes are always read and checked. Absent, without a restore-test rule in the tier, or in a restore, every object is read. |
-| `spec.actions.into[].materialize.workers` | integer (int32) | How many objects the step's Job moves or checks at once, 16 when unset, which reached the link's limit to the repository where it was measured. Its memory and CPU grow with the workers (64 MiB and a tenth of a CPU each requested, twice the CPU and 128 MiB each at most). |
-| `spec.actions.into[].materialize.writtenInventory` | string | A file of /work the step writes the inventory of what it wrote into, in the format of a capture's inventory ({"objects": \[{"key", "versionId", "size", "sha256"}\]}): every object of the set, or a restore test's sample. The verify steps that read the destination back compare it against this file. |
 | `spec.actions.into[].outputs` | map of object | The step's string outputs, files of /work it writes, by name, which later steps and the procedure's restoredCount may name. They are recorded with the step. |
 | `spec.actions.into[].outputs.*.file` | string | Required. |
 | `spec.actions.into[].outputs.*.type` | string | Required. One of `string`. |
@@ -235,21 +224,10 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.actions.recover` | list of object | A recover's steps (spec.recover): they write a fetched point into the data set's own live subject through recoverBindings, and check it there, after the point passed its drill. Each is a command. |
 | `spec.actions.recover[].bind` | string | The binding of the phase's bindings whose granted credential the step receives, in its binding format. |
 | `spec.actions.recover[].env` | map of string | Further environment variables of the step, by name. |
-| `spec.actions.recover[].exec` | list of string | Argument vector. An entire $(parameters.name\[\*\]) argument expands a declared string list; $(env.NAME) becomes that variable of the step's own environment (its env or its binding's) when the program starts. |
+| `spec.actions.recover[].exec` | list of string | Argument vector. An entire $(parameters.name\[\*\]) argument expands a declared string list; $(env.NAME) becomes that variable of the step's own environment (its env or its binding's) when the program starts. Required. |
 | `spec.actions.recover[].failures` | list of object | The lines of the tool's standard error that mean a class of yoink's failure catalog, matched in order. The class must be one the catalog lets a procedure declare, or the procedure registers nothing (InvalidProcedure). |
 | `spec.actions.recover[].failures[].class` | string | Required. |
 | `spec.actions.recover[].failures[].pattern` | string | Required. |
-| `spec.actions.recover[].materialize` | object |  |
-| `spec.actions.recover[].materialize.artifact` | string | Required. |
-| `spec.actions.recover[].materialize.destination` | string | Required. |
-| `spec.actions.recover[].materialize.keysFrom` | string | A file of /work an earlier restore step wrote, {"keys": \[...\]}: the step writes exactly these keys of the set into its destination, in every mode, instead of the whole set or a sample, and still checks every object. A key the set lacks or a key listed twice fails the step. |
-| `spec.actions.recover[].materialize.preserveObjectKeys` | boolean | Required. One of `true`. |
-| `spec.actions.recover[].materialize.sample` | object | The bounds of a restore test's sample in a target bucket: one object of each form the set holds (keys that start with @ or hold percent-encoded bytes, an object of several parts, objects with metadata, versions written with and without the source's versioning, an empty object and more), the smallest of each, and then objects in a fixed order as many as these bounds take. The same point always gives the same sample. Absent, at most 64 more objects of at most 512Mi. |
-| `spec.actions.recover[].materialize.sample.maxBytes` | string |  |
-| `spec.actions.recover[].materialize.sample.maxObjects` | integer (int32) |  |
-| `spec.actions.recover[].materialize.verifyWithin` | string | How often a restore test reads back each stored copy of the set at least, for a set too large to read whole on every test (a Go duration, such as 720h). A restore test then reads back the copies stored since the previous test (by the tier's shortest restore-test interval and a day's margin) and a share of the older ones, so that successive tests read every copy within this time; the objects it writes are always read and checked. Absent, without a restore-test rule in the tier, or in a restore, every object is read. |
-| `spec.actions.recover[].materialize.workers` | integer (int32) | How many objects the step's Job moves or checks at once, 16 when unset, which reached the link's limit to the repository where it was measured. Its memory and CPU grow with the workers (64 MiB and a tenth of a CPU each requested, twice the CPU and 128 MiB each at most). |
-| `spec.actions.recover[].materialize.writtenInventory` | string | A file of /work the step writes the inventory of what it wrote into, in the format of a capture's inventory ({"objects": \[{"key", "versionId", "size", "sha256"}\]}): every object of the set, or a restore test's sample. The verify steps that read the destination back compare it against this file. |
 | `spec.actions.recover[].outputs` | map of object | The step's string outputs, files of /work it writes, by name, which later steps and the procedure's restoredCount may name. They are recorded with the step. |
 | `spec.actions.recover[].outputs.*.file` | string | Required. |
 | `spec.actions.recover[].outputs.*.type` | string | Required. One of `string`. |
@@ -288,7 +266,7 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.actions.restore` | list of object | For a procedure of External points, the steps make a copy of the point at its maker's, under the name the platform gives it as $(copy.name), in the platform's namespace for external points with the policy's restore credential. They read $(point.id), $(point.location), $(point.outputs.&lt;name&gt;), $(resource.id), the policy's $(source.&lt;name&gt;) and, after the step that writes externalPoints.copy's file, $(copy.id). |
 | `spec.actions.restore[].bind` | string | The binding of the phase's bindings whose granted credential the step receives, in its binding format. |
 | `spec.actions.restore[].env` | map of string | Further environment variables of the step, by name. |
-| `spec.actions.restore[].exec` | list of string | Argument vector. An entire $(parameters.name\[\*\]) argument expands a declared string list; $(env.NAME) becomes that variable of the step's own environment (its env or its binding's) when the program starts. |
+| `spec.actions.restore[].exec` | list of string | Argument vector. An entire $(parameters.name\[\*\]) argument expands a declared string list; $(env.NAME) becomes that variable of the step's own environment (its env or its binding's) when the program starts. Required. |
 | `spec.actions.restore[].failures` | list of object | The lines of the tool's standard error that mean a class of yoink's failure catalog, matched in order. The class must be one the catalog lets a procedure declare, or the procedure registers nothing (InvalidProcedure). |
 | `spec.actions.restore[].failures[].class` | string | Required. |
 | `spec.actions.restore[].failures[].pattern` | string | Required. |
@@ -308,17 +286,6 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.actions.restore[].forEach.whereAll[].notEquals` | string | A value the item's field at path must not have. |
 | `spec.actions.restore[].forEach.whereAll[].path` | string | ExternalPointsPath is where a field stands within one item of the tool's JSON: keys joined by dots. A key that is a number names the item at that position of a list, counted from 0. Required. |
 | `spec.actions.restore[].forEach.whereAll[].prefix` | string | What the item's field at path must start with. |
-| `spec.actions.restore[].materialize` | object |  |
-| `spec.actions.restore[].materialize.artifact` | string | Required. |
-| `spec.actions.restore[].materialize.destination` | string | Required. |
-| `spec.actions.restore[].materialize.keysFrom` | string | A file of /work an earlier restore step wrote, {"keys": \[...\]}: the step writes exactly these keys of the set into its destination, in every mode, instead of the whole set or a sample, and still checks every object. A key the set lacks or a key listed twice fails the step. |
-| `spec.actions.restore[].materialize.preserveObjectKeys` | boolean | Required. One of `true`. |
-| `spec.actions.restore[].materialize.sample` | object | The bounds of a restore test's sample in a target bucket: one object of each form the set holds (keys that start with @ or hold percent-encoded bytes, an object of several parts, objects with metadata, versions written with and without the source's versioning, an empty object and more), the smallest of each, and then objects in a fixed order as many as these bounds take. The same point always gives the same sample. Absent, at most 64 more objects of at most 512Mi. |
-| `spec.actions.restore[].materialize.sample.maxBytes` | string |  |
-| `spec.actions.restore[].materialize.sample.maxObjects` | integer (int32) |  |
-| `spec.actions.restore[].materialize.verifyWithin` | string | How often a restore test reads back each stored copy of the set at least, for a set too large to read whole on every test (a Go duration, such as 720h). A restore test then reads back the copies stored since the previous test (by the tier's shortest restore-test interval and a day's margin) and a share of the older ones, so that successive tests read every copy within this time; the objects it writes are always read and checked. Absent, without a restore-test rule in the tier, or in a restore, every object is read. |
-| `spec.actions.restore[].materialize.workers` | integer (int32) | How many objects the step's Job moves or checks at once, 16 when unset, which reached the link's limit to the repository where it was measured. Its memory and CPU grow with the workers (64 MiB and a tenth of a CPU each requested, twice the CPU and 128 MiB each at most). |
-| `spec.actions.restore[].materialize.writtenInventory` | string | A file of /work the step writes the inventory of what it wrote into, in the format of a capture's inventory ({"objects": \[{"key", "versionId", "size", "sha256"}\]}): every object of the set, or a restore test's sample. The verify steps that read the destination back compare it against this file. |
 | `spec.actions.restore[].outputs` | map of object | The step's string outputs, files of /work it writes, by name: what it reports, such as the number of objects it restored, which the procedure's restoredCount may name. They are recorded with the step. |
 | `spec.actions.restore[].outputs.*.file` | string | Required. |
 | `spec.actions.restore[].outputs.*.type` | string | Required. One of `string`. |
@@ -372,11 +339,7 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.actions.verify[].writablePaths` | list of string | Directories the tool writes besides /work and /tmp (its configuration it renders, its own temporary files): each is an empty directory of its own for the step's run, and the rest of its file system stays read-only. |
 | `spec.artifacts` | map of object | The files of a point, by name: what the capture steps write and the restore, verify, into and recover steps read. |
 | `spec.artifacts.*.allowEmpty` | boolean | Permit zero bytes for this file artifact. |
-| `spec.artifacts.*.inventory` | string |  |
-| `spec.artifacts.*.path` | string |  |
-| `spec.artifacts.*.source` | string |  |
-| `spec.artifacts.*.type` | string | Required. One of `file`, `versionedObjectSet`. |
-| `spec.artifacts.*.workers` | integer (int32) | How many objects of the set the seal stores at once, 4 when unset; a seal of several sets moves the most any of them names. Its memory and CPU grow with the workers like a materialize's (64 MiB and a tenth of a CPU each requested, twice the CPU and 128 MiB each at most), and a set of many large objects stores in a fraction of the time. |
+| `spec.artifacts.*.path` | string | The file of the point, which a capture step writes (its stdout) and a restore, verify or into step reads. Required. |
 | `spec.beside` | object | How a Restore in mode beside restores this kind next to the live data, where the namespace's apps reach it: the coordinator creates a new store of the subject's kind beside the subject and restores the point into it with the into steps (actions.into, through intoBindings from the target, which is the new store). Only data that is inert without its app, such as a database, a bucket or a state file, is safe there; absent means refused, and a kind whose restore needs its own service to run is restored as a drill or a switch. |
 | `spec.beside.store` | object | BackupProcedureBesideStore is the new store a Restore in mode beside creates and restores into: an object of the subject's own API version and kind in the subject's namespace, named &lt;subject&gt;-restore-&lt;the first 8 characters of the Restore's UID&gt; (the subject's name shortened so the name stays within 63 characters), labelled with the Restore's UID, whose spec holds the subject's fields that copy names and nothing else. The coordinator never deletes it: it stays until a person removes it, also when the restore fails. Required. |
 | `spec.beside.store.copy` | list of string | The fields of the subject's spec the new store takes over, such as the instance or class that places it next to the subject and its size, as dot-separated paths below spec; a field the subject does not set stays unset. |

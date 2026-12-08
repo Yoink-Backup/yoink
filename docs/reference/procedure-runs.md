@@ -58,8 +58,8 @@ a rollout's health check can require a recent pass.
   approval cover the Job's steps in order. A step that binds nothing joins the steps around it whatever they bind,
   and mounts none of the binding's credentials; only the steps that bind receive them, and the dispatcher refuses any
   credential in another step's container. A credential is never mounted at, below or above a directory the Pod's steps share (`/work`,
-  `/point`, `/tmp`, the program), so it stays in its step's container. A step starts a new Pod at another binding, account or network, at a
-  materialize, and when it reads what a step of its group produces (a capture step's stdin from an earlier step's
+  `/point`, `/tmp`, the program), so it stays in its step's container. A step starts a new Pod at another binding, account or network, and when it
+  reads what a step of its group produces (a capture step's stdin from an earlier step's
   stdout, or an earlier step's output): its document is frozen before the group starts. The seal, the fetch and the
   target always run in Pods of their own. Each step's status, attempts, exit code, result and kept log come from its
   own container. A new Job of a run that mounts its run volume prefers the node of the run's newest Pod that
@@ -71,39 +71,13 @@ a rollout's health check can require a recent pass.
   encrypted `yoink-point-tar` payload of `catalog.json` (the frozen declarations), `evidence.json` and `point/`, and its
   manifest of kind `procedure`, through the broker's presigned grants. A mismatch leaves no manifest. The run volume is
   deleted once the point is sealed; `--offline restore` writes the point as a `.tar`.
-- **Object sets.** A `versionedObjectSet` artifact (`inventory: /point/<path>`, `source: <input>`) keeps an object
-  store's bytes off the run volume: a capture step writes an inventory of the exact versions the point needs, JSON
-  `{"objects": [{"key", "versionId", "size", "sha256"}]}` (`sha256` hex and optional; every key once, an exact version;
-  `null` for an object written while the bucket's versioning was off, whose copy the seal reuses only while its
-  `Last-Modified` is unchanged, since a later write replaces it in place). The chart ships that document as JSON Schema
-  (`files/schemas/object-set-inventory.schema.json`, held to what the seal reads by a test), so a procedure's own tests
-  can check the inventory its capture writes before a capture runs; any other field fails the seal. The seal Job reads them from the source bucket with a job-owned copy of the credential of the one
-  capture binding that reads that input (files `endpoint`, `region`, `bucket`, `access-key-id`, `secret-access-key`),
-  stores each version in the objects repository like a bucket data set's object, or references the copy of the
-  previous point while it is within the reuse window, and fails on a size or SHA-256 that differs from the inventory.
-  A stored object's ID derives from the namespace's object key (HKDF-SHA-256 from the restore master, like the chunker's
-  key), the data set, the version and its 28-day epoch (`repository.DerivedObjectID`), so the names tell nothing
-  without the key. After an object's last part the seal writes its record `objects/<id>/record.age` (its index entry,
-  encrypted to the point's recipients); a later attempt that derives the same ID asks the broker what is stored
-  (`POST /v1/stored`) and references a copy whose record matches the inventory's size and SHA-256 and is within the
-  reuse window, so a seal that stopped, failed or met a rollout is not stored again; parts without a record are no
-  complete copy, and the attempt stores the version anew under the next derived ID. The parts' and the records' grants
-  go a batch of up to 64 at a time (`POST /v1/uploads`), shared by the object workers.
-  It moves four objects at once (`worker.DefaultObjectWorkers`), or as many as the object set artifact's `workers`
-  (1 to 64; the most any of the point's sets names), each one part at a time: the workers bound what they hold in
-  memory. A materialize moves sixteen objects at once (`MaterializeObjectWorkers`, where a 136 GB set reached the
-  link's limit at 150 MB/s), or as many as its step's `workers` (1 to 64), but no more than the point's objects and about one per
-  64 MiB of their bytes (the manifest's checks `objects` and `objectBytes`; `ObjectWorkersFor`), so a small set's Job
-  asks for little. Each Job's resources follow its workers and what they were measured to use: a materialize's
-  (`MaterializeResourcesFor`) requests 65m CPU and 38 MiB per worker and 300m and 512 MiB besides, a seal's
-  (`SealResourcesFor`), whose workers mostly wait on the stores, 10m CPU and 96 MiB per worker and 100m and 512 MiB
-  besides; their limits leave room above that and for every worker's part. The seal keeps each version's
-  metadata from its source (its content headers and its `x-amz-meta-*` user metadata) in the index, and a restore
-  writes it with the object.
-  Each set's index follows `catalog.json` in the point as `objectsets/<artifact>.json`, the manifest's check
-  `objectset/<artifact>` holds its SHA-256 and its `references` list the stored objects. The broker lets the seal account
-  read its data set's newest point for that reuse and nothing else. A fetch hands the indexes over beside the catalog;
-  `--offline restore` writes each set's objects under their keys into `<run>.objectsets/<artifact>/`.
+- **Object stores.** The platform knows no object store: a bucket's objects are files of the point like any other. A
+  procedure's capture step reads the bucket through its binding and writes what the point keeps, such as one archive of
+  the bucket's exact object versions (the object-set recipe, `procedures/object-sets`), and its restore, verify and into
+  steps write it back through theirs. The seal cuts that file into chunks by its content like every file
+  (`repository/chunker.go`) and reuses the chunks of the data set's newest point within the reuse window, so a point of
+  a bucket whose objects mostly stay the same stores little more than what changed, as long as the step writes an
+  unchanged object as the same bytes.
 - **Point outputs.** A capture step's string `outputs` (`{type: string, file: /work/<name>}`) are its later capture
   steps' `$(point.outputs.<name>)`, and the seal records them in the point's manifest as the checks `output/<name>`,
   so every restore, verify and into step of the point reads them too, such as the ID of the native run a tool's own
@@ -236,42 +210,7 @@ a rollout's health check can require a recent pass.
   data volume and the file directories, with the same restrictions as the server; the Pod is ready when the server is.
   A reference to a credential or certificate the service does not declare fails the Restore as `InvalidDeclaration`. The catalog freezes the services and their runtimes with the
   capture. A profile without services starts no target: its restore and verify steps work on the run volume alone.
-  A restore step `materialize: {artifact, destination,
-  preserveObjectKeys: true}` runs no procedure command: a platform Job as `yoink-fetch` reads the object index the fetch
-  wrote, checks it against the point's manifest and against the capture's inventory in the point (every inventoried
-  version there, nothing else), and puts every object of the set back under its key with its metadata, fetched by
-  version from the objects repository, checked against the index's size and SHA-256 and decrypted, into `work/<name>`
-  (the run volume's `/work/<name>/<key>`, which later steps read; a key that is no relative path fails the step) or
-  into the bucket of a target binding `target.<binding>` whose output Secret holds `endpoint`, `region`, `bucket`,
-  `access-key-id` and `secret-access-key`, which it creates first on a fresh target (one it owns already counts as
-  made), checking each object's size and metadata there. It writes over no existing key. A drill writes only a sample
-  of the set into a target bucket: the smallest object of each form the set holds (keys that start with `@`, keys with
-  `%`, spaces, plus signs or bytes beyond ASCII, nested and flat keys, an object of several parts, objects with
-  metadata beyond their type, an empty object, versions written with and without the source's versioning), then
-  objects in the order of their keys' SHA-256 within `sample: {maxObjects, maxBytes}` (64 objects and 512 MiB by
-  default), the same for every drill of a point. It reads each sampled object back whole and compares its bytes and
-  metadata; every other object it reads from the repository, checks and discards, so the drill checks the whole set
-  while its target holds the sample alone and needs room for it only. A directory of the run volume holds the whole set
-  in every mode. An into's steps (`actions.into`) may materialize a set too, into `into.<binding>`: the bucket of an
-  into binding of the target, whose grant gives a Secret's `endpoint`, `region`, `bucket`, `access-key-id` and
-  `secret-access-key` and nothing else; the Job gets a copy of them it owns, writes the final point's whole set
-  straight into that bucket, which must exist and hold no object (an existing store is never written over), creates
-  no bucket, and checks each object's size and metadata there; its later steps verify the store against its
-  `writtenInventory`. `writtenInventory: /work/<file>` receives the inventory of what the step wrote, in the capture's
-  format, which the verify steps compare the destination against. `keysFrom: /work/<file>` names a file an earlier
-  restore step wrote, `{"keys": [...]}`: the step writes exactly those keys into its destination, in every mode and
-  instead of the whole set or a sample (which it excludes), and still checks every object; a key the set lacks or one
-  listed twice fails it as `InvalidDeclaration`, naming no key. So a step that reads the capture's inventory can pick
-  the part of a large set a later step needs, such as one data set of an engine's repository. `verifyWithin: <hours>h`
-  (for example `720h`) lets the drills of a large set share the reading: a drill reads back every stored copy written
-  since the previous drill could see it (the tier's shortest restore-test interval and a day's margin before the
-  drill), and of the older copies the slice of its slot (the SHA-256 of the copy's ID modulo the slots, as many slots
-  as that interval fits into `verifyWithin`, the slot counted from the drill's creation), so that drills on schedule
-  read every copy at least once within `verifyWithin`; what it writes it always reads and checks, and a copy whose
-  index records no store time is always read. Without a restore-test rule in the tier, and in a restore, it reads
-  every object. `Restore.status.objectSets` records per step the objects and bytes it checked, those it wrote,
-  whether it wrote a sample or the chosen keys, how many copies it skipped as read within `verifyWithin`, its time
-  and its rate, and the step's message says the same. The target, its credentials and the
+  The target, its credentials and the
   run volume are removed before the Restore records `Succeeded` or `Failed`. A Restore is bound to its data set's
   identity, not to one registration: the cluster, the namespace and the store the DataSet protects (its subject's
   `apiVersion`, `kind` and `name`). A point an earlier registration took, before the store and its DataSet were
@@ -309,7 +248,7 @@ a rollout's health check can require a recent pass.
   unless its runtime names another non-root user (`user`): an upstream image that keeps its program to its own user,
   such as one whose installation directory is that user's alone. Then the step's container and its seeds run as that
   user, still in the step group, and the dispatcher admits the step only so. A step's runner writes its files group
-  readable (0640), and the platform's materialized files are too, so steps of different users read each other's.
+  readable (0640), and the files the fetch restores are too, so steps of different users read each other's.
 - **Runtime capabilities.** Every container the platform starts drops every capability, escalates no privilege and has
   a read-only root file system. An upstream program that carries a capability as a file capability cannot execute
   there, such as kube-apiserver's `cap_net_bind_service`, so its runtime names it (`capabilities: [NET_BIND_SERVICE]`,

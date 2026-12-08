@@ -2738,7 +2738,7 @@ spec:
   captureBindings:
     clusterReader: {from: subjectRef, grantRef: cluster-state-reader, configRef: kubernetes-api}
   artifacts:
-    objects: {type: file, path: /point/cluster-state.tar}
+    objects: {path: /point/cluster-state.tar}
   parameters:
     # the cluster's API server, as the step reaches it
     server: [--server, https://kubernetes.default.svc]

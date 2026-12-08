@@ -16,7 +16,7 @@ func jsonFields(t reflect.Type) map[string]bool {
 	return out
 }
 
-// An into's step is a command step like a capture's, or a materialize step: it takes every setting a command step
+// An into's step is a command step like a capture's: it takes every setting a command step
 // takes, so none goes missing when the command step gains one.
 func TestAnIntoStepTakesEverySettingOfACommandStep(t *testing.T) {
 	into := jsonFields(reflect.TypeFor[ProcedureIntoStep]())

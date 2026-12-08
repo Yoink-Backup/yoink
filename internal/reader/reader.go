@@ -2,7 +2,7 @@
 // from the job that should have written them, how old each data set's newest complete backup is in each region, and it
 // checks the lock of every new object of the cluster's repositories.
 //
-// The lock check exists because the provider lets whoever uploads an object set that object's lock: a worker
+// The lock check exists because the provider lets whoever uploads an object that object's lock: a worker
 // with a grant could shorten its upload's lock to an hour, extend it or set a legal hold. The reader reads each new
 // object's metadata (a HEAD, never its body) and compares its lock with its repository's class: COMPLIANCE mode, retained
 // until its write time plus the class's days within a tolerance for clock differences, and no legal hold. A deviation is

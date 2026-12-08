@@ -775,8 +775,8 @@ procedureCatalog:
       captureBindings:
         sourceReader: {from: subjectRef, grantRef: database-backup-reader, configRef: libpq-environment}
       artifacts:
-        dump: {type: file, path: /point/database.dump}
-        databaseMetadata: {type: file, path: /point/database.json}
+        dump: {path: /point/database.dump}
+        databaseMetadata: {path: /point/database.json}
       actions:
         # the database's metadata and a custom-format archive at one exported snapshot (capture.sql), then a check that
         # the archive reads
@@ -893,7 +893,7 @@ procedureCatalog:
       captureBindings:
         sourceReader: {from: subjectRef, grantRef: database-backup-reader, configRef: libpq-environment}
       artifacts:
-        dump: {type: file, path: /point/database.dump}
+        dump: {path: /point/database.dump}
       actions:
         capture:
           - bind: sourceReader

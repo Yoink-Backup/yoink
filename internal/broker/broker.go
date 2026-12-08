@@ -117,16 +117,13 @@ type BeginAnswer struct {
 	Recipients []string `json:"recipients"`
 	PartSize   int      `json:"partSize"`
 	ChunkKey   []byte   `json:"chunkKey"`
-	// ObjectKey is the namespace's key of its stored objects' IDs (repository.ObjectIDKey), from which a seal derives
-	// the ID of each object it stores, so a retry finds the objects an unsealed attempt wrote (Stored).
-	ObjectKey []byte `json:"objectKey"`
 }
 
 // Upload asks for the grant of one object of a run.
 type Upload struct {
 	DataSet string `json:"dataSet"`
 	Run     string `json:"run"`
-	Name    string `json:"name"`          // data/<nnnnn>.age or manifest.json; an object set's objects/<id>/<nnnnn>.age
+	Name    string `json:"name"`          // data/<nnnnn>.age or manifest.json; a chunk's objects/<id>/<nnnnn>.age
 	SHA256  string `json:"sha256"`        // base64, which the manifest records and an S3 grant binds
 	MD5     string `json:"md5,omitempty"` // base64, which a grant of a backend that verifies MD5 binds
 }
@@ -154,7 +151,7 @@ type UploadsAnswer struct {
 // MaxUploads bounds the objects of one Uploads request.
 const MaxUploads = 64
 
-// Read asks for a point: a seal its data set's newest, whose object sets it may reuse, and a fetch the one its open
+// Read asks for a point: a seal its data set's newest, whose chunks it may reuse, and a fetch the one its open
 // Restore asks for.
 type Read struct {
 	DataSet string `json:"dataSet"`
@@ -185,7 +182,7 @@ func refuse(status int, reason string, format string, args ...any) error {
 	return &refusal{status, reason, fmt.Errorf(format, args...)}
 }
 
-// Handler is the broker's HTTP API: POST /v1/begin, /v1/upload, /v1/uploads, /v1/stored, /v1/written, /v1/read, /v1/objects, /v1/catalog and /v1/chain (the coordinator), /v1/download (the archive API); GET /healthz.
+// Handler is the broker's HTTP API: POST /v1/begin, /v1/upload, /v1/uploads, /v1/written, /v1/read, /v1/objects, /v1/catalog and /v1/chain (the coordinator), /v1/download (the archive API); GET /healthz.
 func (s *Server) Handler(reg *metrics.Registry) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
@@ -195,7 +192,6 @@ func (s *Server) Handler(reg *metrics.Registry) http.Handler {
 	mux.HandleFunc("POST /v1/begin", handle(s, s.begin))
 	mux.HandleFunc("POST /v1/upload", handle(s, s.upload))
 	mux.HandleFunc("POST /v1/uploads", handle(s, s.uploads))
-	mux.HandleFunc("POST /v1/stored", handle(s, s.stored))
 	mux.HandleFunc("POST /v1/written", handle(s, s.written))
 	mux.HandleFunc("POST /v1/read", handle(s, s.read))
 	mux.HandleFunc("POST /v1/objects", handle(s, s.objects))
@@ -344,15 +340,11 @@ func (s *Server) begin(ctx context.Context, namespace string, in Begin) (BeginAn
 	if err != nil {
 		return BeginAnswer{}, err
 	}
-	objectKey, err := repository.ObjectIDKey(master, s.Config.Cluster, namespace)
-	if err != nil {
-		return BeginAnswer{}, err
-	}
 	run := repository.NewRun(s.Now())
 	s.Log.Info("begin", "dataSet", d.String(), "run", run)
 	return BeginAnswer{
 		Cluster: s.Config.Cluster, Namespace: namespace, Run: run, PartSize: s.Config.PartSize,
-		Recipients: append(append([]string(nil), s.Config.Escrow...), id.Recipient().String()), ChunkKey: chunkKey, ObjectKey: objectKey,
+		Recipients: append(append([]string(nil), s.Config.Escrow...), id.Recipient().String()), ChunkKey: chunkKey,
 	}, nil
 }
 
@@ -444,14 +436,10 @@ func (s *Server) uploadTarget(d repository.DataSet, run, name string) (string, s
 	key, err := d.ObjectKey(run, name)
 	switch {
 	case repository.IsObjectPartName(name):
-		// an object of one of the point's object sets or a chunk, outside its runs, in the objects repository
+		// a chunk of the point, outside its runs, in the objects repository
 		// (objects.go); the run's freshness bounds the grant
 		bucket = s.Config.ObjectBucket
 		key, err = d.ObjectPartKey(name)
-	case repository.IsObjectRecordName(name):
-		// the record of a stored object, written after its last part, beside its parts
-		bucket = s.Config.ObjectBucket
-		key, err = d.ObjectRecordKey(strings.Split(name, "/")[1])
 	}
 	if err != nil {
 		return "", "", refuse(http.StatusBadRequest, "name", "%v", err)

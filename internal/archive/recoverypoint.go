@@ -59,8 +59,8 @@ type RecoveryPointSpec struct {
 	// (its catalog, indexes and evidence), not its data.
 	Size   int64  `json:"size"`
 	Digest string `json:"digest,omitempty"`
-	// DataBytes are a procedure point's data bytes as captured: its files' (in the chunks it references) and its object
-	// sets' objects', the ones it reuses from earlier points included; 0 for a point that records none.
+	// DataBytes are a procedure point's data bytes as captured: its files' (in the chunks it references), the ones it
+	// reuses from earlier points included; 0 for a point that records none.
 	DataBytes int64 `json:"dataBytes,omitempty"`
 	// LogicalBytes are the bytes the point captured, before compression and encryption: its payload's plaintext and
 	// the data bytes its payload only names (Size and DataBytes). It is what a restore of the point writes.
@@ -127,8 +127,8 @@ type PointCopySize struct {
 	// OwnBytes are the copy's own objects in the points repository (its parts, manifest, catalog and file list), which
 	// no other point shares.
 	OwnBytes int64 `json:"ownBytes"`
-	// ReferencedBytes are the objects the point references in the site's objects repository (chunks and object set
-	// objects), each counted in full, also where other points of the data set reference it too.
+	// ReferencedBytes are the objects the point references in the site's objects repository (its chunks),
+	// each counted in full, also where other points of the data set reference it too.
 	ReferencedBytes int64 `json:"referencedBytes"`
 	// UniqueBytes is OwnBytes plus the referenced objects that no other point of the data set at the site references:
 	// what the site holds for this point alone. Absent while a manifest of the data set there cannot be read.

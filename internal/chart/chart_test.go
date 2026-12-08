@@ -146,8 +146,7 @@ func TestTheChartRendersForEveryProvider(t *testing.T) {
 	}
 }
 
-// TestAdminTargetsReachNothingAndTakeOnlySteps: a Restore's targets take only step and materialize Pods on the recovery
-// services' ports, deny every other connection in, and deny every way out.
+// TestAdminTargetsReachNothingAndTakeOnlySteps: a Restore's targets take only step Pods on the recovery services' ports, deny every other connection in, and deny every way out.
 func TestAdminTargetsReachNothingAndTakeOnlySteps(t *testing.T) {
 	spec := named(t, render(t, "procedureCatalog.sharedRecoveryServices.pg.port=5432"), "AdminNetworkPolicy", "yoink-targets")["spec"]
 	if got := dig(spec, "subject", "pods", "podSelector", "matchLabels", "app.kubernetes.io/name"); got != "yoink-target" {
@@ -160,11 +159,43 @@ func TestAdminTargetsReachNothingAndTakeOnlySteps(t *testing.T) {
 		t.Fatalf("ingress %v", dig(spec, "ingress"))
 	}
 	from := dig(spec, "ingress", 0, "from", 0, "pods", "podSelector", "matchExpressions", 0, "values")
-	if !slices.Equal(from.([]any), []any{"yoink-step", "yoink-fetch"}) {
+	if !slices.Equal(from.([]any), []any{"yoink-step"}) {
 		t.Fatalf("ingress from %v", from)
 	}
 	if port := dig(spec, "ingress", 0, "ports", 0, "portNumber", "port"); port != float64(5432) {
 		t.Fatalf("port %v", port)
+	}
+}
+
+// TestOnlyStepsReachTheTargets: a Restore's targets take connections from step Pods alone in every provider; the seal
+// and fetch Pods, which move points, never reach a target, since only a procedure's own steps write into one.
+func TestOnlyStepsReachTheTargets(t *testing.T) {
+	sets := []string{"procedureCatalog.sharedRecoveryServices.pg.port=5432", "networkPolicy.namespaces={shop}"}
+	for _, provider := range []string{"admin", "cilium", "kubernetes"} {
+		out := render(t, append(sets, "networkPolicy.provider="+provider)...)
+		var transfer, targets map[string]any
+		for _, kind := range []string{"AdminNetworkPolicy", "CiliumClusterwideNetworkPolicy", "NetworkPolicy"} {
+			for _, o := range out {
+				if o["kind"] != kind {
+					continue
+				}
+				switch dig(o, "metadata", "name") {
+				case "yoink-point-transfer":
+					transfer = o
+				case "yoink-targets":
+					targets = o
+				}
+			}
+		}
+		if transfer == nil || targets == nil {
+			t.Fatalf("%s: policies missing", provider)
+		}
+		if text := fmt.Sprint(transfer); strings.Contains(text, "yoink-target") || strings.Contains(text, "5432") {
+			t.Errorf("%s: the seal and fetch Pods reach the targets: %v", provider, dig(transfer, "spec"))
+		}
+		if text := fmt.Sprint(targets); strings.Contains(text, "yoink-fetch") {
+			t.Errorf("%s: fetch Pods reach the targets: %v", provider, dig(targets, "spec"))
+		}
 	}
 }
 
@@ -386,8 +417,8 @@ func TestTheShippedRuntimesKeepTheirRecoveryBundle(t *testing.T) {
 			t.Errorf("runtime %v names the recovery bundle %d times: %v", dig(o, "metadata", "name"), bundles, sources)
 		}
 	}
-	if runtimes != 4 {
-		t.Fatalf("%d runtimes, want postgres-17, python-3, postgres-17-server and object-store-server", runtimes)
+	if runtimes != 5 {
+		t.Fatalf("%d runtimes, want postgres-17, python-3, postgres-17-server, object-sets and object-store-server", runtimes)
 	}
 }
 

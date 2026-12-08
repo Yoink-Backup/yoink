@@ -22,7 +22,7 @@ type ObjectRef struct {
 	VersionID string `json:"versionId"`
 }
 
-// Objects asks for a read grant of each of these parts. A Restore's materialize Job (the fetch account) names the
+// Objects asks for a read grant of each of these parts. A Restore's fetch Job (the fetch account) names the
 // procedure point an open Restore of its namespace asks for, and gets grants only of parts that point references.
 type Objects struct {
 	DataSet string      `json:"dataSet"`

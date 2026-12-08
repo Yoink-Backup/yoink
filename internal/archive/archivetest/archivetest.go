@@ -99,7 +99,7 @@ type Point struct {
 	DataSetUID string
 	Backup     string
 	Files      []archive.PointFile
-	// Checks are further checks of the manifest, such as the point's data bytes (chunkBytes, objectBytes)
+	// Checks are further checks of the manifest, such as the point's data bytes (chunkBytes)
 	Checks map[string]string
 }
 

@@ -1,5 +1,5 @@
-// Package worker is what the coordinator's seal, fetch and materialize Jobs run in the data's namespace: the worker
-// holds no provider key and no secret of its own. A seal asks the broker, with
+// Package worker is what the coordinator's seal and fetch Jobs run in the data's namespace: the worker holds no
+// provider key and no secret of its own. A seal asks the broker, with
 // its projected ServiceAccount token, for the run's recipients and for one presigned request per object, encrypts the
 // captured point before it leaves the namespace, uploads it in parts to the in-region repository and writes the
 // manifest last. A fetch asks the broker for the point an open Restore names and decrypts it onto the run volume.
@@ -23,16 +23,13 @@ const answerLimit = 64 << 20
 
 // Job is one run of a worker.
 type Job struct {
-	Broker     *broker.Client
-	HTTP       *http.Client // for the grants: object storage, without a key
-	DataSet    string
-	Tier       string
-	Interval   time.Duration
-	Version    string
-	TargetHTTP *http.Client // for a materialize step's target bucket
-	// SourceHTTP reads an object set's source bucket; nil for a client whose transfers only the run's deadline bounds
-	SourceHTTP *http.Client
-	// ObjectWorkers is how many objects of a set a seal or a materialize moves at once (DefaultObjectWorkers for 0)
+	Broker   *broker.Client
+	HTTP     *http.Client // for the grants: object storage, without a key
+	DataSet  string
+	Tier     string
+	Interval time.Duration
+	Version  string
+	// ObjectWorkers is how many chunks a seal stores at once (DefaultObjectWorkers for 0)
 	ObjectWorkers int
 	Now           func() time.Time
 	Log           *slog.Logger

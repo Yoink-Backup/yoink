@@ -123,14 +123,11 @@ func UnpackPoint(r io.Reader, dir, out *os.Root, checks map[string]string) (int,
 		switch {
 		case name == "catalog.json" || name == "evidence.json":
 			root = out
-		case repository.IsObjectSetEntry(name):
-			// an object set's index (objectset.go), checked against its manifest check below
-			root = out
 		case strings.HasPrefix(name, "point/") && len(name) > len("point/"):
 			root, name = dir, strings.TrimPrefix(name, "point/")
 			files++
 		default:
-			return 0, fmt.Errorf("point archive entry %q is neither the catalog, the evidence, an object index nor a point file", h.Name)
+			return 0, fmt.Errorf("point archive entry %q is neither the catalog, the evidence nor a point file", h.Name)
 		}
 		if d := path.Dir(name); d != "." {
 			if err := root.MkdirAll(d, 0o750); err != nil {
@@ -156,16 +153,6 @@ func UnpackPoint(r io.Reader, dir, out *os.Root, checks map[string]string) (int,
 			if err := json.Unmarshal([]byte(body.String()), &evidence); err != nil {
 				return 0, fmt.Errorf("evidence.json: %w", err)
 			}
-		}
-	}
-	for name, digest := range digests {
-		if artifact, ok := repository.ObjectSetArtifact(name); ok && checks[repository.ObjectSetCheck(artifact)] != digest {
-			return 0, fmt.Errorf("the object index of %s differs from its manifest", artifact)
-		}
-	}
-	for check := range checks {
-		if artifact, ok := strings.CutPrefix(check, "objectset/"); ok && digests[repository.ObjectSetEntry(artifact)] == "" {
-			return 0, fmt.Errorf("the point lacks the object index of %s", artifact)
 		}
 	}
 	if catalogDigest := checks["catalog"]; catalogDigest == "" || digests["catalog.json"] != catalogDigest {
