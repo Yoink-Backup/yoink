@@ -7,13 +7,13 @@ compliance locks, the chart, one tier, a PostgreSQL database enrolled by annotat
 isolated target. It takes about 20 minutes. Use it to learn how the parts fit before you plan a real installation
 against the [hosting contract](hosting-contract.md).
 
-![The lab: a kind cluster backs up to an S3-compatible server outside it, and the notebook restores from there once the cluster is gone](figures/quickstart-lab.svg)
+![The lab: a kind cluster backs up to an S3-compatible server outside it, and the workstation restores from there once the cluster is gone](figures/quickstart-lab.svg)
 
 You need:
 
 - `kind`, `kubectl`, `helm`, a container runtime and `age-keygen` of the [age](https://age-encryption.org) tool;
 - a clone of the repository, whose `procedures/` and `examples/` the commands below name, at the commit you install;
-- the `yoink` program of the same snapshot build on your notebook: the binaries of every platform are the artifact of
+- the `yoink` program of the same snapshot build on your workstation: the binaries of every platform are the artifact of
   its workflow run, and the image `ghcr.io/yoink-backup/yoink:main-<short commit>` holds the linux/amd64 one at `/yoink`
   ([releasing](releasing.md)).
 
@@ -67,8 +67,8 @@ kubectl -n yoink-system create secret generic yoink-archive-seed --from-literal=
 ```
 
 !!! note
-    The server's certificate must be one the components and your notebook trust. Issue it from a lab CA that the
-    images trust, or use a server name with a public certificate, and add the CA to your notebook's trust store for the
+    The server's certificate must be one the components and your workstation trust. Issue it from a lab CA that the
+    images trust, or use a server name with a public certificate, and add the CA to your workstation's trust store for the
     offline restore.
 
 ## Make the escrow key

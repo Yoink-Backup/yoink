@@ -76,13 +76,13 @@ type Engine interface {
 }
 
 // CLI is an Engine through podman's or docker's command line. Every container runs as the cluster's step user
-// (65532): podman maps the notebook's user to it, so that the run's directories stay the person's; docker runs as the
-// notebook's own user and group, which owns them.
+// (65532): podman maps the workstation's user to it, so that the run's directories stay the person's; docker runs as the
+// workstation's own user and group, which owns them.
 type CLI struct {
 	Program string
 	// Podman tells whether Program is podman.
 	Podman bool
-	// UID and GID are the notebook user's, which docker containers run as.
+	// UID and GID are the workstation user's, which docker containers run as.
 	UID, GID int
 }
 

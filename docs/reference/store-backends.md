@@ -168,7 +168,7 @@ Each identity's `--key-dir` holds one directory per site
 | `azureBlob` (`credential: accountKey`) | `access_key` (the account's name), `secret_key` (its key) | The storage account's key: the weaker option, see below |
 | `gcs` | `access_key` (the HMAC key's ID), `secret_key` (its secret) | An HMAC key of a service account whose IAM role is granted on the site's bucket only |
 
-Without a key directory, on a notebook or in the recovery bundle's Job, the same keys come from the environment
+Without a key directory, on a workstation or in the recovery bundle's Job, the same keys come from the environment
 ([restore without the platform](restore-without-the-platform.md#keys)):
 
 | Key | Environment |

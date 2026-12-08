@@ -31,7 +31,7 @@ gh attestation verify oci://ghcr.io/yoink-backup/yoink:main-<short commit> --own
 gh attestation verify ./yoink --owner Yoink-Backup
 ```
 
-Only the pipeline builds: no binary is built on a notebook for use or kept in Git.
+Only the pipeline builds: no binary is built on a workstation for use or kept in Git.
 
 The build is reproducible, so a hosting's own pipeline that builds the image from the same commit holds the same bytes
 as the snapshot:
@@ -107,11 +107,11 @@ The repository's scripts for such jobs take everything hosting-specific from the
 | Script | What it does | Variables |
 | --- | --- | --- |
 | `scripts/publish_release.py` | Uploads a release's files to a file repository | `RELEASE_FILES_URL`, `RELEASE_DOWNLOAD_URL`, `RELEASE_TOKEN_URL`, `RELEASE_ID_TOKEN` |
-| `scripts/collection_release.py` | Commits the binaries, read from that file repository, as Git LFS objects into a collection project from which the hosting's tool installs programs on notebooks | `COLLECTION_PROJECT`, `COLLECTION_FOLDER`, `COLLECTION_MERGE_LABEL`, `COLLECTION_TOKEN` |
+| `scripts/collection_release.py` | Commits the binaries, read from that file repository, as Git LFS objects into a collection project from which the hosting's tool installs programs on workstations | `COLLECTION_PROJECT`, `COLLECTION_FOLDER`, `COLLECTION_MERGE_LABEL`, `COLLECTION_TOKEN` |
 
 ## What is public
 
-Treat every binary as public: copies live on notebooks and offline media, outside the hosting's control, so assume it
+Treat every binary as public: copies live on workstations and offline media, outside the hosting's control, so assume it
 is disassembled.
 
 A binary holds nothing that must stay inside the hosting:

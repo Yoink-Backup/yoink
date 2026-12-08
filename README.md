@@ -27,7 +27,7 @@ The documentation is also a website: <https://yoink-backup.github.io/>.
 
 - [Concepts](docs/concepts.md): the resources and how they fit
 - [Hosting contract](docs/hosting-contract.md): what your platform must provide
-- [Operations](docs/operations.md): install, enroll, watch, restore, recover from a notebook
+- [Operations](docs/operations.md): install, enroll, watch, restore, recover from a workstation
 - [Security model](docs/security-model.md): the boundaries Yoink! keeps and how it proves them
 - [Procedures](docs/procedures.md): what a procedure declares, the ones that ship here, and how to write your own
   ([tutorial](docs/write-a-procedure.md))

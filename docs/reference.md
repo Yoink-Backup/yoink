@@ -20,7 +20,7 @@ The [resources](resources.md) pages list every field of every kind, and the
 | [Recovery assets and bundles](reference/recovery-assets.md) | Verify retained recovery assets, Acquire a declared runtime before capture, Verify a recovered procedure image, Recovery bundles |
 | [Generic S3 recovery stores](reference/s3-recovery-stores.md) | The signed site inventory, Store profiles, Recover an attested repository point, Recover coordinated repository points together, Preview a tier's retention windows, Plan a scheduled restore test, Audit retained object versions, Temporary access to archived versions |
 | [Restore without the platform](reference/restore-without-the-platform.md) | Get the program and the recovery bundle, Name the stores, What status and restore do, Replay the restored point |
-| [Replay a point on a notebook](reference/replay.md) | What a step runs in, What a replay does, The target, One action, Current declarations, Images and the program |
+| [Replay a point on a workstation](reference/replay.md) | What a step runs in, What a replay does, The target, One action, Current declarations, Images and the program |
 | [Enrollment qualification](reference/enrollment-qualification.md) | Preview the registration decisions, Run the enrollment, How a subject gets its tier, What prevents a registration, Coverage metrics and alerts |
 | [External points](reference/external-points.md) | List the points, Choose the stores, How a listing runs, Status and metrics, Restore, verify and release a copy |
 | [Coordinate procedure runs](reference/procedure-runs.md) | A Backup, What a step is given, Chains, A Restore, Replacements, Change tests, Why a step failed, What a step logged, Permissions, Deployment check |

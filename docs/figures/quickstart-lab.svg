@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 270" role="img" aria-labelledby="t d" font-family="-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
   <title id="t">The quickstart's lab</title>
-  <desc id="d">A kind cluster holds Yoink! in the namespace yoink-system and a PostgreSQL database in the namespace shop. An S3-compatible server outside the cluster stands for two sites. The escrow key stays on your notebook, which restores from the buckets after the cluster is deleted.</desc>
+  <desc id="d">A kind cluster holds Yoink! in the namespace yoink-system and a PostgreSQL database in the namespace shop. An S3-compatible server outside the cluster stands for two sites. The escrow key stays on your workstation, which restores from the buckets after the cluster is deleted.</desc>
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1D45C4"/></marker>
   </defs>
@@ -21,7 +21,7 @@
   <g font-size="14" font-weight="700" fill="#1A2133" text-anchor="middle">
     <text x="112" y="93">Namespace shop</text>
     <text x="292" y="93">yoink-system</text>
-    <text x="292" y="215">Your notebook</text>
+    <text x="292" y="215">Your workstation</text>
   </g>
   <g font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">
     <text x="588" y="93">site-a, region-a</text>

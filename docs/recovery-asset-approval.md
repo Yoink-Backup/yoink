@@ -3,7 +3,7 @@
 ## Overview
 
 A recovery operator can check a retained launcher, library, kernel, guest filesystem, guest executor or procedure image
-manifest on a disconnected notebook. This page gives the command and the format of the approval it checks.
+manifest on a disconnected workstation. This page gives the command and the format of the approval it checks.
 
 ## Verify an asset
 

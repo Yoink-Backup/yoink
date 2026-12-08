@@ -52,9 +52,9 @@ yoink check-deployment --image ghcr.io/yoink-backup/yoink@sha256:<digest> render
 
 Each image carries the roles its build needs at `/permissions.yaml`; `yoink permissions` prints the same.
 
-### Get the notebook program
+### Get the workstation program
 
-The notebook program is the same binary, and only the pipeline builds it ([releasing](releasing.md)). Copy `/yoink`
+The workstation program is the same binary, and only the pipeline builds it ([releasing](releasing.md)). Copy `/yoink`
 out of the snapshot's image you install, then check it:
 
 ```shell
@@ -102,7 +102,7 @@ Upgrade in this order, one snapshot build at a time:
    ([above](#check-a-build-before-you-deploy-it)).
 3. Apply the new CRDs: `helm upgrade` does with `crds.install`; otherwise apply the build's `crds.yaml` first.
 4. `helm upgrade` the chart. It pins its build's image by digest, so the program and the chart change together.
-5. Replace the notebook program with the same build. A switchover runs with the yoink of the clusters' release
+5. Replace the workstation program with the same build. A switchover runs with the yoink of the clusters' release
    ([cluster switchover](switchover.md)).
 
 !!! note
@@ -338,7 +338,7 @@ Run the command again with the same `--request-name` to wait for that Restore af
 
 ## Restore without the cluster
 
-When the cluster is gone, restore from object storage on a notebook with the escrowed key and a short-lived reading
+When the cluster is gone, restore from object storage on a workstation with the escrowed key and a short-lived reading
 key ([reference](reference/restore-without-the-platform.md)):
 
 ```shell

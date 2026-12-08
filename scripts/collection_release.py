@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Put a release's binaries into a collection: a GitLab project from which the hosting's own tool installs programs on
-operators' notebooks (docs/releasing.md "Publishing elsewhere").
+operators' workstations (docs/releasing.md "Publishing elsewhere").
 
 The six binaries go to `<COLLECTION_FOLDER>/<program>_<os>_<arch>[.exe]` of the project COLLECTION_PROJECT as Git LFS
 objects, under names without the version, so the collection keeps naming the same files; `<COLLECTION_FOLDER>/VERSION` names
@@ -294,7 +294,7 @@ def changes(
 def description(version: str, files: dict[str, bytes], source: str) -> str:
     listed = "\n".join(f"- `{path}`: `{hashlib.sha256(data).hexdigest()}`" for path, data in sorted(files.items()))
     return (
-        f"{build_release.PROGRAM} {version} for operators' notebooks, from the release pipeline of {source} "
+        f"{build_release.PROGRAM} {version} for operators' workstations, from the release pipeline of {source} "
         f"([release v{version}]({source}/-/releases/v{version})). The binaries are Git LFS objects; each SHA-256 below is the "
         f"release's `SHA256SUMS` entry, checked before the upload.\n\n{listed}\n"
     )

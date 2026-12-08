@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 520" role="img" aria-labelledby="t d" font-family="-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
   <title id="t">Who holds which key and reaches what</title>
-  <desc id="d">In a cluster the seal Job holds no storage key and uploads encrypted parts through the broker's one-object grants. The broker holds the writer key and the restore master. The copier, the reader and the archive API each hold a key of their own: the copier reads sources and adds copies, the reader lists and reads, the archive API reads the repositories with its catalog key and keeps step logs in the log bucket with its log key. No key deletes from the repositories. The escrow key and a short-lived reading key on a notebook read the repositories without the cluster.</desc>
+  <desc id="d">In a cluster the seal Job holds no storage key and uploads encrypted parts through the broker's one-object grants. The broker holds the writer key and the restore master. The copier, the reader and the archive API each hold a key of their own: the copier reads sources and adds copies, the reader lists and reads, the archive API reads the repositories with its catalog key and keeps step logs in the log bucket with its log key. No key deletes from the repositories. The escrow key and a short-lived reading key on a workstation read the repositories without the cluster.</desc>
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1D45C4"/></marker>
   </defs>
@@ -26,7 +26,7 @@
     <text x="141" y="334">Reader</text>
     <text x="141" y="434">Archive API</text>
     <text x="630" y="462">Log bucket</text>
-    <text x="812" y="222">Notebook</text>
+    <text x="812" y="222">Workstation</text>
   </g>
   <g font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">
     <text x="630" y="230">Repositories</text>

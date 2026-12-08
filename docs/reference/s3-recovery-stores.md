@@ -64,7 +64,7 @@ Supply each site that may hold the point. Existing provider bucket arguments may
 | `driver` | For another backend: `azureBlob` or `gcs`, without `addressing`, with that driver's key ([keys](restore-without-the-platform.md#keys)) |
 
 - Each site can use independent credentials.
-- For a private CA, provision it in the notebook trust store.
+- For a private CA, provision it in the workstation trust store.
 - With an unavailable site, restore requires an explicit cluster and reports partial coverage.
 
 !!! warning

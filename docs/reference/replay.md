@@ -1,9 +1,9 @@
-# Replay a point on a notebook
+# Replay a point on a workstation
 
 ## Overview
 
 `--offline restore` writes a procedure point's files; `--offline replay` runs the point's frozen restore and verify
-steps on them, on the notebook, as a restore test runs them in the cluster. It needs podman (preferred) or docker and
+steps on them, on the workstation, as a restore test runs them in the cluster. It needs podman (preferred) or docker and
 nothing else of the platform.
 
 ```shell
@@ -125,8 +125,8 @@ Images come from these sources, in order:
 
 The steps run a Linux `yoink`, mounted read-only at `/tools/yoink`:
 
-| Notebook | Program the steps run |
+| Workstation | Program the steps run |
 | --- | --- |
-| Linux | The notebook's own `yoink` |
+| Linux | The workstation's own `yoink` |
 | Elsewhere | The Linux binary of the first `--bundle` that carries one, checked against the SHA-256 and size its `bundle.json` records |
 | Any, with `--worker <file>` | The Linux build the file names |

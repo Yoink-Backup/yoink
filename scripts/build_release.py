@@ -23,7 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PROGRAM = "yoink"
-# the operators' notebooks, and the clusters' and CI's images (linux amd64)
+# the operators' workstations, and the clusters' and CI's images (linux amd64)
 PLATFORMS = (
     ("linux", "amd64"),
     ("linux", "arm64"),

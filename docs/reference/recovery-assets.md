@@ -9,7 +9,7 @@ recovery assets, the runtimes' images and the recovery bundle.
 | --- | --- |
 | [Check a retained boot or runtime asset](#verify-retained-recovery-assets) | The offline verifier |
 | [Stage a declared runtime's image in the cluster](#acquire-a-declared-runtime-before-capture) | `yoink materialize-runtime` |
-| [Check or stage a recovered image on a notebook](#verify-a-recovered-procedure-image) | `yoink --offline verify-runtime`, `stage-runtime` |
+| [Check or stage a recovered image on a workstation](#verify-a-recovered-procedure-image) | `yoink --offline verify-runtime`, `stage-runtime` |
 | [Keep the program and the runtime images beside the backups](#publish-the-bundle) | `yoink bundle` |
 | [Get them back without the platform](#get-and-verify-the-bundle-without-the-platform) | `yoink --offline fetch-bundle`, `verify-bundle` |
 
@@ -70,7 +70,7 @@ yoink --offline verify-runtime --layout ./recovered-image --digest sha256:<manif
 
 ### Stage the image for import
 
-Give the notebook the recovered layouts in preference order and a private scratch directory on the recovery machine:
+Give the workstation the recovered layouts in preference order and a private scratch directory on the recovery machine:
 
 ```shell
 yoink --offline stage-runtime --layout ./primary-media/image --layout ./offsite-media/image \

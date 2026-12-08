@@ -2,7 +2,7 @@
 
 Read README.md and docs/releasing.md. The program is Go, the standard library first: Kubernetes through client-go, and another
 module only where the project decided on one (an S3 client, or age, `filippo.io/age`, for the backups' encryption) and the
-standard library cannot do it; no external CLI on the notebook. Yoink! publishes exactly one image, the program's: the
+standard library cannot do it; no external CLI on the workstation. Yoink! publishes exactly one image, the program's: the
 archive API server is its in-cluster command `yoink api` (internal/archive/archiveserver), built on `k8s.io/apiserver`,
 which generates its schemas with `k8s.io/kube-openapi`'s openapi-gen. The scripts of the pipeline are typed Python,
 standard library only, with tests.

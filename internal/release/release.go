@@ -4,7 +4,7 @@ package release
 
 import "fmt"
 
-// Unreleased is the version of a build that is no release (a merge request's or main's build, a build on a notebook).
+// Unreleased is the version of a build that is no release (a merge request's or main's build, a build on a workstation).
 const Unreleased = "0.0.0-ci"
 
 // BackupFormat is the newest format of the backups' manifest that this build can read. A restore program that meets a
