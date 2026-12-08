@@ -18,9 +18,30 @@ together, and the [resources](../resources.md) page lists them all.
 
 | Field | Type | Description |
 | --- | --- | --- |
+| `spec.args` | list of string | The arguments of the runtime image's own entrypoint, the server's command line. |
+| `spec.certificates` | list of string | Certificates generated per Restore: for each name an ECDSA P-256 key and a self-signed certificate of the service's host, its own trust anchor, referenced as $(credentials.&lt;name&gt;.crt) and $(credentials.&lt;name&gt;.key). |
+| `spec.containers` | list of object | Further containers of the service's Pod, each in its own runtime's image, such as the store an API server keeps its data in: they reach the server and one another on localhost alone, and they mount the data volume and the file directories as the server does. The Pod is ready when the server is. |
+| `spec.containers[].args` | list of string | The arguments of the runtime image's own entrypoint. |
+| `spec.containers[].env` | map of string | The container's environment; a value may reference $(credentials.&lt;name&gt;). |
+| `spec.containers[].name` | string | Required. |
+| `spec.containers[].resources` | object | The container's size: limits of cpu and memory, both required, and optional requests within them. Without it, the coordinator's defaults apply. |
+| `spec.containers[].resources.limits` | object | Required. |
+| `spec.containers[].resources.limits.cpu` | string | Required. |
+| `spec.containers[].resources.limits.memory` | string | Required. |
+| `spec.containers[].resources.requests` | object | What the container requests, within its limits; the limits when unset. |
+| `spec.containers[].resources.requests.cpu` | string | The CPU the container requests, a quantity. |
+| `spec.containers[].resources.requests.memory` | string | The memory the container requests, a quantity. |
+| `spec.containers[].runtimeRef` | object | The runtime whose pinned image the container runs, with the image's own entrypoint. Required. |
+| `spec.containers[].runtimeRef.kind` | string | Required. One of `ClusterBackupRuntime`. |
+| `spec.containers[].runtimeRef.name` | string | The runtime's name. Required. |
+| `spec.containers[].writablePaths` | list of string | Directories besides dataPath that the container writes, each an empty directory of its own. |
 | `spec.credentials` | list of string | Credentials generated at random per Restore, referenced as $(credentials.&lt;name&gt;). |
 | `spec.dataPath` | string | The absolute mount path of the request-scoped volume. Required. |
 | `spec.env` | map of string | The service's environment; a value may reference $(credentials.&lt;name&gt;). |
+| `spec.files` | list of object | Directories of read-only files rendered from the service's generated credentials and certificates and its host, which the kubelet mounts into the Pod. The files of a ConfigMap, a Secret or the prepared secrets belong to one namespace, and only a RecoveryService of that namespace declares them. |
+| `spec.files[].credentials` | object | Files made from the service's generated credentials: each item a file of path, its text a template that may reference $(credentials.&lt;name&gt;), a certificate's $(credentials.&lt;name&gt;.crt) and $(credentials.&lt;name&gt;.key), and $(service.host). Required. |
+| `spec.files[].credentials.items` | map of string | Each file's name and its template. Required. |
+| `spec.files[].path` | string | Required. |
 | `spec.outputs` | map of object | What the profile's bindings take from the service: a value, the scalar $(target.&lt;binding&gt;), or a binding, the keys a step receives through its ClusterBindingFormat. Either may reference $(service.host) and $(credentials.&lt;name&gt;). |
 | `spec.outputs.*.binding` | map of string | A binding output: each key a step receives and its value. |
 | `spec.outputs.*.value` | string | A value output, the scalar $(target.&lt;binding&gt;). |

@@ -1,5 +1,5 @@
 SwitchoverPlan cluster-a-to-cluster-b-drill (fresh): cluster-a -> cluster-b
-digest sha256:a799918e55fe968ab62e29ac5eec010d68cf431acd811111fdb5abb51e74ebcb
+digest sha256:32593bbf3bc1e6835cc83c2f4bbea328920f139e6ac57bf780f86a9dcab386e4
 
 repositories:
   site-a: region-a/backups-a, objects region-a/backups-a-objects at https://s3.region-a.example.com
@@ -13,7 +13,8 @@ bindings:
   cloud                cloud-credentials        --bind
   forge                git-token                --bind
 
-object policy (unmatched: fail):
+objects: cluster-state/cluster-state (unmatched: fail)
+object policy:
   /procedure/policy-base.json
   /procedure/policy-kubernetes.json
   /procedure/policy-argo-cd.json
@@ -53,7 +54,6 @@ verify:
 confirmations:
   activate.nothing-to-switch: A drill moves no traffic. Confirm to go on to the checks.
   before the first step of freeze (the first write to the source)
-  before every procedure step of the action release (a wave of the restored objects starts acting)
   before retire and discard
 
 steps without an undo:

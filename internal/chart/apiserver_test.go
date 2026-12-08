@@ -40,18 +40,19 @@ var crdResource = schema.GroupVersionResource{Group: "apiextensions.k8s.io", Ver
 
 // TestARealAPIServerTakesEveryCRDAndTheChartsOwnObjects: a kube-apiserver of the supported version accepts every CRD
 // the chart renders, its CEL rules within the server's cost budget, and then every object the chart renders of the
-// program's API (the placement, the procedure catalog with the shipped procedures) against those CRDs' schemas and
-// rules, as a dry run. A rule the server refuses ("estimated rule cost exceeds budget") or an object its schema refuses
-// fails here, not in a cluster. Skipped without the binaries.
+// program's API (the placement, the procedure catalog with the recipes) against those CRDs' schemas and rules, as a dry
+// run, both with its default recipes and with none. A rule the server refuses ("estimated rule cost exceeds budget")
+// or an object its schema refuses fails here, not in a cluster. Skipped without the binaries.
 func TestARealAPIServerTakesEveryCRDAndTheChartsOwnObjects(t *testing.T) {
 	assets := os.Getenv(assetsVariable)
 	if assets == "" {
 		t.Skip(assetsVariable + " names no directory with kube-apiserver and etcd")
 	}
-	objects := render(t, "-f", "../../procedures/postgres/values.yaml", "-f", "../../procedures/object-sets/values.yaml",
-		"procedureCatalog.sharedRuntimes.postgres-17.image.digest=sha256:"+strings.Repeat("3", 64),
-		"procedureCatalog.sharedRuntimes.postgres-17-server.image.digest=sha256:"+strings.Repeat("3", 64),
-		"procedureCatalog.sharedRuntimes.object-store-server.image.digest=sha256:"+strings.Repeat("4", 64))
+	t.Run("recipes", func(t *testing.T) { takesEveryCRDAndTheChartsOwnObjects(t, assets, render(t)) })
+	t.Run("no recipes", func(t *testing.T) { takesEveryCRDAndTheChartsOwnObjects(t, assets, render(t, withoutRecipes(t)...)) })
+}
+
+func takesEveryCRDAndTheChartsOwnObjects(t *testing.T, assets string, objects []object) {
 	client := apiServer(t, assets)
 	ctx := t.Context()
 

@@ -329,8 +329,29 @@ recoveryBundle:
     requests: {cpu: 100m, memory: 128Mi}
     limits: {memory: 1Gi}
 
+# The recipes: procedures and switchover actions this chart ships as a starting point to customise, examples of the
+# procedure catalog below (docs/recipes.md). Each recipes/<name>.yaml of the chart is entries of procedureCatalog,
+# installed unless its enabled is false; a recipe that uses another's entries requires it, and the chart fails when
+# that one is disabled. Nothing of the platform relies on any recipe.
+recipes:
+  postgres: {enabled: true}
+  object-sets: {enabled: true}
+  opentofu-states: {enabled: true}
+  kubernetes-api: {enabled: true}
+  cluster-state: {enabled: true}
+  switchover-kubernetes: {enabled: true}
+  switchover-argo-cd: {enabled: true}
+  switchover-crossplane: {enabled: true}
+  switchover-dns: {enabled: true}
+  switchover-flux: {enabled: true}
+  switchover-git: {enabled: true}
+  switchover-opentofu: {enabled: true}
+
 # The procedure catalog: the administrator's runtimes, procedures, grants, binding formats, recovery services, target
-# profiles and enrollment policies, each a map from name to its complete spec (internal/api).
+# profiles, enrollment policies and switchover actions, each a map from name to its complete spec (internal/api). The
+# enabled recipes' entries come first; an entry here of a recipe's entry's name changes that entry key by key (a map
+# merges into the recipe's, any other value replaces it), such as a procedure's subjectTypes, and an entry of another
+# name is added.
 procedureCatalog:
   sharedRuntimes: {}
   sharedProcedures: {}
@@ -339,6 +360,7 @@ procedureCatalog:
   sharedBindingFormats: {}
   sharedRecoveryServices: {}
   enrollmentPolicies: {}
+  switchoverActions: {}
   # the annotation by which an app's operators choose the tier of a namespace or of one target: the target's over its
   # namespace's over the policy's tierAssignment
   tierAnnotation: yoink-backup.org/tier

@@ -10,7 +10,8 @@ bindings:
   dnsKey               dns-tsig                 --bind
   configRepository     git-https                --bind
 
-object policy (unmatched: fail):
+objects: yoink/cluster-state (unmatched: fail)
+object policy:
   /procedure/policy-base.json
   /procedure/policy-kubernetes.json
   /procedure/policy-crossplane.json
@@ -41,7 +42,6 @@ discard:
 
 confirmations:
   before the first step of freeze (the first write to the source)
-  before every procedure step of the action release (a wave of the restored objects starts acting)
   before retire and discard
 
 steps without an undo:

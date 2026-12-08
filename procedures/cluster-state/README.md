@@ -1,8 +1,8 @@
-# Cluster state procedure
+# Cluster state recipe
 
 ## Overview
 
-`cluster-state` backs up the cluster itself: every Kubernetes object the API server stores, Secrets included, as one
+The recipe `cluster-state` backs up the cluster itself: every Kubernetes object the API server stores, Secrets included, as one
 point of one DataSet. Its restore creates the objects again in dependency order, and its restore test does that in a
 throwaway API server that has no controllers and reaches nothing, then checks every created object there. The point is
 encrypted, locked, copied and restore-tested like every other point.
@@ -12,9 +12,18 @@ generated passwords and keys that exist only as Secrets, certificates already is
 managed cloud resources to their objects, and objects people created by hand. The data of the stores comes back
 through their own DataSets. This point brings back the objects around them.
 
-`manifests.yaml` holds the procedure as objects of one namespace. Its steps run in upstream images by digest. The
+It is an example of the [procedure](../../docs/procedures.md) mechanism, declared exactly as you would declare your
+own, and a starting point to change ([Recipes](../../docs/recipes.md)). Its steps run in upstream images by digest. The
 capture, restore and verify steps run in the Python image with `cluster_state.py`. The test target runs in the Kubernetes
-project's `kube-apiserver` and `etcd` images.
+project's `kube-apiserver` and `etcd` images. It signs in to API servers with the binding format of the recipe
+[`kubernetes-api`](../kubernetes-api/README.md), which it requires.
+
+| Definition | Where |
+| --- | --- |
+| The recipe | [`deploy/charts/yoink/recipes/cluster-state.yaml`](../../deploy/charts/yoink/recipes/cluster-state.yaml) |
+| The script of the runtime `cluster-state` | [`cluster_state.py`](./cluster_state.py) |
+| The policy documents of the runtime `cluster-state` | [`policies/`](./policies) |
+| The subject and the DataSet, which you apply | [`subject.yaml`](./subject.yaml) |
 
 ## What it does
 
@@ -66,8 +75,8 @@ takes every object, and the shipped documents stop controllers from acting on th
 
 A policy document (format `cluster-state-policy/v1`, JSON) sorts every object of a point into one class and says, per
 mode, which classes a restore takes. The procedure merges the documents of its parameter `policy` in the order
-given (`--policy <file>` for each, or `--policy-json <document>` inline, interleaved as you like), and the first
-matching class and identity rule decides. `cluster_state.py classify` prints the dry run of
+given, one path per document, and the first matching class and identity rule decides. `cluster_state.py` takes each as
+`--policy <file>`, or a document inline as `--policy-json <document>`, interleaved as you like. `cluster_state.py classify` prints the dry run of
 a restore under them: each class's objects counted per resource, and every object no class takes.
 
 | Class | Meaning |
@@ -158,9 +167,10 @@ An object takes the class of the first rule that matches, in document order. One
   (`pause`: categories or selectors, or `all`), holds (`hold`: selectors or `all`) and dormant workloads (`dormant`:
   selectors, or `rest` for whatever no earlier wave took) it releases, and a `gate` the switchover checks after it.
 
-The shipped documents in `policies/` cover the tools they are named after; the runtime carries each as
-`/procedure/policy-<name>.json`. The procedure's default is `base.json`, `crossplane.json` and `argo-cd.json`. Add the
-others your cluster runs, and a document of your own for what only your cluster knows.
+The documents in [`policies/`](./policies) cover the tools they are named after; the runtime carries each as
+`/procedure/policy-<name>.json`. The recipe's parameter `policy` names `base.json`, `crossplane.json` and
+`argo-cd.json`. Add the others your cluster runs, and a document of your own for what only your cluster knows
+([Customise it](#customise-it)).
 
 ## An empty restore
 
@@ -215,9 +225,9 @@ The procedure declares both as extra actions; `compare` takes the parameter `exp
 The capture leaves out:
 
 - Resources that hold no state of their own (`DEFAULT_EXCLUDE` in `cluster_state.py`): Events, Leases, Pods, Jobs,
-  ControllerRevisions, Nodes, CSINodes, VolumeAttachments, CertificateSigningRequests, and cert-manager's
-  CertificateRequests, Orders and Challenges, the API server's IPAddresses of Services' cluster IPs, and Yoink!'s own Backups and Restores, whose history lies in the
-  repositories and which would run again.
+  ControllerRevisions, Nodes, CSINodes, VolumeAttachments, CertificateSigningRequests, ComponentStatuses and Bindings,
+  cert-manager's CertificateRequests, Orders and Challenges, the API server's IPAddresses of Services' cluster IPs, and
+  Yoink!'s own Backups and Restores, whose history lies in the repositories and which would run again.
 - What controllers make again: Endpoints and EndpointSlices of Services with a selector, ReplicaSets a Deployment owns,
   service account token Secrets, the Secrets Yoink! makes for one of its runs (label `yoink-backup.org/run`), and the
   `kube-root-ca.crt` ConfigMaps. A restore also leaves these out of a point that an older capture made, so no policy needs
@@ -249,17 +259,106 @@ Exclusions work at two levels, and every exclusion is recorded in the point's in
 
 The restore prints what its point left out and adds it to its report.
 
+## Its resources
+
+The recipe file declares these entries of `procedureCatalog`:
+
+1. **Grant** `cluster-state-reader` ([ClusterBackupGrant](../../docs/resources/clusterbackupgrant.v1alpha2.md)): for a
+   subject that is a ServiceAccount, an `apiServerToken`, a token of that account for the API server, which the
+   coordinator requests for one step and binds to it. The capture reads the cluster with it; it is the one way a step
+   signs in to the cluster ([Coordinate procedure runs](../../docs/reference/procedure-runs.md)).
+2. **Runtimes** ([ClusterBackupRuntime](../../docs/resources/clusterbackupruntime.v1alpha2.md)): `cluster-state`, the
+   Python image by digest with `cluster_state.py` and the policy documents at `/procedure`, in which every step runs;
+   `cluster-state-apiserver` and `cluster-state-etcd`, the Kubernetes project's images of the test target. The
+   API server's image needs the capability `NET_BIND_SERVICE`, which its program carries as a file capability.
+3. **Recovery service** `empty-kubernetes-api`
+   ([ClusterRecoveryService](../../docs/resources/clusterrecoveryservice.v1alpha2.md)): `kube-apiserver` with no
+   controllers and its `etcd` beside it in the same Pod, on `127.0.0.1` only, with a certificate and a token generated
+   for each Restore. Without controllers nothing acts on what is restored: no garbage collection, no workloads. Its
+   output `api` offers `server`, `token` and `ca.crt`.
+4. **Target profile** `empty-kubernetes-api`
+   ([ClusterRecoveryTargetProfile](../../docs/resources/clusterrecoverytargetprofile.v1alpha2.md)): a private,
+   encrypted target with that one service, whose output becomes the binding `targetWriter` of the format
+   `kubernetes-api`.
+5. **Procedure** `cluster-state-v1`
+   ([ClusterBackupProcedure](../../docs/resources/clusterbackupprocedure.v1alpha2.md)): its subject is a ServiceAccount;
+   its capture binding `clusterReader` joins the grant and the format `kubernetes-api`; its one artifact is the archive
+   `/point/cluster-state.tar`; `restoredCount` names the restore's output `restored` ([An empty restore](#an-empty-restore)).
+   Its actions are `capture`, `restore` and `verify`, and the extra actions `classify`, `freeze`, `compare`,
+   `reconcile` and `release`, which a person replays or a switchover plan names.
+
+The chart creates no subject and no DataSet for it: you apply them ([Install](#install)).
+
+## Customise it
+
+The procedure's parameters are where to start. A replay or a switchover plan's `procedure` step sets them for one run
+(`--set`, `set`); your values change their defaults key by key:
+
+| Parameter | Recipe's value | What it holds |
+| --- | --- | --- |
+| `server` | `[--server, https://kubernetes.default.svc]` | The cluster's API server, as the capture step reaches it |
+| `exclusions` | `[--force-include, core/secrets@managed]` | The platform's exclusions besides the defaults ([What is left out](#what-is-left-out)) |
+| `policy` | `[/procedure/policy-base.json, /procedure/policy-crossplane.json, /procedure/policy-argo-cd.json]` | The policy documents, one path per document, merged in order |
+| `mode` | `[adopt]` | The restore's mode, `adopt` or `fresh` |
+| `unmatched` | `[carry]` | What a restore does with an object no class takes: `fail`, `skip` or `carry` |
+| `run` | `[]` | The run's ID, which the policy's stamp label carries on every object a restore creates |
+| `only` | `[]` | What a freeze changes (`--only <wave>`); everything when empty |
+| `waves` | `[]` | What a release takes back (`--wave <name>`); everything when empty |
+| `checks` | `[]` | The verify's further checks (`--expect-cold`, `--stamp-check`) |
+| `expect` | `[--expect, disjoint]` | What `compare` expects of the external names |
+
+`policy`, `mode`, `unmatched` and `run` hold plain values, and the steps put the options before them themselves
+(`--policy <file>...`, `--mode`, `--unmatched`, `--run-id`), so that a switchover plan hands its object settings to
+them without knowing the script ([Cluster switchover](../../docs/switchover.md#procedure-steps)). The others hold the
+options with their values.
+
+For example, to add the documents of the tools your cluster runs and one of your own, which must come first so that
+its rules win:
+
+```yaml
+procedureCatalog:
+  sharedRuntimes:
+    cluster-state:
+      files:
+        items:
+          policy-local.json: |
+            {"format": "cluster-state-policy/v1", "classes": [...]}
+  sharedProcedures:
+    cluster-state-v1:
+      parameters:
+        policy:
+          - /procedure/policy-local.json
+          - /procedure/policy-base.json
+          - /procedure/policy-flux.json
+          - /procedure/policy-cert-manager.json
+```
+
+The runtime's `files.items` is a map, so your document joins the recipe's files; `policy` is a list and replaces the
+recipe's whole. Choose the `kube-apiserver` image of your clusters' minor version or a newer one in
+`sharedRuntimes.cluster-state-apiserver`.
+
 ## Install
 
-1. Install the chart, whose coordinator requests the reader's token (the grant `apiServerToken` in the
-   [reference](../../docs/reference.md)).
-2. Choose the namespace that holds the DataSet. Its points hold every Secret of the cluster, encrypted to the escrow
-   and to this namespace's key, so choose one only platform admins can use.
-3. Replace `<namespace>` in the ClusterRoleBinding, then apply the objects there:
+The chart installs the recipe by default, with the recipe `kubernetes-api`, which it requires; opt out with
+`recipes.cluster-state.enabled: false`. It backs up nothing until you give it a subject and a DataSet:
 
-```shell
-kubectl apply -n <namespace> -f procedures/cluster-state/manifests.yaml
-```
+1. Choose the namespace that holds the DataSet. Its points hold every Secret of the cluster, encrypted to the escrow
+   and to this namespace's key, so choose one only platform admins can use.
+2. Replace `<namespace>` in the ClusterRoleBinding of [`subject.yaml`](./subject.yaml), then apply it there: the
+   ServiceAccount `cluster-state-reader`, whose annotation consents to the grant, a ClusterRole that reads every
+   object and changes nothing, its binding, and the DataSet `cluster-state` with the procedure `cluster-state-v1`.
+
+   ```shell
+   kubectl apply -n <namespace> -f procedures/cluster-state/subject.yaml
+   ```
+
+3. List the account in the chart's `coordinator.apiServerTokenAccounts`, so that the coordinator may request its
+   token; without it the coordinator requests none:
+
+   ```yaml
+   coordinator:
+     apiServerTokenAccounts: [cluster-state-reader]
+   ```
 
 The DataSet's tier, like every DataSet's, comes from the annotation `yoink-backup.org/tier` on the DataSet or its
 namespace, else the cluster's default tier: the tier's interval is how often the cluster state is captured.
@@ -283,7 +382,7 @@ Before the restore, the procedure's extra action `classify` shows what it would 
 
 ```shell
 yoink --offline replay <point>.tar --in <private dir> --catalog <declarations> --action classify --keep \
-  --set 'mode=["--mode","fresh"]' --set 'unmatched=["--unmatched","fail"]'
+  --set 'mode=["fresh"]' --set 'unmatched=["fail"]'
 ```
 
 It writes the report to `classify.json` in the replay's work directory (`work/` of the directory `report.json` names).
@@ -293,7 +392,7 @@ To restore only some namespaces, pass `--namespace <name>` once per namespace. T
 their Namespace objects and the custom resource definitions of the kinds they hold.
 
 !!! note
-    `manifests.yaml` embeds `cluster_state.py` and the documents of `policies/`. After you change one, copy it there
+    The recipe file embeds `cluster_state.py` and the documents of `policies/`. After you change one, copy it there
     too; `procedure_test.go` checks that the copies are equal. Its unit tests are `tests/test_cluster_state.py`. With `YOINK_PROCEDURE_IMAGES=1`,
     `procedure_test.go` also restores, captures, restores again and verifies between two throwaway API servers in the
     upstream images.

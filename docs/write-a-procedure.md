@@ -4,7 +4,7 @@
 
 This tutorial builds a procedure piece by piece: the declarations that back up one PostgreSQL database with `pg_dump`,
 restore it into an empty server and verify the copy. Every snippet is taken from `postgres-logical-v1`, the simpler
-of the two procedures in [procedures/postgres/values.yaml](../procedures/postgres/values.yaml), with its YAML
+of the two procedures in the [postgres recipe](../deploy/charts/yoink/recipes/postgres.yaml), with its YAML
 aliases written out and its steps' `resources` left out. A test keeps the snippets equal to that file.
 
 Use it as the pattern for your own store: each part names what you replace. Read [Procedures](procedures.md) for what

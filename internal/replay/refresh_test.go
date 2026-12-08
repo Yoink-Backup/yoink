@@ -13,6 +13,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/kubeapi/kubeapitest"
 	"github.com/Yoink-Backup/yoink/internal/replay"
+	"github.com/Yoink-Backup/yoink/internal/replay/replaytest"
 )
 
 // renewEngine runs each step that mounts /bindings/targetWriter until its password file holds the renewed value, as
@@ -50,7 +51,7 @@ func TestARefreshedBindingIsRenewedWhileItsStepRuns(t *testing.T) {
 	refreshes := 0
 	engine := &renewEngine{}
 	report, err := replay.Replay(context.Background(), replay.Options{
-		Point: f.point, Parent: t.TempDir(), Current: declarations(t, f.objs), Worker: f.worker, Engine: engine,
+		Point: f.point, Parent: t.TempDir(), Current: replaytest.Declarations(t, f.objs), Worker: f.worker, Engine: engine,
 		Bindings: map[string]map[string]string{"targetWriter": keys, "targetReader": keys}, Values: map[string]string{"database": "restored"},
 		Network: "lab", Out: io.Discard, Err: io.Discard,
 		Refresh: map[string]func(context.Context, func(map[string]string) error){"targetWriter": func(ctx context.Context, write func(map[string]string) error) {
@@ -127,7 +128,7 @@ func TestAKubeconfigBindingReachesTheStepsAsARenewedToken(t *testing.T) {
 	reader := map[string]string{"host": "db.example.com", "port": "5432", "dbname": "restored", "username": "u", "password": "p", "sslmode": "require"}
 	engine := &tokenEngine{}
 	report, err := replay.Replay(context.Background(), replay.Options{
-		Point: f.point, Parent: t.TempDir(), Current: declarations(t, append(f.objs, format)), Worker: f.worker, Engine: engine,
+		Point: f.point, Parent: t.TempDir(), Current: replaytest.Declarations(t, append(f.objs, format)), Worker: f.worker, Engine: engine,
 		Bindings: map[string]map[string]string{"targetWriter": kubeconfig, "targetReader": reader}, Values: map[string]string{"database": "restored"},
 		Network: "lab", Out: io.Discard, Err: io.Discard,
 	})

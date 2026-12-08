@@ -1,0 +1,1 @@
+- A ClusterRecoveryService takes arguments, further containers, certificates and files rendered from its credentials as a RecoveryService does; files of a ConfigMap, a Secret or the prepared secrets stay a namespace's RecoveryService's.

@@ -1,4 +1,4 @@
-"""The steps of the procedure cluster-state (manifests.yaml): every Kubernetes object of a cluster, Secrets included, captured
+"""The steps of the procedure cluster-state (its recipe): every Kubernetes object of a cluster, Secrets included, captured
 as one archive and restored in dependency order into an empty API server.
 
   capture [--exclude|--include <group>/<resource>|*/<resource>]... [--force-include <group>/<resource>[@<owner category>]]...
@@ -49,12 +49,12 @@ as one archive and restored in dependency order into an empty API server.
       the policy's order, or everything (pauses, dormant workloads, holds last); the objects come from the record or
       from listing the resources the policy may change.
 
-Policy options: --policy <file> and --policy-json <document> name policy documents (format cluster-state-policy/v1,
+Policy options: --policy <file>... and --policy-json <document> name policy documents (format cluster-state-policy/v1,
 README.md), merged in the order given, whatever kind each is; --mode fresh|adopt (default adopt); --unmatched
 fail|skip|carry (default carry) says what happens to an object no class takes: restore and reconcile refuse to start,
 leave it out, or take it;
---run-id <id> (the parameter run) is the value of the policy's stamp label on every object a restore creates; with
---seed a fresh restore (and its classify) takes only the objects the policy's fresh.seed selects.
+--run-id [<id>] (the parameter run; none without a value) is the value of the policy's stamp label on every object a
+restore creates; with --seed a fresh restore (and its classify) takes only the objects the policy's fresh.seed selects.
 
 Every command but classify signs in with --credentials, a binding's directory of the keys token, ca.crt and optionally
 server (else --token-file or KUBE_TOKEN, and --ca-file), and waits up to --ready-timeout seconds for the API server to be
@@ -2209,13 +2209,17 @@ def wait_ready(api: API, timeout: float) -> None:
 
 
 class PolicyDocument(argparse.Action):
-    """--policy and --policy-json append to one list, ("file", path) or ("inline", document), in the order given."""
+    """--policy (any number of files) and --policy-json (one document) append to one list, ("file", path) or
+    ("inline", document), in the order given."""
 
     def __call__(
         self, _parser: argparse.ArgumentParser, namespace: argparse.Namespace, value: Any, option: str | None = None
     ) -> None:
         given = list(getattr(namespace, self.dest) or [])
-        given.append(("file" if option == "--policy" else "inline", str(value)))
+        if option == "--policy":
+            given += [("file", str(path)) for path in value]
+        else:
+            given.append(("inline", str(value)))
         setattr(namespace, self.dest, given)
 
 
@@ -2228,11 +2232,11 @@ def command_line() -> argparse.ArgumentParser:
         command = commands.add_parser(name)
         if name != "capture":
             # one list of both, in the order given
-            command.add_argument("--policy", dest="policies", action=PolicyDocument, default=[])
+            command.add_argument("--policy", dest="policies", action=PolicyDocument, default=[], nargs="*")
             command.add_argument("--policy-json", dest="policies", action=PolicyDocument, default=[])
             command.add_argument("--mode", choices=MODES, default="adopt")
             command.add_argument("--unmatched", choices=("fail", "skip", "carry"), default="carry")
-            command.add_argument("--run-id", default="")
+            command.add_argument("--run-id", default="", nargs="?", const="")
         if name in {"classify", "restore"}:
             command.add_argument("--seed", action="store_true")
         if name == "classify":

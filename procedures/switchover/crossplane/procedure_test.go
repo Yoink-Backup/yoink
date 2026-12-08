@@ -1,8 +1,8 @@
-// Package crossplane_test runs the switchover actions of manifests.yaml in their runtime's upstream Python image against
+// Package crossplane_test runs the switchover actions of the recipe switchover-crossplane in their runtime's upstream Python image against
 // a throwaway k3s cluster with a managed resource's definition (actiontest.BucketCRD) and managed resources whose
 // status and events the test writes as a provider would: the actions read only those, so no provider runs. It runs
 // only with YOINK_PROCEDURE_IMAGES=1 (the pipeline's procedures job); DOCKER names another docker-compatible CLI, such
-// as podman. The checks of the manifests themselves run always.
+// as podman. The checks of the recipe itself run always.
 package crossplane_test
 
 import (
@@ -16,7 +16,7 @@ import (
 )
 
 func TestTheManifestsEmbedTheScriptsAndDeclareValidActions(t *testing.T) {
-	s := actiontest.Load(t, "manifests.yaml")
+	s := actiontest.Load(t, "switchover-crossplane")
 	s.Embedded(t, "switchover-crossplane", "../kubernetes/kube.py", "crossplane.py")
 	s.Validate(t, "kubernetes-api")
 }
@@ -36,7 +36,7 @@ func TestTheActionsReadManagedResources(t *testing.T) {
 	cluster := actiontest.Kubernetes(t, p, network)
 	cluster.Apply(actiontest.BucketCRD)
 	cluster.Kubectl("", "wait", "--for", "condition=Established", "crd/buckets.example.org")
-	r := actiontest.NewRunner(t, p, actiontest.Load(t, "manifests.yaml"), network)
+	r := actiontest.NewRunner(t, p, actiontest.Load(t, "switchover-crossplane"), network)
 	api := map[string]string{"api": cluster.Binding}
 	bucket(cluster, "data", "bucket-123")
 	bucket(cluster, "logs", "bucket-456")

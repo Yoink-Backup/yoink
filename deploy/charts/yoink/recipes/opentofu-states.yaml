@@ -1,14 +1,15 @@
-# The procedure opentofu-states for the Yoink! chart (README.md): a GitLab project's OpenTofu states, each state's latest
-# version with an index of their serials and SHA-256, restored into the schema of OpenTofu's pg backend in an empty,
-# isolated PostgreSQL server and checked there state by state. Install it with the chart, after the PostgreSQL procedure,
-# whose runtime postgres-17, recovery service and target profile empty-compatible-postgres its restore uses:
-#
-#   helm install yoink oci://ghcr.io/yoink-backup/charts/yoink -f procedures/postgres/values.yaml \
-#     -f procedures/opentofu-states/values.yaml -f <your values>
+# The recipe opentofu-states (procedures/opentofu-states/README.md): a GitLab project's OpenTofu states, each state's
+# latest version with an index of their serials and SHA-256, restored into the schema of OpenTofu's pg backend in an
+# empty, isolated PostgreSQL server and checked there state by state. Its restore uses the runtime postgres-17, the
+# recovery service and the target profile empty-compatible-postgres of the recipe postgres, which it requires. The chart
+# installs it unless recipes.opentofu-states.enabled is false; a procedureCatalog entry of the same name in your values
+# wins over this one key by key.
 #
 # Replace stores.example.com/v1 GitLabProjectToken with the kind your hosting keeps a project's read_api token as, the
-# Secret suffix -gitlab-token with its Secret's, and the parameter source with your GitLab and project. The capture runs in the
-# upstream Python image with the procedure's script (tofu_states.py, embedded below; a test keeps the copies equal).
+# Secret suffix -gitlab-token with its Secret's, and the parameter source with your GitLab and project. The capture runs
+# in the upstream Python image with the procedure's script (procedures/opentofu-states/tofu_states.py, embedded below; a
+# test keeps the copies equal).
+requires: [postgres]
 procedureCatalog:
   sharedRuntimes:
     opentofu-states:
@@ -24,8 +25,8 @@ procedureCatalog:
         mountPath: /procedure
         items:
           tofu_states.py: |
-            """The steps of the procedure opentofu-states (values.yaml): a GitLab project's OpenTofu states, backed up and restored
-            into the schema of OpenTofu's pg backend in an isolated PostgreSQL target.
+            """The steps of the procedure opentofu-states (the recipe deploy/charts/yoink/recipes/opentofu-states.yaml): a GitLab
+            project's OpenTofu states, backed up and restored into the schema of OpenTofu's pg backend in an isolated PostgreSQL target.
 
               capture --url <GitLab> --project <path> [--exclude <expression>]
                   writes the archive of the project's states to standard output: each state's latest version as GitLab lists it,

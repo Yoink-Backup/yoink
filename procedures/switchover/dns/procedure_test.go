@@ -1,7 +1,7 @@
-// Package dns_test runs the switchover actions of manifests.yaml in their runtime's upstream Python image against an
+// Package dns_test runs the switchover actions of the recipe switchover-dns in their runtime's upstream Python image against an
 // authoritative DNS server, the BIND project's upstream image, serving the zone example.test (testdata) that only a
 // TSIG key may update. It runs only with YOINK_PROCEDURE_IMAGES=1 (the pipeline's procedures job); DOCKER names another
-// docker-compatible CLI, such as podman. The checks of the manifests themselves run always.
+// docker-compatible CLI, such as podman. The checks of the recipe itself run always.
 package dns_test
 
 import (
@@ -22,7 +22,7 @@ import (
 const bind = "docker.io/internetsystemsconsortium/bind9@sha256:1ffb29c718ee2540c5643c1e8166629a07bbd505f99107baae535e9f86eb7eef"
 
 func TestTheManifestsEmbedTheScriptsAndDeclareValidActions(t *testing.T) {
-	s := actiontest.Load(t, "manifests.yaml")
+	s := actiontest.Load(t, "switchover-dns")
 	s.Embedded(t, "switchover-dns", "dns.py")
 	s.Validate(t)
 }
@@ -79,7 +79,7 @@ func TestTheActionsAwaitAndUpdateRecords(t *testing.T) {
 	p := containertest.New(t)
 	network := p.Network(false)
 	server, key := startBind(t, p, network)
-	r := actiontest.NewRunner(t, p, actiontest.Load(t, "manifests.yaml"), network)
+	r := actiontest.NewRunner(t, p, actiontest.Load(t, "switchover-dns"), network)
 	keys := map[string]string{"key": key}
 	await := func(code int, name, rtype string, expect ...string) actiontest.Result {
 		return r.Must(t, code, "dns-await", "run", map[string]any{"name": name, "type": rtype, "expect": expect, "resolvers": []string{server}, "timeout": "5s"}, nil)

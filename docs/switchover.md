@@ -32,8 +32,9 @@ All are cluster-scoped, in `backup.yoink-backup.org/v1alpha2`. The program reads
 | `SwitchoverAction` | One reusable step: a runtime, a command, its parameters, the bindings it needs, its outputs, and optionally `check` and `undo` |
 | `Switchover` | The record of one run, which the run writes into its target when it ends: its phases and steps, who confirmed what, its outcome |
 
-The actions that ship with the project, for Kubernetes, Argo CD, Flux, crossplane.io, Git, OpenTofu and DNS, are in
-[`procedures/switchover`](../procedures/switchover/README.md); a hosting's own actions are written the same way.
+The chart's [switchover recipes](../procedures/switchover/README.md) declare actions for Kubernetes, Argo CD, Flux,
+crossplane.io, Git, OpenTofu and DNS as a starting point; a hosting's own actions are written the same way, and the
+program knows none of them.
 
 A plan's phases are `provision`, `restore`, `precheck`, `freeze` (adopt only), `activate` and `verify`, which a run
 takes in order, and `retire`, `rollback` and `discard` (fresh only), which are commands of their own. A step is one of five types:
@@ -83,6 +84,12 @@ spec:
     - {name: restoreMaster, formatRef: restore-master}
     - {name: cloud, formatRef: cloud-credentials}
   objects:
+    # the data set whose points the object restore takes; here the cluster-state recipe's procedure
+    dataSet: <namespace>/<cluster-state data set>
+    # the procedure's parameters that receive the settings below and the run's mode and ID
+    parameters: {policy: policy, mode: mode, unmatched: unmatched, run: run}
+    # the procedure's extra action that classifies a point under the policy, and the report it writes to /work
+    check: {action: classify, report: classify.json}
     policy:                            # in merge order; the first matching rule decides
       - /procedure/policy-base.json
       - /procedure/policy-kubernetes.json
@@ -276,9 +283,10 @@ yoink --offline switchover run --plan <plan>.yaml --plan <actions>.yaml --in <pr
   steps reach only the target therefore goes on against a source whose Yoink! this program does not fit. The
   journal's `checks` record, per command, each cluster it checked, leased without a platform check, or skipped, with
   the reason, and the command prints the last two.
-- **Confirmations**: a `confirm` step, a step's `confirm: before|after`, and three built-in points (before the first
-  step of `freeze`, before every procedure step of the action `release`, and before `retire` or `discard`) print
-  their message and the outputs they name, and wait for the phrase (the run's ID unless the step sets one). A tool that
+- **Confirmations**: a `confirm` step, a step's `confirm: before|after`, and the built-in points before the first step
+  of `freeze`, `retire` and `discard` print their message and the outputs they name, and wait for the phrase (the
+  run's ID unless the step sets one). Give each procedure step that lets restored objects act, such as a wave of the
+  cluster-state recipe's `release`, `confirm: before`. A tool that
   drives the run gives it ahead with `--confirm <phase>.<step>=<phrase>`. The journal records who confirmed and when.
 - **Builds**: the journal's `builds` record the Yoink! build (this program's version) of the run's commands, each from
   when it first ran, and a command of another build than the last says so. One entry means one build ran the whole
@@ -342,12 +350,15 @@ The step's `bind` maps the procedure's bindings (such as `targetWriter`) to the 
 cluster. A step that binds a cluster joins the engine's default network unless it names another; one that binds
 nothing reaches no network.
 
-The procedure of the plan's `source.clusterState` data set receives the plan's object settings as its parameters
-`policy` (the policy documents), `mode`, `unmatched` (`fail` by default) and `run` (the run's ID, for the stamp), and
-the step's `set` over them. `switchover plan` runs that procedure's `classify` on the data set's newest point, which
-it fetches as a new run does (the plan's repositories, the object storage key from the environment or asked for, and
-the escrowed key of `--identity` or asked for), or on the point `--point <cluster-state point>.tar` gives, and adds
-the object classes, every unmatched object and every transform's changes to the review. A point it cannot fetch is a
+The program knows no procedure that restores objects: the plan's `objects` name one. The procedure of its `dataSet`
+receives the plan's object settings through the parameters `objects.parameters` names: `policy` takes the policy
+documents (each a path as the step sees it), `mode` the plan's mode, `unmatched` what happens to an object no class
+takes (`fail` by default) and `run` the run's ID, and the step's `set` goes over them; a setting whose parameter is not
+named reaches no step. `objects.check` names the procedure's extra action that classifies a point and the file of
+`/work` it writes its report to, a JSON object whose `unmatched` lists the objects no class takes and whose `failed`
+maps an object to why it does not restore. `switchover plan` runs that action on the data set's newest point, which it
+fetches as a new run does (the plan's repositories, the object storage key from the environment or asked for, and the
+escrowed key of `--identity` or asked for), or on the point `--point <point>.tar` gives, and adds the object classes, every unmatched object and every transform's changes to the review. A point it cannot fetch is a
 problem; `--point none` classifies no point. Under `unmatched: fail` every unmatched object is a problem, and so is a
 transform that failed in any case: the plan cannot run until the policy classes them. A new run checks the same before
 it provisions anything: it fetches the newest point of the data set (or takes the one `--point` gives) and stops with
@@ -604,7 +615,7 @@ configuration takes an action of your own that waits for it, written like these
 
 ## Actions and policies for your tools
 
-The actions under [`procedures/switchover`](../procedures/switchover/README.md) drive Kubernetes, Git, Argo CD, Flux,
+The [switchover recipes'](../procedures/switchover/README.md) actions drive Kubernetes, Git, Argo CD, Flux,
 crossplane.io resources, OpenTofu and DNS; the cluster-state procedure's `policies/` classify the objects of the tools they are
 named after. They are written the same way as your own: a tool the repository does not know takes a policy document
 and a few `SwitchoverAction`s with their `ClusterBackupRuntime`, and no change to the program. An action that changes

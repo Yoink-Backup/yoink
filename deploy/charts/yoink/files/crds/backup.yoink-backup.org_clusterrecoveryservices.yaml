@@ -41,6 +41,139 @@ spec:
             type: object
           spec:
             properties:
+              args:
+                description: The arguments of the runtime image's own entrypoint,
+                  the server's command line.
+                items:
+                  maxLength: 1024
+                  minLength: 1
+                  type: string
+                maxItems: 32
+                type: array
+              certificates:
+                description: |-
+                  Certificates generated per Restore: for each name an ECDSA P-256 key and a self-signed certificate of the
+                  service's host, its own trust anchor, referenced as $(credentials.<name>.crt) and $(credentials.<name>.key).
+                items:
+                  maxLength: 32
+                  minLength: 1
+                  pattern: ^[a-z][a-zA-Z0-9]*$
+                  type: string
+                maxItems: 4
+                type: array
+                x-kubernetes-list-type: set
+              containers:
+                description: |-
+                  Further containers of the service's Pod, each in its own runtime's image, such as the store an API server keeps
+                  its data in: they reach the server and one another on localhost alone, and they mount the data volume and the
+                  file directories as the server does. The Pod is ready when the server is.
+                items:
+                  properties:
+                    args:
+                      description: The arguments of the runtime image's own entrypoint.
+                      items:
+                        maxLength: 1024
+                        minLength: 1
+                        type: string
+                      maxItems: 32
+                      type: array
+                    env:
+                      additionalProperties:
+                        maxLength: 512
+                        type: string
+                      description: The container's environment; a value may reference
+                        $(credentials.<name>).
+                      maxProperties: 32
+                      type: object
+                    name:
+                      maxLength: 63
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    resources:
+                      description: |-
+                        The container's size: limits of cpu and memory, both required, and optional requests within them. Without it,
+                        the coordinator's defaults apply.
+                      properties:
+                        limits:
+                          properties:
+                            cpu:
+                              maxLength: 32
+                              minLength: 1
+                              type: string
+                            memory:
+                              maxLength: 32
+                              minLength: 1
+                              type: string
+                          required:
+                          - cpu
+                          - memory
+                          type: object
+                        requests:
+                          description: What the container requests, within its limits;
+                            the limits when unset.
+                          properties:
+                            cpu:
+                              description: The CPU the container requests, a quantity.
+                              maxLength: 32
+                              minLength: 1
+                              type: string
+                            memory:
+                              description: The memory the container requests, a quantity.
+                              maxLength: 32
+                              minLength: 1
+                              type: string
+                          type: object
+                      required:
+                      - limits
+                      type: object
+                      x-kubernetes-validations:
+                      - message: The limits of cpu and memory are positive quantities.
+                        rule: isQuantity(self.limits.cpu) && isQuantity(self.limits.memory)
+                          && quantity(self.limits.cpu).isGreaterThan(quantity('0'))
+                          && quantity(self.limits.memory).isGreaterThan(quantity('0'))
+                      - message: A request is a quantity no larger than its limit.
+                        rule: '!has(self.requests) || ((!has(self.requests.cpu) ||
+                          (isQuantity(self.requests.cpu) && isQuantity(self.limits.cpu)
+                          && quantity(self.requests.cpu).compareTo(quantity(self.limits.cpu))
+                          <= 0)) && (!has(self.requests.memory) || (isQuantity(self.requests.memory)
+                          && isQuantity(self.limits.memory) && quantity(self.requests.memory).compareTo(quantity(self.limits.memory))
+                          <= 0)))'
+                    runtimeRef:
+                      description: The runtime whose pinned image the container runs,
+                        with the image's own entrypoint.
+                      properties:
+                        kind:
+                          enum:
+                          - ClusterBackupRuntime
+                          type: string
+                        name:
+                          description: The runtime's name.
+                          maxLength: 253
+                          pattern: ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$
+                          type: string
+                      required:
+                      - kind
+                      - name
+                      type: object
+                    writablePaths:
+                      description: Directories besides dataPath that the container
+                        writes, each an empty directory of its own.
+                      items:
+                        maxLength: 1024
+                        pattern: ^(/[A-Za-z0-9._-]+)+$
+                        type: string
+                      maxItems: 8
+                      type: array
+                      x-kubernetes-list-type: set
+                  required:
+                  - name
+                  - runtimeRef
+                  type: object
+                maxItems: 4
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               credentials:
                 description: Credentials generated at random per Restore, referenced
                   as $(credentials.<name>).
@@ -64,6 +197,43 @@ spec:
                 description: The service's environment; a value may reference $(credentials.<name>).
                 maxProperties: 32
                 type: object
+              files:
+                description: |-
+                  Directories of read-only files rendered from the service's generated credentials and certificates and its host,
+                  which the kubelet mounts into the Pod. The files of a ConfigMap, a Secret or the prepared secrets belong to one
+                  namespace, and only a RecoveryService of that namespace declares them.
+                items:
+                  properties:
+                    credentials:
+                      description: |-
+                        Files made from the service's generated credentials: each item a file of path, its text a template that may
+                        reference $(credentials.<name>), a certificate's $(credentials.<name>.crt) and $(credentials.<name>.key), and
+                        $(service.host).
+                      properties:
+                        items:
+                          additionalProperties:
+                            maxLength: 4096
+                            type: string
+                          description: Each file's name and its template.
+                          maxProperties: 8
+                          minProperties: 1
+                          type: object
+                      required:
+                      - items
+                      type: object
+                    path:
+                      maxLength: 1024
+                      pattern: ^(/[A-Za-z0-9._-]+)+$
+                      type: string
+                  required:
+                  - credentials
+                  - path
+                  type: object
+                maxItems: 8
+                type: array
+                x-kubernetes-list-map-keys:
+                - path
+                x-kubernetes-list-type: map
               outputs:
                 additionalProperties:
                   properties:
@@ -215,10 +385,10 @@ spec:
               rule: '!has(self.env) || self.env.all(n, n != ''PATH'' && !n.startsWith(''YOINK_'')
                 && n.matches(''^[A-Za-z_][A-Za-z0-9_]*$''))'
             - message: A variable's value references only $(credentials.<name>) of
-                a declared credential.
+                the service's credentials or certificates; the coordinator checks
+                that each is declared.
               rule: '!has(self.env) || self.env.all(n, self.env[n].matches(''^([^$]|\\$[^(]|\\$\\((''
-                + (has(self.credentials) && size(self.credentials) > 0 ? ''credentials\\.(''
-                + self.credentials.join(''|'') + '')'' : ''[^\\s\\S]'') + '')\\))*\\$?$''))'
+                + ''credentials\\.[a-z][a-zA-Z0-9]*(\\.(crt|key))?'' + '')\\))*\\$?$''))'
             - message: An output is named like a binding and is either a value or
                 a binding.
               rule: '!has(self.outputs) || self.outputs.all(o, o.matches(''^[A-Za-z][A-Za-z0-9_-]*$'')
@@ -227,18 +397,54 @@ spec:
               rule: '!has(self.outputs) || self.outputs.all(o, !has(self.outputs[o].binding)
                 || self.outputs[o].binding.all(k, k != ''.'' && k != ''..'' && k.matches(''^[-._a-zA-Z0-9]+$'')))'
             - message: An output references only $(service.host) and $(credentials.<name>)
-                of a declared credential.
+                of the service's credentials or certificates; the coordinator checks
+                that each is declared.
               rule: '!has(self.outputs) || self.outputs.all(o, !has(self.outputs[o].value)
                 || self.outputs[o].value.matches(''^([^$]|\\$[^(]|\\$\\(('' + ''service\\.host|''
-                + (has(self.credentials) && size(self.credentials) > 0 ? ''credentials\\.(''
-                + self.credentials.join(''|'') + '')'' : ''[^\\s\\S]'') + '')\\))*\\$?$''))'
+                + ''credentials\\.[a-z][a-zA-Z0-9]*(\\.(crt|key))?'' + '')\\))*\\$?$''))'
             - message: An output references only $(service.host) and $(credentials.<name>)
-                of a declared credential.
+                of the service's credentials or certificates; the coordinator checks
+                that each is declared.
               rule: '!has(self.outputs) || self.outputs.all(o, !has(self.outputs[o].binding)
                 || self.outputs[o].binding.all(k, self.outputs[o].binding[k].matches(''^([^$]|\\$[^(]|\\$\\((''
-                + ''service\\.host|'' + (has(self.credentials) && size(self.credentials)
-                > 0 ? ''credentials\\.('' + self.credentials.join(''|'') + '')'' :
-                ''[^\\s\\S]'') + '')\\))*\\$?$'')))'
+                + ''service\\.host|'' + ''credentials\\.[a-z][a-zA-Z0-9]*(\\.(crt|key))?''
+                + '')\\))*\\$?$'')))'
+            - message: An argument is literal text; the API server would expand $(...)
+                from the environment.
+              rule: '!has(self.args) || self.args.all(a, !a.contains(''$(''))'
+            - message: A file directory is a path of its own besides the data and
+                writable paths, with no . or .. segment.
+              rule: '!has(self.files) || self.files.all(f, f.path != self.dataPath
+                && !f.path.split(''/'').exists(s, s == ''.'' || s == ''..'') && (!has(self.writablePaths)
+                || !(f.path in self.writablePaths)))'
+            - message: A file's key names a file.
+              rule: '!has(self.files) || self.files.all(f, f.credentials.items.map(k,
+                k).all(k, k != ''.'' && k != ''..'' && k.matches(''^[-._a-zA-Z0-9]+$'')))'
+            - message: A credential file references only $(service.host) and $(credentials.<name>)
+                of the service's credentials or certificates; the coordinator checks
+                that each is declared.
+              rule: '!has(self.files) || self.files.all(f, f.credentials.items.all(k,
+                f.credentials.items[k].matches(''^([^$]|\\$[^(]|\\$\\(('' + ''service\\.host|''
+                + ''credentials\\.[a-z][a-zA-Z0-9]*(\\.(crt|key))?'' + '')\\))*\\$?$'')))'
+            - message: A certificate is named apart from the credentials.
+              rule: '!has(self.certificates) || !has(self.credentials) || self.certificates.all(c,
+                !(c in self.credentials))'
+            - message: A further container is not named service, and its arguments
+                are literal text.
+              rule: '!has(self.containers) || self.containers.all(c, c.name != ''service''
+                && (!has(c.args) || c.args.all(a, !a.contains(''$(''))))'
+            - message: A further container's writable path is a directory of its own
+                besides the data path, with no . or .. segment.
+              rule: '!has(self.containers) || self.containers.all(c, !has(c.writablePaths)
+                || c.writablePaths.all(p, p != self.dataPath && !p.split(''/'').exists(s,
+                s == ''.'' || s == ''..'')))'
+            - message: A further container's variable is named like an environment
+                variable and references only $(credentials.<name>) of the service's
+                credentials or certificates; the coordinator checks that each is declared.
+              rule: '!has(self.containers) || self.containers.all(c, !has(c.env) ||
+                c.env.all(n, n != ''PATH'' && !n.startsWith(''YOINK_'') && n.matches(''^[A-Za-z_][A-Za-z0-9_]*$'')
+                && c.env[n].matches(''^([^$]|\\$[^(]|\\$\\(('' + ''credentials\\.[a-z][a-zA-Z0-9]*(\\.(crt|key))?''
+                + '')\\))*\\$?$'')))'
         required:
         - spec
         type: object

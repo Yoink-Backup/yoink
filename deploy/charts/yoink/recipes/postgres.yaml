@@ -1,14 +1,19 @@
-# The procedure postgres-logical for the Yoink! chart (README.md): a logical backup of a PostgreSQL database with
-# pg_dump, its restore into an empty, isolated PostgreSQL server and its verification. Install it with the chart:
+# The recipe postgres (procedures/postgres/README.md): the procedure postgres-logical, a logical backup of a PostgreSQL
+# database with pg_dump, its restore into an empty, isolated PostgreSQL server and its verification. The chart installs it
+# unless recipes.postgres.enabled is false; a procedureCatalog entry of the same name in your values wins over this one
+# key by key, so that you set, for example, sharedProcedures.postgres-logical-v2.subjectTypes alone:
 #
-#   helm install yoink oci://ghcr.io/yoink-backup/charts/yoink -f procedures/postgres/values.yaml -f <your values>
+#   procedureCatalog:
+#     sharedProcedures:
+#       postgres-logical-v2:
+#         subjectTypes: [{apiVersion: <group>/<version>, kind: <your database kind>}]
 #
 # Replace stores.example.com/v1 PostgreSQLDatabase with the kind your hosting provisions PostgreSQL databases as, and
 # the Secret suffixes with the names its read-only and owner logins have. Each step runs in one unchanged upstream image:
 # everything that touches a database or an archive in the PostgreSQL image, with the procedure's SQL files (*.sql), and
 # the checks that only read and write files in the Python image, with its scripts (bootstrap.py, compare.py); the files
-# are embedded below, and a test keeps the copies equal. Steps hand each other files in /work. Point the registries at
-# your mirror of Docker Hub if you run one.
+# are embedded below from procedures/postgres, and a test keeps the copies equal. Steps hand each other files in /work.
+# Point the registries at your mirror of Docker Hub if you run one.
 procedureCatalog:
   sharedRuntimes:
     # PostgreSQL's client tools and the procedure's SQL files at /procedure

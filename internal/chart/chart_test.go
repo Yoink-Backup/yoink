@@ -393,19 +393,14 @@ func TestTheBrokerTakesThePlatformsOwnComponents(t *testing.T) {
 	}
 }
 
-// TestTheShippedRuntimesKeepTheirRecoveryBundle: every runtime the shipped procedures declare names the retained recovery
-// bundle exactly once among its sources, as the ClusterBackupRuntime CRD requires, so an offline restore has the image.
-func TestTheShippedRuntimesKeepTheirRecoveryBundle(t *testing.T) {
-	objects := render(t, "-f", "../../procedures/postgres/values.yaml", "-f", "../../procedures/object-sets/values.yaml",
-		"procedureCatalog.sharedRuntimes.postgres-17.image.digest=sha256:"+strings.Repeat("3", 64),
-		"procedureCatalog.sharedRuntimes.postgres-17-server.image.digest=sha256:"+strings.Repeat("3", 64),
-		"procedureCatalog.sharedRuntimes.object-store-server.image.digest=sha256:"+strings.Repeat("4", 64))
-	runtimes := 0
-	for _, o := range objects {
+// TestTheRenderedRuntimesKeepTheirRecoveryBundle: every runtime the chart renders with its defaults (its recipes') names
+// the retained recovery bundle exactly once among its sources, as the ClusterBackupRuntime CRD requires, so an offline
+// restore has the image.
+func TestTheRenderedRuntimesKeepTheirRecoveryBundle(t *testing.T) {
+	for _, o := range render(t) {
 		if o["kind"] != "ClusterBackupRuntime" {
 			continue
 		}
-		runtimes++
 		sources, _ := dig(o, "spec", "image", "sources").([]any)
 		bundles := 0
 		for i := range sources {
@@ -417,75 +412,6 @@ func TestTheShippedRuntimesKeepTheirRecoveryBundle(t *testing.T) {
 			t.Errorf("runtime %v names the recovery bundle %d times: %v", dig(o, "metadata", "name"), bundles, sources)
 		}
 	}
-	if runtimes != 5 {
-		t.Fatalf("%d runtimes, want postgres-17, python-3, postgres-17-server, object-sets and object-store-server", runtimes)
-	}
-}
-
-// TestThePostgresRuntimesEmbedTheProcedureScripts: the runtimes postgres-17 and python-3 declare the procedure's SQL
-// and Python files, byte for byte the ones procedures/postgres holds and tests; after a change to a file, copy it into
-// procedures/postgres/values.yaml. Each runs its project's own upstream image, pinned by digest.
-func TestThePostgresRuntimesEmbedTheProcedureScripts(t *testing.T) {
-	objects := render(t, "-f", "../../procedures/postgres/values.yaml")
-	held, err := filepath.Glob("../../procedures/postgres/*.[ps][yq]*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	embedded := map[string]bool{}
-	for _, o := range objects {
-		name := dig(o, "metadata", "name")
-		if o["kind"] != "ClusterBackupRuntime" || (name != "postgres-17" && name != "python-3") {
-			continue
-		}
-		items, _ := dig(o, "spec", "files", "items").(map[string]any)
-		if len(items) == 0 || dig(o, "spec", "files", "mountPath") != "/procedure" {
-			t.Errorf("runtime %v files %v", name, dig(o, "spec", "files"))
-		}
-		for file, content := range items {
-			want, err := os.ReadFile("../../procedures/postgres/" + file)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if content != string(want) {
-				t.Errorf("procedures/postgres/values.yaml embeds another %s than procedures/postgres holds", file)
-			}
-			embedded[file] = true
-		}
-		project := map[any]string{"postgres-17": "docker.io/library/postgres", "python-3": "docker.io/library/python"}[name]
-		if r := dig(o, "spec", "image", "sources", 0, "registry"); r != project {
-			t.Errorf("runtime %v runs %v, not its project's upstream image", name, r)
-		}
-	}
-	for _, path := range held {
-		if file := filepath.Base(path); (strings.HasSuffix(file, ".sql") || file == "bootstrap.py" || file == "compare.py") && !embedded[file] {
-			t.Errorf("no runtime embeds procedures/postgres/%s", file)
-		}
-	}
-	if len(embedded) == 0 {
-		t.Fatal("no runtime postgres-17 or python-3 with files")
-	}
-}
-
-// TestTheOpenTofuStatesRuntimeEmbedsItsScript: the runtime opentofu-states declares tofu_states.py as its file, byte
-// for byte the one procedures/opentofu-states holds and tests, and runs the upstream Python image.
-func TestTheOpenTofuStatesRuntimeEmbedsItsScript(t *testing.T) {
-	objects := render(t, "-f", "../../procedures/postgres/values.yaml", "-f", "../../procedures/opentofu-states/values.yaml")
-	want, err := os.ReadFile("../../procedures/opentofu-states/tofu_states.py")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, o := range objects {
-		if o["kind"] == "ClusterBackupRuntime" && dig(o, "metadata", "name") == "opentofu-states" {
-			if dig(o, "spec", "files", "items", "tofu_states.py") != string(want) {
-				t.Error("procedures/opentofu-states/values.yaml embeds another tofu_states.py than procedures/opentofu-states holds")
-			}
-			if r := dig(o, "spec", "image", "sources", 0, "registry"); r != "docker.io/library/python" {
-				t.Errorf("the runtime runs %v", r)
-			}
-			return
-		}
-	}
-	t.Fatal("no runtime opentofu-states")
 }
 
 // TestNoObjectRendersTwice: every object the chart renders is one of its kind, namespace and name.

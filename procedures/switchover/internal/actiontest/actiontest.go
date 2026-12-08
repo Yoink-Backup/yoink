@@ -1,4 +1,4 @@
-// Package actiontest loads the switchover actions of a procedures/switchover directory (its manifests.yaml) and runs
+// Package actiontest loads the switchover actions of a recipe of the chart (deploy/charts/yoink/recipes) and runs
 // them in their runtimes' upstream images, for the directory's tests: the runtime's inline files mounted read-only at
 // its mount path, each binding's files at /bindings/<name>, a writable /work, the arguments expanded from the
 // action's parameters as a procedure step's are, and the container under the platform's security context
@@ -28,6 +28,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/coordinator"
 	"github.com/Yoink-Backup/yoink/internal/replay"
 	"github.com/Yoink-Backup/yoink/internal/switchover"
+	"github.com/Yoink-Backup/yoink/procedures/internal/recipe"
 )
 
 // Group is the API group and version of the switchover's resources.
@@ -44,7 +45,7 @@ type (
 // Ref is a runtime image's first registry and its digest.
 func Ref(r RuntimeSpec) string { return r.Image.Sources[0].Registry + "@" + r.Image.Digest }
 
-// Set is the actions, runtimes and binding formats of one manifests.yaml.
+// Set is the actions, runtimes and binding formats of one recipe.
 type Set struct {
 	Actions  map[string]ActionSpec
 	Runtimes map[string]RuntimeSpec
@@ -59,10 +60,11 @@ type header struct {
 	} `json:"metadata"`
 }
 
-// Load reads a manifests.yaml: each SwitchoverAction and ClusterBackupRuntime decoded strictly into the API's types
-// and valid under its generated CRD's schema and rules, as the API server would admit it.
-func Load(t *testing.T, path string) *Set {
+// Load reads the chart's recipe name as the chart renders it: each SwitchoverAction and ClusterBackupRuntime decoded
+// strictly into the API's types and valid under its generated CRD's schema and rules, as the API server would admit it.
+func Load(t *testing.T, name string) *Set {
 	t.Helper()
+	path := recipe.Manifests(t, t.TempDir(), name)
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -198,20 +200,20 @@ func list(values map[string]any, params map[string]ParameterSpec, name string) (
 }
 
 // Validate checks what the CRD's schema cannot of every action of the set: a description, a runtime declared in the
-// same file, commands that name only declared parameters (of the types string and list, which an argument takes),
+// same recipe, commands that name only declared parameters (of the types string and list, which an argument takes),
 // bindings of known formats and an output of the summary.
 func (s *Set) Validate(t *testing.T, formats ...string) {
 	t.Helper()
 	known := append(slices.Clone(s.Formats), formats...)
 	if len(s.Actions) == 0 {
-		t.Fatal("the manifests declare no SwitchoverAction")
+		t.Fatal("the recipe declares no SwitchoverAction")
 	}
 	for name, a := range s.Actions {
 		if a.Description == "" {
 			t.Errorf("%s has no description", name)
 		}
 		if _, ok := s.Runtimes[a.RuntimeRef.Name]; !ok || a.RuntimeRef.Kind != "ClusterBackupRuntime" {
-			t.Errorf("%s names the runtime %s %s, which the file does not declare", name, a.RuntimeRef.Kind, a.RuntimeRef.Name)
+			t.Errorf("%s names the runtime %s %s, which the recipe does not declare", name, a.RuntimeRef.Kind, a.RuntimeRef.Name)
 		}
 		if len(a.Run.Exec) == 0 {
 			t.Errorf("%s has no run command", name)
@@ -262,7 +264,7 @@ func (s *Set) Embedded(t *testing.T, runtime string, sources ...string) {
 		name := filepath.Base(path)
 		want[name] = true
 		if string(r.Files.Items[name]) != string(data) {
-			t.Errorf("manifests.yaml embeds another %s: copy %s into the runtime %s's files", name, path, runtime)
+			t.Errorf("the recipe embeds another %s: copy %s into the runtime %s's files", name, path, runtime)
 		}
 	}
 	for name := range r.Files.Items {

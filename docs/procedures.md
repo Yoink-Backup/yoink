@@ -7,8 +7,10 @@ declares, lists the procedures this repository ships and shows how to write one 
 [Concepts](concepts.md#how-a-backup-is-made) first.
 
 No target is a second-class citizen: every procedure is data in custom resources, and the program knows no kind of
-store. It holds no PostgreSQL, no object store and no special case for any target, so the procedures of this
-repository and the one you write work exactly alike.
+store. It holds no PostgreSQL, no object store and no special case for any target: a bucket's objects, a database's
+dump and a cluster's objects are files a procedure's own steps write and read in its runtimes. The
+[recipes](recipes.md) this repository ships are procedures written exactly like yours, which the chart installs as a
+starting point, and nothing of Yoink! relies on them.
 
 ## What a procedure declares
 
@@ -23,16 +25,20 @@ A step runs in an image its target's own project publishes, unchanged: the upstr
 interpreter's image, pinned by digest. Yoink! builds no image for any target. Whatever a step needs beyond the
 upstream image, such as a script or a query, is a file the runtime declares.
 
-## Procedures in this repository
+## Recipes
 
-| Procedure | Backs up |
+The chart ships [recipes](recipes.md): procedures and switchover actions for common stores and tools, installed by
+default and declared like your own. Take one as a starting point, change it in your values or copy it, or opt out of
+it:
+
+| Recipe | Backs up |
 | --- | --- |
 | [PostgreSQL](../procedures/postgres/README.md) | One PostgreSQL database with `pg_dump`, verified in an isolated server |
-| [Object sets](../procedures/object-sets/README.md) | The exact object versions of a versioned bucket |
+| [Object sets](../procedures/object-sets/README.md) | The exact current object versions of a versioned S3 bucket, as one archive |
 | [Cluster state](../procedures/cluster-state/README.md) | Every Kubernetes object the API server stores, as one point |
 | [OpenTofu states](../procedures/opentofu-states/README.md) | The OpenTofu states a GitLab project keeps |
 
-The [switchover actions](../procedures/switchover/README.md) are declared the same way for the tools a
+The [switchover recipes](../procedures/switchover/README.md) declare actions the same way for the tools a
 [switchover](switchover.md) drives.
 
 ## Write your own

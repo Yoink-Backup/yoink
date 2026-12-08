@@ -1,9 +1,9 @@
-// Package argocd_test runs the switchover actions of manifests.yaml in their runtime's upstream Python image against a
+// Package argocd_test runs the switchover actions of the recipe switchover-argo-cd in their runtime's upstream Python image against a
 // throwaway k3s cluster with Argo CD's Application definition (testdata/application-crd.yaml, Argo CD v3.6.1's
 // manifests/crds/application-crd.yaml) and Applications whose status the test writes as Argo CD's controller would:
 // the actions read only that status, so no controller runs. It runs only with YOINK_PROCEDURE_IMAGES=1 (the
-// pipeline's procedures job); DOCKER names another docker-compatible CLI, such as podman. The checks of the manifests
-// themselves run always.
+// pipeline's procedures job); DOCKER names another docker-compatible CLI, such as podman. The checks of the recipe
+// itself run always.
 package argocd_test
 
 import (
@@ -17,7 +17,7 @@ import (
 )
 
 func TestTheManifestsEmbedTheScriptsAndDeclareValidActions(t *testing.T) {
-	s := actiontest.Load(t, "manifests.yaml")
+	s := actiontest.Load(t, "switchover-argo-cd")
 	s.Embedded(t, "switchover-argo-cd", "../kubernetes/kube.py", "argo_cd.py")
 	s.Validate(t, "kubernetes-api")
 }
@@ -49,7 +49,7 @@ func TestTheActionsReadAndRegisterWithArgoCD(t *testing.T) {
 	cluster.Kubectl("", "wait", "--for", "condition=Established", "crd/applications.argoproj.io", "crd/buckets.example.org")
 	cluster.Kubectl("", "create", "namespace", "argocd")
 	cluster.Kubectl("", "create", "namespace", "app")
-	r := actiontest.NewRunner(t, p, actiontest.Load(t, "manifests.yaml"), network)
+	r := actiontest.NewRunner(t, p, actiontest.Load(t, "switchover-argo-cd"), network)
 	api := map[string]string{"api": cluster.Binding}
 
 	t.Run("argo-await-synced", func(t *testing.T) {

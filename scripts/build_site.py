@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Build the project's website (https://yoink-backup.github.io/): the landing page (site/index.md) and the documentation,
-which is the repository's own Markdown, unchanged, wherever it lives. PAGES names every page's source: docs/ as it is,
-every procedure's README.md, the project's files in .github, the changelog with its pending fragments
-(scripts/changelog.py) and the chart's values. No page is written for the site alone but the landing page, so what a
+which is the repository's own Markdown, unchanged, wherever it lives. pages() names every page's source: docs/ as it
+is, every recipe's README.md (procedures/<recipe>/README.md, the page docs/recipes/<recipe>.md), the project's files in
+.github, the changelog with its pending fragments (scripts/changelog.py) and the chart's values. No page is written for the site alone but the landing page, so what a
 reader finds on the site is what a reader of the repository finds.
 
 The build has three steps. It stages the pages (dist/site/pages) and points every relative link at the staged page it
@@ -65,15 +65,15 @@ SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 
 
 def pages(root: Path = ROOT) -> dict[PurePosixPath, PurePosixPath]:
-    """Every page's source in the repository and the page it becomes, both relative: all of docs/, every procedure's
-    README.md by its directory's name, and the project's files."""
+    """Every page's source in the repository and the page it becomes, both relative: all of docs/, every recipe's
+    README.md below procedures/ as docs/recipes/<its directory>.md, and the project's files."""
     found = dict(PROJECT)
     for path in sorted((root / "docs").rglob("*.md")):
         source = PurePosixPath(path.relative_to(root).as_posix())
         found[source] = source
     for path in sorted((root / "procedures").rglob("README.md")):
         source = PurePosixPath(path.relative_to(root).as_posix())
-        found[source] = PurePosixPath("docs", source.parent.with_suffix(".md"))
+        found[source] = PurePosixPath("docs", "recipes", source.parent.relative_to("procedures").with_suffix(".md"))
     return found
 
 

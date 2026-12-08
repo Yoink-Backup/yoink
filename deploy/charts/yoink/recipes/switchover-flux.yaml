@@ -1,0 +1,600 @@
+# The switchover actions for Flux (recipe switchover-flux, procedures/switchover/flux/README.md): cluster-scoped, so that every SwitchoverPlan can name them. They read
+# Flux's Kustomizations and their sources through the Kubernetes API of the cluster Flux runs in, with flux.py and the
+# shared kube.py (procedures/switchover/kubernetes) in the upstream Python image by digest, signed in with a binding of
+# the format kubernetes-api (the recipe kubernetes-api). Neither writes.
+# The chart installs them unless recipes.switchover-flux.enabled is false; a procedureCatalog entry of the same name in
+# your values wins over this one key by key.
+requires: [kubernetes-api]
+procedureCatalog:
+  switchoverActions:
+    flux-await-ready:
+      description: >-
+        Waits until every named Kustomization (or every one the selector matches, all of the namespace when neither is
+        given) is Ready for its generation and not suspended, with its last applied revision holding the commit when one
+        is given. Reads only.
+      runtimeRef: {kind: ClusterBackupRuntime, name: switchover-flux}
+      parameters:
+        namespace: {type: string, default: flux-system, description: The Kustomizations' namespace}
+        kustomizations: {type: list, default: [], description: The Kustomizations' names}
+        selector: {type: string, default: ""}
+        revision: {type: string, default: "", description: A commit the last applied revision must hold}
+        timeout: {type: string, default: 10m}
+      bindings:
+        api: {formatRef: kubernetes-api}
+      run:
+        exec: [python3, /procedure/flux.py, await-ready, --credentials, /bindings/api, --namespace, $(parameters.namespace), --name,
+               '$(parameters.kustomizations[*])', --selector, $(parameters.selector), --revision, $(parameters.revision),
+               --timeout, $(parameters.timeout)]
+      check:
+        exec: [python3, /procedure/flux.py, await-ready, --credentials, /bindings/api, --namespace, $(parameters.namespace), --name,
+               '$(parameters.kustomizations[*])', --selector, $(parameters.selector), --revision, $(parameters.revision),
+               --timeout, 0s]
+      outputs:
+        - {name: summary, path: /work/out/summary.json}
+      idempotent: true
+    flux-diff-gate:
+      description: >-
+        What releasing held (suspended) Kustomizations would do to the objects of their inventories. Fails on a protected
+        object (of a protected kind or category, or carrying the stamp label) that Flux would create anew because it is
+        gone, recreate because spec.force is set, or might prune: prune is on and the source holds a revision the
+        Kustomization has not applied, or the Kustomization is being deleted. Lists every other such object and pending
+        revision for the confirmation. Reads only.
+      runtimeRef: {kind: ClusterBackupRuntime, name: switchover-flux}
+      parameters:
+        namespace: {type: string, default: flux-system}
+        kustomizations: {type: list, default: []}
+        selector: {type: string, default: ""}
+        stampLabel: {type: string, default: yoink-backup.org/switchover, description: The label the restore stamps objects with}
+        protectedCategories: {type: list, default: [managed, composite, claim], description: Categories of the binding class}
+        protectedKinds:
+          type: list
+          default: [core/PersistentVolume]
+          description: <group>/<Kind> globs of further protected kinds, such as those of the identity class
+      bindings:
+        api: {formatRef: kubernetes-api}
+      run:
+        exec: [python3, /procedure/flux.py, diff-gate, --credentials, /bindings/api, --namespace, $(parameters.namespace), --name,
+               '$(parameters.kustomizations[*])', --selector, $(parameters.selector), --stamp-label, $(parameters.stampLabel),
+               --protected-category, '$(parameters.protectedCategories[*])', --protected-kind, '$(parameters.protectedKinds[*])']
+      check:
+        exec: [python3, /procedure/flux.py, diff-gate, --credentials, /bindings/api, --namespace, $(parameters.namespace), --name,
+               '$(parameters.kustomizations[*])', --selector, $(parameters.selector), --stamp-label, $(parameters.stampLabel),
+               --protected-category, '$(parameters.protectedCategories[*])', --protected-kind, '$(parameters.protectedKinds[*])']
+      outputs:
+        - {name: summary, path: /work/out/summary.json}
+      idempotent: true
+  sharedRuntimes:
+    switchover-flux:
+      image:
+        platform: linux/amd64
+        # python:3.15.2-slim-trixie, the image of the cluster-state procedure
+        digest: sha256:3c5426211a36454d7a58b31e306cfefaac2c63b016e9f1a067b652ec602a4d15
+        sources:
+          - registry: docker.io/library/python
+          - recoveryBundle: true
+      files:
+        mountPath: /procedure
+        items:
+          kube.py: |
+            """What the switchover actions that read or write a Kubernetes API share (procedures/switchover/README.md): the API server
+            of a binding of the format kubernetes-api, resources by <group>/<resource>, field paths, durations, waiting with a
+            deadline, and the files an action leaves for the switchover: its summary (/work/out/summary.json) and the record its
+            undo reads (/work/record.json). Standard library only; every runtime of procedures/switchover that drives a
+            Kubernetes API carries a copy of this file beside its own script."""
+
+            # the API server is a binding's https URL
+            # ruff: noqa: S310
+            # a script of a runtime, not a package
+            # ruff: noqa: INP001
+
+            from __future__ import annotations
+
+            import fnmatch
+            import json
+            import re
+            import ssl
+            import sys
+            import time
+            import urllib.error
+            import urllib.request
+            from dataclasses import dataclass, field
+            from pathlib import Path
+            from typing import TYPE_CHECKING, Any
+            from urllib.parse import quote, urlencode
+
+            if TYPE_CHECKING:
+                from collections.abc import Callable, Iterator
+
+            CORE = "core"
+            TIMEOUT = 60
+            SUMMARY = Path("/work/out/summary.json")
+            RECORD = Path("/work/record.json")
+            UNAUTHORIZED, NOT_FOUND, CONFLICT = 401, 404, 409
+            # how long a step waits after a 401 for the switchover to renew an expiring token, and how often it looks
+            RENEWAL_WAIT, RENEWAL_POLL = 180, 1.0
+
+
+            class APIError(Exception):
+                def __init__(self, status: int, reason: str) -> None:
+                    super().__init__(f"{status} {reason}")
+                    self.status, self.reason = status, reason
+
+
+            @dataclass
+            class Resource:
+                group: str
+                version: str
+                resource: str
+                kind: str
+                namespaced: bool
+                categories: list[str] = field(default_factory=list)
+
+                @property
+                def key(self) -> str:
+                    return f"{self.group or CORE}/{self.resource}"
+
+                @property
+                def api_version(self) -> str:
+                    return f"{self.group}/{self.version}" if self.group else self.version
+
+                def path(self, namespace: str = "", name: str = "") -> str:
+                    base = f"/apis/{self.group}/{self.version}" if self.group else f"/api/{self.version}"
+                    if self.namespaced and namespace:
+                        base += f"/namespaces/{quote(namespace, safe='')}"
+                    base += f"/{self.resource}"
+                    return base + (f"/{quote(name, safe='')}" if name else "")
+
+
+            class Token:
+                """A binding's bearer token: its file, read again for every request, since the switchover renews the token of a
+                binding given as a kubeconfig while a step runs, and writes the key expires beside it then; or a fixed value."""
+
+                def __init__(self, value: str = "", path: Path | None = None) -> None:
+                    self.value, self.path = value, path
+
+                def current(self) -> str:
+                    return self.path.read_text(encoding="utf-8").strip() if self.path else self.value
+
+                def renewed(self, refused: str, deadline: float) -> str | None:
+                    """After a 401, wait until the request's renewal deadline for a different token of an expiring binding.
+                    Return the token observed, not a boolean followed by another read of the file."""
+                    if self.path is None or not (self.path.parent / "expires").is_file():
+                        return None
+                    while (remaining := deadline - time.monotonic()) > 0:
+                        token = self.current()
+                        if token and token != refused:
+                            return token
+                        time.sleep(min(RENEWAL_POLL, remaining))
+                    return None
+
+
+            class API:
+                """A Kubernetes API server, signed in to with a bearer token."""
+
+                def __init__(self, server: str, token: str | Token, ca_file: str | None) -> None:
+                    self.server, self.token = server.rstrip("/"), token if isinstance(token, Token) else Token(token)
+                    self.context = ssl.create_default_context(cafile=ca_file) if ca_file else ssl.create_default_context()
+                    self.resources: list[Resource] | None = None
+
+                @classmethod
+                def from_binding(cls, directory: str) -> API:
+                    """The API server of a binding's directory: the files server, token and optionally ca.crt."""
+                    d = Path(directory)
+                    server = (d / "server").read_text(encoding="utf-8").strip()
+                    ca = d / "ca.crt"
+                    return cls(server, Token(path=d / "token"), str(ca) if ca.is_file() else None)
+
+                def request(self, method: str, path: str, body: Any = None, content_type: str = "application/json") -> Any:
+                    data = json.dumps(body).encode() if body is not None else None
+                    token = self.token.current()
+                    renewal_deadline: float | None = None
+                    while True:
+                        headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+                        if data is not None:
+                            headers["Content-Type"] = content_type
+                        req = urllib.request.Request(self.server + path, data=data, headers=headers, method=method)
+                        try:
+                            with urllib.request.urlopen(req, timeout=TIMEOUT, context=self.context) as answer:
+                                return json.loads(answer.read() or b"{}")
+                        except urllib.error.HTTPError as e:
+                            try:
+                                if e.code == UNAUTHORIZED:
+                                    if renewal_deadline is None:
+                                        renewal_deadline = time.monotonic() + RENEWAL_WAIT
+                                    if (fresh := self.token.renewed(token, renewal_deadline)) is not None:
+                                        # A replacement may have expired too; keep the original renewal deadline.
+                                        token = fresh
+                                        continue
+                                # the answer's message only: it names the object and the reason, never the object's data
+                                try:
+                                    reason = json.loads(e.read()).get("message", e.reason)
+                                except ValueError:
+                                    reason = str(e.reason)
+                                raise APIError(e.code, reason) from None
+                            finally:
+                                e.close()
+
+                def get(self, path: str) -> Any:
+                    return self.request("GET", path)
+
+                def find(self, path: str) -> dict[str, Any] | None:
+                    """The object at path, None when it does not exist."""
+                    try:
+                        obj: dict[str, Any] = self.get(path)
+                    except APIError as e:
+                        if e.status == NOT_FOUND:
+                            return None
+                        raise
+                    return obj
+
+                def list_objects(self, res: Resource, namespace: str = "", selector: str = "") -> list[dict[str, Any]]:
+                    """Every object of a resource, in one namespace or all, paginated, matching a label selector."""
+                    items: list[dict[str, Any]] = []
+                    token = ""
+                    while True:
+                        query = {"limit": "500"} | ({"continue": token} if token else {}) | ({"labelSelector": selector} if selector else {})
+                        page = self.get(res.path(namespace) + "?" + urlencode(query))
+                        for item in page.get("items") or []:
+                            item.setdefault("apiVersion", res.api_version)
+                            item.setdefault("kind", res.kind)
+                            items.append(item)
+                        token = (page.get("metadata") or {}).get("continue") or ""
+                        if not token:
+                            return items
+
+                def discover(self) -> list[Resource]:
+                    """The resources the API server serves, in each group's preferred version."""
+                    if self.resources is not None:
+                        return self.resources
+                    versions = [("", "v1")]
+                    versions += [(g["name"], g["preferredVersion"]["version"]) for g in self.get("/apis").get("groups") or []]
+                    found: list[Resource] = []
+                    for group, version in versions:
+                        path = f"/apis/{group}/{version}" if group else "/api/v1"
+                        try:
+                            listing = self.get(path)
+                        except APIError:
+                            continue  # an aggregated API whose server is down serves nothing
+                        for r in listing.get("resources") or []:
+                            if "/" in r["name"]:
+                                continue
+                            found.append(Resource(group, version, r["name"], r["kind"], r["namespaced"], list(r.get("categories") or [])))
+                    self.resources = found
+                    return found
+
+                def resource(self, spec: str) -> Resource:
+                    """A resource by <group>/<resource> (core/<resource> for the core group), by <group>/<Kind>, or by a bare
+                    resource or kind of the core group."""
+                    group, _, name = spec.rpartition("/")
+                    group = "" if group in {"", CORE} else group
+                    for r in self.discover():
+                        if r.group == group and name in {r.resource, r.kind}:
+                            return r
+                    raise SystemExit(f"the API server serves no resource {spec}")
+
+                def resource_of(self, api_version: str, kind: str) -> Resource:
+                    """The resource of an object's apiVersion and kind, in that version."""
+                    group, _, version = api_version.rpartition("/")
+                    for r in self.discover():
+                        if r.group == group and r.kind == kind:
+                            return Resource(group, version, r.resource, kind, r.namespaced, r.categories)
+                    raise SystemExit(f"the API server serves no kind {kind} of {api_version}")
+
+
+            def object_name(obj: dict[str, Any]) -> str:
+                """<group>/<Kind> <namespace>/<name>, the name an action's summary gives an object."""
+                group = obj.get("apiVersion", "").rpartition("/")[0] or CORE
+                meta = obj.get("metadata") or {}
+                ns = meta.get("namespace")
+                return f"{group}/{obj.get('kind', '')} " + (f"{ns}/" if ns else "") + str(meta.get("name", ""))
+
+
+            class Protection:
+                """What a diff gate protects from being pruned, deleted or recreated: kinds by <group>/<Kind> glob (core/<Kind> for
+                the core group), the kinds of resources in protected categories (the binding class), and live objects that carry
+                the restore's stamp label."""
+
+                def __init__(self, api: API, stamp: str, kinds: list[str], categories: list[str]) -> None:
+                    self.api, self.stamp, self.kinds, self.categories = api, stamp, kinds, set(categories)
+                    self.by_kind = {(r.group, r.kind): r for r in api.discover()}
+
+                def live(self, group: str, kind: str, namespace: str, name: str) -> dict[str, Any] | None:
+                    """The live object, None when it is gone or its kind is not served."""
+                    res = self.by_kind.get((group, kind))
+                    return self.api.find(res.path(namespace, name)) if res else None
+
+                def why(self, group: str, kind: str, live: dict[str, Any] | None) -> str | None:
+                    """Why an object is protected, None when it is not."""
+                    spec = f"{group or CORE}/{kind}"
+                    if any(fnmatch.fnmatchcase(spec, k) for k in self.kinds):
+                        return f"kind {spec}"
+                    res = self.by_kind.get((group, kind))
+                    if res and self.categories & set(res.categories):
+                        return "category " + ",".join(sorted(self.categories & set(res.categories)))
+                    if live and self.stamp in ((live.get("metadata") or {}).get("labels") or {}):
+                        return f"stamped {self.stamp}"
+                    return None
+
+
+            # ---- field paths ----
+
+            _STEP = re.compile(r"\[([^\]]*)\]|([^.\[\]]+)")
+
+
+            def split_path(path: str) -> list[str]:
+                """A field path's keys: dots separate them, and a key that holds dots goes in brackets, as in
+                metadata.annotations[example.org/name]; an index of a list is a number."""
+                return [m.group(1) if m.group(1) is not None else m.group(2) for m in _STEP.finditer(path)]
+
+
+            def lookup(obj: Any, path: str) -> tuple[bool, Any]:
+                """Whether the field exists, and its value."""
+                for key in split_path(path):
+                    if isinstance(obj, dict) and key in obj:
+                        obj = obj[key]
+                    elif isinstance(obj, list) and key.isdigit() and int(key) < len(obj):
+                        obj = obj[int(key)]
+                    else:
+                        return False, None
+                return True, obj
+
+
+            def as_text(value: Any) -> str:
+                """A field's value as a parameter compares it: a string as it is, anything else as JSON."""
+                return value if isinstance(value, str) else json.dumps(value, sort_keys=True)
+
+
+            def condition(obj: dict[str, Any], kind: str) -> dict[str, Any] | None:
+                """The condition of a type in status.conditions."""
+                for c in (obj.get("status") or {}).get("conditions") or []:
+                    if isinstance(c, dict) and c.get("type") == kind:
+                        return c
+                return None
+
+
+            # ---- durations and waiting ----
+
+            _DURATION = re.compile(r"(\d+(?:\.\d+)?)(ms|s|m|h)")
+            _UNITS = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
+
+
+            def duration(text: str) -> float:
+                """Seconds of a duration as Kubernetes and Go write it: 90s, 15m, 1h30m, 0s."""
+                if text in {"0", ""}:
+                    return 0.0
+                parts = _DURATION.findall(text)
+                if not parts or "".join(n + u for n, u in parts) != text:
+                    raise SystemExit(f"not a duration: {text!r} (write it as 30s, 15m or 1h30m)")
+                return sum(float(n) * _UNITS[u] for n, u in parts)
+
+
+            def wait[T](timeout: float, attempt: Callable[[], tuple[bool, T]], interval: float = 2.0) -> tuple[bool, T]:
+                """Runs attempt until it reports done or the timeout passes, at least once; returns whether it was done and its
+                last result. An API that does not answer counts as not done until the deadline."""
+                deadline = time.monotonic() + timeout
+                while True:
+                    try:
+                        done, result = attempt()
+                    except (APIError, OSError) as e:  # an API server that restarts: urllib's URLError and timeouts are OSErrors
+                        if time.monotonic() >= deadline:
+                            raise SystemExit(f"the API did not answer: {e}") from None
+                        time.sleep(min(interval, max(deadline - time.monotonic(), 0.0)))
+                        continue
+                    if done or time.monotonic() >= deadline:
+                        return done, result
+                    time.sleep(min(interval, max(deadline - time.monotonic(), 0.0)))
+
+
+            # ---- the files an action leaves ----
+
+
+            def write_json(path: Path, value: Any) -> None:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+            def write_record(value: Any) -> None:
+                """The record of what a run is about to change, for its undo."""
+                write_json(RECORD, value)
+
+
+            def read_record() -> dict[str, Any]:
+                """The record a run left for its undo."""
+                path = RECORD
+                if not path.is_file():
+                    raise SystemExit(f"no record at {path}: the run did not get as far as changing anything")
+                record: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+                return record
+
+
+            def finish(summary: dict[str, Any], *, ok: bool) -> int:
+                """Writes the summary, prints it and returns the exit code: 0 when ok."""
+                summary["ok"] = ok
+                write_json(SUMMARY, summary)
+                json.dump(summary, sys.stdout, indent=2, sort_keys=True)
+                sys.stdout.write("\n")
+                return 0 if ok else 1
+
+
+            def manifests(text: str) -> Iterator[dict[str, Any]]:
+                """The objects of a manifest in JSON: one object, an array of objects or a List."""
+                try:
+                    doc = json.loads(text)
+                except ValueError as e:
+                    raise SystemExit(f"the manifest is not JSON (write YAML as JSON): {e}") from None
+                docs = doc if isinstance(doc, list) else [doc]
+                for d in docs:
+                    if not isinstance(d, dict):
+                        raise SystemExit("every object of the manifest is a JSON object")
+                    if d.get("kind", "").endswith("List") and isinstance(d.get("items"), list):
+                        yield from manifests(json.dumps(d["items"]))
+                    elif d:
+                        yield d
+          flux.py: |
+            """The switchover actions of procedures/switchover/flux (its recipe), which read Flux's Kustomizations and their sources
+            through the Kubernetes API of the cluster Flux runs in, signed in to with a binding of the format kubernetes-api
+            (--credentials <directory>). A selection is the Kustomizations --name names, or those --selector matches, in
+            --namespace (all of the namespace when neither is given).
+
+              await-ready --credentials <dir> [selection] [--revision <commit>] --timeout <duration>
+                  waits until every selected Kustomization is Ready for its generation and not suspended, with its last applied
+                  revision holding the commit when one is given
+              diff-gate --credentials <dir> [selection] --stamp-label <key> [--protected-category <c>...]
+                        [--protected-kind <group>/<Kind>...]
+                  what releasing a held (suspended) Kustomization would do to the objects of its inventory: fails on a protected one
+                  that Flux would create anew (it is gone), recreate (spec.force), or might prune (prune is on and the source holds
+                  a revision Kustomization has not applied, or the Kustomization is being deleted), and lists the rest
+
+            Each writes its summary to /work/out/summary.json and exits 1 when what it checks or waits for did not hold."""
+
+            # a script of a runtime, not a package
+            # ruff: noqa: INP001
+
+            from __future__ import annotations
+
+            import argparse
+            import sys
+            from typing import Any
+
+            from kube import API, Protection, condition, duration, finish, wait
+
+            KUSTOMIZATIONS = "kustomize.toolkit.fluxcd.io/kustomizations"
+
+
+            def kustomizations(api: API, args: argparse.Namespace) -> list[dict[str, Any]]:
+                res = api.resource(KUSTOMIZATIONS)
+                if not args.name:
+                    return api.list_objects(res, args.namespace, args.selector)
+                found = []
+                for name in args.name:
+                    k = api.find(res.path(args.namespace, name))
+                    found.append(k or {"metadata": {"name": name, "namespace": args.namespace}, "missing": True})
+                return found
+
+
+            def key(k: dict[str, Any]) -> str:
+                return f"{k['metadata'].get('namespace', '')}/{k['metadata']['name']}"
+
+
+            # ---- await-ready ----
+
+
+            def not_ready(k: dict[str, Any], revision: str) -> str | None:
+                """Why a Kustomization is not ready, None when it is."""
+                if k.get("missing"):
+                    return "no such Kustomization"
+                if (k.get("spec") or {}).get("suspend"):
+                    return "suspended"
+                ready = condition(k, "Ready")
+                generation = k["metadata"].get("generation", 0)
+                status = k.get("status") or {}
+                if status.get("observedGeneration", 0) < generation:
+                    return f"generation {generation} not observed yet"
+                if ready is None or ready.get("status") != "True":
+                    return "not Ready" + (f": {ready.get('reason', '')} {ready.get('message', '')}".rstrip() if ready else "")
+                applied = str(status.get("lastAppliedRevision", ""))
+                if revision and revision not in applied:
+                    return f"applied {applied or 'nothing'}, not {revision}"
+                return None
+
+
+            def await_ready(api: API, args: argparse.Namespace) -> int:
+                def attempt() -> tuple[bool, dict[str, str]]:
+                    states = {key(k): not_ready(k, args.revision) or "ready" for k in kustomizations(api, args)}
+                    return bool(states) and all(s == "ready" for s in states.values()), states
+
+                done, states = wait(duration(args.timeout), attempt)
+                return finish({"action": "flux-await-ready", "kustomizations": states or {"(none)": "no Kustomization matches"}}, ok=done)
+
+
+            # ---- diff-gate ----
+
+
+            def parse_entry(entry_id: str) -> tuple[str, str, str, str]:
+                """(namespace, name, group, kind) of an inventory entry's ID, <namespace>_<name>_<group>_<kind>."""
+                ns, rest = entry_id.split("_", 1)
+                rest, kind = rest.rsplit("_", 1)
+                name, group = rest.rsplit("_", 1)
+                return ns, name, group, kind
+
+
+            def pending_revision(api: API, k: dict[str, Any]) -> str | None:
+                """The source's revision when the Kustomization has not applied it yet, None when it has."""
+                ref = (k.get("spec") or {}).get("sourceRef") or {}
+                group = (ref.get("apiVersion") or "source.toolkit.fluxcd.io/v1").rpartition("/")[0]
+                try:
+                    res = api.resource(f"{group}/{ref.get('kind', '')}")
+                except SystemExit:
+                    return None
+                source = api.find(res.path(ref.get("namespace") or k["metadata"].get("namespace", ""), ref.get("name", ""))) or {}
+                revision = str(((source.get("status") or {}).get("artifact") or {}).get("revision", ""))
+                applied = str((k.get("status") or {}).get("lastAppliedRevision", ""))
+                return revision if revision and revision != applied else None
+
+
+            def release_effect(live: dict[str, Any] | None, *, prune: bool, force: bool, deleting: bool, pending: str | None) -> str | None:
+                """What reconciling a released Kustomization would do to an object of its inventory that destroys it or makes it
+                anew, None for an apply that keeps it."""
+                if prune and deleting:
+                    return "pruned with the Kustomization being deleted"
+                if live is None:
+                    return "created anew (it is gone)"
+                if force:
+                    return "recreated where a field it cannot change differs (spec.force)"
+                if pending:
+                    return f"pruned, if revision {pending}, not applied yet, drops it"
+                return None
+
+
+            def diff_gate(api: API, args: argparse.Namespace) -> int:
+                protection = Protection(api, args.stamp_label, args.protected_kind, args.protected_category)
+                blocked: dict[str, dict[str, str]] = {}
+                differences: dict[str, dict[str, str]] = {}
+                for k in kustomizations(api, args):
+                    if k.get("missing"):
+                        blocked[key(k)] = {"(Kustomization)": "no such Kustomization"}
+                        continue
+                    spec = k.get("spec") or {}
+                    prune, force = bool(spec.get("prune")), bool(spec.get("force"))
+                    deleting = bool(k["metadata"].get("deletionTimestamp"))
+                    pending = pending_revision(api, k) if prune else None
+                    for entry in ((k.get("status") or {}).get("inventory") or {}).get("entries") or []:
+                        ns, name, group, kind = parse_entry(entry["id"])
+                        live = protection.live(group, kind, ns, name)
+                        what = release_effect(live, prune=prune, force=force, deleting=deleting, pending=pending)
+                        label = f"{group or 'core'}/{kind} " + (f"{ns}/" if ns else "") + name
+                        reason = protection.why(group, kind, live) if what else None
+                        if what and reason:
+                            blocked.setdefault(key(k), {})[label] = f"would be {what}, protected by {reason}"
+                        elif what:
+                            differences.setdefault(key(k), {})[label] = f"would be {what}"
+                    if pending:
+                        differences.setdefault(key(k), {})["(source)"] = f"revision {pending} is not applied yet"
+                return finish({"action": "flux-diff-gate", "blocked": blocked, "differences": differences}, ok=not blocked)
+
+
+            def command_line() -> argparse.ArgumentParser:
+                parser = argparse.ArgumentParser(prog="flux.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+                commands = parser.add_subparsers(dest="command", required=True)
+                ready, gate = commands.add_parser("await-ready"), commands.add_parser("diff-gate")
+                for c in (ready, gate):
+                    c.add_argument("--credentials", required=True)
+                    c.add_argument("--namespace", default="flux-system")
+                    c.add_argument("--name", nargs="*", action="extend", default=[])
+                    c.add_argument("--selector", default="")
+                ready.add_argument("--revision", default="")
+                ready.add_argument("--timeout", default="10m")
+                gate.add_argument("--stamp-label", required=True)
+                gate.add_argument("--protected-category", nargs="*", action="extend", default=[])
+                gate.add_argument("--protected-kind", nargs="*", action="extend", default=[])
+                return parser
+
+
+            def main(argv: list[str]) -> int:
+                args = command_line().parse_args(argv)
+                api = API.from_binding(args.credentials)
+                return await_ready(api, args) if args.command == "await-ready" else diff_gate(api, args)
+
+
+            if __name__ == "__main__":
+                sys.exit(main(sys.argv[1:]))

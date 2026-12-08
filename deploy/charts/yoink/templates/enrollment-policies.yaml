@@ -1,5 +1,5 @@
 {{- $tierKey := dict "key" (required "procedureCatalog.tierAnnotation" .Values.procedureCatalog.tierAnnotation) }}
-{{- range $name, $spec := .Values.procedureCatalog.enrollmentPolicies }}
+{{- range $name, $spec := (include "yoink.procedureCatalog" . | fromJson).enrollmentPolicies }}
 ---
 apiVersion: backup.yoink-backup.org/v1alpha2
 kind: BackupEnrollmentPolicy

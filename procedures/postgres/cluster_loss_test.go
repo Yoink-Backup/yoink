@@ -1,4 +1,6 @@
-package replay_test
+package postgres_test
+
+// The PostgreSQL cluster-loss drill against a local kind lab (YOINK_KIND_LAB=1).
 
 import (
 	"crypto/rand"
@@ -23,6 +25,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
 	"github.com/Yoink-Backup/yoink/internal/store"
+	"github.com/Yoink-Backup/yoink/procedures/internal/recipe"
 )
 
 func drillCommand(t *testing.T, dir, program string, args ...string) string {
@@ -40,22 +43,22 @@ func TestPostgresClusterLoss(t *testing.T) {
 	if os.Getenv("YOINK_KIND_LAB") != "1" {
 		t.Skip("set YOINK_KIND_LAB=1 and YOINK_PROCEDURE_IMAGES=1 for the local cluster-loss drill")
 	}
-	l := newLab(t)
-	kit := l.dir
-	decl := rendered(t, "../../procedures/postgres/values.yaml")
-	declFile := writeDeclarations(t, kit, decl)
-	image := postgresImage(t, decl)
-	provider := filepath.Base(l.engine.Program)
-	if l.engine.Podman {
+	l := replaytest.NewLab(t)
+	kit := l.Dir
+	decl := recipe.Objects(t, "postgres")
+	declFile := replaytest.WriteDeclarations(t, kit, decl)
+	image := recipe.Image(t, decl, "postgres-17-server")
+	provider := filepath.Base(l.Engine.Program)
+	if l.Engine.Podman {
 		provider = "podman"
 	}
 	source, deleteCluster := startDrillSource(l, image, provider)
 	ds := repository.DataSet{Cluster: "region-a-cluster", Namespace: "shop", Name: "orders"}
-	catalog := frozenCatalog(t, decl, ds.Name, "postgres-logical-v2", nil)
+	catalog := replaytest.Catalog(t, decl, "region-a-cluster", "shop", ds.Name, "postgres-logical-v2", nil)
 	captureDir := t.TempDir()
 	captured, err := replay.Capture(t.Context(), replay.CaptureOptions{
-		Catalog: catalog, Current: declarations(t, decl), Parent: captureDir,
-		Worker: l.worker, Engine: l.engine, Network: l.network, Out: testWriter{t}, Err: testWriter{t},
+		Catalog: catalog, Current: replaytest.Declarations(t, decl), Parent: captureDir,
+		Worker: l.Worker, Engine: l.Engine, Network: l.Network, Out: replaytest.Writer{T: t}, Err: replaytest.Writer{T: t},
 		Bindings: map[string]map[string]string{"sourceReader": source},
 	})
 	if err != nil {
@@ -79,11 +82,11 @@ func TestPostgresClusterLoss(t *testing.T) {
 	}
 	t.Setenv("KUBECONFIG", filepath.Join(kit, "no-cluster"))
 	targetPassword := rand.Text()
-	target := l.postgres(image, targetPassword)
-	l.sql(target, "postgres", "CREATE DATABASE restored")
-	binding := writeKeys(t, kit, "target.env", map[string]string{"host": target, "port": "5432", "dbname": "restored", "username": "postgres", "password": targetPassword, "sslmode": "disable"})
+	target := recipe.Postgres(l, image, targetPassword)
+	recipe.SQL(l, target, "postgres", "CREATE DATABASE restored")
+	binding := replaytest.WriteKeys(t, kit, "target.env", map[string]string{"host": target, "port": "5432", "dbname": "restored", "username": "postgres", "password": targetPassword, "sslmode": "disable"})
 	if os.Getenv("YOINK_DRILL_HANDOFF") == "1" {
-		writeKeys(t, kit, "lab.env", map[string]string{"AWS_ACCESS_KEY_ID": "restore", "AWS_SECRET_ACCESS_KEY": restoreKey, "ENDPOINT": endpoint, "ENGINE": provider, "NETWORK": l.network, "TARGET": target})
+		replaytest.WriteKeys(t, kit, "lab.env", map[string]string{"AWS_ACCESS_KEY_ID": "restore", "AWS_SECRET_ACCESS_KEY": restoreKey, "ENDPOINT": endpoint, "ENGINE": provider, "NETWORK": l.Network, "TARGET": target})
 		t.Logf("Cluster and primary lost. Follow docs/quickstart.md#postgresql-cluster-loss-drill with KIT=%s", kit)
 		deadline := time.Now().Add(20 * time.Minute)
 		for {
@@ -104,14 +107,14 @@ func TestPostgresClusterLoss(t *testing.T) {
 		t.Setenv("SSL_CERT_FILE", filepath.Join(kit, "store-ca.pem"))
 		t.Setenv("AWS_ACCESS_KEY_ID", "restore")
 		t.Setenv("AWS_SECRET_ACCESS_KEY", restoreKey)
-		drillCommand(t, work, l.worker, "--offline", "restore", "shop/orders", "--bucket", "region-b/b-r30", "--object-bucket", "region-b/b-r60", "--s3-path-style", "--region-endpoint", "region-b="+endpoint, "--identity", identity, "--to", work)
+		drillCommand(t, work, l.Worker, "--offline", "restore", "shop/orders", "--bucket", "region-b/b-r30", "--object-bucket", "region-b/b-r60", "--s3-path-style", "--region-endpoint", "region-b="+endpoint, "--identity", identity, "--to", work)
 		points, err := filepath.Glob(filepath.Join(work, "*.tar"))
 		if err != nil || len(points) != 1 {
 			t.Fatalf("recovered point: %v, %v", points, err)
 		}
-		drillCommand(t, work, l.worker, "--offline", "replay", points[0], "--in", ".", "--catalog", declFile, "--worker", l.worker, "--engine", provider, "--network", l.network, "--bind", "targetWriter="+binding, "--bind", "targetReader="+binding, "--value", "database=restored")
+		drillCommand(t, work, l.Worker, "--offline", "replay", points[0], "--in", ".", "--catalog", declFile, "--worker", l.Worker, "--engine", provider, "--network", l.Network, "--bind", "targetWriter="+binding, "--bind", "targetReader="+binding, "--value", "database=restored")
 	}
-	got := l.sql(target, "restored", "SELECT id, cents FROM orders ORDER BY id")
+	got := recipe.SQL(l, target, "restored", "SELECT id, cents FROM orders ORDER BY id")
 	if got != "1|125\n2|375" {
 		t.Fatalf("recovered ledger rows: %q", got)
 	}
@@ -120,13 +123,13 @@ func TestPostgresClusterLoss(t *testing.T) {
 
 // startDrillSource runs PostgreSQL in a uniquely named kind cluster. Only its node
 // joins the capture network so the procedure can read the pod through its Service.
-func startDrillSource(l *lab, image, provider string) (map[string]string, func()) {
-	t, kit := l.t, l.dir
+func startDrillSource(l *replaytest.Lab, image, provider string) (map[string]string, func()) {
+	t, kit := l.T, l.Dir
 	t.Helper()
 	cluster := "yoink-loss-" + strings.ToLower(rand.Text()[:10])
 	t.Setenv("KUBECONFIG", filepath.Join(t.TempDir(), "kubeconfig"))
 	t.Setenv("KIND_EXPERIMENTAL_PROVIDER", provider)
-	node := strings.TrimSpace(string(mustRead(t, "../../tests/lab/kind-node.txt")))
+	node := strings.TrimSpace(string(recipe.Read(t, "../../tests/lab/kind-node.txt")))
 	mirror := os.Getenv("DOCKER_HUB_MIRROR")
 	if mirror == "" {
 		mirror = "docker.io"
@@ -153,7 +156,7 @@ func startDrillSource(l *lab, image, provider string) (map[string]string, func()
 	kube("expose", "pod", "orders", "--port=5432", "--type=NodePort")
 	port := kube("get", "svc", "orders", "-o", "jsonpath={.spec.ports[0].nodePort}")
 	host := cluster + "-control-plane"
-	l.engineDo("network", "connect", l.network, host)
+	l.Do("network", "connect", l.Network, host)
 
 	return map[string]string{"host": host, "port": port, "dbname": "orders", "username": "postgres", "password": password, "sslmode": "disable"}, func() {
 		drillCommand(t, kit, "kind", "delete", "cluster", "--name", cluster)
@@ -195,7 +198,7 @@ func copyDrillPoint(t *testing.T, kit string, ds repository.DataSet, catalog []b
 	}
 	secondary := httptest.NewTLSServer(sites["region-b"].Config.Handler)
 	t.Cleanup(secondary.Close)
-	writeFile(t, kit, "store-ca.pem", string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: secondary.Certificate().Raw})))
+	replaytest.WriteFile(t, kit, "store-ca.pem", string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: secondary.Certificate().Raw})))
 
 	return secondary.URL, sites["region-b"].Secrets["restore"], run, primary.Close
 }

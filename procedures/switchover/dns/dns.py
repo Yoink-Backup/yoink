@@ -1,4 +1,4 @@
-"""The switchover actions of procedures/switchover/dns (manifests.yaml): DNS over UDP and TCP from the standard library, so
+"""The switchover actions of procedures/switchover/dns (its recipe): DNS over UDP and TCP from the standard library, so
 that they run in the upstream Python image of the other actions.
 
   await --name <name> --type A|AAAA|CNAME|TXT --expect <value>... --resolver <address>[:<port>]... --timeout <duration>

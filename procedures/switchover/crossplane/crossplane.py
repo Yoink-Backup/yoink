@@ -1,4 +1,4 @@
-"""The switchover actions of procedures/switchover/crossplane (manifests.yaml), which read crossplane.io's managed
+"""The switchover actions of procedures/switchover/crossplane (its recipe), which read crossplane.io's managed
 resources, composites and claims through the Kubernetes API of their cluster, signed in to with a binding of the format
 kubernetes-api (--credentials <directory>). A selection is every object of the resources in the categories --category
 names (managed by default), or of the resources --resource names, in --namespace (all when empty) that matches

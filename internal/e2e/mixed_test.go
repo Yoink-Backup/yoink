@@ -11,14 +11,11 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"filippo.io/age"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"sigs.k8s.io/yaml"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
 	"github.com/Yoink-Backup/yoink/internal/azblob"
@@ -35,42 +32,13 @@ import (
 
 var classes = []string{"points", "objects", "records"}
 
-// versityGW starts the shipped recovery service's object store, the image and settings procedures/object-sets declares,
-// with a bucket per class, and returns the S3 stores of those buckets.
+// versityGW starts versitygw's POSIX gateway with a bucket per class, and returns the S3 stores of those buckets.
 func versityGW(t *testing.T) map[string]store.Store {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "procedures", "object-sets", "values.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var values struct {
-		ProcedureCatalog struct {
-			SharedRuntimes map[string]struct {
-				Image struct {
-					Digest  string `json:"digest"`
-					Sources []struct {
-						Registry string `json:"registry"`
-					} `json:"sources"`
-				} `json:"image"`
-			} `json:"sharedRuntimes"`
-			SharedRecoveryServices map[string]struct {
-				Env map[string]string `json:"env"`
-			} `json:"sharedRecoveryServices"`
-		} `json:"procedureCatalog"`
-	}
-	if err := yaml.Unmarshal(raw, &values); err != nil {
-		t.Fatal(err)
-	}
-	image := values.ProcedureCatalog.SharedRuntimes["object-store-server"].Image
-	env := map[string]string{}
-	for k, v := range values.ProcedureCatalog.SharedRecoveryServices["private-s3"].Env {
-		env[k] = v
-	}
-	env["ROOT_ACCESS_KEY"], env["ROOT_SECRET_KEY"] = "capture-access", "capture-secret"
-	base := storetest.Start(t, storetest.Emulator{Image: image.Sources[0].Registry + "@" + image.Digest, Port: "7070", Env: env,
-		Tmpfs: []string{values.ProcedureCatalog.SharedRecoveryServices["private-s3"].Env["VGW_BACKEND_ARG"]}})
-	storetest.WaitReady(t, http.DefaultClient, base+env["VGW_HEALTH"])
-	c := s3.New(env["VGW_REGION"], func(bucket string) string { return base + "/" + bucket }, store.Credentials{AccessKey: "capture-access", SecretKey: "capture-secret"})
+	emulator := storetest.VersityGWEmulator("local", "capture-access", "capture-secret")
+	base := storetest.Start(t, emulator)
+	storetest.WaitReady(t, http.DefaultClient, base+emulator.Env["VGW_HEALTH"])
+	c := s3.New(emulator.Env["VGW_REGION"], func(bucket string) string { return base + "/" + bucket }, store.Credentials{AccessKey: "capture-access", SecretKey: "capture-secret"})
 	out := map[string]store.Store{}
 	for _, class := range classes {
 		if err := c.CreateBucket(context.Background(), "s3-"+class); err != nil {

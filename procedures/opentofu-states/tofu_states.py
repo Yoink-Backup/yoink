@@ -1,5 +1,5 @@
-"""The steps of the procedure opentofu-states (values.yaml): a GitLab project's OpenTofu states, backed up and restored
-into the schema of OpenTofu's pg backend in an isolated PostgreSQL target.
+"""The steps of the procedure opentofu-states (the recipe deploy/charts/yoink/recipes/opentofu-states.yaml): a GitLab
+project's OpenTofu states, backed up and restored into the schema of OpenTofu's pg backend in an isolated PostgreSQL target.
 
   capture --url <GitLab> --project <path> [--exclude <expression>]
       writes the archive of the project's states to standard output: each state's latest version as GitLab lists it,

@@ -1,4 +1,4 @@
-"""The switchover actions of procedures/switchover/argo-cd (manifests.yaml), which read Argo CD's Applications and register
+"""The switchover actions of procedures/switchover/argo-cd (its recipe), which read Argo CD's Applications and register
 clusters with it through the Kubernetes API of the cluster Argo CD runs in, signed in to with a binding of the format
 kubernetes-api (--credentials <directory>).
 
@@ -6,8 +6,8 @@ kubernetes-api (--credentials <directory>).
                [--health <status>] [--fail-on pendingPrune|outOfSync...] [--except-namespace <ns>...] --timeout <duration>
       waits until every named or selected Application is synced (at the revision, when one is given), has the health
       and runs no operation; with --fail-on pendingPrune it fails at once when an Application would prune a resource,
-      with --fail-on outOfSync when an Application reports OutOfSync while no sync of it runs (a precheck after a restore
-      waits for no drift; a rollout in progress is waited for);
+      with --fail-on outOfSync when an Application reports OutOfSync while no sync of it runs or is requested (a
+      precheck after a restore waits for no drift; a rollout in progress is waited for);
       the Applications of an excepted destination namespace (held for a data restore) are not awaited
   diff-gate --credentials <dir> --namespace <ns> [--application <name>...] [--selector <s>] --stamp-label <key>
             [--protected-category <c>...] [--protected-kind <group>/<Kind>...]

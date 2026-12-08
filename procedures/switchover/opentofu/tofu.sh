@@ -1,5 +1,5 @@
 #!/bin/sh
-# The switchover actions of procedures/switchover/opentofu (manifests.yaml), in the OpenTofu project's image, which has
+# The switchover actions of procedures/switchover/opentofu (its recipe), in the OpenTofu project's image, which has
 # no interpreter but its BusyBox shell: plan an OpenTofu configuration to a file, and apply exactly that file.
 #
 #   tofu.sh plan|destroy-plan <module> <allow-destroy> [<name>=<value>...]

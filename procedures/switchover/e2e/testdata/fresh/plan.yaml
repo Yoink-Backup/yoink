@@ -12,7 +12,6 @@ spec:
   source:
     cluster: source
     apiBinding: sourceApi
-    clusterState: {dataSet: yoink/cluster-state}
   target:
     cluster: target
     apiBinding: targetApi
@@ -24,6 +23,9 @@ spec:
     - {name: dnsKey, formatRef: dns-tsig}
     - {name: configRepository, formatRef: git-https}
   objects:
+    dataSet: yoink/cluster-state
+    parameters: {policy: policy, mode: mode, unmatched: unmatched, run: run}
+    check: {action: classify, report: classify.json}
     policy:
       - /procedure/policy-base.json
       - /procedure/policy-kubernetes.json
