@@ -170,3 +170,58 @@ def test_dns_await_compares_every_resolvers_answer(resolver: str, tmp_path: Path
         == 1
     )
     assert json.loads((tmp_path / "summary.json").read_text())["answers"] == {resolver: "NXDOMAIN"}
+
+
+class Primary:
+    """A primary in memory for dns-alias: current answers its record set, update applies it unless refused is set."""
+
+    def __init__(self, held: list[str]) -> None:
+        self.held, self.refused = held, False
+
+    def current(self, _server: str, _name: str, _rtype: int) -> tuple[list[str], int]:
+        return list(self.held), 300 if self.held else 0
+
+    def update(self, _server: str, _key: Any, _rs: Any, before: list[str], after: list[str]) -> None:
+        if self.refused or before != self.held:
+            raise dns.DNSError("the primary refused the update")
+        self.held = list(after)
+
+
+@pytest.fixture
+def primary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Primary:
+    p = Primary(["source.example.test."])
+    monkeypatch.setattr(dns, "RECORD", tmp_path / "record.json")
+    monkeypatch.setattr(dns, "SUMMARY", tmp_path / "out/summary.json")
+    monkeypatch.setattr(dns, "current", p.current)
+    monkeypatch.setattr(dns, "update", p.update)
+    monkeypatch.setattr(dns.Key, "read", staticmethod(lambda _: KEY))
+    return p
+
+
+def alias(mode: str, value: str = "") -> int:
+    args = ["alias", mode, "--server", "primary", "--zone", "example.test", "--name", "www.example.test", "--key", "k"]
+    code: int = dns.main(args + (["--value", value] if value else []))
+    return code
+
+
+def test_a_repeated_alias_keeps_the_first_record(primary: Primary) -> None:
+    """A run repeated with another value, also after a run whose update failed, keeps the first run's record: the undo
+    puts back the record set before the first run."""
+    assert alias("run", "first.example.test") == 0
+    primary.refused = True
+    with pytest.raises(SystemExit, match="refused"):
+        alias("run", "second.example.test")
+    primary.refused = False
+    assert alias("run", "second.example.test") == 0
+    assert alias("run", "third.example.test") == 0
+    assert alias("undo") == 0
+    assert primary.held == ["source.example.test."]
+
+
+def test_an_alias_run_after_an_undo_records_anew(primary: Primary) -> None:
+    assert alias("run", "first.example.test") == 0
+    assert alias("undo") == 0
+    primary.held = ["other.example.test."]
+    assert alias("run", "first.example.test") == 0
+    assert alias("undo") == 0
+    assert primary.held == ["other.example.test."]

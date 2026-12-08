@@ -493,3 +493,26 @@ def test_a_run_after_an_undo_records_anew(api: FakeAPI, target: Path) -> None:
     secret = api.store.get("", "secrets", "argocd", "cluster-target")
     assert secret is not None
     assert secret["data"] == {"name": "bmV3"}
+
+
+def test_a_partly_failed_repeated_registration_keeps_the_first_record(
+    api: FakeAPI, target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A repeated run whose write of the Secret fails leaves the first run's Secret: a later run still keeps the first
+    run's record, and the undo deletes the Secret."""
+    assert register(api, target, "run") == 0
+    (target / "token").write_text("renewed-token\n")
+    request = kube.API.request
+
+    def refusing(self: Any, method: str, path: str, *args: Any, **kwargs: Any) -> Any:
+        if method == "PUT":
+            raise kube.APIError(500, "the API server failed")
+        return request(self, method, path, *args, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(kube.API, "request", refusing)
+        with pytest.raises(kube.APIError):
+            register(api, target, "run")
+    assert register(api, target, "run") == 0
+    assert register(api, target, "undo") == 0
+    assert api.store.get("", "secrets", "argocd", "cluster-target") is None

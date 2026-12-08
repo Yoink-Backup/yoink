@@ -112,7 +112,7 @@ def test_the_change_is_committed_once_recorded_first_and_waited_for(
         "branch": "main",
         "path": "apps/web.yaml",
         "before": "replicas: 1\n",
-        "after": "replicas: 3\n",
+        "writes": ["replicas: 3\n"],
     }
     assert run(env, "check", *TEMPLATE) == 1
     report(env[0], origin)
@@ -147,7 +147,7 @@ def test_the_undo_puts_the_content_back_unless_it_changed_since(env: tuple[FakeA
     assert run(env, "run", *TEMPLATE) == 1
     assert run(env, "run", "--template", "replicas: 9\n") == 1
     (tmp_path / "record.json").write_text(
-        json.dumps({"branch": "main", "path": "apps/web.yaml", "before": "replicas: 1\n", "after": "replicas: 3\n"})
+        json.dumps({"branch": "main", "path": "apps/web.yaml", "before": "replicas: 1\n", "writes": ["replicas: 3\n"]})
     )
     assert run(env, "undo", "--wait-resource", "") == 1
     assert "changed since the run" in summary(tmp_path)["refused"]
@@ -495,5 +495,25 @@ def test_a_repeated_run_with_other_content_keeps_the_first_record(env: tuple[Fak
     assert run(env, "run", *TEMPLATE) == 1
     assert run(env, "run", "--template", "replicas: 9\n") == 1
     assert git(origin, "show", "main:apps/web.yaml") == "replicas: 9"
+    assert run(env, "undo", "--wait-resource", "") == 0
+    assert git(origin, "show", "main:apps/web.yaml") == "replicas: 1"
+
+
+def test_a_partly_failed_repeated_run_keeps_the_first_record(
+    env: tuple[FakeAPI, Path], origin: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A repeated run with other content that fails before the branch holds it leaves the first run's change: a later
+    run still keeps the first run's record, and the undo puts back what was there before the first run."""
+    assert run(env, "run", *TEMPLATE) == 1
+
+    def failing(*_: Any) -> Any:
+        raise SystemExit("the push failed")
+
+    with monkeypatch.context() as m:
+        m.setattr(gc, "change", failing)
+        with pytest.raises(SystemExit, match="push failed"):
+            run(env, "run", "--template", "replicas: 9\n")
+    assert git(origin, "show", "main:apps/web.yaml") == "replicas: 3"
+    assert run(env, "run", "--template", "replicas: 9\n") == 1
     assert run(env, "undo", "--wait-resource", "") == 0
     assert git(origin, "show", "main:apps/web.yaml") == "replicas: 1"

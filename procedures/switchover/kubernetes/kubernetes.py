@@ -41,7 +41,6 @@ from kube import (
     NOT_FOUND,
     APIError,
     as_text,
-    before_of,
     condition,
     duration,
     finish,
@@ -49,6 +48,7 @@ from kube import (
     manifests,
     object_name,
     read_record,
+    record_entry,
     recorded,
     wait,
     write_record,
@@ -237,10 +237,13 @@ def apply_run(api: API, args: argparse.Namespace) -> int:
     paths = {path for _, _, path, _ in found}
 
     def entry(obj: dict[str, Any], path: str, live: dict[str, Any] | None) -> dict[str, Any]:
-        first = earlier.get(path)
-        wrote = first is not None and live is not None and "applied" in first and contains(live, first["applied"])
-        before = before_of(first, cleaned(live) if live else None, lambda _: wrote)
-        return {"apiVersion": obj["apiVersion"], "kind": obj["kind"], "path": path, "before": before, "applied": obj}
+        kept = record_entry(
+            earlier.get(path),
+            cleaned(live) if live else None,
+            obj,
+            lambda _, applied: live is not None and contains(live, applied),
+        )
+        return {"apiVersion": obj["apiVersion"], "kind": obj["kind"], "path": path} | kept
 
     record = {
         "fieldManager": args.field_manager,

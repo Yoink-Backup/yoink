@@ -422,13 +422,16 @@ procedureCatalog:
                 return record
 
 
-            def before_of(earlier: dict[str, Any] | None, now: Any, wrote: Callable[[Any], bool]) -> Any:
-                """What a run records as a target's state before it: an earlier run's record of the target (earlier, with its
-                "before") while the target still holds what that run wrote, so that a repeated run never records its own change as
-                what was there before and the undo puts back the state before the first run; else the target's state now."""
-                if earlier is not None and wrote(now):
-                    return earlier["before"]
-                return now
+            def record_entry(earlier: dict[str, Any] | None, now: Any, write: Any, holds: Callable[[Any, Any], bool]) -> dict[str, Any]:
+                """What a run records of a target it is about to write: its state before ("before") and every write the runs
+                recorded since ("writes"). An earlier run's entry (earlier) stays, with this write added, while the target holds
+                any of its writes (holds(now, write)): a repeated run never records as the state before its own earlier change,
+                nor one a run that failed partway left, and the undo puts back the state before the first run. Otherwise (after an
+                undo, or a change by someone else) the target's state now is its before."""
+                writes = list((earlier or {}).get("writes") or [])
+                if earlier is not None and any(holds(now, w) for w in writes):
+                    return {"before": earlier["before"], "writes": writes if write in writes else [*writes, write]}
+                return {"before": now, "writes": [write]}
 
 
             def finish(summary: dict[str, Any], *, ok: bool) -> int:
@@ -508,7 +511,7 @@ procedureCatalog:
             from typing import TYPE_CHECKING, Any
             from urllib.parse import quote, urlencode, urlparse
 
-            from kube import API, before_of, duration, finish, lookup, read_record, recorded, wait, write_record
+            from kube import API, duration, finish, lookup, read_record, record_entry, recorded, wait, write_record
 
             if TYPE_CHECKING:
                 from collections.abc import Callable
@@ -851,14 +854,14 @@ procedureCatalog:
                         earlier = recorded()
                         if earlier is None or (earlier.get("branch"), earlier.get("path")) != (args.branch, args.path):
                             earlier = None
-                        before = before_of(earlier, before, lambda now: now == (earlier or {}).get("after"))
-                        write_record({"branch": args.branch, "path": args.path, "before": before, "after": content})
+                        entry = record_entry(earlier, before, content, lambda now, written: now == written)
+                        write_record({"branch": args.branch, "path": args.path} | entry)
                     ok, summary = change(api, args, content, deadline)
                     return finish({"action": "git-commit-and-wait"} | summary, ok=ok)
                 record = read_record()
                 repo = Repository(args.repository, record["branch"])
                 now = repo.content(repo.fetch(record["branch"]), record["path"])
-                if now not in {record["after"], record["before"]}:
+                if now not in [*record["writes"], record["before"]]:
                     summary = {"action": "git-commit-and-wait", "refused": f"{record['path']} changed since the run; put it back by hand"}
                     return finish(summary, ok=False)
                 message = args.message or f"Switchover: change {record['path']}"

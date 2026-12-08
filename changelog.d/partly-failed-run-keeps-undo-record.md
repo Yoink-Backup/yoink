@@ -1,0 +1,1 @@
+- A switchover action's undo record keeps every value its repeated runs wrote, so a run that follows one that failed partway still keeps the state before the first run, and `dns-alias` now keeps it across repeated runs too (#518).
