@@ -7,11 +7,13 @@ compliance locks, the chart, one tier, a PostgreSQL database enrolled by annotat
 isolated target. It takes about 20 minutes. Use it to learn how the parts fit before you plan a real installation
 against the [hosting contract](hosting-contract.md).
 
+![The lab: a kind cluster backs up to an S3-compatible server outside it, and the workstation restores from there once the cluster is gone](figures/quickstart-lab.svg)
+
 You need:
 
 - `kind`, `kubectl`, `helm`, a container runtime and `age-keygen` of the [age](https://age-encryption.org) tool;
 - a clone of the repository, whose `procedures/` and `examples/` the commands below name, at the commit you install;
-- the `yoink` program of the same snapshot build on your notebook: the binaries of every platform are the artifact of
+- the `yoink` program of the same snapshot build on your workstation: the binaries of every platform are the artifact of
   its workflow run, and the image `ghcr.io/yoink-backup/yoink:main-<short commit>` holds the linux/amd64 one at `/yoink`
   ([releasing](releasing.md)).
 
@@ -65,8 +67,8 @@ kubectl -n yoink-system create secret generic yoink-archive-seed --from-literal=
 ```
 
 !!! note
-    The server's certificate must be one the components and your notebook trust. Issue it from a lab CA that the
-    images trust, or use a server name with a public certificate, and add the CA to your notebook's trust store for the
+    The server's certificate must be one the components and your workstation trust. Issue it from a lab CA that the
+    images trust, or use a server name with a public certificate, and add the CA to your workstation's trust store for the
     offline restore.
 
 ## Make the escrow key
@@ -156,16 +158,19 @@ It uses a fresh kubeconfig, a randomly named kind cluster and two local S3 test 
 kind and procedure images. No installed Yoink release, cloud credentials or paid services are needed.
 
 ```shell
-YOINK_KIND_LAB=1 YOINK_PROCEDURE_IMAGES=1 YOINK_ENGINE=podman go test -count=1 -timeout=30m -v -run '^TestPostgresClusterLoss$' ./internal/replay
+YOINK_KIND_LAB=1 YOINK_PROCEDURE_IMAGES=1 YOINK_ENGINE=podman go test -count=1 -timeout=30m -v -run '^TestPostgresClusterLoss$' ./procedures/postgres
 ```
 
-The source is a real PostgreSQL pod. The harness runs the shipped logical capture procedure, seals its point, and
-uses the copier to copy it to the second server. It then stops the primary server, deletes the cluster and removes
-the plaintext capture. From a clean directory, the checkout's binary restores from the secondary over TLS using a
-read-only credential and the escrowed key. It replays into a new PostgreSQL server. The final query must return
-the two committed orders and exclude the rolled-back order. The test prints the point ID and elapsed time from loss
-to that query and cleans up its temporary resources. This exercises the recovery data path. Chart installation,
-controller scheduling and cloud retention enforcement are covered separately.
+The test exercises the recovery data path; chart installation, controller scheduling and cloud retention enforcement
+are covered separately. It:
+
+1. runs the shipped logical capture procedure against a real PostgreSQL pod and seals its point;
+2. copies the point to the second server with the copier;
+3. stops the primary server, deletes the cluster and removes the plaintext capture;
+4. restores from the secondary in a clean directory, over TLS, with a read-only credential and the escrowed key;
+5. replays into a new PostgreSQL server and queries it: the two committed orders must be there, the rolled-back one
+   not;
+6. prints the point ID and the time from loss to that query, and cleans up.
 
 ### Hand the recovery to another operator
 

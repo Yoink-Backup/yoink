@@ -2,10 +2,17 @@
 
 ## Overview
 
-A hosting gives each of the platform's identities its own key and grants it only these actions on its buckets (S3
-action names; [store backends](store-backends.md) maps them to Azure's). No key may delete a backup or change its retention: no `DeleteObject`, `DeleteObjectVersion`,
-`PutObjectRetention` or `PutBucketPolicy` on a repository, whose locks keep every object. Every identity that reads a
-repository reads stored versions too, since the objects repository's parts are read by their version ID.
+A hosting gives each of the platform's identities its own key and grants it only the actions below on its buckets.
+The names are S3 actions; [store backends](store-backends.md#keys-of-each-driver) maps them to Azure's and Google
+Cloud Storage's.
+
+![The broker and the copier write the repositories, three identities only read them, and the archive API alone reaches the log bucket](../figures/reference-storage-permissions.svg)
+
+!!! warning
+    No key may delete a backup or change its retention: no `DeleteObject`, `DeleteObjectVersion`,
+    `PutObjectRetention` or `PutBucketPolicy` on a repository, whose locks keep every object.
+
+## Actions per identity
 
 | Identity | Buckets | Actions |
 | --- | --- | --- |
@@ -17,7 +24,12 @@ repository reads stored versions too, since the objects repository's parts are r
 | The restore identity (`--offline restore`) | every repository, in each region | `GetObject`, `GetObjectVersion`, `ListBucket` |
 | The archive API (`yoink api`'s StepLogs) | the cluster's log bucket only, on any driver (Azure `blobs/read`, `blobs/write`, `blobs/delete`; Google Cloud Storage `storage.objects.create`, `get`, `list`, `delete`) | `PutObject`, `GetObject`, `ListBucket`, `DeleteObject` |
 
-The broker's presigned requests act with the broker's key, so a seal's upload and a fetch's read of an object part
-need the broker's actions above: a fetch without `GetObjectVersion` on the objects repository fails
-with `object storage answered 403`. A capture step's own binding (a procedure's source) is the data set's and
-is granted by its store, not by the platform.
+## What the table implies
+
+- **Readers read versions.** Every identity that reads a repository needs `GetObjectVersion` too, since the objects
+  repository's parts are read by their version ID.
+- **Grants act with the broker's key.** A seal's upload and a fetch's read go through the broker's presigned requests,
+  so they need the broker's actions above. A fetch without `GetObjectVersion` on the objects repository fails with
+  `object storage answered 403`.
+- **A procedure's source is not the platform's.** A capture step's own binding is the data set's and is granted by its
+  store, not by the platform.

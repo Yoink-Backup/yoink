@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 330" role="img" aria-labelledby="t d" font-family="-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
+  <title id="t">The life of an external point's copy</title>
+  <desc id="d">A Restore of an external point lists the points again, makes a copy at the points' maker, passes the gate when the copy is private or restricted, and verifies the copy. A drill then releases the copy, also after a failure or a stop. A restore beside the store keeps a private copy; a copy that is not private is closed, and released when the close does not show it private. A copy the restore steps did not report is looked for by its name in the listing.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1D45C4"/></marker>
+  </defs>
+  <rect width="880" height="330" rx="12" fill="#FAF6EC" stroke="#DDD4C2"/>
+  <rect x="176" y="34" width="688" height="244" rx="10" fill="none" stroke="#8A5700" stroke-dasharray="5 4"/>
+  <text x="188" y="26" font-size="12" font-weight="700" fill="#8A5700">A COPY EXISTS AT THE POINTS' MAKER</text>
+  <g fill="#FFFFFF" stroke="#DDD4C2">
+    <rect x="16" y="56" width="130" height="66" rx="8"/>
+    <rect x="192" y="56" width="130" height="66" rx="8"/>
+    <rect x="362" y="56" width="140" height="66" rx="8"/>
+    <rect x="542" y="56" width="130" height="66" rx="8"/>
+    <rect x="192" y="196" width="130" height="66" rx="8"/>
+    <rect x="362" y="196" width="140" height="66" rx="8"/>
+    <rect x="542" y="196" width="130" height="66" rx="8"/>
+  </g>
+  <g fill="#1D45C4" stroke="#1D45C4">
+    <rect x="718" y="56" width="130" height="66" rx="8"/>
+  </g>
+  <g font-size="14" font-weight="700" fill="#1A2133" text-anchor="middle">
+    <text x="81" y="85">List again</text>
+    <text x="257" y="85">Restore</text>
+    <text x="432" y="85">Gate</text>
+    <text x="607" y="85">Verify</text>
+    <text x="257" y="225">Find</text>
+    <text x="432" y="225">Keep</text>
+    <text x="607" y="225">Close</text>
+  </g>
+  <g font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">
+    <text x="783" y="85">Release</text>
+  </g>
+  <g font-size="12" fill="#566075" text-anchor="middle">
+    <text x="81" y="105">the point is ready</text>
+    <text x="257" y="105">makes the copy</text>
+    <text x="432" y="105">private or restricted</text>
+    <text x="607" y="105">reads the copy</text>
+    <text x="257" y="245">by the copy's name</text>
+    <text x="432" y="245">beside, shown private</text>
+    <text x="607" y="245">beside, not private</text>
+  </g>
+  <g font-size="12" fill="#DCE4FB" text-anchor="middle">
+    <text x="783" y="105">removes the copy</text>
+  </g>
+  <g stroke="#1D45C4" stroke-width="1.6" fill="none" marker-end="url(#a)">
+    <path d="M146 89H190"/>
+    <path d="M322 89H360"/>
+    <path d="M502 89H540"/>
+    <path d="M672 89H716"/>
+    <path d="M257 122V194"/>
+    <path d="M580 122L470 194"/>
+    <path d="M620 122V194"/>
+    <path d="M542 229H504"/>
+    <path d="M672 229H783V124"/>
+  </g>
+  <g font-size="12" fill="#1A2133">
+    <text x="265" y="163">no copy reported</text>
+    <text x="694" y="80" text-anchor="middle">drill</text>
+    <text x="628" y="163">beside</text>
+    <text x="791" y="180">still not</text>
+    <text x="791" y="196">private</text>
+  </g>
+  <g font-size="12" fill="#566075">
+    <text x="16" y="306">A drill releases its copy always, also after a failure or a stop. A found copy is closed or released like a reported one.</text>
+  </g>
+</svg>

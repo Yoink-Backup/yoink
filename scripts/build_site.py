@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the project's website (https://yoink-backup.github.io/): the landing page (site/index.md) and the documentation,
 which is the repository's own Markdown, unchanged, wherever it lives. pages() names every page's source: docs/ as it
-is, every recipe's README.md (procedures/<recipe>/README.md, the page docs/recipes/<recipe>.md), the project's files in
+is with its figures (docs/figures/*.svg), every recipe's README.md (procedures/<recipe>/README.md, the page docs/recipes/<recipe>.md), the project's files in
 .github, the changelog with its pending fragments (scripts/changelog.py) and the chart's values. No page is written for the site alone but the landing page, so what a
 reader finds on the site is what a reader of the repository finds.
 
@@ -59,6 +59,9 @@ PROJECT = {
 # pages the navigation need not name: the generated page of each kind, which the resources' index lists
 UNLISTED = PurePosixPath("docs/resources")
 
+# the pages' figures below docs/, staged beside the pages as they are, so a page shows them from the site itself
+FIGURES = {".svg"}
+
 LINK = re.compile(r"(?<=\]\()(<[^>\n]*>|[^)\s]+)(?=[)\s])")
 FENCE = re.compile(r"^\s*(```|~~~)")
 SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
@@ -68,9 +71,10 @@ def pages(root: Path = ROOT) -> dict[PurePosixPath, PurePosixPath]:
     """Every page's source in the repository and the page it becomes, both relative: all of docs/, every recipe's
     README.md below procedures/ as docs/recipes/<its directory>.md, and the project's files."""
     found = dict(PROJECT)
-    for path in sorted((root / "docs").rglob("*.md")):
-        source = PurePosixPath(path.relative_to(root).as_posix())
-        found[source] = source
+    for path in sorted((root / "docs").rglob("*")):
+        if path.suffix in {".md", *FIGURES}:
+            source = PurePosixPath(path.relative_to(root).as_posix())
+            found[source] = source
     for path in sorted((root / "procedures").rglob("README.md")):
         source = PurePosixPath(path.relative_to(root).as_posix())
         found[source] = PurePosixPath("docs", "recipes", source.parent.relative_to("procedures").with_suffix(".md"))
@@ -153,13 +157,17 @@ def stage(root: Path = ROOT) -> list[str]:
     shutil.rmtree(out, ignore_errors=True)
     errors = []
     for source, page in staged.items():
+        (out / page).parent.mkdir(parents=True, exist_ok=True)
+        if source.suffix in FIGURES:
+            shutil.copyfile(root / source, out / page)
+            continue
         text, broken = relink(render(source, root), source, staged, root)
         errors += broken
-        (out / page).parent.mkdir(parents=True, exist_ok=True)
         (out / page).write_text(text, encoding="utf-8")
     if (root / ASSETS).is_dir():
         shutil.copytree(root / ASSETS, out / "assets")
-    listed, named = {page for page in staged.values() if UNLISTED not in page.parents}, navigation(root)
+    listed = {page for page in staged.values() if UNLISTED not in page.parents and page.suffix not in FIGURES}
+    named = navigation(root)
     errors += [f"{CONFIG}: the navigation lacks the page {page}" for page in sorted(listed - named)]
     errors += [f"{CONFIG}: the navigation names {page}, which no source makes" for page in sorted(named - set(staged.values()))]
     return errors

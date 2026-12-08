@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 400" role="img" aria-labelledby="t d" font-family="-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
+  <title id="t">The life of a Backup and of a drill Restore</title>
+  <desc id="d">A Backup freezes its declarations into a catalog, runs the capture steps, which makes it Captured, and seals the point, which makes it Succeeded. A drill Restore fetches the point while the target starts, runs the restore steps once both are ready, runs the verify steps, and writes its restore record before its status reports the end.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1D45C4"/></marker>
+  </defs>
+  <rect width="880" height="400" rx="12" fill="#FAF6EC" stroke="#DDD4C2"/>
+  <rect x="16" y="34" width="848" height="126" rx="10" fill="none" stroke="#8A5700" stroke-dasharray="5 4"/>
+  <text x="28" y="26" font-size="12" font-weight="700" fill="#8A5700">A BACKUP</text>
+  <rect x="16" y="204" width="848" height="180" rx="10" fill="none" stroke="#8A5700" stroke-dasharray="5 4"/>
+  <text x="28" y="196" font-size="12" font-weight="700" fill="#8A5700">A RESTORE IN MODE DRILL</text>
+  <g fill="#FFFFFF" stroke="#DDD4C2">
+    <rect x="32" y="52" width="160" height="66" rx="8"/>
+    <rect x="252" y="52" width="160" height="66" rx="8"/>
+    <rect x="472" y="52" width="160" height="66" rx="8"/>
+    <rect x="32" y="222" width="160" height="62" rx="8"/>
+    <rect x="32" y="304" width="160" height="62" rx="8"/>
+    <rect x="252" y="261" width="160" height="66" rx="8"/>
+    <rect x="472" y="261" width="160" height="66" rx="8"/>
+  </g>
+  <g fill="#1D45C4" stroke="#1D45C4">
+    <rect x="692" y="52" width="156" height="66" rx="8"/>
+    <rect x="692" y="261" width="156" height="66" rx="8"/>
+  </g>
+  <g font-size="14" font-weight="700" fill="#1A2133" text-anchor="middle">
+    <text x="112" y="81">Freeze</text>
+    <text x="332" y="81">Capture steps</text>
+    <text x="552" y="81">Seal</text>
+    <text x="112" y="249">Fetch</text>
+    <text x="112" y="331">Target</text>
+    <text x="332" y="290">Restore steps</text>
+    <text x="552" y="290">Verify steps</text>
+  </g>
+  <g font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">
+    <text x="770" y="81">Sealed point</text>
+    <text x="770" y="290">Restore record</text>
+  </g>
+  <g font-size="12" fill="#566075" text-anchor="middle">
+    <text x="112" y="101">catalog in the journal</text>
+    <text x="332" y="101">Jobs as yoink-step</text>
+    <text x="552" y="101">a Job as yoink-seal</text>
+    <text x="112" y="269">a Job as yoink-fetch</text>
+    <text x="112" y="351">isolation check first</text>
+    <text x="332" y="310">wait for both</text>
+    <text x="552" y="310">against the target</text>
+  </g>
+  <g font-size="12" fill="#DCE4FB" text-anchor="middle">
+    <text x="770" y="101">in the repository</text>
+    <text x="770" y="310">in the journal</text>
+  </g>
+  <g stroke="#1D45C4" stroke-width="1.6" fill="none" marker-end="url(#a)">
+    <path d="M192 85H250"/>
+    <path d="M412 85H470"/>
+    <path d="M632 85H690"/>
+    <path d="M192 253L250 280"/>
+    <path d="M192 335L250 308"/>
+    <path d="M412 294H470"/>
+    <path d="M632 294H690"/>
+  </g>
+  <g font-size="12" fill="#1A2133" text-anchor="middle">
+    <text x="222" y="142">phase Running</text>
+    <text x="442" y="142">phase Captured</text>
+    <text x="662" y="142">phase Succeeded</text>
+    <text x="442" y="352">phase Running</text>
+    <text x="770" y="352">then phase Succeeded</text>
+  </g>
+</svg>

@@ -5,55 +5,106 @@
 This page describes how the platform verifies and keeps what a restore needs besides the backups: the retained
 recovery assets, the runtimes' images and the recovery bundle.
 
+| Task | Command |
+| --- | --- |
+| [Check a retained boot or runtime asset](#verify-retained-recovery-assets) | The offline verifier |
+| [Stage a declared runtime's image in the cluster](#acquire-a-declared-runtime-before-capture) | `yoink materialize-runtime` |
+| [Check or stage a recovered image on a workstation](#verify-a-recovered-procedure-image) | `yoink --offline verify-runtime`, `stage-runtime` |
+| [Keep the program and the runtime images beside the backups](#publish-the-bundle) | `yoink bundle` |
+| [Get them back without the platform](#get-and-verify-the-bundle-without-the-platform) | `yoink --offline fetch-bundle`, `verify-bundle` |
+
 ## Verify retained recovery assets
 
-Use the offline verifier to check the publisher and content of a retained boot or runtime asset against an independently provisioned key. [Recovery asset approvals](../recovery-asset-approval.md)
+Use the offline verifier to check the publisher and content of a retained boot or runtime asset against an
+independently provisioned key ([recovery asset approvals](../recovery-asset-approval.md)).
 
 ## Acquire a declared runtime before capture
 
-For an in-cluster acquisition Job, supply a frozen `BackupRuntime` or `ClusterBackupRuntime` and the independently approved digest of that JSON file. Run the platform binary in the pinned registry-tool image with `crane` on PATH, read-only registry credentials scoped to the approved repositories, and private writable staging storage. Mount each retained OCI medium read-only.
+For an in-cluster acquisition Job, supply a frozen `BackupRuntime` or `ClusterBackupRuntime` and the independently
+approved digest of that JSON file:
 
 ```sh
 yoink materialize-runtime --runtime /plan/runtime.json --digest sha256:<declaration-digest> \
     --bundle /media/primary --bundle /media/remote --stage-in /work
 ```
 
-The job tries `spec.image.sources` in declaration order. For a registry entry it pulls the exact platform manifest with crane and independently verifies the manifest, config and every layer while building the output layout. At the retained bundle entry it tries the mounted media in their supplied order. An incomplete source is discarded. The command prints the first verified layout path to stdout and reports each attempted source on stderr. The caller owns the output directory and retains its blobs with the recovery point. `--source-timeout` bounds each acquisition and verification attempt. Use a TLS registry DNS name for addresses that crane would otherwise contact over plain HTTP. The job stages bytes only. Restore execution uses its separate grant and one-use attempt. The offline reader continues to verify layouts directly with the platform binary.
+The Job needs:
+
+- the platform binary in the pinned registry-tool image, with `crane` on PATH;
+- read-only registry credentials scoped to the approved repositories;
+- private writable staging storage;
+- each retained OCI medium mounted read-only.
+
+What it does:
+
+1. It tries `spec.image.sources` in declaration order. `--source-timeout` bounds each acquisition and verification
+   attempt.
+2. For a registry entry it pulls the exact platform manifest with crane and independently verifies the manifest,
+   config and every layer while it builds the output layout.
+3. At the retained bundle entry it tries the mounted media in their supplied order.
+4. It discards an incomplete source.
+5. It prints the first verified layout path to stdout and reports each attempted source on stderr.
+
+The caller owns the output directory and retains its blobs with the recovery point. Use a TLS registry DNS name for
+addresses that crane would otherwise contact over plain HTTP. The Job stages bytes only: restore execution uses its
+separate grant and one-use attempt. The offline reader continues to verify layouts directly with the platform binary.
 
 ## Verify a recovered procedure image
 
-Before importing a recovered Linux procedure image, the notebook binary can check its local
-OCI content against a platform-specific manifest digest obtained from trusted recovery material:
+Before you import a recovered Linux procedure image, check its local OCI content against a platform-specific manifest
+digest obtained from trusted recovery material:
 
 ```shell
 yoink --offline verify-runtime --layout ./recovered-image --digest sha256:<manifest-digest> --platform linux/amd64
 ```
 
-Use the resolved single-platform image digest. The reader preserves the original OCI or Docker Distribution schema 2
-manifest and its media type. Docker schema 2 images must supply ordinary gzip layers in the recovery bundle.
-The command checks the image configuration, platform and size and SHA-256 of every stored layer
-without fetching missing data. It reads the bytes in their stored compression format. The runtime
-importer must also validate the uncompressed filesystem when it imports the image. This check
-assumes the expected digest is already authenticated and does not execute the image.
+- Use the resolved single-platform image digest.
+- The command checks the image configuration, the platform, and the size and SHA-256 of every stored layer, without
+  fetching missing data. It reads the bytes in their stored compression format.
+- The reader preserves the original OCI or Docker Distribution schema 2 manifest and its media type. Docker schema 2
+  images must supply ordinary gzip layers in the recovery bundle.
 
-To prepare bytes for import, give the notebook the recovered layouts in preference order and a private scratch directory on the recovery machine.
+!!! note
+    This check assumes the expected digest is already authenticated and does not execute the image. The runtime
+    importer must also validate the uncompressed filesystem when it imports the image.
+
+### Stage the image for import
+
+Give the workstation the recovered layouts in preference order and a private scratch directory on the recovery machine:
 
 ```shell
 yoink --offline stage-runtime --layout ./primary-media/image --layout ./offsite-media/image \
   --digest sha256:<manifest-digest> --platform linux/amd64 --stage-in ./private-scratch
 ```
 
-The command prints the new OCI layout path after it has copied and checked the pinned manifest, configuration and every layer. It reports rejected sources on standard error and stops at the first complete copy. The layout contains only the pinned image and is independent of subsequent changes to the source media. Import from the returned path and remove it after the drill. Use access-controlled scratch throughout the import.
+1. The command copies and checks the pinned manifest, configuration and every layer. It reports rejected sources on
+   standard error and stops at the first complete copy.
+2. It prints the new OCI layout path. The layout contains only the pinned image and is independent of subsequent
+   changes to the source media.
+3. Import from the returned path and remove it after the drill. Use access-controlled scratch throughout the import.
 
-For a guest that imports OCI archives, add `--format oci-archive` to the same command. The returned directory contains a private `image.tar`. The binary writes each distinct blob directly into the archive as it verifies the bytes, so scratch space only needs to hold the archive. A failed source leaves no archive. Import the archive by its pinned manifest digest. Guest boot media, native replay commands and target isolation are supplied separately.
+For a guest that imports OCI archives, add `--format oci-archive`. The returned directory then contains a private
+`image.tar`, which you import by its pinned manifest digest. The binary writes each distinct blob directly into the
+archive as it verifies the bytes, so scratch space only needs to hold the archive. A failed source leaves no archive.
+Guest boot media, native replay commands and target isolation are supplied separately.
 
 ## Recovery bundles
 
 A restore without the platform needs the program, and replaying a point needs the runtime images its procedures froze.
 In a disaster the cluster, its registry and its forge may be gone with them. A recovery bundle keeps both beside the
-backups: one OCI image layout that holds every runtime image the cluster's `BackupRuntime` and `ClusterBackupRuntime`
-objects declare, each by its pinned platform-specific manifest digest, and the `yoink` binary that made it as a plain
-blob. `bundle.json` lists them:
+backups, as one OCI image layout:
+
+| The bundle holds | How |
+| --- | --- |
+| Every runtime image the cluster's `BackupRuntime` and `ClusterBackupRuntime` objects declare | By its pinned platform-specific manifest digest |
+| The `yoink` binary that made it | As a plain blob |
+
+```text
+blobs/sha256/<hex>                             every blob once, shared by all bundles and clusters
+bundles/<cluster>/<yyyymmddThhmmssZ>/          one bundle: bundle.json, index.json, oci-layout
+```
+
+`bundle.json` lists the binary and the images:
 
 ```json
 {"version": 1, "cluster": "staging", "created": "2026-11-30T12:00:00Z",
@@ -67,17 +118,7 @@ blob. `bundle.json` lists them:
 
 ### Publish the bundle
 
-The coordinator keeps the bundle. Declare the stores in the chart's `recoveryBundle` values: one bucket per failure
-domain (`stores`, `<region>/<bucket>`, with their `endpoints`, and `drivers`, `<region>=<driver>`, for a region of
-`azureBlob` or `gcs`), a Secret of the bundle Job's namespace (`namespace`, default the journal) whose key may put, get
-and list in every store (`credentialsSecret`: `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` for any driver's key of
-two parts, or an Azure client identity's `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET`), and the image
-the bundle Job runs in (`toolImage`, by digest, with `crane` on PATH as for `materialize-runtime`). Use buckets with
-versioning that lock every write in compliance mode at least as long as the longest retention of the points (an S3
-Object Lock default retention, an Azure container's locked version-level policy, or for `gcs` the days in `lockDays`,
-`<region>=<days>`, which the driver sets on each write), and no lifecycle rule that expires current versions.
-Google Cloud Storage refuses to write an object anew before its retention ends, so a `gcs` store keeps a blob until its
-lock ends and the next run writes it again ([store backends](store-backends.md)).
+The coordinator keeps the bundle. Declare the stores in the chart's `recoveryBundle` values:
 
 ```yaml
 recoveryBundle:
@@ -89,17 +130,43 @@ recoveryBundle:
   extraImages: [<mirror>/yoink:main-<commit>@sha256:<digest>]   # further sources of the platform's image
 ```
 
-The coordinator's leader starts the bundle Job in the journal namespace whenever a runtime's image or `replaces`, the
-platform's image, this configuration or the set of images that succeeded points froze changes, a day after the last
-success (`every`) and an hour after a failure (`retryAfter`). The Job installs the program into the tool image and runs
-`yoink bundle` with the cluster's runtimes, the platform's image (and `extraImages`), and every image a succeeded
-Backup froze (`Backup.status.runtimeImages`) as `--require`. It needs no ServiceAccount token. The coordinator records
-each run in the ConfigMap `yoink-recovery-bundle` of the journal (`state.json`: the bundle's directory and SHA-256, its
-images, what was missing, and per data set the frozen images the stores lack), sets the condition `RecoveryBundle` of
-each such DataSet, and serves the metrics below. A finished bundle Job goes with its Pod an hour after it ended
-(`ttlSecondsAfterFinished`); the ConfigMap keeps its record. The condition is `False` (`ImagesMissing`) for confirmed missing images, which the DataSet’s console page names.
-If the report lists only some missing images, a DataSet with no named match is `Unknown` (`IncompleteBundleReport`)
-until a complete report establishes coverage.
+| Value | Meaning |
+| --- | --- |
+| `stores` | One bucket per failure domain, `<region>/<bucket>` |
+| `endpoints` | The stores' endpoints, `<region>=<base URL>` |
+| `drivers` | `<region>=<driver>`, for a region of `azureBlob` or `gcs` |
+| `namespace` | The bundle Job's namespace; default the journal |
+| `credentialsSecret` | A Secret of that namespace whose key may put, get and list in every store: `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` for any driver's key of two parts, or an Azure client identity's `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET` |
+| `toolImage` | The image the bundle Job runs in, by digest, with `crane` on PATH as for `materialize-runtime` |
+| `lockDays` | `<region>=<days>`, for `gcs`: the days the driver sets on each write |
+| `every`, `retryAfter` | When the next run starts: a day after the last success, an hour after a failure |
+
+!!! warning
+    Use buckets with versioning that lock every write in compliance mode at least as long as the longest retention of
+    the points (an S3 Object Lock default retention, an Azure container's locked version-level policy, or `lockDays`
+    for `gcs`), and no lifecycle rule that expires current versions.
+
+Google Cloud Storage refuses to write an object anew before its retention ends, so a `gcs` store keeps a blob until
+its lock ends and the next run writes it again ([store backends](store-backends.md)).
+
+**When the bundle Job runs.** The coordinator's leader starts it in the journal namespace:
+
+- whenever a runtime's image or `replaces`, the platform's image, this configuration or the set of images that
+  succeeded points froze changes;
+- a day after the last success (`every`);
+- an hour after a failure (`retryAfter`).
+
+The Job installs the program into the tool image and runs `yoink bundle` with the cluster's runtimes, the platform's
+image (and `extraImages`), and every image a succeeded Backup froze (`Backup.status.runtimeImages`) as `--require`. It
+needs no ServiceAccount token. A finished bundle Job goes with its Pod an hour after it ended
+(`ttlSecondsAfterFinished`).
+
+**What the coordinator records.**
+
+| Where | What |
+| --- | --- |
+| The ConfigMap `yoink-recovery-bundle` of the journal (`state.json`) | Each run: the bundle's directory and SHA-256, its images, what was missing, and per data set the frozen images the stores lack. It keeps the record after the Job is gone |
+| The condition `RecoveryBundle` of each such DataSet | `False` (`ImagesMissing`) for confirmed missing images, which the DataSet's console page names. `Unknown` (`IncompleteBundleReport`) for a DataSet with no named match while the report lists only some missing images, until a complete report establishes coverage |
 
 | Metric | Meaning |
 | --- | --- |
@@ -110,7 +177,9 @@ until a complete report establishes coverage.
 With `metrics.prometheusRules` the chart adds the alerts `YoinkRecoveryBundlePointImagesMissing`,
 `YoinkRecoveryBundleImagesMissing` and `YoinkRecoveryBundleStale` (no success for two days).
 
-`yoink bundle` runs on its own too, for a hosting without the chart:
+### Run yoink bundle on its own
+
+For a hosting without the chart:
 
 ```shell
 yoink bundle --cluster staging --bucket region-a/<bundle bucket> --bucket region-b/<bundle bucket> \
@@ -118,27 +187,34 @@ yoink bundle --cluster staging --bucket region-a/<bundle bucket> --bucket region
   --stage-in /work [--runtimes runtimes.json] [--require <digest>=<platform>]... [--summary summary.json]
 ```
 
-Every blob lies once under `blobs/sha256/<hex>`, shared by all bundles and clusters; each bundle's `bundle.json`,
-`index.json` and `oci-layout` lie under `bundles/<cluster>/<yyyymmddThhmmssZ>/`. An image goes up config and layers first
-and its manifest last, every blob before the bundle's files. A run checks the manifest, config and each layer in every store.
-It pulls an image if a store lacks any of its blobs or a blob's lock ends within
-`--relock-within` (default a year). It writes each missing or expiring blob using the store’s current retention policy.
-It writes a new bundle directory only when the binary or the images changed, or when the newest bundle's own lock ends
-within that window; otherwise it keeps the newest one. An image no declared source supplies is left out and named, as
-is a required image no store holds; the run then fails after publishing the rest. It prints the bundle's `bundle.json`
-key and its SHA-256.
+A run works in this order:
 
-Add `--image <repository>[:tag]@sha256:<digest>` for every further image to keep, such as the image of the platform
-itself: its manifest is the digest the deployment pins, so a person who has only `sha256sum` and `tar` checks the
-binary against that pin (the manifest's SHA-256, then each layer's against the manifest) and extracts it. Repeat the
-same digest with another repository for a fallback source; `--image-platform` names their platform (default the
-running binary's Linux architecture).
+1. It checks the manifest, config and each layer of every image in every store.
+2. It pulls an image if a store lacks any of its blobs or a blob's lock ends within `--relock-within` (default a
+   year).
+3. It writes each missing or expiring blob using the store's current retention policy. An image goes up config and
+   layers first and its manifest last, every blob before the bundle's files.
+4. It writes a new bundle directory only when the binary or the images changed, or when the newest bundle's own lock
+   ends within that window. Otherwise it keeps the newest one.
+5. It prints the bundle's `bundle.json` key and its SHA-256.
+
+An image no declared source supplies is left out and named, as is a required image no store holds. The run then fails
+after publishing the rest.
+
+**Further images.** Add `--image <repository>[:tag]@sha256:<digest>` for every further image to keep, such as the
+image of the platform itself. Its manifest is the digest the deployment pins, so a person who has only `sha256sum` and
+`tar` checks the binary against that pin (the manifest's SHA-256, then each layer's against the manifest) and extracts
+it. Repeat the same digest with another repository for a fallback source. `--image-platform` names their platform
+(default the running binary's Linux architecture).
 
 ### Get and verify the bundle without the platform
 
-The binary is the first thing a person needs and the only one they check without it. Download it from a bundle store
-with the backend's own client (any S3 client, `az storage blob download` or `gcloud storage cp`) and the restore key, and compare its SHA-256 with an independent record of the binary's digest, for
-example the checksums of the build that the deployment pins:
+The binary is the first thing a person needs and the only one they check without it.
+
+1. Download the binary from a bundle store with the backend's own client (any S3 client, `az storage blob download` or
+   `gcloud storage cp`) and the restore key.
+2. Compare its SHA-256 with an independent record of the binary's digest, for example the checksums of the build that
+   the deployment pins.
 
 ```shell
 aws s3 cp s3://<bundle bucket>/bundles/<cluster>/ . --recursive --exclude '*' --include '*/bundle.json'   # pick the newest
@@ -147,7 +223,7 @@ aws s3 cp "s3://<bundle bucket>/blobs/sha256/${digest#sha256:}" yoink
 echo "${digest#sha256:}  yoink" | sha256sum -c && chmod +x yoink
 ```
 
-Then fetch the whole bundle and verify every image with that binary:
+3. Fetch the whole bundle and verify every image with that binary:
 
 ```shell
 yoink --offline fetch-bundle --cluster <cluster> --to ./bundle --digest sha256:<recorded bundle.json digest> \
@@ -155,6 +231,7 @@ yoink --offline fetch-bundle --cluster <cluster> --to ./bundle --digest sha256:<
 yoink --offline verify-bundle --bundle ./bundle --digest sha256:<recorded bundle.json digest>
 ```
 
-`fetch-bundle` tries each store in turn until one supplies a bundle that verifies; `--bundle bundles/<cluster>/<time>/`
-fetches an earlier one. Without `--digest` both commands verify the bundle's own consistency and print its digest to
-compare by hand. A bundle in a newer format is checked as far as the program knows it, with a warning.
+- `fetch-bundle` tries each store in turn until one supplies a bundle that verifies.
+- `--bundle bundles/<cluster>/<time>/` fetches an earlier bundle.
+- Without `--digest` both commands verify the bundle's own consistency and print its digest to compare by hand.
+- A bundle in a newer format is checked as far as the program knows it, with a warning.

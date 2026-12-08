@@ -1,4 +1,4 @@
-// Package replay runs a procedure point's frozen restore and verify steps on a notebook, with nothing but the point an
+// Package replay runs a procedure point's frozen restore and verify steps on a workstation, with nothing but the point an
 // offline restore wrote, a container engine (podman or docker) and the procedure's own upstream images: each step in
 // its own container of its runtime's image, through the program's procedure-step as a step's Job runs it, sharing the
 // point's files and a work directory as in the cluster; the target profile's recovery services started from their

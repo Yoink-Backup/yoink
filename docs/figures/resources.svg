@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 290" role="img" aria-labelledby="t d" font-family="-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
+  <title id="t">How the resources refer to each other</title>
+  <desc id="d">A DataSet names a procedure, whose steps run in runtimes, and a tier. The tier names a plan and a retention strategy. Each copy of the plan names a site, and a site's stores are buckets.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1D45C4"/></marker>
+  </defs>
+  <rect width="880" height="290" rx="12" fill="#FAF6EC" stroke="#DDD4C2"/>
+  <g fill="#FFFFFF" stroke="#DDD4C2">
+    <rect x="24" y="74" width="130" height="66" rx="8"/>
+    <rect x="204" y="30" width="140" height="66" rx="8"/>
+    <rect x="384" y="30" width="140" height="66" rx="8"/>
+    <rect x="384" y="118" width="140" height="66" rx="8"/>
+    <rect x="564" y="118" width="140" height="66" rx="8"/>
+    <rect x="744" y="118" width="120" height="66" rx="8"/>
+    <rect x="374" y="206" width="160" height="66" rx="8"/>
+  </g>
+  <rect x="204" y="118" width="140" height="66" rx="8" fill="#1D45C4" stroke="#1D45C4"/>
+  <g font-size="14" font-weight="700" fill="#1A2133" text-anchor="middle">
+    <text x="89" y="103">DataSet</text>
+    <text x="274" y="59">Procedure</text>
+    <text x="454" y="59">Runtime</text>
+    <text x="454" y="147">BackupPlan</text>
+    <text x="634" y="147">BackupSite</text>
+    <text x="804" y="147">BackupStore</text>
+    <text x="454" y="235">RetentionStrategy</text>
+  </g>
+  <text x="274" y="147" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">BackupTier</text>
+  <g font-size="12" fill="#566075" text-anchor="middle">
+    <text x="89" y="123">one store</text>
+    <text x="274" y="79">the steps</text>
+    <text x="454" y="79">an upstream image</text>
+    <text x="454" y="167">a point's copies</text>
+    <text x="634" y="167">a failure domain</text>
+    <text x="804" y="167">one bucket</text>
+    <text x="454" y="255">what each copy keeps</text>
+  </g>
+  <text x="274" y="167" font-size="12" fill="#DCE4FB" text-anchor="middle">what an app chooses</text>
+  <g stroke="#1D45C4" stroke-width="1.6" fill="none" marker-end="url(#a)">
+    <path d="M154 95C180 95 178 63 202 63"/>
+    <path d="M154 119C180 119 178 151 202 151"/>
+    <path d="M344 63H382"/>
+    <path d="M344 151H382"/>
+    <path d="M524 151H562"/>
+    <path d="M704 151H742"/>
+    <path d="M274 184V239H372"/>
+  </g>
+</svg>

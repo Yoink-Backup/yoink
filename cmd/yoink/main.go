@@ -1,6 +1,6 @@
 // yoink is a backup platform for Kubernetes: the one program that backs up, copies, tests and restores a cluster's data. It
 // is a single static binary that runs on an operator's
-// notebook (Linux, macOS, Windows) and in an image of the same build, and it needs nothing the platform provides: not
+// workstation (Linux, macOS, Windows) and in an image of the same build, and it needs nothing the platform provides: not
 // the forge, the sign-in, the secret store, the registry or the VPN (README.md). This file is the program's frame: its version,
 // the exit codes and the dispatch to the commands against a cluster (internal/cli). The hosting installs and updates it, so the
 // program never looks for a newer release itself and makes no network call of its own.

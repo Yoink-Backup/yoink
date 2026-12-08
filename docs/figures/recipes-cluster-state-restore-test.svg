@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 290" role="img" aria-labelledby="t d" font-family="-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
+  <title id="t">What the cluster-state restore test does</title>
+  <desc id="d">The restore step reads the point's archive and creates its objects in dependency order in a throwaway kube-apiserver that has no controllers and its etcd in the same Pod. The verify step reads the archive and the restore's report and checks each created object in that API server.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1D45C4"/></marker>
+  </defs>
+  <rect width="880" height="290" rx="12" fill="#FAF6EC" stroke="#DDD4C2"/>
+  <rect x="452" y="34" width="412" height="110" rx="10" fill="none" stroke="#8A5700" stroke-dasharray="5 4"/>
+  <text x="464" y="26" font-size="12" font-weight="700" fill="#8A5700">PRIVATE TARGET OF ONE RESTORE: REACHES NOTHING</text>
+  <g fill="#FFFFFF" stroke="#DDD4C2">
+    <rect x="32" y="56" width="160" height="66" rx="8"/>
+    <rect x="468" y="56" width="180" height="66" rx="8"/>
+    <rect x="688" y="56" width="160" height="66" rx="8"/>
+  </g>
+  <g fill="#1D45C4" stroke="#1D45C4">
+    <rect x="228" y="56" width="190" height="66" rx="8"/>
+    <rect x="228" y="200" width="190" height="66" rx="8"/>
+  </g>
+  <g font-size="14" font-weight="700" fill="#1A2133" text-anchor="middle">
+    <text x="112" y="85">Point</text>
+    <text x="558" y="85">kube-apiserver</text>
+    <text x="768" y="85">etcd</text>
+  </g>
+  <g font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">
+    <text x="323" y="85">Restore step</text>
+    <text x="323" y="229">Verify step</text>
+  </g>
+  <g font-size="12" fill="#566075" text-anchor="middle">
+    <text x="112" y="105">archive and its index</text>
+    <text x="558" y="105">no controllers</text>
+    <text x="768" y="105">in the same Pod</text>
+  </g>
+  <g font-size="12" fill="#DCE4FB" text-anchor="middle">
+    <text x="323" y="105">creates objects in order</text>
+    <text x="323" y="249">checks each created object</text>
+  </g>
+  <g stroke="#1D45C4" stroke-width="1.6" fill="none" marker-end="url(#a)">
+    <path d="M192 89H226"/>
+    <path d="M418 89H466"/>
+    <path d="M648 89H686"/>
+    <path d="M323 122V198"/>
+    <path d="M112 122V233H226"/>
+    <path d="M418 233H558V124"/>
+  </g>
+  <g font-size="12" fill="#1A2133">
+    <text x="120" y="168">the archive again</text>
+    <text x="331" y="168">the restore's report</text>
+    <text x="566" y="168">reads each object back</text>
+  </g>
+</svg>

@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 340" role="img" aria-labelledby="t d" font-family="-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
+  <title id="t">The buckets of two sites</title>
+  <desc id="d">Each site is a failure domain. Every site of a plan's copies has a points bucket and an objects bucket, which the copier fills at the other sites. The capture site and any record copy have a records bucket, the capture site has the log bucket, and each failure domain may have a recovery bundle bucket.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1D45C4"/></marker>
+  </defs>
+  <rect width="880" height="340" rx="12" fill="#FAF6EC" stroke="#DDD4C2"/>
+  <rect x="16" y="40" width="394" height="282" rx="10" fill="none" stroke="#8A5700" stroke-dasharray="5 4"/>
+  <rect x="470" y="40" width="394" height="282" rx="10" fill="none" stroke="#8A5700" stroke-dasharray="5 4"/>
+  <text x="28" y="30" font-size="12" font-weight="700" fill="#8A5700">THE CAPTURE SITE</text>
+  <text x="482" y="30" font-size="12" font-weight="700" fill="#8A5700">ANOTHER SITE, ANOTHER FAILURE DOMAIN</text>
+  <g fill="#FFFFFF" stroke="#DDD4C2">
+    <rect x="26" y="144" width="180" height="76" rx="8"/>
+    <rect x="220" y="144" width="180" height="76" rx="8"/>
+    <rect x="26" y="232" width="180" height="76" rx="8"/>
+    <rect x="480" y="144" width="180" height="76" rx="8"/>
+    <rect x="480" y="232" width="180" height="76" rx="8"/>
+  </g>
+  <g fill="#1D45C4" stroke="#1D45C4">
+    <rect x="26" y="56" width="180" height="76" rx="8"/>
+    <rect x="220" y="56" width="180" height="76" rx="8"/>
+    <rect x="480" y="56" width="180" height="76" rx="8"/>
+    <rect x="674" y="56" width="180" height="76" rx="8"/>
+  </g>
+  <g font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">
+    <text x="116" y="82">Points</text>
+    <text x="310" y="82">Objects</text>
+    <text x="570" y="82">Points</text>
+    <text x="764" y="82">Objects</text>
+  </g>
+  <g font-size="12" fill="#DCE4FB" text-anchor="middle">
+    <text x="116" y="102">manifests and catalogs</text>
+    <text x="116" y="119">lock: longest retention</text>
+    <text x="310" y="102">the points' chunks</text>
+    <text x="310" y="119">lock: 30 days longer</text>
+    <text x="570" y="102">manifests and catalogs</text>
+    <text x="570" y="119">lock: longest retention</text>
+    <text x="764" y="102">the points' chunks</text>
+    <text x="764" y="119">lock: 30 days longer</text>
+  </g>
+  <g font-size="14" font-weight="700" fill="#1A2133" text-anchor="middle">
+    <text x="116" y="170">Records</text>
+    <text x="310" y="170">Log bucket</text>
+    <text x="116" y="258">Recovery bundle</text>
+    <text x="570" y="170">Records</text>
+    <text x="570" y="258">Recovery bundle</text>
+  </g>
+  <g font-size="12" fill="#566075" text-anchor="middle">
+    <text x="116" y="190">restore evidence</text>
+    <text x="116" y="207">lock: while you keep it</text>
+    <text x="310" y="190">step logs</text>
+    <text x="310" y="207">no lock</text>
+    <text x="116" y="278">images and the program</text>
+    <text x="116" y="295">optional</text>
+    <text x="570" y="190">only for a record copy</text>
+    <text x="570" y="207">lock: while you keep it</text>
+    <text x="570" y="278">images and the program</text>
+    <text x="570" y="295">optional</text>
+  </g>
+  <g stroke="#1D45C4" stroke-width="1.6" fill="none" marker-end="url(#a)">
+    <path d="M400 94H478"/>
+  </g>
+  <g font-size="12" fill="#1A2133" text-anchor="middle">
+    <text x="440" y="84">copier</text>
+  </g>
+</svg>

@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 270" role="img" aria-labelledby="t d" font-family="-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
+  <title id="t">The quickstart's lab</title>
+  <desc id="d">A kind cluster holds Yoink! in the namespace yoink-system and a PostgreSQL database in the namespace shop. An S3-compatible server outside the cluster stands for two sites. The escrow key stays on your workstation, which restores from the buckets after the cluster is deleted.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1D45C4"/></marker>
+  </defs>
+  <rect width="880" height="270" rx="12" fill="#FAF6EC" stroke="#DDD4C2"/>
+  <rect x="16" y="34" width="372" height="130" rx="10" fill="none" stroke="#8A5700" stroke-dasharray="5 4"/>
+  <text x="28" y="26" font-size="12" font-weight="700" fill="#8A5700">KIND CLUSTER YOINK-LAB</text>
+  <rect x="492" y="34" width="372" height="130" rx="10" fill="none" stroke="#8A5700" stroke-dasharray="5 4"/>
+  <text x="504" y="26" font-size="12" font-weight="700" fill="#8A5700">S3-COMPATIBLE SERVER, OUTSIDE THE CLUSTER</text>
+  <g fill="#FFFFFF" stroke="#DDD4C2">
+    <rect x="32" y="62" width="160" height="74" rx="8"/>
+    <rect x="212" y="62" width="160" height="74" rx="8"/>
+    <rect x="212" y="186" width="160" height="66" rx="8"/>
+  </g>
+  <g fill="#1D45C4" stroke="#1D45C4">
+    <rect x="508" y="62" width="160" height="74" rx="8"/>
+    <rect x="688" y="62" width="160" height="74" rx="8"/>
+  </g>
+  <g font-size="14" font-weight="700" fill="#1A2133" text-anchor="middle">
+    <text x="112" y="93">Namespace shop</text>
+    <text x="292" y="93">yoink-system</text>
+    <text x="292" y="215">Your workstation</text>
+  </g>
+  <g font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">
+    <text x="588" y="93">site-a, region-a</text>
+    <text x="768" y="93">site-b, region-b</text>
+  </g>
+  <g font-size="12" fill="#566075" text-anchor="middle">
+    <text x="112" y="115">a PostgreSQL database</text>
+    <text x="292" y="115">the chart, tier lab</text>
+    <text x="292" y="235">yoink, escrow.key</text>
+  </g>
+  <g font-size="12" fill="#DCE4FB" text-anchor="middle">
+    <text x="588" y="115">points, objects, records</text>
+    <text x="768" y="115">points, objects, records</text>
+  </g>
+  <g stroke="#1D45C4" stroke-width="1.6" fill="none" marker-end="url(#a)">
+    <path d="M372 99H506"/>
+    <path d="M668 99H686"/>
+    <path d="M768 138V219H374"/>
+  </g>
+  <g font-size="12" fill="#1A2133">
+    <text x="400" y="89">backup</text>
+    <text x="560" y="211">restore with the cluster gone</text>
+  </g>
+</svg>
