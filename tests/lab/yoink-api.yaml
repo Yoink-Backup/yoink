@@ -113,7 +113,7 @@ spec:
           imagePullPolicy: Never
           args: [api, --bucket=logs, --region=region-a, --identity-seed=/identity/seed,
                  --cluster=lab, --points=region-a=points-a, --points=region-b=points-b, --site=region-a=region-a, --site=region-b=region-b,
-                 --s3-endpoint=region-a=http://fakes3.yoink-lab.svc:9000, --s3-endpoint=region-b=http://fakes3.yoink-lab.svc:9000,
+                 --region-endpoint=region-a=http://fakes3.yoink-lab.svc:9000, --region-endpoint=region-b=http://fakes3.yoink-lab.svc:9000,
                  --s3-path-style, --log-key-dir=/log-key, --catalog-key-dir=/catalog-key,
                  --secure-port=8443, --self-signed-for=yoink-api.yoink-lab.svc]
           ports: [{containerPort: 8443}]

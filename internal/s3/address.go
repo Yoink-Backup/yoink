@@ -68,7 +68,7 @@ type Addresses map[string]Address
 func (a Addresses) Client(region string, creds store.Credentials) (*Client, error) {
 	addr, ok := a[region]
 	if !ok {
-		return nil, fmt.Errorf("no object storage for region %q: name it with --s3-endpoint %s=<base URL>", region, region)
+		return nil, fmt.Errorf("no object storage for region %q: name it with --region-endpoint %s=<base URL>", region, region)
 	}
 	return New(region, addr.Bucket, creds), nil
 }
@@ -82,7 +82,7 @@ func (a Addresses) Require(regions ...string) error {
 		}
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("no object storage for region %s: name it with --s3-endpoint <region>=<base URL>", strings.Join(missing, ", "))
+		return fmt.Errorf("no object storage for region %s: name it with --region-endpoint <region>=<base URL>", strings.Join(missing, ", "))
 	}
 	return nil
 }
@@ -93,14 +93,14 @@ func ParseAddresses(pairs []string, pathStyle bool) (Addresses, error) {
 	for _, p := range pairs {
 		region, raw, ok := strings.Cut(p, "=")
 		if !ok || region == "" {
-			return nil, fmt.Errorf("--s3-endpoint %q is no <region>=<base URL>", p)
+			return nil, fmt.Errorf("--region-endpoint %q is no <region>=<base URL>", p)
 		}
 		if _, dup := out[region]; dup {
-			return nil, fmt.Errorf("--s3-endpoint names region %q twice", region)
+			return nil, fmt.Errorf("--region-endpoint names region %q twice", region)
 		}
 		addr, err := ParseAddress(raw, pathStyle)
 		if err != nil {
-			return nil, fmt.Errorf("--s3-endpoint %s: %w", region, err)
+			return nil, fmt.Errorf("--region-endpoint %s: %w", region, err)
 		}
 		out[region] = addr
 	}
@@ -122,11 +122,11 @@ type pairs []string
 func (p *pairs) String() string     { return strings.Join(*p, ",") }
 func (p *pairs) Set(v string) error { *p = append(*p, v); return nil }
 
-// AddressFlags registers --s3-endpoint <region>=<base URL> (repeatable) and --s3-path-style on fs; the function it
+// AddressFlags registers --region-endpoint <region>=<base URL> (repeatable) and --s3-path-style on fs; the function it
 // returns reads them once fs is parsed.
 func AddressFlags(fs *flag.FlagSet) func() (Addresses, error) {
 	var raw pairs
-	fs.Var(&raw, "s3-endpoint", "<region>=<base URL>: the object storage of a region, e.g. region-a=https://s3.region-a.example.com (repeatable)")
+	fs.Var(&raw, "region-endpoint", "<region>=<base URL>: the object storage of a region, e.g. region-a=https://s3.region-a.example.com (repeatable)")
 	pathStyle := fs.Bool("s3-path-style", false, "address buckets by path (<base URL>/<bucket>) instead of by host name (<bucket>.<host>)")
 	return func() (Addresses, error) { return ParseAddresses(raw, *pathStyle) }
 }

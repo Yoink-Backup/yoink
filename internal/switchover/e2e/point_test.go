@@ -106,7 +106,7 @@ func (rp *repo) restore() string {
 	t.Helper()
 	dir := t.TempDir()
 	code, out := rp.offline("restore", clusterStateDataSet.Namespace+"/"+clusterStateDataSet.Name, "--cluster", clusterStateDataSet.Cluster,
-		"--bucket", "region-a/"+repositoryBucket, "--s3-endpoint", "region-a=http://objects:7070", "--to", dir, "--identity", rp.identity)
+		"--bucket", "region-a/"+repositoryBucket, "--region-endpoint", "region-a=http://objects:7070", "--to", dir, "--identity", rp.identity)
 	if code != 0 {
 		t.Fatalf("offline restore: exit %d\n%s", code, out)
 	}

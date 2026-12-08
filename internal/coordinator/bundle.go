@@ -169,7 +169,7 @@ func (c BundleConfig) Validate() error {
 func (c BundleConfig) regionArgs() []string {
 	var args []string
 	for _, e := range c.Endpoints {
-		args = append(args, "--s3-endpoint", e)
+		args = append(args, "--region-endpoint", e)
 	}
 	if c.PathStyle {
 		args = append(args, "--s3-path-style")

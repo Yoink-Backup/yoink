@@ -87,7 +87,7 @@ func TestBundleValidatesRuntimeInputBeforePublishing(t *testing.T) {
 				executable: func() (string, error) { return bundletest.Binary(t, "the program"), nil },
 				pull:       func(context.Context, string, string, string, string) error { return errors.New("image unavailable") },
 			}
-			args := []string{"--cluster", "staging", "--bucket", "region-a/bundles-a", "--s3-endpoint", "region-a=" + srv.URL, "--stage-in", dir, "--runtimes", file}
+			args := []string{"--cluster", "staging", "--bucket", "region-a/bundles-a", "--region-endpoint", "region-a=" + srv.URL, "--stage-in", dir, "--runtimes", file}
 			var out, diagnostics bytes.Buffer
 			err := runBundle(t.Context(), args, &out, &diagnostics, deps)
 			// An empty cluster runtime list can be serialized as null by the coordinator.
@@ -140,7 +140,7 @@ func TestTheBundleHoldsEveryDeclaredImageOnceAndPullsOnlyWhatTheStoresLack(t *te
 		now:    func() time.Time { return now },
 	}
 	args := []string{"--cluster", "staging", "--bucket", "region-a/bundles-a", "--bucket", "region-b/bundles-b",
-		"--s3-endpoint", "region-a=" + srv.URL, "--s3-endpoint", "region-b=" + srv.URL, "--s3-path-style", "--stage-in", t.TempDir()}
+		"--region-endpoint", "region-a=" + srv.URL, "--region-endpoint", "region-b=" + srv.URL, "--s3-path-style", "--stage-in", t.TempDir()}
 	var out, diagnostics bytes.Buffer
 	if err := runBundle(t.Context(), args, &out, &diagnostics, deps); err != nil {
 		t.Fatalf("%v\n%s", err, &diagnostics)
@@ -207,7 +207,7 @@ func TestAnImageArgumentIsKeptFromItsFirstSourceThatSuppliesIt(t *testing.T) {
 		getenv: func(k string) string { return map[string]string{s3.EnvAccessKey: "bundler", s3.EnvSecretKey: "b"}[k] },
 		now:    func() time.Time { return now },
 	}
-	args := []string{"--cluster", "staging", "--bucket", "region-a/bundles-a", "--s3-endpoint", "region-a=" + srv.URL, "--s3-path-style",
+	args := []string{"--cluster", "staging", "--bucket", "region-a/bundles-a", "--region-endpoint", "region-a=" + srv.URL, "--s3-path-style",
 		"--image", "registry.example/platform/yoink:main-abc@" + digest, "--image", "mirror.example/platform/yoink:main-abc@" + digest,
 		"--image-platform", "linux/amd64", "--stage-in", t.TempDir()}
 	var out, diagnostics bytes.Buffer
@@ -263,7 +263,7 @@ func TestTheSummaryNamesTheImagesPointsNeedThatTheStoresLack(t *testing.T) {
 		now:    func() time.Time { return now },
 	}
 	summary := filepath.Join(t.TempDir(), "summary.json")
-	args := []string{"--cluster", "staging", "--bucket", "region-a/bundles-a", "--s3-endpoint", "region-a=" + srv.URL, "--s3-path-style",
+	args := []string{"--cluster", "staging", "--bucket", "region-a/bundles-a", "--region-endpoint", "region-a=" + srv.URL, "--s3-path-style",
 		"--stage-in", t.TempDir(), "--summary", summary,
 		"--require", toolDigest + "=linux/amd64", "--require", goneDigest + "=linux/amd64"}
 	for _, bad := range [][]string{
@@ -354,7 +354,7 @@ func TestTheBundleGoesIntoAStoreOfAnyDriver(t *testing.T) {
 		},
 		now: time.Now,
 	}
-	base := []string{"--cluster", "staging", "--bucket", "region-c/bundles-c", "--s3-endpoint", "region-c=" + srv.URL, "--driver", "region-c=gcs", "--stage-in", t.TempDir()}
+	base := []string{"--cluster", "staging", "--bucket", "region-c/bundles-c", "--region-endpoint", "region-c=" + srv.URL, "--driver", "region-c=gcs", "--stage-in", t.TempDir()}
 	for _, bad := range [][]string{nil, {"--lock-days", "region-c=0"}, {"--lock-days", "region-c=30", "--lock-days", "region-a=30"}} {
 		if err := runBundle(t.Context(), append(append([]string(nil), base...), bad...), io.Discard, io.Discard, deps); err == nil {
 			t.Errorf("%v: a Google Cloud Storage store without its days, or days of another store, was accepted", bad)

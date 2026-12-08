@@ -114,7 +114,7 @@ With `metrics.prometheusRules` the chart adds the alerts `YoinkRecoveryBundlePoi
 
 ```shell
 yoink bundle --cluster staging --bucket region-a/<bundle bucket> --bucket region-b/<bundle bucket> \
-  --s3-endpoint region-a=https://s3.region-a.example.com --s3-endpoint region-b=https://s3.region-b.example.com \
+  --region-endpoint region-a=https://s3.region-a.example.com --region-endpoint region-b=https://s3.region-b.example.com \
   --stage-in /work [--runtimes runtimes.json] [--require <digest>=<platform>]... [--summary summary.json]
 ```
 
@@ -151,7 +151,7 @@ Then fetch the whole bundle and verify every image with that binary:
 
 ```shell
 yoink --offline fetch-bundle --cluster <cluster> --to ./bundle --digest sha256:<recorded bundle.json digest> \
-  --bucket region-b/<bundle bucket> --s3-endpoint region-b=https://s3.region-b.example.com
+  --bucket region-b/<bundle bucket> --region-endpoint region-b=https://s3.region-b.example.com
 yoink --offline verify-bundle --bundle ./bundle --digest sha256:<recorded bundle.json digest>
 ```
 

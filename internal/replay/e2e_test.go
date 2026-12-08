@@ -269,7 +269,7 @@ func (rp *repo) restore(t *testing.T, ds repository.DataSet, dir string) string 
 	if err := os.WriteFile(identity, []byte(rp.escrow.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	code, out := rp.offline(t, "restore", ds.Namespace+"/"+ds.Name, "--bucket", "region-a/repo-region-a", "--s3-endpoint", "region-a=https://s3.region-a.example.com",
+	code, out := rp.offline(t, "restore", ds.Namespace+"/"+ds.Name, "--bucket", "region-a/repo-region-a", "--region-endpoint", "region-a=https://s3.region-a.example.com",
 		"--to", dir, "--identity", identity)
 	if code != 0 {
 		t.Fatalf("offline restore: exit %d\n%s", code, out)

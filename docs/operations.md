@@ -270,7 +270,7 @@ When the cluster is gone, restore from object storage on a notebook with the esc
 
 ```shell
 export AWS_ACCESS_KEY_ID=<key> AWS_SECRET_ACCESS_KEY=<secret>
-stores="--s3-endpoint region-a=https://s3.region-a.example.com --s3-endpoint region-b=https://s3.region-b.example.com"
+stores="--region-endpoint region-a=https://s3.region-a.example.com --region-endpoint region-b=https://s3.region-b.example.com"
 yoink --offline status $stores --bucket region-a/<bucket> --bucket region-b/<bucket>
 <print the escrowed key> | yoink --offline restore <namespace>/<data set> $stores --bucket region-b/<bucket> \
   --object-bucket region-b/<objects bucket> --to <dir on an encrypted disk> --identity /dev/stdin

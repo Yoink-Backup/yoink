@@ -150,7 +150,7 @@ type storeOptions struct {
 
 func (s *storeOptions) flags(fs *flag.FlagSet) {
 	fs.Var(&s.files, "store", "trusted store profile of any driver (repeatable)")
-	fs.Var(&s.buckets, "bucket", "repository as <region>/<bucket> (repeatable), at the region's --s3-endpoint, of its --driver")
+	fs.Var(&s.buckets, "bucket", "repository as <region>/<bucket> (repeatable), at the region's --region-endpoint, of its --driver")
 	fs.Var(&s.objects, "object-bucket", "the objects repository of a --bucket's region, <region>/<bucket>: where the objects that runs reference lie")
 	s.regions = backend.RegionFlags(fs)
 	fs.Func("inventory", "DSSE-signed recovery site inventory", func(path string) error {

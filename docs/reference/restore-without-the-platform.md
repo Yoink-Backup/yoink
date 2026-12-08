@@ -8,13 +8,13 @@ goes in through a pipe from the hosting's escrow and is never shown:
 
 ```shell
 export AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=…   # or leave them out and type them when asked, without echo
-stores="--s3-endpoint region-a=https://s3.region-a.example.com --s3-endpoint region-b=https://s3.region-b.example.com"
+stores="--region-endpoint region-a=https://s3.region-a.example.com --region-endpoint region-b=https://s3.region-b.example.com"
 yoink --offline status $stores --bucket region-a/<bucket> --bucket region-b/<bucket>
 yoink --offline restore <namespace>/<data set> $stores --bucket region-b/<bucket> --object-bucket region-b/<objects bucket> \
   --to <dir on an encrypted disk> [--at <time>]
 ```
 
-Every `--bucket <region>/<bucket>` is read at its region's `--s3-endpoint <region>=<base URL>` through the region's
+Every `--bucket <region>/<bucket>` is read at its region's `--region-endpoint <region>=<base URL>` through the region's
 driver, which `--driver <region>=<driver>` names: `s3` (the default), `azureBlob` or `gcs`, as a BackupStore's
 `spec.backend.driver` does ([store backends](store-backends.md)). An `s3` bucket is addressed by its own host name
 (`<bucket>.<host>`), or by path (`<base URL>/<bucket>`) with `--s3-path-style`; an Azure container lies below its
@@ -26,10 +26,10 @@ object storage of its own. A point's files lie as chunks in the objects reposito
 # a container of an Azure storage account, read with a client identity, and a Google Cloud Storage bucket with an HMAC key
 export AZURE_TENANT_ID=… AZURE_CLIENT_ID=… AZURE_CLIENT_SECRET=…   # or AZURE_FEDERATED_TOKEN_FILE=<file>
 yoink --offline restore <namespace>/<data set> --bucket region-b/<container> --object-bucket region-b/<objects container> \
-  --s3-endpoint region-b=https://<account>.blob.core.windows.net --driver region-b=azureBlob --to <dir>
+  --region-endpoint region-b=https://<account>.blob.core.windows.net --driver region-b=azureBlob --to <dir>
 export AWS_ACCESS_KEY_ID=<HMAC key ID> AWS_SECRET_ACCESS_KEY=<HMAC secret>
 yoink --offline restore <namespace>/<data set> --bucket region-c/<bucket> --object-bucket region-c/<objects bucket> \
-  --s3-endpoint region-c=https://storage.googleapis.com --driver region-c=gcs --to <dir>
+  --region-endpoint region-c=https://storage.googleapis.com --driver region-c=gcs --to <dir>
 ```
 
 The key comes from `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` for every driver's key of two parts (an S3 access
@@ -82,7 +82,7 @@ whole bundle, which holds the runtime images a replay needs:
 
 ```shell
 yoink --offline fetch-bundle --cluster <cluster> --to ./bundle --digest sha256:<recorded bundle.json digest> \
-  --bucket region-b/<bundle bucket> --s3-endpoint region-b=https://s3.region-b.example.com
+  --bucket region-b/<bundle bucket> --region-endpoint region-b=https://s3.region-b.example.com
 ```
 
 ## Name the stores
@@ -91,7 +91,7 @@ Every command takes the stores in one of these ways, alone or together:
 
 | Option | Use it when |
 | --- | --- |
-| `--bucket <region>/<bucket>` with `--s3-endpoint <region>=<base URL>`, `--driver <region>=<driver>` for an `azureBlob` or `gcs` store (and `--object-bucket`) | One key reads every bucket, given in `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, as an Azure client identity in `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET` or `AZURE_FEDERATED_TOKEN_FILE`, or typed when asked |
+| `--bucket <region>/<bucket>` with `--region-endpoint <region>=<base URL>`, `--driver <region>=<driver>` for an `azureBlob` or `gcs` store (and `--object-bucket`) | One key reads every bucket, given in `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, as an Azure client identity in `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET` or `AZURE_FEDERATED_TOKEN_FILE`, or typed when asked |
 | `--store <profile.json>` (repeatable) | A bucket needs its own endpoint or key: a trusted local profile per bucket ([generic S3 recovery stores](s3-recovery-stores.md)) |
 | `--inventory <signed sites> --inventory-key <PEM>` | You keep a signed site inventory, so every active and retired site is searched ([generic S3 recovery stores](s3-recovery-stores.md)) |
 | `--point <signed point> --point-key <PEM>` | You must restore one exact, attested point, even from versions the current listing no longer shows ([recover an attested repository point](s3-recovery-stores.md#recover-an-attested-repository-point)) |

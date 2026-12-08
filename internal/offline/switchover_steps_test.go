@@ -16,7 +16,7 @@ func TestThePlansRepositoriesBecomeTheRestoresStores(t *testing.T) {
 		{Site: "a", Bucket: "region-a/points", ObjectBucket: "region-a/objects", Endpoint: "https://s3.region-a.example.com"},
 		{Site: "b", Bucket: "region-b/points"},
 	})
-	want := []string{"--bucket", "region-a/points", "--object-bucket", "region-a/objects", "--s3-endpoint", "region-a=https://s3.region-a.example.com", "--bucket", "region-b/points"}
+	want := []string{"--bucket", "region-a/points", "--object-bucket", "region-a/objects", "--region-endpoint", "region-a=https://s3.region-a.example.com", "--bucket", "region-b/points"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("%q", got)
 	}

@@ -158,7 +158,7 @@ func TestTheBundleJobRunsTheProgramInTheToolImageWithTheRuntimesAndTheImagesPoin
 	}
 	args := strings.Join(spec.Containers[0].Args, " ")
 	for _, want := range []string{"bundle --cluster east --runtimes /plan/runtimes.json", "--bucket region-a/bundles-a --bucket region-b/bundles-b",
-		"--s3-endpoint region-a=https://s3.region-a.example.com", "--image registry.example/yoink@", "--require " + frozenImage,
+		"--region-endpoint region-a=https://s3.region-a.example.com", "--image registry.example/yoink@", "--require " + frozenImage,
 		"--summary /dev/termination-log"} {
 		if !strings.Contains(args, want) {
 			t.Fatalf("args %q lack %q", args, want)

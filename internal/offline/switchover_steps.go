@@ -30,7 +30,7 @@ type SwitchoverSteps struct {
 	Points map[string]string
 	// Identity is the file with the escrowed key the offline restore decrypts with; asked for when empty.
 	Identity string
-	// Stores are the recovery store options of the offline restore (--bucket, --object-bucket, --s3-endpoint), from
+	// Stores are the recovery store options of the offline restore (--bucket, --object-bucket, --region-endpoint), from
 	// the plan's repositories.
 	Stores []string
 	// Current are the declarations as they are now (--catalog): the procedures' extra actions and replacements.
@@ -323,7 +323,7 @@ func StoreArgs(repos []v1alpha2.SwitchoverPlanRepository) []string {
 		}
 		if repo.Endpoint != "" && !endpoints[region] {
 			endpoints[region] = true
-			out = append(out, "--s3-endpoint", region+"="+repo.Endpoint)
+			out = append(out, "--region-endpoint", region+"="+repo.Endpoint)
 		}
 	}
 	return out

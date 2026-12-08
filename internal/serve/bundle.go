@@ -49,7 +49,7 @@ func runBundle(ctx context.Context, args []string, out, diagnostics io.Writer, d
 	fs.SetOutput(diagnostics)
 	cluster := fs.String("cluster", "", "the cluster's name, the bundles' directory in the stores")
 	var buckets list
-	fs.Var(&buckets, "bucket", "a bundle store as <region>/<bucket>, at the region's --s3-endpoint, of its --driver (repeatable)")
+	fs.Var(&buckets, "bucket", "a bundle store as <region>/<bucket>, at the region's --region-endpoint, of its --driver (repeatable)")
 	regionFlags := backend.RegionFlags(fs)
 	var lockDays list
 	fs.Var(&lockDays, "lock-days", "<region>=<days>: the lock a gcs region's driver sets on each write, at least as long as the longest retention of the points (repeatable)")

@@ -144,8 +144,8 @@ Delete the cluster and restore from the buckets with the escrow key alone:
 
 ```shell
 kind delete cluster --name yoink-lab
-yoink --offline status --s3-endpoint region-b=https://<storage host> --s3-path-style --bucket region-b/points-site-b
-yoink --offline restore shop/<data set> --s3-endpoint region-b=https://<storage host> --s3-path-style \
+yoink --offline status --region-endpoint region-b=https://<storage host> --s3-path-style --bucket region-b/points-site-b
+yoink --offline restore shop/<data set> --region-endpoint region-b=https://<storage host> --s3-path-style \
   --bucket region-b/points-site-b --object-bucket region-b/objects-site-b --identity escrow.key --to ./restored
 ```
 
@@ -184,7 +184,7 @@ Set `KIT` to the printed absolute path. Run the following in the second shell:
   export KUBECONFIG="$KIT/no-cluster"
   cd "$(mktemp -d "$KIT/recovery.XXXXXX")"
   SSL_CERT_FILE="$KIT/store-ca.pem" "$KIT/yoink" --offline restore shop/orders \
-    --s3-endpoint "region-b=$ENDPOINT" --s3-path-style --bucket region-b/b-r30 \
+    --region-endpoint "region-b=$ENDPOINT" --s3-path-style --bucket region-b/b-r30 \
     --object-bucket region-b/b-r60 --identity "$KIT/escrow.key" --to .
   "$KIT/yoink" --offline replay ./*.tar --in . --catalog "$KIT/declarations.yaml" \
     --worker "$KIT/yoink" --engine "$ENGINE" --network "$NETWORK" \

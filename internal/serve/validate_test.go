@@ -51,8 +51,8 @@ var sixtyFour = strings.Repeat("ab", 32)
 func TestValidateRefusesARequiredFlagAServerMisses(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	api := []string{"api", "--bucket=logs", "--region=region-a", "--s3-endpoint=region-a=https://s3.example.com", "--identity-seed=/s",
-		"--cluster=c", "--points=site-a=points", "--catalog-key-dir=/c", "--log-key-dir=/l"}
+	api := []string{"api",
+		"--region=region-a", "--bucket=logs", "--identity-seed=/s", "--region-endpoint=region-a=https://s3.example.com", "--cluster=c", "--points=site-a=points", "--catalog-key-dir=/c", "--log-key-dir=/l"}
 	if err := Validate(ctx, append(api, "--site=site-a=region-a")); err != nil {
 		t.Fatalf("a complete line was refused: %v", err)
 	}

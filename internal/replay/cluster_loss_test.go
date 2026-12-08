@@ -104,7 +104,7 @@ func TestPostgresClusterLoss(t *testing.T) {
 		t.Setenv("SSL_CERT_FILE", filepath.Join(kit, "store-ca.pem"))
 		t.Setenv("AWS_ACCESS_KEY_ID", "restore")
 		t.Setenv("AWS_SECRET_ACCESS_KEY", restoreKey)
-		drillCommand(t, work, l.worker, "--offline", "restore", "shop/orders", "--bucket", "region-b/b-r30", "--object-bucket", "region-b/b-r60", "--s3-path-style", "--s3-endpoint", "region-b="+endpoint, "--identity", identity, "--to", work)
+		drillCommand(t, work, l.worker, "--offline", "restore", "shop/orders", "--bucket", "region-b/b-r30", "--object-bucket", "region-b/b-r60", "--s3-path-style", "--region-endpoint", "region-b="+endpoint, "--identity", identity, "--to", work)
 		points, err := filepath.Glob(filepath.Join(work, "*.tar"))
 		if err != nil || len(points) != 1 {
 			t.Fatalf("recovered point: %v, %v", points, err)
