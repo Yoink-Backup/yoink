@@ -169,7 +169,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, log *slog.Logger,
 		err = materializeRuntime(ctx, args[1:], os.Stdout, stderr)
 	case "bundle":
 		err = runBundle(ctx, args[1:], os.Stdout, stderr, bundleDeps{runtimes: clusterRuntimes, pull: pullRegistry, executable: os.Executable,
-			client: s3.New, getenv: os.Getenv, now: time.Now})
+			open: backend.Open, getenv: os.Getenv, now: time.Now})
 	case "procedure-step":
 		err = runProcedureStep(ctx, args[1:])
 	case "procedure-done":

@@ -448,6 +448,13 @@ func TestTheBundleConfigurationIsChecked(t *testing.T) {
 		"an endpoint without TLS":      func(c *BundleConfig) { c.Endpoints[0] = "region-a=http://s3.region-a.example.com" },
 		"an extra image by tag":        func(c *BundleConfig) { c.Images = []string{"registry.example/yoink:main"} },
 		"a stage size of no amount":    func(c *BundleConfig) { c.StageSize = "lots" },
+		"an unknown driver":            func(c *BundleConfig) { c.Drivers = []string{"region-b=nfs"} },
+		"a gcs store without its days": func(c *BundleConfig) { c.Drivers = []string{"region-b=gcs"} },
+		"days of an s3 store":          func(c *BundleConfig) { c.LockDays = []string{"region-a=30"} },
+		"days of no store": func(c *BundleConfig) {
+			c.Drivers, c.LockDays = []string{"region-b=gcs"}, []string{"region-b=30", "region-c=30"}
+		},
+		"an account key of s3": func(c *BundleConfig) { c.AccountKeys = []string{"region-a"} },
 	} {
 		c := good
 		c.Stores, c.Endpoints, c.Images = slices.Clone(good.Stores), slices.Clone(good.Endpoints), slices.Clone(good.Images)
@@ -593,5 +600,46 @@ func TestBundleRetriesAfterDeadlineWithoutAPod(t *testing.T) {
 	e.pass()
 	if got := len(e.jobs()); got != 2 {
 		t.Fatalf("got %d jobs after the retry interval, want 2", got)
+	}
+}
+
+// A bundle store may lie on any backend: the Job names each region's driver, an Azure region whose key is the account's,
+// and a Google Cloud Storage region's lock days, and its key comes from the Secret as a key of two parts or an Azure
+// client identity, whichever the Secret holds.
+func TestTheBundleJobNamesEveryStoresDriver(t *testing.T) {
+	e := newBundleEnv(t)
+	e.bundler.Config.Stores = append(e.bundler.Config.Stores, "region-c/bundles-c")
+	e.bundler.Config.Endpoints = append(e.bundler.Config.Endpoints, "region-c=https://storage.example.com")
+	e.bundler.Config.Drivers = []string{"region-b=azureBlob", "region-c=gcs"}
+	e.bundler.Config.AccountKeys = []string{"region-b"}
+	e.bundler.Config.LockDays = []string{"region-c=730"}
+	if err := e.bundler.Config.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	e.pass()
+	jobs := e.jobs()
+	if len(jobs) != 1 {
+		t.Fatalf("%d bundle Jobs, want 1", len(jobs))
+	}
+	c := jobs[0].Spec.Template.Spec.Containers[0]
+	args := strings.Join(c.Args, " ")
+	for _, want := range []string{"--bucket region-c/bundles-c", "--driver region-b=azureBlob", "--driver region-c=gcs", "--account-key region-b", "--lock-days region-c=730"} {
+		if !strings.Contains(args, want) {
+			t.Errorf("args %q lack %q", args, want)
+		}
+	}
+	keys := map[string]bool{}
+	for _, env := range c.Env {
+		if ref := env.ValueFrom; ref != nil && ref.SecretKeyRef != nil {
+			if ref.SecretKeyRef.Name != "bundle-key" || ref.SecretKeyRef.Optional == nil || !*ref.SecretKeyRef.Optional {
+				t.Errorf("%s: %+v", env.Name, ref.SecretKeyRef)
+			}
+			keys[env.Name] = true
+		}
+	}
+	for _, want := range []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET"} {
+		if !keys[want] {
+			t.Errorf("the Job takes no %s from its Secret", want)
+		}
 	}
 }

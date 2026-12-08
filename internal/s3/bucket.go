@@ -38,7 +38,7 @@ func (b *Bucket) Capabilities() store.Capabilities {
 func Capabilities() store.Capabilities {
 	return store.Capabilities{
 		Driver: Driver, LockModes: []string{store.Compliance, store.Governance}, Presign: true, ConditionalCreate: true,
-		Checksums: []string{store.SHA256}, Versioning: true, MaxObject: MaxObject, LongestGrant: LongestGrant,
+		Checksums: []string{store.SHA256}, Versioning: true, MaxObject: MaxObject, LongestGrant: LongestGrant, ReplacesLocked: true,
 	}
 }
 

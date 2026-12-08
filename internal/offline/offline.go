@@ -21,10 +21,10 @@ import (
 	"filippo.io/age"
 
 	"github.com/Yoink-Backup/yoink/internal/archivebucket"
+	"github.com/Yoink-Backup/yoink/internal/backend"
 	"github.com/Yoink-Backup/yoink/internal/flagset"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/runtimebundle"
-	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
@@ -77,13 +77,15 @@ const Usage = `  --offline stage-runtime --layout <dir> [--layout <fallback>] --
   to select the point of the original registered DataSet in restore or restore-set.
   Use --point-id <sha256:digest> to match the requested signed point or set while searching available sites.
   With a signed point or set, --data-site <inventory ID> qualifies a single repository without peer fallback.
-  A trusted --store <profile.json> names a generic S3 endpoint and reader profile in place of --bucket.
-  A --bucket <region>/<bucket> is read at the region's --s3-endpoint <region>=<base URL> (add --s3-path-style for a store
-  that addresses buckets by path).
+  A trusted --store <profile.json> names a store of any driver and its reader profile in place of --bucket.
+  A --bucket <region>/<bucket> is read at the region's --s3-endpoint <region>=<base URL> through its --driver
+  <region>=<driver> (s3, the default, azureBlob or gcs; add --s3-path-style for an s3 store that addresses buckets by
+  path, --account-key <region> for an azureBlob store read with its storage account's key).
   A point's files (its chunks) and a bucket data set's objects lie in its region's objects repository, named with
   --object-bucket <region>/<bucket> beside that region's --bucket.
 
-  The object storage key comes from AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, else it is asked for; the escrowed key
+  The object storage key comes from AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, or an Azure client identity from
+  AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET or AZURE_FEDERATED_TOKEN_FILE, else it is asked for; the escrowed key
   from --identity <file>, else it is asked for without echo. Neither is printed or written anywhere. The program uses the
   key as it is; buckets that need different keys are named with a --store profile each.`
 
@@ -94,9 +96,9 @@ type Env struct {
 	Err     io.Writer
 	Now     func() time.Time
 	Version string
-	// Client builds an object storage client of a region whose buckets endpoint addresses (s3.New); Secret asks a
-	// question without echo.
-	Client func(region string, endpoint func(bucket string) string, creds store.Credentials) *s3.Client
+	// Open opens a bucket of any backend through its driver (backend.Open, also when nil); Secret asks a question
+	// without echo.
+	Open   func(backend.Spec, store.Credentials) (store.Store, error)
 	Secret func(prompt string) (string, error)
 	Getenv func(string) string
 }
@@ -144,8 +146,10 @@ func parseLocations(bs, objects []string) ([]location, error) {
 }
 
 func (e *Env) credentials() (store.Credentials, error) {
-	c := store.Credentials{AccessKey: e.Getenv(s3.EnvAccessKey), SecretKey: e.Getenv(s3.EnvSecretKey)}
-	var err error
+	c, ok, err := backend.EnvCredentials(e.Getenv)
+	if err != nil || ok {
+		return c, err
+	}
 	if c.AccessKey == "" {
 		if c.AccessKey, err = e.Secret("object storage access key: "); err != nil {
 			return c, err
@@ -556,7 +560,7 @@ func (e *Env) restoreCopy(ctx context.Context, c pointCopy, point selectedPoint,
 	if len(m.References) > 0 && m.Payload.Format != repository.BucketIndexFormat && m.Payload.Format != repository.PointArchive {
 		return errors.New("cannot verify referenced objects of an unsupported payload format")
 	}
-	get := repository.BucketGetter(c.client.Bucket(c.bucket), c.backup)
+	get := repository.BucketGetter(c.repo, c.backup)
 	sites := pointSites{c}
 	from := c.location.String()
 	if point.attested {

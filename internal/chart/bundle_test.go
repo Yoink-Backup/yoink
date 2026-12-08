@@ -40,6 +40,29 @@ func TestTheChartGivesTheCoordinatorTheRecoveryBundle(t *testing.T) {
 	}
 }
 
+// The bundle's stores may lie on any driver: the chart hands the coordinator each region's driver, account key and lock
+// days.
+func TestTheChartGivesTheRecoveryBundleStoresOfEveryDriver(t *testing.T) {
+	objects := render(t, "recoveryBundle.enabled=true",
+		"recoveryBundle.toolImage=registry.example/crane@sha256:"+strings.Repeat("d", 64),
+		"recoveryBundle.stores={region-a/bundles-a,region-b/bundles-b,region-c/bundles-c}",
+		"recoveryBundle.endpoints={region-a=https://s3.region-a.example.com,region-b=https://account-b.blob.example.com,region-c=https://storage.example.com}",
+		"recoveryBundle.drivers={region-b=azureBlob,region-c=gcs}", "recoveryBundle.accountKeys={region-b}", "recoveryBundle.lockDays={region-c=730}",
+		"recoveryBundle.credentialsSecret=bundle-key")
+	raw := dig(named(t, objects, "ConfigMap", "yoink-recovery-bundle-config"), "data", "config.json").(string)
+	var c coordinator.BundleConfig
+	if err := json.Unmarshal([]byte(raw), &c); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("the rendered configuration is refused: %v\n%s", err, raw)
+	}
+	if !slices.Equal(c.Drivers, []string{"region-b=azureBlob", "region-c=gcs"}) || !slices.Equal(c.AccountKeys, []string{"region-b"}) ||
+		!slices.Equal(c.LockDays, []string{"region-c=730"}) {
+		t.Fatalf("configuration %s", raw)
+	}
+}
+
 func TestTheReplacementChecksAlertOnAFailure(t *testing.T) {
 	rules := named(t, render(t, "metrics.prometheusRules=true"), "PrometheusRule", "yoink-replacements")
 	if !strings.Contains(toJSON(t, rules), "YoinkReplacementCheckFailed") {

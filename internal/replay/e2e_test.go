@@ -27,6 +27,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/backend"
 	"github.com/Yoink-Backup/yoink/internal/coordinator"
 	"github.com/Yoink-Backup/yoink/internal/enrollment"
 	"github.com/Yoink-Backup/yoink/internal/offline"
@@ -247,10 +248,10 @@ func (rp *repo) offline(t *testing.T, args ...string) (int, string) {
 	var out, errOut bytes.Buffer
 	env := &offline.Env{
 		Out: &out, Err: &errOut, Version: "test", Now: time.Now,
-		Client: func(region string, _ func(string) string, creds store.Credentials) *s3.Client {
-			c := rp.srv.Client(region, creds.AccessKey)
+		Open: func(spec backend.Spec, creds store.Credentials) (store.Store, error) {
+			c := rp.srv.Client(spec.Region, creds.AccessKey)
 			c.Creds = creds
-			return c
+			return c.Bucket(spec.Bucket), nil
 		},
 		Secret: func(string) (string, error) { return "", nil },
 		Getenv: func(k string) string {

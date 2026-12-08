@@ -1,7 +1,6 @@
 package s3
 
 import (
-	"errors"
 	"flag"
 	"fmt"
 	"net/url"
@@ -144,6 +143,3 @@ const (
 	EnvAccessKey = "AWS_ACCESS_KEY_ID"
 	EnvSecretKey = "AWS_SECRET_ACCESS_KEY"
 )
-
-// ErrNoEnvCredentials says that the standard variables hold no key.
-var ErrNoEnvCredentials = errors.New("the key comes from " + EnvAccessKey + " and " + EnvSecretKey)

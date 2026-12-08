@@ -91,8 +91,8 @@ func (e *Env) readAttested(ctx context.Context, sites []site, p repositoryPoint)
 			fmt.Fprintf(e.Err, "warning: unavailable site %s: %v\n", site, site.accessErr)
 			continue
 		}
-		point.copies = append(point.copies, pointCopy{site.location, site.client, backup})
-		data, err := retainedVersion(ctx, site.client, site.bucket, dir+repository.ManifestName, p.Size, p.Checksum)
+		point.copies = append(point.copies, pointCopy{site, backup})
+		data, err := retainedVersion(ctx, site.repo, dir+repository.ManifestName, p.Size, p.Checksum)
 		if err != nil {
 			fmt.Fprintf(e.Err, "warning: signed manifest unavailable at %s: %v\n", site, err)
 			continue
@@ -144,7 +144,7 @@ func (sites pointSites) readVersion(ctx context.Context, key string, size int64,
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		data, err := retainedVersion(ctx, site.client, site.bucket, key, size, checksum)
+		data, err := retainedVersion(ctx, site.repo, key, size, checksum)
 		if err == nil {
 			return data, nil
 		}
@@ -168,11 +168,11 @@ func (r *objectPartReader) read(ctx context.Context, key string, size int64, che
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if site.objects == "" {
+		if site.objectStore == nil {
 			failures = append(failures, fmt.Errorf("%s: the objects repository of %s is not named: add --object-bucket %s/<bucket>, or objectBucket to its store profile", site.location, site.region, site.region))
 			continue
 		}
-		data, err := retainedVersion(ctx, site.client, site.objects, key, size, checksum)
+		data, err := retainedVersion(ctx, site.objectStore, key, size, checksum)
 		if err == nil {
 			r.preferred = i
 			return data, nil

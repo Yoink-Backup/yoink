@@ -17,7 +17,7 @@ Pass a trusted local store profile with `--store /path/to/remote.json` to either
 {"version":1,"endpoint":"https://s3.example","region":"west-1","bucket":"recovery-data","addressing":"path","credentialProfile":"REMOTE"}
 ```
 
-Provide the named profile's `YOINK_STORE_REMOTE_ACCESS_KEY` and `YOINK_STORE_REMOTE_SECRET_KEY` through the recovery operator's environment. This profile accepts a two-part S3 access key. Each site can use independent credentials. Distribute endpoint profiles through a trusted recovery channel since they determine where the program sends signed requests. For a private CA, provision it in the notebook trust store. With an unavailable site, restore requires an explicit cluster and reports partial coverage. Existing provider bucket arguments may be used alongside store profiles.
+Provide the named profile's `YOINK_STORE_REMOTE_ACCESS_KEY` and `YOINK_STORE_REMOTE_SECRET_KEY` through the recovery operator's environment. This profile accepts a two-part S3 access key. A profile of another backend names its `"driver"` (`azureBlob` or `gcs`, without `addressing`) and takes that driver's key ([restore without the platform](restore-without-the-platform.md)). Each site can use independent credentials. Distribute endpoint profiles through a trusted recovery channel since they determine where the program sends signed requests. For a private CA, provision it in the notebook trust store. With an unavailable site, restore requires an explicit cluster and reports partial coverage. Existing provider bucket arguments may be used alongside store profiles.
 
 ## Recover an attested repository point
 

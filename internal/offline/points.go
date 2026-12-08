@@ -11,12 +11,11 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/release"
 	"github.com/Yoink-Backup/yoink/internal/repository"
-	"github.com/Yoink-Backup/yoink/internal/s3"
 )
 
+// pointCopy is a run's copy at a site.
 type pointCopy struct {
-	location
-	client *s3.Client
+	site
 	backup repository.Backup
 }
 
@@ -91,7 +90,7 @@ func (e *Env) listCopies(ctx context.Context, locations []site, namespace, name,
 			}
 			discoveredCluster = ds.Cluster
 			for _, b := range backups {
-				byRun[b.Run] = append(byRun[b.Run], pointCopy{loc.location, loc.client, b})
+				byRun[b.Run] = append(byRun[b.Run], pointCopy{loc, b})
 			}
 		}
 	}
@@ -104,7 +103,7 @@ func (e *Env) readPoint(ctx context.Context, copies []pointCopy) (selectedPoint,
 	var point selectedPoint
 	var lastErr error
 	for _, c := range copies {
-		data, err := repository.BucketGetter(c.client.Bucket(c.bucket), c.backup)(ctx, repository.ManifestName)
+		data, err := repository.BucketGetter(c.repo, c.backup)(ctx, repository.ManifestName)
 		var m *repository.Manifest
 		if err == nil {
 			m, err = repository.ReadManifest(data)

@@ -321,13 +321,7 @@ func TestABucketRunRestoresFromASignedInventorySitesObjectsRepository(t *testing
 	defer server.Close()
 	env := &offline.Env{Now: f.env.Now, Out: io.Discard, Err: f.errOut, Secret: f.env.Secret, Getenv: func(key string) string {
 		return map[string]string{"YOINK_STORE_RECOVERY_ACCESS_KEY": "restore", "YOINK_STORE_RECOVERY_SECRET_KEY": "one-day"}[key]
-	}, Client: func(region string, endpoint func(string) string, c store.Credentials) *s3.Client {
-		client := f.srv.Client(region, c.AccessKey)
-		client.Endpoint = endpoint
-		client.Creds = c
-		client.HTTP = server.Client()
-		return client
-	}}
+	}, Open: s3Open(f.srv, server.Client())}
 	dir := t.TempDir()
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	der, _ := x509.MarshalPKIXPublicKey(pub)

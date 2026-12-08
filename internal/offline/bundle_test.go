@@ -12,9 +12,7 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/offline"
 	"github.com/Yoink-Backup/yoink/internal/runtimebundle"
 	"github.com/Yoink-Backup/yoink/internal/runtimebundle/bundletest"
-	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
-	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 // A person without the cluster, its registry or its forge fetches the newest bundle with the restore key, checks it
@@ -43,18 +41,14 @@ func TestARecoveryBundleIsFetchedAndVerifiedOffline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dest := bundlestore.S3{Client: srv.Client("region-b", "bundler"), Region: "region-b", Bucket: "bundles-b"}
+	dest := bundlestore.Bucket{Store: srv.Client("region-b", "bundler").Bucket("bundles-b"), Name: "region-b/bundles-b"}
 	if _, _, err := bundlestore.Publish(t.Context(), dir, b, b.Images, []bundlestore.Store{dest}, now, time.Hour, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
 
 	var out, errs bytes.Buffer
 	env := &offline.Env{Out: &out, Err: &errs, Now: func() time.Time { return now },
-		Client: func(region string, _ func(string) string, creds store.Credentials) *s3.Client {
-			c := srv.Client(region, creds.AccessKey)
-			c.Creds = creds
-			return c
-		},
+		Open: s3Open(srv, nil),
 		Getenv: func(k string) string {
 			return map[string]string{"AWS_ACCESS_KEY_ID": "restore", "AWS_SECRET_ACCESS_KEY": "one-day"}[k]
 		},

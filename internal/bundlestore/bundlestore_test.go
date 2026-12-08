@@ -8,9 +8,13 @@ import (
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/bundlestore"
+	"github.com/Yoink-Backup/yoink/internal/gcs"
+	"github.com/Yoink-Backup/yoink/internal/gcs/gcstest"
 	"github.com/Yoink-Backup/yoink/internal/runtimebundle"
 	"github.com/Yoink-Backup/yoink/internal/runtimebundle/bundletest"
+	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/s3/s3test"
+	"github.com/Yoink-Backup/yoink/internal/store"
 )
 
 type stand struct {
@@ -33,7 +37,7 @@ func setup(t *testing.T) *stand {
 			"writer": {s3test.Put, s3test.Get, s3test.List},
 			"reader": {s3test.Get, s3test.List},
 		})
-		s.stores = append(s.stores, bundlestore.S3{Client: srv.Client(region, "writer"), Region: region, Bucket: bucket})
+		s.stores = append(s.stores, bundlestore.Bucket{Store: srv.Client(region, "writer").Bucket(bucket), Name: region + "/" + bucket})
 	}
 	return s
 }
@@ -78,7 +82,7 @@ func TestAPublishedBundleIsFetchedAndVerifiedFromEitherRegion(t *testing.T) {
 			t.Fatalf("%s locked %s until %s", key, o.LockMode, o.LockUntil)
 		}
 	}
-	reader := bundlestore.S3{Client: s.srv.Client("region-b", "reader"), Region: "region-b", Bucket: "bundles-b"}
+	reader := bundlestore.Bucket{Store: s.srv.Client("region-b", "reader").Bucket("bundles-b"), Name: "region-b/bundles-b"}
 	newest, err := bundlestore.Newest(t.Context(), reader, "staging")
 	if err != nil || newest != prefix {
 		t.Fatalf("Newest = %s, %v", newest, err)
@@ -92,7 +96,7 @@ func TestAPublishedBundleIsFetchedAndVerifiedFromEitherRegion(t *testing.T) {
 
 func TestNewestFindsOnlyCompletedTimestampedBundles(t *testing.T) {
 	s := setup(t)
-	reader := bundlestore.S3{Client: s.srv.Client("region-a", "reader"), Region: "region-a", Bucket: "bundles-a"}
+	reader := bundlestore.Bucket{Store: s.srv.Client("region-a", "reader").Bucket("bundles-a"), Name: "region-a/bundles-a"}
 	put := func(key string) { s.srv.Store("bundles-a", "bundles/staging/"+key, nil, s.now, nil) }
 	put("20261201T120000Z/index.json")
 	put("20261131T120000Z/bundle.json")
@@ -224,8 +228,8 @@ func TestAStoredImageIsNamedFromItsManifestWithoutPullingIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A replacement config must not be able to change the platform claimed by this manifest.
-	first := s.stores[0].(bundlestore.S3)
-	s.srv.Store(first.Bucket, bundlestore.BlobKey(blobs[0].Digest), []byte(`{"os":"linux","architecture":"arm64"}`), s.now, nil)
+	first := s.stores[0].(bundlestore.Bucket).Store.(*s3.Bucket)
+	s.srv.Store(first.Name, bundlestore.BlobKey(blobs[0].Digest), []byte(`{"os":"linux","architecture":"arm64"}`), s.now, nil)
 	got, err = bundlestore.FreshImage(t.Context(), s.stores, b.Images[0].Digest, "linux/arm64", "", s.now, time.Hour)
 	if err == nil || got != nil {
 		t.Fatalf("changed config: entry=%+v, err=%v", got, err)
@@ -244,5 +248,59 @@ func TestAFetchRefusesAnotherRecordAndAPrefixOutsideTheBundles(t *testing.T) {
 	}
 	if _, _, err := bundlestore.Fetch(t.Context(), s.stores[0], "blobs/", t.TempDir(), ""); err == nil {
 		t.Fatal("a prefix outside bundles/ was fetched")
+	}
+}
+
+// A bundle store on Google Cloud Storage locks each write for the store's days. Its object retention refuses to replace
+// an object before its lock ends, so the store keeps a blob while its lock runs, whatever the relock window, and writes
+// it again once the lock has ended; the bundle fetches from it as from any store.
+func TestABundleStoreOfGoogleCloudStorageWritesABlobAgainOnceItsLockEnds(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	srv := gcstest.New(map[string]string{"GOOG1BUNDLER": "bundler-secret"}, "bundles-c")
+	t.Cleanup(srv.Close)
+	srv.Now = clock
+	bucket, err := gcs.New(gcs.Config{Endpoint: srv.URL, Bucket: "bundles-c", Days: 30, Now: clock,
+		Key: store.Credentials{AccessKey: "GOOG1BUNDLER", SecretKey: "bundler-secret"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stores := []bundlestore.Store{bundlestore.Bucket{Store: bucket, Name: "region-c/bundles-c"}}
+	dir, b := assemble(t, now, "layer a")
+	relock := 60 * 24 * time.Hour // longer than the store's lock: an S3 store would write everything again each run
+	publish := func(want string) {
+		t.Helper()
+		var log bytes.Buffer
+		if _, _, err := bundlestore.Publish(t.Context(), dir, b, b.Images, stores, now, relock, &log); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(log.String(), want) {
+			t.Fatalf("log %s, not %q", &log, want)
+		}
+	}
+	publish("4 blobs written, 0 already held")
+	key := bundlestore.BlobKey(b.Binary.Digest)
+	if o := srv.Live("bundles-c", key); o == nil || o.LockMode != store.Compliance || o.LockUntil.Before(now.AddDate(0, 0, 30)) {
+		t.Fatalf("the binary is locked %+v", o)
+	}
+	now = now.Add(time.Hour)
+	publish("0 blobs written, 4 already held")
+	if fresh, err := bundlestore.FreshImage(t.Context(), stores, b.Images[0].Digest, "linux/amd64", "", now, relock); err != nil || fresh == nil {
+		t.Fatalf("an image whose lock still runs is pulled again: %v, %v", fresh, err)
+	}
+	now = now.AddDate(0, 0, 31)
+	if fresh, _ := bundlestore.FreshImage(t.Context(), stores, b.Images[0].Digest, "linux/amd64", "", now, relock); fresh != nil {
+		t.Fatal("an image whose lock ended counted as fresh")
+	}
+	publish("4 blobs written, 0 already held")
+	if o := srv.Live("bundles-c", key); o == nil || o.LockUntil.Before(now.AddDate(0, 0, 30)) {
+		t.Fatalf("the binary is locked %+v after its rewrite", o)
+	}
+	newest, err := bundlestore.Newest(t.Context(), stores[0], "staging")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := bundlestore.Fetch(t.Context(), stores[0], newest, t.TempDir(), ""); err != nil {
+		t.Fatal(err)
 	}
 }

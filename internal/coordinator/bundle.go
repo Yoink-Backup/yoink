@@ -6,7 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"regexp"
@@ -16,7 +18,9 @@ import (
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/backend"
 	"github.com/Yoink-Backup/yoink/internal/bundlestore"
+	"github.com/Yoink-Backup/yoink/internal/flagset"
 	"github.com/Yoink-Backup/yoink/internal/metrics"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/strictjson"
@@ -39,10 +43,17 @@ type BundleConfig struct {
 	// Endpoints are the object storage of each store's region, <region>=<base URL>.
 	Endpoints []string `json:"endpoints"`
 	PathStyle bool     `json:"pathStyle,omitempty"`
+	// Drivers are the drivers of the regions whose stores another backend than S3 holds, <region>=<driver>.
+	Drivers []string `json:"drivers,omitempty"`
+	// AccountKeys are the azureBlob regions whose key is the storage account's instead of a client identity.
+	AccountKeys []string `json:"accountKeys,omitempty"`
+	// LockDays are the days a gcs region's driver locks each write for, <region>=<days>.
+	LockDays []string `json:"lockDays,omitempty"`
 	// Namespace is where the bundle Job runs, with its Secret (default: the journal).
 	Namespace string `json:"namespace,omitempty"`
-	// CredentialsSecret is the Secret in Namespace whose AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY may put,
-	// get and list in every store.
+	// CredentialsSecret is the Secret in Namespace with the key that may put, get and list in every store:
+	// AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (also a Google Cloud Storage HMAC key or an Azure storage account's
+	// name and key), or an Azure client identity's AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET.
 	CredentialsSecret string `json:"credentialsSecret"`
 	// Images are further images to keep, <repository>[:tag]@sha256:<digest>, such as the platform's own; the same
 	// digest again names another source.
@@ -109,23 +120,41 @@ func (c BundleConfig) Validate() error {
 	if len(c.Stores) == 0 || c.CredentialsSecret == "" {
 		return errors.New("the bundle names at least one store and its credentialsSecret")
 	}
-	addresses, err := s3.ParseAddresses(c.Endpoints, c.PathStyle)
-	if err != nil {
-		return fmt.Errorf("bundle endpoints: %w", err)
+	fs := flagset.New("bundle", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	regionFlags := backend.RegionFlags(fs)
+	var lockDays []string
+	fs.Func("lock-days", "", func(v string) error { lockDays = append(lockDays, v); return nil })
+	if err := fs.Parse(c.regionArgs()); err != nil {
+		return fmt.Errorf("bundle stores: %w", err)
 	}
-	for region, address := range addresses {
-		if !strings.HasPrefix(address.Base(), "https://") {
-			return fmt.Errorf("the bundle's endpoint for region %q requires HTTPS", region)
-		}
+	regions, err := regionFlags()
+	if err != nil {
+		return fmt.Errorf("bundle stores: %w", err)
+	}
+	days, err := backend.LockDays(lockDays)
+	if err != nil {
+		return fmt.Errorf("bundle stores: %w", err)
 	}
 	for _, s := range c.Stores {
 		region, bucket, ok := strings.Cut(s, "/")
 		if !ok || bucket == "" || strings.Contains(bucket, "/") {
 			return fmt.Errorf("the bundle's store %q is no <region>/<bucket>", s)
 		}
-		if err := addresses.Require(region); err != nil {
+		if err := regions.Require(region); err != nil {
 			return fmt.Errorf("the bundle's store %q: %w", s, err)
 		}
+		spec, err := regions.WriteSpec(region, bucket, days)
+		if err != nil {
+			return fmt.Errorf("the bundle's store %q: %w", s, err)
+		}
+		if !strings.HasPrefix(spec.Endpoint, "https://") {
+			return fmt.Errorf("the bundle's endpoint for region %q requires HTTPS", region)
+		}
+		delete(days, region)
+	}
+	if len(days) > 0 {
+		return fmt.Errorf("the bundle's lockDays name regions of no store: %v", slices.Sorted(maps.Keys(days)))
 	}
 	for _, i := range c.Images {
 		if !pinnedImage.MatchString(i) {
@@ -134,6 +163,27 @@ func (c BundleConfig) Validate() error {
 	}
 	_, sizeErr := c.stageLimit()
 	return sizeErr
+}
+
+// regionArgs are the bundle command's flags of the stores' regions: their endpoints, drivers, account keys and lock days.
+func (c BundleConfig) regionArgs() []string {
+	var args []string
+	for _, e := range c.Endpoints {
+		args = append(args, "--s3-endpoint", e)
+	}
+	if c.PathStyle {
+		args = append(args, "--s3-path-style")
+	}
+	for _, d := range c.Drivers {
+		args = append(args, "--driver", d)
+	}
+	for _, r := range c.AccountKeys {
+		args = append(args, "--account-key", r)
+	}
+	for _, d := range c.LockDays {
+		args = append(args, "--lock-days", d)
+	}
+	return args
 }
 
 func (c BundleConfig) stageLimit() (resource.Quantity, error) {
@@ -428,12 +478,7 @@ func (b *Bundler) start(ctx context.Context, name, input string, runtimes []json
 	for _, s := range b.Config.Stores {
 		args = append(args, "--bucket", s)
 	}
-	for _, e := range b.Config.Endpoints {
-		args = append(args, "--s3-endpoint", e)
-	}
-	if b.Config.PathStyle {
-		args = append(args, "--s3-path-style")
-	}
+	args = append(args, b.Config.regionArgs()...)
 	for _, i := range b.Config.Images {
 		args = append(args, "--image", i)
 	}
@@ -457,9 +502,11 @@ func (b *Bundler) start(ctx context.Context, name, input string, runtimes []json
 	yes, no := true, false
 	user, backoff, deadline, ttl := int64(65532), int32(0), int64(3600), finishedJobTTL
 	restricted := restrictedContainer()
-	secret := func(key string) core.EnvVar {
-		return core.EnvVar{Name: key, ValueFrom: &core.EnvVarSource{SecretKeyRef: &core.SecretKeySelector{
-			LocalObjectReference: core.LocalObjectReference{Name: b.Config.CredentialsSecret}, Key: key}}}
+	// the key the Secret holds, of two parts or a client identity: the command reads whichever is there
+	env := []core.EnvVar{{Name: "HOME", Value: "/stage"}}
+	for _, key := range []string{s3.EnvAccessKey, s3.EnvSecretKey, backend.EnvTenant, backend.EnvClient, backend.EnvClientSecret} {
+		env = append(env, core.EnvVar{Name: key, ValueFrom: &core.EnvVarSource{SecretKeyRef: &core.SecretKeySelector{
+			LocalObjectReference: core.LocalObjectReference{Name: b.Config.CredentialsSecret}, Key: key, Optional: &yes}}})
 	}
 	job := &batch.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: labels, Annotations: map[string]string{api.Key("bundle-input"): input}},
@@ -480,7 +527,7 @@ func (b *Bundler) start(ctx context.Context, name, input string, runtimes []json
 					}},
 					Containers: []core.Container{{
 						Name: "bundle", Image: b.Config.ToolImage, Command: []string{"/tools/yoink"}, Args: args,
-						Env:             []core.EnvVar{{Name: "HOME", Value: "/stage"}, secret("AWS_ACCESS_KEY_ID"), secret("AWS_SECRET_ACCESS_KEY")},
+						Env:             env,
 						SecurityContext: restricted, Resources: resources,
 						VolumeMounts: []core.VolumeMount{
 							{Name: "tools", MountPath: "/tools", ReadOnly: true},

@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Yoink-Backup/yoink/internal/backend"
 	"github.com/Yoink-Backup/yoink/internal/offline"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/store"
@@ -86,11 +87,15 @@ func TestOfflineArchiveRecallResumesAtSelectedSiteAndRejectsUntrustedChanges(t *
 	}))
 	defer storage.Close()
 	var out, diagnostics bytes.Buffer
-	env := &offline.Env{Now: func() time.Time { return now }, Out: &out, Err: &diagnostics, Getenv: func(name string) string { credentials++; return "fixture" }, Client: func(region string, endpoint func(string) string, creds store.Credentials) *s3.Client {
-		c := s3.New(region, endpoint, creds)
+	env := &offline.Env{Now: func() time.Time { return now }, Out: &out, Err: &diagnostics, Getenv: func(name string) string { credentials++; return "fixture" }, Open: func(spec backend.Spec, creds store.Credentials) (store.Store, error) {
+		a, err := s3.ParseAddress(spec.Endpoint, spec.PathStyle)
+		if err != nil {
+			return nil, err
+		}
+		c := s3.New(spec.Region, a.Bucket, creds)
 		c.HTTP = storage.Client()
 		c.Now = func() time.Time { return now }
-		return c
+		return c.Bucket(spec.Bucket), nil
 	}}
 	invKey, inventory := signer("inventory")
 	scopeKey, scope := signer("scope")

@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"runtime"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/backend"
 	"github.com/Yoink-Backup/yoink/internal/bundlestore"
 	"github.com/Yoink-Backup/yoink/internal/flagset"
 	"github.com/Yoink-Backup/yoink/internal/runtimebundle"
@@ -29,10 +31,13 @@ type bundleDeps struct {
 	runtimes   func(context.Context) ([][]byte, error)
 	pull       runtimebundle.PullImage
 	executable func() (string, error)
-	client     func(region string, endpoint func(bucket string) string, creds store.Credentials) *s3.Client
+	open       func(backend.Spec, store.Credentials) (store.Store, error)
 	getenv     func(string) string
 	now        func() time.Time
 }
+
+var errNoEnvCredentials = errors.New("the key comes from " + s3.EnvAccessKey + " and " + s3.EnvSecretKey + ", or a client identity from " +
+	backend.EnvTenant + ", " + backend.EnvClient + " and " + backend.EnvClientSecret + " or " + backend.EnvFederatedToken)
 
 // runBundle assembles the cluster's recovery bundle (runtimebundle.Bundle): every runtime image the cluster's
 // procedures declare and every --image, pulled in its declared registry order (crane, as materialize-runtime) unless every store holds
@@ -44,8 +49,10 @@ func runBundle(ctx context.Context, args []string, out, diagnostics io.Writer, d
 	fs.SetOutput(diagnostics)
 	cluster := fs.String("cluster", "", "the cluster's name, the bundles' directory in the stores")
 	var buckets list
-	fs.Var(&buckets, "bucket", "a bundle store as <region>/<bucket>, at the region's --s3-endpoint (repeatable)")
-	addresses := s3.AddressFlags(fs)
+	fs.Var(&buckets, "bucket", "a bundle store as <region>/<bucket>, at the region's --s3-endpoint, of its --driver (repeatable)")
+	regionFlags := backend.RegionFlags(fs)
+	var lockDays list
+	fs.Var(&lockDays, "lock-days", "<region>=<days>: the lock a gcs region's driver sets on each write, at least as long as the longest retention of the points (repeatable)")
 	parent := fs.String("stage-in", "", "private scratch directory for the pulled images and the assembled bundle")
 	timeout := fs.Duration("source-timeout", 10*time.Minute, "maximum time to acquire and verify one image from one source")
 	relock := fs.Duration("relock-within", 365*24*time.Hour, "write a blob again when its lock ends within this window")
@@ -75,13 +82,20 @@ func runBundle(ctx context.Context, args []string, out, diagnostics io.Writer, d
 	if *timeout <= 0 {
 		return errors.New("--source-timeout must be positive")
 	}
-	addr, err := addresses()
+	regions, err := regionFlags()
 	if err != nil {
 		return err
 	}
-	creds, ok := s3.EnvCredentials(deps.getenv)
+	days, err := backend.LockDays(lockDays)
+	if err != nil {
+		return err
+	}
+	creds, ok, err := backend.EnvCredentials(deps.getenv)
+	if err != nil {
+		return err
+	}
 	if !ok {
-		return s3.ErrNoEnvCredentials
+		return errNoEnvCredentials
 	}
 	var stores []bundlestore.Store
 	for _, b := range buckets {
@@ -89,10 +103,22 @@ func runBundle(ctx context.Context, args []string, out, diagnostics io.Writer, d
 		if !ok || region == "" || bucket == "" || strings.Contains(bucket, "/") {
 			return fmt.Errorf("--bucket %q is no <region>/<bucket>", b)
 		}
-		if err := addr.Require(region); err != nil {
+		if err := regions.Require(region); err != nil {
 			return err
 		}
-		stores = append(stores, bundlestore.S3{Client: deps.client(region, addr[region].Bucket, creds), Region: region, Bucket: bucket})
+		spec, err := regions.WriteSpec(region, bucket, days)
+		if err != nil {
+			return err
+		}
+		delete(days, region)
+		st, err := deps.open(spec, creds)
+		if err != nil {
+			return fmt.Errorf("--bucket %s: %w", b, err)
+		}
+		stores = append(stores, bundlestore.Bucket{Store: st, Name: b})
+	}
+	if len(days) > 0 {
+		return fmt.Errorf("--lock-days names the regions %v, which no --bucket does", slices.Sorted(maps.Keys(days)))
 	}
 	var raws [][]byte
 	if *runtimesFile != "" {
