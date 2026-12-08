@@ -40,12 +40,7 @@ The scripts are made from the archive at capture, so that a restore runs nothing
 
 ## Install
 
-The chart installs the recipe by default, with the recipe `postgres`, so installing the chart installs it:
-
-```shell
-helm upgrade --install yoink oci://ghcr.io/yoink-backup/charts/yoink --version 0.0.0-main.g<short commit> \
-  --namespace yoink-system --create-namespace --values <your-values.yaml>
-```
+The chart installs the recipe by default, with the recipe `postgres` ([install the chart](../../docs/operations.md#install-and-upgrade)).
 
 Opt out with `recipes.opentofu-states.enabled: false`. [Recipes](../../docs/recipes.md) explains how entries of your
 values merge over the recipe's and how to copy it.

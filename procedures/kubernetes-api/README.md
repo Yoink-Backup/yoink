@@ -45,12 +45,8 @@ The scripts that read the binding are `cluster_state.py --credentials <dir>` and
 
 ## Install
 
-The chart installs the recipe by default, so installing the chart installs it. It requires no other recipe:
-
-```shell
-helm upgrade --install yoink oci://ghcr.io/yoink-backup/charts/yoink --version 0.0.0-main.g<short commit> \
-  --namespace yoink-system --create-namespace --values <your-values.yaml>
-```
+The chart installs the recipe by default ([install the chart](../../docs/operations.md#install-and-upgrade)). It
+requires no other recipe.
 
 To opt out, set `recipes.kubernetes-api.enabled: false` together with every recipe that requires it. The chart fails
 while one of them is still enabled. [Recipes](../../docs/recipes.md) explains how to change an entry key by key or

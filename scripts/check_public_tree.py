@@ -60,6 +60,8 @@ PUBLIC_HOSTS = (
     "spdx.org",
     "cyclonedx.org",
     "keepachangelog.com",
+    # the SVG namespace of the documentation's figures (docs/figures), a name and no request
+    "www.w3.org",
     # the Azure Blob driver's specifications, Entra ID's token endpoint and the storage service's token audience
     "learn.microsoft.com",
     "login.microsoftonline.com",

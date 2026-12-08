@@ -44,12 +44,7 @@ always makes the same archive member, so an unchanged object costs the next poin
 
 ## Install
 
-The chart installs the recipe by default, so installing the chart installs it:
-
-```shell
-helm upgrade --install yoink oci://ghcr.io/yoink-backup/charts/yoink --version 0.0.0-main.g<short commit> \
-  --namespace yoink-system --create-namespace --values <your-values.yaml>
-```
+The chart installs the recipe by default ([install the chart](../../docs/operations.md#install-and-upgrade)).
 
 The recipe declares no enrollment policy. Register your buckets as DataSets with `procedureRef` `object-set-v1`, or
 add a [BackupEnrollmentPolicy](../../docs/resources/backupenrollmentpolicy.v1alpha2.md) as the recipe `postgres`

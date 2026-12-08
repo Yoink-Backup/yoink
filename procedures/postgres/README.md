@@ -46,12 +46,7 @@ The `into` steps run on a person's request only: a Restore of `mode` `into` or `
 
 ## Install
 
-The chart installs the recipe by default, so installing the chart installs it:
-
-```shell
-helm upgrade --install yoink oci://ghcr.io/yoink-backup/charts/yoink --version 0.0.0-main.g<short commit> \
-  --namespace yoink-system --create-namespace --values <your-values.yaml>
-```
+The chart installs the recipe by default ([install the chart](../../docs/operations.md#install-and-upgrade)).
 
 Opt out with `recipes.postgres.enabled: false`. The recipe `opentofu-states` requires it, so opt out of that one too.
 [Recipes](../../docs/recipes.md) explains how entries of your values merge over the recipe's and how to copy it.
