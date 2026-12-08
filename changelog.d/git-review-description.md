@@ -1,0 +1,1 @@
+- The switchover action `git-commit-and-wait` gives the merge or pull request it opens a description, `reviewDescription`, with the same `${name}` values as its template, and sets it again on the open request a resumed run finds.
