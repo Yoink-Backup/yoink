@@ -77,7 +77,7 @@ hosting, and the hosting changes its part without a merge request here. The host
 | --- | --- |
 | `DOCKER_HUB_MIRROR`, `MCR_MIRROR`: the registries the job images and the build image are pulled from (Docker Hub's and mcr's addresses, or the hosting's mirrors of them) | every job, the images' `FROM` (build argument `DOCKER_HUB_MIRROR`) |
 | The package proxies' settings (`GOPROXY`, `GOSUMDB`, `PIP_INDEX_URL` and the like) | the Go and Python jobs and the image builds |
-| The template `.container-image`, which builds an image with BuildKit from `BUILD_IMAGE`, `BUILD_DOCKERFILE_DIR`, `BUILD_ARGS` and `BUILD_CACHE`, pushes only a protected release tag's, and `BUILD_CACHE_PREFIX`, below which the caches lie | `build-image`, `build-image-release` and their yoink-api twins |
+| The template `.container-image`, which builds an image with BuildKit from `BUILD_IMAGE`, `BUILD_DOCKERFILE_DIR`, `BUILD_ARGS` and `BUILD_CACHE`, pushes only a protected release tag's, and `BUILD_CACHE_PREFIX`, below which the caches lie | `build-image` and `build-image-release` |
 | `BINARY_FORBIDDEN_NAMES`, `BINARY_ALLOWED_NAMES`: the names no binary may carry, and those below them it may | `scripts/check_public_binary.py` in every build job |
 | `FORBIDDEN_TERMS`: the terms no tracked file may name | `scripts/check_terms.py` (job `terms`) |
 | `REPORTED_TERMS`: the terms tracked files still name, listed without failing | `scripts/check_terms.py` (job `terms`) |

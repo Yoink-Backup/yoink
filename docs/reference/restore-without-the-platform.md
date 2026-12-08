@@ -10,12 +10,14 @@ goes in through a pipe from the hosting's escrow and is never shown:
 export AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=…   # or leave them out and type them when asked, without echo
 stores="--s3-endpoint region-a=https://s3.region-a.example.com --s3-endpoint region-b=https://s3.region-b.example.com"
 yoink --offline status $stores --bucket region-a/<bucket> --bucket region-b/<bucket>
-yoink --offline restore <namespace>/<data set> $stores --bucket region-b/<bucket> --to <dir on an encrypted disk> [--at <time>]
+yoink --offline restore <namespace>/<data set> $stores --bucket region-b/<bucket> --object-bucket region-b/<objects bucket> \
+  --to <dir on an encrypted disk> [--at <time>]
 ```
 
 Every `--bucket <region>/<bucket>` is read at its region's `--s3-endpoint <region>=<base URL>`, by the bucket's own host
 name (`<bucket>.<host>`), or by path (`<base URL>/<bucket>`) with `--s3-path-style`; the program knows no object storage
-of its own.
+of its own. A point's files lie as chunks in the objects repository of the same region, which
+`--object-bucket <region>/<bucket>` names beside that region's `--bucket`; a restore without it fails at the first chunk.
 
 To verify a stored copy without writing decrypted files, replace `--to <directory>` with `--verify-only`. The reader checks the encrypted parts, decrypts them in memory, and checks the full plaintext size and SHA-256. For the `bucket-index` payload format it also reads and verifies every referenced object, whatever application produced the index. To qualify one site independently, select only its bucket or supply its `--data-site` with a signed point and inventory. A multi-site verification can draw parts from different sites. An application restore test additionally runs the procedure's restore and verification steps on an isolated target.
 

@@ -2,13 +2,6 @@
 
 ## Overview
 
-The broker names its in-region repositories' backend by `--driver` (default `s3`), `--endpoint <base URL>` and
-`--region` (the capture site, whose directory of `--key-dir` holds its key, and for `s3` the region it signs for), with
-`--path-style` for an `s3` store addressed by path and `--account-key` for an `azureBlob` store with an account key;
-the copier and the age reader take each store's driver, endpoint, region and addressing from its `BackupStore`. The
-archive API reads a site's repositories by `--driver <site>=<driver>` and `--account-key <site>` at the endpoint of the
-site's region, and its log bucket, which may lie on any driver, at `--log-site` (default: `--region`).
-
 The copier and the age reader follow the administrator's placement (`internal/placement`), which they read
 from the API server on every pass, so a changed plan needs no restart: each `BackupTier` names a `BackupPlan`, whose
 copies each name a `BackupSite` and a store class, which the site maps to a `BackupStore`, a bucket with its lock. A
@@ -168,13 +161,26 @@ less the rounds it has stored.
 The findings the reader serves
 at `/v1/findings` carry the same sizes per data set, site and repository.
 
+## Stores and keys
+
+The broker names its in-region repositories' backend by `--driver` (default `s3`), `--endpoint <base URL>` and
+`--region` (for `s3` the region it signs for) and `--site` (the capture site, whose directory of `--key-dir` holds its
+key; default: `--region`), with
+`--path-style` for an `s3` store addressed by path and `--account-key` for an `azureBlob` store with an account key;
+the copier and the age reader take each store's driver, endpoint, region and addressing from its `BackupStore`. The
+archive API reads a site's repositories by `--driver <site>=<driver>` and `--account-key <site>` at the endpoint of the
+site's region, and its log bucket, which may lie on any driver, at `--log-site` (default: `--region`).
+
 Every identity's `--key-dir` (and `yoink api`'s `--catalog-key-dir`) holds one directory per site, named after the site,
-each with the files `access_key` and `secret_key`: a directory per site of the plans (`<key-dir>/site-a/`,
+each with the key files of the site's driver (`access_key` and `secret_key` for `s3`, see
+[keys of each driver](store-backends.md#keys-of-each-driver)): a directory per site of the plans (`<key-dir>/site-a/`,
 `<key-dir>/site-b/`; the broker's writer only its `--site`'s, the capture site; the archive API's catalog one per site of
 its `--points`, whose region `--site <site>=<region>` names), while `--log-key-dir` holds the log bucket's key in the
 directory of its `--log-site`. The hosting composes each site's key as its object storage needs it,
 and the program uses it as it is, read at every use, so a rotated key needs no restart. A Kubernetes Secret mounted with
 `items` (`path: site-a/access_key`) gives that layout.
+
+## Start runs and read the inventory
 
 With your kubeconfig, `yoink backup|test <namespace>/<data set> --cluster <cluster>` starts a backup or a restore
 test now, as a `Backup` or a drill `Restore` made with your sign-in.
@@ -182,7 +188,6 @@ test now, as a `Backup` or a drill `Restore` made with your sign-in.
 Use `yoink status --cluster <cluster>` for a JSON inventory of registered DataSets and retained Restore requests. It reads with the permission to list those two resources. A procedure-bound DataSet shows its subject, inputs, procedure and current enrollment state. A registered procedure still needs a verified backup and restore test before it can report recovery coverage.
 
 Operators with a namespace Role can enter that namespace on the web status page, request `/api/v1/status?namespace=payments`, pass `{"namespace":"payments"}` to the MCP tool `backup_status`, or run `yoink status --cluster <cluster> --namespace payments`. These requests list only DataSets and Restores in that namespace with the caller's identity.
-
 
 ## Held namespaces
 

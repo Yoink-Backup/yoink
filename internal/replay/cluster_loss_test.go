@@ -1,7 +1,6 @@
 package replay_test
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/pem"
 	"log/slog"
@@ -70,8 +69,7 @@ func TestPostgresClusterLoss(t *testing.T) {
 	if err := os.WriteFile(identity, []byte(escrow.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	run := repository.NewRun(time.Now())
-	endpoint, restoreKey, losePrimary := copyDrillPoint(t, kit, ds, run, catalog, captured, escrow.Recipient().String())
+	endpoint, restoreKey, run, losePrimary := copyDrillPoint(t, kit, ds, catalog, captured, escrow.Recipient().String())
 
 	start := time.Now()
 	losePrimary()
@@ -106,7 +104,7 @@ func TestPostgresClusterLoss(t *testing.T) {
 		t.Setenv("SSL_CERT_FILE", filepath.Join(kit, "store-ca.pem"))
 		t.Setenv("AWS_ACCESS_KEY_ID", "restore")
 		t.Setenv("AWS_SECRET_ACCESS_KEY", restoreKey)
-		drillCommand(t, work, l.worker, "--offline", "restore", "shop/orders", "--bucket", "region-b/b-r30", "--s3-path-style", "--s3-endpoint", "region-b="+endpoint, "--identity", identity, "--to", work)
+		drillCommand(t, work, l.worker, "--offline", "restore", "shop/orders", "--bucket", "region-b/b-r30", "--object-bucket", "region-b/b-r60", "--s3-path-style", "--s3-endpoint", "region-b="+endpoint, "--identity", identity, "--to", work)
 		points, err := filepath.Glob(filepath.Join(work, "*.tar"))
 		if err != nil || len(points) != 1 {
 			t.Fatalf("recovered point: %v, %v", points, err)
@@ -163,9 +161,9 @@ func startDrillSource(l *lab, image, provider string) (map[string]string, func()
 	}
 }
 
-// copyDrillPoint seals to one site and runs the copier against two independent
-// servers. The offline client gets the second site's TLS endpoint and read key.
-func copyDrillPoint(t *testing.T, kit string, ds repository.DataSet, run string, catalog []byte, captured replay.Captured, recipient string) (endpoint, restoreKey string, losePrimary func()) {
+// copyDrillPoint seals to one site as the platform's seal Job does and runs the copier against two independent
+// servers. The offline client gets the second site's TLS endpoint and read key, and the point's run.
+func copyDrillPoint(t *testing.T, kit string, ds repository.DataSet, catalog []byte, captured replay.Captured, recipient string) (endpoint, restoreKey, run string, losePrimary func()) {
 	t.Helper()
 	sites := map[string]*s3test.Server{}
 	spec := placementtest.Pair()
@@ -174,20 +172,20 @@ func copyDrillPoint(t *testing.T, kit string, ds repository.DataSet, run string,
 	spec.Plans["pair"] = pair
 	spec.Options.DefaultTier = "standard"
 	for site, classes := range spec.Sites {
-		srv := s3test.New(map[string]string{"copier": rand.Text(), "restore": rand.Text()})
+		srv := s3test.New(map[string]string{"copier": rand.Text(), "restore": rand.Text(), replaytest.WriterKey: rand.Text()})
 		t.Cleanup(srv.Close)
 		sites[site] = srv
 		for _, class := range classes {
-			srv.AddBucket(class.Bucket, site, class.Days, map[string][]string{"copier": {s3test.Put, s3test.Get, s3test.List}, "restore": {s3test.Get, s3test.List, s3test.GetVersion, s3test.ListVersions}})
+			srv.AddBucket(class.Bucket, site, class.Days, map[string][]string{
+				"copier":             {s3test.Put, s3test.Get, s3test.List, s3test.GetVersion},
+				"restore":            {s3test.Get, s3test.List, s3test.GetVersion, s3test.ListVersions},
+				replaytest.WriterKey: {s3test.Put, s3test.Get, s3test.List, s3test.GetVersion},
+			})
 		}
 	}
 	primary := sites["region-a"]
-	bucket := primary.Client("region-a", "copier").Bucket("a-r30")
-
-	replaytest.Seal(t, ds, run, catalog, captured, recipient, func(ctx context.Context, key string, body []byte) error {
-		_, err := bucket.Put(ctx, key, body, true)
-		return err
-	})
+	run = replaytest.SealAsWorker(t, primary, replaytest.Repository{Region: "region-a", Backups: "a-r30", Objects: "a-r60", Records: "a-r730"},
+		ds, catalog, captured, recipient)
 	c := copier.Copier{Platform: config.Platform{Cluster: ds.Cluster}, Placement: placementtest.Read(t, spec), Log: slog.Default(), Store: func(site string, st placement.Store) (store.Store, error) {
 		return sites[site].Client(st.Region, "copier").Bucket(st.Bucket), nil
 	}}
@@ -199,5 +197,5 @@ func copyDrillPoint(t *testing.T, kit string, ds repository.DataSet, run string,
 	t.Cleanup(secondary.Close)
 	writeFile(t, kit, "store-ca.pem", string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: secondary.Certificate().Raw})))
 
-	return secondary.URL, sites["region-b"].Secrets["restore"], primary.Close
+	return secondary.URL, sites["region-b"].Secrets["restore"], run, primary.Close
 }

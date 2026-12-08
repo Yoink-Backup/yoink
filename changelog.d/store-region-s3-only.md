@@ -1,0 +1,1 @@
+- A BackupStore whose driver is not `s3` and that names a `region` is refused by the API server, as the store backends reference says.

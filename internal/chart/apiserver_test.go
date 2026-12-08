@@ -238,6 +238,8 @@ func backendRules(t *testing.T, client dynamic.Interface, plural string) {
 		"s3 without a region":       {with(s3, "region", nil), "s3ObjectLock", "signs for a region"},
 		"s3 with an account key":    {with(s3, "credential", "accountKey"), "s3ObjectLock", "Only the azureBlob driver takes an account key"},
 		"azure with addressing":     {with(azure, "addressing", "path"), "azureVersionImmutability", "Only the s3 driver has an addressing style"},
+		"azure with a region":       {with(azure, "region", "region-a"), "azureVersionImmutability", "Only the s3 driver takes a region"},
+		"gcs with a region":         {with(gcs, "region", "region-a"), "gcsObjectRetention", "Only the s3 driver takes a region"},
 		"azure with s3's lock":      {azure, "s3ObjectLock", "must be the driver's"},
 		"s3 with azure's lock":      {s3, "azureVersionImmutability", "must be the driver's"},
 		"gcs":                       {gcs, "gcsObjectRetention", ""},

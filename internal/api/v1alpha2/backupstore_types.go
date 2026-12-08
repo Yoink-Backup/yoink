@@ -63,6 +63,7 @@ type BackupStoreAccess struct {
 // +kubebuilder:validation:XValidation:rule=`self.driver == 's3' ? has(self.region) : true`,message=`The s3 driver signs for a region: name it.`
 // +kubebuilder:validation:XValidation:rule=`has(self.credential) && self.credential == 'accountKey' ? self.driver == 'azureBlob' : true`,message=`Only the azureBlob driver takes an account key.`
 // +kubebuilder:validation:XValidation:rule=`has(self.addressing) ? self.driver == 's3' : true`,message=`Only the s3 driver has an addressing style.`
+// +kubebuilder:validation:XValidation:rule=`has(self.region) ? self.driver == 's3' : true`,message=`Only the s3 driver takes a region.`
 type BackupStoreBackend struct {
 	// How the s3 driver addresses the bucket: by path or by host name.
 	// +kubebuilder:validation:Enum="path";"virtualHosted"
