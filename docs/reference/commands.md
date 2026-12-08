@@ -93,7 +93,7 @@ With nothing but the backups' buckets, a provider key and the escrowed key (`yoi
   Use --point-id <sha256:digest> to match the requested signed point or set while searching available sites.
   With a signed point or set, --data-site <inventory ID> qualifies a single repository without peer fallback.
   A trusted --store <profile.json> names a store of any driver and its reader profile in place of --bucket.
-  A --bucket <region>/<bucket> is read at the region's --s3-endpoint <region>=<base URL> through its --driver
+  A --bucket <region>/<bucket> is read at the region's --region-endpoint <region>=<base URL> through its --driver
   <region>=<driver> (s3, the default, azureBlob or gcs; add --s3-path-style for an s3 store that addresses buckets by
   path, --account-key <region> for an azureBlob store read with its storage account's key).
   A point's files (its chunks) and a bucket data set's objects lie in its region's objects repository, named with

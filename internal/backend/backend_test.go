@@ -50,15 +50,15 @@ func TestCheckRefusesWhatADriverCannotUse(t *testing.T) {
 	}
 }
 
-// A command that reaches its stores as --bucket <region>/<bucket> names each region's endpoint with --s3-endpoint and,
+// A command that reaches its stores as --bucket <region>/<bucket> names each region's endpoint with --region-endpoint and,
 // for a region of another backend than S3, its driver with --driver: every driver is reached alike.
 func TestRegionFlagsOpenEveryDriver(t *testing.T) {
 	fs := flag.NewFlagSet("t", flag.ContinueOnError)
 	regions := backend.RegionFlags(fs)
 	if err := fs.Parse([]string{
-		"--s3-endpoint", "region-a=https://s3.region-a.example.com", "--s3-path-style",
-		"--s3-endpoint", "region-b=https://account-b.blob.example.com", "--driver", "region-b=azureBlob", "--account-key", "region-b",
-		"--s3-endpoint", "region-c=https://storage.example.com", "--driver", "region-c=gcs",
+		"--region-endpoint", "region-a=https://s3.region-a.example.com", "--s3-path-style",
+		"--region-endpoint", "region-b=https://account-b.blob.example.com", "--driver", "region-b=azureBlob", "--account-key", "region-b",
+		"--region-endpoint", "region-c=https://storage.example.com", "--driver", "region-c=gcs",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -87,11 +87,11 @@ func TestRegionFlagsOpenEveryDriver(t *testing.T) {
 		}
 	}
 	for _, bad := range [][]string{
-		{"--s3-endpoint", "r=https://x.example.com", "--driver", "r=nfs"},
-		{"--s3-endpoint", "r=https://x.example.com", "--driver", "r=gcs", "--driver", "r=gcs"},
-		{"--s3-endpoint", "r=https://x.example.com", "--driver", "q=gcs"},
-		{"--s3-endpoint", "r=https://x.example.com", "--account-key", "r"},
-		{"--s3-endpoint", "r=https://x.example.com", "--driver", "r=gcs", "--account-key", "r"},
+		{"--region-endpoint", "r=https://x.example.com", "--driver", "r=nfs"},
+		{"--region-endpoint", "r=https://x.example.com", "--driver", "r=gcs", "--driver", "r=gcs"},
+		{"--region-endpoint", "r=https://x.example.com", "--driver", "q=gcs"},
+		{"--region-endpoint", "r=https://x.example.com", "--account-key", "r"},
+		{"--region-endpoint", "r=https://x.example.com", "--driver", "r=gcs", "--account-key", "r"},
 	} {
 		fs := flag.NewFlagSet("t", flag.ContinueOnError)
 		regions := backend.RegionFlags(fs)
@@ -176,7 +176,7 @@ func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { retur
 func TestWriteSpecTakesTheLockDaysOfAGoogleCloudStorageRegionOnly(t *testing.T) {
 	fs := flag.NewFlagSet("t", flag.ContinueOnError)
 	regions := backend.RegionFlags(fs)
-	if err := fs.Parse([]string{"--s3-endpoint", "a=https://s3.example.com", "--s3-endpoint", "c=https://storage.example.com", "--driver", "c=gcs"}); err != nil {
+	if err := fs.Parse([]string{"--region-endpoint", "a=https://s3.example.com", "--region-endpoint", "c=https://storage.example.com", "--driver", "c=gcs"}); err != nil {
 		t.Fatal(err)
 	}
 	r, err := regions()

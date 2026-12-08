@@ -295,7 +295,7 @@ func TestVerifyOnlyChecksAnExactRegionalCopyWithoutWritingPlaintext(t *testing.T
 	}
 }
 
-// withStores names the object storage of every region a --bucket of args names, as an operator does with --s3-endpoint.
+// withStores names the object storage of every region a --bucket of args names, as an operator does with --region-endpoint.
 // s3Open opens a bucket of the stand-in srv as the s3 driver does, with the stand-in's clock and the key it is given;
 // with at, also at the Spec's endpoint (a store profile's) and with that HTTP client.
 func s3Open(srv *s3test.Server, at *http.Client) func(backend.Spec, store.Credentials) (store.Store, error) {
@@ -325,7 +325,7 @@ func withStores(args []string) []string {
 			continue
 		}
 		seen[region] = true
-		out = append(out, "--s3-endpoint", region+"=https://s3."+region+".example.com")
+		out = append(out, "--region-endpoint", region+"=https://s3."+region+".example.com")
 	}
 	return out
 }

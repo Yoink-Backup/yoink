@@ -114,7 +114,7 @@ func Capabilities(driver string) (store.Capabilities, bool) {
 }
 
 // Regions are the backends of the regions a command reaches its buckets in, <region>/<bucket> each: every region's
-// endpoint (--s3-endpoint <region>=<base URL>, with --s3-path-style for the s3 driver), its driver (--driver
+// endpoint (--region-endpoint <region>=<base URL>, with --s3-path-style for the s3 driver), its driver (--driver
 // <region>=<driver>, s3 unless named) and, for azureBlob, whether its key is the storage account's (--account-key
 // <region>).
 type Regions struct {
@@ -149,7 +149,7 @@ func RegionFlags(fs *flag.FlagSet) func() (Regions, error) {
 				return Regions{}, fmt.Errorf("--driver names the region %s twice", region)
 			}
 			if _, ok := a[region]; !ok {
-				return Regions{}, fmt.Errorf("--driver %s: name the region's endpoint with --s3-endpoint %s=<base URL>", region, region)
+				return Regions{}, fmt.Errorf("--driver %s: name the region's endpoint with --region-endpoint %s=<base URL>", region, region)
 			}
 			r.drivers[region] = driver
 		}

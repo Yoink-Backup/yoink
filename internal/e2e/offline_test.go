@@ -68,7 +68,7 @@ func TestOfflineRestoreReadsEveryBackend(t *testing.T) {
 				Secret: func(string) (string, error) { return identity.String(), nil },
 			}
 			to := t.TempDir()
-			args := []string{"restore", "shop/orders", "--to", to, "--bucket", "region-x/points", "--s3-endpoint", "region-x=https://storage.example.com", "--driver", "region-x=" + driver}
+			args := []string{"restore", "shop/orders", "--to", to, "--bucket", "region-x/points", "--region-endpoint", "region-x=https://storage.example.com", "--driver", "region-x=" + driver}
 			if driver == "azureBlob" {
 				args = append(args, "--account-key", "region-x")
 			}

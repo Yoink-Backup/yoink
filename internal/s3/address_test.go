@@ -68,8 +68,8 @@ func TestAnAddressIsABaseURLAndNothingElse(t *testing.T) {
 func TestTheFlagsNameEachRegionsStore(t *testing.T) {
 	fs := flag.NewFlagSet("test", flag.ContinueOnError)
 	addresses := s3.AddressFlags(fs)
-	if err := fs.Parse([]string{"--s3-endpoint", "region-a=https://s3.region-a.example.com",
-		"--s3-endpoint", "region-b=https://s3.region-b.example.com", "--s3-path-style"}); err != nil {
+	if err := fs.Parse([]string{"--region-endpoint", "region-a=https://s3.region-a.example.com",
+		"--region-endpoint", "region-b=https://s3.region-b.example.com", "--s3-path-style"}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := addresses()
@@ -83,7 +83,7 @@ func TestTheFlagsNameEachRegionsStore(t *testing.T) {
 	if c.Region != "region-b" || c.ObjectURL("b", "k") != "https://s3.region-b.example.com/b/k" {
 		t.Errorf("client of region-b: %s %s", c.Region, c.ObjectURL("b", "k"))
 	}
-	if _, err := got.Client("region-c", store.Credentials{}); err == nil || !strings.Contains(err.Error(), "--s3-endpoint") {
+	if _, err := got.Client("region-c", store.Credentials{}); err == nil || !strings.Contains(err.Error(), "--region-endpoint") {
 		t.Errorf("a client of an unnamed region: %v", err)
 	}
 	if err := got.Require("region-a", "region-c"); err == nil || !strings.Contains(err.Error(), "region-c") {
@@ -93,10 +93,10 @@ func TestTheFlagsNameEachRegionsStore(t *testing.T) {
 
 func TestAFlagThatIsNoRegionAndAddressIsRefused(t *testing.T) {
 	for _, args := range [][]string{
-		{"--s3-endpoint", "https://s3.example.com"},
-		{"--s3-endpoint", "=https://s3.example.com"},
-		{"--s3-endpoint", "region-a=s3.example.com"},
-		{"--s3-endpoint", "region-a=https://a.example.com", "--s3-endpoint", "region-a=https://b.example.com"},
+		{"--region-endpoint", "https://s3.example.com"},
+		{"--region-endpoint", "=https://s3.example.com"},
+		{"--region-endpoint", "region-a=s3.example.com"},
+		{"--region-endpoint", "region-a=https://a.example.com", "--region-endpoint", "region-a=https://b.example.com"},
 	} {
 		fs := flag.NewFlagSet("test", flag.ContinueOnError)
 		addresses := s3.AddressFlags(fs)

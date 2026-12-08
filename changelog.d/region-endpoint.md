@@ -1,0 +1,1 @@
+- The region endpoints of `yoink api`, the broker, the recovery bundle and `yoink --offline` are named with `--region-endpoint <region>=<base URL>`, not `--s3-endpoint`, since they serve stores of every driver; the chart passes the new flag.

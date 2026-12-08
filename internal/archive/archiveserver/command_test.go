@@ -75,7 +75,7 @@ func TestTheProgramNeedsItsStoreAndIdentity(t *testing.T) {
 	}
 	catalog := keyDir(t, "catalog-key", "site-a", "site-b")
 	oneSite := keyDir(t, "catalog-key", "site-a")
-	stores := []string{"--s3-endpoint", "region-a=https://s3.region-a.example.com", "--s3-endpoint", "region-b=https://s3.region-b.example.com"}
+	stores := []string{"--region-endpoint", "region-a=https://s3.region-a.example.com", "--region-endpoint", "region-b=https://s3.region-b.example.com"}
 	logKey := keyDir(t, "log-key", "region-a")
 	// clipped, so the cases' appends never share an array
 	logs := slices.Clip(append([]string{"--bucket", "b", "--region", "region-a", "--identity-seed", file, "--log-key-dir", logKey}, stores...))
@@ -99,7 +99,7 @@ func TestTheProgramNeedsItsStoreAndIdentity(t *testing.T) {
 		{append(logs, "--cluster", "inner", "--points", "site-a"), "--points"},
 		{append(logs, "--cluster", "inner", "--points", "site-a=a", "--points", "site-a=b", "--catalog-key-dir", catalog), "site-a"},
 		{append(logs, "--cluster", "inner", "--points", "site-a=a", "--site", "site-a=region-a"), "--catalog-key-dir"},
-		{append([]string{"--bucket", "b", "--region", "region-a", "--identity-seed", file, "--log-key-dir", logKey, "--s3-endpoint", "region-a=https://s3.region-a.example.com"}, points...), "region-b"},
+		{append([]string{"--bucket", "b", "--region", "region-a", "--identity-seed", file, "--log-key-dir", logKey, "--region-endpoint", "region-a=https://s3.region-a.example.com"}, points...), "region-b"},
 		{append(logs, "--cluster", "inner", "--points", "site-a=a", "--site", "site-a=region-a", "--catalog-key-dir", filepath.Join(dir, "none")), "catalog identity's key"},
 		{append(append(logs, points...), "--catalog-key-dir", oneSite), "site site-b"},
 		{append(append([]string{"--bucket", "b", "--region", "region-a", "--identity-seed", file}, stores...), points...), "--log-key-dir"},

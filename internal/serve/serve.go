@@ -262,7 +262,7 @@ func brokerFlags(args []string) (c broker.Config, open func(string, store.Creden
 	audienceFlag := fs.String("audience", "backup-broker", "the audience of the workers' tokens")
 	importNamespace := fs.String("import-namespace", "", "the namespace of the ClusterBackupImports' Secrets, the platform's own; empty serves no import")
 	driver := fs.String("driver", s3.Driver, "the in-region repositories' backend: "+strings.Join(backend.Drivers, ", "))
-	endpoint := fs.String("endpoint", "", "the in-region repositories' object storage, its base URL (the s3 endpoint, the Azure storage account's blob endpoint, Google Cloud Storage's XML API); for s3 also --s3-endpoint <region>=<base URL>")
+	endpoint := fs.String("endpoint", "", "the in-region repositories' object storage, its base URL (the s3 endpoint, the Azure storage account's blob endpoint, Google Cloud Storage's XML API); for s3 also --region-endpoint <region>=<base URL>")
 	pathStyle := fs.Bool("path-style", false, "s3: address buckets by path (<base URL>/<bucket>) instead of by host name (<bucket>.<host>)")
 	accountKey := fs.Bool("account-key", false, "azureBlob: the writer's key is the storage account's key, which controls the whole account, instead of a client identity")
 	addresses := s3.AddressFlags(fs)
@@ -277,7 +277,7 @@ func brokerFlags(args []string) (c broker.Config, open func(string, store.Creden
 	}
 	spec := backend.Spec{Driver: *driver, Endpoint: *endpoint, Region: c.Region, PathStyle: *pathStyle, AccountKey: *accountKey}
 	if spec.Driver == s3.Driver && spec.Endpoint == "" {
-		// the s3 endpoint of the region as --s3-endpoint names it, with --s3-path-style
+		// the s3 endpoint of the region as --region-endpoint names it, with --s3-path-style
 		stores, err := addresses()
 		if err != nil {
 			return c, nil, serving, err

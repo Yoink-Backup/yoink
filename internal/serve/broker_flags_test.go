@@ -10,7 +10,7 @@ import (
 // A broker started without --site, as by a deployment that predates the flag, reads its key from the directory named
 // like its region: the capture site of a hosting whose sites are named like their regions.
 func TestTheBrokersSiteDefaultsToItsRegion(t *testing.T) {
-	base := []string{"--cluster", "lab", "--region", "region-a", "--s3-endpoint", "region-a=https://s3.region-a.example.com",
+	base := []string{"--cluster", "lab", "--region", "region-a", "--region-endpoint", "region-a=https://s3.region-a.example.com",
 		"--backup-bucket", "b", "--record-bucket", "r", "--object-bucket", "o",
 		"--escrow", "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p"}
 	c, _, _, err := brokerFlags(base)
@@ -26,7 +26,7 @@ func TestTheBrokersSiteDefaultsToItsRegion(t *testing.T) {
 // The broker serves imports' Secrets from the namespace --import-namespace names, and opens an import's repository,
 // <region>/<bucket>, at the S3 endpoint the import names.
 func TestTheBrokerOpensAnImportsRepositoryAtItsEndpoint(t *testing.T) {
-	_, _, serving, err := brokerFlags([]string{"--cluster", "lab", "--region", "region-a", "--s3-endpoint", "region-a=https://s3.region-a.example.com",
+	_, _, serving, err := brokerFlags([]string{"--cluster", "lab", "--region", "region-a", "--region-endpoint", "region-a=https://s3.region-a.example.com",
 		"--backup-bucket", "b", "--record-bucket", "r", "--object-bucket", "o", "--import-namespace", "backup",
 		"--escrow", "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p"})
 	if err != nil || serving.importNamespace != "backup" {

@@ -104,7 +104,7 @@ other namespace. */ -}}
 {{- required (printf "storageCatalog.sites.%s: no store of class %s" .site.name .class) $bucket }}
 {{- end -}}
 
-{{- /* --s3-endpoint=<region>=<base URL> of every region of the sites, --s3-path-style when storageCatalog.pathStyle,
+{{- /* --region-endpoint=<region>=<base URL> of every region of the sites, --s3-path-style when storageCatalog.pathStyle,
 and --driver=<site>=<driver> and --account-key=<site> of each site that another driver than s3 reaches;
 one argument per line, each a YAML list item. */ -}}
 {{- define "yoink.storeFlags" -}}
@@ -112,7 +112,7 @@ one argument per line, each a YAML list item. */ -}}
 {{- $sites := include "yoink.sites" .root | fromJson }}
 {{- range values $sites }}{{ $_ := set $regions .region (trimSuffix "/" .endpoint) }}{{ end }}
 {{- range $region := keys $regions | sortAlpha }}
-- {{ printf "--s3-endpoint=%s=%s" $region (get $regions $region) | quote }}
+- {{ printf "--region-endpoint=%s=%s" $region (get $regions $region) | quote }}
 {{- end }}
 {{- if .root.Values.storageCatalog.pathStyle }}
 - --s3-path-style

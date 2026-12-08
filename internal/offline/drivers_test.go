@@ -62,7 +62,7 @@ func TestOfflineCommandsReadARepositoryOfAnotherDriver(t *testing.T) {
 		},
 		Secret: func(string) (string, error) { return escrow.String(), nil },
 	}
-	stores := []string{"--bucket", "region-c/repo-c", "--s3-endpoint", "region-c=" + srv.URL, "--driver", "region-c=gcs"}
+	stores := []string{"--bucket", "region-c/repo-c", "--region-endpoint", "region-c=" + srv.URL, "--driver", "region-c=gcs"}
 	run := func(args ...string) {
 		t.Helper()
 		out.Reset()

@@ -57,9 +57,9 @@ backup run's point in the cluster's repositories.
   for one that failed before or during streaming) on the DataSet that names the person, the file, the point and the bytes.
 - **Run it.** `yoink api --bucket <bucket> --region <region> --identity-seed <seed file> --cluster <cluster>
   --points site-a=<bucket> --points site-b=<bucket> --objects site-a=<bucket> --objects site-b=<bucket>
-  --site site-a=region-a --site site-b=region-b --s3-endpoint region-a=<base URL> --s3-endpoint region-b=<base URL>
+  --site site-a=region-a --site site-b=region-b --region-endpoint region-a=<base URL> --region-endpoint region-b=<base URL>
   --log-key-dir <dir> --catalog-key-dir <dir> --tls-cert-file <cert> --tls-private-key-file <key>`, every region's object
-  storage named by `--s3-endpoint` (`--s3-path-style` for one that addresses buckets by path), with the log bucket's key
+  storage named by `--region-endpoint` (`--s3-path-style` for one that addresses buckets by path), with the log bucket's key
   in `--log-key-dir`, a directory of its `--log-site` (default: `--region`) with the key files of that site's driver
   (`--driver <site>=<driver>`; the bucket lies in `--region`), and the catalog
   identity's in `--catalog-key-dir`, one such directory per site, named after it; both are read at every use, so a
