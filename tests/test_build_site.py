@@ -110,5 +110,15 @@ def test_the_repositorys_pages_are_staged_and_named() -> None:
     staged = build_site.pages()
     assert staged[PurePosixPath("procedures/switchover/argo-cd/README.md")] == PurePosixPath("docs/recipes/switchover/argo-cd.md")
     assert staged[PurePosixPath("docs/concepts.md")] == PurePosixPath("docs/concepts.md")
-    listed = {page for page in staged.values() if build_site.UNLISTED not in page.parents}
+    listed = {
+        page for page in staged.values() if build_site.UNLISTED not in page.parents and page.suffix not in build_site.FIGURES
+    }
     assert listed == build_site.navigation()
+
+
+def test_a_pages_figure_is_staged_beside_it_and_shown_from_the_site(tmp_path: Path) -> None:
+    tree(tmp_path, FILES | {"docs/figures/flow.svg": "<svg/>", "docs/a.md": "# A\n\n![the flow](figures/flow.svg)\n"})
+    assert build_site.stage(tmp_path) == []
+    out = tmp_path / build_site.STAGE
+    assert (out / "docs/figures/flow.svg").read_text(encoding="utf-8") == "<svg/>"
+    assert "![the flow](figures/flow.svg)" in (out / "docs/a.md").read_text(encoding="utf-8")
