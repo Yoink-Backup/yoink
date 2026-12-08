@@ -158,7 +158,7 @@ It uses a fresh kubeconfig, a randomly named kind cluster and two local S3 test 
 kind and procedure images. No installed Yoink release, cloud credentials or paid services are needed.
 
 ```shell
-YOINK_KIND_LAB=1 YOINK_PROCEDURE_IMAGES=1 YOINK_ENGINE=podman go test -count=1 -timeout=30m -v -run '^TestPostgresClusterLoss$' ./internal/replay
+YOINK_KIND_LAB=1 YOINK_PROCEDURE_IMAGES=1 YOINK_ENGINE=podman go test -count=1 -timeout=30m -v -run '^TestPostgresClusterLoss$' ./procedures/postgres
 ```
 
 The test exercises the recovery data path; chart installation, controller scheduling and cloud retention enforcement

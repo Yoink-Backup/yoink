@@ -4,18 +4,22 @@
 
 The drivers' tests run against emulators or a stand-in, which enforce no retention lock (see
 [store backends](reference/store-backends.md)). The workflow `real-services` (`.github/workflows/real-services.yml`)
-runs the `azureBlob` and `gcs` drivers' proofs against Azure Blob Storage and Google Cloud Storage themselves, so that a
-driver's status can move from emulator or stand-in to **Verified**. Each run:
+runs the `azureBlob` and `gcs` drivers' proofs against Azure Blob Storage and Google Cloud Storage themselves, so that
+a driver's status can move from emulator or stand-in to **Verified**. This page tells maintainers what a run does and
+how to set up the two clouds for it.
 
-- creates its own containers or buckets (`yoink-ci-<start>-<random>`), locked for one day, the shortest either service
-  allows;
-- runs the conformance suite (`internal/store/storetest`): a compliance lock on every write, a create that fails when
-  the object exists (in a grant too), the checksum verified on upload (a corrupted part is refused), reads by version;
-- proves that an identity with the rights to delete versions and to set locks can still neither delete a locked version
-  nor shorten its lock;
-- streams a copy of a 21 MB object between two locked stores as the copier does;
-- removes what it can at its end. Locked objects outlast the run; a later run removes the containers and buckets of
-  runs more than two days old.
+## What a run does
+
+1. It creates its own containers or buckets (`yoink-ci-<start>-<random>`), locked for one day, the shortest either
+   service allows.
+2. It runs the conformance suite (`internal/store/storetest`): a compliance lock on every write, a create that fails
+   when the object exists (in a grant too), the checksum verified on upload (a corrupted part is refused), reads by
+   version.
+3. It proves that an identity with the rights to delete versions and to set locks can still neither delete a locked
+   version nor shorten its lock.
+4. It streams a copy of a 21 MB object between two locked stores as the copier does.
+5. It removes what it can. Locked objects outlast the run; a later run removes the containers and buckets of runs
+   more than two days old.
 
 The workflow runs weekly, by hand (**Run workflow**), and on a pull request that changes `internal/azblob`,
 `internal/gcs` or `internal/store` once a maintainer adds the label `real-services`. It is no required check. A job
@@ -149,14 +153,18 @@ Set these as variables (not secrets: none of them is one) of the repository or o
 | `YOINK_GCP_SERVICE_ACCOUNT` | `yoink-real-services@<project-id>.iam.gserviceaccount.com` |
 | `YOINK_GCS_LOCATION` | The location of the run's buckets, a region of your choice |
 
-Then start the workflow by hand once. A cloud whose variables are all set runs; one with any unset passes with a notice.
+Then start the workflow by hand once.
 
 ## Cost
 
-A run writes about 60 MB per cloud, which stays until a later run removes it, and makes some hundred requests. With
-weekly runs that is well below USD 0.10 a month for both clouds together: storage of a few hundred megabyte-days,
-operations of a few cents, and the runner's reads as egress of under 0.3 GB. Neither service charges for its containers,
-buckets, policies, HMAC keys or federation.
+With weekly runs, both clouds together cost well below USD 0.10 a month:
+
+| What a run uses | How much |
+| --- | --- |
+| Storage | About 60 MB per cloud, which stays until a later run removes it: a few hundred megabyte-days |
+| Requests | Some hundred, a few cents |
+| Egress | The runner's reads, under 0.3 GB |
+| Containers, buckets, policies, HMAC keys, federation | Neither service charges for them |
 
 ## Further reading
 
