@@ -23,6 +23,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/Yoink-Backup/yoink/deploy"
+	"github.com/Yoink-Backup/yoink/internal/backend"
 	"github.com/Yoink-Backup/yoink/internal/cli"
 	"github.com/Yoink-Backup/yoink/internal/coordinator"
 	"github.com/Yoink-Backup/yoink/internal/crdcheck"
@@ -33,7 +34,6 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/permissions"
 	"github.com/Yoink-Backup/yoink/internal/release"
 	"github.com/Yoink-Backup/yoink/internal/replay"
-	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/serve"
 )
 
@@ -212,7 +212,7 @@ func offlineEnv(stdout, stderr io.Writer) *offline.Env {
 	stdin := bufio.NewReader(os.Stdin)
 	return &offline.Env{
 		In: os.Stdin, Out: stdout, Err: stderr, Now: time.Now, Version: version, Getenv: os.Getenv,
-		Client: s3.New,
+		Open: backend.Open,
 		Secret: func(prompt string) (string, error) {
 			fmt.Fprint(stderr, prompt)
 			if fd := int(os.Stdin.Fd()); term.IsTerminal(fd) {

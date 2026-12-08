@@ -43,15 +43,15 @@ type lockObservation struct {
 }
 
 // A current delete marker cannot establish absence of an individual version.
-func observeVersion(ctx context.Context, site site, obj versionRef, scope versionAudit, now func() time.Time) lockObservation {
+func observeVersion(ctx context.Context, b *s3.Bucket, obj versionRef, scope versionAudit, now func() time.Time) lockObservation {
 	started := now().UTC()
-	h, err := site.client.HeadVersion(ctx, site.bucket, obj.Key, obj.Version)
+	h, err := b.Client.HeadVersion(ctx, b.Name, obj.Key, obj.Version)
 	o := lockObservation{State: "unverified", Started: started, Observed: now().UTC()}
 	if store.StatusOf(err) == http.StatusNotFound {
 		// Record when the complete listing started as well as when it finished.
 		// An absence first seen after a disposal deadline cannot date deletion.
 		listedAt := o.Observed
-		absent, listErr := site.client.VersionAbsent(ctx, site.bucket, obj.Key, obj.Version)
+		absent, listErr := b.Client.VersionAbsent(ctx, b.Name, obj.Key, obj.Version)
 		o.Observed = now().UTC()
 		if listErr != nil {
 			o.Reason, o.ReadHTTPStatus = "VersionListingUnavailable", store.StatusOf(listErr)
@@ -83,7 +83,7 @@ func observeVersion(ctx context.Context, site site, obj versionRef, scope versio
 	}
 	o.Mode, o.Hold = h.Get(s3.HeaderLockMode), h.Get(s3.HeaderLegalHold)
 	if o.Hold == "" {
-		hold, holdErr := site.client.LegalHoldVersion(ctx, site.bucket, obj.Key, obj.Version)
+		hold, holdErr := b.Client.LegalHoldVersion(ctx, b.Name, obj.Key, obj.Version)
 		o.Observed = now().UTC()
 		if holdErr == nil {
 			o.Hold = hold
@@ -156,8 +156,12 @@ func (e *Env) auditVersions(ctx context.Context, args []string) error {
 	if site.accessErr != nil {
 		return site.accessErr
 	}
-	if site.client.Endpoint(site.bucket) != scope.BucketURL || site.region != scope.Region {
+	if site.url != scope.BucketURL || site.region != scope.Region {
 		return errors.New("audit site origin, bucket or region differs from signed requirements")
+	}
+	bucket, err := site.s3Bucket("audit-versions")
+	if err != nil {
+		return err
 	}
 	scopeDigest := fmt.Sprintf("sha256:%x", sha256.Sum256(raw))
 	out := json.NewEncoder(e.Out)
@@ -166,7 +170,7 @@ func (e *Env) auditVersions(ctx context.Context, args []string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		row := observeVersion(ctx, site, obj, scope, e.Now)
+		row := observeVersion(ctx, bucket, obj, scope, e.Now)
 		if row.State != "lockVerified" && row.State != "absentAfterRecoveryWindow" {
 			findings++
 		}

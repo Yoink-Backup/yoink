@@ -47,7 +47,7 @@ func TestRetainedReaderReportsColdCandidateAndCanUseOnlinePeerWithoutRecall(t *t
 	}))
 	defer server.Close()
 	c := s3.New("example", func(bucket string) string { return server.URL + "/" + bucket }, store.Credentials{AccessKey: "fixture", SecretKey: "fixture"})
-	sites := pointSites{{location: location{bucket: "cold"}, client: c}, {location: location{bucket: "online"}, client: c}}
+	sites := pointSites{{site: site{location: location{bucket: "cold"}, repo: c.Bucket("cold")}}, {site: site{location: location{bucket: "online"}, repo: c.Bucket("online")}}}
 	if _, err := sites.readVersion(t.Context(), "part", 4, store.Checksum([]byte("data"))); err == nil || !strings.Contains(err.Error(), "pending") {
 		t.Fatalf("lost pending archive evidence: %v", err)
 	}

@@ -3,8 +3,8 @@
 ## Overview
 
 Every repository is one bucket (or container) of a write-once object storage, its `BackupStore`, which names the driver
-that reaches it in `spec.backend.driver`. The broker, the copier, the reader, the drills and the archive API's catalog
-use only the drivers' common interface (`internal/store`), so the copies of one plan may lie on backends of different
+that reaches it in `spec.backend.driver`. The broker, the copier, the reader, the drills, the archive API's catalog,
+the recovery bundle and `yoink --offline` use only the drivers' common interface (`internal/store`), so the copies of one plan may lie on backends of different
 kinds: the capture copy on S3 and an off-site copy on Azure Blob or Google Cloud Storage, for example. The copier copies between any two drivers,
 streaming, with its bounded object workers.
 
@@ -19,6 +19,7 @@ The platform asks five things of a backend, which each driver declares as its ca
 | Versions | A restore reads an object part by its version | Bucket versioning, which Object Lock requires | Blob versioning, which version-level immutability requires | Generations, with Object Versioning on |
 | Largest object of one write | Parts are at most 32 MiB | 5 GiB | 5000 MiB | 5 TiB |
 | The copier's streamed copy | An object moves without being held | Streamed under the source's SHA-256, which the store verifies | Block by block, each under its MD5, committed once the whole matches the SHA-256 | A resumable upload in chunks of 8 MiB, its last chunk sent once the whole matches the SHA-256, with the whole's MD5 |
+| A write over a locked object | The recovery bundle relocks a blob before its lock ends | A new version, locked anew | A new version under the container's policy | Refused until the object's retention ends: the bundle keeps the blob and writes it again once its lock has ended |
 
 A BackupStore's `immutability.mechanism` must be its driver's (`s3ObjectLock`, `azureVersionImmutability`,
 `gcsObjectRetention`), only the
@@ -118,7 +119,9 @@ container and the Google Cloud Storage bucket (the third from the second when th
 reads whichever copy it names. The capture site's driver is the broker's (`--driver`), so a plan whose capture copy
 lies on Azure or Google Cloud Storage works alike. `internal/e2e` runs this path against VersityGW, Azurite and the
 Google Cloud Storage stand-in: a point sealed through grants into the S3 store, copied to both, and fetched through
-grants from each copy, restores what was sealed.
+grants from each copy, restores what was sealed. Without the platform, `yoink --offline` restores from a copy on any
+of the three through its driver ([restore without the platform](restore-without-the-platform.md)), which
+`internal/e2e` also runs against each.
 
 ## S3-compatible backends
 
@@ -157,6 +160,11 @@ site's driver:
 | `azureBlob` (`credential: identity`, the default) | `tenant_id`, `client_id` and `client_secret` or `federated_token` | An Entra ID service principal or a workload identity (its projected token, read at each use), with a role scoped to the site's containers |
 | `azureBlob` (`credential: accountKey`) | `access_key` (the account's name), `secret_key` (its key) | The storage account's key: the weaker option, see below |
 | `gcs` | `access_key` (the HMAC key's ID), `secret_key` (its secret) | An HMAC key of a service account whose IAM role is granted on the site's bucket only |
+
+Without a key directory, on a notebook or in the recovery bundle's Job, the same keys come from the environment:
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` hold a key of two parts of any driver, and `AZURE_TENANT_ID`,
+`AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET` (or `AZURE_FEDERATED_TOKEN_FILE`, the file of a federated token) an
+Azure client identity ([restore without the platform](restore-without-the-platform.md)).
 
 The `azureBlob` driver signs its requests with a bearer token of the identity and its grants with a user delegation
 key, which it asks for with `generateUserDelegationKey` and keeps for up to seven days. A user delegation SAS acts with

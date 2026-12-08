@@ -68,12 +68,16 @@ blob. `bundle.json` lists them:
 ### Publish the bundle
 
 The coordinator keeps the bundle. Declare the stores in the chart's `recoveryBundle` values: one bucket per failure
-domain (`stores`, `<region>/<bucket>`, with their `endpoints`), a Secret of the bundle Job's namespace (`namespace`,
-default the journal) whose
-`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` may put, get and list in every store (`credentialsSecret`), and the image
+domain (`stores`, `<region>/<bucket>`, with their `endpoints`, and `drivers`, `<region>=<driver>`, for a region of
+`azureBlob` or `gcs`), a Secret of the bundle Job's namespace (`namespace`, default the journal) whose key may put, get
+and list in every store (`credentialsSecret`: `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` for any driver's key of
+two parts, or an Azure client identity's `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET`), and the image
 the bundle Job runs in (`toolImage`, by digest, with `crane` on PATH as for `materialize-runtime`). Use buckets with
-versioning and a default S3 Object Lock retention in compliance mode at least as long as the longest retention of the
-points, and no lifecycle rule that expires current versions.
+versioning that lock every write in compliance mode at least as long as the longest retention of the points (an S3
+Object Lock default retention, an Azure container's locked version-level policy, or for `gcs` the days in `lockDays`,
+`<region>=<days>`, which the driver sets on each write), and no lifecycle rule that expires current versions.
+Google Cloud Storage refuses to write an object anew before its retention ends, so a `gcs` store keeps a blob until its
+lock ends and the next run writes it again ([store backends](store-backends.md)).
 
 ```yaml
 recoveryBundle:
@@ -133,7 +137,7 @@ running binary's Linux architecture).
 ### Get and verify the bundle without the platform
 
 The binary is the first thing a person needs and the only one they check without it. Download it from a bundle store
-with any S3 client and the restore key, and compare its SHA-256 with an independent record of the binary's digest, for
+with the backend's own client (any S3 client, `az storage blob download` or `gcloud storage cp`) and the restore key, and compare its SHA-256 with an independent record of the binary's digest, for
 example the checksums of the build that the deployment pins:
 
 ```shell

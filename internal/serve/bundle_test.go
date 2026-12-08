@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,7 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Yoink-Backup/yoink/internal/backend"
 	"github.com/Yoink-Backup/yoink/internal/bundlestore"
+	"github.com/Yoink-Backup/yoink/internal/gcs/gcstest"
 	"github.com/Yoink-Backup/yoink/internal/runtimebundle"
 	"github.com/Yoink-Backup/yoink/internal/runtimebundle/bundletest"
 	"github.com/Yoink-Backup/yoink/internal/s3"
@@ -78,8 +81,8 @@ func TestBundleValidatesRuntimeInputBeforePublishing(t *testing.T) {
 			deps := bundleDeps{
 				now:    time.Now,
 				getenv: func(k string) string { return map[string]string{s3.EnvAccessKey: "bundler", s3.EnvSecretKey: "b"}[k] },
-				client: func(region string, _ func(string) string, creds store.Credentials) *s3.Client {
-					return srv.Client(region, creds.AccessKey)
+				open: func(spec backend.Spec, creds store.Credentials) (store.Store, error) {
+					return srv.Client(spec.Region, creds.AccessKey).Bucket(spec.Bucket), nil
 				},
 				executable: func() (string, error) { return bundletest.Binary(t, "the program"), nil },
 				pull:       func(context.Context, string, string, string, string) error { return errors.New("image unavailable") },
@@ -130,8 +133,8 @@ func TestTheBundleHoldsEveryDeclaredImageOnceAndPullsOnlyWhatTheStoresLack(t *te
 			return copyLayout(t, layout, dest)
 		},
 		executable: func() (string, error) { return bundletest.Binary(t, "the program"), nil },
-		client: func(region string, endpoint func(string) string, creds store.Credentials) *s3.Client {
-			return srv.Client(region, creds.AccessKey)
+		open: func(spec backend.Spec, creds store.Credentials) (store.Store, error) {
+			return srv.Client(spec.Region, creds.AccessKey).Bucket(spec.Bucket), nil
 		},
 		getenv: func(k string) string { return map[string]string{s3.EnvAccessKey: "bundler", s3.EnvSecretKey: "b"}[k] },
 		now:    func() time.Time { return now },
@@ -146,7 +149,7 @@ func TestTheBundleHoldsEveryDeclaredImageOnceAndPullsOnlyWhatTheStoresLack(t *te
 		t.Fatalf("pulls %d, out %s", pulls, &out)
 	}
 	recorded := strings.Fields(out.String())[1]
-	reader := bundlestore.S3{Client: srv.Client("region-b", "bundler"), Region: "region-b", Bucket: "bundles-b"}
+	reader := bundlestore.Bucket{Store: srv.Client("region-b", "bundler").Bucket("bundles-b"), Name: "region-b/bundles-b"}
 	b, _, err := bundlestore.Fetch(t.Context(), reader, "bundles/staging/20261130T120000Z/", t.TempDir(), recorded)
 	if err != nil || len(b.Images) != 2 || b.Binary.Size != int64(len("the program")) {
 		t.Fatalf("Fetch = %+v, %v", b, err)
@@ -198,8 +201,8 @@ func TestAnImageArgumentIsKeptFromItsFirstSourceThatSuppliesIt(t *testing.T) {
 			return copyLayout(t, platform, dest)
 		},
 		executable: func() (string, error) { return bundletest.Binary(t, "the program"), nil },
-		client: func(region string, _ func(string) string, creds store.Credentials) *s3.Client {
-			return srv.Client(region, creds.AccessKey)
+		open: func(spec backend.Spec, creds store.Credentials) (store.Store, error) {
+			return srv.Client(spec.Region, creds.AccessKey).Bucket(spec.Bucket), nil
 		},
 		getenv: func(k string) string { return map[string]string{s3.EnvAccessKey: "bundler", s3.EnvSecretKey: "b"}[k] },
 		now:    func() time.Time { return now },
@@ -214,7 +217,7 @@ func TestAnImageArgumentIsKeptFromItsFirstSourceThatSuppliesIt(t *testing.T) {
 	if len(tried) != 2 || tried[0] != "registry.example/platform/yoink" {
 		t.Fatalf("tried %v: want the first source, then the second", tried)
 	}
-	reader := bundlestore.S3{Client: srv.Client("region-a", "bundler"), Region: "region-a", Bucket: "bundles-a"}
+	reader := bundlestore.Bucket{Store: srv.Client("region-a", "bundler").Bucket("bundles-a"), Name: "region-a/bundles-a"}
 	b, _, err := bundlestore.Fetch(t.Context(), reader, "bundles/staging/20261130T120000Z/", t.TempDir(), strings.Fields(out.String())[1])
 	if err != nil || len(b.Images) != 1 || b.Images[0].Digest != digest || b.Images[0].Ref != "registry.example/platform/yoink" {
 		t.Fatalf("bundle %+v, %v", b, err)
@@ -225,7 +228,7 @@ func TestMissingRequiredChecksEachUnbundledPinOnceInArgumentOrder(t *testing.T) 
 	srv := s3test.New(map[string]string{"bundler": "b"})
 	t.Cleanup(srv.Close)
 	srv.AddBucket("bundles-a", "region-a", 730, map[string][]string{"bundler": {s3test.Get}})
-	stores := []bundlestore.Store{bundlestore.S3{Client: srv.Client("region-a", "bundler"), Region: "region-a", Bucket: "bundles-a"}}
+	stores := []bundlestore.Store{bundlestore.Bucket{Store: srv.Client("region-a", "bundler").Bucket("bundles-a"), Name: "region-a/bundles-a"}}
 	held := runtimebundle.BundleImage{Digest: "sha256:" + strings.Repeat("a", 64), Platform: "linux/amd64"}
 	otherPlatform := requiredImage{held.Digest, "linux/arm64"}
 	otherDigest := requiredImage{"sha256:" + strings.Repeat("b", 64), held.Platform}
@@ -253,8 +256,8 @@ func TestTheSummaryNamesTheImagesPointsNeedThatTheStoresLack(t *testing.T) {
 		},
 		pull:       func(_ context.Context, _, _, _, dest string) error { return copyLayout(t, tool, dest) },
 		executable: func() (string, error) { return bundletest.Binary(t, "the program"), nil },
-		client: func(region string, _ func(string) string, creds store.Credentials) *s3.Client {
-			return srv.Client(region, creds.AccessKey)
+		open: func(spec backend.Spec, creds store.Credentials) (store.Store, error) {
+			return srv.Client(spec.Region, creds.AccessKey).Bucket(spec.Bucket), nil
 		},
 		getenv: func(k string) string { return map[string]string{s3.EnvAccessKey: "bundler", s3.EnvSecretKey: "b"}[k] },
 		now:    func() time.Time { return now },
@@ -329,4 +332,54 @@ func TestTheSummaryNamesTheImagesPointsNeedThatTheStoresLack(t *testing.T) {
 			t.Fatalf("unexpected summary: %s", raw)
 		}
 	})
+}
+
+// A bundle store may lie on any backend the platform's drivers reach: --driver names a region's, and a Google Cloud
+// Storage store, whose driver locks each write itself, takes the days with --lock-days. The run publishes into it
+// through the driver, which locks every object, and the bundle fetches back from it.
+func TestTheBundleGoesIntoAStoreOfAnyDriver(t *testing.T) {
+	srv := gcstest.New(map[string]string{"GOOG1BUNDLER": "bundler-secret"}, "bundles-c")
+	t.Cleanup(srv.Close)
+	var opened []backend.Spec
+	deps := bundleDeps{
+		runtimes:   func(context.Context) ([][]byte, error) { return nil, nil },
+		pull:       func(context.Context, string, string, string, string) error { return errors.New("no image") },
+		executable: func() (string, error) { return bundletest.Binary(t, "the program"), nil },
+		open: func(spec backend.Spec, creds store.Credentials) (store.Store, error) {
+			opened = append(opened, spec)
+			return backend.Open(spec, creds)
+		},
+		getenv: func(k string) string {
+			return map[string]string{s3.EnvAccessKey: "GOOG1BUNDLER", s3.EnvSecretKey: "bundler-secret"}[k]
+		},
+		now: time.Now,
+	}
+	base := []string{"--cluster", "staging", "--bucket", "region-c/bundles-c", "--s3-endpoint", "region-c=" + srv.URL, "--driver", "region-c=gcs", "--stage-in", t.TempDir()}
+	for _, bad := range [][]string{nil, {"--lock-days", "region-c=0"}, {"--lock-days", "region-c=30", "--lock-days", "region-a=30"}} {
+		if err := runBundle(t.Context(), append(append([]string(nil), base...), bad...), io.Discard, io.Discard, deps); err == nil {
+			t.Errorf("%v: a Google Cloud Storage store without its days, or days of another store, was accepted", bad)
+		}
+	}
+	var out, diagnostics bytes.Buffer
+	if err := runBundle(t.Context(), append(base, "--lock-days", "region-c=30"), &out, &diagnostics, deps); err != nil {
+		t.Fatalf("%v\n%s", err, &diagnostics)
+	}
+	if len(opened) == 0 || opened[0].Driver != "gcs" || opened[0].Days != 30 || opened[0].Bucket != "bundles-c" {
+		t.Fatalf("opened %+v", opened)
+	}
+	reader, err := backend.Open(opened[0], store.Credentials{AccessKey: "GOOG1BUNDLER", SecretKey: "bundler-secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := bundlestore.Bucket{Store: reader, Name: "region-c/bundles-c"}
+	prefix, err := bundlestore.Newest(t.Context(), src, "staging")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := bundlestore.Fetch(t.Context(), src, prefix, t.TempDir(), strings.Fields(out.String())[1]); err != nil {
+		t.Fatal(err)
+	}
+	if o := srv.Live("bundles-c", prefix+"bundle.json"); o == nil || o.LockMode != store.Compliance || o.LockUntil.Before(time.Now().AddDate(0, 0, 29)) {
+		t.Fatalf("the bundle is locked %+v", o)
+	}
 }

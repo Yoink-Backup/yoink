@@ -67,7 +67,7 @@ func TestChunkedObjectsCanBeCopiedAndDownloaded(t *testing.T) {
 	})
 	t.Run("bundle download", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "blob")
-		src := bundlestore.S3{Client: client, Bucket: "source"}
+		src := bundlestore.Bucket{Store: client.Bucket("source"), Name: "source"}
 		if err := src.Download(t.Context(), "plain", path); err != nil {
 			t.Fatal(err)
 		}

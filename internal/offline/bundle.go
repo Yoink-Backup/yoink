@@ -72,7 +72,7 @@ func (e *Env) fetchBundle(ctx context.Context, args []string) error {
 			failures = append(failures, fmt.Errorf("%s: %w", s.location, s.accessErr))
 			continue
 		}
-		src := bundlestore.S3{Client: s.client, Region: s.region, Bucket: s.bucket}
+		src := bundlestore.Bucket{Store: s.repo, Name: s.location.String()}
 		dir := *prefix
 		if dir == "" {
 			if dir, err = bundlestore.Newest(ctx, src, *cluster); err != nil {

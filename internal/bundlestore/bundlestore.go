@@ -5,9 +5,12 @@
 // up before what names it: an image's config and layers before its manifest, every blob before the bundle files, so a
 // bundle becomes visible after its dependencies are written.
 //
-// The store's own default lock (S3 Object Lock) locks every write; nothing here deletes. A blob whose lock ends within
-// the relock window is written again, which locks the new version anew, so a blob stays locked for as long as
-// bundles keep naming it.
+// A store is a bucket of any backend the platform's drivers reach (Bucket). The store locks every write, by its
+// bucket's default (S3 Object Lock, Azure's version-level immutability) or by its driver at the write (Google Cloud
+// Storage's object retention); nothing here deletes. A blob whose lock ends within the relock window is written again,
+// which locks the new version anew, so a blob stays locked for as long as bundles keep naming it. A backend that
+// refuses to write an object anew while its lock runs (Google Cloud Storage) keeps it until the lock ends and has it
+// written again by the next run after that.
 package bundlestore
 
 import (
@@ -58,6 +61,16 @@ func Prefix(cluster string, created time.Time) string {
 	return "bundles/" + cluster + "/" + created.UTC().Format(Stamp) + "/"
 }
 
+// relockWithin is the relock window of a store: relock, or none for a store whose backend refuses to write an object
+// anew while its lock runs (Google Cloud Storage's object retention), which keeps a blob until its lock ends and
+// writes it again then.
+func relockWithin(s Store, relock time.Duration) time.Duration {
+	if r, ok := s.(interface{ ReplacesLocked() bool }); ok && !r.ReplacesLocked() {
+		return 0
+	}
+	return relock
+}
+
 // Fresh says whether a store's object needs no write: it exists and, in a store that locks, stays locked beyond the
 // relock window.
 func Fresh(exists bool, lockedUntil, now time.Time, relock time.Duration) bool {
@@ -76,7 +89,7 @@ func FreshImage(ctx context.Context, stores []Store, digest, platform, ref strin
 			if err != nil {
 				return false, fmt.Errorf("%s: %w", s, err)
 			}
-			if !Fresh(exists, until, now, relock) {
+			if !Fresh(exists, until, now, relockWithin(s, relock)) {
 				return false, nil
 			}
 		}
@@ -183,7 +196,7 @@ func Publish(ctx context.Context, dir string, b runtimebundle.Bundle, pulled []r
 			if err != nil {
 				return "", "", fmt.Errorf("%s: %w", s, err)
 			}
-			if Fresh(exists, until, now, relock) {
+			if Fresh(exists, until, now, relockWithin(s, relock)) {
 				kept++
 				continue
 			}
@@ -228,7 +241,7 @@ func held(ctx context.Context, s Store, b runtimebundle.Bundle, now time.Time, r
 		return "", "", nil // none yet, or none readable: write one
 	}
 	exists, until, err := s.Head(ctx, prefix+runtimebundle.BundleName)
-	if err != nil || !Fresh(exists, until, now, relock) {
+	if err != nil || !Fresh(exists, until, now, relockWithin(s, relock)) {
 		return "", "", err
 	}
 	raw, err := s.Get(ctx, prefix+runtimebundle.BundleName, maxMetadata)

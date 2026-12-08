@@ -311,15 +311,25 @@ recoveryBundle:
   enabled: false
   # the image the Job runs in, by digest, with crane on PATH (such as the upstream crane image's debug variant)
   toolImage: ""
-  # one bucket per failure domain, <region>/<bucket>, each versioned with a default compliance-mode object lock at
-  # least as long as the longest retention of the points, and no lifecycle rule that expires current versions
+  # one bucket (or container) per failure domain, <region>/<bucket>, of any driver, each versioned and locking every
+  # write in compliance mode at least as long as the longest retention of the points, with no lifecycle rule that
+  # expires current versions
   stores: []
   #  - region-a/<bundle bucket>
   endpoints: []
   #  - region-a=https://s3.region-a.example.com
   pathStyle: false
-  # a Secret of the bundle Job's namespace (namespace, default the journal) with AWS_ACCESS_KEY_ID and
-  # AWS_SECRET_ACCESS_KEY that may put, get and list in every store, never delete
+  # the driver of each region whose stores another backend than S3 holds, <region>=<driver> (azureBlob, gcs)
+  drivers: []
+  #  - region-b=azureBlob
+  # the azureBlob regions whose key is the storage account's instead of a client identity
+  accountKeys: []
+  # the days a gcs region's driver locks each write for, <region>=<days>
+  lockDays: []
+  #  - region-c=730
+  # a Secret of the bundle Job's namespace (namespace, default the journal) with the key that may put, get and list in
+  # every store, never delete: AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (also a gcs HMAC key or an Azure storage
+  # account's name and key), or an Azure client identity's AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET
   credentialsSecret: ""
   namespace: ""
   # further sources of the platform's image, which the bundle keeps beside the chart's own (image), and other images

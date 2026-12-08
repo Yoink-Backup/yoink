@@ -153,6 +153,8 @@ func Capabilities() store.Capabilities {
 	return store.Capabilities{
 		Driver: Driver, LockModes: []string{store.Compliance, store.Governance}, Presign: true, ConditionalCreate: true,
 		Checksums: []string{store.MD5}, Versioning: true, MaxObject: MaxObject, LongestGrant: LongestGrant,
+		// a write to a blob whose current version is locked makes a new version under the container's policy
+		ReplacesLocked: true,
 	}
 }
 

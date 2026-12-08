@@ -99,8 +99,12 @@ func (e *Env) archiveRecall(ctx context.Context, args []string) error {
 	if s.accessErr != nil {
 		return s.accessErr
 	}
-	if s.client.Endpoint(s.bucket) != b.BucketURL || s.region != b.Region {
+	if s.url != b.BucketURL || s.region != b.Region {
 		return errors.New("recall site origin, bucket or region differs from signed inventory")
+	}
+	bucket, err := s.s3Bucket("archive-recall")
+	if err != nil {
+		return err
 	}
 	var missing, pending int
 	encoder := json.NewEncoder(e.Out)
@@ -111,7 +115,7 @@ func (e *Env) archiveRecall(ctx context.Context, args []string) error {
 		if *days > 0 && !e.Now().Before(b.RequestBefore) {
 			return errors.New("archive recall request window closed")
 		}
-		result, err := s.client.RecallVersion(ctx, s.bucket, o.Key, o.Version, *days)
+		result, err := bucket.Client.RecallVersion(ctx, bucket.Name, o.Key, o.Version, *days)
 		record := struct {
 			Point     string `json:"pointDigest"`
 			Site      string `json:"site"`

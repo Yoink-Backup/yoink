@@ -180,11 +180,11 @@ var (
 )
 
 // retainedVersion matches site-local version IDs using the captured length and ciphertext or manifest checksum.
-func retainedVersion(ctx context.Context, client *s3.Client, bucket, key string, size int64, checksum string) ([]byte, error) {
+func retainedVersion(ctx context.Context, st store.Store, key string, size int64, checksum string) ([]byte, error) {
 	if size <= 0 || size > repository.PartSize+(1<<20) {
 		return nil, errors.New("invalid stored part size")
 	}
-	versions, err := client.ListVersions(ctx, bucket, key)
+	versions, err := st.ListVersions(ctx, key)
 	if err != nil {
 		return nil, err
 	}
@@ -196,14 +196,15 @@ func retainedVersion(ctx context.Context, client *s3.Client, bucket, key string,
 		if v.Key != key || v.DeleteMarker || v.VersionID == "" || v.Size != size {
 			continue
 		}
-		data, err := client.GetVersion(ctx, bucket, key, v.VersionID, size)
+		data, err := st.Get(ctx, key, v.VersionID, "", size)
 		if err != nil {
 			readErr = err
 			var storageErr *store.Error
-			if errors.As(err, &storageErr) && storageErr.Code == "InvalidObjectState" && v.VersionID != "null" {
+			recall, ok := st.(*s3.Bucket) // only S3's archive storage classes keep a version unreadable until its recall
+			if ok && errors.As(err, &storageErr) && storageErr.Code == "InvalidObjectState" && v.VersionID != "null" {
 				// A length match alone cannot authenticate the ciphertext. Observe the candidate without
 				// requesting recall, then keep searching for a readable, checksum-matching version.
-				state, probeErr := client.RecallVersion(ctx, bucket, key, v.VersionID, 0)
+				state, probeErr := recall.Client.RecallVersion(ctx, recall.Name, key, v.VersionID, 0)
 				if probeErr == nil {
 					switch state.State {
 					case "pending":

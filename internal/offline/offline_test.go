@@ -3,6 +3,7 @@ package offline_test
 import (
 	"bytes"
 	"context"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"filippo.io/age"
 
+	"github.com/Yoink-Backup/yoink/internal/backend"
 	"github.com/Yoink-Backup/yoink/internal/offline"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
@@ -70,12 +72,8 @@ func setupFormat(t *testing.T, format string) *fixture {
 	f := &fixture{srv: srv, escrow: escrow, plain: plain, out: &bytes.Buffer{}, errOut: &bytes.Buffer{}}
 	f.env = &offline.Env{
 		In: strings.NewReader(""), Out: f.out, Err: f.errOut, Version: "test",
-		Now: func() time.Time { return time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC) },
-		Client: func(region string, _ func(string) string, creds store.Credentials) *s3.Client {
-			c := srv.Client(region, creds.AccessKey)
-			c.Creds = creds
-			return c
-		},
+		Now:  func() time.Time { return time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC) },
+		Open: s3Open(srv, nil),
 		Secret: func(prompt string) (string, error) {
 			if strings.HasPrefix(prompt, "escrowed") {
 				return escrow.String(), nil
@@ -192,10 +190,10 @@ func TestUsageErrorsExitTwo(t *testing.T) {
 func TestTheKeyIsUsedAsItIsAndABucketIsOnlyItsRegionAndName(t *testing.T) {
 	f := setup(t)
 	var used []string
-	client := f.env.Client
-	f.env.Client = func(region string, endpoint func(string) string, creds store.Credentials) *s3.Client {
+	open := f.env.Open
+	f.env.Open = func(spec backend.Spec, creds store.Credentials) (store.Store, error) {
 		used = append(used, creds.AccessKey)
-		return client(region, endpoint, creds)
+		return open(spec, creds)
 	}
 	dir := t.TempDir()
 	args := []string{"restore", "web-app/web-app-postgresql", "--bucket", "region-b/repo-region-b", "--to", dir}
@@ -298,6 +296,23 @@ func TestVerifyOnlyChecksAnExactRegionalCopyWithoutWritingPlaintext(t *testing.T
 }
 
 // withStores names the object storage of every region a --bucket of args names, as an operator does with --s3-endpoint.
+// s3Open opens a bucket of the stand-in srv as the s3 driver does, with the stand-in's clock and the key it is given;
+// with at, also at the Spec's endpoint (a store profile's) and with that HTTP client.
+func s3Open(srv *s3test.Server, at *http.Client) func(backend.Spec, store.Credentials) (store.Store, error) {
+	return func(spec backend.Spec, creds store.Credentials) (store.Store, error) {
+		c := srv.Client(spec.Region, creds.AccessKey)
+		c.Creds = creds
+		if at != nil {
+			a, err := s3.ParseAddress(spec.Endpoint, spec.PathStyle)
+			if err != nil {
+				return nil, err
+			}
+			c.Endpoint, c.HTTP = a.Bucket, at
+		}
+		return c.Bucket(spec.Bucket), nil
+	}
+}
+
 func withStores(args []string) []string {
 	seen := map[string]bool{}
 	out := append([]string(nil), args...)

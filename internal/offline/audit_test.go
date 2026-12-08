@@ -66,7 +66,7 @@ func TestVersionAuditObservesOnlyTheSignedVersionAndDistinguishesDeadlines(t *te
 			}))
 			defer server.Close()
 			c := s3.New("region", func(string) string { return server.URL }, store.Credentials{AccessKey: "reader", SecretKey: "test"})
-			o := observeVersion(t.Context(), site{client: c, location: location{bucket: "bucket"}}, versionRef{"part", "v/1"}, versionAudit{RecoverThrough: until, DisposeBy: &ceiling}, func() time.Time { return tc.observe })
+			o := observeVersion(t.Context(), c.Bucket("bucket"), versionRef{"part", "v/1"}, versionAudit{RecoverThrough: until, DisposeBy: &ceiling}, func() time.Time { return tc.observe })
 			if tc.held == "denied" && (o.Reason != "LegalHoldUnavailable" || o.ReadHTTPStatus != 403) {
 				t.Fatalf("missing legal hold detail: %+v", o)
 			}

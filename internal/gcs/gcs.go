@@ -119,6 +119,8 @@ func Capabilities() store.Capabilities {
 	return store.Capabilities{
 		Driver: Driver, LockModes: []string{store.Compliance, store.Governance}, Presign: true, ConditionalCreate: true,
 		Checksums: []string{store.MD5}, Versioning: true, MaxObject: MaxObject, LongestGrant: LongestGrant,
+		// object retention refuses to replace an object before its retention ends
+		ReplacesLocked: false,
 	}
 }
 

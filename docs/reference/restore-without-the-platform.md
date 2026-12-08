@@ -14,10 +14,38 @@ yoink --offline restore <namespace>/<data set> $stores --bucket region-b/<bucket
   --to <dir on an encrypted disk> [--at <time>]
 ```
 
-Every `--bucket <region>/<bucket>` is read at its region's `--s3-endpoint <region>=<base URL>`, by the bucket's own host
-name (`<bucket>.<host>`), or by path (`<base URL>/<bucket>`) with `--s3-path-style`; the program knows no object storage
-of its own. A point's files lie as chunks in the objects repository of the same region, which
+Every `--bucket <region>/<bucket>` is read at its region's `--s3-endpoint <region>=<base URL>` through the region's
+driver, which `--driver <region>=<driver>` names: `s3` (the default), `azureBlob` or `gcs`, as a BackupStore's
+`spec.backend.driver` does ([store backends](store-backends.md)). An `s3` bucket is addressed by its own host name
+(`<bucket>.<host>`), or by path (`<base URL>/<bucket>`) with `--s3-path-style`; an Azure container lies below its
+storage account's blob endpoint and a Google Cloud Storage bucket below the XML API's endpoint. The program knows no
+object storage of its own. A point's files lie as chunks in the objects repository of the same region, which
 `--object-bucket <region>/<bucket>` names beside that region's `--bucket`; a restore without it fails at the first chunk.
+
+```shell
+# a container of an Azure storage account, read with a client identity, and a Google Cloud Storage bucket with an HMAC key
+export AZURE_TENANT_ID=… AZURE_CLIENT_ID=… AZURE_CLIENT_SECRET=…   # or AZURE_FEDERATED_TOKEN_FILE=<file>
+yoink --offline restore <namespace>/<data set> --bucket region-b/<container> --object-bucket region-b/<objects container> \
+  --s3-endpoint region-b=https://<account>.blob.core.windows.net --driver region-b=azureBlob --to <dir>
+export AWS_ACCESS_KEY_ID=<HMAC key ID> AWS_SECRET_ACCESS_KEY=<HMAC secret>
+yoink --offline restore <namespace>/<data set> --bucket region-c/<bucket> --object-bucket region-c/<objects bucket> \
+  --s3-endpoint region-c=https://storage.googleapis.com --driver region-c=gcs --to <dir>
+```
+
+The key comes from `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` for every driver's key of two parts (an S3 access
+key, a Google Cloud Storage HMAC key, or an Azure storage account's name and key with `--account-key <region>`), else
+from `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET` or `AZURE_FEDERATED_TOKEN_FILE` for an Azure client
+identity, else it is asked for. A store profile (`--store`) or a signed inventory site names its backend with
+`"driver"` (`s3` when left out; `addressing` only for `s3`, `"accountKey": true` only for `azureBlob`), and its key
+comes from `YOINK_STORE_<profile>_ACCESS_KEY` and `_SECRET_KEY`, or `_TENANT_ID`, `_CLIENT_ID` and `_CLIENT_SECRET` or
+`_FEDERATED_TOKEN_FILE`. `fetch-bundle` reads a recovery bundle store of any driver the same way.
+
+!!! note
+    `audit-versions` and `archive-recall` work on `s3` sites only: they read S3's own answers, a version's Object Lock
+    legal hold (`GetObjectLegalHold`) and the recall of S3's archive storage classes (`RestoreObject`). The Google
+    Cloud Storage XML API, which the `gcs` driver speaks, reports no holds, and Google Cloud Storage reads every
+    storage class without a recall. A blob in Azure's archive tier must be rehydrated with Azure's own tools before
+    `restore` reads it.
 
 To verify a stored copy without writing decrypted files, replace `--to <directory>` with `--verify-only`. The reader checks the encrypted parts, decrypts them in memory, and checks the full plaintext size and SHA-256. For the `bucket-index` payload format it also reads and verifies every referenced object, whatever application produced the index. To qualify one site independently, select only its bucket or supply its `--data-site` with a signed point and inventory. A multi-site verification can draw parts from different sites. An application restore test additionally runs the procedure's restore and verification steps on an isolated target.
 

@@ -61,6 +61,9 @@ type Capabilities struct {
 	MaxObject int64
 	// LongestGrant is how long a grant may last at most.
 	LongestGrant time.Duration
+	// ReplacesLocked says whether a write may replace an object whose lock still runs, as a new version locked anew
+	// while the earlier version keeps its lock: what the recovery bundle's relock needs.
+	ReplacesLocked bool
 }
 
 // Locks says whether the backend can lock every object in mode.

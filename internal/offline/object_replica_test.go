@@ -21,7 +21,7 @@ func TestMultipartObjectTriesItsLastReadableReplicaFirst(t *testing.T) {
 		replica := s3test.New(map[string]string{"reader": "fixture"})
 		t.Cleanup(replica.Close)
 		replica.AddBucket("objects", region, 30, map[string][]string{"reader": {s3test.ListVersions, s3test.GetVersion}})
-		sites = append(sites, pointCopy{location: location{region: region, objects: "objects"}, client: replica.Client(region, "reader")})
+		sites = append(sites, pointCopy{site: site{location: location{region: region, objects: "objects"}, objectStore: replica.Client(region, "reader").Bucket("objects")}})
 		replicas = append(replicas, replica)
 	}
 	ds := repository.DataSet{Cluster: "cell", Namespace: "shop", Name: "orders"}

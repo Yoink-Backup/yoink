@@ -1,0 +1,1 @@
+- `yoink --offline` restores, verifies and fetches recovery bundles from Azure Blob and Google Cloud Storage repositories as from S3 ones (`--driver <region>=<driver>`, or `driver` in a store profile), and the recovery bundle publishes into stores of every driver.

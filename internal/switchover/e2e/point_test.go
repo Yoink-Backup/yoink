@@ -12,6 +12,7 @@ import (
 	"filippo.io/age"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/Yoink-Backup/yoink/internal/backend"
 	"github.com/Yoink-Backup/yoink/internal/offline"
 	"github.com/Yoink-Backup/yoink/internal/replay"
 	"github.com/Yoink-Backup/yoink/internal/replay/replaytest"
@@ -87,8 +88,8 @@ func (rp *repo) offline(args ...string) (int, string) {
 		In: strings.NewReader(""), Out: &out, Err: &out, Version: "test", Now: time.Now,
 		// the store answers below its base URL, by path; the plan's repository names it by the address the clusters
 		// reach it at, which the workstation reaches at the published port
-		Client: func(region string, _ func(string) string, creds store.Credentials) *s3.Client {
-			return s3.New(region, func(bucket string) string { return rp.store.Endpoint + "/" + bucket }, creds)
+		Open: func(spec backend.Spec, creds store.Credentials) (store.Store, error) {
+			return s3.New(spec.Region, func(bucket string) string { return rp.store.Endpoint + "/" + bucket }, creds).Bucket(spec.Bucket), nil
 		},
 		Secret: func(string) (string, error) { return "", io.EOF },
 		Getenv: func(k string) string {

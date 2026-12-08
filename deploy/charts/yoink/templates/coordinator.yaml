@@ -276,6 +276,7 @@ data:
     "stores" (required "recoveryBundle.stores" .stores)
     "endpoints" (required "recoveryBundle.endpoints" .endpoints)
     "pathStyle" .pathStyle
+    "drivers" .drivers "accountKeys" .accountKeys "lockDays" .lockDays
     "credentialsSecret" (required "recoveryBundle.credentialsSecret" .credentialsSecret)
     "namespace" .namespace
     "images" (prepend .extraImages $image)
