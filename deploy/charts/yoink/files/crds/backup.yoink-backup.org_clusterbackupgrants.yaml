@@ -41,6 +41,7 @@ spec:
           metadata:
             type: object
           spec:
+            description: The credentials the grant gives a step, per subject kind.
             properties:
               description:
                 description: What the grant gives, for people.

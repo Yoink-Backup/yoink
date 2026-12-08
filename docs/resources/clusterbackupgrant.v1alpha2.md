@@ -16,6 +16,8 @@ together, and the [resources](../resources.md) page lists them all.
 
 ## spec
 
+The credentials the grant gives a step, per subject kind.
+
 | Field | Type | Description |
 | --- | --- | --- |
 | `spec.description` | string | What the grant gives, for people. |

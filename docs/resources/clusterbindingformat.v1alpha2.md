@@ -16,6 +16,8 @@ together, and the [resources](../resources.md) page lists them all.
 
 ## spec
 
+Where a step receives the granted credential: the environment variable of each granted key and the paths of its files, token and volume.
+
 | Field | Type | Description |
 | --- | --- | --- |
 | `spec.description` | string | What the format gives a step, for people. |

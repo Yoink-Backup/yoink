@@ -16,6 +16,8 @@ together, and the [resources](../resources.md) page lists them all.
 
 ## spec
 
+The runtime: its image pinned by digest, the files, user and capabilities it adds to the steps, and the earlier images it replaces.
+
 | Field | Type | Description |
 | --- | --- | --- |
 | `spec.capabilities` | list of string | The capabilities the image's program needs added to its container, which otherwise drops every capability: an upstream program that carries a capability as a file capability (kube-apiserver's cap\_net\_bind\_service) cannot execute without it. Only NET\_BIND\_SERVICE, the one capability a restricted Pod may add. Every container of the runtime's steps and recovery services adds them. |
@@ -40,12 +42,12 @@ What the coordinator found of its replacements (spec.replaces).
 | Field | Type | Description |
 | --- | --- | --- |
 | `status.conditions` | list of object | ReplacementsVerified: True once a restore test of the oldest and the newest retained point of each replaced generation or image of each data set passed, False naming the failed ones, Unknown while they run. |
-| `status.conditions[].lastTransitionTime` | string (date-time) | Required. |
-| `status.conditions[].message` | string | Required. |
+| `status.conditions[].lastTransitionTime` | string (date-time) | When the condition's status last changed. Required. |
+| `status.conditions[].message` | string | What the condition says, in words for people. Required. |
 | `status.conditions[].observedGeneration` | integer (int64) | The generation the status is of. |
-| `status.conditions[].reason` | string | Required. |
-| `status.conditions[].status` | string | Required. One of `True`, `False`, `Unknown`. |
-| `status.conditions[].type` | string | Required. |
+| `status.conditions[].reason` | string | Why the condition has its status, in a form for programs to match. Required. |
+| `status.conditions[].status` | string | Whether the condition holds: True, False or Unknown. Required. One of `True`, `False`, `Unknown`. |
+| `status.conditions[].type` | string | What the condition is about, such as Ready. Required. |
 | `status.observedGeneration` | integer (int64) | The replacement declaration the checks are of: the object's generation. |
 | `status.replacementChecks` | list of object | One restore test per replaced generation or image, data set and point. |
 | `status.replacementChecks[].dataSet` | string | The data set, &lt;namespace&gt;/&lt;name&gt;. Required. |

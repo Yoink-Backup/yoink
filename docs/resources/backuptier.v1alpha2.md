@@ -16,6 +16,8 @@ together, and the [resources](../resources.md) page lists them all.
 
 ## spec
 
+What the tier chooses: how often a data set is backed up, the plan that places its points, the retention strategy that keeps them, their compression and the rules of its restore tests.
+
 | Field | Type | Description |
 | --- | --- | --- |
 | `spec.captureEvery` | string | How often a point is taken: a number and m, h or d, such as 6h; the slots are counted from midnight UTC. Required. |

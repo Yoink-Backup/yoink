@@ -16,6 +16,8 @@ together, and the [resources](../resources.md) page lists them all.
 
 ## spec
 
+The target: its recovery services, the bindings the restore and verify steps take from their outputs, its isolation, its storage and what it requires.
+
 | Field | Type | Description |
 | --- | --- | --- |
 | `spec.bindings` | map of object | The bindings the restore and verify steps use, by name: each takes a service's output (from). Required. |

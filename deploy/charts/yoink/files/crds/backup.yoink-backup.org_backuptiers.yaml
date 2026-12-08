@@ -40,6 +40,9 @@ spec:
           metadata:
             type: object
           spec:
+            description: |-
+              What the tier chooses: how often a data set is backed up, the plan that places its points, the retention
+              strategy that keeps them, their compression and the rules of its restore tests.
             properties:
               captureEvery:
                 description: 'How often a point is taken: a number and m, h or d,

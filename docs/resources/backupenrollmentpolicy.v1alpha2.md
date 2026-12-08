@@ -16,6 +16,8 @@ together, and the [resources](../resources.md) page lists them all.
 
 ## spec
 
+Which subjects the policy registers, the procedure that backs them up, how a subject or its namespace opts in or out, and the tier each gets.
+
 | Field | Type | Description |
 | --- | --- | --- |
 | `spec.defaultEnrollment` | object | Whether a selected subject without an enrollment annotation is enrolled: by the cluster's name, else otherwise. Required. |
@@ -33,14 +35,14 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.namespaceTierAnnotation` | object | The annotation on a subject's namespace whose value chooses the tier of its subjects by a BackupTier's exact name. |
 | `spec.namespaceTierAnnotation.key` | string | The annotation's key. A value that names no BackupTier leaves the DataSet InvalidAnnotation. Required. |
 | `spec.procedureRef` | object | The procedure that backs up every subject the policy registers. Required. |
-| `spec.procedureRef.kind` | string | Required. One of `BackupProcedure`, `ClusterBackupProcedure`. |
+| `spec.procedureRef.kind` | string | BackupProcedure or ClusterBackupProcedure. Required. One of `BackupProcedure`, `ClusterBackupProcedure`. |
 | `spec.procedureRef.name` | string | The procedure's name. Required. |
 | `spec.procedureRef.namespace` | string | A BackupProcedure's namespace; a ClusterBackupProcedure takes none. |
 | `spec.subjects` | list of object | The subjects the policy selects: instances of a store kind, found through the metadata API. Required. |
-| `spec.subjects[].apiVersion` | string | Required. |
+| `spec.subjects[].apiVersion` | string | The subject kind's API group and version, such as apps/v1. Required. |
 | `spec.subjects[].bindingRef` | string | The binding the registration records in the DataSet's status.enrollment.bindingRef. |
 | `spec.subjects[].dataSetNamespace` | string | For a cluster-scoped kind: the namespace its DataSets are registered in. |
-| `spec.subjects[].kind` | string | Required. |
+| `spec.subjects[].kind` | string | The subject kind; the policy selects its instances. Required. |
 | `spec.subjects[].labelSelector` | string | Kubernetes label selector applied to resource instances during discovery. |
 | `spec.subjects[].name` | string | Selects only the instance of this name. |
 | `spec.subjects[].namespace` | string | Selects only instances in this namespace; a cluster-scoped kind takes none. |

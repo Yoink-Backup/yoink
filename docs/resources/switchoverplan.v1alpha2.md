@@ -16,40 +16,42 @@ together, and the [resources](../resources.md) page lists them all.
 
 ## spec
 
+The switchover: its mode, its source and target clusters, the repositories of the source's points, the bindings, the object restore's policy, the data it moves and the steps of each phase.
+
 | Field | Type | Description |
 | --- | --- | --- |
 | `spec.bindings` | list of object | The bindings the steps use, by name: their values come from --bind at run time or from a step's output. |
 | `spec.bindings[].formatRef` | string | The ClusterBindingFormat of its keys. Required. |
 | `spec.bindings[].from` | object | The step output it comes from, instead of --bind. |
-| `spec.bindings[].from.output` | string | Required. |
-| `spec.bindings[].from.phase` | string | Required. One of `provision`, `restore`, `precheck`, `freeze`, `activate`, `verify`, `retire`, `rollback`, `discard`. |
-| `spec.bindings[].from.step` | string | Required. |
-| `spec.bindings[].name` | string | Required. |
+| `spec.bindings[].from.output` | string | The output, one its action declares as a binding. Required. |
+| `spec.bindings[].from.phase` | string | The phase of the step. Required. One of `provision`, `restore`, `precheck`, `freeze`, `activate`, `verify`, `retire`, `rollback`, `discard`. |
+| `spec.bindings[].from.step` | string | The action step whose output it is. Required. |
+| `spec.bindings[].name` | string | The binding's name, which the steps' bind and the clusters' apiBinding name. Required. |
 | `spec.bindings[].required` | boolean | Whether the run may go on without it (a step that needs it is skipped with when sourceReachable). |
 | `spec.data` | object | The data sets the run moves: each pair of map restores a source data set's point into a target data set. |
 | `spec.data.defaults` | object | What every pair takes unless a step says otherwise. |
 | `spec.data.defaults.point` | string | latest, final (taken after a write stop or the freeze) or a point's ID. |
 | `spec.data.map` | list of object | The pairs of source and target data sets, &lt;namespace&gt;/&lt;data set&gt; each; a data set the map does not name is not restored. |
-| `spec.data.map[].from` | string | Required. |
-| `spec.data.map[].to` | string | Required. |
+| `spec.data.map[].from` | string | The source's data set whose point is restored, &lt;namespace&gt;/&lt;data set&gt;. Required. |
+| `spec.data.map[].to` | string | The target's data set it is restored into, &lt;namespace&gt;/&lt;data set&gt;. Required. |
 | `spec.data.namespace` | string | The platform's namespace in the target, whose broker serves imports: where a data step keeps its import's Secrets for the step's duration. Required with a data step. |
 | `spec.data.via` | string | cluster: an import in the target serves the target's restores; workstation: offline restores and replays. One of `cluster`, `workstation`. |
 | `spec.mode` | string | fresh: the target is a cluster of its own, built by its own configuration management; adopt: the target takes over the source's objects and external resources. Required. One of `fresh`, `adopt`. |
 | `spec.objects` | object | How the run restores the source's Kubernetes objects: the policy documents that classify them and what an unmatched object does. |
-| `spec.objects.check` | object |  |
+| `spec.objects.check` | object | The extra action of the data set's procedure that classifies a point under the object settings, and the report it writes. |
 | `spec.objects.check.action` | string | The procedure's extra action, replayed on the point without a target, with the object settings' parameters. Required. |
 | `spec.objects.check.report` | string | The file of the work directory the action writes its report to: a JSON object whose unmatched lists the objects no class takes (a problem under unmatched fail) and whose failed maps an object to why it does not restore. Required. |
 | `spec.objects.dataSet` | string | The data set whose point the object restore takes, &lt;namespace&gt;/&lt;data set&gt;: the procedure steps on it receive the object settings through the parameters named below, and its check classifies its newest point. Required. |
-| `spec.objects.parameters` | object |  |
+| `spec.objects.parameters` | object | The parameters of the data set's procedure that receive the plan's object settings. |
 | `spec.objects.parameters.mode` | string | Receives the plan's mode. |
 | `spec.objects.parameters.policy` | string | Receives the policy documents, one value per document: its path as the step sees it (a path inside the runtime as the plan gives it, a document of the plan as a file below the step's /work). |
 | `spec.objects.parameters.run` | string | Receives the run's ID. |
 | `spec.objects.parameters.unmatched` | string | Receives what happens to an object no class takes (unmatched; fail when the plan gives none). |
 | `spec.objects.policy` | list of any | The policy documents of the object restore, merged in order: a path inside the procedure's runtime (beginning with /), a file beside the plan, or a document inline. |
 | `spec.objects.unmatched` | string | What happens to an object no class of the policy takes. One of `fail`, `skip`, `carry`. |
-| `spec.phases` | object | Required. |
+| `spec.phases` | object | The steps of each phase. A run takes provision, restore, precheck, freeze, activate and verify in order; retire, rollback and discard are commands of their own. Required. |
 | `spec.phases.activate` | object | Moves the traffic and the names to the target. |
-| `spec.phases.activate.steps` | list of object | Required. |
+| `spec.phases.activate.steps` | list of object | The phase's steps, which run in order. Required. |
 | `spec.phases.activate.steps[].action` | string | The procedure's action: restore, verify or an extra action's name. |
 | `spec.phases.activate.steps[].actionRef` | string | The SwitchoverAction an action step runs. |
 | `spec.phases.activate.steps[].bind` | map of string | The step's bindings: the action's or the procedure's binding names to the plan's. |
@@ -63,10 +65,10 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.phases.activate.steps[].goneWhen.network` | string | The engine network the check joins: none (default), default or a named network. |
 | `spec.phases.activate.steps[].goneWhen.with` | map of any | The action's parameters. |
 | `spec.phases.activate.steps[].message` | string | What a confirm step asks. |
-| `spec.phases.activate.steps[].name` | string | Required. |
+| `spec.phases.activate.steps[].name` | string | The step's name, its own within the phase. Required. |
 | `spec.phases.activate.steps[].namespace` | string | The namespace of the Pod an action step runs as in the target or source cluster (where target or source). |
 | `spec.phases.activate.steps[].network` | string | The engine network the step joins: none (default), default or a named network. |
-| `spec.phases.activate.steps[].onFailure` | string | One of `stop`, `continue`. |
+| `spec.phases.activate.steps[].onFailure` | string | What a failure of the step does: stop (the default) ends the run there; continue records it and goes on with the next step. One of `stop`, `continue`. |
 | `spec.phases.activate.steps[].phrase` | string | What the person types to confirm; the run's ID by default. |
 | `spec.phases.activate.steps[].point` | string | latest, final or a point's ID. |
 | `spec.phases.activate.steps[].removesTarget` | boolean | A discard step only: once it is done the target cluster no longer exists, and the run's lease there went with it, so the discard neither releases that lease nor takes it again when it resumes. |
@@ -75,12 +77,12 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.phases.activate.steps[].set` | map of list of string | The procedure's parameters set for this step, each a list of arguments as the procedure declares it. |
 | `spec.phases.activate.steps[].show` | list of string | The outputs and reports a confirmation shows, as &lt;step&gt;.&lt;output&gt;. |
 | `spec.phases.activate.steps[].timeout` | string | How long an action step may run; one hour when unset. |
-| `spec.phases.activate.steps[].type` | string | Required. One of `action`, `procedure`, `data`, `backup`, `confirm`. |
-| `spec.phases.activate.steps[].when` | string | One of `sourceReachable`, `sourceUnreachable`. |
+| `spec.phases.activate.steps[].type` | string | What the step runs. action: a SwitchoverAction (actionRef). procedure: an action of a data set's procedure on one of its points. data: a restore of each selected pair of spec.data.map. backup: Backups in the source, awaited until sealed. confirm: a stop until a person confirms. Required. One of `action`, `procedure`, `data`, `backup`, `confirm`. |
+| `spec.phases.activate.steps[].when` | string | Runs the step only while the source's API answers (sourceReachable) or only while it does not (sourceUnreachable), and skips it otherwise; always when unset. One of `sourceReachable`, `sourceUnreachable`. |
 | `spec.phases.activate.steps[].where` | string | Where an action step runs: on this workstation (default), or as a Pod in the target or source cluster. One of `workstation`, `target`, `source`. |
 | `spec.phases.activate.steps[].with` | map of any | The action's parameters. |
 | `spec.phases.discard` | object | fresh only: removes the target instead of moving on; never part of run, its own command. |
-| `spec.phases.discard.steps` | list of object | Required. |
+| `spec.phases.discard.steps` | list of object | The phase's steps, which run in order. Required. |
 | `spec.phases.discard.steps[].action` | string | The procedure's action: restore, verify or an extra action's name. |
 | `spec.phases.discard.steps[].actionRef` | string | The SwitchoverAction an action step runs. |
 | `spec.phases.discard.steps[].bind` | map of string | The step's bindings: the action's or the procedure's binding names to the plan's. |
@@ -94,10 +96,10 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.phases.discard.steps[].goneWhen.network` | string | The engine network the check joins: none (default), default or a named network. |
 | `spec.phases.discard.steps[].goneWhen.with` | map of any | The action's parameters. |
 | `spec.phases.discard.steps[].message` | string | What a confirm step asks. |
-| `spec.phases.discard.steps[].name` | string | Required. |
+| `spec.phases.discard.steps[].name` | string | The step's name, its own within the phase. Required. |
 | `spec.phases.discard.steps[].namespace` | string | The namespace of the Pod an action step runs as in the target or source cluster (where target or source). |
 | `spec.phases.discard.steps[].network` | string | The engine network the step joins: none (default), default or a named network. |
-| `spec.phases.discard.steps[].onFailure` | string | One of `stop`, `continue`. |
+| `spec.phases.discard.steps[].onFailure` | string | What a failure of the step does: stop (the default) ends the run there; continue records it and goes on with the next step. One of `stop`, `continue`. |
 | `spec.phases.discard.steps[].phrase` | string | What the person types to confirm; the run's ID by default. |
 | `spec.phases.discard.steps[].point` | string | latest, final or a point's ID. |
 | `spec.phases.discard.steps[].removesTarget` | boolean | A discard step only: once it is done the target cluster no longer exists, and the run's lease there went with it, so the discard neither releases that lease nor takes it again when it resumes. |
@@ -106,12 +108,12 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.phases.discard.steps[].set` | map of list of string | The procedure's parameters set for this step, each a list of arguments as the procedure declares it. |
 | `spec.phases.discard.steps[].show` | list of string | The outputs and reports a confirmation shows, as &lt;step&gt;.&lt;output&gt;. |
 | `spec.phases.discard.steps[].timeout` | string | How long an action step may run; one hour when unset. |
-| `spec.phases.discard.steps[].type` | string | Required. One of `action`, `procedure`, `data`, `backup`, `confirm`. |
-| `spec.phases.discard.steps[].when` | string | One of `sourceReachable`, `sourceUnreachable`. |
+| `spec.phases.discard.steps[].type` | string | What the step runs. action: a SwitchoverAction (actionRef). procedure: an action of a data set's procedure on one of its points. data: a restore of each selected pair of spec.data.map. backup: Backups in the source, awaited until sealed. confirm: a stop until a person confirms. Required. One of `action`, `procedure`, `data`, `backup`, `confirm`. |
+| `spec.phases.discard.steps[].when` | string | Runs the step only while the source's API answers (sourceReachable) or only while it does not (sourceUnreachable), and skips it otherwise; always when unset. One of `sourceReachable`, `sourceUnreachable`. |
 | `spec.phases.discard.steps[].where` | string | Where an action step runs: on this workstation (default), or as a Pod in the target or source cluster. One of `workstation`, `target`, `source`. |
 | `spec.phases.discard.steps[].with` | map of any | The action's parameters. |
 | `spec.phases.freeze` | object | adopt only. |
-| `spec.phases.freeze.steps` | list of object | Required. |
+| `spec.phases.freeze.steps` | list of object | The phase's steps, which run in order. Required. |
 | `spec.phases.freeze.steps[].action` | string | The procedure's action: restore, verify or an extra action's name. |
 | `spec.phases.freeze.steps[].actionRef` | string | The SwitchoverAction an action step runs. |
 | `spec.phases.freeze.steps[].bind` | map of string | The step's bindings: the action's or the procedure's binding names to the plan's. |
@@ -125,10 +127,10 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.phases.freeze.steps[].goneWhen.network` | string | The engine network the check joins: none (default), default or a named network. |
 | `spec.phases.freeze.steps[].goneWhen.with` | map of any | The action's parameters. |
 | `spec.phases.freeze.steps[].message` | string | What a confirm step asks. |
-| `spec.phases.freeze.steps[].name` | string | Required. |
+| `spec.phases.freeze.steps[].name` | string | The step's name, its own within the phase. Required. |
 | `spec.phases.freeze.steps[].namespace` | string | The namespace of the Pod an action step runs as in the target or source cluster (where target or source). |
 | `spec.phases.freeze.steps[].network` | string | The engine network the step joins: none (default), default or a named network. |
-| `spec.phases.freeze.steps[].onFailure` | string | One of `stop`, `continue`. |
+| `spec.phases.freeze.steps[].onFailure` | string | What a failure of the step does: stop (the default) ends the run there; continue records it and goes on with the next step. One of `stop`, `continue`. |
 | `spec.phases.freeze.steps[].phrase` | string | What the person types to confirm; the run's ID by default. |
 | `spec.phases.freeze.steps[].point` | string | latest, final or a point's ID. |
 | `spec.phases.freeze.steps[].removesTarget` | boolean | A discard step only: once it is done the target cluster no longer exists, and the run's lease there went with it, so the discard neither releases that lease nor takes it again when it resumes. |
@@ -137,12 +139,12 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.phases.freeze.steps[].set` | map of list of string | The procedure's parameters set for this step, each a list of arguments as the procedure declares it. |
 | `spec.phases.freeze.steps[].show` | list of string | The outputs and reports a confirmation shows, as &lt;step&gt;.&lt;output&gt;. |
 | `spec.phases.freeze.steps[].timeout` | string | How long an action step may run; one hour when unset. |
-| `spec.phases.freeze.steps[].type` | string | Required. One of `action`, `procedure`, `data`, `backup`, `confirm`. |
-| `spec.phases.freeze.steps[].when` | string | One of `sourceReachable`, `sourceUnreachable`. |
+| `spec.phases.freeze.steps[].type` | string | What the step runs. action: a SwitchoverAction (actionRef). procedure: an action of a data set's procedure on one of its points. data: a restore of each selected pair of spec.data.map. backup: Backups in the source, awaited until sealed. confirm: a stop until a person confirms. Required. One of `action`, `procedure`, `data`, `backup`, `confirm`. |
+| `spec.phases.freeze.steps[].when` | string | Runs the step only while the source's API answers (sourceReachable) or only while it does not (sourceUnreachable), and skips it otherwise; always when unset. One of `sourceReachable`, `sourceUnreachable`. |
 | `spec.phases.freeze.steps[].where` | string | Where an action step runs: on this workstation (default), or as a Pod in the target or source cluster. One of `workstation`, `target`, `source`. |
 | `spec.phases.freeze.steps[].with` | map of any | The action's parameters. |
 | `spec.phases.precheck` | object | Checks the target before anything moves to it. |
-| `spec.phases.precheck.steps` | list of object | Required. |
+| `spec.phases.precheck.steps` | list of object | The phase's steps, which run in order. Required. |
 | `spec.phases.precheck.steps[].action` | string | The procedure's action: restore, verify or an extra action's name. |
 | `spec.phases.precheck.steps[].actionRef` | string | The SwitchoverAction an action step runs. |
 | `spec.phases.precheck.steps[].bind` | map of string | The step's bindings: the action's or the procedure's binding names to the plan's. |
@@ -156,10 +158,10 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.phases.precheck.steps[].goneWhen.network` | string | The engine network the check joins: none (default), default or a named network. |
 | `spec.phases.precheck.steps[].goneWhen.with` | map of any | The action's parameters. |
 | `spec.phases.precheck.steps[].message` | string | What a confirm step asks. |
-| `spec.phases.precheck.steps[].name` | string | Required. |
+| `spec.phases.precheck.steps[].name` | string | The step's name, its own within the phase. Required. |
 | `spec.phases.precheck.steps[].namespace` | string | The namespace of the Pod an action step runs as in the target or source cluster (where target or source). |
 | `spec.phases.precheck.steps[].network` | string | The engine network the step joins: none (default), default or a named network. |
-| `spec.phases.precheck.steps[].onFailure` | string | One of `stop`, `continue`. |
+| `spec.phases.precheck.steps[].onFailure` | string | What a failure of the step does: stop (the default) ends the run there; continue records it and goes on with the next step. One of `stop`, `continue`. |
 | `spec.phases.precheck.steps[].phrase` | string | What the person types to confirm; the run's ID by default. |
 | `spec.phases.precheck.steps[].point` | string | latest, final or a point's ID. |
 | `spec.phases.precheck.steps[].removesTarget` | boolean | A discard step only: once it is done the target cluster no longer exists, and the run's lease there went with it, so the discard neither releases that lease nor takes it again when it resumes. |
@@ -168,12 +170,12 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.phases.precheck.steps[].set` | map of list of string | The procedure's parameters set for this step, each a list of arguments as the procedure declares it. |
 | `spec.phases.precheck.steps[].show` | list of string | The outputs and reports a confirmation shows, as &lt;step&gt;.&lt;output&gt;. |
 | `spec.phases.precheck.steps[].timeout` | string | How long an action step may run; one hour when unset. |
-| `spec.phases.precheck.steps[].type` | string | Required. One of `action`, `procedure`, `data`, `backup`, `confirm`. |
-| `spec.phases.precheck.steps[].when` | string | One of `sourceReachable`, `sourceUnreachable`. |
+| `spec.phases.precheck.steps[].type` | string | What the step runs. action: a SwitchoverAction (actionRef). procedure: an action of a data set's procedure on one of its points. data: a restore of each selected pair of spec.data.map. backup: Backups in the source, awaited until sealed. confirm: a stop until a person confirms. Required. One of `action`, `procedure`, `data`, `backup`, `confirm`. |
+| `spec.phases.precheck.steps[].when` | string | Runs the step only while the source's API answers (sourceReachable) or only while it does not (sourceUnreachable), and skips it otherwise; always when unset. One of `sourceReachable`, `sourceUnreachable`. |
 | `spec.phases.precheck.steps[].where` | string | Where an action step runs: on this workstation (default), or as a Pod in the target or source cluster. One of `workstation`, `target`, `source`. |
 | `spec.phases.precheck.steps[].with` | map of any | The action's parameters. |
 | `spec.phases.provision` | object | Builds and readies the target. |
-| `spec.phases.provision.steps` | list of object | Required. |
+| `spec.phases.provision.steps` | list of object | The phase's steps, which run in order. Required. |
 | `spec.phases.provision.steps[].action` | string | The procedure's action: restore, verify or an extra action's name. |
 | `spec.phases.provision.steps[].actionRef` | string | The SwitchoverAction an action step runs. |
 | `spec.phases.provision.steps[].bind` | map of string | The step's bindings: the action's or the procedure's binding names to the plan's. |
@@ -187,10 +189,10 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.phases.provision.steps[].goneWhen.network` | string | The engine network the check joins: none (default), default or a named network. |
 | `spec.phases.provision.steps[].goneWhen.with` | map of any | The action's parameters. |
 | `spec.phases.provision.steps[].message` | string | What a confirm step asks. |
-| `spec.phases.provision.steps[].name` | string | Required. |
+| `spec.phases.provision.steps[].name` | string | The step's name, its own within the phase. Required. |
 | `spec.phases.provision.steps[].namespace` | string | The namespace of the Pod an action step runs as in the target or source cluster (where target or source). |
 | `spec.phases.provision.steps[].network` | string | The engine network the step joins: none (default), default or a named network. |
-| `spec.phases.provision.steps[].onFailure` | string | One of `stop`, `continue`. |
+| `spec.phases.provision.steps[].onFailure` | string | What a failure of the step does: stop (the default) ends the run there; continue records it and goes on with the next step. One of `stop`, `continue`. |
 | `spec.phases.provision.steps[].phrase` | string | What the person types to confirm; the run's ID by default. |
 | `spec.phases.provision.steps[].point` | string | latest, final or a point's ID. |
 | `spec.phases.provision.steps[].removesTarget` | boolean | A discard step only: once it is done the target cluster no longer exists, and the run's lease there went with it, so the discard neither releases that lease nor takes it again when it resumes. |
@@ -199,12 +201,12 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.phases.provision.steps[].set` | map of list of string | The procedure's parameters set for this step, each a list of arguments as the procedure declares it. |
 | `spec.phases.provision.steps[].show` | list of string | The outputs and reports a confirmation shows, as &lt;step&gt;.&lt;output&gt;. |
 | `spec.phases.provision.steps[].timeout` | string | How long an action step may run; one hour when unset. |
-| `spec.phases.provision.steps[].type` | string | Required. One of `action`, `procedure`, `data`, `backup`, `confirm`. |
-| `spec.phases.provision.steps[].when` | string | One of `sourceReachable`, `sourceUnreachable`. |
+| `spec.phases.provision.steps[].type` | string | What the step runs. action: a SwitchoverAction (actionRef). procedure: an action of a data set's procedure on one of its points. data: a restore of each selected pair of spec.data.map. backup: Backups in the source, awaited until sealed. confirm: a stop until a person confirms. Required. One of `action`, `procedure`, `data`, `backup`, `confirm`. |
+| `spec.phases.provision.steps[].when` | string | Runs the step only while the source's API answers (sourceReachable) or only while it does not (sourceUnreachable), and skips it otherwise; always when unset. One of `sourceReachable`, `sourceUnreachable`. |
 | `spec.phases.provision.steps[].where` | string | Where an action step runs: on this workstation (default), or as a Pod in the target or source cluster. One of `workstation`, `target`, `source`. |
 | `spec.phases.provision.steps[].with` | map of any | The action's parameters. |
 | `spec.phases.restore` | object | Restores the objects and the data into the target. |
-| `spec.phases.restore.steps` | list of object | Required. |
+| `spec.phases.restore.steps` | list of object | The phase's steps, which run in order. Required. |
 | `spec.phases.restore.steps[].action` | string | The procedure's action: restore, verify or an extra action's name. |
 | `spec.phases.restore.steps[].actionRef` | string | The SwitchoverAction an action step runs. |
 | `spec.phases.restore.steps[].bind` | map of string | The step's bindings: the action's or the procedure's binding names to the plan's. |
@@ -218,10 +220,10 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.phases.restore.steps[].goneWhen.network` | string | The engine network the check joins: none (default), default or a named network. |
 | `spec.phases.restore.steps[].goneWhen.with` | map of any | The action's parameters. |
 | `spec.phases.restore.steps[].message` | string | What a confirm step asks. |
-| `spec.phases.restore.steps[].name` | string | Required. |
+| `spec.phases.restore.steps[].name` | string | The step's name, its own within the phase. Required. |
 | `spec.phases.restore.steps[].namespace` | string | The namespace of the Pod an action step runs as in the target or source cluster (where target or source). |
 | `spec.phases.restore.steps[].network` | string | The engine network the step joins: none (default), default or a named network. |
-| `spec.phases.restore.steps[].onFailure` | string | One of `stop`, `continue`. |
+| `spec.phases.restore.steps[].onFailure` | string | What a failure of the step does: stop (the default) ends the run there; continue records it and goes on with the next step. One of `stop`, `continue`. |
 | `spec.phases.restore.steps[].phrase` | string | What the person types to confirm; the run's ID by default. |
 | `spec.phases.restore.steps[].point` | string | latest, final or a point's ID. |
 | `spec.phases.restore.steps[].removesTarget` | boolean | A discard step only: once it is done the target cluster no longer exists, and the run's lease there went with it, so the discard neither releases that lease nor takes it again when it resumes. |
@@ -230,12 +232,12 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.phases.restore.steps[].set` | map of list of string | The procedure's parameters set for this step, each a list of arguments as the procedure declares it. |
 | `spec.phases.restore.steps[].show` | list of string | The outputs and reports a confirmation shows, as &lt;step&gt;.&lt;output&gt;. |
 | `spec.phases.restore.steps[].timeout` | string | How long an action step may run; one hour when unset. |
-| `spec.phases.restore.steps[].type` | string | Required. One of `action`, `procedure`, `data`, `backup`, `confirm`. |
-| `spec.phases.restore.steps[].when` | string | One of `sourceReachable`, `sourceUnreachable`. |
+| `spec.phases.restore.steps[].type` | string | What the step runs. action: a SwitchoverAction (actionRef). procedure: an action of a data set's procedure on one of its points. data: a restore of each selected pair of spec.data.map. backup: Backups in the source, awaited until sealed. confirm: a stop until a person confirms. Required. One of `action`, `procedure`, `data`, `backup`, `confirm`. |
+| `spec.phases.restore.steps[].when` | string | Runs the step only while the source's API answers (sourceReachable) or only while it does not (sourceUnreachable), and skips it otherwise; always when unset. One of `sourceReachable`, `sourceUnreachable`. |
 | `spec.phases.restore.steps[].where` | string | Where an action step runs: on this workstation (default), or as a Pod in the target or source cluster. One of `workstation`, `target`, `source`. |
 | `spec.phases.restore.steps[].with` | map of any | The action's parameters. |
 | `spec.phases.retire` | object | Never part of run: its own command. |
-| `spec.phases.retire.steps` | list of object | Required. |
+| `spec.phases.retire.steps` | list of object | The phase's steps, which run in order. Required. |
 | `spec.phases.retire.steps[].action` | string | The procedure's action: restore, verify or an extra action's name. |
 | `spec.phases.retire.steps[].actionRef` | string | The SwitchoverAction an action step runs. |
 | `spec.phases.retire.steps[].bind` | map of string | The step's bindings: the action's or the procedure's binding names to the plan's. |
@@ -249,10 +251,10 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.phases.retire.steps[].goneWhen.network` | string | The engine network the check joins: none (default), default or a named network. |
 | `spec.phases.retire.steps[].goneWhen.with` | map of any | The action's parameters. |
 | `spec.phases.retire.steps[].message` | string | What a confirm step asks. |
-| `spec.phases.retire.steps[].name` | string | Required. |
+| `spec.phases.retire.steps[].name` | string | The step's name, its own within the phase. Required. |
 | `spec.phases.retire.steps[].namespace` | string | The namespace of the Pod an action step runs as in the target or source cluster (where target or source). |
 | `spec.phases.retire.steps[].network` | string | The engine network the step joins: none (default), default or a named network. |
-| `spec.phases.retire.steps[].onFailure` | string | One of `stop`, `continue`. |
+| `spec.phases.retire.steps[].onFailure` | string | What a failure of the step does: stop (the default) ends the run there; continue records it and goes on with the next step. One of `stop`, `continue`. |
 | `spec.phases.retire.steps[].phrase` | string | What the person types to confirm; the run's ID by default. |
 | `spec.phases.retire.steps[].point` | string | latest, final or a point's ID. |
 | `spec.phases.retire.steps[].removesTarget` | boolean | A discard step only: once it is done the target cluster no longer exists, and the run's lease there went with it, so the discard neither releases that lease nor takes it again when it resumes. |
@@ -261,12 +263,12 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.phases.retire.steps[].set` | map of list of string | The procedure's parameters set for this step, each a list of arguments as the procedure declares it. |
 | `spec.phases.retire.steps[].show` | list of string | The outputs and reports a confirmation shows, as &lt;step&gt;.&lt;output&gt;. |
 | `spec.phases.retire.steps[].timeout` | string | How long an action step may run; one hour when unset. |
-| `spec.phases.retire.steps[].type` | string | Required. One of `action`, `procedure`, `data`, `backup`, `confirm`. |
-| `spec.phases.retire.steps[].when` | string | One of `sourceReachable`, `sourceUnreachable`. |
+| `spec.phases.retire.steps[].type` | string | What the step runs. action: a SwitchoverAction (actionRef). procedure: an action of a data set's procedure on one of its points. data: a restore of each selected pair of spec.data.map. backup: Backups in the source, awaited until sealed. confirm: a stop until a person confirms. Required. One of `action`, `procedure`, `data`, `backup`, `confirm`. |
+| `spec.phases.retire.steps[].when` | string | Runs the step only while the source's API answers (sourceReachable) or only while it does not (sourceUnreachable), and skips it otherwise; always when unset. One of `sourceReachable`, `sourceUnreachable`. |
 | `spec.phases.retire.steps[].where` | string | Where an action step runs: on this workstation (default), or as a Pod in the target or source cluster. One of `workstation`, `target`, `source`. |
 | `spec.phases.retire.steps[].with` | map of any | The action's parameters. |
 | `spec.phases.rollback` | object | Further steps after the automatic undo of what ran. |
-| `spec.phases.rollback.steps` | list of object | Required. |
+| `spec.phases.rollback.steps` | list of object | The phase's steps, which run in order. Required. |
 | `spec.phases.rollback.steps[].action` | string | The procedure's action: restore, verify or an extra action's name. |
 | `spec.phases.rollback.steps[].actionRef` | string | The SwitchoverAction an action step runs. |
 | `spec.phases.rollback.steps[].bind` | map of string | The step's bindings: the action's or the procedure's binding names to the plan's. |
@@ -280,10 +282,10 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.phases.rollback.steps[].goneWhen.network` | string | The engine network the check joins: none (default), default or a named network. |
 | `spec.phases.rollback.steps[].goneWhen.with` | map of any | The action's parameters. |
 | `spec.phases.rollback.steps[].message` | string | What a confirm step asks. |
-| `spec.phases.rollback.steps[].name` | string | Required. |
+| `spec.phases.rollback.steps[].name` | string | The step's name, its own within the phase. Required. |
 | `spec.phases.rollback.steps[].namespace` | string | The namespace of the Pod an action step runs as in the target or source cluster (where target or source). |
 | `spec.phases.rollback.steps[].network` | string | The engine network the step joins: none (default), default or a named network. |
-| `spec.phases.rollback.steps[].onFailure` | string | One of `stop`, `continue`. |
+| `spec.phases.rollback.steps[].onFailure` | string | What a failure of the step does: stop (the default) ends the run there; continue records it and goes on with the next step. One of `stop`, `continue`. |
 | `spec.phases.rollback.steps[].phrase` | string | What the person types to confirm; the run's ID by default. |
 | `spec.phases.rollback.steps[].point` | string | latest, final or a point's ID. |
 | `spec.phases.rollback.steps[].removesTarget` | boolean | A discard step only: once it is done the target cluster no longer exists, and the run's lease there went with it, so the discard neither releases that lease nor takes it again when it resumes. |
@@ -292,12 +294,12 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.phases.rollback.steps[].set` | map of list of string | The procedure's parameters set for this step, each a list of arguments as the procedure declares it. |
 | `spec.phases.rollback.steps[].show` | list of string | The outputs and reports a confirmation shows, as &lt;step&gt;.&lt;output&gt;. |
 | `spec.phases.rollback.steps[].timeout` | string | How long an action step may run; one hour when unset. |
-| `spec.phases.rollback.steps[].type` | string | Required. One of `action`, `procedure`, `data`, `backup`, `confirm`. |
-| `spec.phases.rollback.steps[].when` | string | One of `sourceReachable`, `sourceUnreachable`. |
+| `spec.phases.rollback.steps[].type` | string | What the step runs. action: a SwitchoverAction (actionRef). procedure: an action of a data set's procedure on one of its points. data: a restore of each selected pair of spec.data.map. backup: Backups in the source, awaited until sealed. confirm: a stop until a person confirms. Required. One of `action`, `procedure`, `data`, `backup`, `confirm`. |
+| `spec.phases.rollback.steps[].when` | string | Runs the step only while the source's API answers (sourceReachable) or only while it does not (sourceUnreachable), and skips it otherwise; always when unset. One of `sourceReachable`, `sourceUnreachable`. |
 | `spec.phases.rollback.steps[].where` | string | Where an action step runs: on this workstation (default), or as a Pod in the target or source cluster. One of `workstation`, `target`, `source`. |
 | `spec.phases.rollback.steps[].with` | map of any | The action's parameters. |
 | `spec.phases.verify` | object | Checks the target after it took over. |
-| `spec.phases.verify.steps` | list of object | Required. |
+| `spec.phases.verify.steps` | list of object | The phase's steps, which run in order. Required. |
 | `spec.phases.verify.steps[].action` | string | The procedure's action: restore, verify or an extra action's name. |
 | `spec.phases.verify.steps[].actionRef` | string | The SwitchoverAction an action step runs. |
 | `spec.phases.verify.steps[].bind` | map of string | The step's bindings: the action's or the procedure's binding names to the plan's. |
@@ -311,10 +313,10 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.phases.verify.steps[].goneWhen.network` | string | The engine network the check joins: none (default), default or a named network. |
 | `spec.phases.verify.steps[].goneWhen.with` | map of any | The action's parameters. |
 | `spec.phases.verify.steps[].message` | string | What a confirm step asks. |
-| `spec.phases.verify.steps[].name` | string | Required. |
+| `spec.phases.verify.steps[].name` | string | The step's name, its own within the phase. Required. |
 | `spec.phases.verify.steps[].namespace` | string | The namespace of the Pod an action step runs as in the target or source cluster (where target or source). |
 | `spec.phases.verify.steps[].network` | string | The engine network the step joins: none (default), default or a named network. |
-| `spec.phases.verify.steps[].onFailure` | string | One of `stop`, `continue`. |
+| `spec.phases.verify.steps[].onFailure` | string | What a failure of the step does: stop (the default) ends the run there; continue records it and goes on with the next step. One of `stop`, `continue`. |
 | `spec.phases.verify.steps[].phrase` | string | What the person types to confirm; the run's ID by default. |
 | `spec.phases.verify.steps[].point` | string | latest, final or a point's ID. |
 | `spec.phases.verify.steps[].removesTarget` | boolean | A discard step only: once it is done the target cluster no longer exists, and the run's lease there went with it, so the discard neither releases that lease nor takes it again when it resumes. |
@@ -323,18 +325,18 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.phases.verify.steps[].set` | map of list of string | The procedure's parameters set for this step, each a list of arguments as the procedure declares it. |
 | `spec.phases.verify.steps[].show` | list of string | The outputs and reports a confirmation shows, as &lt;step&gt;.&lt;output&gt;. |
 | `spec.phases.verify.steps[].timeout` | string | How long an action step may run; one hour when unset. |
-| `spec.phases.verify.steps[].type` | string | Required. One of `action`, `procedure`, `data`, `backup`, `confirm`. |
-| `spec.phases.verify.steps[].when` | string | One of `sourceReachable`, `sourceUnreachable`. |
+| `spec.phases.verify.steps[].type` | string | What the step runs. action: a SwitchoverAction (actionRef). procedure: an action of a data set's procedure on one of its points. data: a restore of each selected pair of spec.data.map. backup: Backups in the source, awaited until sealed. confirm: a stop until a person confirms. Required. One of `action`, `procedure`, `data`, `backup`, `confirm`. |
+| `spec.phases.verify.steps[].when` | string | Runs the step only while the source's API answers (sourceReachable) or only while it does not (sourceUnreachable), and skips it otherwise; always when unset. One of `sourceReachable`, `sourceUnreachable`. |
 | `spec.phases.verify.steps[].where` | string | Where an action step runs: on this workstation (default), or as a Pod in the target or source cluster. One of `workstation`, `target`, `source`. |
 | `spec.phases.verify.steps[].with` | map of any | The action's parameters. |
 | `spec.repositories` | list of object | Where the source's points lie, as an offline restore takes them. Required. |
 | `spec.repositories[].bucket` | string | &lt;region&gt;/&lt;bucket&gt; of the points. Required. |
 | `spec.repositories[].endpoint` | string | The store's base URL. |
 | `spec.repositories[].objectBucket` | string | &lt;region&gt;/&lt;bucket&gt; of the objects the points reference. |
-| `spec.repositories[].site` | string | Required. |
-| `spec.source` | object | Required. |
+| `spec.repositories[].site` | string | The site the repository belongs to, a name the plan's review and a data step's import show. Required. |
+| `spec.source` | object | The cluster the switchover moves away from. Required. |
 | `spec.source.apiBinding` | string | The binding of the source's API server, absent or unreachable in a disaster. |
 | `spec.source.cluster` | string | The source cluster as the repositories name it. Required. |
-| `spec.target` | object | Required. |
+| `spec.target` | object | The cluster the switchover moves to. Required. |
 | `spec.target.apiBinding` | string | The binding of the target's API server. |
 | `spec.target.cluster` | string | The target cluster as the repositories will name it. Required. |

@@ -16,6 +16,8 @@ together, and the [resources](../resources.md) page lists them all.
 
 ## spec
 
+The bucket: the driver and endpoint that reach it, the keys that write, verify and restore it, the compliance lock every object gets and the disposal of what is older.
+
 | Field | Type | Description |
 | --- | --- | --- |
 | `spec.access` | object | The bindings of the identities that write, verify and restore the store; the program reads each identity's keys from its key directory. Required. |

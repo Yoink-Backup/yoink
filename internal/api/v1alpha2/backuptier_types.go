@@ -12,6 +12,8 @@ type BackupTier struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
+	// What the tier chooses: how often a data set is backed up, the plan that places its points, the retention
+	// strategy that keeps them, their compression and the rules of its restore tests.
 	// +required
 	Spec BackupTierSpec `json:"spec"`
 }

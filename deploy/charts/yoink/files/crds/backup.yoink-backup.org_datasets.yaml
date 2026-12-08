@@ -63,6 +63,9 @@ spec:
           metadata:
             type: object
           spec:
+            description: |-
+              The data set's subject and procedure, the further objects its steps bind and its overrides of the tier's
+              defaults; for an observed data set, the source its points are found at.
             properties:
               compression:
                 description: |-
@@ -91,14 +94,17 @@ spec:
                 additionalProperties:
                   properties:
                     apiVersion:
+                      description: The object's API group and version, such as apps/v1.
                       maxLength: 253
                       minLength: 1
                       type: string
                     kind:
+                      description: The object's kind.
                       maxLength: 128
                       minLength: 1
                       type: string
                     name:
+                      description: The object's name.
                       maxLength: 253
                       minLength: 1
                       type: string
@@ -142,11 +148,14 @@ spec:
                   (source) binds none.
                 properties:
                   kind:
+                    description: BackupProcedure, a procedure of the DataSet's namespace,
+                      or ClusterBackupProcedure.
                     enum:
                     - BackupProcedure
                     - ClusterBackupProcedure
                     type: string
                   name:
+                    description: The procedure's name.
                     maxLength: 253
                     minLength: 1
                     type: string
@@ -191,14 +200,17 @@ spec:
                 items:
                   properties:
                     apiVersion:
+                      description: The object's API group and version, such as apps/v1.
                       maxLength: 253
                       minLength: 1
                       type: string
                     kind:
+                      description: The object's kind.
                       maxLength: 128
                       minLength: 1
                       type: string
                     name:
+                      description: The object's name.
                       maxLength: 253
                       minLength: 1
                       type: string
@@ -334,11 +346,13 @@ spec:
                     subject's namespace by its kind and name.
                   properties:
                     kind:
+                      description: Deployment or StatefulSet.
                       enum:
                       - Deployment
                       - StatefulSet
                       type: string
                     name:
+                      description: The workload's name.
                       maxLength: 253
                       pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                       type: string
@@ -354,14 +368,17 @@ spec:
                   subjectTypes names, in the DataSet's namespace.
                 properties:
                   apiVersion:
+                    description: The object's API group and version, such as apps/v1.
                     maxLength: 253
                     minLength: 1
                     type: string
                   kind:
+                    description: The object's kind.
                     maxLength: 128
                     minLength: 1
                     type: string
                   name:
+                    description: The object's name.
                     maxLength: 253
                     minLength: 1
                     type: string
@@ -391,15 +408,20 @@ spec:
                 && !has(self.interval) && !has(self.restoreTest) && !has(self.compression)
                 && !has(self.quota))'
           status:
+            description: |-
+              What the platform records of the data set: its enrollment, its next and refused runs, its newest backups and
+              restores, what the repositories hold of it, and its conditions.
             properties:
               conditions:
                 description: The data set's conditions, Ready among them.
                 items:
                   properties:
                     lastTransitionTime:
+                      description: When the condition's status last changed.
                       format: date-time
                       type: string
                     message:
+                      description: What the condition says, in words for people.
                       maxLength: 32768
                       type: string
                     observedGeneration:
@@ -408,15 +430,19 @@ spec:
                       minimum: 0
                       type: integer
                     reason:
+                      description: Why the condition has its status, in a form for
+                        programs to match.
                       maxLength: 1024
                       type: string
                     status:
+                      description: 'Whether the condition holds: True, False or Unknown.'
                       enum:
                       - "True"
                       - "False"
                       - Unknown
                       type: string
                     type:
+                      description: What the condition is about, such as Ready.
                       maxLength: 316
                       type: string
                   required:
@@ -450,6 +476,9 @@ spec:
                     minLength: 1
                     type: string
                   state:
+                    description: |-
+                      The enrollment's decision: Registered when exactly one policy selects the subject and registers it, otherwise
+                      why not, such as Unmatched, Ambiguous, Disabled, NameConflict or SubjectReplaced.
                     maxLength: 80
                     minLength: 1
                     type: string
@@ -649,8 +678,10 @@ spec:
                     format: date-time
                     type: string
                   job:
+                    description: The backup Job's name.
                     type: string
                   phase:
+                    description: Whether the backup runs, succeeded or failed.
                     enum:
                     - Running
                     - Succeeded
@@ -681,9 +712,15 @@ spec:
                         parts in this site's current listing.
                       properties:
                         run:
+                          description: The run, by its time in UTC as yyyymmddthhmmssz.
                           pattern: ^[0-9]{8}t[0-9]{6}z$
                           type: string
                         state:
+                          description: |-
+                            How the run's copy stands in the listing. Visible: the listing holds every part its manifest names, at its
+                            size, and every part of each object it references. MissingParts: the manifest names a part the listing lacks or
+                            holds at another size. Unverified: the manifest could not be read, or how many parts a referenced object has is
+                            unknown or disputed.
                           enum:
                           - Visible
                           - MissingParts
@@ -723,9 +760,11 @@ spec:
                   it and, for a restore test, the rule's number in the tier's restoreTests (from 1) and the points it selects.
                 properties:
                   at:
+                    description: When the run is due.
                     format: date-time
                     type: string
                   every:
+                    description: The cadence as the tier names it.
                     maxLength: 16
                     minLength: 2
                     type: string
@@ -741,6 +780,7 @@ spec:
                     minLength: 1
                     type: string
                   tier:
+                    description: The tier whose rule decides it.
                     maxLength: 253
                     minLength: 1
                     type: string
@@ -755,9 +795,11 @@ spec:
                   it and, for a restore test, the rule's number in the tier's restoreTests (from 1) and the points it selects.
                 properties:
                   at:
+                    description: When the run is due.
                     format: date-time
                     type: string
                   every:
+                    description: The cadence as the tier names it.
                     maxLength: 16
                     minLength: 2
                     type: string
@@ -773,6 +815,7 @@ spec:
                     minLength: 1
                     type: string
                   tier:
+                    description: The tier whose rule decides it.
                     maxLength: 253
                     minLength: 1
                     type: string
@@ -791,9 +834,12 @@ spec:
                   captures, until one starts again.
                 properties:
                   class:
+                    description: Why it was refused, as a class of yoink's failure
+                      catalog, such as StorageQuotaExceeded.
                     maxLength: 128
                     type: string
                   message:
+                    description: The refusal's own message.
                     maxLength: 1024
                     type: string
                   rule:
@@ -802,6 +848,7 @@ spec:
                     minimum: 1
                     type: integer
                   slot:
+                    description: The slot the refused run was due at.
                     format: date-time
                     type: string
                 required:
@@ -814,9 +861,12 @@ spec:
                   refused to create, until one is admitted again.
                 properties:
                   class:
+                    description: Why it was refused, as a class of yoink's failure
+                      catalog, such as StorageQuotaExceeded.
                     maxLength: 128
                     type: string
                   message:
+                    description: The refusal's own message.
                     maxLength: 1024
                     type: string
                   rule:
@@ -825,6 +875,7 @@ spec:
                     minimum: 1
                     type: integer
                   slot:
+                    description: The slot the refused run was due at.
                     format: date-time
                     type: string
                 required:
@@ -866,6 +917,7 @@ spec:
                       format: int64
                       type: integer
                     finished:
+                      description: When it ended.
                       format: date-time
                       type: string
                     mode:
@@ -926,10 +978,12 @@ spec:
                   while its Backup waits (waitingSlot), or the newest slot that passed without one (skippedSlot).
                 properties:
                   blockedBy:
+                    description: The Backup whose unfinished run holds the slot up.
                     maxLength: 253
                     minLength: 1
                     type: string
                   slot:
+                    description: The slot's time.
                     format: date-time
                     type: string
                 required:
@@ -1023,17 +1077,22 @@ spec:
                             room left among those that apply.'
                           type: boolean
                         enforcement:
+                          description: 'The quota''s enforcement: Warn only reports,
+                            Refuse also refuses new captures while the quota is exceeded.'
                           enum:
                           - Warn
                           - Refuse
                           type: string
                         level:
+                          description: 'Whose quota it is: the cluster''s, a namespace''s
+                            (both BackupQuotas) or the data set''s own (spec.quota).'
                           enum:
                           - Cluster
                           - Namespace
                           - DataSet
                           type: string
                         limitBytes:
+                          description: The quota's limit in stored bytes.
                           format: int64
                           type: integer
                         name:
@@ -1046,6 +1105,9 @@ spec:
                           format: int64
                           type: integer
                         state:
+                          description: |-
+                            Where the scope's stored bytes stand against the limit: Ok, Warning once at most a fifth of it is left, or
+                            Exceeded at the limit.
                           enum:
                           - Ok
                           - Warning
@@ -1093,10 +1155,12 @@ spec:
                   while its Backup waits (waitingSlot), or the newest slot that passed without one (skippedSlot).
                 properties:
                   blockedBy:
+                    description: The Backup whose unfinished run holds the slot up.
                     maxLength: 253
                     minLength: 1
                     type: string
                   slot:
+                    description: The slot's time.
                     format: date-time
                     type: string
                 required:

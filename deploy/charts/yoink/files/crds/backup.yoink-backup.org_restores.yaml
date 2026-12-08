@@ -61,6 +61,9 @@ spec:
           metadata:
             type: object
           spec:
+            description: |-
+              The request: the data set, the point, the mode and target, who asked for it and why, and a person's stop once
+              one is asked for.
             properties:
               at:
                 description: The newest backup that began at or before this time is
@@ -296,6 +299,8 @@ spec:
                     minimum: 1
                     type: integer
                   kind:
+                    description: 'The declaration''s kind: a procedure or a runtime,
+                      namespaced or the cluster''s.'
                     enum:
                     - BackupProcedure
                     - ClusterBackupProcedure
@@ -483,6 +488,9 @@ spec:
               optionalOldSelf: true
               rule: has(self.authorization) || oldSelf.hasValue()
           status:
+            description: |-
+              What the coordinator records of the restore: its phase and conditions, its steps, the new store of a beside
+              and, for an into or a recover, the final point it took first.
             properties:
               backup:
                 description: the run of the backup it restores
@@ -502,9 +510,11 @@ spec:
                 items:
                   properties:
                     lastTransitionTime:
+                      description: When the condition's status last changed.
                       format: date-time
                       type: string
                     message:
+                      description: What the condition says, in words for people.
                       maxLength: 32768
                       type: string
                     observedGeneration:
@@ -513,15 +523,19 @@ spec:
                       minimum: 0
                       type: integer
                     reason:
+                      description: Why the condition has its status, in a form for
+                        programs to match.
                       maxLength: 1024
                       type: string
                     status:
+                      description: 'Whether the condition holds: True, False or Unknown.'
                       enum:
                       - "True"
                       - "False"
                       - Unknown
                       type: string
                     type:
+                      description: What the condition is about, such as Ready.
                       maxLength: 316
                       type: string
                   required:

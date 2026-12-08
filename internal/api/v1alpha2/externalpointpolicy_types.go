@@ -138,6 +138,7 @@ type ExternalPointPolicyDataSetName struct {
 
 // ExternalPointPolicyProcedureRef names the procedure of External points.
 type ExternalPointPolicyProcedureRef struct {
+	// ClusterBackupProcedure, the one kind a policy names.
 	// +kubebuilder:validation:Enum="ClusterBackupProcedure"
 	// +required
 	Kind string `json:"kind,omitempty"`

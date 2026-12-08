@@ -15,6 +15,8 @@ type BackupProcedure struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
+	// The procedure: the kinds of subject it backs up, its runtime and target profile, the bindings its steps read
+	// through, the files of a point and the steps of each action.
 	// +required
 	Spec BackupProcedureSpec `json:"spec"`
 	// What the coordinator found of its replacements (spec.replaces).
@@ -44,6 +46,8 @@ type ClusterBackupProcedure struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
+	// The procedure: the kinds of subject it backs up, its runtime and target profile, the bindings its steps read
+	// through, the files of a point and the steps of each action.
 	// +required
 	Spec BackupProcedureSpec `json:"spec"`
 	// What the coordinator found of its replacements (spec.replaces).
@@ -94,6 +98,8 @@ type ClusterBackupProcedureList struct {
 // +kubebuilder:validation:XValidation:rule=`!has(self.actions.restore) || !self.actions.restore.exists(s, has(s.restricts) && s.restricts) || has(self.actions.access)`,message=`A restore step that restricts the copy (restricts) needs the access action, with which the coordinator reads the copy right after it.`
 // +kubebuilder:validation:XValidation:rule=`(has(self.points) ? self.points : 'Sealed') == (has(oldSelf.points) ? oldSelf.points : 'Sealed')`,message=`A procedure's points stay Sealed or External: declare another procedure instead.`
 type BackupProcedureSpec struct {
+	// The steps of each action, by action: capture, prepare, restore, verify, into, recover and named extra actions for
+	// Sealed points; list, restore, verify, inspect, access, close and release for External points.
 	// +required
 	Actions ProcedureActions `json:"actions"`
 	// The files of a point, by name: what the capture steps write and the restore, verify, into and recover steps read.
@@ -186,9 +192,10 @@ type BackupProcedureSpec struct {
 	// +listType=atomic
 	// +optional
 	Replaces []BackupProcedureReplace `json:"replaces,omitempty"`
-	// The runtime whose image the step runs in; the procedure's runtimeRef when unset.
+	// The runtime whose image the steps run in, unless a step names its own runtimeRef.
 	// +required
 	RuntimeRef ProcedureStepRuntimeRef `json:"runtimeRef"`
+	// The kinds of object a DataSet of this procedure may name as its subject (spec.subjectRef).
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=32
 	// +listType=map
@@ -486,6 +493,7 @@ type ProcedureExternalPointsCondition struct {
 
 // ProcedureExternalPointsMatch is a field and the value it must have.
 type ProcedureExternalPointsMatch struct {
+	// The value the field at path must have.
 	// +kubebuilder:validation:MaxLength=253
 	// +required
 	Equals string `json:"equals"`
@@ -535,6 +543,8 @@ type BackupProcedureReplace struct {
 	// +kubebuilder:validation:Minimum=1
 	// +optional
 	Generation int64 `json:"generation,omitempty"`
+	// Why this generation replaces the frozen one, in plain words; the Restore and each step that runs with the
+	// replacement record it.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=1024
 	// +required
@@ -863,6 +873,7 @@ type ProcedureListStep struct {
 
 // ProcedureListStepStdout is where a list step's standard output goes.
 type ProcedureListStepStdout struct {
+	// The file of /work the standard output becomes, a path below /work.
 	// +kubebuilder:validation:Pattern=`^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$`
 	// +kubebuilder:validation:MaxLength=512
 	// +required
@@ -937,10 +948,14 @@ type ProcedureStep struct {
 // ---
 // ProcedureStepFailure is a part of the BackupProcedure schema.
 type ProcedureStepFailure struct {
+	// The class of yoink's failure catalog the line means, one the catalog lets a procedure declare.
 	// +kubebuilder:validation:Pattern=`^[A-Z][A-Za-z]*$`
 	// +kubebuilder:validation:MaxLength=64
 	// +required
 	Class string `json:"class,omitempty"`
+	// An RE2 regular expression matched against each line of the tool's standard error (its first 4096 bytes); it
+	// must not match an empty line. The class of the first line a failure matches is the step's failure, else
+	// ToolFailed.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=512
 	// +required
@@ -950,10 +965,13 @@ type ProcedureStepFailure struct {
 // ---
 // ProcedureStepOutputsValue is a part of the BackupProcedure schema.
 type ProcedureStepOutputsValue struct {
+	// The file of /work the step writes the value to: one line of UTF-8 text, not empty, of at most 8192 bytes; a
+	// final line break is dropped.
 	// +kubebuilder:validation:Pattern=`^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$`
 	// +kubebuilder:validation:MaxLength=512
 	// +required
 	File string `json:"file,omitempty"`
+	// The value's type: string.
 	// +kubebuilder:validation:Enum="string"
 	// +required
 	Type string `json:"type,omitempty"`
@@ -964,6 +982,7 @@ type ProcedureStepOutputsValue struct {
 // +kubebuilder:validation:XValidation:rule=`isQuantity(self.limits.cpu) && isQuantity(self.limits.memory) && quantity(self.limits.cpu).isGreaterThan(quantity('0')) && quantity(self.limits.memory).isGreaterThan(quantity('0'))`,message=`The limits of cpu and memory are positive quantities.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.requests) || ((!has(self.requests.cpu) || (isQuantity(self.requests.cpu) && isQuantity(self.limits.cpu) && quantity(self.requests.cpu).compareTo(quantity(self.limits.cpu)) <= 0)) && (!has(self.requests.memory) || (isQuantity(self.requests.memory) && isQuantity(self.limits.memory) && quantity(self.requests.memory).compareTo(quantity(self.limits.memory)) <= 0)))`,message=`A request is a quantity no larger than its limit.`
 type ProcedureStepResources struct {
+	// The most CPU and memory the container may use.
 	// +required
 	Limits ProcedureStepResourcesLimits `json:"limits"`
 	// What the container requests, within its limits; the limits when unset.
@@ -974,10 +993,12 @@ type ProcedureStepResources struct {
 // ---
 // ProcedureStepResourcesLimits is a part of the BackupProcedure schema.
 type ProcedureStepResourcesLimits struct {
+	// The CPU the container may use, a positive quantity such as 500m or 2.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=32
 	// +required
 	Cpu string `json:"cpu,omitempty"`
+	// The memory the container may use, a positive quantity such as 512Mi.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=32
 	// +required
@@ -1002,9 +1023,11 @@ type ProcedureStepResourcesRequests struct {
 // ---
 // ProcedureStepRuntimeRef is a part of the BackupProcedure schema.
 type ProcedureStepRuntimeRef struct {
+	// BackupRuntime, a runtime of the DataSet's namespace, or ClusterBackupRuntime.
 	// +kubebuilder:validation:Enum="BackupRuntime";"ClusterBackupRuntime"
 	// +required
 	Kind string `json:"kind,omitempty"`
+	// The runtime's name.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required
@@ -1014,6 +1037,8 @@ type ProcedureStepRuntimeRef struct {
 // ---
 // ProcedureStepStdin is a part of the BackupProcedure schema.
 type ProcedureStepStdin struct {
+	// The name of the artifact (spec.artifacts) whose file the step reads; the runner checks its length and SHA-256
+	// against the point's records while it feeds it.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
 	// +required
@@ -1029,6 +1054,7 @@ type ProcedureStepStdout struct {
 	// +kubebuilder:validation:MaxLength=128
 	// +optional
 	Artifact string `json:"artifact,omitempty"`
+	// Throws the standard output away.
 	// +kubebuilder:validation:Enum=true
 	// +optional
 	Discard bool `json:"discard,omitempty"`
@@ -1117,6 +1143,7 @@ type PrepareStepOutputsValue struct {
 	// +kubebuilder:validation:Enum=true
 	// +optional
 	Stdout bool `json:"stdout,omitempty"`
+	// The output's type: secret.
 	// +kubebuilder:validation:Enum="secret"
 	// +required
 	Type string `json:"type,omitempty"`
@@ -1347,14 +1374,18 @@ type BackupProcedureArtifactsValue struct {
 // ---
 // BackupProcedureCaptureBindingsValue is a part of the BackupProcedure schema.
 type BackupProcedureCaptureBindingsValue struct {
+	// The ClusterBindingFormat that places the granted credential in the step's environment and files.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required
 	ConfigRef string `json:"configRef,omitempty"`
+	// What the grant resolves against: the subject (subjectRef), or the DataSet's input of that name
+	// (inputs.<name>).
 	// +kubebuilder:validation:Pattern=`^(subjectRef|inputs\.[a-zA-Z][a-zA-Z0-9_-]*)$`
 	// +kubebuilder:validation:MaxLength=256
 	// +required
 	From string `json:"from,omitempty"`
+	// The ClusterBackupGrant that says which credential of the bound object the step receives.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required
@@ -1364,10 +1395,12 @@ type BackupProcedureCaptureBindingsValue struct {
 // ---
 // BackupProcedureInputTypesValue is a part of the BackupProcedure schema.
 type BackupProcedureInputTypesValue struct {
+	// The kind's API group and version, such as apps/v1.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required
 	APIVersion string `json:"apiVersion,omitempty"`
+	// The kind.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=128
 	// +required
@@ -1393,6 +1426,7 @@ type BackupProcedureChain struct {
 // app's data into a new store of its own; absent means none. Its steps are actions.into, which write into the
 // target through intoBindings.
 type BackupProcedureInto struct {
+	// The kinds of store a Restore in mode into may name as its target.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=32
 	// +listType=map
@@ -1404,6 +1438,7 @@ type BackupProcedureInto struct {
 
 // BackupProcedureRestoredCount names the step output that counts the objects a restore wrote.
 type BackupProcedureRestoredCount struct {
+	// The name of a restore or verify step's output (outputs) whose value is that count.
 	// +kubebuilder:validation:Pattern=`^[A-Za-z][A-Za-z0-9_-]*$`
 	// +kubebuilder:validation:MaxLength=63
 	// +required
@@ -1430,9 +1465,11 @@ type BackupProcedureRecover struct {
 
 // BackupProcedureRecoverWorkload is a workload of the subject's namespace by its kind and name.
 type BackupProcedureRecoverWorkload struct {
+	// Deployment or StatefulSet.
 	// +kubebuilder:validation:Enum="Deployment";"StatefulSet"
 	// +required
 	Kind string `json:"kind"`
+	// The workload's name.
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`
 	// +kubebuilder:validation:MaxLength=253
 	// +required
@@ -1467,13 +1504,16 @@ type BesideFieldPath string
 // ---
 // BackupProcedureIntoBindingsValue is a part of the BackupProcedure schema.
 type BackupProcedureIntoBindingsValue struct {
+	// The ClusterBindingFormat that places the granted credential in the step's environment and files.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required
 	ConfigRef string `json:"configRef,omitempty"`
+	// What the grant resolves against: target, the store the Restore writes into.
 	// +kubebuilder:validation:Enum="target"
 	// +required
 	From string `json:"from,omitempty"`
+	// The ClusterBackupGrant that says which credential of the bound object the step receives.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required
@@ -1488,13 +1528,16 @@ type BackupProcedureParametersValue []StringUpTo8192
 // ---
 // BackupProcedurePrepareBindingsValue is a part of the BackupProcedure schema.
 type BackupProcedurePrepareBindingsValue struct {
+	// The ClusterBindingFormat that places the granted credential in the step's environment and files.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required
 	ConfigRef string `json:"configRef,omitempty"`
+	// What the grant resolves against: subjectRef, the live subject.
 	// +kubebuilder:validation:Enum="subjectRef"
 	// +required
 	From string `json:"from,omitempty"`
+	// The ClusterBackupGrant that says which credential of the bound object the step receives.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	// +required

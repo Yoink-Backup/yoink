@@ -40,6 +40,9 @@ spec:
           metadata:
             type: object
           spec:
+            description: |-
+              The service: its runtime and arguments, port, data volume, readiness check, files, further containers, generated
+              credentials and certificates, and the outputs the profile's bindings take from it.
             properties:
               args:
                 description: The arguments of the runtime image's own entrypoint,
@@ -96,12 +99,17 @@ spec:
                         the coordinator's defaults apply.
                       properties:
                         limits:
+                          description: The most CPU and memory the container may use.
                           properties:
                             cpu:
+                              description: The CPU the container may use, a positive
+                                quantity such as 500m or 2.
                               maxLength: 32
                               minLength: 1
                               type: string
                             memory:
+                              description: The memory the container may use, a positive
+                                quantity such as 512Mi.
                               maxLength: 32
                               minLength: 1
                               type: string
@@ -144,6 +152,8 @@ spec:
                         with the image's own entrypoint.
                       properties:
                         kind:
+                          description: ClusterBackupRuntime, or BackupRuntime, a runtime
+                            of the service's namespace.
                           enum:
                           - ClusterBackupRuntime
                           - BackupRuntime
@@ -357,12 +367,17 @@ spec:
                   required, and optional requests within them. Without it, the coordinator's defaults apply.
                 properties:
                   limits:
+                    description: The most CPU and memory the container may use.
                     properties:
                       cpu:
+                        description: The CPU the container may use, a positive quantity
+                          such as 500m or 2.
                         maxLength: 32
                         minLength: 1
                         type: string
                       memory:
+                        description: The memory the container may use, a positive
+                          quantity such as 512Mi.
                         maxLength: 32
                         minLength: 1
                         type: string
@@ -403,6 +418,8 @@ spec:
                   the image's own entrypoint.
                 properties:
                   kind:
+                    description: ClusterBackupRuntime, or BackupRuntime, a runtime
+                      of the service's namespace.
                     enum:
                     - ClusterBackupRuntime
                     - BackupRuntime

@@ -16,6 +16,8 @@ together, and the [resources](../resources.md) page lists them all.
 
 ## spec
 
+The service: its runtime and arguments, port, data volume, readiness check, files, further containers, generated credentials and certificates, and the outputs the profile's bindings take from it.
+
 | Field | Type | Description |
 | --- | --- | --- |
 | `spec.args` | list of string | The arguments of the runtime image's own entrypoint, the server's command line. |
@@ -25,14 +27,14 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.containers[].env` | map of string | The container's environment; a value may reference $(credentials.&lt;name&gt;). |
 | `spec.containers[].name` | string | The container's name; service is the server's own. Required. |
 | `spec.containers[].resources` | object | The container's size: limits of cpu and memory, both required, and optional requests within them. Without it, the coordinator's defaults apply. |
-| `spec.containers[].resources.limits` | object | Required. |
-| `spec.containers[].resources.limits.cpu` | string | Required. |
-| `spec.containers[].resources.limits.memory` | string | Required. |
+| `spec.containers[].resources.limits` | object | The most CPU and memory the container may use. Required. |
+| `spec.containers[].resources.limits.cpu` | string | The CPU the container may use, a positive quantity such as 500m or 2. Required. |
+| `spec.containers[].resources.limits.memory` | string | The memory the container may use, a positive quantity such as 512Mi. Required. |
 | `spec.containers[].resources.requests` | object | What the container requests, within its limits; the limits when unset. |
 | `spec.containers[].resources.requests.cpu` | string | The CPU the container requests, a quantity. |
 | `spec.containers[].resources.requests.memory` | string | The memory the container requests, a quantity. |
 | `spec.containers[].runtimeRef` | object | The runtime whose pinned image the container runs, with the image's own entrypoint. Required. |
-| `spec.containers[].runtimeRef.kind` | string | Required. One of `ClusterBackupRuntime`, `BackupRuntime`. |
+| `spec.containers[].runtimeRef.kind` | string | ClusterBackupRuntime, or BackupRuntime, a runtime of the service's namespace. Required. One of `ClusterBackupRuntime`, `BackupRuntime`. |
 | `spec.containers[].runtimeRef.name` | string | The runtime's name. Required. |
 | `spec.containers[].writablePaths` | list of string | Directories besides dataPath that the container writes, each an empty directory of its own. |
 | `spec.credentials` | list of string | Credentials generated at random per Restore, referenced as $(credentials.&lt;name&gt;). |
@@ -58,14 +60,14 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.readiness.exec` | list of string | The command, run in the service's container, that succeeds once it serves. Required. |
 | `spec.readiness.timeout` | string | How long the service may take to become ready. Required. |
 | `spec.resources` | object | The container's size, as the coordinator runs it in the DataSet's namespace: limits of cpu and memory, both required, and optional requests within them. Without it, the coordinator's defaults apply. |
-| `spec.resources.limits` | object | Required. |
-| `spec.resources.limits.cpu` | string | Required. |
-| `spec.resources.limits.memory` | string | Required. |
+| `spec.resources.limits` | object | The most CPU and memory the container may use. Required. |
+| `spec.resources.limits.cpu` | string | The CPU the container may use, a positive quantity such as 500m or 2. Required. |
+| `spec.resources.limits.memory` | string | The memory the container may use, a positive quantity such as 512Mi. Required. |
 | `spec.resources.requests` | object | What the container requests, within its limits; the limits when unset. |
 | `spec.resources.requests.cpu` | string | The CPU the container requests, a quantity. |
 | `spec.resources.requests.memory` | string | The memory the container requests, a quantity. |
 | `spec.runtimeRef` | object | The runtime whose pinned image the service runs, with the image's own entrypoint. Required. |
-| `spec.runtimeRef.kind` | string | Required. One of `ClusterBackupRuntime`, `BackupRuntime`. |
+| `spec.runtimeRef.kind` | string | ClusterBackupRuntime, or BackupRuntime, a runtime of the service's namespace. Required. One of `ClusterBackupRuntime`, `BackupRuntime`. |
 | `spec.runtimeRef.name` | string | The runtime's name. Required. |
 | `spec.storage` | string | The size of the service's request-scoped volume, such as 120Gi; without it, the coordinator's run volume size applies. |
 | `spec.writablePaths` | list of string | Directories besides dataPath that the server writes, such as its socket directory and temporary files: each is an empty directory of its own, and the rest of the server's file system is read-only. |

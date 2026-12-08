@@ -53,6 +53,9 @@ spec:
           metadata:
             type: object
           spec:
+            description: |-
+              The request: the data set, what started the run, who asked for it and why, and a person's stop once one is
+              asked for.
             properties:
               changeTest:
                 description: |-
@@ -176,6 +179,9 @@ spec:
               optionalOldSelf: true
               rule: '!has(self.stop) || oldSelf.hasValue()'
           status:
+            description: |-
+              What the coordinator records of the run: its phase, the procedure and runtimes it froze, every step's attempts
+              and the sealed point.
             properties:
               catalog:
                 description: The SHA-256 of the run's frozen catalog, which the coordinator
@@ -246,6 +252,7 @@ spec:
                     minimum: 1
                     type: integer
                   kind:
+                    description: BackupProcedure or ClusterBackupProcedure.
                     enum:
                     - BackupProcedure
                     - ClusterBackupProcedure
@@ -317,6 +324,7 @@ spec:
                       pattern: ^sha256:[0-9a-f]{64}$
                       type: string
                     kind:
+                      description: BackupRuntime or ClusterBackupRuntime.
                       enum:
                       - BackupRuntime
                       - ClusterBackupRuntime

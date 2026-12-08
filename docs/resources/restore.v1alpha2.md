@@ -16,6 +16,8 @@ together, and the [resources](../resources.md) page lists them all.
 
 ## spec
 
+The request: the data set, the point, the mode and target, who asked for it and why, and a person's stop once one is asked for.
+
 | Field | Type | Description |
 | --- | --- | --- |
 | `spec.at` | string (date-time) | The newest backup that began at or before this time is restored; the newest when unset. |
@@ -54,7 +56,7 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.recoveryPointRef.id` | string | The point's ID, sha256:&lt;its manifest's SHA-256&gt;. Required. |
 | `spec.replacementCheck` | object | A replacement check's: the procedure or runtime whose replacement (spec.replaces) the restore test proves on a point it takes over, which only the coordinator records. |
 | `spec.replacementCheck.generation` | integer (int64) | Its generation that replaces. Required. |
-| `spec.replacementCheck.kind` | string | Required. One of `BackupProcedure`, `ClusterBackupProcedure`, `BackupRuntime`, `ClusterBackupRuntime`. |
+| `spec.replacementCheck.kind` | string | The declaration's kind: a procedure or a runtime, namespaced or the cluster's. Required. One of `BackupProcedure`, `ClusterBackupProcedure`, `BackupRuntime`, `ClusterBackupRuntime`. |
 | `spec.replacementCheck.name` | string | The declaration's name. Required. |
 | `spec.replacementCheck.namespace` | string | A namespaced declaration's namespace. |
 | `spec.replacementCheck.replaced` | string | What it replaces: generation &lt;n&gt; of a procedure, or a runtime's image digest. Required. |
@@ -76,17 +78,19 @@ together, and the [resources](../resources.md) page lists them all.
 
 ## status
 
+What the coordinator records of the restore: its phase and conditions, its steps, the new store of a beside and, for an into or a recover, the final point it took first.
+
 | Field | Type | Description |
 | --- | --- | --- |
 | `status.backup` | string | the run of the backup it restores |
 | `status.checked` | map of string | an into's: what its steps checked, the string outputs of its into steps by name |
 | `status.conditions` | list of object | Succeeded: True once the restore is verified (reason Verified, or RestoredNothing when it restored nothing), False naming why it failed. |
-| `status.conditions[].lastTransitionTime` | string (date-time) | Required. |
-| `status.conditions[].message` | string | Required. |
+| `status.conditions[].lastTransitionTime` | string (date-time) | When the condition's status last changed. Required. |
+| `status.conditions[].message` | string | What the condition says, in words for people. Required. |
 | `status.conditions[].observedGeneration` | integer (int64) | The generation the status is of. |
-| `status.conditions[].reason` | string | Required. |
-| `status.conditions[].status` | string | Required. One of `True`, `False`, `Unknown`. |
-| `status.conditions[].type` | string | Required. |
+| `status.conditions[].reason` | string | Why the condition has its status, in a form for programs to match. Required. |
+| `status.conditions[].status` | string | Whether the condition holds: True, False or Unknown. Required. One of `True`, `False`, `Unknown`. |
+| `status.conditions[].type` | string | What the condition is about, such as Ready. Required. |
 | `status.external` | object | What a restore of an external point did at the points' maker: the restore's record. |
 | `status.external.closed` | string (date-time) | When the procedure's close action showed the copy reachable only privately. |
 | `status.external.copy` | object | The copy as the restore steps reported it. |

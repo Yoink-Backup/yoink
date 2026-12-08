@@ -40,8 +40,14 @@ spec:
           metadata:
             type: object
           spec:
+            description: |-
+              The procedure: the kinds of subject it backs up, its runtime and target profile, the bindings its steps read
+              through, the files of a point and the steps of each action.
             properties:
               actions:
+                description: |-
+                  The steps of each action, by action: capture, prepare, restore, verify, into, recover and named extra actions for
+                  Sealed points; list, restore, verify, inspect, access, close and release for External points.
                 properties:
                   access:
                     description: |-
@@ -83,12 +89,18 @@ spec:
                             the coordinator's defaults apply.
                           properties:
                             limits:
+                              description: The most CPU and memory the container may
+                                use.
                               properties:
                                 cpu:
+                                  description: The CPU the container may use, a positive
+                                    quantity such as 500m or 2.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
                                 memory:
+                                  description: The memory the container may use, a
+                                    positive quantity such as 512Mi.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
@@ -132,11 +144,14 @@ spec:
                             procedure's when unset.
                           properties:
                             kind:
+                              description: BackupRuntime, a runtime of the DataSet's
+                                namespace, or ClusterBackupRuntime.
                               enum:
                               - BackupRuntime
                               - ClusterBackupRuntime
                               type: string
                             name:
+                              description: The runtime's name.
                               maxLength: 253
                               minLength: 1
                               type: string
@@ -148,6 +163,8 @@ spec:
                           description: The file of /work the standard output becomes.
                           properties:
                             file:
+                              description: The file of /work the standard output becomes,
+                                a path below /work.
                               maxLength: 512
                               pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
                               type: string
@@ -219,10 +236,17 @@ spec:
                           items:
                             properties:
                               class:
+                                description: The class of yoink's failure catalog
+                                  the line means, one the catalog lets a procedure
+                                  declare.
                                 maxLength: 64
                                 pattern: ^[A-Z][A-Za-z]*$
                                 type: string
                               pattern:
+                                description: |-
+                                  An RE2 regular expression matched against each line of the tool's standard error (its first 4096 bytes); it
+                                  must not match an empty line. The class of the first line a failure matches is the step's failure, else
+                                  ToolFailed.
                                 maxLength: 512
                                 minLength: 1
                                 type: string
@@ -237,10 +261,14 @@ spec:
                           additionalProperties:
                             properties:
                               file:
+                                description: |-
+                                  The file of /work the step writes the value to: one line of UTF-8 text, not empty, of at most 8192 bytes; a
+                                  final line break is dropped.
                                 maxLength: 512
                                 pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
                                 type: string
                               type:
+                                description: 'The value''s type: string.'
                                 enum:
                                 - string
                                 type: string
@@ -259,12 +287,18 @@ spec:
                             required, and optional requests within them. Without it, the coordinator's defaults apply.
                           properties:
                             limits:
+                              description: The most CPU and memory the container may
+                                use.
                               properties:
                                 cpu:
+                                  description: The CPU the container may use, a positive
+                                    quantity such as 500m or 2.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
                                 memory:
+                                  description: The memory the container may use, a
+                                    positive quantity such as 512Mi.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
@@ -308,11 +342,14 @@ spec:
                             procedure's runtimeRef when unset.
                           properties:
                             kind:
+                              description: BackupRuntime, a runtime of the DataSet's
+                                namespace, or ClusterBackupRuntime.
                               enum:
                               - BackupRuntime
                               - ClusterBackupRuntime
                               type: string
                             name:
+                              description: The runtime's name.
                               maxLength: 253
                               minLength: 1
                               type: string
@@ -344,6 +381,9 @@ spec:
                             as its standard input.
                           properties:
                             artifact:
+                              description: |-
+                                The name of the artifact (spec.artifacts) whose file the step reads; the runner checks its length and SHA-256
+                                against the point's records while it feeds it.
                               maxLength: 128
                               minLength: 1
                               type: string
@@ -361,6 +401,7 @@ spec:
                               minLength: 1
                               type: string
                             discard:
+                              description: Throws the standard output away.
                               enum:
                               - true
                               type: boolean
@@ -549,12 +590,18 @@ spec:
                             the coordinator's defaults apply.
                           properties:
                             limits:
+                              description: The most CPU and memory the container may
+                                use.
                               properties:
                                 cpu:
+                                  description: The CPU the container may use, a positive
+                                    quantity such as 500m or 2.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
                                 memory:
+                                  description: The memory the container may use, a
+                                    positive quantity such as 512Mi.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
@@ -598,11 +645,14 @@ spec:
                             procedure's when unset.
                           properties:
                             kind:
+                              description: BackupRuntime, a runtime of the DataSet's
+                                namespace, or ClusterBackupRuntime.
                               enum:
                               - BackupRuntime
                               - ClusterBackupRuntime
                               type: string
                             name:
+                              description: The runtime's name.
                               maxLength: 253
                               minLength: 1
                               type: string
@@ -614,6 +664,8 @@ spec:
                           description: The file of /work the standard output becomes.
                           properties:
                             file:
+                              description: The file of /work the standard output becomes,
+                                a path below /work.
                               maxLength: 512
                               pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
                               type: string
@@ -688,10 +740,17 @@ spec:
                             items:
                               properties:
                                 class:
+                                  description: The class of yoink's failure catalog
+                                    the line means, one the catalog lets a procedure
+                                    declare.
                                   maxLength: 64
                                   pattern: ^[A-Z][A-Za-z]*$
                                   type: string
                                 pattern:
+                                  description: |-
+                                    An RE2 regular expression matched against each line of the tool's standard error (its first 4096 bytes); it
+                                    must not match an empty line. The class of the first line a failure matches is the step's failure, else
+                                    ToolFailed.
                                   maxLength: 512
                                   minLength: 1
                                   type: string
@@ -719,10 +778,14 @@ spec:
                             additionalProperties:
                               properties:
                                 file:
+                                  description: |-
+                                    The file of /work the step writes the value to: one line of UTF-8 text, not empty, of at most 8192 bytes; a
+                                    final line break is dropped.
                                   maxLength: 512
                                   pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
                                   type: string
                                 type:
+                                  description: 'The value''s type: string.'
                                   enum:
                                   - string
                                   type: string
@@ -741,12 +804,18 @@ spec:
                               required, and optional requests within them. Without it, the coordinator's defaults apply.
                             properties:
                               limits:
+                                description: The most CPU and memory the container
+                                  may use.
                                 properties:
                                   cpu:
+                                    description: The CPU the container may use, a
+                                      positive quantity such as 500m or 2.
                                     maxLength: 32
                                     minLength: 1
                                     type: string
                                   memory:
+                                    description: The memory the container may use,
+                                      a positive quantity such as 512Mi.
                                     maxLength: 32
                                     minLength: 1
                                     type: string
@@ -792,11 +861,14 @@ spec:
                               the procedure's runtimeRef when unset.
                             properties:
                               kind:
+                                description: BackupRuntime, a runtime of the DataSet's
+                                  namespace, or ClusterBackupRuntime.
                                 enum:
                                 - BackupRuntime
                                 - ClusterBackupRuntime
                                 type: string
                               name:
+                                description: The runtime's name.
                                 maxLength: 253
                                 minLength: 1
                                 type: string
@@ -828,6 +900,9 @@ spec:
                               as its standard input.
                             properties:
                               artifact:
+                                description: |-
+                                  The name of the artifact (spec.artifacts) whose file the step reads; the runner checks its length and SHA-256
+                                  against the point's records while it feeds it.
                                 maxLength: 128
                                 minLength: 1
                                 type: string
@@ -845,6 +920,7 @@ spec:
                                 minLength: 1
                                 type: string
                               discard:
+                                description: Throws the standard output away.
                                 enum:
                                 - true
                                 type: boolean
@@ -941,12 +1017,18 @@ spec:
                             the coordinator's defaults apply.
                           properties:
                             limits:
+                              description: The most CPU and memory the container may
+                                use.
                               properties:
                                 cpu:
+                                  description: The CPU the container may use, a positive
+                                    quantity such as 500m or 2.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
                                 memory:
+                                  description: The memory the container may use, a
+                                    positive quantity such as 512Mi.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
@@ -990,11 +1072,14 @@ spec:
                             procedure's when unset.
                           properties:
                             kind:
+                              description: BackupRuntime, a runtime of the DataSet's
+                                namespace, or ClusterBackupRuntime.
                               enum:
                               - BackupRuntime
                               - ClusterBackupRuntime
                               type: string
                             name:
+                              description: The runtime's name.
                               maxLength: 253
                               minLength: 1
                               type: string
@@ -1007,6 +1092,8 @@ spec:
                             the file externalPoints.copy.inspect reads.'
                           properties:
                             file:
+                              description: The file of /work the standard output becomes,
+                                a path below /work.
                               maxLength: 512
                               pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
                               type: string
@@ -1081,10 +1168,17 @@ spec:
                           items:
                             properties:
                               class:
+                                description: The class of yoink's failure catalog
+                                  the line means, one the catalog lets a procedure
+                                  declare.
                                 maxLength: 64
                                 pattern: ^[A-Z][A-Za-z]*$
                                 type: string
                               pattern:
+                                description: |-
+                                  An RE2 regular expression matched against each line of the tool's standard error (its first 4096 bytes); it
+                                  must not match an empty line. The class of the first line a failure matches is the step's failure, else
+                                  ToolFailed.
                                 maxLength: 512
                                 minLength: 1
                                 type: string
@@ -1099,10 +1193,14 @@ spec:
                           additionalProperties:
                             properties:
                               file:
+                                description: |-
+                                  The file of /work the step writes the value to: one line of UTF-8 text, not empty, of at most 8192 bytes; a
+                                  final line break is dropped.
                                 maxLength: 512
                                 pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
                                 type: string
                               type:
+                                description: 'The value''s type: string.'
                                 enum:
                                 - string
                                 type: string
@@ -1121,12 +1219,18 @@ spec:
                             required, and optional requests within them. Without it, the coordinator's defaults apply.
                           properties:
                             limits:
+                              description: The most CPU and memory the container may
+                                use.
                               properties:
                                 cpu:
+                                  description: The CPU the container may use, a positive
+                                    quantity such as 500m or 2.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
                                 memory:
+                                  description: The memory the container may use, a
+                                    positive quantity such as 512Mi.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
@@ -1170,11 +1274,14 @@ spec:
                             procedure's runtimeRef when unset.
                           properties:
                             kind:
+                              description: BackupRuntime, a runtime of the DataSet's
+                                namespace, or ClusterBackupRuntime.
                               enum:
                               - BackupRuntime
                               - ClusterBackupRuntime
                               type: string
                             name:
+                              description: The runtime's name.
                               maxLength: 253
                               minLength: 1
                               type: string
@@ -1206,6 +1313,9 @@ spec:
                             as its standard input.
                           properties:
                             artifact:
+                              description: |-
+                                The name of the artifact (spec.artifacts) whose file the step reads; the runner checks its length and SHA-256
+                                against the point's records while it feeds it.
                               maxLength: 128
                               minLength: 1
                               type: string
@@ -1223,6 +1333,7 @@ spec:
                               minLength: 1
                               type: string
                             discard:
+                              description: Throws the standard output away.
                               enum:
                               - true
                               type: boolean
@@ -1414,12 +1525,18 @@ spec:
                             the coordinator's defaults apply.
                           properties:
                             limits:
+                              description: The most CPU and memory the container may
+                                use.
                               properties:
                                 cpu:
+                                  description: The CPU the container may use, a positive
+                                    quantity such as 500m or 2.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
                                 memory:
+                                  description: The memory the container may use, a
+                                    positive quantity such as 512Mi.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
@@ -1463,11 +1580,14 @@ spec:
                             procedure's when unset.
                           properties:
                             kind:
+                              description: BackupRuntime, a runtime of the DataSet's
+                                namespace, or ClusterBackupRuntime.
                               enum:
                               - BackupRuntime
                               - ClusterBackupRuntime
                               type: string
                             name:
+                              description: The runtime's name.
                               maxLength: 253
                               minLength: 1
                               type: string
@@ -1479,6 +1599,8 @@ spec:
                           description: The file of /work the standard output becomes.
                           properties:
                             file:
+                              description: The file of /work the standard output becomes,
+                                a path below /work.
                               maxLength: 512
                               pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
                               type: string
@@ -1554,10 +1676,17 @@ spec:
                           items:
                             properties:
                               class:
+                                description: The class of yoink's failure catalog
+                                  the line means, one the catalog lets a procedure
+                                  declare.
                                 maxLength: 64
                                 pattern: ^[A-Z][A-Za-z]*$
                                 type: string
                               pattern:
+                                description: |-
+                                  An RE2 regular expression matched against each line of the tool's standard error (its first 4096 bytes); it
+                                  must not match an empty line. The class of the first line a failure matches is the step's failure, else
+                                  ToolFailed.
                                 maxLength: 512
                                 minLength: 1
                                 type: string
@@ -1585,6 +1714,7 @@ spec:
                                 - true
                                 type: boolean
                               type:
+                                description: 'The output''s type: secret.'
                                 enum:
                                 - secret
                                 type: string
@@ -1611,12 +1741,18 @@ spec:
                             required, and optional requests within them. Without it, the coordinator's defaults apply.
                           properties:
                             limits:
+                              description: The most CPU and memory the container may
+                                use.
                               properties:
                                 cpu:
+                                  description: The CPU the container may use, a positive
+                                    quantity such as 500m or 2.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
                                 memory:
+                                  description: The memory the container may use, a
+                                    positive quantity such as 512Mi.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
@@ -1660,11 +1796,14 @@ spec:
                             procedure's runtimeRef when unset.
                           properties:
                             kind:
+                              description: BackupRuntime, a runtime of the DataSet's
+                                namespace, or ClusterBackupRuntime.
                               enum:
                               - BackupRuntime
                               - ClusterBackupRuntime
                               type: string
                             name:
+                              description: The runtime's name.
                               maxLength: 253
                               minLength: 1
                               type: string
@@ -1763,10 +1902,17 @@ spec:
                           items:
                             properties:
                               class:
+                                description: The class of yoink's failure catalog
+                                  the line means, one the catalog lets a procedure
+                                  declare.
                                 maxLength: 64
                                 pattern: ^[A-Z][A-Za-z]*$
                                 type: string
                               pattern:
+                                description: |-
+                                  An RE2 regular expression matched against each line of the tool's standard error (its first 4096 bytes); it
+                                  must not match an empty line. The class of the first line a failure matches is the step's failure, else
+                                  ToolFailed.
                                 maxLength: 512
                                 minLength: 1
                                 type: string
@@ -1781,10 +1927,14 @@ spec:
                           additionalProperties:
                             properties:
                               file:
+                                description: |-
+                                  The file of /work the step writes the value to: one line of UTF-8 text, not empty, of at most 8192 bytes; a
+                                  final line break is dropped.
                                 maxLength: 512
                                 pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
                                 type: string
                               type:
+                                description: 'The value''s type: string.'
                                 enum:
                                 - string
                                 type: string
@@ -1803,12 +1953,18 @@ spec:
                             required, and optional requests within them. Without it, the coordinator's defaults apply.
                           properties:
                             limits:
+                              description: The most CPU and memory the container may
+                                use.
                               properties:
                                 cpu:
+                                  description: The CPU the container may use, a positive
+                                    quantity such as 500m or 2.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
                                 memory:
+                                  description: The memory the container may use, a
+                                    positive quantity such as 512Mi.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
@@ -1852,11 +2008,14 @@ spec:
                             procedure's runtimeRef when unset.
                           properties:
                             kind:
+                              description: BackupRuntime, a runtime of the DataSet's
+                                namespace, or ClusterBackupRuntime.
                               enum:
                               - BackupRuntime
                               - ClusterBackupRuntime
                               type: string
                             name:
+                              description: The runtime's name.
                               maxLength: 253
                               minLength: 1
                               type: string
@@ -1888,6 +2047,9 @@ spec:
                             as its standard input.
                           properties:
                             artifact:
+                              description: |-
+                                The name of the artifact (spec.artifacts) whose file the step reads; the runner checks its length and SHA-256
+                                against the point's records while it feeds it.
                               maxLength: 128
                               minLength: 1
                               type: string
@@ -1905,6 +2067,7 @@ spec:
                               minLength: 1
                               type: string
                             discard:
+                              description: Throws the standard output away.
                               enum:
                               - true
                               type: boolean
@@ -1988,12 +2151,18 @@ spec:
                             the coordinator's defaults apply.
                           properties:
                             limits:
+                              description: The most CPU and memory the container may
+                                use.
                               properties:
                                 cpu:
+                                  description: The CPU the container may use, a positive
+                                    quantity such as 500m or 2.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
                                 memory:
+                                  description: The memory the container may use, a
+                                    positive quantity such as 512Mi.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
@@ -2037,11 +2206,14 @@ spec:
                             procedure's when unset.
                           properties:
                             kind:
+                              description: BackupRuntime, a runtime of the DataSet's
+                                namespace, or ClusterBackupRuntime.
                               enum:
                               - BackupRuntime
                               - ClusterBackupRuntime
                               type: string
                             name:
+                              description: The runtime's name.
                               maxLength: 253
                               minLength: 1
                               type: string
@@ -2115,10 +2287,17 @@ spec:
                           items:
                             properties:
                               class:
+                                description: The class of yoink's failure catalog
+                                  the line means, one the catalog lets a procedure
+                                  declare.
                                 maxLength: 64
                                 pattern: ^[A-Z][A-Za-z]*$
                                 type: string
                               pattern:
+                                description: |-
+                                  An RE2 regular expression matched against each line of the tool's standard error (its first 4096 bytes); it
+                                  must not match an empty line. The class of the first line a failure matches is the step's failure, else
+                                  ToolFailed.
                                 maxLength: 512
                                 minLength: 1
                                 type: string
@@ -2255,10 +2434,14 @@ spec:
                           additionalProperties:
                             properties:
                               file:
+                                description: |-
+                                  The file of /work the step writes the value to: one line of UTF-8 text, not empty, of at most 8192 bytes; a
+                                  final line break is dropped.
                                 maxLength: 512
                                 pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
                                 type: string
                               type:
+                                description: 'The value''s type: string.'
                                 enum:
                                 - string
                                 type: string
@@ -2277,12 +2460,18 @@ spec:
                             required, and optional requests within them. Without it, the coordinator's defaults apply.
                           properties:
                             limits:
+                              description: The most CPU and memory the container may
+                                use.
                               properties:
                                 cpu:
+                                  description: The CPU the container may use, a positive
+                                    quantity such as 500m or 2.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
                                 memory:
+                                  description: The memory the container may use, a
+                                    positive quantity such as 512Mi.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
@@ -2335,11 +2524,14 @@ spec:
                             procedure's runtimeRef when unset.
                           properties:
                             kind:
+                              description: BackupRuntime, a runtime of the DataSet's
+                                namespace, or ClusterBackupRuntime.
                               enum:
                               - BackupRuntime
                               - ClusterBackupRuntime
                               type: string
                             name:
+                              description: The runtime's name.
                               maxLength: 253
                               minLength: 1
                               type: string
@@ -2371,6 +2563,9 @@ spec:
                             as its standard input.
                           properties:
                             artifact:
+                              description: |-
+                                The name of the artifact (spec.artifacts) whose file the step reads; the runner checks its length and SHA-256
+                                against the point's records while it feeds it.
                               maxLength: 128
                               minLength: 1
                               type: string
@@ -2388,6 +2583,7 @@ spec:
                               minLength: 1
                               type: string
                             discard:
+                              description: Throws the standard output away.
                               enum:
                               - true
                               type: boolean
@@ -2477,10 +2673,17 @@ spec:
                           items:
                             properties:
                               class:
+                                description: The class of yoink's failure catalog
+                                  the line means, one the catalog lets a procedure
+                                  declare.
                                 maxLength: 64
                                 pattern: ^[A-Z][A-Za-z]*$
                                 type: string
                               pattern:
+                                description: |-
+                                  An RE2 regular expression matched against each line of the tool's standard error (its first 4096 bytes); it
+                                  must not match an empty line. The class of the first line a failure matches is the step's failure, else
+                                  ToolFailed.
                                 maxLength: 512
                                 minLength: 1
                                 type: string
@@ -2508,10 +2711,14 @@ spec:
                           additionalProperties:
                             properties:
                               file:
+                                description: |-
+                                  The file of /work the step writes the value to: one line of UTF-8 text, not empty, of at most 8192 bytes; a
+                                  final line break is dropped.
                                 maxLength: 512
                                 pattern: ^/work/([a-zA-Z0-9_-][a-zA-Z0-9._-]*/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$
                                 type: string
                               type:
+                                description: 'The value''s type: string.'
                                 enum:
                                 - string
                                 type: string
@@ -2530,12 +2737,18 @@ spec:
                             required, and optional requests within them. Without it, the coordinator's defaults apply.
                           properties:
                             limits:
+                              description: The most CPU and memory the container may
+                                use.
                               properties:
                                 cpu:
+                                  description: The CPU the container may use, a positive
+                                    quantity such as 500m or 2.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
                                 memory:
+                                  description: The memory the container may use, a
+                                    positive quantity such as 512Mi.
                                   maxLength: 32
                                   minLength: 1
                                   type: string
@@ -2579,11 +2792,14 @@ spec:
                             procedure's runtimeRef when unset.
                           properties:
                             kind:
+                              description: BackupRuntime, a runtime of the DataSet's
+                                namespace, or ClusterBackupRuntime.
                               enum:
                               - BackupRuntime
                               - ClusterBackupRuntime
                               type: string
                             name:
+                              description: The runtime's name.
                               maxLength: 253
                               minLength: 1
                               type: string
@@ -2615,6 +2831,9 @@ spec:
                             as its standard input.
                           properties:
                             artifact:
+                              description: |-
+                                The name of the artifact (spec.artifacts) whose file the step reads; the runner checks its length and SHA-256
+                                against the point's records while it feeds it.
                               maxLength: 128
                               minLength: 1
                               type: string
@@ -2632,6 +2851,7 @@ spec:
                               minLength: 1
                               type: string
                             discard:
+                              description: Throws the standard output away.
                               enum:
                               - true
                               type: boolean
@@ -2735,14 +2955,21 @@ spec:
                 additionalProperties:
                   properties:
                     configRef:
+                      description: The ClusterBindingFormat that places the granted
+                        credential in the step's environment and files.
                       maxLength: 253
                       minLength: 1
                       type: string
                     from:
+                      description: |-
+                        What the grant resolves against: the subject (subjectRef), or the DataSet's input of that name
+                        (inputs.<name>).
                       maxLength: 256
                       pattern: ^(subjectRef|inputs\.[a-zA-Z][a-zA-Z0-9_-]*)$
                       type: string
                     grantRef:
+                      description: The ClusterBackupGrant that says which credential
+                        of the bound object the step receives.
                       maxLength: 253
                       minLength: 1
                       type: string
@@ -3238,6 +3465,7 @@ spec:
                           being made; without it every listed point counts.
                         properties:
                           equals:
+                            description: The value the field at path must have.
                             maxLength: 253
                             type: string
                           path:
@@ -3356,10 +3584,12 @@ spec:
                 additionalProperties:
                   properties:
                     apiVersion:
+                      description: The kind's API group and version, such as apps/v1.
                       maxLength: 253
                       minLength: 1
                       type: string
                     kind:
+                      description: The kind.
                       maxLength: 128
                       minLength: 1
                       type: string
@@ -3378,13 +3608,17 @@ spec:
                   target through intoBindings.
                 properties:
                   targetTypes:
+                    description: The kinds of store a Restore in mode into may name
+                      as its target.
                     items:
                       properties:
                         apiVersion:
+                          description: The kind's API group and version, such as apps/v1.
                           maxLength: 253
                           minLength: 1
                           type: string
                         kind:
+                          description: The kind.
                           maxLength: 128
                           minLength: 1
                           type: string
@@ -3406,14 +3640,20 @@ spec:
                 additionalProperties:
                   properties:
                     configRef:
+                      description: The ClusterBindingFormat that places the granted
+                        credential in the step's environment and files.
                       maxLength: 253
                       minLength: 1
                       type: string
                     from:
+                      description: 'What the grant resolves against: target, the store
+                        the Restore writes into.'
                       enum:
                       - target
                       type: string
                     grantRef:
+                      description: The ClusterBackupGrant that says which credential
+                        of the bound object the step receives.
                       maxLength: 253
                       minLength: 1
                       type: string
@@ -3452,14 +3692,20 @@ spec:
                 additionalProperties:
                   properties:
                     configRef:
+                      description: The ClusterBindingFormat that places the granted
+                        credential in the step's environment and files.
                       maxLength: 253
                       minLength: 1
                       type: string
                     from:
+                      description: 'What the grant resolves against: subjectRef, the
+                        live subject.'
                       enum:
                       - subjectRef
                       type: string
                     grantRef:
+                      description: The ClusterBackupGrant that says which credential
+                        of the bound object the step receives.
                       maxLength: 253
                       minLength: 1
                       type: string
@@ -3498,11 +3744,13 @@ spec:
                         the subject's namespace by its kind and name.
                       properties:
                         kind:
+                          description: Deployment or StatefulSet.
                           enum:
                           - Deployment
                           - StatefulSet
                           type: string
                         name:
+                          description: The workload's name.
                           maxLength: 253
                           pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
                           type: string
@@ -3520,14 +3768,21 @@ spec:
                 additionalProperties:
                   properties:
                     configRef:
+                      description: The ClusterBindingFormat that places the granted
+                        credential in the step's environment and files.
                       maxLength: 253
                       minLength: 1
                       type: string
                     from:
+                      description: |-
+                        What the grant resolves against: the subject (subjectRef), or the DataSet's input of that name
+                        (inputs.<name>).
                       maxLength: 256
                       pattern: ^(subjectRef|inputs\.[a-zA-Z][a-zA-Z0-9_-]*)$
                       type: string
                     grantRef:
+                      description: The ClusterBackupGrant that says which credential
+                        of the bound object the step receives.
                       maxLength: 253
                       minLength: 1
                       type: string
@@ -3573,6 +3828,9 @@ spec:
                       minimum: 1
                       type: integer
                     reason:
+                      description: |-
+                        Why this generation replaces the frozen one, in plain words; the Restore and each step that runs with the
+                        replacement record it.
                       maxLength: 1024
                       minLength: 1
                       type: string
@@ -3602,6 +3860,8 @@ spec:
                   a restore that took nothing of its point is never mistaken for a full one.
                 properties:
                   output:
+                    description: The name of a restore or verify step's output (outputs)
+                      whose value is that count.
                     maxLength: 63
                     pattern: ^[A-Za-z][A-Za-z0-9_-]*$
                     type: string
@@ -3609,15 +3869,18 @@ spec:
                 - output
                 type: object
               runtimeRef:
-                description: The runtime whose image the step runs in; the procedure's
-                  runtimeRef when unset.
+                description: The runtime whose image the steps run in, unless a step
+                  names its own runtimeRef.
                 properties:
                   kind:
+                    description: BackupRuntime, a runtime of the DataSet's namespace,
+                      or ClusterBackupRuntime.
                     enum:
                     - BackupRuntime
                     - ClusterBackupRuntime
                     type: string
                   name:
+                    description: The runtime's name.
                     maxLength: 253
                     minLength: 1
                     type: string
@@ -3626,13 +3889,17 @@ spec:
                 - name
                 type: object
               subjectTypes:
+                description: The kinds of object a DataSet of this procedure may name
+                  as its subject (spec.subjectRef).
                 items:
                   properties:
                     apiVersion:
+                      description: The kind's API group and version, such as apps/v1.
                       maxLength: 253
                       minLength: 1
                       type: string
                     kind:
+                      description: The kind.
                       maxLength: 128
                       minLength: 1
                       type: string
@@ -3836,9 +4103,11 @@ spec:
                 items:
                   properties:
                     lastTransitionTime:
+                      description: When the condition's status last changed.
                       format: date-time
                       type: string
                     message:
+                      description: What the condition says, in words for people.
                       maxLength: 32768
                       type: string
                     observedGeneration:
@@ -3847,15 +4116,19 @@ spec:
                       minimum: 0
                       type: integer
                     reason:
+                      description: Why the condition has its status, in a form for
+                        programs to match.
                       maxLength: 1024
                       type: string
                     status:
+                      description: 'Whether the condition holds: True, False or Unknown.'
                       enum:
                       - "True"
                       - "False"
                       - Unknown
                       type: string
                     type:
+                      description: What the condition is about, such as Ready.
                       maxLength: 316
                       type: string
                   required:

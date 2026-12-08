@@ -39,6 +39,9 @@ spec:
           metadata:
             type: object
           spec:
+            description: |-
+              The site: its failure domain, how points are read from it, and the BackupStore each of its store classes maps
+              to.
             properties:
               access:
                 description: |-

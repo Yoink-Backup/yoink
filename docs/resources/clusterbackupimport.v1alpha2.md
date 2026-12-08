@@ -43,10 +43,10 @@ ClusterBackupImportStatus is what the coordinator found of the import: Ready whi
 | Field | Type | Description |
 | --- | --- | --- |
 | `status.conditions` | list of object | Ready while the import serves; Expired once it ended. |
-| `status.conditions[].lastTransitionTime` | string (date-time) | Required. |
-| `status.conditions[].message` | string | Required. |
+| `status.conditions[].lastTransitionTime` | string (date-time) | When the condition's status last changed. Required. |
+| `status.conditions[].message` | string | What the condition says, in words for people. Required. |
 | `status.conditions[].observedGeneration` | integer (int64) | The generation the status is of. |
-| `status.conditions[].reason` | string | Required. |
-| `status.conditions[].status` | string | Required. One of `True`, `False`, `Unknown`. |
-| `status.conditions[].type` | string | Required. |
+| `status.conditions[].reason` | string | Why the condition has its status, in a form for programs to match. Required. |
+| `status.conditions[].status` | string | Whether the condition holds: True, False or Unknown. Required. One of `True`, `False`, `Unknown`. |
+| `status.conditions[].type` | string | What the condition is about, such as Ready. Required. |
 | `status.observedGeneration` | integer (int64) | The import's generation the status is of. |

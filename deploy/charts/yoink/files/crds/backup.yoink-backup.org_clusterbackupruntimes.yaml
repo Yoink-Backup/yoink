@@ -38,6 +38,9 @@ spec:
           metadata:
             type: object
           spec:
+            description: |-
+              The runtime: its image pinned by digest, the files, user and capabilities it adds to the steps, and the earlier
+              images it replaces.
             properties:
               capabilities:
                 description: |-
@@ -187,9 +190,11 @@ spec:
                 items:
                   properties:
                     lastTransitionTime:
+                      description: When the condition's status last changed.
                       format: date-time
                       type: string
                     message:
+                      description: What the condition says, in words for people.
                       maxLength: 32768
                       type: string
                     observedGeneration:
@@ -198,15 +203,19 @@ spec:
                       minimum: 0
                       type: integer
                     reason:
+                      description: Why the condition has its status, in a form for
+                        programs to match.
                       maxLength: 1024
                       type: string
                     status:
+                      description: 'Whether the condition holds: True, False or Unknown.'
                       enum:
                       - "True"
                       - "False"
                       - Unknown
                       type: string
                     type:
+                      description: What the condition is about, such as Ready.
                       maxLength: 316
                       type: string
                   required:

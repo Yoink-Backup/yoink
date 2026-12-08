@@ -14,6 +14,8 @@ type BackupRuntime struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
+	// The runtime: its image pinned by digest, the files, user and capabilities it adds to the steps, and the earlier
+	// images it replaces.
 	// +required
 	Spec BackupRuntimeSpec `json:"spec"`
 	// What the coordinator found of its replacements (spec.replaces).
@@ -42,6 +44,8 @@ type ClusterBackupRuntime struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
+	// The runtime: its image pinned by digest, the files, user and capabilities it adds to the steps, and the earlier
+	// images it replaces.
 	// +required
 	Spec BackupRuntimeSpec `json:"spec"`
 	// What the coordinator found of its replacements (spec.replaces).

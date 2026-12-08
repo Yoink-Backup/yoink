@@ -41,6 +41,9 @@ spec:
           metadata:
             type: object
           spec:
+            description: |-
+              Which subjects the policy registers, the procedure that backs them up, how a subject or its namespace opts in
+              or out, and the tier each gets.
             properties:
               defaultEnrollment:
                 description: 'Whether a selected subject without an enrollment annotation
@@ -159,6 +162,7 @@ spec:
                   registers.
                 properties:
                   kind:
+                    description: BackupProcedure or ClusterBackupProcedure.
                     enum:
                     - BackupProcedure
                     - ClusterBackupProcedure
@@ -184,6 +188,8 @@ spec:
                 items:
                   properties:
                     apiVersion:
+                      description: The subject kind's API group and version, such
+                        as apps/v1.
                       maxLength: 253
                       minLength: 1
                       type: string
@@ -200,6 +206,7 @@ spec:
                       pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                       type: string
                     kind:
+                      description: The subject kind; the policy selects its instances.
                       maxLength: 128
                       minLength: 1
                       type: string
