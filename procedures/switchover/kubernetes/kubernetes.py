@@ -41,6 +41,7 @@ from kube import (
     NOT_FOUND,
     APIError,
     as_text,
+    before_of,
     condition,
     duration,
     finish,
@@ -48,6 +49,7 @@ from kube import (
     manifests,
     object_name,
     read_record,
+    recorded,
     wait,
     write_record,
 )
@@ -229,13 +231,20 @@ def apply_run(api: API, args: argparse.Namespace) -> int:
     if refused:
         summary = {"action": "apply-manifest", "refused": refused, "reason": "a configuration manager tracks these objects"}
         return finish(summary, ok=False)
-    # the record comes first, so that an undo after an interruption knows what existed
+    # the record comes first, so that an undo after an interruption knows what existed; a repeated run (its manifest
+    # changed) finds the objects an earlier run wrote, whose entries stay, as do those of objects it no longer applies
+    earlier = {e["path"]: e for e in (recorded() or {}).get("objects", [])}
+    paths = {path for _, _, path, _ in found}
+
+    def entry(obj: dict[str, Any], path: str, live: dict[str, Any] | None) -> dict[str, Any]:
+        first = earlier.get(path)
+        wrote = first is not None and live is not None and "applied" in first and contains(live, first["applied"])
+        before = before_of(first, cleaned(live) if live else None, lambda _: wrote)
+        return {"apiVersion": obj["apiVersion"], "kind": obj["kind"], "path": path, "before": before, "applied": obj}
+
     record = {
         "fieldManager": args.field_manager,
-        "objects": [
-            {"apiVersion": obj["apiVersion"], "kind": obj["kind"], "path": path, "before": cleaned(live) if live else None}
-            for _, obj, path, live in found
-        ],
+        "objects": [e for p, e in earlier.items() if p not in paths] + [entry(obj, path, live) for _, obj, path, live in found],
     }
     query = f"fieldManager={args.field_manager}" + ("&force=true" if args.force == "true" else "")
     # a dry run of every object first, so that a conflict with another manager's fields changes nothing

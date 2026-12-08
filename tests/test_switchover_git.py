@@ -487,3 +487,13 @@ def test_a_branch_the_forge_never_knows_ends_the_step(
     with pytest.raises(SystemExit, match="does not know the branch switchover"):
         run(env, "run", *TEMPLATE, *review(forge, "--review-project", "group/config"))
     assert not forge.requests
+
+
+def test_a_repeated_run_with_other_content_keeps_the_first_record(env: tuple[FakeAPI, Path], origin: Path) -> None:
+    """A run repeated with other content finds the first run's change on the branch: the undo still puts back what was
+    there before the first run, not the first run's content."""
+    assert run(env, "run", *TEMPLATE) == 1
+    assert run(env, "run", "--template", "replicas: 9\n") == 1
+    assert git(origin, "show", "main:apps/web.yaml") == "replicas: 9"
+    assert run(env, "undo", "--wait-resource", "") == 0
+    assert git(origin, "show", "main:apps/web.yaml") == "replicas: 1"

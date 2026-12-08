@@ -413,13 +413,29 @@ procedureCatalog:
                 write_json(RECORD, value)
 
 
+            def recorded() -> dict[str, Any] | None:
+                """The record an earlier run left, None when there is none."""
+                if not RECORD.is_file():
+                    return None
+                record: dict[str, Any] = json.loads(RECORD.read_text(encoding="utf-8"))
+                return record
+
+
             def read_record() -> dict[str, Any]:
                 """The record a run left for its undo."""
-                path = RECORD
-                if not path.is_file():
-                    raise SystemExit(f"no record at {path}: the run did not get as far as changing anything")
-                record: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+                record = recorded()
+                if record is None:
+                    raise SystemExit(f"no record at {RECORD}: the run did not get as far as changing anything")
                 return record
+
+
+            def before_of(earlier: dict[str, Any] | None, now: Any, wrote: Callable[[Any], bool]) -> Any:
+                """What a run records as a target's state before it: an earlier run's record of the target (earlier, with its
+                "before") while the target still holds what that run wrote, so that a repeated run never records its own change as
+                what was there before and the undo puts back the state before the first run; else the target's state now."""
+                if earlier is not None and wrote(now):
+                    return earlier["before"]
+                return now
 
 
             def finish(summary: dict[str, Any], *, ok: bool) -> int:

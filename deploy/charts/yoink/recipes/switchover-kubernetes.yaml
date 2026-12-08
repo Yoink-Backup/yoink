@@ -450,13 +450,29 @@ procedureCatalog:
                 write_json(RECORD, value)
 
 
+            def recorded() -> dict[str, Any] | None:
+                """The record an earlier run left, None when there is none."""
+                if not RECORD.is_file():
+                    return None
+                record: dict[str, Any] = json.loads(RECORD.read_text(encoding="utf-8"))
+                return record
+
+
             def read_record() -> dict[str, Any]:
                 """The record a run left for its undo."""
-                path = RECORD
-                if not path.is_file():
-                    raise SystemExit(f"no record at {path}: the run did not get as far as changing anything")
-                record: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+                record = recorded()
+                if record is None:
+                    raise SystemExit(f"no record at {RECORD}: the run did not get as far as changing anything")
                 return record
+
+
+            def before_of(earlier: dict[str, Any] | None, now: Any, wrote: Callable[[Any], bool]) -> Any:
+                """What a run records as a target's state before it: an earlier run's record of the target (earlier, with its
+                "before") while the target still holds what that run wrote, so that a repeated run never records its own change as
+                what was there before and the undo puts back the state before the first run; else the target's state now."""
+                if earlier is not None and wrote(now):
+                    return earlier["before"]
+                return now
 
 
             def finish(summary: dict[str, Any], *, ok: bool) -> int:
@@ -526,6 +542,7 @@ procedureCatalog:
                 NOT_FOUND,
                 APIError,
                 as_text,
+                before_of,
                 condition,
                 duration,
                 finish,
@@ -533,6 +550,7 @@ procedureCatalog:
                 manifests,
                 object_name,
                 read_record,
+                recorded,
                 wait,
                 write_record,
             )
@@ -714,13 +732,20 @@ procedureCatalog:
                 if refused:
                     summary = {"action": "apply-manifest", "refused": refused, "reason": "a configuration manager tracks these objects"}
                     return finish(summary, ok=False)
-                # the record comes first, so that an undo after an interruption knows what existed
+                # the record comes first, so that an undo after an interruption knows what existed; a repeated run (its manifest
+                # changed) finds the objects an earlier run wrote, whose entries stay, as do those of objects it no longer applies
+                earlier = {e["path"]: e for e in (recorded() or {}).get("objects", [])}
+                paths = {path for _, _, path, _ in found}
+
+                def entry(obj: dict[str, Any], path: str, live: dict[str, Any] | None) -> dict[str, Any]:
+                    first = earlier.get(path)
+                    wrote = first is not None and live is not None and "applied" in first and contains(live, first["applied"])
+                    before = before_of(first, cleaned(live) if live else None, lambda _: wrote)
+                    return {"apiVersion": obj["apiVersion"], "kind": obj["kind"], "path": path, "before": before, "applied": obj}
+
                 record = {
                     "fieldManager": args.field_manager,
-                    "objects": [
-                        {"apiVersion": obj["apiVersion"], "kind": obj["kind"], "path": path, "before": cleaned(live) if live else None}
-                        for _, obj, path, live in found
-                    ],
+                    "objects": [e for p, e in earlier.items() if p not in paths] + [entry(obj, path, live) for _, obj, path, live in found],
                 }
                 query = f"fieldManager={args.field_manager}" + ("&force=true" if args.force == "true" else "")
                 # a dry run of every object first, so that a conflict with another manager's fields changes nothing
