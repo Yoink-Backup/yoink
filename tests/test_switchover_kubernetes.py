@@ -321,3 +321,17 @@ def test_a_refused_request_waits_for_the_renewed_token_of_a_binding_that_expires
     monkeypatch.setattr(kube_fake, "TOKEN", "never-handed-out")
     with pytest.raises(kube.APIError, match="401"):
         client.find("/api/v1/namespaces/app")
+
+
+def test_a_repeated_apply_with_another_manifest_keeps_the_first_record(api: FakeAPI) -> None:
+    """A run repeated with a changed manifest finds the objects the first run wrote: the undo still deletes what did not
+    exist and puts back what was there before the first run."""
+    api.store.add(
+        {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "old", "namespace": "app"}, "data": {"mode": "old"}}
+    )
+    assert apply(api, "run", MANIFEST) == 0
+    assert apply(api, "run", MANIFEST.replace('"new"', '"newer"')) == 0
+    assert api.store.get("", "configmaps", "app", "old")["data"] == {"mode": "newer"}  # type: ignore[index]
+    assert apply(api, "undo") == 0
+    assert api.store.get("", "configmaps", "app", "fresh") is None
+    assert api.store.get("", "configmaps", "app", "old")["data"] == {"mode": "old"}  # type: ignore[index]

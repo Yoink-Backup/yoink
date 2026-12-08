@@ -470,13 +470,29 @@ procedureCatalog:
                 write_json(RECORD, value)
 
 
+            def recorded() -> dict[str, Any] | None:
+                """The record an earlier run left, None when there is none."""
+                if not RECORD.is_file():
+                    return None
+                record: dict[str, Any] = json.loads(RECORD.read_text(encoding="utf-8"))
+                return record
+
+
             def read_record() -> dict[str, Any]:
                 """The record a run left for its undo."""
-                path = RECORD
-                if not path.is_file():
-                    raise SystemExit(f"no record at {path}: the run did not get as far as changing anything")
-                record: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+                record = recorded()
+                if record is None:
+                    raise SystemExit(f"no record at {RECORD}: the run did not get as far as changing anything")
                 return record
+
+
+            def before_of(earlier: dict[str, Any] | None, now: Any, wrote: Callable[[Any], bool]) -> Any:
+                """What a run records as a target's state before it: an earlier run's record of the target (earlier, with its
+                "before") while the target still holds what that run wrote, so that a repeated run never records its own change as
+                what was there before and the undo puts back the state before the first run; else the target's state now."""
+                if earlier is not None and wrote(now):
+                    return earlier["before"]
+                return now
 
 
             def finish(summary: dict[str, Any], *, ok: bool) -> int:
@@ -544,7 +560,7 @@ procedureCatalog:
             from pathlib import Path
             from typing import Any
 
-            from kube import API, NOT_FOUND, APIError, Protection, duration, finish, read_record, wait, write_record
+            from kube import API, NOT_FOUND, APIError, Protection, before_of, duration, finish, read_record, recorded, wait, write_record
 
             APPLICATIONS = "argoproj.io/applications"
             CLUSTER_SECRET = "argocd.argoproj.io/secret-type"  # noqa: S105 (a label key)
@@ -817,7 +833,11 @@ procedureCatalog:
                 if live is not None:
                     before = {k: v for k, v in live.items() if k != "status"}
                     before["metadata"] = {k: v for k, v in live["metadata"].items() if k in {"name", "namespace", "labels", "annotations"}}
-                write_record({"path": path, "before": before})
+                # a repeated run (the binding's token or CA changed) finds the Secret an earlier run wrote: its record stays
+                earlier = recorded()
+                earlier = earlier if earlier is not None and earlier.get("path") == path else None
+                before = before_of(earlier, before, lambda _: live is not None and live.get("data") == (earlier or {}).get("after"))
+                write_record({"path": path, "before": before, "after": want["data"]})
                 if live is None:
                     api.request("POST", secrets.path(args.namespace), want)
                 else:

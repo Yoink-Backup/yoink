@@ -442,3 +442,54 @@ def test_sync_fails_on_its_own_failed_operation_not_an_earlier_one(
     assert argo.main(["sync", "--credentials", str(api.binding), "--destination-namespace", "shop", "--timeout", "10s"]) == 1
     thread.join()
     assert summary(tmp_path)["applications"]["shop"].startswith("the requested sync failed")
+
+
+def test_a_repeated_registration_keeps_the_first_record(api: FakeAPI, target: Path) -> None:
+    """A run repeated after the binding's token changed finds the Secret the first run made: its record still says there
+    was none before, so the undo deletes the Secret instead of putting the first run's back."""
+    assert register(api, target, "run") == 0
+    (target / "token").write_text("renewed-token\n")
+    assert register(api, target, "run") == 0
+    secret = api.store.get("", "secrets", "argocd", "cluster-target")
+    assert secret is not None
+    assert json.loads(decoded(secret)["config"])["bearerToken"] == "renewed-token"
+    assert register(api, target, "undo") == 0
+    assert api.store.get("", "secrets", "argocd", "cluster-target") is None
+
+
+def test_a_repeated_registration_over_a_secret_puts_back_the_original(api: FakeAPI, target: Path) -> None:
+    api.store.add(
+        {
+            "apiVersion": "v1",
+            "kind": "Secret",
+            "metadata": {"name": "cluster-target", "namespace": "argocd"},
+            "data": {"name": "b2xk"},
+        }
+    )
+    assert register(api, target, "run") == 0
+    (target / "token").write_text("renewed-token\n")
+    assert register(api, target, "run") == 0
+    assert register(api, target, "undo") == 0
+    secret = api.store.get("", "secrets", "argocd", "cluster-target")
+    assert secret is not None
+    assert secret["data"] == {"name": "b2xk"}
+
+
+def test_a_run_after_an_undo_records_anew(api: FakeAPI, target: Path) -> None:
+    """Once undone, the earlier record no longer describes the Secret: a Secret made since is what a new run's undo puts
+    back."""
+    assert register(api, target, "run") == 0
+    assert register(api, target, "undo") == 0
+    api.store.add(
+        {
+            "apiVersion": "v1",
+            "kind": "Secret",
+            "metadata": {"name": "cluster-target", "namespace": "argocd"},
+            "data": {"name": "bmV3"},
+        }
+    )
+    assert register(api, target, "run") == 0
+    assert register(api, target, "undo") == 0
+    secret = api.store.get("", "secrets", "argocd", "cluster-target")
+    assert secret is not None
+    assert secret["data"] == {"name": "bmV3"}

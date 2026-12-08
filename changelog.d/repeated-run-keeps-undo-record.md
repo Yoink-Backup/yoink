@@ -1,0 +1,1 @@
+- A repeated run of `argo-register-cluster`, `git-commit-and-wait` or `apply-manifest` keeps the earlier run's record of what was there before while the target still holds that run's change, so the undo deletes or puts back the state before the first run instead of the first run's own change.

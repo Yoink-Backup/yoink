@@ -51,7 +51,7 @@ from string import Template
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, urlencode, urlparse
 
-from kube import API, duration, finish, lookup, read_record, wait, write_record
+from kube import API, before_of, duration, finish, lookup, read_record, recorded, wait, write_record
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -390,6 +390,11 @@ def main(argv: list[str]) -> int:
         repo = Repository(args.repository, args.branch)
         before = repo.content(repo.fetch(args.branch), args.path)
         if before != content:
+            # a repeated run with other content finds an earlier run's change on the branch: its record stays
+            earlier = recorded()
+            if earlier is None or (earlier.get("branch"), earlier.get("path")) != (args.branch, args.path):
+                earlier = None
+            before = before_of(earlier, before, lambda now: now == (earlier or {}).get("after"))
             write_record({"branch": args.branch, "path": args.path, "before": before, "after": content})
         ok, summary = change(api, args, content, deadline)
         return finish({"action": "git-commit-and-wait"} | summary, ok=ok)
