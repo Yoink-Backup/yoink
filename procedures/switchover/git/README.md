@@ -31,6 +31,7 @@ project is involved. It reaches the repository over HTTPS with a binding `reposi
 | `reviewBranch` | `""` | Push here instead, for a person to merge into `branch` by any merge method |
 | `reviewRequest` | `""` | `gitlab` or `github`: open a merge request or pull request of `reviewBranch` into `branch`; none when empty |
 | `reviewLabels` | `[]` | The labels of the review request, such as the one a merge gate or a bot acts on |
+| `reviewDescription` | `""` | The review request's description (GitLab) or body (GitHub); `${name}` takes the value of `name`, as in `template`; none when empty |
 | `reviewProject` | `""` | The repository's path on the forge (`<group>/<project>`, `<owner>/<repository>`); the clone URL's path when empty |
 | `forgeApi` | `""` | The forge's API base URL; when empty `https://<host>/api/v4` for GitLab, `https://api.github.com` for github.com and `https://<host>/api/v3` for GitHub Enterprise |
 | `waitResource`, `waitNamespace`, `waitName` | `""` | The object that reports what the manager applied, as `<group>/<resource>`; no wait when empty |
@@ -51,9 +52,11 @@ The object that reports the applied revision depends on the manager:
    push that loses a race is rebased onto the moved branch and retried.
 3. With `reviewBranch`, it pushes there and waits until `branch` holds the content, which also works after a squash
    or rebase merge. With `reviewRequest` it first opens the merge request (GitLab) or pull request (GitHub) of
-   `reviewBranch` into `branch`, titled with the commit message's first line and labelled `reviewLabels`, through the
-   forge's API with the repository binding's `apiToken` (else its `password`); a resumed run finds the open request
-   again and adds the labels it lacks instead of opening a second one. The token needs the right to open requests and
+   `reviewBranch` into `branch`, titled with the commit message's first line, labelled `reviewLabels` and described
+   by `reviewDescription`, through the forge's API with the repository binding's `apiToken` (else its `password`); a
+   resumed run finds the open request again, adds the labels it lacks and sets the description when it differs,
+   instead of opening a second one. Give the request the context a reviewer or a review bot needs, such as what the
+   steps before it did: a request without one may be judged riskier than it is. The token needs the right to open requests and
    set labels (GitLab: the `api` scope; GitHub: pull requests and issues, write). The summary's `request` is its URL.
 4. It waits until the object reports, in `revisionField`, the commit of `branch` that holds the change or a later
    commit: a manager that applied a newer commit has applied this change too. A field that holds a list counts when

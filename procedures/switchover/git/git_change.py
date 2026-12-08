@@ -6,8 +6,8 @@ of the format kubernetes-api (--credentials <directory>).
 
   run|check|undo --repository <dir> --credentials <dir> --branch <branch> --path <path> [--template <text>]
                  [--value <name>=<value>...] [--message <text>] [--review-branch <branch>]
-                 [--review-request gitlab|github [--review-label <label>...] [--review-project <path>]
-                  [--forge-api <url>]]
+                 [--review-request gitlab|github [--review-label <label>...] [--review-description <text>]
+                  [--review-project <path>] [--forge-api <url>]]
                  [--wait-resource <group>/<resource> --wait-namespace <ns> --wait-name <name> --revision-field <path>]
                  --timeout <duration>
 
@@ -22,7 +22,9 @@ the content and the cluster reports it applied. undo puts the content before bac
 the file since run.
 
 With --review-request it also opens a merge request (GitLab) or pull request (GitHub) of --review-branch into --branch
-with the --review-label labels, or finds the open one a run before opened, through the forge's API (--forge-api, by
+with the --review-label labels and the description --review-description (string.Template with the --value values, as
+the template), or finds the open one a run before opened and sets that description on it when it differs, through the
+forge's API (--forge-api, by
 default the clone URL's host's) and the repository binding's key apiToken, else its password. While it waits it prints
 where it is to standard error, at once and then every minute: the request to merge, or what the cluster reports.
 
@@ -184,26 +186,38 @@ class Forge:
         except OSError as e:
             raise SystemExit(f"the forge did not answer {method} {path}: {e}") from None
 
-    def request(self, source: str, target: str, title: str, labels: list[str]) -> str:
-        """Opens the review request of source into target with labels, or finds the open one and adds the labels it
-        lacks; returns its web URL."""
+    def request(self, source: str, target: str, title: str, labels: list[str], description: str) -> str:
+        """Opens the review request of source into target with labels and description, or finds the open one and adds
+        the labels it lacks and the description when it differs (none is set when description is empty); returns its
+        web URL."""
         if self.kind == "gitlab":
             base = f"/projects/{quote(self.project, safe='')}/merge_requests"
             query = urlencode({"source_branch": source, "target_branch": target, "state": "opened"})
             found = self.call("GET", f"{base}?{query}")
             if found:
                 mr = found[0]
+                change: dict[str, str] = {}
                 if set(labels) - set(mr.get("labels") or []):
-                    mr = self.call("PUT", f"{base}/{mr['iid']}", {"add_labels": ",".join(labels)})
+                    change["add_labels"] = ",".join(labels)
+                if description and mr.get("description") != description:
+                    change["description"] = description
+                if change:
+                    mr = self.call("PUT", f"{base}/{mr['iid']}", change)
                 return str(mr["web_url"])
             body = {"source_branch": source, "target_branch": target, "title": title, "labels": ",".join(labels)}
+            if description:
+                body["description"] = description
             return str(self.opened(source, lambda: self.call("POST", base, body))["web_url"])
         base = f"/repos/{self.project}"
         owner = self.project.split("/", 1)[0]
         query = urlencode({"head": f"{owner}:{source}", "base": target, "state": "open"})
         found = self.call("GET", f"{base}/pulls?{query}")
         body = {"head": source, "base": target, "title": title}
+        if description:
+            body["body"] = description
         pr = found[0] if found else self.opened(source, lambda: self.call("POST", f"{base}/pulls", body))
+        if description and pr.get("body") != description:
+            pr = self.call("PATCH", f"{base}/pulls/{pr['number']}", {"body": description})
         have = {label["name"] if isinstance(label, dict) else label for label in pr.get("labels") or []}
         if set(labels) - have:
             self.call("POST", f"{base}/issues/{pr['number']}/labels", {"labels": labels})
@@ -251,6 +265,12 @@ class Progress:
 
 
 def render(args: argparse.Namespace) -> str:
+    """The file's new content: the template with the values."""
+    return substitute(args.template, args, "template")
+
+
+def substitute(text: str, args: argparse.Namespace, what: str) -> str:
+    """text (string.Template) with the --value values; what names it in the refusal of a value not given."""
     values = {}
     for pair in args.value:
         name, sep, value = pair.partition("=")
@@ -258,9 +278,9 @@ def render(args: argparse.Namespace) -> str:
             raise SystemExit(f"--value takes <name>=<value>, not {pair!r}")
         values[name] = value
     try:
-        return Template(args.template).substitute(values)
+        return Template(text).substitute(values)
     except (KeyError, ValueError) as e:
-        raise SystemExit(f"the template names a value that is not given or is malformed: {e}") from None
+        raise SystemExit(f"the {what} names a value that is not given or is malformed: {e}") from None
 
 
 def holding(repo: Repository, path: str, content: str | None, timeout: float, note: Callable[[], None]) -> tuple[bool, str]:
@@ -325,7 +345,8 @@ def change(api: API | None, args: argparse.Namespace, content: str | None, deadl
             forge = Forge(
                 args.review_request, args.forge_api or forge_api(args.review_request, repo.url), project, repo.api_token
             )
-            summary["request"] = forge.request(args.review_branch, args.branch, args.message.splitlines()[0], args.review_label)
+            title = args.message.splitlines()[0]
+            summary["request"] = forge.request(args.review_branch, args.branch, title, args.review_label, args.description)
             merge = f"{args.review_branch} ({summary['request']})"
             sys.stderr.write(f"opened {summary['request']}: merge {args.review_branch} into {args.branch}\n")
     what = f"waiting for {args.branch} to hold {args.path} from {merge}"
@@ -365,6 +386,7 @@ def main(argv: list[str]) -> int:
     if args.mode == "run":
         args.message = args.message or f"Switchover: change {args.path}"
         content = render(args)
+        args.description = substitute(args.review_description, args, "review description")
         repo = Repository(args.repository, args.branch)
         before = repo.content(repo.fetch(args.branch), args.path)
         if before != content:
@@ -379,6 +401,7 @@ def main(argv: list[str]) -> int:
         return finish(summary, ok=False)
     message = args.message or f"Switchover: change {record['path']}"
     args.branch, args.path, args.message = record["branch"], record["path"], f"Undo: {message}"
+    args.description = ""
     ok, summary = change(api, args, record["before"], deadline)
     return finish({"action": "git-commit-and-wait", "undo": True} | summary, ok=ok)
 
@@ -398,6 +421,7 @@ def command_line() -> argparse.ArgumentParser:
     parser.add_argument("--review-branch", default="")
     parser.add_argument("--review-request", default="", choices=("", "gitlab", "github"))
     parser.add_argument("--review-label", nargs="*", action="extend", default=[])
+    parser.add_argument("--review-description", default="")
     parser.add_argument("--review-project", default="")
     parser.add_argument("--forge-api", default="")
     parser.add_argument("--wait-resource", default="")

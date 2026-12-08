@@ -302,6 +302,9 @@ class Forge:
             def do_PUT(self) -> None:
                 self.handle_call("PUT")
 
+            def do_PATCH(self) -> None:
+                self.handle_call("PATCH")
+
             def handle_call(self, method: str) -> None:
                 length = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(length) or b"null")
@@ -314,44 +317,56 @@ class Forge:
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.url = f"http://127.0.0.1:{self.server.server_port}"
 
-    def route(self, method: str, path: str, query: dict[str, list[str]], body: Any) -> tuple[int, Any]:  # noqa: PLR0911
-        if self.dialect == "gitlab":
-            if method == "GET" and path.endswith("/merge_requests"):
-                found = [r for r in self.requests if r["source_branch"] == query["source_branch"][0] and r["state"] == "opened"]
-                return 200, found
-            if method == "POST" and path.endswith("/merge_requests"):
-                if self.unknown_branch:
-                    self.unknown_branch -= 1
-                    return 400, {"message": {"source_branch": ["does not exist"]}}
-                labels = [label for label in body["labels"].split(",") if label]
-                request = body | {"iid": len(self.requests) + 1, "state": "opened", "labels": labels}
-                request["web_url"] = f"{self.url}/mr/{request['iid']}"
-                self.requests.append(request)
-                return 201, request
-            if method == "PUT" and "/merge_requests/" in path:
-                request = self.requests[int(path.rsplit("/", 1)[1]) - 1]
+    def route(self, method: str, path: str, query: dict[str, list[str]], body: Any) -> tuple[int, Any]:
+        route = self.gitlab if self.dialect == "gitlab" else self.github
+        return route(method, path, query, body) or (404, {"message": f"no route {method} {path}"})
+
+    def gitlab(self, method: str, path: str, query: dict[str, list[str]], body: Any) -> tuple[int, Any] | None:
+        if method == "GET" and path.endswith("/merge_requests"):
+            found = [r for r in self.requests if r["source_branch"] == query["source_branch"][0] and r["state"] == "opened"]
+            return 200, found
+        if method == "POST" and path.endswith("/merge_requests"):
+            if self.unknown_branch:
+                self.unknown_branch -= 1
+                return 400, {"message": {"source_branch": ["does not exist"]}}
+            labels = [label for label in body["labels"].split(",") if label]
+            request = body | {"iid": len(self.requests) + 1, "state": "opened", "labels": labels}
+            request["web_url"] = f"{self.url}/mr/{request['iid']}"
+            self.requests.append(request)
+            return 201, request
+        if method == "PUT" and "/merge_requests/" in path:
+            request = self.requests[int(path.rsplit("/", 1)[1]) - 1]
+            if "add_labels" in body:
                 request["labels"] = sorted({*request["labels"], *body["add_labels"].split(",")})
-                return 200, request
-        else:
-            if method == "GET" and path.endswith("/pulls"):
-                head = query["head"][0].split(":", 1)[1]
-                return 200, [r for r in self.requests if r["head"] == head and r["state"] == "open"]
-            if method == "POST" and path.endswith("/pulls"):
-                if self.unknown_branch:
-                    self.unknown_branch -= 1
-                    return 422, {
-                        "message": "Validation Failed",
-                        "errors": [{"resource": "PullRequest", "field": "head", "code": "invalid"}],
-                    }
-                request = body | {"number": len(self.requests) + 1, "state": "open", "labels": []}
-                request["html_url"] = f"{self.url}/pull/{request['number']}"
-                self.requests.append(request)
-                return 201, request
-            if method == "POST" and path.endswith("/labels"):
-                request = self.requests[int(path.split("/")[-2]) - 1]
-                request["labels"] = sorted({*request["labels"], *body["labels"]})
-                return 200, [{"name": label} for label in request["labels"]]
-        return 404, {"message": f"no route {method} {path}"}
+            if "description" in body:
+                request["description"] = body["description"]
+            return 200, request
+        return None
+
+    def github(self, method: str, path: str, query: dict[str, list[str]], body: Any) -> tuple[int, Any] | None:
+        if method == "GET" and path.endswith("/pulls"):
+            head = query["head"][0].split(":", 1)[1]
+            return 200, [r for r in self.requests if r["head"] == head and r["state"] == "open"]
+        if method == "POST" and path.endswith("/pulls"):
+            if self.unknown_branch:
+                self.unknown_branch -= 1
+                return 422, {
+                    "message": "Validation Failed",
+                    "errors": [{"resource": "PullRequest", "field": "head", "code": "invalid"}],
+                }
+            request = body | {"number": len(self.requests) + 1, "state": "open", "labels": []}
+            request["html_url"] = f"{self.url}/pull/{request['number']}"
+            self.requests.append(request)
+            return 201, request
+        if method == "PATCH" and "/pulls/" in path:
+            request = self.requests[int(path.rsplit("/", 1)[1]) - 1]
+            request["body"] = body["body"]
+            return 200, request
+        if method == "POST" and path.endswith("/labels"):
+            request = self.requests[int(path.split("/")[-2]) - 1]
+            request["labels"] = sorted({*request["labels"], *body["labels"]})
+            return 200, [{"name": label} for label in request["labels"]]
+        return None
 
 
 @pytest.fixture(params=["gitlab", "github"])
@@ -390,6 +405,29 @@ def test_a_change_for_review_opens_one_request_with_its_labels(env: tuple[FakeAP
     assert run(env, "run", *TEMPLATE, *review(forge, "--review-project", "group/config", *labels)) == 1
     assert len(forge.requests) == 1
     assert summary(tmp_path)["request"] == got["request"]
+
+
+def test_a_review_request_carries_its_description_and_keeps_it_when_found_again(env: tuple[FakeAPI, Path], forge: Forge) -> None:
+    described = ("--review-project", "group/config", "--review-description", "The data step succeeded; ${replicas} replicas.")
+    field = "description" if forge.dialect == "gitlab" else "body"
+    assert run(env, "run", *TEMPLATE, *review(forge, *described)) == 1
+    assert len(forge.requests) == 1
+    assert forge.requests[0][field] == "The data step succeeded; 3 replicas."
+    # someone emptied it, or an older run opened the request without one: a resumed run writes it again
+    forge.requests[0][field] = ""
+    assert run(env, "run", *TEMPLATE, *review(forge, *described)) == 1
+    assert len(forge.requests) == 1
+    assert forge.requests[0][field] == "The data step succeeded; 3 replicas."
+    # without a description a resumed run leaves the request's alone
+    forge.requests[0][field] = "written by a person"
+    assert run(env, "run", *TEMPLATE, *review(forge, "--review-project", "group/config")) == 1
+    assert forge.requests[0][field] == "written by a person"
+
+
+def test_a_review_description_that_names_a_value_not_given_is_refused(env: tuple[FakeAPI, Path], forge: Forge) -> None:
+    with pytest.raises(SystemExit, match="review description"):
+        run(env, "run", *TEMPLATE, *review(forge, "--review-description", "${missing}"))
+    assert forge.requests == []
 
 
 def test_the_review_request_signs_in_with_the_bindings_api_token_when_it_has_one(env: tuple[FakeAPI, Path], forge: Forge) -> None:
