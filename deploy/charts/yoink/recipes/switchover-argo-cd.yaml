@@ -486,13 +486,16 @@ procedureCatalog:
                 return record
 
 
-            def before_of(earlier: dict[str, Any] | None, now: Any, wrote: Callable[[Any], bool]) -> Any:
-                """What a run records as a target's state before it: an earlier run's record of the target (earlier, with its
-                "before") while the target still holds what that run wrote, so that a repeated run never records its own change as
-                what was there before and the undo puts back the state before the first run; else the target's state now."""
-                if earlier is not None and wrote(now):
-                    return earlier["before"]
-                return now
+            def record_entry(earlier: dict[str, Any] | None, now: Any, write: Any, holds: Callable[[Any, Any], bool]) -> dict[str, Any]:
+                """What a run records of a target it is about to write: its state before ("before") and every write the runs
+                recorded since ("writes"). An earlier run's entry (earlier) stays, with this write added, while the target holds
+                any of its writes (holds(now, write)): a repeated run never records as the state before its own earlier change,
+                nor one a run that failed partway left, and the undo puts back the state before the first run. Otherwise (after an
+                undo, or a change by someone else) the target's state now is its before."""
+                writes = list((earlier or {}).get("writes") or [])
+                if earlier is not None and any(holds(now, w) for w in writes):
+                    return {"before": earlier["before"], "writes": writes if write in writes else [*writes, write]}
+                return {"before": now, "writes": [write]}
 
 
             def finish(summary: dict[str, Any], *, ok: bool) -> int:
@@ -560,7 +563,7 @@ procedureCatalog:
             from pathlib import Path
             from typing import Any
 
-            from kube import API, NOT_FOUND, APIError, Protection, before_of, duration, finish, read_record, recorded, wait, write_record
+            from kube import API, NOT_FOUND, APIError, Protection, duration, finish, read_record, record_entry, recorded, wait, write_record
 
             APPLICATIONS = "argoproj.io/applications"
             CLUSTER_SECRET = "argocd.argoproj.io/secret-type"  # noqa: S105 (a label key)
@@ -836,8 +839,8 @@ procedureCatalog:
                 # a repeated run (the binding's token or CA changed) finds the Secret an earlier run wrote: its record stays
                 earlier = recorded()
                 earlier = earlier if earlier is not None and earlier.get("path") == path else None
-                before = before_of(earlier, before, lambda _: live is not None and live.get("data") == (earlier or {}).get("after"))
-                write_record({"path": path, "before": before, "after": want["data"]})
+                entry = record_entry(earlier, before, want["data"], lambda now, data: now is not None and now.get("data") == data)
+                write_record({"path": path} | entry)
                 if live is None:
                     api.request("POST", secrets.path(args.namespace), want)
                 else:

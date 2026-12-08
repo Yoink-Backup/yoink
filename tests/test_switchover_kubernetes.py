@@ -335,3 +335,29 @@ def test_a_repeated_apply_with_another_manifest_keeps_the_first_record(api: Fake
     assert apply(api, "undo") == 0
     assert api.store.get("", "configmaps", "app", "fresh") is None
     assert api.store.get("", "configmaps", "app", "old")["data"] == {"mode": "old"}  # type: ignore[index]
+
+
+def test_a_partly_failed_repeated_apply_keeps_the_first_record(api: FakeAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A repeated run with another manifest that fails before it reaches an object leaves that object holding the first
+    run's manifest: a later run still keeps the first run's record of it, and the undo deletes what did not exist (#518)."""
+    api.store.add(
+        {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "old", "namespace": "app"}, "data": {"mode": "old"}}
+    )
+    assert apply(api, "run", MANIFEST) == 0
+    second = MANIFEST.replace('"new"', '"newer"').replace('"v"', '"w"')
+    request = kube.API.request
+
+    def refusing(self: Any, method: str, path: str, *args: Any, **kwargs: Any) -> Any:
+        if method == "PATCH" and "dryRun" not in path and "/configmaps/old" in path:
+            raise kube.APIError(422, "an admission webhook refused it")
+        return request(self, method, path, *args, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(kube.API, "request", refusing)
+        with pytest.raises(kube.APIError):
+            apply(api, "run", second)
+    assert api.store.get("", "configmaps", "app", "fresh")["data"] == {"k": "v"}  # type: ignore[index]
+    assert apply(api, "run", second) == 0
+    assert apply(api, "undo") == 0
+    assert api.store.get("", "configmaps", "app", "fresh") is None
+    assert api.store.get("", "configmaps", "app", "old")["data"] == {"mode": "old"}  # type: ignore[index]

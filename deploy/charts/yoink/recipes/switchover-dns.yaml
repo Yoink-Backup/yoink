@@ -493,12 +493,17 @@ procedureCatalog:
                     before, ttl = current(args.server, args.name, rtype)
                     if before == want:
                         return finish(summary | {"holds": want, "changed": False}, ok=True)
+                    # a repeated run (its value changed, or a run before it failed) finds a record set an earlier run wrote: that
+                    # run's record stays, with this value added, so that the undo puts back the record set before the first run
+                    target = {"zone": args.zone, "name": args.name, "type": args.type}
+                    earlier = json.loads(RECORD.read_text()) if RECORD.is_file() else {}
+                    writes = earlier.get("writes") or []
+                    if {k: earlier.get(k) for k in target} == target and before in writes:
+                        record = earlier | {"writes": writes if want in writes else [*writes, want]}
+                    else:
+                        record = target | {"before": before, "ttl": ttl or args.ttl, "writes": [want]}
                     RECORD.parent.mkdir(parents=True, exist_ok=True)
-                    RECORD.write_text(
-                        json.dumps(
-                            {"zone": args.zone, "name": args.name, "type": args.type, "before": before, "ttl": ttl or args.ttl, "after": want}
-                        )
-                    )
+                    RECORD.write_text(json.dumps(record))
                     update(args.server, key, RecordSet(args.zone, args.name, rtype, args.ttl), before, want)
                     return finish(summary | {"before": before, "holds": want, "changed": True}, ok=True)
                 if not RECORD.is_file():
@@ -508,7 +513,9 @@ procedureCatalog:
                 held, _ = current(args.server, record["name"], rtype)
                 if held == record["before"]:
                     return finish(summary | {"holds": held, "changed": False}, ok=True)
-                update(args.server, key, RecordSet(record["zone"], record["name"], rtype, record["ttl"]), record["after"], record["before"])
+                # the update holds only on a record set a run wrote: one changed by someone else since is refused by the primary
+                written = held if held in record["writes"] else record["writes"][-1]
+                update(args.server, key, RecordSet(record["zone"], record["name"], rtype, record["ttl"]), written, record["before"])
                 return finish(summary | {"holds": record["before"], "changed": True, "undo": True}, ok=True)
 
 

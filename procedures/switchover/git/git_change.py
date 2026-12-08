@@ -51,7 +51,7 @@ from string import Template
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, urlencode, urlparse
 
-from kube import API, before_of, duration, finish, lookup, read_record, recorded, wait, write_record
+from kube import API, duration, finish, lookup, read_record, record_entry, recorded, wait, write_record
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -394,14 +394,14 @@ def main(argv: list[str]) -> int:
             earlier = recorded()
             if earlier is None or (earlier.get("branch"), earlier.get("path")) != (args.branch, args.path):
                 earlier = None
-            before = before_of(earlier, before, lambda now: now == (earlier or {}).get("after"))
-            write_record({"branch": args.branch, "path": args.path, "before": before, "after": content})
+            entry = record_entry(earlier, before, content, lambda now, written: now == written)
+            write_record({"branch": args.branch, "path": args.path} | entry)
         ok, summary = change(api, args, content, deadline)
         return finish({"action": "git-commit-and-wait"} | summary, ok=ok)
     record = read_record()
     repo = Repository(args.repository, record["branch"])
     now = repo.content(repo.fetch(record["branch"]), record["path"])
-    if now not in {record["after"], record["before"]}:
+    if now not in [*record["writes"], record["before"]]:
         summary = {"action": "git-commit-and-wait", "refused": f"{record['path']} changed since the run; put it back by hand"}
         return finish(summary, ok=False)
     message = args.message or f"Switchover: change {record['path']}"

@@ -39,7 +39,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from kube import API, NOT_FOUND, APIError, Protection, before_of, duration, finish, read_record, recorded, wait, write_record
+from kube import API, NOT_FOUND, APIError, Protection, duration, finish, read_record, record_entry, recorded, wait, write_record
 
 APPLICATIONS = "argoproj.io/applications"
 CLUSTER_SECRET = "argocd.argoproj.io/secret-type"  # noqa: S105 (a label key)
@@ -315,8 +315,8 @@ def register(api: API, args: argparse.Namespace) -> int:
     # a repeated run (the binding's token or CA changed) finds the Secret an earlier run wrote: its record stays
     earlier = recorded()
     earlier = earlier if earlier is not None and earlier.get("path") == path else None
-    before = before_of(earlier, before, lambda _: live is not None and live.get("data") == (earlier or {}).get("after"))
-    write_record({"path": path, "before": before, "after": want["data"]})
+    entry = record_entry(earlier, before, want["data"], lambda now, data: now is not None and now.get("data") == data)
+    write_record({"path": path} | entry)
     if live is None:
         api.request("POST", secrets.path(args.namespace), want)
     else:
