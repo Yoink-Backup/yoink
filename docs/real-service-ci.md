@@ -19,7 +19,7 @@ driver's status can move from emulator or stand-in to **Verified**. Each run:
 
 The workflow runs weekly, by hand (**Run workflow**), and on a pull request that changes `internal/azblob`,
 `internal/gcs` or `internal/store` once a maintainer adds the label `real-services`. It is no required check. A job
-whose cloud has no repository variables passes with a notice and runs nothing.
+whose cloud lacks any of its repository variables passes with a notice and runs nothing.
 
 The jobs hold no stored key: each signs in with the job's GitHub OIDC token, which Azure workload identity federation
 and Google Cloud Workload Identity Federation exchange for short-lived tokens. Both trust only the subject

@@ -20,7 +20,7 @@ The [resources](resources.md) pages list every field of every kind, and the
 | [Generic S3 recovery stores](reference/s3-recovery-stores.md) | Recover an attested repository point, Preview a tier's retention windows, Plan a scheduled restore test, Audit retained object versions, Temporary access to archived versions, Recover coordinated repository points together |
 | [Restore without the platform](reference/restore-without-the-platform.md) |  |
 | [Replay a point on a notebook](reference/replay.md) |  |
-| [Yoink! enrollment qualification](reference/enrollment-qualification.md) |  |
+| [Enrollment qualification](reference/enrollment-qualification.md) |  |
 | [External points](reference/external-points.md) | Restore, verify and release a copy |
 | [Coordinate procedure runs](reference/procedure-runs.md) |  |
 | [The archive API](reference/archive-api.md) |  |
@@ -39,6 +39,6 @@ is an exec credential plugin, whose short-lived tokens the run renews for its wh
 
 The command names, their arguments and exit codes and the formats of the backups' manifests that the program reads are the
 interface; an incompatible change needs a major version. Exit codes: 0 done (a warning included), 1 a
-step failed, 2 usage error. The repository's layout and manifest (format 1), the annotations the program sets and the record's
-schema (`yoink.restore/v1`) belong to the interface too, and so does the platform's API (`backup.yoink-backup.org`).
+step failed, 2 usage error. The repository's layout and manifest (format 1), the annotations the program sets and the
+[restore records](reference/procedure-runs.md#restore-records) (`restores.json.gz`) belong to the interface too, and so does the platform's API (`backup.yoink-backup.org`).
 Below 1.0 a minor version may drop a part of it once nothing needs it any more.

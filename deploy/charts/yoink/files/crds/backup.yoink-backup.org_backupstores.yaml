@@ -118,6 +118,8 @@ spec:
                     ? self.driver == ''azureBlob'' : true'
                 - message: Only the s3 driver has an addressing style.
                   rule: 'has(self.addressing) ? self.driver == ''s3'' : true'
+                - message: Only the s3 driver takes a region.
+                  rule: 'has(self.region) ? self.driver == ''s3'' : true'
               disposal:
                 properties:
                   afterLockExpiry:

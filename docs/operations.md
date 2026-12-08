@@ -37,8 +37,8 @@ lacks a field of the build's own CRDs (which the API server would prune from wha
 fit are caught before they run. Each image carries the roles its build needs at
 `/permissions.yaml` (`yoink permissions` prints the same).
 
-The notebook program is the same binary: install it with `go install github.com/Yoink-Backup/yoink/cmd/yoink@<version>`,
-build it from source (`python3 scripts/build_release.py --only <os>/<arch>`) or copy `/yoink` out of the image. `yoink version` prints its version, the system it was built for and the newest
+The notebook program is the same binary: copy `/yoink` out of the snapshot's image you install and check it with
+`gh attestation verify ./yoink --owner Yoink-Backup`; only the pipeline builds it ([releasing](releasing.md)). `yoink version` prints its version, the system it was built for and the newest
 backup format it reads, without a network call.
 
 !!! note
@@ -262,7 +262,7 @@ export AWS_ACCESS_KEY_ID=<key> AWS_SECRET_ACCESS_KEY=<secret>
 stores="--s3-endpoint region-a=https://s3.region-a.example.com --s3-endpoint region-b=https://s3.region-b.example.com"
 yoink --offline status $stores --bucket region-a/<bucket> --bucket region-b/<bucket>
 <print the escrowed key> | yoink --offline restore <namespace>/<data set> $stores --bucket region-b/<bucket> \
-  --to <dir on an encrypted disk> --identity /dev/stdin
+  --object-bucket region-b/<objects bucket> --to <dir on an encrypted disk> --identity /dev/stdin
 ```
 
 Add `--verify-only` instead of `--to` to check a copy without writing decrypted files. Keep a signed site inventory with

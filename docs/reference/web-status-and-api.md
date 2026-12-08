@@ -21,13 +21,12 @@ The console shows sizes and storage quotas from the DataSets' `status.storage`, 
 
 A fleet entry can set `logExplore` to `{"origin":"https://grafana.example.org","dataSource":"loki"}`. The Runs page then links to archived worker outcomes in that cluster and namespace. Each run links to its pod logs over its execution window. Grafana applies the operator’s sign-in and its own log retention. The console sends no credentials to Grafana.
 
-Each DataSet links to the cluster that owns it under `/clusters/<name>/`. The cluster path also scopes watches, recovery points, exports and action forms. With actions enabled, a submission goes only to that cluster's API and must pass its usual authorization and admission checks. A deployment can attach a distinct signed point catalog per cluster through the entry's `catalog` setting. The fleet root accepts no job submissions. Use a separate recovery environment and the offline CLI when the central console is unavailable.
+Each DataSet links to the cluster that owns it under `/clusters/<name>/`. The cluster path also scopes watches, recovery points, exports and action forms. With actions enabled, a submission goes only to that cluster's API and must pass its usual authorization and admission checks. The fleet root accepts no job submissions. Use a separate recovery environment and the offline CLI when the central console is unavailable.
 
 `yoink web --cluster <name>` serves the local cluster's backup status at `/` and the same view as JSON at
 `GET /api/v1/status`. The data set list shows each procedure-bound DataSet's tier, its newest backup and restore test,
 and its next ones. Restore history lists retained Restore requests with their steps and times; a data set's page lists its newest finished restores from the [records](procedure-runs.md#restore-records) its status keeps after their Restores are deleted. All times on the page are UTC.
 
-The Yoink! Ribbon Lift mark shows a cobalt magpie lifting a gold cassette by its tape on warm ivory (`#FFF5DF`).
 The activity board shows running backups, restore tests and restores with their reported phase, step and elapsed time.
 Select a run to inspect its record. From a DataSet, open its latest retained Restore, or follow a Restore back to its source DataSet. Links track resource identity and report when a linked record has left the view.
 Filter the data sets and restore history by name or namespace. Recent changes to
@@ -46,5 +45,4 @@ The browser route needs an internal ingress that signs the person in and supplie
 
 The JSON field `inventoryScope` is `registeredDataSets`. A missing tier means the enrollment has yet to report it.
 Stores without a DataSet have no entry. Scheduled test history covers the latest test
-reported on each DataSet. Earlier drill records live in the repositories. The server reads only DataSets and Restores
-and displays neither Kubernetes Events nor the contents of stored records.
+reported on each DataSet; earlier ones are in the data set's [restore records](procedure-runs.md#restore-records).

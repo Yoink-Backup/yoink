@@ -1,4 +1,4 @@
-# Yoink! enrollment qualification
+# Enrollment qualification
 
 ## Overview
 
@@ -8,7 +8,7 @@ Before rollout, an operator can preview registration decisions using their Kuber
 yoink preview-enrollment --cluster staging --context staging --policy postgres-policy.yaml
 ```
 
-The optional YAML or JSON proposal replaces a live policy of the same name for this evaluation. All other active policies still participate. The report identifies the subject, policy, tier and registration decision. It lists unserved subject kinds and distinguishes a prospective registration from a name already occupied by another DataSet. When `bindingAPIServed` is false, the preview can still inspect existing v1alpha1 registrations. Running the preview changes no resources and starts no jobs. Coverage still needs independent backup and restore evidence.
+The optional YAML or JSON proposal replaces a live policy of the same name for this evaluation. All other active policies still participate. The report identifies the subject, policy, tier and registration decision. It lists unserved subject kinds and distinguishes a prospective registration from a name already occupied by another DataSet. `bindingAPIServed` says whether the cluster serves the v1alpha2 DataSet kind. Running the preview changes no resources and starts no jobs. Coverage still needs independent backup and restore evidence.
 
 The in-cluster `enrollment --cluster <installation-name>` command reads every admin-owned v1alpha2 BackupEnrollmentPolicy and discovers matching Kubernetes instances through the metadata API. It registers eligible subjects as v1alpha2 DataSets. Supply `--once` for one reconciliation. The default interval is one minute. Install the procedure, enrollment and procedure-bound DataSet schemas first. Use a service account with list access to policies and DataSets, get access to the selected procedures and namespaces, list access to the selected subject resources, create access to DataSets in the target namespaces and update access to their status. Kubernetes authorizes list requests to subject kinds even for metadata-only reads. Restrict those permissions to the selected kinds and namespaces.
 

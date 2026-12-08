@@ -3,7 +3,7 @@
 ## Overview
 
 A hosting gives each of the platform's identities its own key and grants it only these actions on its buckets (S3
-action names; "Store backends" maps them to Azure's). No key may delete a backup or change its retention: no `DeleteObject`, `DeleteObjectVersion`,
+action names; [store backends](store-backends.md) maps them to Azure's). No key may delete a backup or change its retention: no `DeleteObject`, `DeleteObjectVersion`,
 `PutObjectRetention` or `PutBucketPolicy` on a repository, whose locks keep every object. Every identity that reads a
 repository reads stored versions too, since the objects repository's parts are read by their version ID.
 

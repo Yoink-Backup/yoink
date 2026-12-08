@@ -147,12 +147,13 @@ The `s3` driver needs Object Lock in compliance mode, `If-None-Match: *` on PUT 
 
 ## Keys of each driver
 
-Each identity's `--key-dir` holds one directory per site (see "The copier and the age reader"). The files depend on the
+Each identity's `--key-dir` holds one directory per site (see
+[stores and keys](copier-and-age-reader.md#stores-and-keys)). The files depend on the
 site's driver:
 
 | Driver | Files | What the key is |
 | --- | --- | --- |
-| `s3` | `access_key`, `secret_key` | An access key whose policy grants the actions of "Storage permissions" on the site's buckets |
+| `s3` | `access_key`, `secret_key` | An access key whose policy grants the actions of [storage permissions](storage-permissions.md) on the site's buckets |
 | `azureBlob` (`credential: identity`, the default) | `tenant_id`, `client_id` and `client_secret` or `federated_token` | An Entra ID service principal or a workload identity (its projected token, read at each use), with a role scoped to the site's containers |
 | `azureBlob` (`credential: accountKey`) | `access_key` (the account's name), `secret_key` (its key) | The storage account's key: the weaker option, see below |
 | `gcs` | `access_key` (the HMAC key's ID), `secret_key` (its secret) | An HMAC key of a service account whose IAM role is granted on the site's bucket only |

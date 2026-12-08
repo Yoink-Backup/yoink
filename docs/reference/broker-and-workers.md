@@ -6,7 +6,7 @@ In a cluster the platform's steps hold no provider key (`internal/broker`, `inte
 Job runs `yoink worker seal` in the data's namespace as the ServiceAccount `yoink-seal`, its fetch Job `yoink
 worker fetch` as `yoink-fetch`, each with a projected token of the audience `backup-broker`. The broker, the one holder
 of the cluster's writer key, checks the token with the API server (TokenReview): the namespace comes from the token, and
-only those two accounts count. It keeps a token's review, a seal's verdict on its run and a fetch's on its point for 30
+only those two accounts count, besides the coordinator's and the archive API's for the three requests that name them. It keeps a token's review, a seal's verdict on its run and a fetch's on its point for 30
 seconds (a refusal not at all), so a seal or a restore test that asks for many grants does not ask the API server for
 each. It answers:
 
@@ -19,6 +19,9 @@ each. It answers:
 | `POST /v1/written` | for a seal of its current run: whether an object it uploaded exists with the given size and SHA-256 (the backend's stored checksum, or the object read back), and its version: a create-only upload that answered 412 after an attempt whose answer was lost, which then counts as written |
 | `POST /v1/read` | for a seal its data set's newest point, whose chunks and object sets it may reuse; for a fetch the point an open `Restore` names: the manifest, a presigned GET per part and the namespace's key |
 | `POST /v1/objects` | for a fetch: a presigned GET per part of the chunks and objects the point its open `Restore` names references, in the objects repository (`--object-bucket`), by version, and the namespace's key |
+| `POST /v1/catalog` | for the coordinator's ServiceAccount only: a procedure point's frozen catalog, the declarations its restore steps run from, before anything is decrypted |
+| `POST /v1/chain` | for the coordinator's ServiceAccount only: a chained data set's links around a point, read from the manifests alone ([procedure runs](procedure-runs.md)) |
+| `POST /v1/download` | for the archive API's ServiceAccount only, on behalf of the person the API server authenticated: a range of at most 64 MiB of a point's file, or of the tar of all its files, in plaintext, once a SubjectAccessReview finds that the person may get `recoverypoints/download` of the point; every download it serves is recorded as an Event on the DataSet |
 
 The broker signs nothing for the second region. The seal encrypts each part of the point before it leaves the namespace,
 uploads it and writes the manifest last. An upload that object storage answers 408, 429 or 5xx, or whose connection is

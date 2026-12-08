@@ -80,8 +80,8 @@ const Usage = `  --offline stage-runtime --layout <dir> [--layout <fallback>] --
   A trusted --store <profile.json> names a generic S3 endpoint and reader profile in place of --bucket.
   A --bucket <region>/<bucket> is read at the region's --s3-endpoint <region>=<base URL> (add --s3-path-style for a store
   that addresses buckets by path).
-  A run that references stored objects (a bucket data set's) reads them from its region's objects repository, named
-  with --object-bucket <region>/<bucket> beside that region's --bucket.
+  A point's files (its chunks) and a bucket data set's objects lie in its region's objects repository, named with
+  --object-bucket <region>/<bucket> beside that region's --bucket.
 
   The object storage key comes from AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, else it is asked for; the escrowed key
   from --identity <file>, else it is asked for without echo. Neither is printed or written anywhere. The program uses the

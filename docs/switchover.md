@@ -96,7 +96,8 @@ yoink --offline switchover run --plan <plan>.yaml --plan <actions>.yaml --in <pr
 - **Outputs**: a plain output goes into the journal; a binding output becomes the plan binding that names it as `from`;
   a secret output stays in the program's memory only and is removed from the disk.
 - **Journal**: `switchover.json` in `--in` records every step, attempt, exit code, output and confirmation. Each step's
-  output goes to `logs/<phase>-<n>-<step>.log`.
+  output goes to `logs/<phase>-<nn>-<step>.log` (`<nn>` its place in the phase, from `01`), its action's `check` and
+  `undo` to the same name ending in `-check.log` and `-undo.log`.
 - **Resume**: run again with the same `--in`. Ctrl-C or SIGTERM stops a run as `Interrupted`, not `Failed`: the
   step it stopped in, its phase and the run say so, and a confirmation it waited for is asked again. A finished step
   never runs again. A step the program was interrupted in runs its action's `check` (exit 0: done); without one it
@@ -109,12 +110,13 @@ yoink --offline switchover run --plan <plan>.yaml --plan <actions>.yaml --in <pr
   runtime is the point's, which its ID pins). The run hands its steps the policy documents as it read them with the
   plan. The journal also pins each step's digest.
   A plan that changed only in what the run has not done is taken with `--accept-plan-change`: phases it has not
-  started, and in a started phase steps that are pending or failed, so you can fix a step that failed (a policy that
-  missed objects) and resume, or roll back, the same run. A change of a step that succeeded, was skipped, runs or was
-  interrupted is refused, and so is one of a failed action with an undo (a rollback undoes it as it ran) or a new
-  order of the steps that ran: start a new run. `switchover discard` and `switchover rollback` run none of the run's
-  steps again, so with `--accept-plan-change` they also take a change of a step that succeeded or was skipped, such
-  as a fix of an action's code that a discard step needs after an earlier step used the action: the journal records
+  started, and in a started phase steps that are pending, failed or interrupted (both may have acted in part and run
+  again), so you can fix a step that failed (a policy that missed objects) and resume, or roll back, the same run. A
+  change of a step that succeeded, was skipped or runs is refused, and so is one of a failed or interrupted action
+  with an undo in a phase the run takes (a rollback undoes it as it ran; no rollback undoes a step of `retire`,
+  `rollback` or `discard`, which therefore take a fix) or a new order of the steps that ran: start a new run.
+  `switchover discard` and `switchover rollback` run none of the run's steps again, so with `--accept-plan-change`
+  they also take a change of a step that succeeded or was skipped, such as a fix of an action's code that a discard step needs after an earlier step used the action: the journal records
   each such step with the digest of the plan it ran under (`earlierPlan`), `switchover status` names it, and `run`
   refuses the run from then on. A rollback still refuses a change of a step whose undo it would run, as it would run
   the changed undo. A run of an older program, whose journal has no step digests, takes
@@ -128,9 +130,11 @@ yoink --offline switchover run --plan <plan>.yaml --plan <actions>.yaml --in <pr
   Yoink! yet, as before its provision, is checked again before each step until it has one, and a data or backup step
   needs it. `switchover plan --bind <binding>=<dir>` checks the clusters of the bindings you give the same way.
 - **One run per cluster**: the run holds a Lease `yoink-switchover` in the namespace `--lease-namespace` (default
-  `kube-system`) of each cluster whose API binding it has, with the person's identity; a second run is refused and told
-  who holds it. The run gives the Leases back when it ends; `switchover abandon` gives back those of a run that
-  cannot go on.
+  `kube-system`; an empty one takes none) of each cluster whose API binding it has as a directory, with the person's
+  identity; a second run is refused and told who holds it. It takes the target's Lease only before the first step that
+  reaches the target, since a target a step provides may become reachable only after a step between, and the source's
+  only while the source answers. The run gives the Leases back when it ends; `switchover abandon` gives back those of a
+  run that cannot go on.
 - **Only the clusters it reaches**: each command (`run`, `rollback`, `retire`, `discard`) checks the source's platform
   only when a step it has left reaches it: a backup step, an action that runs as a Pod there (`where: source`), or a
   step that binds the source's API binding (a rollback counts the steps whose undo it runs). A `confirm` step and its
@@ -261,7 +265,8 @@ instead.
 
 When a run succeeds, is rolled back or retires its source, it writes its record, a `Switchover` named after the run's
 ID, into the target with the target's API binding, so the target's console lists it under
-[**Switchovers**](reference.md). A target without the kind gets no record; the journal stays the run's record.
+[**Switchovers**](reference/web-status-and-api.md). A target without the kind gets no record; the journal stays the
+run's record.
 
 ## Backup steps and steps in a cluster
 

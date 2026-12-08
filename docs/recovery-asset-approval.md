@@ -1,5 +1,7 @@
 # Recovery asset approvals, version 1
 
+## Overview
+
 A recovery operator can check a retained launcher, library, kernel, guest filesystem, guest executor or procedure image manifest on a disconnected notebook. Supply the expected role and platform and one or more public keys from the recovery authority for that trust zone. The asset bundle cannot designate its own trusted keys.
 
 ```sh
