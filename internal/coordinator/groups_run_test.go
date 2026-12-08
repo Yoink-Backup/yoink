@@ -19,14 +19,15 @@ import (
 )
 
 // groupedEnv is a capture of three steps of one binding: the first two run in one Pod, and the third, which reads the
-// first's stdout, in a Pod of its own.
+// first's output, in a Pod of its own.
 func groupedEnv(t *testing.T) *env {
 	e := newEnv(t)
 	actions := e.reg.catalog.Procedure.Object["spec"].(map[string]any)["actions"].(map[string]any)
 	actions["capture"] = []any{
-		map[string]any{"bind": "sourceReader", "exec": []any{"pg_dump", "--format=custom"}, "stdout": map[string]any{"artifact": "dump"}},
+		map[string]any{"bind": "sourceReader", "exec": []any{"pg_dump", "--format=custom"}, "stdout": map[string]any{"artifact": "dump"},
+			"outputs": map[string]any{"server": map[string]any{"type": "string", "file": "/work/server"}}},
 		map[string]any{"bind": "sourceReader", "exec": []any{"psql", "-c", "select 1"}, "stdout": map[string]any{"discard": true}},
-		map[string]any{"bind": "sourceReader", "exec": []any{"pg_restore", "--list"}, "stdin": map[string]any{"artifact": "dump"}, "stdout": map[string]any{"discard": true}},
+		map[string]any{"bind": "sourceReader", "exec": []any{"psql", "-c", "select 2", "--server=$(point.outputs.server)"}, "stdout": map[string]any{"discard": true}},
 	}
 	return e
 }
@@ -104,7 +105,7 @@ func TestCaptureStepsOfOneBindingShareAPod(t *testing.T) {
 	if err != nil || plan.Data[PlanKey("capture-1")] == "" || plan.Data[PlanKey("capture-2")] == "" {
 		t.Fatalf("the group's plan holds each step's document: %v", err)
 	}
-	endGroup(t, e, job.Name, map[string]core.ContainerState{"capture-1": reported(t, s.Steps[0].Digest, `"stdout":{"path":"/point/database.dump","bytes":4711,"digest":"sha256:`+strings.Repeat("f", 64)+`"}`), "capture-2": reported(t, s.Steps[1].Digest)}, false)
+	endGroup(t, e, job.Name, map[string]core.ContainerState{"capture-1": reported(t, s.Steps[0].Digest, `"stdout":{"path":"/point/database.dump","bytes":4711,"digest":"sha256:`+strings.Repeat("f", 64)+`"}`, `"outputs":{"server":"17"}`), "capture-2": reported(t, s.Steps[1].Digest)}, false)
 	for range 3 {
 		if err := e.reconcile(); err != nil {
 			t.Fatal(err)

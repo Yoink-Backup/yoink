@@ -640,32 +640,27 @@ procedureCatalog:
         stateReader: {from: subjectRef, grantRef: gitlab-api-token, configRef: gitlab-api-token}
       artifacts:
         states: {path: /point/states.tar}
-        loadScript: {path: /point/load.sql}
-        verifyScript: {path: /point/verify.sql}
       parameters:
         # tofu_states.py capture's source: GitLab's address, the project and optionally an expression of the state names
         # another data set keeps (--exclude)
         source: [--url, https://gitlab.example.com, --project, group/project]
       actions:
-        # the archive of the states, then the psql scripts of its restore, made from the archive at capture, so a
-        # restore runs nothing but psql
+        # the archive of the states; the restore and the verify make their psql scripts from it, each in /work
         capture:
           - bind: stateReader
             exec: [python3, /procedure/tofu_states.py, capture, '$(parameters.source[*])']
             stdout: {artifact: states}
-          - exec: [python3, /procedure/tofu_states.py, load-sql, --scratch, /work]
-            stdin: {artifact: states}
-            stdout: {artifact: loadScript}
-          - exec: [python3, /procedure/tofu_states.py, verify-sql]
-            stdin: {artifact: states}
-            stdout: {artifact: verifyScript}
         restore:
+          - stdin: {artifact: states}
+            exec: [python3, /procedure/tofu_states.py, load-sql, --scratch, /work]
+            stdout: {file: /work/load.sql}
           - bind: targetWriter
             runtimeRef: {kind: ClusterBackupRuntime, name: postgres-17}
-            stdin: {artifact: loadScript}
-            exec: [psql, --no-password, --quiet, --set=ON_ERROR_STOP=1, '--dbname=$(target.database)', --file=-]
+            exec: [psql, --no-password, --quiet, --set=ON_ERROR_STOP=1, '--dbname=$(target.database)', --file=/work/load.sql]
         verify:
+          - stdin: {artifact: states}
+            exec: [python3, /procedure/tofu_states.py, verify-sql]
+            stdout: {file: /work/verify.sql}
           - bind: targetReader
             runtimeRef: {kind: ClusterBackupRuntime, name: postgres-17}
-            stdin: {artifact: verifyScript}
-            exec: [psql, --no-password, --quiet, --set=ON_ERROR_STOP=1, '--dbname=$(target.database)', --file=-]
+            exec: [psql, --no-password, --quiet, --set=ON_ERROR_STOP=1, '--dbname=$(target.database)', --file=/work/verify.sql]

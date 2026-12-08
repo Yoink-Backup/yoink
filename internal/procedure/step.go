@@ -72,7 +72,10 @@ type Step struct {
 	Env                 map[string]string
 	InheritEnv          []string
 	Stdin               *Input
-	Stdout              string
+	// StdinPartial lets the program end before it has read all of Stdin, as a tool that reads an archive's table of
+	// contents does.
+	StdinPartial bool
+	Stdout       string
 	// StdoutFile is a file of /work the program's standard output becomes, for the steps after it in its run; it appears
 	// whole only after the program succeeded.
 	StdoutFile string
@@ -157,6 +160,9 @@ func (s Step) validate() (time.Duration, error) {
 		if strings.ContainsRune(arg, 0) {
 			return 0, errors.New("invalid command argument")
 		}
+	}
+	if s.StdinPartial && s.Stdin == nil {
+		return 0, errors.New("only a step that reads stdin reads it partly")
 	}
 	if s.Stdin != nil && (!pointPath.MatchString(s.Stdin.Path) || s.Stdin.Bytes < 0 || !digestPattern.MatchString(s.Stdin.Digest)) {
 		return 0, errors.New("stdin requires a point file, length and SHA-256")
@@ -430,6 +436,8 @@ func execute(ctx context.Context, s Step, pin, point, work, attempt string) erro
 		switch {
 		case err != nil:
 			return err
+		case count != s.Stdin.Bytes && s.StdinPartial:
+			// a partial reader read what it needed of an input checked whole before it started
 		case count != s.Stdin.Bytes:
 			// the input matched its record before the program started: a program that exits without reading it all
 			// failed itself

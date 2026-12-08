@@ -14,7 +14,7 @@ import (
 // stepTraits are what decides whether a procedure step may share its Pod with the step before it: the Pod's security
 // context (the binding whose credentials it mounts, the account it runs as and the network its namespace's policies give
 // that account), whether it runs alone (a recover step), and what it consumes and produces that
-// a later step's frozen document pins (an artifact's evidence, a capture output's value).
+// a later step's frozen document pins (a capture output's value).
 type stepTraits struct {
 	Bind, Account, Network string
 	Alone                  bool
@@ -83,21 +83,15 @@ func networkClass(phase string) string {
 var outputReference = regexp.MustCompile(`\$\(point\.outputs\.([A-Za-z][A-Za-z0-9_-]*)\)`)
 
 // actionTraits are the traits of a phase's actions as the procedure declares them, each run as account. Only a capture
-// step consumes what a step of its own run produces: its stdin is an earlier step's stdout artifact, or its command
-// names an earlier step's output. Every other phase's stdin is a file of the point, whose evidence the point holds.
+// step consumes what a step of its own run produces: its command names an earlier step's output. It reads no artifact;
+// every other phase's stdin is an artifact of the point, whose evidence the point holds.
 func actionTraits(phase string, actions []json.RawMessage, account string) ([]stepTraits, error) {
 	out := make([]stepTraits, 0, len(actions))
 	for i, raw := range actions {
 		var a struct {
-			Bind  string            `json:"bind"`
-			Exec  []string          `json:"exec"`
-			Env   map[string]string `json:"env"`
-			Stdin *struct {
-				Artifact string `json:"artifact"`
-			} `json:"stdin"`
-			Stdout *struct {
-				Artifact string `json:"artifact"`
-			} `json:"stdout"`
+			Bind    string                     `json:"bind"`
+			Exec    []string                   `json:"exec"`
+			Env     map[string]string          `json:"env"`
 			Outputs map[string]json.RawMessage `json:"outputs"`
 		}
 		if err := json.Unmarshal(raw, &a); err != nil {
@@ -106,14 +100,8 @@ func actionTraits(phase string, actions []json.RawMessage, account string) ([]st
 		// a recover step runs alone, so the coordinator checks the stopped workloads again before each one writes
 		t := stepTraits{Bind: a.Bind, Account: account, Network: networkClass(phase), Alone: phase == "recover"}
 		if phase == "capture" {
-			if a.Stdout != nil && a.Stdout.Artifact != "" {
-				t.Produces = append(t.Produces, "artifact:"+a.Stdout.Artifact)
-			}
 			for _, name := range slices.Sorted(maps.Keys(a.Outputs)) {
 				t.Produces = append(t.Produces, "output:"+name)
-			}
-			if a.Stdin != nil && a.Stdin.Artifact != "" {
-				t.Consumes = append(t.Consumes, "artifact:"+a.Stdin.Artifact)
 			}
 			values := slices.Clone(a.Exec)
 			for _, k := range slices.Sorted(maps.Keys(a.Env)) {

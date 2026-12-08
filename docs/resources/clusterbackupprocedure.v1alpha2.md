@@ -58,9 +58,7 @@ The procedure: the kinds of subject it backs up, its runtime and target profile,
 | `spec.actions.capture[].runtimeRef.kind` | string | BackupRuntime, a runtime of the DataSet's namespace, or ClusterBackupRuntime. Required. One of `BackupRuntime`, `ClusterBackupRuntime`. |
 | `spec.actions.capture[].runtimeRef.name` | string | The runtime's name. Required. |
 | `spec.actions.capture[].seedFromImage` | list of string | Writable directories that start as a copy of what the step's own image holds there instead of empty (the configuration directory a tool renders into beside the files it ships, say), each one of writablePaths: before the step starts, the platform's program copies that directory of the step's image, files with their modes, directories and symbolic links, into the empty directory the step then mounts in its place. |
-| `spec.actions.capture[].stdin` | object | The file artifact of the point the step reads as its standard input. |
-| `spec.actions.capture[].stdin.artifact` | string | The name of the artifact (spec.artifacts) whose file the step reads; the runner checks its length and SHA-256 against the point's records while it feeds it. Required. |
-| `spec.actions.capture[].stdout` | object | Where the step's standard output goes: a file artifact of the point, a file of /work, or discard. |
+| `spec.actions.capture[].stdout` | object | Where the step's standard output goes: a file artifact of the point, a file of /work, or discard. A capture step reads no artifact: the restore, verify and into steps do. |
 | `spec.actions.capture[].stdout.artifact` | string | The file artifact of the point the output becomes. |
 | `spec.actions.capture[].stdout.discard` | boolean | Throws the standard output away. One of `true`. |
 | `spec.actions.capture[].stdout.file` | string | A file of /work the standard output becomes, which the later steps of the run read, such as a listing another image compares: it appears whole only after the program succeeded, and never replaces an existing file. |
@@ -120,6 +118,7 @@ The procedure: the kinds of subject it backs up, its runtime and target profile,
 | `spec.actions.extra.*[].seedFromImage` | list of string | Writable directories that start as a copy of what the step's own image holds there instead of empty (the configuration directory a tool renders into beside the files it ships, say), each one of writablePaths: before the step starts, the platform's program copies that directory of the step's image, files with their modes, directories and symbolic links, into the empty directory the step then mounts in its place. |
 | `spec.actions.extra.*[].stdin` | object | The file artifact of the point the step reads as its standard input. |
 | `spec.actions.extra.*[].stdin.artifact` | string | The name of the artifact (spec.artifacts) whose file the step reads; the runner checks its length and SHA-256 against the point's records while it feeds it. Required. |
+| `spec.actions.extra.*[].stdin.partial` | boolean | The step may end before it has read the whole artifact, as a tool that reads an archive's table of contents does. Without it, a step that exits without reading all of its input fails. |
 | `spec.actions.extra.*[].stdout` | object | Where the step's standard output goes: a file artifact of the point, a file of /work, or discard. |
 | `spec.actions.extra.*[].stdout.artifact` | string | The file artifact of the point the output becomes. |
 | `spec.actions.extra.*[].stdout.discard` | boolean | Throws the standard output away. One of `true`. |
@@ -164,6 +163,7 @@ The procedure: the kinds of subject it backs up, its runtime and target profile,
 | `spec.actions.into[].seedFromImage` | list of string | Writable directories that start as a copy of what the step's own image holds there instead of empty (the configuration directory a tool renders into beside the files it ships, say), each one of writablePaths: before the step starts, the platform's program copies that directory of the step's image, files with their modes, directories and symbolic links, into the empty directory the step then mounts in its place. |
 | `spec.actions.into[].stdin` | object | The file artifact of the point the step reads as its standard input. |
 | `spec.actions.into[].stdin.artifact` | string | The name of the artifact (spec.artifacts) whose file the step reads; the runner checks its length and SHA-256 against the point's records while it feeds it. Required. |
+| `spec.actions.into[].stdin.partial` | boolean | The step may end before it has read the whole artifact, as a tool that reads an archive's table of contents does. Without it, a step that exits without reading all of its input fails. |
 | `spec.actions.into[].stdout` | object | Where the step's standard output goes: a file artifact of the point, a file of /work, or discard. |
 | `spec.actions.into[].stdout.artifact` | string | The file artifact of the point the output becomes. |
 | `spec.actions.into[].stdout.discard` | boolean | Throws the standard output away. One of `true`. |
@@ -246,6 +246,7 @@ The procedure: the kinds of subject it backs up, its runtime and target profile,
 | `spec.actions.recover[].seedFromImage` | list of string | Writable directories that start as a copy of what the step's own image holds there instead of empty (the configuration directory a tool renders into beside the files it ships, say), each one of writablePaths: before the step starts, the platform's program copies that directory of the step's image, files with their modes, directories and symbolic links, into the empty directory the step then mounts in its place. |
 | `spec.actions.recover[].stdin` | object | The file artifact of the point the step reads as its standard input. |
 | `spec.actions.recover[].stdin.artifact` | string | The name of the artifact (spec.artifacts) whose file the step reads; the runner checks its length and SHA-256 against the point's records while it feeds it. Required. |
+| `spec.actions.recover[].stdin.partial` | boolean | The step may end before it has read the whole artifact, as a tool that reads an archive's table of contents does. Without it, a step that exits without reading all of its input fails. |
 | `spec.actions.recover[].stdout` | object | Where the step's standard output goes: a file artifact of the point, a file of /work, or discard. |
 | `spec.actions.recover[].stdout.artifact` | string | The file artifact of the point the output becomes. |
 | `spec.actions.recover[].stdout.discard` | boolean | Throws the standard output away. One of `true`. |
@@ -305,6 +306,7 @@ The procedure: the kinds of subject it backs up, its runtime and target profile,
 | `spec.actions.restore[].seedFromImage` | list of string | Writable directories that start as a copy of what the step's own image holds there instead of empty (the configuration directory a tool renders into beside the files it ships, say), each one of writablePaths: before the step starts, the platform's program copies that directory of the step's image, files with their modes, directories and symbolic links, into the empty directory the step then mounts in its place. |
 | `spec.actions.restore[].stdin` | object | The file artifact of the point the step reads as its standard input. |
 | `spec.actions.restore[].stdin.artifact` | string | The name of the artifact (spec.artifacts) whose file the step reads; the runner checks its length and SHA-256 against the point's records while it feeds it. Required. |
+| `spec.actions.restore[].stdin.partial` | boolean | The step may end before it has read the whole artifact, as a tool that reads an archive's table of contents does. Without it, a step that exits without reading all of its input fails. |
 | `spec.actions.restore[].stdout` | object | Where the step's standard output goes: a file artifact of the point, a file of /work, or discard. |
 | `spec.actions.restore[].stdout.artifact` | string | The file artifact of the point the output becomes. |
 | `spec.actions.restore[].stdout.discard` | boolean | Throws the standard output away. One of `true`. |
@@ -334,6 +336,7 @@ The procedure: the kinds of subject it backs up, its runtime and target profile,
 | `spec.actions.verify[].seedFromImage` | list of string | Writable directories that start as a copy of what the step's own image holds there instead of empty (the configuration directory a tool renders into beside the files it ships, say), each one of writablePaths: before the step starts, the platform's program copies that directory of the step's image, files with their modes, directories and symbolic links, into the empty directory the step then mounts in its place. |
 | `spec.actions.verify[].stdin` | object | The file artifact of the point the step reads as its standard input. |
 | `spec.actions.verify[].stdin.artifact` | string | The name of the artifact (spec.artifacts) whose file the step reads; the runner checks its length and SHA-256 against the point's records while it feeds it. Required. |
+| `spec.actions.verify[].stdin.partial` | boolean | The step may end before it has read the whole artifact, as a tool that reads an archive's table of contents does. Without it, a step that exits without reading all of its input fails. |
 | `spec.actions.verify[].stdout` | object | Where the step's standard output goes: a file artifact of the point, a file of /work, or discard. |
 | `spec.actions.verify[].stdout.artifact` | string | The file artifact of the point the output becomes. |
 | `spec.actions.verify[].stdout.discard` | boolean | Throws the standard output away. One of `true`. |

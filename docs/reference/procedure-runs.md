@@ -96,7 +96,7 @@ binding, account and network) run in one Job:
 | --- | --- |
 | Binds nothing | With the steps around it, whatever they bind. It mounts none of the binding's credentials |
 | Has another binding, account or network than the step before | In a new Pod |
-| Reads what a step of its group produces (a capture step's stdin from an earlier step's stdout, or an earlier step's output) | In a new Pod: its document is frozen before the group starts |
+| Reads what a step of its group produces (an earlier capture step's output) | In a new Pod: its document is frozen before the group starts |
 | The seal, the fetch, the target | Always in Pods of their own |
 
 Only the steps that bind receive the binding's credentials, and the dispatcher refuses any credential in another

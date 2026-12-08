@@ -4562,11 +4562,6 @@ func (in *ProcedureStep) DeepCopyInto(out *ProcedureStep) {
 		*out = new(ProcedureStepRuntimeRef)
 		**out = **in
 	}
-	if in.Stdin != nil {
-		in, out := &in.Stdin, &out.Stdin
-		*out = new(ProcedureStepStdin)
-		**out = **in
-	}
 	if in.Stdout != nil {
 		in, out := &in.Stdout, &out.Stdout
 		*out = new(ProcedureStepStdout)

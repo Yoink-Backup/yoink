@@ -23,14 +23,16 @@ empty PostgreSQL server that runs isolated beside the Restore, and checks every 
 | Phase | Step | Runs in | What it does |
 | --- | --- | --- | --- |
 | capture | `tofu_states.py capture` | The upstream Python image | Writes the archive of the states with the binding's `GITLAB_TOKEN` |
-| | `tofu_states.py load-sql`, `verify-sql` | The upstream Python image | Check the archive against its index and write the psql scripts of the restore |
-| restore | `psql` | `postgres-17` | Runs the load script in the empty target |
-| verify | `psql` | `postgres-17` | Runs the verify script, which fails unless the target holds exactly the point's states, each with its SHA-256 |
+| restore | `tofu_states.py load-sql` | The upstream Python image | Checks the archive against its index and writes the load script to `/work/load.sql` |
+| | `psql` | `postgres-17` | Runs the load script in the empty target |
+| verify | `tofu_states.py verify-sql` | The upstream Python image | Writes the verify script to `/work/verify.sql` |
+| | `psql` | `postgres-17` | Runs the verify script, which fails unless the target holds exactly the point's states, each with its SHA-256 |
 
-The scripts are made from the archive at capture, so that a restore runs nothing but `psql`.
+The restore and the verify make their scripts from the archive, which they read on their standard input: a capture
+step reads no artifact.
 
-- Generating the load script uses temporary space in `/work` equal to the combined state payloads. The step removes
-  that file when it finishes.
+- Generating the load script uses temporary space in `/work` equal to the combined state payloads, and the load script
+  holds them once more. OpenTofu states are text documents of kilobytes to a few megabytes, so this stays small.
 - Verification reads the states one at a time and keeps their checksums in memory.
 
 !!! note
@@ -61,8 +63,6 @@ procedureCatalog:
         stateReader: {from: subjectRef, grantRef: gitlab-api-token, configRef: gitlab-api-token}
       artifacts:
         states: {path: /point/states.tar}
-        loadScript: {path: /point/load.sql}
-        verifyScript: {path: /point/verify.sql}
       parameters:
         source: [--url, https://gitlab.example.com, --project, group/project]
       actions:
@@ -70,25 +70,19 @@ procedureCatalog:
           - bind: stateReader
             exec: [python3, /procedure/tofu_states.py, capture, '$(parameters.source[*])']
             stdout: {artifact: states}
-          - exec: [python3, /procedure/tofu_states.py, load-sql, --scratch, /work]
-            stdin: {artifact: states}
-            stdout: {artifact: loadScript}
-          - exec: [python3, /procedure/tofu_states.py, verify-sql]
-            stdin: {artifact: states}
-            stdout: {artifact: verifyScript}
 ```
 
 The recipe file declares these entries of `procedureCatalog`:
 
 | Entry | Kind | What it declares |
 | --- | --- | --- |
-| `opentofu-states` | [ClusterBackupRuntime](../../docs/resources/clusterbackupruntime.v1alpha2.md) | The Python image by digest with `tofu_states.py` at `/procedure`, in which the capture steps run |
+| `opentofu-states` | [ClusterBackupRuntime](../../docs/resources/clusterbackupruntime.v1alpha2.md) | The Python image by digest with `tofu_states.py` at `/procedure`, in which the capture step and the scripts' steps run |
 | `gitlab-api-token` | [ClusterBackupGrant](../../docs/resources/clusterbackupgrant.v1alpha2.md) | The key `token` of the Secret `<subject>-gitlab-token`: a project token with the scope `read_api`, which lists and reads the states and changes nothing |
 | `gitlab-api-token` | [ClusterBindingFormat](../../docs/resources/clusterbindingformat.v1alpha2.md) | Hands that key to the capture as `GITLAB_TOKEN` |
 | `opentofu-states-v1` | [ClusterBackupProcedure](../../docs/resources/clusterbackupprocedure.v1alpha2.md) | The procedure above. Its parameter `source` holds `capture`'s arguments: `--url`, `--project` and optionally `--exclude` |
 
-The restore and verify steps name the runtime `postgres-17` and bind `targetWriter` and `targetReader` of the target
-profile `empty-compatible-postgres`, both from the recipe `postgres`.
+The restore and verify steps that run `psql` name the runtime `postgres-17` and bind `targetWriter` and `targetReader`
+of the target profile `empty-compatible-postgres`, both from the recipe `postgres`.
 
 ## Adapt it to your hosting
 

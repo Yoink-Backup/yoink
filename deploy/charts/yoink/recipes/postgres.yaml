@@ -783,8 +783,7 @@ procedureCatalog:
         dump: {path: /point/database.dump}
         databaseMetadata: {path: /point/database.json}
       actions:
-        # the database's metadata and a custom-format archive at one exported snapshot (capture.sql), then a check that
-        # the archive reads
+        # the database's metadata and a custom-format archive at one exported snapshot (capture.sql)
         capture:
           - bind: sourceReader
             exec: &psqlFile [psql, --no-psqlrc, --no-password, --quiet, --tuples-only, --no-align, --set=ON_ERROR_STOP=1, --file=/procedure/capture.sql]
@@ -792,7 +791,6 @@ procedureCatalog:
             resources: &stepSize
               requests: {cpu: 100m, memory: 128Mi}
               limits: {cpu: 500m, memory: 512Mi}
-          - &listDump {exec: [pg_restore, --list, /point/database.dump], stdout: {discard: true}, resources: *stepSize}
         # what the empty target offers (here.sql), the script that creates the source's roles, the database's owner
         # and privileges and its extensions there (bootstrap.py), that script, then the archive
         restore:
@@ -819,12 +817,15 @@ procedureCatalog:
             exec: [pg_dump, --no-password, '--dbname=$(target.database)', --format=custom, --compress=0]
             stdout: {discard: true}
             resources: *stepSize
+          # the archive's table of contents is all these two read of it
           - &pointList
-            exec: [pg_restore, --schema-only, --list, /point/database.dump]
+            stdin: {artifact: dump, partial: true}
+            exec: [pg_restore, --schema-only, --list]
             stdout: {file: /work/point.list}
             resources: *stepSize
           - &pointSchema
-            exec: [pg_restore, --schema-only, --file=/work/point.sql, /point/database.dump]
+            stdin: {artifact: dump, partial: true}
+            exec: [pg_restore, --schema-only, --file=/work/point.sql]
             resources: *stepSize
           - &targetSchemaArchive
             bind: targetReader
@@ -858,7 +859,8 @@ procedureCatalog:
             exec: [pg_restore, --no-password, --exit-on-error, --single-transaction, --no-owner, --no-acl, --dbname=application_name=yoink-into]
             resources: *stepSize
           - *pointList
-          - exec: [pg_restore, --data-only, --file=/work/point-data.sql, /point/database.dump]
+          - stdin: {artifact: dump}
+            exec: [pg_restore, --data-only, --file=/work/point-data.sql]
             resources: *stepSize
           - bind: targetOwner
             exec: [pg_dump, --no-password, --schema-only, --format=custom, --file=/work/target.dump]
@@ -905,7 +907,6 @@ procedureCatalog:
             exec: [pg_dump, --no-password, --format=custom, --compress=0]
             stdout: {artifact: dump}
             resources: *stepSize
-          - *listDump
         restore:
           - bind: targetWriter
             exec: [psql, --no-psqlrc, --no-password, --quiet, --set=ON_ERROR_STOP=1, '--dbname=$(target.database)', --file=/procedure/empty.sql]

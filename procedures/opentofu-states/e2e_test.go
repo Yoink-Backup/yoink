@@ -88,7 +88,7 @@ func TestAnOpenTofuStatesPointReplaysIntoItsRecoveryService(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(captured.Evidence) != 3 {
+	if len(captured.Evidence) != 1 {
 		t.Fatalf("captured %+v", captured.Evidence)
 	}
 	rp := replaytest.NewRepo(t)
@@ -110,7 +110,7 @@ func TestAnOpenTofuStatesPointReplaysIntoItsRecoveryService(t *testing.T) {
 		"--engine", filepath.Base(l.Engine.Program), "--bundle", bundle)
 	t.Log(out)
 	report := replaytest.ReadReport(t, out)
-	if code != 0 || report.Outcome != replay.Succeeded || report.Target != "services" || replaytest.Phases(report)["restore"] != 1 || replaytest.Phases(report)["verify"] != 1 {
+	if code != 0 || report.Outcome != replay.Succeeded || report.Target != "services" || replaytest.Phases(report)["restore"] != 2 || replaytest.Phases(report)["verify"] != 2 {
 		t.Fatalf("replay: exit %d, %+v", code, report)
 	}
 	if !strings.Contains(out, "image "+rt.Image.Digest+" from the recovery bundle 1, verified") {

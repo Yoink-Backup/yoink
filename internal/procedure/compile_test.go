@@ -93,3 +93,25 @@ func TestAnActionsStdoutMayNameAWorkFile(t *testing.T) {
 		}
 	}
 }
+
+// A restore, verify or into step reads an artifact on its standard input, partly when it declares so; a capture step
+// reads none, since the artifacts are what the capture writes.
+func TestARestoreStepReadsAnArtifactAndACaptureStepNone(t *testing.T) {
+	ds := json.RawMessage(`{"apiVersion":"backup.yoink-backup.org/v1alpha2","kind":"DataSet","metadata":{"name":"db","namespace":"app","uid":"ds-1","generation":1},"spec":{"subjectRef":{"apiVersion":"apps/v1","kind":"StatefulSet","name":"server"},"procedureRef":{"kind":"BackupProcedure","name":"native"}}}`)
+	withStdin := func(phase, stdin string) launch {
+		proc := json.RawMessage(`{"apiVersion":"backup.yoink-backup.org/v1alpha2","kind":"BackupProcedure","metadata":{"name":"native","namespace":"app","uid":"proc-1","generation":1},"spec":{"subjectTypes":[{"apiVersion":"apps/v1","kind":"StatefulSet"}],"runtimeRef":{"kind":"BackupRuntime","name":"tools"},"artifacts":{"dump":{"path":"/point/dump"}},"actions":{"` + phase + `":[{"exec":["tool"],"stdin":` + stdin + `}]}}}`)
+		bytes := int64(4)
+		return launch{Version: 1, RunID: "r", Phase: phase, Index: 1, Timeout: "5s", DataSet: ds, Procedure: proc, Runtime: runtimeSelection{Kind: "BackupRuntime", Name: "tools", Digest: digest([]byte("image"))},
+			Inputs: map[string]fileEvidence{"dump": {Bytes: &bytes, Digest: digest([]byte("dump"))}}}
+	}
+	step, err := withStdin("verify", `{"artifact":"dump","partial":true}`).compile()
+	if err != nil || step.Stdin == nil || step.Stdin.Path != "/point/dump" || !step.StdinPartial {
+		t.Fatalf("%+v %v", step, err)
+	}
+	if step, err = withStdin("restore", `{"artifact":"dump"}`).compile(); err != nil || step.StdinPartial {
+		t.Fatalf("%+v %v", step, err)
+	}
+	if _, err := withStdin("capture", `{"artifact":"dump"}`).compile(); err == nil {
+		t.Fatal("a capture step read an artifact")
+	}
+}

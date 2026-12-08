@@ -211,6 +211,28 @@ func TestAProgramThatLeavesItsInputUnreadFailedItself(t *testing.T) {
 	}
 }
 
+// A step whose stdin is partial may end before it read all of its input, as a tool that reads an archive's table of
+// contents does: the input was checked whole before it started.
+func TestAPartialReaderMayLeaveItsInputUnread(t *testing.T) {
+	exe, _ := os.Executable()
+	point := t.TempDir()
+	input := []byte(strings.Repeat("x", 4<<20))
+	if err := os.WriteFile(filepath.Join(point, "dump"), input, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := Step{RunID: "run", Index: 1, DataSetGeneration: 1, ProcedureGeneration: 1, Version: 1, DataSetUID: "data", ProcedureUID: "proc",
+		RuntimeDigest: digest([]byte("rt")), Phase: "verify", Timeout: "5s", Env: map[string]string{"YOINK_FIXTURE": "yes"},
+		Argv:  []string{exe, "-test.run=^TestFixtureTool$", "--", "output", "ignores its input"},
+		Stdin: &Input{Path: "/point/dump", Bytes: int64(len(input)), Digest: digest(input)}, StdinPartial: true}
+	if err := runStep(t.Context(), s, digest([]byte("fixture")), point, t.TempDir(), t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	s.Stdin = nil
+	if err := runStep(t.Context(), s, digest([]byte("fixture")), point, t.TempDir(), t.TempDir()); err == nil {
+		t.Fatal("a partial stdin without stdin ran")
+	}
+}
+
 // A failed program's standard error decides its class where its procedure declared the line; any other failure of the
 // program is ToolFailed.
 func TestAProgramsDeclaredMessageClassesItsFailure(t *testing.T) {
