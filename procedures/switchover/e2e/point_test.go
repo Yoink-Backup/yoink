@@ -19,10 +19,14 @@ import (
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/store"
+	"github.com/Yoink-Backup/yoink/procedures/internal/recipe"
 )
 
-// clusterStateManifests are the cluster-state procedure's declarations, whose points the switchover restores.
-const clusterStateManifests = "../../../procedures/cluster-state/manifests.yaml"
+// clusterStateManifests writes the declarations of the recipe cluster-state, whose points the switchover restores, with
+// the binding format it signs in with, and returns their file.
+func (l *lab) clusterStateManifests() string {
+	return recipe.Manifests(l.t, l.dir, "kubernetes-api", "cluster-state")
+}
 
 // clusterStateDataSet is the source's cluster-state data set, in the platform's namespace yoink.
 var clusterStateDataSet = repository.DataSet{Cluster: "source", Namespace: "yoink", Name: "cluster-state"}
@@ -54,14 +58,15 @@ func (l *lab) newRepo(o *objectStore) *repo {
 func (rp *repo) capture(c *cluster, run string) {
 	t := rp.l.t
 	t.Helper()
-	objs := replaytest.PlatformDeclarations(t, clusterStateManifests, clusterStateDataSet.Namespace)
+	manifests := rp.l.clusterStateManifests()
+	objs := replaytest.PlatformDeclarations(t, manifests, clusterStateDataSet.Namespace)
 	catalog := replaytest.Catalog(t, objs, clusterStateDataSet.Cluster, clusterStateDataSet.Namespace, clusterStateDataSet.Name, "cluster-state-v1",
 		func(p *unstructured.Unstructured) {
 			if err := unstructured.SetNestedStringSlice(p.Object, []string{"--server", c.Server}, "spec", "parameters", "server"); err != nil {
 				t.Fatal(err)
 			}
 		})
-	raw, err := os.ReadFile(clusterStateManifests)
+	raw, err := os.ReadFile(manifests)
 	if err != nil {
 		t.Fatal(err)
 	}

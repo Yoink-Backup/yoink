@@ -1,0 +1,49 @@
+# The subject and the DataSet of the recipe cluster-state (README.md), which the chart's recipe does not create: the
+# account whose token the capture reads the cluster with, its read-only access to every object, and the DataSet that
+# backs the cluster up with the procedure cluster-state-v1. Apply them in a namespace of the platform's (<namespace>
+# below) and list the account in the chart's coordinator.apiServerTokenAccounts, so that the coordinator may request
+# its token:
+#
+#   kubectl apply -n <namespace> -f procedures/cluster-state/subject.yaml
+#   helm upgrade yoink oci://ghcr.io/yoink-backup/charts/yoink --reuse-values \
+#     --set 'coordinator.apiServerTokenAccounts={cluster-state-reader}'
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cluster-state-reader
+  annotations:
+    # the account consents to the platform's grant, which alone may request a token of it for the API server
+    yoink-backup.org/api-server-token: cluster-state-reader
+automountServiceAccountToken: false
+---
+# reads every object, Secrets included, and changes nothing
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: yoink-cluster-state-reader
+rules:
+  - apiGroups: ["*"]
+    resources: ["*"]
+    verbs: [get, list]
+  - nonResourceURLs: [/version, /api, /api/*, /apis, /apis/*]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: yoink-cluster-state-reader
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: yoink-cluster-state-reader}
+subjects:
+  # replace <namespace> with the DataSet's namespace
+  - {kind: ServiceAccount, name: cluster-state-reader, namespace: <namespace>}
+---
+# The DataSet: its subject is the reader account. Its tier, like every DataSet's, comes from the annotation
+# yoink-backup.org/tier on it or on its namespace, else the cluster's default tier.
+apiVersion: backup.yoink-backup.org/v1alpha2
+kind: DataSet
+metadata:
+  name: cluster-state
+spec:
+  subjectRef: {apiVersion: v1, kind: ServiceAccount, name: cluster-state-reader}
+  procedureRef: {kind: ClusterBackupProcedure, name: cluster-state-v1}

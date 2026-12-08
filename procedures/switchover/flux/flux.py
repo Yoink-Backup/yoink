@@ -1,4 +1,4 @@
-"""The switchover actions of procedures/switchover/flux (manifests.yaml), which read Flux's Kustomizations and their sources
+"""The switchover actions of procedures/switchover/flux (its recipe), which read Flux's Kustomizations and their sources
 through the Kubernetes API of the cluster Flux runs in, signed in to with a binding of the format kubernetes-api
 (--credentials <directory>). A selection is the Kustomizations --name names, or those --selector matches, in
 --namespace (all of the namespace when neither is given).

@@ -133,7 +133,7 @@ type digested struct {
 // digestOf is the SHA-256 of what a run executes: of the whole plan when steps is nil, else of those steps (a
 // phase's), each with the actions the steps name (an action step's own, a removesTarget step's goneWhen), their
 // runtimes (image and inline files) and binding formats, the formats of the plan bindings they bind, and the policy
-// documents' content when a step is a procedure step of the plan's cluster-state data set, which receives them. An
+// documents' content when a step is a procedure step of the plan's objects' data set, which receives them. An
 // action, runtime or format no step names is not part of it.
 func (b *Bundle) digestOf(steps []v1alpha2.SwitchoverPlanStep) string {
 	d := digested{
@@ -163,7 +163,7 @@ func (b *Bundle) digestOf(steps []v1alpha2.SwitchoverPlanStep) string {
 		for _, planName := range s.Bind {
 			b.addFormat(&d, formatOf[planName])
 		}
-		if s.Type == "procedure" && spec.Source.ClusterState != nil && s.DataSet == spec.Source.ClusterState.DataSet {
+		if s.Type == "procedure" && spec.Objects != nil && s.DataSet == spec.Objects.DataSet {
 			d.Policies = b.policies
 		}
 		if s.Type == "action" {
@@ -297,11 +297,10 @@ func PhaseSteps(p *v1alpha2.SwitchoverPlan, phase string) []v1alpha2.SwitchoverP
 // PolicyMount is where a procedure step sees the work directory that PolicyArgs writes the plan's documents into.
 const PolicyMount = "/work"
 
-// PolicyArgs are the procedure's policy arguments for the plan's object restore, one --policy <path> per document in
-// the plan's order, which is the order the procedure merges them in (the first matching rule decides): a path inside
+// PolicyArgs are the values of the parameter that receives the plan's policy documents (spec.objects.parameters.
+// policy), one path per document in the plan's order, which is the order the procedure merges them in: a path inside
 // the runtime as it is, and a file beside the plan (as Load read it, which the digest covers) or an inline document
-// written to work/policies/<n>.json, which the step sees below PolicyMount. Every document is a file, since every cluster_state.py merges its --policy files in the
-// order given, and an older one merges them before any --policy-json.
+// written to work/policies/<n>.json, which the step sees below PolicyMount.
 func (b *Bundle) PolicyArgs(work string) ([]string, error) {
 	if b.policyErr != nil {
 		return nil, b.policyErr
@@ -309,7 +308,7 @@ func (b *Bundle) PolicyArgs(work string) ([]string, error) {
 	var out []string
 	for i, doc := range b.policies {
 		if doc.Runtime != "" {
-			out = append(out, "--policy", doc.Runtime)
+			out = append(out, doc.Runtime)
 			continue
 		}
 		dir := filepath.Join(work, "policies")
@@ -320,7 +319,7 @@ func (b *Bundle) PolicyArgs(work string) ([]string, error) {
 		if err := os.WriteFile(filepath.Join(dir, name), doc.Document, 0o644); err != nil {
 			return nil, err
 		}
-		out = append(out, "--policy", PolicyMount+"/policies/"+name)
+		out = append(out, PolicyMount+"/policies/"+name)
 	}
 	return out, nil
 }

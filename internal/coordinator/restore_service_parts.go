@@ -129,12 +129,16 @@ func checkCertificates(svc ServiceSpec) error {
 	return nil
 }
 
-// CheckServiceParts refuses what only a RecoveryService of the namespace may declare (arguments, files, further
-// containers, certificates) on a service of another kind, more than 4 further containers, and certificates whose
-// names are no distinct credential names.
+// CheckServiceParts refuses, on a service of another kind than a RecoveryService of the namespace, the files of a
+// ConfigMap, a Secret or the prepared secrets, which belong to one namespace; more than 4 further containers; and
+// certificates whose names are no distinct credential names.
 func CheckServiceParts(kind string, svc ServiceSpec) error {
-	if kind != "RecoveryService" && (len(svc.Args) > 0 || len(svc.Files) > 0 || len(svc.Containers) > 0 || len(svc.Certificates) > 0) {
-		return fmt.Errorf("the %s declares arguments, files, further containers or certificates, which only a RecoveryService of the namespace may", kind)
+	if kind != "RecoveryService" {
+		for _, f := range svc.Files {
+			if f.Credentials == nil {
+				return fmt.Errorf("the %s declares the files %s of a ConfigMap, a Secret or the prepared secrets, which only a RecoveryService of the namespace may", kind, f.Path)
+			}
+		}
 	}
 	if len(svc.Containers) > 4 {
 		return errors.New("a recovery service runs at most 4 further containers, each in its runtime's image")

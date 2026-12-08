@@ -1,6 +1,6 @@
 # The kind lab's values for the Yoink! chart (docs/quickstart.md): fill in the placeholders in angle brackets, then
 #   helm install yoink oci://ghcr.io/yoink-backup/charts/yoink --version 0.0.0-main.g<commit> --namespace yoink-system \
-#     -f procedures/postgres/values.yaml -f examples/kind/values.yaml
+#     -f examples/kind/values.yaml
 cluster: {name: lab}
 image: {digest: "sha256:<digest of ghcr.io/yoink-backup/yoink:main-<commit>>"}
 escrow:

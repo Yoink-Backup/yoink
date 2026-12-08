@@ -80,8 +80,6 @@ type SwitchoverPlanSource struct {
 	// +kubebuilder:validation:MaxLength=63
 	// +optional
 	APIBinding string `json:"apiBinding,omitempty"`
-	// +optional
-	ClusterState *SwitchoverPlanDataSetRef `json:"clusterState,omitempty"`
 }
 
 // ---
@@ -96,16 +94,6 @@ type SwitchoverPlanTarget struct {
 	// +kubebuilder:validation:MaxLength=63
 	// +optional
 	APIBinding string `json:"apiBinding,omitempty"`
-}
-
-// ---
-// SwitchoverPlanDataSetRef is a part of the SwitchoverPlan schema.
-type SwitchoverPlanDataSetRef struct {
-	// <namespace>/<data set>
-	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`
-	// +kubebuilder:validation:MaxLength=317
-	// +required
-	DataSet string `json:"dataSet,omitempty"`
 }
 
 // ---
@@ -171,6 +159,16 @@ type SwitchoverPlanOutputRef struct {
 // ---
 // SwitchoverPlanObjects is a part of the SwitchoverPlan schema.
 type SwitchoverPlanObjects struct {
+	// The data set whose point the object restore takes, <namespace>/<data set>: the procedure steps on it receive the
+	// object settings through the parameters named below, and its check classifies its newest point.
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`
+	// +kubebuilder:validation:MaxLength=317
+	// +required
+	DataSet string `json:"dataSet,omitempty"`
+	// +optional
+	Parameters *SwitchoverPlanObjectParameters `json:"parameters,omitempty"`
+	// +optional
+	Check *SwitchoverPlanObjectCheck `json:"check,omitempty"`
 	// The policy documents of the object restore, merged in order: a path inside the procedure's runtime (beginning
 	// with /), a file beside the plan, or a document inline.
 	// +kubebuilder:validation:MaxItems=32
@@ -180,6 +178,51 @@ type SwitchoverPlanObjects struct {
 	// +kubebuilder:validation:Enum=fail;skip;carry
 	// +optional
 	Unmatched string `json:"unmatched,omitempty"`
+}
+
+// ---
+// SwitchoverPlanObjectParameters are the parameters of the procedure of the objects' data set that receive the
+// plan's object settings, each as plain values, without option names; a setting whose parameter is not named reaches
+// no step.
+type SwitchoverPlanObjectParameters struct {
+	// Receives the policy documents, one value per document: its path as the step sees it (a path inside the runtime as
+	// the plan gives it, a document of the plan as a file below the step's /work).
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +optional
+	Policy string `json:"policy,omitempty"`
+	// Receives the plan's mode.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +optional
+	Mode string `json:"mode,omitempty"`
+	// Receives what happens to an object no class takes (unmatched; fail when the plan gives none).
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +optional
+	Unmatched string `json:"unmatched,omitempty"`
+	// Receives the run's ID.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +optional
+	Run string `json:"run,omitempty"`
+}
+
+// ---
+// SwitchoverPlanObjectCheck is the extra action of the procedure of the objects' data set that classifies a point
+// under the plan's object settings, before a new run provisions anything and when `switchover plan` classifies.
+type SwitchoverPlanObjectCheck struct {
+	// The procedure's extra action, replayed on the point without a target, with the object settings' parameters.
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +kubebuilder:validation:MaxLength=63
+	// +required
+	Action string `json:"action,omitempty"`
+	// The file of the work directory the action writes its report to: a JSON object whose unmatched lists the objects
+	// no class takes (a problem under unmatched fail) and whose failed maps an object to why it does not restore.
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9][-A-Za-z0-9._]*$`
+	// +kubebuilder:validation:MaxLength=128
+	// +required
+	Report string `json:"report,omitempty"`
 }
 
 // ---

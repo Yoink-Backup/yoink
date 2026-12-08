@@ -18,6 +18,7 @@ type PlanReport struct {
 	Target        string          `json:"target"`
 	Repositories  []string        `json:"repositories"`
 	Bindings      []BindingReport `json:"bindings"`
+	Objects       string          `json:"objects,omitempty"`
 	Policy        []string        `json:"policy,omitempty"`
 	Unmatched     string          `json:"unmatched,omitempty"`
 	Data          []string        `json:"data,omitempty"`
@@ -55,7 +56,6 @@ type StepReport struct {
 // BuiltInConfirmations are the confirmations every run makes whatever its plan says.
 var BuiltInConfirmations = []string{
 	"before the first step of freeze (the first write to the source)",
-	"before every procedure step of the action release (a wave of the restored objects starts acting)",
 	"before retire and discard",
 }
 
@@ -93,6 +93,7 @@ func Report(b *Bundle) PlanReport {
 			r.Policy = append(r.Policy, strings.Trim(string(entry.Raw), `"`))
 		}
 		r.Unmatched = p.Objects.Unmatched
+		r.Objects = p.Objects.DataSet
 	}
 	if p.Data != nil {
 		point := "latest"
@@ -203,8 +204,11 @@ func (r PlanReport) WriteText(w io.Writer) {
 	for _, bd := range r.Bindings {
 		fmt.Fprintf(w, "  %-20s %-24s %s\n", bd.Name, bd.Format, bd.From)
 	}
+	if r.Objects != "" {
+		fmt.Fprintf(w, "\nobjects: %s (unmatched: %s)\n", r.Objects, orDefault(r.Unmatched, "fail"))
+	}
 	if len(r.Policy) > 0 {
-		fmt.Fprintf(w, "\nobject policy (unmatched: %s):\n", orDefault(r.Unmatched, "fail"))
+		fmt.Fprintln(w, "object policy:")
 		for _, line := range r.Policy {
 			fmt.Fprintf(w, "  %s\n", line)
 		}

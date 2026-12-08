@@ -158,6 +158,58 @@ spec:
                   How the run restores the source's Kubernetes objects: the policy documents that classify them and what an unmatched
                   object does.
                 properties:
+                  check:
+                    properties:
+                      action:
+                        description: The procedure's extra action, replayed on the
+                          point without a target, with the object settings' parameters.
+                        maxLength: 63
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                        type: string
+                      report:
+                        description: |-
+                          The file of the work directory the action writes its report to: a JSON object whose unmatched lists the objects
+                          no class takes (a problem under unmatched fail) and whose failed maps an object to why it does not restore.
+                        maxLength: 128
+                        pattern: ^[A-Za-z0-9][-A-Za-z0-9._]*$
+                        type: string
+                    required:
+                    - action
+                    - report
+                    type: object
+                  dataSet:
+                    description: |-
+                      The data set whose point the object restore takes, <namespace>/<data set>: the procedure steps on it receive the
+                      object settings through the parameters named below, and its check classifies its newest point.
+                    maxLength: 317
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+                    type: string
+                  parameters:
+                    properties:
+                      mode:
+                        description: Receives the plan's mode.
+                        maxLength: 63
+                        minLength: 1
+                        type: string
+                      policy:
+                        description: |-
+                          Receives the policy documents, one value per document: its path as the step sees it (a path inside the runtime as
+                          the plan gives it, a document of the plan as a file below the step's /work).
+                        maxLength: 63
+                        minLength: 1
+                        type: string
+                      run:
+                        description: Receives the run's ID.
+                        maxLength: 63
+                        minLength: 1
+                        type: string
+                      unmatched:
+                        description: Receives what happens to an object no class takes
+                          (unmatched; fail when the plan gives none).
+                        maxLength: 63
+                        minLength: 1
+                        type: string
+                    type: object
                   policy:
                     description: |-
                       The policy documents of the object restore, merged in order: a path inside the procedure's runtime (beginning
@@ -174,6 +226,8 @@ spec:
                     - skip
                     - carry
                     type: string
+                required:
+                - dataSet
                 type: object
               phases:
                 properties:
@@ -2085,16 +2139,6 @@ spec:
                     maxLength: 63
                     minLength: 1
                     type: string
-                  clusterState:
-                    properties:
-                      dataSet:
-                        description: <namespace>/<data set>
-                        maxLength: 317
-                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
-                        type: string
-                    required:
-                    - dataSet
-                    type: object
                 required:
                 - cluster
                 type: object

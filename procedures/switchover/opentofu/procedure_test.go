@@ -1,8 +1,8 @@
-// Package opentofu_test runs the switchover actions of manifests.yaml in their runtime's image, the OpenTofu project's,
+// Package opentofu_test runs the switchover actions of the recipe switchover-opentofu in their runtime's image, the OpenTofu project's,
 // against a configuration of OpenTofu's built-in provider (testdata/module) served as an archive, with its state in an
 // HTTP backend (testdata/server.py in the Python image of the other actions). It runs only with
 // YOINK_PROCEDURE_IMAGES=1 (the pipeline's procedures job); DOCKER names another docker-compatible CLI, such as podman.
-// The checks of the manifests themselves run always.
+// The checks of the recipe itself run always.
 package opentofu_test
 
 import (
@@ -27,7 +27,7 @@ import (
 const python = "docker.io/library/python@sha256:3c5426211a36454d7a58b31e306cfefaac2c63b016e9f1a067b652ec602a4d15"
 
 func TestTheManifestsEmbedTheScriptsAndDeclareValidActions(t *testing.T) {
-	s := actiontest.Load(t, "manifests.yaml")
+	s := actiontest.Load(t, "switchover-opentofu")
 	s.Embedded(t, "switchover-opentofu", "tofu.sh")
 	s.Validate(t)
 }
@@ -112,7 +112,7 @@ func TestAPlanIsAppliedExactly(t *testing.T) {
 		}
 		return ""
 	}
-	r := actiontest.NewRunner(t, p, actiontest.Load(t, "manifests.yaml"), network)
+	r := actiontest.NewRunner(t, p, actiontest.Load(t, "switchover-opentofu"), network)
 	module := "http://tofu-server:8080/module.tar.gz"
 	plan := func(name string, allow string, code int) (actiontest.Result, string) {
 		res := r.Must(t, code, "tofu-plan", "run", map[string]any{"module": module, "vars": []string{"name=" + name}, "allowDestroy": allow},

@@ -190,18 +190,19 @@ type ServiceSpec struct {
 	Resources *api.Resources `json:"resources"`
 	// Storage is the size of the service's request-scoped volume; unset, the run volume's size applies.
 	Storage string `json:"storage"`
-	// Args and Files are a RecoveryService's alone: the arguments of its image's entrypoint, and directories of
-	// read-only files from a ConfigMap or Secret of its namespace, which the kubelet mounts into the Pod.
+	// Args are the arguments of its image's entrypoint, and Files directories of read-only files, which the kubelet
+	// mounts into the Pod: from its credentials, or for a RecoveryService alone from a ConfigMap, a Secret or the
+	// prepared secrets of its namespace.
 	Args  []string      `json:"args"`
 	Files []ServiceFile `json:"files"`
-	// Certificates and Containers are a RecoveryService's alone too: a self-signed certificate of the service's host per
-	// name, generated per Restore beside its credentials, and further containers of its Pod (ServiceContainer).
+	// Certificates are a self-signed certificate of the service's host per name, generated per Restore beside its
+	// credentials, and Containers further containers of its Pod (ServiceContainer).
 	Certificates []string           `json:"certificates"`
 	Containers   []ServiceContainer `json:"containers"`
 }
 
-// ServiceFile is a directory of a RecoveryService's files: each key of one ConfigMap or Secret of its namespace is a
-// file of Path.
+// ServiceFile is a directory of a service's files: each key of one ConfigMap or Secret of its namespace, of the prepared
+// secrets, or each item rendered from its credentials is a file of Path.
 type ServiceFile struct {
 	Path      string      `json:"path"`
 	ConfigMap *FileSource `json:"configMap"`

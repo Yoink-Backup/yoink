@@ -1,7 +1,7 @@
-// Package kubernetes_test runs the switchover actions of manifests.yaml in their runtime's upstream Python image
+// Package kubernetes_test runs the switchover actions of the recipe switchover-kubernetes in their runtime's upstream Python image
 // against a throwaway k3s cluster (actiontest.Kubernetes) and an HTTP server in the same image. It runs only with
 // YOINK_PROCEDURE_IMAGES=1 (the pipeline's procedures job); DOCKER names another docker-compatible CLI, such as podman.
-// The checks of the manifests themselves run always.
+// The checks of the recipe itself run always.
 package kubernetes_test
 
 import (
@@ -18,7 +18,7 @@ import (
 )
 
 func TestTheManifestsEmbedTheScriptsAndDeclareValidActions(t *testing.T) {
-	s := actiontest.Load(t, "manifests.yaml")
+	s := actiontest.Load(t, "switchover-kubernetes")
 	s.Embedded(t, "switchover-kubernetes", "kube.py", "kubernetes.py")
 	s.Validate(t, "kubernetes-api")
 }
@@ -28,7 +28,7 @@ func TestTheActionsDriveAThrowawayCluster(t *testing.T) {
 	p := containertest.New(t)
 	network := p.Network(false)
 	cluster := actiontest.Kubernetes(t, p, network)
-	r := actiontest.NewRunner(t, p, actiontest.Load(t, "manifests.yaml"), network)
+	r := actiontest.NewRunner(t, p, actiontest.Load(t, "switchover-kubernetes"), network)
 	api := map[string]string{"api": cluster.Binding}
 
 	t.Run("wait-rollouts", func(t *testing.T) {

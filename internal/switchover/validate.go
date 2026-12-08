@@ -50,6 +50,9 @@ func Validate(b *Bundle) []string {
 	if b.policyErr != nil {
 		add("objects: %v", b.policyErr)
 	}
+	if p.Objects != nil && p.Objects.DataSet == "" {
+		add("objects: name the data set whose procedure restores them (objects.dataSet, <namespace>/<data set>)")
+	}
 	bindings := map[string]v1alpha2.SwitchoverPlanBinding{}
 	for _, bd := range p.Bindings {
 		bindings[bd.Name] = bd

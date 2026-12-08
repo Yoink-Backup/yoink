@@ -43,7 +43,7 @@ func (e *Env) switchoverPlan(ctx context.Context, args []string) error {
 	var plans stringList
 	fs.Var(&plans, "plan", "a file of the plan, its actions, runtimes and binding formats (YAML or JSON; repeatable)")
 	asJSON := fs.Bool("json", false, "print the report as JSON")
-	point := fs.String("point", "", "the source's cluster-state point (an offline restore's .tar) whose objects to classify under the plan's policy; by default the newest point, fetched as a new run's early check does; none: classify no point")
+	point := fs.String("point", "", "a point of the plan's objects' data set (an offline restore's .tar) to classify with the objects' check under the plan's policy; by default the newest point, fetched as a new run's early check does; none: classify no point")
 	identity := fs.String("identity", "", "a file with the escrowed key the newest point is fetched with; without it the key is asked for")
 	catalog := fs.String("catalog", "", "the current declarations (JSON or YAML): procedures' extra actions and replacements")
 	worker := fs.String("worker", "", "the Linux yoink program the classify step runs; by default this one, on Linux")
@@ -301,7 +301,7 @@ func (t *terminal) Confirm(ctx context.Context, ref, message string, show []stri
 	return t.who, nil
 }
 
-// newestObjectsPoint fetches the newest point of the plan's cluster-state data set into a temporary directory, as a
+// newestObjectsPoint fetches the newest point of the plan's objects' data set into a temporary directory, as a
 // new run's early check does (CheckObjects), with the plan's repositories, the workstation's credential from the
 // environment and identity: the point switchover plan classifies when --point gives none. Empty for a plan whose
 // object restore takes no newest point. done removes what it fetched.
@@ -327,8 +327,8 @@ func (e *Env) newestObjectsPoint(ctx context.Context, b *switchover.Bundle, iden
 	return point, done, nil
 }
 
-// classify runs the extra action classify of the point's procedure with the plan's object settings, as a procedure
-// step of the run would, and returns its report.
+// classify runs the plan's objects' check on the point with the plan's object settings, as a procedure step of the
+// run would, and returns its report.
 func (e *Env) classify(b *switchover.Bundle, point, catalog, worker, engine string) (map[string]any, error) {
 	dir, err := os.MkdirTemp("", "yoink-classify-")
 	if err != nil {
@@ -357,25 +357,22 @@ func (e *Env) classify(b *switchover.Bundle, point, catalog, worker, engine stri
 	return classifyPoint(context.Background(), b, point, dir, program.path, current, cli, e.Err)
 }
 
-// classifyPoint runs the point's procedure's extra action classify in dir with the plan's object settings and returns
-// its report (classify.json).
+// classifyPoint runs the plan's objects' check, an extra action of the point's procedure, in dir with the plan's
+// object settings and returns its report.
 func classifyPoint(ctx context.Context, b *switchover.Bundle, point, dir, program string, current *replay.Declarations, cli replay.Engine, out io.Writer) (map[string]any, error) {
-	set := map[string][]string{ModeParameter: {"--mode", b.Plan.Spec.Mode}, UnmatchedParameter: {"--unmatched", "fail"}}
-	if b.Plan.Spec.Objects != nil && b.Plan.Spec.Objects.Unmatched != "" {
-		set[UnmatchedParameter] = []string{"--unmatched", b.Plan.Spec.Objects.Unmatched}
+	objects := b.Plan.Spec.Objects
+	if objects == nil || objects.Check == nil {
+		return nil, errors.New("the plan's objects declare no check")
 	}
 	work := filepath.Join(dir, "work")
 	if err := os.MkdirAll(work, 0o700); err != nil {
 		return nil, err
 	}
-	policy, err := b.PolicyArgs(work)
+	set, err := objectSettings(b, work, "")
 	if err != nil {
 		return nil, err
 	}
-	if len(policy) > 0 {
-		set[PolicyParameter] = policy
-	}
-	o := replay.Options{Point: point, Parent: dir, Work: work, Worker: program, Action: "classify", Set: set, Keep: true, Engine: cli, Current: current, Out: out, Err: out, StepTimeout: time.Hour}
+	o := replay.Options{Point: point, Parent: dir, Work: work, Worker: program, Action: objects.Check.Action, Set: set, Keep: true, Engine: cli, Current: current, Out: out, Err: out, StepTimeout: time.Hour}
 	report, err := replay.Replay(ctx, o)
 	if err != nil {
 		return nil, err
@@ -383,7 +380,7 @@ func classifyPoint(ctx context.Context, b *switchover.Bundle, point, dir, progra
 	if !replay.Passed(report.Outcome) {
 		return nil, errors.New(report.Message)
 	}
-	raw, err := os.ReadFile(filepath.Join(work, "classify.json"))
+	raw, err := os.ReadFile(filepath.Join(work, objects.Check.Report))
 	if err != nil {
 		return nil, err
 	}

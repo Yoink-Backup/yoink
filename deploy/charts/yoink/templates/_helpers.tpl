@@ -193,3 +193,41 @@ yoink-prepare, yoink-seal, yoink-fetch) and its target services' (yoink-target).
 {{- define "yoink.coordinatorAccounts" -}}
 yoink-step,yoink-prepare,yoink-seal,yoink-fetch,yoink-target
 {{- end }}
+
+{{/* The procedure catalog as JSON: the entries of the enabled recipes (values recipes, the chart's recipes/<name>.yaml),
+with the values' procedureCatalog merged over them key by key (yoink.mergeOver), so that the values win. A recipe
+enabled without a recipe it requires, or one the chart does not hold, fails the chart. */}}
+{{- define "yoink.procedureCatalog" -}}
+{{- $catalog := dict }}
+{{- range $name, $recipe := .Values.recipes }}
+{{- if $recipe.enabled }}
+{{- $file := $.Files.Get (printf "recipes/%s.yaml" $name) }}
+{{- if not $file }}
+{{- fail (printf "recipes.%s: the chart holds no recipe %s" $name $name) }}
+{{- end }}
+{{- $content := fromYaml $file }}
+{{- range $content.requires }}
+{{- if not (dig . "enabled" false $.Values.recipes) }}
+{{- fail (printf "recipes.%s requires recipes.%s, which is not enabled" $name .) }}
+{{- end }}
+{{- end }}
+{{- $catalog = include "yoink.mergeOver" (list $catalog ($content.procedureCatalog | default dict)) | fromJson }}
+{{- end }}
+{{- end }}
+{{- include "yoink.mergeOver" (list $catalog .Values.procedureCatalog) }}
+{{- end -}}
+
+{{/* (list base over) as JSON: base with over's keys, each map of over merged into base's map of the same key, any other
+value replacing base's. */}}
+{{- define "yoink.mergeOver" -}}
+{{- $out := deepCopy (index . 0) }}
+{{- range $key, $value := index . 1 }}
+{{- $base := get $out $key }}
+{{- if and (kindIs "map" $value) (kindIs "map" $base) }}
+{{- $_ := set $out $key (include "yoink.mergeOver" (list $base $value) | fromJson) }}
+{{- else }}
+{{- $_ := set $out $key $value }}
+{{- end }}
+{{- end }}
+{{- toJson $out }}
+{{- end -}}

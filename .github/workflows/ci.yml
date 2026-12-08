@@ -181,7 +181,7 @@ jobs:
       - name: the procedures
         run: go test -count=1 -v ./procedures/... ./internal/worker/ ./internal/replay/ ./internal/switchover/
 
-  # the switchover's end-to-end rig (internal/switchover/e2e): two privileged k3s clusters, PostgreSQL, an object store,
+  # the switchover's end-to-end rig (procedures/switchover/e2e): two privileged k3s clusters, PostgreSQL, an object store,
   # a DNS server and a Git server in the runner's docker, and the design's scenarios with Argo CD against them; it runs
   # only for changes to what a switchover runs (scripts/changed_paths.py), in about ten minutes
   switchover-e2e:
@@ -202,6 +202,7 @@ jobs:
           python3 scripts/changed_paths.py --output "$GITHUB_OUTPUT"
           "${{ github.event.pull_request.base.sha || github.event.before }}"
           internal/switchover/ internal/offline/switchover internal/replay/ procedures/cluster-state/ procedures/switchover/
+          procedures/internal/ deploy/charts/yoink/recipes/
           .github/workflows/ci.yml
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.paths.outputs.run == 'true'
@@ -211,7 +212,7 @@ jobs:
           cache: false
       - name: the switchover's scenarios
         if: steps.paths.outputs.run == 'true'
-        run: go test -count=1 -v -timeout 20m ./internal/switchover/e2e/
+        run: go test -count=1 -v -timeout 20m ./procedures/switchover/e2e/
       - name: the failed scenarios' journals and step logs
         if: failure() && steps.paths.outputs.run == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

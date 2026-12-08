@@ -12,18 +12,16 @@ import (
 	"time"
 
 	"github.com/Yoink-Backup/yoink/internal/switchover"
+	"github.com/Yoink-Backup/yoink/procedures/internal/recipe"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files")
 
-// The switchover actions the plans name, and the cluster-state procedure's declarations with the binding format they
-// sign in with.
-var actionFiles = []string{
-	"../../../procedures/switchover/kubernetes/manifests.yaml",
-	"../../../procedures/switchover/argo-cd/manifests.yaml",
-	"../../../procedures/switchover/dns/manifests.yaml",
-	"../../../procedures/switchover/git/manifests.yaml",
-	clusterStateManifests,
+// actionFiles are the recipes' switchover actions the plans name, and the cluster-state procedure's declarations with
+// the binding format they sign in with, as one file of declarations.
+func (l *lab) actionFiles() []string {
+	return []string{recipe.Manifests(l.t, l.dir, "kubernetes-api", "cluster-state", "switchover-kubernetes", "switchover-argo-cd",
+		"switchover-dns", "switchover-git")}
 }
 
 // planFiles writes a plan of testdata with the lab's network, the values for its other $(<name>)s and the rig's
@@ -45,7 +43,7 @@ func (l *lab) planFiles(name string, values map[string]string) []string {
 	}
 	plan := l.writeFile(filepath.Join("plans", name, "plan.yaml"), text)
 	var args []string
-	for _, f := range append([]string{plan}, actionFiles...) {
+	for _, f := range append([]string{plan}, l.actionFiles()...) {
 		args = append(args, "--plan", f)
 	}
 	return args
@@ -53,7 +51,7 @@ func (l *lab) planFiles(name string, values map[string]string) []string {
 
 // steps are the options every command that runs steps takes.
 func (l *lab) steps(engine string) []string {
-	return []string{"--catalog", clusterStateManifests, "--worker", l.worker, "--engine", engine}
+	return []string{"--catalog", l.clusterStateManifests(), "--worker", l.worker, "--engine", engine}
 }
 
 // review splits the output of switchover plan into the review document, without what differs between runs (the

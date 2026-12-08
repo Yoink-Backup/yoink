@@ -92,15 +92,15 @@ the snapshot you install (`image.digest`), your escrow recipient, your storage's
 (`networkPolicy.apiServer`, `kubectl get endpoints kubernetes`). Replace `stores.example.com` and its kinds in
 `enrollment.clusterSubjectReads` with those of your PostgreSQL operator.
 
-Install it with the PostgreSQL procedure ([procedures/postgres](../procedures/postgres/README.md)), whose values you
-adapt to your operator's kind first. The procedure reads each database through a Secret beside it named
-`<database>-readonly` and writes an `into` target through `<database>-owner`, each with the keys `host`, `port`,
-`dbname`, `username`, `password` and `sslmode`; change the suffixes in its `sharedGrants` if your operator names its
-logins' Secrets otherwise.
+Install it. The chart installs its [recipes](recipes.md) by default, among them the PostgreSQL procedure
+([postgres](../procedures/postgres/README.md)), whose kind of database your values adapt to your operator's first. The
+procedure reads each database through a Secret beside it named `<database>-readonly` and writes an `into` target
+through `<database>-owner`, each with the keys `host`, `port`, `dbname`, `username`, `password` and `sslmode`; change
+the suffixes in its `sharedGrants` if your operator names its logins' Secrets otherwise.
 
 ```shell
 helm install yoink oci://ghcr.io/yoink-backup/charts/yoink --version 0.0.0-main.g<short commit> \
-  --namespace yoink-system -f procedures/postgres/values.yaml -f examples/kind/values.yaml
+  --namespace yoink-system -f examples/kind/values.yaml
 kubectl -n yoink-system get pods
 kubectl get backuptiers,backupsites,backupstores
 ```

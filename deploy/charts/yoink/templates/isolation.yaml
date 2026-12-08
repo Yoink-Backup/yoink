@@ -24,7 +24,7 @@ The step, prepare, seal and fetch Pods never run in the system's or the platform
 {{- fail (printf "networkPolicy.provider: admin, cilium, kubernetes or none, not %s" $provider) }}
 {{- end }}
 {{- $ports := list }}
-{{- range .Values.procedureCatalog.sharedRecoveryServices }}{{ $ports = append $ports (int .port) }}{{ end }}
+{{- range (include "yoink.procedureCatalog" . | fromJson).sharedRecoveryServices }}{{ $ports = append $ports (int .port) }}{{ end }}
 {{- $ports = $ports | uniq | sortAlpha }}
 {{- $free := include "yoink.jobFreeNamespaces" . | fromJsonArray }}
 {{- $label := "app.kubernetes.io/name" }}

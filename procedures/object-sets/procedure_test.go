@@ -1,4 +1,4 @@
-// Package objectsets_test checks the object-set recipe (values.yaml): its runtime embeds object_sets.py byte for byte,
+// Package objectsets_test checks the object-set recipe (the chart's recipe object-sets): its runtime embeds object_sets.py byte for byte,
 // and, with YOINK_PROCEDURE_IMAGES=1 (the pipeline's procedures job), its capture, restore and verify steps run as their
 // Jobs run them, each in its runtime's image on a read-only root file system as the step's user: the capture reads a
 // versioned bucket of versitygw, the restore test writes its sample into the recovery service private-s3, as the
@@ -20,6 +20,7 @@ import (
 
 	"github.com/Yoink-Backup/yoink/internal/containertest"
 	"github.com/Yoink-Backup/yoink/internal/replay"
+	"github.com/Yoink-Backup/yoink/procedures/internal/recipe"
 )
 
 type image struct {
@@ -77,7 +78,7 @@ type values struct {
 
 func readValues(t *testing.T) values {
 	t.Helper()
-	raw, err := os.ReadFile("values.yaml")
+	raw, err := os.ReadFile(recipe.Path("object-sets"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +95,7 @@ func TestTheRuntimeEmbedsItsScript(t *testing.T) {
 		t.Fatal(err)
 	}
 	if readValues(t).ProcedureCatalog.SharedRuntimes["object-sets"].Files.Items["object_sets.py"] != string(want) {
-		t.Error("values.yaml embeds another object_sets.py than procedures/object-sets holds")
+		t.Error("the recipe object-sets embeds another object_sets.py than procedures/object-sets holds")
 	}
 }
 

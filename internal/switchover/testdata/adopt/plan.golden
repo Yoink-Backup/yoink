@@ -1,5 +1,5 @@
 SwitchoverPlan prod-to-new-zone (adopt): prod -> prod
-digest sha256:88f75f5b7e5c642e2755b11495c86ecaa4bfcefa8ee2cbedb8b9ea10000f0f6e
+digest sha256:c517f87d83865a275a85487990b319c1743c651b4450097b9c96f562cd882af2
 
 repositories:
   site-a: region-a/backups-prod, objects region-a/backups-prod-objects at https://s3.region-a.example.com
@@ -12,7 +12,8 @@ bindings:
   repositoryReader     s3-key                   --bind
   restoreMaster        restore-master           --bind
 
-object policy (unmatched: carry):
+objects: cluster-state/cluster-state (unmatched: carry)
+object policy:
   /procedure/policy-base.json
   /procedure/policy-flux.json
   /procedure/policy-helm.json
@@ -44,9 +45,9 @@ activate:
   1. volumes                      restore every pair of spec.data.map (undo: none)
   2. release-stores               release of cluster-state/cluster-state, point final, waves=--wave stores (undo: none, confirmed before)
   3. stores-observed              action crossplane-observe-check, network default (undo: none)
-  4. release-side-effects         release of cluster-state/cluster-state, point final, waves=--wave side-effects (undo: none)
+  4. release-side-effects         release of cluster-state/cluster-state, point final, waves=--wave side-effects (undo: none, confirmed before)
   5. names-moved                  action dns-await, network default (undo: none)
-  6. release-apps                 release of cluster-state/cluster-state, point final, waves=--wave apps (undo: none)
+  6. release-apps                 release of cluster-state/cluster-state, point final, waves=--wave apps (undo: none, confirmed before)
   7. release-flux                 release of cluster-state/cluster-state, point final, waves=--wave config-management (undo: none, confirmed before)
 
 verify:
@@ -62,10 +63,11 @@ rollback:
 confirmations:
   provision.cluster: before the step
   activate.release-stores: before the step
+  activate.release-side-effects: before the step
+  activate.release-apps: before the step
   activate.release-flux: before the step
   retire.destroy: before the step
   before the first step of freeze (the first write to the source)
-  before every procedure step of the action release (a wave of the restored objects starts acting)
   before retire and discard
 
 steps without an undo:

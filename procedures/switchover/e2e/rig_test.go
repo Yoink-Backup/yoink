@@ -37,9 +37,9 @@ import (
 
 // The outside world's images, upstream and by digest.
 const (
-	// postgresImage is the PostgreSQL procedure's server image (procedures/postgres/values.yaml): postgres:17.12-trixie.
+	// postgresImage is the PostgreSQL procedure's server image (the chart's recipe postgres): postgres:17.12-trixie.
 	postgresImage = "docker.io/library/postgres@sha256:e711be2c7ff64c9eb8883fc87571621be6caa2f943d825a49e5d20ac5b0221d7"
-	// objectStoreImage is the object-set procedures' object store (procedures/object-sets/values.yaml): versitygw v1.11.0.
+	// objectStoreImage is the object-set procedures' object store (the chart's recipe object-sets): versitygw v1.11.0.
 	objectStoreImage = "ghcr.io/versity/versitygw@sha256:5da5e2cd887eec7ae6ab1cd6f5099207c754964358ab6351da2a9d6b80507e4e"
 	// awsCLIImage makes the object store's buckets: amazon/aws-cli 2.27.50.
 	awsCLIImage = "docker.io/amazon/aws-cli@sha256:48c3d4212e2f5b0e24bdc6af7708f9412ce65425a79575e0f78b8f8c0dcd70ab"

@@ -1,4 +1,4 @@
-// Package opentofustates_test runs the restore of the procedure opentofu-states (values.yaml) in the images its runtimes
+// Package opentofustates_test runs the restore of the procedure opentofu-states (the chart's recipe opentofu-states) in the images its runtimes
 // declare: tofu_states.py makes the load and verify scripts from a point's archive in the upstream Python image, and the
 // upstream PostgreSQL image's psql loads the states into an empty server and checks them, as the procedure's restore and
 // verify steps do. It runs only with YOINK_PROCEDURE_IMAGES=1 (the pipeline's procedures job); DOCKER names another
@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"sigs.k8s.io/yaml"
+
+	"github.com/Yoink-Backup/yoink/procedures/internal/recipe"
 
 	"github.com/Yoink-Backup/yoink/internal/containertest"
 	"github.com/Yoink-Backup/yoink/internal/replay"
@@ -114,8 +116,8 @@ func TestAPointsStatesRestoreIntoTheUpstreamImages(t *testing.T) {
 	if os.Getenv("YOINK_PROCEDURE_IMAGES") != "1" {
 		t.Skip("set YOINK_PROCEDURE_IMAGES=1 to run the procedure in its images")
 	}
-	python := runtimeImage(t, "values.yaml", "opentofu-states").ref()
-	postgres := runtimeImage(t, "../postgres/values.yaml", "postgres-17").ref()
+	python := runtimeImage(t, recipe.Path("opentofu-states"), "opentofu-states").ref()
+	postgres := runtimeImage(t, recipe.Path("postgres"), "postgres-17").ref()
 	script, err := filepath.Abs("tofu_states.py")
 	if err != nil {
 		t.Fatal(err)

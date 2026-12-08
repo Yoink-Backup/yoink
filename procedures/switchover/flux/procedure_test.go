@@ -1,8 +1,8 @@
-// Package flux_test runs the switchover actions of manifests.yaml in their runtime's upstream Python image against a
+// Package flux_test runs the switchover actions of the recipe switchover-flux in their runtime's upstream Python image against a
 // throwaway k3s cluster with Flux's Kustomization and GitRepository definitions (testdata, from kustomize-controller
 // and source-controller v1.10.1) and objects whose status the test writes as Flux's controllers would: the actions
 // read only that status, so no controller runs. It runs only with YOINK_PROCEDURE_IMAGES=1 (the pipeline's procedures
-// job); DOCKER names another docker-compatible CLI, such as podman. The checks of the manifests themselves run always.
+// job); DOCKER names another docker-compatible CLI, such as podman. The checks of the recipe itself run always.
 package flux_test
 
 import (
@@ -16,7 +16,7 @@ import (
 )
 
 func TestTheManifestsEmbedTheScriptsAndDeclareValidActions(t *testing.T) {
-	s := actiontest.Load(t, "manifests.yaml")
+	s := actiontest.Load(t, "switchover-flux")
 	s.Embedded(t, "switchover-flux", "../kubernetes/kube.py", "flux.py")
 	s.Validate(t, "kubernetes-api")
 }
@@ -56,7 +56,7 @@ func TestTheActionsReadFlux(t *testing.T) {
 	 "spec": {"interval": "1m", "url": "https://git.example.org/config.git", "ref": {"branch": "main"}}}`)
 	cluster.SetStatus("gitrepositories.source.toolkit.fluxcd.io", "flux-system", "config",
 		`{"artifact": {"path": "a.tar.gz", "url": "http://source-controller/a.tar.gz", "revision": "main@sha1:`+sha2+`", "digest": "sha256:`+strings.Repeat("0", 64)+`", "lastUpdateTime": "2026-01-01T00:00:00Z"}}`, true)
-	r := actiontest.NewRunner(t, p, actiontest.Load(t, "manifests.yaml"), network)
+	r := actiontest.NewRunner(t, p, actiontest.Load(t, "switchover-flux"), network)
 	api := map[string]string{"api": cluster.Binding}
 	ready := `"conditions": [{"type": "Ready", "status": "True", "reason": "ReconciliationSucceeded", "message": "Applied", "lastTransitionTime": "2026-01-01T00:00:00Z"}]`
 

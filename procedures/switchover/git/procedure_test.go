@@ -1,8 +1,8 @@
-// Package git_test runs the switchover action of manifests.yaml in its runtime's upstream image against a Git server, the
+// Package git_test runs the switchover action of the recipe switchover-git in its runtime's upstream image against a Git server, the
 // Gitea project's upstream image, and a throwaway k3s cluster in which a ConfigMap stands in for the object a GitOps
 // controller reports its applied revision in: the test writes that revision as the controller would. It runs only
 // with YOINK_PROCEDURE_IMAGES=1 (the pipeline's procedures job); DOCKER names another docker-compatible CLI, such as
-// podman. The checks of the manifests themselves run always.
+// podman. The checks of the recipe itself run always.
 package git_test
 
 import (
@@ -27,7 +27,7 @@ import (
 const gitea = "docker.io/gitea/gitea@sha256:95b0ae18fb99b4a579b3dd383ea5ad8d8f77534c030c1fe554e6378ac8a5c496"
 
 func TestTheManifestsEmbedTheScriptsAndDeclareValidActions(t *testing.T) {
-	s := actiontest.Load(t, "manifests.yaml")
+	s := actiontest.Load(t, "switchover-git")
 	s.Embedded(t, "switchover-git", "../kubernetes/kube.py", "git_change.py")
 	s.Validate(t, "kubernetes-api")
 }
@@ -126,7 +126,7 @@ func TestTheChangeIsCommittedAndWaitedForUntilApplied(t *testing.T) {
 	report := func(revision string) {
 		cluster.Kubectl("", "patch", "configmap", "applied", "--namespace", "default", "--type", "merge", "-p", `{"data":{"revision":"main@sha1:`+revision+`"}}`)
 	}
-	r := actiontest.NewRunner(t, p, actiontest.Load(t, "manifests.yaml"), network)
+	r := actiontest.NewRunner(t, p, actiontest.Load(t, "switchover-git"), network)
 	bindings := map[string]string{"repository": repository, "api": cluster.Binding}
 	wait := map[string]any{"waitResource": "core/configmaps", "waitNamespace": "default", "waitName": "applied", "revisionField": "data.revision"}
 	with := func(extra map[string]any) map[string]any {

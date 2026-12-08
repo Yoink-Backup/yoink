@@ -58,12 +58,38 @@ type RecoveryServiceList struct {
 // +kubebuilder:validation:XValidation:rule=`!has(self.storage) || (isQuantity(self.storage) && quantity(self.storage).isGreaterThan(quantity('0')))`,message=`The volume's size is a positive quantity.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.writablePaths) || self.writablePaths.all(p, p != self.dataPath && !p.split('/').exists(s, s == '.' || s == '..'))`,message=`A writable path is a directory of its own besides the data path, with no . or .. segment.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.env) || self.env.all(n, n != 'PATH' && !n.startsWith('YOINK_') && n.matches('^[A-Za-z_][A-Za-z0-9_]*$'))`,message=`A variable is named like an environment variable, and PATH and YOINK_* belong to the platform.`
-// +kubebuilder:validation:XValidation:rule=`!has(self.env) || self.env.all(n, self.env[n].matches('^([^$]|\\$[^(]|\\$\\((' + (has(self.credentials) && size(self.credentials) > 0 ? 'credentials\\.(' + self.credentials.join('|') + ')' : '[^\\s\\S]') + ')\\))*\\$?$'))`,message=`A variable's value references only $(credentials.<name>) of a declared credential.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.env) || self.env.all(n, self.env[n].matches('^([^$]|\\$[^(]|\\$\\((' + 'credentials\\.[a-z][a-zA-Z0-9]*(\\.(crt|key))?' + ')\\))*\\$?$'))`,message=`A variable's value references only $(credentials.<name>) of the service's credentials or certificates; the coordinator checks that each is declared.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.outputs) || self.outputs.all(o, o.matches('^[A-Za-z][A-Za-z0-9_-]*$') && has(self.outputs[o].value) != has(self.outputs[o].binding))`,message=`An output is named like a binding and is either a value or a binding.`
 // +kubebuilder:validation:XValidation:rule=`!has(self.outputs) || self.outputs.all(o, !has(self.outputs[o].binding) || self.outputs[o].binding.all(k, k != '.' && k != '..' && k.matches('^[-._a-zA-Z0-9]+$')))`,message=`A binding output's key names a file.`
-// +kubebuilder:validation:XValidation:rule=`!has(self.outputs) || self.outputs.all(o, !has(self.outputs[o].value) || self.outputs[o].value.matches('^([^$]|\\$[^(]|\\$\\((' + 'service\\.host|' + (has(self.credentials) && size(self.credentials) > 0 ? 'credentials\\.(' + self.credentials.join('|') + ')' : '[^\\s\\S]') + ')\\))*\\$?$'))`,message=`An output references only $(service.host) and $(credentials.<name>) of a declared credential.`
-// +kubebuilder:validation:XValidation:rule=`!has(self.outputs) || self.outputs.all(o, !has(self.outputs[o].binding) || self.outputs[o].binding.all(k, self.outputs[o].binding[k].matches('^([^$]|\\$[^(]|\\$\\((' + 'service\\.host|' + (has(self.credentials) && size(self.credentials) > 0 ? 'credentials\\.(' + self.credentials.join('|') + ')' : '[^\\s\\S]') + ')\\))*\\$?$')))`,message=`An output references only $(service.host) and $(credentials.<name>) of a declared credential.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.outputs) || self.outputs.all(o, !has(self.outputs[o].value) || self.outputs[o].value.matches('^([^$]|\\$[^(]|\\$\\((' + 'service\\.host|' + 'credentials\\.[a-z][a-zA-Z0-9]*(\\.(crt|key))?' + ')\\))*\\$?$'))`,message=`An output references only $(service.host) and $(credentials.<name>) of the service's credentials or certificates; the coordinator checks that each is declared.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.outputs) || self.outputs.all(o, !has(self.outputs[o].binding) || self.outputs[o].binding.all(k, self.outputs[o].binding[k].matches('^([^$]|\\$[^(]|\\$\\((' + 'service\\.host|' + 'credentials\\.[a-z][a-zA-Z0-9]*(\\.(crt|key))?' + ')\\))*\\$?$')))`,message=`An output references only $(service.host) and $(credentials.<name>) of the service's credentials or certificates; the coordinator checks that each is declared.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.args) || self.args.all(a, !a.contains('$('))`,message=`An argument is literal text; the API server would expand $(...) from the environment.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.files) || self.files.all(f, f.path != self.dataPath && !f.path.split('/').exists(s, s == '.' || s == '..') && (!has(self.writablePaths) || !(f.path in self.writablePaths)))`,message=`A file directory is a path of its own besides the data and writable paths, with no . or .. segment.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.files) || self.files.all(f, f.credentials.items.map(k, k).all(k, k != '.' && k != '..' && k.matches('^[-._a-zA-Z0-9]+$')))`,message=`A file's key names a file.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.files) || self.files.all(f, f.credentials.items.all(k, f.credentials.items[k].matches('^([^$]|\\$[^(]|\\$\\((' + 'service\\.host|' + 'credentials\\.[a-z][a-zA-Z0-9]*(\\.(crt|key))?' + ')\\))*\\$?$')))`,message=`A credential file references only $(service.host) and $(credentials.<name>) of the service's credentials or certificates; the coordinator checks that each is declared.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.certificates) || !has(self.credentials) || self.certificates.all(c, !(c in self.credentials))`,message=`A certificate is named apart from the credentials.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.containers) || self.containers.all(c, c.name != 'service' && (!has(c.args) || c.args.all(a, !a.contains('$('))))`,message=`A further container is not named service, and its arguments are literal text.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.containers) || self.containers.all(c, !has(c.writablePaths) || c.writablePaths.all(p, p != self.dataPath && !p.split('/').exists(s, s == '.' || s == '..')))`,message=`A further container's writable path is a directory of its own besides the data path, with no . or .. segment.`
+// +kubebuilder:validation:XValidation:rule=`!has(self.containers) || self.containers.all(c, !has(c.env) || c.env.all(n, n != 'PATH' && !n.startsWith('YOINK_') && n.matches('^[A-Za-z_][A-Za-z0-9_]*$') && c.env[n].matches('^([^$]|\\$[^(]|\\$\\((' + 'credentials\\.[a-z][a-zA-Z0-9]*(\\.(crt|key))?' + ')\\))*\\$?$')))`,message=`A further container's variable is named like an environment variable and references only $(credentials.<name>) of the service's credentials or certificates; the coordinator checks that each is declared.`
 type ClusterRecoveryServiceSpec struct {
+	// The arguments of the runtime image's own entrypoint, the server's command line.
+	// +kubebuilder:validation:MaxItems=32
+	// +optional
+	Args []Argument `json:"args,omitempty"`
+	// Certificates generated per Restore: for each name an ECDSA P-256 key and a self-signed certificate of the
+	// service's host, its own trust anchor, referenced as $(credentials.<name>.crt) and $(credentials.<name>.key).
+	// +kubebuilder:validation:MaxItems=4
+	// +listType=set
+	// +optional
+	Certificates []ClusterRecoveryServiceCredential `json:"certificates,omitempty"`
+	// Further containers of the service's Pod, each in its own runtime's image, such as the store an API server keeps
+	// its data in: they reach the server and one another on localhost alone, and they mount the data volume and the
+	// file directories as the server does. The Pod is ready when the server is.
+	// +kubebuilder:validation:MaxItems=4
+	// +listType=map
+	// +listMapKey=name
+	// +optional
+	Containers []ClusterRecoveryServiceContainer `json:"containers,omitempty"`
 	// Credentials generated at random per Restore, referenced as $(credentials.<name>).
 	// +kubebuilder:validation:MaxItems=8
 	// +listType=set
@@ -78,6 +104,14 @@ type ClusterRecoveryServiceSpec struct {
 	// +kubebuilder:validation:MaxProperties=32
 	// +optional
 	Env map[string]StringUpTo512 `json:"env,omitempty"`
+	// Directories of read-only files rendered from the service's generated credentials and certificates and its host,
+	// which the kubelet mounts into the Pod. The files of a ConfigMap, a Secret or the prepared secrets belong to one
+	// namespace, and only a RecoveryService of that namespace declares them.
+	// +kubebuilder:validation:MaxItems=8
+	// +listType=map
+	// +listMapKey=path
+	// +optional
+	Files []ClusterRecoveryServiceFile `json:"files,omitempty"`
 	// What the profile's bindings take from the service: a value, the scalar $(target.<binding>), or a binding, the
 	// keys a step receives through its ClusterBindingFormat. Either may reference $(service.host) and
 	// $(credentials.<name>).
@@ -110,6 +144,49 @@ type ClusterRecoveryServiceSpec struct {
 	// +listType=set
 	// +optional
 	WritablePaths []ClusterRecoveryServiceWritablePath `json:"writablePaths,omitempty"`
+}
+
+// ---
+// ClusterRecoveryServiceContainer is a further container of a ClusterRecoveryService's Pod.
+type ClusterRecoveryServiceContainer struct {
+	// The arguments of the runtime image's own entrypoint.
+	// +kubebuilder:validation:MaxItems=32
+	// +optional
+	Args []Argument `json:"args,omitempty"`
+	// The container's environment; a value may reference $(credentials.<name>).
+	// +kubebuilder:validation:MaxProperties=32
+	// +optional
+	Env map[string]StringUpTo512 `json:"env,omitempty"`
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +kubebuilder:validation:MaxLength=63
+	// +required
+	Name string `json:"name,omitempty"`
+	// The container's size: limits of cpu and memory, both required, and optional requests within them. Without it,
+	// the coordinator's defaults apply.
+	// +optional
+	Resources *ProcedureStepResources `json:"resources,omitempty"`
+	// The runtime whose pinned image the container runs, with the image's own entrypoint.
+	// +required
+	RuntimeRef ClusterRecoveryServiceRuntimeRef `json:"runtimeRef"`
+	// Directories besides dataPath that the container writes, each an empty directory of its own.
+	// +kubebuilder:validation:MaxItems=8
+	// +listType=set
+	// +optional
+	WritablePaths []ClusterRecoveryServiceWritablePath `json:"writablePaths,omitempty"`
+}
+
+// ---
+// ClusterRecoveryServiceFile is a directory of a ClusterRecoveryService's files, rendered from its credentials.
+type ClusterRecoveryServiceFile struct {
+	// Files made from the service's generated credentials: each item a file of path, its text a template that may
+	// reference $(credentials.<name>), a certificate's $(credentials.<name>.crt) and $(credentials.<name>.key), and
+	// $(service.host).
+	// +required
+	Credentials RecoveryServiceFileCredentials `json:"credentials"`
+	// +kubebuilder:validation:Pattern=`^(/[A-Za-z0-9._-]+)+$`
+	// +kubebuilder:validation:MaxLength=1024
+	// +required
+	Path string `json:"path,omitempty"`
 }
 
 // ---

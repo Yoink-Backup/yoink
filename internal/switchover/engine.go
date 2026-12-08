@@ -407,6 +407,13 @@ func (e *Engine) Run(ctx context.Context) error {
 	return e.save()
 }
 
+// builtInConfirmation reports whether the engine asks before the phase's step i whatever the plan says: before the
+// first step of freeze (the first write to the source), retire and discard (BuiltInConfirmations). Any other step asks
+// only as its confirm says.
+func builtInConfirmation(phase string, i int) bool {
+	return i == 0 && (phase == "freeze" || phase == "retire" || phase == "discard")
+}
+
 func (e *Engine) runPhase(ctx context.Context, phase string, steps []v1alpha2.SwitchoverPlanStep) error {
 	p := e.Journal.phase(phase)
 	if p.State == Succeeded {
@@ -418,7 +425,7 @@ func (e *Engine) runPhase(ctx context.Context, phase string, steps []v1alpha2.Sw
 	}
 	for i, s := range steps {
 		ref := StepRef{phase, s.Name}
-		builtIn := (i == 0 && (phase == "freeze" || phase == "retire" || phase == "discard")) || (s.Type == "procedure" && s.Action == "release")
+		builtIn := builtInConfirmation(phase, i)
 		err := ctx.Err()
 		if err == nil {
 			err = e.runStep(ctx, ref, s, builtIn)

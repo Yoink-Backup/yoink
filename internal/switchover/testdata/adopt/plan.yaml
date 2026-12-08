@@ -9,7 +9,6 @@ spec:
   source:
     cluster: prod
     apiBinding: sourceApi
-    clusterState: {dataSet: cluster-state/cluster-state}
   target:
     cluster: prod
     apiBinding: targetApi
@@ -23,6 +22,9 @@ spec:
     - {name: repositoryReader, formatRef: s3-key}
     - {name: restoreMaster, formatRef: restore-master}
   objects:
+    dataSet: cluster-state/cluster-state
+    parameters: {policy: policy, mode: mode, unmatched: unmatched, run: run}
+    check: {action: classify, report: classify.json}
     policy:
       - /procedure/policy-base.json
       - /procedure/policy-flux.json
@@ -127,6 +129,7 @@ spec:
           point: final
           action: release
           set: {waves: [--wave, side-effects]}
+          confirm: before
           bind: {targetWriter: targetApi}
         - name: names-moved
           type: action
@@ -140,6 +143,7 @@ spec:
           point: final
           action: release
           set: {waves: [--wave, apps]}
+          confirm: before
           bind: {targetWriter: targetApi}
         - name: release-flux
           type: procedure

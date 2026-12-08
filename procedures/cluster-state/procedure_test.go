@@ -1,9 +1,9 @@
-// Package clusterstate_test runs the procedure cluster-state (manifests.yaml) in the images its runtimes declare: two
+// Package clusterstate_test runs the procedure cluster-state (the chart's recipe cluster-state) in the images its runtimes declare: two
 // throwaway API servers, each the upstream kube-apiserver with the upstream etcd in its network namespace as the
 // procedure's recovery service runs them, and cluster_state.py in the upstream Python image restoring a seed into the
 // first, capturing it, restoring that point into the second, verifying it there and taking its pauses back. It runs only
 // with YOINK_PROCEDURE_IMAGES=1 (the pipeline's procedures job); DOCKER names another docker-compatible CLI, such as
-// podman. The check that the manifests embed the script runs always.
+// podman. The check that the recipe embeds the script runs always.
 package clusterstate_test
 
 import (
@@ -21,37 +21,32 @@ import (
 	"testing"
 	"time"
 
-	"sigs.k8s.io/yaml"
-
 	"github.com/Yoink-Backup/yoink/internal/containertest"
 	"github.com/Yoink-Backup/yoink/internal/coordinator"
 	"github.com/Yoink-Backup/yoink/internal/replay"
+	"github.com/Yoink-Backup/yoink/procedures/internal/recipe"
 )
 
 type document struct {
-	Kind     string `json:"kind"`
+	Kind     string
 	Metadata struct {
-		Name string `json:"name"`
-	} `json:"metadata"`
-	Spec json.RawMessage `json:"spec"`
+		Name string
+	}
+	Spec json.RawMessage
 }
 
+// manifests are the objects of the chart's recipe cluster-state.
 func manifests(t *testing.T) []document {
 	t.Helper()
-	raw, err := os.ReadFile("manifests.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
 	var docs []document
-	for _, part := range strings.Split(string(raw), "\n---\n") {
-		var d document
-		// the separator's newline ends the document before it
-		if err := yaml.Unmarshal([]byte(part+"\n"), &d); err != nil {
+	for _, o := range recipe.Objects(t, "cluster-state") {
+		spec, err := json.Marshal(o.Object["spec"])
+		if err != nil {
 			t.Fatal(err)
 		}
-		if d.Kind != "" {
-			docs = append(docs, d)
-		}
+		d := document{Kind: o.GetKind(), Spec: spec}
+		d.Metadata.Name = o.GetName()
+		docs = append(docs, d)
 	}
 	return docs
 }
@@ -72,7 +67,7 @@ type runtimeSpec struct {
 func runtime(t *testing.T, name string) runtimeSpec {
 	t.Helper()
 	for _, d := range manifests(t) {
-		if d.Kind == "BackupRuntime" && d.Metadata.Name == name {
+		if d.Kind == "ClusterBackupRuntime" && d.Metadata.Name == name {
 			var spec runtimeSpec
 			if err := json.Unmarshal(d.Spec, &spec); err != nil {
 				t.Fatal(err)
@@ -80,20 +75,20 @@ func runtime(t *testing.T, name string) runtimeSpec {
 			return spec
 		}
 	}
-	t.Fatalf("manifests.yaml has no BackupRuntime %s", name)
+	t.Fatalf("the recipe cluster-state has no runtime %s", name)
 	return runtimeSpec{}
 }
 
 func (r runtimeSpec) ref() string { return r.Image.Sources[0].Registry + "@" + r.Image.Digest }
 
-func TestTheManifestsEmbedTheScriptAndThePolicies(t *testing.T) {
+func TestTheRecipeEmbedsTheScriptAndThePolicies(t *testing.T) {
 	items := runtime(t, "cluster-state").Files.Items
 	script, err := os.ReadFile("cluster_state.py")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if items["cluster_state.py"] != string(script) {
-		t.Fatal("manifests.yaml embeds another cluster_state.py: copy the script into the runtime cluster-state's files")
+		t.Fatal("the recipe cluster-state embeds another cluster_state.py: copy the script into the runtime cluster-state's files")
 	}
 	policies, err := filepath.Glob("policies/*.json")
 	if err != nil {
@@ -108,7 +103,7 @@ func TestTheManifestsEmbedTheScriptAndThePolicies(t *testing.T) {
 		name := "policy-" + filepath.Base(path)
 		want[name] = true
 		if items[name] != string(data) {
-			t.Fatalf("manifests.yaml embeds another %s: copy %s into the runtime cluster-state's files", name, path)
+			t.Fatalf("the recipe cluster-state embeds another %s: copy %s into the runtime cluster-state's files", name, path)
 		}
 	}
 	for name := range items {
@@ -153,13 +148,13 @@ func apiServer(t *testing.T, p *containertest.Platform, network, name, dir strin
 		} `json:"containers"`
 	}
 	for _, d := range manifests(t) {
-		if d.Kind == "RecoveryService" {
+		if d.Kind == "ClusterRecoveryService" {
 			if err := json.Unmarshal(d.Spec, &svc); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
-	api, etcd := runtime(t, "kube-apiserver"), runtime(t, "etcd")
+	api, etcd := runtime(t, "cluster-state-apiserver"), runtime(t, "cluster-state-etcd")
 	server := p.Start(replay.Container{Name: name, Image: api.ref(), Network: network, Alias: name, Args: svc.Args,
 		Mounts:   []replay.Mount{{Source: dir, Target: "/credentials", ReadOnly: true}},
 		Security: coordinator.ContainerSecurity(0, api.Capabilities)})

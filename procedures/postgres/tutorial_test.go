@@ -8,13 +8,15 @@ import (
 	"testing"
 
 	"sigs.k8s.io/yaml"
+
+	"github.com/Yoink-Backup/yoink/procedures/internal/recipe"
 )
 
 // TestTheTutorialsSnippetsAreTheProcedures: every block of chart values in docs/write-a-procedure.md is part of
-// values.yaml as it is, so the tutorial teaches the procedure that is tested and never one of its own. A block may
+// the recipe postgres as it is, so the tutorial teaches the procedure that is tested and never one of its own. A block may
 // leave keys of a mapping out; whatever it holds, lists whole, equals the procedure's.
 func TestTheTutorialsSnippetsAreTheProcedures(t *testing.T) {
-	raw, err := os.ReadFile("values.yaml")
+	raw, err := os.ReadFile(recipe.Path("postgres"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +42,7 @@ func TestTheTutorialsSnippetsAreTheProcedures(t *testing.T) {
 			t.Errorf("block %d is no part of procedureCatalog", i+1)
 		}
 		if diff := missing("", snippet, values); diff != "" {
-			t.Errorf("block %d is not what values.yaml holds: %s", i+1, diff)
+			t.Errorf("block %d is not what the recipe postgres holds: %s", i+1, diff)
 		}
 	}
 }

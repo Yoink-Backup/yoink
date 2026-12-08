@@ -1638,6 +1638,20 @@ def test_policy_files_and_inline_documents_merge_in_the_order_given(tmp_path: Pa
         assert [rule.name for rule in cs.Policy.read(args.policies).rules] == want
 
 
+def test_policy_options_take_the_procedures_parameters_as_values(tmp_path: Path) -> None:
+    """The procedure puts the options before its parameters' values, which a switchover plan sets as values alone: one
+    --policy takes every file after it, in order, and --run-id without a value (an empty parameter) is no run."""
+    files = []
+    for name, cls in (("a.json", "identity"), ("b.json", "carried")):
+        (tmp_path / name).write_text(json.dumps(doc(classes=[{"name": cls, "match": [{"resource": "core/secrets"}]}])))
+        files.append(str(tmp_path / name))
+    args = cs.command_line().parse_args(["classify", "--policy", *files, "--mode", "fresh", "--unmatched", "fail", "--run-id"])
+    assert [rule.name for rule in cs.Policy.read(args.policies).rules] == ["identity", "carried"]
+    assert (args.mode, args.unmatched, args.run_id) == ("fresh", "fail", "")
+    args = cs.command_line().parse_args(["classify", "--policy", "--run-id", "r1"])
+    assert (args.policies, args.run_id) == ([], "r1")
+
+
 def test_namespace_reconcile_prunes_only_inside_selected_namespaces(server: tuple[str, Store]) -> None:
     url, store = server
     seed(store)

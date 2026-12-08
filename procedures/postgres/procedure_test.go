@@ -1,4 +1,4 @@
-// Package postgres_test runs the procedures postgres-logical-v2 and -v1 (values.yaml) as their steps' Jobs run them:
+// Package postgres_test runs the procedures postgres-logical-v2 and -v1 (the chart's recipe postgres) as their steps' Jobs run them:
 // each step in its own runtime's unchanged upstream image, as the step's user on a read-only root file system, with the
 // runtime's files mounted read-only, the run's /point and /work, its binding's libpq variables and its declared stdin
 // and stdout. A source PostgreSQL server and the recovery service's server (the image with its own entrypoint and the
@@ -24,6 +24,8 @@ import (
 	"time"
 
 	"sigs.k8s.io/yaml"
+
+	"github.com/Yoink-Backup/yoink/procedures/internal/recipe"
 
 	"github.com/Yoink-Backup/yoink/internal/containertest"
 	"github.com/Yoink-Backup/yoink/internal/replay"
@@ -102,7 +104,7 @@ type catalog struct {
 
 func readCatalog(t *testing.T) catalog {
 	t.Helper()
-	raw, err := os.ReadFile("values.yaml")
+	raw, err := os.ReadFile(recipe.Path("postgres"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,398 @@
+# The replay's fixture: a procedure whose recovery service is an API server with its etcd as a further container,
+# a generated certificate and credential files, as chart values (procedureCatalog); its runtimes' files are
+# stand-ins, since the tests' fake engine runs nothing. Copied once from a recipe of the chart and kept on its own:
+# the replay's tests rely on no recipe.
+procedureCatalog:
+  sharedBindingFormats:
+    kubernetes-api:
+      description: The keys server, token and ca.crt as files of /bindings/<binding>.
+  sharedGrants:
+    cluster-state-reader:
+      description: A token of the account cluster-state-reader for the API server, requested for one step and bound to it,
+        with which the capture reads every object of the cluster and changes nothing.
+      subjects:
+      - apiVersion: v1
+        kind: ServiceAccount
+        apiServerToken: {}
+  sharedRuntimes:
+    cluster-state:
+      image:
+        platform: linux/amd64
+        digest: sha256:3c5426211a36454d7a58b31e306cfefaac2c63b016e9f1a067b652ec602a4d15
+        sources:
+        - registry: docker.io/library/python
+        - recoveryBundle: true
+      files:
+        mountPath: /procedure
+        items:
+          cluster_state.py: |
+            # a stand-in: the fake engine runs no file
+          policy-argo-cd.json: |
+            # a stand-in: the fake engine runs no file
+          policy-base.json: |
+            # a stand-in: the fake engine runs no file
+          policy-cert-manager.json: |
+            # a stand-in: the fake engine runs no file
+          policy-crossplane.json: |
+            # a stand-in: the fake engine runs no file
+          policy-external-secrets.json: |
+            # a stand-in: the fake engine runs no file
+          policy-flux.json: |
+            # a stand-in: the fake engine runs no file
+          policy-helm.json: |
+            # a stand-in: the fake engine runs no file
+          policy-kubernetes.json: |
+            # a stand-in: the fake engine runs no file
+    cluster-state-apiserver:
+      image:
+        platform: linux/amd64
+        digest: sha256:1f207ab66b1ca6579dd5bf1024396015ca2a0f638157a7741d2d88d7b3c82c51
+        sources:
+        - registry: registry.k8s.io/kube-apiserver
+        - recoveryBundle: true
+      capabilities:
+      - NET_BIND_SERVICE
+    cluster-state-etcd:
+      image:
+        platform: linux/amd64
+        digest: sha256:5279f56db4f32772bb41e47ca44c553f5c87a08fdf339d74c23a4cdc3c388d6a
+        sources:
+        - registry: registry.k8s.io/etcd
+        - recoveryBundle: true
+  sharedRecoveryServices:
+    empty-kubernetes-api:
+      runtimeRef:
+        kind: ClusterBackupRuntime
+        name: cluster-state-apiserver
+      port: 6443
+      dataPath: /var/lib/etcd
+      certificates:
+      - tls
+      credentials:
+      - token
+      files:
+      - path: /credentials
+        credentials:
+          items:
+            tls.crt: $(credentials.tls.crt)
+            tls.key: $(credentials.tls.key)
+            tokens.csv: $(credentials.token),yoink-restore,yoink-restore,system:masters
+      args:
+      - kube-apiserver
+      - --etcd-servers=http://127.0.0.1:2379
+      - --secure-port=6443
+      - --tls-cert-file=/credentials/tls.crt
+      - --tls-private-key-file=/credentials/tls.key
+      - --token-auth-file=/credentials/tokens.csv
+      - --anonymous-auth=false
+      - --authorization-mode=RBAC
+      - --service-account-issuer=https://restore.invalid
+      - --service-account-key-file=/credentials/tls.crt
+      - --service-account-signing-key-file=/credentials/tls.key
+      - --service-cluster-ip-range=198.18.0.0/16
+      - --enable-priority-and-fairness=false
+      - --allow-privileged=true
+      - --advertise-address=192.0.2.1
+      containers:
+      - name: etcd
+        runtimeRef:
+          kind: ClusterBackupRuntime
+          name: cluster-state-etcd
+        args:
+        - etcd
+        - --data-dir=/var/lib/etcd/data
+        - --listen-client-urls=http://127.0.0.1:2379
+        - --advertise-client-urls=http://127.0.0.1:2379
+        - --listen-peer-urls=http://127.0.0.1:2380
+        - --initial-advertise-peer-urls=http://127.0.0.1:2380
+        - --initial-cluster=default=http://127.0.0.1:2380
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: '1'
+            memory: 1Gi
+      readiness:
+        exec:
+        - kube-apiserver
+        - --version
+        timeout: 5m
+      outputs:
+        api:
+          binding:
+            server: https://$(service.host):6443
+            token: $(credentials.token)
+            ca.crt: $(credentials.tls.crt)
+      resources:
+        requests:
+          cpu: 250m
+          memory: 512Mi
+        limits:
+          cpu: '2'
+          memory: 2Gi
+  sharedTargetProfiles:
+    empty-kubernetes-api:
+      isolation: private
+      storage:
+        encryption: required
+        lifetime: request
+      services:
+        api:
+          imageRef: empty-kubernetes-api
+          kind: ClusterRecoveryService
+      bindings:
+        targetWriter:
+          from: api.api
+          configRef: kubernetes-api
+  sharedProcedures:
+    cluster-state-v1:
+      subjectTypes:
+      - apiVersion: v1
+        kind: ServiceAccount
+      runtimeRef:
+        kind: ClusterBackupRuntime
+        name: cluster-state
+      targetProfileRef: empty-kubernetes-api
+      captureBindings:
+        clusterReader:
+          from: subjectRef
+          grantRef: cluster-state-reader
+          configRef: kubernetes-api
+      artifacts:
+        objects:
+          type: file
+          path: /point/cluster-state.tar
+      parameters:
+        server:
+        - --server
+        - https://kubernetes.default.svc
+        exclusions:
+        - --force-include
+        - core/secrets@managed
+        policy:
+        - /procedure/policy-base.json
+        - /procedure/policy-crossplane.json
+        - /procedure/policy-argo-cd.json
+        mode:
+        - adopt
+        unmatched:
+        - carry
+        run: []
+        only: []
+        waves: []
+        checks: []
+        expect:
+        - --expect
+        - disjoint
+      restoredCount:
+        output: restored
+      actions:
+        capture:
+        - bind: clusterReader
+          exec:
+          - python3
+          - /procedure/cluster_state.py
+          - capture
+          - $(parameters.server[*])
+          - --credentials
+          - /bindings/clusterReader
+          - $(parameters.exclusions[*])
+          stdout:
+            artifact: objects
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: '1'
+              memory: 1Gi
+        restore:
+        - bind: targetWriter
+          stdin:
+            artifact: objects
+          exec:
+          - python3
+          - /procedure/cluster_state.py
+          - restore
+          - --credentials
+          - /bindings/targetWriter
+          - --ready-timeout
+          - '300'
+          - --policy
+          - $(parameters.policy[*])
+          - --mode
+          - $(parameters.mode[*])
+          - --unmatched
+          - $(parameters.unmatched[*])
+          - --run-id
+          - $(parameters.run[*])
+          - --count
+          - /work/restored
+          stdout:
+            file: /work/restore-report.json
+          outputs:
+            restored:
+              type: string
+              file: /work/restored
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: '1'
+              memory: 1Gi
+        verify:
+        - bind: targetWriter
+          stdin:
+            artifact: objects
+          exec:
+          - python3
+          - /procedure/cluster_state.py
+          - verify
+          - --credentials
+          - /bindings/targetWriter
+          - --ready-timeout
+          - '300'
+          - --report
+          - /work/restore-report.json
+          - --policy
+          - $(parameters.policy[*])
+          - --mode
+          - $(parameters.mode[*])
+          - --unmatched
+          - $(parameters.unmatched[*])
+          - --run-id
+          - $(parameters.run[*])
+          - $(parameters.checks[*])
+          - --count
+          - /work/restored
+          outputs:
+            restored:
+              type: string
+              file: /work/restored
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: '1'
+              memory: 1Gi
+        extra:
+          classify:
+          - stdin:
+              artifact: objects
+            exec:
+            - python3
+            - /procedure/cluster_state.py
+            - classify
+            - --policy
+            - $(parameters.policy[*])
+            - --mode
+            - $(parameters.mode[*])
+            - --unmatched
+            - $(parameters.unmatched[*])
+            stdout:
+              file: /work/classify.json
+            resources:
+              requests:
+                cpu: 100m
+                memory: 256Mi
+              limits:
+                cpu: '1'
+                memory: 1Gi
+          freeze:
+          - bind: targetWriter
+            exec:
+            - python3
+            - /procedure/cluster_state.py
+            - freeze
+            - --credentials
+            - /bindings/targetWriter
+            - --ready-timeout
+            - '300'
+            - --record
+            - /work/freeze-record.json
+            - --policy
+            - $(parameters.policy[*])
+            - $(parameters.only[*])
+            resources:
+              requests:
+                cpu: 100m
+                memory: 256Mi
+              limits:
+                cpu: '1'
+                memory: 1Gi
+          compare:
+          - bind: targetWriter
+            stdin:
+              artifact: objects
+            exec:
+            - python3
+            - /procedure/cluster_state.py
+            - compare
+            - --credentials
+            - /bindings/targetWriter
+            - --ready-timeout
+            - '300'
+            - --policy
+            - $(parameters.policy[*])
+            - $(parameters.expect[*])
+            stdout:
+              file: /work/compare.json
+            resources:
+              requests:
+                cpu: 100m
+                memory: 256Mi
+              limits:
+                cpu: '1'
+                memory: 1Gi
+          reconcile:
+          - bind: targetWriter
+            stdin:
+              artifact: objects
+            exec:
+            - python3
+            - /procedure/cluster_state.py
+            - reconcile
+            - --credentials
+            - /bindings/targetWriter
+            - --ready-timeout
+            - '300'
+            - --policy
+            - $(parameters.policy[*])
+            - --mode
+            - $(parameters.mode[*])
+            - --unmatched
+            - $(parameters.unmatched[*])
+            - --run-id
+            - $(parameters.run[*])
+            stdout:
+              file: /work/reconcile-report.json
+            resources:
+              requests:
+                cpu: 100m
+                memory: 256Mi
+              limits:
+                cpu: '1'
+                memory: 1Gi
+          release:
+          - bind: targetWriter
+            exec:
+            - python3
+            - /procedure/cluster_state.py
+            - release
+            - --credentials
+            - /bindings/targetWriter
+            - --ready-timeout
+            - '300'
+            - --policy
+            - $(parameters.policy[*])
+            - $(parameters.waves[*])
+            resources:
+              requests:
+                cpu: 100m
+                memory: 256Mi
+              limits:
+                cpu: '1'
+                memory: 1Gi

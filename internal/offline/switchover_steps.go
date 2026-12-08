@@ -1,6 +1,7 @@
 package offline
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -51,15 +52,6 @@ type SwitchoverSteps struct {
 	// classify, replayed with Worker in Engine.
 	Classify func(ctx context.Context, b *switchover.Bundle, point, dir string) (map[string]any, error)
 }
-
-// The parameters through which a plan's object settings reach the procedure of its source's cluster-state data set:
-// the policy documents, the mode, what happens to unmatched objects, and the run's ID for the stamp.
-const (
-	PolicyParameter    = "policy"
-	ModeParameter      = "mode"
-	UnmatchedParameter = "unmatched"
-	RunParameter       = "run"
-)
 
 // Compare only fields in the request. Admission and the controller add other
 // fields to the live Backup or Restore.
@@ -162,27 +154,15 @@ func procedureOutcome(report *replay.Report, s v1alpha2.SwitchoverPlanStep, rec 
 	return nil
 }
 
-// parameters are the step's parameters: for the procedure of the plan's cluster-state data set its object settings
-// (policy documents, as files of work where they are not the runtime's, mode, unmatched, the run's ID), and the step's
-// own set over them.
+// parameters are the step's parameters: for a procedure step on the plan's objects' data set the object settings
+// (objectSettings, with the run's ID), and the step's own set over them.
 func (r *SwitchoverSteps) parameters(e *switchover.Engine, s v1alpha2.SwitchoverPlanStep, work string) (map[string][]string, error) {
 	set := map[string][]string{}
-	plan := e.Bundle().Plan.Spec
-	if plan.Source.ClusterState != nil && plan.Source.ClusterState.DataSet == s.DataSet {
-		policy, err := e.Bundle().PolicyArgs(work)
-		if err != nil {
+	if objects := e.Bundle().Plan.Spec.Objects; objects != nil && objects.DataSet == s.DataSet {
+		var err error
+		if set, err = objectSettings(e.Bundle(), work, e.Journal.ID); err != nil {
 			return nil, err
 		}
-		if len(policy) > 0 {
-			set[PolicyParameter] = policy
-		}
-		set[ModeParameter] = []string{"--mode", plan.Mode}
-		unmatched := "fail"
-		if plan.Objects != nil && plan.Objects.Unmatched != "" {
-			unmatched = plan.Objects.Unmatched
-		}
-		set[UnmatchedParameter] = []string{"--unmatched", unmatched}
-		set[RunParameter] = []string{"--run-id", e.Journal.ID}
 	}
 	for name, values := range s.Set {
 		args := make([]string, len(values))
@@ -190,6 +170,36 @@ func (r *SwitchoverSteps) parameters(e *switchover.Engine, s v1alpha2.Switchover
 			args[i] = string(v)
 		}
 		set[name] = args
+	}
+	return set, nil
+}
+
+// objectSettings are the plan's object settings as the values of the parameters its objects name (spec.objects.
+// parameters): the policy documents' paths as the step sees them (PolicyArgs, writing the plan's own documents into
+// work), the mode, what happens to unmatched objects (fail when the plan says nothing) and, when run is not empty, the
+// run's ID. A setting whose parameter the plan does not name is left out.
+func objectSettings(b *switchover.Bundle, work, run string) (map[string][]string, error) {
+	set := map[string][]string{}
+	spec := b.Plan.Spec
+	if spec.Objects == nil || spec.Objects.Parameters == nil {
+		return set, nil
+	}
+	names := spec.Objects.Parameters
+	if names.Policy != "" {
+		policy, err := b.PolicyArgs(work)
+		if err != nil {
+			return nil, err
+		}
+		set[names.Policy] = policy
+	}
+	if names.Mode != "" {
+		set[names.Mode] = []string{spec.Mode}
+	}
+	if names.Unmatched != "" {
+		set[names.Unmatched] = []string{cmp.Or(spec.Objects.Unmatched, "fail")}
+	}
+	if names.Run != "" && run != "" {
+		set[names.Run] = []string{run}
 	}
 	return set, nil
 }
@@ -231,8 +241,8 @@ func (r *SwitchoverSteps) point(ctx context.Context, e *switchover.Engine, dataS
 	return path, filepath.Join(e.Dir(), "work", key), err
 }
 
-// CheckObjects classifies, before a new run provisions anything, the newest point of the plan's cluster-state data
-// set under the plan's object settings, as `switchover plan --point` does: a point the object restore would refuse
+// CheckObjects classifies, before a new run provisions anything, the newest point of the plan's objects' data set
+// with its check (spec.objects.check) under the plan's object settings, as `switchover plan --point` does: a point the object restore would refuse
 // (an object no class takes under unmatched fail, a failed transform) stops the run before it builds the target, not
 // mid-restore. It checks a copy of its own (the restore takes the newest point when it runs) or the point --point
 // gives, and nothing for a plan whose object restore takes another point (final, a run's). Each attempt works in a
@@ -271,7 +281,7 @@ func (r *SwitchoverSteps) CheckObjects(ctx context.Context, e *switchover.Engine
 	return nil
 }
 
-// classify classifies a point in dir (Classify), by default with the point's procedure's extra action classify.
+// classify classifies a point in dir (Classify), by default with the plan's objects' check.
 func (r *SwitchoverSteps) classify(ctx context.Context, b *switchover.Bundle, point, dir string) (map[string]any, error) {
 	if r.Classify != nil {
 		return r.Classify(ctx, b, point, dir)
@@ -284,22 +294,22 @@ func (r *SwitchoverSteps) classify(ctx context.Context, b *switchover.Bundle, po
 	return classifyPoint(ctx, b, point, dir, worker.path, r.Current, r.Engine, r.Env.Err)
 }
 
-// objectRestore is the first procedure step of the run's phases on the cluster-state data set.
-// newestObjectsChecked is the plan's cluster-state data set when its object restore takes the newest point, the one a
-// run's early check (CheckObjects) and switchover plan classify ahead; false for a plan without one or whose object
-// restore takes another point (final, a run's).
+// newestObjectsChecked is the plan's objects' data set when the plan declares a check of its points and its object
+// restore takes the newest point, the one a run's early check (CheckObjects) and switchover plan classify ahead; false
+// for a plan without a check or whose object restore takes another point (final, a run's).
 func newestObjectsChecked(plan *v1alpha2.SwitchoverPlan) (string, bool) {
-	if plan.Spec.Source.ClusterState == nil {
+	objects := plan.Spec.Objects
+	if objects == nil || objects.Check == nil {
 		return "", false
 	}
-	dataSet := plan.Spec.Source.ClusterState.DataSet
-	step, ok := objectRestore(plan, dataSet)
+	step, ok := objectRestore(plan, objects.DataSet)
 	if !ok || (step.Point != "" && step.Point != "latest") {
 		return "", false
 	}
-	return dataSet, true
+	return objects.DataSet, true
 }
 
+// objectRestore is the first procedure step of the run's phases on the data set.
 func objectRestore(plan *v1alpha2.SwitchoverPlan, dataSet string) (v1alpha2.SwitchoverPlanStep, bool) {
 	for _, phase := range switchover.Phases {
 		for _, s := range switchover.PhaseSteps(plan, phase) {

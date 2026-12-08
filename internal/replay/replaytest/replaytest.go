@@ -1,6 +1,7 @@
-// Package replaytest builds what the offline program's end-to-end tests need from the shipped procedures:
-// declarations as a cluster holds them, the catalog a capture freezes, the static step program, and a sealed point in a
-// repository. The replay's tests (internal/replay) and the switchover's (internal/switchover/e2e) share it.
+// Package replaytest builds what the offline program's tests need from a procedure's declarations: declarations as a
+// cluster holds them, the catalog a capture freezes, the static step program, a sealed point in a repository, and the
+// lab of an end-to-end test (kit.go). The replay's tests (internal/replay), the recipes' (procedures/...) and the
+// switchover's end-to-end tests (procedures/switchover/e2e) share it.
 package replaytest
 
 import (
@@ -24,6 +25,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/chart"
 	"github.com/Yoink-Backup/yoink/internal/enrollment"
 	"github.com/Yoink-Backup/yoink/internal/replay"
 	"github.com/Yoink-Backup/yoink/internal/repository"
@@ -71,21 +73,20 @@ func PlatformDeclarations(t *testing.T, file, ns string) []*unstructured.Unstruc
 	return out
 }
 
-// Catalog freezes a procedure of one namespace's declarations as a capture of the cluster does: the DataSet of subject
-// and procedure, the procedure (changed by edit, when given), its target profile, the profile's recovery services and
-// every runtime they name.
+// Catalog freezes a procedure of the declarations as a capture of the cluster does: the DataSet dataSet in namespace
+// ns of the procedure's first subject type, the procedure (changed by edit, when given), its target profile, the
+// profile's recovery services and every runtime they name. A procedure of one namespace (BackupProcedure) takes the
+// namespace's kinds, a ClusterBackupProcedure the cluster's.
 func Catalog(t *testing.T, objs []*unstructured.Unstructured, cluster, ns, dataSet, procedureName string, edit func(*unstructured.Unstructured)) []byte {
 	t.Helper()
-	find := func(kind, name string) *unstructured.Unstructured {
-		for _, o := range objs {
-			if o.GetKind() == kind && o.GetName() == name {
-				return o
-			}
-		}
-		t.Fatalf("no %s %s", kind, name)
-		return nil
+	prefix := "Cluster"
+	if slices.ContainsFunc(objs, func(o *unstructured.Unstructured) bool {
+		return o.GetKind() == "BackupProcedure" && o.GetName() == procedureName
+	}) {
+		prefix = ""
 	}
-	proc := find("BackupProcedure", procedureName).DeepCopy()
+	find := func(kind, name string) *unstructured.Unstructured { return Find(t, objs, prefix+kind, name) }
+	proc := find("BackupProcedure", procedureName)
 	if edit != nil {
 		edit(proc)
 	}
@@ -121,8 +122,8 @@ func Catalog(t *testing.T, objs []*unstructured.Unstructured, cluster, ns, dataS
 		}
 	}
 	var services []*unstructured.Unstructured
-	for _, svc := range target.Services {
-		obj := find("RecoveryService", svc.ImageRef)
+	for _, name := range slices.Sorted(maps.Keys(target.Services)) {
+		obj := find("RecoveryService", target.Services[name].ImageRef)
 		services = append(services, obj)
 		var refs struct {
 			Runtime    enrollment.Procedure `json:"runtimeRef"`
@@ -140,7 +141,7 @@ func Catalog(t *testing.T, objs []*unstructured.Unstructured, cluster, ns, dataS
 	}
 	ds := &unstructured.Unstructured{Object: map[string]any{"apiVersion": api.Group + "/v1alpha2", "kind": "DataSet", "spec": map[string]any{
 		"subjectRef":   map[string]any{"apiVersion": spec.Subjects[0].APIVersion, "kind": spec.Subjects[0].Kind, "name": dataSet},
-		"procedureRef": map[string]any{"kind": "BackupProcedure", "name": procedureName},
+		"procedureRef": map[string]any{"kind": prefix + "BackupProcedure", "name": procedureName},
 	}}}
 	ds.SetNamespace(ns)
 	ds.SetName(dataSet)
@@ -153,6 +154,24 @@ func Catalog(t *testing.T, objs []*unstructured.Unstructured, cluster, ns, dataS
 		t.Fatal(err)
 	}
 	return raw
+}
+
+// CatalogDeclarations are the objects of a file of chart values' procedureCatalog (chart.Catalog), as a cluster holds
+// them (Live).
+func CatalogDeclarations(t *testing.T, file string) []*unstructured.Unstructured {
+	t.Helper()
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	objs, err := chart.Catalog(raw)
+	if err != nil {
+		t.Fatalf("%s: %v", file, err)
+	}
+	for i, o := range objs {
+		objs[i] = Live(o)
+	}
+	return objs
 }
 
 // Worker builds the static Linux program that the replay's steps run, cmd/yoink of the module at root, into dir.

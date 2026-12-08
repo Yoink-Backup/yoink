@@ -1,16 +1,23 @@
-# OpenTofu states procedure
+# OpenTofu states recipe
 
 ## Overview
 
-`opentofu-states` backs up the OpenTofu states a GitLab project keeps (GitLab's HTTP state backend): every state's
-latest version, with an index of their serials, sizes and SHA-256. Its restore test loads them into the schema of
-OpenTofu's `pg` backend (`terraform_remote_state.states`) in an empty PostgreSQL server that runs isolated beside the
-Restore, and checks every state's SHA-256 there. `values.yaml` holds the procedure as chart values; its capture runs in
-the upstream Python image with `tofu_states.py`, its restore in the PostgreSQL procedure's runtime `postgres-17`.
+The recipe `opentofu-states` backs up the OpenTofu states a GitLab project keeps (GitLab's HTTP state backend): every
+state's latest version, with an index of their serials, sizes and SHA-256. Its restore test loads them into the
+schema of OpenTofu's `pg` backend (`terraform_remote_state.states`) in an empty PostgreSQL server that runs isolated
+beside the Restore, and checks every state's SHA-256 there. It is an example of the
+[procedure](../../docs/procedures.md) mechanism and a starting point to change ([Recipes](../../docs/recipes.md)).
+
+Its capture runs in the upstream Python image with `tofu_states.py`; its restore runs in the runtime `postgres-17` of
+the recipe [`postgres`](../postgres/README.md), which it requires.
 
 Use it when your OpenTofu or Terraform states live in GitLab and you want them in your backups' points beside the
-infrastructure they describe. For a restore into the live project, `tofu_states.py` has `push` and `verify-live`; the
-Restore mode that runs them comes separately.
+infrastructure they describe.
+
+| Definition | Where |
+| --- | --- |
+| The recipe | [`deploy/charts/yoink/recipes/opentofu-states.yaml`](../../deploy/charts/yoink/recipes/opentofu-states.yaml) |
+| The script of the runtime `opentofu-states` | [`tofu_states.py`](./tofu_states.py) |
 
 ## What it does
 
@@ -27,11 +34,55 @@ another database with `--value database=...`.
 Generating the load script uses temporary space in `/work` equal to the combined state payloads. The step removes
 that file when it finishes. Verification reads the states one at a time and keeps their checksums in memory.
 
+## Its resources
+
+1. **Runtime** `opentofu-states` ([ClusterBackupRuntime](../../docs/resources/clusterbackupruntime.v1alpha2.md)): the
+   Python image by digest with `tofu_states.py` at `/procedure`, in which the capture steps run.
+2. **Grant** `gitlab-api-token` ([ClusterBackupGrant](../../docs/resources/clusterbackupgrant.v1alpha2.md)): the key
+   `token` of the Secret `<subject>-gitlab-token`, a project token with the scope `read_api`, which lists and reads the
+   states and changes nothing.
+3. **Binding format** `gitlab-api-token` ([ClusterBindingFormat](../../docs/resources/clusterbindingformat.v1alpha2.md)):
+   hands that key to the capture as `GITLAB_TOKEN`.
+4. **Procedure** `opentofu-states-v1`
+   ([ClusterBackupProcedure](../../docs/resources/clusterbackupprocedure.v1alpha2.md)): its capture binding
+   `stateReader` joins the grant and the format; its parameter `source` holds `capture`'s arguments (`--url`,
+   `--project` and optionally `--exclude`); its artifacts are the states' archive and the load and verify scripts,
+   made from the archive at capture, so that a restore runs nothing but `psql`. Its restore and verify steps name the
+   runtime `postgres-17` and bind `targetWriter` and `targetReader` of the target profile `empty-compatible-postgres`,
+   both from the recipe `postgres`.
+
+## Customise it
+
+Replace the placeholder kind `stores.example.com/v1 GitLabProjectToken` with the kind your hosting keeps a project's
+`read_api` token as, the Secret suffix `-gitlab-token` with its Secret's, and the parameter `source` with your
+GitLab's address and project:
+
+```yaml
+procedureCatalog:
+  sharedProcedures:
+    opentofu-states-v1:
+      subjectTypes: [{apiVersion: <group>/<version>, kind: <kind>}]
+      parameters:
+        source: [--url, https://<gitlab host>, --project, <group>/<project>]
+  sharedGrants:
+    gitlab-api-token:
+      subjects:
+        - apiVersion: <group>/<version>
+          kind: <kind>
+          secret: {nameFrom: metadata.name, suffix: <suffix of the token's Secret>}
+          keys: [token]
+```
+
+The parameter `source` belongs to the procedure, so every DataSet of it captures that one project. For another
+project, add a procedure of another name with its own `source`.
+
 ## Restore into the live project
 
-All three take `capture`'s `--url`, `--project` and `--exclude` and a `GITLAB_TOKEN`; `push` and `verify-live` read a
-point's `states` archive from standard input, and `push` needs a token that may change the project's states (capture's
-stays `read_api`):
+`tofu_states.py` also writes a point's states back into a live project. No action of the recipe runs these
+subcommands: they are there for a procedure, an extra action or a switchover action of your own that restores into the
+live project. All three take `capture`'s `--url`, `--project` and `--exclude` and a `GITLAB_TOKEN`; `push` and
+`verify-live` read a point's `states` archive from standard input, and `push` needs a token that may change the
+project's states (capture's stays `read_api`):
 
 | Subcommand | What it does |
 | --- | --- |
@@ -41,18 +92,11 @@ stays `read_api`):
 
 ## Install
 
-1. Install the PostgreSQL procedure (`procedures/postgres/values.yaml`): this procedure restores with its runtime
-   `postgres-17`, its recovery service and its target profile `empty-compatible-postgres`.
-2. Replace `stores.example.com/v1 GitLabProjectToken` with the kind your hosting keeps a project's `read_api` token as,
-   and the parameter `source` with your GitLab's address and project.
-3. Install the chart with both files before your own values:
-
-```shell
-helm upgrade --install yoink oci://ghcr.io/yoink-backup/charts/yoink --version <version> \
-  --namespace yoink-system -f procedures/postgres/values.yaml -f procedures/opentofu-states/values.yaml -f <your values>
-```
+The chart installs the recipe by default, with the recipe `postgres`, which it requires. Opt out with
+`recipes.opentofu-states.enabled: false`. See [Recipes](../../docs/recipes.md) for how entries of your values merge
+over the recipe's and how to copy it.
 
 !!! note
-    `values.yaml` embeds `tofu_states.py`; after you change it, copy it there too, and the chart's tests check that the
-    copies are equal. Its unit tests are `tests/test_opentofu_states.py`; `procedure_test.go` loads and checks a point's
-    scripts in a real PostgreSQL server with `YOINK_PROCEDURE_IMAGES=1`.
+    The recipe file embeds `tofu_states.py`; after you change it, copy it there too, and `recipe_test.go` checks that
+    the copies are equal. Its unit tests are `tests/test_opentofu_states.py`; `procedure_test.go` loads and checks a
+    point's scripts in a real PostgreSQL server with `YOINK_PROCEDURE_IMAGES=1`.

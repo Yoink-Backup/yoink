@@ -125,7 +125,8 @@ func TestAPlanThatSaysWhatHappensToUnmappedDataSetsIsRefused(t *testing.T) {
 	}
 }
 
-func TestThePolicyDocumentsBecomeTheProceduresArguments(t *testing.T) {
+// Each policy document becomes one value of the parameter that receives them: its path as the step sees it.
+func TestThePolicyDocumentsBecomeTheParametersValues(t *testing.T) {
 	b, err := Load([]string{filepath.Join("testdata", "fresh", "plan.yaml"), filepath.Join("testdata", "actions.yaml")})
 	if err != nil {
 		t.Fatal(err)
@@ -137,15 +138,14 @@ func TestThePolicyDocumentsBecomeTheProceduresArguments(t *testing.T) {
 	}
 	last := args[len(args)-1]
 	raw, err := os.ReadFile(filepath.Join(work, strings.TrimPrefix(last, PolicyMount+"/")))
-	if args[0] != "--policy" || args[1] != "/procedure/policy-base.json" || args[len(args)-2] != "--policy" ||
-		!strings.HasPrefix(last, PolicyMount+"/policies/") || err != nil || !strings.Contains(string(raw), `"format":"cluster-state-policy/v1"`) {
+	if len(args) != 6 || args[0] != "/procedure/policy-base.json" || !strings.HasPrefix(last, PolicyMount+"/policies/") || err != nil || !strings.Contains(string(raw), `"format":"cluster-state-policy/v1"`) {
 		t.Fatalf("policy arguments: %q (%v)", args, err)
 	}
 }
 
 // The plan's order is the policy's order, whatever kind each document is: a plan document listed before the
-// runtime's files comes before them, as a file of the step's /work, since every cluster_state.py merges its --policy
-// files in the order given (and an older one merges them before any --policy-json).
+// runtime's files comes before them, as a file of the step's /work: the procedure merges the documents in the order of
+// the parameter's values.
 func TestThePolicyDocumentsKeepThePlansOrder(t *testing.T) {
 	plan := filepath.Join(t.TempDir(), "plan.yaml")
 	raw, err := os.ReadFile(filepath.Join("testdata", "fresh", "plan.yaml"))
@@ -170,13 +170,7 @@ func TestThePolicyDocumentsKeepThePlansOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var paths []string
-	for i := 0; i < len(args); i += 2 {
-		if args[i] != "--policy" {
-			t.Fatalf("policy arguments: %q", args)
-		}
-		paths = append(paths, args[i+1])
-	}
+	paths := args
 	want := []string{PolicyMount + "/policies/1.json", "/procedure/policy-base.json", "/procedure/policy-kubernetes.json",
 		"/procedure/policy-argo-cd.json", "/procedure/policy-helm.json", "/procedure/policy-crossplane.json", PolicyMount + "/policies/7.json"}
 	if !slices.Equal(paths, want) {
@@ -216,5 +210,18 @@ func TestUnmatchedObjectsAreProblemsUnderFail(t *testing.T) {
 	}
 	if got := ClassificationProblems("fail", map[string]any{"unmatched": []any{}}); len(got) != 0 {
 		t.Errorf("nothing unmatched: %v", got)
+	}
+}
+
+// A plan's objects name the data set whose procedure receives their settings: objects without one reach no step, so
+// the review names the gap instead of running a plan whose policy nothing applies.
+func TestPlanObjectsWithoutTheirDataSetAreAProblem(t *testing.T) {
+	b, err := Load([]string{filepath.Join("testdata", "fresh", "plan.yaml"), filepath.Join("testdata", "actions.yaml")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Plan.Spec.Objects.DataSet = ""
+	if problems := strings.Join(Validate(b), "\n"); !strings.Contains(problems, "objects: name the data set") {
+		t.Fatalf("problems: %s", problems)
 	}
 }

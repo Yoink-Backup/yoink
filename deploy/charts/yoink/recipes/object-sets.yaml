@@ -1,10 +1,11 @@
-# The object-set recipe for the Yoink! chart (README.md): the exact object versions of a versioned S3 bucket, kept in the
-# point as one archive that object_sets.py writes and reads in the upstream Python image, restore-tested into a private S3
-# store per Restore, and restored beside the live bucket or into an empty one. The platform knows no object store: the
-# steps below read and write the buckets, and the platform stores the archive like any file, in chunks it shares with
-# the points before. Replace stores.example.com/v1 Bucket and the Secret suffixes -readonly and -writer with your
-# hosting's bucket kind and its keys' Secrets. object_sets.py is embedded below, and the recipe's test keeps the copy
-# equal.
+# The recipe object-sets (procedures/object-sets/README.md): the exact object versions of a versioned S3 bucket, kept
+# in the point as one archive that object_sets.py writes and reads in the upstream Python image, restore-tested into a
+# private S3 store per Restore, and restored beside the live bucket or into an empty one. The platform knows no object
+# store: the steps below read and write the buckets, and the platform stores the archive like any file, in chunks it
+# shares with the points before. Replace stores.example.com/v1 Bucket and the Secret suffixes -readonly and -writer
+# with your hosting's bucket kind and its keys' Secrets. object_sets.py is embedded below, and the recipe's test keeps
+# the copy equal. The chart installs it unless recipes.object-sets.enabled is false; a procedureCatalog entry of the
+# same name in your values wins over this one key by key.
 procedureCatalog:
   sharedRuntimes:
     # the recipe's script at /procedure in Python's upstream image: the standard library alone, no S3 SDK

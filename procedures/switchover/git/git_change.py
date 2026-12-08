@@ -1,4 +1,4 @@
-"""The switchover action git-commit-and-wait of procedures/switchover/git (manifests.yaml): asks a configuration manager
+"""The switchover action git-commit-and-wait of procedures/switchover/git (its recipe): asks a configuration manager
 for a change where it reads its desired state, as a commit to its Git repository, and waits until the manager reports
 it applied. It runs git in the upstream Python image that ships it, reaches the repository over HTTPS with a binding of
 the format git-https (--repository <directory>: the files url, username and password) and the cluster with a binding

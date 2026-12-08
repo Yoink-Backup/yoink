@@ -1,0 +1,485 @@
+# The replay's fixture: a procedure catalog of a database's logical backup, with a recovery service, runtimes, grants
+# and binding formats, as chart values (procedureCatalog); its runtimes' files are stand-ins, since the tests' fake
+# engine runs nothing. Copied once from a recipe of the chart and kept on its own: the replay's tests rely on no recipe.
+procedureCatalog:
+  sharedRuntimes:
+    postgres-17:
+      image: &id001
+        platform: linux/amd64
+        digest: sha256:e711be2c7ff64c9eb8883fc87571621be6caa2f943d825a49e5d20ac5b0221d7
+        sources:
+        - registry: docker.io/library/postgres
+        - recoveryBundle: true
+      files:
+        mountPath: /procedure
+        items:
+          capture.sql: |
+            # a stand-in: the fake engine runs no file
+          empty.sql: |
+            # a stand-in: the fake engine runs no file
+          here.sql: |
+            # a stand-in: the fake engine runs no file
+          metadata.sql: |
+            # a stand-in: the fake engine runs no file
+    python-3:
+      image:
+        platform: linux/amd64
+        digest: sha256:3c5426211a36454d7a58b31e306cfefaac2c63b016e9f1a067b652ec602a4d15
+        sources:
+        - registry: docker.io/library/python
+        - recoveryBundle: true
+      files:
+        mountPath: /procedure
+        items:
+          bootstrap.py: |
+            # a stand-in: the fake engine runs no file
+          compare.py: |
+            # a stand-in: the fake engine runs no file
+    postgres-17-server:
+      image: *id001
+  sharedGrants:
+    database-backup-reader:
+      description: The store's read-only login. Cannot change live data.
+      subjects:
+      - apiVersion: stores.example.com/v1
+        kind: PostgreSQLDatabase
+        secret:
+          nameFrom: metadata.name
+          suffix: -readonly
+        keys: &id002
+        - host
+        - port
+        - dbname
+        - username
+        - password
+        - sslmode
+    database-owner-writer:
+      description: The store's owner login, which may change its data. Granted only to an into's steps, on its target.
+      subjects:
+      - apiVersion: stores.example.com/v1
+        kind: PostgreSQLDatabase
+        secret:
+          nameFrom: metadata.name
+          suffix: -owner
+        keys: *id002
+  sharedBindingFormats:
+    libpq-environment:
+      description: Standard libpq connection variables read by pg_dump, pg_restore, psql and psycopg.
+      env:
+        PGHOST: host
+        PGPORT: port
+        PGDATABASE: dbname
+        PGUSER: username
+        PGPASSWORD: password
+        PGSSLMODE: sslmode
+  sharedRecoveryServices:
+    source-compatible-postgres:
+      runtimeRef:
+        kind: ClusterBackupRuntime
+        name: postgres-17-server
+      port: 5432
+      dataPath: /var/lib/postgresql/data
+      writablePaths:
+      - /var/run/postgresql
+      - /tmp
+      credentials:
+      - password
+      resources:
+        requests:
+          cpu: 100m
+          memory: 256Mi
+        limits:
+          cpu: '1'
+          memory: 512Mi
+      env:
+        POSTGRES_USER: restore
+        POSTGRES_PASSWORD: $(credentials.password)
+        POSTGRES_DB: restored
+        PGDATA: /var/lib/postgresql/data/pgdata
+      readiness:
+        exec:
+        - pg_isready
+        - --host=127.0.0.1
+        - --port=5432
+        - --username=restore
+        - --dbname=restored
+        timeout: 5m
+      outputs:
+        database:
+          value: restored
+        writerConnection:
+          binding: &id003
+            host: $(service.host)
+            port: '5432'
+            dbname: restored
+            username: restore
+            password: $(credentials.password)
+            sslmode: disable
+        readerConnection:
+          binding: *id003
+  sharedProcedures:
+    postgres-logical-v2:
+      replaces:
+      - allEarlier: true
+        reason: the dump is uncompressed now; pg_restore reads the earlier compressed archives alike
+      beside:
+        store:
+          copy:
+          - spec.instanceRef
+      subjectTypes:
+      - apiVersion: stores.example.com/v1
+        kind: PostgreSQLDatabase
+      runtimeRef:
+        kind: ClusterBackupRuntime
+        name: postgres-17
+      targetProfileRef: empty-compatible-postgres
+      captureBindings:
+        sourceReader:
+          from: subjectRef
+          grantRef: database-backup-reader
+          configRef: libpq-environment
+      captureMetadata:
+        databaseMajor:
+          from: sourceReader
+          field: serverMajor
+        databaseBootstrap:
+          from: subjectRef
+          exportRef: roles-grants-extensions-without-secrets
+      artifacts:
+        dump:
+          type: file
+          path: /point/database.dump
+        databaseMetadata:
+          type: file
+          path: /point/database.json
+      actions:
+        capture:
+        - bind: sourceReader
+          exec:
+          - psql
+          - --no-psqlrc
+          - --no-password
+          - --quiet
+          - --tuples-only
+          - --no-align
+          - --set=ON_ERROR_STOP=1
+          - --file=/procedure/capture.sql
+          stdout:
+            artifact: dump
+          resources: &id004
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+        - &id008
+          exec:
+          - pg_restore
+          - --list
+          - /point/database.dump
+          stdout:
+            discard: true
+          resources: *id004
+        restore:
+        - bind: targetWriter
+          exec:
+          - psql
+          - --no-psqlrc
+          - --no-password
+          - --quiet
+          - --tuples-only
+          - --no-align
+          - --set=ON_ERROR_STOP=1
+          - --dbname=$(target.database)
+          - --file=/procedure/empty.sql
+          - --file=/procedure/here.sql
+          stdout:
+            file: /work/offer.json
+          resources: *id004
+        - runtimeRef: &id005
+            kind: ClusterBackupRuntime
+            name: python-3
+          exec:
+          - python3
+          - /procedure/bootstrap.py
+          - /point/database.json
+          - /work/offer.json
+          - /work/bootstrap.sql
+          resources: *id004
+        - bind: targetWriter
+          exec:
+          - psql
+          - --no-psqlrc
+          - --no-password
+          - --quiet
+          - --set=ON_ERROR_STOP=1
+          - --dbname=$(target.database)
+          - --file=/work/bootstrap.sql
+          resources: *id004
+        - &id009
+          bind: targetWriter
+          stdin:
+            artifact: dump
+          exec:
+          - pg_restore
+          - --no-password
+          - --exit-on-error
+          - --dbname=$(target.database)
+          resources: *id004
+        verify:
+        - &id010
+          bind: targetReader
+          exec:
+          - pg_dump
+          - --no-password
+          - --dbname=$(target.database)
+          - --format=custom
+          - --compress=0
+          stdout:
+            discard: true
+          resources: *id004
+        - &id006
+          exec:
+          - pg_restore
+          - --schema-only
+          - --list
+          - /point/database.dump
+          stdout:
+            file: /work/point.list
+          resources: *id004
+        - &id011
+          exec:
+          - pg_restore
+          - --schema-only
+          - --file=/work/point.sql
+          - /point/database.dump
+          resources: *id004
+        - &id012
+          bind: targetReader
+          exec:
+          - pg_dump
+          - --no-password
+          - --dbname=$(target.database)
+          - --schema-only
+          - --format=custom
+          - --file=/work/target.dump
+          resources: *id004
+        - &id007
+          exec:
+          - pg_restore
+          - --schema-only
+          - --list
+          - /work/target.dump
+          stdout:
+            file: /work/target.list
+          resources: *id004
+        - &id013
+          exec:
+          - pg_restore
+          - --schema-only
+          - --file=/work/target.sql
+          - /work/target.dump
+          resources: *id004
+        - bind: targetReader
+          exec:
+          - psql
+          - --no-psqlrc
+          - --no-password
+          - --quiet
+          - --tuples-only
+          - --no-align
+          - --set=ON_ERROR_STOP=1
+          - --dbname=$(target.database)
+          - --file=/procedure/metadata.sql
+          stdout:
+            file: /work/target.json
+          resources: *id004
+        - runtimeRef: *id005
+          exec:
+          - python3
+          - /procedure/compare.py
+          - verify
+          - --point-list=/work/point.list
+          - --target-list=/work/target.list
+          - --point-schema=/work/point.sql
+          - --target-schema=/work/target.sql
+          - --metadata=/point/database.json
+          - --target-metadata=/work/target.json
+          resources: *id004
+        into:
+        - bind: targetOwner
+          exec:
+          - psql
+          - --no-psqlrc
+          - --no-password
+          - --quiet
+          - --set=ON_ERROR_STOP=1
+          - --file=/procedure/empty.sql
+          resources: *id004
+        - bind: targetOwner
+          stdin:
+            artifact: dump
+          exec:
+          - pg_restore
+          - --no-password
+          - --exit-on-error
+          - --single-transaction
+          - --no-owner
+          - --no-acl
+          - --dbname=application_name=yoink-into
+          resources: *id004
+        - *id006
+        - exec:
+          - pg_restore
+          - --data-only
+          - --file=/work/point-data.sql
+          - /point/database.dump
+          resources: *id004
+        - bind: targetOwner
+          exec:
+          - pg_dump
+          - --no-password
+          - --schema-only
+          - --format=custom
+          - --file=/work/target.dump
+          resources: *id004
+        - *id007
+        - bind: targetOwner
+          exec:
+          - pg_dump
+          - --no-password
+          - --data-only
+          - --file=/work/target-data.sql
+          resources: *id004
+        - bind: targetOwner
+          exec:
+          - psql
+          - --no-psqlrc
+          - --no-password
+          - --quiet
+          - --tuples-only
+          - --no-align
+          - --set=ON_ERROR_STOP=1
+          - --command=SELECT current_user
+          stdout:
+            file: /work/role
+          resources: *id004
+        - runtimeRef: *id005
+          exec:
+          - python3
+          - /procedure/compare.py
+          - contents
+          - --point-list=/work/point.list
+          - --target-list=/work/target.list
+          - --point-data=/work/point-data.sql
+          - --target-data=/work/target-data.sql
+          - --role=/work/role
+          - --metadata=/point/database.json
+          - --outputs=/work
+          resources: *id004
+          outputs:
+            tables:
+              type: string
+              file: /work/tables
+            rows:
+              type: string
+              file: /work/rows
+            sequences:
+              type: string
+              file: /work/sequences
+      into:
+        targetTypes:
+        - apiVersion: stores.example.com/v1
+          kind: PostgreSQLDatabase
+      intoBindings:
+        targetOwner:
+          from: target
+          grantRef: database-owner-writer
+          configRef: libpq-environment
+    postgres-logical-v1:
+      replaces:
+      - allEarlier: true
+        reason: the dump is uncompressed now; pg_restore reads the earlier compressed archives alike
+      subjectTypes:
+      - apiVersion: stores.example.com/v1
+        kind: PostgreSQLDatabase
+      runtimeRef:
+        kind: ClusterBackupRuntime
+        name: postgres-17
+      targetProfileRef: empty-compatible-postgres
+      captureBindings:
+        sourceReader:
+          from: subjectRef
+          grantRef: database-backup-reader
+          configRef: libpq-environment
+      captureMetadata:
+        databaseMajor:
+          from: sourceReader
+          field: serverMajor
+        databaseBootstrap:
+          from: subjectRef
+          exportRef: roles-grants-extensions-without-secrets
+      artifacts:
+        dump:
+          type: file
+          path: /point/database.dump
+      actions:
+        capture:
+        - bind: sourceReader
+          exec:
+          - pg_dump
+          - --no-password
+          - --format=custom
+          - --compress=0
+          stdout:
+            artifact: dump
+          resources: *id004
+        - *id008
+        restore:
+        - bind: targetWriter
+          exec:
+          - psql
+          - --no-psqlrc
+          - --no-password
+          - --quiet
+          - --set=ON_ERROR_STOP=1
+          - --dbname=$(target.database)
+          - --file=/procedure/empty.sql
+          resources: *id004
+        - *id009
+        verify:
+        - *id010
+        - *id006
+        - *id011
+        - *id012
+        - *id007
+        - *id013
+        - runtimeRef: *id005
+          exec:
+          - python3
+          - /procedure/compare.py
+          - verify
+          - --point-list=/work/point.list
+          - --target-list=/work/target.list
+          - --point-schema=/work/point.sql
+          - --target-schema=/work/target.sql
+          resources: *id004
+  sharedTargetProfiles:
+    empty-compatible-postgres:
+      isolation: private
+      storage:
+        encryption: required
+        lifetime: request
+      services:
+        postgres:
+          imageRef: source-compatible-postgres
+      bindings:
+        database:
+          from: postgres.database
+        targetWriter:
+          from: postgres.writerConnection
+          configRef: libpq-environment
+        targetReader:
+          from: postgres.readerConnection
+          configRef: libpq-environment

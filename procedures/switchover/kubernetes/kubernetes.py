@@ -1,4 +1,4 @@
-"""The switchover actions of procedures/switchover/kubernetes (manifests.yaml), which read and write a cluster through its
+"""The switchover actions of procedures/switchover/kubernetes (its recipe), which read and write a cluster through its
 Kubernetes API, signed in to with a binding of the format kubernetes-api (--credentials <directory>).
 
   wait-rollouts --credentials <dir> --timeout <duration> [<namespace>...]

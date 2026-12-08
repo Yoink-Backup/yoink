@@ -1,4 +1,4 @@
-{{- range $name, $spec := .Values.procedureCatalog.sharedRuntimes }}
+{{- range $name, $spec := (include "yoink.procedureCatalog" . | fromJson).sharedRuntimes }}
 ---
 apiVersion: backup.yoink-backup.org/v1alpha2
 kind: ClusterBackupRuntime

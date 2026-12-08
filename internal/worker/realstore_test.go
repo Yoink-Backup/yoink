@@ -12,17 +12,16 @@ import (
 	"testing"
 	"time"
 
-	"sigs.k8s.io/yaml"
-
 	"github.com/Yoink-Backup/yoink/internal/procedure"
 	"github.com/Yoink-Backup/yoink/internal/repository"
 	"github.com/Yoink-Backup/yoink/internal/s3"
 	"github.com/Yoink-Backup/yoink/internal/store"
+	"github.com/Yoink-Backup/yoink/internal/store/storetest"
 	"github.com/Yoink-Backup/yoink/internal/worker"
 )
 
 // The real store tests seal and fetch points against an S3 object store with versioning and compliance locks
-// instead of the fake one: versitygw's POSIX gateway (the image of the shipped object-set definitions, by digest)
+// instead of the fake one: versitygw's POSIX gateway (storetest.VersityGW)
 // with its versioning directory, its buckets made locked by the AWS command line's upstream image. They run only with
 // YOINK_PROCEDURE_IMAGES=1 (the pipeline's procedures job); DOCKER names another docker-compatible CLI, such as podman.
 
@@ -36,26 +35,6 @@ func realStore(t *testing.T, p *platform) {
 	if os.Getenv("YOINK_PROCEDURE_IMAGES") != "1" {
 		t.Skip("set YOINK_PROCEDURE_IMAGES=1 to seal into a real object store")
 	}
-	raw, err := os.ReadFile(filepath.Join("..", "..", "procedures", "object-sets", "values.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var values struct {
-		ProcedureCatalog struct {
-			SharedRuntimes map[string]struct {
-				Image struct {
-					Digest  string `json:"digest"`
-					Sources []struct {
-						Registry string `json:"registry"`
-					} `json:"sources"`
-				} `json:"image"`
-			} `json:"sharedRuntimes"`
-		} `json:"procedureCatalog"`
-	}
-	if err := yaml.Unmarshal(raw, &values); err != nil {
-		t.Fatal(err)
-	}
-	image := values.ProcedureCatalog.SharedRuntimes["object-store-server"].Image
 	docker := cmp.Or(os.Getenv("DOCKER"), "docker")
 	run := func(args ...string) string {
 		t.Helper()
@@ -70,7 +49,7 @@ func realStore(t *testing.T, p *platform) {
 	name := "yoink-store-" + strings.ToLower(strings.ReplaceAll(t.Name(), "/", "-"))
 	run("run", "-d", "--rm", "--name", name, "--read-only", "--tmpfs", "/data", "--tmpfs", "/versions", "--tmpfs", "/tmp", "--user", "65532:65532",
 		"-p", "127.0.0.1::7070", "-e", "ROOT_ACCESS_KEY=writer", "-e", "ROOT_SECRET_KEY=w", "-e", "VGW_BACKEND=posix", "-e", "VGW_BACKEND_ARG=/data",
-		"-e", "VGW_VERSIONING_DIR=/versions", "-e", "VGW_PORT=:7070", "-e", "VGW_HEALTH=/health", "-e", "VGW_REGION=region-a", image.Sources[0].Registry+"@"+image.Digest)
+		"-e", "VGW_VERSIONING_DIR=/versions", "-e", "VGW_PORT=:7070", "-e", "VGW_HEALTH=/health", "-e", "VGW_REGION=region-a", storetest.VersityGW)
 	t.Cleanup(func() { _ = exec.Command(docker, "rm", "-f", name).Run() })
 	endpoint := "http://" + strings.Fields(run("port", name, "7070"))[0]
 	for deadline := time.Now().Add(time.Minute); ; {

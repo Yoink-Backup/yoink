@@ -36,6 +36,15 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.data.via` | string | cluster: an import in the target serves the target's restores; workstation: offline restores and replays. One of `cluster`, `workstation`. |
 | `spec.mode` | string | fresh: the target is a cluster of its own, built by its own configuration management; adopt: the target takes over the source's objects and external resources. Required. One of `fresh`, `adopt`. |
 | `spec.objects` | object | How the run restores the source's Kubernetes objects: the policy documents that classify them and what an unmatched object does. |
+| `spec.objects.check` | object |  |
+| `spec.objects.check.action` | string | The procedure's extra action, replayed on the point without a target, with the object settings' parameters. Required. |
+| `spec.objects.check.report` | string | The file of the work directory the action writes its report to: a JSON object whose unmatched lists the objects no class takes (a problem under unmatched fail) and whose failed maps an object to why it does not restore. Required. |
+| `spec.objects.dataSet` | string | The data set whose point the object restore takes, &lt;namespace&gt;/&lt;data set&gt;: the procedure steps on it receive the object settings through the parameters named below, and its check classifies its newest point. Required. |
+| `spec.objects.parameters` | object |  |
+| `spec.objects.parameters.mode` | string | Receives the plan's mode. |
+| `spec.objects.parameters.policy` | string | Receives the policy documents, one value per document: its path as the step sees it (a path inside the runtime as the plan gives it, a document of the plan as a file below the step's /work). |
+| `spec.objects.parameters.run` | string | Receives the run's ID. |
+| `spec.objects.parameters.unmatched` | string | Receives what happens to an object no class takes (unmatched; fail when the plan gives none). |
 | `spec.objects.policy` | list of any | The policy documents of the object restore, merged in order: a path inside the procedure's runtime (beginning with /), a file beside the plan, or a document inline. |
 | `spec.objects.unmatched` | string | What happens to an object no class of the policy takes. One of `fail`, `skip`, `carry`. |
 | `spec.phases` | object | Required. |
@@ -326,8 +335,6 @@ together, and the [resources](../resources.md) page lists them all.
 | `spec.source` | object | Required. |
 | `spec.source.apiBinding` | string | The binding of the source's API server, absent or unreachable in a disaster. |
 | `spec.source.cluster` | string | The source cluster as the repositories name it. Required. |
-| `spec.source.clusterState` | object |  |
-| `spec.source.clusterState.dataSet` | string | &lt;namespace&gt;/&lt;data set&gt; Required. |
 | `spec.target` | object | Required. |
 | `spec.target.apiBinding` | string | The binding of the target's API server. |
 | `spec.target.cluster` | string | The target cluster as the repositories will name it. Required. |

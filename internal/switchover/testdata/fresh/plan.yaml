@@ -9,7 +9,6 @@ spec:
   source:
     cluster: cluster-a
     apiBinding: sourceApi
-    clusterState: {dataSet: cluster-state/cluster-state}
   target:
     cluster: cluster-b
     apiBinding: targetApi
@@ -24,6 +23,9 @@ spec:
     - {name: cloud, formatRef: cloud-credentials}
     - {name: forge, formatRef: git-token}
   objects:
+    dataSet: cluster-state/cluster-state
+    parameters: {policy: policy, mode: mode, unmatched: unmatched, run: run}
+    check: {action: classify, report: classify.json}
     policy:
       - /procedure/policy-base.json
       - /procedure/policy-kubernetes.json

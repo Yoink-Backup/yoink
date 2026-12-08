@@ -21,6 +21,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/Yoink-Backup/yoink/internal/api"
+	"github.com/Yoink-Backup/yoink/internal/chart"
 	"github.com/Yoink-Backup/yoink/internal/coordinator"
 	"github.com/Yoink-Backup/yoink/internal/offline"
 	"github.com/Yoink-Backup/yoink/internal/procedure"
@@ -126,21 +127,36 @@ func (f *fakeEngine) Remove(_ context.Context, name string) error {
 	return nil
 }
 
+// rendered are the declarations a chart renders from a file of values' procedureCatalog (chart.Catalog), as `helm
+// template` writes them: without a live identity.
+func rendered(t *testing.T, file string) []*unstructured.Unstructured {
+	t.Helper()
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	objs, err := chart.Catalog(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return objs
+}
+
 // fixture is a sealed and offline-restored point of postgres-logical-v2, whose files are stand-ins: the fake engine
 // runs no tool.
 type fixture struct {
 	point, decls, worker string
 	objs                 []*unstructured.Unstructured
-	rp                   *repo
+	rp                   *replaytest.Repo
 }
 
 func newFixture(t *testing.T, edit func([]*unstructured.Unstructured)) fixture {
 	t.Helper()
-	objs := rendered(t, "../../procedures/postgres/values.yaml")
+	objs := rendered(t, "testdata/database-catalog.yaml")
 	if edit != nil {
 		edit(objs)
 	}
-	catalog := frozenCatalog(t, objs, "orders", "postgres-logical-v2", nil)
+	catalog := replaytest.Catalog(t, objs, "region-a-cluster", "shop", "orders", "postgres-logical-v2", nil)
 	dir := t.TempDir()
 	point := filepath.Join(dir, "point")
 	if err := os.Mkdir(point, 0o700); err != nil {
@@ -153,12 +169,12 @@ func newFixture(t *testing.T, edit func([]*unstructured.Unstructured)) fixture {
 		}
 		evidence = append(evidence, procedure.Input{Path: "/point/" + name, Bytes: int64(len(body)), Digest: fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(body)))})
 	}
-	rp := newRepo(t)
+	rp := replaytest.NewRepo(t)
 	ds := repository.DataSet{Cluster: "region-a-cluster", Namespace: "shop", Name: "orders"}
-	rp.seal(t, ds, "20261130t040000z", catalog, replay.Captured{Dir: point, Evidence: evidence})
+	rp.Seal(t, ds, "20261130t040000z", catalog, replay.Captured{Dir: point, Evidence: evidence})
 	restored := t.TempDir()
-	f := fixture{point: rp.restore(t, ds, restored), objs: objs, rp: rp, worker: filepath.Join(dir, "yoink")}
-	f.decls = writeDeclarations(t, restored, objs)
+	f := fixture{point: rp.Restore(t, ds, restored), objs: objs, rp: rp, worker: filepath.Join(dir, "yoink")}
+	f.decls = replaytest.WriteDeclarations(t, restored, objs)
 	if err := os.WriteFile(f.worker, []byte("#!/bin/false\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +187,7 @@ func (f fixture) replay(t *testing.T, engine *fakeEngine, args ...string) (int, 
 	offline.NewEngine = func(string) (replay.Engine, error) { return engine, nil }
 	t.Cleanup(func() { offline.NewEngine = before })
 	work := t.TempDir()
-	code, out := f.rp.offline(t, append([]string{"replay", f.point, "--in", work, "--catalog", f.decls, "--worker", f.worker}, args...)...)
+	code, out := f.rp.Offline(t, append([]string{"replay", f.point, "--in", work, "--catalog", f.decls, "--worker", f.worker}, args...)...)
 	return code, out, work
 }
 
@@ -199,7 +215,7 @@ func TestAReplayStartsTheTargetWithoutAWayOutAndRunsEachStepInItsOwnContainer(t 
 	if code != 0 {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
-	report := readReport(t, out)
+	report := replaytest.ReadReport(t, out)
 	if report.Outcome != replay.Succeeded || report.Target != "services" || len(report.Steps) != 12 || len(report.Services) != 1 {
 		t.Fatalf("%+v", report)
 	}
@@ -300,7 +316,7 @@ func TestAStepThatFailsEndsTheReplayWithItsExitCode(t *testing.T) {
 	f := newFixture(t, nil)
 	engine := &fakeEngine{fail: "restore-3"}
 	code, out, _ := f.replay(t, engine)
-	report := readReport(t, out)
+	report := replaytest.ReadReport(t, out)
 	if code != 1 || report.Outcome != replay.Failed || len(report.Steps) != 3 {
 		t.Fatalf("exit %d, %+v", code, report)
 	}
@@ -316,14 +332,14 @@ func TestAStepThatFailsEndsTheReplayWithItsExitCode(t *testing.T) {
 
 func TestAnExistingTargetNeedsEveryBindingOfTheProfile(t *testing.T) {
 	f := newFixture(t, nil)
-	keys := writeKeys(t, t.TempDir(), "target.env", map[string]string{"host": "db.example.com", "port": "5432", "dbname": "restored", "username": "u", "password": "p", "sslmode": "require"})
+	keys := replaytest.WriteKeys(t, t.TempDir(), "target.env", map[string]string{"host": "db.example.com", "port": "5432", "dbname": "restored", "username": "u", "password": "p", "sslmode": "require"})
 	engine := &fakeEngine{}
 	code, out, _ := f.replay(t, engine, "--bind", "targetWriter="+keys, "--value", "database=restored")
 	if code != 1 || !strings.Contains(out, "targetReader") || len(engine.runs) != 0 {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
 	code, out, _ = f.replay(t, engine, "--bind", "targetWriter="+keys, "--bind", "targetReader="+keys, "--value", "database=restored", "--network", "lab")
-	report := readReport(t, out)
+	report := replaytest.ReadReport(t, out)
 	if code != 0 || report.Target != "existing" || len(engine.started) != 0 || len(engine.networks) != 0 || engine.runs[0].Network != "lab" {
 		t.Fatalf("exit %d, %+v", code, report)
 	}
@@ -334,25 +350,22 @@ func TestAReplayWithoutTheBindingFormatsNamesThem(t *testing.T) {
 	before := offline.NewEngine
 	offline.NewEngine = func(string) (replay.Engine, error) { return &fakeEngine{}, nil }
 	t.Cleanup(func() { offline.NewEngine = before })
-	code, out := f.rp.offline(t, "replay", f.point, "--in", t.TempDir(), "--worker", f.worker)
+	code, out := f.rp.Offline(t, "replay", f.point, "--in", t.TempDir(), "--worker", f.worker)
 	if code != 1 || !strings.Contains(out, "libpq-environment") || !strings.Contains(out, "--catalog") {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
 }
 
 func TestRenderedDeclarationsReplaceEarlierGenerationsButNotTheirOwnSpec(t *testing.T) {
-	objs := rendered(t, "../../procedures/postgres/values.yaml")
-	catalog := frozenCatalog(t, objs, "orders", "postgres-logical-v2", nil)
+	objs := rendered(t, "testdata/database-catalog.yaml")
+	catalog := replaytest.Catalog(t, objs, "region-a-cluster", "shop", "orders", "postgres-logical-v2", nil)
 	var c struct {
 		Procedure *unstructured.Unstructured `json:"procedure"`
 	}
 	if err := json.Unmarshal(catalog, &c); err != nil {
 		t.Fatal(err)
 	}
-	decls, err := replay.ParseDeclarations([]byte(writeDeclarationsString(t, objs)), time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
+	decls := replaytest.Declarations(t, objs)
 	current, err := decls.Find(t.Context(), "ClusterBackupProcedure", "", "postgres-logical-v2")
 	if err != nil || current == nil || current.GetUID() == "" || current.GetGeneration() != 1 {
 		t.Fatalf("%v %v", current, err)
@@ -414,9 +427,9 @@ func TestARenderedLaterGenerationReplacesTheFrozenProcedure(t *testing.T) {
 			}
 		}
 	}
-	f.decls = writeDeclarations(t, t.TempDir(), f.objs)
+	f.decls = replaytest.WriteDeclarations(t, t.TempDir(), f.objs)
 	code, out, _ := f.replay(t, &fakeEngine{})
-	report := readReport(t, out)
+	report := replaytest.ReadReport(t, out)
 	if code != 0 || report.Replaced == nil || report.Replaced.Replaces.Generation != 1 || len(report.Steps) != 5 {
 		t.Fatalf("exit %d, %+v", code, report)
 	}
@@ -428,7 +441,7 @@ func TestABindingsKeysFileNamesAMultiLineValueByItsFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "password"), []byte("line one\nline two\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	keys := writeKeys(t, dir, "target.env", map[string]string{"host": "db", "port": "5432", "dbname": "restored", "username": "u", "password": "@password", "sslmode": "require"})
+	keys := replaytest.WriteKeys(t, dir, "target.env", map[string]string{"host": "db", "port": "5432", "dbname": "restored", "username": "u", "password": "@password", "sslmode": "require"})
 	engine := &fakeEngine{}
 	code, out, _ := f.replay(t, engine, "--bind", "targetWriter="+keys, "--bind", "targetReader="+keys, "--value", "database=restored")
 	if code != 0 || !strings.Contains(engine.envs[engine.runs[0].Name], "PGPASSWORD=line one\nline two\n") {
@@ -442,8 +455,8 @@ func TestABindingsKeysFileNamesAMultiLineValueByItsFile(t *testing.T) {
 // the binding the steps receive made of the same credentials.
 func TestAReplayStartsAServicesFurtherContainersCertificatesAndCredentialFiles(t *testing.T) {
 	const ns = "yoink"
-	manifests := "../../procedures/cluster-state/manifests.yaml"
-	objs := replaytest.PlatformDeclarations(t, manifests, ns)
+	objs := rendered(t, "testdata/api-server-catalog.yaml")
+	manifests := replaytest.WriteDeclarations(t, t.TempDir(), objs)
 	catalog := replaytest.Catalog(t, objs, "region-a-cluster", ns, "cluster-state", "cluster-state-v1", nil)
 	dir := t.TempDir()
 	point := filepath.Join(dir, "point")
@@ -451,13 +464,13 @@ func TestAReplayStartsAServicesFurtherContainersCertificatesAndCredentialFiles(t
 		t.Fatal(err)
 	}
 	evidence := []procedure.Input{{Path: "/point/cluster-state.tar", Bytes: 8, Digest: fmt.Sprintf("sha256:%x", sha256.Sum256([]byte("stand-in")))}}
-	rp := newRepo(t)
+	rp := replaytest.NewRepo(t)
 	ds := repository.DataSet{Cluster: "region-a-cluster", Namespace: ns, Name: "cluster-state"}
-	rp.seal(t, ds, "20261130t040000z", catalog, replay.Captured{Dir: point, Evidence: evidence})
-	f := fixture{point: rp.restore(t, ds, t.TempDir()), decls: manifests, worker: filepath.Join(dir, "yoink"), rp: rp}
+	rp.Seal(t, ds, "20261130t040000z", catalog, replay.Captured{Dir: point, Evidence: evidence})
+	f := fixture{point: rp.Restore(t, ds, t.TempDir()), decls: manifests, worker: filepath.Join(dir, "yoink"), rp: rp}
 	engine := &fakeEngine{}
 	code, out, _ := f.replay(t, engine, "--keep")
-	report := readReport(t, out)
+	report := replaytest.ReadReport(t, out)
 	if code != 0 || len(engine.started) != 2 || len(report.Steps) != 2 {
 		t.Fatalf("exit %d, %+v\n%s", code, report, out)
 	}
@@ -538,7 +551,7 @@ func TestAReplayRunsANamedExtraActionWithParametersReplacedForTheRun(t *testing.
 	f := newFixture(t, withExtraActions)
 	engine := &fakeEngine{}
 	code, out, _ := f.replay(t, engine, "--action", "count", "--set", `scope=["--namespace","shop"]`, "--keep")
-	report := readReport(t, out)
+	report := replaytest.ReadReport(t, out)
 	if code != 0 || report.Target != "none" || report.Action != "count" || len(engine.started) != 0 || len(engine.networks) != 0 {
 		t.Fatalf("exit %d, %+v\n%s", code, report, out)
 	}
@@ -566,7 +579,7 @@ func TestAReplayRunsANamedExtraActionWithParametersReplacedForTheRun(t *testing.
 
 	engine = &fakeEngine{}
 	code, out, _ = f.replay(t, engine, "--action", "probe")
-	report = readReport(t, out)
+	report = replaytest.ReadReport(t, out)
 	if code != 0 || report.Target != "services" || len(engine.started) != 1 || len(report.Steps) != 1 || report.Steps[0].Phase != "extra.probe" {
 		t.Fatalf("exit %d, %+v\n%s", code, report, out)
 	}
@@ -579,7 +592,7 @@ func TestAReplayRunsANamedExtraActionWithParametersReplacedForTheRun(t *testing.
 func TestAReplayRefusesAnUndeclaredActionOrParameter(t *testing.T) {
 	f := newFixture(t, withExtraActions)
 	code, out, _ := f.replay(t, &fakeEngine{}, "--action", "verify")
-	if report := readReport(t, out); code != 0 || len(report.Steps) == 0 || slices.ContainsFunc(report.Steps, func(s replay.StepReport) bool { return s.Phase != "verify" }) {
+	if report := replaytest.ReadReport(t, out); code != 0 || len(report.Steps) == 0 || slices.ContainsFunc(report.Steps, func(s replay.StepReport) bool { return s.Phase != "verify" }) {
 		t.Fatalf("exit %d, %+v", code, report)
 	}
 	for _, c := range []struct {
@@ -625,7 +638,7 @@ func TestAReplayThatRestoredNothingSaysSo(t *testing.T) {
 	f := newFixture(t, withRestoredCount)
 	engine := &fakeEngine{outputs: map[string]map[string]string{"restore-1": {"restored": "0"}}}
 	code, out, _ := f.replay(t, engine)
-	report := readReport(t, out)
+	report := replaytest.ReadReport(t, out)
 	if code != 0 || report.Outcome != replay.RestoredNothing || !strings.Contains(report.Message, "restored nothing: restore-1 reported 0 objects") {
 		t.Fatalf("exit %d, %+v\n%s", code, report, out)
 	}
@@ -634,7 +647,7 @@ func TestAReplayThatRestoredNothingSaysSo(t *testing.T) {
 	}
 	engine = &fakeEngine{outputs: map[string]map[string]string{"restore-1": {"restored": "7"}}}
 	code, out, _ = f.replay(t, engine)
-	if report := readReport(t, out); code != 0 || report.Outcome != replay.Succeeded {
+	if report := replaytest.ReadReport(t, out); code != 0 || report.Outcome != replay.Succeeded {
 		t.Fatalf("exit %d, %+v", code, report)
 	}
 }

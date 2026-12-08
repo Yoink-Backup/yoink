@@ -17,7 +17,7 @@ CONFIG = """
 [project]
 nav = [
   "index.md",
-  { "Docs" = ["docs/a.md", { "Procedures" = ["docs/procedures/thing.md"] }] },
+  { "Docs" = ["docs/a.md", { "Recipes" = ["docs/recipes/thing.md"] }] },
   { "Project" = ["docs/project/contributing.md", "docs/project/governance.md", "docs/project/security-policy.md"] },
   { "More" = ["docs/project/code-of-conduct.md", "docs/project/changelog.md", "docs/chart-values.md"] },
 ]
@@ -48,11 +48,11 @@ def test_every_page_is_staged_with_its_links_pointed(tmp_path: Path) -> None:
     blob = f"{build_site.REPOSITORY}/blob/main"
     # a page of docs/ keeps its place; a link to another page leads to the staged page, with its fragment
     assert (out / "docs/a.md").read_text(encoding="utf-8") == (
-        "# A\n\n[thing](procedures/thing.md#use) [values](chart-values.md) [b](resources/b.md)\n"
+        "# A\n\n[thing](recipes/thing.md#use) [values](chart-values.md) [b](resources/b.md)\n"
     )
-    # a procedure's README.md is the page of its directory's name; what is no page is the repository's file, a link
-    # in a code block is text, and a link to another site stays
-    assert (out / "docs/procedures/thing.md").read_text(encoding="utf-8") == (
+    # a recipe's README.md (procedures/) is the page of its directory's name below docs/recipes; what is no page is the
+    # repository's file, a link in a code block is text, and a link to another site stays
+    assert (out / "docs/recipes/thing.md").read_text(encoding="utf-8") == (
         f"# Thing\n\n[file]({blob}/procedures/thing/run.py) [dir]({build_site.REPOSITORY}/tree/main/procedures/thing)"
         " [a](../a.md#top)\n\n```md\n[kept](nowhere.md)\n```\n"
     )
@@ -108,9 +108,7 @@ def test_the_built_sites_links_and_loads_are_checked(tmp_path: Path) -> None:
 
 def test_the_repositorys_pages_are_staged_and_named() -> None:
     staged = build_site.pages()
-    assert staged[PurePosixPath("procedures/switchover/argo-cd/README.md")] == PurePosixPath(
-        "docs/procedures/switchover/argo-cd.md"
-    )
+    assert staged[PurePosixPath("procedures/switchover/argo-cd/README.md")] == PurePosixPath("docs/recipes/switchover/argo-cd.md")
     assert staged[PurePosixPath("docs/concepts.md")] == PurePosixPath("docs/concepts.md")
     listed = {page for page in staged.values() if build_site.UNLISTED not in page.parents}
     assert listed == build_site.navigation()

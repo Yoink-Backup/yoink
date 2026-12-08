@@ -47,14 +47,14 @@ yoink --offline restore shop/orders ...</code></pre>
   </section>
 
   <section class="yk-section">
-    <p class="yk-eyebrow">Procedures</p>
+    <p class="yk-eyebrow">Procedures and recipes</p>
     <h2>No target is a second-class citizen.</h2>
-    <p class="yk-lead">Every capture, restore and verify step is declared as data in a <code>BackupProcedure</code> and runs in the target project's own upstream image, pinned by digest. The program knows no target type, so the procedures that ship here and the one you write work exactly alike.</p>
+    <p class="yk-lead">Every capture, restore and verify step is declared as data in a <code>BackupProcedure</code> and runs in the target project's own upstream image, pinned by digest. The program knows no target type, so the recipes the chart ships, starting points you change, and the procedure you write work exactly alike.</p>
     <div class="yk-cards yk-cards--small">
-      <a class="yk-card" href="{{ 'docs/procedures/postgres/' | url }}"><h3>PostgreSQL</h3><p>One database with <code>pg_dump</code>, verified in an isolated server.</p></a>
-      <a class="yk-card" href="{{ 'docs/procedures/object-sets/' | url }}"><h3>Object sets</h3><p>The exact object versions of a versioned bucket.</p></a>
-      <a class="yk-card" href="{{ 'docs/procedures/cluster-state/' | url }}"><h3>Cluster state</h3><p>Every Kubernetes object, Secrets included, as one point.</p></a>
-      <a class="yk-card" href="{{ 'docs/procedures/opentofu-states/' | url }}"><h3>OpenTofu states</h3><p>The states a GitLab project keeps, checked by SHA-256.</p></a>
+      <a class="yk-card" href="{{ 'docs/recipes/postgres/' | url }}"><h3>PostgreSQL</h3><p>One database with <code>pg_dump</code>, verified in an isolated server.</p></a>
+      <a class="yk-card" href="{{ 'docs/recipes/object-sets/' | url }}"><h3>Object sets</h3><p>The exact object versions of a versioned bucket, as one archive.</p></a>
+      <a class="yk-card" href="{{ 'docs/recipes/cluster-state/' | url }}"><h3>Cluster state</h3><p>Every Kubernetes object, Secrets included, as one point.</p></a>
+      <a class="yk-card" href="{{ 'docs/recipes/opentofu-states/' | url }}"><h3>OpenTofu states</h3><p>The states a GitLab project keeps, checked by SHA-256.</p></a>
       <a class="yk-card yk-card--own" href="{{ 'docs/write-a-procedure/' | url }}"><h3>Your own</h3><p>Written on the same pattern, with the same standing.</p></a>
     </div>
   </section>

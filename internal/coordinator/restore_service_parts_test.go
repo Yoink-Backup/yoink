@@ -181,16 +181,72 @@ func TestARecoveryServiceRunsFurtherContainersWithACertificateAndCredentialFiles
 	}
 }
 
-// A further container, a certificate or a credential file belongs to a RecoveryService of the namespace; a reference to
+// A ClusterRecoveryService runs further containers in cluster runtimes, with a certificate and files rendered from its
+// credentials, as a RecoveryService does: an API server with its own store is a cluster-wide service too.
+func TestAClusterRecoveryServiceRunsFurtherContainersWithACertificateAndCredentialFiles(t *testing.T) {
+	e, restore, cat := restoreEnv(t)
+	service := apiService()
+	service["runtimeRef"] = map[string]any{"kind": "ClusterBackupRuntime", "name": "server"}
+	service["containers"].([]any)[0].(map[string]any)["runtimeRef"] = map[string]any{"kind": "ClusterBackupRuntime", "name": "store"}
+	cat = withTarget(t, cat, service)
+	var c enrollment.CaptureCatalog
+	if err := json.Unmarshal(cat.raw, &c); err != nil {
+		t.Fatal(err)
+	}
+	_ = unstructured.SetNestedField(c.Profile.Object, "ClusterRecoveryService", "spec", "services", "store", "kind")
+	c.RecoveryServices = []*unstructured.Unstructured{object(g, "ClusterRecoveryService", "", "server", service)}
+	for name, digit := range map[string]string{"server": "8", "store": "7"} {
+		c.Runtimes = append(c.Runtimes, object(g, "ClusterBackupRuntime", "", name, map[string]any{"image": map[string]any{
+			"digest": "sha256:" + strings.Repeat(digit, 64), "platform": "linux/amd64", "sources": []any{map[string]any{"registry": "registry.example/" + name}},
+		}}))
+	}
+	cat.raw, _ = json.Marshal(c)
+	d := serviceDrill{t: t, e: e, restore: restore, cat: cat}
+	d.fetched()
+	base := shortName(string(restore.GetUID()), "target-store")
+	pod, err := e.kube.CoreV1().Pods("shop").Get(t.Context(), base, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("%v: %+v", err, d.status().Steps)
+	}
+	if len(pod.Spec.Containers) != 2 || pod.Spec.Containers[1].Image != "registry.example/store@sha256:"+strings.Repeat("7", 64) ||
+		strings.Join(pod.Spec.Containers[0].Args, " ") != "--etcd-servers=http://127.0.0.1:2379 --token-auth-file=/auth/tokens.csv" {
+		t.Fatalf("containers %+v", pod.Spec.Containers)
+	}
+	if _, err := e.kube.CoreV1().Secrets("shop").Get(t.Context(), base+"-files", metav1.GetOptions{}); err != nil {
+		t.Fatalf("no credential files: %v", err)
+	}
+}
+
+// A ClusterRecoveryService takes no files of a ConfigMap, a Secret or the prepared secrets: they belong to one
+// namespace, and a RecoveryService of that namespace declares them.
+func TestAClusterRecoveryServiceTakesNoFilesOfANamespace(t *testing.T) {
+	for name, file := range map[string]map[string]any{
+		"configMap": {"path": "/config", "configMap": map[string]any{"name": "c", "keys": []any{"a"}}},
+		"secret":    {"path": "/config", "secret": map[string]any{"name": "s", "keys": []any{"a"}}},
+		"prepared":  {"path": "/config", "prepared": map[string]any{"keys": []any{"a"}}},
+	} {
+		var svc ServiceSpec
+		raw, _ := json.Marshal(map[string]any{"files": []any{file}})
+		if err := json.Unmarshal(raw, &svc); err != nil {
+			t.Fatal(err)
+		}
+		if err := CheckServiceParts("ClusterRecoveryService", svc); err == nil {
+			t.Errorf("a ClusterRecoveryService takes a file of a %s", name)
+		}
+		if err := CheckServiceParts("RecoveryService", svc); err != nil {
+			t.Errorf("a RecoveryService takes no file of a %s: %v", name, err)
+		}
+	}
+}
+
+// A file of the namespace belongs to a RecoveryService of the namespace; a reference to
 // a credential the service does not declare, and a further container whose runtime the point did not freeze, fail the
 // drill as a declaration of the point.
 func TestADrillRefusesFurtherContainersAndCredentialsAServiceMayNotHave(t *testing.T) {
 	for name, change := range map[string]func(service map[string]any, profile *unstructured.Unstructured){
-		"a cluster service with further containers": func(service map[string]any, profile *unstructured.Unstructured) {
+		"a cluster service with a file of its namespace": func(service map[string]any, profile *unstructured.Unstructured) {
 			_ = unstructured.SetNestedField(profile.Object, "ClusterRecoveryService", "spec", "services", "store", "kind")
-			service["runtimeRef"] = map[string]any{"kind": "ClusterBackupRuntime", "name": "postgres-server"}
-			delete(service, "args")
-			delete(service, "files")
+			service["files"] = []any{map[string]any{"path": "/config", "configMap": map[string]any{"name": "c", "keys": []any{"a"}}}}
 		},
 		"an undeclared credential in a file": func(service map[string]any, _ *unstructured.Unstructured) {
 			service["files"] = []any{map[string]any{"path": "/auth", "credentials": map[string]any{"items": map[string]any{"a": "$(credentials.other)"}}}}
